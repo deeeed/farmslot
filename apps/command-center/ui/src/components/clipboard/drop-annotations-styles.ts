@@ -2,19 +2,20 @@ import { css, unsafeCSS } from 'lit';
 
 import { colors, radii } from '../../styles/theme-tokens.js';
 
+import { dropReviewStyles } from './drop-review-styles.js';
+
 const NOTE = '#f5c451';
 
 /** Review notes on a drop: annotate toggle, overlay pins and boxes, markdown triggers, tray. */
 export const dropAnnotationsStyles = css`
+  ${dropReviewStyles}
   .dn-body {
     flex: 1;
     display: flex;
     flex-direction: column;
+    position: relative;
     min-height: 0;
     min-width: 0;
-  }
-  .dn-body[data-floating-tray] {
-    position: relative;
   }
   .dn-body[data-floating-tray] > .dn-tray {
     position: absolute;
@@ -234,6 +235,12 @@ export const dropAnnotationsStyles = css`
   }
   .dn-quote {
     font-style: italic;
+  }
+  .dn-where > strong {
+    color: ${unsafeCSS(colors.textPrimary)};
+  }
+  .dn-compose > .dn-row {
+    margin: 6px 0;
   }
   .dn-note .btn {
     padding: 2px 6px;

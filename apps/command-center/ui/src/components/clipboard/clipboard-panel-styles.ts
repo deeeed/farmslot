@@ -22,7 +22,7 @@ export const clipboardPanelStyles = css`
   }
   @media (max-width: 900px) {
     .shell {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
       grid-template-rows: minmax(220px, 42%) 1fr;
     }
   }
@@ -200,6 +200,7 @@ export const clipboardPanelStyles = css`
   }
   .actions {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
   }

@@ -1,24 +1,21 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import type { DropItem, NativeSessionSummary } from '@farmslot/protocol';
+import {
+  type DropItem,
+  type DropNote,
+  dropNotesStorageKey,
+  isStaleDropNote,
+  type NativeSessionSummary,
+} from '@farmslot/protocol';
 
 import type { BrowserStorageLike } from '../../utils/storage.js';
 
 import {
-  clampPct,
   dropAnnotationSubject,
-  type DropNote,
-  dropNotesDelivery,
   dropNotesSendParams,
-  dropNotesStorageKey,
   dropNoteTargets,
-  formatDropNotesMessage,
-  isStaleNote,
   loadDropNotes,
-  noteLocation,
-  noteQuote,
-  notesLeftAfterSend,
   regionFromGesture,
   saveDropNotes,
 } from './drop-annotations-model.js';
@@ -70,13 +67,6 @@ const sessions: SessionRow[] = [
   },
 ];
 
-test('percentages clamp to 0..100 with one decimal, and non-numbers become 0', () => {
-  assert.deepEqual(
-    [clampPct(-5), clampPct(42.345), clampPct(140), clampPct(Number.NaN)],
-    [0, 42.3, 100, 0],
-  );
-});
-
 test('a click is a pin; a drag in box mode is a box in any corner order, clamped to the layer', () => {
   const size = { width: 400, height: 200 };
   assert.deepEqual(regionFromGesture({ x: 100, y: 50 }, { x: 102, y: 51 }, size, 'box'), {
@@ -101,65 +91,6 @@ test('a click is a pin; a drag in box mode is a box in any corner order, clamped
   });
 });
 
-test('quotes collapse whitespace and cap their length', () => {
-  assert.equal(noteQuote('  two\n\n lines  '), 'two lines');
-  const long = noteQuote('x'.repeat(400));
-  assert.equal(long.length, 280);
-  assert.ok(long.endsWith('…'));
-});
-
-test('a note says where it points: region, heading, or block', () => {
-  assert.equal(
-    noteLocation(note({ region: { xPct: 10, yPct: 20 } })),
-    'Pin at 10% from left, 20% from top',
-  );
-  assert.equal(
-    noteLocation(note({ region: { xPct: 10, yPct: 20, wPct: 30, hPct: 5 } })),
-    'Box at 10% from left, 20% from top, 30% wide × 5% tall',
-  );
-  assert.equal(noteLocation(note({ heading: 'Risks', blockIndex: 4 })), 'Section "Risks"');
-  assert.equal(noteLocation(note({ blockIndex: 2 })), 'Block 3');
-});
-
-test('the review message numbers each note with its quote, location and comment', () => {
-  const message = formatDropNotesMessage({
-    title: 'Farm Board',
-    slug: 'farm-board',
-    url: 'http://gw/drops/view/farm-board',
-    version: V2,
-    notes: [
-      note({
-        quote: 'Ship on   Friday',
-        heading: 'Plan',
-        blockIndex: 3,
-        text: 'Too early.\nMonday?',
-      }),
-      note({
-        id: 'n2',
-        targetKind: 'overlay',
-        region: { xPct: 5, yPct: 6 },
-        text: 'Broken icon',
-        sha256: V2,
-      }),
-    ],
-  });
-  assert.equal(
-    message,
-    [
-      'Review notes on drop "Farm Board" (`/farm-board` · http://gw/drops/view/farm-board)',
-      '',
-      '_Pins and boxes are relative to the visible preview._',
-      '',
-      '1. Section "Plan" (earlier version)',
-      '   > Ship on Friday',
-      '   Too early.',
-      '   Monday?',
-      '2. Pin at 5% from left, 6% from top',
-      '   Broken icon',
-    ].join('\n'),
-  );
-});
-
 test('drafts are saved per workspace and drop, keep their version, and a republished drop marks them stale', () => {
   const storage = memoryStorage();
   const key = dropNotesStorageKey('gw|alice', 'drop-1');
@@ -168,8 +99,8 @@ test('drafts are saved per workspace and drop, keep their version, and a republi
   assert.deepEqual(loadDropNotes(storage, dropNotesStorageKey('gw|bob', 'drop-1')), []);
   const [loaded] = loadDropNotes(storage, key);
   assert.equal(loaded.sha256, V1);
-  assert.equal(isStaleNote(loaded, V1), false);
-  assert.equal(isStaleNote(loaded, V2), true);
+  assert.equal(isStaleDropNote(loaded, V1), false);
+  assert.equal(isStaleDropNote(loaded, V2), true);
   assert.deepEqual(loadDropNotes(storage, dropNotesStorageKey('gw|alice', 'drop-2')), []);
   saveDropNotes(storage, key, []);
   assert.equal(storage.data.size, 0);
@@ -227,29 +158,6 @@ test('send params queue the review: target, command id and text, no steer delive
   assert.equal('delivery' in params, false);
 });
 
-test('after a send, only notes sent unedited leave; new and edited ones stay', () => {
-  const sent = new Map([
-    ['n1', 'Tighten this.'],
-    ['n2', 'Old text'],
-  ]);
-  const left = notesLeftAfterSend(
-    [note({}), note({ id: 'n2', text: 'Edited meanwhile' }), note({ id: 'n3', text: 'Added' })],
-    sent,
-  );
-  assert.deepEqual(
-    left.map((entry) => entry.id),
-    ['n2', 'n3'],
-  );
-});
-
-test('a receipt clears notes only when the session took the message', () => {
-  assert.equal(dropNotesDelivery({ state: 'pending' }), 'delivered');
-  assert.equal(dropNotesDelivery({ state: 'accepted' }), 'delivered');
-  assert.equal(dropNotesDelivery({ state: 'completed' }), 'delivered');
-  assert.equal(dropNotesDelivery({ state: 'failed' }), 'refused');
-  assert.equal(dropNotesDelivery({ state: 'unknown' }), 'unconfirmed');
-});
-
 test('markdown takes text notes, images and shown frames take pins, text and blocked frames none', () => {
   const view = { title: 'T', frameBlocked: false, maxMarkdownBytes: 1000 };
   const artifact = (
@@ -278,4 +186,11 @@ test('markdown takes text notes, images and shown frames take pins, text and blo
   assert.equal(surface({ artifact: artifact('text/html') }), 'overlay');
   assert.equal(surface({ artifact: artifact('text/html') }, true), undefined);
   assert.equal(surface({ kind: 'text', text: 'hi' }), undefined);
+  // Only HTML has a static copy to inspect.
+  const reviewable = (contentType: Parameters<typeof artifact>[0]) =>
+    dropAnnotationSubject(drop({ artifact: artifact(contentType, 5000) }), view)?.reviewable;
+  assert.deepEqual(
+    (['text/html', 'image/svg+xml', 'text/markdown', 'image/png'] as const).map(reviewable),
+    [true, false, false, false],
+  );
 });

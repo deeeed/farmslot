@@ -1,8 +1,31 @@
 import { html, nothing, type TemplateResult } from 'lit';
 import { styleMap } from 'lit/directives/style-map.js';
 
+import {
+  DROP_NOTE_INTENT_LABELS,
+  DROP_NOTE_INTENTS,
+  type DropNote,
+  type DropNoteAnchor,
+  type DropNoteIntent,
+  dropNoteIntent,
+  dropNoteLocation,
+  type DropNoteRegion,
+} from '@farmslot/protocol';
+
 import type { DropAnnotationsController } from './drop-annotations-controller.js';
-import { type DropNote, type DropNoteRegion, noteLocation } from './drop-annotations-model.js';
+import {
+  renderCheckerFrame,
+  renderLayoutDrawer,
+  renderReviewFrame,
+} from './drop-review-renderers.js';
+
+const SHAPE_LABELS = { pin: 'Pin', box: 'Box', inspect: 'Inspect' } as const;
+
+const INTENTS: Record<DropNoteIntent, { does: string; prompt: string }> = {
+  ask: { does: 'Answered in Chat; the drop stays as it is', prompt: 'Your question' },
+  change: { does: 'The drop is revised in place', prompt: 'What should change' },
+  explore: { does: 'This detail is expanded', prompt: 'What to go deeper on' },
+};
 
 function plural(count: number): string {
   return `${count} ${count === 1 ? 'note' : 'notes'}`;
@@ -27,7 +50,7 @@ export function renderAnnotateToggle(
     </button>
     ${ctrl.active && ctrl.surface === 'overlay'
       ? html`<span class="dn-shape" role="group" aria-label="Note shape">
-          ${(['pin', 'box'] as const).map(
+          ${ctrl.shapes.map(
             (shape) =>
               html`<button
                 class="btn"
@@ -35,7 +58,7 @@ export function renderAnnotateToggle(
                 aria-pressed=${ctrl.shape === shape}
                 @click=${() => ctrl.setShape(shape)}
               >
-                ${shape === 'pin' ? 'Pin' : 'Box'}
+                ${SHAPE_LABELS[shape]}
               </button>`,
           )}
         </span>`
@@ -62,7 +85,8 @@ function renderMark(region: DropNoteRegion, label: string, active: boolean) {
 
 /**
  * A sandboxed frame or image under a transparent layer. The layer takes the pointer only while
- * annotating; off, every click and scroll reaches the drop. The frame itself is never touched.
+ * annotating; off, every click and scroll reaches the drop. The frame itself is never touched:
+ * Inspect shows a static copy over it, with the layer out of the way.
  */
 export function renderOverlayStage(
   ctrl: DropAnnotationsController,
@@ -71,7 +95,7 @@ export function renderOverlayStage(
 ): TemplateResult {
   const pending = ctrl.composer?.anchor.region;
   return html`<div class="dn-stage dn-${kind}">
-    ${content}
+    ${content}${ctrl.inspecting ? renderReviewFrame(ctrl.review) : nothing}
     <div
       class="dn-layer"
       data-testid="dn-layer"
@@ -82,7 +106,7 @@ export function renderOverlayStage(
       @pointercancel=${(event: PointerEvent) => ctrl.pointerCancel(event)}
       @lostpointercapture=${(event: PointerEvent) => ctrl.pointerCancel(event)}
     >
-      ${ctrl.annotating
+      ${ctrl.annotating && !ctrl.inspecting
         ? ctrl.currentNotes.map(({ note, number }) =>
             note.region
               ? renderMark(note.region, String(number), ctrl.activeId === note.id)
@@ -126,6 +150,31 @@ export function renderMarkdownAnnotations(
   </div>`;
 }
 
+/** The page's own words, always as text. */
+function renderQuote(anchor: DropNoteAnchor) {
+  const quote = anchor.dom?.quote ?? anchor.quote;
+  return quote ? html`<span class="dn-quote">“${quote}”</span>` : nothing;
+}
+
+/** What the session should do with the note. */
+function renderIntents(ctrl: DropAnnotationsController, chosen: DropNoteIntent) {
+  return html`<div class="dn-row" role="group" aria-label="What this note asks for">
+    ${DROP_NOTE_INTENTS.map(
+      (intent) =>
+        html`<button
+          class="btn"
+          data-testid="dn-intent-${intent}"
+          aria-pressed=${intent === chosen}
+          title=${INTENTS[intent].does}
+          @click=${() => ctrl.setIntent(intent)}
+        >
+          ${DROP_NOTE_INTENT_LABELS[intent]}
+        </button>`,
+    )}
+    <span class="dn-where" data-testid="dn-intent-does">${INTENTS[chosen].does}</span>
+  </div>`;
+}
+
 function renderComposer(ctrl: DropAnnotationsController) {
   const composer = ctrl.composer;
   if (!composer) return nothing;
@@ -137,15 +186,13 @@ function renderComposer(ctrl: DropAnnotationsController) {
   };
   return html`<div class="dn-compose" data-testid="dn-composer-box">
     <div class="dn-where">
-      ${composer.editingId ? 'Edit note' : 'New note'} · ${noteLocation(composer.anchor)}
+      ${composer.editingId ? 'Edit note' : 'New note'} · ${dropNoteLocation(composer.anchor)}
     </div>
-    ${composer.anchor.quote
-      ? html`<span class="dn-quote">“${composer.anchor.quote}”</span>`
-      : nothing}
+    ${renderQuote(composer.anchor)}${renderIntents(ctrl, composer.intent)}
     <textarea
       data-dn="composer"
       data-testid="dn-composer"
-      placeholder="Your note (Cmd/Ctrl+Enter to save, Escape to cancel)"
+      placeholder="${INTENTS[composer.intent].prompt} (Cmd/Ctrl+Enter to save, Escape to cancel)"
       .value=${composer.text}
       @keydown=${(event: KeyboardEvent) => {
         if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
@@ -163,13 +210,31 @@ function renderComposer(ctrl: DropAnnotationsController) {
 
 function renderNote(ctrl: DropAnnotationsController, note: DropNote, number: number) {
   const stale = note.sha256 !== ctrl.version;
+  const intent = dropNoteIntent(note);
   return html`<li class="dn-note" data-testid="dn-note" ?data-active=${ctrl.activeId === note.id}>
     <span class="dn-note-num">${number}</span>
     <button class="dn-note-main" data-testid="dn-note-jump" @click=${() => ctrl.jumpTo(note.id)}>
-      <span class="dn-where">${noteLocation(note)}${stale ? ' · earlier version' : ''}</span>
-      ${note.quote ? html`<span class="dn-quote">“${note.quote}”</span>` : nothing}
+      <span class="dn-where"
+        ><strong data-testid="dn-note-intent" data-intent=${intent}
+          >${DROP_NOTE_INTENT_LABELS[intent]}</strong
+        >
+        · ${dropNoteLocation(note)}${stale ? ' · earlier version' : ''}</span
+      >
+      ${renderQuote(note)}
       <span data-testid="dn-note-text">${note.text}</span>
     </button>
+    ${ctrl.review.reattach?.noteId === note.id
+      ? html`<button
+          class="btn primary"
+          data-testid="dn-note-reattach"
+          title="Found once in this version: ${dropNoteLocation({
+            dom: ctrl.review.reattach.target,
+          })}"
+          @click=${() => ctrl.reattach()}
+        >
+          Reattach
+        </button>`
+      : nothing}
     <button
       class="btn"
       data-testid="dn-note-edit"
@@ -190,11 +255,19 @@ function renderNote(ctrl: DropAnnotationsController, note: DropNote, number: num
   </li>`;
 }
 
+function trayHint(ctrl: DropAnnotationsController): string {
+  if (ctrl.surface === 'markdown') return 'Select text or use + beside a block.';
+  return ctrl.inspecting
+    ? 'Click an element or a diagram part, or select text.'
+    : 'Click to pin, or drag a box.';
+}
+
 /** Notes, where they go, and Send / Copy. Hidden while there is nothing to show. */
 export function renderNotesTray(ctrl: DropAnnotationsController): TemplateResult | typeof nothing {
   const count = ctrl.notes.length;
   const idle = !count && !ctrl.active && !ctrl.composer && !ctrl.canUndo;
-  if (!ctrl.surface || (idle && !ctrl.error && !ctrl.notice)) return nothing;
+  const layout = renderLayoutDrawer(ctrl);
+  if (!ctrl.surface || (idle && layout === nothing && !ctrl.error && !ctrl.notice)) return nothing;
   const { options } = ctrl.targets;
   const target = ctrl.target;
   return html`<section class="dn-tray" data-testid="dn-tray" aria-label="Review notes">
@@ -213,9 +286,7 @@ export function renderNotesTray(ctrl: DropAnnotationsController): TemplateResult
               >${ctrl.notice}</span
             >`
           : !count && ctrl.active
-            ? ctrl.surface === 'markdown'
-              ? 'Select text or use + beside a block.'
-              : 'Click to pin, or drag a box.'
+            ? trayHint(ctrl)
             : nothing}
       </span>
       ${ctrl.canUndo
@@ -235,7 +306,7 @@ export function renderNotesTray(ctrl: DropAnnotationsController): TemplateResult
     ${ctrl.error
       ? html`<div class="dn-error" role="alert" data-testid="dn-error">${ctrl.error}</div>`
       : nothing}
-    ${renderComposer(ctrl)}
+    ${renderComposer(ctrl)}${layout}
     ${ctrl.trayOpen && count
       ? html`<ol class="dn-notes">
           ${ctrl.notes.map((note, index) => renderNote(ctrl, note, index + 1))}
@@ -283,8 +354,8 @@ export function renderAnnotatedBody(
 ): TemplateResult {
   return html`<div
     class="dn-body"
-    ?data-floating-tray=${ctrl.surface === 'overlay' && ctrl.annotating}
+    ?data-floating-tray=${ctrl.surface === 'overlay' && ctrl.annotating && !ctrl.inspecting}
   >
-    ${body}${renderNotesTray(ctrl)}
+    ${body}${renderNotesTray(ctrl)}${renderCheckerFrame(ctrl.review)}
   </div>`;
 }

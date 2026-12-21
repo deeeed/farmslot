@@ -1,10 +1,11 @@
 import {
   type DropNote,
   type DropNoteAnchor,
+  dropNoteQuote,
   type DropNoteRegion,
-  noteQuote,
-  regionFromGesture,
-} from './drop-annotations-model.js';
+} from '@farmslot/protocol';
+
+import { regionFromGesture } from './drop-annotations-model.js';
 
 /** A `+` beside a block, or `Add note` beside a selection, at a spot in the markdown wrapper. */
 export interface DropNoteTrigger {
@@ -26,7 +27,7 @@ function blockOf(node: Node | null): { block: Element; index: number } | undefin
 
 function headingAbove(block: Element): string | undefined {
   for (let at: Element | null = block; at; at = at.previousElementSibling)
-    if (/^H[1-4]$/.test(at.tagName)) return noteQuote(at.textContent ?? '') || undefined;
+    if (/^H[1-4]$/.test(at.tagName)) return dropNoteQuote(at.textContent ?? '') || undefined;
   return undefined;
 }
 
@@ -56,7 +57,7 @@ export function blockTrigger(
     left: Math.max(0, box.left - origin.left - 26),
     label: '+',
     anchor: {
-      quote: noteQuote(found.block.textContent ?? ''),
+      quote: dropNoteQuote(found.block.textContent ?? ''),
       heading: headingAbove(found.block),
       blockIndex: found.index,
     },
@@ -66,7 +67,7 @@ export function blockTrigger(
 /** `Add note` under the text selected in rendered markdown inside `root`. */
 export function selectionTrigger(root: Node, wrapper: Element): DropNoteTrigger | undefined {
   const selection = selectionIn(root);
-  const quote = noteQuote(selection?.toString() ?? '');
+  const quote = dropNoteQuote(selection?.toString() ?? '');
   if (!selection || !quote || selection.rangeCount === 0) return undefined;
   const range = selection.getRangeAt(0);
   const found = blockOf(range.startContainer);
@@ -163,4 +164,15 @@ export class DropOverlayGesture {
     const { width, height } = layer.getBoundingClientRect();
     return regionFromGesture(this.origin, this.point(event, layer), { width, height }, this.shape);
   }
+}
+
+const FLASH_MS = 1400;
+
+/** Scrolls to a rendered Markdown block and highlights it for a moment. */
+export function flashBlock(root: ParentNode, index: number): void {
+  const block = root.querySelector('.md-doc-rendered:not([hidden])')?.children[index];
+  if (!(block instanceof HTMLElement)) return;
+  block.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  block.dataset.dnFlash = '';
+  setTimeout(() => delete block.dataset.dnFlash, FLASH_MS);
 }

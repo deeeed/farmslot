@@ -1,8 +1,11 @@
-import type {
-  DropItem,
-  NativeSessionSendParams,
-  NativeSessionSendResult,
-  NativeSessionSummary,
+import {
+  clampDropNotePct,
+  type DropItem,
+  type DropNote,
+  type DropNoteRegion,
+  type NativeSessionSendParams,
+  type NativeSessionSummary,
+  parseDropNotes,
 } from '@farmslot/protocol';
 
 import type { BrowserStorageLike } from '../../utils/storage.js';
@@ -18,6 +21,8 @@ export interface DropAnnotationSubject {
   surface: DropAnnotationSurface;
   title: string;
   url?: string;
+  /** HTML also has a static copy to inspect, with layout checks. */
+  reviewable: boolean;
 }
 
 /**
@@ -36,39 +41,9 @@ export function dropAnnotationSubject(
     : isImageArtifact(drop) || !frameBlocked
       ? 'overlay'
       : undefined;
-  return surface && { drop: { ...drop, artifact }, surface, title, url };
+  const reviewable = surface === 'overlay' && artifact.contentType === 'text/html';
+  return surface && { drop: { ...drop, artifact }, surface, title, url, reviewable };
 }
-
-/** Where a note points: rendered markdown text, or a spot on an HTML/image preview. */
-export type DropNoteTargetKind = 'markdown' | 'overlay';
-
-/** A spot (pin) or box on the visible preview, in percent of its width and height. */
-export interface DropNoteRegion {
-  xPct: number;
-  yPct: number;
-  wPct?: number;
-  hPct?: number;
-}
-
-export interface DropNote {
-  id: string;
-  dropKey: string;
-  targetKind: DropNoteTargetKind;
-  /** Exact text the note is about (a selection, or a whole block). */
-  quote?: string;
-  /** Nearest heading above the quoted block. */
-  heading?: string;
-  /** Index of the quoted top-level block in the rendered document. */
-  blockIndex?: number;
-  region?: DropNoteRegion;
-  text: string;
-  createdAt: string;
-  /** The drop version (`artifact.sha256`) the note was written on. */
-  sha256: string;
-}
-
-/** Where a pending note points, before it has text. */
-export type DropNoteAnchor = Pick<DropNote, 'quote' | 'heading' | 'blockIndex' | 'region'>;
 
 /** The session a review goes to. */
 export interface DropNoteTarget {
@@ -83,13 +58,6 @@ export interface DropNoteTargetOption extends DropNoteTarget {
 
 /** A drag shorter than this (px) places a pin rather than a box. */
 export const DROP_NOTE_MIN_BOX_PX = 6;
-const QUOTE_MAX = 280;
-const DRAFT_PREFIX = 'farmslot.drop-notes.v1:';
-
-export function clampPct(value: number): number {
-  if (!Number.isFinite(value)) return 0;
-  return Math.round(Math.min(100, Math.max(0, value)) * 10) / 10;
-}
 
 /**
  * A pointer gesture on a `width`×`height` layer, from (x0, y0) to (x1, y1) in layer pixels, as a
@@ -101,7 +69,8 @@ export function regionFromGesture(
   size: { width: number; height: number },
   shape: 'pin' | 'box',
 ): DropNoteRegion {
-  const pct = (value: number, total: number) => clampPct(total > 0 ? (value / total) * 100 : 0);
+  const pct = (value: number, total: number) =>
+    clampDropNotePct(total > 0 ? (value / total) * 100 : 0);
   const dragged =
     Math.abs(end.x - start.x) >= DROP_NOTE_MIN_BOX_PX ||
     Math.abs(end.y - start.y) >= DROP_NOTE_MIN_BOX_PX;
@@ -112,56 +81,20 @@ export function regionFromGesture(
   return {
     xPct: left,
     yPct: top,
-    wPct: clampPct(pct(Math.max(start.x, end.x), size.width) - left),
-    hPct: clampPct(pct(Math.max(start.y, end.y), size.height) - top),
+    wPct: clampDropNotePct(pct(Math.max(start.x, end.x), size.width) - left),
+    hPct: clampDropNotePct(pct(Math.max(start.y, end.y), size.height) - top),
   };
-}
-
-/** Whitespace-collapsed, length-capped quote. */
-export function noteQuote(text: string): string {
-  const flat = text.replace(/\s+/g, ' ').trim();
-  return flat.length > QUOTE_MAX ? `${flat.slice(0, QUOTE_MAX - 1)}…` : flat;
-}
-
-/** Drafts are private to one workspace (gateway and principal): another sign-in never sees them. */
-export function dropNotesStorageKey(scope: string, dropId: string): string {
-  return `${DRAFT_PREFIX}${scope}:${dropId}`;
-}
-
-function isDropNote(value: unknown): value is DropNote {
-  if (!value || typeof value !== 'object') return false;
-  const note: Partial<Record<keyof DropNote, unknown>> = value;
-  return (
-    typeof note.id === 'string' &&
-    typeof note.text === 'string' &&
-    typeof note.sha256 === 'string' &&
-    (note.targetKind === 'markdown' || note.targetKind === 'overlay')
-  );
-}
-
-/** Written on another version of the drop: its quote or region may no longer match. */
-export function isStaleNote(note: Pick<DropNote, 'sha256'>, version: string): boolean {
-  return note.sha256 !== version;
 }
 
 /**
  * Notes saved for a drop, across versions; each keeps the version it was written on, so a
- * republished drop never silently shows old highlights at new positions (see `isStaleNote`).
+ * republished drop never silently shows old highlights at new positions (see `isStaleDropNote`).
  */
 export function loadDropNotes(
   storage: Pick<BrowserStorageLike, 'getItem'> | null,
   key: string,
 ): DropNote[] {
-  const raw = storage?.getItem(key);
-  if (!raw) return [];
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    // A corrupt draft is unreadable either way; starting empty is the only recovery.
-    return [];
-  }
-  return Array.isArray(parsed) ? parsed.filter(isDropNote) : [];
+  return parseDropNotes(storage?.getItem(key));
 }
 
 /** Throws when the browser refuses the write (quota, privacy mode). */
@@ -172,51 +105,6 @@ export function saveDropNotes(
 ): void {
   if (notes.length === 0) storage.removeItem(key);
   else storage.setItem(key, JSON.stringify(notes));
-}
-
-function pctLabel(value: number): string {
-  return `${clampPct(value)}%`;
-}
-
-/** Where a note points, in words: its heading, block or region. */
-export function noteLocation(note: Pick<DropNote, 'region' | 'heading' | 'blockIndex'>): string {
-  if (note.region) {
-    const { xPct, yPct, wPct, hPct } = note.region;
-    const at = `${pctLabel(xPct)} from left, ${pctLabel(yPct)} from top`;
-    return wPct !== undefined && hPct !== undefined
-      ? `Box at ${at}, ${pctLabel(wPct)} wide × ${pctLabel(hPct)} tall`
-      : `Pin at ${at}`;
-  }
-  if (note.heading) return `Section "${note.heading}"`;
-  return note.blockIndex !== undefined ? `Block ${note.blockIndex + 1}` : 'Document';
-}
-
-export interface DropNotesMessageInput {
-  title: string;
-  slug?: string;
-  url?: string;
-  notes: readonly DropNote[];
-  /** The drop's current version; notes written on another one are marked. */
-  version: string;
-}
-
-/** The review as one Markdown message: drop identity, then each numbered note. */
-export function formatDropNotesMessage(input: DropNotesMessageInput): string {
-  const { notes } = input;
-  const ref = [input.slug ? `\`/${input.slug}\`` : '', input.url ?? ''].filter(Boolean);
-  const lines = [
-    `Review notes on drop "${input.title}"${ref.length ? ` (${ref.join(' · ')})` : ''}`,
-  ];
-  if (notes.some((note) => note.region))
-    lines.push('', '_Pins and boxes are relative to the visible preview._');
-  lines.push('');
-  notes.forEach((note, index) => {
-    const stale = isStaleNote(note, input.version) ? ' (earlier version)' : '';
-    lines.push(`${index + 1}. ${noteLocation(note)}${stale}`);
-    if (note.quote) lines.push(`   > ${noteQuote(note.quote)}`);
-    for (const line of note.text.trim().split('\n')) lines.push(`   ${line}`);
-  });
-  return lines.join('\n');
 }
 
 export function dropNoteTargetKey(target: DropNoteTarget): string {
@@ -287,23 +175,4 @@ export function dropNotesSendParams(
     commandId,
     text,
   };
-}
-
-/** The notes still to send after a review went out: those not in it, or edited since. */
-export function notesLeftAfterSend(
-  notes: readonly DropNote[],
-  sent: ReadonlyMap<string, string>,
-): DropNote[] {
-  return notes.filter((note) => sent.get(note.id) !== note.text);
-}
-
-/**
- * What a send receipt means for the notes: `delivered` (queued, accepted or done) clears them,
- * `refused` keeps them for a new message, `unconfirmed` keeps them and the command id to retry.
- */
-export function dropNotesDelivery(
-  result: Pick<NativeSessionSendResult, 'state'>,
-): 'delivered' | 'refused' | 'unconfirmed' {
-  if (result.state === 'failed') return 'refused';
-  return result.state === 'unknown' ? 'unconfirmed' : 'delivered';
 }
