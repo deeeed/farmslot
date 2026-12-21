@@ -62,12 +62,21 @@ function useTmuxWorkerSlice(params: {
   filters: GlobalFilters;
   hideIdleShells: boolean;
   nodes: TmuxWorkerNodeResult[];
+  revealedIdleSessionKey: string | null;
   scope: SessionsScope;
   watchItems: readonly TmuxWorkerWatchItem[];
   workerFilter: WorkerPaneFilter;
 }) {
-  const { expandedSessions, filters, hideIdleShells, nodes, scope, watchItems, workerFilter } =
-    params;
+  const {
+    expandedSessions,
+    filters,
+    hideIdleShells,
+    nodes,
+    revealedIdleSessionKey,
+    scope,
+    watchItems,
+    workerFilter,
+  } = params;
   const machineFilteredNodes = useMemo(
     () => filterTmuxWorkerNodes(nodes, filters),
     [filters, nodes],
@@ -80,9 +89,13 @@ function useTmuxWorkerSlice(params: {
     () => filterNodesByWorkerPane(machineFilteredNodes, workerFilter),
     [machineFilteredNodes, workerFilter],
   );
+  const exemptSessions = useMemo(
+    () => (revealedIdleSessionKey ? new Set([revealedIdleSessionKey]) : undefined),
+    [revealedIdleSessionKey],
+  );
   const idleShellFiltered = useMemo(
-    () => filterNodesByIdleShells(paneFilteredNodes, hideIdleShells, expandedSessions),
-    [expandedSessions, hideIdleShells, paneFilteredNodes],
+    () => filterNodesByIdleShells(paneFilteredNodes, hideIdleShells, exemptSessions),
+    [exemptSessions, hideIdleShells, paneFilteredNodes],
   );
   const counts = useMemo(() => countWorkerPanes(machineFilteredWorkers), [machineFilteredWorkers]);
   const watchEntries = useMemo(
@@ -134,6 +147,7 @@ interface WorkersListDataParams {
   hideIdleShells: boolean;
   inspecting: boolean;
   observations: WorkersObservations;
+  revealedIdleSessionKey: string | null;
   scope: SessionsScope;
   sessionGroup: SessionGroupMode;
   showClosed: boolean;

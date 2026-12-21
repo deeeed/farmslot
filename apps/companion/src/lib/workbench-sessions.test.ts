@@ -478,6 +478,24 @@ test('collapsible Repo and PR / Work groups fold children and compute active/tot
   assert.equal(isWorkbenchRecordActive(activeRun), true);
   assert.equal(isWorkbenchRecordActive(idleChat), true);
   assert.equal(isWorkbenchRecordActive(closedChat), false);
+  assert.equal(
+    isWorkbenchRecordActive(
+      record(
+        { entity: 'terminal', executionNodeId: 'local', tmuxSession: 'shell' },
+        { current: { transport: 'tmux', executionNodeId: 'local', state: 'idle' } },
+      ),
+    ),
+    false,
+  );
+  assert.equal(
+    isWorkbenchRecordActive(
+      record(
+        { entity: 'terminal', executionNodeId: 'local', tmuxSession: 'agent' },
+        { current: { transport: 'tmux', executionNodeId: 'local', state: 'active' } },
+      ),
+    ),
+    true,
+  );
   assert.equal(isWorkbenchRecordActive({ ...activeRun, foreignRedacted: true }), false);
 
   const expandedRepo = buildSessionListItems({
