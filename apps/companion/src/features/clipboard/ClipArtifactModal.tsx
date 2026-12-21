@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
 import { Modal, Platform, Pressable, StatusBar, StyleSheet, Text, View } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { WebView } from 'react-native-webview';
 
@@ -63,93 +64,98 @@ export function ClipArtifactModal({
       presentationStyle="fullScreen"
       onRequestClose={withConfirmBack(onClose)}
     >
-      <View
-        testID="clip-artifact-modal"
-        style={[styles.container, { paddingTop: topInset, paddingBottom: insets.bottom }]}
-      >
-        <View style={styles.header}>
-          <View style={styles.badge}>
-            <Text style={styles.badgeText}>{badge}</Text>
-          </View>
-          <View style={styles.titleWrap}>
-            <Text style={styles.title} numberOfLines={1}>
-              {title}
-            </Text>
-            <Text style={styles.subtitle} numberOfLines={1}>
-              {sourceText} · {formatArtifactBytes(clip.artifact.byteLength)}
-            </Text>
-          </View>
-          {onCopyLink ? (
+      <GestureHandlerRootView style={styles.gestureRoot}>
+        <View
+          testID="clip-artifact-modal"
+          style={[styles.container, { paddingTop: topInset, paddingBottom: insets.bottom }]}
+        >
+          <View style={styles.header}>
+            <View style={styles.badge}>
+              <Text style={styles.badgeText}>{badge}</Text>
+            </View>
+            <View style={styles.titleWrap}>
+              <Text style={styles.title} numberOfLines={1}>
+                {title}
+              </Text>
+              <Text style={styles.subtitle} numberOfLines={1}>
+                {sourceText} · {formatArtifactBytes(clip.artifact.byteLength)}
+              </Text>
+            </View>
+            {onCopyLink ? (
+              <Pressable
+                testID="clip-artifact-modal-copy"
+                accessibilityRole="button"
+                accessibilityLabel="Copy drop link"
+                style={styles.iconButton}
+                onPress={() => onCopyLink(clip)}
+              >
+                <Ionicons
+                  name={copied ? 'checkmark' : 'link-outline'}
+                  size={18}
+                  color={colors.textPrimary}
+                />
+              </Pressable>
+            ) : null}
             <Pressable
-              testID="clip-artifact-modal-copy"
+              testID="clip-artifact-modal-close"
               accessibilityRole="button"
-              accessibilityLabel="Copy drop link"
-              style={styles.iconButton}
-              onPress={() => onCopyLink(clip)}
+              accessibilityLabel="Close drop viewer"
+              style={styles.closeButton}
+              onPress={onClose}
             >
-              <Ionicons
-                name={copied ? 'checkmark' : 'link-outline'}
-                size={18}
-                color={colors.textPrimary}
-              />
+              <Text style={styles.closeText}>Close</Text>
             </Pressable>
-          ) : null}
-          <Pressable
-            testID="clip-artifact-modal-close"
-            accessibilityRole="button"
-            accessibilityLabel="Close drop viewer"
-            style={styles.closeButton}
-            onPress={onClose}
-          >
-            <Text style={styles.closeText}>Close</Text>
-          </Pressable>
-        </View>
-
-        {contentUrl && isMarkdownDropArtifact(clip) ? (
-          <ClipMarkdownBody
-            key={`${contentUrl}\0${clip.artifact.sha256}`}
-            contentUrl={contentUrl}
-            sha256={clip.artifact.sha256}
-            authHeaders={authHeaders}
-            onLinkPress={(href) => {
-              // An in-app route leaves the full-screen viewer; an external link opens over it.
-              if (resolveDropLink(href, gatewayUrl)?.kind === 'in-app') onClose();
-              onOpenLink(href);
-            }}
-          />
-        ) : contentUrl ? (
-          <WebView
-            // A same-slug republish keeps the URL; WebView skips same-URL loads, so a new
-            // revision remounts it and the body advances with the header.
-            key={clip.artifact.sha256}
-            testID="clip-artifact-webview"
-            source={hasHeaders ? { uri: contentUrl, headers: authHeaders } : { uri: contentUrl }}
-            originWhitelist={['*']}
-            javaScriptEnabled={allowScripts}
-            domStorageEnabled={false}
-            thirdPartyCookiesEnabled={false}
-            sharedCookiesEnabled={false}
-            setSupportMultipleWindows={false}
-            onShouldStartLoadWithRequest={(req) =>
-              isAllowedDropArtifactWebViewUrl(req.url, contentUrl)
-            }
-            style={styles.webview}
-          />
-        ) : (
-          <View style={styles.emptyWrap}>
-            <Text style={styles.emptyText}>
-              Gateway URL unavailable. Reconnect to view this drop.
-            </Text>
           </View>
-        )}
-      </View>
-      <ModalFeedbackSlot />
+
+          {contentUrl && isMarkdownDropArtifact(clip) ? (
+            <ClipMarkdownBody
+              key={`${contentUrl}\0${clip.artifact.sha256}`}
+              contentUrl={contentUrl}
+              sha256={clip.artifact.sha256}
+              authHeaders={authHeaders}
+              onLinkPress={(href) => {
+                // An in-app route leaves the full-screen viewer; an external link opens over it.
+                if (resolveDropLink(href, gatewayUrl)?.kind === 'in-app') onClose();
+                onOpenLink(href);
+              }}
+            />
+          ) : contentUrl ? (
+            <WebView
+              // A same-slug republish keeps the URL; WebView skips same-URL loads, so a new
+              // revision remounts it and the body advances with the header.
+              key={clip.artifact.sha256}
+              testID="clip-artifact-webview"
+              source={hasHeaders ? { uri: contentUrl, headers: authHeaders } : { uri: contentUrl }}
+              originWhitelist={['*']}
+              javaScriptEnabled={allowScripts}
+              domStorageEnabled={false}
+              thirdPartyCookiesEnabled={false}
+              sharedCookiesEnabled={false}
+              setSupportMultipleWindows={false}
+              onShouldStartLoadWithRequest={(req) =>
+                isAllowedDropArtifactWebViewUrl(req.url, contentUrl)
+              }
+              style={styles.webview}
+            />
+          ) : (
+            <View style={styles.emptyWrap}>
+              <Text style={styles.emptyText}>
+                Gateway URL unavailable. Reconnect to view this drop.
+              </Text>
+            </View>
+          )}
+        </View>
+        <ModalFeedbackSlot />
+      </GestureHandlerRootView>
     </Modal>
   );
 }
 export const DropArtifactModal = ClipArtifactModal;
 
 const styles = StyleSheet.create({
+  gestureRoot: {
+    flex: 1,
+  },
   container: {
     flex: 1,
     backgroundColor: colors.bgBase,

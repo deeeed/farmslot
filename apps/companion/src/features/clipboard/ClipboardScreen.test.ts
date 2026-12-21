@@ -105,6 +105,13 @@ mock.module('react-native-webview', {
   },
 });
 
+mock.module('react-native-gesture-handler', {
+  namedExports: {
+    GestureHandlerRootView: ({ children }: { children?: ReactNode }) =>
+      React.createElement('div', null, children),
+  },
+});
+
 // The native markdown view needs codegen'd native components; the modal's choice of it is under test.
 mock.module('../../t3/features/files/FileMarkdownPreview', {
   namedExports: {

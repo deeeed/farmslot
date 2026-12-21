@@ -25,8 +25,8 @@ export interface ActiveConfirm {
   message?: string;
   buttons: readonly ConfirmButton[];
   /**
-   * A backdrop tap, swipe or Back counts as the cancel button, or acknowledges a notice whose only
-   * button does nothing. Otherwise the sheet stays up until a button is picked.
+   * A backdrop tap, swipe or Back counts as the cancel button, or closes a notice whose only button
+   * does nothing. Otherwise the sheet stays up until a button is picked.
    */
   dismissible: boolean;
   /** A choice was made and the sheet is sliding out; the next request waits for `finish`. */
@@ -40,11 +40,11 @@ interface Entry {
 }
 
 export interface ConfirmController {
-  /** Queues a request; resolves with the chosen button, or `null` when the queue was reset. */
+  /** Queues a request; resolves with the chosen button, or `null` when none was picked. */
   request(request: ConfirmRequest): Promise<ConfirmButton | null>;
   /** The user picked `buttons[index]` of request `id`. */
   choose(id: number, index: number): void;
-  /** The user dismissed request `id` without picking: it counts as its cancel button. */
+  /** The user dismissed request `id` without picking: it counts as its cancel button, if any. */
   cancel(id: number): void;
   /** Request `id` has left the screen; the next one may show. */
   finish(id: number): void;
@@ -61,12 +61,14 @@ export interface ConfirmController {
 
 const DEFAULT_BUTTONS: readonly ConfirmButton[] = [{ text: 'OK' }];
 
-/** The button a dismissal stands for: the cancel button, or a lone button that runs nothing. */
-function dismissalIndex(buttons: readonly ConfirmButton[]): number {
-  const cancel = buttons.findIndex((button) => button.style === 'cancel');
-  if (cancel >= 0) return cancel;
+const cancelIndex = (buttons: readonly ConfirmButton[]) =>
+  buttons.findIndex((button) => button.style === 'cancel');
+
+/** A dismissal may stand for the cancel button, or close a notice whose lone button runs nothing. */
+function dismissibleByDefault(buttons: readonly ConfirmButton[]): boolean {
   const [only] = buttons;
-  return buttons.length === 1 && !only.onPress && only.style !== 'destructive' ? 0 : -1;
+  if (cancelIndex(buttons) >= 0) return true;
+  return buttons.length === 1 && !only.onPress && only.style !== 'destructive';
 }
 
 export function createConfirmController(): ConfirmController {
@@ -85,7 +87,7 @@ export function createConfirmController(): ConfirmController {
           title: head.request.title,
           message: head.request.message,
           buttons,
-          dismissible: head.request.dismissible ?? dismissalIndex(buttons) >= 0,
+          dismissible: head.request.dismissible ?? dismissibleByDefault(buttons),
           closing,
         }
       : null;
@@ -104,7 +106,7 @@ export function createConfirmController(): ConfirmController {
 
   const cancel = (id: number) => {
     if (snapshot?.id !== id || !snapshot.dismissible) return;
-    settleHead(id, dismissalIndex);
+    settleHead(id, cancelIndex);
   };
 
   return {
@@ -157,7 +159,7 @@ export function createConfirmApi(controller: ConfirmController) {
   /**
    * Asks the user to pick one of `buttons` (default a single `OK`), in a sheet that waits its turn
    * behind earlier requests. Each button's `onPress` runs as it is picked; the promise resolves
-   * with that button.
+   * with that button, or `null` when the sheet closed without a pick.
    */
   const showConfirm = (
     title: string,

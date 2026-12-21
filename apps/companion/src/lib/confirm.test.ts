@@ -61,14 +61,14 @@ test('a choice without a cancel button cannot be dismissed', () => {
   assert.equal(pressed, 0);
 });
 
-test('a lone-button notice defaults to OK and a dismissal acknowledges it', async () => {
+test('a lone-button notice defaults to OK and a dismissal closes it without a pick', async () => {
   const confirms = createConfirmController();
   const result = confirms.request({ title: 'Voice unavailable', message: 'Pending instruction' });
   const open = confirms.getSnapshot()!;
   assert.deepEqual(open.buttons, [{ text: 'OK' }]);
   assert.equal(open.dismissible, true);
   confirms.cancel(open.id);
-  assert.equal((await result)?.text, 'OK');
+  assert.equal(await result, null);
 });
 
 test('a lone button that acts needs an explicit press', () => {

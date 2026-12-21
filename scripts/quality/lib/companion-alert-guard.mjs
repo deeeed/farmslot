@@ -24,26 +24,32 @@ function alertMember(node) {
 }
 
 const isReactNative = (node) => ts.isStringLiteralLike(node) && node.text === RN;
-const isRequireReactNative = (node) =>
-  ts.isCallExpression(node) &&
-  ts.isIdentifier(node.expression) &&
-  node.expression.text === 'require' &&
-  node.arguments.length === 1 &&
-  isReactNative(node.arguments[0]);
+/** `require('react-native')` or `import('react-native')`, awaited or parenthesized. */
+function isLoadReactNative(node) {
+  while (ts.isParenthesizedExpression(node) || ts.isAwaitExpression(node)) node = node.expression;
+  const loader =
+    ts.isCallExpression(node) &&
+    (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+      (ts.isIdentifier(node.expression) && node.expression.text === 'require'));
+  return loader && node.arguments.length === 1 && isReactNative(node.arguments[0]);
+}
 
 function scanSource(rel, source) {
   const file = ts.createSourceFile(rel, source, ts.ScriptTarget.Latest, true, scriptKind(rel));
   const namespaces = new Set();
   const lines = [];
   const at = (node) => file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1;
-  // `RN` from `import * as RN from 'react-native'`, or `require('react-native')` itself.
+  // `RN` from `import * as RN` or `import RN`, or `require` / `import()` of react-native itself.
   const isModule = (node) =>
-    (ts.isIdentifier(node) && namespaces.has(node.text)) || isRequireReactNative(node);
+    (ts.isIdentifier(node) && namespaces.has(node.text)) || isLoadReactNative(node);
 
   const visit = (node) => {
     if (ts.isImportDeclaration(node) && isReactNative(node.moduleSpecifier)) {
-      const bindings = node.importClause?.namedBindings;
-      if (node.importClause?.isTypeOnly || !bindings) return;
+      const clause = node.importClause;
+      if (!clause || clause.isTypeOnly) return;
+      if (clause.name) namespaces.add(clause.name.text);
+      const bindings = clause.namedBindings;
+      if (!bindings) return;
       if (ts.isNamespaceImport(bindings)) namespaces.add(bindings.name.text);
       else {
         for (const element of bindings.elements) {
@@ -61,9 +67,9 @@ function scanSource(rel, source) {
       ts.isVariableDeclaration(node) &&
       ts.isIdentifier(node.name) &&
       node.initializer &&
-      isRequireReactNative(node.initializer)
+      isLoadReactNative(node.initializer)
     ) {
-      // `const RN = require('react-native')`: later `RN.Alert` reaches it.
+      // `const RN = require('react-native')` or `await import(...)`: later `RN.Alert` reaches it.
       namespaces.add(node.name.text);
     } else if (
       ts.isVariableDeclaration(node) &&

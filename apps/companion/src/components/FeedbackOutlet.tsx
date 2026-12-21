@@ -29,17 +29,13 @@ export function FeedbackOutlet({ base = false }: { base?: boolean }) {
   );
   const confirming = useConfirmOpen();
   if (active !== owner) return null;
-  // Its own gesture root, so a modal without one can still host the sheet; nested roots defer.
-  // Above every banner, and modal for VoiceOver while a confirmation is up.
+  // A plain view: Android's gesture root ignores `pointerEvents` and would swallow every touch.
+  // Hosts sit inside a gesture root. Above every banner, and modal for VoiceOver while confirming.
   return (
-    <GestureHandlerRootView
-      pointerEvents="box-none"
-      style={styles.layer}
-      accessibilityViewIsModal={confirming}
-    >
+    <View pointerEvents="box-none" style={styles.layer} accessibilityViewIsModal={confirming}>
       <ConfirmSheet />
       <ToastHost />
-    </GestureHandlerRootView>
+    </View>
   );
 }
 

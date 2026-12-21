@@ -52,14 +52,12 @@ function ConfirmSheetView({ confirm }: { confirm: ActiveConfirm }) {
       backdropAccessibilityLabel="Dismiss"
       accessibilityLabel={confirm.title}
     >
-      <View style={styles.body}>
-        {/* A long message scrolls; the buttons below it always stay on screen. */}
-        <BottomSheetScrollView style={styles.copy} contentContainerStyle={styles.copyContent}>
-          <Text ref={titleRef} style={styles.title} accessibilityRole="header">
-            {confirm.title}
-          </Text>
-          {confirm.message ? <Text style={styles.message}>{confirm.message}</Text> : null}
-        </BottomSheetScrollView>
+      {/* Taller than the sheet (long copy, many buttons, large text): it all scrolls. */}
+      <BottomSheetScrollView style={styles.body} contentContainerStyle={styles.bodyContent}>
+        <Text ref={titleRef} style={styles.title} accessibilityRole="header">
+          {confirm.title}
+        </Text>
+        {confirm.message ? <Text style={styles.message}>{confirm.message}</Text> : null}
         <View style={styles.actions}>
           {orderedButtons(confirm.buttons).map(({ button, index }) => {
             const style = button.style ?? 'default';
@@ -90,7 +88,7 @@ function ConfirmSheetView({ confirm }: { confirm: ActiveConfirm }) {
             );
           })}
         </View>
-      </View>
+      </BottomSheetScrollView>
     </BottomSheet>
   );
 }
@@ -107,16 +105,13 @@ export function ConfirmSheet() {
 
 const styles = StyleSheet.create({
   body: {
-    flexShrink: 1,
-    paddingHorizontal: spacing.xl,
-    paddingTop: spacing.md,
-  },
-  copy: {
     flexGrow: 0,
     flexShrink: 1,
   },
-  copyContent: {
+  bodyContent: {
     gap: spacing.md,
+    paddingHorizontal: spacing.xl,
+    paddingTop: spacing.md,
   },
   title: {
     color: colors.textPrimary,
@@ -130,7 +125,7 @@ const styles = StyleSheet.create({
   },
   actions: {
     gap: spacing.md,
-    marginTop: spacing.lg,
+    marginTop: spacing.sm,
   },
   button: {
     alignItems: 'center',

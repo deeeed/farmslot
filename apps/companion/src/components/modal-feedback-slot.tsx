@@ -6,7 +6,7 @@ import React, { createContext, useContext } from 'react';
  */
 export const ModalFeedbackContext = createContext<React.ComponentType | null>(null);
 
-/** Mount inside every native `<Modal>` window so toasts and confirmations draw above it. */
+/** Mount inside every native `<Modal>` window's gesture root so toasts and confirmations draw above it. */
 export function ModalFeedbackSlot() {
   const Outlet = useContext(ModalFeedbackContext);
   return Outlet ? <Outlet /> : null;
