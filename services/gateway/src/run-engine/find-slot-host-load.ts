@@ -21,6 +21,9 @@ export async function recordHostLoadSelection(
   if (automaticLoads?.size) {
     inputs.hostLoadSelection = Object.fromEntries(automaticLoads);
     // Persist exclusions before waiting when every allowed node is overloaded.
+    // A slot that refused the last attempt stays named while this one waits for it.
+    const refused = getRun(runId)?.steps.find((step) => step.name === 'find-slot')?.inputs;
+    if (refused?.slotClaimWaitReason) inputs.slotClaimWaitReason = refused.slotClaimWaitReason;
     updateRunStep(runId, 'find-slot', { inputs });
     await persistRunNow(getRun(runId)!, 'find-slot host load selection');
   }

@@ -2,7 +2,7 @@
  * Slots an in-process prepare, recovery or upkeep holds. A cleared guard is announced, so a
  * run waiting for a slot that read ready under the guard re-checks without a fleet change.
  */
-class PrepareGuards extends Set<string> {
+class SlotGuards extends Set<string> {
   private readonly listeners = new Set<(slotId: string) => void>();
 
   /** Calls `listener` for each cleared guard; returns its unsubscribe. */
@@ -20,7 +20,7 @@ class PrepareGuards extends Set<string> {
           listener(slotId);
         } catch (error) {
           console.error(
-            `[prepare-guard] clear listener failed for ${slotId}: ${error instanceof Error ? error.message : String(error)}`,
+            `[slot-guard] clear listener failed for ${slotId}: ${error instanceof Error ? error.message : String(error)}`,
           );
         }
       }
@@ -29,7 +29,15 @@ class PrepareGuards extends Set<string> {
 }
 
 /** Synchronous admission prevents preparation and recovery from crossing awaits. */
-export const activePrepareSlots = new PrepareGuards();
+export const activePrepareSlots = new SlotGuards();
+/** Slots whose node still runs an earlier owner's command, which refuses the next owner's writes. */
+export const unsettledCommandSlots = new SlotGuards();
+
+/** Whether a slot that may read ready cannot take a run yet: selection skips it or waits for it. */
+export function slotGuarded(slotId: string): boolean {
+  return activePrepareSlots.has(slotId) || unsettledCommandSlots.has(slotId);
+}
+
 const recoveringSlots = new Set<string>();
 
 export function assertNoNativeWorkerRecovery(slotId: string): void {

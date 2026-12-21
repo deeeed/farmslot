@@ -70,6 +70,8 @@ interface SlotProcess {
   ppid: number;
   pgid: number;
   args: string;
+  /** The program path the occupancy census reads; `node` unless the test names one. */
+  comm?: string;
   cwd: string;
   onCdpPort?: boolean;
   /** The run whose worker launch its environment names, when the kernel shows its environment. */
@@ -146,6 +148,7 @@ mock.module('../core/index.js', {
       slotId: SLOT_ID,
       remoteRepo: '/slot',
       host: 'localhost',
+      machine: 'teardown-node',
       projectName: 'mm',
       session: 'mmt-1',
       resourceVars: { cdp_port: configuredCdpPort },
@@ -275,7 +278,10 @@ mock.module('../core/index.js', {
               ? '999 1 999 Fri Oct 9 01:00:00 2026 node\n'
               : slotProcesses
                   .filter((proc) => proc.alive)
-                  .map((proc) => `${proc.pid} ${proc.ppid} ${proc.pgid} ${STARTED} node\n`)
+                  .map(
+                    (proc) =>
+                      `${proc.pid} ${proc.ppid} ${proc.pgid} ${STARTED} ${proc.comm ?? 'node'}\n`,
+                  )
                   .join('')),
           stderr: '',
           exitCode: 0,
@@ -524,6 +530,7 @@ const {
   retryOccupiedRunSlot,
   shutdownRunSlotResources,
 } = await import('./slot-teardown.js');
+const { connectSettlingNode } = await import('../fleet/settling-node.test-support.js');
 const { replaySlotReclaimCheck } = await import('../methods/run/replay-step.js');
 const { activeRunOnSlotReason, parentHoldForWarmChild } =
   await import('../methods/dispatch/slot-scoring.js');
@@ -1563,6 +1570,51 @@ test('a dev server the gateway does not watch still holds the slot', async () =>
   );
 });
 
+/** The host's one adb server and watchman, started by whichever run first needed them. */
+function sharedHostDaemons(): SlotProcess[] {
+  const shared = { ppid: 1, cwd: '/slot', alive: true, launchedBy: RUN_ID };
+  return [
+    { ...shared, pid: 22553, pgid: 22553, args: 'adb', comm: 'adb' },
+    { ...shared, pid: 22554, pgid: 22554, args: 'watchman', comm: '/opt/homebrew/bin/watchman' },
+  ];
+}
+
+test('a finished run releases a slot whose checkout only started the shared host daemons', async () => {
+  run.status = 'done';
+  slotProcesses = sharedHostDaemons();
+
+  const result = await releaseCompletedRunSlot(run);
+
+  assert.deepEqual(result, { released: true });
+  assert.equal(slotRow?.lifecycle, 'ready');
+  assert.deepEqual(alivePids(), [22553, 22554], 'other slots still use the daemons');
+});
+
+test('a slot already held for a shared host daemon is released by the held-slot retry', async () => {
+  run.status = 'failed';
+  slotProcesses = [{ ...sharedHostDaemons()[0]!, comm: 'editor', launchedBy: undefined }];
+  assert.equal((await releaseCompletedRunSlot(run)).released, false);
+  assert.equal(slotRow?.lifecycle, 'held');
+
+  slotProcesses = sharedHostDaemons();
+  assert.equal(await retryOccupiedRunSlot(SLOT_ID), true);
+  assert.equal(slotRow?.lifecycle, 'ready');
+});
+
+test('an adb command that is not the detached server still holds the slot', async () => {
+  const server = sharedHostDaemons()[0]!;
+  for (const client of [
+    { ...server, ppid: 40 },
+    { ...server, pgid: 40 },
+  ]) {
+    slotProcesses = [client];
+    assert.equal(
+      await slotTeardownBlocker(run),
+      'Process 22553 still uses the slot repository; slot teardown was skipped',
+    );
+  }
+});
+
 /** Detached background tree: the worker's shell is gone, its `&` subshell and server are not. */
 function leftBackgroundServer(): SlotProcess[] {
   const shared = { pgid: 31327, cwd: '/slot', alive: true };
@@ -2461,3 +2513,22 @@ for (const problem of [
     assert.ok(await slotTeardownBlocker(run));
   });
 }
+
+test('a run whose node command will not end keeps its slot, then releases it once it closed out', async () => {
+  run.status = 'cancelled';
+  let left = [{ commandId: 'cmd-1', operation: 'process.exec', state: 'running' as const }];
+  const node = connectSettlingNode('teardown-node', () => left);
+  try {
+    const held = await releaseCompletedRunSlot(run);
+    assert.equal(held.released, false);
+    assert.match(held.skipped ?? '', /have not closed out: process\.exec cmd-1/);
+    assert.equal(slotRow?.lifecycle, 'held');
+    assert.equal(slotRow?.cleanup_run_id, RUN_ID, 'the run still owes the cleanup');
+    assert.equal(node.asked[0]?.runId, RUN_ID, 'only its own commands are cancelled');
+    left = [];
+    assert.equal((await releaseCompletedRunSlot(run)).released, true);
+    assert.equal(slotRow?.lifecycle, 'ready');
+  } finally {
+    node.disconnect();
+  }
+});

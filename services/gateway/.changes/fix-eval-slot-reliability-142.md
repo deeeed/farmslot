@@ -1,0 +1,4 @@
+- Clear an orphaned `.git/index.lock` during slot release, prepare and replay, in regular checkouts and linked worktrees. The lock stays while a live `git` process may hold it.
+- Close out a finished or aborted run's node commands before its slot is released, and keep a slot with unfinished commands out of selection until its node has settled them, with the reason shown on the waiting run. A `RESOURCE_BUSY` refusal is retried.
+- Release a finished run's slot when only a host-wide daemon such as `adb` or `watchman` was started from its checkout, and report a slot that could not be released as a failed effect.
+- Show Pi session cost when a turn was interrupted before it reported usage, with a note that the cost excludes that turn.

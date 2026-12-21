@@ -1,0 +1,1 @@
+- Add the `node.link.resource.settle` contract: a gateway can ask a node which commands still hold a resource, wait for them and cancel one run's.

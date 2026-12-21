@@ -10,7 +10,7 @@ import {
 } from '@farmslot/protocol';
 
 import { SLOT_PHASE_RELEASING } from '../core/index.js';
-import { activePrepareSlots } from '../core/native-worker-exclusion.js';
+import { slotGuarded } from '../core/native-worker-exclusion.js';
 import { machineDiskFloorBlocker } from '../dispatch/disk-floor.js';
 import { type GatewayResourceRevisions, resourceRevisions } from '../resources/revisions.js';
 import { getRun, updateRun } from '../runs/store.js';
@@ -48,8 +48,7 @@ function queueEntry(slot: SlotStatus, runId: string): SlotQueueWait['slots'][num
     machineDiskFloorBlocker(slot.machine)
   )
     return undefined;
-  if (slot.phase === SLOT_PHASE_RELEASING || activePrepareSlots.has(slot.slot))
-    return { slotId: slot.slot };
+  if (slot.phase === SLOT_PHASE_RELEASING || slotGuarded(slot.slot)) return { slotId: slot.slot };
   const holder = slot.currentRunId;
   return holder && holder !== runId && isWorkingRun(holder)
     ? { slotId: slot.slot, runId: holder }
@@ -109,14 +108,14 @@ export function noFreeSlotsDescription(
     const holders = queue.slots.map(({ slotId, runId }) =>
       runId
         ? `${slotId} (run ${runId.slice(0, 8)} is working)`
-        : `${slotId} (being released or serviced)`,
+        : `${slotId} (being released, serviced or closing out earlier commands)`,
     );
     const more = queue.total - queue.slots.length;
     return `Every slot **${project}** can use is busy: ${holders.join(', ')}${more ? ` and ${more} more` : ''}. This run starts automatically when one is ready; no action is needed.`;
   }
   const one = guardedSlots.length === 1;
   const guarded = guardedSlots.length
-    ? ` ${guardedSlots.join(', ')} read${one ? 's' : ''} free but ${one ? 'is' : 'are'} still preparing or being serviced.`
+    ? ` ${guardedSlots.join(', ')} read${one ? 's' : ''} free but ${one ? 'is' : 'are'} still preparing, being serviced or closing out earlier commands.`
     : '';
   return `No eligible free slots for **${project}**.${guarded} Selection resumes automatically when an allowed slot is ready.`;
 }
@@ -144,7 +143,7 @@ export function slotAvailabilityFacts(slot: SlotStatus) {
   return {
     slot: slot.slot,
     // A free slot under a prepare guard is skipped; its guard clearing is a change.
-    preparing: activePrepareSlots.has(slot.slot),
+    preparing: slotGuarded(slot.slot),
     machine: slot.machine,
     enabled: slot.enabled,
     dispatchable: slot.dispatchable,

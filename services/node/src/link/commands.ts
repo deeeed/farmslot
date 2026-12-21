@@ -12,6 +12,7 @@ import {
   type NodeLinkCommand,
   NodeLinkFailure,
   type NodeLinkReceipt,
+  type NodeLinkTarget,
 } from '@farmslot/protocol';
 
 import { ensureReceiptCapacity, type ReceiptCapacityState } from './receipt-eviction.js';
@@ -426,6 +427,14 @@ export class NodeLinkCommands {
         { admitted: false },
       );
     }
+  }
+
+  /** Commands `assertResourceSettled` would refuse the resource's next owner for. */
+  async unsettled(target: NodeLinkTarget): Promise<Array<[string, NodeLinkReceipt | undefined]>> {
+    const resource = this.resource({ target });
+    const held = [...(await this.index())].filter(([, owner]) => owner === resource);
+    const latest = async (id: string) => this.active.get(id)?.receipt ?? (await this.read(id));
+    return Promise.all(held.map(async ([id]) => [id, await latest(id)]));
   }
 
   private clearPendingReceipt(receipt: NodeLinkReceipt): Promise<void> {

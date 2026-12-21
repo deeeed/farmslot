@@ -1,0 +1,1 @@
+- Report, wait for and cancel the unfinished commands that keep a slot from its next owner (`node.link.resource.settle`).

@@ -23,6 +23,13 @@ const RETRYABLE_PRE_BRANCH_STEPS: ReadonlySet<string> = new Set([
   S.WRITE_TASK,
 ]);
 
+/** `RESOURCE_BUSY`: another owner's command on the slot has yet to close out. */
+const RETRYABLE_REFUSALS: ReadonlySet<string> = new Set([
+  'CAPACITY',
+  'BACKPRESSURE',
+  'RESOURCE_BUSY',
+]);
+
 function errorChain(error: unknown): unknown[] {
   const seen = new Set<unknown>();
   const chain: unknown[] = [];
@@ -40,7 +47,7 @@ function errorChain(error: unknown): unknown[] {
 }
 
 /**
- * True only for typed transient pre-admission node-capacity (`admitted === false`)
+ * True only for typed transient pre-admission node-capacity or busy-slot (`admitted === false`)
  * or pending support-bundle delivery (`NodeSupportPendingError`) errors that never
  * admit duplicate worker side effects.
  */
@@ -50,7 +57,7 @@ export function isRetryableTransientStepError(error: unknown): boolean {
   for (const item of chain) {
     if (
       item instanceof NodeLinkFailure &&
-      (item.code === 'CAPACITY' || item.code === 'BACKPRESSURE') &&
+      RETRYABLE_REFUSALS.has(item.code) &&
       item.details?.admitted === false
     ) {
       return true;

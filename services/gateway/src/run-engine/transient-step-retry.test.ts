@@ -17,12 +17,22 @@ import {
   isRetryableTransientStepError,
 } from './transient-step-retry.js';
 
-test('classifies only typed pre-admission CAPACITY/BACKPRESSURE and NodeSupportPendingError (zero text regex)', () => {
+test('classifies only typed pre-admission CAPACITY/BACKPRESSURE/RESOURCE_BUSY and NodeSupportPendingError (zero text regex)', () => {
   assert.equal(
     isRetryableTransientStepError(
       new NodeLinkFailure('CAPACITY', 'Node resource grant capacity reached.', {
         admitted: false,
       }),
+    ),
+    true,
+  );
+  assert.equal(
+    isRetryableTransientStepError(
+      new NodeLinkFailure(
+        'RESOURCE_BUSY',
+        'The original resource owner has not confirmed closeout.',
+        { admitted: false },
+      ),
     ),
     true,
   );
@@ -57,6 +67,10 @@ test('classifies only typed pre-admission CAPACITY/BACKPRESSURE and NodeSupportP
     isRetryableTransientStepError(
       new NodeLinkFailure('CAPACITY', 'Node resource grant capacity reached.'),
     ),
+    false,
+  );
+  assert.equal(
+    isRetryableTransientStepError(new NodeLinkFailure('RESOURCE_BUSY', 'Owner busy.')),
     false,
   );
   assert.equal(

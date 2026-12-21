@@ -1,4 +1,4 @@
-import type { SlotReleaseParams } from '@farmslot/protocol';
+import type { Run, SlotReleaseParams } from '@farmslot/protocol';
 
 /** A retiring engine loop cannot overwrite or consume its successor's teardown. */
 export class DeferredSlotReleases {
@@ -17,4 +17,17 @@ export class DeferredSlotReleases {
     this.releases.delete(runId);
     return release.params;
   }
+}
+
+/**
+ * A terminal run's slot release that deferred its cleanup is a failed effect, never a quiet
+ * success: the slot stays held, so the transition reports which slot and why. The held-slot pass
+ * keeps retrying it. A release with nothing left to own (`released: false`, no reason) is settled.
+ */
+export function requireSlotReleased(
+  run: Pick<Run, 'slotId'>,
+  result: { released: boolean; skipped?: string },
+): void {
+  if (!result.released && result.skipped)
+    throw new Error(`Slot ${run.slotId} was not released: ${result.skipped}`);
 }

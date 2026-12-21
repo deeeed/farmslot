@@ -150,6 +150,7 @@ export function nodeLinkCapabilities(
   const streams = 'streams' in value && value.streams === 1;
   const priority = 'priority' in value && value.priority === 1;
   const terminalWrite = 'terminalWrite' in value && value.terminalWrite === 1;
+  const resourceSettle = 'resourceSettle' in value && value.resourceSettle === 1;
   const offered = 'operations' in value && Array.isArray(value.operations) ? value.operations : [];
   const operations = NODE_LINK_OPERATIONS.filter((operation) => offered.includes(operation));
   return {
@@ -157,6 +158,7 @@ export function nodeLinkCapabilities(
     ...(streams ? { streams: 1 } : {}),
     ...(priority ? { priority: 1 } : {}),
     ...(terminalWrite ? { terminalWrite: 1 } : {}),
+    ...(resourceSettle ? { resourceSettle: 1 } : {}),
     operations,
   };
 }

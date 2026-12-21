@@ -107,7 +107,7 @@ import { retainedMaintenanceStepOutputs } from './branch-maintenance.js';
 import { buildCIWatchChainedRunParams } from './ci-watch-chain.js';
 import { executeCIWatchStep } from './ci-watch-step.js';
 import { latestResolvedHumanGateDecision, requiresCollisionPrecheck } from './decision-replay.js';
-import { DeferredSlotReleases } from './deferred-slot-release.js';
+import { DeferredSlotReleases, requireSlotReleased } from './deferred-slot-release.js';
 import { executePrepareStep } from './dispatch-lifecycle-steps.js';
 import {
   buildDispatchPreviewParamsForRun,
@@ -349,7 +349,7 @@ async function routeAndRecordTerminalTransition(request: TerminalTransitionReque
 async function runDeferredSlotRelease(release: SlotReleaseParams): Promise<void> {
   const run = release.expectedRunId ? getRun(release.expectedRunId) : null;
   if (!run || run.slotId !== release.slotId) return;
-  await releaseCompletedRunSlot(run);
+  requireSlotReleased(run, await releaseCompletedRunSlot(run));
 }
 
 const refusedCompletion = createRefusedCompletion({
@@ -1333,7 +1333,7 @@ async function driveRun(runId: string, options: StartRunOptions): Promise<void> 
           : async (run) => {
               // A successful CI end without a successor still ends the slot's
               // runtime, even when its final step did not defer a release.
-              await releaseCompletedRunSlot(run);
+              requireSlotReleased(run, await releaseCompletedRunSlot(run));
             },
       ),
     });

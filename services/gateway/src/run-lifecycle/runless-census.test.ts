@@ -116,3 +116,17 @@ test('an empty or failed lsof cwd capture keeps the hold and preserves diagnosti
   // Empty process table is never treated as quiet either.
   assert.equal(runlessCensusOccupant(census({ processes: '' })), UNREADABLE_CENSUS_REASON);
 });
+
+test('the host daemons every slot shares do not occupy the checkout that started them', () => {
+  const daemon = (command: string, ppid = 1, pgid = 80) =>
+    runlessCensusOccupant(
+      census({ processes: ps([80, ppid, pgid, command]), cwds: lsof([80, REPO]) }),
+    );
+  assert.equal(daemon('/sdk/platform-tools/adb -L tcp:5037 fork-server server --reply-fd 4'), null);
+  assert.equal(daemon('/opt/homebrew/bin/watchman --foreground --logfile=/tmp/log'), null);
+  const held = processInSlotRepoReason('80');
+  assert.equal(daemon('adb logcat', 40), held);
+  assert.equal(daemon('adb logcat', 1, 40), held);
+  assert.equal(daemon('vim /sdk/platform-tools/adb'), held);
+  assert.equal(daemon('node server.js'), held);
+});
