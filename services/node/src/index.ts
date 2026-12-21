@@ -91,7 +91,7 @@ import {
   MAX_TRANSPORT_BACKOFF,
   nodeLinkReconnectDelay,
 } from './link/reconnect.js';
-import { discoverCaptureCapabilities } from './capture-capabilities.js';
+import { CaptureBusyRecovery, discoverCaptureCapabilities } from './capture-capabilities.js';
 import { NodeDrain } from './drain.js';
 import { nodeReportedFarmPaths } from './farm-paths.js';
 import { resolveGatewayCredential } from './gateway-credential.js';
@@ -134,6 +134,29 @@ let disposed = false;
 // One hint per distinct auth-rejection cause per process — the rejection
 // itself still logs every cycle.
 let lastAuthHint: string | null = null;
+const captureRecovery = new CaptureBusyRecovery();
+
+const NODE_OBSERVATION_CAPABILITIES = {
+  workers: 1,
+  files: 1,
+  fileAppends: 1,
+  workspace: 1,
+  textReads: 1,
+  batchReads: 1,
+  runnerAccounts: 1,
+  storage: 1,
+} as const;
+
+/**
+ * Called once capture-helper stops reporting `capture_busy` after this socket registered capture
+ * as unsupported. node.connect is the only capability declaration, so reconnect: the fresh
+ * handshake re-runs the doctor and re-declares.
+ */
+function redeclareCapture(socket: WebSocket): void {
+  if (ws !== socket || disposed || socket.readyState !== WebSocket.OPEN) return;
+  console.log('[capture] capture-helper is free; reconnecting to re-declare capture capabilities');
+  socket.close(1000, 'capture capabilities changed');
+}
 
 function connect(): void {
   if (disposed) return;
@@ -199,6 +222,7 @@ function connect(): void {
       return;
     }
     console.log(`Disconnected from gateway ${closeDetail}`);
+    captureRecovery.disarm();
     nativeSessions.stopObservation();
     fsWatchStopAll();
     stopAllWorkspaceWatches();
@@ -244,10 +268,11 @@ async function handshake(socket: WebSocket): Promise<void> {
     const started = authenticateWhileDiscovering(socket, node, discoverCaptureCapabilities);
     const authentication = await started.authentication;
     step = 'registration';
+    const capture = await started.discovery;
     const registered = await registerNode(socket, {
       machine: MACHINE_NAME,
       pid: process.pid,
-      capabilities: await started.discovery,
+      capabilities: capture.capabilities,
       farmPaths,
       ...nativeSessions.registration(),
       gatewayUrl: GATEWAY_URL,
@@ -256,16 +281,7 @@ async function handshake(socket: WebSocket): Promise<void> {
       conditionalWrites: true,
       ...(nodeLinkEnabled ? { nodeLink: NODE_LINK_CAPABILITIES } : {}),
       terminalInputSequence: tmuxKeepsPaneOptions(tmux.TMUX_VERSION),
-      observationCapabilities: {
-        workers: 1,
-        files: 1,
-        fileAppends: 1,
-        workspace: 1,
-        textReads: 1,
-        batchReads: 1,
-        runnerAccounts: 1,
-        storage: 1,
-      },
+      observationCapabilities: NODE_OBSERVATION_CAPABILITIES,
     });
     if (ws !== socket) {
       // Superseded while awaiting: the newer socket runs its own handshake and
@@ -333,6 +349,7 @@ async function handshake(socket: WebSocket): Promise<void> {
     // regression earns a fresh hint.
     backoff = 500;
     lastAuthHint = null;
+    captureRecovery.track(capture, () => redeclareCapture(socket));
     // The deploy matches this line by pid (scripts/lib/launchd-reload.sh).
     console.log(
       `Registered with gateway as "${MACHINE_NAME}" (protocol ${PROTOCOL_VERSION}, pid ${process.pid})`,
@@ -1083,6 +1100,7 @@ async function shutdown(): Promise<void> {
   if (disposed) return;
   console.log('Shutting down node...');
   disposed = true;
+  captureRecovery.disarm();
   const previousCloseouts = await Promise.all(nodeLinkCloseouts.values());
   const cleanupFailures = previousCloseouts.flatMap((closeout) =>
     closeout.ok ? [] : [closeout.error],
