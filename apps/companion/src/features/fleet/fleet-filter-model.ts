@@ -1,4 +1,11 @@
-import type { MachineHealth, Run, RunListRow, SlotStatus } from '@farmslot/protocol';
+import {
+  isColdReadySlot,
+  type MachineHealth,
+  type Run,
+  type RunListRow,
+  slotHealthHasFailure,
+  type SlotStatus,
+} from '@farmslot/protocol';
 
 import { isCompanionMachineUnhealthy } from '../../lib/copilot-handoff';
 import { runDisplayTitle } from '../../lib/run-display';
@@ -33,6 +40,10 @@ export function isFleetSlotDisabled(slot: SlotStatus): boolean {
   return slot.lifecycle === 'disabled' || !slot.enabled;
 }
 
+/**
+ * Whether a slot needs attention. A cold ready slot (device or dev server not booted yet) is
+ * idle and healthy: dispatch still takes it and prepare boots what it needs.
+ */
 export function fleetSlotHasIssue(
   slot: SlotStatus,
   machineById?: ReadonlyMap<string, MachineHealth>,
@@ -45,7 +56,7 @@ export function fleetSlotHasIssue(
   ) {
     return true;
   }
-  if (slot.health.ssh === 'FAIL' || slot.health.cdp === 'FAIL') {
+  if (slotHealthHasFailure(slot.health)) {
     return true;
   }
   const machine = machineById?.get(slot.machine);
@@ -57,7 +68,8 @@ export function fleetSlotHasIssue(
     !slot.dispatchable &&
     slot.lifecycle !== 'busy' &&
     slot.lifecycle !== 'held' &&
-    slot.lifecycle !== 'manual'
+    slot.lifecycle !== 'manual' &&
+    !isColdReadySlot(slot)
   ) {
     return true;
   }

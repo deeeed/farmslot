@@ -1,0 +1,1 @@
+- Added `isColdReadySlot`, `slotHealthHasFailure`, `slotHealthIsCold`, and `isSlotHealthValueFailed` so every client tells a slot whose simulator, emulator, or dev server is just off apart from one with a failed probe (`FAIL`, `sim:FAIL`, `emu:FAIL`).

@@ -1,0 +1,95 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import type { SlotHealth, SlotStatus } from '../../src/contracts/slots.js';
+import {
+  isColdReadySlot,
+  isSlotHealthValueFailed,
+  slotHealthHasFailure,
+  slotHealthIsCold,
+} from '../../src/fleet/slot-health.js';
+
+function health(overrides: Partial<SlotHealth> = {}): SlotHealth {
+  return { ssh: 'OK', device: 'sim:OK', devserver: 'OK', cdp: '-', fixtures: '-', ...overrides };
+}
+
+function makeSlot(overrides: Partial<SlotStatus>): SlotStatus {
+  return {
+    slot: 'slot-1',
+    machine: 'node-a',
+    platform: 'ios',
+    project: 'p',
+    health: health({ device: 'sim:OFF', devserver: 'OFF' }),
+    branch: 'main',
+    agent: 'idle',
+    enabled: true,
+    dispatchable: false,
+    lifecycle: 'ready',
+    phase: null,
+    warm: false,
+    taskId: null,
+    taskFile: null,
+    dispatchedAt: null,
+    completedAt: null,
+    runner: null,
+    model: null,
+    deviceName: null,
+    taskPhase: null,
+    taskStepProgress: null,
+    ...overrides,
+  };
+}
+
+test('only FAIL probe values are failures; OFF and unprobed values are not', () => {
+  for (const value of ['FAIL', 'sim:FAIL', 'emu:FAIL']) {
+    assert.equal(isSlotHealthValueFailed(value), true, value);
+  }
+  for (const value of ['OK', 'LOCAL', 'OFF', 'sim:OFF', 'emu:OFF', '-', 'Wallet']) {
+    assert.equal(isSlotHealthValueFailed(value), false, value);
+  }
+  assert.equal(slotHealthHasFailure(health({ device: 'sim:OFF', devserver: 'OFF' })), false);
+  assert.equal(slotHealthHasFailure(health({ device: 'emu:FAIL' })), true);
+  assert.equal(slotHealthHasFailure(health({ devserver: 'FAIL' })), true);
+});
+
+test('a slot is cold when its device or dev server is OFF', () => {
+  assert.equal(slotHealthIsCold(health({ device: 'emu:OFF' })), true);
+  assert.equal(slotHealthIsCold(health({ device: '-', devserver: 'OFF' })), true);
+  assert.equal(slotHealthIsCold(health({ device: '-', devserver: '-' })), false);
+  assert.equal(slotHealthIsCold(health()), false);
+});
+
+test('isColdReadySlot holds only for an idle, healthy, unblocked ready slot that is cold', () => {
+  assert.equal(isColdReadySlot(makeSlot({})), true);
+  assert.equal(
+    isColdReadySlot(makeSlot({ health: health({ ssh: 'LOCAL', device: 'emu:OFF' }) })),
+    true,
+  );
+  const notCold: Array<[string, Partial<SlotStatus>]> = [
+    ['warm', { health: health() }],
+    ['busy', { lifecycle: 'busy' }],
+    ['disabled', { enabled: false }],
+    ['ghost', { missingFromPool: true }],
+    ['repo blocker', { repoBlocker: 'dirty' }],
+    ['config error', { configError: 'bad json' }],
+    ['workspace error', { workspaceError: 'missing' }],
+    ['ssh down', { health: health({ ssh: 'FAIL', device: 'sim:OFF' }) }],
+    ['ssh unknown', { health: health({ ssh: '-', device: 'sim:OFF' }) }],
+    ['device failed', { health: health({ device: 'sim:FAIL', devserver: 'OFF' }) }],
+    ['cdp failed', { health: health({ device: 'sim:OFF', cdp: 'FAIL' }) }],
+    ['agent working', { agent: 'working' }],
+    [
+      'manual reservation',
+      {
+        manualReservation: {
+          sessionId: 's',
+          executionNodeId: 'node-a',
+          claimedAt: '2026-12-21T00:00:00.000Z',
+        },
+      },
+    ],
+  ];
+  for (const [label, overrides] of notCold) {
+    assert.equal(isColdReadySlot(makeSlot(overrides)), false, label);
+  }
+});
