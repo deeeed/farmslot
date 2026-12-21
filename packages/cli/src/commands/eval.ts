@@ -137,8 +137,7 @@ export function registerEvalCommand(program: Command): void {
         const params = coverageParams(options);
         const result = await withProgress(
           `Checking ${params.cases.length} base commit(s)`,
-          () =>
-            client.call<EvalCoveragePreflightResult>(Methods.EVAL_COVERAGE_PREFLIGHT, params),
+          () => client.call<EvalCoveragePreflightResult>(Methods.EVAL_COVERAGE_PREFLIGHT, params),
           !emit.machine,
         );
         if (!emit.machine) output.write(formatCoverage(result));
