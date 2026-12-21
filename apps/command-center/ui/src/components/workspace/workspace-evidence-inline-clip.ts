@@ -2,6 +2,7 @@ import { html, nothing, type TemplateResult } from 'lit';
 
 import {
   confineEvidenceClipTime,
+  evidenceClipIndex,
   evidenceClipPlayFromSec,
   type EvidenceClipWindow,
   evidenceClipWindow,
@@ -16,7 +17,9 @@ export interface InlineEvidenceClipInput {
   clip: EvidenceReviewClip;
   /** Gateway artifact URL of the clip's original recording. */
   url: string;
-  openFullscreen(): void;
+  /** The claim's clips, so fullscreen cues this clip's own index. */
+  clips: readonly EvidenceReviewClip[];
+  openMoment(index: number): void;
 }
 
 type ClipPlayer = Pick<HTMLVideoElement, 'currentTime' | 'duration' | 'pause'>;
@@ -48,16 +51,25 @@ function playClip(video: HTMLVideoElement, clip: EvidenceReviewClip, fromStart: 
   if (from !== video.currentTime) video.currentTime = from;
   void video.play().catch((error: unknown) => {
     // A confinement pause aborts a pending play and blocked autoplay leaves the player paused;
-    // the Play/Pause label already reflects both. Anything else is a real playback failure.
+    // the Play/Pause label already reflects both. Anything else is shown on the card.
     if (!(error instanceof DOMException) || !['AbortError', 'NotAllowedError'].includes(error.name))
-      console.error('Could not play the AC clip inline.', error);
+      showClipError(video, error);
   });
+}
+
+function showClipError(video: HTMLVideoElement, error: unknown): void {
+  const slot = video.closest('[data-inline-clip]')?.querySelector('[data-clip-error]');
+  if (slot)
+    slot.textContent = `Clip playback failed: ${error instanceof Error ? error.message : String(error)}`;
 }
 
 function syncToggle(event: Event): void {
   const video = event.currentTarget as HTMLVideoElement;
-  const toggle = video.closest('[data-inline-clip]')?.querySelector('[data-clip-toggle]');
+  const card = video.closest('[data-inline-clip]');
+  const toggle = card?.querySelector('[data-clip-toggle]');
   if (toggle) toggle.textContent = video.paused ? 'Play clip' : 'Pause clip';
+  const error = card?.querySelector('[data-clip-error]');
+  if (error && !video.paused) error.textContent = '';
 }
 
 /** One AC's recorded sub-clip, played inline and confined to its window. */
@@ -91,7 +103,10 @@ export function renderInlineEvidenceClip(input: InlineEvidenceClipInput): Templa
       @loadedmetadata=${(event: Event) => {
         const video = event.currentTarget as HTMLVideoElement;
         const loaded = videoWindow(video, clip);
-        if (loaded) video.currentTime = loaded.cueSec;
+        if (!loaded) return;
+        video.currentTime = loaded.cueSec;
+        const range = video.closest('[data-inline-clip]')?.querySelector('[data-clip-range]');
+        if (range) range.textContent = loaded.label;
       }}
       @timeupdate=${(event: Event) =>
         confineInlineClipVideo(event.currentTarget as HTMLVideoElement, clip)}
@@ -108,7 +123,17 @@ export function renderInlineEvidenceClip(input: InlineEvidenceClipInput): Templa
         syncToggle(event);
       }}
       @pause=${syncToggle}
+      @ended=${(event: Event) => {
+        const video = event.currentTarget as HTMLVideoElement;
+        const ended = videoWindow(video, clip);
+        if (ended) video.currentTime = ended.startSec;
+      }}
+      @error=${(event: Event) => {
+        const video = event.currentTarget as HTMLVideoElement;
+        showClipError(video, video.error?.message || 'the recording could not be loaded');
+      }}
     ></video>
+    <div data-clip-error role="status" style="color:${colors.statusFail};font-size:11px;"></div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;">
       ${window?.playable
         ? html`<button
@@ -137,7 +162,7 @@ export function renderInlineEvidenceClip(input: InlineEvidenceClipInput): Templa
         type="button"
         data-clip-fullscreen
         aria-label=${`Open fullscreen proof for ${input.claimId}`}
-        @click=${() => input.openFullscreen()}
+        @click=${() => input.openMoment(Math.max(0, evidenceClipIndex(input.clips, clip)))}
       >
         Fullscreen
       </button>

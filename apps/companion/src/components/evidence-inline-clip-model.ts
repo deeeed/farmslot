@@ -9,7 +9,9 @@ export type InlineClipEvent =
   /** An AC was focused from the story strip; a clip-backed AC takes the decoder. */
   | { type: 'focus'; key: string | null }
   /** A player stopped being shown (card filtered out, media changed): free its decoder. */
-  | { type: 'release'; key: string };
+  | { type: 'release'; key: string }
+  /** Fullscreen takes over playback: free whichever inline player holds the decoder. */
+  | { type: 'clear' };
 
 export function reduceActiveInlineClip(
   current: string | null,
@@ -22,6 +24,8 @@ export function reduceActiveInlineClip(
       return event.key ?? current;
     case 'release':
       return current === event.key ? null : current;
+    case 'clear':
+      return null;
   }
 }
 

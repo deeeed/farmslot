@@ -46,6 +46,11 @@ test('releasing frees only the active slot', () => {
   );
 });
 
+test('opening fullscreen from any card frees the decoder another card holds', () => {
+  assert.equal(reduceActiveInlineClip('clip:AC-1', { type: 'clear' }), null);
+  assert.equal(reduceActiveInlineClip(null, { type: 'clear' }), null);
+});
+
 test('captured Before/After videos share the same single decoder slot', () => {
   const media = reduceActiveInlineClip('clip:AC-1', {
     type: 'activate',

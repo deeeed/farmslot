@@ -2,6 +2,8 @@ import type { EvidenceReviewClip } from './evidence-review-model.js';
 
 /** Seconds a player may sit before `startSec` without being pulled back (keyframe slack). */
 const CLIP_START_TOLERANCE_SEC = 0.05;
+/** Players can report a final EOF position a hair below the duration-clamped end. */
+const CLIP_END_TOLERANCE_SEC = 0.01;
 
 /** The confined playback window of one recorded AC sub-clip, in player seconds. */
 export interface EvidenceClipWindow {
@@ -66,7 +68,8 @@ export function confineEvidenceClipTime(
   }
   if (!Number.isFinite(currentSec) || currentSec < window.startSec - CLIP_START_TOLERANCE_SEC)
     return { action: 'seek', toSec: window.startSec };
-  if (currentSec >= window.endSec) return { action: 'stop', toSec: window.startSec };
+  if (currentSec >= window.endSec - CLIP_END_TOLERANCE_SEC)
+    return { action: 'stop', toSec: window.startSec };
   return { action: 'none' };
 }
 
@@ -75,6 +78,19 @@ export function evidenceClipPlayFromSec(window: EvidenceClipWindow, currentSec: 
   return confineEvidenceClipTime(window, currentSec).action === 'none'
     ? currentSec
     : window.startSec;
+}
+
+/** Where a displayed clip sits in a selection's clips (same recording and step), or -1. */
+export function evidenceClipIndex(
+  clips: readonly Pick<EvidenceReviewClip, 'videoDigest' | 'traceIndex' | 'videoPath'>[],
+  clip: Pick<EvidenceReviewClip, 'videoDigest' | 'traceIndex' | 'videoPath'>,
+): number {
+  return clips.findIndex(
+    (entry) =>
+      entry.videoDigest === clip.videoDigest &&
+      entry.traceIndex === clip.traceIndex &&
+      entry.videoPath === clip.videoPath,
+  );
 }
 
 function escapeRegExp(value: string): string {

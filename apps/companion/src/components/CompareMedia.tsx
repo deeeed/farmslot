@@ -1,5 +1,5 @@
 import { useVideoPlayer, VideoView } from 'expo-video';
-import React from 'react';
+import React, { useState } from 'react';
 import { type ImageStyle, Pressable, type StyleProp, StyleSheet, Text, View } from 'react-native';
 
 import { useArtifactSource } from '../hooks/useArtifactSource';
@@ -34,14 +34,26 @@ export function CompareMedia<T extends ArtifactManifestEntry>({
   testIdPrefix?: string;
 }) {
   const mediaType = classifyArtifact(artifact);
+  // Only an explicit tap starts playback; callers that mount the player for other reasons do not.
+  const [playOnMount, setPlayOnMount] = useState(false);
   if (mediaType === 'video') {
     if (active)
-      return <ComparisonVideo artifact={artifact} authHeaders={authHeaders} height={height} />;
+      return (
+        <ComparisonVideo
+          artifact={artifact}
+          authHeaders={authHeaders}
+          height={height}
+          playOnMount={playOnMount}
+        />
+      );
     return (
       <Pressable
         testID={testIdPrefix ? `${testIdPrefix}-video` : undefined}
         disabled={!onActivate}
-        onPress={onActivate}
+        onPress={() => {
+          setPlayOnMount(true);
+          onActivate?.();
+        }}
         accessibilityRole={onActivate ? 'button' : undefined}
         accessibilityLabel={onActivate ? `Play ${artifact.path} inline` : undefined}
         style={[styles.document, { height }]}
@@ -74,13 +86,17 @@ function ComparisonVideo<T extends ArtifactManifestEntry>({
   artifact,
   authHeaders,
   height,
+  playOnMount,
 }: {
   artifact: T & { url: string };
   authHeaders?: ArtifactHttpHeaders;
   height: number;
+  playOnMount: boolean;
 }) {
   const source = useArtifactSource(artifact.url, authHeaders, artifact.sha256);
-  const player = useVideoPlayer(source);
+  const player = useVideoPlayer(source, (value) => {
+    if (playOnMount) value.play();
+  });
   return (
     <VideoView
       player={player}

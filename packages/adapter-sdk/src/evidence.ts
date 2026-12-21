@@ -3,6 +3,7 @@ export {
   confineEvidenceClipTime,
   evidenceClaimHeading,
   type EvidenceClipConfinement,
+  evidenceClipIndex,
   evidenceClipPlayFromSec,
   type EvidenceClipWindow,
   evidenceClipWindow,

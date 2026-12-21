@@ -161,10 +161,16 @@ function InlineClipPlayer({
       if (step.action === 'stop') player.pause();
       player.currentTime = step.toSec;
     });
+    // EOF can land a hair below a duration-clamped end without a confining time update.
+    const ended = player.addListener('playToEnd', () => {
+      player.pause();
+      if (window.current) player.currentTime = window.current.startSec;
+    });
     const state = player.addListener('playingChange', ({ isPlaying }) => setPlaying(isPlaying));
     return () => {
       loaded.remove();
       time.remove();
+      ended.remove();
       state.remove();
     };
   }, [startMs, momentMs, endMs, player, source.uri]);

@@ -2,6 +2,7 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
+  evidenceClipIndex,
   evidenceInlineClipForRow,
   type EvidenceReviewComparisonMedia,
   type EvidenceReviewComparisonViewRow,
@@ -72,9 +73,10 @@ export function EvidenceComparisonSlots({
         active={activeInlineKey === key}
         onActivate={() => onInlineClip({ type: 'activate', key })}
         onOpenFullscreen={() => {
-          onInlineClip({ type: 'release', key });
-          evidenceModel.selectClaim(claimId);
-          evidenceModel.cueClip(Math.max(0, row.claim.clips.indexOf(inlineClip)));
+          onInlineClip({ type: 'clear' });
+          const selection = evidenceModel.selectClaim(claimId);
+          const index = evidenceClipIndex(selection?.clips ?? [], inlineClip);
+          if (index >= 0) evidenceModel.cueClip(index);
           open(videoPath);
         }}
       />

@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
   confineEvidenceClipTime,
   evidenceClaimHeading,
+  evidenceClipIndex,
   evidenceClipPlayFromSec,
   evidenceClipWindow,
   evidenceInlineClipForRow,
@@ -64,10 +65,23 @@ test('confineEvidenceClipTime pulls early playback to the start and stops at the
   assert.deepEqual(confineEvidenceClipTime(window, 0), { action: 'seek', toSec: 41.2 });
   assert.deepEqual(confineEvidenceClipTime(window, 41.16), { action: 'none' });
   assert.deepEqual(confineEvidenceClipTime(window, 45), { action: 'none' });
-  assert.deepEqual(confineEvidenceClipTime(window, 47.99), { action: 'none' });
+  assert.deepEqual(confineEvidenceClipTime(window, 47.98), { action: 'none' });
   assert.deepEqual(confineEvidenceClipTime(window, 48), { action: 'stop', toSec: 41.2 });
   assert.deepEqual(confineEvidenceClipTime(window, 90), { action: 'stop', toSec: 41.2 });
   assert.deepEqual(confineEvidenceClipTime(window, Number.NaN), { action: 'seek', toSec: 41.2 });
+});
+
+test('confineEvidenceClipTime stops at an EOF position just below a duration-clamped end', () => {
+  const window = evidenceClipWindow({ startMs: 40_000, endMs: 60_000 }, 42.504001617)!;
+  assert.deepEqual(confineEvidenceClipTime(window, 42.504), { action: 'stop', toSec: 40 });
+  assert.deepEqual(confineEvidenceClipTime(window, 42.4), { action: 'none' });
+});
+
+test('evidenceClipIndex finds the displayed clip by recording, step and path', () => {
+  const clip = { videoDigest: 'a', traceIndex: 2, videoPath: 'v.mp4' };
+  const clips = [{ ...clip, traceIndex: 1 }, { ...clip, videoDigest: 'b' }, { ...clip }];
+  assert.equal(evidenceClipIndex(clips, clip), 2);
+  assert.equal(evidenceClipIndex(clips.slice(0, 2), clip), -1);
 });
 
 test('confineEvidenceClipTime holds a single moment on its cue frame', () => {

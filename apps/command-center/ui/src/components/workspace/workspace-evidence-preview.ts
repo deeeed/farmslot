@@ -508,8 +508,8 @@ function renderComparisonPreview(input: WorkspaceEvidenceComparison): TemplateRe
               claimId: row.claim.id,
               clip: inlineClip,
               url: input.artifactUrl(model.artifactPath(inlineClip.videoPath)),
-              openFullscreen: () =>
-                input.openMoment(row.claim.id, Math.max(0, row.claim.clips.indexOf(inlineClip))),
+              clips: row.claim.clips,
+              openMoment: (index) => input.openMoment(row.claim.id, index),
             })
           : nothing}
         <div
