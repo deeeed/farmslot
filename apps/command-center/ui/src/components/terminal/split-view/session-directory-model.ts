@@ -11,6 +11,7 @@ import {
   type SessionControlPlaneView,
   type SessionGroupMode,
   type TmuxWorkerRef,
+  tmuxWorkerRefsMatch,
   type TmuxWorkerSummary,
   type TmuxWorkerWatchEntry,
 } from '@farmslot/protocol';
@@ -60,8 +61,8 @@ export interface SessionDirectoryInput {
   watchEntries: readonly TmuxWorkerWatchEntry[];
   liveWorkers: readonly TmuxWorkerSummary[];
   runs: readonly RunListRow[];
-  /** Encoded refs of tmux sessions tiled in a pane; tiled shells are never hidden. */
-  openWorkerRefs: ReadonlySet<string>;
+  /** tmux panes tiled in the grid; tiled shells are never hidden. */
+  openWorkers: readonly TmuxWorkerRef[];
   showIdleShells: boolean;
 }
 
@@ -140,15 +141,27 @@ function chatEntry({ session, attention, cue }: NativeSessionMatch): DirectoryEn
   };
 }
 
-/** An unstarred, untiled terminal doing nothing: noise until the operator asks for it. */
-export function isIdleShell(entry: DirectoryEntry, openWorkerRefs: ReadonlySet<string>): boolean {
+const SHELL_COMMANDS: ReadonlySet<string> = new Set(['bash', 'dash', 'fish', 'ksh', 'sh', 'zsh']);
+
+/** tmux reports a login shell as `-zsh`; a full path can also show up. */
+function isShellCommand(command: string | undefined): boolean {
+  const name = command?.trim().replace(/^-/, '').split('/').pop();
+  return Boolean(name && SHELL_COMMANDS.has(name));
+}
+
+/**
+ * An unstarred, untiled pane sitting at a shell prompt with no run behind it: noise until the
+ * operator asks for it. Needs positive evidence (the pane's foreground process is a shell);
+ * editors, unknown processes and run-linked panes always stay visible.
+ */
+export function isIdleShell(entry: DirectoryEntry, openWorkers: readonly TmuxWorkerRef[]): boolean {
   const { source } = entry;
-  return (
-    source.kind === 'tmux' &&
-    !source.watchEntry &&
-    source.attention.kind === 'idle' &&
-    !openWorkerRefs.has(encodeWorkerTerminalRef(source.ref))
-  );
+  if (source.kind !== 'tmux' || source.watchEntry || source.attention.kind !== 'idle') return false;
+  const { worker } = source;
+  if (!worker || worker.dead || !isShellCommand(worker.command)) return false;
+  if (worker.linkedRunId || worker.linkedSlotId || worker.linkedRunner) return false;
+  if (worker.processRunnerIds?.length) return false;
+  return !openWorkers.some((open) => tmuxWorkerRefsMatch(open, source.ref));
 }
 
 export function buildSessionDirectory(input: SessionDirectoryInput): SessionDirectory {
@@ -168,7 +181,7 @@ export function buildSessionDirectory(input: SessionDirectoryInput): SessionDire
       tmuxEntry(worker.ref, workerTitle(worker), workerDescription(worker), worker, runsById),
     ),
   ];
-  const idle = new Set(tmux.filter((entry) => isIdleShell(entry, input.openWorkerRefs)));
+  const idle = new Set(tmux.filter((entry) => isIdleShell(entry, input.openWorkers)));
   const shownTmux = input.showIdleShells ? tmux : tmux.filter((entry) => !idle.has(entry));
   const entries = [...input.matchingNative.map(chatEntry), ...shownTmux];
   return {

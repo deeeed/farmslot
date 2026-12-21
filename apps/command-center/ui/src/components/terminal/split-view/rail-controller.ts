@@ -10,20 +10,15 @@ import {
 } from './rail-layout.js';
 import type { TerminalSplitViewHost } from './types.js';
 
-type RailHost = Pick<TerminalSplitViewHost, '_railWidth' | '_railCollapsed'>;
+type RailHost = Pick<TerminalSplitViewHost, '_railWidth' | '_railCollapsed' | '_railBoundsWidth'>;
 
-/** Viewport width, or unbounded where there is no window (unit tests). */
-export function railViewportWidth(): number {
-  return typeof innerWidth === 'number' ? innerWidth : Number.POSITIVE_INFINITY;
-}
-
-/** The width the rail renders at: the stored width clamped to the current viewport. */
+/** The width the rail renders at: the stored width clamped to the Sessions container. */
 export function renderedRailWidth(host: RailHost): number {
-  return clampRailWidth(host._railWidth, railViewportWidth());
+  return clampRailWidth(host._railWidth, host._railBoundsWidth);
 }
 
-export function currentRailMaxWidth(): number {
-  return railMaxWidth(railViewportWidth());
+export function currentRailMaxWidth(host: RailHost): number {
+  return railMaxWidth(host._railBoundsWidth);
 }
 
 function persist(host: RailHost): void {
@@ -31,7 +26,7 @@ function persist(host: RailHost): void {
 }
 
 export function setRailWidth(host: RailHost, width: number): void {
-  host._railWidth = clampRailWidth(width, railViewportWidth());
+  host._railWidth = clampRailWidth(width, host._railBoundsWidth);
   persist(host);
 }
 
@@ -51,7 +46,7 @@ export function handleRailSplitterKey(
   const next = railWidthForKey(
     event.key,
     renderedRailWidth(host),
-    railViewportWidth(),
+    host._railBoundsWidth,
     event.shiftKey,
   );
   if (next === undefined) return;
@@ -67,19 +62,23 @@ export function startRailDrag(host: RailHost, event: PointerEvent): void {
   const handle = event.currentTarget;
   if (event.button !== 0 || !(handle instanceof HTMLElement)) return;
   const shell = handle.closest<HTMLElement>('.sessions-shell');
-  if (!shell) return;
+  // One drag at a time: a second finger on the splitter neither restarts nor ends the first.
+  if (!shell || shell.dataset.railDragging) return;
   event.preventDefault();
+  const { pointerId } = event;
   const startX = event.clientX;
   const startWidth = renderedRailWidth(host);
   let width = startWidth;
-  handle.setPointerCapture(event.pointerId);
+  handle.setPointerCapture(pointerId);
   shell.dataset.railDragging = 'true';
   const move = (moveEvent: PointerEvent) => {
-    width = dragRailWidth(startWidth, moveEvent.clientX - startX, railViewportWidth());
+    if (moveEvent.pointerId !== pointerId) return;
+    width = dragRailWidth(startWidth, moveEvent.clientX - startX, host._railBoundsWidth);
     shell.style.setProperty('--rail-w', `${width}px`);
     handle.setAttribute('aria-valuenow', String(width));
   };
-  const end = () => {
+  const end = (endEvent: PointerEvent) => {
+    if (endEvent.pointerId !== pointerId) return;
     handle.removeEventListener('pointermove', move);
     handle.removeEventListener('pointerup', end);
     handle.removeEventListener('pointercancel', end);

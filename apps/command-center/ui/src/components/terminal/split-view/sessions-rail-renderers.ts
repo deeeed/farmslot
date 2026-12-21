@@ -12,7 +12,6 @@ import {
 import { gateway } from '../../../gateway-client.js';
 import { heldDataIsSaved } from '../../shared/resource-query-controller.js';
 import {
-  encodeWorkerTerminalRef,
   sessionsEmptyMessage,
   type SessionTransportFilter,
   type WorkerPaneFilter,
@@ -270,9 +269,10 @@ function renderControls(
   view: CatalogViewData,
   directory: SessionDirectory,
 ) {
-  const countText = view.isFiltered
-    ? `${view.matchingCount}/${view.totalCount}`
-    : `${view.totalCount}`;
+  // Hidden idle shells are part of the match set; the count reports what the rail shows.
+  const shown = view.matchingCount - directory.hiddenIdleShells;
+  const countText =
+    view.isFiltered || directory.hiddenIdleShells ? `${shown}/${view.totalCount}` : `${shown}`;
   return html`<div class="rail-controls">
     <div class="rail-search-row">
       <input
@@ -367,7 +367,7 @@ function renderSplitter(host: TerminalSplitViewHost) {
     aria-label="Resize sessions rail"
     aria-controls="sessions-rail"
     aria-valuemin=${RAIL_MIN_WIDTH}
-    aria-valuemax=${currentRailMaxWidth()}
+    aria-valuemax=${currentRailMaxWidth(host)}
     aria-valuenow=${renderedRailWidth(host)}
     data-testid="sessions-rail-splitter"
     title="Drag to resize. Double-click or Enter resets; arrow keys step."
@@ -437,7 +437,7 @@ export function renderSessionsRail(host: TerminalSplitViewHost) {
     watchEntries: view.showTmux ? view.visibleWatchEntries : [],
     liveWorkers: view.showTmux ? view.visibleLiveUnwatched : [],
     runs: host._runs,
-    openWorkerRefs: new Set(host._selectedWorkers.map(encodeWorkerTerminalRef)),
+    openWorkers: host._selectedWorkers,
     showIdleShells: host._showIdleShells,
   });
   return html`<aside

@@ -70,6 +70,7 @@ const shellStyles = css`
     overflow: hidden;
   }
   .sessions-rail {
+    box-sizing: border-box;
     width: var(--rail-w, ${RAIL_DEFAULT_WIDTH}px);
     min-width: ${RAIL_MIN_WIDTH}px;
     max-width: calc(100% - ${RAIL_STAGE_MIN_WIDTH}px);
@@ -95,7 +96,8 @@ const shellStyles = css`
     position: relative;
     z-index: 2;
     width: 7px;
-    margin: 0 -3px;
+    /* Zero net layout width: the rail keeps its stored width and the stage its minimum. */
+    margin: 0 -3px 0 -4px;
     cursor: col-resize;
     touch-action: none;
     transition: background 120ms;

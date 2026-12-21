@@ -171,6 +171,7 @@ export function renderTerminalViewContent(host: TerminalViewHost) {
           nativeWorkerAttemptKey(host.nativeWorker),
           html`<native-session-view
             compact
+            ?hideQuickAsks=${host.quietChrome}
             .worker=${host.nativeWorker}
             style="display:flex;flex:1;min-height:0;overflow:hidden"
           ></native-session-view>`,

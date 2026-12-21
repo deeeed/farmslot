@@ -188,6 +188,7 @@ function makeHost(overrides: Partial<TerminalSplitViewHost> = {}): TerminalSplit
     _showClosedNative: false,
     _railWidth: 336,
     _railCollapsed: false,
+    _railBoundsWidth: Number.POSITIVE_INFINITY,
     _showIdleShells: false,
     _foldedDirKeys: new Set<string>(),
     _focusedPane: null,
@@ -381,6 +382,14 @@ test('rail collapse and width persist across reloads, and the splitter keyboard 
   const again = makeHost();
   loadSavedSplitView(again);
   assert.deepEqual([again._railWidth, again._railCollapsed], [352, false]);
+
+  // A narrower Sessions container (side nav open) bounds the rail, its keys and ARIA alike.
+  again._railBoundsWidth = 640;
+  const bounded = renderText(renderSessionsRail(again));
+  assert.match(bounded, /aria-valuenow=280/);
+  assert.match(bounded, /aria-valuemax=280/);
+  handleRailSplitterKey(again, { key: 'End', shiftKey: false, preventDefault: () => {} });
+  assert.equal(again._railWidth, 280, 'End stops where the stage keeps its minimum width');
 });
 
 test('the collapsed rail still surfaces untiled alerts, and state pills filter the open rail', () => {
@@ -816,16 +825,30 @@ test('Hide idle shells starts on, counts what it hides, and reveals them in one 
     state: 'idle' as const,
     attentionReason: 'idle' as const,
   };
+  const pane = (session: string, target: string, overrides: Partial<TmuxWorkerSummary> = {}) =>
+    makeWorker(session, {
+      ref: { nodeId: 'node-a', session, target, window: '0', pane: '0' },
+      status: idleStatus,
+      command: 'zsh',
+      ...overrides,
+    });
   const host = makeHost({
     _workerPaneFilter: 'all',
     _tmuxWorkers: [
-      makeWorker('busy-shell'),
-      makeWorker('idle-shell', { status: idleStatus }),
-      makeWorker('idle-tiled', { status: idleStatus }),
-      makeWorker('idle-starred', { status: idleStatus }),
+      makeWorker('busy-shell', {
+        ref: { nodeId: 'node-a', session: 'busy-shell', target: '%1', window: '0', pane: '0' },
+      }),
+      pane('idle-shell', '%2', { command: '-zsh' }),
+      pane('idle-tiled', '%3'),
+      pane('idle-starred', '%4'),
+      // Idle by status, but not a bare shell: an editor, an unknown process, a run's pane.
+      pane('idle-editor', '%5', { command: 'nvim' }),
+      pane('idle-unknown', '%6', { command: undefined }),
+      pane('idle-run', '%7', { linkedRunId: 'run-x' }),
     ],
+    // Tiled through a linked session that shares the pane: same node and pane target.
     _selectedWorkers: [
-      { nodeId: 'node-a', session: 'idle-tiled', target: '%1', window: '0', pane: '0' },
+      { nodeId: 'node-a', session: 'linked-view', target: '%3', window: '0', pane: '0' },
     ],
   });
   const starred = host._tmuxWorkers[3]!;
@@ -837,13 +860,30 @@ test('Hide idle shells starts on, counts what it hides, and reveals them in one 
   const hidden = renderText(renderSessionsRail(host));
   assert.equal(host._showIdleShells, false, 'Hide idle shells is on by default');
   assert.match(hidden, /Hide idle shells <span class="rail-count">1<\/span>/);
-  assert.deepEqual(rows(hidden).sort(), ['busy-shell', 'idle-starred', 'idle-tiled']);
+  assert.deepEqual(rows(hidden).sort(), [
+    'busy-shell',
+    'idle-editor',
+    'idle-run',
+    'idle-starred',
+    'idle-tiled',
+    'idle-unknown',
+  ]);
   assert.match(hidden, /1 idle\s+shell hidden · Show/);
+  assert.match(hidden, /Sessions · 6\/7/, 'the count reports rows shown, not rows matched');
 
   clickByTestId(renderSessionsRail(host), 'sessions-show-idle-shells')();
   assert.equal(host._showIdleShells, true);
   const shown = renderText(renderSessionsRail(host));
-  assert.deepEqual(rows(shown).sort(), ['busy-shell', 'idle-shell', 'idle-starred', 'idle-tiled']);
+  assert.deepEqual(rows(shown).sort(), [
+    'busy-shell',
+    'idle-editor',
+    'idle-run',
+    'idle-shell',
+    'idle-starred',
+    'idle-tiled',
+    'idle-unknown',
+  ]);
+  assert.match(shown, /Sessions · 7(?!\/)/);
   assert.doesNotMatch(shown, /sessions-show-idle-shells/);
 
   // The toggle is URL state: `panels=sessions-idle-shells` when shown, omitted at the default.

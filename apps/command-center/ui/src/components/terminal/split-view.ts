@@ -109,6 +109,8 @@ export class TerminalSplitView extends LitElement implements TerminalSplitViewHo
   @state() _showClosedNative = false;
   @state() _railWidth = DEFAULT_RAIL_PREFS.width;
   @state() _railCollapsed = DEFAULT_RAIL_PREFS.collapsed;
+  @state() _railBoundsWidth = Number.POSITIVE_INFINITY;
+  private _railBoundsObserver?: ResizeObserver;
   @state() _showIdleShells = false;
   @state() _foldedDirKeys: ReadonlySet<string> = new Set();
   @state() _focusedPane: string | null = null;
@@ -308,6 +310,12 @@ export class TerminalSplitView extends LitElement implements TerminalSplitViewHo
       }
     }, 30_000);
     window.addEventListener('keydown', this._onWindowKeyDown);
+    this._railBoundsObserver = new ResizeObserver(([entry]) => {
+      const width = Math.round(entry?.contentRect.width ?? 0);
+      // 0 while another route hides Sessions: keep the last real bound.
+      if (width > 0 && width !== this._railBoundsWidth) this._railBoundsWidth = width;
+    });
+    this._railBoundsObserver.observe(this);
   }
 
   disconnectedCallback() {
@@ -315,6 +323,8 @@ export class TerminalSplitView extends LitElement implements TerminalSplitViewHo
     window.removeEventListener(SESSIONS_WORKBENCH_PREF_CHANGED, this._onWorkbenchPrefChanged);
     window.removeEventListener('hashchange', this._onHashChange);
     window.removeEventListener('keydown', this._onWindowKeyDown);
+    this._railBoundsObserver?.disconnect();
+    this._railBoundsObserver = undefined;
     clearInterval(this._workerAgeTimer);
     this._workerAgeTimer = undefined;
     clearInterval(this._attentionTimer);

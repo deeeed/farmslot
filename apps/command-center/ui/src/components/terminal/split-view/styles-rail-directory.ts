@@ -23,6 +23,7 @@ const rowStyles = css`
     gap: 2px;
   }
   .dir-row {
+    position: relative;
     display: flex;
     align-items: center;
     flex-wrap: wrap;
@@ -34,6 +35,10 @@ const rowStyles = css`
     transition:
       background 90ms,
       border-color 90ms;
+  }
+  .dir-row[data-session-tint] {
+    background: color-mix(in srgb, var(--session-accent) 10%, transparent);
+    box-shadow: inset 3px 0 0 var(--session-accent);
   }
   .dir-row:hover {
     background: ${cardHover};
@@ -83,18 +88,24 @@ const rowStyles = css`
     color: ${muted};
     font-size: 11px;
   }
+  /* Row actions overlay the row end when it is hovered or holds focus. They stay in the tab
+     order and keep a layout box while transparent, so a row whose main button is disabled
+     still reaches its links by keyboard. */
   .dir-row-actions {
-    display: none;
+    position: absolute;
+    top: 2px;
+    right: 4px;
+    display: inline-flex;
     align-items: center;
     gap: 3px;
+    padding-left: 6px;
+    border-radius: ${unsafeCSS(radii.sm)};
+    background: ${cardHover};
+    opacity: 0;
   }
   .dir-row:hover .dir-row-actions,
   .dir-row:focus-within .dir-row-actions {
-    display: inline-flex;
-  }
-  .dir-row:hover .dir-row-meta,
-  .dir-row:focus-within .dir-row-meta {
-    display: none;
+    opacity: 1;
   }
   .dir-row-cue {
     flex-basis: 100%;
@@ -194,7 +205,9 @@ const rowStyles = css`
   }
   @media (hover: none) {
     .dir-row-actions {
-      display: inline-flex;
+      position: static;
+      background: transparent;
+      opacity: 1;
     }
   }
 `;
@@ -280,8 +293,17 @@ const layoutStyles = css`
     border-width: 0 0 1px;
     border-bottom-color: ${line};
   }
+  .dir-flat .dir-row {
+    flex-wrap: nowrap;
+  }
   .dir-flat .dir-row-main {
     padding: 2px;
+  }
+  /* Flat stays one line per session: the match cue sits inline and truncates. */
+  .dir-flat .dir-row-cue {
+    flex: 0 1 auto;
+    max-width: 45%;
+    padding: 0;
   }
   .dir-flat .dir-kind {
     width: 44px;
