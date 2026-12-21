@@ -1,0 +1,1 @@
+- Deleting, discarding or quarantining a run now waits for writes of its record already in progress. Such a write could finish after the removal and leave a temp file or the deleted record on disk.

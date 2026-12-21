@@ -114,22 +114,25 @@ async function deleteRunBody(id: string): Promise<boolean> {
   }
   removeLiveRun(id);
   publishRunResources(captureRunResources(run), undefined, 'deleted');
-  try {
-    await unlink(path.join(runsDirectory(), `${id}.json`));
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-      console.warn(
-        `[run-store] failed to unlink run ${id} during delete: ${err instanceof Error ? err.message : String(err)}`,
-      );
+  // Behind writes already in flight: one that renames after the unlink would restore the record.
+  await enqueueRunWrite(id, async () => {
+    try {
+      await unlink(path.join(runsDirectory(), `${id}.json`));
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+        console.warn(
+          `[run-store] failed to unlink run ${id} during delete: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
     }
-  }
-  await rm(decisionHistoryFile(path.join(runsDirectory(), `${id}.json`)), { force: true });
-  try {
-    await rm(runSessionArchiveDir(id), { recursive: true, force: true });
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code;
-    if (code !== 'ENOENT') throw err;
-  }
+    await rm(decisionHistoryFile(path.join(runsDirectory(), `${id}.json`)), { force: true });
+    try {
+      await rm(runSessionArchiveDir(id), { recursive: true, force: true });
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code !== 'ENOENT') throw err;
+    }
+  });
   return true;
 }
 

@@ -1,0 +1,1 @@
+- `yarn format` and `yarn format:check` cover every workspace of the repository, not only Command Center, and use the ignore rules CI uses.

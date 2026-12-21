@@ -93,9 +93,7 @@ function main() {
   report.windowDays = args.windowDays;
   report.windowStart = new Date(cutoffMs).toISOString();
   report.runsDir =
-    path.relative(ROOT, args.runsDir) === ''
-      ? '.'
-      : path.relative(ROOT, args.runsDir);
+    path.relative(ROOT, args.runsDir) === '' ? '.' : path.relative(ROOT, args.runsDir);
   const text = `${JSON.stringify(report, null, 2)}\n`;
   if (args.out) fs.writeFileSync(args.out, text);
   else process.stdout.write(text);

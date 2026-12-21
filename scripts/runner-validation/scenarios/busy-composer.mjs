@@ -46,7 +46,12 @@ export async function runScenario({ runnerAdapter, outDir }) {
     for (const testCase of cases) {
       const pane = readFixture(testCase.file);
       const busy = paneShowsBusyComposer(pane);
-      report.fixtures.push({ file: testCase.file, busy, expectBusy: testCase.expectBusy, pass: busy === testCase.expectBusy });
+      report.fixtures.push({
+        file: testCase.file,
+        busy,
+        expectBusy: testCase.expectBusy,
+        pass: busy === testCase.expectBusy,
+      });
     }
     report.pass = report.fixtures.every((entry) => entry.pass);
   } catch (error) {

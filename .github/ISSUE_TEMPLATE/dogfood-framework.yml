@@ -1,6 +1,6 @@
 name: Dogfood / framework issue
 description: Record a Farmslot-on-Farmslot bug or improvement (agent-direct fix path — no run required)
-title: "fix(<area>): <short symptom>"
+title: 'fix(<area>): <short symptom>'
 labels:
   - dogfood
 body:

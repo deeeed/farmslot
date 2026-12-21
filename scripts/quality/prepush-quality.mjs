@@ -12,6 +12,7 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
 import { selectTargets, stepsForTarget } from './lib/path-filters.mjs';
+import { checkPushedFormat } from './lib/pushed-format.mjs';
 
 const repoRoot = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const ZERO_SHA = '0'.repeat(40);
@@ -26,8 +27,8 @@ function git(args) {
   return result.stdout.trim();
 }
 
-function resolveDefaultBase() {
-  for (const candidate of ['@{upstream}', 'origin/main', 'main']) {
+function resolveDefaultBase(candidates = ['@{upstream}', 'origin/main', 'main']) {
+  for (const candidate of candidates) {
     try {
       git(['rev-parse', '--verify', candidate]);
       return candidate;
@@ -40,8 +41,8 @@ function resolveDefaultBase() {
 
 function changedFilesForRange(range) {
   if (!range) return [];
-  const output = git(['diff', '--name-only', range]);
-  return output ? output.split('\n').filter(Boolean) : [];
+  // NUL-separated: git quotes non-ASCII names otherwise, and no such file exists.
+  return git(['diff', '--name-only', '-z', range]).split('\0').filter(Boolean);
 }
 
 function rangeForPush(localSha, remoteSha) {
@@ -90,6 +91,16 @@ if (ranges.length === 0) {
   process.exit(0);
 }
 
+// As in PR CI: the pushed commits rather than the working tree, and every file the branch
+// changed from main rather than this push alone, which may change no file at all.
+process.stdout.write('\n[prepush] changed-file format check\n');
+for (const range of ranges) {
+  const sha = range.split('..')[1];
+  const base = git(['merge-base', resolveDefaultBase(['origin/main', 'main']), sha]);
+  const status = checkPushedFormat(repoRoot, sha, changedFilesForRange(`${base}..${sha}`));
+  if (status !== 0) process.exit(status);
+}
+
 const changedFiles = [...new Set(ranges.flatMap((range) => changedFilesForRange(range)))];
 if (changedFiles.length === 0) {
   console.log('farmslot pre-push: no changed files in push range; skipping quality gate.');
@@ -104,7 +115,7 @@ console.log(
 );
 console.log(`  targets: ${activeTargets.join(', ') || '(none)'}`);
 if (!full) {
-  console.log('  fast lane: repo-wide format/lint deferred to pre-commit + CI');
+  console.log('  fast lane: Prettier on changed files; repo-wide lint deferred to pre-commit + CI');
 }
 if (skippedTargets.length > 0) {
   console.log(

@@ -53,7 +53,8 @@ export async function runScenario({ runnerAdapter, timeoutMs, keepSession, outDi
     report.paneTail = completion.pane.split('\n').slice(-20).join('\n');
     const newRows = pollHookRows(logPath, beforeCount, ['UserPromptSubmit', 'Stop'], 90000);
     report.ordering = turnBoundaryOrdered(newRows);
-    report.pass = report.ordering.pass && (completion.sawMarker || completion.sawStop || report.ordering.pass);
+    report.pass =
+      report.ordering.pass && (completion.sawMarker || completion.sawStop || report.ordering.pass);
   } catch (error) {
     report.error = error?.message || String(error);
     report.paneTail = paneId ? capturePane(paneId, 80) : report.paneTail;

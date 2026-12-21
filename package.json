@@ -16,8 +16,8 @@
   ],
   "scripts": {
     "dev": "yarn --cwd apps/command-center farmdev",
-    "format": "yarn --cwd apps/command-center format",
-    "format:check": "yarn --cwd apps/command-center format:check",
+    "format": "node scripts/quality/format.mjs --write",
+    "format:check": "node scripts/quality/format.mjs --check",
     "lint": "node scripts/quality/check-eslint-ratchet.mjs --strict-stale",
     "lint:fix": "node scripts/quality/check-eslint-ratchet.mjs --fix --strict-stale",
     "typecheck": "node scripts/quality/run-typecheck.mjs",

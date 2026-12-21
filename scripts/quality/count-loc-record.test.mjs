@@ -1,11 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import {
-  HISTORY_PATH,
-  locSnapshotMetricsMatch,
-  shouldCount,
-} from './count-loc.mjs';
+import { HISTORY_PATH, locSnapshotMetricsMatch, shouldCount } from './count-loc.mjs';
 
 const baseSnapshot = {
   commit: 'aaa1111',
