@@ -197,12 +197,23 @@ export async function discardUndurableRun(id: string): Promise<void> {
   });
 }
 
-export async function quarantineLeakedRun(run: Run): Promise<void> {
+/**
+ * Move a leaked run's record out of the live store. `stillLeaked` is asked again once the writes
+ * queued before it have landed; returns false when the run no longer qualifies or is gone.
+ */
+export async function quarantineLeakedRun(
+  run: Run,
+  stillLeaked: (run: Run) => boolean = () => true,
+): Promise<boolean> {
   const filePath = path.join(runsDirectory(), `${run.id}.json`);
+  let quarantined = false;
   await enqueueRunWrite(run.id, async () => {
+    if (runs.get(run.id) !== run || !stillLeaked(run)) return;
     await quarantineRunFile(run.id, filePath, run);
     // Writes queued behind this one see the run gone and leave its record in quarantine.
     removeLiveRun(run.id);
+    quarantined = true;
   });
-  publishRunResources(captureRunResources(run), undefined, 'deleted');
+  if (quarantined) publishRunResources(captureRunResources(run), undefined, 'deleted');
+  return quarantined;
 }

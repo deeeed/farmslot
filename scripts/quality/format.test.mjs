@@ -28,11 +28,11 @@ function checkout(t) {
   // A git hook's repository location would send the fixture's commits to the real checkout.
   const env = { ...process.env };
   for (const key of GIT_LOCATION_ENV) delete env[key];
-  const run = (command, args) =>
+  const run = (command, args, input = '') =>
     spawnSync(command, args, {
       cwd: root,
       encoding: 'utf8',
-      input: '',
+      input,
       timeout: 60_000,
       env,
     });
@@ -40,6 +40,7 @@ function checkout(t) {
     const identity = ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false'];
     const result = run('git', [...identity, '-c', 'core.hooksPath=/dev/null', ...args]);
     assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
   };
   const write = (file, content) => {
     mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
@@ -64,11 +65,11 @@ function checkout(t) {
   git('commit', '-qm', 'base');
   git('checkout', '-qb', 'change');
   /** The command a package.json script holds, run by the shell as yarn runs it. */
-  const script = (workspace, name) => {
+  const script = (workspace, name, input) => {
     const { scripts } = JSON.parse(
       readFileSync(path.join(root, workspace, 'package.json'), 'utf8'),
     );
-    return run('sh', ['-c', `cd "${workspace}" && ${scripts[name]}`]);
+    return run('sh', ['-c', `cd "${workspace}" && ${scripts[name]}`], input);
   };
   return { root, git, write, script };
 }
@@ -123,4 +124,25 @@ test('prepush:quality stops at an unformatted committed file in any workspace', 
   // The next gate is reached; the fixture is not a full checkout, so that one may fail.
   assert.match(passed.stdout, /1 file\(s\) passed prettier --check/);
   assert.match(passed.stdout, /workspace structure/);
+});
+
+test('prepush:quality checks files an earlier push of the branch changed, with their configuration', (t) => {
+  const { git, write, script } = checkout(t);
+  write('packages/quoted/package.json', '{ "name": "quoted", "prettier": { "semi": false } }\n');
+  git('add', '-A');
+  git('commit', '-qm', 'configure');
+  git('branch', '-f', 'main');
+  write('packages/quoted/index.ts', 'export const value = 1\n');
+  write(NODE_FILE, UNFORMATTED);
+  git('add', '-A');
+  git('commit', '-qm', 'first push');
+  const pushed = git('rev-parse', 'HEAD');
+  write('docs/note.md', 'Note\n');
+  git('add', '-A');
+  git('commit', '-qm', 'second push');
+  const line = `refs/heads/change ${git('rev-parse', 'HEAD')} refs/heads/change ${pushed}\n`;
+  const failed = script('.', 'prepush:quality', line);
+  assert.equal(failed.status, 1, failed.stdout + failed.stderr);
+  assert.match(failed.stderr, /services\/node\/src\/changed\.ts/);
+  assert.doesNotMatch(failed.stderr, /packages\/quoted/);
 });

@@ -5,7 +5,8 @@ import path from 'node:path';
 
 import { formatCheckCommand } from '../format.mjs';
 
-const PRETTIER_CONFIG = /(^|\/)(\.prettierrc[^/]*|\.prettierignore|\.editorconfig)$/;
+const PRETTIER_CONFIG =
+  /(^|\/)(\.prettierrc[^/]*|prettier\.config\.[^/]+|package\.(json|yaml)|\.prettierignore|\.editorconfig)$/;
 
 /**
  * Checks `files` as commit `sha` holds them, with that commit's Prettier configuration, in a

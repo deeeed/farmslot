@@ -27,8 +27,8 @@ function git(args) {
   return result.stdout.trim();
 }
 
-function resolveDefaultBase() {
-  for (const candidate of ['@{upstream}', 'origin/main', 'main']) {
+function resolveDefaultBase(candidates = ['@{upstream}', 'origin/main', 'main']) {
+  for (const candidate of candidates) {
     try {
       git(['rev-parse', '--verify', candidate]);
       return candidate;
@@ -114,10 +114,13 @@ if (skippedTargets.length > 0) {
 }
 console.log('  skip entirely with: FARMSLOT_SKIP_PREPUSH=1 git push --no-verify');
 
-// CI checks the pushed commits, so an uncommitted fix in the working tree must not pass here.
+// As in PR CI: the pushed commits rather than the working tree, and every file the branch
+// changed from main rather than this push alone.
 process.stdout.write('\n[prepush] changed-file format check\n');
 for (const range of ranges) {
-  const status = checkPushedFormat(repoRoot, range.split('..')[1], changedFilesForRange(range));
+  const sha = range.split('..')[1];
+  const base = git(['merge-base', resolveDefaultBase(['origin/main', 'main']), sha]);
+  const status = checkPushedFormat(repoRoot, sha, changedFilesForRange(`${base}..${sha}`));
   if (status !== 0) process.exit(status);
 }
 

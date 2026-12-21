@@ -130,8 +130,7 @@ export async function cleanupRuns(
   // so archiving them would only move noisy data elsewhere.
   for (const [id, run] of runs) {
     if (!isRunStoreLeak(run)) continue;
-    syntheticRunsDeleted.push(id);
-    if (!dryRun) await quarantineLeakedRun(run);
+    if (dryRun || (await quarantineLeakedRun(run, isRunStoreLeak))) syntheticRunsDeleted.push(id);
   }
 
   // Snapshot ownership before archiving evicts failed/cancelled runs from the
