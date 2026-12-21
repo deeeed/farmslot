@@ -71,7 +71,6 @@ mock.module('react-native-safe-area-context', {
   namedExports: { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
 });
 mock.module('../components/ConnectionBanner', { namedExports: { ConnectionBanner: Stub } });
-mock.module('../components/FilterBar', { namedExports: { FilterBar: Stub } });
 mock.module('../hooks/useAppUpdates', {
   namedExports: {
     useAppUpdates: () => ({ status: mockUpdateStatus }),

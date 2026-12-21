@@ -4,6 +4,11 @@ import test, { mock } from 'node:test';
 import React, { type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
+import {
+  collapsibleHeaderScrollStub,
+  collapsibleHeaderStub,
+} from '../../components/collapsible-header.fixtures';
+
 import type { AnalyticsScreenModel } from './use-analytics-controller';
 
 const box = ({ children, testID }: { children?: ReactNode; testID?: string }) =>
@@ -20,6 +25,14 @@ mock.module('react-native', {
     Text: box,
     View: box,
   },
+});
+mock.module('react-native-reanimated', { defaultExport: { ScrollView: box } });
+mock.module('../../components/CollapsibleHeader', { namedExports: collapsibleHeaderStub(box) });
+mock.module('../../components/use-collapsible-header-scroll', {
+  namedExports: collapsibleHeaderScrollStub(),
+});
+mock.module('../../components/FallbackHeaderBack', {
+  namedExports: { FallbackHeaderBack: marker('back') },
 });
 mock.module('../../components/ResourceReadStatus', {
   namedExports: { ResourceReadStatus: marker('read-status') },
@@ -99,6 +112,9 @@ test('a saved empty result still reports that its refresh failed', async () => {
   });
   assert.match(markup, /analytics-empty/);
   assert.match(markup, /read-status/);
+  // The collapsible header bar leads, and the large title sits above the controls it scrolls with.
+  assert.ok(markup.indexOf('collapsible-header-bar') < markup.indexOf('companion-large-title'));
+  assert.ok(markup.indexOf('companion-large-title') < markup.indexOf('data-testid="controls"'));
 });
 
 test('a read with nothing to show reports its error once, with a retry', async () => {

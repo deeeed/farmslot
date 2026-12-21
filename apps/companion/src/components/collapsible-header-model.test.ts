@@ -7,11 +7,15 @@ import {
   COMPACT_TITLE_REVEAL_END,
   COMPACT_TITLE_REVEAL_START,
   computeHeaderCollapseProgress,
+  computeSubBarHiddenProgress,
   computeSubBarOffsetDelta,
+  computeSubBarTranslateY,
   DEFAULT_COLLAPSE_DISTANCE,
+  isSubBarLockedOpen,
   LARGE_TITLE_FADE_END,
   LARGE_TITLE_FADE_START,
   resolveFilterPillLabel,
+  resolveSubBarSnapTarget,
   SUB_BAR_TOP_RESET_THRESHOLD,
 } from './collapsible-header-model';
 
@@ -139,4 +143,87 @@ test('resolveFilterPillLabel formats inactive, standard active, and compact acti
   assert.equal(resolveFilterPillLabel(3), '3 active');
   assert.equal(resolveFilterPillLabel(3, { compact: true }), '3');
   assert.equal(resolveFilterPillLabel(0, { compact: true }), 'Edit filters');
+});
+
+test('the sub-bar only starts hiding once the large title above it has scrolled away', () => {
+  const base = { currentOffset: 0, subBarHeight: 48, scrollOrigin: 40 };
+  // Still within the title: the sub-bar rides along fully open.
+  assert.equal(computeSubBarOffsetDelta({ ...base, prevScrollY: 0, nextScrollY: 30 }), 0);
+  assert.equal(computeSubBarOffsetDelta({ ...base, prevScrollY: 30, nextScrollY: 44 }), 0);
+  // Past the title: only the distance beyond it counts.
+  assert.equal(computeSubBarOffsetDelta({ ...base, prevScrollY: 30, nextScrollY: 60 }), 20);
+  assert.equal(
+    computeSubBarOffsetDelta({ ...base, currentOffset: 20, prevScrollY: 60, nextScrollY: 200 }),
+    48,
+  );
+  // Scrolling back into the title resets it open.
+  assert.equal(
+    computeSubBarOffsetDelta({ ...base, currentOffset: 48, prevScrollY: 60, nextScrollY: 40 }),
+    0,
+  );
+});
+
+test('a locked sub-bar (search focused or non-empty) never hides', () => {
+  assert.equal(
+    computeSubBarOffsetDelta({
+      currentOffset: 30,
+      prevScrollY: 100,
+      nextScrollY: 400,
+      subBarHeight: 48,
+      locked: true,
+    }),
+    0,
+  );
+  assert.equal(
+    resolveSubBarSnapTarget({
+      offset: 40,
+      subBarHeight: 48,
+      scrollY: 400,
+      scrollOrigin: 40,
+      locked: true,
+    }),
+    0,
+  );
+  assert.equal(isSubBarLockedOpen({ searchQuery: '', searchFocused: false }), false);
+  assert.equal(isSubBarLockedOpen({ searchQuery: '   ', searchFocused: false }), false);
+  assert.equal(isSubBarLockedOpen({ searchQuery: 'pr:12', searchFocused: false }), true);
+  assert.equal(isSubBarLockedOpen({ searchQuery: undefined, searchFocused: true }), true);
+});
+
+test('a drag that stops mid-reveal snaps the sub-bar fully open or fully hidden', () => {
+  const at = (offset: number, scrollY = 400) =>
+    resolveSubBarSnapTarget({ offset, subBarHeight: 48, scrollY, scrollOrigin: 40 });
+  // Every resting offset maps to one of the two ends, never in between.
+  for (let offset = 0; offset <= 48; offset += 1) {
+    assert.ok([0, 48].includes(at(offset)), `offset ${offset} rests at an end`);
+  }
+  assert.equal(at(0), 0);
+  assert.equal(at(24), 0);
+  assert.equal(at(25), 48);
+  assert.equal(at(48), 48);
+  assert.equal(at(Number.NaN), 0);
+  // Within its own resting slot, hiding would uncover the blank spacer: it opens instead.
+  assert.equal(at(40, 70), 0);
+  assert.equal(at(40, 88), 48);
+  assert.equal(
+    resolveSubBarSnapTarget({ offset: 30, subBarHeight: 0, scrollY: 400, scrollOrigin: 0 }),
+    0,
+  );
+});
+
+test('the overlay sub-bar sits below the large title, then pins and slides away by its offset', () => {
+  const at = (scrollY: number, offset = 0) =>
+    computeSubBarTranslateY({ scrollY, titleHeight: 40, offset, subBarHeight: 48 });
+  assert.equal(at(0), 40);
+  assert.equal(at(25), 15);
+  assert.equal(at(40), 0);
+  assert.equal(at(300), 0);
+  assert.equal(at(300, 48), -48);
+  assert.equal(at(300, 90), -48);
+  // An iOS pull-down bounce carries it down with the title.
+  assert.equal(at(-20), 60);
+  assert.equal(computeSubBarHiddenProgress(0, 48), 0);
+  assert.equal(computeSubBarHiddenProgress(24, 48), 0.5);
+  assert.equal(computeSubBarHiddenProgress(60, 48), 1);
+  assert.equal(computeSubBarHiddenProgress(20, 0), 0);
 });

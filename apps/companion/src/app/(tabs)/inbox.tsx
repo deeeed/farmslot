@@ -1,6 +1,5 @@
-import type { FlashListRef } from '@shopify/flash-list';
 import { useRouter } from 'expo-router';
-import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useDeferredValue, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useShallow } from 'zustand/react/shallow';
@@ -13,7 +12,6 @@ import {
   CollapsibleLargeTitle,
   CollapsibleSubBar,
   createAnimatedFlashList,
-  useCollapsibleHeaderScroll,
 } from '../../components/CollapsibleHeader';
 import { FilterEmptyState } from '../../components/FilterEmptyState';
 import { HeaderFilterButton } from '../../components/HeaderFilterButton';
@@ -27,6 +25,7 @@ import {
   selectInboxSlotFilterSignatures,
   useInboxListData,
 } from '../../features/inbox/use-inbox-list-data';
+import { useInboxScroll } from '../../features/inbox/use-inbox-scroll';
 import { useResourceQuery } from '../../hooks/useResourceQuery';
 import { DECISION_EVIDENCE_RECIPE_RUN_PARAM } from '../../lib/artifact-url';
 import { buildDecisionCardViewModel } from '../../lib/decision-card-model';
@@ -227,32 +226,18 @@ function InboxScreen() {
   });
 
   const showSearchBar = scopedDecisions.length > 0 || hasSearchQuery;
-  const listRef = useRef<FlashListRef<PendingDecision>>(null);
-  const [measuredSubBarHeight, setMeasuredSubBarHeight] = useState(52);
   const {
-    scrollY,
-    subBarOffset,
-    contentHeight,
-    viewportHeight,
-    scrollHandler,
-    onContentSizeChange,
-    onLayout,
-    reset,
-  } = useCollapsibleHeaderScroll({
-    subBarHeight: showSearchBar && filteredDecisions.length > 0 ? measuredSubBarHeight : 0,
-  });
-
-  useEffect(() => {
-    if (filteredDecisions.length === 0) reset();
-  }, [filteredDecisions.length, reset]);
-
-  const scrollToTop = useCallback(() => {
-    listRef.current?.scrollToOffset({ offset: 0, animated: true });
-  }, []);
-
-  const scrollToBottom = useCallback(() => {
-    listRef.current?.scrollToEnd({ animated: true });
-  }, []);
+    collapsibleScroll,
+    listRef,
+    measuredSubBarHeight,
+    scrollToBottom,
+    scrollToTop,
+    setMeasuredSubBarHeight,
+    subBarOverlay,
+  } = useInboxScroll({ searchQuery, showSearchBar, rowCount: filteredDecisions.length });
+  const { scrollY, contentHeight, viewportHeight, scrollHandler, onContentSizeChange, onLayout } =
+    collapsibleScroll;
+  const { onTitleLayout } = collapsibleScroll;
 
   const renderDecision = useCallback(
     ({ item }: { item: PendingDecision }) => <DecisionCard decision={item} />,
@@ -262,17 +247,16 @@ function InboxScreen() {
   const listHeader = useMemo(
     () => (
       <View>
-        {showSearchBar && filteredDecisions.length > 0 ? (
-          <View style={{ height: measuredSubBarHeight }} />
-        ) : null}
         <CollapsibleLargeTitle
           title="Inbox"
           subtitle={`${filteredDecisions.length} pending decision${filteredDecisions.length === 1 ? '' : 's'}`}
           scrollY={scrollY}
+          onLayout={onTitleLayout}
         />
+        {subBarOverlay ? <View style={{ height: measuredSubBarHeight }} /> : null}
       </View>
     ),
-    [filteredDecisions.length, measuredSubBarHeight, scrollY, showSearchBar],
+    [filteredDecisions.length, measuredSubBarHeight, onTitleLayout, scrollY, subBarOverlay],
   );
 
   return (
@@ -283,13 +267,15 @@ function InboxScreen() {
         alwaysShowTitle={filteredDecisions.length === 0}
         rightSlot={<HeaderFilterButton />}
         onPressTitle={filteredDecisions.length > 0 ? scrollToTop : undefined}
+        searchTrigger={subBarOverlay ? collapsibleScroll.searchTrigger : undefined}
       />
       <ResourceReadStatus observation={observation} label="decisions" collapseWhenIdle />
+      {/* Outside the list viewport so the overlay sub-bar lines up with the list's own spacer. */}
+      <InboxWaitingSessions focused={focused} />
       <View style={styles.listViewport}>
-        <InboxWaitingSessions focused={focused} />
         {showSearchBar ? (
           <CollapsibleSubBar
-            subBarOffset={subBarOffset}
+            scroll={collapsibleScroll}
             maxHeight={measuredSubBarHeight}
             onMeasuredHeight={setMeasuredSubBarHeight}
             overlay={filteredDecisions.length > 0}
@@ -300,6 +286,7 @@ function InboxScreen() {
                 value={searchQuery}
                 onChangeText={setSearchQuery}
                 placeholder="Search decisions, tickets, slots, runs…"
+                search={collapsibleScroll.search}
               />
             </View>
           </CollapsibleSubBar>

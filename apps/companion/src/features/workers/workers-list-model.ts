@@ -15,10 +15,14 @@ import {
 } from '@farmslot/protocol';
 
 import type { SegmentedControlOption } from '../../components/ui/segmented-control-model';
-import type { SessionStatusTone, WorkerPaneFilter } from '../../lib/sessions-screen';
+import type {
+  CopilotCardModel,
+  SessionStatusTone,
+  WorkerPaneFilter,
+} from '../../lib/sessions-screen';
 import { tmuxWorkerIsShell, tmuxWorkerSessionKey, tmuxWorkerTitle } from '../../lib/tmux-workers';
 import type { SessionListItem } from '../../lib/workbench-sessions';
-import type { WatchlistStatusTone } from '../../store/watchlist-model';
+import type { ResolvedWatchlistItem, WatchlistStatusTone } from '../../store/watchlist-model';
 
 export const DEFAULT_HIDE_IDLE_SHELLS = true;
 export const SESSIONS_FOLDS_FIELD = viewToggleMapField('folds');
@@ -341,4 +345,118 @@ export function sessionItemKeyExtractor(item: SessionListItem, index: number): s
     return `worker:${item.worker.ref.nodeId}:${item.worker.ref.target}:${index}`;
   }
   return item.type;
+}
+
+/** Qualifiers that name a state or kind rather than text a watched card shows. */
+const WATCH_SEARCH_IGNORED_KEYS = new Set(['state', 'kind', 'lease']);
+
+/**
+ * Lowercased search terms for the Watchlist and Co-Pilot cards. `key:value` qualifiers match on
+ * their value; state, kind and lease qualifiers say nothing about a watched card's text.
+ */
+export function watchSearchTerms(query: string): string[] {
+  const terms: string[] = [];
+  for (const raw of query.trim().toLowerCase().split(/\s+/)) {
+    if (!raw) continue;
+    const colon = raw.indexOf(':');
+    if (colon <= 0) {
+      terms.push(raw);
+      continue;
+    }
+    if (WATCH_SEARCH_IGNORED_KEYS.has(raw.slice(0, colon))) continue;
+    const value = raw.slice(colon + 1).replace(/^#/, '');
+    if (value) terms.push(value);
+  }
+  return terms;
+}
+
+function matchesWatchTerms(
+  fields: readonly (string | number | undefined)[],
+  terms: readonly string[],
+): boolean {
+  if (terms.length === 0) return true;
+  const haystack = fields
+    .filter((field) => field !== undefined && field !== '')
+    .join(' ')
+    .toLowerCase();
+  return terms.every((term) => haystack.includes(term));
+}
+
+export function orchestratorWatchMatchesSearch(
+  entry: ResolvedWatchlistItem,
+  terms: readonly string[],
+): boolean {
+  return matchesWatchTerms(
+    [entry.title, entry.subtitle, entry.statusLabel, entry.item.id, entry.item.kind],
+    terms,
+  );
+}
+
+export function tmuxWatchEntryMatchesSearch(
+  entry: TmuxWorkerWatchEntry,
+  terms: readonly string[],
+): boolean {
+  const { item, worker } = entry;
+  return matchesWatchTerms(
+    [
+      item.title,
+      item.cwd,
+      item.command,
+      item.branch,
+      item.target,
+      item.nodeId,
+      item.linkedSlotId,
+      item.linkedRunId,
+      item.linkedFamilyId,
+      item.statusLabel,
+      worker?.title,
+      worker?.cwd,
+      worker?.command,
+    ],
+    terms,
+  );
+}
+
+export function copilotCardMatchesSearch(
+  card: CopilotCardModel,
+  terms: readonly string[],
+): boolean {
+  return matchesWatchTerms(
+    ['copilot co-pilot', card.title, card.statusLine, card.modelLine, card.statusLabel],
+    terms,
+  );
+}
+
+/**
+ * Narrows the pinned Co-Pilot card and both Watchlist sources to the session search, so a query
+ * shows only matching cards and the Watchlist header drops out when none match.
+ */
+export function filterWatchSectionBySearch(params: {
+  query: string;
+  copilotCard: CopilotCardModel | undefined;
+  orchestratorWatchItems: readonly ResolvedWatchlistItem[];
+  watchEntries: readonly TmuxWorkerWatchEntry[];
+}): {
+  copilotCard: CopilotCardModel | undefined;
+  orchestratorWatchItems: readonly ResolvedWatchlistItem[];
+  watchEntries: readonly TmuxWorkerWatchEntry[];
+} {
+  const terms = watchSearchTerms(params.query);
+  if (terms.length === 0) {
+    return {
+      copilotCard: params.copilotCard,
+      orchestratorWatchItems: params.orchestratorWatchItems,
+      watchEntries: params.watchEntries,
+    };
+  }
+  return {
+    copilotCard:
+      params.copilotCard && copilotCardMatchesSearch(params.copilotCard, terms)
+        ? params.copilotCard
+        : undefined,
+    orchestratorWatchItems: params.orchestratorWatchItems.filter((entry) =>
+      orchestratorWatchMatchesSearch(entry, terms),
+    ),
+    watchEntries: params.watchEntries.filter((entry) => tmuxWatchEntryMatchesSearch(entry, terms)),
+  };
 }

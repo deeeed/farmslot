@@ -8,12 +8,12 @@ import {
   CollapsibleLargeTitle,
   CollapsibleSubBar,
   createAnimatedFlashList,
-  useCollapsibleHeaderScroll,
 } from '../../../components/CollapsibleHeader';
 import { FallbackHeaderBack } from '../../../components/FallbackHeaderBack';
 import { FilterEmptyState } from '../../../components/FilterEmptyState';
 import { HeaderFilterButton } from '../../../components/HeaderFilterButton';
 import { ScrollJumpControls } from '../../../components/ScrollJumpControls';
+import { useCollapsibleHeaderScroll } from '../../../components/use-collapsible-header-scroll';
 import { colors } from '../../../lib/theme';
 import { type DeviceListItem, deviceListItemKey } from '../device-list-model';
 import { deviceListStyles as styles, LIST_BOTTOM_CLEARANCE } from '../styles/device-list-styles';
@@ -75,8 +75,11 @@ export function DeviceList({ screen }: { screen: DevicesScreenModel }) {
   const insets = useSafeAreaInsets();
   const listRef = useRef<FlashListRef<DeviceListItem>>(null);
   const [barHeight, setBarHeight] = useState(112);
-  const scroll = useCollapsibleHeaderScroll({ subBarHeight: barHeight });
-  const { scrollY, reset } = scroll;
+  const scroll = useCollapsibleHeaderScroll({
+    subBarHeight: barHeight,
+    searchQuery: filters.query,
+  });
+  const { onTitleLayout, scrollY, reset } = scroll;
   const renderItem = useDeviceRow(screen);
 
   // Other filters are other lists: start each at its top, with the bar in view.
@@ -89,7 +92,6 @@ export function DeviceList({ screen }: { screen: DevicesScreenModel }) {
   const header = useMemo(
     () => (
       <View>
-        <View style={{ height: barHeight }} />
         <CollapsibleLargeTitle
           title="Devices"
           subtitle={
@@ -97,10 +99,12 @@ export function DeviceList({ screen }: { screen: DevicesScreenModel }) {
           }
           scrollY={scrollY}
           style={styles.largeTitle}
+          onLayout={onTitleLayout}
         />
+        <View style={{ height: barHeight }} />
       </View>
     ),
-    [barHeight, scrollY, running, physical, total],
+    [barHeight, onTitleLayout, scrollY, running, physical, total],
   );
   const scrollToTop = useCallback(
     () => listRef.current?.scrollToOffset({ offset: 0, animated: true }),
@@ -115,15 +119,12 @@ export function DeviceList({ screen }: { screen: DevicesScreenModel }) {
         leftSlot={<FallbackHeaderBack fallbackHref="/(tabs)/advanced" />}
         rightSlot={<HeaderFilterButton compact />}
         onPressTitle={scrollToTop}
+        searchTrigger={scroll.searchTrigger}
       />
       <DevicesReadStatus screen={screen} />
       <View style={styles.viewport}>
-        <CollapsibleSubBar
-          subBarOffset={scroll.subBarOffset}
-          maxHeight={barHeight}
-          onMeasuredHeight={setBarHeight}
-        >
-          <DeviceFilterBar model={screen.list} />
+        <CollapsibleSubBar scroll={scroll} maxHeight={barHeight} onMeasuredHeight={setBarHeight}>
+          <DeviceFilterBar model={screen.list} search={scroll.search} />
         </CollapsibleSubBar>
         <AnimatedDeviceList
           ref={listRef}

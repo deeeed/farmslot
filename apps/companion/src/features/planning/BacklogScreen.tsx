@@ -1,17 +1,19 @@
 import { Ionicons } from '@expo/vector-icons';
 import React, { useCallback, useMemo, useRef } from 'react';
 import { ActivityIndicator, type FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
-import Animated from 'react-native-reanimated';
+import Animated, { type SharedValue } from 'react-native-reanimated';
 
 import type { BacklogItem, BacklogStatus } from '@farmslot/protocol';
 
+import { CollapsibleHeaderBar, CollapsibleLargeTitle } from '../../components/CollapsibleHeader';
+import { HeaderFilterButton } from '../../components/HeaderFilterButton';
 import { ResourceReadStatus } from '../../components/ResourceReadStatus';
-import { ScrollJumpControls, useScrollJumpTracking } from '../../components/ScrollJumpControls';
+import { ScrollJumpControls } from '../../components/ScrollJumpControls';
+import { useCollapsibleHeaderScroll } from '../../components/use-collapsible-header-scroll';
 import {
   isBacklogReadyTouchProofEnabled,
   recordBacklogReadyTouch,
 } from '../../farmslot/backlog-ready-touch-proof';
-import { triggerSelectionHaptic } from '../../lib/haptics';
 import { colors, floatingCopilotGutter, fonts, radii, spacing } from '../../lib/theme';
 
 import type { useBacklogController } from './use-backlog-controller';
@@ -24,7 +26,7 @@ export default function BacklogScreen({
   const { state, actions } = screen;
   const listRef = useRef<FlatList<BacklogItem>>(null);
   const { scrollY, contentHeight, viewportHeight, scrollHandler, onContentSizeChange, onLayout } =
-    useScrollJumpTracking();
+    useCollapsibleHeaderScroll();
 
   const scrollToTop = useCallback(() => {
     listRef.current?.scrollToOffset({ offset: 0, animated: true });
@@ -33,11 +35,6 @@ export default function BacklogScreen({
   const scrollToBottom = useCallback(() => {
     listRef.current?.scrollToEnd({ animated: true });
   }, []);
-
-  const handlePressToolbarTitle = useCallback(() => {
-    triggerSelectionHaptic();
-    scrollToTop();
-  }, [scrollToTop]);
 
   const listContentStyle = useMemo(
     () => [styles.list, { paddingBottom: state.bottomPadding }],
@@ -67,38 +64,24 @@ export default function BacklogScreen({
 
   return (
     <View style={styles.container} testID="companion-screen-backlog">
-      <View style={styles.toolbar}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Scroll Backlog to top"
-          onPress={handlePressToolbarTitle}
-        >
-          <Text style={styles.title}>Backlog</Text>
-          <Text style={styles.count}>{state.visibleItems.length} active items</Text>
-        </Pressable>
-        <Pressable style={styles.createButton} disabled={!state.ready} onPress={actions.openCreate}>
-          <Ionicons name="add" size={18} color={colors.bgBase} />
-          <Text style={styles.createText}>New</Text>
-        </Pressable>
-      </View>
-      <View style={styles.planningLinks}>
-        <Pressable
-          testID="companion-backlog-work-graphs"
-          accessibilityRole="button"
-          style={styles.secondaryButton}
-          onPress={actions.openWorkGraphs}
-        >
-          <Text style={styles.secondaryText}>Plans</Text>
-        </Pressable>
-        <Pressable
-          testID="companion-backlog-dispatch-queue"
-          accessibilityRole="button"
-          style={styles.secondaryButton}
-          onPress={actions.openQueue}
-        >
-          <Text style={styles.secondaryText}>Dispatch queue</Text>
-        </Pressable>
-      </View>
+      <CollapsibleHeaderBar
+        title="Backlog"
+        scrollY={scrollY}
+        onPressTitle={scrollToTop}
+        rightSlot={
+          <>
+            <HeaderFilterButton compact />
+            <Pressable
+              style={styles.createButton}
+              disabled={!state.ready}
+              onPress={actions.openCreate}
+            >
+              <Ionicons name="add" size={18} color={colors.bgBase} />
+              <Text style={styles.createText}>New</Text>
+            </Pressable>
+          </>
+        }
+      />
       <ResourceReadStatus
         observation={state.observation}
         label="backlog"
@@ -115,6 +98,14 @@ export default function BacklogScreen({
         onLayout={onLayout}
         scrollEventThrottle={16}
         contentContainerStyle={listContentStyle}
+        ListHeaderComponent={
+          <BacklogListHeader
+            count={state.visibleItems.length}
+            scrollY={scrollY}
+            onOpenWorkGraphs={actions.openWorkGraphs}
+            onOpenQueue={actions.openQueue}
+          />
+        }
         ListEmptyComponent={
           state.loading ? (
             <ActivityIndicator color={colors.accent} />
@@ -132,6 +123,42 @@ export default function BacklogScreen({
         onScrollToBottom={scrollToBottom}
         hasTabBar
       />
+    </View>
+  );
+}
+
+function BacklogListHeader({
+  count,
+  scrollY,
+  onOpenWorkGraphs,
+  onOpenQueue,
+}: {
+  count: number;
+  scrollY: SharedValue<number>;
+  onOpenWorkGraphs: () => void;
+  onOpenQueue: () => void;
+}) {
+  return (
+    <View>
+      <CollapsibleLargeTitle title="Backlog" subtitle={`${count} active items`} scrollY={scrollY} />
+      <View style={styles.planningLinks}>
+        <Pressable
+          testID="companion-backlog-work-graphs"
+          accessibilityRole="button"
+          style={styles.secondaryButton}
+          onPress={onOpenWorkGraphs}
+        >
+          <Text style={styles.secondaryText}>Plans</Text>
+        </Pressable>
+        <Pressable
+          testID="companion-backlog-dispatch-queue"
+          accessibilityRole="button"
+          style={styles.secondaryButton}
+          onPress={onOpenQueue}
+        >
+          <Text style={styles.secondaryText}>Dispatch queue</Text>
+        </Pressable>
+      </View>
     </View>
   );
 }
@@ -246,22 +273,11 @@ function statusColor(status: BacklogStatus): string {
 
 const styles = StyleSheet.create({
   container: { backgroundColor: colors.bgBase, flex: 1 },
-  toolbar: {
-    alignItems: 'center',
-    borderBottomColor: colors.bgCard,
-    borderBottomWidth: 1,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    padding: spacing.lg,
-  },
-  title: { color: colors.textPrimary, fontSize: fonts.sizeXl, fontWeight: '900' },
   planningLinks: {
     flexDirection: 'row',
     gap: spacing.md,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
+    paddingBottom: spacing.md,
   },
-  count: { color: colors.textMuted, fontSize: fonts.sizeXs, marginTop: 2 },
   createButton: {
     alignItems: 'center',
     backgroundColor: colors.accent,

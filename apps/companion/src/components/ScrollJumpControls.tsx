@@ -1,13 +1,11 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useCallback } from 'react';
-import { type LayoutChangeEvent, Platform, StyleSheet, View } from 'react-native';
+import React from 'react';
+import { Platform, StyleSheet, View } from 'react-native';
 import Animated, {
   type SharedValue,
   useAnimatedProps,
-  useAnimatedScrollHandler,
   useAnimatedStyle,
   useDerivedValue,
-  useSharedValue,
   withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -21,67 +19,6 @@ import {
   shouldShowScrollBottom,
   shouldShowScrollTop,
 } from './scroll-jump-model';
-
-export interface ScrollJumpTrackingState {
-  scrollY: SharedValue<number>;
-  contentHeight: SharedValue<number>;
-  viewportHeight: SharedValue<number>;
-  scrollHandler: ReturnType<typeof useAnimatedScrollHandler>;
-  onContentSizeChange: (_width: number, height: number) => void;
-  onLayout: (event: LayoutChangeEvent) => void;
-  reset: () => void;
-}
-
-/**
- * Lightweight UI-thread scroll tracker for screens that want `ScrollJumpControls`
- * without mounting `CollapsibleHeaderBar`.
- */
-export function useScrollJumpTracking(): ScrollJumpTrackingState {
-  const scrollY = useSharedValue(0);
-  const contentHeight = useSharedValue(0);
-  const viewportHeight = useSharedValue(0);
-
-  const scrollHandler = useAnimatedScrollHandler({
-    onScroll: (event) => {
-      scrollY.value = event.contentOffset.y;
-      contentHeight.value = event.contentSize.height;
-      viewportHeight.value = event.layoutMeasurement.height;
-    },
-  });
-
-  const onContentSizeChange = useCallback(
-    (_width: number, height: number) => {
-      if (Number.isFinite(height) && height >= 0) {
-        contentHeight.value = height;
-      }
-    },
-    [contentHeight],
-  );
-
-  const onLayout = useCallback(
-    (event: LayoutChangeEvent) => {
-      const height = event.nativeEvent.layout.height;
-      if (Number.isFinite(height) && height >= 0) {
-        viewportHeight.value = height;
-      }
-    },
-    [viewportHeight],
-  );
-
-  const reset = useCallback(() => {
-    scrollY.value = 0;
-  }, [scrollY]);
-
-  return {
-    scrollY,
-    contentHeight,
-    viewportHeight,
-    scrollHandler,
-    onContentSizeChange,
-    onLayout,
-    reset,
-  };
-}
 
 export interface ScrollJumpControlsProps {
   scrollY: SharedValue<number>;

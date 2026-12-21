@@ -1,8 +1,12 @@
-import { ActivityIndicator, FlatList, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, Text, View } from 'react-native';
+import Animated from 'react-native-reanimated';
 
 import { planCountLabel } from '@farmslot/protocol';
 
+import { CollapsibleHeaderBar, CollapsibleLargeTitle } from '../../components/CollapsibleHeader';
+import { HeaderBackButton } from '../../components/FallbackHeaderBack';
 import { ResourceReadStatus } from '../../components/ResourceReadStatus';
+import { useCollapsibleHeaderScroll } from '../../components/use-collapsible-header-scroll';
 import { colors } from '../../lib/theme';
 
 import { planningListStyles as styles } from './styles/planning-lists';
@@ -14,17 +18,14 @@ export default function WorkGraphsScreen({
   screen: ReturnType<typeof useWorkGraphsController>;
 }) {
   const { state, actions } = screen;
+  const scroll = useCollapsibleHeaderScroll();
   return (
     <View style={styles.container} testID="companion-work-graphs">
-      <View style={styles.toolbar}>
-        <Pressable accessibilityRole="button" style={styles.button} onPress={actions.back}>
-          <Text style={styles.buttonText}>Back</Text>
-        </Pressable>
-        <View>
-          <Text style={styles.title}>Plans</Text>
-          <Text style={styles.meta}>{planCountLabel(state.graphs.length, 'plan')}</Text>
-        </View>
-      </View>
+      <CollapsibleHeaderBar
+        title="Plans"
+        scrollY={scroll.scrollY}
+        leftSlot={<HeaderBackButton onPress={actions.back} />}
+      />
       <ResourceReadStatus observation={state.observation} label="plans" />
       {state.observation.error ? (
         <Pressable
@@ -37,7 +38,16 @@ export default function WorkGraphsScreen({
           <Text style={styles.buttonText}>Retry graph read</Text>
         </Pressable>
       ) : null}
-      <FlatList
+      <Animated.FlatList
+        onScroll={scroll.scrollHandler}
+        scrollEventThrottle={16}
+        ListHeaderComponent={
+          <CollapsibleLargeTitle
+            title="Plans"
+            subtitle={planCountLabel(state.graphs.length, 'plan')}
+            scrollY={scroll.scrollY}
+          />
+        }
         data={state.graphs}
         keyExtractor={({ graph }) => graph.id}
         contentContainerStyle={[styles.list, { paddingBottom: state.bottomPadding }]}

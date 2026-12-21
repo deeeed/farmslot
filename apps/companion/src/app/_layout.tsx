@@ -150,36 +150,12 @@ function CompanionRootLayout() {
               <Stack.Screen name="native-file" options={{ title: 'File' }} />
             </Stack.Protected>
             <Stack.Protected guard={farm && dropsEnabled}>
-              <Stack.Screen
-                name="drops"
-                options={{
-                  title: 'Drops',
-                  headerLeft: () => <FallbackHeaderBack fallbackHref="/(tabs)/advanced" />,
-                }}
-              />
-              <Stack.Screen
-                name="clipboard"
-                options={{
-                  title: 'Drops',
-                  headerLeft: () => <FallbackHeaderBack fallbackHref="/(tabs)/advanced" />,
-                }}
-              />
+              <Stack.Screen name="drops" options={{ headerShown: false }} />
+              <Stack.Screen name="clipboard" options={{ headerShown: false }} />
             </Stack.Protected>
             <Stack.Protected guard={farm}>
-              <Stack.Screen
-                name="pr-automation"
-                options={{
-                  title: 'PR monitoring',
-                  headerLeft: () => <FallbackHeaderBack fallbackHref="/(tabs)/prs" />,
-                }}
-              />
-              <Stack.Screen
-                name="analytics"
-                options={{
-                  title: 'Usage & cost',
-                  headerLeft: () => <FallbackHeaderBack fallbackHref="/(tabs)/advanced" />,
-                }}
-              />
+              <Stack.Screen name="pr-automation" options={{ headerShown: false }} />
+              <Stack.Screen name="analytics" options={{ headerShown: false }} />
               <Stack.Screen
                 name="filters"
                 options={{

@@ -17,7 +17,7 @@ import {
   type WorkbenchRecord,
 } from '@farmslot/protocol';
 
-import { useCollapsibleHeaderScroll } from '../../components/CollapsibleHeader';
+import { useCollapsibleHeaderScroll } from '../../components/use-collapsible-header-scroll';
 import { useViewChoice, useViewToggle, useViewUpdate } from '../../components/view-state';
 import { triggerSelectionHaptic } from '../../lib/haptics';
 import { heldDataUsable } from '../../lib/resource-read-status';
@@ -102,11 +102,12 @@ function useWorkersNavigation(showPanes: (paneSessionKey: string) => void) {
 }
 
 /** `position` names what the list is showing; a change starts it from the top. */
-function useWorkersScrollControls(position: string) {
+function useWorkersScrollControls(position: string, searchQuery: string) {
   const listRef = useRef<FlashListRef<SessionListItem>>(null);
   const [measuredSubBarHeight, setMeasuredSubBarHeight] = useState(72);
   const collapsibleScroll = useCollapsibleHeaderScroll({
     subBarHeight: measuredSubBarHeight,
+    searchQuery,
   });
 
   useEffect(() => {
@@ -388,6 +389,7 @@ export function useWorkersScreenController() {
   const navigation = useWorkersNavigation(showPanes);
   const scroll = useWorkersScrollControls(
     [view.facet, view.kind, workerFilter, inspector.selected].join(' '),
+    sessionQuery,
   );
 
   const toggleShowClosed = useCallback(() => {

@@ -12,6 +12,11 @@ import {
   type ViewStateField,
 } from '@farmslot/protocol';
 
+import {
+  collapsibleHeaderScrollStub,
+  collapsibleHeaderStub,
+} from '../../components/collapsible-header.fixtures';
+
 type Box = {
   children?: ReactNode;
   testID?: string;
@@ -43,6 +48,14 @@ mock.module('react-native', {
     Text: box,
     View: box,
   },
+});
+mock.module('react-native-reanimated', { defaultExport: { ScrollView: box } });
+mock.module('../../components/CollapsibleHeader', { namedExports: collapsibleHeaderStub(box) });
+mock.module('../../components/use-collapsible-header-scroll', {
+  namedExports: collapsibleHeaderScrollStub(),
+});
+mock.module('../../components/FallbackHeaderBack', {
+  namedExports: { FallbackHeaderBack: () => React.createElement('nav', { 'data-testid': 'back' }) },
 });
 mock.module('react-native-safe-area-context', {
   namedExports: { useSafeAreaInsets: () => ({ bottom: 0 }) },
@@ -154,6 +167,9 @@ test.beforeEach(() => {
 
 test('the screen shows the gateway, nodes and incidents, and a node expands in place', async () => {
   const markup = await render();
+  // The collapsible header leads: back button in the bar, then the large title above the content.
+  assert.ok(markup.indexOf('data-testid="back"') < markup.indexOf('companion-large-title'));
+  assert.ok(markup.indexOf('companion-large-title') < markup.indexOf('fleet-health-recheck'));
   assert.match(markup, /v1\.2\.3 · protocol 7 · up 1m/);
   assert.match(markup, /studio disconnected/);
   assert.match(markup, /Older than the gateway/);

@@ -1,6 +1,10 @@
-import { ActivityIndicator, FlatList, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, Text, View } from 'react-native';
+import Animated from 'react-native-reanimated';
 
+import { CollapsibleHeaderBar, CollapsibleLargeTitle } from '../../components/CollapsibleHeader';
+import { HeaderBackButton } from '../../components/FallbackHeaderBack';
 import { ResourceReadStatus } from '../../components/ResourceReadStatus';
+import { useCollapsibleHeaderScroll } from '../../components/use-collapsible-header-scroll';
 import { colors } from '../../lib/theme';
 
 import { planningListStyles as styles } from './styles/planning-lists';
@@ -12,17 +16,14 @@ export default function DispatchQueueScreen({
   screen: ReturnType<typeof useDispatchQueueController>;
 }) {
   const { state, actions } = screen;
+  const scroll = useCollapsibleHeaderScroll();
   return (
     <View style={styles.container} testID="companion-dispatch-queue">
-      <View style={styles.toolbar}>
-        <Pressable accessibilityRole="button" style={styles.button} onPress={actions.back}>
-          <Text style={styles.buttonText}>Back</Text>
-        </Pressable>
-        <View>
-          <Text style={styles.title}>Dispatch queue</Text>
-          <Text style={styles.meta}>{state.items.length} items</Text>
-        </View>
-      </View>
+      <CollapsibleHeaderBar
+        title="Dispatch queue"
+        scrollY={scroll.scrollY}
+        leftSlot={<HeaderBackButton onPress={actions.back} />}
+      />
       <ResourceReadStatus observation={state.observation} label="dispatch queue" />
       {state.observation.error ? (
         <Pressable
@@ -35,7 +36,16 @@ export default function DispatchQueueScreen({
           <Text style={styles.buttonText}>Retry queue read</Text>
         </Pressable>
       ) : null}
-      <FlatList
+      <Animated.FlatList
+        onScroll={scroll.scrollHandler}
+        scrollEventThrottle={16}
+        ListHeaderComponent={
+          <CollapsibleLargeTitle
+            title="Dispatch queue"
+            subtitle={`${state.items.length} items`}
+            scrollY={scroll.scrollY}
+          />
+        }
         data={state.items}
         keyExtractor={(item) => item.id}
         contentContainerStyle={[styles.list, { paddingBottom: state.bottomPadding }]}

@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useCallback } from 'react';
+import React, { useCallback, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import type {
@@ -11,6 +11,7 @@ import type {
 
 import type { SegmentedControlOption } from '../../../components/ui/segmented-control-model';
 import { SegmentedControl } from '../../../components/ui/SegmentedControl';
+import type { CollapsibleSearchBinding } from '../../../components/use-collapsible-header-scroll';
 import type { WorkerPaneFilter } from '../../../lib/sessions-screen';
 import { colors, fonts, radii, spacing, tabularNums } from '../../../lib/theme';
 import { workersScreenStyles as styles } from '../styles/workers-screen.styles';
@@ -26,30 +27,49 @@ const WorkersSearchRow = React.memo(function WorkersSearchRow({
   onChangeSessionQuery,
   onClearSearch,
   onOpenFilters,
+  search,
 }: {
   sessionQuery: string;
   filterSummary: SubBarFilterSummary;
   onChangeSessionQuery: (value: string) => void;
   onClearSearch: () => void;
   onOpenFilters: () => void;
+  search?: CollapsibleSearchBinding;
 }) {
+  const [focused, setFocused] = useState(false);
+  const onSearchFocus = search?.onFocus;
+  const onSearchBlur = search?.onBlur;
+  const handleFocus = useCallback(() => {
+    setFocused(true);
+    onSearchFocus?.();
+  }, [onSearchFocus]);
+  const handleBlur = useCallback(() => {
+    setFocused(false);
+    onSearchBlur?.();
+  }, [onSearchBlur]);
   return (
     <View testID="companion-sessions-subbar-row-1" style={styles.filterRow}>
-      <View style={localStyles.searchBox}>
-        <Ionicons name="search-outline" size={14} color={colors.textMuted} />
+      <View
+        testID="companion-sessions-search-well"
+        style={[styles.searchWell, focused && styles.searchWellFocused]}
+      >
+        <Ionicons name="search-outline" size={16} color={colors.textSecondary} />
         <TextInput
+          ref={search?.inputRef}
           testID="companion-sessions-search"
           accessibilityLabel="Search sessions"
           accessibilityHint="Free text plus pr:, ticket:, branch:, repo:, run:, artifact:, parent:, kind:, lease:, state:active or closed. state: is the last state the gateway observed."
-          style={localStyles.searchInput}
+          style={styles.searchInput}
           placeholder="Search sessions, pr:, repo:, state:"
-          placeholderTextColor={colors.textMuted}
+          placeholderTextColor={colors.textSecondary}
           autoCapitalize="none"
           autoCorrect={false}
           returnKeyType="search"
           clearButtonMode="never"
           value={sessionQuery}
           onChangeText={onChangeSessionQuery}
+          onFocus={handleFocus}
+          onBlur={handleBlur}
         />
         {sessionQuery.length > 0 ? (
           <Pressable
@@ -59,7 +79,7 @@ const WorkersSearchRow = React.memo(function WorkersSearchRow({
             hitSlop={8}
             onPress={onClearSearch}
           >
-            <Ionicons name="close-circle" size={15} color={colors.textMuted} />
+            <Ionicons name="close-circle" size={16} color={colors.textSecondary} />
           </Pressable>
         ) : null}
       </View>
@@ -107,6 +127,7 @@ export const WorkersSubBar = React.memo(function WorkersSubBar({
   onChangeWorkerFilter,
   onChangeSessionGroup,
   onChangeSessionQuery,
+  search,
 }: {
   facet: WorkbenchFacet;
   facetCounts: Readonly<Partial<WorkbenchFacetCounts>>;
@@ -121,6 +142,8 @@ export const WorkersSubBar = React.memo(function WorkersSubBar({
   onChangeWorkerFilter: (value: WorkerPaneFilter) => void;
   onChangeSessionGroup: (value: SessionGroupMode) => void;
   onChangeSessionQuery: (value: string) => void;
+  /** Locks the collapsible sub-bar open while focused and lets the header icon focus it. */
+  search?: CollapsibleSearchBinding;
 }) {
   const filterSummary = formatSubBarFilterSummary({
     facet,
@@ -140,6 +163,7 @@ export const WorkersSubBar = React.memo(function WorkersSubBar({
         onChangeSessionQuery={onChangeSessionQuery}
         onClearSearch={handleClearSearch}
         onOpenFilters={onOpenFilters}
+        search={search}
       />
       {searchError ? (
         <Text testID="companion-sessions-search-error" style={styles.errorText}>
@@ -170,28 +194,6 @@ export const WorkersSubBar = React.memo(function WorkersSubBar({
 });
 
 const localStyles = StyleSheet.create({
-  searchBox: {
-    alignItems: 'center',
-    backgroundColor: colors.bgCard,
-    borderColor: colors.borderSubtle,
-    borderRadius: radii.md,
-    borderWidth: 1,
-    flex: 1,
-    flexDirection: 'row',
-    gap: spacing.xs + 2,
-    minHeight: 32,
-    minWidth: 0,
-    paddingHorizontal: spacing.sm + 2,
-    paddingVertical: spacing.xs,
-  },
-  searchInput: {
-    color: colors.textPrimary,
-    flex: 1,
-    fontFamily: fonts.mono,
-    fontSize: 12,
-    minWidth: 0,
-    paddingVertical: 0,
-  },
   filterTrigger: {
     alignItems: 'center',
     backgroundColor: colors.bgCard,
@@ -201,7 +203,7 @@ const localStyles = StyleSheet.create({
     flexDirection: 'row',
     gap: spacing.xs + 1,
     maxWidth: 146,
-    minHeight: 32,
+    minHeight: 38,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.xs,
   },

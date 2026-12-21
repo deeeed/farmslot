@@ -3,13 +3,17 @@ import * as Clipboard from 'expo-clipboard';
 import * as Linking from 'expo-linking';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, { useAnimatedRef } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { dropArtifactShortBadge, type DropItem, dropTextLinkParts } from '@farmslot/protocol';
 
-import { ScrollJumpControls, useScrollJumpTracking } from '../../components/ScrollJumpControls';
+import { CollapsibleHeaderBar, CollapsibleLargeTitle } from '../../components/CollapsibleHeader';
+import { FallbackHeaderBack } from '../../components/FallbackHeaderBack';
+import { InlineSearchInput } from '../../components/InlineSearchInput';
+import { ScrollJumpControls } from '../../components/ScrollJumpControls';
+import { useCollapsibleHeaderScroll } from '../../components/use-collapsible-header-scroll';
 import { useShownMarker } from '../../hooks/useShownMarker';
 import {
   openResolvedDropLink,
@@ -58,7 +62,7 @@ export default function ClipboardScreen() {
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const scrollRef = useAnimatedRef<Animated.ScrollView>();
   const { scrollY, contentHeight, viewportHeight, scrollHandler, onContentSizeChange, onLayout } =
-    useScrollJumpTracking();
+    useCollapsibleHeaderScroll();
   const scrollToTop = useCallback(() => {
     scrollRef.current?.scrollTo({ y: 0, animated: true });
   }, [scrollRef]);
@@ -176,6 +180,12 @@ export default function ClipboardScreen() {
 
   return (
     <View style={baseStyles.container}>
+      <CollapsibleHeaderBar
+        title="Drops"
+        scrollY={scrollY}
+        leftSlot={<FallbackHeaderBack fallbackHref="/(tabs)/advanced" />}
+        onPressTitle={scrollToTop}
+      />
       <Animated.ScrollView
         ref={scrollRef}
         testID="companion-screen-drops"
@@ -186,34 +196,18 @@ export default function ClipboardScreen() {
         scrollEventThrottle={16}
         contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + spacing.xxxl }]}
       >
+        <CollapsibleLargeTitle title="Drops" scrollY={scrollY} style={styles.largeTitle} />
         {state.error ? <Text style={styles.error}>{state.error.message}</Text> : null}
         {error ? <Text style={styles.error}>{error}</Text> : null}
 
         {drops.length > 0 ? (
           <View style={styles.filterBlock}>
-            <View style={styles.searchRow}>
-              <Ionicons name="search-outline" size={16} color={colors.textMuted} />
-              <TextInput
-                testID="clip-search-input"
-                style={styles.searchInput}
-                value={searchQuery}
-                onChangeText={setSearchQuery}
-                placeholder="Search drops, labels, tags, lanes…"
-                placeholderTextColor={colors.textMuted}
-                autoCapitalize="none"
-                autoCorrect={false}
-              />
-              {searchQuery ? (
-                <Pressable
-                  testID="clip-search-clear"
-                  accessibilityRole="button"
-                  accessibilityLabel="Clear search"
-                  onPress={() => setSearchQuery('')}
-                >
-                  <Ionicons name="close-circle" size={16} color={colors.textMuted} />
-                </Pressable>
-              ) : null}
-            </View>
+            <InlineSearchInput
+              testID="clip-search-input"
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              placeholder="Search drops, labels, tags, lanes…"
+            />
 
             <View style={styles.pillRow}>
               {DROP_KIND_FILTERS.map((entry) => {
@@ -458,21 +452,7 @@ export default function ClipboardScreen() {
 const styles = StyleSheet.create({
   content: { padding: spacing.xl, gap: spacing.lg },
   filterBlock: { gap: spacing.sm },
-  searchRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    backgroundColor: colors.bgCard,
-    borderRadius: radii.md,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-  },
-  searchInput: {
-    flex: 1,
-    color: colors.textPrimary,
-    fontSize: fonts.sizeSm,
-    paddingVertical: 2,
-  },
+  largeTitle: { paddingBottom: 0 },
   pillRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',

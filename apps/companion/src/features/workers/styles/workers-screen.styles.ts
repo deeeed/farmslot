@@ -23,6 +23,31 @@ export const workersScreenStyles = StyleSheet.create({
   segmentedControl: {
     flex: 1,
   },
+  /** Inset search well: darker than the sub-bar, visible border, accent ring on focus. */
+  searchWell: {
+    alignItems: 'center',
+    backgroundColor: colors.bgBase,
+    borderColor: colors.borderStrong,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    flex: 1,
+    flexDirection: 'row',
+    gap: spacing.sm + 2,
+    minHeight: 38,
+    minWidth: 0,
+    paddingHorizontal: spacing.md + 2,
+    paddingVertical: spacing.xs + 2,
+  },
+  searchWellFocused: {
+    borderColor: colors.accent,
+  },
+  searchInput: {
+    color: colors.textPrimary,
+    flex: 1,
+    fontSize: 14,
+    minWidth: 0,
+    paddingVertical: 0,
+  },
   chip: {
     backgroundColor: colors.bgCard,
     borderColor: colors.bgCard,

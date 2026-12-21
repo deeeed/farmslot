@@ -1,5 +1,6 @@
 import React from 'react';
-import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { Pressable, RefreshControl, Text, View } from 'react-native';
+import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
@@ -15,6 +16,9 @@ import {
   type FleetHealthSnapshot,
 } from '@farmslot/protocol';
 
+import { CollapsibleHeaderBar, CollapsibleLargeTitle } from '../../components/CollapsibleHeader';
+import { FallbackHeaderBack } from '../../components/FallbackHeaderBack';
+import { useCollapsibleHeaderScroll } from '../../components/use-collapsible-header-scroll';
 import { useViewChoice } from '../../components/view-state';
 import { colors, floatingCopilotGutter } from '../../lib/theme';
 
@@ -138,46 +142,57 @@ export function FleetHealthScreen() {
   const insets = useSafeAreaInsets();
   const { snapshot, connected, refreshing, error, refresh } = useFleetHealth(true);
   const canCheck = connected && !refreshing;
+  const scroll = useCollapsibleHeaderScroll();
   const recheck = () => {
     if (canCheck) refresh();
   };
   return (
-    <ScrollView
-      testID="companion-screen-fleet-health"
-      style={styles.page}
-      contentContainerStyle={[
-        styles.content,
-        { paddingBottom: insets.bottom + floatingCopilotGutter },
-      ]}
-      refreshControl={
-        <RefreshControl refreshing={refreshing} onRefresh={recheck} tintColor={colors.accent} />
-      }
-    >
-      <Pressable
-        testID="fleet-health-recheck"
-        accessibilityRole="button"
-        disabled={!canCheck}
-        style={[styles.button, !canCheck && styles.disabled]}
-        onPress={recheck}
+    <View style={styles.page}>
+      <CollapsibleHeaderBar
+        title="Fleet health"
+        scrollY={scroll.scrollY}
+        leftSlot={<FallbackHeaderBack fallbackHref="/(tabs)/fleet" />}
+      />
+      <Animated.ScrollView
+        testID="companion-screen-fleet-health"
+        style={styles.page}
+        onScroll={scroll.scrollHandler}
+        scrollEventThrottle={16}
+        contentContainerStyle={[
+          styles.content,
+          { paddingBottom: insets.bottom + floatingCopilotGutter },
+        ]}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={recheck} tintColor={colors.accent} />
+        }
       >
-        <Text style={styles.buttonText}>{refreshing ? 'Checking…' : 'Recheck now'}</Text>
-      </Pressable>
-      {!connected || error ? (
-        <View testID="fleet-health-error" accessibilityRole="alert" style={styles.banner}>
-          <Text style={styles.error}>
-            {connected ? error : 'Not connected to the gateway. This is the last known state.'}
-          </Text>
-        </View>
-      ) : null}
-      {snapshot ? (
-        <FleetHealthBody
-          snapshot={snapshot}
-          canCheck={canCheck}
-          onRecheck={(machine) => refresh({ tier: 'parity', machine })}
-        />
-      ) : connected && !error ? (
-        <Text style={styles.muted}>Reading fleet health…</Text>
-      ) : null}
-    </ScrollView>
+        <CollapsibleLargeTitle title="Fleet health" scrollY={scroll.scrollY} />
+        <Pressable
+          testID="fleet-health-recheck"
+          accessibilityRole="button"
+          disabled={!canCheck}
+          style={[styles.button, !canCheck && styles.disabled]}
+          onPress={recheck}
+        >
+          <Text style={styles.buttonText}>{refreshing ? 'Checking…' : 'Recheck now'}</Text>
+        </Pressable>
+        {!connected || error ? (
+          <View testID="fleet-health-error" accessibilityRole="alert" style={styles.banner}>
+            <Text style={styles.error}>
+              {connected ? error : 'Not connected to the gateway. This is the last known state.'}
+            </Text>
+          </View>
+        ) : null}
+        {snapshot ? (
+          <FleetHealthBody
+            snapshot={snapshot}
+            canCheck={canCheck}
+            onRecheck={(machine) => refresh({ tier: 'parity', machine })}
+          />
+        ) : connected && !error ? (
+          <Text style={styles.muted}>Reading fleet health…</Text>
+        ) : null}
+      </Animated.ScrollView>
+    </View>
   );
 }

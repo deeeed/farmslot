@@ -1,7 +1,11 @@
 import React from 'react';
-import { ActivityIndicator, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, RefreshControl, Text, View } from 'react-native';
+import Animated from 'react-native-reanimated';
 
+import { CollapsibleHeaderBar, CollapsibleLargeTitle } from '../../components/CollapsibleHeader';
+import { FallbackHeaderBack } from '../../components/FallbackHeaderBack';
 import { ResourceReadStatus } from '../../components/ResourceReadStatus';
+import { useCollapsibleHeaderScroll } from '../../components/use-collapsible-header-scroll';
 import { colors } from '../../lib/theme';
 
 import { AnalyticsControls } from './components/AnalyticsControls';
@@ -55,8 +59,14 @@ function AnalyticsBodyView({ state, actions }: AnalyticsScreenModel) {
 
 export function AnalyticsScreen(screen: AnalyticsScreenModel) {
   const { state, actions } = screen;
+  const scroll = useCollapsibleHeaderScroll();
   return (
     <View style={styles.page}>
+      <CollapsibleHeaderBar
+        title="Usage & cost"
+        scrollY={scroll.scrollY}
+        leftSlot={<FallbackHeaderBack fallbackHref="/(tabs)/advanced" />}
+      />
       {state.observation.data ? (
         <ResourceReadStatus
           observation={state.observation}
@@ -65,9 +75,11 @@ export function AnalyticsScreen(screen: AnalyticsScreenModel) {
           collapseWhenIdle
         />
       ) : null}
-      <ScrollView
+      <Animated.ScrollView
         testID="companion-screen-analytics"
         style={styles.scroll}
+        onScroll={scroll.scrollHandler}
+        scrollEventThrottle={16}
         contentContainerStyle={[styles.content, { paddingBottom: state.bottomPadding }]}
         refreshControl={
           <RefreshControl
@@ -77,9 +89,10 @@ export function AnalyticsScreen(screen: AnalyticsScreenModel) {
           />
         }
       >
+        <CollapsibleLargeTitle title="Usage & cost" scrollY={scroll.scrollY} />
         <AnalyticsControls state={state} actions={actions} />
         <AnalyticsBodyView state={state} actions={actions} />
-      </ScrollView>
+      </Animated.ScrollView>
     </View>
   );
 }

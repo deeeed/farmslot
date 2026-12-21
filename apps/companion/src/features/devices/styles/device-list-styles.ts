@@ -15,7 +15,7 @@ export const LIST_BOTTOM_CLEARANCE = floatingCopilotGutter + 96;
 export const deviceListStyles = StyleSheet.create({
   viewport: { flex: 1, overflow: 'hidden' },
   listContent: { paddingHorizontal: spacing.lg },
-  largeTitle: { paddingBottom: spacing.xs, paddingTop: spacing.md },
+  largeTitle: { paddingBottom: spacing.sm },
 
   filterBar: { gap: spacing.md, paddingBottom: spacing.md, paddingTop: spacing.xs },
   searchRow: {

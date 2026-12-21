@@ -1,14 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
-import React from 'react';
-import {
-  ActivityIndicator,
-  FlatList,
-  Pressable,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import React, { useState } from 'react';
+import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import Animated from 'react-native-reanimated';
 
 import {
   ROADMAP_DELIVERY_FILTERS,
@@ -17,15 +10,83 @@ import {
   type RoadmapItem,
 } from '@farmslot/protocol';
 
+import {
+  CollapsibleHeaderBar,
+  CollapsibleLargeTitle,
+  CollapsibleSubBar,
+} from '../../components/CollapsibleHeader';
+import { HeaderFilterButton } from '../../components/HeaderFilterButton';
+import { InlineSearchInput } from '../../components/InlineSearchInput';
 import { ResourceReadStatus } from '../../components/ResourceReadStatus';
-import { colors, floatingCopilotGutter, fonts, radii, spacing } from '../../lib/theme';
+import {
+  type CollapsibleSearchBinding,
+  useCollapsibleHeaderScroll,
+} from '../../components/use-collapsible-header-scroll';
+import { colors, fonts, radii, spacing } from '../../lib/theme';
 
 import type { StageFilter, useRoadmapController } from './use-roadmap-controller';
 
 type RoadmapScreenModel = ReturnType<typeof useRoadmapController>;
 
+function RoadmapFilterBar({
+  screen: { actions, state },
+  search,
+}: {
+  screen: RoadmapScreenModel;
+  search: CollapsibleSearchBinding;
+}) {
+  return (
+    <View style={styles.filters}>
+      <InlineSearchInput
+        testID="companion-roadmap-search"
+        value={state.search}
+        onChangeText={actions.setSearch}
+        placeholder="Search roadmap"
+        search={search}
+      />
+      <FlatList
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        data={['all', ...ROADMAP_ITEM_STAGES] as StageFilter[]}
+        keyExtractor={(entry) => entry}
+        contentContainerStyle={styles.stageList}
+        renderItem={({ item: option }) => (
+          <Pressable
+            style={[styles.stageChip, state.stage === option && styles.stageChipSelected]}
+            onPress={() => actions.setStage(option)}
+          >
+            <Text style={[styles.stageText, state.stage === option && styles.stageTextSelected]}>
+              {option}
+            </Text>
+          </Pressable>
+        )}
+      />
+      <View style={styles.metaRow}>
+        {ROADMAP_DELIVERY_FILTERS.map((option) => (
+          <Pressable
+            key={option}
+            style={[styles.stageChip, state.deliveryFilter === option && styles.stageChipSelected]}
+            onPress={() => actions.setDeliveryFilter(option)}
+          >
+            <Text
+              style={[
+                styles.stageText,
+                state.deliveryFilter === option && styles.stageTextSelected,
+              ]}
+            >
+              {option === 'all' ? 'All outcomes' : option}
+            </Text>
+          </Pressable>
+        ))}
+      </View>
+    </View>
+  );
+}
+
 export default function RoadmapScreen({ screen }: { screen: RoadmapScreenModel }) {
   const { actions, state } = screen;
+  const [subBarHeight, setSubBarHeight] = useState(140);
+  const scroll = useCollapsibleHeaderScroll({ subBarHeight, searchQuery: state.search });
   const renderCard = (item: RoadmapItem) => {
     const summary = state.delivery.find((entry) => entry.roadmapItemId === item.id);
     return (
@@ -67,109 +128,83 @@ export default function RoadmapScreen({ screen }: { screen: RoadmapScreenModel }
 
   return (
     <View style={styles.container}>
-      <View style={styles.toolbar}>
-        <View>
-          <Text style={styles.title}>Roadmap</Text>
-          <Text style={styles.count}>{state.deliveryView.items.length} planning items</Text>
-        </View>
-        <Ionicons name="map-outline" size={23} color={colors.accent} style={styles.toolbarIcon} />
-      </View>
-      <View style={styles.filters}>
-        <TextInput
-          style={styles.search}
-          value={state.search}
-          onChangeText={actions.setSearch}
-          placeholder="Search roadmap"
-          placeholderTextColor={colors.textMuted}
-          autoCapitalize="none"
-          autoCorrect={false}
-        />
-        <FlatList
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          data={['all', ...ROADMAP_ITEM_STAGES] as StageFilter[]}
-          keyExtractor={(entry) => entry}
-          contentContainerStyle={styles.stageList}
-          renderItem={({ item: option }) => (
-            <Pressable
-              style={[styles.stageChip, state.stage === option && styles.stageChipSelected]}
-              onPress={() => actions.setStage(option)}
-            >
-              <Text style={[styles.stageText, state.stage === option && styles.stageTextSelected]}>
-                {option}
-              </Text>
-            </Pressable>
-          )}
-        />
-        <View style={styles.metaRow}>
-          {ROADMAP_DELIVERY_FILTERS.map((option) => (
-            <Pressable
-              key={option}
-              style={[
-                styles.stageChip,
-                state.deliveryFilter === option && styles.stageChipSelected,
-              ]}
-              onPress={() => actions.setDeliveryFilter(option)}
-            >
-              <Text
-                style={[
-                  styles.stageText,
-                  state.deliveryFilter === option && styles.stageTextSelected,
-                ]}
-              >
-                {option === 'all' ? 'All outcomes' : option}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
-      </View>
+      <CollapsibleHeaderBar
+        title="Roadmap"
+        scrollY={scroll.scrollY}
+        rightSlot={<HeaderFilterButton />}
+        searchTrigger={scroll.searchTrigger}
+      />
       <ResourceReadStatus
         observation={state.observation}
         label="roadmap"
         onRetry={() => void actions.refresh()}
         retryDisabled={!state.connected}
       />
-      <FlatList
-        data={state.deliveryView.undelivered}
-        keyExtractor={(item) => item.id}
-        contentContainerStyle={[styles.list, { paddingBottom: state.bottomPadding }]}
-        ListEmptyComponent={
-          state.loading ? (
-            <ActivityIndicator color={colors.accent} />
-          ) : state.deliveryView.items.length === 0 ? (
-            <Text style={styles.empty}>No roadmap items in this scope.</Text>
-          ) : undefined
-        }
-        renderItem={({ item }) => renderCard(item)}
-        ListFooterComponent={
-          state.deliveryFilter !== 'undelivered' ? (
-            <View style={styles.deliveredGroup}>
-              <Pressable
-                onPress={() => actions.setDeliveredExpanded(!state.deliveredExpanded)}
-                style={styles.metaRow}
-              >
-                <Ionicons
-                  name={state.deliveredExpanded ? 'chevron-down' : 'chevron-forward'}
-                  size={17}
-                  color={colors.textMuted}
-                />
-                <Text style={styles.itemTitle}>
-                  Delivered ({state.deliveryView.delivered.length})
-                </Text>
-              </Pressable>
-              {state.deliveredExpanded ? (
-                <>
-                  {state.deliveredLoading ? <ActivityIndicator color={colors.accent} /> : null}
-                  {state.deliveredError ? (
-                    <Text style={styles.error}>{state.deliveredError}</Text>
-                  ) : null}
-                  {state.deliveryView.delivered.map(renderCard)}
-                </>
-              ) : null}
+      <View style={styles.viewport}>
+        <CollapsibleSubBar
+          scroll={scroll}
+          maxHeight={subBarHeight}
+          onMeasuredHeight={setSubBarHeight}
+        >
+          <RoadmapFilterBar screen={screen} search={scroll.search} />
+        </CollapsibleSubBar>
+        <Animated.FlatList
+          data={state.deliveryView.undelivered}
+          keyExtractor={(item) => item.id}
+          onScroll={scroll.scrollHandler}
+          scrollEventThrottle={16}
+          keyboardDismissMode="on-drag"
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={[styles.list, { paddingBottom: state.bottomPadding }]}
+          ListHeaderComponent={
+            <View>
+              <CollapsibleLargeTitle
+                title="Roadmap"
+                subtitle={`${state.deliveryView.items.length} planning items`}
+                scrollY={scroll.scrollY}
+                onLayout={scroll.onTitleLayout}
+              />
+              <View style={{ height: subBarHeight }} />
             </View>
-          ) : undefined
-        }
-      />
+          }
+          ListEmptyComponent={
+            state.loading ? (
+              <ActivityIndicator color={colors.accent} />
+            ) : state.deliveryView.items.length === 0 ? (
+              <Text style={styles.empty}>No roadmap items in this scope.</Text>
+            ) : undefined
+          }
+          renderItem={({ item }) => renderCard(item)}
+          ListFooterComponent={
+            state.deliveryFilter !== 'undelivered' ? (
+              <View style={styles.deliveredGroup}>
+                <Pressable
+                  onPress={() => actions.setDeliveredExpanded(!state.deliveredExpanded)}
+                  style={styles.metaRow}
+                >
+                  <Ionicons
+                    name={state.deliveredExpanded ? 'chevron-down' : 'chevron-forward'}
+                    size={17}
+                    color={colors.textMuted}
+                  />
+                  <Text style={styles.itemTitle}>
+                    Delivered ({state.deliveryView.delivered.length})
+                  </Text>
+                </Pressable>
+                {state.deliveredExpanded ? (
+                  <>
+                    {state.deliveredLoading ? <ActivityIndicator color={colors.accent} /> : null}
+                    {state.deliveredError ? (
+                      <Text style={styles.error}>{state.deliveredError}</Text>
+                    ) : null}
+                    {state.deliveryView.delivered.map(renderCard)}
+                  </>
+                ) : null}
+              </View>
+            ) : undefined
+          }
+        />
+      </View>
     </View>
   );
 }
@@ -183,27 +218,8 @@ function deliveryStyle(status: RoadmapDeliverySummary['status']) {
 
 const styles = StyleSheet.create({
   container: { backgroundColor: colors.bgBase, flex: 1 },
-  toolbar: {
-    alignItems: 'center',
-    borderBottomColor: colors.bgCard,
-    borderBottomWidth: 1,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    padding: spacing.lg,
-  },
-  toolbarIcon: { marginRight: floatingCopilotGutter },
-  title: { color: colors.textPrimary, fontSize: fonts.sizeXl, fontWeight: '900' },
-  count: { color: colors.textMuted, fontSize: fonts.sizeXs, marginTop: spacing.xs },
-  filters: { gap: spacing.md, padding: spacing.lg, paddingBottom: spacing.sm },
-  search: {
-    backgroundColor: colors.bgInput,
-    borderColor: colors.bgCardHover,
-    borderRadius: radii.md,
-    borderWidth: 1,
-    color: colors.textPrimary,
-    minHeight: 42,
-    paddingHorizontal: spacing.lg,
-  },
+  viewport: { flex: 1, overflow: 'hidden' },
+  filters: { gap: spacing.md, paddingBottom: spacing.sm, paddingHorizontal: spacing.lg },
   stageList: { gap: spacing.sm },
   stageChip: {
     borderColor: colors.bgCardHover,
