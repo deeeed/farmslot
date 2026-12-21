@@ -58,11 +58,20 @@ export function runSearchMetadata(
 ): WorkbenchSearchMetadata {
   const base = foreignSearchMetadata(isTerminalRunStatus(run.status) ? 'closed' : 'active');
   if (foreign) return base;
+  const prs = (run.prPublications ?? []).map(({ pr }) => searchedPr(pr));
+  const { primaryRepo, secondaryRepos } = resolveNativeSessionRepos({
+    project: run.project,
+    prs,
+  });
   return {
     ...base,
     project: run.project,
+    ...(primaryRepo ? { repo: primaryRepo.toLowerCase() } : {}),
+    ...(secondaryRepos.length
+      ? { secondaryRepos: secondaryRepos.map((repo) => repo.toLowerCase()) }
+      : {}),
     branch: run.branch ?? undefined,
-    prs: (run.prPublications ?? []).map(({ pr }) => searchedPr(pr)),
+    prs,
     tickets: run.ticketOrPr ? [run.ticketOrPr.toUpperCase()] : [],
     runIds: [run.id],
   };

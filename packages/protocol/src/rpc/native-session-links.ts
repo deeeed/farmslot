@@ -1,18 +1,7 @@
 // ADR-079 session hierarchy and work links: bounded contracts, canonical identity, and caps.
 import { resolveNativeSessionRepos } from './native-session-repos.js';
 
-export {
-  formatPrStackBadge,
-  formatPrStackTooltip,
-  formatSecondaryReposAccessibleLabel,
-  formatSecondaryReposBadge,
-  formatSecondaryReposTooltip,
-  matchesNativeSessionRepo,
-  nativeSessionGitHubPrLink,
-  type NativeSessionRepoResolution,
-  parseGitHubPrWorkLinkFromUrl,
-  resolveNativeSessionRepos,
-} from './native-session-repos.js';
+export * from './native-session-repos.js';
 
 export type NativeSessionLinkSource = 'auto' | 'manual';
 export type NativeSessionPrRole = 'created' | 'pushed' | 'reviewed' | 'linked';
@@ -255,8 +244,12 @@ export interface NativeSessionLinkProjection {
   /** ADR-079 gateway projection from the session-links record; never read from journals. */
   hierarchy?: NativeSessionHierarchy;
   workLinks?: NativeSessionWorkLinks;
-  /** Distinct linked PR repos other than the primary repo, projected by the gateway. */
+  /** Bounded preview of linked PR repos other than the primary repo, projected by the gateway. */
   secondaryRepos?: string[];
+  /** Exact secondary repo count when `secondaryRepos` is truncated; omitted when equal to length. */
+  secondaryRepoCount?: number;
+  /** Exact linked PR count including auto-overflow PRs; omitted when equal to `workLinks.prs.length`. */
+  prCount?: number;
   /** Repo and branch of `cwd`, detected by the owning host; absent on older hosts or non-git dirs. */
   cwdGit?: NativeSessionCwdGit;
   /** First prompt captured at send time, capped at 512 characters. */

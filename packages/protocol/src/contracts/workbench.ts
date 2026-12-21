@@ -181,8 +181,10 @@ export interface WorkbenchRecord {
     workspaceId?: string;
     project?: string;
     repo?: string;
-    /** Linked PR repos other than the primary repo, when the session spans multiple repos. */
+    /** Bounded preview of linked PR repos other than the primary repo. */
     secondaryRepos?: string[];
+    /** Exact secondary repo count when `secondaryRepos` is truncated. */
+    secondaryRepoCount?: number;
     branch?: string;
   };
   attention: {

@@ -94,19 +94,21 @@ function entryRowBadges(entry: DirectoryEntry, mode: SessionGroupMode): RowBadge
     extra,
   );
   const secondaryRepos = entry.secondaryRepos?.length ? entry.secondaryRepos : derivedSecondary;
-  if (secondaryRepos.length > 0 && mode !== 'flat') {
+  const secondaryCount = Math.max(entry.secondaryRepoCount ?? 0, secondaryRepos.length);
+  if (secondaryCount > 0 && mode !== 'flat') {
     badges.push({
-      text: formatSecondaryReposBadge(secondaryRepos.length),
-      tooltip: formatSecondaryReposTooltip(primaryRepo, secondaryRepos),
+      text: formatSecondaryReposBadge(secondaryCount),
+      tooltip: formatSecondaryReposTooltip(primaryRepo, secondaryRepos, secondaryCount),
       testId: 'session-multi-repo-pill',
       tone: 'multi-repo',
     });
   }
   const prs = entry.workLinks?.prs ?? [];
-  if (mode === 'work' && prs.length > 1) {
+  const totalPrCount = Math.max(entry.prCount ?? 0, prs.length);
+  if (mode === 'work' && totalPrCount > 1) {
     badges.push({
-      text: formatPrStackBadge(prs.length),
-      tooltip: formatPrStackTooltip(prs, prs.length),
+      text: formatPrStackBadge(totalPrCount),
+      tooltip: formatPrStackTooltip(prs, totalPrCount),
       testId: 'session-pr-stack-pill',
       tone: 'pr-stack',
     });

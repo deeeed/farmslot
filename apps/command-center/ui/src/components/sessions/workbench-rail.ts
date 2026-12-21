@@ -71,24 +71,27 @@ function renderRowRepoBadges(
   record: WorkbenchRecord,
   primaryRepo: string | undefined,
   secondaryRepos: readonly string[],
+  secondaryRepoCount: number | undefined,
   groupMode: SessionGroupMode,
 ) {
   if (record.foreignRedacted) return nothing;
-  const secondaryTooltip = secondaryRepos.length
-    ? formatSecondaryReposTooltip(primaryRepo, secondaryRepos)
-    : '';
+  const secondaryCount = Math.max(secondaryRepoCount ?? 0, secondaryRepos.length);
+  const secondaryTooltip =
+    secondaryCount > 0
+      ? formatSecondaryReposTooltip(primaryRepo, secondaryRepos, secondaryCount)
+      : '';
   const showPrStack = groupMode === 'work' && record.links.prCount > 1;
   const prStackTooltip = showPrStack
     ? formatPrStackTooltip(record.links.prs, record.links.prCount)
     : '';
-  return html`${secondaryRepos.length > 0
+  return html`${secondaryCount > 0
     ? html`<span
         class="wb-multi-repo-pill"
         data-testid="workbench-multi-repo-pill"
         aria-label=${secondaryTooltip}
         data-tooltip=${secondaryTooltip}
         data-tooltip-pos="bottom-end"
-        >${formatSecondaryReposBadge(secondaryRepos.length)}</span
+        >${formatSecondaryReposBadge(secondaryCount)}</span
       >`
     : nothing}${showPrStack
     ? html`<span
@@ -114,7 +117,7 @@ function renderRow(
   const childCount = record.roles.lead?.childCount ?? 0;
   const descAttention = record.attention.descendantCount;
   const indentStyle = depth > 0 ? `margin-left:${depth * 14}px;border-left:2px solid #2d2d52;` : '';
-  const { primaryRepo, secondaryRepos } = resolveWorkbenchRecordRepos(record);
+  const { primaryRepo, secondaryRepos, secondaryRepoCount } = resolveWorkbenchRecordRepos(record);
 
   return html`<button
     type="button"
@@ -132,7 +135,7 @@ function renderRow(
         >${WORKBENCH_ARCHETYPE_LABELS[record.archetype]}</span
       >
       <span class="wb-row-title">${record.title}</span>
-      ${renderRowRepoBadges(record, primaryRepo, secondaryRepos, groupMode)}
+      ${renderRowRepoBadges(record, primaryRepo, secondaryRepos, secondaryRepoCount, groupMode)}
       ${record.attention.direct
         ? html`<span class="wb-attention" data-attention-reason=${record.attention.direct.reason}
             >${record.attention.direct.reason}</span

@@ -4,7 +4,6 @@ import {
   foreignSearchMetadata,
   nativeSessionPrKey,
   type NativeSessionTaskProgress,
-  resolveNativeSessionRepos,
   type SessionTmuxLink,
   type TmuxWorkerSummary,
   visibleSessionTmuxLinks,
@@ -18,6 +17,7 @@ import {
   type WorkbenchRowKey,
 } from '@farmslot/protocol';
 
+import { projectRecordRepos } from '../native-control/session-links-projection.js';
 import {
   effectiveWorkLinks,
   type SessionLinksRecord,
@@ -91,6 +91,7 @@ function buildNativeAttention(
 function buildNativeWorkspace(
   workLinks: SessionLinksRecord['workLinks'] | undefined,
   secondaryRepos: readonly string[],
+  secondaryRepoCount: number | undefined,
 ): WorkbenchRecord['workspace'] {
   if (!workLinks?.project && !workLinks?.repo && !workLinks?.branch && secondaryRepos.length === 0)
     return undefined;
@@ -98,6 +99,7 @@ function buildNativeWorkspace(
     ...(workLinks?.project ? { project: workLinks.project } : {}),
     ...(workLinks?.repo ? { repo: workLinks.repo } : {}),
     ...(secondaryRepos.length > 0 ? { secondaryRepos: [...secondaryRepos] } : {}),
+    ...(secondaryRepoCount ? { secondaryRepoCount } : {}),
     ...(workLinks?.branch ? { branch: clampWorkbenchText(workLinks.branch, 96) } : {}),
   };
 }
@@ -156,10 +158,11 @@ function buildNativeTitle(
 function buildNativeLinksSummary(
   prs: WorkbenchPrPreview[],
   workLinks: SessionLinksRecord['workLinks'] | undefined,
+  prCount: number,
 ): WorkbenchRecord['links'] {
   return {
     prs,
-    prCount: workLinks?.prs.length ?? 0,
+    prCount,
     ticketCount: workLinks?.tickets.length ?? 0,
     runCount: workLinks?.runIds.length ?? 0,
     dropCount: workLinks?.dropIds.length ?? 0,
@@ -181,14 +184,14 @@ function taskLayer({
   return progress;
 }
 
-function ownedOverflowPrs(
+function ownedLinkRecord(
   linkRecord: SessionLinksRecord | undefined,
   live: WorkbenchProjectionInputs['liveNativeSessions'][number] | undefined,
-): SessionLinksRecord['autoOverflow']['prs'] | undefined {
+): SessionLinksRecord | undefined {
   if (!linkRecord) return undefined;
   if (live?.ownerPrincipalId !== undefined && live.ownerPrincipalId !== linkRecord.ownerPrincipalId)
     return undefined;
-  return linkRecord.autoOverflow.prs;
+  return linkRecord;
 }
 
 export function buildNativeItem(
@@ -206,42 +209,52 @@ export function buildNativeItem(
   const key: WorkbenchRowKey = `native:${executionNodeId}/${sessionId}`;
   const ownerPrincipalId = live?.ownerPrincipalId ?? linkRecord?.ownerPrincipalId;
   const foreign = isForeignPrincipal(ownerPrincipalId, scope);
-  const workLinks = effectiveWorkLinks(linkRecord, live);
-  const extraPrs = ownedOverflowPrs(linkRecord, live);
-  const { secondaryRepos } = resolveNativeSessionRepos(workLinks, undefined, extraPrs);
-  const hierarchy = linkRecord?.hierarchy ?? live?.hierarchy;
+  const ownedRecord = ownedLinkRecord(linkRecord, live);
+  const workLinks = effectiveWorkLinks(ownedRecord, live);
+  const extraPrs = ownedRecord?.autoOverflow.prs;
+  const { secondaryRepos, secondaryRepoCount, prCount } = projectRecordRepos(
+    ownedRecord,
+    workLinks,
+  );
+  const hierarchy = ownedRecord?.hierarchy ?? live?.hierarchy;
   const parentKey = resolveNativeParentKey(hierarchy);
   const { prs, failingChecks } = collectNativePrs(workLinks, prCiByKey);
-  const execState = nativeExecutionState(live?.state ?? linkRecord?.state);
-  const current = buildNativeCurrent(live, linkRecord, executionNodeId, sessionId, execState);
-  const directAttention = buildNativeAttention(live, linkRecord, executionNodeId, sessionId, scope);
+  const execState = nativeExecutionState(live?.state ?? ownedRecord?.state);
+  const current = buildNativeCurrent(live, ownedRecord, executionNodeId, sessionId, execState);
+  const directAttention = buildNativeAttention(
+    live,
+    ownedRecord,
+    executionNodeId,
+    sessionId,
+    scope,
+  );
   const workGraphId = workGraphInfo?.workGraphId ?? workLinks?.workGraphId;
   const archetype: WorkbenchRowArchetype = isCopilot
     ? 'copilot'
     : workGraphId
       ? 'lead'
       : 'native-chat';
-  const workspace = buildNativeWorkspace(workLinks, secondaryRepos);
-  const tmuxLinks = foreign ? [] : visibleSessionTmuxLinks(linkRecord ?? {}, autoTmuxLinks);
-  const task = linkRecord?.task;
+  const workspace = buildNativeWorkspace(workLinks, secondaryRepos, secondaryRepoCount);
+  const tmuxLinks = foreign ? [] : visibleSessionTmuxLinks(ownedRecord ?? {}, autoTmuxLinks);
+  const task = ownedRecord?.task;
 
   const rawRecord: WorkbenchRecord = {
     key,
     ref: { entity: 'native', executionNodeId, sessionId },
     archetype,
-    title: buildNativeTitle(live, linkRecord, hierarchy, isCopilot, sessionId),
+    title: buildNativeTitle(live, ownedRecord, hierarchy, isCopilot, sessionId),
     roles: buildNativeRoles(isCopilot, workGraphId, workGraphInfo?.afkEnvelopeId),
     ...(current ? { current } : {}),
     executionCount: current ? 1 : 0,
     ...(parentKey ? { parentKey } : {}),
-    links: buildNativeLinksSummary(prs, workLinks),
+    links: buildNativeLinksSummary(prs, workLinks, prCount),
     tmuxLinkCount: tmuxLinks.length,
     ...(workspace ? { workspace } : {}),
     attention: { ...(directAttention ? { direct: directAttention } : {}), descendantCount: 0 },
     leases: [],
     leasesOverflow: false,
     layers: { passive: { failingChecks }, ...(task ? { task: taskLayer(task) } : {}) },
-    updatedAt: linkRecord?.updatedAt ?? live?.pendingRequestSince ?? new Date(0).toISOString(),
+    updatedAt: ownedRecord?.updatedAt ?? live?.pendingRequestSince ?? new Date(0).toISOString(),
     revision,
   };
 
@@ -254,7 +267,7 @@ export function buildNativeItem(
       : chatSearchMetadata(
           workLinks,
           hierarchy,
-          linkRecord?.openingPromptSnippet,
+          ownedRecord?.openingPromptSnippet,
           execState === 'closed',
           extraPrs,
         ),

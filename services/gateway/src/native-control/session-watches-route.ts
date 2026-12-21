@@ -177,7 +177,7 @@ async function createWatch(
   if (effectiveSpec.kind === 'pr') {
     const ref = { executionNodeId: input.executionNodeId, sessionId: input.sessionId };
     const existing = sessionLinks().store.get(ref);
-    if (!existing || existing.ownerPrincipalId === owner) {
+    if (!existing) {
       const ownedSession = {
         ...session,
         id: input.sessionId,
@@ -194,6 +194,9 @@ async function createWatch(
           `[session-watches] could not ensure session links for ${input.sessionId}: ${String(error)}`,
         );
       }
+      attachAfterCommit(ref, { prs: [nativeSessionGitHubPrLink(effectiveSpec)] });
+    } else if (existing.ownerPrincipalId === owner) {
+      // Never rewrite lifecycle state or generation on an existing record from the pre-commit snapshot.
       attachAfterCommit(ref, { prs: [nativeSessionGitHubPrLink(effectiveSpec)] });
     }
   }

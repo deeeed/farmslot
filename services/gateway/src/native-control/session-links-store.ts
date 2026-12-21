@@ -33,6 +33,8 @@ import {
   withDetectedGitLinks,
 } from '@farmslot/protocol';
 
+import { recordSolePrRepoHints } from './session-links-projection.js';
+
 /** A native session id is minted per execution node, so only the pair names a session. */
 export interface SessionRef {
   executionNodeId: string;
@@ -85,14 +87,16 @@ export function effectiveWorkLinks(
 ): NativeSessionWorkLinks | undefined {
   const sameOwner =
     live?.ownerPrincipalId === undefined || live.ownerPrincipalId === record?.ownerPrincipalId;
-  const stored = sameOwner ? record?.detectedGit : undefined;
-  const extraPrs = sameOwner ? record?.autoOverflow?.prs : undefined;
+  const owned = sameOwner ? record : undefined;
+  const stored = owned?.detectedGit;
+  const storedLinks = owned?.workLinks;
+  const prHints = recordSolePrRepoHints(owned);
   // Host rows and stored records are both re-checked: a malformed value never reaches a link.
   const detected =
     normalizeNativeSessionCwdGit(live?.cwdGit) ?? normalizeNativeSessionCwdGit(stored);
   const links =
-    record?.workLinks ?? live?.workLinks ?? (detected ? emptyNativeSessionWorkLinks() : undefined);
-  return links && withDetectedGitLinks(links, detected, extraPrs);
+    storedLinks ?? live?.workLinks ?? (detected ? emptyNativeSessionWorkLinks() : undefined);
+  return links && withDetectedGitLinks(links, detected, prHints);
 }
 
 /** Host rows cross a trust boundary: a malformed `cwdGit` is dropped before use or storage. */
@@ -213,8 +217,7 @@ ${LINK_TABLES.map(
   (table) => `CREATE TABLE ${table}(meta_id INTEGER NOT NULL, link_key TEXT NOT NULL, url TEXT,
   role TEXT, source TEXT NOT NULL, overflow INTEGER NOT NULL, PRIMARY KEY(meta_id, link_key));
 CREATE INDEX ${table}_key ON ${table}(link_key);`,
-).join('\n')}
-PRAGMA user_version = ${SCHEMA_VERSION};`;
+).join('\n')}`;
 // Rowid is the sessions_meta id, so an upsert or delete touches one FTS row by integer key.
 const FTS_SCHEMA = `CREATE VIRTUAL TABLE sessions_fts USING fts5(title, lane_label,
   opening_prompt_snippet, branch, link_labels)`;
@@ -383,6 +386,8 @@ export class SessionLinksIndex {
       if (this.ftsEnabled) this.db.exec('DELETE FROM sessions_fts');
       for (const table of LINK_TABLES) this.db.exec(`DELETE FROM ${table}`);
       for (const record of records) this.write(record);
+      // Stamp version inside the rebuild transaction so an interrupted rebuild retries on restart.
+      this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     });
   }
 

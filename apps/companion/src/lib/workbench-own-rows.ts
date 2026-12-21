@@ -1,6 +1,7 @@
 // Sessions rows for a principal the gateway refuses the admin-only workbench: their own chats, and
 // the runs `run.list` gives an operator, searched by the workbench's own rules.
 import {
+  boundSecondaryRepos,
   chatSearchMetadata,
   decisionNeedsOperator,
   isStandaloneNativeSessionWaiting,
@@ -56,7 +57,7 @@ export function ownChatRecord(session: NativeSessionInfo): WorkbenchRecord {
       : {}),
     links: {
       prs: (workLinks?.prs ?? []).map(({ repo, number }) => ({ repo, number })),
-      prCount: workLinks?.prs.length ?? 0,
+      prCount: Math.max(session.prCount ?? 0, workLinks?.prs.length ?? 0),
       ticketCount: workLinks?.tickets.length ?? 0,
       runCount: workLinks?.runIds.length ?? 0,
       dropCount: workLinks?.dropIds.length ?? 0,
@@ -66,6 +67,7 @@ export function ownChatRecord(session: NativeSessionInfo): WorkbenchRecord {
       project: workLinks?.project,
       ...(repo ? { repo } : {}),
       ...(secondaryRepos.length ? { secondaryRepos } : {}),
+      ...(session.secondaryRepoCount ? { secondaryRepoCount: session.secondaryRepoCount } : {}),
       branch: workLinks?.branch,
     },
     attention: {
@@ -118,6 +120,8 @@ export function listedRunRecord(run: RunListRow, principalId: string | null): Wo
   });
   const derivedRunRepo =
     runRepos.primaryRepo && runRepos.primaryRepo !== run.project ? runRepos.primaryRepo : undefined;
+  const { secondaryRepos: runSecondaryRepos, secondaryRepoCount: runSecondaryRepoCount } =
+    boundSecondaryRepos(runRepos.secondaryRepos);
   const decision = run.decisions.find(decisionNeedsOperator);
   const direct = decision
     ? { reason: 'decision' as const, since: decision.createdAt }
@@ -146,7 +150,8 @@ export function listedRunRecord(run: RunListRow, principalId: string | null): Wo
       slotId: run.slotId || undefined,
       project: run.project,
       ...(derivedRunRepo ? { repo: derivedRunRepo } : {}),
-      ...(runRepos.secondaryRepos.length > 0 ? { secondaryRepos: runRepos.secondaryRepos } : {}),
+      ...(runSecondaryRepos.length > 0 ? { secondaryRepos: runSecondaryRepos } : {}),
+      ...(runSecondaryRepoCount ? { secondaryRepoCount: runSecondaryRepoCount } : {}),
       branch: run.branch || undefined,
     },
     attention: { ...(direct ? { direct } : {}), descendantCount: 0 },

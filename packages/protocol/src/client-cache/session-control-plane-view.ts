@@ -46,7 +46,14 @@ export type SessionControlPlaneSession = Pick<
   Partial<
     Pick<
       NativeSessionSummary,
-      'name' | 'hierarchy' | 'workLinks' | 'cwdGit' | 'secondaryRepos' | 'pendingRequestSince'
+      | 'name'
+      | 'hierarchy'
+      | 'workLinks'
+      | 'cwdGit'
+      | 'secondaryRepos'
+      | 'secondaryRepoCount'
+      | 'prCount'
+      | 'pendingRequestSince'
     >
   >;
 

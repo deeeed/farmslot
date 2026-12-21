@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  boundSecondaryRepos,
   buildSessionControlPlaneView,
   buildWorkbenchGroups,
   chatSearchMetadata,
@@ -13,12 +14,16 @@ import {
   formatSecondaryReposTooltip,
   matchesNativeSessionRepo,
   matchesWorkbenchQuery,
+  NATIVE_SESSION_SECONDARY_REPOS_PREVIEW_CAP,
   type NativeSessionPrLink,
   parseGitHubPrWorkLinkFromUrl,
   parseNativeWatchPrRef,
   parseWorkbenchSearchQuery,
   resolveNativeSessionRepos,
   resolveWorkbenchRecordRepos,
+  type Run,
+  runListSummaryRow,
+  runSearchMetadata,
   type SessionControlPlaneSession,
   withDetectedGitLinks,
   type WorkbenchRecord,
@@ -342,4 +347,87 @@ test('Repo view keeps one row per session with exact unique counts and badge for
   const overflowQuery = parseWorkbenchSearchQuery('repo:org/overflow');
   assert.ok(overflowQuery.ok);
   assert.equal(matchesWorkbenchQuery(wbRecord, overflowMeta, overflowQuery.value), true);
+});
+
+test('boundSecondaryRepos caps list previews while retaining exact count and tooltip suffix', () => {
+  const many = Array.from({ length: 14 }, (_, i) => `org/repo-${i + 1}`);
+  const bounded = boundSecondaryRepos(many);
+  assert.equal(bounded.secondaryRepos.length, NATIVE_SESSION_SECONDARY_REPOS_PREVIEW_CAP);
+  assert.equal(bounded.secondaryRepoCount, 14);
+  assert.equal(
+    formatSecondaryReposTooltip('org/main', bounded.secondaryRepos, bounded.secondaryRepoCount),
+    `Repos: org/main, ${many.slice(0, 10).join(', ')}, +4 more`,
+  );
+  assert.equal(
+    formatSecondaryReposAccessibleLabel(
+      'org/main',
+      bounded.secondaryRepos,
+      bounded.secondaryRepoCount,
+    ),
+    `+14 repos: org/main, ${many.slice(0, 10).join(', ')}, +4 more`,
+  );
+});
+
+test('runSearchMetadata uses sole-PR repo fallback and runListSummaryRow preserves prPublications', () => {
+  const run: Run = {
+    id: 'run-sole-pr',
+    familyId: 'fam-sole-pr',
+    lane: 'production',
+    flowType: 'dev',
+    project: 'umbrella',
+    branch: 'feat/sole-pr',
+    ticketOrPr: 'PR-10',
+    slotId: null,
+    taskFile: null,
+    status: 'monitoring',
+    steps: [],
+    decisions: [],
+    metrics: {
+      nudgeCount: 0,
+      model: 'opus',
+      runner: 'claude',
+      runnerSessionId: null,
+      runnerSessionPath: null,
+    },
+    prPublications: [
+      { pr: { host: 'github.com', repo: 'org/a', number: 10 }, publishedAt: AT },
+      { pr: { host: 'github.com', repo: 'org/a', number: 11 }, publishedAt: AT },
+    ],
+    createdAt: AT,
+    startedAt: AT,
+    updatedAt: AT,
+  };
+  const summary = runListSummaryRow(run);
+  assert.deepEqual(summary.prPublications, run.prPublications);
+
+  const meta = runSearchMetadata(summary, false);
+  assert.equal(meta.repo, 'org/a');
+  const dummyRecord: WorkbenchRecord = {
+    key: 'run:run-sole-pr',
+    ref: { entity: 'run', runId: 'run-sole-pr' },
+    archetype: 'run',
+    title: 'Run sole PR',
+    roles: {},
+    executionCount: 1,
+    links: {
+      prs: [{ repo: 'org/a', number: 10 }],
+      prCount: 2,
+      ticketCount: 1,
+      runCount: 0,
+      dropCount: 0,
+    },
+    tmuxLinkCount: 0,
+    workspace: { project: 'umbrella', repo: 'org/a' },
+    attention: { descendantCount: 0 },
+    leases: [],
+    leasesOverflow: false,
+    layers: { passive: { failingChecks: 0 } },
+    updatedAt: AT,
+    revision: '1',
+  };
+  const hitA = parseWorkbenchSearchQuery('repo:org/a');
+  const hitUmbrella = parseWorkbenchSearchQuery('repo:umbrella');
+  assert.ok(hitA.ok && hitUmbrella.ok);
+  assert.equal(matchesWorkbenchQuery(dummyRecord, meta, hitA.value), true);
+  assert.equal(matchesWorkbenchQuery(dummyRecord, meta, hitUmbrella.value), false);
 });

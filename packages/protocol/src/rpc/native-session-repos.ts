@@ -11,11 +11,30 @@ import type {
 const GITHUB_PR_PATH_RE =
   /^\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/([1-9]\d{0,8})(?:\/(?:files|commits|checks)?)?$/;
 
+/** Max secondary repositories serialized on list rows; full list is fetched on demand via detail. */
+export const NATIVE_SESSION_SECONDARY_REPOS_PREVIEW_CAP = 10;
+
 export interface NativeSessionRepoResolution {
   /** Primary repo: `explicit repo -> cwd git repo -> sole linked PR repo -> project`. */
   primaryRepo?: string;
-  /** Distinct linked PR repos other than `primaryRepo`, in first-seen order. */
+  /** Distinct linked PR repos other than `primaryRepo`, in first-seen order (bounded on list rows). */
   secondaryRepos: string[];
+  /** Exact secondary repo count when `secondaryRepos` is truncated; omitted when equal to length. */
+  secondaryRepoCount?: number;
+}
+
+/** Bounds a secondary-repo list for compact list-row projections while retaining the exact total. */
+export function boundSecondaryRepos(secondaryRepos: readonly string[]): {
+  secondaryRepos: string[];
+  secondaryRepoCount?: number;
+} {
+  if (secondaryRepos.length <= NATIVE_SESSION_SECONDARY_REPOS_PREVIEW_CAP) {
+    return { secondaryRepos: [...secondaryRepos] };
+  }
+  return {
+    secondaryRepos: secondaryRepos.slice(0, NATIVE_SESSION_SECONDARY_REPOS_PREVIEW_CAP),
+    secondaryRepoCount: secondaryRepos.length,
+  };
 }
 
 export function nativeSessionGitHubPrLink(ref: {
@@ -130,18 +149,25 @@ export function formatSecondaryReposBadge(count: number): string {
 export function formatSecondaryReposTooltip(
   primaryRepo: string | undefined,
   secondaryRepos: readonly string[],
+  totalSecondaryCount = secondaryRepos.length,
 ): string {
   const all = [...(primaryRepo ? [primaryRepo] : []), ...secondaryRepos];
-  return `Repos: ${all.join(', ')}`;
+  const hidden = Math.max(0, totalSecondaryCount - secondaryRepos.length);
+  const suffix = hidden > 0 ? `, +${hidden} more` : '';
+  return `Repos: ${all.join(', ')}${suffix}`;
 }
 
 /** Accessible label for Companion's multi-repo badge. */
 export function formatSecondaryReposAccessibleLabel(
   primaryRepo: string | undefined,
   secondaryRepos: readonly string[],
+  totalSecondaryCount = secondaryRepos.length,
 ): string {
+  const count = Math.max(totalSecondaryCount, secondaryRepos.length);
   const all = [...(primaryRepo ? [primaryRepo] : []), ...secondaryRepos];
-  return `${formatSecondaryReposBadge(secondaryRepos.length)}: ${all.join(', ')}`;
+  const hidden = Math.max(0, count - secondaryRepos.length);
+  const suffix = hidden > 0 ? `, +${hidden} more` : '';
+  return `${formatSecondaryReposBadge(count)}: ${all.join(', ')}${suffix}`;
 }
 
 /** Compact PR stack count indicator in `PR / Work` view: `+1 PR`, `+2 PRs`. */

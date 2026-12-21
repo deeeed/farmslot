@@ -1,5 +1,6 @@
 // ADR-080 Part A: Run-entity projection helpers for the unified `#sessions` workbench.
 import {
+  boundSecondaryRepos,
   decisionNeedsOperator,
   isTerminalRunStatus,
   resolveNativeSessionRepos,
@@ -283,11 +284,13 @@ function buildRunWorkspace(run: Run): WorkbenchRecord['workspace'] {
   });
   const derivedRunRepo =
     runRepos.primaryRepo && runRepos.primaryRepo !== run.project ? runRepos.primaryRepo : undefined;
+  const { secondaryRepos, secondaryRepoCount } = boundSecondaryRepos(runRepos.secondaryRepos);
   return {
     ...(run.slotId ? { slotId: run.slotId } : {}),
     project: run.project,
     ...(derivedRunRepo ? { repo: derivedRunRepo } : {}),
-    ...(runRepos.secondaryRepos.length > 0 ? { secondaryRepos: runRepos.secondaryRepos } : {}),
+    ...(secondaryRepos.length > 0 ? { secondaryRepos } : {}),
+    ...(secondaryRepoCount ? { secondaryRepoCount } : {}),
     ...(run.branch ? { branch: clampWorkbenchText(run.branch, 96) } : {}),
   };
 }

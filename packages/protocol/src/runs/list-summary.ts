@@ -355,10 +355,17 @@ export function runListSummaryRow(run: Run): RunListRow {
   const output = summaryRunOutputWithPair(run, keptVisualPaths, visualPair);
 
   const slimPrWork = summaryPrWork(prWork);
+  const slimPrPublications = prPublications?.length
+    ? prPublications.map(({ pr, publishedAt }) => ({
+        pr: { host: pr.host, repo: pr.repo, number: pr.number },
+        publishedAt,
+      }))
+    : undefined;
 
   return {
     ...slimRest,
     ...(slimPrWork ? { prWork: slimPrWork } : {}),
+    ...(slimPrPublications ? { prPublications: slimPrPublications } : {}),
     ...(ciWatchState?.lastProgressAt
       ? { ciWatchState: { ...ciWatchState, lastProgressAt: ciWatchState.lastProgressAt } }
       : {}),

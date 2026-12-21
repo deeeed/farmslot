@@ -12,6 +12,7 @@ import {
   type NativeSessionCwdGit,
   type NativeSessionHierarchy,
   type NativeSessionInfo,
+  type NativeSessionLinkProjection,
   nativeSessionSearchState,
   type NativeSessionSummary,
   type NativeSessionWorkLinks,
@@ -19,7 +20,6 @@ import {
   parseGitHubPrWorkLinkFromUrl,
   parseNativeSessionAttributionClaim,
   type Principal,
-  resolveNativeSessionRepos,
   type Run,
   type RunOrigin,
 } from '@farmslot/protocol';
@@ -32,6 +32,7 @@ import { routeNativeExecution } from '../runners/native/node.js';
 import { isStandaloneAdmin, nativeRouteOwner } from '../security/native-standalone.js';
 import { observeWorkGraphSessionState } from '../work-graph/session-nodes.js';
 
+import { autoLinksChanged, projectRecordRepos } from './session-links-projection.js';
 import {
   effectiveWorkLinks,
   launchIntoDetectedRecord,
@@ -178,22 +179,17 @@ function ownedRecord(ref: SessionRef, owner: string | undefined): SessionLinksRe
 /** Projects compact links onto a session row from the record map: O(1), no journal reads. */
 export function decorateNativeSession<T extends SessionRow>(
   session: T,
-): T &
-  Partial<
-    Pick<NativeSessionInfo, 'hierarchy' | 'workLinks' | 'secondaryRepos' | 'openingPromptSnippet'>
-  > {
+): T & Partial<Omit<NativeSessionLinkProjection, 'cwdGit'>> {
   const ref = { executionNodeId: session.executionNodeId ?? 'local', sessionId: session.id };
   const record = ownedRecord(ref, session.ownerPrincipalId);
   // Unrecorded sessions still group by the repo their own host detected.
   const workLinks = effectiveWorkLinks(record, session);
-  const { secondaryRepos } = resolveNativeSessionRepos(
-    workLinks,
-    undefined,
-    record?.autoOverflow.prs,
-  );
+  const { secondaryRepos, secondaryRepoCount, prCount } = projectRecordRepos(record, workLinks);
   const extra = {
     ...(workLinks ? { workLinks } : {}),
     ...(secondaryRepos.length ? { secondaryRepos } : {}),
+    ...(secondaryRepoCount ? { secondaryRepoCount } : {}),
+    ...(workLinks && prCount > workLinks.prs.length ? { prCount } : {}),
   };
   if (!record) return Object.keys(extra).length ? { ...session, ...extra } : session;
   return {
@@ -294,7 +290,9 @@ export function attachAutoLinks(ref: SessionRef, add: NativeSessionWorkLinksInpu
   const record = sessionLinks().store.get(ref);
   if (!record) return false;
   const at = new Date().toISOString();
-  saveSessionLinks({ ...record, ...mergeNativeSessionAutoLinks(record, add, at), updatedAt: at });
+  const merged = mergeNativeSessionAutoLinks(record, add, at);
+  if (!autoLinksChanged(record, merged)) return true;
+  saveSessionLinks({ ...record, ...merged, updatedAt: at });
   return true;
 }
 

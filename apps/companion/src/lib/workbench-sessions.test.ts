@@ -3,7 +3,9 @@ import test from 'node:test';
 
 import {
   type NativeSessionInfo,
+  type Run,
   type RunListRow,
+  runListSummaryRow,
   type WorkbenchFacet,
   type WorkbenchKindFilter,
   type WorkbenchRecord,
@@ -756,4 +758,62 @@ test('Repo view keeps unique single-row counts for multi-repo sessions and passe
   assert.deepEqual(overflowRow.workspace?.secondaryRepos, ['org/a', 'org/overflow']);
   const foundOverflow = searchOwnChats([overflowChat], ownRowSearch('repo:org/overflow', true)!);
   assert.equal(foundOverflow.length, 1);
+
+  // Summary run fallback (`run.list({ view: 'summary' })`) preserves PR identities, badges, and repo: search.
+  const fullRun: Run = {
+    id: 'run-summary-multi',
+    familyId: 'fam-summary',
+    lane: 'production',
+    flowType: 'dev',
+    project: 'umbrella',
+    ticketOrPr: 'TASK-1',
+    slotId: null,
+    branch: 'feat/multi',
+    taskFile: null,
+    status: 'monitoring',
+    steps: [],
+    decisions: [],
+    metrics: {
+      nudgeCount: 0,
+      model: 'opus',
+      runner: 'claude',
+      runnerSessionId: null,
+      runnerSessionPath: null,
+    },
+    prPublications: [
+      {
+        pr: { host: 'github.com', repo: 'org/a', number: 1 },
+        publishedAt: '2026-12-21T00:00:00.000Z',
+      },
+      {
+        pr: { host: 'github.com', repo: 'org/b', number: 2 },
+        publishedAt: '2026-12-21T00:00:01.000Z',
+      },
+      {
+        pr: { host: 'github.com', repo: 'org/c', number: 3 },
+        publishedAt: '2026-12-21T00:00:02.000Z',
+      },
+      {
+        pr: { host: 'github.com', repo: 'org/d', number: 4 },
+        publishedAt: '2026-12-21T00:00:03.000Z',
+      },
+    ],
+    createdAt: '2026-12-21T00:00:00.000Z',
+    startedAt: '2026-12-21T00:00:00.000Z',
+    updatedAt: '2026-12-21T00:00:00.000Z',
+  };
+  const summaryRun = runListSummaryRow(fullRun);
+  const summaryRecord = listedRunRecord(summaryRun, null);
+  assert.equal(summaryRecord.links.prCount, 4);
+  assert.deepEqual(summaryRecord.workspace?.secondaryRepos, ['org/a', 'org/b', 'org/c', 'org/d']);
+  const foundSummary = searchListedRuns([summaryRun], null, ownRowSearch('repo:org/d', true)!);
+  assert.equal(foundSummary.length, 1);
+
+  // In PR / Work mode, suppress the redundant `+1 PRs` preview-overflow chip when `+3 PRs` stack badge is shown.
+  const workView = sessionRowView(summaryRecord, 'work');
+  assert.equal(workView.prStackBadge?.label, '+3 PRs');
+  assert.equal(workView.chips.includes('+1 PRs'), false);
+  const repoView = sessionRowView(summaryRecord, 'project');
+  assert.equal(repoView.prStackBadge, undefined);
+  assert.equal(repoView.chips.includes('+1 PRs'), true);
 });

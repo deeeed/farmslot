@@ -164,13 +164,22 @@ export function resolveWorkbenchRecordRepos(record: WorkbenchRecord): NativeSess
   const explicitOrProjected = record.workspace?.repo?.trim() || undefined;
   const project = record.workspace?.project?.trim() || undefined;
   const projectedSecondary = record.workspace?.secondaryRepos;
+  const projectedSecondaryCount = record.workspace?.secondaryRepoCount;
   if (explicitOrProjected || projectedSecondary?.length) {
     const primaryRepo = explicitOrProjected ?? project;
     const secondaryRepos = projectedSecondary?.length
       ? projectedSecondary
       : resolveNativeSessionRepos({ repo: primaryRepo, project, prs: record.links.prs })
           .secondaryRepos;
-    return { ...(primaryRepo ? { primaryRepo } : {}), secondaryRepos };
+    const secondaryRepoCount =
+      projectedSecondaryCount && projectedSecondaryCount > secondaryRepos.length
+        ? projectedSecondaryCount
+        : undefined;
+    return {
+      ...(primaryRepo ? { primaryRepo } : {}),
+      secondaryRepos,
+      ...(secondaryRepoCount ? { secondaryRepoCount } : {}),
+    };
   }
   if (record.links.prCount > record.links.prs.length) {
     // Truncated preview without gateway-projected `secondaryRepos`: only report secondary repos if

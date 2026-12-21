@@ -205,15 +205,20 @@ export function sessionRowView(
   if (record.foreignRedacted)
     return { state: '', tone: 'muted', context: '', attention: '', chips: leases };
   const { attention, layers, links, roles, workspace } = record;
-  const { primaryRepo, secondaryRepos } = resolveWorkbenchRecordRepos(record);
+  const { primaryRepo, secondaryRepos, secondaryRepoCount } = resolveWorkbenchRecordRepos(record);
+  const secondaryCount = Math.max(secondaryRepoCount ?? 0, secondaryRepos.length);
   const status = layers.run?.status;
   const state = record.current?.state ?? 'closed';
   const children = roles.lead?.childCount ?? 0;
   const { task } = layers;
-  const secondaryReposBadge: SessionRowBadge | undefined = secondaryRepos.length
+  const secondaryReposBadge: SessionRowBadge | undefined = secondaryCount
     ? {
-        label: formatSecondaryReposBadge(secondaryRepos.length),
-        accessibilityLabel: formatSecondaryReposAccessibleLabel(primaryRepo, secondaryRepos),
+        label: formatSecondaryReposBadge(secondaryCount),
+        accessibilityLabel: formatSecondaryReposAccessibleLabel(
+          primaryRepo,
+          secondaryRepos,
+          secondaryCount,
+        ),
       }
     : undefined;
   const prStackBadge: SessionRowBadge | undefined =
@@ -244,7 +249,9 @@ export function sessionRowView(
         : []),
       ...(task?.totalSteps ? [`${task.completedSteps}/${task.totalSteps} steps`] : []),
       ...links.prs.map((pr) => `${pr.repo}#${pr.number}${pr.ci ? ` ${pr.ci}` : ''}`),
-      ...(links.prCount > links.prs.length ? [`+${links.prCount - links.prs.length} PRs`] : []),
+      ...(!prStackBadge && links.prCount > links.prs.length
+        ? [`+${links.prCount - links.prs.length} PRs`]
+        : []),
       ...(links.ticketCount ? [counted(links.ticketCount, 'ticket')] : []),
       ...(links.dropCount ? [counted(links.dropCount, 'drop')] : []),
       ...leases,

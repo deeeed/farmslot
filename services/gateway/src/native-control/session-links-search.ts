@@ -5,6 +5,7 @@ import { performance } from 'node:perf_hooks';
 import type { SQLInputValue } from 'node:sqlite';
 
 import {
+  boundSecondaryRepos,
   foldSessionSearchText,
   type NativeSessionSearchHit,
   type NativeSessionSearchMatchReason,
@@ -178,26 +179,30 @@ function prRepoFromIndexEntry(linkKey: unknown, url: unknown): string | undefine
   return fromKey;
 }
 
-function rowSecondaryRepos(row: Record<string, unknown>): string[] {
-  if (typeof row.prs_entries !== 'string' || !row.prs_entries) return [];
+function rowSecondaryRepos(row: Record<string, unknown>): {
+  secondaryRepos: string[];
+  secondaryRepoCount?: number;
+} {
+  if (typeof row.prs_entries !== 'string' || !row.prs_entries) return { secondaryRepos: [] };
   let entries: unknown;
   try {
     entries = JSON.parse(row.prs_entries);
   } catch {
-    return [];
+    return { secondaryRepos: [] };
   }
-  if (!Array.isArray(entries)) return [];
+  if (!Array.isArray(entries)) return { secondaryRepos: [] };
   const prs: Array<{ repo: string }> = [];
   for (const entry of entries) {
     if (!Array.isArray(entry)) continue;
     const repo = prRepoFromIndexEntry(entry[0], entry[1]);
     if (repo) prs.push({ repo });
   }
-  return resolveNativeSessionRepos({
+  const { secondaryRepos } = resolveNativeSessionRepos({
     repo: typeof row.repo === 'string' ? row.repo : undefined,
     project: typeof row.project === 'string' ? row.project : undefined,
     prs,
-  }).secondaryRepos;
+  });
+  return boundSecondaryRepos(secondaryRepos);
 }
 
 /**
@@ -243,7 +248,7 @@ export function searchSessionLinks(
   const hits = rows.slice(0, search.limit).map((row): NativeSessionSearchHit => {
     const executionNodeId = String(row.execution_node_id);
     const sessionId = String(row.session_id);
-    const secondaryRepos = rowSecondaryRepos(row);
+    const { secondaryRepos, secondaryRepoCount } = rowSecondaryRepos(row);
     return {
       sessionId,
       executionNodeId,
@@ -253,6 +258,7 @@ export function searchSessionLinks(
       ...optional('project', row.project),
       ...optional('repo', row.repo),
       ...(secondaryRepos.length ? { secondaryRepos } : {}),
+      ...(secondaryRepoCount ? { secondaryRepoCount } : {}),
       ...optional('branch', row.branch),
       ...(row.state === 'active' || row.state === 'closed' ? { state: row.state } : {}),
       updatedAt: String(row.updated_at),
