@@ -489,11 +489,28 @@ test('closing the panel returns focus to whichever trigger survives, including a
     assert.equal(log.focused.at(-1), '[data-testid="native-session-health-summary"]');
 
     litButtonClick(render(escalated), 'native-session-health-summary')?.();
-    litButtonClick(render(escalated), 'native-session-health-details-compact')?.();
+    const opened = render(escalated);
+    await host.updateComplete;
+    assert.match(
+      litText(opened),
+      /\.session-health-details:focus-visible \{\s*outline: 2px solid/,
+      'keyboard focus on the panel stays visible',
+    );
+    log.focused.length = 0;
+    litButtonClick(opened, 'native-session-health-details-compact')?.();
     render(escalated);
     await host.updateComplete;
     assert.equal(log.compacts, 1);
-    assert.equal(log.focused.at(-1), '[data-testid="native-session-health-summary"]');
+    assert.deepEqual(log.focused, ['[data-testid="native-session-health-summary"]']);
+
+    // A repeat Hand over while a copy is in flight keeps that copy and starts no second one.
+    litButtonClick(render(escalated), 'native-session-health-handover')?.();
+    const confirm = litButtonClick(render(escalated), 'native-session-health-confirm-handover');
+    assert.ok(confirm, 'the panel is open');
+    confirm();
+    litButtonClick(render(escalated), 'native-session-health-handover')?.();
+    litButtonClick(render(escalated), 'native-session-health-confirm-handover')?.();
+    assert.equal(clipboard.writes.length, 2);
   } finally {
     clipboard.restore();
   }

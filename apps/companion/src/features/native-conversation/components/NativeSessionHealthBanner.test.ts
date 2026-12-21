@@ -233,10 +233,14 @@ test('a session that recovers drops a pending launch, so a later close never lau
   await banner.render({ ...session, journalBytes: MIB });
   assert.equal(isShown('companion-native-session-health-banner'), false);
   await banner.render(session);
+  // A fresh handover after the recovery copies again and launches exactly once.
+  const copiesBefore = copied.length;
   await press('companion-native-session-health-handover');
-  await press('companion-native-session-health-sheet-close');
-  await dismissSheet();
+  await press('companion-native-session-health-confirm');
+  assert.equal(copied.length, copiesBefore + 1);
   assert.equal(started, 0);
+  await dismissSheet();
+  assert.equal(started, 1);
   await banner.close();
 });
 
