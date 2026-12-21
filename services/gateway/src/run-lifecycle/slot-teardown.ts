@@ -710,8 +710,8 @@ export async function recordSlotTeardownBlocker(
   run: Run,
   workerBlocker?: string | null,
 ): Promise<string | null> {
-  // First: a command the run left running in the checkout is an occupant only its node can end.
-  const openCommands = await closeoutReleasedRun(run);
+  // First, on a slot still its own: only the node can end a command that occupies the checkout.
+  const openCommands = (await slotOwnershipBlocker(run)) ? null : await closeoutReleasedRun(run);
   const reason = workerBlocker ?? (await slotTeardownBlocker(run)) ?? openCommands;
   await recordSlotTeardownSkipped(run, reason);
   return reason;

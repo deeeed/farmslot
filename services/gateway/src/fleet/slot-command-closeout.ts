@@ -9,7 +9,8 @@ import { loadSlotVars } from '../core/index.js';
 import { unsettledCommandSlots } from '../core/native-worker-exclusion.js';
 
 import { type ConnectedNode, getNode } from './machine-registry.js';
-import { execThroughNodeLink } from './node-link-process.js';
+import { usesNodeLink } from './node-link-policy.js';
+import { probeSlotAdmission } from './node-link-process.js';
 import { isNodeTransportUnavailableError, sendNodeRequest } from './node-rpc.js';
 
 /** A release lets the run's last commands end by themselves for this long, then cancels them. */
@@ -30,7 +31,6 @@ export interface SlotOnNode {
 export interface CloseoutDeps {
   node?: (machine: string) => ConnectedNode | undefined;
   send?: typeof sendNodeRequest;
-  probe?: (slot: SlotOnNode) => Promise<unknown>;
   sleep?: (ms: number) => Promise<unknown>;
 }
 
@@ -71,19 +71,13 @@ function isUnsettledList(value: unknown): value is { unsettled: NodeLinkUnsettle
   );
 }
 
-/** A command with no effect: a node admits it only when no other owner's command is open. */
-async function runNothing({ slotId }: SlotOnNode): Promise<unknown> {
-  const options = { cwd: '/', timeout: 10_000 };
-  return execThroughNodeLink(await loadSlotVars(slotId), ['true'], options, 'service');
-}
-
 /**
  * Asks a node that cannot list its open commands the way the next owner would find out: by
  * running one. Such a node cannot wait or cancel either, so only a claim asks it.
  */
-async function probeOlderNode(slot: SlotOnNode, { probe = runNothing }: CloseoutDeps) {
+async function probeOlderNode(slot: SlotOnNode): Promise<string | null> {
   try {
-    await probe(slot);
+    await probeSlotAdmission(await loadSlotVars(slot.slotId));
     return null;
   } catch (error) {
     const refused = error instanceof NodeLinkFailure && error.details?.admitted === false;
@@ -94,8 +88,8 @@ async function probeOlderNode(slot: SlotOnNode, { probe = runNothing }: Closeout
 
 /**
  * Waits on the slot's node for commands that would refuse its next owner (`RESOURCE_BUSY`), and
- * names what is left. Null also when there is no node link to ask. A node that did not answer, or
- * left while it was asked, has confirmed nothing.
+ * names what is left. Null also when the machine uses no node link. A node that is offline, did not
+ * answer, or left while it was asked, has confirmed nothing.
  */
 async function settleSlotCommands(
   slot: SlotOnNode,
@@ -105,8 +99,11 @@ async function settleSlotCommands(
   const { slotId, machine } = slot;
   const { node: nodeOf = getNode, send = sendNodeRequest } = deps;
   const node = nodeOf(machine);
-  if (node?.nodeLink?.commands !== 1) return null;
-  if (node.nodeLink.resourceSettle !== 1) return params.runId ? null : probeOlderNode(slot, deps);
+  if (node?.nodeLink?.commands !== 1)
+    return usesNodeLink(machine)
+      ? `Node ${machine} is not connected to confirm that earlier commands on ${slotId} closed out`
+      : null;
+  if (node.nodeLink.resourceSettle !== 1) return params.runId ? null : probeOlderNode(slot);
   let reply: unknown;
   try {
     reply = await send(

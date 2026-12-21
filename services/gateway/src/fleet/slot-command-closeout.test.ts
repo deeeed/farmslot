@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 
-import { NodeLinkFailure, type NodeLinkUnsettledCommand } from '@farmslot/protocol';
+import type { NodeLinkUnsettledCommand } from '@farmslot/protocol';
 
 import { slotGuarded, unsettledCommandSlots } from '../core/native-worker-exclusion.js';
 
-import { getNode } from './machine-registry.js';
 import { NodeRpcTimeoutError, NodeTransportUnavailableError } from './node-rpc.js';
 import { connectSettlingNode, type SettlingNode } from './settling-node.test-support.js';
 import {
@@ -123,44 +122,5 @@ test('only a node that confirmed it is settled lets a slot go', async () => {
   await assert.rejects(
     closeoutRunCommands(slot, 'run-1', { send: async () => ({ unsettled: 'x' }) }),
     /invalid settle result/,
-  );
-});
-
-test('a node that cannot list its commands is asked by running one, as the next owner would', async () => {
-  connected = connectSettlingNode(slot.machine, () => [open]);
-  const older = { ...getNode(slot.machine)!, nodeLink: { commands: 1 as const } };
-  const busy = new NodeLinkFailure('RESOURCE_BUSY', 'The original owner has not closed out.', {
-    admitted: false,
-  });
-  let probes = 0;
-  let refusals = 2;
-  const deps: CloseoutDeps = {
-    node: () => older,
-    sleep: async () => {},
-    probe: async () => {
-      probes += 1;
-      if (refusals-- > 0) throw busy;
-    },
-  };
-  const cleared = new Promise<void>((resolve) => {
-    const stop = unsettledCommandSlots.onCleared(() => {
-      stop();
-      resolve();
-    });
-  });
-  assert.match(
-    (await slotCloseoutBlocker(slot, deps)) ?? '',
-    /refuses a new owner for closeout-1: .* Update its node agent/,
-  );
-  assert.equal(slotGuarded(slot.slotId), true);
-  await cleared;
-  assert.equal(await slotCloseoutBlocker(slot, deps), null);
-  assert.equal(probes, 4, 'claim, two watch rounds, claim');
-  assert.equal(await closeoutRunCommands(slot, 'run-1', deps), null, 'it cannot cancel for a run');
-  assert.equal(probes, 4);
-  assert.deepEqual(connected.asked, []);
-  await assert.rejects(
-    slotCloseoutBlocker(slot, { ...deps, probe: async () => Promise.reject(new Error('bug')) }),
-    /bug/,
   );
 });

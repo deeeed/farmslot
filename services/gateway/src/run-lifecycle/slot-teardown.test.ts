@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { beforeEach, mock, test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 
@@ -536,7 +539,8 @@ const {
   retryOccupiedRunSlot,
   shutdownRunSlotResources,
 } = await import('./slot-teardown.js');
-const { connectSettlingNode } = await import('../fleet/settling-node.test-support.js');
+const { connectNodeAgent, connectSettlingNode } =
+  await import('../fleet/settling-node.test-support.js');
 const { replaySlotReclaimCheck } = await import('../methods/run/replay-step.js');
 const { activeRunOnSlotReason, parentHoldForWarmChild } =
   await import('../methods/dispatch/slot-scoring.js');
@@ -742,7 +746,7 @@ for (const resourceId of ['browser', 'dev-server'])
       `a timed-out ${resourceId} shutdown settling during grace preserves verified health=${healthy}`,
       { timeout: 5000 },
       async (t) => {
-        t.mock.timers.enable({ apis: ['setTimeout'] });
+        t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
         run.status = 'done';
         configuredResources = slotRuntimeResources().filter(
           (resource) => resource.id === resourceId,
@@ -779,7 +783,7 @@ test(
   'explicit cleanup keeps a verified late stop while another resource remains pending',
   { timeout: 5000 },
   async (t) => {
-    t.mock.timers.enable({ apis: ['setTimeout'] });
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
     configuredResources = slotRuntimeResources()
       .filter((resource) => ['browser', 'dev-server'].includes(resource.id))
       .reverse();
@@ -2552,24 +2556,58 @@ test('a run whose node command will not end keeps its slot, then releases it onc
   }
 });
 
-test('a command the run left running in its checkout is ended before the checkout is inspected', async () => {
+test('a command the run left running in its checkout is ended before the checkout is inspected', async (t) => {
   run.status = 'done';
-  const child = {
-    pid: 50000,
-    ppid: 700,
-    pgid: 700,
-    args: 'node build.js',
-    cwd: '/slot',
-    alive: true,
-  };
-  slotProcesses = [child];
-  const node = connectSettlingNode('teardown-node', () => {
-    child.alive = false;
-    return [];
+  const root = await mkdtemp(path.join(tmpdir(), 'teardown-node-'));
+  const node = await connectNodeAgent('teardown-node', root);
+  t.after(async () => {
+    await node.disconnect();
+    await rm(root, { recursive: true, force: true });
   });
+  // A real command of the real node agent; the census reads it for as long as it lives.
+  const { pid, ended } = await node.hang(SLOT_ID, RUN_ID);
+  let alive = true;
+  void ended.then(() => (alive = false));
+  slotProcesses = [
+    {
+      pid,
+      ppid: 700,
+      pgid: 700,
+      args: 'node build.js',
+      cwd: '/slot',
+      get alive() {
+        return alive;
+      },
+    },
+  ];
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+  let result: unknown;
+  const released = releaseCompletedRunSlot(run).then((value) => (result = value));
+  while (!node.methods.includes('node.link.resource.settle')) await setImmediate();
+  t.mock.timers.tick(9_000);
+  for (let turn = 0; turn < 20; turn++) await setImmediate();
+  assert.equal(alive, true, 'it may end by itself for ten seconds');
+  t.mock.timers.tick(1_000);
+  // Only the clock is mocked: the process takes its real time to die.
+  const deadline = performance.now() + 3_000;
+  while (alive && performance.now() < deadline) await setImmediate();
+  while (!result) {
+    t.mock.timers.tick(100);
+    await setImmediate();
+  }
+  await released;
+  assert.deepEqual(result, { released: true });
+  assert.equal(alive, false);
+  assert.equal(slotRow?.lifecycle, 'ready');
+});
+
+test('a slot another run is taking over keeps its node commands', async () => {
+  run.status = 'done';
+  slotRow = { ...slotRow, handoff_run_id: 'successor-run' };
+  const node = connectSettlingNode('teardown-node', () => []);
   try {
-    assert.deepEqual(await releaseCompletedRunSlot(run), { released: true });
-    assert.equal(slotRow?.lifecycle, 'ready');
+    assert.equal((await releaseCompletedRunSlot(run)).released, false);
+    assert.deepEqual(node.asked, []);
   } finally {
     node.disconnect();
   }

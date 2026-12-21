@@ -140,6 +140,11 @@ const LIVE_GIT: Record<string, Naming> = {
     args: [`--git-dir=${path.relative(root, repo)}/.git`],
     cwd: root,
   }),
+  'naming a linked worktree by its .git file': ({ root, linked }) => ({
+    checkout: linked,
+    args: [`--git-dir=${path.relative(root, linked)}/.git`],
+    cwd: root,
+  }),
   'inside a linked worktree': ({ linked }) => ({ checkout: linked, args: [], cwd: linked }),
 };
 for (const [name, naming] of Object.entries(LIVE_GIT))

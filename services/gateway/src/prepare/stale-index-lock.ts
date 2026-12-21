@@ -39,15 +39,18 @@ in_repo() { awk 'function within(root, text, at, next_char) {
 }
 within(ENVIRON["FARMSLOT_LOCK_TOP"], $0) || within(ENVIRON["FARMSLOT_LOCK_COMMON"], $0) || within(ENVIRON["FARMSLOT_LOCK_DIR"], $0) { found = 1 }
 END { exit !found }'; }
-names_repo() ( set -f; named=
+names_repo() (
+case $args in (*--git-dir* | *--work-tree*) ;; (*) exit 1 ;; esac
+cd "$cwd" 2>/dev/null || exit 0
+set -f; named=; value=
 for word in $args; do
   case $word in
     (--git-dir=* | --work-tree=*) named=yes; value=${'${'}word#*=} ;;
     (--git-dir | --work-tree) named=yes; value= ;;
     (*) value="$value${'${'}value:+ }$word" ;;
   esac
-  [ -n "$named" ] && [ -n "$value" ] || continue
-  found_dir=$(cd "$cwd" 2>/dev/null && real_dir "$value") && printf '%s\n' "$found_dir" | in_repo && exit 0
+  [ -n "$named" ] && [ -e "$value" ] || continue
+  { real_dir "$value" || real_dir "$(git rev-parse --resolve-git-dir "$value" 2>/dev/null)"; } | in_repo && exit 0
 done
 exit 1 )
 live=$(printf '%s\n' "$processes" | awk '$2 !~ /^Z/ { pid = $1; sub(/^ *[0-9]+ +[^ ]+ +/, ""); n = split($0, part, "/"); if (part[n] ~ /^git(-|$)/) print pid }' | while IFS= read -r pid; do
