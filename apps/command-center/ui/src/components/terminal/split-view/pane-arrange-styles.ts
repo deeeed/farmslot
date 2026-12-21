@@ -54,6 +54,8 @@ export const splitViewArrangeStyles = css`
   }
 
   .pane-arrange-bar {
+    position: relative;
+    z-index: 5;
     display: flex;
     align-items: center;
     gap: 6px;
@@ -65,6 +67,11 @@ export const splitViewArrangeStyles = css`
     font-family: ${unsafeCSS(fonts.mono)};
     font-size: ${unsafeCSS(fonts.sizeXs)};
     flex-shrink: 0;
+  }
+
+  .pane-arrange-bar:hover,
+  .pane-arrange-bar:focus-within {
+    z-index: 20;
   }
 
   .pane-arrange-name {
@@ -82,6 +89,19 @@ export const splitViewArrangeStyles = css`
     align-items: center;
     gap: 3px;
     flex-shrink: 0;
+  }
+
+  .tint-picker {
+    position: relative;
+  }
+
+  .native-pane-header .tint-options,
+  .pane-arrange-bar .tint-options {
+    position: absolute;
+    top: calc(100% + 4px);
+    right: 0;
+    z-index: 30;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
   }
 
   .pane-grip {

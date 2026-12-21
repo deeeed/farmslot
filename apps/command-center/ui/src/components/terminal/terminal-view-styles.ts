@@ -2,6 +2,7 @@ import xtermCss from '@xterm/xterm/css/xterm.css?inline';
 import { css, unsafeCSS } from 'lit';
 
 import { colors, fonts, radii, runnerColor, spacing } from '../../styles/theme-tokens.js';
+import { fastTooltipStyles } from '../shared/fast-tooltip-styles.js';
 
 export function syncTerminalRunnerAccent(host: HTMLElement, runner: string) {
   const accent = runnerColor(runner);
@@ -16,6 +17,7 @@ export function syncTerminalRunnerAccent(host: HTMLElement, runner: string) {
 
 export const terminalViewStyles = css`
   ${unsafeCSS(xtermCss)}
+  ${fastTooltipStyles}
   :host {
     display: flex;
     flex-direction: column;
@@ -42,6 +44,8 @@ export const terminalViewStyles = css`
     }
   }
   .header {
+    position: relative;
+    z-index: 10;
     display: flex;
     align-items: center;
     gap: ${unsafeCSS(spacing.md)};
@@ -50,6 +54,13 @@ export const terminalViewStyles = css`
     border-bottom: 1px solid #1e1e36;
     cursor: pointer;
     user-select: none;
+    flex-shrink: 0;
+  }
+
+  .terminal-kind-icon {
+    display: inline-flex;
+    align-items: center;
+    color: ${unsafeCSS(colors.textSecondary)};
     flex-shrink: 0;
   }
 
@@ -98,23 +109,19 @@ export const terminalViewStyles = css`
     background: ${unsafeCSS(colors.statusOk)}22;
     color: ${unsafeCSS(colors.statusOk)};
   }
-
   .badge.mode-poll {
     background: #66666622;
     color: #999;
   }
-
   .badge.mode-connecting {
     background: ${unsafeCSS(colors.accent)}22;
     color: ${unsafeCSS(colors.accent)};
   }
-
   .agent-state {
     font-family: ${unsafeCSS(fonts.mono)};
     font-size: ${unsafeCSS(fonts.sizeXs)};
     color: ${unsafeCSS(colors.textMuted)};
   }
-
   .task-summary {
     font-family: ${unsafeCSS(fonts.mono)};
     font-size: ${unsafeCSS(fonts.sizeXs)};
@@ -124,7 +131,6 @@ export const terminalViewStyles = css`
     white-space: nowrap;
     max-width: 300px;
   }
-
   .slot-link {
     background: transparent;
     border: none;
@@ -136,15 +142,17 @@ export const terminalViewStyles = css`
     padding: 2px 4px;
     border-radius: 3px;
   }
-
   .slot-link:hover {
     color: ${unsafeCSS(colors.accent)};
     background: ${unsafeCSS(colors.accent)}18;
   }
-
+  .slot-link:focus-visible {
+    outline: 2px solid ${unsafeCSS(colors.accent)};
+    outline-offset: 1px;
+  }
   .slot-link.close:hover {
-    color: ${unsafeCSS(colors.statusFail)};
-    background: ${unsafeCSS(colors.statusFail)}18;
+    color: ${unsafeCSS(colors.textPrimary)};
+    background: ${unsafeCSS(colors.bgCardHover)};
   }
 
   .progress-strip {

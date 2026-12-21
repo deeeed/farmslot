@@ -1,6 +1,7 @@
 import { css, unsafeCSS } from 'lit';
 
 import { colors, fonts, radii } from '../../../styles/theme-tokens.js';
+import { fastTooltipStyles } from '../../shared/fast-tooltip-styles.js';
 
 import { RAIL_DEFAULT_WIDTH, RAIL_MIN_WIDTH, RAIL_STAGE_MIN_WIDTH } from './rail-layout.js';
 import { splitViewDirectoryStyles } from './styles-rail-directory.js';
@@ -70,6 +71,8 @@ const shellStyles = css`
     overflow: hidden;
   }
   .sessions-rail {
+    position: relative;
+    z-index: 6;
     box-sizing: border-box;
     width: var(--rail-w, ${RAIL_DEFAULT_WIDTH}px);
     min-width: ${RAIL_MIN_WIDTH}px;
@@ -134,6 +137,8 @@ const shellStyles = css`
 
 const controlStyles = css`
   .rail-tabs {
+    position: relative;
+    z-index: 8;
     display: flex;
     align-items: center;
     gap: 4px;
@@ -142,18 +147,19 @@ const controlStyles = css`
   }
   .rail-tab-group {
     display: flex;
+    flex-wrap: wrap;
     flex: 1;
     min-width: 0;
-    overflow-x: auto;
-    scrollbar-width: none;
+    overflow: visible;
   }
   .rail-tab {
     border: 0;
     border-bottom: 2px solid transparent;
     background: transparent;
     color: ${secondary};
-    padding: 6px 8px;
+    padding: 5px 6px;
     font: inherit;
+    font-size: 11px;
     white-space: nowrap;
     cursor: pointer;
   }
@@ -175,6 +181,8 @@ const controlStyles = css`
     line-height: 1;
   }
   .rail-controls {
+    position: relative;
+    z-index: 7;
     display: flex;
     flex-direction: column;
     gap: 6px;
@@ -253,7 +261,7 @@ const controlStyles = css`
     min-height: 0;
     overflow-y: auto;
     overflow-x: hidden;
-    padding: 6px 6px 12px;
+    padding: 6px 6px 28px;
     display: flex;
     flex-direction: column;
     gap: 2px;
@@ -300,6 +308,7 @@ const controlStyles = css`
 `;
 
 export const splitViewRailStyles = [
+  fastTooltipStyles,
   shellStyles,
   controlStyles,
   splitViewDirectoryStyles,

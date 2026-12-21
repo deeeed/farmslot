@@ -10,7 +10,9 @@ export function renderSessionsWorkbenchToggleButton() {
     type="button"
     class="layout-btn"
     data-testid="sessions-workbench-enable-btn"
-    title="Open unified Sessions Workbench (ADR-080)"
+    aria-label="Open unified Sessions Workbench"
+    data-tooltip="Open unified Sessions Workbench"
+    data-tooltip-pos="bottom"
     @click=${() => writeSessionsWorkbenchEnabled(true)}
   >
     Workbench

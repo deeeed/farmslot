@@ -650,7 +650,7 @@ export function renderVoiceDictationButton(params: {
     class="voice-btn ${isRecording ? 'voice-btn--recording' : ''}"
     data-testid=${params.testId}
     aria-label=${isRecording ? 'Stop voice dictation' : 'Dictate message via gateway'}
-    title=${isRecording
+    data-tooltip=${isRecording
       ? 'Stop recording and transcribe'
       : 'Dictate compressed voice clip via gateway'}
     ?disabled=${params.disabled || isBusy}

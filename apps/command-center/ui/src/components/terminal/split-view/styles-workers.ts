@@ -90,6 +90,20 @@ export const splitViewWorkerStyles = css`
     background: ${unsafeCSS(colors.statusOk)}12;
   }
 
+  .session-kind-badge.tmux {
+    border-color: #353558;
+    color: ${unsafeCSS(colors.textSecondary)};
+    background: rgba(148, 163, 184, 0.08);
+  }
+
+  .session-kind-badge.icon-only {
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
   .worker-chip-title {
     color: ${unsafeCSS(colors.textPrimary)};
     min-width: 0;
@@ -121,6 +135,23 @@ export const splitViewWorkerStyles = css`
     color: ${unsafeCSS(colors.accent)};
     border-color: ${unsafeCSS(colors.accent)}66;
     background: ${unsafeCSS(colors.accent)}12;
+  }
+
+  .worker-chip-btn:focus-visible {
+    outline: 2px solid ${unsafeCSS(colors.accent)};
+    outline-offset: 1px;
+  }
+
+  .pane-icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    text-decoration: none;
+    line-height: 1;
+    flex-shrink: 0;
   }
 
   .worker-error {

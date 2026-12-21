@@ -38,6 +38,10 @@ const rowStyles = css`
     background: color-mix(in srgb, var(--session-accent) 10%, transparent);
     box-shadow: inset 3px 0 0 var(--session-accent);
   }
+  .dir-row:hover,
+  .dir-row:focus-within {
+    z-index: 10;
+  }
   .dir-row:hover {
     background: ${cardHover};
   }
@@ -151,9 +155,23 @@ const rowStyles = css`
     text-transform: uppercase;
     letter-spacing: 0.3px;
   }
+  .dir-kind-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    text-transform: none;
+    letter-spacing: normal;
+  }
   .dir-kind.chat {
     color: ${ok};
     border-color: ${ok}44;
+  }
+  .dir-kind.tmux {
+    color: ${secondary};
+    border-color: ${lineStrong};
   }
   .dir-kind.copilot,
   .dir-kind.run {
@@ -242,7 +260,7 @@ const layoutStyles = css`
     border-radius: ${unsafeCSS(radii.md)};
     background: ${unsafeCSS(colors.bgBase)};
     margin-bottom: 6px;
-    overflow: hidden;
+    overflow: visible;
   }
   .dir-group.unlinked {
     border-style: dashed;
@@ -255,6 +273,7 @@ const layoutStyles = css`
     padding: 5px 8px;
     border: 0;
     border-bottom: 1px solid ${line};
+    border-radius: ${unsafeCSS(radii.md)} ${unsafeCSS(radii.md)} 0 0;
     background: ${card};
     color: ${primary};
     font: inherit;
@@ -263,6 +282,7 @@ const layoutStyles = css`
   }
   .dir-group-head[aria-expanded='false'] {
     border-bottom: 0;
+    border-radius: ${unsafeCSS(radii.md)};
   }
   .dir-group-name {
     flex: 1;
@@ -306,6 +326,9 @@ const layoutStyles = css`
   .dir-flat .dir-kind {
     width: 44px;
     text-align: center;
+  }
+  .dir-flat .dir-kind.dir-kind-icon {
+    width: 18px;
   }
 
   .sessions-shell[data-rail-stacked='true'] {

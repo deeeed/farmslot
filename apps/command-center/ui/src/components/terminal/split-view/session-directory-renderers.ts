@@ -11,6 +11,8 @@ import {
 
 import { getResourceWorkspaceKey } from '../../../resource-cache.js';
 import { defaultNativeSessionPinLabel } from '../../../utils/pinned-slots.js';
+import { renderChatGlyph } from '../../shared/chat-icon.js';
+import { renderTerminalGlyph } from '../../shared/terminal-icon.js';
 import {
   encodeNativePaneKey,
   nativeSessionHref,
@@ -57,10 +59,13 @@ interface RowSlots {
 function renderRollup(rollup: SessionRollup | undefined) {
   if (!rollup) return nothing;
   const children = rollup.total - 1;
+  const tooltip = `${children} ${children === 1 ? 'lane' : 'lanes'} · ${sessionRollupText(rollup)}`;
   return html`<span
     class="dir-rollup ${rollup.attention ? 'attention' : ''}"
     data-testid="session-tree-rollup"
-    title=${`${children} ${children === 1 ? 'lane' : 'lanes'} · ${sessionRollupText(rollup)}`}
+    aria-label=${tooltip}
+    data-tooltip=${tooltip}
+    data-tooltip-pos="bottom"
     >${rollup.active}/${rollup.total}</span
   >`;
 }
@@ -100,26 +105,41 @@ function renderChatRow(
       class="dir-row-main"
       data-watch-native=${session.id}
       aria-pressed=${tiled ? 'true' : 'false'}
-      title=${`${identity.name} · ${session.executionNodeId} · ${session.cwd} (${tiled ? 'click to hide pane' : 'click to tile inline'})`}
       @click=${() => toggleNativePane(host, paneRef)}
     >
       <span class="dir-dot ${attentionTone(attention)}" aria-hidden="true"></span>
-      <span class="dir-row-title"
+      <span
+        class="dir-row-title"
+        title=${`${identity.name} · ${session.executionNodeId} · ${session.cwd} (${tiled ? 'click to hide pane' : 'click to tile inline'})`}
         ><span class="session-name" data-testid="session-card-name">${identity.name}</span></span
       >
       ${renderRollup(slots.rollup)} ${renderAttentionBadge(attention)}
       ${slots.pill ? html`<span class="dir-pill">${slots.pill}</span>` : nothing}
-      <span class="dir-kind chat">chat</span>
+      <span
+        class="dir-kind dir-kind-icon chat"
+        role="img"
+        aria-label="Native chat session"
+        data-tooltip="Native chat session"
+        data-tooltip-pos="bottom-start"
+        >${renderChatGlyph(11)}</span
+      >
       <span class="dir-row-meta">${session.executionNodeId}</span>
     </button>
     <span class="dir-row-actions">
       <workspace-pin
+        compact
+        tooltipPos="bottom-end"
         .nativeSessionId=${session.id}
         .executionNodeId=${session.executionNodeId}
         .workspaceScope=${getResourceWorkspaceKey() ?? ''}
         .label=${pinLabel}
       ></workspace-pin>
-      <a class="dir-action" href=${nativeSessionHref(session)} title="Open full conversation"
+      <a
+        class="dir-action"
+        href=${nativeSessionHref(session)}
+        aria-label="Open full conversation"
+        data-tooltip="Open full conversation"
+        data-tooltip-pos="bottom-end"
         >Open</a
       >
       ${renderSessionTintPicker(host, tintKey, identity.name, 'card')}
@@ -147,14 +167,24 @@ function renderTmuxRow(host: TerminalSplitViewHost, source: TmuxDirectorySource,
       type="button"
       class="dir-row-main"
       aria-pressed=${open ? 'true' : 'false'}
-      title=${`${description} (${open ? 'click to hide terminal' : 'click to open terminal'})`}
       @click=${() => (open ? closeWorkerPane(host, ref) : openWorkerPane(host, ref))}
     >
       <span class="dir-dot ${attentionTone(attention)}" aria-hidden="true"></span>
-      <span class="dir-row-title"><span class="session-name">${title}</span></span>
+      <span
+        class="dir-row-title"
+        title=${`${description} (${open ? 'click to hide terminal' : 'click to open terminal'})`}
+        ><span class="session-name">${title}</span></span
+      >
       ${renderAttentionBadge(attention)}
       ${slots.pill ? html`<span class="dir-pill">${slots.pill}</span>` : nothing}
-      <span class="dir-kind tmux">tmux</span>
+      <span
+        class="dir-kind dir-kind-icon tmux"
+        role="img"
+        aria-label="CLI terminal (tmux) session"
+        data-tooltip="CLI terminal (tmux) session"
+        data-tooltip-pos="bottom-start"
+        >${renderTerminalGlyph(11)}</span
+      >
       <span class="dir-row-meta">${ref.nodeId}${folder ? ` · ${folder}` : ''}</span>
     </button>
     <span class="dir-row-actions">
@@ -162,7 +192,9 @@ function renderTmuxRow(host: TerminalSplitViewHost, source: TmuxDirectorySource,
         type="button"
         class="dir-action ${watchEntry ? 'pinned' : ''}"
         aria-pressed=${watchEntry ? 'true' : 'false'}
-        title=${watchEntry ? 'Remove from watchlist' : 'Add to watchlist'}
+        aria-label=${watchEntry ? 'Remove from watchlist' : 'Add to watchlist'}
+        data-tooltip=${watchEntry ? 'Remove from watchlist' : 'Add to watchlist'}
+        data-tooltip-pos="bottom-end"
         @click=${() =>
           watchEntry
             ? removeWatchEntry(host, watchEntry)
@@ -199,6 +231,8 @@ function renderTreeNode(host: TerminalSplitViewHost, node: Node): TemplateResult
         class="dir-chevron"
         aria-expanded=${folded ? 'false' : 'true'}
         aria-label=${`${folded ? 'Show' : 'Hide'} lanes under ${name}`}
+        data-tooltip=${`${folded ? 'Show' : 'Hide'} child lanes`}
+        data-tooltip-pos="bottom-start"
         data-testid="session-tree-toggle"
         @click=${() => toggleFoldedDirKey(host, foldKey)}
       >
@@ -263,7 +297,8 @@ function renderGroupCard(host: TerminalSplitViewHost, group: Group, mode: 'proje
       type="button"
       class="dir-group-head"
       aria-expanded=${folded ? 'false' : 'true'}
-      title=${`${group.label} · ${sessionRollupText(rollup)}`}
+      data-tooltip=${`${group.label} · ${sessionRollupText(rollup)}`}
+      data-tooltip-pos="bottom-start"
       @click=${() => toggleFoldedDirKey(host, foldKey)}
     >
       <span class="dir-chevron" aria-hidden="true">${folded ? '▸' : '▾'}</span>

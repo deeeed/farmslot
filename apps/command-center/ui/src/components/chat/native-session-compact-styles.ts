@@ -1,8 +1,29 @@
 import { css, unsafeCSS } from 'lit';
 
 import { colors, fonts } from '../../styles/theme-tokens.js';
+import { fastTooltipStyles } from '../shared/fast-tooltip-styles.js';
 
 export const nativeSessionCompactStyles = css`
+  ${fastTooltipStyles}
+  .actions button.danger {
+    border-color: rgba(239, 68, 68, 0.55);
+    background: rgba(239, 68, 68, 0.12);
+    color: ${unsafeCSS(colors.statusFail)};
+  }
+  .actions button.danger:hover:not(:disabled) {
+    border-color: ${unsafeCSS(colors.statusFail)};
+    background: rgba(239, 68, 68, 0.22);
+    color: #fca5a5;
+  }
+  .actions button:focus-visible,
+  .quick-steer-chip:focus-visible {
+    outline: 2px solid ${unsafeCSS(colors.accent)};
+    outline-offset: 1px;
+  }
+  .quick-steer-bar {
+    flex-wrap: wrap;
+    overflow: visible;
+  }
   /* Compact inline mode for embedded Slot View & split-view panes */
   :host([compact]) {
     font-size: ${unsafeCSS(fonts.sizeXs)};

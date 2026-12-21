@@ -4,6 +4,8 @@ import {
   saveTerminalNativePanes,
   saveTerminalSessionTints,
 } from '../../../utils/terminal-split-storage.js';
+import { renderChatGlyph } from '../../shared/chat-icon.js';
+import { renderTerminalGlyph } from '../../shared/terminal-icon.js';
 import { encodeNativePaneKey } from '../split-view-model.js';
 
 import { movePaneKey, shiftPaneKey, sortByKeys } from './pane-order.js';
@@ -56,10 +58,11 @@ export function renderSessionTintPicker(
   return html`<span class="tint-picker" data-tint-picker=${key}>
     <button
       type="button"
-      class="worker-chip-btn tint-toggle"
+      class="worker-chip-btn pane-icon-btn tint-toggle"
       aria-expanded=${open ? 'true' : 'false'}
       aria-label=${`Session color for ${name}`}
-      title="Session color"
+      data-tooltip=${open ? nothing : 'Session color'}
+      data-tooltip-pos="bottom-end"
       data-tint-toggle=${key}
       @click=${() => {
         host._tintPickerOpen = open ? null : pickerId;
@@ -75,8 +78,9 @@ export function renderSessionTintPicker(
           <button
             type="button"
             class="tint-option reset"
-            title="Default"
             aria-label="Default color"
+            data-tooltip="Default"
+            data-tooltip-pos="bottom-end"
             aria-pressed=${current ? 'false' : 'true'}
             data-tint-option="none"
             @click=${() => setSessionTint(host, key, null)}
@@ -88,8 +92,9 @@ export function renderSessionTintPicker(
               html`<button
                 type="button"
                 class="tint-option"
-                title=${tint.label}
                 aria-label=${`${tint.label} color`}
+                data-tooltip=${tint.label}
+                data-tooltip-pos="bottom-end"
                 aria-pressed=${current === tint.id ? 'true' : 'false'}
                 data-tint-option=${tint.id}
                 @click=${() => setSessionTint(host, key, tint.id)}
@@ -121,7 +126,8 @@ export function renderPaneMoveControls(
       role="button"
       data-pane-grip=${key}
       aria-label=${`Move pane ${name}, position ${index + 1} of ${keys.length}. Arrow keys move it.`}
-      title="Drag to reorder (arrow keys move)"
+      data-tooltip="Drag to reorder (arrow keys move)"
+      data-tooltip-pos="bottom-start"
       @dragstart=${(event: DragEvent) => {
         host._draggingPane = key;
         event.dataTransfer?.setData(PANE_DRAG_TYPE, key);
@@ -146,9 +152,10 @@ export function renderPaneMoveControls(
     >
     <button
       type="button"
-      class="worker-chip-btn pane-move-btn"
+      class="worker-chip-btn pane-icon-btn pane-move-btn"
       aria-label=${`Move ${name} earlier`}
-      title="Move earlier"
+      data-tooltip="Move pane earlier"
+      data-tooltip-pos="bottom-start"
       data-pane-move="earlier"
       ?disabled=${index === 0}
       @click=${() => shift(-1)}
@@ -157,9 +164,10 @@ export function renderPaneMoveControls(
     </button>
     <button
       type="button"
-      class="worker-chip-btn pane-move-btn"
+      class="worker-chip-btn pane-icon-btn pane-move-btn"
       aria-label=${`Move ${name} later`}
-      title="Move later"
+      data-tooltip="Move pane later"
+      data-tooltip-pos="bottom-start"
       data-pane-move="later"
       ?disabled=${index === keys.length - 1}
       @click=${() => shift(1)}
@@ -193,8 +201,19 @@ export function renderPaneArrangeBar(
   key: string,
   tintKey: string | null,
   name: string,
+  kind: 'chat' | 'tmux' = 'tmux',
 ) {
+  const isChat = kind === 'chat';
+  const label = isChat ? 'Native chat session' : 'CLI terminal (tmux) pane';
   return html`<div class="pane-arrange-bar" data-pane-arrange=${key}>
+    <span
+      class="session-kind-badge ${isChat ? 'native' : 'tmux'} icon-only"
+      role="img"
+      aria-label=${label}
+      data-tooltip=${label}
+      data-tooltip-pos="bottom-start"
+      >${isChat ? renderChatGlyph(12) : renderTerminalGlyph(12)}</span
+    >
     <span class="pane-arrange-name session-name" title=${name}>${name}</span>
     ${tintKey ? renderSessionTintPicker(host, tintKey, name, 'pane') : nothing}
   </div>`;

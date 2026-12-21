@@ -616,7 +616,7 @@ async function verifyWorkspacePins(runId: string) {
     });
   }
   ui.evaluate(
-    `find('terminal-view').shadowRoot.querySelector('[title="Open workspace"]').click();return true;`,
+    `find('terminal-view').shadowRoot.querySelector('[aria-label="Open workspace"], [title="Open workspace"]').click();return true;`,
   );
   ui.route = `run/${runId}`;
   await delay(300);

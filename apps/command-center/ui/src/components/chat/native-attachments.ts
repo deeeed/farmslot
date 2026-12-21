@@ -304,7 +304,7 @@ export function renderAttachButton(options: {
       type="button"
       class="attach-btn"
       data-testid="native-attach-button"
-      title=${summary}
+      data-tooltip=${summary}
       aria-label=${options.capabilities.supported ? `Attach file (${summary})` : summary}
       ?disabled=${blocked}
       @click=${options.onTrigger}
