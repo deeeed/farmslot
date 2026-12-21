@@ -314,6 +314,14 @@ test('the probe reports the capture-helper the node service resolves, not the bu
     ),
     { captureHelper: '0.6.1', captureHelperPath: path.join(home, 'first/capture-helper') },
   );
+  // Without PATH the system default applies, never the home the helper runs in.
+  await put(path.join(home, 'capture-helper'), onPath);
+  assert.deepEqual(
+    JSON.parse(
+      runProbe({ nodeBins: {}, nodeRoot: '~/absent', captureHelperOnly: true }, { HOME: home }),
+    ),
+    { captureHelper: null, captureHelperPath: null },
+  );
 });
 
 test('the probe reports fingerprints and sign-in state, never secrets or account details', async (t) => {

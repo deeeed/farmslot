@@ -377,8 +377,12 @@ print(json.dumps({'helper': os.environ.get('CAPTURE_HELPER_PATH'),
                   'read': attempt(lambda: open(${JSON.stringify(planted)}).read())}))
 `;
     const none = { helper: null, read: 'EPERM' };
-    // Named directly, and through a link in the farm install.
-    for (const helper of [() => planted, (file: string) => symlinkSync(planted, file)]) {
+    // Named directly, in other letter case, and through a link in the farm install.
+    for (const helper of [
+      () => planted,
+      () => planted.replace('/private/tmp/', '/private/TMP/'),
+      (file: string) => symlinkSync(planted, file),
+    ]) {
       const { capsule, run } = trial(t, helper);
       assert.equal(existsSync(path.join(capsule, 'boundary/bin/capture-helper')), false);
       const result = run(`exec python3 -c ${q(check)}`);

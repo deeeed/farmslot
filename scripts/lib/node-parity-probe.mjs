@@ -104,7 +104,9 @@ async function captureHelper(nodeRoot) {
  * relative and empty entries count from its working directory, `home`.
  */
 function onPath(name) {
-  for (const directory of (process.env.PATH ?? '').split(path.delimiter)) {
+  // Without PATH the system default applies, which this probe does not guess.
+  if (process.env.PATH === undefined) return null;
+  for (const directory of process.env.PATH.split(path.delimiter)) {
     const file = path.resolve(home, directory, name);
     try {
       if (!statSync(file).isFile()) continue;

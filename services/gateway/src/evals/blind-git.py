@@ -968,11 +968,21 @@ def capture_helper(spec):
     if not isinstance(value, str) or not os.path.isabs(value):
         return None
     real = os.path.realpath(value)
-    shared = [os.path.realpath(root) for root in shared_temp_roots()]
-    if '.farmslot-blind-evals' in Path(real).parts or any(
-            os.path.commonpath([real, root]) == root for root in shared):
+    if not os.path.isfile(real) or not os.access(real, os.X_OK):
         return None
-    return real if os.path.isfile(real) and os.access(real, os.X_OK) else None
+    # By directory identity: the volume may ignore case, and /private/TMP is then /private/tmp.
+    shared = set()
+    for root in shared_temp_roots():
+        try:
+            found = os.stat(root)
+        except FileNotFoundError:
+            continue  # A root this host lacks contains nothing.
+        shared.add((found.st_dev, found.st_ino))
+    for parent in Path(real).parents:
+        found = os.stat(parent)
+        if (found.st_dev, found.st_ino) in shared or parent.name.lower() == '.farmslot-blind-evals':
+            return None
+    return real
 
 
 def capture_helper_rules(spec):
