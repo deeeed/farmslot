@@ -27,13 +27,9 @@ import {
   type FamilyInputCommitMetadata,
   type FamilyObservabilityArtifact,
   isEvalPackageAxes,
-  isNativeProfileReference,
-  isValidDomainName,
-  normalizeSkillsSourceOverrideInput,
   type ResultPackageManifest,
   type Run,
   type RunStartRefSource,
-  type SkillsSourceOverride,
   type TemplateProvenance,
   toPortableSkillsSourceOverride,
 } from '@farmslot/protocol';
@@ -42,6 +38,10 @@ import { getQueueSnapshot, tryDispatchNext } from '../backlog/dispatch-queue.js'
 import { EVAL_TASK_FLOW, loadProjectVars, loadSlotVars } from '../core/config.js';
 import { getOrchestratorTaskRoot } from '../core/index.js';
 import { FULL_COMMIT } from '../evals/blind-inputs.js';
+import {
+  assertCaseNativeCoverage,
+  assertNativeCoverageRequest,
+} from '../evals/native-coverage-guard.js';
 import {
   CANDIDATE_PACKAGE_FILENAME,
   computeCandidateStrategyFingerprint,
@@ -100,6 +100,12 @@ import {
   writeMergedPrInputs,
 } from './eval/source-resolution.js';
 import { buildBlindTicketData, evalReplaySummary } from './eval/ticket-data.js';
+import {
+  assertEvalTrialStartParams,
+  trialDomain,
+  trialPrepareProfile,
+  trialSkillsSource,
+} from './eval/trial-params.js';
 import { runCreate } from './run.js';
 
 const DEFAULT_RUBRIC_ID = 'eval-default';
@@ -268,6 +274,7 @@ function validateExperimentInput(params: EvalExperimentCreateParams) {
   if (!params.source) throw new Error('Missing required field: source');
   if (!['dev', 'fix-bug', 'proof'].includes(params.taskProfile))
     throw new Error('taskProfile must be dev, fix-bug or proof');
+  assertNativeCoverageRequest(params.nativeCoverage, 'Invalid eval.experiment.create params:');
   if (
     params.taskProfile !== 'proof' &&
     (params.acceptanceCriteria !== undefined ||
@@ -275,6 +282,47 @@ function validateExperimentInput(params: EvalExperimentCreateParams) {
       params.qaInputs !== undefined)
   )
     throw new Error('acceptanceCriteria and QA selection are only valid for proof evals.');
+}
+
+/** The experiment an earlier create froze under this key, with this request's dataset labels. */
+async function reuseExperiment(
+  experimentManifestPath: string,
+  experimentKey: string,
+  params: EvalExperimentCreateParams,
+): Promise<EvalExperimentCreateResult> {
+  const experimentManifest = await readEvalExperimentManifest(experimentManifestPath);
+  if (experimentManifest.experimentKey !== experimentKey) {
+    throw new Error(
+      `Existing eval experiment manifest at ${experimentManifestPath} has stale experimentKey ${experimentManifest.experimentKey}; expected ${experimentKey}. Delete the stale eval experiment directory and recreate it with eval.experiment.create.`,
+    );
+  }
+  let currentManifest = experimentManifest;
+  if (
+    currentManifest.datasetId !== params.datasetId ||
+    currentManifest.datasetItemId !== params.datasetItemId ||
+    (!currentManifest.case.problemStatement && Boolean(params.objective?.trim()))
+  ) {
+    currentManifest = {
+      ...currentManifest,
+      datasetId: params.datasetId,
+      datasetItemId: params.datasetItemId,
+      case: {
+        ...currentManifest.case,
+        problemStatement: currentManifest.case.problemStatement ?? params.objective?.trim(),
+      },
+      updatedAt: new Date().toISOString(),
+    };
+    await writeEvalExperimentManifest(experimentManifestPath, currentManifest);
+  }
+  return {
+    experimentId: currentManifest.experimentId,
+    experimentKey: currentManifest.experimentKey,
+    familyId: currentManifest.familyId,
+    experimentManifestPath,
+    experimentManifest: currentManifest,
+    referencePackage: await readResultPackageManifest(currentManifest.case.referencePackagePath),
+    referencePackagePath: currentManifest.case.referencePackagePath,
+  };
 }
 
 export async function evalExperimentCreate(
@@ -344,41 +392,17 @@ export async function evalExperimentCreate(
   // Eval creation currently runs through a single gateway writer. If eval
   // dispatch becomes distributed, replace this read path with an atomic
   // create-or-read primitive.
-  if (await fileExists(experimentManifestPath)) {
-    const experimentManifest = await readEvalExperimentManifest(experimentManifestPath);
-    if (experimentManifest.experimentKey !== experimentKey) {
-      throw new Error(
-        `Existing eval experiment manifest at ${experimentManifestPath} has stale experimentKey ${experimentManifest.experimentKey}; expected ${experimentKey}. Delete the stale eval experiment directory and recreate it with eval.experiment.create.`,
-      );
-    }
-    let currentManifest = experimentManifest;
-    if (
-      currentManifest.datasetId !== params.datasetId ||
-      currentManifest.datasetItemId !== params.datasetItemId ||
-      (!currentManifest.case.problemStatement && Boolean(params.objective?.trim()))
-    ) {
-      currentManifest = {
-        ...currentManifest,
-        datasetId: params.datasetId,
-        datasetItemId: params.datasetItemId,
-        case: {
-          ...currentManifest.case,
-          problemStatement: currentManifest.case.problemStatement ?? params.objective?.trim(),
-        },
-        updatedAt: new Date().toISOString(),
-      };
-      await writeEvalExperimentManifest(experimentManifestPath, currentManifest);
-    }
-    return {
-      experimentId: currentManifest.experimentId,
-      experimentKey: currentManifest.experimentKey,
-      familyId: currentManifest.familyId,
-      experimentManifestPath,
-      experimentManifest: currentManifest,
-      referencePackage: await readResultPackageManifest(currentManifest.case.referencePackagePath),
-      referencePackagePath: currentManifest.case.referencePackagePath,
-    };
-  }
+  if (await fileExists(experimentManifestPath))
+    return reuseExperiment(experimentManifestPath, experimentKey, params);
+
+  await assertCaseNativeCoverage({
+    project: params.project,
+    baseSha: existingPackage
+      ? packagedReferenceBase(existingPackage)
+      : (sourceBaseSha(resolved.source) ?? resolved.diff.baseSha),
+    taskProfile: params.taskProfile,
+    nativeCoverage: params.nativeCoverage,
+  });
 
   await mkdir(path.join(evalRoot, 'artifacts', RESULT_PACKAGE_DIR), { recursive: true });
   const contextArtifacts = await writeMergedPrInputs(evalRoot, resolved);
@@ -459,123 +483,6 @@ export function candidateVariant(
 ): string {
   const trial = trialSuffix ? `-${sha256Text(`eval-trial:${trialSuffix}`).slice(0, 8)}` : '';
   return `eval-${candidateStrategyFingerprint.slice(0, 8)}${trial}`;
-}
-
-// Keep strict admission in sync with the protocol, including queued trial payloads.
-const EVAL_TRIAL_START_PARAMS: Record<keyof EvalTrialStartParams, true> = {
-  project: true,
-  experimentManifestPath: true,
-  axes: true,
-  candidateTemplatePath: true,
-  source: true,
-  label: true,
-  startRef: true,
-  runner: true,
-  harnessProfile: true,
-  model: true,
-  transport: true,
-  nativeProfile: true,
-  review: true,
-  reviewRunner: true,
-  reviewModel: true,
-  effort: true,
-  app: true,
-  domain: true,
-  prepareProfile: true,
-  skillsSourceOverride: true,
-  skillsRef: true,
-  slotId: true,
-  allowedSlots: true,
-  safetyTier: true,
-  variant: true,
-  repeat: true,
-  trialId: true,
-  capGroupId: true,
-  suiteId: true,
-  isolation: true,
-};
-
-function assertEvalTrialStartParams(params: EvalTrialStartParams): void {
-  if (!params || typeof params !== 'object' || Array.isArray(params))
-    throw new Error(`${EVAL_TRIAL_START_VALIDATION_PREFIX} expected an object`);
-  if (
-    params.candidateTemplatePath !== undefined &&
-    (typeof params.candidateTemplatePath !== 'string' || !params.candidateTemplatePath.trim())
-  )
-    throw new Error(
-      `${EVAL_TRIAL_START_VALIDATION_PREFIX} candidateTemplatePath must be a non-empty string`,
-    );
-  const unknown = Object.keys(params).filter((key) => !Object.hasOwn(EVAL_TRIAL_START_PARAMS, key));
-  if (unknown.length)
-    throw new Error(
-      `${EVAL_TRIAL_START_VALIDATION_PREFIX} unknown key(s): ${unknown.join(', ')}; allowed: ${Object.keys(EVAL_TRIAL_START_PARAMS).join(', ')}`,
-    );
-  if (params.review !== undefined && params.review !== false)
-    throw new Error(`${EVAL_TRIAL_START_VALIDATION_PREFIX} review must be false`);
-  if (
-    params.review === false &&
-    (params.reviewRunner !== undefined || params.reviewModel !== undefined)
-  )
-    throw new Error(
-      `${EVAL_TRIAL_START_VALIDATION_PREFIX} review:false cannot be combined with reviewRunner or reviewModel`,
-    );
-  if (!params.project?.trim())
-    throw new Error(`${EVAL_TRIAL_START_VALIDATION_PREFIX} missing project`);
-  if (!params.experimentManifestPath?.trim())
-    throw new Error(`${EVAL_TRIAL_START_VALIDATION_PREFIX} missing experimentManifestPath`);
-  if (!params.axes || typeof params.axes !== 'object')
-    throw new Error(`${EVAL_TRIAL_START_VALIDATION_PREFIX} missing axes`);
-  if (!isEvalPackageAxes(params.axes))
-    throw new Error('Invalid candidate axes: expected EvalPackageAxes');
-  if (
-    params.transport !== undefined &&
-    params.transport !== 'tmux' &&
-    params.transport !== 'native'
-  )
-    throw new Error(`${EVAL_TRIAL_START_VALIDATION_PREFIX} transport must be tmux or native`);
-  if (params.nativeProfile !== undefined && params.transport !== 'native')
-    throw new Error('Native profile selection requires native worker transport');
-  if (params.nativeProfile !== undefined && !isNativeProfileReference(params.nativeProfile))
-    throw new Error('Invalid native profile reference');
-  trialPrepareProfile(params);
-  trialDomain(params);
-  trialSkillsSource(params);
-}
-
-/** Same fail-closed normalization as `run.create`; the trial accepts only the path string form. */
-function trialSkillsSource(params: EvalTrialStartParams): SkillsSourceOverride | undefined {
-  if (params.skillsSourceOverride !== undefined && typeof params.skillsSourceOverride !== 'string')
-    throw new Error(
-      `${EVAL_TRIAL_START_VALIDATION_PREFIX} skillsSourceOverride must be an absolute local path string`,
-    );
-  try {
-    return normalizeSkillsSourceOverrideInput(params);
-  } catch (error) {
-    throw new Error(`${EVAL_TRIAL_START_VALIDATION_PREFIX} ${(error as Error).message}`, {
-      cause: error,
-    });
-  }
-}
-
-function trialDomain(params: EvalTrialStartParams): string | undefined {
-  if (params.domain === undefined) return undefined;
-  if (typeof params.domain !== 'string')
-    throw new Error(`${EVAL_TRIAL_START_VALIDATION_PREFIX} domain must be a string`);
-  const domain = params.domain.trim();
-  if (!domain) return undefined;
-  if (!isValidDomainName(domain))
-    throw new Error(
-      `${EVAL_TRIAL_START_VALIDATION_PREFIX} domain must be a lowercase slug (a-z, 0-9, '._-', no leading/trailing punctuation)`,
-    );
-  return domain;
-}
-
-function trialPrepareProfile(params: EvalTrialStartParams): string | undefined {
-  if (params.prepareProfile === undefined) return undefined;
-  if (typeof params.prepareProfile !== 'string')
-    throw new Error(`${EVAL_TRIAL_START_VALIDATION_PREFIX} prepareProfile must be a string`);
-  const profile = params.prepareProfile.trim();
-  return profile || undefined;
 }
 
 async function resolveCandidateSource(

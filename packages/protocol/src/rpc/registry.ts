@@ -404,6 +404,7 @@ export const Methods = {
   EVAL_EXPERIMENT_CREATE: 'eval.experiment.create',
   EVAL_TRIAL_START: 'eval.trial.start',
   EVAL_TRIAL_RESULT_GET: 'eval.trial.result.get',
+  EVAL_COVERAGE_PREFLIGHT: 'eval.coverage.preflight',
   EVAL_BENCH_GET: 'eval.bench.get',
   EVAL_BENCH_COMPARISON_GET: 'eval.bench.comparison.get',
   EVAL_SUITE_CAP_GET: 'eval.suite.cap.get',
@@ -415,8 +416,7 @@ export const Methods = {
   FINETUNE_INDEX: 'finetune.index',
   FINETUNE_EXPORT_SFT: 'finetune.exportSFT',
   FINETUNE_EXPORT_DPO: 'finetune.exportDPO',
-  // Provider subscription accounts (operator seats; labels only)
-  PROVIDER_ACCOUNTS_SNAPSHOT: 'providerAccounts.snapshot',
+  PROVIDER_ACCOUNTS_SNAPSHOT: 'providerAccounts.snapshot', // Operator seats; labels only
   // LLM Auth
   LLM_AUTH_LIST: 'llm.auth.list',
   LLM_AUTH_ADD: 'llm.auth.add',

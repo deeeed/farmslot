@@ -25,6 +25,7 @@ import {
   sourceComparisonDiff,
   stablePatchId,
 } from './blind-inputs.js';
+import { assertTrialNativeCoverage } from './native-coverage-guard.js';
 import { sha256Text } from './package-store.js';
 import { effectiveProofCommits } from './proof-scrubbed-commits.js';
 import { EVAL_TRIAL_START_VALIDATION_PREFIX } from './trial-validation.js';
@@ -240,6 +241,15 @@ export async function admitBlindTrial(input: {
   );
   if (!referencePatchId || (!proof && commits.length === 0))
     throw new Error('A blind trial requires a nonempty reference patch and head identity.');
+  await assertTrialNativeCoverage({
+    project: params.project,
+    baseSha: input.baseSha,
+    taskProfile: evalCase.taskProfile,
+    prepareProfile: params.prepareProfile?.trim() || undefined,
+    slotId: params.slotId,
+    allowedSlots: params.allowedSlots,
+    nativeCoverage: params.nativeCoverage,
+  });
   const blind: EvalBlindTrial = {
     version: 1,
     ...policy,

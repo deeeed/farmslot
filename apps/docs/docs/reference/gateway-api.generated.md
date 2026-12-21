@@ -158,6 +158,7 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `drop.push`                             | drop             | bounded-write | —                                  | —                                  | Drop Push gateway method.                             |
 | `eval.bench.comparison.get`             | eval             | read-only     | —                                  | —                                  | Eval Bench Comparison Get gateway method.             |
 | `eval.bench.get`                        | eval             | read-only     | —                                  | —                                  | Eval Bench Get gateway method.                        |
+| `eval.coverage.preflight`               | eval             | read-only     | —                                  | —                                  | Eval Coverage Preflight gateway method.               |
 | `eval.experiment.create`                | eval             | bounded-write | —                                  | —                                  | Eval Experiment Create gateway method.                |
 | `eval.suite.cap.get`                    | eval             | read-only     | —                                  | —                                  | Eval Suite Cap Get gateway method.                    |
 | `eval.suite.cap.update`                 | eval             | bounded-write | —                                  | —                                  | Eval Suite Cap Update gateway method.                 |

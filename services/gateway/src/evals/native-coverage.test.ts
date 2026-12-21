@@ -1,0 +1,364 @@
+// Coverage through the real RPC route, hook processes, Git checkouts and per-host cache directories.
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { after, afterEach, beforeEach, test } from 'node:test';
+
+import {
+  type EvalBlindTrial,
+  type EvalCoveragePreflightParams,
+  type EvalCoveragePreflightResult,
+  type EvalExperimentCreateParams,
+  type EvalExperimentCreateResult,
+  type EvalTrialStartResult,
+  Methods,
+} from '@farmslot/protocol';
+
+import '../runtime/mock-pty.test-support.js';
+
+import { COVERAGE_PROJECT, createCoverageFarm } from './native-coverage.test-support.js';
+
+const farm = createCoverageFarm();
+const { commits } = farm;
+const { routeRunMethod } = await import('../server/run-route.js');
+const { loadFleetStatus } = await import('../fleet/state.js');
+const { createRun, deleteRun, getAllRuns, updateRun } = await import('../runs/store.js');
+const { parseCoverageReport } = await import('./native-coverage-report.js');
+const { writeResultPackageManifest } = await import('./package-store.js');
+const { makeEvalResultPackage } = await import('../run-engine/test-fixtures.js');
+
+after(() => farm.dispose());
+
+async function deleteRuns() {
+  for (const run of getAllRuns()) {
+    updateRun(run.id, { status: 'cancelled' });
+    await deleteRun(run.id);
+  }
+}
+
+async function call<T>(method: string, params: unknown): Promise<T> {
+  const result = await routeRunMethod(method, params, {
+    callerConnected: () => true,
+    emit: () => {},
+    broadcast: () => {},
+  });
+  assert.equal(result.handled, true);
+  return (result as { value: T }).value;
+}
+const preflight = (params: Partial<EvalCoveragePreflightParams>) =>
+  call<EvalCoveragePreflightResult>(Methods.EVAL_COVERAGE_PREFLIGHT, {
+    project: COVERAGE_PROJECT,
+    ...params,
+  });
+async function setSlots(rows?: Record<string, Record<string, unknown>>) {
+  farm.setSlots(rows);
+  await loadFleetStatus(true);
+}
+const fingerprint = (sha: string) => farm.git(farm.repo('alpha-1'), 'rev-parse', `${sha}:ios`);
+
+beforeEach(async () => {
+  await setSlots();
+  farm.addBuild('alpha', '101', commits.nativeV1);
+  farm.hookCalls();
+});
+afterEach(() => {
+  farm.removeBuild('alpha', '101');
+  farm.overrideHook('alpha');
+  farm.overrideHook('beta');
+});
+
+test('a split reports covered cases and the native fingerprint no host has a build for', async () => {
+  const before = readdirSync(farm.root, { recursive: true }).sort();
+  const result = await preflight({
+    platform: 'ios',
+    cases: [
+      { id: 'exact', baseSha: commits.nativeV1 },
+      { id: 'ancestor', baseSha: commits.jsOnV1 },
+      { id: 'uncached-1', baseSha: commits.nativeV2 },
+      { id: 'uncached-2', baseSha: commits.jsOnV2 },
+    ],
+  });
+  assert.equal(result.covered, false);
+  assert.deepEqual(
+    result.cases.map((entry) => [entry.id, entry.status]),
+    [
+      ['exact', 'covered'],
+      ['ancestor', 'covered'],
+      ['uncached-1', 'missing-native-build'],
+      ['uncached-2', 'missing-native-build'],
+    ],
+  );
+  assert.deepEqual(result.cases[1].hosts[0], {
+    machine: 'alpha',
+    platform: 'ios',
+    slotId: 'alpha-1',
+    status: 'covered',
+    artifact: { runId: '101', revision: commits.nativeV1, match: 'ancestor', source: 'cache' },
+    nativeFingerprint: fingerprint(commits.nativeV1),
+  });
+  assert.equal(result.cases[1].hosts[1].status, 'missing-native-build');
+  // Both uncached cases need the same build, on both hosts.
+  assert.deepEqual(result.missingBuilds, [
+    {
+      platform: 'ios',
+      nativeFingerprint: fingerprint(commits.nativeV2),
+      machines: ['alpha', 'beta'],
+      caseIds: ['uncached-1', 'uncached-2'],
+    },
+  ]);
+  const calls = farm.hookCalls();
+  assert.deepEqual(calls.map((entry) => entry.machine).sort(), ['alpha', 'beta']);
+  assert.equal(calls[0].bases.length, 4);
+  assert.deepEqual(getAllRuns(), []);
+  assert.deepEqual(readdirSync(farm.root, { recursive: true }).sort(), before, 'nothing written');
+});
+
+test('caching the missing build is what turns the case covered', async () => {
+  const check = async () => {
+    const { cases } = await preflight({ cases: [{ baseSha: commits.jsOnV2 }] });
+    return cases[0].status;
+  };
+  assert.equal(await check(), 'missing-native-build');
+  farm.addBuild('beta', '202', commits.nativeV2);
+  assert.equal(await check(), 'covered');
+  farm.removeBuild('beta', '202');
+  assert.equal(await check(), 'missing-native-build');
+});
+
+test('a host that cannot answer is unverified, not missing and not covered', async () => {
+  farm.overrideHook('alpha', { exitCode: 3, stderr: 'gh is not authenticated\n' });
+  farm.overrideHook('beta', { exitCode: 0, stdout: 'no report here\n' });
+  const result = await preflight({
+    cases: [
+      { baseSha: commits.nativeV1 },
+      { id: 'typo', baseSha: commits.jsOnV1, machines: ['alfa'] },
+    ],
+  });
+  assert.equal(result.cases[0].status, 'unverified');
+  assert.match(result.cases[0].hosts[0].detail ?? '', /exited 3: gh is not authenticated/u);
+  assert.match(result.cases[0].hosts[1].detail ?? '', /no JSON report/u);
+  assert.equal(result.cases[1].status, 'unverified');
+  assert.match(result.cases[1].hosts[0].detail ?? '', /no enabled slot of this project on alfa/u);
+  assert.equal(result.covered, false);
+  assert.deepEqual(result.missingBuilds, []);
+});
+
+test('a commit one checkout never fetched is looked up in the next slot of the host', async () => {
+  const repo = farm.repo('alpha-1');
+  renameSync(path.join(repo, '.git'), path.join(repo, 'full.git'));
+  farm.git(repo, 'init', '--quiet');
+  try {
+    const { cases } = await preflight({
+      machines: ['alpha'],
+      cases: [{ baseSha: commits.nativeV1 }],
+    });
+    assert.equal(cases[0].hosts[0].slotId, 'alpha-2');
+    assert.equal(cases[0].status, 'covered');
+  } finally {
+    rmSync(path.join(repo, '.git'), { recursive: true });
+    renameSync(path.join(repo, 'full.git'), path.join(repo, '.git'));
+  }
+});
+
+test('a slot inside a blind capsule answers from its original history', async (t) => {
+  const repo = farm.repo('beta-1');
+  const capsulePath = path.join(farm.root, 'capsule');
+  mkdirSync(capsulePath);
+  renameSync(path.join(repo, '.git'), path.join(capsulePath, 'original.entry'));
+  writeFileSync(path.join(capsulePath, 'state.json'), '{"originalIsDirectory":true}');
+  farm.git(repo, 'init', '--quiet');
+  farm.addBuild('beta', '303', commits.nativeV1);
+  const blind = (verifiedAt?: string): EvalBlindTrial => ({
+    version: 1,
+    baseSha: commits.jsOnV1,
+    problemDigest: 'digest',
+    referenceCommits: [],
+    referencePatchId: 'patch',
+    forbiddenInputs: [],
+    isolation: {
+      slotId: 'beta-1',
+      slotEpoch: 1,
+      capsulePath,
+      ...(verifiedAt ? { verifiedAt } : {}),
+    },
+  });
+  const run = createRun({
+    project: COVERAGE_PROJECT,
+    flowType: 'dev',
+    mode: 'autonomous',
+    ticketOrPr: 'CAPSULE-1',
+    engineState: {
+      evalExperiment: {
+        blind: blind('2026-01-01T00:00:00.000Z'),
+        experimentId: 'e',
+        experimentKey: 'k',
+        experimentManifestPath: '/unused',
+        packagePath: '/unused',
+        candidateStrategyFingerprint: 'f',
+        trialId: 't',
+      },
+    },
+  });
+  t.after(async () => {
+    await deleteRuns();
+    farm.removeBuild('beta', '303');
+    rmSync(path.join(repo, '.git'), { recursive: true });
+    renameSync(path.join(capsulePath, 'original.entry'), path.join(repo, '.git'));
+  });
+  await setSlots({ 'beta-1': { lifecycle: 'busy', current_run_id: run.id } });
+  const ask = () => preflight({ machines: ['beta'], cases: [{ baseSha: commits.jsOnV1 }] });
+  assert.equal((await ask()).cases[0].hosts[0].artifact?.match, 'ancestor');
+  // While isolation moves the Git, the slot is not asked: a capsule would report a false miss.
+  run.engineState!.evalExperiment!.blind = blind();
+  const moving = (await ask()).cases[0];
+  assert.equal(moving.status, 'unverified');
+  assert.match(moving.hosts[0].detail ?? '', /preparing a blind capsule/u);
+});
+
+test('malformed requests and projects without the hook are refused', async () => {
+  const cases = [{ baseSha: commits.nativeV1 }];
+  await assert.rejects(preflight({ cases: [] }), /cases is empty/u);
+  await assert.rejects(preflight({ cases: [{ baseSha: "'; rm -rf x" }] }), /full commit id/u);
+  await assert.rejects(preflight({ cases: [...cases, ...cases] }), /duplicate case/u);
+  await assert.rejects(preflight({ cases, machines: [] }), /machines must be/u);
+  const plain = path.join(farm.root, 'projects/plain-farm');
+  mkdirSync(plain);
+  writeFileSync(path.join(plain, 'project.json'), '{"name":"plain-farm"}');
+  await assert.rejects(preflight({ project: 'plain-farm', cases }), {
+    code: 'NATIVE_COVERAGE_UNSUPPORTED',
+  });
+});
+
+test('a covered claim needs a build identity that fits the commit', () => {
+  const baseSha = 'a'.repeat(40);
+  const report = (artifact: unknown) => {
+    const parsed = parseCoverageReport({
+      exitCode: 0,
+      stderr: '',
+      stdout: JSON.stringify({ cases: [{ baseSha, status: 'covered', artifact }] }),
+    });
+    assert.ok('reports' in parsed);
+    return parsed.reports.get(baseSha)?.status;
+  };
+  const good = { runId: '1', revision: baseSha, match: 'exact' };
+  assert.equal(report(good), 'covered');
+  for (const bad of [
+    undefined,
+    { ...good, runId: '' },
+    { ...good, revision: 'main' },
+    { ...good, revision: 'b'.repeat(40) },
+    { ...good, match: 'nearest' },
+  ])
+    assert.equal(report(bad), 'unverified');
+});
+
+const createCase = (baseSha: string, extra: Partial<EvalExperimentCreateParams> = {}) =>
+  call<EvalExperimentCreateResult>(Methods.EVAL_EXPERIMENT_CREATE, {
+    project: COVERAGE_PROJECT,
+    taskProfile: 'fix-bug',
+    source: { kind: 'git-ref', ref: baseSha, repository: 'owner/repo', baseSha },
+    objective: 'Correct the example behavior.',
+    datasetId: 'holdout',
+    datasetItemId: `item-${baseSha.slice(0, 8)}`,
+    ...extra,
+  });
+
+test('eval.experiment.create refuses to freeze an uncovered base unless told to skip', async () => {
+  const files = () =>
+    readdirSync(farm.root, { recursive: true }).filter((f) => /eval/u.test(String(f)));
+  const before = files();
+  await assert.rejects(createCase(commits.jsOnV2), (error: Error & { code?: string }) => {
+    assert.equal(error.code, 'NATIVE_BUILD_MISSING');
+    assert.match(error.message, new RegExp(fingerprint(commits.jsOnV2), 'u'));
+    return true;
+  });
+  assert.deepEqual(files(), before, 'no experiment was frozen');
+  // One covered host is enough to freeze.
+  const covered = await createCase(commits.jsOnV1);
+  assert.ok(existsSync(covered.experimentManifestPath));
+  farm.hookCalls();
+  const skipped = await createCase(commits.jsOnV2, { nativeCoverage: 'skip' });
+  assert.ok(existsSync(skipped.experimentManifestPath));
+  assert.deepEqual(farm.hookCalls(), []);
+  await assert.rejects(
+    // @ts-expect-error negative runtime validation: only `skip` is accepted.
+    createCase(commits.jsOnV2, { nativeCoverage: false }),
+    /nativeCoverage must be skip/u,
+  );
+});
+
+test('eval.trial.start refuses hosts without the build before any run exists', async (t) => {
+  const packageDir = path.join(farm.root, 'source/artifacts/result-packages');
+  mkdirSync(packageDir, { recursive: true });
+  writeFileSync(
+    path.join(farm.root, 'source/artifacts/reference.diff'),
+    'diff --git a/value.ts b/value.ts\n--- a/value.ts\n+++ b/value.ts\n@@ -1 +1 @@\n-old\n+fixed\n',
+  );
+  const experiment = async (baseSha: string) => {
+    const packagePath = path.join(packageDir, `${baseSha}.json`);
+    const headSha = 'c'.repeat(40);
+    await writeResultPackageManifest(
+      packagePath,
+      makeEvalResultPackage({
+        project: COVERAGE_PROJECT,
+        role: 'reference',
+        source: { kind: 'git-ref', ref: 'main', baseSha, headSha },
+        diff: {
+          source: 'artifact',
+          available: true,
+          files: 1,
+          additions: 1,
+          deletions: 1,
+          kind: 'contribution',
+          baseSha,
+          headSha,
+          artifactPath: 'artifacts/reference.diff',
+        },
+      }),
+    );
+    return createCase(baseSha, {
+      source: { kind: 'package', packagePath },
+      nativeCoverage: 'skip',
+    });
+  };
+  const start = (created: EvalExperimentCreateResult, extra: Record<string, unknown> = {}) =>
+    call<EvalTrialStartResult>(Methods.EVAL_TRIAL_START, {
+      project: COVERAGE_PROJECT,
+      experimentManifestPath: created.experimentManifestPath,
+      axes: { runner: { name: 'claude' }, model: { name: 'opus' } },
+      runner: 'claude',
+      model: 'opus',
+      ...extra,
+    });
+  t.after(deleteRuns);
+
+  const uncovered = await experiment(commits.jsOnV2);
+  // The validation prefix makes a queued cell fail once instead of retrying.
+  await assert.rejects(start(uncovered), {
+    code: 'NATIVE_BUILD_MISSING',
+    message: /^Invalid eval\.trial\.start params: no native build for base/u,
+  });
+  farm.overrideHook('alpha', { exitCode: 1, stderr: 'offline' });
+  farm.overrideHook('beta', { exitCode: 1, stderr: 'offline' });
+  await assert.rejects(start(uncovered), {
+    code: 'NATIVE_COVERAGE_UNVERIFIED',
+    message: /^eval\.trial\.start refused: could not verify/u,
+  });
+  farm.overrideHook('alpha');
+  farm.overrideHook('beta');
+
+  // Only alpha has the build, and an unrestricted trial could land on beta.
+  const partly = await experiment(commits.jsOnV1);
+  await assert.rejects(start(partly), {
+    code: 'NATIVE_BUILD_MISSING',
+    userAction: /Limit slotId or allowedSlots to alpha/u,
+  });
+  assert.deepEqual(getAllRuns(), [], 'no refused start left a run');
+
+  assert.ok((await start(partly, { allowedSlots: ['alpha-1'] })).run);
+  farm.hookCalls();
+  assert.ok((await start(uncovered, { nativeCoverage: 'skip' })).run);
+  // A source build needs no prebuilt artifact.
+  assert.ok((await start(uncovered, { prepareProfile: 'full' })).run);
+  assert.deepEqual(farm.hookCalls(), []);
+});

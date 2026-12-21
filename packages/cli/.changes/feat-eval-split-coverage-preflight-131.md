@@ -1,0 +1,1 @@
+- Added `farmslot eval coverage --project <name> --cases <file>` (or `--base <sha>`), which checks that hosts can install the native build of each eval base commit and exits 1 unless every case is covered.

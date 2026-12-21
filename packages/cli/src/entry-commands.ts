@@ -14,6 +14,7 @@ import { registerDecisionCommand } from './commands/decision.js';
 import { registerDispatchCommand } from './commands/dispatch.js';
 import { registerDoctorCommand } from './commands/doctor.js';
 import { registerDomainCommand } from './commands/domain.js';
+import { registerEvalCommand } from './commands/eval.js';
 import { registerExecutionTemplateCommand } from './commands/execution-template.js';
 import { registerFleetCommand } from './commands/fleet.js';
 import { registerGatewayCommand } from './commands/gateway.js';
@@ -62,6 +63,7 @@ export function registerCommands(program: Command): void {
   registerChatCommand(program);
   registerDispatchCommand(program);
   registerDomainCommand(program);
+  registerEvalCommand(program);
   registerExecutionTemplateCommand(program);
   registerPinsCommand(program);
   registerPRCommand(program);

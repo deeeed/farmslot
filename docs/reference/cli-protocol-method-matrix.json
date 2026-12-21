@@ -85,10 +85,7 @@
       "command": "farmslot backlog",
       "tui": true
     },
-    "backlog.create": {
-      "surface": "typed-command",
-      "command": "farmslot backlog"
-    },
+    "backlog.create": { "surface": "typed-command", "command": "farmslot backlog" },
     "backlog.delete": {
       "surface": "typed-command",
       "command": "farmslot backlog delete"
@@ -404,6 +401,7 @@
       "surface": "rpc-only",
       "note": "Read-only operator-configured benchmark results and rollups via farmslot rpc eval.bench.get."
     },
+    "eval.coverage.preflight": { "surface": "typed-command", "command": "farmslot eval coverage" },
     "eval.experiment.create": {
       "surface": "rpc-only",
       "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."

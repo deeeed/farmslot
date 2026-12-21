@@ -203,6 +203,78 @@ config that fails to load refuses a run that would otherwise be pinned.
   instead of trusting its health check. `activateOnSlot` keeps a stored profile
   listed for the slot's platform, otherwise uses the pinned default, never `attach`.
 
+## Native build coverage
+
+A pinned run whose start commit has no installable build fails in prepare, after it
+was queued and placed. `eval.coverage.preflight` answers the same question for a whole
+eval split first, in one read-only call that starts no run and builds nothing:
+
+```bash
+farmslot eval coverage --project example --platform ios --cases holdout.json
+```
+
+`holdout.json` is an array of `{ id?, baseSha, platform?, machines? }`; `--base <sha>`
+checks single commits. The command exits 1 unless every case is covered, so run it
+before sealing a split. `missingBuilds` groups the uncovered cases by native
+fingerprint: one build per row unblocks them.
+
+| Case status            | Meaning                                                                         |
+| ---------------------- | ------------------------------------------------------------------------------- |
+| `covered`              | At least one host can install a matching build. `hosts` lists each answer.      |
+| `missing-native-build` | No host can, and at least one said so.                                          |
+| `unverified`           | No host could tell: offline, timed out, not logged in, or the commit is absent. |
+
+**The hook.** The project declares `hooks.native_coverage`. Farmslot runs it once per
+host and platform, in a slot checkout of that host, with the commits to check in
+`FARMSLOT_COVERAGE_BASE_SHAS` (space-separated full ids). When that slot is inside a
+blind capsule, `FARMSLOT_PREPARE_HISTORY_GIT_DIR` names the Git directory with the real
+history. The hook must not build, download, install or write slot state: slots may be in
+use. It has four minutes for all commits, so resolve them in parallel when each is slow.
+Its last stdout line is one JSON object:
+
+```json
+{
+  "cases": [
+    {
+      "baseSha": "<full id>",
+      "status": "covered",
+      "nativeFingerprint": "<optional>",
+      "artifact": {
+        "runId": "123",
+        "revision": "<full id>",
+        "match": "ancestor",
+        "source": "cache"
+      }
+    },
+    {
+      "baseSha": "<full id>",
+      "status": "missing-native-build",
+      "nativeFingerprint": "<id>",
+      "detail": "<why>"
+    }
+  ]
+}
+```
+
+`match` is `exact` (built at the commit), `ancestor` (same native inputs) or
+`fingerprint` (a local build keyed by them). Report `missing-native-build` only when the
+lookup completed; a login or network failure is `unverified`. A non-zero exit, an
+unreadable report or an unlisted commit also counts as `unverified`. Farmslot then asks
+up to two more slots on that host, since one checkout may lack the commit.
+
+**The guards.** On a project that declares the hook, two calls check coverage by default:
+
+- `eval.experiment.create` refuses to freeze a `dev` or `fix-bug` case unless some host
+  covers its base.
+- `eval.trial.start` refuses before it creates the run when no host covers the base, or
+  when a slot it could land on is on a host known to lack the build. Limit `slotId` or
+  `allowedSlots` to the covered hosts the error names.
+
+The guards look only at platforms whose pinned profile installs a prebuilt artifact. A
+trial whose `prepareProfile` has `pinned_kind: "source"`, a proof trial, and a project
+without the hook are not checked. Pass `nativeCoverage: "skip"` to either call to go
+ahead without the check.
+
 ## Hook overrides
 
 A profile can override project hooks for that prepare run:
