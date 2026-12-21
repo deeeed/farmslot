@@ -11,8 +11,6 @@ import {
   resolveReportedFarmPaths,
 } from '@farmslot/protocol/node/farm-paths';
 import { expandHome } from '@farmslot/protocol/node/farmslot-home';
-import { literalReplacement } from '@farmslot/protocol/scripts/literal-replacement.mjs';
-import { shellQuote } from '@farmslot/recipe-cli/harness';
 
 import {
   assertMigratedLinks,
@@ -25,6 +23,7 @@ import {
   movedInventory,
   within,
 } from './paths-migrate-io.js';
+import { migrateReviewPrompt } from './paths-migrate-review-prompt.js';
 
 export interface MigrationOptions {
   home: string;
@@ -694,17 +693,12 @@ export async function planMigration(options: MigrationOptions): Promise<Migratio
       record(updated) &&
       typeof updated.prompt === 'string'
     ) {
-      // The snapshot's launch command embeds two quoted task paths in prose.
-      let prompt = updated.prompt;
-      for (const name of ['TASK.md', 'mark']) {
-        const prior = path.posix.join(value.workspace.taskPath, name);
-        const next = translate(prior, plan.mappings);
-        if (next !== prior && prompt.includes(shellQuote(prior))) {
-          prompt = prompt.replaceAll(shellQuote(prior), literalReplacement(shellQuote(next)));
-          changes.push({ source: prior, target: next });
-        }
-      }
-      updated.prompt = prompt;
+      updated.prompt = await migrateReviewPrompt(
+        updated.prompt,
+        value.workspace.taskPath,
+        (prior) => translate(prior, plan.mappings),
+        changes,
+      );
     }
     if (source === legacy.state.backlogFile && Array.isArray(updated)) {
       for (const item of updated) {

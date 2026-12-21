@@ -14,7 +14,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
-import { TERMINAL_RUN_STATUSES } from '@farmslot/protocol';
+import { TERMINAL_RUN_STATUSES } from '@farmslot/protocol/contracts/runs';
 import { forgetFarmInstanceMarkers } from '@farmslot/protocol/node/farm-paths';
 import { expandHome } from '@farmslot/protocol/node/farmslot-home';
 
