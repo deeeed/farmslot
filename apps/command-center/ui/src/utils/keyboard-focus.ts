@@ -120,3 +120,77 @@ export function focusWhenReady(focus: () => boolean): void {
   window.addEventListener('keydown', stop, true);
   window.addEventListener('pointerdown', stop, true);
 }
+
+const PRIMARY_SEARCH =
+  '[data-testid="sessions-search"], [data-testid="workbench-search-input"], [data-primary-search]';
+const ANY_SEARCH = [
+  PRIMARY_SEARCH,
+  'input[type="search"]',
+  ...['aria-label', 'placeholder'].flatMap((attribute) =>
+    ['Search', 'Filter'].map((word) => `input[${attribute}^="${word}" i]`),
+  ),
+].join(', ');
+/** A chat's pickers and file filters search something beside the conversation, not the page. */
+const CHAT_VIEWS = 'native-session-view, chat-panel';
+const COLLAPSED_SESSIONS_RAIL = '[data-testid="sessions-catalog-toggle"][aria-expanded="false"]';
+
+export type FindTarget =
+  /** `topLayer`: the box is in a modal `<dialog>`, which makes the rest of the page inert. */
+  | { kind: 'search'; input: HTMLElement; topLayer: boolean }
+  | { kind: 'expand-rail'; toggle: HTMLElement }
+  | { kind: 'page' }
+  | { kind: 'none' };
+
+function usable(element: HTMLElement): boolean {
+  return isShown(element) && !element.matches(':disabled');
+}
+
+/** The element's parent, or the shadow host when it is a shadow root's child. */
+export function composedParent(element: Element): Element | null {
+  if (element.parentElement) return element.parentElement;
+  const root = element.getRootNode();
+  return root instanceof ShadowRoot ? root.host : null;
+}
+
+function isInChat(element: Element): boolean {
+  for (let node = composedParent(element); node; node = composedParent(node)) {
+    if (node.matches(CHAT_VIEWS)) return true;
+  }
+  return false;
+}
+
+function firstSearch(root: ParentNode, skipChats: boolean): HTMLElement | undefined {
+  const fields = deepQueryAll(ANY_SEARCH, root).filter(
+    (field) => usable(field) && !(skipChats && isInChat(field)),
+  );
+  return fields.find((field) => field.matches(PRIMARY_SEARCH)) ?? fields[0];
+}
+
+/**
+ * What Cmd+F means here: the search box of the open dialog, then of the open drawer, then of the
+ * page. A collapsed Sessions rail hides the page's, and a dialog without one keeps the key.
+ */
+export function findSearchTarget(dialogOpen: boolean): FindTarget {
+  const dialogs = deepQueryAll('[aria-modal="true"], dialog[open]').filter(isShown);
+  for (const dialog of dialogs.reverse()) {
+    const input = firstSearch(dialog, false);
+    if (input) return { kind: 'search', input, topLayer: dialog.matches(':modal') };
+  }
+  if (dialogOpen || dialogs.length) return { kind: 'none' };
+  const drawer = document.querySelector('.fa-copilot-overlay-drawer');
+  const inDrawer = drawer ? firstSearch(drawer, true) : undefined;
+  if (inDrawer) return { kind: 'search', input: inDrawer, topLayer: false };
+  const input = firstSearch(document, true);
+  if (input) return { kind: 'search', input, topLayer: false };
+  const toggle = deepQueryAll(COLLAPSED_SESSIONS_RAIL).find(isShown);
+  return toggle ? { kind: 'expand-rail', toggle } : { kind: 'page' };
+}
+
+/** Focuses the shown Sessions rail search box and selects what it holds. */
+export function focusSessionsRailSearch(): boolean {
+  const search = deepQueryAll('[data-testid="sessions-search"]').find(usable);
+  if (!(search instanceof HTMLInputElement)) return false;
+  search.focus();
+  search.select();
+  return true;
+}

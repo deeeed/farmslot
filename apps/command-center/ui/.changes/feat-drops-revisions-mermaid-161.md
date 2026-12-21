@@ -1,0 +1,2 @@
+- Add the `drop-changes-view` element, which steps through what changed since a drop's previous revision. Both revisions are shown as text and never run.
+- Add the `drop-diagram-editor` element: edit the Mermaid diagrams of an HTML or Markdown drop with undo and a live preview, then send the edit to a chat as a proposed patch. An edit of an older revision is refused, a syntax error keeps the draft, and nothing is published from the editor.

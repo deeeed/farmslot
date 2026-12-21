@@ -498,6 +498,7 @@ export const Methods = {
   // Shared Drops hub & Unified Sessions Workbench (ADR-080 Part A)
   DROP_PUSH: 'drop.push',
   DROP_LIST: 'drop.list',
+  DROP_COMPARE: 'drop.compare',
   PACKS_AUTO_UPDATE_STATUS: 'packs.autoUpdate.status',
   WORKBENCH_LIST: 'workbench.list',
   WORKBENCH_GET: 'workbench.get',

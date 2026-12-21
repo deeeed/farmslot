@@ -20,6 +20,7 @@ import {
   Tray,
 } from 'electron';
 
+import { buildEditMenuItem, VIEW_MENU_ITEM } from './app-menus.mjs';
 import { createAppUpdater, validateReleaseUrl } from './app-updater.mjs';
 import { formatBuildLabel, readBuildInfo, shortCommitSha } from './build-info.mjs';
 import { createConnectionStore, validateConnection } from './connection.mjs';
@@ -684,20 +685,8 @@ function updateApplicationMenu() {
           },
         ],
       },
-      { role: 'editMenu' },
-      {
-        label: 'View',
-        submenu: [
-          { role: 'reload' },
-          { role: 'toggleDevTools' },
-          { type: 'separator' },
-          { role: 'resetZoom' },
-          { role: 'zoomIn' },
-          { role: 'zoomOut' },
-          { type: 'separator' },
-          { role: 'togglefullscreen' },
-        ],
-      },
+      buildEditMenuItem(() => BrowserWindow.getFocusedWindow() ?? window),
+      VIEW_MENU_ITEM,
       buildHistoryMenuItem(() => BrowserWindow.getFocusedWindow() ?? window),
       { role: 'windowMenu' },
     ]),

@@ -775,7 +775,9 @@ const cliFixture = (t, { tmuxServer = true } = {}) => {
     'bin/yarn',
     '#!/bin/sh\n[ "$1" != --version ] || { echo 4.5.3; exit 0; }\n' +
       'echo "$PWD $* immutable=$YARN_ENABLE_IMMUTABLE_INSTALLS via=${YARN_VIA:-path}" >> "$HOME/yarn.log"\n' +
-      'case "$*" in workspaces\\ focus*)\n' +
+      'case "$*" in install)\n' +
+      '  [ ! -f "$HOME/yarn-install-fails" ] || { echo "fixture install failure"; exit 1; } ;;\n' +
+      'workspaces\\ focus*)\n' +
       '  [ ! -f "$HOME/yarn-fails" ] || { echo "fixture yarn failure"; exit 1; }\n' +
       '  [ ! -f "$HOME/yarn-edits-lock" ] || echo "# resolved anew" >> yarn.lock ;;\n' +
       'workspace\\ @farmslot/recipe-cli\\ build)\n' +
@@ -1627,6 +1629,144 @@ test('deploy-node --packs-only syncs pack files and leaves the node install and 
   assert.deepEqual(fixture.systemctl(), []);
   assert.deepEqual(fixture.snapshotInstalls(), []);
   assert.deepEqual(fixture.calls(), []);
+});
+
+const fixtureGit = (cwd, ...args) =>
+  execFileSync(
+    'git',
+    [
+      '-c',
+      'user.name=fixture',
+      '-c',
+      'user.email=fixture@example.com',
+      '-c',
+      'commit.gpgsign=false',
+      '-c',
+      'core.hooksPath=/dev/null',
+      ...args,
+    ],
+    { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+  );
+
+test('deploy-node installs node deps with no npm age gate and stops before the service when the install fails', (t) => {
+  const fixture = cliFixture(t);
+  fixture.deploy();
+  assert.equal(
+    fs.readFileSync(path.join(fixture.home, 'farmslot-node/.yarnrc.yml'), 'utf8'),
+    'nodeLinker: node-modules\nnpmMinimalAgeGate: 0\n',
+  );
+  const restarts = fixture.systemctl().length;
+  assert.ok(restarts > 0);
+
+  fixture.write('home/yarn-install-fails', '');
+  assert.throws(
+    () => fixture.deploy(),
+    (error) =>
+      /fixture install failure/.test(error.stdout) &&
+      /ERROR: dependency install failed on fixture-machine .*node service left unchanged/.test(
+        error.stderr,
+      ),
+  );
+  assert.equal(fixture.systemctl().length, restarts);
+});
+
+test('an ordinary deploy leaves projects/ alone unless the node dials this host or --sync-packs', (t) => {
+  const fixture = cliFixture(t);
+  fixture.write('projects/example/project.json', '{"name":"example"}\n');
+  const skipped = /skipping projects\/\* sync: ws:\/\/[^ ]+ is not this host's gateway/;
+  const synced = /syncing project configs and hook scripts/;
+
+  // Another host's gateway, and loopback on a remote target (that node's own gateway).
+  for (const gatewayIp of ['192.0.2.10', '127.0.0.1']) {
+    const output = fixture.deploy({ gatewayIp });
+    assert.match(output, skipped, gatewayIp);
+    assert.doesNotMatch(output, synced, gatewayIp);
+  }
+  // A dry run previews the same decision for a remote target, though it runs commands locally.
+  assert.match(fixture.deploy({ args: ['--dry-run'] }), /^skip projects /m);
+  assert.match(fixture.deploy({ gatewayIp: '192.0.2.10', args: ['--sync-packs'] }), synced);
+  // The node dials this host by name: the gateway's own pack set syncs as before.
+  assert.match(fixture.deploy({ gatewayIp: os.hostname() }), synced);
+});
+
+test('a pack sync refuses a dirty or behind-upstream pack repo unless --allow-stale-packs', (t) => {
+  const fixture = cliFixture(t);
+  fs.rmSync(path.join(fixture.root, 'bin/rsync'));
+  fixture.write('pool/fixture-machine.json', '{"slots":[]}\n');
+  fixture.write('projects/example/project.json', '{"name":"v1"}\n');
+  const pack = path.join(fixture.root, 'projects/example');
+  const upstream = path.join(fixture.root, 'example-upstream.git');
+  fixtureGit(fixture.root, 'init', '-q', '--bare', '-b', 'main', upstream);
+  fixtureGit(pack, 'init', '-q', '-b', 'main');
+  fixtureGit(pack, 'add', '-A');
+  fixtureGit(pack, 'commit', '-qm', 'v1');
+  fixtureGit(pack, 'remote', 'add', 'origin', upstream);
+  fixtureGit(pack, 'push', '-q', '-u', 'origin', 'main');
+  const synced = path.join(fixture.home, 'farmslot-node/projects/example/project.json');
+  const packsOnly = (...args) =>
+    fixture.deploy({
+      args: ['--packs-only', ...args],
+      nodeTokenFile: false,
+      env: { FARMSLOT_ROOT: '', FARMSLOT_POOL_DIR: '', FARMSLOT_PROJECTS_DIR: '' },
+    });
+
+  packsOnly();
+  assert.equal(fs.readFileSync(synced, 'utf8'), '{"name":"v1"}\n');
+
+  fixture.write('projects/example/project.json', '{"name":"local edit"}\n');
+  assert.throws(
+    () => packsOnly(),
+    (error) =>
+      /stale pack repo example: uncommitted changes/.test(error.stderr) &&
+      /refusing to sync stale pack repos/.test(error.stderr),
+  );
+  assert.equal(fs.readFileSync(synced, 'utf8'), '{"name":"v1"}\n');
+  assert.match(packsOnly('--allow-stale-packs'), /syncing project configs/);
+  assert.equal(fs.readFileSync(synced, 'utf8'), '{"name":"local edit"}\n');
+
+  // Another clone moves the upstream ahead; the deploy fetches before it compares.
+  fixtureGit(pack, 'checkout', '--', 'project.json');
+  const other = path.join(fixture.root, 'example-other');
+  fixtureGit(fixture.root, 'clone', '-q', upstream, other);
+  fs.writeFileSync(path.join(other, 'project.json'), '{"name":"v2"}\n');
+  fixtureGit(other, 'commit', '-qam', 'v2');
+  fixtureGit(other, 'push', '-q', 'origin', 'main');
+  assert.throws(
+    () => packsOnly(),
+    (error) => /stale pack repo example: 1 commit\(s\) behind origin\/main/.test(error.stderr),
+  );
+  assert.equal(fs.readFileSync(synced, 'utf8'), '{"name":"local edit"}\n');
+  fixtureGit(pack, 'pull', '-q', '--ff-only');
+  packsOnly();
+  assert.equal(fs.readFileSync(synced, 'utf8'), '{"name":"v2"}\n');
+
+  // An untracked hook still counts when the repo hides untracked files from status.
+  fixtureGit(pack, 'config', 'status.showUntrackedFiles', 'no');
+  fixture.write('projects/example/scripts/new-hook.sh', '#!/bin/sh\n', true);
+  assert.throws(
+    () => packsOnly(),
+    (error) => /stale pack repo example: uncommitted changes/.test(error.stderr),
+  );
+  fs.rmSync(path.join(pack, 'scripts'), { recursive: true });
+
+  // A configured upstream whose branch the remote no longer has cannot prove the pack is current.
+  fixtureGit(pack, 'config', 'branch.main.merge', 'refs/heads/gone');
+  assert.throws(
+    () => packsOnly(),
+    (error) =>
+      /stale pack repo example: upstream of main does not resolve after fetching origin/.test(
+        error.stderr,
+      ),
+  );
+  fixtureGit(pack, 'config', 'branch.main.merge', 'refs/heads/main');
+
+  // An upstream that cannot be fetched cannot prove the pack is current.
+  fixtureGit(pack, 'remote', 'set-url', 'origin', path.join(fixture.root, 'missing-upstream.git'));
+  assert.throws(
+    () => packsOnly(),
+    (error) =>
+      /stale pack repo example: could not fetch origin to check main is current/.test(error.stderr),
+  );
 });
 
 for (const mode of ['--packs-only', '--cli-only']) {
@@ -3598,7 +3738,7 @@ test('node pool sync copies gateway contents over stale node-local links', (t) =
   // Run the production pool phase with real rsync and private local paths.
   const deploy = fs.readFileSync(path.join(repo, 'scripts/deploy-node.sh'), 'utf8');
   const start = deploy.indexOf('echo "[deploy] syncing pool configs..."');
-  const end = deploy.indexOf('\n  echo "[deploy] syncing project configs', start);
+  const end = deploy.indexOf('\n}\n', start);
   assert.ok(start >= 0 && end > start);
   execFileSync(
     'bash',

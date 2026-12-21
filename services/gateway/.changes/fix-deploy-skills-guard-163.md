@@ -1,0 +1,3 @@
+- Hash Skills override trees with bounded parallel file reads and reuse the digest of a clean, unchanged, symlink-free checkout, so repeat verifies no longer hit the 60s traversal deadline on a loaded host.
+- `scripts/deploy-node.sh` writes `npmMinimalAgeGate: 0` for the node's Yarn install and stops before the service restart when that install fails.
+- An ordinary node deploy syncs `projects/*` only when the node dials this host's gateway (or with `--sync-packs`), and any pack sync refuses dirty or behind-upstream pack repos unless `--allow-stale-packs` is passed.

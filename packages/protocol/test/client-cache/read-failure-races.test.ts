@@ -90,7 +90,13 @@ test('a failed read without an intervening write stays visible without an automa
   }
 });
 
-for (const code of ['AUTH_FORBIDDEN', 'NOT_FOUND', 'RESOURCE_OBSERVATION_UNSUPPORTED']) {
+for (const code of [
+  'AUTH_FORBIDDEN',
+  'NOT_FOUND',
+  'DROP_REVISION_STALE',
+  'DROP_REVISION_CORRUPT',
+  'RESOURCE_OBSERVATION_UNSUPPORTED',
+]) {
   test(`${code} does not retry even when a write raced the refused read`, async () => {
     const { transport, cache, stop } = await fixture();
     try {

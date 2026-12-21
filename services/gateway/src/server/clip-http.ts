@@ -1,5 +1,5 @@
 // clip-http.ts — authenticated, sandboxed HTTP endpoints for drop artifacts and browser viewer
-// (serves /drops/* and /api/drops/*).
+// (serves /drops/* and /api/drops/*). The static review of an HTML drop is in drop-review.ts.
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
@@ -18,6 +18,14 @@ import {
 } from '../methods/clip.js';
 import { authorizeHttpRequest, type GatewayAuthRuntime } from '../security/auth.js';
 import { allowedGatewayFrameAncestors } from '../security/origin.js';
+
+import {
+  type DropReviewGrants,
+  dropReviewGrants,
+  renderDropReview,
+  reviewParentOrigin,
+} from './drop-review.js';
+import { DropNestingError } from './drop-review-html.js';
 
 const GRANT_LIFETIME_MS = 15 * 60 * 1000;
 const GRANT_TOKEN_RE = /^(\d{1,16})\.([a-f0-9]{64})\.([\w-]{43})$/u;
@@ -86,14 +94,15 @@ export function createDropArtifactGrants(now = Date.now): DropArtifactGrants {
 
 export const dropArtifactGrants = createDropArtifactGrants();
 
-type ParsedDropRoute = { kind: 'content' | 'grant' | 'viewer'; rawKey: string };
+type ParsedDropRoute = { kind: 'content' | 'grant' | 'review' | 'viewer'; rawKey: string };
 
 function parseDropRoute(reqUrl: string | undefined): ParsedDropRoute | undefined {
   if (!reqUrl) return undefined;
   const queryStart = reqUrl.indexOf('?');
   const pathname = queryStart >= 0 ? reqUrl.slice(0, queryStart) : reqUrl;
-  const apiMatch = /^\/api\/drops\/([^/]+)\/(content|grant)$/u.exec(pathname);
-  if (apiMatch) return { kind: apiMatch[2] as 'content' | 'grant', rawKey: apiMatch[1]! };
+  const apiMatch = /^\/api\/drops\/([^/]+)\/(content|grant|review)$/u.exec(pathname);
+  if (apiMatch)
+    return { kind: apiMatch[2] as 'content' | 'grant' | 'review', rawKey: apiMatch[1]! };
   const viewerMatch = /^\/drops\/([^/]+)$/u.exec(pathname);
   if (viewerMatch) return { kind: 'viewer', rawKey: viewerMatch[1]! };
   return undefined;
@@ -238,11 +247,109 @@ function sendDropViewerShell(
   else res.end(htmlBytes);
 }
 
+/** The stored bytes when they still match the drop's hash; otherwise the error is sent. */
+async function readVerifiedDrop(res: ServerResponse, drop: DropItem): Promise<Buffer | undefined> {
+  const bytes = await readDropArtifactBytes(drop);
+  if (!bytes) {
+    sendPlain(res, 404, 'Drop artifact content missing');
+    return undefined;
+  }
+  if (createHash('sha256').update(bytes).digest('hex') !== drop.artifact!.sha256) {
+    sendPlain(res, 500, 'Drop artifact integrity mismatch');
+    return undefined;
+  }
+  return bytes;
+}
+
+function sendGrant(res: ServerResponse, grant: object): void {
+  res.writeHead(201, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'private, no-store',
+    'Referrer-Policy': 'no-referrer',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  res.end(JSON.stringify(grant));
+}
+
+/** `POST /api/drops/:id/(grant|review)`: signed URLs, for a caller that authenticates by header. */
+async function serveDropGrant(
+  { req, res, runtime, lookupKey }: DropRequest,
+  issue: (drop: DropItem) => void,
+): Promise<void> {
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  if (!(await authorizeHttpRequest({ runtime, req, res, resource: 'clip', headerOnly: true })))
+    return;
+  const drop = findDropByIdOrSlug(lookupKey);
+  if (!drop?.artifact) sendPlain(res, 404, 'Drop artifact not found');
+  else issue(drop);
+}
+
+interface DropRequest {
+  req: IncomingMessage;
+  res: ServerResponse;
+  runtime: GatewayAuthRuntime;
+  lookupKey: string;
+}
+
+/** The static review of an HTML drop. It opens with a review grant only, never a credential. */
+async function serveDropReview(request: DropRequest, grants: DropReviewGrants): Promise<void> {
+  const { req, res, lookupKey } = request;
+  if (req.method === 'POST') {
+    await serveDropGrant(request, (drop) => {
+      const artifact = drop.artifact!;
+      const parentOrigin = reviewParentOrigin(req);
+      if (artifact.contentType !== 'text/html')
+        sendPlain(res, 415, 'Only HTML drops have a static review');
+      else if (!parentOrigin) sendPlain(res, 400, 'A static review needs an allowed page origin');
+      else sendGrant(res, grants.issue({ id: drop.id, sha256: artifact.sha256 }, parentOrigin));
+    });
+    return;
+  }
+  if (req.method !== 'GET') {
+    sendPlain(res, 405, 'Method not allowed');
+    return;
+  }
+  const tokens = new URL(req.url!, 'http://gateway').searchParams.getAll(DROP_GRANT_PARAM);
+  const drop = findDropByIdOrSlug(lookupKey);
+  const claims =
+    drop?.artifact && tokens.length === 1
+      ? grants.verify(tokens[0]!, { id: drop.id, sha256: drop.artifact.sha256 })
+      : undefined;
+  if (!drop || !claims) {
+    sendPlain(res, 401, 'Drop review link is invalid or expired');
+    return;
+  }
+  const bytes = await readVerifiedDrop(res, drop);
+  if (!bytes) return;
+  let page: Awaited<ReturnType<typeof renderDropReview>>;
+  try {
+    page = await renderDropReview(bytes, claims);
+  } catch (error) {
+    if (!(error instanceof DropNestingError)) throw error;
+    // The page's own shape, not a fault here: the host says the copy could not be opened.
+    sendPlain(res, 422, error.message);
+    return;
+  }
+  const { html, csp } = page;
+  res.writeHead(200, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Content-Length': String(html.byteLength),
+    'Content-Security-Policy': csp,
+    'X-Content-Type-Options': 'nosniff',
+    'Cache-Control': 'private, no-store',
+    'Referrer-Policy': 'no-referrer',
+  });
+  res.end(html);
+}
+
 export async function serveDropHttpRequest(
   req: IncomingMessage,
   res: ServerResponse,
   runtime: GatewayAuthRuntime,
   grants: DropArtifactGrants = dropArtifactGrants,
+  reviewGrants: DropReviewGrants = dropReviewGrants,
 ): Promise<void> {
   const route = parseDropRoute(req.url);
   if (!route) {
@@ -256,40 +363,17 @@ export async function serveDropHttpRequest(
     return;
   }
 
-  const url = new URL(req.url!, 'http://gateway');
-
+  const request: DropRequest = { req, res, runtime, lookupKey };
+  if (route.kind === 'review') {
+    await serveDropReview(request, reviewGrants);
+    return;
+  }
   if (route.kind === 'grant') {
     if (req.method !== 'POST') {
       sendPlain(res, 405, 'Method not allowed');
       return;
     }
-    res.setHeader('Cache-Control', 'private, no-store');
-    res.setHeader('Referrer-Policy', 'no-referrer');
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    if (
-      !(await authorizeHttpRequest({
-        runtime,
-        req,
-        res,
-        resource: 'clip',
-        headerOnly: true,
-      }))
-    ) {
-      return;
-    }
-    const drop = findDropByIdOrSlug(lookupKey);
-    if (!drop?.artifact) {
-      sendPlain(res, 404, 'Drop artifact not found');
-      return;
-    }
-    const grant = grants.issueGrantUrls(drop);
-    res.writeHead(201, {
-      'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': 'private, no-store',
-      'Referrer-Policy': 'no-referrer',
-      'X-Content-Type-Options': 'nosniff',
-    });
-    res.end(JSON.stringify(grant));
+    await serveDropGrant(request, (drop) => sendGrant(res, grants.issueGrantUrls(drop)));
     return;
   }
 
@@ -298,7 +382,7 @@ export async function serveDropHttpRequest(
     return;
   }
 
-  const grantValues = url.searchParams.getAll(DROP_GRANT_PARAM);
+  const grantValues = new URL(req.url!, 'http://gateway').searchParams.getAll(DROP_GRANT_PARAM);
   const hasGrant = grantValues.length > 0;
   let drop: DropItem | undefined;
 
@@ -322,16 +406,8 @@ export async function serveDropHttpRequest(
     return;
   }
 
-  const bytes = await readDropArtifactBytes(drop);
-  if (!bytes) {
-    sendPlain(res, 404, 'Drop artifact content missing');
-    return;
-  }
-  const actualSha = createHash('sha256').update(bytes).digest('hex');
-  if (actualSha !== drop.artifact.sha256) {
-    sendPlain(res, 500, 'Drop artifact integrity mismatch');
-    return;
-  }
+  const bytes = await readVerifiedDrop(res, drop);
+  if (!bytes) return;
 
   if (route.kind === 'content') {
     res.writeHead(200, {

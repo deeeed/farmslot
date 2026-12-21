@@ -64,6 +64,7 @@ import {
 } from './app-shell/connection-bridge.js';
 import { syncCopilotAlertSubscription } from './app-shell/copilot-controller.js';
 import { renderCopilotOverlay } from './app-shell/copilot-overlay-renderers.js';
+import { runFindShortcut } from './app-shell/keyboard-shortcuts-controller.js';
 import { preloadPrimaryCopilotDrawer } from './app-shell/lazy-panels.js';
 import { renderMainContent, renderRouteContent } from './app-shell/main-view-renderers.js';
 import {
@@ -284,6 +285,7 @@ export class FarmApp extends LitElement implements AppShellHost {
   @state() onboardingConnectInput = '';
   @state() onboardingError = '';
   private disconnectShell?: () => void;
+  private stopDesktopFind?: () => void;
   private sidebarResizeStartX = 0;
   private sidebarResizeStartWidth = DEFAULT_SIDEBAR_WIDTH;
   readonly navigationLinks = new WeakMap<HTMLAnchorElement, NavigationLinkState>();
@@ -321,6 +323,7 @@ export class FarmApp extends LitElement implements AppShellHost {
   connectedCallback() {
     super.connectedCallback();
     this.disconnectShell = connectShellSubscriptions(this);
+    this.stopDesktopFind = window.farmslotDesktop?.onFind?.((find) => runFindShortcut(this, find));
     this.decisions = getState().decisions;
     this.stopDecisions = subscribe(({ decisions }) => (this.decisions = decisions));
   }
@@ -329,6 +332,7 @@ export class FarmApp extends LitElement implements AppShellHost {
     super.disconnectedCallback();
     this.disconnectShell?.();
     this.disconnectShell = undefined;
+    this.stopDesktopFind?.();
     this.stopDecisions?.();
   }
 
@@ -392,7 +396,8 @@ export class FarmApp extends LitElement implements AppShellHost {
     return html`<gateway-connection-indicator></gateway-connection-indicator>${this
         .shownWorkspaceAccess === 'none'
         ? nothing
-        : html`<lna-prompt compact></lna-prompt>`}${this.renderWorkspace()}`;
+        : html`<lna-prompt compact></lna-prompt>`}${this.renderWorkspace()}<page-find-overlay
+      ></page-find-overlay>`;
   }
 
   private renderWorkspace() {

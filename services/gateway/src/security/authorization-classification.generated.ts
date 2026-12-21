@@ -112,6 +112,7 @@ export const AUTHORIZATION_METHOD_CLASSIFICATION = {
   'dispatch.queue.removeOrphan': { classification: 'admin' },
   'dispatch.queue.reorder': { classification: 'admin' },
   'dispatch.queue.update': { classification: 'admin' },
+  'drop.compare': { classification: 'admin' },
   'drop.list': { classification: 'admin' },
   'drop.push': { classification: 'admin' },
   'eval.bench.comparison.get': { classification: 'admin' },

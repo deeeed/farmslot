@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { DROP_GRANT_PARAM, type Principal } from '@farmslot/protocol';
+import { DROP_GRANT_PARAM, parseDropReviewGrant, type Principal } from '@farmslot/protocol';
 
 import { clearClipsForTests, dropPush, setClipsDirForTests } from '../methods/clip.js';
 import { createGatewayAuthRuntime, initializeGatewayIdentity } from '../security/auth.js';
@@ -81,6 +81,7 @@ async function listen(server: ReturnType<typeof createServer>): Promise<string> 
 test('isDropHttpRoute matches /drops/* and /api/drops/* only', () => {
   assert.equal(isDropHttpRoute('/api/drops/farm-board/content'), true);
   assert.equal(isDropHttpRoute('/api/drops/farm-board/grant'), true);
+  assert.equal(isDropHttpRoute('/api/drops/farm-board/review'), true);
   assert.equal(isDropHttpRoute('/drops/farm-board'), true);
   assert.equal(isDropHttpRoute('/drops/farm-board?_fs_drop=abc'), true);
   assert.equal(isDropHttpRoute('/api/drops/a/b/content'), false);
@@ -358,4 +359,89 @@ test('drop artifact content CSP allows framing from trusted Command Center origi
   assert.match(csp, /http:\/\/127\.0\.0\.1:\*/);
   assert.match(csp, /http:\/\/localhost:\*/);
   assert.match(csp, /https:\/\/cc\.internal\.example/);
+});
+
+test('a static review opens with its own grant, and raw content, live preview and viewer stay the same', async (t) => {
+  const { server, adminToken, operatorToken } = setupAuthenticatedGateway(t);
+  const baseUrl = await listen(server);
+  const source =
+    '<!doctype html><h1 onclick="x()">Board</h1><script>window.x=1</script><base href="//evil">';
+  const push = (body: string, contentType = 'text/html', slug = 'review-board') =>
+    dropPush(adminPrincipal, {
+      slug,
+      artifact: { contentBase64: Buffer.from(body).toString('base64'), contentType },
+    }).drop;
+  const { id, artifact } = push(source);
+  const admin = { Authorization: `Bearer ${adminToken}` };
+  const page = { ...admin, Origin: 'http://localhost:5174' };
+  const post = (headers: Record<string, string>, key = id) =>
+    fetch(`${baseUrl}/api/drops/${key}/review`, { method: 'POST', headers });
+  const raw = async () => {
+    const response = await fetch(`${baseUrl}/api/drops/${id}/content`, { headers: admin });
+    return [
+      response.status,
+      response.headers.get('content-security-policy'),
+      response.headers.get('etag'),
+      await response.text(),
+    ];
+  };
+  const before = await raw();
+  assert.deepEqual(before, [200, dropArtifactContentCsp(), `"${artifact!.sha256}"`, source]);
+
+  assert.equal((await post({ Origin: page.Origin })).status, 401);
+  assert.equal((await post({ ...page, Authorization: `Bearer ${operatorToken}` })).status, 403);
+  assert.equal((await fetch(`${baseUrl}/api/drops/${id}/review?token=${adminToken}`)).status, 401);
+  for (const headers of [
+    admin,
+    { ...admin, Origin: 'null' },
+    { ...admin, Origin: 'https://evil.example' },
+    { ...admin, Origin: 'http://localhost:5174/path' },
+  ])
+    assert.equal((await post(headers)).status, 400, JSON.stringify(headers));
+  assert.equal((await post(page, push('# Notes', 'text/markdown', 'notes').id)).status, 415);
+
+  const response = await post(page);
+  assert.equal(response.status, 201);
+  assert.equal(response.headers.get('cache-control'), 'private, no-store');
+  const grant = parseDropReviewGrant(await response.json());
+  assert.ok(grant);
+  assert.deepEqual(
+    [grant.dropId, grant.sha256, grant.parentOrigin],
+    [id, artifact!.sha256, page.Origin],
+  );
+
+  const opened = await fetch(`${baseUrl}${grant.reviewUrl}`);
+  assert.equal(opened.status, 200);
+  assert.equal(opened.headers.get('cache-control'), 'private, no-store');
+  assert.equal(opened.headers.get('referrer-policy'), 'no-referrer');
+  assert.equal(opened.headers.get('x-content-type-options'), 'nosniff');
+  assert.match(
+    opened.headers.get('content-security-policy') ?? '',
+    /^sandbox allow-scripts; default-src 'none'.*script-src 'sha256-/,
+  );
+  const copy = await opened.text();
+  assert.match(copy, /<h1>Board<\/h1><template><\/template><template><\/template>$/);
+  assert.ok(copy.includes(grant.nonce) && !copy.includes(adminToken));
+
+  // No grant opens another scope's route, in either direction.
+  const token = new URL(grant.reviewUrl, baseUrl).searchParams.get(DROP_GRANT_PARAM)!;
+  const query = (value: string) => `${DROP_GRANT_PARAM}=${encodeURIComponent(value)}`;
+  assert.equal((await fetch(`${baseUrl}/api/drops/${id}/content?${query(token)}`)).status, 401);
+  assert.equal((await fetch(`${baseUrl}/drops/${id}?${query(token)}`)).status, 401);
+  const live = await fetch(`${baseUrl}/api/drops/${id}/grant`, { method: 'POST', headers: admin });
+  const { contentUrl } = (await live.json()) as { contentUrl: string };
+  const contentToken = new URL(contentUrl, baseUrl).searchParams.get(DROP_GRANT_PARAM)!;
+  assert.equal(
+    (await fetch(`${baseUrl}/api/drops/${id}/review?${query(contentToken)}`)).status,
+    401,
+  );
+
+  assert.deepEqual(await raw(), before);
+  push('<p>Next version</p>');
+  assert.equal((await fetch(`${baseUrl}${grant.reviewUrl}`)).status, 401, 'the version moved on');
+
+  const deep = push('<div>'.repeat(600), 'text/html', 'deep').id;
+  const deepGrant = parseDropReviewGrant(await (await post(page, deep)).json());
+  assert.ok(deepGrant);
+  assert.equal((await fetch(`${baseUrl}${deepGrant.reviewUrl}`)).status, 422, 'nested too deep');
 });

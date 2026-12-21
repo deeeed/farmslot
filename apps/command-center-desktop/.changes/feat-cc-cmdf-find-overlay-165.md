@@ -1,0 +1,1 @@
+- Add Find, Find Next and Find Previous (`CmdOrCtrl+F`, `CmdOrCtrl+G`, `CmdOrCtrl+Shift+G`) to the Edit menu, forwarded to the Command Center find bar.

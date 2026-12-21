@@ -29,4 +29,12 @@ contextBridge.exposeInMainWorld('farmslotDesktop', {
     ipcRenderer.on('desktop:resume', handler);
     return () => ipcRenderer.removeListener('desktop:resume', handler);
   },
+  // The Edit menu's Find, Find Next and Find Previous.
+  onFind: (listener) => {
+    const handler = (_event, action) => {
+      if (['open', 'next', 'previous'].includes(action)) listener(action);
+    };
+    ipcRenderer.on('desktop:find', handler);
+    return () => ipcRenderer.removeListener('desktop:find', handler);
+  },
 });

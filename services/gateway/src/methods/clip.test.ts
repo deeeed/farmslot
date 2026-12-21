@@ -197,7 +197,7 @@ test('persists artifact clips on disk across reloads, updates slugs in place, an
 
   // Verify secure directory permissions (0700) on POSIX.
   assert.equal(statSync(tempDir).mode & 0o777, 0o700);
-  const blobPath = path.join(tempDir, 'blobs', `${pushed.id}.html`);
+  const blobPath = path.join(tempDir, 'blobs', `${pushed.id}.${pushed.artifact!.sha256}.html`);
   assert.equal(existsSync(blobPath), true);
   assert.equal(statSync(blobPath).mode & 0o777, 0o600);
 
