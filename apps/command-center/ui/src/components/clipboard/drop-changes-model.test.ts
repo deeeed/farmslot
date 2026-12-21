@@ -4,7 +4,6 @@ import test from 'node:test';
 import type { DropDiffHunk, DropItem } from '@farmslot/protocol';
 
 import {
-  comparisonRefused,
   dropComparePair,
   dropPairKey,
   hunkCounts,
@@ -37,13 +36,6 @@ test('each line keeps its text and its number in the revision that has it', () =
   assert.deepEqual(hunkCounts([hunk, hunk]), { added: 2, removed: 4 });
   assert.match(omissionText('edits'), /Too many lines/);
   assert.match(omissionText('not-utf8'), /UTF-8/);
-});
-
-test('a held comparison is dropped when the gateway refuses the pair, not when it is away', () => {
-  assert.equal(comparisonRefused({ code: 'DROP_REVISION_CORRUPT' }), true);
-  assert.equal(comparisonRefused({ code: 'DROP_REVISION_STALE' }), true);
-  assert.equal(comparisonRefused({ code: 'OFFLINE' }), false);
-  assert.equal(comparisonRefused(undefined), false);
 });
 
 test('only a drop with an earlier revision names a pair, and a push changes its key', () => {

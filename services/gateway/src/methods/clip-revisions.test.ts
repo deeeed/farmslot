@@ -209,9 +209,10 @@ test('a load renames older slugged blobs, sweeps orphans, and strips malformed r
   const blobs = store(t);
   const drop = push('stored before revisions');
   const named = blobOf(blobs, drop, drop.artifact!.sha256);
-  const orphan = blobOf(blobs, drop, 'f'.repeat(64));
   renameSync(named, path.join(blobs, `${drop.id}.html`));
-  writeFileSync(orphan, 'left by a crash');
+  reloadClipsForTests();
+  assert.deepEqual(readdirSync(blobs), [path.basename(named)]);
+  writeFileSync(blobOf(blobs, drop, 'f'.repeat(64)), 'left by a crash');
   reloadClipsForTests();
   assert.deepEqual(readdirSync(blobs), [path.basename(named)]);
   const loaded = findDropByIdOrSlug('board')!;
@@ -226,14 +227,35 @@ test('a load renames older slugged blobs, sweeps orphans, and strips malformed r
   const kept = findDropByIdOrSlug('board');
   assert.equal(kept?.id, drop.id);
   assert.equal(kept?.previous, undefined);
+});
 
-  // An index read only in part cannot call a stored revision an orphan.
+test('a damaged index never costs stored bytes, also after the next push and restart', (t) => {
+  const blobs = store(t);
+  push('A');
+  const drop = push('B');
   const stored = readdirSync(blobs);
   assert.equal(stored.length, 2);
-  const partial = { version: 1, clips: [{ ...updated, principalId: undefined }] };
-  for (const text of ['{', 'null', '{"version":1}', JSON.stringify(partial)]) {
+  const index = path.join(path.dirname(blobs), 'index.json');
+  const { previous: _previous, ...single } = drop;
+  const artifact = { ...drop.artifact, sha256: 'bad' };
+  const damaged = [
+    '{',
+    'null',
+    '{"version":1}',
+    JSON.stringify({ clips: [{ ...drop, principalId: undefined }] }),
+    JSON.stringify({ clips: [{ ...single, artifact }] }),
+    JSON.stringify({ clips: [{ ...single, artifact: { ...artifact, sha256: 'c'.repeat(64) } }] }),
+    JSON.stringify({ clips: [{ ...single, slug: undefined }] }),
+  ];
+  for (const [round, text] of damaged.entries()) {
     writeFileSync(index, text);
     reloadClipsForTests();
-    assert.deepEqual(readdirSync(blobs), stored, text);
+    push('other', `other-${round}`);
+    reloadClipsForTests();
+    const left = new Set(readdirSync(blobs));
+    assert.ok(
+      stored.every((name) => left.has(name)),
+      text,
+    );
   }
 });

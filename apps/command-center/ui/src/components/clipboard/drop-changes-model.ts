@@ -56,11 +56,5 @@ const OMISSIONS: Readonly<Record<DropCompareOmission, string>> = {
   'not-utf8': 'One of the revisions is not UTF-8 text.',
 };
 
-const REFUSALS = new Set(['DROP_REVISION_STALE', 'DROP_REVISION_CORRUPT', 'NOT_FOUND']);
-
-/** The gateway no longer vouches for this pair, so a comparison held from before is not shown. */
-export const comparisonRefused = (error: { code: string } | undefined) =>
-  Boolean(error && REFUSALS.has(error.code));
-
 export const omissionText = (reason: DropCompareOmission) =>
   OMISSIONS[reason] ?? 'These revisions are too large to compare.';

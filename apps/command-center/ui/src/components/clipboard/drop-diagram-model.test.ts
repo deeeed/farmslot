@@ -97,6 +97,16 @@ test('lines the edit left alone keep their spelling, also when another line read
   );
 });
 
+test('a one-line edit of a very long diagram rewrites no other line', () => {
+  const rows = Array.from({ length: 4000 }, (_, index) => `A${index} --> B`).join('\n');
+  const text = `<pre class=mermaid>\ngraph TD\n${rows}\n</pre>`;
+  const [block] = extractDiagramBlocks(text, HTML);
+  assert.equal(
+    replaceDiagram(text, HTML, block!, `graph LR\n${rows}`),
+    text.replace('graph TD', 'graph LR'),
+  );
+});
+
 test('CRLF documents keep their line ends', () => {
   const text = 'a\r\n```mermaid\r\ngraph TD\r\n  A --> B\r\n```\r\n';
   const [block] = extractDiagramBlocks(text, MD);
@@ -148,7 +158,13 @@ test('a proposal names the drop SHA, block and source hash, and its fence holds 
   );
   assert.match(patch.diff, /\n-graph TD\n\+graph LR\n/);
   const sent = diagramPatchMessage(patch, { title: 'The\nplan', slug: 'plan' });
-  for (const part of ['"The plan" (`/plan`)', patch.sha256, patch.sourceHash, '`mermaid-1`'])
+  for (const part of [
+    '"The plan" (`/plan`)',
+    patch.sha256,
+    patch.sourceHash,
+    '`mermaid-1`',
+    '`text/markdown`',
+  ])
     assert.ok(sent.includes(part), part);
   assert.ok(sent.includes(`\n${patch.diff}\`\`\`\`\``), 'the diff is sent verbatim');
   assert.match(sent, /\n`{5}diff\n[\s\S]*\n`{5}$/);

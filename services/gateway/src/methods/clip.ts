@@ -147,21 +147,18 @@ function ensureLoaded(): string {
   clips = [];
   const file = indexFilePath(dir);
   if (!existsSync(file)) return dir;
-  // Only an index read in full says which blobs are orphans.
-  let complete = false;
   try {
     const raw = JSON.parse(readFileSync(file, 'utf8')) as { clips?: unknown } | null;
     if (!Array.isArray(raw?.clips)) throw new Error('it has no drop list');
-    const stored = raw.clips.filter(isStoredClip).slice(0, DROP_HISTORY_LIMIT);
-    clips = stored.map((drop) => withValidPrevious(withDropContentPath(drop)));
-    complete =
-      stored.length === raw.clips.length &&
-      clips.every((d, i) => d.previous === stored[i]?.previous);
+    clips = raw.clips
+      .filter(isStoredClip)
+      .slice(0, DROP_HISTORY_LIMIT)
+      .map((drop) => withValidPrevious(withDropContentPath(drop)));
   } catch (err) {
     console.warn(`[drop] failed to read persisted index ${file}: ${(err as Error).message}`);
     clips = [];
   }
-  reconcileBlobs(blobsDirPath(dir), clips, complete);
+  reconcileBlobs(blobsDirPath(dir), clips);
   return dir;
 }
 

@@ -13,7 +13,6 @@ import { ResourceQueryController } from '../shared/resource-query-controller.js'
 
 import { formatDropBytes } from './clipboard-panel-model.js';
 import {
-  comparisonRefused,
   dropComparePair,
   dropPairKey,
   hunkCounts,
@@ -121,7 +120,7 @@ export class DropChangesView extends LitElement {
     if (!dropComparePair(this.drop))
       return html`<div class="message">No earlier revision of this drop is kept.</div>`;
     const { data, error } = this.comparison.state;
-    if (data && !comparisonRefused(error)) return this.renderResult(data);
+    if (data) return this.renderResult(data);
     if (!error) return html`<div class="message">Comparing revisions…</div>`;
     return html`<div class="message" data-tone="error" role="alert">${error.message}</div>
       <div class="bar">

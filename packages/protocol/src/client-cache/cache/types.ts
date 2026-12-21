@@ -94,6 +94,9 @@ export const EVICTION_CODES = new Set([
   'NOT_FOUND',
   'RUN_NOT_FOUND',
   'RESOURCE_NOT_FOUND',
+  // drop.compare no longer vouches for this pair.
+  'DROP_REVISION_STALE',
+  'DROP_REVISION_CORRUPT',
 ]);
 
 export const DEFAULT_CONTENT_BUDGET_BYTES = 500 * 1024 * 1024;

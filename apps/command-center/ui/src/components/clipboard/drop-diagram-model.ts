@@ -165,8 +165,8 @@ export function extractDiagramBlocks(text: string, contentType: string): Diagram
 
 const ALIGN_MAX_CELLS = 4_000_000;
 
-/** Encodes `next`, reusing the raw text of every line that also stands in `before`, in order. */
-function encodeLines(before: string[], next: string[], block: LocatedBlock): string[] {
+/** Lines between the first and last edit: reuses the longest sequence of lines common to both. */
+function alignLines(before: string[], next: string[], block: LocatedBlock): string[] {
   const decoded = before.map(block.decode);
   const width = next.length + 1;
   if ((before.length + 1) * width > ALIGN_MAX_CELLS) return next.map(block.encode);
@@ -192,6 +192,25 @@ function encodeLines(before: string[], next: string[], block: LocatedBlock): str
     );
   }
   return encoded;
+}
+
+/** Encodes `next`, reusing the raw text of the lines the edit left alone. */
+function encodeLines(before: string[], next: string[], block: LocatedBlock): string[] {
+  const decoded = before.map(block.decode);
+  const shorter = Math.min(before.length, next.length);
+  let head = 0;
+  while (head < shorter && decoded[head] === next[head]) head++;
+  let tail = 0;
+  while (tail < shorter - head && decoded.at(-1 - tail) === next.at(-1 - tail)) tail++;
+  return [
+    ...before.slice(0, head),
+    ...alignLines(
+      before.slice(head, before.length - tail),
+      next.slice(head, next.length - tail),
+      block,
+    ),
+    ...before.slice(before.length - tail),
+  ];
 }
 
 /**
@@ -293,6 +312,7 @@ export class DiagramDraft {
 export interface DiagramPatch {
   dropId: string;
   sha256: string;
+  contentType: string;
   blockId: string;
   sourceHash: string;
   line: number;
@@ -310,6 +330,7 @@ export function diagramPatch(
   return {
     dropId: drop.id,
     sha256: revision.sha256,
+    contentType: revision.contentType,
     blockId: block.id,
     sourceHash: block.sourceHash,
     line: block.line,
@@ -330,10 +351,11 @@ export function diagramPatchMessage(
     '',
     `- Drop: \`${patch.dropId}\``,
     `- Drop SHA-256: \`${patch.sha256}\``,
+    `- Content type: \`${patch.contentType}\``,
     `- Block: \`${patch.blockId}\` (line ${patch.line})`,
     `- Block source hash (git blob): \`${patch.sourceHash}\``,
     '',
-    'Nothing is published yet. Apply this only while the drop still has that SHA-256, then push the drop again. If it changed, say so instead of applying it.',
+    'Nothing is published yet. Apply this only while the drop still has that SHA-256 and content type, then push the drop again. If it changed, say so instead of applying it.',
     '',
     `${fence}diff`,
     // Blank and space-only lines at the end are context the patch needs.

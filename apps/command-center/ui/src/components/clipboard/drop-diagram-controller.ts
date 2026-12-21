@@ -205,8 +205,9 @@ export class DropDiagramController implements ReactiveController {
   }
 
   /**
-   * Sends the edit to a chat as a proposal. The gateway is asked for the drop's current SHA-256
-   * first, so an edit of an older revision never leaves this page. An unconfirmed send keeps its
+   * Sends the edit to a chat as a proposal. The gateway is asked for the drop's current revision
+   * first; a push after that answer is caught by the session, which is told to apply the edit only
+   * to the revision it names. An unconfirmed send keeps its
    * command id, so sending the same proposal again cannot deliver it twice.
    */
   async send(target: DropNoteTargetOption | undefined): Promise<void> {
