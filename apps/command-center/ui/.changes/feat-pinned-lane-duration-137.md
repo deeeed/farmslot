@@ -1,0 +1,2 @@
+- Pinned sidebar child lanes that are starting or running show how long their turn (or session) has been going, such as `running · 26m`, refreshed every 30 seconds while the pin is unfolded.
+- Hovering a child lane row shows its name, state, error (for example `failed: Native runner exited: code=143`) and when an active lane started.

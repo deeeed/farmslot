@@ -19,6 +19,7 @@ import { renderRunTitle } from '../shared/run-title.js';
 
 import type { Lane } from './pinned-slots-lanes.js';
 import {
+  type PinnedNavItem,
   type PinnedSlotViewHost,
   resolvePinnedSlotShortcutView,
   resolvePinnedWorkspacesNav,
@@ -118,7 +119,9 @@ export function renderPinnedNativeSessionShortcut(
 const NO_LANES = { lanes: NO_LANE_LIST, onToggle: () => undefined };
 
 /** Co-Pilot lanes hang off whichever native session the runtime currently drives. */
-function copilotLanes(host: AppShellHost) {
+function copilotLanes(
+  host: Pick<AppShellHost, 'pinnedCopilotSession' | 'pinnedNativeSessionsByKey' | 'requestUpdate'>,
+) {
   const target = host.pinnedCopilotSession?.nativeSession;
   if (!target?.sessionId) return NO_LANES;
   return {
@@ -145,6 +148,7 @@ export function renderPinnedSessionCard(
       pin ?? key,
       children.lanes,
       extras?.lanes.pinnedLaneDisclosure(key),
+      extras?.lanes.pinnedLaneClock(key),
       ariaCurrent,
       view.displayLabel,
       view.summary,
@@ -300,9 +304,34 @@ export function renderPinnedSlotShortcut(
   );
 }
 
+/** Child lanes' elapsed times tick only while a connected, unfolded pin has an active lane. */
+export function syncPinnedLaneClock(
+  host: PinnedNativeSessionHost & Pick<AppShellHost, 'connection'>,
+  items: readonly PinnedNavItem[],
+): void {
+  const lanes = extras?.lanes;
+  if (!lanes) return;
+  const ticking =
+    host.connection === 'connected' &&
+    items.some((item) => {
+      if ('copilot' in item) return lanes.needsLaneClock(item.key, copilotLanes(host).lanes);
+      if (!('nativeSessionId' in item.pin)) return false;
+      const { executionNodeId, nativeSessionId } = item.pin;
+      return lanes.needsLaneClock(
+        nativeSessionId,
+        pinnedChildLanes(host.pinnedNativeSessionsByKey, executionNodeId, nativeSessionId),
+      );
+    });
+  lanes.syncLaneClock(ticking, () => host.requestUpdate());
+}
+
 export function renderPinnedSlotsNav(host: AppShellHost) {
-  if (!host._sidebarExpanded) return nothing;
+  if (!host._sidebarExpanded) {
+    syncPinnedLaneClock(host, []);
+    return nothing;
+  }
   const nav = resolvePinnedWorkspacesNav(host, host.pinnedCopilotQuery.state.status === 'loading');
+  syncPinnedLaneClock(host, nav.items);
   const keys = nav.items.map((item) => item.key);
   if ((keys.length > 0 || host.pinnedSlots.length > 0) && !extras)
     void loadPinnedSidebarExtras(host);

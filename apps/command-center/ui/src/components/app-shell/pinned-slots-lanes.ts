@@ -9,6 +9,7 @@ import {
 } from '@farmslot/protocol';
 
 import { colors } from '../../styles/theme-tokens.js';
+import { formatElapsedCompact } from '../plan/execution-plan-model.js';
 
 // ADR-079 section 4: child-lane badge and expand toggle on pinned sessions.
 export type Lane = SessionTreeNode<NativeSessionInfo>;
@@ -17,6 +18,13 @@ const treeCache = new WeakMap<ReadonlyMap<string, NativeSessionInfo>, Map<string
 /** Sidebar-only disclosure state; a reload starts collapsed. */
 const expandedPins = new Set<string>();
 const closedLanesShown = new Set<string>();
+
+/** Lane states that show a live elapsed time; the sidebar clock runs only while one is unfolded. */
+const TIMED_STATES: ReadonlySet<NativeSessionInfo['state']> = new Set(['starting', 'running']);
+const LANE_CLOCK_MS = 30_000;
+let laneClock: ReturnType<typeof setInterval> | undefined;
+let laneTick = 0;
+let renderedSinceTick = true;
 
 const STATUS_DOT: Readonly<Record<SessionRollupStatus, string>> = {
   attention: `background:${colors.statusWarn}`,
@@ -65,6 +73,36 @@ function toggleClosedLanes(key: string): void {
   if (!closedLanesShown.delete(key)) closedLanesShown.add(key);
 }
 
+/**
+ * Keep the 30s elapsed clock running only while `ticking`. Every sidebar render calls this, so a
+ * tick with no render since the last one means the list is gone and the clock stops itself.
+ */
+export function syncLaneClock(ticking: boolean, requestUpdate: () => void): void {
+  renderedSinceTick = true;
+  if (ticking === (laneClock !== undefined)) return;
+  if (!ticking) {
+    clearInterval(laneClock);
+    laneClock = undefined;
+    return;
+  }
+  laneClock = setInterval(() => {
+    if (!renderedSinceTick) return syncLaneClock(false, requestUpdate);
+    renderedSinceTick = false;
+    laneTick += 1;
+    requestUpdate();
+  }, LANE_CLOCK_MS);
+}
+
+/** True when the pin is unfolded and one of its lanes shows a live elapsed time. */
+export function needsLaneClock(key: string, lanes: readonly Lane[]): boolean {
+  return expandedPins.has(key) && lanes.some((lane) => TIMED_STATES.has(lane.session.state));
+}
+
+/** Moves on each clock tick for an unfolded pin, so its memoized card redraws elapsed times. */
+export function pinnedLaneClock(key: string): number {
+  return expandedPins.has(key) ? laneTick : 0;
+}
+
 /** Lanes by what they or anything beneath them is doing; the tree's name order breaks ties. */
 function lanesByStatus(lanes: readonly Lane[]): Record<SessionRollupStatus, Lane[]> {
   const groups: Record<SessionRollupStatus, Lane[]> = {
@@ -81,23 +119,53 @@ function laneHref(session: NativeSessionInfo): string {
   return `#native?sessionId=${encodeURIComponent(session.id)}&executionNodeId=${encodeURIComponent(session.executionNodeId)}`;
 }
 
-function renderLane(lane: Lane) {
+/** When an active lane's turn, else its session, started; absent if missing, invalid or ahead. */
+function laneStart(session: NativeSessionInfo, now: number) {
+  if (!TIMED_STATES.has(session.state)) return undefined;
+  const at = session.turnStartedAt ?? session.startedAt;
+  const ms = Date.parse(at ?? '');
+  if (!Number.isFinite(ms) || ms > now) return undefined;
+  return { ms, what: session.turnStartedAt ? 'Turn' : 'Session' };
+}
+
+/** Row tooltip: name, state with its error, and when an active lane started. */
+function laneTitle(
+  label: string,
+  state: string,
+  session: NativeSessionInfo,
+  start?: { ms: number; what: string },
+) {
+  return [
+    label,
+    session.error ? `${state}: ${session.error}` : state,
+    start ? `${start.what} started ${new Date(start.ms).toLocaleString()}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+function renderLane(lane: Lane, now: number) {
   const { status, attention } = lane.rollup;
+  const label =
+    lane.session.hierarchy?.laneLabel || lane.session.name || lane.session.id.slice(0, 8);
+  const start = laneStart(lane.session, now);
+  const state = start
+    ? `${lane.session.state} · ${formatElapsedCompact(now - start.ms)}`
+    : lane.session.state;
   return html`<a
     class="fa-pinned-lane"
     style=${`display:flex;align-items:center;gap:6px;min-width:0;text-decoration:none;color:${attention ? colors.statusWarn : colors.textSecondary}`}
     href=${laneHref(lane.session)}
     data-pinned-lane=${lane.key}
     data-lane-status=${status}
+    title=${laneTitle(label, state, lane.session, start)}
     ><span
       aria-hidden="true"
       style=${`flex:none;box-sizing:border-box;width:7px;height:7px;border-radius:50%;${STATUS_DOT[status]}`}
     ></span
     ><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"
-      >${lane.session.hierarchy?.laneLabel ||
-      lane.session.name ||
-      lane.session.id.slice(0, 8)}</span
-    ><span style="flex:none">${lane.session.state}</span></a
+      >${label}</span
+    ><span style="flex:none">${state}</span></a
   >`;
 }
 
@@ -109,6 +177,8 @@ export function renderPinnedChildLanes(key: string, lanes: readonly Lane[], onTo
   const closed = groups.closed;
   const active = groups.attention.length + groups.running.length;
   const attention = lanes.reduce((sum, lane) => sum + lane.rollup.attention, 0);
+  const now = Date.now();
+  const row = (lane: Lane) => renderLane(lane, now);
   const onClick = (toggle: (key: string) => void) => (event: Event) => {
     event.preventDefault();
     event.stopPropagation();
@@ -133,7 +203,7 @@ export function renderPinnedChildLanes(key: string, lanes: readonly Lane[], onTo
           data-testid="pinned-child-lanes"
           style="display:grid;grid-template-columns:minmax(0,1fr);gap:2px;padding:2px 0 2px 14px;font-size:11px"
         >
-          ${[...groups.attention, ...groups.running, ...groups.idle].map(renderLane)}
+          ${[...groups.attention, ...groups.running, ...groups.idle].map(row)}
           ${closed.length
             ? html`<button
                   type="button"
@@ -144,7 +214,7 @@ export function renderPinnedChildLanes(key: string, lanes: readonly Lane[], onTo
                 >
                   ${disclosure === 'all' ? 'Hide' : `+${closed.length}`} closed
                 </button>
-                ${disclosure === 'all' ? closed.map(renderLane) : nothing}`
+                ${disclosure === 'all' ? closed.map(row) : nothing}`
             : nothing}
         </div>`
       : nothing}`;
