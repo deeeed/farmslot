@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { beforeEach, mock, test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
+import { inspect } from 'node:util';
 
 import {
   cancelledRunHoldReason,
@@ -2556,50 +2557,61 @@ test('a run whose node command will not end keeps its slot, then releases it onc
   }
 });
 
-test('a command the run left running in its checkout is ended before the checkout is inspected', async (t) => {
-  run.status = 'done';
-  const root = await mkdtemp(path.join(tmpdir(), 'teardown-node-'));
-  const node = await connectNodeAgent('teardown-node', root);
-  t.after(async () => {
-    await node.disconnect();
-    await rm(root, { recursive: true, force: true });
-  });
-  // A real command of the real node agent; the census reads it for as long as it lives.
-  const { pid, ended } = await node.hang(SLOT_ID, RUN_ID);
-  let alive = true;
-  void ended.then(() => (alive = false));
-  slotProcesses = [
-    {
-      pid,
-      ppid: 700,
-      pgid: 700,
-      args: 'node build.js',
-      cwd: '/slot',
-      get alive() {
-        return alive;
+test(
+  'a command the run left running in its checkout is ended before the checkout is inspected',
+  { timeout: 5_000 },
+  async (t) => {
+    run.status = 'done';
+    const root = await mkdtemp(path.join(tmpdir(), 'teardown-node-'));
+    const node = await connectNodeAgent('teardown-node', root);
+    t.after(async () => {
+      await node.disconnect();
+      await rm(root, { recursive: true, force: true });
+    });
+    // A real command of the real node agent; the census reads it for as long as it lives.
+    const { pid, ended } = await node.hang(SLOT_ID, RUN_ID);
+    let alive = true;
+    void ended.then(() => (alive = false));
+    slotProcesses = [
+      {
+        pid,
+        ppid: 700,
+        pgid: 700,
+        args: 'node build.js',
+        cwd: '/slot',
+        get alive() {
+          return alive;
+        },
       },
-    },
-  ];
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
-  let result: unknown;
-  const released = releaseCompletedRunSlot(run).then((value) => (result = value));
-  while (!node.methods.includes('node.link.resource.settle')) await setImmediate();
-  t.mock.timers.tick(9_000);
-  for (let turn = 0; turn < 20; turn++) await setImmediate();
-  assert.equal(alive, true, 'it may end by itself for ten seconds');
-  t.mock.timers.tick(1_000);
-  // Only the clock is mocked: the process takes its real time to die.
-  const deadline = performance.now() + 3_000;
-  while (alive && performance.now() < deadline) await setImmediate();
-  while (!result) {
-    t.mock.timers.tick(100);
-    await setImmediate();
-  }
-  await released;
-  assert.deepEqual(result, { released: true });
-  assert.equal(alive, false);
-  assert.equal(slotRow?.lifecycle, 'ready');
-});
+    ];
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+    let result: unknown;
+    const released = releaseCompletedRunSlot(run).then(
+      (value) => (result = value),
+      (error: unknown) => (result = error),
+    );
+    // Only the clock is mocked: every wait here is for real work, so it is bounded in real time.
+    const until = async (done: () => boolean, what: string, tick = 0) => {
+      const deadline = performance.now() + 3_000;
+      while (!done()) {
+        assert.ok(performance.now() < deadline, `${what}; the release gave ${inspect(result)}`);
+        if (tick) t.mock.timers.tick(tick);
+        await setImmediate();
+      }
+    };
+    await until(() => node.methods.includes('node.link.resource.settle'), 'the node is asked');
+    t.mock.timers.tick(9_000);
+    for (let turn = 0; turn < 20; turn++) await setImmediate();
+    assert.equal(alive, true, 'it may end by itself for ten seconds');
+    t.mock.timers.tick(1_000);
+    await until(() => !alive, 'the command is cancelled');
+    await until(() => result !== undefined, 'the release settles', 100);
+    await released;
+    assert.deepEqual(result, { released: true });
+    assert.equal(alive, false);
+    assert.equal(slotRow?.lifecycle, 'ready');
+  },
+);
 
 test('a slot another run is taking over keeps its node commands', async () => {
   run.status = 'done';
