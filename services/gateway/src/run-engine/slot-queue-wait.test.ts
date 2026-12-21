@@ -408,9 +408,13 @@ test('a ready slot whose node still runs an earlier command is not claimed, and 
     const holder = newRun('monitoring', { slotId: 'q-2' });
     await writeFleet(slotRow('q-1'), heldBy('q-2', holder));
     const run = await findSlot({ allowedSlots: ['q-1', 'q-2'] });
-    assert.match(
-      String(run.steps.find((step) => step.name === 'find-slot')?.inputs?.slotClaimWaitReason),
-      /Lost slot q-1: Node commands on q-1 have not closed out: process\.exec cmd-1/,
+    const waitReason = run.steps.find((step) => step.name === 'find-slot')?.inputs
+      ?.slotClaimWaitReason;
+    assert.ok(
+      String(waitReason).includes(
+        'Lost slot q-1: Node commands on q-1 have not closed out: process.exec cmd-1',
+      ),
+      String(waitReason),
     );
     assert.match(openPicker(run.id)!.description, /q-1 \(being released, serviced or closing out/);
     assert.equal(runDisplayStatus(run), 'Queued');
