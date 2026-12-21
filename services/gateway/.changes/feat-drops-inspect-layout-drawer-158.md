@@ -1,1 +1,2 @@
 - Add a static review of HTML drops at `/api/drops/:id/review`. An authenticated `POST` issues a one-minute grant for one load, bound to the drop, its SHA-256, the requesting page's origin and a fresh nonce. The page it opens is a copy without scripts, frames, forms, redirects or outgoing links, sandboxed to `allow-scripts`, where only the hashed inspector runs. Raw content, live previews and viewer links are unchanged.
+- The static review inspector resolves clicks inside inline SVGs to the diagram node, arrow or label they are about.

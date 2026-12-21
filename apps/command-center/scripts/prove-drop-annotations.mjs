@@ -135,7 +135,7 @@ async function markdownNotes(ctx, name, ids, author) {
   assert.match(params.text, /^Review notes on drop "Proof review" \(`\/proof-review` · http/);
   assert.match(
     params.text,
-    /\n1\. Section "Release plan"\n {3}> We ship .*\n {3}Friday is too early; ship Monday\n/,
+    /\n1\. \*\*Change\*\* · Section "Release plan"\n {3}> We ship .*\n {3}Friday is too early; ship Monday\n/,
   );
   assert.match(
     params.text,
@@ -229,7 +229,7 @@ async function overlayNotes(ctx, name, beside) {
   assert.match(params.text, /Pins and boxes are relative to the visible preview/);
   assert.match(
     params.text,
-    /1\. Pin at .*\n {3}Make this link a button\n2\. Box at .*\n {3}Heading needs contrast$/,
+    /1\. \*\*Change\*\* · Pin at .*\n {3}Make this link a button\n2\. \*\*Change\*\* · Box at .*\n {3}Heading needs contrast$/,
   );
 
   // A send the gateway refuses keeps the notes and says so.

@@ -7,6 +7,8 @@ import {
   DROP_REVIEW_READY,
   type DropDomTarget,
   type DropNote,
+  dropNoteContent,
+  dropNoteIntent,
   dropNoteLocation,
   dropNoteQuote,
   dropNotesDelivery,
@@ -127,6 +129,7 @@ test('the review message numbers each note with its quote, location and comment'
         quote: 'Ship on   Friday',
         heading: 'Plan',
         blockIndex: 3,
+        intent: 'ask',
         text: 'Too early.\nMonday?',
       }),
       note({
@@ -142,14 +145,18 @@ test('the review message numbers each note with its quote, location and comment'
     message,
     [
       'Review notes on drop "Farm Board" (`/farm-board` · http://gw/drops/view/farm-board)',
+      `Drop revision (SHA-256): \`${V2}\``,
+      '',
+      '- **Ask**: answer in this chat and leave the drop unchanged.',
+      '- **Change**: revise the drop and republish it to the same slug, `/farm-board`.',
       '',
       '_Pins and boxes are relative to the visible preview._',
       '',
-      '1. Section "Plan" (earlier version)',
+      `1. **Ask** · Section "Plan" (written on earlier revision \`${V1}\`)`,
       '   > Ship on Friday',
       '   Too early.',
       '   Monday?',
-      '2. Pin at 5% from left, 6% from top',
+      '2. **Change** · Pin at 5% from left, 6% from top',
       '   Broken icon',
     ].join('\n'),
   );
@@ -157,16 +164,22 @@ test('the review message numbers each note with its quote, location and comment'
 
 test('after a send, only notes sent unedited leave; new and edited ones stay', () => {
   const sent = new Map([
-    ['n1', 'Tighten this.'],
-    ['n2', 'Old text'],
+    ['n1', dropNoteContent(note({}))],
+    ['n2', dropNoteContent(note({ text: 'Old text' }))],
+    ['n4', dropNoteContent(note({}))],
   ]);
   const left = notesLeftAfterSend(
-    [note({}), note({ id: 'n2', text: 'Edited meanwhile' }), note({ id: 'n3', text: 'Added' })],
+    [
+      note({ intent: 'change' }),
+      note({ id: 'n2', text: 'Edited meanwhile' }),
+      note({ id: 'n3', text: 'Added' }),
+      note({ id: 'n4', intent: 'explore' }),
+    ],
     sent,
   );
   assert.deepEqual(
     left.map((entry) => entry.id),
-    ['n2', 'n3'],
+    ['n2', 'n3', 'n4'],
   );
 });
 
@@ -194,12 +207,51 @@ test('an element note quotes the page as code, so nothing in it reads as Markdow
     message,
     [
       'Review notes on drop "Plans"',
+      `Drop revision (SHA-256): \`${V1}\``,
       '',
-      '1. `button in #annual (viewport 390 px)`',
+      '- **Change**: revise the drop and republish it.',
+      '',
+      '1. **Change** · `button in #annual (viewport 390 px)`',
+      '   Selector: `:root > :nth-child(2) > :nth-child(1) > :nth-child(3)`',
       "   > `'x' ![i](http://evil) <b>`",
       '   Too small',
     ].join('\n'),
   );
+});
+
+test('a diagram part named by its id needs no selector, and Explore says what to expand', () => {
+  const dom: DropDomTarget = {
+    tag: 'g',
+    id: 'edge-client-gateway',
+    path: [1, 0],
+    quote: 'WebSocket send',
+    viewport: { width: 390, height: 900 },
+  };
+  const message = formatDropNotesMessage({
+    title: 'Delivery',
+    slug: 'delivery',
+    version: V1,
+    notes: [note({ targetKind: 'html', dom, intent: 'explore', text: 'If this disconnects?' })],
+  });
+  assert.equal(
+    message,
+    [
+      'Review notes on drop "Delivery" (`/delivery`)',
+      `Drop revision (SHA-256): \`${V1}\``,
+      '',
+      '- **Explore**: expand the selected detail, on the same slug or in a linked companion drop.',
+      '',
+      '1. **Explore** · `g#edge-client-gateway (viewport 390 px)`',
+      '   > `WebSocket send`',
+      '   If this disconnects?',
+    ].join('\n'),
+  );
+});
+
+test('a saved note keeps a known intent, and one without asks for a change', () => {
+  const saved = [note({}), note({ id: 'n2', intent: 'ask' })];
+  assert.deepEqual(parseDropNotes(JSON.stringify(saved)).map(dropNoteIntent), ['change', 'ask']);
+  assert.deepEqual(parseDropNotes(JSON.stringify([{ ...note({}), intent: 'delete' }])), []);
 });
 
 test('saved element notes load only with a valid target', () => {

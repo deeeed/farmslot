@@ -2,8 +2,12 @@ import { html, nothing, type TemplateResult } from 'lit';
 import { styleMap } from 'lit/directives/style-map.js';
 
 import {
+  DROP_NOTE_INTENT_LABELS,
+  DROP_NOTE_INTENTS,
   type DropNote,
   type DropNoteAnchor,
+  type DropNoteIntent,
+  dropNoteIntent,
   dropNoteLocation,
   type DropNoteRegion,
 } from '@farmslot/protocol';
@@ -16,6 +20,12 @@ import {
 } from './drop-review-renderers.js';
 
 const SHAPE_LABELS = { pin: 'Pin', box: 'Box', inspect: 'Inspect' } as const;
+
+const INTENTS: Record<DropNoteIntent, { does: string; prompt: string }> = {
+  ask: { does: 'Answered in Chat; the drop stays as it is', prompt: 'Your question' },
+  change: { does: 'The drop is revised in place', prompt: 'What should change' },
+  explore: { does: 'This detail is expanded', prompt: 'What to go deeper on' },
+};
 
 function plural(count: number): string {
   return `${count} ${count === 1 ? 'note' : 'notes'}`;
@@ -146,6 +156,25 @@ function renderQuote(anchor: DropNoteAnchor) {
   return quote ? html`<span class="dn-quote">“${quote}”</span>` : nothing;
 }
 
+/** What the session should do with the note. */
+function renderIntents(ctrl: DropAnnotationsController, chosen: DropNoteIntent) {
+  return html`<div class="dn-row" role="group" aria-label="What this note asks for">
+    ${DROP_NOTE_INTENTS.map(
+      (intent) =>
+        html`<button
+          class="btn"
+          data-testid="dn-intent-${intent}"
+          aria-pressed=${intent === chosen}
+          title=${INTENTS[intent].does}
+          @click=${() => ctrl.setIntent(intent)}
+        >
+          ${DROP_NOTE_INTENT_LABELS[intent]}
+        </button>`,
+    )}
+    <span class="dn-where" data-testid="dn-intent-does">${INTENTS[chosen].does}</span>
+  </div>`;
+}
+
 function renderComposer(ctrl: DropAnnotationsController) {
   const composer = ctrl.composer;
   if (!composer) return nothing;
@@ -159,11 +188,11 @@ function renderComposer(ctrl: DropAnnotationsController) {
     <div class="dn-where">
       ${composer.editingId ? 'Edit note' : 'New note'} · ${dropNoteLocation(composer.anchor)}
     </div>
-    ${renderQuote(composer.anchor)}
+    ${renderQuote(composer.anchor)}${renderIntents(ctrl, composer.intent)}
     <textarea
       data-dn="composer"
       data-testid="dn-composer"
-      placeholder="Your note (Cmd/Ctrl+Enter to save, Escape to cancel)"
+      placeholder="${INTENTS[composer.intent].prompt} (Cmd/Ctrl+Enter to save, Escape to cancel)"
       .value=${composer.text}
       @keydown=${(event: KeyboardEvent) => {
         if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
@@ -181,10 +210,16 @@ function renderComposer(ctrl: DropAnnotationsController) {
 
 function renderNote(ctrl: DropAnnotationsController, note: DropNote, number: number) {
   const stale = note.sha256 !== ctrl.version;
+  const intent = dropNoteIntent(note);
   return html`<li class="dn-note" data-testid="dn-note" ?data-active=${ctrl.activeId === note.id}>
     <span class="dn-note-num">${number}</span>
     <button class="dn-note-main" data-testid="dn-note-jump" @click=${() => ctrl.jumpTo(note.id)}>
-      <span class="dn-where">${dropNoteLocation(note)}${stale ? ' · earlier version' : ''}</span>
+      <span class="dn-where"
+        ><strong data-testid="dn-note-intent" data-intent=${intent}
+          >${DROP_NOTE_INTENT_LABELS[intent]}</strong
+        >
+        · ${dropNoteLocation(note)}${stale ? ' · earlier version' : ''}</span
+      >
       ${renderQuote(note)}
       <span data-testid="dn-note-text">${note.text}</span>
     </button>
@@ -222,7 +257,9 @@ function renderNote(ctrl: DropAnnotationsController, note: DropNote, number: num
 
 function trayHint(ctrl: DropAnnotationsController): string {
   if (ctrl.surface === 'markdown') return 'Select text or use + beside a block.';
-  return ctrl.inspecting ? 'Click an element, or select text.' : 'Click to pin, or drag a box.';
+  return ctrl.inspecting
+    ? 'Click an element or a diagram part, or select text.'
+    : 'Click to pin, or drag a box.';
 }
 
 /** Notes, where they go, and Send / Copy. Hidden while there is nothing to show. */

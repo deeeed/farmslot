@@ -217,6 +217,19 @@ export type DropReviewCommand =
 /** Where a note points: rendered markdown, a spot on a preview, or an element of static HTML. */
 export type DropNoteTargetKind = 'markdown' | 'overlay' | 'html';
 
+/**
+ * What the reader wants done with a note. The farmslot-drop skill tells agents the same three:
+ * answer and leave the drop alone, revise it in place, or expand the detail.
+ */
+export const DROP_NOTE_INTENTS = ['ask', 'change', 'explore'] as const;
+export type DropNoteIntent = (typeof DROP_NOTE_INTENTS)[number];
+
+export const DROP_NOTE_INTENT_LABELS: Record<DropNoteIntent, string> = {
+  ask: 'Ask',
+  change: 'Change',
+  explore: 'Explore',
+};
+
 /** A spot (pin) or box on the visible preview, in percent of its width and height. */
 export interface DropNoteRegion {
   xPct: number;
@@ -240,6 +253,8 @@ export interface DropNote {
   dom?: DropDomTarget;
   /** The layout finding this note was queued from (`DropLayoutEntry.key`). */
   finding?: string;
+  /** Notes saved before there was a choice have none: see `dropNoteIntent`. */
+  intent?: DropNoteIntent;
   text: string;
   createdAt: string;
   /** The drop version (`artifact.sha256`) the note was written on. */
@@ -251,6 +266,10 @@ export type DropNoteAnchor = Pick<
   DropNote,
   'quote' | 'heading' | 'blockIndex' | 'region' | 'dom' | 'finding'
 >;
+
+/** A review note without a stated intent asks for a change, as they all did. */
+export const dropNoteIntent = (note: Pick<DropNote, 'intent'>): DropNoteIntent =>
+  note.intent ?? 'change';
 
 const DRAFT_PREFIX = 'farmslot.drop-notes.v1:';
 
@@ -276,7 +295,8 @@ function isDropNote(value: unknown): value is DropNote {
     typeof note.id !== 'string' ||
     typeof note.text !== 'string' ||
     typeof note.sha256 !== 'string' ||
-    (note.finding !== undefined && typeof note.finding !== 'string')
+    (note.finding !== undefined && typeof note.finding !== 'string') ||
+    (note.intent !== undefined && !DROP_NOTE_INTENTS.some((intent) => intent === note.intent))
   )
     return false;
   if (note.targetKind === 'html') return parseDropDomTarget(note.dom) !== undefined;
@@ -329,20 +349,43 @@ export interface DropNotesMessageInput {
   version: string;
 }
 
-/** The review as one Markdown message: drop identity, then each numbered note. */
+/** What the session is asked to do for each intent, in the words of the farmslot-drop skill. */
+function intentGuide(intent: DropNoteIntent, slug: string | undefined): string {
+  if (intent === 'ask') return 'answer in this chat and leave the drop unchanged.';
+  if (intent === 'change')
+    return `revise the drop and republish it${slug ? ` to the same slug, \`/${slug}\`` : ''}.`;
+  return 'expand the selected detail, on the same slug or in a linked companion drop.';
+}
+
+/** An element without an id, as a selector that finds it in the drop's own HTML. */
+const pathSelector = (path: readonly number[]) =>
+  [':root', ...path.map((index) => `:nth-child(${index + 1})`)].join(' > ');
+
+/**
+ * The review as one Markdown message: the drop and its exact revision, what each intent used asks
+ * for, then each numbered note with its intent and target.
+ */
 export function formatDropNotesMessage(input: DropNotesMessageInput): string {
   const { notes } = input;
   const ref = [input.slug ? `\`/${input.slug}\`` : '', input.url ?? ''].filter(Boolean);
   const lines = [
     `Review notes on drop "${input.title}"${ref.length ? ` (${ref.join(' · ')})` : ''}`,
   ];
+  lines.push(`Drop revision (SHA-256): \`${input.version}\``, '');
+  for (const intent of DROP_NOTE_INTENTS)
+    if (notes.some((note) => dropNoteIntent(note) === intent))
+      lines.push(`- **${DROP_NOTE_INTENT_LABELS[intent]}**: ${intentGuide(intent, input.slug)}`);
   if (notes.some((note) => note.region))
     lines.push('', '_Pins and boxes are relative to the visible preview._');
   lines.push('');
   notes.forEach((note, index) => {
-    const stale = isStaleDropNote(note, input.version) ? ' (earlier version)' : '';
+    const stale = isStaleDropNote(note, input.version)
+      ? ` (written on earlier revision \`${note.sha256}\`)`
+      : '';
     const where = dropNoteLocation(note);
-    lines.push(`${index + 1}. ${note.dom ? dropLiteral(where) : where}${stale}`);
+    const intent = DROP_NOTE_INTENT_LABELS[dropNoteIntent(note)];
+    lines.push(`${index + 1}. **${intent}** · ${note.dom ? dropLiteral(where) : where}${stale}`);
+    if (note.dom && !note.dom.id) lines.push(`   Selector: \`${pathSelector(note.dom.path)}\``);
     const quote = note.dom?.quote ?? note.quote;
     if (quote) lines.push(`   > ${note.dom ? dropLiteral(quote) : dropNoteQuote(quote)}`);
     for (const line of note.text.trim().split('\n')) lines.push(`   ${line}`);
@@ -352,12 +395,16 @@ export function formatDropNotesMessage(input: DropNotesMessageInput): string {
 
 // ── Receipts ───────────────────────────────────────────────────────────────────────────────────
 
-/** The notes still to send after a review went out: those not in it, or edited since. */
+/** What a send says for a note: when either part is edited meanwhile, the note stays. */
+export const dropNoteContent = (note: Pick<DropNote, 'intent' | 'text'>): string =>
+  `${dropNoteIntent(note)}\n${note.text}`;
+
+/** The notes still to send after `sent` (id to `dropNoteContent`): not in it, or edited since. */
 export function notesLeftAfterSend(
   notes: readonly DropNote[],
   sent: ReadonlyMap<string, string>,
 ): DropNote[] {
-  return notes.filter((note) => sent.get(note.id) !== note.text);
+  return notes.filter((note) => sent.get(note.id) !== dropNoteContent(note));
 }
 
 /**

@@ -20,7 +20,10 @@ function outline(color, fill) {
   const box = document.createElement('div');
   let target;
   const place = () => {
-    const rect = target?.getBoundingClientRect();
+    const at = target?.getBoundingClientRect();
+    // A straight arrow has no width or height of its own.
+    const pad = at && Math.min(at.width, at.height) < 6 ? 4 : 0;
+    const rect = at && new DOMRect(at.x - pad, at.y - pad, at.width + 2 * pad, at.height + 2 * pad);
     const style = rect
       ? `display:block;left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;height:${rect.height}px;` +
         `position:fixed;box-sizing:border-box;outline:2px solid ${color};background:${fill};` +
@@ -90,12 +93,30 @@ function reveal(ref, target) {
 
 let mode = 'off';
 
+/** How far around the pointer a diagram part with an id is still meant: arrows are thin. */
+const REACH = [4, 8].flatMap((far) =>
+  [-far, 0, far].flatMap((x) => [-far, 0, far].map((y) => [x, y])),
+);
+
+/** The element a pointer event is about. */
+function targetOf({ target, clientX, clientY }) {
+  if (!(target instanceof Element)) return undefined;
+  const part = inspector.partOf(target);
+  if (part.id || !(target instanceof SVGElement) || target.closest('text')) return part;
+  for (const [x, y] of REACH) {
+    const near = document.elementFromPoint(clientX + x, clientY + y);
+    const found = near instanceof SVGElement && inspector.partOf(near);
+    if (found && found.id && !(found instanceof SVGSVGElement)) return found;
+  }
+  return part;
+}
+
 function pick(event) {
   const selection = getSelection();
   const range =
     selection?.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0) : undefined;
   const text = range && inspector.describeRange(range);
-  const el = event.target instanceof Element ? event.target : undefined;
+  const el = targetOf(event);
   if (!text && !el) return;
   shown = text ? { el: range.startContainer.parentElement, range } : { el };
   revealed.show(shown.range ?? shown.el);
@@ -195,8 +216,8 @@ function start() {
   freeFormMethods();
   for (const type of ['click', 'auxclick', 'submit', 'dragstart', 'beforeinput'])
     addEventListener(type, onClick, true);
-  addEventListener('pointermove', ({ target }) => {
-    if (mode === 'inspect') hovered.show(target instanceof Element ? target : undefined);
+  addEventListener('pointermove', (event) => {
+    if (mode === 'inspect') hovered.show(targetOf(event));
   });
   document.documentElement.addEventListener('pointerleave', () => hovered.show(undefined));
   addEventListener('scroll', () => [hovered, revealed].forEach((box) => box.place()), true);

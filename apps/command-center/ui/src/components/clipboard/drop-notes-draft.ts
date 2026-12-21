@@ -4,6 +4,8 @@ import {
   type DropLayoutEntry,
   dropLiteral,
   type DropNote,
+  type DropNoteAnchor,
+  type DropNoteIntent,
   dropNotesDelivery,
   type NativeSessionSendParams,
   type NativeSessionSendResult,
@@ -13,6 +15,7 @@ import {
 import { getBrowserLocalStorage } from '../../utils/storage.js';
 
 import {
+  type DropAnnotationSubject,
   dropNotesSendParams,
   type DropNoteTargetOption,
   loadDropNotes,
@@ -20,6 +23,17 @@ import {
 } from './drop-annotations-model.js';
 
 const HISTORY_MAX = 20;
+
+type Subject = Pick<DropAnnotationSubject, 'drop' | 'surface'>;
+
+/** The note being written. `sha256` is the version it is about, which a republish can leave behind. */
+export interface DropNoteComposer {
+  anchor: DropNoteAnchor;
+  text: string;
+  intent: DropNoteIntent;
+  sha256: string;
+  editingId?: string;
+}
 
 /** The notes of one drop, saved in this browser as they change, with undo. */
 export class DropNotesDraft {
@@ -52,6 +66,27 @@ export class DropNotesDraft {
     this.history = [...this.history.slice(1 - HISTORY_MAX), this.notes];
     this.notes = notes;
     this.save(this.storageKey, notes);
+  }
+
+  /** Adds the composer's note with `text`, or changes the one it edits. */
+  write({ anchor, intent, sha256, editingId }: DropNoteComposer, text: string, subject: Subject) {
+    const kept = this.notes.map((note) =>
+      note.id === editingId ? { ...note, intent, text } : note,
+    );
+    if (editingId) return this.commit(kept);
+    this.commit([
+      ...kept,
+      {
+        ...anchor,
+        id: crypto.randomUUID(),
+        dropKey: subject.drop.slug ?? subject.drop.id,
+        targetKind: anchor.dom ? 'html' : subject.surface,
+        intent,
+        text,
+        createdAt: new Date().toISOString(),
+        sha256,
+      },
+    ]);
   }
 
   /** Moves a note to where its target is in `version`. */
@@ -106,6 +141,7 @@ export function notesFromFindings(
     targetKind: 'html',
     dom: finding.target,
     finding: key,
+    intent: 'change',
     text: describeDropFinding(finding, dropLiteral),
     createdAt: new Date().toISOString(),
     sha256,

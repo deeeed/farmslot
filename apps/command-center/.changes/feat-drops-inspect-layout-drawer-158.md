@@ -1,1 +1,2 @@
 - Add `prove-drop-inspect.mjs`, a browser proof of Inspect mode and layout checks on the Drops page and beside Chat: find a clipped button at 390 px, queue and send it once, then republish and see it resolved. It also refuses a forged sibling frame and compares the raw bytes and policy before and after.
+- Add `prove-drop-intents.mjs`, a browser proof of note intents and of picking diagram parts, which can also check every node and arrow of a given HTML drop.

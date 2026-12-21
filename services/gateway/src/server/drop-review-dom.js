@@ -47,7 +47,8 @@ function label(el) {
     return el.getAttribute('value');
   for (const name of ['aria-label', 'alt', 'placeholder'])
     if (el.getAttribute(name)) return el.getAttribute(name);
-  return '';
+  const title = el instanceof SVGElement && [...el.children].find((at) => at.localName === 'title');
+  return title ? title.textContent : '';
 }
 
 const quoteOf = (el) => plain(shownText(el), limits.quote) || plain(label(el), limits.quote);
@@ -72,6 +73,35 @@ const byId = (id) => {
 
 const uniqueId = (el) =>
   el.id && plain(el.id, limits.id) === el.id && byId(el.id) ? el.id : undefined;
+
+/** Shapes a node or an arrow without an id can have and still be one part of a diagram. */
+const PART_SHAPES_MAX = 3;
+const SHAPES = 'rect, circle, ellipse, polygon, polyline, path, line, image, use';
+/** Parts of an SVG that are never drawn where they stand. */
+const UNDRAWN = 'title, desc, metadata, defs, symbol, marker, clipPath, mask, pattern';
+
+/** A group around several parts of a diagram, rather than one of them. */
+const holdsParts = (el) =>
+  [...el.querySelectorAll('[id]')].filter((at) => !at.closest(UNDRAWN)).length > 1;
+
+/**
+ * What a click on `el` means. Inside an inline SVG it is the node or arrow the shape or label
+ * belongs to: the nearest part with an id, else the small labelled group around it, else `el`.
+ */
+function partOf(el) {
+  const chain = [];
+  for (let at = el; at; at = at.parentElement) chain.push(at);
+  const svg = chain.findLastIndex((at) => at instanceof SVGSVGElement);
+  if (svg <= 0) return el;
+  const inside = chain.slice(0, svg);
+  const named = inside.find((at) => uniqueId(at) && (at === el || !holdsParts(at)));
+  if (named) return named;
+  const group = inside.find((at) => at.localName === 'g');
+  const single =
+    group && !group.querySelector('g') && group.querySelectorAll(SHAPES).length <= PART_SHAPES_MAX;
+  if (single && quoteOf(group)) return group;
+  return el.closest('text') ?? el;
+}
 
 function sectionOf(el) {
   for (let at = el.parentElement; at; at = at.parentElement) if (uniqueId(at)) return uniqueId(at);
@@ -244,6 +274,7 @@ Object.assign(inspector, {
   describeFound,
   locate,
   naming,
+  partOf,
   plain,
   quoteOf,
   present,

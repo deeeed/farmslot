@@ -5,6 +5,9 @@ import {
   type DropLayoutEntry,
   type DropNote,
   type DropNoteAnchor,
+  dropNoteContent,
+  type DropNoteIntent,
+  dropNoteIntent,
   dropNotesStorageKey,
   formatDropNotesMessage,
   isStaleDropNote,
@@ -35,6 +38,7 @@ import {
 } from './drop-annotations-model.js';
 import {
   deliverDropNotes,
+  type DropNoteComposer,
   DropNotesDraft,
   notesFromFindings,
   type SendNotes,
@@ -53,13 +57,7 @@ const NOTICE_MS = 2000;
 export class DropAnnotationsController implements ReactiveController {
   active = false;
   shape: DropNoteShape = 'pin';
-  /** `sha256` is the version the note is about, which a republish can leave behind. */
-  composer: {
-    anchor: DropNoteAnchor;
-    text: string;
-    sha256: string;
-    editingId?: string;
-  } | null = null;
+  composer: DropNoteComposer | null = null;
   trigger: DropNoteTrigger | null = null;
   /** The pin or box being drawn on the overlay layer. */
   readonly gesture = new DropOverlayGesture();
@@ -78,6 +76,8 @@ export class DropAnnotationsController implements ReactiveController {
   private subjectKey = '';
   /** Workspace (gateway and principal) the draft and findings are private to. */
   private scope = '';
+  /** What the last new note asked for; the next one starts with it. */
+  private intent: DropNoteIntent = 'change';
   private readonly draft = new DropNotesDraft((message) => (this.error = message));
   private noticeTimer?: ReturnType<typeof setTimeout>;
   private readonly sessions: ResourceQueryController<NativeSessionListResult>;
@@ -233,7 +233,7 @@ export class DropAnnotationsController implements ReactiveController {
   }
 
   begin(anchor: DropNoteAnchor): void {
-    this.composer = { anchor, text: '', sha256: this.version };
+    this.composer = { anchor, text: '', intent: this.intent, sha256: this.version };
     this.trigger = null;
     this.trayOpen = true;
     this.error = '';
@@ -253,10 +253,18 @@ export class DropAnnotationsController implements ReactiveController {
   edit(id: string): void {
     const note = this.notes.find((entry) => entry.id === id);
     if (!note) return;
-    this.composer = { anchor: note, text: note.text, sha256: note.sha256, editingId: id };
+    const { text, sha256 } = note;
+    this.composer = { anchor: note, text, intent: dropNoteIntent(note), sha256, editingId: id };
     this.trayOpen = true;
     this.host.requestUpdate();
     void this.focus('[data-dn="composer"]');
+  }
+
+  setIntent(intent: DropNoteIntent): void {
+    if (!this.composer) return;
+    this.composer = { ...this.composer, intent };
+    if (!this.composer.editingId) this.intent = intent;
+    this.host.requestUpdate();
   }
 
   cancel(): void {
@@ -266,26 +274,9 @@ export class DropAnnotationsController implements ReactiveController {
   }
 
   save(text: string): void {
-    const composer = this.composer;
-    const subject = this.subject;
+    const { composer, subject } = this;
     if (!composer || !subject || !text.trim()) return;
-    const editing = composer.editingId;
-    this.draft.commit(
-      editing
-        ? this.notes.map((note) => (note.id === editing ? { ...note, text: text.trim() } : note))
-        : [
-            ...this.notes,
-            {
-              ...composer.anchor,
-              id: crypto.randomUUID(),
-              dropKey: subject.drop.slug ?? subject.drop.id,
-              targetKind: composer.anchor.dom ? 'html' : subject.surface,
-              text: text.trim(),
-              createdAt: new Date().toISOString(),
-              sha256: composer.sha256,
-            },
-          ],
-    );
+    this.draft.write(composer, text.trim(), subject);
     this.composer = null;
     this.host.requestUpdate();
     void this.focus('[data-testid="dn-tray-toggle"]');
@@ -387,7 +378,7 @@ export class DropAnnotationsController implements ReactiveController {
       this.error = 'Choose a Farmslot Chat session to send to.';
       return this.host.requestUpdate();
     }
-    const sent = new Map(notes.map((note) => [note.id, note.text]));
+    const sent = new Map(notes.map((note) => [note.id, dropNoteContent(note)]));
     const findings = new Map(
       notes.flatMap(({ finding, sha256 }) => (finding ? [[finding, sha256] as const] : [])),
     );
