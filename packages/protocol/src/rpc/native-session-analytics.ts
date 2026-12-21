@@ -70,6 +70,8 @@ export interface NativeTurnUsage {
   cacheReadTokens?: number;
   cacheWriteTokens?: number;
   costUsd?: number;
+  /** True when `costUsd` was quoted from a local price table, not charged by the provider. */
+  costEstimated?: boolean;
   tokensPerSecond?: number;
   elapsedMs?: number;
   local?: boolean;
@@ -255,6 +257,8 @@ export interface NativeSessionAnalyticsAccumulator {
   /** Runner-reported session cost in USD (summed per-turn or latest cumulative ACP reading). */
   reportedCostUsd?: number;
   reportedCostMode?: 'cumulative' | 'summed';
+  /** True once any per-turn cost in `reportedCostUsd` was only quoted. */
+  reportedCostEstimated?: boolean;
   /** True when usage events mark the model as local/free (`$0.00 local`). */
   localFree?: boolean;
   subagentCount: number;

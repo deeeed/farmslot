@@ -258,9 +258,10 @@ function resolveCost(
   }
   if (acc.reportedCostUsd !== undefined && Number.isFinite(acc.reportedCostUsd)) {
     const combined = acc.reportedCostUsd + totalExtraCost;
-    const source: NativeSessionCostSource = subagentRollup.hasUnincludedEstimatedCost
-      ? 'estimated'
-      : 'reported';
+    const source: NativeSessionCostSource =
+      acc.reportedCostEstimated || subagentRollup.hasUnincludedEstimatedCost
+        ? 'estimated'
+        : 'reported';
     return {
       costUsd: combined,
       costSource: source,

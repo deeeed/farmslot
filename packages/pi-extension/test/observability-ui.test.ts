@@ -66,6 +66,7 @@ function sampleTelemetry(overrides: Partial<LiveTelemetrySnapshot> = {}): LiveTe
       cacheRead: 88_000,
       cacheWrite: 0,
       costUsd: 0.14,
+      quotedCostUsd: 0,
     },
     context: {
       tokens: 84_000,
@@ -304,6 +305,18 @@ describe('Live telemetry footer and rollover colors', () => {
     assert.match(plain2, /\$0\.14/);
     assert.match(plain2, /farmslot 3\/7 \(in_progress\)/);
     assert.match(plain2, /lint ok/);
+  });
+
+  it('marks a session cost Pi only quoted', () => {
+    const { sessionUsage } = sampleTelemetry();
+    const lines = renderFooterLines({
+      width: 120,
+      telemetry: sampleTelemetry({ sessionUsage: { ...sessionUsage, quotedCostUsd: 0.02 } }),
+      gitBranch: 'main',
+      extensionStatuses: new Map(),
+      theme: ANSI_THEME,
+    });
+    assert.match(stripAnsi(lines[1]), /~\$0\.14/);
   });
 
   it('never overflows narrow terminal widths', () => {
@@ -600,6 +613,9 @@ describe('Active task widget and headless/opt-out safety', () => {
     assert.match(statsText, /42% \(84k\/200k\) \[normal\]/);
     assert.match(statsText, /cache=88%/);
     assert.match(statsText, /cost=\$0\.14/);
+    const quoted = sampleTelemetry();
+    quoted.sessionUsage.quotedCostUsd = 0.04;
+    assert.match(formatStatsSnapshot(quoted, sampleTask()), /cost=~\$0\.14/);
     assert.match(statsText, /touched=2 files/);
     assert.match(statsText, /Implement Pi Live Observability \(3\/7\)/);
   });

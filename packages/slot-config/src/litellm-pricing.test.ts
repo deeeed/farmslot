@@ -845,3 +845,37 @@ test('a Pi session priced from the LiteLLM endpoint in Pi models.json when the e
   assert.doesNotMatch(unpriced, /cost_usd=/);
   assert.match(unpriced, /cost_reason=/);
 });
+
+// Three Extension runs on deepseek-v4p1-flash-1214: the gateway total and Pi's own differ only by
+// Pi's models.json cache-read rate, 0.006 USD per million where LiteLLM charges 0.003.
+for (const [run, input, output, cacheRead, gatewayUsd, piUsd] of [
+  ['f4d679c1', 266_381, 69_164, 25_415_616, 0.157702398, 0.233949246],
+  ['e8add714', 695_538, 154_384, 89_020_168, 0.464021604, 0.731082108],
+  ['854b5f4f', 738_108, 83_117, 28_611_424, 0.246420672, 0.332254944],
+] as const)
+  test(`a stale Pi cache-read rate never reaches the LiteLLM cost of run ${run}`, () => {
+    const model = 'deepseek-v4p1-flash-1214';
+    const prices = parseLiteLlmPrices({
+      data: [
+        {
+          model_name: model,
+          model_info: {
+            input_cost_per_token: 1.5e-7,
+            output_cost_per_token: 6e-7,
+            cache_read_input_token_cost: 3e-9,
+          },
+        },
+      ],
+    });
+    const piRates = { input: 0.15, output: 0.6, cacheRead: 0.006, cacheWrite: 0 };
+    const usage = { input, output, cacheRead, cacheWrite: 0, cost: { total: piUsd } };
+    const priced = readPiAssistantUsage(
+      { type: 'message', message: { role: 'assistant', provider: 'litellm', model, usage } },
+      new Map([[JSON.stringify(['litellm', model]), piRates]]),
+      prices,
+    );
+    assert.equal(priced?.totalTokens, input + output + cacheRead);
+    assert.equal(priced?.costUsd?.toFixed(9), gatewayUsd.toFixed(9));
+    const staleRate = (cacheRead * (0.006 - 0.003)) / 1_000_000;
+    assert.equal((piUsd - gatewayUsd).toFixed(9), staleRate.toFixed(9), 'the whole difference');
+  });

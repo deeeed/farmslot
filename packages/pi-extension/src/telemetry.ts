@@ -10,8 +10,16 @@ import type {
   PiToolExecutionUpdateEvent,
   PiTurnEndEvent,
   PiTurnStartEvent,
-  PiUsage,
 } from './pi-types.js';
+import {
+  addUsage,
+  computeCacheHitPercent,
+  createEmptyUsageTotals,
+  isFiniteNonNegative,
+  type SessionUsageTotals,
+} from './usage-totals.js';
+
+export type { SessionUsageTotals } from './usage-totals.js';
 
 export const DEFAULT_ROLLING_WINDOW_MS = 3000;
 export const ROLLOVER_WARN_PERCENT = 65;
@@ -52,14 +60,6 @@ export interface CompletedToolExecution {
   durationMs: number;
   isError: boolean;
   targetPath: string | null;
-}
-
-export interface SessionUsageTotals {
-  input: number;
-  output: number;
-  cacheRead: number;
-  cacheWrite: number;
-  costUsd: number;
 }
 
 export interface ContextTelemetrySnapshot {
@@ -139,10 +139,6 @@ export function resolveRolloverTone(percent: number | null): RolloverTone {
   return 'critical';
 }
 
-function isFiniteNonNegative(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value) && value >= 0;
-}
-
 function extractTouchedFilePath(toolName: string, args: unknown): string | null {
   const normalizedName = toolName.trim().toLowerCase();
   if (!FILE_MUTATING_TOOL_NAMES.has(normalizedName)) return null;
@@ -156,35 +152,6 @@ function extractTouchedFilePath(toolName: string, args: unknown): string | null 
     }
   }
   return null;
-}
-
-function computeCacheHitPercent(usage: PiUsage): number | null {
-  const input = isFiniteNonNegative(usage.input) ? usage.input : 0;
-  const cacheRead = isFiniteNonNegative(usage.cacheRead) ? usage.cacheRead : 0;
-  const cacheWrite = isFiniteNonNegative(usage.cacheWrite) ? usage.cacheWrite : 0;
-  if (cacheRead === 0 && cacheWrite === 0) return null;
-  const promptTotal = input + cacheRead + cacheWrite;
-  if (promptTotal <= 0) return null;
-  return (cacheRead / promptTotal) * 100;
-}
-
-function addUsage(target: SessionUsageTotals, usage: PiUsage | undefined): void {
-  if (!usage) return;
-  if (isFiniteNonNegative(usage.input)) target.input += usage.input;
-  if (isFiniteNonNegative(usage.output)) target.output += usage.output;
-  if (isFiniteNonNegative(usage.cacheRead)) target.cacheRead += usage.cacheRead;
-  if (isFiniteNonNegative(usage.cacheWrite)) target.cacheWrite += usage.cacheWrite;
-  if (isFiniteNonNegative(usage.cost?.total)) target.costUsd += usage.cost.total;
-}
-
-function createEmptyUsageTotals(): SessionUsageTotals {
-  return {
-    input: 0,
-    output: 0,
-    cacheRead: 0,
-    cacheWrite: 0,
-    costUsd: 0,
-  };
 }
 
 export class LiveTelemetryTracker {
@@ -256,25 +223,28 @@ export class LiveTelemetryTracker {
     this.lastCompletedTool = null;
     this.touchedFiles.clear();
 
-    if (entries) {
-      this.hydrateFromSessionEntries(entries);
-    }
+    // First, so restored turns that name no provider are read as this session's, not the last one's.
     if (ctx) {
       this.syncContextMetadata(ctx);
+    }
+    if (entries) {
+      this.hydrateFromSessionEntries(entries);
     }
   }
 
   hydrateFromSessionEntries(entries: readonly PiSessionEntry[]): void {
     const totals = createEmptyUsageTotals();
+    let provider = this.provider;
     let cacheHit: number | null = null;
     let assistantTurns = 0;
 
     for (const entry of entries) {
       if (entry.type === 'usage' && entry.usage) {
-        addUsage(totals, entry.usage);
+        addUsage(totals, entry.usage, provider);
       } else if (entry.type === 'message' && entry.message?.role === 'assistant') {
         assistantTurns += 1;
-        addUsage(totals, entry.message.usage);
+        provider = entry.message.provider ?? provider;
+        addUsage(totals, entry.message.usage, provider);
         if (entry.message.usage) {
           const hit = computeCacheHitPercent(entry.message.usage);
           if (hit !== null) cacheHit = hit;
@@ -284,9 +254,9 @@ export class LiveTelemetryTracker {
         entry.message?.role === 'toolResult' &&
         entry.message.usage
       ) {
-        addUsage(totals, entry.message.usage);
+        addUsage(totals, entry.message.usage, provider);
       } else if ((entry.type === 'compaction' || entry.type === 'branch_summary') && entry.usage) {
-        addUsage(totals, entry.usage);
+        addUsage(totals, entry.usage, provider);
       }
     }
 
@@ -427,7 +397,7 @@ export class LiveTelemetryTracker {
     const usage = message?.role === 'assistant' ? message.usage : undefined;
 
     if (usage) {
-      addUsage(this.sessionUsage, usage);
+      addUsage(this.sessionUsage, usage, message?.provider ?? this.provider);
       const cacheHit = computeCacheHitPercent(usage);
       if (cacheHit !== null) this.latestCacheHitPercent = cacheHit;
     }

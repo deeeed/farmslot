@@ -2774,6 +2774,74 @@ test('backlog.dequeue rejects while linked queue item is dispatching', async () 
   );
 });
 
+test('backlog.dequeue withdraws a row the dispatcher is only finding a slot for', async () => {
+  const { backlog, queue } = await freshStores();
+  const created = await backlog.createBacklogItem(
+    {
+      project: 'farmslot-farm',
+      title: 'Probed queue row',
+      sourceKind: 'manual',
+      flowType: 'dev',
+      status: 'ready',
+      allowedSlots: ['macwork-ff-1'],
+    },
+    { kind: 'system' },
+  );
+  const enqueued = await backlog.enqueueBacklogItem({ itemId: created.item.id });
+  await queue.tryDispatchNext();
+  const probe = queue.claimQueueItem(enqueued.queueItem.id, 'dispatch-probe', { quiet: true });
+  assert.ok(probe);
+
+  const dequeued = await backlog.dequeueBacklogItem({ itemId: created.item.id });
+  assert.equal(dequeued.item.status, 'ready');
+  assert.equal(queue.renewQueueClaim(probe), null, 'the dispatcher learns it lost the row');
+  assert.equal(
+    queue.getQueueSnapshot().some((item) => item.backlogItemId === created.item.id),
+    false,
+  );
+});
+
+test('a row the dispatcher is starting a run for can be neither withdrawn nor closed', async () => {
+  const { backlog, queue } = await freshStores();
+  const { setCachedFleetForTests } = await import('../fleet/state.js');
+  const fleet = testFleet();
+  Object.assign(fleet.slots[0]!, { dispatchable: true, lifecycle: 'ready' });
+  setCachedFleetForTests(fleet);
+  let finishStart!: () => void;
+  const starting = new Promise<void>((entered) =>
+    queue.initDispatchQueue(
+      () => {},
+      () => {
+        entered();
+        return new Promise<void>((resolve) => (finishStart = resolve));
+      },
+    ),
+  );
+  const created = await backlog.createBacklogItem(
+    {
+      project: 'farmslot-farm',
+      title: 'Starting queue row',
+      sourceKind: 'manual',
+      flowType: 'dev',
+      status: 'ready',
+      allowedSlots: ['macwork-ff-1'],
+    },
+    { kind: 'system' },
+  );
+  await backlog.enqueueBacklogItem({ itemId: created.item.id });
+  await starting;
+  await assert.rejects(
+    () => backlog.dequeueBacklogItem({ itemId: created.item.id }),
+    /Cannot dequeue backlog item while dispatch is in progress/,
+  );
+  await assert.rejects(
+    () => backlog.closeShippedBacklogItem({ itemId: created.item.id }),
+    /is mid-dispatch/,
+  );
+  finishStart();
+  await queue.tryDispatchNext();
+});
+
 test('backlog.dequeue purges cancelled linked queue rows before re-enqueue', async () => {
   const { backlog, queue } = await freshStores();
   const created = await backlog.createBacklogItem(

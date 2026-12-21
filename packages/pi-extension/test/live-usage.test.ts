@@ -114,3 +114,64 @@ test('toLiveSessionUsage distinguishes local-free ($0), unpriced remote (null), 
   assert.equal(unavailableLive.costUsd, null);
   assert.equal(unavailableLive.costSource, 'unavailable');
 });
+
+test('a LiteLLM cost Pi quoted from its own model prices is an estimate, not a reported charge', () => {
+  const source = (provider: string, totalFromProvider?: boolean) => {
+    const tracker = new LiveTelemetryTracker();
+    tracker.reset([], {
+      cwd: '/tmp/workspace',
+      model: { id: 'deepseek-v4p1-flash-1214', provider, contextWindow: 128_000 },
+    });
+    const cost = { total: 0.233949246, ...(totalFromProvider ? { totalFromProvider } : {}) };
+    tracker.onTurnEnd({
+      type: 'turn_end',
+      turnIndex: 0,
+      message: {
+        role: 'assistant',
+        usage: { input: 266_381, output: 69_164, cacheRead: 25_415_616, cacheWrite: 0, cost },
+      },
+    });
+    const live = toLiveSessionUsage(tracker.getSnapshot(), { runnerSessionId: 'pi-1' });
+    assert.equal(live?.costUsd, 0.233949246);
+    return live?.costSource;
+  };
+  assert.equal(source('litellm'), 'estimated');
+  assert.equal(source('litellm', true), 'reported');
+  assert.equal(source('openai'), 'reported');
+});
+
+test('each turn is quoted by the provider that served it, live or restored', () => {
+  const model = (provider: string) => ({ id: 'm', provider, contextWindow: 128_000 });
+  const turn = (provider: string, total: number) => ({
+    role: 'assistant',
+    provider,
+    usage: { input: 10, output: 10, cacheRead: 0, cacheWrite: 0, cost: { total } },
+  });
+  // The session now runs on `current`; its restored history came from the turn's own provider.
+  const quoted = (current: string, restored: string, live: string) => {
+    const tracker = new LiveTelemetryTracker();
+    tracker.reset([{ type: 'message', message: turn(restored, 0.1) }], {
+      cwd: '/tmp/workspace',
+      model: model(current),
+    });
+    tracker.onTurnEnd({ type: 'turn_end', turnIndex: 1, message: turn(live, 0.02) });
+    return Number(tracker.getSnapshot().sessionUsage.quotedCostUsd.toFixed(9));
+  };
+  assert.equal(quoted('openai', 'litellm', 'openai'), 0.1);
+  assert.equal(quoted('litellm', 'openai', 'litellm'), 0.02);
+  assert.equal(quoted('openai', 'openai', 'openai'), 0);
+});
+
+test('restored turns that name no provider are read as served by the session being restored', () => {
+  const tracker = new LiveTelemetryTracker();
+  const restore = (provider: string) => {
+    const usage = { input: 10, output: 10, cacheRead: 0, cacheWrite: 0, cost: { total: 0.1 } };
+    tracker.reset([{ type: 'message', message: { role: 'assistant', usage } }], {
+      cwd: '/tmp/workspace',
+      model: { id: 'm', provider, contextWindow: 128_000 },
+    });
+    return tracker.getSnapshot().sessionUsage.quotedCostUsd;
+  };
+  assert.equal(restore('litellm'), 0.1);
+  assert.equal(restore('openai'), 0, 'the reused tracker drops the last session provider');
+});

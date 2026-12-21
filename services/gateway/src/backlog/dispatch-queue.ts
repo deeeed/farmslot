@@ -289,10 +289,20 @@ export class QueueClaimLostError extends Error {
   }
 }
 
+/** Rows claimed only to look for a slot: no worker is starting on them yet. */
+const probing = new WeakSet<QueueItem>();
+
 function clearClaimFields(item: QueueItem): void {
+  probing.delete(item);
   item.claimHolder = undefined;
   item.claimExpiresAt = undefined;
   // claimEpoch is retained so the next claim still bumps past any prior token.
+}
+
+function returnToQueue(item: QueueItem): void {
+  item.status = 'queued';
+  item.runId = undefined;
+  clearClaimFields(item);
 }
 
 /** Holder + epoch still match (ignore wall-clock TTL). Unchanged epoch ⇒ nobody took over. */
@@ -386,10 +396,8 @@ export function reclaimExpiredClaims(nowMs = Date.now()): number {
     }
     if (item.claimExpiresAt && Date.parse(item.claimExpiresAt) > nowMs) continue;
     // Missing expiresAt is treated as expired: a claim without TTL is invalid.
-    item.status = 'queued';
-    item.runId = undefined;
+    returnToQueue(item);
     item.claimEpoch = (item.claimEpoch ?? 0) + 1;
-    clearClaimFields(item);
     reclaimed += 1;
   }
   if (reclaimed > 0 || dropped > 0) {
@@ -981,6 +989,15 @@ function removeItemAtIndex(idx: number, reason: string): void {
   broadcastQueue();
 }
 
+/** Drop a row whose dispatch already ended; a no-op when its callback dropped it first. */
+function dropSettledRow(itemId: string, reason: string): void {
+  const idx = queue.findIndex((q) => q.id === itemId);
+  if (idx < 0) return;
+  queue.splice(idx, 1);
+  schedulePersist(reason);
+  broadcastQueue();
+}
+
 /** Internal removal for backlog.dequeue and orphan reconciliation. */
 export function removeQueueItemInternal(itemId: string, reason = 'internal-remove'): void {
   const idx = queue.findIndex((q) => q.id === itemId);
@@ -1066,19 +1083,39 @@ export function claimQueueItem(
   if (!holderId.trim()) return null;
   const item = queue.find((q) => q.id === itemId);
   if (!item || item.status !== 'queued') return null;
-  const now = Date.now();
-  const ttlMs = options?.ttlMs ?? DEFAULT_QUEUE_CLAIM_TTL_MS;
+  return takeClaim(item, holderId, 'claim', options);
+}
+
+function takeClaim(
+  item: QueueRecord,
+  holderId: string,
+  reason: string,
+  options?: QueueClaimMutateOptions,
+): QueueClaim {
+  clearClaimFields(item);
   const epoch = (item.claimEpoch ?? 0) + 1;
-  const expiresAt = new Date(now + Math.max(1, ttlMs)).toISOString();
+  const ttlMs = Math.max(1, options?.ttlMs ?? DEFAULT_QUEUE_CLAIM_TTL_MS);
+  const expiresAt = new Date(Date.now() + ttlMs).toISOString();
   item.status = 'dispatching';
   item.claimHolder = holderId;
   item.claimEpoch = epoch;
   item.claimExpiresAt = expiresAt;
-  if (!options?.quiet) {
-    schedulePersist('claim');
+  if (options?.quiet) {
+    probing.add(item);
+  } else {
+    schedulePersist(reason);
     broadcastQueue();
   }
-  return { itemId, holderId, epoch, expiresAt };
+  return { itemId: item.id, holderId, epoch, expiresAt };
+}
+
+/**
+ * True once the dispatcher is starting a run for the row. A row it is only finding a slot for can
+ * still be withdrawn: removing it revokes the claim, and the dispatcher stops at its next check.
+ */
+export function isQueueItemStarting(itemId: string): boolean {
+  const item = queue.find((q) => q.id === itemId);
+  return item?.status === 'dispatching' && !probing.has(item);
 }
 
 /**
@@ -1120,19 +1157,7 @@ export function claimQueueItemForReplay(
     const stamped = getRun(item.runId);
     if (stamped && !isTerminalRunStatus(stamped.status)) return null;
   }
-  const now = Date.now();
-  const ttlMs = options?.ttlMs ?? 120_000;
-  const epoch = (item.claimEpoch ?? 0) + 1;
-  const expiresAt = new Date(now + Math.max(1, ttlMs)).toISOString();
-  item.status = 'dispatching';
-  item.claimHolder = holderId;
-  item.claimEpoch = epoch;
-  item.claimExpiresAt = expiresAt;
-  if (!options?.quiet) {
-    schedulePersist('claim-replay');
-    broadcastQueue();
-  }
-  return { itemId, holderId, epoch, expiresAt };
+  return takeClaim(item, holderId, 'claim-replay', { ttlMs: 120_000, ...options });
 }
 
 /** True when the live queue row still holds this exact claim and it has not expired. */
@@ -1150,9 +1175,7 @@ export function isQueueClaimHeld(claim: QueueClaim, nowMs = Date.now()): boolean
 export function releaseQueueClaim(claim: QueueClaim, options?: { quiet?: boolean }): boolean {
   const item = queue.find((q) => q.id === claim.itemId);
   if (!item || !claimOwnershipMatches(item, claim)) return false;
-  item.status = 'queued';
-  item.runId = undefined;
-  clearClaimFields(item);
+  returnToQueue(item);
   if (!options?.quiet) {
     schedulePersist('release-claim');
     broadcastQueue();
@@ -1209,14 +1232,16 @@ export async function cancelGraphQueuedItem(params: {
     item.claimEpoch = (item.claimEpoch ?? 0) + 1;
     clearClaimFields(item);
 
+    const restoreRow = () => {
+      returnToQueue(item);
+      queue.splice(Math.min(idx, queue.length), 0, item);
+    };
+
     // Durable removal first — if this throws, restore memory so the row is not lost.
     try {
       await enqueuePersist('graph-dependency-regressed');
     } catch (err) {
-      item.status = 'queued';
-      item.runId = undefined;
-      clearClaimFields(item);
-      queue.splice(Math.min(idx, queue.length), 0, item);
+      restoreRow();
       broadcastQueue();
       throw err;
     }
@@ -1227,10 +1252,7 @@ export async function cancelGraphQueuedItem(params: {
       } catch (err) {
         // Dependent failed after durable remove: put the row back and re-persist
         // so queue and dependent agree (row present, dependent not applied).
-        item.status = 'queued';
-        item.runId = undefined;
-        clearClaimFields(item);
-        queue.splice(Math.min(idx, queue.length), 0, item);
+        restoreRow();
         try {
           await enqueuePersist('graph-cancel-dependent-failed');
         } catch (persistErr) {
@@ -2110,12 +2132,7 @@ async function tryProcessRestoreQueueItem(
     const outcome = await _restoreParkedRun(item, claim);
     if (outcome.ok) {
       resetDispatchRetryBackoff();
-      const idx = queue.findIndex((q) => q.id === item.id);
-      if (idx >= 0) {
-        queue.splice(idx, 1);
-        schedulePersist('restore-complete');
-        broadcastQueue();
-      }
+      dropSettledRow(item.id, 'restore-complete');
       return 'handled';
     }
     if (outcome.retryable) {
@@ -2128,12 +2145,7 @@ async function tryProcessRestoreQueueItem(
     }
     // Non-retryable refusal (e.g. workspace diverged): drop queue item while the
     // executor has cleared `restorePending` and preserved `restoreRefusal`.
-    const idx = queue.findIndex((q) => q.id === item.id);
-    if (idx >= 0) {
-      queue.splice(idx, 1);
-      schedulePersist('restore-refused-drop');
-      broadcastQueue();
-    }
+    dropSettledRow(item.id, 'restore-refused-drop');
     console.warn(
       `[dispatch-queue] dropped non-retryable restore ${item.id.slice(0, 8)} for ${run.id.slice(0, 8)}: ${outcome.reason ?? outcome.code ?? 'refused'}`,
     );
@@ -2299,7 +2311,7 @@ async function tryDispatchNextOnce(readDefault = reviewDefaultTransportReader())
     if (settleDefaultedTransport(item, slot?.runner)) callerRequest.transport = 'tmux';
     delete item.waitingReason;
     // Promote the quiet claim: one durable write + broadcast for the real dispatch.
-    renewQueueClaim(claim);
+    probing.delete(item);
     schedulePersist('mark-dispatching');
     broadcastQueue();
     console.log(
@@ -2309,10 +2321,7 @@ async function tryDispatchNextOnce(readDefault = reviewDefaultTransportReader())
     // Re-validate + renew before entering createAndStartRun so long pre-create
     // work cannot expire an uncontested claim; callback re-validates again
     // immediately before the durable createRun / evalTrialStart call.
-    if (!renewQueueClaim(claim)) {
-      if (stopIfClaimLost(claim, 'pre-createAndStartRun')) return;
-      return;
-    }
+    if (stopIfClaimLost(claim, 'pre-createAndStartRun')) return;
 
     try {
       await _createAndStartRun(item, claim, callerRequest);
@@ -2320,12 +2329,7 @@ async function tryDispatchNextOnce(readDefault = reviewDefaultTransportReader())
       // Defensive: createAndStartRun normally drops the row via removeQueueItemInternalNow
       // after durable create. If the callback did not drop it, remove here so a
       // successful handoff never leaves a dispatching row for requeue.
-      const idx = queue.findIndex((q) => q.id === item.id);
-      if (idx >= 0) {
-        queue.splice(idx, 1);
-        schedulePersist('auto-dispatch-success');
-        broadcastQueue();
-      }
+      dropSettledRow(item.id, 'auto-dispatch-success');
     } catch (err) {
       if (err instanceof QueueClaimLostError) {
         console.log(`[dispatch-queue] ${err.message}`);
@@ -2393,10 +2397,7 @@ async function tryDispatchNextOnce(readDefault = reviewDefaultTransportReader())
         if (partial) {
           const durable = existsSync(runRecordPath(partial.id));
           if (durable) {
-            const stillPresent = queue.some((q) => q.id === item.id);
-            if (stillPresent) {
-              await removeQueueItemInternalNow(item.id, 'dispatch-create-partial');
-            }
+            await removeQueueItemInternalNow(item.id, 'dispatch-create-partial');
             console.error(
               `[dispatch-queue] auto-dispatch partial create for ${item.id.slice(0, 8)} ` +
                 `(durable run ${item.runId.slice(0, 8)} kept, queue row dropped): ${(err as Error).message}`,
@@ -2408,9 +2409,7 @@ async function tryDispatchNextOnce(readDefault = reviewDefaultTransportReader())
           const orphanId = partial.id;
           await discardUndurableRun(orphanId);
           if (!releaseQueueClaim(claim) && queue.some((q) => q.id === item.id)) {
-            item.status = 'queued';
-            item.runId = undefined;
-            clearClaimFields(item);
+            returnToQueue(item);
             schedulePersist('release-memory-only-create');
             broadcastQueue();
           }

@@ -15,6 +15,7 @@ export const PI_EXTENSION_COPY_PATHS = [
   'packages/pi-extension/src/task-workspace.ts',
   'packages/pi-extension/src/telemetry.ts',
   'packages/pi-extension/src/tool-output-sanitize.ts',
+  'packages/pi-extension/src/usage-totals.ts',
 ];
 export const RUNNER_OBSERVABILITY_COPY_PATHS = [
   'scripts/runners/hook-progress.mjs',

@@ -1332,11 +1332,13 @@ test('every direct node exec sender is reviewed for farm script references', asy
     .sort();
   // How many commands each file resolves: one per exec path it owns.
   const resolvesFarmRefs: Record<string, number> = {
+    'fleet/control-hook.ts': 1, // resource control
     'fleet/node-rpc.ts': 0, // nodeExec, reached through execOnSlot (core/exec.ts)
     'fleet/resource-exec.ts': 1, // resource health
-    'fleet/resource-manager.ts': 2, // resource control and watch commands
     'methods/slot-actions.ts': 1,
   };
+  // Sent as a watch set, which the node then runs itself.
+  const resolvesWatches = { 'fleet/resource-manager.ts': 1 };
   const gatewayBuiltOnly = [
     'methods/tmux-worker-create.ts', // UUID shell creation and exact-pane cleanup; no farm script references
     'methods/tmux-workers.ts',
@@ -1345,7 +1347,7 @@ test('every direct node exec sender is reviewed for farm script references', asy
     'runtime/screen-node-target.ts', // browser pid lookup; gateway-built command only
   ];
   assert.deepEqual(senders, [...Object.keys(resolvesFarmRefs), ...gatewayBuiltOnly].sort());
-  for (const [file, expected] of Object.entries(resolvesFarmRefs)) {
+  for (const [file, expected] of Object.entries({ ...resolvesFarmRefs, ...resolvesWatches })) {
     const calls =
       readFileSync(path.join(src, file), 'utf8').match(/resolve(?:Remote|Slot)FarmCommand\(/g) ??
       [];

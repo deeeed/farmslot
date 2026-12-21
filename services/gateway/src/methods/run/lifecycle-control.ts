@@ -54,6 +54,7 @@ import {
   routeRunTransition,
   type RunTransitionEffectOutcome,
 } from '../../run-lifecycle/transition-router.js';
+import { UnconfirmedStops } from '../../run-lifecycle/unconfirmed-stops.js';
 import { releaseSlotOrAwaitVolume } from '../../run-lifecycle/unmounted-slot-release.js';
 import { parksBranchCommits } from '../../run-lifecycle/validation-run-commits.js';
 import {
@@ -447,7 +448,8 @@ async function releaseCompletedRunSlotOnce(run: Run): Promise<SlotReleaseResult>
   } = await import('../../run-lifecycle/slot-teardown.js');
   const workerBlocker = await timePhase('stopWorker', () => stopRunOwnedTmuxAndWatches(run));
   let blocker: string | null = workerBlocker;
-  const { readSlotRow } = await import('../../core/index.js');
+  const { ownsRunSlotCleanup, readSlotRow, updateSlotStatusIf } =
+    await import('../../core/index.js');
   // A finished artifact-only run's checkout returns to idle with its own commits parked. A
   // failure after a launch keeps it for replay until it is closed or archived.
   const preWorkerFailure = failedBeforeWorkerLaunch(run);
@@ -457,7 +459,7 @@ async function releaseCompletedRunSlotOnce(run: Run): Promise<SlotReleaseResult>
     parksBranchCommits(run);
   let fence = { before: await readSlotRow(slotId) };
   let checkoutHasLocalWork = false;
-  const unconfirmedStops: string[] = [];
+  const unconfirmedStops = new UnconfirmedStops();
   try {
     await timePhase('capabilities', () => releaseRunOwnedCapabilities(run));
     // COMPLETE already released the slot but kept the checkout: return that exact head to idle.
@@ -494,7 +496,6 @@ async function releaseCompletedRunSlotOnce(run: Run): Promise<SlotReleaseResult>
       run.status === 'done' || retainedCandidate || parksOnRelease || preWorkerFailure;
     if (!blocker && returnsToIdle) {
       const before = await readSlotRow(slotId);
-      const { ownsRunSlotCleanup, updateSlotStatusIf } = await import('../../core/index.js');
       const { reuseSafeIdleSlot } = await import('../../run-lifecycle/safe-idle-slot.js');
       // Worker/resource shutdown is confirmed; keep the named owner through safe recovery.
       const reentersCleanupHold = before?.cleanup_run_id === run.id;
@@ -531,7 +532,7 @@ async function releaseCompletedRunSlotOnce(run: Run): Promise<SlotReleaseResult>
     const released = await timePhase('ownership', () =>
       releaseRunSlotOwnership(run, fence, blocker, {
         collectRecipes: returnsToIdle && !checkoutHasLocalWork,
-        stopUnconfirmed: !workerBlocker && unconfirmedStops.length > 0,
+        unconfirmedStops: workerBlocker ? undefined : unconfirmedStops,
       }),
     );
     if (released && returnsToIdle && !checkoutHasLocalWork) {
@@ -554,8 +555,7 @@ async function releaseCompletedRunSlotOnce(run: Run): Promise<SlotReleaseResult>
     });
     return { released, ...(blocker ? { skipped: `Workspace cleanup deferred: ${blocker}` } : {}) };
   } catch (error) {
-    // A failed effect must not strand our releasing fence or publish readiness.
-    // Record a held outcome, then retain the original unexpected failure.
+    // Record a held outcome, never a stranded fence or readiness, then keep the original failure.
     const reason = await settleFailedRunSlotCleanup(run, fence, error);
     if (!(error instanceof RunOwnedResourceCleanupError)) throw error;
     return { released: false, skipped: `Workspace cleanup deferred: ${reason}` };
