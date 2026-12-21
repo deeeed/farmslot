@@ -9,7 +9,7 @@ import {
   type NativeSessionListResult,
   type NativeSessionSendResult,
 } from '@farmslot/protocol';
-import { nativeObservationQuery } from '@farmslot/protocol/client-cache';
+import { nativeObservationQuery, resourceQuery } from '@farmslot/protocol/client-cache';
 
 import { readVerifiedArtifactPreview } from '../../artifact-response.js';
 import { gateway } from '../../gateway-client.js';
@@ -23,7 +23,9 @@ import { type DropNoteTarget, dropNoteTargets } from './drop-annotations-model.j
 import { DropDiagramController, type DropDiagramDeps } from './drop-diagram-controller.js';
 import { dropDiagramStyles, dropToolStyles } from './drop-diagram-styles.js';
 
-const deps: DropDiagramDeps = {
+const dropsQuery = resourceQuery<DropListResult>(Methods.DROP_LIST, {});
+
+const deps: Omit<DropDiagramDeps, 'currentSha'> = {
   read: async (drop, signal) => {
     const sha256 = drop.artifact?.sha256;
     if (!sha256) throw new Error('This drop has no file.');
@@ -33,10 +35,6 @@ const deps: DropDiagramDeps = {
     return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
   },
   draw: drawMermaid,
-  currentSha: async (dropId) => {
-    const { drops } = await gateway.request<DropListResult>(Methods.DROP_LIST, {});
-    return drops.find((drop) => drop.id === dropId)?.artifact?.sha256;
-  },
   send: (params) => gateway.request<NativeSessionSendResult>(Methods.NATIVE_SESSION_SEND, params),
   owner: () => getResourceWorkspaceKey() ?? '',
 };
@@ -55,11 +53,19 @@ export class DropDiagramEditor extends LitElement {
   @state() private targetKey = '';
   @state() private copied = '';
 
-  private readonly editor = new DropDiagramController(this, deps);
+  private readonly drops = new ResourceQueryController<DropListResult>(this);
+  private readonly editor = new DropDiagramController(this, {
+    ...deps,
+    currentSha: async (dropId) => {
+      const { drops } = await this.drops.requireFresh();
+      return drops.find((drop) => drop.id === dropId)?.artifact?.sha256;
+    },
+  });
   private readonly sessions = new ResourceQueryController<NativeSessionListResult>(this);
 
   override connectedCallback(): void {
     super.connectedCallback();
+    this.drops.setQuery(dropsQuery);
     const owner = getResourceNativeOwnerId();
     this.sessions.setQuery(
       owner

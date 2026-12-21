@@ -692,6 +692,15 @@ export const RESOURCE_QUERY_DEFINITIONS = {
     normalizeParams: (params: unknown) => domainParams(params, []),
     dependencies: () => [farmKey('clipboard')],
   },
+  // Named by the exact revision pair, whose files never change, so no write invalidates it.
+  [Methods.DROP_COMPARE]: {
+    persisted: true,
+    maxBytes: 2 * mb,
+    retention: { maxEntries: 16, maxBytes: 4 * mb },
+    live: false,
+    normalizeParams: (params: unknown) => idParams(params, ['id', 'baseSha256', 'headSha256']),
+    dependencies: () => [],
+  },
   // D07 observations. Their imperative siblings are deliberately absent.
   [Methods.PR_WATCH_LIST]: domainDefinition,
   [Methods.PR_WATCH_GET]: {

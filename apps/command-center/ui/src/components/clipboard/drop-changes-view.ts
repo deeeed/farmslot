@@ -7,8 +7,9 @@ import {
   type DropItem,
   Methods,
 } from '@farmslot/protocol';
+import { resourceQuery } from '@farmslot/protocol/client-cache';
 
-import { gateway } from '../../gateway-client.js';
+import { ResourceQueryController } from '../shared/resource-query-controller.js';
 
 import { formatDropBytes } from './clipboard-panel-model.js';
 import {
@@ -32,42 +33,18 @@ export class DropChangesView extends LitElement {
   static override styles = [dropToolStyles, dropChangesStyles];
 
   @property({ attribute: false }) drop?: DropItem;
-  @state() private result?: DropCompareResult;
-  @state() private error = '';
   @state() private index = 0;
-  private requested = '';
-
-  override connectedCallback(): void {
-    super.connectedCallback();
-    this.requestUpdate();
-  }
-
-  override disconnectedCallback(): void {
-    super.disconnectedCallback();
-    this.requested = '';
-  }
+  private pairKey = '';
+  private readonly comparison = new ResourceQueryController<DropCompareResult>(this);
 
   protected override willUpdate(): void {
-    const key = dropPairKey(dropComparePair(this.drop));
-    if (key !== this.requested) this.compare();
-  }
-
-  private compare(): void {
     const pair = dropComparePair(this.drop);
     const key = dropPairKey(pair);
-    this.requested = key;
-    this.result = undefined;
-    this.error = '';
+    if (key === this.pairKey) return;
+    this.pairKey = key;
     this.index = 0;
-    if (!pair) return;
-    gateway.request<DropCompareResult>(Methods.DROP_COMPARE, pair).then(
-      (result) => {
-        if (this.requested === key) this.result = result;
-      },
-      (error: unknown) => {
-        if (this.requested === key)
-          this.error = error instanceof Error ? error.message : String(error);
-      },
+    this.comparison.setQuery(
+      pair && resourceQuery<DropCompareResult>(Methods.DROP_COMPARE, { ...pair }),
     );
   }
 
@@ -142,11 +119,13 @@ export class DropChangesView extends LitElement {
   protected override render() {
     if (!dropComparePair(this.drop))
       return html`<div class="message">No earlier revision of this drop is kept.</div>`;
-    if (this.error)
-      return html`<div class="message" data-tone="error" role="alert">${this.error}</div>
-        <div class="bar"><button type="button" @click=${() => this.compare()}>Retry</button></div>`;
-    if (!this.result) return html`<div class="message">Comparing revisions…</div>`;
-    return this.renderResult(this.result);
+    const { data, error } = this.comparison.state;
+    if (data) return this.renderResult(data);
+    if (!error) return html`<div class="message">Comparing revisions…</div>`;
+    return html`<div class="message" data-tone="error" role="alert">${error.message}</div>
+      <div class="bar">
+        <button type="button" @click=${() => void this.comparison.retry()}>Retry</button>
+      </div>`;
   }
 }
 

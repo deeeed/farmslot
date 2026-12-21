@@ -128,8 +128,9 @@ test('drop.list is a live read of the farm clipboard key, and clip.* methods are
   assert.equal(Methods.DROP_PUSH, 'drop.push');
   assert.equal(Methods.DROP_LIST, 'drop.list');
   assert.equal(Methods.DROP_COMPARE, 'drop.compare');
-  // On demand only: a comparison is never cached or refetched as a live resource.
-  assert.throws(() => resourceQuery(Methods.DROP_COMPARE, {}));
+  const pair = { id: 'd', baseSha256: 'a', headSha256: 'b' };
+  assert.deepEqual(resourceQuery(Methods.DROP_COMPARE, pair).params, pair);
+  assert.throws(() => resourceQuery(Methods.DROP_COMPARE, { id: 'd' }));
   assert.equal(
     Object.values(Methods).some((method) => method.startsWith('clip.')),
     false,
