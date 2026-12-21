@@ -88,6 +88,25 @@ export function isProofObservation(action: string): boolean {
   return !controlActions.has(action) && !assertionActions.has(action);
 }
 
+/**
+ * `state_read` only projects another node's output, so it observes what its source observes. A
+ * chain of reads that ends at a known node which is not an observation (an `index_artifacts`
+ * listing, a `set`, an assertion's own result) observed nothing. An unresolved source is left to
+ * the runner, as before.
+ */
+function readsNonObservation(id: string, nodes: ReadonlyMap<string, ProofNode>): boolean {
+  const seen = new Set<string>();
+  for (let current = id; !seen.has(current); ) {
+    seen.add(current);
+    const node = nodes.get(current);
+    if (!node) return false;
+    if (node.action !== 'state_read') return !isProofObservation(node.action);
+    current = proofAssertionSource(current, node);
+  }
+  // A read of itself observes nothing.
+  return true;
+}
+
 export function proofAssertionSource(id: string, node: ProofNode): string {
   return qualifyProofNodeRef(id, String(node.source ?? node.node ?? ''));
 }
@@ -150,8 +169,11 @@ export function potentiallyEligibleProof(
     );
   if (!hasProofExpectation(node)) return false;
   if (node.action === 'assert_output') {
-    const source = nodes.get(proofAssertionSource(id, node));
-    return Boolean(source && isProofObservation(source.action));
+    const sourceId = proofAssertionSource(id, node);
+    const source = nodes.get(sourceId);
+    return Boolean(
+      source && isProofObservation(source.action) && !readsNonObservation(sourceId, nodes),
+    );
   }
   if (node.action === 'ui.wait_for')
     return [...nodes.values()].some((entry) => PROOF_INPUT_ACTIONS.has(entry.action));
@@ -194,14 +216,8 @@ export function executedProofIndices(
   }
   if (!assertionActions.has(node.action) || !hasProofExpectation(node)) return [];
   if (current.ok && (!current.output || typeof current.output !== 'object')) return [];
-  if (node.action === 'assert_output') {
-    const source = proofAssertionSource(id, node);
-    const prior = entries[lastTraceIndex(entries, source, currentIndex)];
-    const action = nodes.get(source)?.action;
-    return prior && action && action === prior.action && isProofObservation(action)
-      ? [currentIndex]
-      : [];
-  }
+  if (node.action === 'assert_output')
+    return observedAssertion(id, node, nodes, entries, currentIndex) ? [currentIndex] : [];
   if (node.action === 'ui.wait_for')
     return entries
       .slice(0, currentIndex)
@@ -220,6 +236,26 @@ export function executedProofIndices(
     artifacts.some((artifact) => artifact.path === node.path && artifact.category === 'proof')
     ? [currentIndex]
     : [];
+}
+
+/** The source an `assert_output` checked ran before it, as the declared observation. */
+function observedAssertion(
+  id: string,
+  node: ProofNode,
+  nodes: ReadonlyMap<string, ProofNode>,
+  entries: readonly ProofTraceEntry[],
+  currentIndex: number,
+): boolean {
+  const source = proofAssertionSource(id, node);
+  const prior = entries[lastTraceIndex(entries, source, currentIndex)];
+  const action = nodes.get(source)?.action;
+  return Boolean(
+    prior &&
+    action &&
+    action === prior.action &&
+    isProofObservation(action) &&
+    !readsNonObservation(source, nodes),
+  );
 }
 
 function lastTraceIndex(

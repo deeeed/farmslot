@@ -101,3 +101,33 @@ test('a proven child claim backs media filed under its parent', () => {
     /attaches evidence to claim AC-1/,
   );
 });
+
+test('an assertion over a read of the indexed file list observes nothing', () => {
+  // index_artifacts → state_read → assert_output: the "proof" only checks a file name.
+  const listing = {
+    attach: indexStill,
+    read: { action: 'state_read', source: 'attach', path: '$.artifacts[0]' },
+    check: { ...check, source: 'read', contains: 'window.png' },
+  };
+  assert.throws(
+    () => planRecipeEvidence(recipe(listing), new Map()),
+    /Node check declares proof without an observation-bound expectation/,
+  );
+  // Derivation refuses it too when planning is bypassed.
+  const [claim] = deriveRecipeClaims({
+    recipeRunId: 'attempt',
+    declarations,
+    nodes: new Map(Object.entries(listing)),
+    trace: [
+      { nodeId: 'attach', action: 'index_artifacts', ok: true, output: {} },
+      { nodeId: 'read', action: 'state_read', ok: true, output: { value: 'window.png' } },
+      { nodeId: 'check', action: 'assert_output', ok: true, output: { matched: true } },
+    ],
+    artifacts: [{ path: 'window.png', type: 'screenshot', nodeId: 'attach' }],
+    segments: [],
+  });
+  assert.equal(claim?.verdict, 'missing');
+  // A read of a real observation still proves.
+  const observed = { ...listing, read: { ...listing.read, source: 'capture' }, capture };
+  assert.doesNotThrow(() => planRecipeEvidence(recipe(observed), new Map()));
+});

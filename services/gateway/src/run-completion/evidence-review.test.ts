@@ -13,6 +13,8 @@ import path from 'node:path';
 import test, { after } from 'node:test';
 import { crc32, deflateSync } from 'node:zlib';
 
+import '../core/private-pool.test-support.js';
+
 // The approval handoff end to end over a real recipe run folder and a real folder sink.
 const root = mkdtempSync(path.join(tmpdir(), 'evidence-review-'));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -268,7 +270,8 @@ test('bundle text goes through the shared host scrubber: credentials refuse, nam
   const gateway = resolveReportedFarmPaths({ role: 'gateway', env: process.env });
   const config = currentFarmPaths('node').config;
   const hostFiles: [string, string][] = [
-    [path.join(gateway.home, 'node.secret'), 'node-token-value-5678\n'],
+    // Where local setup writes the node token.
+    [path.join(gateway.config, 'node.secret'), 'node-token-value-5678\n'],
     [
       path.join(gateway.pool, 'scrubhost.json'),
       JSON.stringify({ machine: 'scrubhost-mini', sshTarget: 'scrubops@scrubhost-mini' }),

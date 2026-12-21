@@ -10,11 +10,13 @@ The one text scrubber Farmslot applies to text that leaves this host: run trace 
   and machine names.
 - `src/evidence-scrubber.ts` owns the evidence gate's redact-vs-refuse split. Credentials
   (`secret-value`, `token`, `private-key`, `dsn`, `secret-variable`) and a client profile's
-  gateway address refuse the bundle; emails, usernames, home paths and machines are replaced in
-  place.
+  gateway address refuse the bundle, judged on the raw text as well as the scrubbed one; emails,
+  usernames, home paths and machines are replaced in place. The bundle builder refuses absolute
+  local paths before this gate runs.
 - `src/host-inputs.ts` (`@farmslot/trace-scrubber/host`) reads what this host must keep out: the
-  provider environment, node and automation tokens, the LiteLLM key, client gateway profiles,
-  evidence sink secrets, pool machine names and SSH users.
+  provider environment, node and automation tokens, the LiteLLM key, client gateway profiles
+  (parsed by `@farmslot/credential-store`), evidence sink secrets, pool machine names and SSH
+  users.
 - `src/store-files.ts` holds the fail-closed store reads those inputs and trace export share.
 
 ## Maintenance rules

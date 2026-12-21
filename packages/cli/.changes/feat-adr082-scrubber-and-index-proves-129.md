@@ -1,1 +1,1 @@
-- Build evidence bundles and trace exports with the shared `@farmslot/trace-scrubber` package; behavior is unchanged.
+- Build evidence bundles and trace exports with the shared `@farmslot/trace-scrubber` package, which now also removes person-session refresh tokens and the node token local setup writes to the gateway config folder.

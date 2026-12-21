@@ -34,3 +34,15 @@ test('the address of a configured gateway is refused under any scheme', () => {
   assert.equal(withGateway.scrub('Open https://farm.example.org/#runs').secret, 'gateway-url');
   assert.equal(withGateway.scrub('Open https://www.example.org/').secret, undefined);
 });
+
+test('a credential the JSON reading or an image exemption would skip still refuses', () => {
+  const secret = 'sk-live-configured-value-1234';
+  // JSON.parse keeps the last duplicate key, and an unchanged line keeps its bytes.
+  const duplicate = `{"note":"${secret}","note":"fine"}`;
+  assert.ok(duplicate.includes(secret));
+  assert.equal(scrubber.scrub(duplicate).secret, 'secret-value');
+  // An image payload is never scanned by the JSON reading.
+  const image = JSON.stringify({ type: 'image/png', data: `iVBORw0KGgo${secret}` });
+  assert.equal(scrubber.scrub(image).secret, 'secret-value');
+  assert.equal(scrubber.scrub(`data:image/png;base64,iVBORw0KGgo${secret}`).secret, 'secret-value');
+});

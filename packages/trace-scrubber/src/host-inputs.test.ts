@@ -5,9 +5,9 @@ import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 
 import {
-  gatewayProfileRefs,
   hostEvidenceScrubber,
   type HostScrubStores,
+  readGatewayProfiles,
   traceScrubInputs,
 } from './host-inputs.js';
 
@@ -16,6 +16,7 @@ async function host(t: TestContext) {
   t.after(() => rm(root, { recursive: true, force: true }));
   const stores: HostScrubStores = {
     home: path.join(root, 'home'),
+    config: path.join(root, 'home', 'gateway', 'config'),
     pool: path.join(root, 'pool'),
     profiles: path.join(root, 'config', 'gateways.json'),
   };
@@ -34,6 +35,8 @@ test("the gateway host's secret files feed the secret-value rule", async (t) => 
     'export OPENAI_API_KEY="sk-provider-value-1234"\nBASE=https://x\n',
   );
   await put(path.join(stores.home, 'node.secret'), 'node-token-value-5678\n');
+  // Local setup writes the node token to the gateway config folder.
+  await put(path.join(stores.config, 'node.secret'), 'setup-node-token-4321\n');
   await put(
     path.join(userHome, '.farmslot-automation', 'macwork-node-automation.secret'),
     'automation-token-9999\n',
@@ -52,6 +55,7 @@ test("the gateway host's secret files feed the secret-value rule", async (t) => 
     'exported-bearer',
     'sk-provider-value-1234',
     'node-token-value-5678',
+    'setup-node-token-4321',
     'automation-token-9999',
     'litellm-key-0000',
   ])
@@ -90,22 +94,58 @@ test('pool files name the machines and the SSH users', async (t) => {
 
 test('a broken profiles file refuses instead of scrubbing blind, without echoing it', async (t) => {
   const { stores, userHome } = await host(t);
-  assert.deepEqual(gatewayProfileRefs(stores.profiles), [], 'no file, no profiles');
-  await put(stores.profiles, '{"gateways": {"a": {"secret": "leaked-token-value"}}}');
-  for (const read of [
-    () => gatewayProfileRefs(stores.profiles),
-    () => traceScrubInputs(stores, userHome, {}),
-  ])
-    await assert.rejects(
-      async () => read(),
-      (error: Error) => {
-        assert.match(error.message, /profile 'a' is malformed/);
-        assert.doesNotMatch(error.message, /leaked-token-value/);
-        return true;
+  assert.deepEqual(readGatewayProfiles(stores.profiles), { gateways: {} }, 'no file, no profiles');
+  for (const [body, detail] of [
+    ['{"gateways": {"a": {"secret": "leaked-token-value"}}}', /profile 'a' is malformed/],
+    [
+      '{"gateways": {"a": {"url": "ws://x", "authMode": "sso", "secret": "leaked-token-value"}}}',
+      /profile 'a' is malformed/,
+    ],
+    ['{not json "leaked-token-value"', /not valid JSON/],
+  ] as const) {
+    await put(stores.profiles, body);
+    await assert.rejects(traceScrubInputs(stores, userHome, {}), (error: Error) => {
+      assert.match(error.message, detail);
+      assert.doesNotMatch(error.message, /leaked-token-value/);
+      return true;
+    });
+  }
+});
+
+const REFRESH = `fsr_${'a'.repeat(32)}_${'r'.repeat(43)}`;
+
+test('a persisted person-session refresh token is a secret value', async (t) => {
+  const { stores, userHome } = await host(t);
+  await put(
+    stores.profiles,
+    JSON.stringify({
+      gateways: {
+        farm: {
+          url: 'ws://x',
+          authMode: 'token',
+          personSession: {
+            refreshToken: REFRESH,
+            session: {
+              id: 'a'.repeat(32),
+              principalId: 'person',
+              principalGeneration: 0,
+              deviceName: 'Fixture',
+              deviceKind: 'cli',
+              createdAt: '2026-10-16T00:00:00.000Z',
+              lastRefreshedAt: '2026-10-16T00:00:00.000Z',
+              refreshExpiresAt: '2026-11-15T00:00:00.000Z',
+              revokedAt: null,
+            },
+          },
+        },
       },
-    );
-  await put(stores.profiles, '{not json "leaked-token-value"');
-  assert.throws(() => gatewayProfileRefs(stores.profiles), /not valid JSON/);
+    }),
+  );
+  const inputs = await traceScrubInputs(stores, userHome, {});
+  assert.ok(inputs.secretValues.includes(REFRESH));
+  // The bare token refuses a bundle; no token pattern would have caught its shape.
+  const scrubber = await hostEvidenceScrubber(stores, userHome, {});
+  assert.equal(scrubber.scrub(`session ${REFRESH}`).secret, 'secret-value');
 });
 
 test('the host scrubber refuses this host secrets and gateways and redacts its names', async (t) => {

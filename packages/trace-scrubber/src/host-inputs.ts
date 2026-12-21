@@ -4,7 +4,12 @@ import { readdir } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import { sinkCredentialSecrets } from '@farmslot/credential-store';
+import {
+  gatewayProfileCredentials,
+  type GatewayProfilesFile,
+  parseGatewayProfilesFile,
+  sinkCredentialSecrets,
+} from '@farmslot/credential-store';
 import {
   currentFarmPaths,
   FARM_AUTOMATION_DIRECTORY,
@@ -15,9 +20,10 @@ import { type EvidenceTextScrubber, evidenceTextScrubber } from './evidence-scru
 import type { ScrubInputs } from './scrub.js';
 import { jsonFiles, optionalText, readJson } from './store-files.js';
 
-/** The gateway home and pool, and the client profiles file beside the node's config. */
+/** The gateway home, config folder and pool, and the client profiles file in the node's config. */
 export interface HostScrubStores {
   home: string;
+  config: string;
   pool: string;
   profiles: string;
 }
@@ -27,50 +33,21 @@ export function hostScrubStores(env: NodeJS.ProcessEnv = process.env): HostScrub
   const paths = resolveReportedFarmPaths({ role: 'gateway', env });
   return {
     home: paths.home,
+    config: paths.config,
     pool: paths.pool,
     profiles: path.join(currentFarmPaths('node', env).config, 'gateways.json'),
   };
 }
 
-/** A client gateway profile, as far as the scrubber needs it. */
-export interface GatewayProfileRef {
-  url: string;
-  secret?: string;
-}
-
 /**
- * The gateway URLs and raw tokens of the client profiles (`gateways.json`). A file that is not
+ * The client profiles (`gateways.json`), validated as the CLI validates them. A file that is not
  * there has none; one that cannot be read as profiles throws, so the scrubber never runs blind.
- * The error names the file, never its contents.
  */
-export function gatewayProfileRefs(file: string): GatewayProfileRef[] {
-  if (!existsSync(file)) return [];
-  const invalid = (detail: string) =>
-    new Error(`Invalid gateway profiles file: ${file} — ${detail}; fix or remove it`);
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(readFileSync(file, 'utf8'));
-  } catch {
-    throw invalid('not valid JSON');
-  }
-  const gateways = isRecord(parsed) ? parsed.gateways : undefined;
-  if (!isRecord(gateways)) throw invalid('expected a "gateways" object');
-  return Object.entries(gateways).map(([name, profile]) => {
-    if (
-      !isRecord(profile) ||
-      typeof profile.url !== 'string' ||
-      (profile.secret !== undefined && typeof profile.secret !== 'string')
-    )
-      throw invalid(`profile '${name}' is malformed`);
-    return {
-      url: profile.url,
-      ...(typeof profile.secret === 'string' ? { secret: profile.secret } : {}),
-    };
-  });
+export function readGatewayProfiles(file: string): GatewayProfilesFile {
+  return existsSync(file)
+    ? parseGatewayProfilesFile(readFileSync(file, 'utf8'), file)
+    : { gateways: {} };
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /**
  * Secret values, users and machines the scrubber removes, read from the gateway host: the
@@ -94,10 +71,10 @@ export async function traceScrubInputs(
     const match = /^\s*(?:export\s+)?([A-Za-z0-9_]+)\s*=\s*["']?([^"'\n]+?)["']?\s*$/.exec(line);
     if (match && secretName.test(match[1]!) && match[2]!.length >= 8) secretValues.push(match[2]!);
   }
-  // Gateway tokens: the gateway stores only their hashes, so the raw tokens come from the client
-  // profiles on this host (the node role's config).
-  for (const profile of gatewayProfileRefs(stores.profiles)) {
-    if (profile.secret && profile.secret.length >= 8) secretValues.push(profile.secret);
+  // Gateway tokens: the gateway stores only their hashes, so the raw tokens and person-session
+  // refresh tokens come from the client profiles on this host (the node role's config).
+  for (const credential of gatewayProfileCredentials(readGatewayProfiles(stores.profiles))) {
+    if (credential.length >= 8) secretValues.push(credential);
   }
   // What this host sends evidence sinks, exported or stored (ADR-082).
   const sinkSecrets = sinkCredentialSecrets(env, path.dirname(stores.profiles));
@@ -109,6 +86,9 @@ export async function traceScrubInputs(
         .map((name) => path.join(automationDir, name))
     : [];
   for (const file of [
+    // Local setup writes the node token to the gateway config folder; a dev stack reads it from
+    // the home. In the legacy layout the two are the same file.
+    path.join(stores.config, 'node.secret'),
     path.join(stores.home, 'node.secret'),
     path.join(userHome, '.config', 'litellm', 'api-key'),
     ...automation,
@@ -140,6 +120,6 @@ export async function hostEvidenceScrubber(
 ): Promise<EvidenceTextScrubber> {
   return evidenceTextScrubber(
     await traceScrubInputs(stores, userHome, env),
-    gatewayProfileRefs(stores.profiles).map((profile) => profile.url),
+    Object.values(readGatewayProfiles(stores.profiles).gateways).map((profile) => profile.url),
   );
 }

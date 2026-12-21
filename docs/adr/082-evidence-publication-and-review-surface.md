@@ -443,13 +443,20 @@ The gateway now builds a bundle through the CLI's scrubber with the CLI's host i
 `@farmslot/trace-scrubber`; the trace export uses the same package. This replaces the Phase 3
 note on the gateway scrubber:
 
-- **One scrubber.** `hostEvidenceScrubber` reads this host's provider environment, node and
-  automation tokens, LiteLLM key, client gateway profiles, evidence sink secrets, pool machine names
-  and SSH users. The CLI's `recipe bundle` and the gateway's package preparation both call it, and
-  both bundles name it `traces-export`, version 1.
+- **One scrubber.** `hostEvidenceScrubber` reads this host's provider environment, node token (in
+  the gateway config folder and the farm home), automation tokens, LiteLLM key, client gateway
+  profiles (pairing secrets and person-session refresh tokens), evidence sink secrets, pool machine
+  names and SSH users. The CLI's `recipe bundle` and the gateway's package preparation both call
+  it, and both bundles name it `traces-export`, version 1.
 - **Refused.** An exact configured secret value (a sink secret whole or any part of it included), a
   named token, a private key, a DSN, a secret-named variable, and the address of a client profile's
-  gateway.
-- **Redacted in place.** Emails, this host's users, home paths and pool machine names.
+  gateway. Credentials are judged on the raw text as well, so a JSON duplicate key or an image
+  payload cannot hide one.
+- **Redacted in place.** Emails, this host's users and pool machine names.
+- **Paths and local addresses.** The builder checks each text before the scrubber: an absolute
+  local path, home folders included, still refuses the bundle, and a private network URL, with
+  any credentials in it, is replaced by `[REDACTED:local-url]`. The scrubber's home-path rule
+  covers what that check does not see.
 - **Fail closed.** A profiles file or pool file that exists but cannot be read stops the bundle.
+  Profiles are validated by the same parser the CLI uses.
 - The publication secret scan still reads the whole bundle JSON before it is frozen.

@@ -2706,8 +2706,8 @@
       "complexity": 7
     },
     "packages/recipe-runner/src/evidence/assertions.ts::executedProofIndices": {
-      "lines": 49,
-      "complexity": 29
+      "lines": 43,
+      "complexity": 26
     },
     "packages/recipe-runner/src/evidence/capture-comparisons.ts::groupRecipeCaptureComparisons.visit": {
       "lines": 71,

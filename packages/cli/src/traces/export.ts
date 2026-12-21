@@ -44,6 +44,8 @@ export interface TraceExportStores {
   pool: string;
   bundleStoreRoot: string;
   home: string;
+  /** The gateway config folder, where local setup writes the node token. */
+  config: string;
   /** The client gateway profiles on this host (`farmslot gateway` logins). */
   profiles: string;
 }
@@ -83,6 +85,7 @@ export function gatewayTraceStores(
     pool: paths.pool,
     bundleStoreRoot: runBundleRetentionSettings(paths.home).storeRoot ?? paths.data.runBundles,
     home: paths.home,
+    config: paths.config,
     profiles: profilesPath(env),
   };
   if (!existsSync(stores.episodes))

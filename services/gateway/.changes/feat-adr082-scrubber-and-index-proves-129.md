@@ -1,1 +1,1 @@
-- Scrub evidence bundles at package preparation with the CLI's host-aware scrubber: host secrets, tokens, keys, DSNs and client gateway addresses refuse the bundle; emails, users, home paths and machine names are redacted.
+- Scrub evidence bundles at package preparation with the CLI's host-aware scrubber: host secrets, profile and session tokens, keys, DSNs and client gateway addresses refuse the bundle; emails, users and machine names are redacted.

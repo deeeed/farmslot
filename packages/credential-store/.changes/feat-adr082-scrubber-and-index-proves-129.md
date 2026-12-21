@@ -1,0 +1,1 @@
+- Parse the client gateway profiles file (`gateways.json`) here, so the CLI and the trace scrubber validate it the same way and read its credentials, person-session refresh tokens included.

@@ -25,6 +25,7 @@ async function stores(t: TestContext) {
     pool: path.join(root, 'pool'),
     bundleStoreRoot: path.join(root, 'run-bundles'),
     home: path.join(root, 'home'),
+    config: path.join(root, 'home', 'gateway-config'),
     profiles: path.join(root, 'home', 'config', 'gateways.json'),
   };
   await put(path.join(s.projects, 'farm', 'project.json'), '{}');

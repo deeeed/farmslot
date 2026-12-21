@@ -152,8 +152,7 @@ export async function freezePackageEvidenceReview(
     policy: { mode: policy.mode, tier: policy.tier },
     producer: '@farmslot/gateway',
     // ADR-082: the CLI's scrubber with this host's inputs. A credential, a client profile's
-    // gateway or a sink secret refuses the bundle; names, emails, home paths and machines are
-    // redacted in place.
+    // gateway or a sink secret refuses the bundle; names, emails and machines are redacted.
     scrubber: await hostEvidenceScrubber(),
     gifPreview: policy.gifPreview,
     admit: (runPath) => selected.has(`${root}/${runPath}`),

@@ -38,9 +38,14 @@ export function evidenceTextScrubber(
     scrub(value) {
       const scrubber = new TraceScrubber(inputs);
       const text = scrubber.text(value);
+      // `text` reads JSON lines value by value and leaves image payloads alone, so a credential
+      // in a duplicate key or a data URL would pass it untouched. Credentials are also judged on
+      // the raw text, read as plain text.
+      const raw = new TraceScrubber(inputs);
+      raw.plain(value);
       const lower = value.toLowerCase();
       const secret =
-        EVIDENCE_REFUSING_RULES.find((rule) => scrubber.counts.has(rule)) ??
+        EVIDENCE_REFUSING_RULES.find((rule) => scrubber.counts.has(rule) || raw.counts.has(rule)) ??
         (gateways.some((host) => lower.includes(`//${host}`)) ? 'gateway-url' : undefined);
       return { text, ...(secret ? { secret } : {}) };
     },

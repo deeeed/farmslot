@@ -1,1 +1,2 @@
 - Let an `index_artifacts` node list claims in `proves` to file its stills and recordings under them as evidence; planning still refuses a claim that no observation-bound expectation proves.
+- Follow `state_read` sources when deciding whether an assertion observed anything: an assertion over a read of a non-observation (an `index_artifacts` listing, a `set`) no longer proves a claim.
