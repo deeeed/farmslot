@@ -795,6 +795,12 @@ if [[ "$HAS_YARN" == *"yes" ]]; then
 else
   run "cd $(printf '%q' "$REMOTE_DIR") && PATH=$NODE_DIR:\$PATH npm install 2>&1 | tail -5"
 fi
+if [[ "$REMOTE_OS" == "Darwin" ]]; then
+  # An install that skips the package's postinstall leaves the bundled binary at mode 0644. Resolvers
+  # skip it, but a worker that is handed this path directly cannot run it.
+  bundled_helper=$(printf '%q' "$REMOTE_DIR/node_modules/@farmslot/capture-helper/native/capture-helper")
+  run "if [ -f $bundled_helper ] && [ ! -L $bundled_helper ] && [ ! -x $bundled_helper ]; then chmod 755 $bundled_helper && echo '[deploy] repaired capture-helper execute permission'; fi"
+fi
 if [[ "$REMOTE_OS" == "Darwin" && -n "$LOCAL_CAPTURE_HELPER" ]]; then
   echo "[deploy] syncing local monorepo capture-helper binary..."
   run "mkdir -p $(printf '%q' "$REMOTE_DIR/packages/capture-helper/native")"

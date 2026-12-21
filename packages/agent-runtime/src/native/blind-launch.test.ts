@@ -1,5 +1,13 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -138,7 +146,19 @@ test(
     const boundary = join(capsule, 'boundary');
     mkdirSync(join(boundary, 'bin'), { recursive: true });
     writeFileSync(join(boundary, 'sandbox.sb'), '(version 1)(allow default)');
-    const proof = { ...blind, capsule, seatbelt: false };
+    // The worker gets the helper the node resolves (its own CAPTURE_HELPER_PATH), never the
+    // ambient name, and the broker socket in its own trial directory.
+    const helper = join(capsule, 'capture-helper');
+    writeFileSync(helper, '');
+    chmodSync(helper, 0o755);
+    const nodeHelper = process.env.CAPTURE_HELPER_PATH;
+    process.env.CAPTURE_HELPER_PATH = helper;
+    t.after(() => {
+      if (nodeHelper === undefined) delete process.env.CAPTURE_HELPER_PATH;
+      else process.env.CAPTURE_HELPER_PATH = nodeHelper;
+    });
+    const names = [...blind.environmentNames, 'CAPTURE_HELPER_PATH', 'CAPTURE_HELPER_SOCKET'];
+    const proof = { ...blind, capsule, seatbelt: false, environmentNames: names };
     await assert.rejects(prepareBlindBoundary(proof), /no private temp directory/);
     const name = temporary.toLowerCase();
     // mkdtemp may use capitals, which blind-git.py's allocation never does.
@@ -157,6 +177,8 @@ test(
       LITELLM_API_KEY: 'model-key',
       FARMSLOT_BLIND_TRIAL: 'ambient',
       FARMSLOT_BLIND_SEATBELT: '1',
+      CAPTURE_HELPER_PATH: '/stale/capture-helper',
+      CAPTURE_HELPER_SOCKET: '/tmp/capture-helper-501.sock',
     });
     assert.deepEqual(environment, {
       HOME: '/home',
@@ -167,6 +189,8 @@ test(
       TMP: name,
       TEMP: name,
       FARMSLOT_BLIND_BROKER_DIR: `${name}/broker`,
+      CAPTURE_HELPER_SOCKET: `${name}/broker/capture-helper.sock`,
+      CAPTURE_HELPER_PATH: helper,
       MAC_CHROMIUM_TMPDIR: name,
       FARMSLOT_BLIND_TRIAL: '1',
     });

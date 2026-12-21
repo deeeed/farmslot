@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { accessSync, constants, existsSync, realpathSync } from 'node:fs';
+import { accessSync, constants, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -147,13 +147,14 @@ function commandPath(command: string): string | null {
   return null;
 }
 
+/** A regular file this user may execute: a mode-0644 bundled copy or a directory never matches. */
 function isExecutable(path: string): boolean {
-  if (!existsSync(path)) return false;
   try {
+    if (!statSync(path).isFile()) return false;
     accessSync(path, constants.X_OK);
     return true;
   } catch {
-    // Expected for non-executable candidates while probing PATH/package locations.
+    // Expected for missing or non-executable candidates while probing PATH/package locations.
     return false;
   }
 }

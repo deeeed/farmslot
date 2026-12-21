@@ -1,0 +1,1 @@
+- Blind eval workers can record with `capture-helper`. The trial sandbox admits reads and writes on the host capture lock file and nothing else in shared `/tmp`, each trial runs its own broker in its private broker directory (`CAPTURE_HELPER_SOCKET`), and the node's `CAPTURE_HELPER_PATH` reaches terminal workers only when it names an executable file.

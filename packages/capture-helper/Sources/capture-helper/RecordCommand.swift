@@ -488,7 +488,7 @@ private final class NativeRecordDelegate: NSObject, SCStreamOutput, SCStreamDele
         )
 
         let png = try pngDataFromBgraPixelBuffer(pixelBuffer)
-        try png.write(to: snapshotURL, options: .atomic)
+        try replaceFile(at: snapshotURL, with: png)
         var event: [String: Any] = [
             "type": "snapshot", "engine": "native", "mode": "record_session",
             "output": outputPath, "bytes": png.count, "recording_id": recordingId,
@@ -523,7 +523,10 @@ private final class NativeRecordDelegate: NSObject, SCStreamOutput, SCStreamDele
             "snapshots": snapshots
         ]
         let timingURL = URL(fileURLWithPath: outputURL.path + ".timing.json")
-        try JSONSerialization.data(withJSONObject: document, options: [.sortedKeys]).write(to: timingURL, options: .atomic)
+        try replaceFile(
+            at: timingURL,
+            with: JSONSerialization.data(withJSONObject: document, options: [.sortedKeys])
+        )
         return timingURL.path
     }
 

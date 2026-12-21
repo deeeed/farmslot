@@ -919,6 +919,36 @@ def private_records(directory):
     return stat.S_ISDIR(found.st_mode) and found.st_uid == os.getuid()
 
 
+def host_capture_lock():
+    # capture-helper keeps one ScreenCaptureKit owner per login user with a flock on this fixed
+    # host path (packages/capture-helper CaptureAccess.swift); a per-trial lock would let two
+    # owners stop each other's streams. Preparation creates it so the worker needs no create.
+    return '/private/tmp/capture-helper-%d.lock' % os.getuid()
+
+
+def prepare_host_capture_lock():
+    try:
+        fd = os.open(host_capture_lock(), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    except OSError:
+        return  # A link or foreign entry there: the profile then admits nothing (capture_lock_rules).
+    os.close(fd)
+
+
+def capture_lock_rules():
+    # Only data on the operator's own regular file: no create, unlink, rename, link or chmod, so
+    # the worker cannot replace the lock or reach any other shared-temp entry.
+    lock = host_capture_lock()
+    try:
+        found = os.lstat(lock)
+    except FileNotFoundError:
+        return []
+    if not stat.S_ISREG(found.st_mode) or found.st_uid != os.getuid():
+        return []
+    quote = lambda value: json.dumps(value, ensure_ascii=False)
+    return ['(allow file-read-metadata file-read-data file-write-data (literal %s))' % quote(p)
+            for p in path_aliases(lock)]
+
+
 def shared_temp_read_rules(temporary):
     # Files other runs left in /tmp can hold the reference answer: a denied `> /tmp/x` must not
     # be followed by reading an older x. /var/folders stays readable: dyld, CFPreferences and
@@ -1007,6 +1037,7 @@ def sandbox_profile(spec, capsule, tmux_sockets=None, network_ports=None):
         # Keep the allocated root and its routing link fixed across retained launches.
         rules += ['(deny file-write* (literal %s))' % quote(p) for p in path_aliases(temporary)]
         rules += rename_guard_rules([temporary.resolve() / 'owned-entry'])
+    rules += capture_lock_rules()
     # Check the source vnode as well as the destination path: an external
     # control socket must not acquire the trial directory's connect allowance.
     rules += ['(deny file-write* file-link (require-all (vnode-type SOCKET) '
@@ -1554,6 +1585,7 @@ def prepare_boundary(spec, capsule):
         temporary.symlink_to(tempfile.mkdtemp(prefix='fs-blind-', dir='/private/tmp'))
     broker = worker_temp(capsule) / 'broker'
     broker.mkdir(mode=0o700, exist_ok=True)
+    prepare_host_capture_lock()
     if broker.is_symlink() or broker.stat().st_uid != os.getuid() or broker.stat().st_mode & 0o077:
         raise RuntimeError('Blind worker broker directory is not private')
     # macOS refuses setuid exec under Seatbelt. A non-setuid, ad-hoc signed

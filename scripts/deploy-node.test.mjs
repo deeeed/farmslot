@@ -230,6 +230,10 @@ case $command in
     eval "$(printf '%s' "$command" | sed "s|/home/node-validation/.config/systemd/user/[^ ]*\.service|$unit_file|g")"
     ;;
   '/usr/bin/plutil -lint '*) [ "$RENDER_CAPTURE_MODE" != corrupt ] ;;
+  *'repaired capture-helper execute permission'*)
+    # Execute the exact remote repair against the fixture's bundled binary.
+    eval "$(printf '%s' "$command" | sed "s|/home/node-validation/farmslot-node|$RENDER_ROOT/remote|g")"
+    ;;
   '/usr/bin/plutil -extract EnvironmentVariables.CAPTURE_HELPER_PATH '*)
     if [ "$RENDER_CAPTURE_MODE" = retained ]; then
       echo /opt/homebrew/bin/capture-helper
@@ -300,6 +304,10 @@ for (const platform of ['Darwin', 'Linux']) {
               timeout: 30000,
             },
           );
+        // Installed without its postinstall: the bundled binary has no execute bit.
+        const bundled = path.join(output, 'remote/node_modules/@farmslot/capture-helper/native');
+        fs.mkdirSync(bundled, { recursive: true });
+        fs.writeFileSync(path.join(bundled, 'capture-helper'), '', { mode: 0o644 });
         if (captureMode === 'corrupt') {
           assert.throws(deploy, (error) => {
             assert.match(String(error.stderr), /cannot read a valid service plist/);
@@ -321,6 +329,7 @@ for (const platform of ['Darwin', 'Linux']) {
                 ? '/opt/homebrew/bin/capture-helper'
                 : '/home/node-validation/farmslot-node/node_modules/@farmslot/capture-helper/native/capture-helper',
           );
+          assert.equal(fs.statSync(path.join(bundled, 'capture-helper')).mode & 0o777, 0o755);
           args = document.ProgramArguments;
           servicePath = document.EnvironmentVariables.PATH;
           // A reload leaves the node's helpers and detached Chat hosts to its SIGTERM cleanup.

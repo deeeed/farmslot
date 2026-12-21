@@ -1,0 +1,1 @@
+- Recording snapshots and timing sidecars are staged beside their destination and renamed into place. Foundation's atomic write staged them in `/var/folders`, so a sandboxed caller that may write only its own directory got `NSCocoaErrorDomain Code=513` saving `frame.png`.

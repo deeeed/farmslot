@@ -4,6 +4,8 @@ import { access, lstat, mkdir, readdir, readlink } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 
+import { resolveNativeCaptureHelperPath } from '@farmslot/protocol/node/capture-helper-path';
+
 import { NativeRunnerAuthError } from './auth-error.js';
 import type { NativeWorkerBlindBoundary } from './blind-launch.js';
 import type { NativeProcessSandbox } from './review-sandbox.js';
@@ -19,6 +21,8 @@ const BOUNDARY_MARKERS = [
   'FARMSLOT_BLIND_SEATBELT',
   'FARMSLOT_BLIND_CDP_PORT',
   'FARMSLOT_BLIND_BROKER_DIR',
+  'CAPTURE_HELPER_PATH',
+  'CAPTURE_HELPER_SOCKET',
 ];
 
 export interface PreparedBlindBoundary {
@@ -147,6 +151,8 @@ export async function prepareBlindBoundary(
   const claudeHome = await capsuleLink(join(boundary, 'claude-config'));
   const allowed = new Set(blind.environmentNames);
   for (const name of BOUNDARY_MARKERS) allowed.delete(name);
+  // The helper this node resolves: its own CAPTURE_HELPER_PATH first, never a non-executable one.
+  const captureHelper = resolveNativeCaptureHelperPath();
   return {
     environment(base) {
       const admitted = Object.fromEntries(
@@ -166,6 +172,9 @@ export async function prepareBlindBoundary(
         TMP: temporary,
         TEMP: temporary,
         FARMSLOT_BLIND_BROKER_DIR: join(temporary, 'broker'),
+        // Seatbelt denies the host broker socket in /tmp; the trial's broker binds in its own.
+        CAPTURE_HELPER_SOCKET: join(temporary, 'broker', 'capture-helper.sock'),
+        ...(captureHelper ? { CAPTURE_HELPER_PATH: captureHelper } : {}),
         MAC_CHROMIUM_TMPDIR: temporary,
         // Claude ignores TMPDIR and makes /tmp/claude-<uid>, which Seatbelt denies.
         ...(blind.seatbelt ? { CLAUDE_CODE_TMPDIR: temporary } : {}),
