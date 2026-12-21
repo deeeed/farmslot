@@ -610,24 +610,34 @@ needs another Unix-connect exception.
 on `/tmp/capture-helper-<uid>.lock`. Its broker socket defaults to
 `/tmp/capture-helper-<uid>.sock`. Both are in denied shared temp, so a blind
 recording used to fail with `cannot open capture access lock: Operation not
-permitted`. A lock per trial would let two owners stop each other's streams, and
-a broker outside the sandbox would write frames wherever a worker asked.
-Boundary preparation now creates the host lock file if it is missing. The profile admits
-`file-read-data`, `file-write-data` and `file-read-metadata` on that exact
-path under both spellings, and only while it is a regular file the operator
-owns. Creating, unlinking, renaming, linking or chmodding it stays denied, as
-does every other shared-temp entry and listing `/tmp`. The wrapper sets
-`CAPTURE_HELPER_SOCKET` to `capture-helper.sock` in the trial `broker`, so a
-worker's broker starts in its own sandbox and binds where only that trial can
-connect. The host broker socket stays unreachable.
+permitted`. A lock per trial would let two owners stop each other's streams. A
+broker outside the sandbox would write frames wherever a worker asked.
 
-The admitted names include `CAPTURE_HELPER_PATH`. A terminal launch drops a
-value that is not an executable regular file. A native launch replaces it with
-the helper its node resolves (`@farmslot/protocol/node/capture-helper-path`),
-which skips non-executable candidates. Recording snapshots and timing sidecars
-are staged beside their destination and renamed. Foundation's atomic write
-staged them in `/var/folders`, which the profile denies writing, and failed
-with `NSCocoaErrorDomain Code=513`.
+Boundary preparation creates the host lock file if it is missing. The profile
+admits `file-read-metadata` and `file-read-data` on that file under its two fixed
+spellings, for regular files only. It does so only while preparation finds the
+operator's own single-link regular file there; anything else gets no allowance.
+`flock` needs no write access, so a worker can hold the lock but cannot write a
+marker, replace the file, or pass bytes to another trial through it.
+`capture-helper` falls back to a read-only descriptor when the read-write open is
+refused, and a lock held that way names no holder. Every other shared-temp entry
+stays denied, and so does listing `/tmp`. The wrapper sets `CAPTURE_HELPER_SOCKET`
+to `capture-helper.sock` in the trial `broker`. A worker's broker therefore starts
+in its own sandbox and binds where only that trial can connect. The host broker
+socket stays unreachable.
+
+The gateway asks the node service which helper it runs, in the service's own
+environment (its `CAPTURE_HELPER_PATH`, then its install's resolver). A tmux
+pane may not carry that value. Preparation links the file as
+`boundary/bin/capture-helper`, which is first on `PATH`, and the profile admits
+reading that one binary and stat on its ancestors. A farm install
+(`~/farmslot-node-dev`) otherwise hides its packages, and resolvers stat a
+helper before they run it. Terminal and native launches set `CAPTURE_HELPER_PATH`
+to the link's target. Without a link, a terminal launch keeps a pane's value
+only when it names an executable regular file. Recording snapshots and timing
+sidecars are staged beside their destination and renamed. Foundation's atomic
+write staged them in `/var/folders`, which the profile denies writing, and
+failed with `NSCocoaErrorDomain Code=513`.
 
 macOS refuses the setuid `/bin/ps` inside Seatbelt, and the profile also denies
 executing it. Boundary preparation copies the installed system binary to

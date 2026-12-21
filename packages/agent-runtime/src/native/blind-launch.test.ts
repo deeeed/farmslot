@@ -1,13 +1,5 @@
 import assert from 'node:assert/strict';
-import {
-  chmodSync,
-  mkdirSync,
-  mkdtempSync,
-  realpathSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -146,17 +138,10 @@ test(
     const boundary = join(capsule, 'boundary');
     mkdirSync(join(boundary, 'bin'), { recursive: true });
     writeFileSync(join(boundary, 'sandbox.sb'), '(version 1)(allow default)');
-    // The worker gets the helper the node resolves (its own CAPTURE_HELPER_PATH), never the
-    // ambient name, and the broker socket in its own trial directory.
-    const helper = join(capsule, 'capture-helper');
-    writeFileSync(helper, '');
-    chmodSync(helper, 0o755);
-    const nodeHelper = process.env.CAPTURE_HELPER_PATH;
-    process.env.CAPTURE_HELPER_PATH = helper;
-    t.after(() => {
-      if (nodeHelper === undefined) delete process.env.CAPTURE_HELPER_PATH;
-      else process.env.CAPTURE_HELPER_PATH = nodeHelper;
-    });
+    // The worker gets the helper preparation linked, never the ambient name, and the broker
+    // socket in its own trial directory.
+    const helper = '/node/packages/capture-helper/native/capture-helper';
+    symlinkSync(helper, join(boundary, 'bin', 'capture-helper'));
     const names = [...blind.environmentNames, 'CAPTURE_HELPER_PATH', 'CAPTURE_HELPER_SOCKET'];
     const proof = { ...blind, capsule, seatbelt: false, environmentNames: names };
     await assert.rejects(prepareBlindBoundary(proof), /no private temp directory/);

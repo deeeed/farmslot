@@ -88,9 +88,12 @@ async function captureHelper(nodeRoot) {
     ? (await import(pathToFileURL(resolver).href)).captureHelperPath()
     : process.env.CAPTURE_HELPER_PATH || process.env.SITEED_CAPTURE_HELPER_BIN || 'capture-helper';
   const found = await output(command, ['--version']);
-  return found
-    ? (/\d+\.\d+\.\d+[\w.-]*/.exec(/"version"[^\n]*/.exec(found)?.[0] ?? found)?.[0] ?? null)
-    : null;
+  if (!found) return { version: null, path: null };
+  return {
+    version: /\d+\.\d+\.\d+[\w.-]*/.exec(/"version"[^\n]*/.exec(found)?.[0] ?? found)?.[0] ?? null,
+    // Where it runs from, for a blind trial's boundary; a bare PATH command names no file.
+    path: path.isAbsolute(command) ? command : null,
+  };
 }
 
 async function claudeAuth() {
@@ -104,7 +107,10 @@ async function claudeAuth() {
 export async function main(request) {
   // A fact about the node service itself: asked for on its own, in that service's environment. The
   // other facts never run a helper.
-  if (request.captureHelperOnly) return { captureHelper: await captureHelper(request.nodeRoot) };
+  if (request.captureHelperOnly) {
+    const helper = await captureHelper(request.nodeRoot);
+    return { captureHelper: helper.version, captureHelperPath: helper.path };
+  }
   const [runtimes, litellmFile, modelsJson, tokens, skills, claude] = await Promise.all([
     Promise.all(Object.values(request.nodeBins).map(nodeRuntime)),
     fileFingerprint('.config', 'litellm', 'api-key'),

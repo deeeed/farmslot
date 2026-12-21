@@ -16,7 +16,12 @@ export interface NodeParityFacts {
   captureHelper: string | null;
   claudeLoggedIn: boolean;
 }
+/** The helper the node service runs: its version, and the file it runs (null for a bare PATH command). */
+export interface NodeCaptureHelperFact {
+  captureHelper: string | null;
+  captureHelperPath: string | null;
+}
 export function main(
   request: NodeParityRequest & { captureHelperOnly: true },
-): Promise<Pick<NodeParityFacts, 'captureHelper'>>;
+): Promise<NodeCaptureHelperFact>;
 export function main(request: NodeParityRequest): Promise<Omit<NodeParityFacts, 'captureHelper'>>;

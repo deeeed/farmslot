@@ -14,6 +14,8 @@ enum CaptureLockState: Equatable {
 enum CaptureAccess {
     private static let lock = NSLock()
     private static var descriptor: Int32 = -1
+    /// False when only a shared hold was possible: the lock carries no marker of ours.
+    private static var ownsMarker = false
 
     static func lockPath(environment: [String: String] = ProcessInfo.processInfo.environment) -> String {
         // Use a host path, not TMPDIR: GUI and SSH launchers can have different
@@ -46,7 +48,13 @@ enum CaptureAccess {
         defer { lock.unlock() }
         if descriptor >= 0 { return }
         let path = lockPath(environment: environment)
-        let fd = open(path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, S_IRUSR | S_IWUSR)
+        var fd = open(path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, S_IRUSR | S_IWUSR)
+        let writable = fd >= 0
+        if fd < 0 && errno == EPERM {
+            // A sandbox may admit only reading the host lock (a blind Farmslot trial): flock on a
+            // read-only descriptor still excludes every other owner; the lock then names no holder.
+            fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+        }
         guard fd >= 0 else {
             throw CaptureError.setupFailed("cannot open capture access lock: \(String(cString: strerror(errno)))")
         }
@@ -58,11 +66,14 @@ enum CaptureAccess {
             }
             throw CaptureError.setupFailed("cannot acquire capture access lock: \(String(cString: strerror(failure)))")
         }
-        _ = ftruncate(fd, 0)
-        _ = lseek(fd, 0, SEEK_SET)
-        if let marker {
-            _ = writeAllFD(fd, data: Data(marker.utf8))
+        if writable {
+            _ = ftruncate(fd, 0)
+            _ = lseek(fd, 0, SEEK_SET)
+            if let marker {
+                _ = writeAllFD(fd, data: Data(marker.utf8))
+            }
         }
+        ownsMarker = writable
         // Never unlink the file: a new inode would allow a second owner.
         // The kernel releases the lock on process exit, including crashes.
         descriptor = fd
@@ -72,7 +83,7 @@ enum CaptureAccess {
         lock.lock()
         defer { lock.unlock() }
         guard descriptor >= 0 else { return }
-        _ = ftruncate(descriptor, 0)
+        if ownsMarker { _ = ftruncate(descriptor, 0) }
         close(descriptor)
         descriptor = -1
     }

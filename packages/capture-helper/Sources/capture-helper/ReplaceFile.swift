@@ -7,14 +7,12 @@ import Foundation
 /// /var/folders, ignoring TMPDIR. A caller sandboxed to its own output directory (a blind
 /// Farmslot trial) cannot write there and gets NSCocoaErrorDomain 513 for a path it owns.
 func replaceFile(at url: URL, with data: Data) throws {
-    let directory = url.deletingLastPathComponent().path
-    var template = Array("\(directory)/.\(url.lastPathComponent).XXXXXX".utf8CString)
-    let fd = template.withUnsafeMutableBufferPointer { mkstemp($0.baseAddress!) }
+    let staged = url.deletingLastPathComponent()
+        .appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString)").path
+    // Mode 0666 under the caller's umask, as an ordinary write creates the file.
+    let fd = open(staged, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0o666)
     guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-    let staged = template.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
     do {
-        // mkstemp creates 0600; keep the mode an ordinary write leaves for the evidence reader.
-        _ = fchmod(fd, 0o644)
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         try handle.write(contentsOf: data)
         try handle.close()

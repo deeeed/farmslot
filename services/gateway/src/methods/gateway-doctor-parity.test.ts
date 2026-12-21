@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -259,6 +259,22 @@ test('the probe reports the capture-helper the node service resolves, not the bu
     ).captureHelper;
 
   assert.equal(helperOf(), '0.4.2', 'the install workspace binary precedes the bundled one');
+  // A blind trial links the file the service runs (blind-trial.ts).
+  assert.deepEqual(
+    JSON.parse(
+      runProbe(
+        { nodeBins: {}, nodeRoot: '~/node', captureHelperOnly: true },
+        { HOME: home, PATH: '/usr/bin:/bin' },
+      ),
+    ),
+    {
+      captureHelper: '0.4.2',
+      captureHelperPath: path.join(
+        await realpath(home),
+        'node/packages/capture-helper/native/capture-helper',
+      ),
+    },
+  );
   const override = path.join(home, 'override/capture-helper');
   assert.equal(helperOf({ CAPTURE_HELPER_PATH: override }), '0.3.9');
   assert.equal(helperOf({ SITEED_CAPTURE_HELPER_BIN: override }), '0.3.9');

@@ -4,8 +4,6 @@ import { access, lstat, mkdir, readdir, readlink } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 
-import { resolveNativeCaptureHelperPath } from '@farmslot/protocol/node/capture-helper-path';
-
 import { NativeRunnerAuthError } from './auth-error.js';
 import type { NativeWorkerBlindBoundary } from './blind-launch.js';
 import type { NativeProcessSandbox } from './review-sandbox.js';
@@ -151,8 +149,8 @@ export async function prepareBlindBoundary(
   const claudeHome = await capsuleLink(join(boundary, 'claude-config'));
   const allowed = new Set(blind.environmentNames);
   for (const name of BOUNDARY_MARKERS) allowed.delete(name);
-  // The helper this node resolves: its own CAPTURE_HELPER_PATH first, never a non-executable one.
-  const captureHelper = resolveNativeCaptureHelperPath();
+  // The helper the node service runs, linked at preparation (blind-git.py capture_helper).
+  const captureHelper = await capsuleLink(join(boundary, 'bin', 'capture-helper'));
   return {
     environment(base) {
       const admitted = Object.fromEntries(

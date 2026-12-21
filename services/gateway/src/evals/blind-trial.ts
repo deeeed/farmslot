@@ -31,6 +31,7 @@ import { WORKER_MIRROR_SUFFIX } from '../tasks/sidecars.js';
 import {
   blindFarmPaths,
   inWorkerLaunchEnvironment,
+  nodeCaptureHelper,
   proofBoundarySpec,
   resolvedSiblingRepos,
   slotResourcePorts,
@@ -269,6 +270,7 @@ export async function prepareBlindTrialGit(runId: string, signal?: AbortSignal):
       siblingRepos,
       farmConfigRoots,
       ...blindHostRoots(paths),
+      ...(await nodeCaptureHelper(vars)),
       ...(blind.proof || isolation.verifiedAt ? {} : { probe: true }),
     },
     signal,
@@ -356,6 +358,7 @@ export async function verifyBlindTrialForDispatch(
     const proofSpec = {
       ...gitSpec(run, vars, blind, blind.isolation.slotEpoch, blind.isolation.capsulePath),
       ...(await proofBoundarySpec(run, run.taskFile, vars, project)),
+      ...(await nodeCaptureHelper(vars)),
     };
     const launchEnv = inWorkerLaunchEnvironment(run, vars, project);
     await executeGit('boundary', vars, proofSpec, undefined, launchEnv);

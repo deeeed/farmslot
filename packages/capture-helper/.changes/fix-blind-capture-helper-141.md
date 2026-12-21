@@ -1,1 +1,2 @@
-- Recording snapshots and timing sidecars are staged beside their destination and renamed into place. Foundation's atomic write staged them in `/var/folders`, so a sandboxed caller that may write only its own directory got `NSCocoaErrorDomain Code=513` saving `frame.png`.
+- Recording snapshots and timing sidecars are staged beside their destination and renamed. Foundation's atomic write staged them in `/var/folders`, so a sandboxed caller that may write only its own directory got `NSCocoaErrorDomain Code=513` saving `frame.png`.
+- When the host capture lock can only be opened for reading, as in a blind Farmslot trial's sandbox, `capture-helper` still takes the lock on a read-only descriptor. It writes no holder marker then.

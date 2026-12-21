@@ -1,1 +1,1 @@
-- Blind native workers get the `capture-helper` binary their node resolves (an executable file only) and a broker socket in their own trial directory, never the host's `/tmp` socket.
+- Blind native workers get the `capture-helper` their trial preparation linked from the node service, and a broker socket in their own trial directory instead of the host's `/tmp` socket.

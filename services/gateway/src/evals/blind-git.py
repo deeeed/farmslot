@@ -919,34 +919,63 @@ def private_records(directory):
     return stat.S_ISDIR(found.st_mode) and found.st_uid == os.getuid()
 
 
-def host_capture_lock():
+def host_capture_locks():
     # capture-helper keeps one ScreenCaptureKit owner per login user with a flock on this fixed
     # host path (packages/capture-helper CaptureAccess.swift); a per-trial lock would let two
-    # owners stop each other's streams. Preparation creates it so the worker needs no create.
-    return '/private/tmp/capture-helper-%d.lock' % os.getuid()
+    # owners stop each other's streams. Both spellings, never resolved through the filesystem.
+    name = 'capture-helper-%d.lock' % os.getuid()
+    return ['/private/tmp/' + name, '/tmp/' + name]
 
 
 def prepare_host_capture_lock():
+    # The worker may not create it, so preparation does.
     try:
-        fd = os.open(host_capture_lock(), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        fd = os.open(host_capture_locks()[0], os.O_CREAT | os.O_RDONLY | os.O_NOFOLLOW
+                     | os.O_CLOEXEC | os.O_NONBLOCK, 0o600)
     except OSError:
-        return  # A link or foreign entry there: the profile then admits nothing (capture_lock_rules).
+        return  # A link or other entry there: capture_lock_rules then admits nothing.
     os.close(fd)
 
 
 def capture_lock_rules():
-    # Only data on the operator's own regular file: no create, unlink, rename, link or chmod, so
-    # the worker cannot replace the lock or reach any other shared-temp entry.
-    lock = host_capture_lock()
+    # Reading only: flock needs no write access, so a worker can hold the host lock but cannot
+    # write it, replace it or pass bytes to another trial through it. Only the operator's own
+    # single-link regular file, as opened now; anything else there gets no allowance.
     try:
-        found = os.lstat(lock)
-    except FileNotFoundError:
+        fd = os.open(host_capture_locks()[0], os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
+    except OSError:
         return []
-    if not stat.S_ISREG(found.st_mode) or found.st_uid != os.getuid():
+    try:
+        found = os.fstat(fd)
+    finally:
+        os.close(fd)
+    if not stat.S_ISREG(found.st_mode) or found.st_uid != os.getuid() or found.st_nlink != 1:
         return []
     quote = lambda value: json.dumps(value, ensure_ascii=False)
-    return ['(allow file-read-metadata file-read-data file-write-data (literal %s))' % quote(p)
-            for p in path_aliases(lock)]
+    return ['(allow file-read-metadata file-read-data (require-all (vnode-type REGULAR-FILE) '
+            '(literal %s)))' % quote(p) for p in host_capture_locks()]
+
+
+def capture_helper(spec):
+    # The file the node service runs (blind-boundary-launch.ts nodeCaptureHelper), resolved.
+    value = spec.get('captureHelper')
+    if not isinstance(value, str) or not os.path.isabs(value):
+        return None
+    real = os.path.realpath(value)
+    return real if os.path.isfile(real) and os.access(real, os.X_OK) else None
+
+
+def capture_helper_rules(spec):
+    # A farm install hides its other packages (worker_access_rules): admit that one binary, which
+    # resolvers stat before they run it, and its ancestors' metadata for realpath.
+    helper = capture_helper(spec)
+    if not helper:
+        return []
+    quote = lambda value: json.dumps(value, ensure_ascii=False)
+    rules = ['(allow file-read* (literal %s))' % quote(p) for p in path_aliases(helper)]
+    rules += ['(allow file-read-metadata (literal %s))' % quote(p)
+              for parent in Path(helper).parents for p in path_aliases(parent)]
+    return rules
 
 
 def shared_temp_read_rules(temporary):
@@ -1052,6 +1081,7 @@ def sandbox_profile(spec, capsule, tmux_sockets=None, network_ports=None):
               for operation in ['file-read*', 'file-write*', 'file-link'] for p in path_aliases(repo / '.agent/.launch')]
     rules += slot_runtime_rules(spec, repo, checkouts)
     rules += worker_private_rules(spec, capsule)
+    rules += capture_helper_rules(spec)
     # Last: no later allowance reopens a credential store or shared idb state.
     rules += host_secret_rules(spec, repo, capsule, checkouts)
     rules += shared_idb_rules()
@@ -1612,6 +1642,10 @@ def prepare_boundary(spec, capsule):
     for name in ['gh', 'deny']:
         (root / 'bin' / name).write_text(script)
         (root / 'bin' / name).chmod(0o700)
+    # First on PATH, and what the launch exports as CAPTURE_HELPER_PATH.
+    (root / 'bin/capture-helper').unlink(missing_ok=True)
+    if capture_helper(spec):
+        (root / 'bin/capture-helper').symlink_to(capture_helper(spec))
     if spec.get('proofBoundary'):
         freeze_proof_inputs(spec)
     # Preserve the endpoint across retained dispatch and task regeneration. Never
