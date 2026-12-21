@@ -100,7 +100,10 @@ function keptVoid(tag: string, attributes: Record<string, string>): string | und
   return `<link rel="stylesheet" href="${escapeAttribute(href)}"${media}>`;
 }
 
-/** On an image a form owns: its id can stand in for one of the form's methods. */
+/**
+ * On an image a form may own: its id can stand in for one of the form's methods. `<image>` is an
+ * HTML image or an SVG one depending on how a browser parses the copy, so the frame decides.
+ */
 export const DROP_FORM_IMAGE = 'data-farmslot-form-image';
 
 interface CheckedRadio {
@@ -124,6 +127,8 @@ class StaticCopy {
   private css: string | undefined;
   private forms = 0;
   private form = '';
+  /** The form around each open `<template>`: its content is a document of its own, never shown. */
+  private readonly templates: string[] = [];
   private readonly formIds = new Set<string>();
   private readonly checked: CheckedRadio[] = [];
 
@@ -170,11 +175,16 @@ class StaticCopy {
         this.removed += 1;
         return;
       }
+      const shown = this.templates.length === 0;
       if (tag === 'form' && !this.form) {
         this.form = attributes.id ? `#${attributes.id}` : `${(this.forms += 1)}`;
-        if (attributes.id) this.formIds.add(attributes.id);
+        if (attributes.id && shown) this.formIds.add(attributes.id);
       }
-      if (tag === 'input' && isCheckedRadio(attributes))
+      if (tag === 'template') {
+        this.templates.push(this.form);
+        this.form = '';
+      }
+      if (shown && tag === 'input' && isCheckedRadio(attributes))
         this.checked.push({ at: this.out.length, form: this.form, attributes });
       if (this.form && attributes.id && (tag === 'img' || tag === 'image'))
         attributes[DROP_FORM_IMAGE] = '';
@@ -198,6 +208,7 @@ class StaticCopy {
         this.css = undefined;
       }
       if (tag === 'form') this.form = '';
+      if (tag === 'template') this.form = this.templates.pop() ?? '';
       if (!VOID.has(tag)) this.out.push(`</${PREFORMATTED.has(tag) ? 'pre' : tag}>`);
     },
   };

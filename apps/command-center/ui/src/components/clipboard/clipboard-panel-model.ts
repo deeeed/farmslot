@@ -70,6 +70,12 @@ export function dropTitle(drop: DropItem): string {
   return drop.label ?? drop.artifact?.fileName ?? (drop.kind === 'link' ? 'Link' : 'Drop');
 }
 
+/** One version of a drop's file: another key is another file to read, or to read differently. */
+export function dropArtifactKey(drop: DropItem | undefined): string {
+  const artifact = drop?.artifact;
+  return drop && artifact ? `${drop.id}:${artifact.sha256}:${artifact.contentType}` : '';
+}
+
 export function isImageArtifact(drop: DropItem): boolean {
   const ct = drop.artifact?.contentType;
   return ct === 'image/png' || ct === 'image/jpeg' || ct === 'image/webp';

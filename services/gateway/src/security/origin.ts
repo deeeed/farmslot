@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
 import { explicitDevHosts } from '@farmslot/protocol/explicit-dev-host';
+import { isLoopbackHost } from '@farmslot/protocol/node/loopback-host';
 
 const EXTRA_ORIGINS_ENV = 'FARMSLOT_GATEWAY_ALLOWED_ORIGINS';
 const UI_ALLOWED_HOSTS_ENV = 'FARMSLOT_UI_ALLOWED_HOSTS';
@@ -20,8 +21,8 @@ export function isGatewayOriginAllowed(
     // Malformed Origin headers are not browser-valid, so fail closed.
     return false;
   }
+  if (isLoopbackHost(parsed.hostname)) return spellsLoopbackHost(origin);
   if (HOSTED_ORIGINS.has(parsed.origin)) return true;
-  if (isLocalDevOrigin(parsed)) return true;
   if (hostHeader && parsed.host === hostHeader) return true;
   return configuredOrigins().has(parsed.origin);
 }
@@ -74,11 +75,14 @@ export function applyGatewayCors(req: IncomingMessage, res: ServerResponse): boo
   return true;
 }
 
-function isLocalDevOrigin(origin: URL): boolean {
-  const host = origin.hostname.toLowerCase();
-  if (host === 'localhost' || host === '::1' || host === '[::1]') return true;
-  if (host.startsWith('127.')) return true;
-  return false;
+const ORIGIN_HOST_RE = /^[a-z][a-z0-9+.-]*:\/\/(\[[^\]]*\]|[^:/?#]*)/iu;
+
+/**
+ * The host as the header spells it must be loopback too: `URL` rewrites odd IPv4 spellings
+ * (`0177.0.0.1`, `127.0.0.1.`) to `127.0.0.1`, and no browser sends those.
+ */
+function spellsLoopbackHost(origin: string): boolean {
+  return isLoopbackHost(ORIGIN_HOST_RE.exec(origin)?.[1] ?? '');
 }
 
 function configuredOrigins(): Set<string> {

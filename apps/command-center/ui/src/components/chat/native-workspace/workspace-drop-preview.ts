@@ -18,6 +18,7 @@ import { gatewayHttpOrigin } from '../../../utils/gateway-origin.js';
 import { DropMarkdownLoader } from '../../clipboard/clipboard-markdown-loader.js';
 import {
   DROP_FRAME_SANDBOX,
+  dropArtifactKey,
   dropPreviewNotice,
   dropTitle,
   isBlockedDropFrameViolation,
@@ -33,12 +34,12 @@ import {
   type DropNoteTarget,
 } from '../../clipboard/drop-annotations-model.js';
 import {
-  renderAnnotatedBody,
-  renderAnnotateToggle,
   renderMarkdownAnnotations,
   renderOverlayStage,
 } from '../../clipboard/drop-annotations-renderers.js';
 import { dropAnnotationsStyles } from '../../clipboard/drop-annotations-styles.js';
+import { DropToolsController } from '../../clipboard/drop-tools-controller.js';
+import { renderDropActions, renderDropBody } from '../../clipboard/drop-tools-renderers.js';
 import { loadDropArtifactGrant } from '../../shared/gateway-media-src.js';
 import {
   markdownDocumentStyles,
@@ -126,6 +127,7 @@ export class WorkspaceDropPreview extends LitElement {
   private readonly markdown = new DropMarkdownLoader(readVerifiedArtifactPreview, () =>
     this.requestUpdate(),
   );
+  private readonly tools = new DropToolsController(this, readVerifiedArtifactPreview);
   private readonly notes = new DropAnnotationsController(this);
   private artifactKey = '';
   private grantAbort?: AbortController;
@@ -172,11 +174,16 @@ export class WorkspaceDropPreview extends LitElement {
         maxMarkdownBytes: MAX_PREVIEW_BYTES,
       }),
     );
+    this.tools.sync({
+      drop,
+      contentUrl: this.grant?.contentUrl,
+      markdown: this.markdown.text,
+    });
   }
 
   /** Reads a drop file once per content version; a republished drop loads again. */
   private showArtifact(drop: DropItem | undefined): void {
-    const key = drop?.artifact ? `${drop.id}:${drop.artifact.sha256}` : '';
+    const key = dropArtifactKey(drop);
     if (key === this.artifactKey) return;
     this.artifactKey = key;
     this.grantAbort?.abort();
@@ -277,7 +284,7 @@ export class WorkspaceDropPreview extends LitElement {
         href=${dropViewHash(drop?.id ?? this.dropKey)}
         >Open full page</a
       >
-      ${renderAnnotateToggle(this.notes)}
+      ${renderDropActions(this.tools, this.notes)}
       ${targets
         ? html`<button
             class="btn"
@@ -328,7 +335,7 @@ export class WorkspaceDropPreview extends LitElement {
       </div>
       <preview-fullscreen-frame label=${title}
         >${drop
-          ? renderAnnotatedBody(this.notes, this.renderBody(drop, title))
+          ? renderDropBody(this.tools, this.notes, this.renderBody(drop, title))
           : html`<div class=${query.error ? 'error' : 'empty'} role="status">
               ${notice}
             </div>`}</preview-fullscreen-frame

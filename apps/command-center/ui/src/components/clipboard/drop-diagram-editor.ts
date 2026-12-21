@@ -11,7 +11,7 @@ import {
 } from '@farmslot/protocol';
 import { nativeObservationQuery, resourceQuery } from '@farmslot/protocol/client-cache';
 
-import { readVerifiedArtifactPreview } from '../../artifact-response.js';
+import { MAX_PREVIEW_BYTES, readVerifiedArtifactPreview } from '../../artifact-response.js';
 import { gateway } from '../../gateway-client.js';
 import { getResourceNativeOwnerId, getResourceWorkspaceKey } from '../../resource-cache.js';
 import { copyTextToClipboard } from '../../utils/clipboard.js';
@@ -19,8 +19,13 @@ import { drawMermaid } from '../chat/mermaid-diagram.js';
 import { loadDropArtifactGrant } from '../shared/gateway-media-src.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 
-import { type DropNoteTarget, dropNoteTargets } from './drop-annotations-model.js';
+import {
+  type DropNoteTarget,
+  dropNoteTargetKey,
+  dropNoteTargets,
+} from './drop-annotations-model.js';
 import { DropDiagramController, type DropDiagramDeps } from './drop-diagram-controller.js';
+import { mayHaveDiagrams } from './drop-diagram-model.js';
 import { dropDiagramStyles, dropToolStyles } from './drop-diagram-styles.js';
 
 const dropsQuery = resourceQuery<DropListResult>(Methods.DROP_LIST, {});
@@ -29,6 +34,8 @@ const deps: Omit<DropDiagramDeps, 'current'> = {
   read: async (drop, signal) => {
     const sha256 = drop.artifact?.sha256;
     if (!sha256) throw new Error('This drop has no file.');
+    // An image, or a file too large to read, took the diagrams' place: there are none now.
+    if (!mayHaveDiagrams(drop, MAX_PREVIEW_BYTES)) return '';
     const grant = await loadDropArtifactGrant(drop, signal);
     const bytes = await readVerifiedArtifactPreview(grant.contentUrl, sha256, signal);
     // Strict, with any byte order mark kept: a patch must match the stored bytes.
@@ -42,14 +49,18 @@ const deps: Omit<DropDiagramDeps, 'current'> = {
 /**
  * Edits the Mermaid diagrams of an HTML or Markdown drop as text, with a live preview. The result
  * goes to a chat session as a proposed patch; the drop itself is never written from here.
+ * Fires `drop-diagram-empty` once a drop turns out to have no diagram, nor a draft of an old one.
  */
 @customElement('drop-diagram-editor')
 export class DropDiagramEditor extends LitElement {
   static override styles = [dropToolStyles, dropDiagramStyles];
 
   @property({ attribute: false }) drop?: DropItem;
-  /** The chat this preview sits beside, chosen unless the drop's author is live. */
-  @property({ attribute: false }) defaultTarget?: DropNoteTarget;
+  /**
+   * The session the preview's notes go to, proposed first; without one, the drop's live author.
+   * Null proposes none: the reader has to choose.
+   */
+  @property({ attribute: false }) defaultTarget?: DropNoteTarget | null;
   @state() private targetKey = '';
   @state() private copied = '';
 
@@ -79,11 +90,16 @@ export class DropDiagramEditor extends LitElement {
     if (this.drop) this.editor.open(this.drop);
   }
 
+  protected override updated(): void {
+    if (this.drop && this.editor.status === 'ready' && !this.editor.draft)
+      this.dispatchEvent(new CustomEvent('drop-diagram-empty'));
+  }
+
   private get targets() {
     return dropNoteTargets(
       this.sessions.state.data?.sessions ?? [],
       this.drop?.source,
-      this.defaultTarget,
+      this.defaultTarget ?? undefined,
     );
   }
 
@@ -189,16 +205,15 @@ export class DropDiagramEditor extends LitElement {
     </div>`;
   }
 
+  /** Controls first: the app's floating button covers the bottom right corner. */
   private renderSend() {
     const { editor } = this;
     const { options, preferred } = this.targets;
-    const key = this.targetKey || preferred || '';
+    const proposed = this.defaultTarget && dropNoteTargetKey(this.defaultTarget);
+    const key = this.targetKey || proposed || (this.defaultTarget === null ? '' : preferred) || '';
     const target = options.find((option) => option.key === key);
     const { blocked } = editor;
     return html`<div class="bar">
-      <span class="muted grow"
-        >${blocked || 'Sends a proposal. Nothing is published from here.'}</span
-      >
       <select
         aria-label="Send to session"
         data-testid="drop-diagram-target"
@@ -222,6 +237,7 @@ export class DropDiagramEditor extends LitElement {
       >
         ${editor.sending ? 'Sending' : 'Propose edit'}
       </button>
+      <span class="muted">${blocked || 'Sends a proposal. Nothing is published from here.'}</span>
     </div>`;
   }
 

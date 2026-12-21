@@ -1,0 +1,1 @@
+- Add a browser proof for Changes and Edit diagram on the Drops page and beside Chat.

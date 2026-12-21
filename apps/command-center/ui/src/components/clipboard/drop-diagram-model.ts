@@ -1,4 +1,4 @@
-import type { DropArtifact } from '@farmslot/protocol';
+import type { DropArtifact, DropItem } from '@farmslot/protocol';
 import { createTextDiff, gitBlobHash } from '@farmslot/protocol/client-cache';
 
 const encoder = new TextEncoder();
@@ -30,24 +30,24 @@ const FENCE_OPEN = /^( {0,3})(`{3,}|~{3,})(.*)$/;
 const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 
 /** Fenced `mermaid` blocks outside block quotes; a fence inside another fence is only its text. */
-function markdownRegions(text: string): Region[] {
-  const regions: Region[] = [];
+function* markdownRegions(text: string): Generator<Region> {
   let open: { mark: string; indent: number; mermaid: boolean; start: number } | undefined;
   let offset = 0;
   for (const raw of text.split('\n')) {
-    const line = raw.replace(/\r$/, '');
+    // A byte order mark is not part of the first line, but stays in every offset.
+    const line = (offset ? raw : raw.replace(/^\ufeff/, '')).replace(/\r$/, '');
     const next = offset + raw.length + 1;
     if (open) {
       const close = FENCE_CLOSE.exec(line)?.[1];
       if (close && close[0] === open.mark[0] && close.length >= open.mark.length) {
         const { indent, start } = open;
         if (open.mermaid)
-          regions.push({
+          yield {
             start,
             end: offset,
             encode: (value) => (value ? ' '.repeat(indent) + value : value),
             decode: (value) => value.replace(new RegExp(`^ {0,${indent}}`), ''),
-          });
+          };
         open = undefined;
       }
     } else {
@@ -62,7 +62,6 @@ function markdownRegions(text: string): Region[] {
     }
     offset = next;
   }
-  return regions;
 }
 
 const HTML_TOKEN =
@@ -104,8 +103,7 @@ function htmlReadOnlyReason(body: string): string | undefined {
 }
 
 /** `<pre class="mermaid">` elements, skipping comments, scripts and other raw text. */
-function htmlRegions(text: string): Region[] {
-  const regions: Region[] = [];
+function* htmlRegions(text: string): Generator<Region> {
   const tokens = new RegExp(HTML_TOKEN);
   for (let token = tokens.exec(text); token; token = tokens.exec(text)) {
     if (token[2]?.toLowerCase() !== 'pre') continue;
@@ -114,16 +112,15 @@ function htmlRegions(text: string): Region[] {
     const length = text.slice(start).search(/<\/pre\s*>/i);
     if (length < 0) break;
     const end = start + length;
-    regions.push({
+    yield {
       start,
       end,
       encode: encodeHtml,
       decode: decodeHtml,
       readOnly: htmlReadOnlyReason(text.slice(start, end)),
-    });
+    };
     tokens.lastIndex = end;
   }
-  return regions;
 }
 
 /** A diagram's text without the blank lines around it. */
@@ -132,9 +129,22 @@ export const trimDiagram = (source: string) =>
 
 const rawLines = (text: string) => text.split(/\r?\n/);
 
+const regionsOf = (text: string, contentType: string) =>
+  contentType === 'text/html' ? htmlRegions(text) : markdownRegions(text);
+
+/** Whether a drop's file can be read for diagrams at all. */
+export function mayHaveDiagrams({ artifact }: Pick<DropItem, 'artifact'>, maxBytes: number) {
+  const { contentType, byteLength = 0 } = artifact ?? {};
+  const readable = contentType === 'text/html' || contentType === 'text/markdown';
+  return readable && byteLength <= maxBytes;
+}
+
+/** Whether a drop has a Mermaid block; stops at the first one. */
+export const hasDiagramBlock = (text: string, contentType: string) =>
+  text.includes('mermaid') && !regionsOf(text, contentType).next().done;
+
 function locate(text: string, contentType: string): LocatedBlock[] {
-  const regions = contentType === 'text/html' ? htmlRegions(text) : markdownRegions(text);
-  return regions.map((region, index) => {
+  return [...regionsOf(text, contentType)].map((region, index) => {
     const body = text.slice(region.start, region.end);
     const inner = trimDiagram(body);
     const start = region.start + body.indexOf(inner);

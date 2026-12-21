@@ -27,6 +27,7 @@ import { DropMarkdownLoader } from './clipboard-markdown-loader.js';
 import {
   DROP_FRAME_SANDBOX,
   DROP_KIND_FILTERS,
+  dropArtifactKey,
   type DropKindFilter,
   dropPreviewNotice,
   dropsViewState,
@@ -42,13 +43,10 @@ import { clipboardPanelStyles } from './clipboard-panel-styles.js';
 import { DropsSearchUrlController } from './clipboard-panel-url-state.js';
 import { DropAnnotationsController } from './drop-annotations-controller.js';
 import { dropAnnotationSubject } from './drop-annotations-model.js';
-import {
-  renderAnnotatedBody,
-  renderAnnotateToggle,
-  renderMarkdownAnnotations,
-  renderOverlayStage,
-} from './drop-annotations-renderers.js';
+import { renderMarkdownAnnotations, renderOverlayStage } from './drop-annotations-renderers.js';
 import { dropAnnotationsStyles } from './drop-annotations-styles.js';
+import { DropToolsController } from './drop-tools-controller.js';
+import { renderDropActions, renderDropBody } from './drop-tools-renderers.js';
 
 const dropsQuery = resourceQuery<DropListResult>(Methods.DROP_LIST, {});
 
@@ -70,6 +68,7 @@ export class ClipboardPanel extends LitElement {
   private readonly markdown = new DropMarkdownLoader(readVerifiedArtifactPreview, () =>
     this.requestUpdate(),
   );
+  private readonly tools = new DropToolsController(this, readVerifiedArtifactPreview);
   private readonly notes = new DropAnnotationsController(this);
 
   @state() private kindFilter: DropKindFilter = 'all';
@@ -113,7 +112,7 @@ export class ClipboardPanel extends LitElement {
 
   protected override willUpdate(): void {
     const selected = this.resolveViewState().selected;
-    const nextKey = selected?.artifact ? `${selected.id}:${selected.artifact.sha256}` : '';
+    const nextKey = dropArtifactKey(selected);
     if (nextKey !== this.grantKey) this.resetGrantState();
     const viewerUrl = selected?.artifact
       ? resolveDropShareViewerUrl(gatewayHttpOrigin(), selected, this.artifactGrant?.viewerUrl)
@@ -126,6 +125,11 @@ export class ClipboardPanel extends LitElement {
         maxMarkdownBytes: MAX_PREVIEW_BYTES,
       }),
     );
+    this.tools.sync({
+      drop: selected,
+      contentUrl: this.artifactGrant?.contentUrl,
+      markdown: this.markdown.text,
+    });
   }
 
   protected override updated(): void {
@@ -169,7 +173,7 @@ export class ClipboardPanel extends LitElement {
       this.resetGrantState();
       return;
     }
-    const nextKey = `${drop.id}:${drop.artifact.sha256}`;
+    const nextKey = dropArtifactKey(drop);
     if (this.grantKey === nextKey) return;
     this.grantAbort?.abort();
     this.grantKey = nextKey;
@@ -305,7 +309,7 @@ export class ClipboardPanel extends LitElement {
           </div>
         </div>
         <div class="actions">
-          ${renderAnnotateToggle(this.notes)}
+          ${renderDropActions(this.tools, this.notes)}
           ${drop.artifact && canonicalViewerUrl
             ? html`
                 <button class="btn" @click=${() => void this.copyText(drop.id, canonicalViewerUrl)}>
@@ -345,7 +349,7 @@ export class ClipboardPanel extends LitElement {
       </div>
 
       ${drop.artifact
-        ? renderAnnotatedBody(this.notes, this.renderArtifactBody(drop, title))
+        ? renderDropBody(this.tools, this.notes, this.renderArtifactBody(drop, title))
         : html`<div class="text-preview">
             <pre class="text-pre">${drop.text}</pre>
           </div>`}

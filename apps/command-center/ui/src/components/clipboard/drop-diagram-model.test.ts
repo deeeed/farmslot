@@ -6,6 +6,7 @@ import {
   diagramPatch,
   diagramPatchMessage,
   extractDiagramBlocks,
+  hasDiagramBlock,
   replaceDiagram,
 } from './drop-diagram-model.js';
 
@@ -50,6 +51,40 @@ test('Markdown blocks are closed mermaid fences that no other fence contains', (
     replaceDiagram(text, MD, blocks[1]!, 'graph LR\n  C --> E\n  E --> D'),
     text.replace('    C --> D', '    C --> E\n    E --> D'),
   );
+});
+
+test('a byte order mark before the first fence changes no offset', () => {
+  const text = '\ufeff```mermaid\ngraph TD\n  A --> B\n```\n';
+  const [block] = extractDiagramBlocks(text, 'text/markdown');
+  assert.equal(block?.source, 'graph TD\n  A --> B');
+  assert.equal(
+    replaceDiagram(text, 'text/markdown', block!, 'graph TD\n  A --> C'),
+    text.replace('A --> B', 'A --> C'),
+  );
+});
+
+test('looking for a diagram stops at the first block', () => {
+  const block = '```mermaid\ngraph TD\n```\n';
+  assert.equal(hasDiagramBlock(block, 'text/markdown'), true);
+  assert.equal(hasDiagramBlock('Only the word mermaid', 'text/markdown'), false);
+  assert.equal(hasDiagramBlock('<pre class="mermaid">graph TD</pre>', 'text/html'), true);
+  assert.equal(hasDiagramBlock('<!-- <pre class="mermaid">x</pre> -->', 'text/html'), false);
+  let read = 0;
+  const many = Object.assign(Object(block.repeat(5000)), {
+    split: (separator: string) => {
+      const lines = block.repeat(5000).split(separator);
+      return {
+        *[Symbol.iterator]() {
+          for (const line of lines) {
+            read += 1;
+            yield line;
+          }
+        },
+      };
+    },
+  });
+  assert.equal(hasDiagramBlock(many, 'text/markdown'), true);
+  assert.equal(read, 3);
 });
 
 test('HTML blocks are pre.mermaid elements outside comments, scripts and attributes', () => {

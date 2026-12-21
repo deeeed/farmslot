@@ -185,3 +185,25 @@ test('beside Chat the preview offers Expand / Restore and Fullscreen; elsewhere 
   litButtonClick(preview.render(), 'workspace-expand-toggle')?.();
   assert.deepEqual(asked, [true, false]);
 });
+
+test('beside Chat, Changes and Edit diagram show only for a drop that has them', () => {
+  const plain = previewOf('farm-board', [page]);
+  Reflect.get(plain, 'tools').sync({ drop: page });
+  assert.doesNotMatch(litText(plain.render()), /Changes|Edit diagram|<drop-/);
+
+  const drop: DropItem = {
+    ...page,
+    artifact: { ...page.artifact!, contentType: 'text/markdown' },
+    previous: {
+      contentType: 'text/markdown',
+      byteLength: 1,
+      sha256: 'b'.repeat(64),
+      pushedAt: page.createdAt,
+    },
+  };
+  const preview = previewOf('farm-board', [drop]);
+  Reflect.get(preview, 'tools').sync({ drop, markdown: '```mermaid\ngraph TD\n```\n' });
+  assert.match(litText(preview.render()), /Changes[\s\S]*Edit diagram/);
+  Reflect.get(preview, 'tools').toggle('diagram');
+  assert.match(litText(preview.render()), /<drop-diagram-editor/);
+});

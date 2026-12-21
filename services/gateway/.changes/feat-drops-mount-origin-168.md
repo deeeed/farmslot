@@ -1,0 +1,3 @@
+- Treat only real loopback addresses as local page origins. A name such as `127.example.org` no longer passes the origin check.
+- Keep a checked radio in the Inspect copy of a drop when a `<template>` has one with the same name.
+- Keep the `id` of an SVG `<image>` inside a form in the Inspect copy, so `<use>` still finds it.

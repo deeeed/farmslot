@@ -10,6 +10,32 @@ assert.equal(isGatewayOriginAllowed('http://localhost:7777', 'localhost:7777'), 
 assert.equal(isGatewayOriginAllowed('https://evil.example', 'localhost:7777'), false);
 assert.equal(isGatewayOriginAllowed('not an origin', 'localhost:7777'), false);
 
+// Only this machine's own addresses are local, not every name that starts like one.
+for (const host of ['127.0.0.1', '127.5.6.7', '127.255.255.255', '[::1]', 'localhost', 'LOCALHOST'])
+  for (const origin of [`http://${host}`, `https://${host}:5174`])
+    assert.equal(isGatewayOriginAllowed(origin, 'gateway.example:7777'), true, origin);
+for (const host of [
+  '127.example.org',
+  '127.0.0.1.example.org',
+  '127.0.0.256',
+  '127.1.2.3.4',
+  '127.0.0.1.',
+  '127.1',
+  '127.0.0.01',
+  '0177.0.0.1',
+  '2130706433',
+  '128.0.0.1',
+  '[::2]',
+  'localhost.example.org',
+  '127.0.0.1@evil.example',
+])
+  for (const origin of [`http://${host}`, `https://${host}:5174`])
+    assert.equal(isGatewayOriginAllowed(origin, 'gateway.example:7777'), false, origin);
+
+// Nor does an odd spelling pass as the gateway's own host.
+for (const host of ['127.0.0.1.', '127.0.0.01', '127.1'])
+  assert.equal(isGatewayOriginAllowed(`http://${host}:7777`, '127.0.0.1:7777'), false, host);
+
 const previous = process.env.FARMSLOT_GATEWAY_ALLOWED_ORIGINS;
 try {
   process.env.FARMSLOT_GATEWAY_ALLOWED_ORIGINS =
