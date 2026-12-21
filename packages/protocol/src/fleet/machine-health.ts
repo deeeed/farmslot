@@ -14,7 +14,7 @@ export function failingProviderCliHealth(
 
 /**
  * Whether a Fleet host needs attention: offline, short on headroom, a failing provider or worker
- * CLI, TCP pressure, or a disk alert. Every slot on such a host counts as a Fleet issue.
+ * CLI, TCP pressure, or a disk alert. Clients show this on the host header, not on its slots.
  */
 export function isFleetMachineUnhealthy(machine: MachineHealth | undefined): boolean {
   if (!machine) return false;

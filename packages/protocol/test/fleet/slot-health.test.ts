@@ -9,6 +9,7 @@ import {
   slotHealthHasFailure,
   slotHealthIsCold,
 } from '../../src/fleet/slot-health.js';
+import { BLIND_TRIAL_REPO_BLOCKER_PREFIX } from '../../src/slots/tracking-branch.js';
 
 function health(overrides: Partial<SlotHealth> = {}): SlotHealth {
   return { ssh: 'OK', device: 'sim:OK', devserver: 'OK', cdp: '-', fixtures: '-', ...overrides };
@@ -107,4 +108,32 @@ test('slotHasFleetIssue skips cold and busy slots and flags undispatchable warm 
     slotHasFleetIssue(makeSlot({ lifecycle: 'busy', health: health({ device: 'emu:FAIL' }) })),
     true,
   );
+});
+
+test('a disabled slot is never a Fleet issue unless it is a ghost', () => {
+  const errors: Partial<SlotStatus> = {
+    repoBlocker: 'Storage unavailable: /Volumes/ext is not mounted',
+    configError: 'bad json',
+    workspaceError: 'missing',
+    health: health({ ssh: 'FAIL', device: 'sim:FAIL' }),
+  };
+  assert.equal(slotHasFleetIssue(makeSlot(errors)), true, 'enabled');
+  for (const off of [{ lifecycle: 'disabled' as const }, { enabled: false }]) {
+    const label = JSON.stringify(off);
+    assert.equal(slotHasFleetIssue(makeSlot({ ...errors, ...off })), false, label);
+    assert.equal(slotHasFleetIssue(makeSlot({ ...off, missingFromPool: true })), true, label);
+  }
+});
+
+test('blind-trial isolation is healthy only while the slot is busy and otherwise sound', () => {
+  const repoBlocker = `${BLIND_TRIAL_REPO_BLOCKER_PREFIX}run-1`;
+  const trial = (over: Partial<SlotStatus>) =>
+    slotHasFleetIssue(makeSlot({ lifecycle: 'busy', health: health(), repoBlocker, ...over }));
+  assert.equal(trial({}), false, 'busy');
+  assert.equal(trial({ lifecycle: 'held' }), true, 'held');
+  assert.equal(trial({ lifecycle: 'ready', dispatchable: true }), true, 'ready');
+  assert.equal(trial({ health: health({ cdp: 'FAIL' }) }), true, 'busy with a FAIL probe');
+  assert.equal(trial({ configError: 'bad json' }), true, 'busy with a config error');
+  assert.equal(trial({ workspaceError: 'missing' }), true, 'busy with a workspace error');
+  assert.equal(trial({ repoBlocker: 'Dirty worktree' }), true, 'busy with a real blocker');
 });

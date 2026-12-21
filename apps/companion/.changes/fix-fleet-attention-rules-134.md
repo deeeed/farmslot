@@ -1,0 +1,1 @@
+- Fleet no longer counts every slot of a machine that is unhealthy or low on disk as an issue; the alert stays on the machine header. Disabled slots and busy slots running a blind trial are no longer issues either.

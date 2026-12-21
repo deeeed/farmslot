@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type { MachineHealth, RunListRow, SlotStatus } from '@farmslot/protocol';
-
 import {
-  filterFleetSlots,
-  fleetSlotHasIssue,
-  isFleetSlotDisabled,
-  summarizeFleetCounts,
-} from './fleet-filter-model';
+  BLIND_TRIAL_REPO_BLOCKER_PREFIX,
+  isFleetMachineUnhealthy,
+  type MachineHealth,
+  type RunListRow,
+  slotHasFleetIssue,
+  type SlotStatus,
+} from '@farmslot/protocol';
+
+import { filterFleetSlots, isFleetSlotDisabled, summarizeFleetCounts } from './fleet-filter-model';
 
 function makeSlot(overrides: Partial<SlotStatus>): SlotStatus {
   return {
@@ -33,15 +35,6 @@ function makeSlot(overrides: Partial<SlotStatus>): SlotStatus {
     deviceName: null,
     taskPhase: null,
     taskStepProgress: null,
-    ...overrides,
-  };
-}
-
-function makeMachine(overrides: Partial<MachineHealth>): MachineHealth {
-  return {
-    machine: 'node-a',
-    online: true,
-    headroom: 'green',
     ...overrides,
   };
 }
@@ -73,25 +66,21 @@ test('summarizeFleetCounts computes active total, busy, ready, issues, and disab
     makeSlot({ slot: 'busy-1', lifecycle: 'busy' }),
     makeSlot({ slot: 'ready-1', lifecycle: 'ready' }),
     makeSlot({ slot: 'issue-1', lifecycle: 'ready', repoBlocker: 'Dirty worktree' }),
-    makeSlot({ slot: 'issue-host', machine: 'node-bad', lifecycle: 'ready' }),
+    makeSlot({ slot: 'ready-2', lifecycle: 'ready' }),
     makeSlot({ slot: 'disabled-1', lifecycle: 'disabled', enabled: false }),
   ];
-  const machines = [
-    makeMachine({ machine: 'node-a', online: true, headroom: 'green' }),
-    makeMachine({ machine: 'node-bad', online: false, headroom: 'red' }),
-  ];
 
-  const counts = summarizeFleetCounts(slots, machines);
+  const counts = summarizeFleetCounts(slots);
   assert.deepEqual(counts, {
     total: 4,
     busy: 1,
     ready: 3,
-    issues: 2,
+    issues: 1,
     disabled: 1,
   });
   assert.equal(isFleetSlotDisabled(slots[4]!), true);
-  assert.equal(fleetSlotHasIssue(slots[2]!), true);
-  assert.equal(fleetSlotHasIssue(slots[1]!), false);
+  assert.equal(slotHasFleetIssue(slots[2]!), true);
+  assert.equal(slotHasFleetIssue(slots[1]!), false);
 });
 
 test('cold ready slots are not issues; FAIL probes, blockers, and non-cold blocks still are', () => {
@@ -130,39 +119,50 @@ test('cold ready slots are not issues; FAIL probes, blockers, and non-cold block
     ['not dispatchable while warm', { health: health({}) }],
   ];
   for (const slot of [coldSim, coldEmu, coldDevserver]) {
-    assert.equal(fleetSlotHasIssue(slot), false, slot.slot);
+    assert.equal(slotHasFleetIssue(slot), false, slot.slot);
   }
   for (const [label, overrides] of failing) {
     const slot = makeSlot({ slot: label, dispatchable: false, ...overrides });
-    assert.equal(fleetSlotHasIssue(slot), true, label);
+    assert.equal(slotHasFleetIssue(slot), true, label);
   }
   // A busy slot is never flagged for being undispatchable, so only its probes can flag it.
   for (const device of ['sim:FAIL', 'emu:FAIL']) {
     const busy = makeSlot({ slot: device, lifecycle: 'busy', health: health({ device }) });
-    assert.equal(fleetSlotHasIssue(busy), true, `busy ${device}`);
+    assert.equal(slotHasFleetIssue(busy), true, `busy ${device}`);
   }
   const busyDevserver = makeSlot({ lifecycle: 'busy', health: health({ devserver: 'FAIL' }) });
-  assert.equal(fleetSlotHasIssue(busyDevserver), true, 'busy devserver fail');
-  assert.equal(fleetSlotHasIssue(makeSlot({ lifecycle: 'busy', health: health(cold) })), false);
-  // A cold slot on an unhealthy host is still an issue: the host is.
-  const sickHost: SlotStatus = { ...coldSim, slot: 'cold-sick-host', machine: 'node-bad' };
-  const machines = [makeMachine({ machine: 'node-bad', online: false })];
-  assert.deepEqual(summarizeFleetCounts([coldSim, coldEmu, coldDevserver, sickHost], machines), {
-    total: 4,
-    busy: 0,
-    ready: 4,
-    issues: 1,
-    disabled: 0,
-  });
-  const issues = filterFleetSlots([coldSim, coldEmu, coldDevserver, sickHost], {
-    query: '',
-    statusFilter: 'issues',
-    machines,
-  });
+  assert.equal(slotHasFleetIssue(busyDevserver), true, 'busy devserver fail');
+  assert.equal(slotHasFleetIssue(makeSlot({ lifecycle: 'busy', health: health(cold) })), false);
+  assert.equal(summarizeFleetCounts([coldSim, coldEmu, coldDevserver]).issues, 0);
+});
+
+test('issues skip disabled slots, running blind trials, and slots on an unhealthy host', () => {
+  const repoBlocker = `${BLIND_TRIAL_REPO_BLOCKER_PREFIX}run-1`;
+  const slots = [
+    makeSlot({
+      slot: 'unmounted',
+      lifecycle: 'disabled',
+      enabled: false,
+      repoBlocker: 'Storage unavailable: /Volumes/ext is not mounted',
+    }),
+    makeSlot({ slot: 'trial', lifecycle: 'busy', repoBlocker }),
+    makeSlot({ slot: 'trial-held', lifecycle: 'held', repoBlocker }),
+    makeSlot({ slot: 'trial-ready', repoBlocker }),
+    makeSlot({ slot: 'low-disk-host', machine: 'node-low' }),
+  ];
+  const lowDisk: MachineHealth = { machine: 'node-low', online: true, headroom: 'yellow' };
+  assert.equal(isFleetMachineUnhealthy(lowDisk), true, 'the host header still shows the alert');
+
+  // Passing the hosts again must not bring their alerts back onto the slots.
+  const counts = Reflect.apply(summarizeFleetCounts, undefined, [slots, [lowDisk]]);
+  assert.equal(counts.issues, 2);
+  const options = { query: '', statusFilter: 'issues' as const, machines: [lowDisk] };
+  const issues = filterFleetSlots(slots, options);
   assert.deepEqual(
     issues.visibleSlots.map((slot) => slot.slot),
-    ['cold-sick-host'],
+    ['trial-held', 'trial-ready'],
   );
+  assert.deepEqual(issues.disabledSlots, []);
 });
 
 test('filterFleetSlots collapses disabled slots by default and reveals them on toggle or query', () => {

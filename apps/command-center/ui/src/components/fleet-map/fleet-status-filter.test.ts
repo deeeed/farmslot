@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { DISK_GB, type MachineHealth, type SlotStatus } from '@farmslot/protocol';
+import {
+  BLIND_TRIAL_REPO_BLOCKER_PREFIX,
+  DISK_GB,
+  isFleetMachineUnhealthy,
+  type MachineHealth,
+  type SlotStatus,
+} from '@farmslot/protocol';
 
 import { litText } from '../../testing/lit-text.js';
 
@@ -85,7 +91,7 @@ test('computeFleetStatusCounts and matchesFleetStatusFilter categorize ready, ac
   assert.equal(matchesFleetStatusFilter(decisionWaiting, 'attention', 1), true);
 });
 
-test('Attention skips cold OFF slots and flags FAIL probes, ghosts, and unhealthy hosts like Companion', () => {
+test('Attention skips cold OFF slots and flags FAIL probes and ghosts like Companion', () => {
   const health = (over: Partial<SlotStatus['health']>): SlotStatus['health'] => ({
     ssh: 'OK',
     device: 'sim:OK',
@@ -120,23 +126,40 @@ test('Attention skips cold OFF slots and flags FAIL probes, ghosts, and unhealth
     );
   }
 
-  const sickHost: MachineHealth = { machine: 'local', online: false, headroom: 'red' };
-  assert.equal(matchesFleetStatusFilter(cold[0]!, 'attention', 0, sickHost), true);
-  assert.equal(
-    computeFleetStatusCounts(cold, undefined, new Map([['local', sickHost]])).attention,
-    2,
-  );
   assert.equal(computeFleetStatusCounts(cold).attention, 0);
 
   // Ready but undispatchable while warm: something other than coldness blocks it.
   const blocked = slot({ slot: 'blocked', dispatchable: false, health: health({}) });
   assert.equal(matchesFleetStatusFilter(blocked, 'attention'), true);
+});
 
-  // A disk alert alone flags the host even with green headroom.
+test('Attention skips disabled slots, running blind trials, and slots on an unhealthy host', () => {
+  const attention = (over: Partial<SlotStatus>, decisions = 0) =>
+    matchesFleetStatusFilter(slot(over), 'attention', decisions);
+  const storage = 'Storage unavailable: /Volumes/ext is not mounted';
+  const prHealth = { pr: 7, conflict: true, ciFailed: 1 } as SlotStatus['prHealth'];
+
+  for (const off of [{ lifecycle: 'disabled' as const }, { enabled: false }]) {
+    const label = JSON.stringify(off);
+    assert.equal(attention({ ...off, repoBlocker: storage }), false, label);
+    assert.equal(attention({ ...off, prHealth }), false, `${label} with PR trouble`);
+    assert.equal(attention({ ...off, missingFromPool: true }), true, `${label} ghost`);
+    assert.equal(attention({ ...off, repoBlocker: storage }, 1), true, `${label} decision`);
+  }
+  assert.equal(attention({ lifecycle: 'held', enabled: false }), false, 'held but disabled');
+
+  const repoBlocker = `${BLIND_TRIAL_REPO_BLOCKER_PREFIX}run-1`;
+  assert.equal(attention({ lifecycle: 'busy', repoBlocker }), false, 'running trial');
+  assert.equal(attention({ lifecycle: 'held', repoBlocker }), true, 'held leftover');
+  assert.equal(attention({ lifecycle: 'ready', repoBlocker }), true, 'ready leftover');
+  assert.equal(attention({ lifecycle: 'busy', repoBlocker: 'Dirty worktree' }), true);
+  assert.equal(attention({ prHealth }), true, 'enabled slot with PR trouble');
+
+  // The host header carries the disk alert; the host's slots stay out of Attention.
   const lowDisk: MachineHealth = {
     machine: 'local',
     online: true,
-    headroom: 'green',
+    headroom: 'yellow',
     system: {
       cpuPercent: 10,
       memoryPercent: 10,
@@ -150,7 +173,15 @@ test('Attention skips cold OFF slots and flags FAIL probes, ghosts, and unhealth
       diskTotalBytes: 200 * DISK_GB,
     },
   };
-  assert.equal(matchesFleetStatusFilter(cold[0]!, 'attention', 0, lowDisk), true);
+  assert.equal(isFleetMachineUnhealthy(lowDisk), true);
+  const onLowDisk = [slot({ machine: lowDisk.machine })];
+  // Passing the host again must not bring its alert back onto the slot.
+  const counts = Reflect.apply(computeFleetStatusCounts, undefined, [
+    onLowDisk,
+    undefined,
+    new Map([[lowDisk.machine, lowDisk]]),
+  ]);
+  assert.equal(counts.attention, 0);
 });
 
 test('matchesFleetSearch matches slot id, project, machine, branch, taskId, and manual reservation metadata', () => {
