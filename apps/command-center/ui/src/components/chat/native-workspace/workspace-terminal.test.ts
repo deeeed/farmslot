@@ -28,6 +28,7 @@ let elsewhere: TmuxWorkerSummary[] = [];
 let localSlots = [{ machine: 'host', health: { ssh: 'LOCAL' } }];
 let queries = 0;
 const retried: string[] = [];
+const asked: Record<string, string | undefined> = {};
 class FixtureQuery {
   /** The element makes its reads in this order. */
   private readonly name = ['links', 'machine', 'farm'][queries++ % 3]!;
@@ -35,15 +36,18 @@ class FixtureQuery {
   get state() {
     const data = {
       links: { detail: { tmuxLinks: links } },
-      machine: { workers, nodes: [] },
+      machine: { workers, nodes: [{ nodeId: 'host', ok: true }] },
+      // As the gateway answers: a machine that is not connected has no row at all.
       farm: {
         workers: elsewhere,
-        nodes: [{ nodeId: 'mini', ok: false, error: 'mini is offline' }],
+        nodes: elsewhere.map(({ ref }) => ({ nodeId: ref.nodeId, ok: true })),
       },
     }[this.name];
     return { status: 'ready', data };
   }
-  setQuery() {}
+  setQuery(query?: unknown) {
+    asked[this.name] = JSON.stringify(query);
+  }
   async retry() {
     retried.push(this.name);
   }
@@ -199,6 +203,7 @@ test('a started terminal that cannot be linked is named, so it can be attached',
   };
   const view = mount();
   await press(view, 'workspace-terminal-start');
+  assert.equal(Reflect.get(view, 'started').size, 0, 'nothing is left waiting');
   assert.match(
     litText(view.render()),
     /Started cc-terminal-1:0\.0, but could not link it: offline\. Use Attach existing/,
@@ -299,8 +304,13 @@ test('an unreachable machine explains its own link and leaves the chat machine w
   links = [link(far), link(here)];
   const view = mount();
   assert.match(String(litBinding(view.render(), '.workerRefJson=')), /"dev"/);
+  // The machine is read by name, which fails as a whole; the others come from the farm read.
+  Reflect.get(view, 'updated').call(view);
+  assert.match(asked.machine ?? '', /"machines":\["host"\]/);
+  assert.match(asked.farm ?? '', /tmux\.worker\.list/);
+  assert.doesNotMatch(asked.farm ?? '', /"machines"/);
   view.activeKey = sessionTmuxLinkKey(links[0]!);
-  assert.match(litText(view.render()), /mini is offline/);
+  assert.match(litText(view.render()), /mini is not reporting its tmux panes/);
   elsewhere = [far];
   assert.match(String(litBinding(view.render(), '.workerRefJson=')), /"far"/);
 });

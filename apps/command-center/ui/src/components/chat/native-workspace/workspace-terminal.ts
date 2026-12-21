@@ -151,6 +151,7 @@ export class WorkspaceTerminal extends LitElement {
         )
       )
         this.started.delete(key);
+    if (!this.started.size) clearTimeout(this.startedTimer);
   }
 
   protected updated() {
@@ -252,6 +253,7 @@ export class WorkspaceTerminal extends LitElement {
       try {
         key = await this.link(worker, 'shell');
       } catch (error) {
+        this.forgetStarted();
         throw new Error(
           `Started ${tmuxPaneTarget(worker)}, but could not link it: ${(error as Error).message}. Use Attach existing to add it.`,
           { cause: error },
@@ -447,10 +449,12 @@ export class WorkspaceTerminal extends LitElement {
     const { state: read } = this.activeLink ? this.inventoryOf(this.activeLink) : this.inventory;
     if (started) return 'Opening the new terminal…';
     if (!read.data) return read.error?.message ?? 'Reading tmux panes…';
-    const node = read.data.nodes.find(({ nodeId }) => nodeId === this.activeLink?.executionNodeId);
-    return node && !node.ok
-      ? (node.error ?? `${node.nodeId} does not answer.`)
-      : 'This pane is not running. Unlink it, or start a new terminal.';
+    // The farm read leaves out a machine that is not connected; its panes may well still run.
+    const machine = this.activeLink?.executionNodeId;
+    const node = read.data.nodes.find(({ nodeId }) => nodeId === machine);
+    if (read.error || !node?.ok)
+      return read.error?.message ?? node?.error ?? `${machine} is not reporting its tmux panes.`;
+    return 'This pane is not running. Unlink it, or start a new terminal.';
   }
 
   private renderEmpty() {

@@ -138,13 +138,19 @@ async function pairedChat(ctx) {
   assert(!sessions().includes(session));
   assert(sessions().includes('agent-pane'), 'only the confirmed session ended');
 
-  // A shell that exits by itself leaves its link, which says so; Refresh keeps saying it.
+  // A shell that exits by itself leaves its link, which says so; Refresh asks the machine again.
   await click(byId('workspace-terminal-start'));
   const brief = await reach((s) => s.phase === 'live' && s.links.length === 1, 'second terminal');
   tmux('send-keys', '-t', brief.target, 'exit', 'Enter');
   await reach((s) => s.panel.includes('This pane is not running'), 'exited pane');
+  const reads = [];
+  await page.session.call('Network.enable');
+  const stopReads = page.session.on('Network.webSocketFrameSent', ({ response }) => {
+    if (response.payloadData.includes('tmux.worker.list')) reads.push(response.payloadData);
+  });
   await click(byId('workspace-refresh'));
-  await reach((s) => s.panel.includes('This pane is not running'), 'still not running');
+  await until(() => reads.length, 'Refresh reads the tmux panes', 5_000);
+  stopReads();
   await shot('6b-exited');
   await click(byId('workspace-terminal-unlink'));
   await reach((s) => s.empty, 'exited pane unlinked');
