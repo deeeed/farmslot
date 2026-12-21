@@ -1,4 +1,5 @@
 import { html, nothing } from 'lit';
+import { AsyncDirective, directive } from 'lit/async-directive.js';
 
 import {
   buildSessionControlPlaneView,
@@ -8,7 +9,9 @@ import {
   type SessionTreeNode,
 } from '@farmslot/protocol';
 
+import { gateway } from '../../gateway-client.js';
 import { colors } from '../../styles/theme-tokens.js';
+import { formatElapsedCompact } from '../plan/execution-plan-model.js';
 
 // ADR-079 section 4: child-lane badge and expand toggle on pinned sessions.
 export type Lane = SessionTreeNode<NativeSessionInfo>;
@@ -17,6 +20,13 @@ const treeCache = new WeakMap<ReadonlyMap<string, NativeSessionInfo>, Map<string
 /** Sidebar-only disclosure state; a reload starts collapsed. */
 const expandedPins = new Set<string>();
 const closedLanesShown = new Set<string>();
+
+/** Lane states that show a live elapsed time, as the session rollup counts them running. */
+const TIMED_STATES: ReadonlySet<NativeSessionInfo['state']> = new Set(['starting', 'running']);
+const LANE_CLOCK_MS = 30_000;
+const mountedTimers = new Set<LaneElapsed>();
+let laneClock: ReturnType<typeof setInterval> | undefined;
+let stopConnectionWatch: (() => void) | undefined;
 
 const STATUS_DOT: Readonly<Record<SessionRollupStatus, string>> = {
   attention: `background:${colors.statusWarn}`,
@@ -65,6 +75,71 @@ function toggleClosedLanes(key: string): void {
   if (!closedLanesShown.delete(key)) closedLanesShown.add(key);
 }
 
+/**
+ * One 30s clock for every mounted elapsed label. It runs only while a label is mounted and the
+ * gateway is connected, and catches the labels up when the connection comes back.
+ */
+function syncLaneClock(): void {
+  const run = mountedTimers.size > 0 && gateway.connectionState === 'connected';
+  if (run && !laneClock) {
+    laneClock = setInterval(() => mountedTimers.forEach((timer) => timer.tick()), LANE_CLOCK_MS);
+  } else if (!run && laneClock) {
+    clearInterval(laneClock);
+    laneClock = undefined;
+  }
+  if (mountedTimers.size && !stopConnectionWatch) {
+    stopConnectionWatch = gateway.onConnectionChange((state) => {
+      const resumed = state === 'connected' && !laneClock;
+      syncLaneClock();
+      if (resumed) mountedTimers.forEach((timer) => timer.tick());
+    });
+  } else if (!mountedTimers.size && stopConnectionWatch) {
+    stopConnectionWatch();
+    stopConnectionWatch = undefined;
+  }
+}
+
+/** `running · 26m`: a lane's state and how long since `startMs`. */
+export function laneElapsedText(state: string, startMs: number, now = Date.now()): string {
+  return `${state} · ${formatElapsedCompact(now - startMs)}`;
+}
+
+/**
+ * An active lane's `state · elapsed` label. It redraws itself on the shared clock, so the memoized
+ * pin card never re-renders for time alone, and leaves the clock once Lit removes it: the pin
+ * folds, the lane stops running, or the shell unmounts.
+ */
+export class LaneElapsed extends AsyncDirective {
+  private state = '';
+  private startMs = 0;
+
+  render(state: string, startMs: number): string {
+    this.state = state;
+    this.startMs = startMs;
+    if (this.isConnected && !mountedTimers.has(this)) {
+      mountedTimers.add(this);
+      syncLaneClock();
+    }
+    return laneElapsedText(state, startMs);
+  }
+
+  tick(): void {
+    this.setValue(laneElapsedText(this.state, this.startMs));
+  }
+
+  protected override disconnected(): void {
+    mountedTimers.delete(this);
+    syncLaneClock();
+  }
+
+  protected override reconnected(): void {
+    mountedTimers.add(this);
+    syncLaneClock();
+    this.tick();
+  }
+}
+const laneElapsed = directive(LaneElapsed);
+
 /** Lanes by what they or anything beneath them is doing; the tree's name order breaks ties. */
 function lanesByStatus(lanes: readonly Lane[]): Record<SessionRollupStatus, Lane[]> {
   const groups: Record<SessionRollupStatus, Lane[]> = {
@@ -81,23 +156,51 @@ function laneHref(session: NativeSessionInfo): string {
   return `#native?sessionId=${encodeURIComponent(session.id)}&executionNodeId=${encodeURIComponent(session.executionNodeId)}`;
 }
 
-function renderLane(lane: Lane) {
+/** When an active lane's turn, else its session, started; absent if missing, invalid or ahead. */
+function laneStart(session: NativeSessionInfo, now: number) {
+  if (!TIMED_STATES.has(session.state)) return undefined;
+  const at = session.turnStartedAt ?? session.startedAt;
+  const ms = Date.parse(at ?? '');
+  if (!Number.isFinite(ms) || ms > now) return undefined;
+  return { ms, what: session.turnStartedAt ? 'Turn' : 'Session' };
+}
+
+/** Row tooltip: name, state with its error, and when an active lane started. */
+function laneTitle(
+  label: string,
+  session: NativeSessionInfo,
+  start?: { ms: number; what: string },
+) {
+  return [
+    label,
+    session.error ? `${session.state}: ${session.error}` : session.state,
+    start ? `${start.what} started ${new Date(start.ms).toLocaleString()}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+function renderLane(lane: Lane, now: number) {
   const { status, attention } = lane.rollup;
+  const label =
+    lane.session.hierarchy?.laneLabel || lane.session.name || lane.session.id.slice(0, 8);
+  const start = laneStart(lane.session, now);
   return html`<a
     class="fa-pinned-lane"
     style=${`display:flex;align-items:center;gap:6px;min-width:0;text-decoration:none;color:${attention ? colors.statusWarn : colors.textSecondary}`}
     href=${laneHref(lane.session)}
     data-pinned-lane=${lane.key}
     data-lane-status=${status}
+    title=${laneTitle(label, lane.session, start)}
     ><span
       aria-hidden="true"
       style=${`flex:none;box-sizing:border-box;width:7px;height:7px;border-radius:50%;${STATUS_DOT[status]}`}
     ></span
     ><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"
-      >${lane.session.hierarchy?.laneLabel ||
-      lane.session.name ||
-      lane.session.id.slice(0, 8)}</span
-    ><span style="flex:none">${lane.session.state}</span></a
+      >${label}</span
+    ><span style="flex:none"
+      >${start ? laneElapsed(lane.session.state, start.ms) : lane.session.state}</span
+    ></a
   >`;
 }
 
@@ -109,6 +212,8 @@ export function renderPinnedChildLanes(key: string, lanes: readonly Lane[], onTo
   const closed = groups.closed;
   const active = groups.attention.length + groups.running.length;
   const attention = lanes.reduce((sum, lane) => sum + lane.rollup.attention, 0);
+  const now = Date.now();
+  const row = (lane: Lane) => renderLane(lane, now);
   const onClick = (toggle: (key: string) => void) => (event: Event) => {
     event.preventDefault();
     event.stopPropagation();
@@ -133,7 +238,7 @@ export function renderPinnedChildLanes(key: string, lanes: readonly Lane[], onTo
           data-testid="pinned-child-lanes"
           style="display:grid;grid-template-columns:minmax(0,1fr);gap:2px;padding:2px 0 2px 14px;font-size:11px"
         >
-          ${[...groups.attention, ...groups.running, ...groups.idle].map(renderLane)}
+          ${[...groups.attention, ...groups.running, ...groups.idle].map(row)}
           ${closed.length
             ? html`<button
                   type="button"
@@ -144,7 +249,7 @@ export function renderPinnedChildLanes(key: string, lanes: readonly Lane[], onTo
                 >
                   ${disclosure === 'all' ? 'Hide' : `+${closed.length}`} closed
                 </button>
-                ${disclosure === 'all' ? closed.map(renderLane) : nothing}`
+                ${disclosure === 'all' ? closed.map(row) : nothing}`
             : nothing}
         </div>`
       : nothing}`;
