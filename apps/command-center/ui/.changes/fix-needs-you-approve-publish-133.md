@@ -1,0 +1,1 @@
+- Approve Publish on a Needs You card now works. It approves the exact package shown on the card, and is refused if the package changed since. Review and output-review answers from the card are also tied to the version you saw.
