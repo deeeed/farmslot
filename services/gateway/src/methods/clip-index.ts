@@ -23,8 +23,10 @@ export function atomicWriteFile(filePath: string, data: string | Buffer): void {
   } catch (err) {
     try {
       unlinkSync(tmpPath);
-    } catch {
-      // Ignore cleanup failures after a failed write.
+    } catch (cleanup) {
+      // The failed write is thrown below; a leftover temporary file costs disk and nothing else.
+      if ((cleanup as NodeJS.ErrnoException).code !== 'ENOENT')
+        console.warn(`[drop] failed to remove ${tmpPath}: ${(cleanup as Error).message}`);
     }
     throw err;
   }
