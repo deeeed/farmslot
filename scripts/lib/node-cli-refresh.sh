@@ -643,9 +643,15 @@ if ! FARMSLOT_GATEWAY_RECONNECT_MS=0 farmslot rpc gateway.status < /dev/null > /
       try { parsed = JSON.parse(input); } catch { return; }
       const place = (u) =>
         `${u.protocol}${u.port || (u.protocol === "wss:" ? "443" : "80")}${u.pathname.replace(/\/+$/u, "")}${u.search}`;
+      // As the CLI routes GW_URL: scheme, host, effective port, exact path and query; the
+      // active profile wins a tie.
+      const exactKey = (u) =>
+        `${u.protocol}//${u.hostname}:${u.port || (u.protocol === "wss:" ? "443" : "80")}${u.pathname}${u.search}`;
       const target = new URL(process.env.GW_URL);
-      const listed = ((parsed.data ?? parsed).gateways ?? []).filter((p) => URL.canParse(p.url));
-      const exact = listed.find((p) => { const u = new URL(p.url); return u.hostname === target.hostname && place(u) === place(target); });
+      const listed = ((parsed.data ?? parsed).gateways ?? [])
+        .filter((p) => URL.canParse(p.url))
+        .sort((a, b) => Number(Boolean(b.active)) - Number(Boolean(a.active)));
+      const exact = listed.find((p) => exactKey(new URL(p.url)) === exactKey(target));
       if (exact) return console.log(`exact\t${exact.name}`);
       for (const p of listed) {
         const u = new URL(p.url);
@@ -661,19 +667,25 @@ if ! FARMSLOT_GATEWAY_RECONNECT_MS=0 farmslot rpc gateway.status < /dev/null > /
     FARMSLOT_GATEWAY_RECONNECT_MS=0 farmslot --gateway "$name" rpc gateway.status < /dev/null > /dev/null 2>&1 || continue
     echo "[deploy] ERROR: farmslot rpc gateway.status failed against $GW_URL, which no stored profile names" >&2
     echo "  profile '$name' answers gateway.status on the same port at host $alias_host" >&2
-    echo "  fix: if it is the same gateway, redeploy the node to dial that host:" >&2
-    printf '    %sbash scripts/deploy-node.sh %q %q%s\n' "$redeploy_prefix" "$machine" "$alias_host" "$redeploy_flags" >&2
-    echo "  or store a profile for $GW_URL:" >&2
+    # deploy-node.sh [gateway-ip] dials ws://; a wss:// gateway keeps its URL and gets a profile.
+    if [ "${GW_URL%%://*}" = ws ]; then
+      echo "  fix: if it is the same gateway, redeploy the node to dial that host:" >&2
+      printf '    %sbash scripts/deploy-node.sh %q %q%s\n' "$redeploy_prefix" "$machine" "$alias_host" "$redeploy_flags" >&2
+      echo "  or store a profile for $GW_URL:" >&2
+    else
+      echo "  fix: if it is the same gateway, store a profile for $GW_URL:" >&2
+    fi
     profile_fix
     exit 1
   done <<< "$profiles"
   # Nothing listening on the gateway's port (the instance's gateway is down) is
   # not a CLI fault: the checks above passed, so warn and let the deploy finish.
-  # Node runs the CLI, so it is on this PATH; GW_URL always carries the port
-  # (NODE_GATEWAY_URL); exit 2 means no TCP connection.
+  # Node runs the CLI, so it is on this PATH; a URL without a port dials the
+  # scheme's default one; exit 2 means no TCP connection.
   GW_URL="$GW_URL" node -e '
     const url = new URL(process.env.GW_URL);
-    const socket = require("node:net").connect({ host: url.hostname, port: Number(url.port) });
+    const port = Number(url.port || (url.protocol === "wss:" ? 443 : 80));
+    const socket = require("node:net").connect({ host: url.hostname.replace(/^\[|\]$/gu, ""), port });
     const unreachable = () => process.exit(2);
     socket.setTimeout(5000, unreachable);
     socket.on("error", unreachable);

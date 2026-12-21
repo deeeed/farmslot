@@ -1328,6 +1328,30 @@ test('a remote update keeps the effective systemd token: the last assignment win
   assert.doesNotMatch(output, /fixture-rotated-out|fixture-current-token/);
 });
 
+test('a remote update reads the token systemd uses, whatever valid assignment form sets it', (t) => {
+  const fixture = cliFixture(t);
+  fixture.write(
+    'home/.config/systemd/user/farmslot-node.service',
+    [
+      '[Service]',
+      'Environment="FARMSLOT_NODE_TOKEN=fixture-rotated-out"',
+      'Environment = FARMSLOT_NODE_TOKEN=fixture-also-out',
+      "Environment='FARMSLOT_NODE_TOKEN=fixture%%current' OTHER=1",
+      '',
+    ].join('\n'),
+  );
+  const output = fixture.deploy({ nodeTokenFile: false });
+  // Written back with its literal % escaped, so systemd reads the same token again.
+  assert.equal(unitToken(fixture), 'fixture%%current');
+  assert.doesNotMatch(output, /fixture-rotated-out|fixture-also-out|fixture%%?current/);
+  const reread = sourceNodeToken('service_definition_node_token', {
+    REMOTE_OS: 'Linux',
+    REMOTE_HOME: fixture.home,
+    UNIT_NAME: 'farmslot-node',
+  });
+  assert.equal(reread.trimEnd(), 'fixture%current');
+});
+
 test('a remote update refuses a blank token in the existing service definition', (t) => {
   const fixture = cliFixture(t);
   fixture.write(
@@ -1928,6 +1952,23 @@ test('the installed gateway URL is read as systemd reads it: the last assignment
   assert.equal(unitGatewayUrl(fixture), 'ws://macpro.tail73dab7.ts.net:7777');
 });
 
+test('the installed gateway URL is read through spaced and single-quoted assignments', (t) => {
+  const fixture = cliFixture(t);
+  fixture.write(
+    'home/.config/systemd/user/farmslot-node.service',
+    [
+      '[Service]',
+      'Environment=GATEWAY_URL=ws://old.example:7777',
+      "Environment='GATEWAY_URL=ws://mid.example:7777'",
+      'Environment = GATEWAY_URL=ws://macpro.tail73dab7.ts.net:7777',
+      'Environment="FARMSLOT_NODE_TOKEN=fixture-kept-token"',
+      '',
+    ].join('\n'),
+  );
+  fixture.deploy({ nodeTokenFile: false, gatewayIp: '', env: { GATEWAY_PORT: '7777' } });
+  assert.equal(unitGatewayUrl(fixture), 'ws://macpro.tail73dab7.ts.net:7777');
+});
+
 test('an explicit [gateway-ip] replaces the installed gateway URL', (t) => {
   const fixture = cliFixture(t);
   seedUnit(fixture, 'ws://macpro.tail73dab7.ts.net:7777');
@@ -1971,7 +2012,7 @@ for (const [installed, why] of [
     assert.equal(unitGatewayUrl(fixture), installed, 'the service definition is untouched');
   });
 
-const seedProfiles = (fixture, port, { answers, exact = false }) => {
+const seedProfiles = (fixture, port, { answers, exact = false, scheme = 'ws' }) => {
   fixture.write('home/gw-url-unmatched', '');
   if (answers) fixture.write('home/gateway-alias-answers', '');
   fixture.write(
@@ -1979,8 +2020,15 @@ const seedProfiles = (fixture, port, { answers, exact = false }) => {
     JSON.stringify({
       active: 'fixture-gw',
       gateways: [
-        ...(exact ? [{ name: 'exact-gw', url: `ws://127.0.0.1:${port}`, loggedIn: true }] : []),
-        { name: 'fixture-gw', url: `ws://localhost:${port}`, loggedIn: true },
+        ...(exact
+          ? [
+              // Not GW_URL's exact path, as the CLI compares it.
+              { name: 'other-path', url: `ws://127.0.0.1:${port}//`, loggedIn: true },
+              { name: 'inactive-dup', url: `ws://127.0.0.1:${port}`, loggedIn: true },
+              { name: 'exact-gw', url: `ws://127.0.0.1:${port}/`, loggedIn: true, active: true },
+            ]
+          : []),
+        { name: 'fixture-gw', url: `${scheme}://localhost:${port}`, loggedIn: true },
         { name: 'other-port', url: `ws://localhost:${Number(port) + 1}`, loggedIn: true },
         { name: 'logged-out', url: `ws://127.0.0.2:${port}`, loggedIn: false },
       ],
@@ -2056,6 +2104,35 @@ test('the worker verify keeps the generic fix when no alias profile answers', as
         /answers gateway\.status|deploy-node\.sh fixture-machine localhost/,
       );
       assert.match(stderr, /fix: store a service gateway profile for that URL in /);
+      return true;
+    },
+  );
+});
+
+test('the worker verify never suggests a ws:// redeploy for a wss:// gateway', async (t) => {
+  const fixture = cliFixture(t);
+  const port = await loopbackPort(t, { listening: true });
+  seedUnit(fixture, `wss://127.0.0.1:${port}`);
+  seedProfiles(fixture, port, { answers: true, scheme: 'wss' });
+  assert.throws(
+    () => fixture.deploy({ nodeTokenFile: false, gatewayIp: '', env: { GATEWAY_PORT: port } }),
+    (error) => {
+      const stderr = String(error.stderr);
+      assert.match(
+        stderr,
+        /profile 'fixture-gw' answers gateway\.status on the same port at host localhost$/m,
+      );
+      assert.doesNotMatch(stderr, /bash scripts\/deploy-node\.sh/);
+      assert.match(
+        stderr,
+        new RegExp(
+          `fix: if it is the same gateway, store a profile for wss://127\\.0\\.0\\.1:${port}:`,
+        ),
+      );
+      assert.match(
+        stderr,
+        new RegExp(`farmslot gateway add <name> wss://127\\.0\\.0\\.1:${port} &&`),
+      );
       return true;
     },
   );

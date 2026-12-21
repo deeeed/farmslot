@@ -643,7 +643,7 @@ launchd_auth_env_xml() {
 systemd_auth_env_lines() {
   if [[ -n "$DEPLOYED_NODE_TOKEN" ]]; then
     printf 'Environment="FARMSLOT_NODE_TOKEN=%s"
-' "$(printf '%s' "$DEPLOYED_NODE_TOKEN" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+' "$(printf '%s' "$DEPLOYED_NODE_TOKEN" | sed 's/\\/\\\\/g; s/"/\\"/g; s/%/%%/g')"
   fi
 }
 

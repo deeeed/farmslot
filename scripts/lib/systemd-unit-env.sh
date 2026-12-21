@@ -1,8 +1,8 @@
 # Sourced by deploy-node.sh and its libs, never run on its own. Needs the deploy's `run`.
 
 # Parses a systemd unit on the execution node and prints only the effective value of one
-# [Service] Environment= key (last assignment wins, an empty Environment= resets, quoting,
-# backslash escapes, continuations and %% handled as systemd does). Nothing else in the
+# [Service] Environment= key (last assignment wins, an empty Environment= resets; spacing
+# around =, single or double quoting, backslash escapes, continuations and %% as systemd reads them). Nothing else in the
 # unit crosses SSH or argv. A missing unit prints nothing; an unreadable one fails.
 SYSTEMD_UNIT_ENV_READER='import os, sys
 key = sys.argv[1] + "="
@@ -28,6 +28,35 @@ for raw in raw_lines:
         buf = ""
 if buf:
     lines.append(buf)
+# Words as systemd splits an Environment= value: whitespace outside quotes ends a
+# word, single or double quotes group, backslash escapes apply, then %% is a literal %.
+ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "a": "\a", "b": "\b", "f": "\f", "v": "\v", "s": " "}
+def words(rest):
+    out, word, quote, started, i = [], [], None, False, 0
+    while i < len(rest):
+        c = rest[i]
+        if c == "\\" and i + 1 < len(rest):
+            word.append(ESCAPES.get(rest[i + 1], rest[i + 1]))
+            started, i = True, i + 2
+            continue
+        if quote:
+            if c == quote:
+                quote = None
+            else:
+                word.append(c)
+        elif c in ("\"", "\x27"):
+            quote, started = c, True
+        elif c.isspace():
+            if started:
+                out.append("".join(word))
+            word, started = [], False
+        else:
+            word.append(c)
+            started = True
+        i += 1
+    if started:
+        out.append("".join(word))
+    return [w.replace("%%", "%") for w in out]
 in_service = False
 effective = ""
 for line in lines:
@@ -35,45 +64,14 @@ for line in lines:
     if s.startswith("[") and s.endswith("]"):
         in_service = (s == "[Service]")
         continue
-    if not in_service or not s.startswith("Environment="):
+    name, eq, rest = s.partition("=")
+    if not in_service or not eq or name.strip() != "Environment":
         continue
-    rest = s[len("Environment="):].strip()
+    rest = rest.strip()
     if not rest:
         effective = ""
         continue
-    i = 0
-    n = len(rest)
-    while i < n:
-        while i < n and rest[i].isspace():
-            i += 1
-        if i >= n:
-            break
-        if rest[i] == "\"":
-            i += 1
-            tok = []
-            while i < n and rest[i] != "\"":
-                if rest[i] == "\\" and i + 1 < n and rest[i + 1] in ("\\", "\""):
-                    tok.append(rest[i + 1])
-                    i += 2
-                elif rest[i] == "%" and i + 1 < n and rest[i + 1] == "%":
-                    tok.append("%")
-                    i += 2
-                else:
-                    tok.append(rest[i])
-                    i += 1
-            if i < n and rest[i] == "\"":
-                i += 1
-            token = "".join(tok)
-        else:
-            tok = []
-            while i < n and not rest[i].isspace():
-                if rest[i] == "%" and i + 1 < n and rest[i + 1] == "%":
-                    tok.append("%")
-                    i += 2
-                else:
-                    tok.append(rest[i])
-                    i += 1
-            token = "".join(tok)
+    for token in words(rest):
         if token.startswith(key):
             effective = token[len(key):]
 if effective:
