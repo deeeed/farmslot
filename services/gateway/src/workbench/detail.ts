@@ -4,6 +4,7 @@ import {
   type AgentContext,
   nativeSessionPrKey,
   type NativeSessionSummary,
+  resolveNativeSessionRepos,
   type Run,
   type SessionTmuxLink,
   type SessionTmuxLinkView,
@@ -227,6 +228,11 @@ function buildNativeDetail(
   const linkRecord = lookup.linkRecordBySession?.(executionNodeId, sessionId);
   const live = lookup.liveSessionByKey?.(executionNodeId, sessionId);
   const workLinks = effectiveWorkLinks(linkRecord, live);
+  const extraPrs =
+    live?.ownerPrincipalId === undefined || live.ownerPrincipalId === linkRecord?.ownerPrincipalId
+      ? linkRecord?.autoOverflow.prs
+      : undefined;
+  const { secondaryRepos } = resolveNativeSessionRepos(workLinks, undefined, extraPrs);
   const prs: WorkbenchPrDetail[] = (workLinks?.prs ?? []).map((pr) => {
     const ci = snapshot.prCiByKey.get(nativeSessionPrKey(pr));
     return {
@@ -244,6 +250,7 @@ function buildNativeDetail(
     ...buildChatTaskDetail(lookup.chatTask),
     ...(live?.cwd ? { rootPath: live.cwd } : {}),
     ...(workLinks ? { workLinks } : {}),
+    ...(secondaryRepos.length ? { secondaryRepos } : {}),
     leases: record.leases,
     executions: record.current ? [record.current] : [],
     children: buildChildren(snapshot, record.key),

@@ -33,6 +33,8 @@ import {
   withDetectedGitLinks,
 } from '@farmslot/protocol';
 
+import { recordSolePrRepoHints } from './session-links-projection.js';
+
 /** A native session id is minted per execution node, so only the pair names a session. */
 export interface SessionRef {
   executionNodeId: string;
@@ -73,23 +75,28 @@ export interface SessionLinksRecord extends SessionRef {
  * record another owner holds never lends its detection to the live row.
  */
 export function effectiveWorkLinks(
-  record: Pick<SessionLinksRecord, 'workLinks' | 'detectedGit' | 'ownerPrincipalId'> | undefined,
+  record:
+    | (Pick<SessionLinksRecord, 'workLinks' | 'detectedGit' | 'ownerPrincipalId'> &
+        Partial<Pick<SessionLinksRecord, 'autoOverflow'>>)
+    | undefined,
   live?: {
     workLinks?: NativeSessionWorkLinks;
     cwdGit?: NativeSessionCwdGit;
     ownerPrincipalId?: string;
   },
 ): NativeSessionWorkLinks | undefined {
-  const stored =
-    live?.ownerPrincipalId === undefined || live.ownerPrincipalId === record?.ownerPrincipalId
-      ? record?.detectedGit
-      : undefined;
+  const sameOwner =
+    live?.ownerPrincipalId === undefined || live.ownerPrincipalId === record?.ownerPrincipalId;
+  const owned = sameOwner ? record : undefined;
+  const stored = owned?.detectedGit;
+  const storedLinks = owned?.workLinks;
+  const prHints = recordSolePrRepoHints(owned);
   // Host rows and stored records are both re-checked: a malformed value never reaches a link.
   const detected =
     normalizeNativeSessionCwdGit(live?.cwdGit) ?? normalizeNativeSessionCwdGit(stored);
   const links =
-    record?.workLinks ?? live?.workLinks ?? (detected ? emptyNativeSessionWorkLinks() : undefined);
-  return links && withDetectedGitLinks(links, detected);
+    storedLinks ?? live?.workLinks ?? (detected ? emptyNativeSessionWorkLinks() : undefined);
+  return links && withDetectedGitLinks(links, detected, prHints);
 }
 
 /** Host rows cross a trust boundary: a malformed `cwdGit` is dropped before use or storage. */
@@ -197,7 +204,7 @@ export class SessionLinksStore {
   }
 }
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 const LINK_TABLES = ['session_prs', 'session_tickets', 'session_runs', 'session_drops'] as const;
 // Normalized tables come first and stand alone; FTS is an optional accelerator on top of them.
 const SCHEMA = `
@@ -210,8 +217,7 @@ ${LINK_TABLES.map(
   (table) => `CREATE TABLE ${table}(meta_id INTEGER NOT NULL, link_key TEXT NOT NULL, url TEXT,
   role TEXT, source TEXT NOT NULL, overflow INTEGER NOT NULL, PRIMARY KEY(meta_id, link_key));
 CREATE INDEX ${table}_key ON ${table}(link_key);`,
-).join('\n')}
-PRAGMA user_version = ${SCHEMA_VERSION};`;
+).join('\n')}`;
 // Rowid is the sessions_meta id, so an upsert or delete touches one FTS row by integer key.
 const FTS_SCHEMA = `CREATE VIRTUAL TABLE sessions_fts USING fts5(title, lane_label,
   opening_prompt_snippet, branch, link_labels)`;
@@ -307,6 +313,7 @@ export class SessionLinksIndex {
     const links = withDetectedGitLinks(
       record.workLinks,
       normalizeNativeSessionCwdGit(record.detectedGit),
+      record.autoOverflow.prs,
     );
     const meta = this.db
       .prepare(
@@ -379,6 +386,8 @@ export class SessionLinksIndex {
       if (this.ftsEnabled) this.db.exec('DELETE FROM sessions_fts');
       for (const table of LINK_TABLES) this.db.exec(`DELETE FROM ${table}`);
       for (const record of records) this.write(record);
+      // Stamp version inside the rebuild transaction so an interrupted rebuild retries on restart.
+      this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     });
   }
 

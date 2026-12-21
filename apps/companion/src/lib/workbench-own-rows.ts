@@ -1,12 +1,14 @@
 // Sessions rows for a principal the gateway refuses the admin-only workbench: their own chats, and
 // the runs `run.list` gives an operator, searched by the workbench's own rules.
 import {
+  boundSecondaryRepos,
   chatSearchMetadata,
   decisionNeedsOperator,
   isStandaloneNativeSessionWaiting,
   matchesWorkbenchQuery,
   type NativeSessionInfo,
   parseWorkbenchSearchQuery,
+  resolveNativeSessionRepos,
   type RunListRow,
   runSearchMetadata,
   taskTitleText,
@@ -28,6 +30,14 @@ export function ownChatRecord(session: NativeSessionInfo): WorkbenchRecord {
   const ref = { entity: 'native' as const, executionNodeId, sessionId: id };
   const waiting = isStandaloneNativeSessionWaiting(session);
   const since = session.pendingRequestSince ?? '';
+  const extra = session.secondaryRepos?.map((repo) => ({ repo }));
+  const resolved = resolveNativeSessionRepos(workLinks, session.cwdGit, extra);
+  const secondaryRepos = session.secondaryRepos?.length
+    ? session.secondaryRepos
+    : resolved.secondaryRepos;
+  const repo =
+    workLinks?.repo ??
+    (resolved.primaryRepo !== workLinks?.project ? resolved.primaryRepo : undefined);
   return {
     key: workbenchRowKey(ref),
     ref,
@@ -47,7 +57,7 @@ export function ownChatRecord(session: NativeSessionInfo): WorkbenchRecord {
       : {}),
     links: {
       prs: (workLinks?.prs ?? []).map(({ repo, number }) => ({ repo, number })),
-      prCount: workLinks?.prs.length ?? 0,
+      prCount: Math.max(session.prCount ?? 0, workLinks?.prs.length ?? 0),
       ticketCount: workLinks?.tickets.length ?? 0,
       runCount: workLinks?.runIds.length ?? 0,
       dropCount: workLinks?.dropIds.length ?? 0,
@@ -55,7 +65,9 @@ export function ownChatRecord(session: NativeSessionInfo): WorkbenchRecord {
     tmuxLinkCount: 0,
     workspace: {
       project: workLinks?.project,
-      repo: workLinks?.repo,
+      ...(repo ? { repo } : {}),
+      ...(secondaryRepos.length ? { secondaryRepos } : {}),
+      ...(session.secondaryRepoCount ? { secondaryRepoCount: session.secondaryRepoCount } : {}),
       branch: workLinks?.branch,
     },
     attention: {
@@ -102,6 +114,14 @@ export function listedRunRecord(run: RunListRow, principalId: string | null): Wo
   if (isForeignRun(run, principalId)) return { ...base, foreignRedacted: true };
   const { origin, status } = run;
   const prs = run.prPublications ?? [];
+  const runRepos = resolveNativeSessionRepos({
+    project: run.project,
+    prs: prs.map(({ pr }) => pr),
+  });
+  const derivedRunRepo =
+    runRepos.primaryRepo && runRepos.primaryRepo !== run.project ? runRepos.primaryRepo : undefined;
+  const { secondaryRepos: runSecondaryRepos, secondaryRepoCount: runSecondaryRepoCount } =
+    boundSecondaryRepos(runRepos.secondaryRepos);
   const decision = run.decisions.find(decisionNeedsOperator);
   const direct = decision
     ? { reason: 'decision' as const, since: decision.createdAt }
@@ -129,6 +149,9 @@ export function listedRunRecord(run: RunListRow, principalId: string | null): Wo
     workspace: {
       slotId: run.slotId || undefined,
       project: run.project,
+      ...(derivedRunRepo ? { repo: derivedRunRepo } : {}),
+      ...(runSecondaryRepos.length > 0 ? { secondaryRepos: runSecondaryRepos } : {}),
+      ...(runSecondaryRepoCount ? { secondaryRepoCount: runSecondaryRepoCount } : {}),
       branch: run.branch || undefined,
     },
     attention: { ...(direct ? { direct } : {}), descendantCount: 0 },
@@ -184,6 +207,8 @@ export function searchOwnChats(
       chat.hierarchy,
       chat.openingPromptSnippet,
       closed,
+      undefined,
+      chat.secondaryRepos,
     );
     return answersOwnSearch(search, record, fields) ? [record] : [];
   });

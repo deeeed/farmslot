@@ -225,6 +225,28 @@ export const workbenchStyles = css`
     color: #c7d2fe;
   }
 
+  .wb-multi-repo-pill,
+  .wb-pr-stack-pill {
+    flex-shrink: 0;
+    font-size: 10px;
+    font-weight: 600;
+    padding: 1px 5px;
+    border-radius: 4px;
+    white-space: nowrap;
+  }
+
+  .wb-multi-repo-pill {
+    background: rgba(99, 102, 241, 0.22);
+    border: 1px solid rgba(99, 102, 241, 0.45);
+    color: #c7d2fe;
+  }
+
+  .wb-pr-stack-pill {
+    background: rgba(52, 211, 153, 0.16);
+    border: 1px solid rgba(52, 211, 153, 0.4);
+    color: #6ee7b7;
+  }
+
   .wb-lease-strip {
     border-top: 1px solid var(--fa-border, #23233a);
     padding: 8px 10px;

@@ -5,7 +5,10 @@ import { html, nothing } from 'lit';
 import {
   availableInspectorPanes,
   deviceLeaseOf,
+  formatSecondaryReposBadge,
+  formatSecondaryReposTooltip,
   resolveActiveInspectorPane,
+  resolveWorkbenchRecordRepos,
   WORKBENCH_ARCHETYPE_LABELS,
   WORKBENCH_PANE_LABELS,
   type WorkbenchEntityDetail,
@@ -290,6 +293,10 @@ export function renderWorkbenchInspector(props: WorkbenchInspectorProps) {
 
   const panes = availableInspectorPanes(record);
   const resolvedPane = resolveActiveInspectorPane(record, props.activePane);
+  const { primaryRepo, secondaryRepos } = resolveWorkbenchRecordRepos(record);
+  const secondaryTooltip = secondaryRepos.length
+    ? formatSecondaryReposTooltip(primaryRepo, secondaryRepos)
+    : '';
 
   return html`<main
     class="wb-inspector"
@@ -311,7 +318,18 @@ export function renderWorkbenchInspector(props: WorkbenchInspectorProps) {
             Owned by another principal — workspace, links, and counts are redacted.
           </div>`
         : html`<div class="wb-row-meta" data-testid="workbench-linked-work-bar">
-            ${record.workspace?.project
+            ${primaryRepo ? html`<span>repo: ${primaryRepo}</span>` : nothing}
+            ${secondaryRepos.length > 0
+              ? html`<span
+                  class="wb-multi-repo-pill"
+                  data-testid="workbench-inspector-multi-repo-pill"
+                  aria-label=${secondaryTooltip}
+                  data-tooltip=${secondaryTooltip}
+                  data-tooltip-pos="bottom-start"
+                  >${formatSecondaryReposBadge(secondaryRepos.length)}</span
+                >`
+              : nothing}
+            ${record.workspace?.project && record.workspace.project !== primaryRepo
               ? html`<span>project: ${record.workspace.project}</span>`
               : nothing}
             ${record.workspace?.branch

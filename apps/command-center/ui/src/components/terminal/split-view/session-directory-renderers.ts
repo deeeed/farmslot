@@ -3,7 +3,13 @@ import { html, nothing, type TemplateResult } from 'lit';
 import { repeat } from 'lit/directives/repeat.js';
 
 import {
+  formatPrStackBadge,
+  formatPrStackTooltip,
+  formatSecondaryReposBadge,
+  formatSecondaryReposTooltip,
+  resolveNativeSessionRepos,
   type SessionControlPlaneGroup,
+  type SessionGroupMode,
   type SessionRollup,
   type SessionTreeNode,
   tmuxWorkerRefsMatch,
@@ -49,11 +55,65 @@ import type { TerminalSplitViewHost } from './types.js';
 type Node = SessionTreeNode<DirectoryEntry>;
 type Group = SessionControlPlaneGroup<DirectoryEntry>;
 
-/** Extra cells a layout adds to the shared row: a chevron before it, a pill after the title. */
+interface RowBadge {
+  text: string;
+  tooltip: string;
+  testId: string;
+  tone: 'multi-repo' | 'pr-stack';
+}
+
+/** Extra cells a layout adds to the shared row: a chevron before it, pills/badges after the title. */
 interface RowSlots {
   lead?: TemplateResult | typeof nothing;
   pill?: string;
+  badges?: readonly RowBadge[];
   rollup?: SessionRollup;
+}
+
+function renderRowBadges(badges: readonly RowBadge[] | undefined) {
+  if (!badges?.length) return nothing;
+  return badges.map(
+    (badge) =>
+      html`<span
+        class="dir-badge ${badge.tone}"
+        data-testid=${badge.testId}
+        aria-label=${badge.tooltip}
+        data-tooltip=${badge.tooltip}
+        data-tooltip-pos="bottom"
+        >${badge.text}</span
+      >`,
+  );
+}
+
+function entryRowBadges(entry: DirectoryEntry, mode: SessionGroupMode): RowBadge[] {
+  const badges: RowBadge[] = [];
+  const extra = entry.secondaryRepos?.map((repo) => ({ repo }));
+  const { primaryRepo, secondaryRepos: derivedSecondary } = resolveNativeSessionRepos(
+    entry.workLinks,
+    entry.cwdGit,
+    extra,
+  );
+  const secondaryRepos = entry.secondaryRepos?.length ? entry.secondaryRepos : derivedSecondary;
+  const secondaryCount = Math.max(entry.secondaryRepoCount ?? 0, secondaryRepos.length);
+  if (secondaryCount > 0 && mode !== 'flat') {
+    badges.push({
+      text: formatSecondaryReposBadge(secondaryCount),
+      tooltip: formatSecondaryReposTooltip(primaryRepo, secondaryRepos, secondaryCount),
+      testId: 'session-multi-repo-pill',
+      tone: 'multi-repo',
+    });
+  }
+  const prs = entry.workLinks?.prs ?? [];
+  const totalPrCount = Math.max(entry.prCount ?? 0, prs.length);
+  if (mode === 'work' && totalPrCount > 1) {
+    badges.push({
+      text: formatPrStackBadge(totalPrCount),
+      tooltip: formatPrStackTooltip(prs, totalPrCount),
+      testId: 'session-pr-stack-pill',
+      tone: 'pr-stack',
+    });
+  }
+  return badges;
 }
 
 function renderRollup(rollup: SessionRollup | undefined) {
@@ -115,6 +175,7 @@ function renderChatRow(
       >
       ${renderRollup(slots.rollup)} ${renderAttentionBadge(attention)}
       ${slots.pill ? html`<span class="dir-pill">${slots.pill}</span>` : nothing}
+      ${renderRowBadges(slots.badges)}
       <span
         class="dir-kind dir-kind-icon chat"
         role="img"
@@ -177,6 +238,7 @@ function renderTmuxRow(host: TerminalSplitViewHost, source: TmuxDirectorySource,
       >
       ${renderAttentionBadge(attention)}
       ${slots.pill ? html`<span class="dir-pill">${slots.pill}</span>` : nothing}
+      ${renderRowBadges(slots.badges)}
       <span
         class="dir-kind dir-kind-icon tmux"
         role="img"
@@ -247,6 +309,7 @@ function renderTreeNode(host: TerminalSplitViewHost, node: Node): TemplateResult
   >
     ${renderDirectoryRow(host, node.session, {
       lead,
+      badges: entryRowBadges(node.session, 'hierarchy'),
       ...(hasChildren ? { rollup: node.rollup } : {}),
     })}
     ${hasChildren && !folded
@@ -276,7 +339,8 @@ function repoPill(entry: DirectoryEntry): string | undefined {
 }
 
 function workPill(entry: DirectoryEntry): string | undefined {
-  const repo = entry.workLinks?.repo ?? entry.workLinks?.project;
+  const extra = entry.secondaryRepos?.map((repo) => ({ repo }));
+  const repo = resolveNativeSessionRepos(entry.workLinks, entry.cwdGit, extra).primaryRepo;
   return repo ? (repo.split('/').at(-1) ?? repo) : undefined;
 }
 
@@ -316,7 +380,11 @@ function renderGroupCard(host: TerminalSplitViewHost, group: Group, mode: 'proje
             (node) => node.key,
             (node) => {
               const text = pill(node.session);
-              return renderDirectoryRow(host, node.session, text ? { pill: text } : {});
+              const badges = entryRowBadges(node.session, mode);
+              return renderDirectoryRow(host, node.session, {
+                ...(text ? { pill: text } : {}),
+                ...(badges.length ? { badges } : {}),
+              });
             },
           )}
         </div>`}

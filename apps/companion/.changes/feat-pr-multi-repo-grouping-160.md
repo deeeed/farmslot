@@ -1,0 +1,1 @@
+- Keep one row per session with exact unique counts in Companion Sessions `Repo` view, render an accessible `+N repos` badge for multi-repo sessions, and show a `+N PRs` stack indicator in `PR / Work` view.

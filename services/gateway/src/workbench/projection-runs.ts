@@ -1,7 +1,9 @@
 // ADR-080 Part A: Run-entity projection helpers for the unified `#sessions` workbench.
 import {
+  boundSecondaryRepos,
   decisionNeedsOperator,
   isTerminalRunStatus,
+  resolveNativeSessionRepos,
   type Run,
   runSearchMetadata,
   type RuntimeCapabilityLease,
@@ -275,6 +277,24 @@ function buildRunCurrent(
   };
 }
 
+function buildRunWorkspace(run: Run): WorkbenchRecord['workspace'] {
+  const runRepos = resolveNativeSessionRepos({
+    project: run.project,
+    prs: (run.prPublications ?? []).map(({ pr }) => pr),
+  });
+  const derivedRunRepo =
+    runRepos.primaryRepo && runRepos.primaryRepo !== run.project ? runRepos.primaryRepo : undefined;
+  const { secondaryRepos, secondaryRepoCount } = boundSecondaryRepos(runRepos.secondaryRepos);
+  return {
+    ...(run.slotId ? { slotId: run.slotId } : {}),
+    project: run.project,
+    ...(derivedRunRepo ? { repo: derivedRunRepo } : {}),
+    ...(secondaryRepos.length > 0 ? { secondaryRepos } : {}),
+    ...(secondaryRepoCount ? { secondaryRepoCount } : {}),
+    ...(run.branch ? { branch: clampWorkbenchText(run.branch, 96) } : {}),
+  };
+}
+
 export function buildRunItem(
   run: Run,
   revision: string,
@@ -315,11 +335,7 @@ export function buildRunItem(
       dropCount: 0,
     },
     tmuxLinkCount: tmuxLink ? 1 : 0,
-    workspace: {
-      ...(run.slotId ? { slotId: run.slotId } : {}),
-      project: run.project,
-      ...(run.branch ? { branch: clampWorkbenchText(run.branch, 96) } : {}),
-    },
+    workspace: buildRunWorkspace(run),
     attention: { ...(directAttention ? { direct: directAttention } : {}), descendantCount: 0 },
     leases,
     leasesOverflow: allLeases.length > leases.length,

@@ -12,10 +12,12 @@ import {
   type NativeSessionCwdGit,
   type NativeSessionHierarchy,
   type NativeSessionInfo,
+  type NativeSessionLinkProjection,
   nativeSessionSearchState,
   type NativeSessionSummary,
   type NativeSessionWorkLinks,
   type NativeSessionWorkLinksInput,
+  parseGitHubPrWorkLinkFromUrl,
   parseNativeSessionAttributionClaim,
   type Principal,
   type Run,
@@ -30,6 +32,7 @@ import { routeNativeExecution } from '../runners/native/node.js';
 import { isStandaloneAdmin, nativeRouteOwner } from '../security/native-standalone.js';
 import { observeWorkGraphSessionState } from '../work-graph/session-nodes.js';
 
+import { autoLinksChanged, projectRecordRepos } from './session-links-projection.js';
 import {
   effectiveWorkLinks,
   launchIntoDetectedRecord,
@@ -176,16 +179,23 @@ function ownedRecord(ref: SessionRef, owner: string | undefined): SessionLinksRe
 /** Projects compact links onto a session row from the record map: O(1), no journal reads. */
 export function decorateNativeSession<T extends SessionRow>(
   session: T,
-): T & Partial<Pick<NativeSessionInfo, 'hierarchy' | 'workLinks' | 'openingPromptSnippet'>> {
+): T & Partial<Omit<NativeSessionLinkProjection, 'cwdGit'>> {
   const ref = { executionNodeId: session.executionNodeId ?? 'local', sessionId: session.id };
   const record = ownedRecord(ref, session.ownerPrincipalId);
   // Unrecorded sessions still group by the repo their own host detected.
   const workLinks = effectiveWorkLinks(record, session);
-  if (!record) return workLinks ? { ...session, workLinks } : session;
+  const { secondaryRepos, secondaryRepoCount, prCount } = projectRecordRepos(record, workLinks);
+  const extra = {
+    ...(workLinks ? { workLinks } : {}),
+    ...(secondaryRepos.length ? { secondaryRepos } : {}),
+    ...(secondaryRepoCount ? { secondaryRepoCount } : {}),
+    ...(workLinks && prCount > workLinks.prs.length ? { prCount } : {}),
+  };
+  if (!record) return Object.keys(extra).length ? { ...session, ...extra } : session;
   return {
     ...session,
     ...(record.hierarchy ? { hierarchy: record.hierarchy } : {}),
-    ...(workLinks ? { workLinks } : {}),
+    ...extra,
     ...(record.openingPromptSnippet ? { openingPromptSnippet: record.openingPromptSnippet } : {}),
   };
 }
@@ -280,12 +290,14 @@ export function attachAutoLinks(ref: SessionRef, add: NativeSessionWorkLinksInpu
   const record = sessionLinks().store.get(ref);
   if (!record) return false;
   const at = new Date().toISOString();
-  saveSessionLinks({ ...record, ...mergeNativeSessionAutoLinks(record, add, at), updatedAt: at });
+  const merged = mergeNativeSessionAutoLinks(record, add, at);
+  if (!autoLinksChanged(record, merged)) return true;
+  saveSessionLinks({ ...record, ...merged, updatedAt: at });
   return true;
 }
 
 /** Post-commit hook: the work already exists durably, so a link failure only warns. */
-function attachAfterCommit(ref: SessionRef, add: NativeSessionWorkLinksInput): void {
+export function attachAfterCommit(ref: SessionRef, add: NativeSessionWorkLinksInput): void {
   try {
     attachAutoLinks(ref, add);
   } catch (error) {
@@ -390,7 +402,11 @@ export function attributedDropPush(principal: Principal, value: unknown): DropPu
   const verified = claim ? verifySessionClaim(principal, claim).verified : false;
   const result = dropPush(principal, params);
   if (!claim) return result;
-  if (verified) attachAfterCommit(claim, { dropIds: [result.drop.id] });
+  if (verified) {
+    const pr =
+      result.drop.kind === 'link' ? parseGitHubPrWorkLinkFromUrl(result.drop.text) : undefined;
+    attachAfterCommit(claim, { dropIds: [result.drop.id], ...(pr ? { prs: [pr] } : {}) });
+  }
   return { ...result, nativeSession: { ...claim, verified } };
 }
 

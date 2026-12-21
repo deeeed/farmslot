@@ -3,7 +3,9 @@ import test from 'node:test';
 
 import {
   type NativeSessionInfo,
+  type Run,
   type RunListRow,
+  runListSummaryRow,
   type WorkbenchFacet,
   type WorkbenchKindFilter,
   type WorkbenchRecord,
@@ -670,4 +672,148 @@ test('an empty list says why', () => {
   const panes = { connected: true, totalNodeCount: 1, filteredNodeCount: 0 };
   assert.match(panesEmptyText({ ...panes, workerFilter: 'adhoc' }), /current filters/);
   assert.equal(panesEmptyText({ ...panes, connected: false, workerFilter: 'all' }), '');
+});
+
+test('Repo view keeps unique single-row counts for multi-repo sessions and passes groupMode for PR stack badges', () => {
+  const multi = chat(1, {
+    workspace: { repo: 'deeeed/farmslot', secondaryRepos: ['MetaMask/core'] },
+    current: { transport: 'native', executionNodeId: 'local', state: 'active' },
+    links: {
+      prs: [
+        { repo: 'deeeed/farmslot', number: 10 },
+        { repo: 'MetaMask/core', number: 20 },
+      ],
+      prCount: 2,
+      ticketCount: 0,
+      runCount: 0,
+      dropCount: 0,
+    },
+  });
+  const solePr = chat(2, {
+    current: { transport: 'native', executionNodeId: 'local', state: 'idle' },
+    links: {
+      prs: [{ repo: 'MetaMask/core', number: 99 }],
+      prCount: 1,
+      ticketCount: 0,
+      runCount: 0,
+      dropCount: 0,
+    },
+  });
+  const repoItems = buildSessionListItems({
+    inspecting: false,
+    orchestratorWatchItems: [],
+    watchEntries: [],
+    workerRows: [],
+    sessions: {
+      rows: [multi, multi, solePr],
+      group: 'project',
+      hint: '',
+      waitingCount: 0,
+      hasMore: false,
+    },
+  });
+  const groups = repoItems.filter((item) => item.type === 'session-group');
+  assert.deepEqual(
+    groups.map((g) => [g.label, g.count, g.activeCount]),
+    [
+      ['deeeed/farmslot', 1, 1],
+      ['MetaMask/core', 1, 1],
+    ],
+  );
+  assert.equal(repoItems.filter((item) => item.type === 'session').length, 2);
+  assert.deepEqual(sessionRowView(multi, 'project').secondaryReposBadge, {
+    label: '+1 repo',
+    accessibilityLabel: '+1 repo: deeeed/farmslot, MetaMask/core',
+  });
+  assert.equal(sessionRowView(multi, 'project').prStackBadge, undefined);
+  assert.deepEqual(sessionRowView(multi, 'work').prStackBadge, {
+    label: '+1 PR',
+    accessibilityLabel: 'PRs (2): deeeed/farmslot#10, MetaMask/core#20',
+  });
+  assert.equal(sessionRowView(solePr, 'work').prStackBadge, undefined);
+
+  // Own-chat fallback preserves overflow secondaryRepos for grouping and repo: search.
+  const overflowChat = nativeChat(9, {
+    name: 'overflow-chat',
+    workLinks: {
+      project: 'umbrella',
+      prs: [
+        {
+          host: 'github.com',
+          repo: 'org/a',
+          number: 1,
+          url: 'https://github.com/org/a/pull/1',
+          source: 'auto',
+          attachedAt: '2026-12-21T00:00:00.000Z',
+        },
+      ],
+      tickets: [],
+      runIds: [],
+      dropIds: [],
+    },
+    secondaryRepos: ['org/a', 'org/overflow'],
+  });
+  const overflowRow = ownChatRecord(overflowChat);
+  assert.equal(overflowRow.workspace?.repo, undefined);
+  assert.deepEqual(overflowRow.workspace?.secondaryRepos, ['org/a', 'org/overflow']);
+  const foundOverflow = searchOwnChats([overflowChat], ownRowSearch('repo:org/overflow', true)!);
+  assert.equal(foundOverflow.length, 1);
+
+  // Summary run fallback (`run.list({ view: 'summary' })`) preserves PR identities, badges, and repo: search.
+  const fullRun: Run = {
+    id: 'run-summary-multi',
+    familyId: 'fam-summary',
+    lane: 'production',
+    flowType: 'dev',
+    project: 'umbrella',
+    ticketOrPr: 'TASK-1',
+    slotId: null,
+    branch: 'feat/multi',
+    taskFile: null,
+    status: 'monitoring',
+    steps: [],
+    decisions: [],
+    metrics: {
+      nudgeCount: 0,
+      model: 'opus',
+      runner: 'claude',
+      runnerSessionId: null,
+      runnerSessionPath: null,
+    },
+    prPublications: [
+      {
+        pr: { host: 'github.com', repo: 'org/a', number: 1 },
+        publishedAt: '2026-12-21T00:00:00.000Z',
+      },
+      {
+        pr: { host: 'github.com', repo: 'org/b', number: 2 },
+        publishedAt: '2026-12-21T00:00:01.000Z',
+      },
+      {
+        pr: { host: 'github.com', repo: 'org/c', number: 3 },
+        publishedAt: '2026-12-21T00:00:02.000Z',
+      },
+      {
+        pr: { host: 'github.com', repo: 'org/d', number: 4 },
+        publishedAt: '2026-12-21T00:00:03.000Z',
+      },
+    ],
+    createdAt: '2026-12-21T00:00:00.000Z',
+    startedAt: '2026-12-21T00:00:00.000Z',
+    updatedAt: '2026-12-21T00:00:00.000Z',
+  };
+  const summaryRun = runListSummaryRow(fullRun);
+  const summaryRecord = listedRunRecord(summaryRun, null);
+  assert.equal(summaryRecord.links.prCount, 4);
+  assert.deepEqual(summaryRecord.workspace?.secondaryRepos, ['org/a', 'org/b', 'org/c', 'org/d']);
+  const foundSummary = searchListedRuns([summaryRun], null, ownRowSearch('repo:org/d', true)!);
+  assert.equal(foundSummary.length, 1);
+
+  // In PR / Work mode, suppress the redundant `+1 PRs` preview-overflow chip when `+3 PRs` stack badge is shown.
+  const workView = sessionRowView(summaryRecord, 'work');
+  assert.equal(workView.prStackBadge?.label, '+3 PRs');
+  assert.equal(workView.chips.includes('+1 PRs'), false);
+  const repoView = sessionRowView(summaryRecord, 'project');
+  assert.equal(repoView.prStackBadge, undefined);
+  assert.equal(repoView.chips.includes('+1 PRs'), true);
 });

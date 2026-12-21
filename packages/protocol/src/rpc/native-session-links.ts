@@ -1,4 +1,7 @@
 // ADR-079 session hierarchy and work links: bounded contracts, canonical identity, and caps.
+import { resolveNativeSessionRepos } from './native-session-repos.js';
+
+export * from './native-session-repos.js';
 
 export type NativeSessionLinkSource = 'auto' | 'manual';
 export type NativeSessionPrRole = 'created' | 'pushed' | 'reviewed' | 'linked';
@@ -241,6 +244,12 @@ export interface NativeSessionLinkProjection {
   /** ADR-079 gateway projection from the session-links record; never read from journals. */
   hierarchy?: NativeSessionHierarchy;
   workLinks?: NativeSessionWorkLinks;
+  /** Bounded preview of linked PR repos other than the primary repo, projected by the gateway. */
+  secondaryRepos?: string[];
+  /** Exact secondary repo count when `secondaryRepos` is truncated; omitted when equal to length. */
+  secondaryRepoCount?: number;
+  /** Exact linked PR count including auto-overflow PRs; omitted when equal to `workLinks.prs.length`. */
+  prCount?: number;
   /** Repo and branch of `cwd`, detected by the owning host; absent on older hosts or non-git dirs. */
   cwdGit?: NativeSessionCwdGit;
   /** First prompt captured at send time, capped at 512 characters. */
@@ -259,14 +268,19 @@ export function normalizeNativeSessionCwdGit(value: unknown): NativeSessionCwdGi
 }
 
 /**
- * Work links with the host-detected repo and branch filling only unset fields. Explicit links and
- * a farm run's `project` always win; the detection is never written into `workLinks` itself.
+ * Work links with the host-detected repo/branch and sole linked PR repo filling only unset fields
+ * (`explicit repo -> cwd git repo -> sole linked PR repo`, leaving `project` intact). Explicit
+ * links always win; derived fields are never written into stored `workLinks`.
  */
 export function withDetectedGitLinks(
   links: NativeSessionWorkLinks,
   detected: NativeSessionCwdGit | undefined,
+  extraPrs?: readonly Pick<NativeSessionPrLink, 'repo'>[],
 ): NativeSessionWorkLinks {
-  const repo = links.repo ? undefined : detected?.repo;
+  const repo = links.repo
+    ? undefined
+    : (detected?.repo ??
+      resolveNativeSessionRepos({ prs: links.prs }, undefined, extraPrs).primaryRepo);
   const branch = links.branch ? undefined : detected?.branch;
   if (!repo && !branch) return links;
   return { ...links, ...(repo ? { repo } : {}), ...(branch ? { branch } : {}) };

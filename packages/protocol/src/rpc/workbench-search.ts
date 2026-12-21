@@ -5,9 +5,12 @@ import type { WorkbenchLeaseSummary, WorkbenchRecord } from '../contracts/workbe
 import type { RunListRow } from '../runs/list-row.js';
 
 import {
+  matchesNativeSessionRepo,
   type NativeSessionHierarchy,
+  type NativeSessionPrLink,
   nativeSessionTicketKey,
   type NativeSessionWorkLinks,
+  resolveNativeSessionRepos,
 } from './native-session-links.js';
 import type { WorkbenchSearchQuery } from './workbench.js';
 
@@ -15,6 +18,7 @@ import type { WorkbenchSearchQuery } from './workbench.js';
 export interface WorkbenchSearchMetadata {
   project?: string;
   repo?: string;
+  secondaryRepos?: string[];
   branch?: string;
   laneLabel?: string;
   openingPrompt?: string;
@@ -54,11 +58,20 @@ export function runSearchMetadata(
 ): WorkbenchSearchMetadata {
   const base = foreignSearchMetadata(isTerminalRunStatus(run.status) ? 'closed' : 'active');
   if (foreign) return base;
+  const prs = (run.prPublications ?? []).map(({ pr }) => searchedPr(pr));
+  const { primaryRepo, secondaryRepos } = resolveNativeSessionRepos({
+    project: run.project,
+    prs,
+  });
   return {
     ...base,
     project: run.project,
+    ...(primaryRepo ? { repo: primaryRepo.toLowerCase() } : {}),
+    ...(secondaryRepos.length
+      ? { secondaryRepos: secondaryRepos.map((repo) => repo.toLowerCase()) }
+      : {}),
     branch: run.branch ?? undefined,
-    prs: (run.prPublications ?? []).map(({ pr }) => searchedPr(pr)),
+    prs,
     tickets: run.ticketOrPr ? [run.ticketOrPr.toUpperCase()] : [],
     runIds: [run.id],
   };
@@ -70,16 +83,31 @@ export function chatSearchMetadata(
   hierarchy: NativeSessionHierarchy | undefined,
   openingPrompt: string | undefined,
   closed: boolean,
+  extraPrs?: readonly Pick<NativeSessionPrLink, 'host' | 'repo' | 'number'>[],
+  projectedSecondaryRepos?: readonly string[],
 ): WorkbenchSearchMetadata {
+  const extraRepoRefs = [
+    ...(extraPrs ?? []),
+    ...(projectedSecondaryRepos ?? []).map((repo) => ({ repo })),
+  ];
+  const { primaryRepo, secondaryRepos } = resolveNativeSessionRepos(
+    workLinks,
+    undefined,
+    extraRepoRefs,
+  );
+  const allPrs = [...(workLinks?.prs ?? []), ...(extraPrs ?? [])];
   return {
     ...foreignSearchMetadata(closed ? 'closed' : 'active'),
     project: workLinks?.project,
-    repo: workLinks?.repo?.toLowerCase(),
+    repo: primaryRepo?.toLowerCase(),
+    ...(secondaryRepos.length
+      ? { secondaryRepos: secondaryRepos.map((repo) => repo.toLowerCase()) }
+      : {}),
     branch: workLinks?.branch,
     laneLabel: hierarchy?.laneLabel,
     openingPrompt,
     parentSessionId: hierarchy?.parentSessionId,
-    prs: (workLinks?.prs ?? []).map(searchedPr),
+    prs: allPrs.map(searchedPr),
     tickets: (workLinks?.tickets ?? []).map((ticket) => nativeSessionTicketKey(ticket)),
     runIds: workLinks?.runIds ?? [],
     dropIds: workLinks?.dropIds ?? [],
@@ -155,9 +183,17 @@ function matchesWorkQuery(
   query: WorkbenchSearchQuery,
 ): boolean {
   if (query.repo) {
-    const repoHit =
-      searchMeta.repo === query.repo || searchMeta.prs.some((pr) => pr.repo === query.repo);
-    if (!repoHit) return false;
+    if (
+      !matchesNativeSessionRepo(
+        query.repo,
+        searchMeta.repo,
+        searchMeta.prs,
+        searchMeta.project,
+        searchMeta.secondaryRepos,
+      )
+    ) {
+      return false;
+    }
   }
   if (query.pr && !matchesPrQuery(searchMeta, query.pr)) return false;
   if (query.ticket) {

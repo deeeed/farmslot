@@ -7,7 +7,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { WorkbenchRecord } from '@farmslot/protocol';
 
 interface PrimitiveProps {
+  accessibilityLabel?: string;
   accessibilityState?: { expanded?: boolean; selected?: boolean };
+  accessible?: boolean;
   children?: ReactNode;
   disabled?: boolean;
   name?: string;
@@ -29,8 +31,16 @@ mock.module('react-native', {
       ),
     StyleSheet: { create: (styles: unknown) => styles },
     Text: ({ children }: PrimitiveProps) => React.createElement('span', null, children),
-    View: ({ children, testID }: PrimitiveProps) =>
-      React.createElement('div', { 'data-testid': testID }, children),
+    View: ({ accessibilityLabel, accessible, children, testID }: PrimitiveProps) =>
+      React.createElement(
+        'div',
+        {
+          'data-testid': testID,
+          'data-accessible': accessible,
+          'aria-label': accessibilityLabel,
+        },
+        children,
+      ),
   },
 });
 mock.module('@expo/vector-icons', {
@@ -60,6 +70,7 @@ const chat: WorkbenchRecord = {
 async function markup(
   record: WorkbenchRecord,
   options: {
+    groupMode?: 'hierarchy' | 'project' | 'work' | 'flat';
     inspects?: boolean;
     compact?: boolean;
     childCount?: number;
@@ -73,6 +84,7 @@ async function markup(
   return renderToStaticMarkup(
     React.createElement(WorkbenchRowCard, {
       record,
+      groupMode: options.groupMode,
       depth: 0,
       watched: false,
       compact: options.compact,
@@ -173,4 +185,44 @@ test('Tree parent row with children renders collapsible header bar with chevron,
 
   const leafHtml = await markup(chat, { childCount: 0 });
   assert.doesNotMatch(leafHtml, /sessions-tree-toggle-/);
+});
+
+test('multi-repo sessions render an accessible +N repos badge and PR / Work view renders +N PR stack badge', async () => {
+  const multiChat: WorkbenchRecord = {
+    ...chat,
+    workspace: {
+      repo: 'deeeed/farmslot',
+      secondaryRepos: ['MetaMask/core', 'MetaMask/mobile'],
+    },
+    links: {
+      prs: [
+        { repo: 'deeeed/farmslot', number: 10 },
+        { repo: 'MetaMask/core', number: 20 },
+      ],
+      prCount: 3,
+      ticketCount: 0,
+      runCount: 0,
+      dropCount: 0,
+    },
+  };
+  const repoHtml = await markup(multiChat, { groupMode: 'project' });
+  assert.match(
+    repoHtml,
+    new RegExp(
+      `data-testid="sessions-multi-repo-${chat.key}" data-accessible="true" aria-label="\\+2 repos: deeeed/farmslot, MetaMask/core, MetaMask/mobile"[^>]*><span>\\+2 repos</span>`,
+    ),
+  );
+  assert.doesNotMatch(repoHtml, /sessions-pr-stack-/);
+
+  const workHtml = await markup(multiChat, { groupMode: 'work' });
+  assert.match(
+    workHtml,
+    new RegExp(
+      `data-testid="sessions-pr-stack-${chat.key}" data-accessible="true" aria-label="PRs \\(3\\): deeeed/farmslot#10, MetaMask/core#20, \\+1 more"[^>]*><span>\\+2 PRs</span>`,
+    ),
+  );
+
+  // Foreign redacted rows never leak secondary repo or PR stack badges.
+  const foreignHtml = await markup({ ...multiChat, foreignRedacted: true }, { groupMode: 'work' });
+  assert.doesNotMatch(foreignHtml, /sessions-multi-repo-|sessions-pr-stack-/);
 });

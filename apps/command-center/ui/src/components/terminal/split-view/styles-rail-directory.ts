@@ -198,6 +198,16 @@ const rowStyles = css`
     border-color: ${warn}66;
     background: ${warn}14;
   }
+  .dir-badge.multi-repo {
+    color: ${accent};
+    border-color: ${accent}66;
+    background: ${accent}18;
+  }
+  .dir-badge.pr-stack {
+    color: ${ok};
+    border-color: ${ok}55;
+    background: ${ok}14;
+  }
   .dir-action {
     border: 1px solid ${lineStrong};
     border-radius: ${unsafeCSS(radii.sm)};

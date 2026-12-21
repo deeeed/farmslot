@@ -5,13 +5,16 @@ import { performance } from 'node:perf_hooks';
 import type { SQLInputValue } from 'node:sqlite';
 
 import {
+  boundSecondaryRepos,
   foldSessionSearchText,
   type NativeSessionSearchHit,
   type NativeSessionSearchMatchReason,
   type NativeSessionSearchResult,
   type NormalizedNativeSessionSearch,
   normalizeNativeSessionSearchParams,
+  parseGitHubPrWorkLinkFromUrl,
   type Principal,
+  resolveNativeSessionRepos,
 } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
@@ -60,8 +63,8 @@ class Clauses {
 function addQualifiers(clauses: Clauses, { query }: NormalizedNativeSessionSearch): void {
   if (query.repo)
     clauses.add(
-      `(lower(m.repo) = :repo OR ${linked(LINK_TABLES.prs, "LIKE :repoPr ESCAPE '\\'")})`,
-      { repo: query.repo, repoPr: `%/${like(query.repo)}#%` },
+      `(lower(coalesce(m.repo, m.project)) = :repo OR EXISTS (SELECT 1 FROM ${LINK_TABLES.prs} l WHERE l.meta_id = m.id AND substr(l.link_key, instr(l.link_key, '/') + 1) LIKE :repoPr ESCAPE '\\'))`,
+      { repo: query.repo, repoPr: `${like(query.repo)}#%` },
     );
   // A PR URL names one host; shorthand matches the same repo and number on any host.
   if (query.pr?.host && query.pr.repo)
@@ -163,6 +166,45 @@ function reasons(
 const optional = (key: string, value: unknown) =>
   typeof value === 'string' && value ? { [key]: value } : {};
 
+function prRepoFromIndexEntry(linkKey: unknown, url: unknown): string | undefined {
+  if (typeof linkKey !== 'string') return undefined;
+  const slash = linkKey.indexOf('/');
+  const hash = linkKey.lastIndexOf('#');
+  if (slash < 0 || hash <= slash + 1) return undefined;
+  const fromKey = linkKey.slice(slash + 1, hash);
+  if (typeof url === 'string') {
+    const fromUrl = parseGitHubPrWorkLinkFromUrl(url)?.repo;
+    if (fromUrl && fromUrl.toLowerCase() === fromKey.toLowerCase()) return fromUrl;
+  }
+  return fromKey;
+}
+
+function rowSecondaryRepos(row: Record<string, unknown>): {
+  secondaryRepos: string[];
+  secondaryRepoCount?: number;
+} {
+  if (typeof row.prs_entries !== 'string' || !row.prs_entries) return { secondaryRepos: [] };
+  let entries: unknown;
+  try {
+    entries = JSON.parse(row.prs_entries);
+  } catch {
+    return { secondaryRepos: [] };
+  }
+  if (!Array.isArray(entries)) return { secondaryRepos: [] };
+  const prs: Array<{ repo: string }> = [];
+  for (const entry of entries) {
+    if (!Array.isArray(entry)) continue;
+    const repo = prRepoFromIndexEntry(entry[0], entry[1]);
+    if (repo) prs.push({ repo });
+  }
+  const { secondaryRepos } = resolveNativeSessionRepos({
+    repo: typeof row.repo === 'string' ? row.repo : undefined,
+    project: typeof row.project === 'string' ? row.project : undefined,
+    prs,
+  });
+  return boundSecondaryRepos(secondaryRepos);
+}
+
 /**
  * Runs one search inside the caller's ADR-051 scope. Scope rows are filtered in the same WHERE as
  * the match, so a foreign session never reaches ranking or the limit.
@@ -188,9 +230,11 @@ export function searchSessionLinks(
     ([kind, table]) =>
       `(SELECT group_concat(link_key, ' ') FROM ${table} WHERE meta_id = m.id) AS ${kind}_keys`,
   );
+  const prEntriesSql =
+    '(SELECT json_group_array(json_array(link_key, url)) FROM (SELECT link_key, url FROM session_prs WHERE meta_id = m.id ORDER BY rowid)) AS prs_entries';
   const rows = index.select(
     `SELECT m.execution_node_id, m.session_id, m.title, m.lane_label, m.parent_session_id,
-        m.project, m.repo, m.branch, m.state, m.updated_at, ${keys.join(', ')}
+        m.project, m.repo, m.branch, m.state, m.updated_at, ${keys.join(', ')}, ${prEntriesSql}
       FROM sessions_meta m ${fts ? 'JOIN sessions_fts f ON f.rowid = m.id' : ''}
       WHERE ${clauses.where.join(' AND ')}
       ORDER BY session_search_tier(m.title, m.lane_label, :terms), ${fts ? 'f.rank, ' : ''}m.updated_at DESC, m.id
@@ -204,6 +248,7 @@ export function searchSessionLinks(
   const hits = rows.slice(0, search.limit).map((row): NativeSessionSearchHit => {
     const executionNodeId = String(row.execution_node_id);
     const sessionId = String(row.session_id);
+    const { secondaryRepos, secondaryRepoCount } = rowSecondaryRepos(row);
     return {
       sessionId,
       executionNodeId,
@@ -212,6 +257,8 @@ export function searchSessionLinks(
       ...optional('parentSessionId', row.parent_session_id),
       ...optional('project', row.project),
       ...optional('repo', row.repo),
+      ...(secondaryRepos.length ? { secondaryRepos } : {}),
+      ...(secondaryRepoCount ? { secondaryRepoCount } : {}),
       ...optional('branch', row.branch),
       ...(row.state === 'active' || row.state === 'closed' ? { state: row.state } : {}),
       updatedAt: String(row.updated_at),

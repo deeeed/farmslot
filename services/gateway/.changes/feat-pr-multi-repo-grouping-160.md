@@ -1,0 +1,2 @@
+- Auto-attach GitHub PRs into session `workLinks.prs` from `native.session.watch.create` (`--pr`) and `drop.push` (`--link`) without duplicating links or overwriting explicit `repo`.
+- Project derived primary repo and `secondaryRepos` across session decoration, search hits, and workbench rows/detail, and match `repo:` searches across primary and secondary PR repos.
