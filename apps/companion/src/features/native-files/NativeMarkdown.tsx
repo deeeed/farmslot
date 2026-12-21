@@ -4,7 +4,7 @@ import { memo, useCallback } from 'react';
 import { Alert, Linking } from 'react-native';
 
 import { recordNativeMarkdown } from '../../farmslot/native-render-proof';
-import { dropRoute } from '../../lib/clip-link';
+import { resolveClipLink } from '../../lib/clip-link';
 import {
   nativeFileLocation,
   nativeFileRouteParams,
@@ -19,6 +19,7 @@ import {
 import { resolveMarkdownLinkPresentation } from '../../t3/lib/markdownLinks';
 import { SelectableMarkdownText } from '../../t3/native/SelectableMarkdownText';
 
+import { useChatSessionMentionLink } from './chat-session-mentions';
 import { nativeMarkdownTextStyle } from './native-markdown-style';
 
 function copy(text: string) {
@@ -29,7 +30,8 @@ function copy(text: string) {
 
 /**
  * A message's markdown, drawn natively. File links become chips that open the file viewer at
- * their line. Drop links stay in the app and other web links open in the browser.
+ * their line. Drop and view links (inline code naming a session too) stay in the app and other
+ * web links open in the browser.
  */
 export const NativeMarkdown = memo(function NativeMarkdown({
   text,
@@ -43,6 +45,7 @@ export const NativeMarkdown = memo(function NativeMarkdown({
   workspace?: NativeWorkspaceTarget;
 }) {
   const router = useRouter();
+  const inlineCodeLink = useChatSessionMentionLink();
   const openFile = useCallback(
     (href: string) => {
       const location = workspace && nativeFileLocation(href, workspace.cwd);
@@ -59,8 +62,9 @@ export const NativeMarkdown = memo(function NativeMarkdown({
   );
   const onLinkPress = useCallback(
     (href: string) => {
-      const route = dropRoute(href, useConnectionStore.getState().gatewayUrl);
-      if (route) return router.push(route);
+      const inApp = resolveClipLink(href, useConnectionStore.getState().gatewayUrl);
+      if (inApp?.kind === 'in-app' && inApp.target.kind === 'route')
+        return router.push(inApp.target.route);
       const link = resolveMarkdownLinkPresentation(href);
       if (link.kind === 'file') openFile(href);
       else if (link.kind === 'external' || link.href)
@@ -103,6 +107,7 @@ export const NativeMarkdown = memo(function NativeMarkdown({
       markdown={text}
       textStyle={nativeMarkdownTextStyle}
       onLinkPress={onLinkPress}
+      inlineCodeLink={inlineCodeLink}
       fileContextMenu={fileContextMenu}
       onFileContextMenuAction={onFileContextMenuAction}
       onRendered={onRendered}

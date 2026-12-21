@@ -1,7 +1,14 @@
 import DOMPurify from 'dompurify';
 import { Marked, marked, Renderer, type Token, type TokensList } from 'marked';
 
-import { dropTextLinkParts, dropViewHash, extractDropKeyFromUrl } from '@farmslot/protocol';
+import {
+  type ChatSessionMentionIndex,
+  type ChatSessionRef,
+  dropTextLinkParts,
+  dropViewHash,
+  extractDropKeyFromUrl,
+  resolveChatSessionMention,
+} from '@farmslot/protocol';
 import { viewRouteFromLink } from '@farmslot/protocol/surfaces/view-links';
 import { needsChatPathResolution } from '@farmslot/protocol/t3-links';
 
@@ -58,10 +65,15 @@ export interface ChatMarkdownOptions {
    * a relative path missing here is plain text; absolute, `~/` and `..` paths link as written.
    */
   pathTargets?: ReadonlyMap<string, string>;
+  /** Sessions a single-token inline code span may name, linking it to that session. */
+  sessionMentions?: ChatSessionMentionIndex;
+  /** The conversation's own session, which a mention never links to. */
+  currentSession?: ChatSessionRef;
 }
 
-// The targets of the message being parsed; parsing is synchronous, so one message at a time.
+// The options of the message being parsed; parsing is synchronous, so one message at a time.
 let parsingPathTargets: ReadonlyMap<string, string> | undefined;
+let parsingMentions: Pick<ChatMarkdownOptions, 'sessionMentions' | 'currentSession'> = {};
 
 function linkedFile(target: FilePathPosition | null): FilePathPosition | null {
   if (!target || !parsingPathTargets || !needsChatPathResolution(target.path)) return target;
@@ -69,18 +81,31 @@ function linkedFile(target: FilePathPosition | null): FilePathPosition | null {
   return resolved ? { ...target, path: resolved } : null;
 }
 
-function withPathTargets<T>(targets: ReadonlyMap<string, string> | undefined, parse: () => T): T {
-  parsingPathTargets = targets;
+function withParseOptions<T>(options: ChatMarkdownOptions, parse: () => T): T {
+  parsingPathTargets = options.pathTargets;
+  parsingMentions = options;
   try {
     return parse();
   } finally {
     parsingPathTargets = undefined;
+    parsingMentions = {};
   }
 }
 
 /** A cache key part for `pathTargets`: rendered links change when a path resolves. */
 export const chatPathTargetsKey = (targets: ReadonlyMap<string, string> | undefined) =>
   targets ? `:${JSON.stringify([...targets])}` : '';
+
+/** A cache key part for session mentions: inline code links change with the session list. */
+export const chatSessionMentionsKey = ({ sessionMentions, currentSession }: ChatMarkdownOptions) =>
+  sessionMentions?.key
+    ? `:s${sessionMentions.key}/${currentSession?.executionNodeId ?? ''}/${currentSession?.id ?? ''}`
+    : '';
+
+function sessionMention(code: string) {
+  const { sessionMentions, currentSession } = parsingMentions;
+  return sessionMentions && resolveChatSessionMention(code, sessionMentions, currentSession);
+}
 
 /**
  * A chip naming a workspace file, as T3 Code shows one: the basename and line, the full target in
@@ -202,8 +227,11 @@ function createChatMarked({ fileLinks = false }: ChatMarkdownOptions): Marked {
         if (view) return `<a href="${escapeText(view)}"><code>${token.text}</code></a>`;
         const candidate = fileLinks ? inlineCodeFilePathCandidate(token.text) : null;
         const target = candidate === null ? null : linkedFile(parseMarkdownFileLink(candidate));
-        return target
-          ? fileChip(target, `<code>${token.text}</code>`)
+        if (target) return fileChip(target, `<code>${token.text}</code>`);
+        // A unique session name or ID opens that session; real file chips keep priority.
+        const session = 'inLink' in token ? undefined : sessionMention(code);
+        return session
+          ? `<a href="${escapeText(session.hash)}"><code>${token.text}</code></a>`
           : `<code>${token.text}</code>`;
       },
       code: ({ text, lang, raw }) =>
@@ -245,10 +273,7 @@ const markedFor = (options: ChatMarkdownOptions) =>
 
 /** Chat message markdown before sanitizing: lists, links, code and tables; raw HTML stays text. */
 export function chatMarkdownHtml(md: string, options: ChatMarkdownOptions = {}): string {
-  return withPathTargets(
-    options.pathTargets,
-    () => markedFor(options).parse(md, { async: false }) as string,
-  );
+  return withParseOptions(options, () => markedFor(options).parse(md, { async: false }) as string);
 }
 
 const sanitizeChat = (html: string) =>
@@ -277,20 +302,24 @@ export function renderChatMarkdown(md: string, options: ChatMarkdownOptions = {}
   const links = Object.keys(tokens.links).length ? JSON.stringify(tokens.links) : '';
   const walk = chat.defaults.walkTokens;
   const scope = options.fileLinks ? `f${chatPathTargetsKey(options.pathTargets)}` : '';
+  const mentions = chatSessionMentionsKey(options);
   const generation = highlightGeneration();
   let html = '';
   for (const [index, token] of tokens.entries()) {
     const tail = index === tokens.length - 1;
     // Only code (fenced, indented or nested in a list or quote) depends on the loaded highlighters.
+    // Only inline code depends on the session list.
     let code = false;
+    let codespan = false;
     chat.walkTokens([token], (child) => {
       code ||= child.type === 'code';
+      codespan ||= child.type === 'codespan';
     });
-    const key = `${scope}${code ? generation : ''}\0${token.raw.includes('[') ? links : ''}\0${token.type}\0${token.raw}`;
+    const key = `${scope}${codespan ? mentions : ''}${code ? generation : ''}\0${token.raw.includes('[') ? links : ''}\0${token.type}\0${token.raw}`;
     let block = tail ? undefined : chatBlocks.get(key);
     if (block === undefined) {
       if (walk) chat.walkTokens([token], walk);
-      const rendered = withPathTargets(options.pathTargets, () => chat.parser([token]));
+      const rendered = withParseOptions(options, () => chat.parser([token]));
       block = rendered && sanitizeChat(rendered);
     } else chatBlocks.delete(key);
     if (!tail) putCapped(chatBlocks, key, block, CHAT_BLOCK_LIMIT);

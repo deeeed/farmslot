@@ -1,6 +1,7 @@
 import { html, nothing } from 'lit';
 
 import {
+  chatSessionMentionIndex,
   dropTextLinkParts,
   type NativeCommandReceipt,
   type NativeSessionInfo,
@@ -58,6 +59,8 @@ export function renderMarkdownMessage(
     .message=${message}
     ?fileLinks=${host.workspaceAllowed}
     .pathTargets=${nativeMessagePathTargets(host, entry, content)}
+    .sessionMentions=${chatSessionMentionIndex(host.sessions)}
+    .currentSession=${host.session}
   ></chat-message>`;
 }
 
@@ -182,6 +185,8 @@ function renderAssistantContent(
         .message=${message}
         ?fileLinks=${host.workspaceAllowed}
         .pathTargets=${nativeMessagePathTargets(host, entry, message.content)}
+        .sessionMentions=${chatSessionMentionIndex(host.sessions)}
+        .currentSession=${host.session}
       ></chat-message>`;
     }
     const cardKey = `${sessionScope}:${entry.key}:${segment.index}`;

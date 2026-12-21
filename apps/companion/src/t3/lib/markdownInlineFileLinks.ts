@@ -262,7 +262,15 @@ function findMarkdownLinkEnd(
   return -1;
 }
 
-export function markdownWithInlineFileLinks(markdown: string, fileLink: RegExp): string {
+/**
+ * `inlineCodeLink` names the in-app link single-token inline code stands for (a session mention),
+ * checked after drop and file links so those keep priority.
+ */
+export function markdownWithInlineFileLinks(
+  markdown: string,
+  fileLink: RegExp,
+  inlineCodeLink?: (code: string) => string | undefined,
+): string {
   if (!markdown.includes('`') && !markdown.includes('farmslot://view/#drops?')) return markdown;
 
   const refDefs = collectLinkRefDefinitions(markdown);
@@ -339,6 +347,11 @@ export function markdownWithInlineFileLinks(markdown: string, fileLink: RegExp):
         } else if (fileLink.test(value) && !/[<>]/.test(value)) {
           const escaped = value.replace(/[\\[\]&]/g, '\\$&');
           edits.push({ start: i, end: codeEnd, content: `[${escaped}](<${escaped}>)` });
+        } else {
+          const link = inlineCodeLink?.(value);
+          // Session names and IDs hold no markdown syntax; the link holds no `<`, `>` or space.
+          if (link && !/[<>\s]/.test(link))
+            edits.push({ start: i, end: codeEnd, content: `[\`${value}\`](<${link}>)` });
         }
         i = codeEnd;
         continue;

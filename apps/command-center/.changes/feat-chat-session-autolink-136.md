@@ -1,0 +1,1 @@
+- Chat inline code naming exactly one other session (a distinctive name like `mm-harness-perf-architecture`, a full ID or its 8-character prefix) now links to it: wide windows peek it beside the chat, narrow windows and sidekicks open it.
