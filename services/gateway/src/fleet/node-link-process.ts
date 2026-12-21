@@ -1,6 +1,9 @@
+import { randomUUID } from 'node:crypto';
+
 import {
   type ExecResult,
   NodeLinkFailure,
+  type NodeLinkLease,
   type NodeLinkOperationRequest,
 } from '@farmslot/protocol';
 
@@ -40,6 +43,18 @@ const fence = (row: Readonly<Record<string, unknown>> | null) =>
     row?.cleanup_run_id ?? null,
   ]);
 
+/** The workspace lease of the run that owns, or is taking over, the slot. */
+function slotLease(
+  slotId: string,
+  row: Readonly<Record<string, unknown>> | null,
+): { lease?: NodeLinkLease } {
+  const runId = [row?.current_run_id, row?.handoff_run_id].find((id) => typeof id === 'string');
+  const epoch = row?.slot_epoch;
+  if (typeof runId !== 'string' || !runId || typeof epoch !== 'number') return {};
+  const leaseId = `workspace:${slotId}:${epoch}`;
+  return { lease: { runId, contextId: 'workspace', leaseId, generation: String(epoch) } };
+}
+
 /** Existing framework/pack policy approves exact argv; models never submit a gateway shell field. */
 export async function execThroughNodeLink(
   vars: SlotVars,
@@ -72,10 +87,28 @@ export async function taskRuntimeThroughNodeLink(
   return executeThroughNodeLink(vars, { operation: 'task.runtime', input }, options);
 }
 
+/**
+ * Runs a command with no effect under a lease no other command can hold, so the node refuses it
+ * for exactly the open commands that would refuse the slot's next owner.
+ */
+export async function probeSlotAdmission(vars: SlotVars): Promise<void> {
+  const id = randomUUID();
+  await executeThroughNodeLink(
+    vars,
+    {
+      operation: 'process.run',
+      input: { argv: ['true'], cwd: '/', timeoutMs: 10_000, maxOutputBytes: 1024 },
+    },
+    { timeout: 10_000 },
+    { runId: 'slot-admission-probe', contextId: 'workspace', leaseId: id, generation: '0' },
+  );
+}
+
 async function executeThroughNodeLink(
   vars: SlotVars,
   request: NodeLinkOperationRequest,
   options: ExecOnSlotOptions,
+  probeLease?: NodeLinkLease,
 ): Promise<ExecResult> {
   assertCleanupCurrent();
   const node = getNode(vars.machine);
@@ -90,13 +123,6 @@ async function executeThroughNodeLink(
     throw new NodeLinkFailure('UNSUPPORTED_OPERATION', 'Node has no issued execution identity.');
   const row = await readSlotRow(vars.slotId);
   const expected = fence(row);
-  const epoch = row?.slot_epoch;
-  const runId =
-    typeof row?.current_run_id === 'string'
-      ? row.current_run_id
-      : typeof row?.handoff_run_id === 'string'
-        ? row.handoff_run_id
-        : undefined;
   const principal = currentSessionOriginator();
   const timeoutMs = options.timeout ?? 10 * 60_000;
   const admissionTimeoutMs = resolveNodeLinkAdmissionTimeoutMs(timeoutMs, options.admissionGraceMs);
@@ -118,16 +144,7 @@ async function executeThroughNodeLink(
         grantId: `process:${commandId}`,
         approvalId: `framework:${commandId}`,
         approval: 'framework',
-        ...(runId && typeof epoch === 'number'
-          ? {
-              lease: {
-                runId,
-                contextId: 'workspace',
-                leaseId: `workspace:${vars.slotId}:${epoch}`,
-                generation: String(epoch),
-              },
-            }
-          : {}),
+        ...(probeLease ? { lease: probeLease } : slotLease(vars.slotId, row)),
       },
       timeoutMs: admissionTimeoutMs,
       signal,

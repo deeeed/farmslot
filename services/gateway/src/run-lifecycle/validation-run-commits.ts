@@ -45,7 +45,6 @@ interface SlotWorkOptions {
 }
 interface SlotMutationOptions extends SlotWorkOptions {
   verifyWork?: () => Promise<void>;
-  allowStaleIndexLock?: boolean;
 }
 
 interface SlotWorkCapture extends ParkedCapture {
@@ -181,7 +180,6 @@ async function captureAndMutate(
       extraRefs: (options.targetBranches ?? []).map((branch) => `refs/heads/${branch}`),
       targetTrees: options.targetTrees,
       stateTrees,
-      allowStaleIndexLock: options.allowStaleIndexLock,
     },
     capture,
     command,
@@ -191,11 +189,7 @@ async function captureAndMutate(
 }
 
 /** One guarded command of a sequence; `targetTrees` are the trees it may check out or reset to. */
-export type SlotGitMutation = (
-  command: string,
-  targetTrees?: string[],
-  options?: { allowStaleIndexLock?: boolean },
-) => Promise<ExecResult>;
+export type SlotGitMutation = (command: string, targetTrees?: string[]) => Promise<ExecResult>;
 
 /**
  * Guarded commands of one sequence (a prepare) under one capture. The first command parks the
@@ -216,7 +210,7 @@ export function slotGitMutations(
   let held:
     | { capture: SlotWorkCapture; trees: Map<string, string>; stateTrees: string[]; state: string }
     | undefined;
-  const capture: SlotGitMutation = async (command, targetTrees = [], lockOpts) => {
+  const capture: SlotGitMutation = async (command, targetTrees = []) => {
     const resolved = await resolveTrees(
       vars,
       [...new Set([...targetTrees, ...coverTrees()])],
@@ -228,7 +222,7 @@ export function slotGitMutations(
     const next = await captureAndMutate(
       vars,
       project,
-      { ...sequenceOptions(), targetTrees: trees, ...lockOpts },
+      { ...sequenceOptions(), targetTrees: trees },
       command,
       exec,
       stateTrees,
@@ -236,13 +230,13 @@ export function slotGitMutations(
     held = { capture: next.capture, trees: resolved, stateTrees, state: next.state };
     return execOnly(next);
   };
-  return async (command, targetTrees = [], lockOpts) => {
+  return async (command, targetTrees = []) => {
     const current = held;
     if (!current || targetTrees.some((tree) => !current.trees.has(tree)))
-      return capture(command, targetTrees, lockOpts);
+      return capture(command, targetTrees);
     const options = sequenceOptions();
     await options.verifyWork?.();
-    if (!(await current.capture.ownerUnchanged())) return capture(command, targetTrees, lockOpts);
+    if (!(await current.capture.ownerUnchanged())) return capture(command, targetTrees);
     try {
       const next = await executeSavedGitMutation(
         vars,
@@ -253,7 +247,6 @@ export function slotGitMutations(
           expectedTrees: Object.fromEntries(
             targetTrees.map((tree) => [tree, current.trees.get(tree) ?? '']),
           ),
-          ...lockOpts,
         },
         current.capture,
         current.state,
@@ -266,7 +259,7 @@ export function slotGitMutations(
       // The checkout, a branch tip or a target tree changed since the last command: park again,
       // exactly as a capture per command would have, then run.
       if (error instanceof ParkedWorkError && error.code === 'PARKED_WORK_WORK_CHANGED')
-        return capture(command, targetTrees, lockOpts);
+        return capture(command, targetTrees);
       throw error;
     }
   };

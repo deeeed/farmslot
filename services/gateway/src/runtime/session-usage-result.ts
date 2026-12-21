@@ -148,6 +148,19 @@ export function mergeModelUsage(
   return Object.fromEntries([...merged.entries()].sort(([a], [b]) => a.localeCompare(b)));
 }
 
+/** Turns interrupted before their usage arrived: the measured cost is a lower bound. */
+function unmeteredTurnsGap(turns: number): string {
+  return `Cost excludes ${turns} interrupted turn${turns === 1 ? '' : 's'} whose usage was never reported`;
+}
+
+function unmeteredTurns(turns: number, otherGaps: string[]): Partial<RunnerSessionUsage> {
+  const captureGaps = turns ? [...otherGaps, unmeteredTurnsGap(turns)] : otherGaps;
+  return {
+    ...(captureGaps.length ? { captureGaps } : {}),
+    ...(turns ? { unmeteredTurns: turns } : {}),
+  };
+}
+
 export function parseSessionUsageOutput(
   stdout: string,
   seed: Pick<
@@ -181,9 +194,10 @@ export function parseSessionUsageOutput(
       ? { costStatus: 'unpriced', costReason: parseStringLine(lines, 'cost_reason=') ?? undefined }
       : {}),
     ...toolUsage,
-    ...(lines.includes('receipt_detail_limited=yes')
-      ? { captureGaps: [REMOTE_USAGE_DETAIL_NOTE] }
-      : {}),
+    ...unmeteredTurns(
+      parseNumberLine(lines, 'unmetered_turns=') ?? 0,
+      lines.includes('receipt_detail_limited=yes') ? [REMOTE_USAGE_DETAIL_NOTE] : [],
+    ),
     measuredAt: new Date().toISOString(),
     source: 'runner-transcript',
     scope: 'session-total',
@@ -447,8 +461,14 @@ export function combineWorkerSessionUsages(usages: RunnerSessionUsage[]): Runner
     usage.providerReportedCostUsd === undefined ? [] : [usage.providerReportedCostUsd],
   );
   const toolUsage = totalToolUsage(usages);
+  const unmetered = usages.reduce((sum, usage) => sum + (usage.unmeteredTurns ?? 0), 0);
+  // The turns are counted across sessions and noted once, instead of each session's own note.
+  const otherGaps = usages.flatMap(({ captureGaps = [], unmeteredTurns: turns }) =>
+    captureGaps.filter((gap) => !turns || gap !== unmeteredTurnsGap(turns)),
+  );
   return {
     ...usages[0],
+    ...unmeteredTurns(unmetered, [...new Set(otherGaps)]),
     modelUsage: mergeModelUsage(usages),
     toolUsage: toolUsage ?? undefined,
     toolUsageError: toolUsage

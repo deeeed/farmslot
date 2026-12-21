@@ -54,6 +54,7 @@ import {
 } from '../../core/tmux.js';
 import { readBlindTrialMarker } from '../../evals/blind-restore-state.js';
 import { restoreBlindTrialGit } from '../../evals/blind-trial.js';
+import { closeoutRunCommands } from '../../fleet/slot-command-closeout.js';
 import {
   archiveSlotScaffolding,
   cleanupSlotOwnedPaths,
@@ -929,23 +930,23 @@ async function slotReleaseImpl(
         return true;
       };
       await reap(() => cleanupSlotRunnerRuntimes(vars, { stillOwned }));
+      await reap(() => closeoutRunCommands(vars, releasingRunId));
       await reap(() => reapSlotBrowserSession(vars, { stillOwned, includeSlotProfiles: true }));
       holdReason = reasons.join('; ') || null;
     }
     if (holdReason) {
-      const reason = holdReason;
-      step('prepare', reason);
+      step('prepare', holdReason);
       const held = await guardedTeardownWrite({
         lifecycle: 'held',
         phase: 'occupied',
-        held_reason: reason,
+        held_reason: holdReason,
         [SLOT_RELEASING_SINCE]: null,
       });
       if (!held) return reclaimedResult();
       complete(1);
       // Thrown, not `released: false`: callers that print or log success on
       // a settled release must report a slot left held.
-      throw new Error(`Slot ${params.slotId} stays held: ${reason}`);
+      throw new Error(`Slot ${params.slotId} stays held: ${holdReason}`);
     }
     // The staged terminal attachments belong to the session that just died. Delete them
     // here rather than waiting for the bounded stale sweep so the slot goes back to idle

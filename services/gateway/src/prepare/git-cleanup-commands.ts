@@ -1,11 +1,8 @@
+import { UNLOCK_STALE_INDEX_LOCK_COMMAND } from './stale-index-lock.js';
+
 // Clear index flags left by fixture sync without using xargs, so tracked paths
 // containing spaces are preserved and any per-path update failure propagates.
 export const CLEAR_INDEX_FLAGS_COMMAND = `paths=$(git -c core.quotePath=false ls-files -v | awk '/^[hsmrckS] / { print substr($0, 3) }'); flag_status=0; if [ -n "$paths" ]; then printf '%s\\n' "$paths" | while IFS= read -r path; do [ -n "$path" ] || continue; git update-index --no-skip-worktree -- "$path" || exit $?; done || flag_status=$?; if [ "$flag_status" -eq 0 ]; then printf '%s\\n' "$paths" | while IFS= read -r path; do [ -n "$path" ] || continue; git update-index --no-assume-unchanged -- "$path" || exit $?; done || flag_status=$?; fi; fi; [ "$flag_status" -eq 0 ]`;
-
-// Drop stale git index locks only when lsof is present and no process still
-// owns the lock; if ownership cannot be checked, leave the lock for git to
-// report instead of deleting a potentially live lock.
-export const UNLOCK_STALE_INDEX_LOCK_COMMAND = `index_lock=$(git rev-parse --git-path index.lock 2>/dev/null || echo .git/index.lock); if [ -f "$index_lock" ]; then now=$(date +%s); mtime=$(stat -f %m "$index_lock" 2>/dev/null) || mtime=$(stat -c %Y "$index_lock" 2>/dev/null || echo "$now"); if [ $((now - mtime)) -gt 30 ] && command -v lsof >/dev/null 2>&1 && ! lsof "$index_lock" >/dev/null 2>&1; then rm -f "$index_lock"; fi; fi`;
 
 /** The stale-lock guard, then an index refresh that never fails the command. */
 export const REFRESH_INDEX_AND_UNLOCK_COMMAND = `${UNLOCK_STALE_INDEX_LOCK_COMMAND}; git update-index --refresh -q || true`;
@@ -128,7 +125,7 @@ export function recreateBranchCommand(
 }
 
 /**
- * Unlock-prefixed `git` mutation runners with stale-lock passthrough enabled: `unlockReset` runs a
+ * Unlock-prefixed `git` mutation runners: `unlockReset` runs a
  * reset after the stale-lock guard and an index refresh; `sweepIndexFlags` runs the index flag
  * sweep after the guard, optionally followed by a refresh that keeps the sweep's exit status.
  */
@@ -137,7 +134,6 @@ export function createUnlockIndexHelpers(
     operation: string,
     command: string,
     targetTrees?: string[],
-    options?: { allowStaleIndexLock?: boolean },
   ) => Promise<import('@farmslot/protocol').ExecResult>,
   quotedRepo: string,
 ) {
@@ -146,14 +142,11 @@ export function createUnlockIndexHelpers(
       operation,
       `cd ${quotedRepo} && { ${REFRESH_INDEX_AND_UNLOCK_COMMAND}; ${resetCommand}; }`,
       targetTrees,
-      { allowStaleIndexLock: true },
     );
   const sweepIndexFlags = (operation: string, refresh: boolean) =>
     mutateGit(
       operation,
       `cd ${quotedRepo} && { ${refresh ? CLEAR_INDEX_FLAGS_THEN_REFRESH_COMMAND : `${UNLOCK_STALE_INDEX_LOCK_COMMAND}; ${CLEAR_INDEX_FLAGS_COMMAND}`}; }`,
-      [],
-      { allowStaleIndexLock: true },
     );
   return { unlockReset, sweepIndexFlags };
 }

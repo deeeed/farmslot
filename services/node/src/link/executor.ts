@@ -83,6 +83,11 @@ export class NodeLinkExecutor {
     });
   }
 
+  unsettled(resourceId: string): ReturnType<NodeLinkCommands['unsettled']> {
+    this.assertCurrent();
+    return this.commands.unsettled({ nodeId: this.nodeId, resourceId });
+  }
+
   grantCount(): number {
     this.pruneGrants();
     return this.grants.size;

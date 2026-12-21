@@ -325,15 +325,38 @@ test('a tmux Pi receipt quotes gateway LiteLLM rates only through the request en
     assert.doesNotMatch(localOnly, /^cost_usd=/m);
     assert.match(localOnly, /cost_reason=local, unpriced/);
   }
-  // An error or abort after streaming began (non-empty content) may still have been billed.
-  for (const unverified of [
-    empty('aborted', [{ type: 'text', text: 'partial' }]),
-    empty('error', [{ type: 'text', text: 'partial' }]),
-  ])
-    assert.doesNotMatch(
-      await summarize([...bound, request('r2', gateway), unverified], { liteLlmRoute: route }),
-      /^cost_usd=/m,
+  // An error or abort after streaming began (non-empty content) may still have been billed: the
+  // verified turns keep their cost, and the turn whose usage never arrived is reported beside it.
+  for (const stopReason of ['aborted', 'error']) {
+    const partial = empty(stopReason, [{ type: 'thinking', thinking: 'partial' }]);
+    for (const options of [{ liteLlmRoute: route }, { liteLlmPrices: route.prices }]) {
+      const priced = await summarize([...bound, request('r2', gateway), partial], options);
+      assert.match(priced, /^cost_usd=0\.0012000000$/m);
+      assert.match(priced, /^unmetered_turns=1$/m);
+      assert.doesNotMatch(priced, /cost_reason=/);
+    }
+    // Without a single metered turn there is no cost to report, least of all $0.
+    const alone = await summarize([user, request('r2', gateway), partial], { liteLlmRoute: route });
+    assert.doesNotMatch(alone, /^cost_usd=/m);
+    assert.match(alone, /cost_reason=Every turn was interrupted/);
+    // The same holds for what was added since a snapshot of priced turns.
+    const since = { liteLlmRoute: route, slotId: `pi-since-${stopReason}` };
+    await summarize(bound, { ...since, action: 'snapshot' });
+    const added = await summarize([...bound, request('r2', gateway), partial], {
+      ...since,
+      action: 'report',
+    });
+    assert.match(added, /^unmetered_turns=1$/m);
+    assert.doesNotMatch(added, /^cost_usd=/m);
+    assert.match(added, /cost_reason=Every turn was interrupted/);
+    // A turn with tokens and no verified price still voids the session's cost.
+    const unpriced = await summarize(
+      [...bound, request('r3', 'sha256:other'), turn('a3', 'r3'), request('r2', gateway), partial],
+      { liteLlmRoute: route },
     );
+    assert.doesNotMatch(unpriced, /^cost_usd=/m);
+    assert.match(unpriced, /cost_reason=No verified model price/);
+  }
   const charged = turn('a1', 'u1', { total: 0.0042, totalFromProvider: true });
   for (const options of [{ liteLlmRoute: route }, { liteLlmPrices: new Map() }]) {
     const mixed = await summarize([user, charged, turn('a2', 'a1')], options);
@@ -437,6 +460,7 @@ test('Pi trailing empty aborted turn keeps verified LiteLLM session cost while g
     gatewayPrices,
   );
   assert.equal(partialContent?.costUsd, null);
+  assert.equal(partialContent?.unmetered, true);
 
   for (const tokenField of ['input', 'output', 'cacheRead', 'cacheWrite'] as const) {
     const nonzeroTokens = readPiAssistantUsage(
@@ -444,6 +468,7 @@ test('Pi trailing empty aborted turn keeps verified LiteLLM session cost while g
     );
     assert.equal(nonzeroTokens?.costUsd, null);
     assert.notEqual(nonzeroTokens?.costUsd, 0);
+    assert.equal(nonzeroTokens?.unmetered, undefined);
   }
 
   // 3. A local provider empty aborted turn stays unpriced (null).

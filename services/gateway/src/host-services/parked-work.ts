@@ -36,7 +36,10 @@ export class ParkedWorkError extends GatewayMethodError {
   }
 }
 
-/** A replay checkout cannot overlap an index writer left by preceding Git work. */
+/**
+ * A replay checkout cannot overlap an index writer left by preceding Git work. A lock whose writer
+ * is provably gone is removed; any other is waited for, then refused.
+ */
 export async function waitForSlotGitIndex(
   vars: SlotVars,
   exec: Executor = execOnSlot,
@@ -324,7 +327,6 @@ export async function executeParkedGitMutation(
   vars: SlotVars,
   options: Pick<ParkedCaptureOptions, 'slotId' | 'extraRefs' | 'targetTrees' | 'repoKey'> &
     StateTrees & {
-      allowStaleIndexLock?: boolean;
       /** @internal Test-only bounded wait override; defaults to 60s in production. */
       lockWaitMs?: number;
     },
@@ -353,7 +355,6 @@ export async function executeSavedGitMutation(
   options: Pick<ParkedCaptureOptions, 'slotId' | 'repoKey'> &
     StateTrees & {
       expectedTrees?: Record<string, string>;
-      allowStaleIndexLock?: boolean;
       /** @internal Test-only bounded wait override; defaults to 60s in production. */
       lockWaitMs?: number;
     },

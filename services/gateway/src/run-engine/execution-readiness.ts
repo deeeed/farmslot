@@ -11,6 +11,7 @@ import {
 } from '../host-services/readiness-slot-ops.js';
 import type { PrepareCommandError } from '../prepare/shared.js';
 import { remoteBranchRefspec } from '../prepare/slot-tracking.js';
+import { UNLOCK_STALE_INDEX_LOCK_COMMAND } from '../prepare/stale-index-lock.js';
 import { wrapWorkerShellCommand } from '../runners/launch-command.js';
 
 import { declaredRunCapabilityIds } from './declared-capabilities.js';
@@ -98,6 +99,7 @@ check_commit() {
 }
 check_lock() {
   lock=$(git rev-parse --path-format=absolute --git-path index.lock) || { printf 'norepo\n'; return 0; }
+  ${UNLOCK_STALE_INDEX_LOCK_COMMAND}
   tries=0
   while [ -e "$lock" ] && [ "$tries" -lt "$lock_tries" ]; do sleep 0.2; tries=$((tries + 1)); done
   [ -e "$lock" ] || return 0
@@ -117,8 +119,9 @@ export interface ReadinessProbe {
 
 /**
  * Reads what a run needs from its slot, one tab-separated fact per line, without changing the
- * checkout. Each commit's version files are copied to a temp directory and resolved there, so a
- * pin is checked before anything checks that commit out. That directory sits beside the checkout,
+ * checkout. The one thing it removes is an index lock whose Git command is provably gone. Each
+ * commit's version files are copied to a temp directory and resolved there, so a pin is checked
+ * before anything checks that commit out. That directory sits beside the checkout,
  * where a version manager finds the same parent pins. The index lock is read by path: a Git
  * command run with optional locks off succeeds while an orphaned lock is there.
  */
@@ -230,8 +233,9 @@ function resolveTargetCommand(repo: string, defaultBranch: string, target?: Read
 /**
  * Refuses a run whose slot cannot execute it, before prepare changes anything and before a worker
  * or model starts: an index lock left behind, a Node, package manager or program the worker shell
- * cannot run, or a browser or device the run requires and the slot does not offer. It repairs and
- * retries nothing. Prepare may be what starts a browser or app, so live health is not read here:
+ * cannot run, or a browser or device the run requires and the slot does not offer. Apart from an
+ * index lock whose Git command is provably gone, it repairs and retries nothing. Prepare may be
+ * what starts a browser or app, so live health is not read here:
  * dispatch checks it, still before the worker starts, when it acquires what the template declares.
  * A run told to skip prepare skips this too; no health gate is attached to that choice (ADR-037).
  */

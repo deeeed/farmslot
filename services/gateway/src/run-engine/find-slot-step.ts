@@ -38,7 +38,11 @@ import {
   transitionSlotStatus,
   updateSlotStatus,
 } from '../core/index.js';
-import { activePrepareSlots } from '../core/native-worker-exclusion.js';
+import {
+  activePrepareSlots,
+  slotGuarded,
+  unsettledCommandSlots,
+} from '../core/native-worker-exclusion.js';
 import {
   activeRunIds,
   activeRunSlotIds,
@@ -82,6 +86,7 @@ import {
   withMachineRunCaps,
 } from '../dispatch/index.js';
 import { machineDispatchPolicies } from '../fleet/machine-pool.js';
+import { slotCloseoutBlocker, type SlotOnNode } from '../fleet/slot-command-closeout.js';
 import { recoveryFromRow } from '../fleet/slot-recovery.js';
 import {
   loadFleetStatus,
@@ -517,6 +522,7 @@ async function claimSelectedSlot(
       return claimAdmittedSlot(slotId, runId, generation, context.broadcastFn, phase, agent, {
         ...opts,
         machineCap,
+        machine: pool?.machine,
       });
     },
     { nodeId: pool?.machine },
@@ -589,10 +595,22 @@ async function claimAdmittedSlot(
       await reclaimFinishedSlotForClaim(slotId, run, emit);
     await releaseBranchHolderForSelection(slotId, run.branch);
   }
+  if (opts?.machine && !opts.takeoverLiveOwner && !opts.reserveOnly)
+    await refuseUnsettledSlot({ slotId, machine: opts.machine });
   await commitSlotClaim(slotId, runId, generation, phase, agent, opts);
   if (selectedExecutionTemplate && !run.executionTemplate) {
     updateRun(runId, { executionTemplate: selectedExecutionTemplate });
   }
+}
+
+/**
+ * A slot reads ready while an earlier owner's command is still open on its node, which would refuse
+ * this run's first write. It ends by itself: select again or wait. A takeover skips this, because
+ * its live owner's commands are its own to finish.
+ */
+async function refuseUnsettledSlot(slot: SlotOnNode): Promise<void> {
+  const open = await slotCloseoutBlocker(slot);
+  if (open) throw slotClaimRefusedError(slot.slotId, open, true);
 }
 
 /** Someone else acting on the slot (a recovery, a rival claim) ends by itself, whatever refusal it
@@ -704,11 +722,28 @@ export function machineRunCapRefusal(
     : null;
 }
 
+/**
+ * What refuses an otherwise allowed claim at its write: a prepare guard taken while the claim
+ * waited (for the node to settle, say) would refuse this run's own prepare, and the cap may have
+ * filled meanwhile.
+ */
+function claimWriteRefusal(
+  slotId: string,
+  phase: 'preparing' | 'working',
+  rows: ReadonlyArray<Readonly<Record<string, unknown>>>,
+  opts: SlotClaimOptions | undefined,
+): string | null {
+  if (phase === 'preparing' && activePrepareSlots.has(slotId)) return `Slot ${slotId} is preparing`;
+  return opts?.machineCap ? machineRunCapRefusal(opts.machineCap, slotId, rows) : null;
+}
+
 export interface SlotClaimOptions {
   takeoverLiveOwner?: boolean;
   reserveOnly?: boolean;
   /** Rechecked in the claim write; a reservation adds no busy slot and skips it. */
   machineCap?: MachineRunCap;
+  /** The slot's node, asked whether earlier commands still hold the slot. */
+  machine?: string;
 }
 
 export async function commitSlotClaim(
@@ -794,17 +829,14 @@ export async function commitSlotClaim(
   let overwritten: Record<string, unknown> = {};
   // The owner a reservation was taken beside; the undo only restores beside it.
   let ownerBefore: unknown = null;
-  let capRefusal: string | null = null;
+  let refusal: string | null = null;
   const claim = await claimIf(
     slotId,
     (slot, slots) => {
       if (!slotClaimAllowed(slot, runId, generation, runLookup, Boolean(opts?.takeoverLiveOwner)))
         return false;
-      capRefusal =
-        opts?.machineCap && !reservation
-          ? machineRunCapRefusal(opts.machineCap, slotId, slots ?? [slot])
-          : null;
-      if (capRefusal) return false;
+      refusal = reservation ? null : claimWriteRefusal(slotId, phase, slots ?? [slot], opts);
+      if (refusal) return false;
       overwritten = snapshotSlotFields(slot, fields);
       ownerBefore = slot.current_run_id ?? null;
       // Transfer a retained delivery's stopped-server obligation before epoch advances.
@@ -820,8 +852,8 @@ export async function commitSlotClaim(
     fields,
   );
   if (!claim.claimed) {
-    // Selection waits for a capped machine; send the run back to it.
-    if (capRefusal) throw slotClaimRefusedError(slotId, capRefusal, true);
+    // Selection waits for a capped machine or a guarded slot; send the run back to it.
+    if (refusal) throw slotClaimRefusedError(slotId, refusal, true);
     let row = await readRow(slotId);
     if (row?.workspace_recovery && row.current_run_id === runId) {
       const released = await releaseRecoveryClaim(row);
@@ -896,17 +928,19 @@ export async function commitSlotClaim(
 
 // A guard that clears on a slot reading ready changes what selection may pick: announce it
 // as a slot change, so a run waiting in the slot picker re-checks.
-activePrepareSlots.onCleared((slotId) => resourceRevisions.advance({ family: 'slot', slotId }));
+for (const guards of [activePrepareSlots, unsettledCommandSlots])
+  guards.onCleared((slotId) => resourceRevisions.advance({ family: 'slot', slotId }));
 
 /**
- * Free slots split by whether a prepare guard still holds them. A guarded slot is skipped,
- * not picked and then refused at prepare ('already preparing', 1b542e2f on macpro-mmt-4).
+ * Free slots split by whether a prepare guard, or an earlier owner's open node command, still
+ * holds them. A guarded slot is skipped, not picked and then refused at prepare ('already
+ * preparing', 1b542e2f on macpro-mmt-4).
  */
 export function splitGuardedFreeSlots<
   S extends Pick<SlotStatus, 'slot' | 'missingFromPool' | 'lifecycle' | 'agent' | 'enabled'>,
 >(
   slots: readonly S[],
-  guarded: (slotId: string) => boolean = (slotId) => activePrepareSlots.has(slotId),
+  guarded: (slotId: string) => boolean = slotGuarded,
 ): { free: S[]; guarded: string[] } {
   const free: S[] = [];
   const held: string[] = [];
@@ -1066,7 +1100,7 @@ export async function previewWhenSlotClaimable<T>(
     timeoutMs = EXPLICIT_SLOT_RELEASE_WAIT_MS,
     reclaimCancelled = reclaimCancelledSlotForSelection,
     wrapWait = (wait) => awaitAsQueueTime(runId, 'find-slot', wait),
-    preparing = (id) => activePrepareSlots.has(id),
+    preparing = slotGuarded,
     waitForCleanupHold = false,
     cleanupHoldRun = getRunWithArchived,
     cleanupHoldTimeoutMs = CLEANUP_HOLD_WAIT_MS,
@@ -1131,7 +1165,7 @@ export async function previewWhenSlotClaimable<T>(
             slotId,
             current?.kind === 'releasing'
               ? `${current.detail}, still releasing after ${minutes}m`
-              : `Slot ${slotId} is still preparing after ${minutes}m`,
+              : `Slot ${slotId} is still ${unsettledCommandSlots.has(slotId) ? 'closing out earlier node commands' : 'preparing'} after ${minutes}m`,
           );
         }
         await sleep(EXPLICIT_SLOT_RELEASE_POLL_MS);
@@ -1866,7 +1900,7 @@ async function findSlotAttempt(
     // A slot still under a prepare guard is not reused: prepare would refuse it.
     if (
       affinitySlot &&
-      !activePrepareSlots.has(affinitySlot.slot) &&
+      !slotGuarded(affinitySlot.slot) &&
       affinitySlotReusable(affinitySlot, eligibleFreeSlots, fleet.slots, selectionOptions)
     ) {
       console.log(
@@ -2273,7 +2307,7 @@ async function findSlotAttempt(
         slotClaimBlocker(row, runId, getRun) ||
         (typeof row.current_run_id === 'string' && pickerActiveOwners.has(row.current_run_id)) ||
         // A slot under a prepare guard is not offered; the picker resumes when the guard clears.
-        activePrepareSlots.has(slot.slot)
+        slotGuarded(slot.slot)
       )
         continue;
       pickerSlots.push(slot);

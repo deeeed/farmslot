@@ -24,6 +24,13 @@ import {
 } from './operations.js';
 import { NodeLinkQueue } from './queue.js';
 import { NodeLinkReplay } from './replay.js';
+import { parseNodeLinkSettle, settleNodeLinkResource } from './resource-settle.js';
+
+const CONTROL_METHODS = new Set([
+  'node.link.terminal.resize',
+  'node.link.terminal.write',
+  'node.link.resource.settle',
+]);
 
 interface ProcessUpdate {
   kind: 'started' | 'output' | 'snapshot';
@@ -83,10 +90,14 @@ export class NodeLinkAgent {
     );
   }
 
-  private handleTerminalControl(
-    method: 'node.link.terminal.resize' | 'node.link.terminal.write',
-    value: unknown,
-  ): unknown {
+  /** Controls that act on admitted commands instead of admitting one. */
+  private handleControl(method: string, value: unknown): unknown {
+    if (method === 'node.link.resource.settle')
+      return settleNodeLinkResource(parseNodeLinkSettle(value), {
+        pending: this.pending,
+        unsettled: (resourceId) => this.executor.unsettled(resourceId),
+        cancel: (command) => this.handle('node.link.cancel', command),
+      });
     if (method === 'node.link.terminal.write') {
       const req = parseNodeLinkTerminalWrite(value);
       return this.executor.writeTerminal(req.command, req.data, req.seq, req.paneId);
@@ -114,8 +125,7 @@ export class NodeLinkAgent {
       this.pruneStreams(true);
       return this.executor.bind(value);
     }
-    if (method === 'node.link.terminal.resize' || method === 'node.link.terminal.write')
-      return this.handleTerminalControl(method, value);
+    if (CONTROL_METHODS.has(method)) return this.handleControl(method, value);
     if (
       !isNodeLinkCommand(value) &&
       method !== 'node.link.command' &&

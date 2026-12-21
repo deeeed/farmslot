@@ -34,6 +34,7 @@ import {
   tmuxShellSnippet,
 } from '../core/tmux.js';
 import type { ResourceShutdownOutcome } from '../fleet/slot-cleanup.js';
+import { closeoutReleasedRun } from '../fleet/slot-command-closeout.js';
 import {
   activeRunOnSlotReason,
   isActiveSlotHolder,
@@ -73,8 +74,9 @@ import {
   UNREADABLE_CENSUS_REASON,
 } from './cleanup-hold.js';
 import {
-  isTmuxProcess,
+  checkoutlessPids,
   isWithinPath,
+  occupiesNoCheckout,
   parseLsofNames,
   parseProcessCensus,
   type ProcessCensusRow,
@@ -446,9 +448,10 @@ export async function slotTeardownBlocker(
   });
   if (census.exitCode !== 0 && census.exitCode !== 1)
     return 'Workspace process census is unavailable; slot teardown was skipped';
-  const passive = new Set(
-    censusRows.filter((row) => isTmuxProcess(row.command)).map((row) => row.pid),
-  );
+  const passive = await checkoutlessPids(censusRows, async (pids) => {
+    const command = `ps -ww -o pid=,args= -p ${pids.join(',')}`;
+    return (await execOnSlot(vars, command, { cwd: '/', timeout: 15000 })).stdout;
+  });
   const ownedProviders = new Set<string>();
   const ownedGroups = new Set<number>();
   for (const lease of status.leases.filter(
@@ -521,8 +524,8 @@ export async function slotTeardownBlocker(
 /**
  * What still occupies the checkout of a slot whose hold names a run no store keeps. With no
  * run there is no recorded worker to exempt: a pane in the checkout must be an idle shell with
- * no children, and every other process there must be tmux or one of the slot's declared
- * resources. A process whose identity the census cannot read is an occupant too.
+ * no children, and every other process there must be tmux, a daemon the whole host shares, or one
+ * of the slot's declared resources. A process whose identity the census cannot read is an occupant too.
  */
 function isIdleInteractiveShellArgs(command: string): boolean {
   const [shell, ...flags] = command.trim().split(/\s+/);
@@ -644,7 +647,7 @@ export function runlessCensusOccupant(census: RunlessCensus): string | null {
     idleShells.add(panePid);
   }
   const residents = new Set(
-    [...rows.values()].filter((row) => isTmuxProcess(row.command)).map((row) => row.pid),
+    [...rows.values()].filter((row) => occupiesNoCheckout(row, row.command)).map((row) => row.pid),
   );
   const residentGroups = new Set(census.residentPids);
   for (const pid of census.residentPids) residents.add(String(pid));
@@ -707,7 +710,9 @@ export async function recordSlotTeardownBlocker(
   run: Run,
   workerBlocker?: string | null,
 ): Promise<string | null> {
-  const reason = workerBlocker ?? (await slotTeardownBlocker(run));
+  // First, on a slot still its own: only the node can end a command that occupies the checkout.
+  const openCommands = (await slotOwnershipBlocker(run)) ? null : await closeoutReleasedRun(run);
+  const reason = workerBlocker ?? (await slotTeardownBlocker(run)) ?? openCommands;
   await recordSlotTeardownSkipped(run, reason);
   return reason;
 }

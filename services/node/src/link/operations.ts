@@ -36,6 +36,7 @@ export const NODE_LINK_CAPABILITIES = {
   streams: 1 as const,
   priority: 1 as const,
   terminalWrite: 1 as const,
+  resourceSettle: 1 as const,
   operations: NODE_LINK_OPERATIONS,
 };
 

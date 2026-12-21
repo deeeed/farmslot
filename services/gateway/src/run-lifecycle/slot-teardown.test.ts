@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { beforeEach, mock, test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
+import { inspect } from 'node:util';
 
 import {
   cancelledRunHoldReason,
@@ -70,6 +74,8 @@ interface SlotProcess {
   ppid: number;
   pgid: number;
   args: string;
+  /** The program path the occupancy census reads; `node` unless the test names one. */
+  comm?: string;
   cwd: string;
   onCdpPort?: boolean;
   /** The run whose worker launch its environment names, when the kernel shows its environment. */
@@ -146,6 +152,7 @@ mock.module('../core/index.js', {
       slotId: SLOT_ID,
       remoteRepo: '/slot',
       host: 'localhost',
+      machine: 'teardown-node',
       projectName: 'mm',
       session: 'mmt-1',
       resourceVars: { cdp_port: configuredCdpPort },
@@ -238,6 +245,12 @@ mock.module('../core/index.js', {
         return { stdout: shellChildIdentity, stderr: '', exitCode: shellChildProbeExit };
       if (cmd.startsWith('ps -ww -o args= -p'))
         return { stdout: logTailArgs, stderr: '', exitCode: logTailArgsExitCode };
+      if (cmd.startsWith('ps -ww -o pid=,args= -p'))
+        return {
+          stdout: slotProcesses.map((proc) => `${proc.pid} ${proc.args}\n`).join(''),
+          stderr: '',
+          exitCode: 0,
+        };
       if (cmd.startsWith('ps -ww -o command= -p'))
         return { stdout: paneLaunch, stderr: '', exitCode: paneLaunch ? 0 : 1 };
       const display = /display-message -p -t '(%\d+)'/.exec(cmd);
@@ -275,7 +288,10 @@ mock.module('../core/index.js', {
               ? '999 1 999 Fri Oct 9 01:00:00 2026 node\n'
               : slotProcesses
                   .filter((proc) => proc.alive)
-                  .map((proc) => `${proc.pid} ${proc.ppid} ${proc.pgid} ${STARTED} node\n`)
+                  .map(
+                    (proc) =>
+                      `${proc.pid} ${proc.ppid} ${proc.pgid} ${STARTED} ${proc.comm ?? 'node'}\n`,
+                  )
                   .join('')),
           stderr: '',
           exitCode: 0,
@@ -524,6 +540,8 @@ const {
   retryOccupiedRunSlot,
   shutdownRunSlotResources,
 } = await import('./slot-teardown.js');
+const { connectNodeAgent, connectSettlingNode } =
+  await import('../fleet/settling-node.test-support.js');
 const { replaySlotReclaimCheck } = await import('../methods/run/replay-step.js');
 const { activeRunOnSlotReason, parentHoldForWarmChild } =
   await import('../methods/dispatch/slot-scoring.js');
@@ -729,7 +747,7 @@ for (const resourceId of ['browser', 'dev-server'])
       `a timed-out ${resourceId} shutdown settling during grace preserves verified health=${healthy}`,
       { timeout: 5000 },
       async (t) => {
-        t.mock.timers.enable({ apis: ['setTimeout'] });
+        t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
         run.status = 'done';
         configuredResources = slotRuntimeResources().filter(
           (resource) => resource.id === resourceId,
@@ -766,7 +784,7 @@ test(
   'explicit cleanup keeps a verified late stop while another resource remains pending',
   { timeout: 5000 },
   async (t) => {
-    t.mock.timers.enable({ apis: ['setTimeout'] });
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
     configuredResources = slotRuntimeResources()
       .filter((resource) => ['browser', 'dev-server'].includes(resource.id))
       .reverse();
@@ -1561,6 +1579,64 @@ test('a dev server the gateway does not watch still holds the slot', async () =>
     await slotTeardownBlocker(run),
     'Process 40000 still uses the slot repository; slot teardown was skipped',
   );
+});
+
+/** The host's one adb server and watchman, started by whichever run first needed them. */
+function sharedHostDaemons(): SlotProcess[] {
+  const shared = { ppid: 1, cwd: '/slot', alive: true, launchedBy: RUN_ID };
+  return [
+    {
+      ...shared,
+      pid: 22553,
+      pgid: 22553,
+      args: 'adb -L tcp:5037 fork-server server --reply-fd 4',
+      comm: 'adb',
+    },
+    {
+      ...shared,
+      pid: 22554,
+      pgid: 22554,
+      args: '/opt/homebrew/bin/watchman --foreground --logfile=/tmp/log',
+      comm: '/opt/homebrew/bin/watchman',
+    },
+  ];
+}
+
+test('a finished run releases a slot whose checkout only started the shared host daemons', async () => {
+  run.status = 'done';
+  slotProcesses = sharedHostDaemons();
+
+  const result = await releaseCompletedRunSlot(run);
+
+  assert.deepEqual(result, { released: true });
+  assert.equal(slotRow?.lifecycle, 'ready');
+  assert.deepEqual(alivePids(), [22553, 22554], 'other slots still use the daemons');
+});
+
+test('a slot already held for a shared host daemon is released by the held-slot retry', async () => {
+  run.status = 'failed';
+  slotProcesses = [{ ...sharedHostDaemons()[0]!, comm: 'editor', launchedBy: undefined }];
+  assert.equal((await releaseCompletedRunSlot(run)).released, false);
+  assert.equal(slotRow?.lifecycle, 'held');
+
+  slotProcesses = sharedHostDaemons();
+  assert.equal(await retryOccupiedRunSlot(SLOT_ID), true);
+  assert.equal(slotRow?.lifecycle, 'ready');
+});
+
+test('an adb command that is not the detached server still holds the slot', async () => {
+  const server = sharedHostDaemons()[0]!;
+  for (const client of [
+    { ...server, ppid: 40 },
+    { ...server, pgid: 40 },
+    { ...server, args: 'adb logcat -f ./device.log' },
+  ]) {
+    slotProcesses = [client];
+    assert.equal(
+      await slotTeardownBlocker(run),
+      'Process 22553 still uses the slot repository; slot teardown was skipped',
+    );
+  }
 });
 
 /** Detached background tree: the worker's shell is gone, its `&` subshell and server are not. */
@@ -2461,3 +2537,90 @@ for (const problem of [
     assert.ok(await slotTeardownBlocker(run));
   });
 }
+
+test('a run whose node command will not end keeps its slot, then releases it once it closed out', async () => {
+  run.status = 'cancelled';
+  let left = [{ commandId: 'cmd-1', operation: 'process.exec', state: 'running' as const }];
+  const node = connectSettlingNode('teardown-node', () => left);
+  try {
+    const held = await releaseCompletedRunSlot(run);
+    assert.equal(held.released, false);
+    assert.match(held.skipped ?? '', /have not closed out: process\.exec cmd-1/);
+    assert.equal(slotRow?.lifecycle, 'held');
+    assert.equal(slotRow?.cleanup_run_id, RUN_ID, 'the run still owes the cleanup');
+    assert.equal(node.asked[0]?.runId, RUN_ID, 'only its own commands are cancelled');
+    left = [];
+    assert.equal((await releaseCompletedRunSlot(run)).released, true);
+    assert.equal(slotRow?.lifecycle, 'ready');
+  } finally {
+    node.disconnect();
+  }
+});
+
+test(
+  'a command the run left running in its checkout is ended before the checkout is inspected',
+  { timeout: 5_000 },
+  async (t) => {
+    run.status = 'done';
+    const root = await mkdtemp(path.join(tmpdir(), 'teardown-node-'));
+    const node = await connectNodeAgent('teardown-node', root);
+    t.after(async () => {
+      await node.disconnect();
+      await rm(root, { recursive: true, force: true });
+    });
+    // A real command of the real node agent; the census reads it for as long as it lives.
+    const { pid, ended } = await node.hang(SLOT_ID, RUN_ID);
+    let alive = true;
+    void ended.then(() => (alive = false));
+    slotProcesses = [
+      {
+        pid,
+        ppid: 700,
+        pgid: 700,
+        args: 'node build.js',
+        cwd: '/slot',
+        get alive() {
+          return alive;
+        },
+      },
+    ];
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+    let result: unknown;
+    const released = releaseCompletedRunSlot(run).then(
+      (value) => (result = value),
+      (error: unknown) => (result = error),
+    );
+    // Only the clock is mocked: every wait here is for real work, so it is bounded in real time.
+    const until = async (done: () => boolean, what: string, tick = 0) => {
+      const deadline = performance.now() + 3_000;
+      while (!done()) {
+        assert.ok(performance.now() < deadline, `${what}; the release gave ${inspect(result)}`);
+        if (tick) t.mock.timers.tick(tick);
+        await setImmediate();
+      }
+    };
+    await until(() => node.methods.includes('node.link.resource.settle'), 'the node is asked');
+    t.mock.timers.tick(9_000);
+    for (let turn = 0; turn < 20; turn++) await setImmediate();
+    assert.equal(alive, true, 'it may end by itself for ten seconds');
+    t.mock.timers.tick(1_000);
+    await until(() => !alive, 'the command is cancelled');
+    await until(() => result !== undefined, 'the release settles', 100);
+    await released;
+    assert.deepEqual(result, { released: true });
+    assert.equal(alive, false);
+    assert.equal(slotRow?.lifecycle, 'ready');
+  },
+);
+
+test('a slot another run is taking over keeps its node commands', async () => {
+  run.status = 'done';
+  slotRow = { ...slotRow, handoff_run_id: 'successor-run' };
+  const node = connectSettlingNode('teardown-node', () => []);
+  try {
+    assert.equal((await releaseCompletedRunSlot(run)).released, false);
+    assert.deepEqual(node.asked, []);
+  } finally {
+    node.disconnect();
+  }
+});

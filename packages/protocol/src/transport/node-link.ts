@@ -19,6 +19,32 @@ export interface NodeLinkCapabilities {
   priority?: 1;
   /** Supports sequenced direct PTY stdin writes (`node.link.terminal.write`). */
   terminalWrite?: 1;
+  /** Reports, awaits and cancels a resource's unfinished commands (`node.link.resource.settle`). */
+  resourceSettle?: 1;
+}
+
+/** Waits for commands that would refuse the resource's next owner. */
+export interface NodeLinkSettleParams {
+  resourceId: string;
+  /** Longest wait; the reply comes as soon as nothing is left. */
+  waitMs: number;
+  /** Consider only this run's commands. */
+  runId?: string;
+  /** Cancel what is still running after this long. */
+  cancelAfterMs?: number;
+}
+
+export interface NodeLinkUnsettledCommand {
+  commandId: string;
+  /** Absent when the node retains no receipt for the command. */
+  operation?: string;
+  runId?: string;
+  /** `queued` was never started; `unknown` ended without a confirmed outcome. */
+  state: NodeLinkCommandState | 'queued';
+}
+
+export interface NodeLinkSettleResult {
+  unsettled: NodeLinkUnsettledCommand[];
 }
 
 export interface NodeLinkPrincipal {

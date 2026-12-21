@@ -12,6 +12,7 @@ import {
 import { makeVars } from '../runners/test-fixtures.js';
 
 import { extractRunWorkerSessionUsage, parseSessionUsageOutput } from './session-usage.js';
+import { combineWorkerSessionUsages } from './session-usage-result.js';
 
 test('parseSessionUsageOutput normalizes runner session cost fields', () => {
   const usage = parseSessionUsageOutput(
@@ -417,4 +418,23 @@ test('Grok and Cursor per-model usage and costs flow end-to-end into RunnerSessi
   assert.equal(fastReceipt.costUsd, null);
   assert.equal(fastReceipt.costStatus, 'unpriced');
   assert.equal(fastReceipt.modelUsage?.['gpt-5.6-sol-high-fast']?.costUsd, null);
+});
+
+test('a cost that leaves out interrupted turns is measured and says what it excludes', () => {
+  const priced = 'turns=3\ntotal_tokens=10\ncost_usd=0.4555976220\n';
+  const complete = parseSessionUsageOutput(priced);
+  assert.equal(complete.captureGaps, undefined);
+  const interrupted = parseSessionUsageOutput(`${priced}unmetered_turns=1\n`);
+  assert.equal(interrupted.costUsd, 0.455597622);
+  assert.equal(interrupted.costStatus, undefined);
+  const gap = ['Cost excludes 1 interrupted turn whose usage was never reported'];
+  assert.deepEqual(interrupted.captureGaps, gap);
+  const combined = combineWorkerSessionUsages([complete, interrupted]);
+  assert.equal(combined.costUsd, 0.911195244);
+  assert.deepEqual(combined.captureGaps, gap);
+  const both = combineWorkerSessionUsages([interrupted, interrupted]);
+  assert.equal(both.unmeteredTurns, 2);
+  assert.deepEqual(both.captureGaps, [
+    'Cost excludes 2 interrupted turns whose usage was never reported',
+  ]);
 });

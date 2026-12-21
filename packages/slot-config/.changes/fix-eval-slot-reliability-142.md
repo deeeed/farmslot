@@ -1,0 +1,1 @@
+- Keep a Pi session's measured cost when a turn was interrupted before it reported usage, and report the number of such turns as `unmetered_turns`.

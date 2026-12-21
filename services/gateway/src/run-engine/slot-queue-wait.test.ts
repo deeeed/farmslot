@@ -1,13 +1,19 @@
 // Zero mocks: the real run store, fleet status file, pool files, find-slot step, engine
 // decisions, inbox and restart recovery, on an isolated farm root.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, afterEach, beforeEach, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { PipelineSteps, type Run, type RunStatus } from '@farmslot/protocol';
+import {
+  type NodeLinkUnsettledCommand,
+  PipelineSteps,
+  type Run,
+  type RunStatus,
+} from '@farmslot/protocol';
 
 const root = await mkdtemp(path.join(tmpdir(), 'slot-queue-wait-'));
 const project = 'queue-proof';
@@ -59,6 +65,7 @@ const { resourceRevisions } = await import('../resources/revisions.js');
 const { decisionList } = await import('../methods/decisions.js');
 const { runResolveDecision } = await import('../methods/run.js');
 const { loadFleetStatus, statusFile } = await import('../fleet/state.js');
+const { connectSettlingNode } = await import('../fleet/settling-node.test-support.js');
 const { updateMachineMetrics } = await import('../fleet/node-health.js');
 
 interface SlotRow {
@@ -381,4 +388,46 @@ test('find-slot after a gateway restart closes the picker the old process left o
   );
   assert.equal(resumed.decisions.filter((decision) => !decision.resolvedAt).length, 1);
   assert.equal(runDisplayStatus(resumed), 'Queued');
+});
+
+test('a ready slot whose node still runs an earlier command is not claimed, and is offered once it ends', async () => {
+  let finish = (_left: NodeLinkUnsettledCommand[]) => {};
+  const watching = new Promise<NodeLinkUnsettledCommand[]>((resolve) => (finish = resolve));
+  const open = [{ commandId: 'cmd-1', operation: 'process.exec', state: 'running' as const }];
+  let calls = 0;
+  const node = connectSettlingNode('local', (params) => {
+    if (params.resourceId !== 'q-1') return [];
+    return ++calls === 1 ? open : watching;
+  });
+  try {
+    const origin = path.join(root, 'origin');
+    execFileSync('git', ['init', '-q', '-b', 'main', origin]);
+    const commit = ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'x'];
+    execFileSync('git', ['-C', origin, ...commit, '--allow-empty', '--no-gpg-sign']);
+    execFileSync('git', ['clone', '-q', origin, path.join(root, 'q-1')]);
+    const holder = newRun('monitoring', { slotId: 'q-2' });
+    await writeFleet(slotRow('q-1'), heldBy('q-2', holder));
+    const run = await findSlot({ allowedSlots: ['q-1', 'q-2'] });
+    const waitReason = run.steps.find((step) => step.name === 'find-slot')?.inputs
+      ?.slotClaimWaitReason;
+    assert.ok(
+      String(waitReason).includes(
+        'Lost slot q-1: Node commands on q-1 have not closed out: process.exec cmd-1',
+      ),
+      String(waitReason),
+    );
+    assert.match(openPicker(run.id)!.description, /q-1 \(being released, serviced or closing out/);
+    assert.equal(runDisplayStatus(run), 'Queued');
+    const row = (await loadFleetStatus(true)).slots.find((slot) => slot.slot === 'q-1');
+    assert.equal(row?.currentRunId ?? null, null, 'the slot was never bound');
+    assert.equal(row?.lifecycle, 'ready');
+
+    finish([]);
+    await settled.at(-1);
+    const claimed = (await loadFleetStatus(true)).slots.find((slot) => slot.slot === 'q-1');
+    assert.equal(claimed?.currentRunId, run.id, 'the wait resumes and claims it');
+  } finally {
+    finish([]);
+    node.disconnect();
+  }
 });

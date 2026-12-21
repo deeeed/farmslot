@@ -364,6 +364,7 @@ mock.module('../../run-completion/output.js', {
 });
 
 const { slotRelease, slotReleasePreflight } = await import('./release.js');
+const { connectSettlingNode } = await import('../../fleet/settling-node.test-support.js');
 const { runArchive, runCleanup, runDelete } = await import('../run/admin.js');
 const { activePrepareAborts } = await import('./shared.js');
 const { slotPrepare } = await import('./prepare.js');
@@ -1216,4 +1217,27 @@ test('a task that failed before initialization has no artifact retention prerequ
   );
   assert.equal(result.released, true);
   assert.equal(events.includes('retain-final-result'), false);
+});
+
+test('a release holds the slot while its run has a node command that will not end', async () => {
+  const run = realRuns.getRun('incoming')!;
+  run.slotId = SLOT_ID;
+  run.status = 'cancelled';
+  slotRow.current_run_id = run.id;
+  const node = connectSettlingNode('macpro', () => [
+    { commandId: 'cmd-1', operation: 'process.exec', state: 'running' },
+  ]);
+  try {
+    await assert.rejects(
+      slotRelease({ slotId: SLOT_ID, expectedRunId: run.id }, emit),
+      /stays held: Node commands on macpro-mm-1 have not closed out: process\.exec cmd-1/,
+    );
+    assert.equal(slotRow.lifecycle, 'held');
+    assert.deepEqual(
+      node.asked.map(({ runId }) => runId),
+      [run.id],
+    );
+  } finally {
+    node.disconnect();
+  }
 });

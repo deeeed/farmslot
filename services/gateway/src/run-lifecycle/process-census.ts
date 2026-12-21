@@ -40,8 +40,56 @@ export function isWithinPath(root: string, file: string): boolean {
   return file === root || file.startsWith(`${root}/`);
 }
 
+/**
+ * A daemon every slot of the host shares, which keeps the working directory of whichever command
+ * happened to start it (adb and watchman both do). It never occupies that checkout, no slot may
+ * stop it, and it outlives every run. Only the server's own command line qualifies, detached and
+ * leading its group: a detached client such as `adb logcat -f` still works in the checkout. The
+ * browser reap alone decides agent-browser, so that one is not listed.
+ */
+function isSharedHostDaemon(row: ProcessCensusRow, args: string): boolean {
+  return (
+    leadsDetachedGroup(row) &&
+    (/^(?:\S*\/)?adb\s(?:.*\s)?fork-server server(?:\s|$)/.test(args) ||
+      /^(?:\S*\/)?watchman\s(?:.*\s)?--foreground(?:\s|$)/.test(args))
+  );
+}
+
+function leadsDetachedGroup(row: ProcessCensusRow): boolean {
+  return row.parent === '1' && String(row.group) === row.pid;
+}
+
 /** A tmux server or client: it hosts the slot session, it never occupies the checkout. */
 export function isTmuxProcess(command: string): boolean {
   const name = command.split(/\s/, 1)[0].split('/').at(-1);
   return name === 'tmux' || name === 'tmux:';
+}
+
+/** A process whose directory says nothing about the checkout it is in. */
+export function occupiesNoCheckout(row: ProcessCensusRow, args: string): boolean {
+  return isTmuxProcess(args) || isSharedHostDaemon(row, args);
+}
+
+/**
+ * The same over a `comm=` census. That names a daemon's program but not whether it is the server,
+ * so `readArgs` answers `pid args` lines for the few candidates; one it leaves out is an occupant.
+ */
+export async function checkoutlessPids(
+  rows: readonly ProcessCensusRow[],
+  readArgs: (pids: string[]) => Promise<string>,
+): Promise<Set<string>> {
+  const candidates = rows.filter(
+    (row) => leadsDetachedGroup(row) && /(?:^|\/)(?:adb|watchman)$/.test(row.command),
+  );
+  const args = new Map<string, string>();
+  if (candidates.length)
+    for (const line of (await readArgs(candidates.map((row) => row.pid))).split('\n')) {
+      const match = /^\s*(\d+)\s+(.+)$/.exec(line);
+      if (match) args.set(match[1], match[2]);
+    }
+  return new Set(
+    rows
+      .filter((row) => occupiesNoCheckout(row, args.get(row.pid) ?? row.command))
+      .map((row) => row.pid),
+  );
 }
