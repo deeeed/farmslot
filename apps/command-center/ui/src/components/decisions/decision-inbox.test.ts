@@ -10,6 +10,7 @@ import {
   runClaimOverrideSnapshotIdentity,
   type RunDecisionPayload,
 } from '@farmslot/protocol';
+
 // Loads before the fake gateway installs its partial `document`, which Lit cannot use.
 import 'lit';
 
@@ -119,7 +120,7 @@ test('an answer rereads a paced inbox first, refuses outdated replies, never rep
     createdAt: new Date().toISOString(),
     actions: [{ id: 'acknowledge', label: 'Acknowledge', style: 'primary' }],
   };
-  const { gateway, cache, decisionsQuery, resolveInboxDecision, socket, change } =
+  const { gateway, cache, decisionsQuery, resolveInboxDecision, socket, change, answers } =
     await connectInbox(t, [decision]);
   server.holdAnswers = true;
   const sends = () => socket.sent.filter(({ method }) => method === 'decision.resolve');
@@ -179,6 +180,8 @@ test('an answer rereads a paced inbox first, refuses outdated replies, never rep
   await resolved;
   await flush();
   assert.equal(reads(), before + 2, 'An answered decision rereads the inbox at once');
+  const legacy = ['decision.resolve', { decisionId: 'decision', actionId: 'acknowledge' }];
+  assert.deepEqual(answers(), [legacy, legacy], 'A decision without a run sends only its ids');
 });
 
 test('decision-inbox renders Ask Co-Pilot under farm access and dispatches copilot-prompt-request', async () => {
@@ -360,9 +363,12 @@ test('approve-publish refuses a decision first seen by the reread; other answers
     manifestDigest: 'manifest',
     reportPath: 'report.md',
   };
-  const other = runDecision(outputReview, 'accept', { id: 'output' });
+  const other = runDecision(outputReview, 'mark-reviewed', {
+    id: 'output',
+    type: 'engine_output_review',
+  });
   await inbox.change([other]);
-  await inbox.resolveInboxDecision('output', 'accept');
+  await inbox.resolveInboxDecision('output', 'mark-reviewed');
   assert.equal(inbox.answers()[0]?.[0], 'run.resolveDecision');
 });
 
@@ -375,11 +381,14 @@ test('review and output-review answers carry the identity of the version shown',
     reviewMd: 'Displayed review',
     lineComments: [],
   };
-  const review = runDecision(reviewPayload, 'post', { id: 'review' });
+  const review = runDecision(reviewPayload, 'post', {
+    id: 'review',
+    type: 'engine_review_posting',
+  });
   const output = runDecision(
     { kind: 'output-review', manifestDigest: 'manifest', reportPath: 'report.md' },
-    'accept',
-    { id: 'output' },
+    'mark-reviewed',
+    { id: 'output', type: 'engine_output_review' },
   );
   const inbox = await connectInbox(t, [review, output]);
   await inbox.change([
@@ -390,7 +399,7 @@ test('review and output-review answers carry the identity of the version shown',
     },
   ]);
   await inbox.resolveInboxDecision('review', 'post', review);
-  await inbox.resolveInboxDecision('output', 'accept', output);
+  await inbox.resolveInboxDecision('output', 'mark-reviewed', output);
   assert.deepEqual(inbox.answers(), [
     [
       'run.resolveDecision',
@@ -407,7 +416,7 @@ test('review and output-review answers carry the identity of the version shown',
       {
         runId: RUN_ID,
         decisionId: 'output',
-        actionId: 'accept',
+        actionId: 'mark-reviewed',
         selectionData: { claimOverrideSnapshot: runClaimOverrideSnapshotIdentity(output) },
       },
       DECISION_RESOLVE_TIMEOUT_MS,
