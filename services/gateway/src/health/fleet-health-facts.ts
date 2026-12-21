@@ -60,17 +60,16 @@ export function parityByMachine(
   );
 }
 
+/** Always a warning at most: a node without it, such as any Linux node, still runs its work. */
 function captureHelper(
   version: string | null,
   checks: readonly FleetHealthCheck[],
 ): FleetNodeCaptureHelper {
+  if (!version) return { status: 'warn', detail: 'not found' };
   const own = checks.find(({ id }) => id === CAPTURE_HELPER);
-  if (own?.status !== 'fail')
-    return version ? { status: 'ok', version } : { status: 'warn', detail: own?.detail };
-  // Another version still captures; none at all does not.
-  return version
+  return own?.status === 'fail'
     ? { status: 'warn', version, detail: own.detail }
-    : { status: 'fail', detail: own.detail };
+    : { status: 'ok', version };
 }
 
 function providerCliCheck(entry: ProviderCliHealth): FleetHealthCheck {
@@ -102,14 +101,9 @@ function cliChecks(health: MachineHealth | undefined): FleetHealthCheck[] {
   ];
 }
 
-function nodeLoad(
-  health: MachineHealth | undefined,
-  node: NodeInfo | undefined,
-): FleetNodeLoad | undefined {
+function nodeLoad(health: MachineHealth | undefined): FleetNodeLoad | undefined {
   const system = health?.online ? health.system : undefined;
-  // A reconnected node keeps the red headroom of its disconnect until it sends its next sample.
-  if (!system || (node && Date.parse(system.collectedAt) < Date.parse(node.connectedAt)))
-    return undefined;
+  if (!system) return undefined;
   return {
     cpuPercent: system.cpuPercent,
     memoryPercent: system.memoryPercent,
@@ -148,14 +142,19 @@ export interface NodeFactsInput {
 export function nodeFacts({
   machine,
   node,
-  health,
+  health: reported,
   draining,
   parity,
 }: NodeFactsInput): FleetNodeFacts {
-  const load = nodeLoad(health, node);
+  // Until its next sample, a reconnected node still has the headroom its disconnect was given and
+  // the CLI results of the daemon it replaced.
+  const sampledAt = reported?.system?.collectedAt;
+  const current = !node || (sampledAt && Date.parse(sampledAt) >= Date.parse(node.connectedAt));
+  const health = current ? reported : undefined;
+  const load = nodeLoad(health);
   return {
     machine,
-    online: node !== undefined || health?.online === true,
+    online: node !== undefined || reported?.online === true,
     connected: node !== undefined,
     ...(node ? { connectedAt: node.connectedAt, uptimeSec: node.uptime } : {}),
     draining,

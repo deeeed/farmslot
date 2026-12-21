@@ -98,9 +98,9 @@ function setup(t: TestContext, overrides: Partial<FleetHealthMonitorDeps> = {}) 
       calls.sections.push(id);
       return { id, label: id, checks: fleet.checks.get(id) ?? [] };
     },
-    probeParity: async (machine) => {
-      calls.parity.push(machine);
-      return fleet.reports.filter((entry) => machine === undefined || entry.machine === machine);
+    probeParity: async (machines) => {
+      calls.parity.push(machines?.join());
+      return fleet.reports.filter((entry) => !machines || machines.includes(entry.machine));
     },
     publish: (snapshot) => published.push(snapshot),
     isStopping: () => fleet.stopping,
@@ -204,11 +204,11 @@ test('a failed check keeps what it last reported', async (t) => {
   });
   monitor.start();
   await advance(firstParityMs);
-  assert.deepEqual(severities(monitor.snapshot()), { a: 'healthy', b: 'degraded' });
+  assert.deepEqual(severities(monitor.snapshot()), { a: 'healthy', b: 'warning' });
   fail = true;
   await advance(parityMs);
   assert.deepEqual(monitor.snapshot().errors, ['node-parity: ssh is down']);
-  assert.deepEqual(severities(monitor.snapshot()), { a: 'healthy', b: 'degraded' });
+  assert.deepEqual(severities(monitor.snapshot()), { a: 'healthy', b: 'warning' });
 });
 
 test('only a meaningful change is published', async (t) => {
@@ -254,6 +254,8 @@ test('a busy capture-helper is forgotten by the next scheduled run; a broken one
   fleet.checks.set('capture', [{ ...check, ok: true, warn: true }]);
   await monitor.refresh({ tier: 'parity' });
   assert.deepEqual(shown(), ['warn']);
+  await monitor.refresh({ tier: 'parity', machine: 'a' });
+  assert.deepEqual(shown(), ['warn'], 'one node does not recheck the gateway');
   await advance(firstParityMs);
   assert.deepEqual(shown(), []);
   fleet.checks.set('capture', [{ ...check, ok: false }]);
@@ -265,24 +267,30 @@ test('a busy capture-helper is forgotten by the next scheduled run; a broken one
 test('one machine is checked alone, and never replaces the scheduled run of all', async (t) => {
   const waiting: (() => void)[] = [];
   const probes: (string | undefined)[] = [];
-  const { monitor, advance } = setup(t, {
-    probeParity: async (machine) => {
-      probes.push(machine);
+  const { monitor, fleet, advance } = setup(t, {
+    probeParity: async (machines) => {
+      probes.push(machines?.join());
       await new Promise<void>((resolve) => waiting.push(resolve));
       return [];
     },
   });
+  fleet.nodes = ['a', 'b', 'c'].map((machine) => node(machine));
   monitor.start();
-  const asked = ['a', 'b', 'b'].map((machine) => monitor.refresh({ tier: 'parity', machine }));
+  const recheck = (machine: string) => monitor.refresh({ tier: 'parity', machine });
+  const asked = [recheck('a')];
+  await settle();
+  asked.push(recheck('b'), recheck('b'), recheck('c'));
   await settle();
   assert.deepEqual(probes, ['a']);
+  waiting[0]();
+  await settle();
+  assert.deepEqual(probes, ['a', 'b,c'], 'the two that waited share one run');
   await advance(firstParityMs);
-  for (let index = 0; index < 3; index += 1) {
-    waiting[index]();
-    await settle();
-  }
+  waiting[1]();
+  await settle();
   await Promise.all(asked);
-  assert.deepEqual(probes, ['a', 'b', undefined]);
+  assert.deepEqual(probes, ['a', 'b,c', undefined]);
+  waiting[2]();
 });
 
 test('a probe of an earlier connection says nothing about the restarted node', async (t) => {
@@ -296,11 +304,15 @@ test('a probe of an earlier connection says nothing about the restarted node', a
   const running = monitor.refresh({ tier: 'parity' });
   await settle();
   fleet.nodes = [node('a', { connectedAt: '2025-12-31T23:00:00.000Z' }), node('b')];
+  const rechecked = monitor.refresh({ tier: 'parity', machine: 'a' });
   answer();
   const [a, b] = (await running).nodes;
   assert.equal(a.parityCheckedAt, undefined);
   assert.equal(a.captureHelper.status, 'unknown');
   assert.ok(b.parityCheckedAt);
+  await settle();
+  answer();
+  assert.ok((await rechecked).nodes[0].parityCheckedAt, 'a recheck probes the new daemon');
 });
 
 test('an explicit refresh always publishes, and one machine probes only that node', async (t) => {
@@ -373,7 +385,7 @@ test('a parity check that starts and stops failing is an incident of that node',
   await monitor.refresh({ tier: 'parity' });
   assert.deepEqual(
     monitor.snapshot().incidents.map(({ summary }) => summary),
-    ['b: capture-helper fail → ok', 'b: capture-helper ok → fail'],
+    ['b: capture-helper warn → ok', 'b: capture-helper ok → warn'],
   );
 });
 
@@ -387,14 +399,16 @@ test('the incident list keeps the newest entries only', async (t) => {
   assert.equal(new Set(incidents.map(({ id }) => id)).size, FLEET_HEALTH_INCIDENT_LIMIT);
 });
 
-test('a reconnected node is not judged by the load of its earlier connection', async (t) => {
+test('a reconnected node is not judged by the load and CLIs of its earlier connection', async (t) => {
   const { monitor, fleet } = setup(t);
-  fleet.machines = [{ ...health('a'), headroom: 'red' }, health('b')];
+  const broken = { ok: false, checkedAt: '', reason: 'gone' };
+  fleet.machines = [{ ...health('a'), headroom: 'red', workerCliHealth: broken }, health('b')];
   await monitor.refresh();
   assert.equal(severities(monitor.snapshot()).a, 'degraded');
   fleet.nodes = [node('a', { connectedAt: '2025-12-31T13:00:00.000Z' }), node('b')];
   const [a] = monitor.snapshot().nodes;
   assert.equal(a.load, undefined);
+  assert.deepEqual(a.cli, []);
   assert.equal(a.severity, 'healthy');
 });
 

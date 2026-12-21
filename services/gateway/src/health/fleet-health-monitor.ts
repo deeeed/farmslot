@@ -43,7 +43,7 @@ export interface FleetHealthMonitorDeps {
   /** Pool machines and the last health each machine reported. */
   fleet(): Promise<{ configured: string[]; machines: MachineHealth[] }>;
   section(id: MonitoredSection): Promise<GatewayDoctorSection>;
-  probeParity(machine?: string): Promise<NodeParityReport[]>;
+  probeParity(machines?: readonly string[]): Promise<NodeParityReport[]>;
   publish(snapshot: FleetHealthSnapshot): void;
   /** The gateway is stopping: closing its nodes is not an incident. */
   isStopping(): boolean;
@@ -78,7 +78,7 @@ export class FleetHealthMonitor {
   private readonly now: () => number;
   private readonly incidents: FleetHealthIncidents;
   private readonly fast = new SerialRuns(() => this.runFast());
-  private readonly parity = new SerialRuns((machine) => this.runParity(machine));
+  private readonly parity = new SerialRuns((machines) => this.runParity(machines));
   /**
    * capture-helper's doctor holds the host's only capture slot while it runs, so on a timer it
    * could refuse someone's recording. It runs when an operator asks for a full recheck.
@@ -95,6 +95,8 @@ export class FleetHealthMonitor {
   private machines = new Map<string, MachineHealth>();
   private readonly sections = new Map<MonitoredSection, FleetHealthCheck[]>();
   private readonly probed = new Map<string, ProbedNode>();
+  /** The node connections the latest parity run started with. */
+  private probing: ReadonlyMap<string, string> | undefined;
   private parityCache: { key: string; states: Map<string, NodeParityState> } | undefined;
   private readonly checkedAt: FleetHealthSnapshot['checkedAt'] = { fast: null, parity: null };
   private readonly errors = new Map<string, string>();
@@ -151,9 +153,12 @@ export class FleetHealthMonitor {
       throw new GatewayMethodError('INVALID_PARAMS', 'tier must be fast or parity');
     if (machine !== undefined && !this.snapshot().nodes.some((node) => node.machine === machine))
       throw new GatewayMethodError('INVALID_PARAMS', 'machine is not a known fleet node');
+    // A run that started before this node reconnected probed the daemon it replaced.
+    const reconnected =
+      machine !== undefined && this.probing?.get(machine) !== this.connections().get(machine);
     await Promise.all([
       this.fast.request(),
-      ...(tier === 'parity' ? [this.parity.request(machine)] : []),
+      ...(tier === 'parity' ? [this.parity.request(machine, reconnected)] : []),
       ...(tier === 'parity' && machine === undefined ? [this.capture.request()] : []),
     ]);
     this.commit(true);
@@ -195,20 +200,24 @@ export class FleetHealthMonitor {
     this.settle('fast');
   }
 
-  /** A run for one machine probes that node only; the gateway host's own section waits. */
-  private async runParity(machine?: string): Promise<void> {
+  /** A run for some machines probes those nodes only; the gateway host's own section waits. */
+  private async runParity(machines?: readonly string[]): Promise<void> {
     const { parityTimeoutMs } = FLEET_HEALTH_TIMING;
     const probedConnections = this.connections();
+    this.probing = probedConnections;
     // "In use by another capture" was true at the last recheck only, and nothing rechecks it here.
-    if (this.sections.get('capture')?.some(({ status }) => status === 'warn'))
+    if (
+      machines === undefined &&
+      this.sections.get('capture')?.some(({ status }) => status === 'warn')
+    )
       this.sections.delete('capture');
     await Promise.all([
       this.evaluate(
         'node-parity',
         parityTimeoutMs,
-        () => this.deps.probeParity(machine),
+        () => this.deps.probeParity(machines),
         (reports) => {
-          if (machine === undefined) this.probed.clear();
+          if (machines === undefined) this.probed.clear();
           this.parityCache = undefined;
           const checkedAt = this.time();
           for (const report of reports) {
@@ -217,10 +226,10 @@ export class FleetHealthMonitor {
           }
         },
       ),
-      ...(machine === undefined ? [this.evaluateSection('workspace', parityTimeoutMs)] : []),
+      ...(machines === undefined ? [this.evaluateSection('workspace', parityTimeoutMs)] : []),
     ]);
     // One node's probe is not a completed tier: that node carries its own check time.
-    this.settle(machine === undefined ? 'parity' : undefined);
+    this.settle(machines === undefined ? 'parity' : undefined);
   }
 
   private evaluateSection(id: MonitoredSection, timeoutMs: number): Promise<void> {

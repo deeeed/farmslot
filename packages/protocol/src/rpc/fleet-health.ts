@@ -8,8 +8,11 @@ export const FLEET_HEALTH_UPDATED = Events.FLEET_HEALTH_UPDATED;
 
 /** How many incidents a snapshot carries, newest first. */
 export const FLEET_HEALTH_INCIDENT_LIMIT = 20;
-/** How long a client waits for `fleet.health.refresh`: the gateway bounds a parity run below it. */
-export const FLEET_HEALTH_REFRESH_TIMEOUT_MS = 90_000;
+/**
+ * How long a client waits for `fleet.health.refresh`. The gateway answers within two parity runs of
+ * at most a minute each: the one in progress and the next.
+ */
+export const FLEET_HEALTH_REFRESH_TIMEOUT_MS = 150_000;
 
 export type FleetHealthSeverity = 'healthy' | 'warning' | 'degraded' | 'offline';
 

@@ -306,11 +306,13 @@ export function nodeDeployTarget(
   return { refusal: 'the node does not run from the default dev or prod farm home' };
 }
 
-/** Probe every connected node, or only `machine`. */
-export async function probeConnectedNodes(machine?: string): Promise<NodeParityReport[]> {
+/** Probe every connected node, or only these `machines`. */
+export async function probeConnectedNodes(
+  machines?: readonly string[],
+): Promise<NodeParityReport[]> {
   const pools = await loadPoolConfigs();
   const nodes = getAllNodes()
-    .filter((node) => machine === undefined || node.machine === machine)
+    .filter((node) => !machines || machines.includes(node.machine))
     .sort((left, right) => left.machine.localeCompare(right.machine));
   return Promise.all(
     nodes.map(async ({ machine, farmPaths }): Promise<NodeParityReport> => {

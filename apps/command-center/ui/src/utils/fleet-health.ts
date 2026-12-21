@@ -18,7 +18,7 @@ export const fleetHealthFeed = new FleetHealthFeed({
     gateway.request<FleetHealthRefreshResult>(Methods.FLEET_HEALTH_REFRESH, params, timeoutMs),
   onUpdated: (event, listener) => gateway.subscribe(event, listener),
   isConnected: () => gateway.connectionState === 'connected',
-  identity: () => JSON.stringify([gateway.gatewayUrl, gateway.authenticatedPrincipalId]),
+  identity: () => JSON.stringify([gateway.gatewayUrl, gateway.authenticatedPrincipal]),
   onConnectionChange: (listener) => gateway.onConnectionChange(listener),
 });
 

@@ -139,9 +139,10 @@ test('filters keep their severities, worst first then by name', () => {
 
 test('the update command targets the farm home the node runs from', () => {
   assert.equal(nodeDeployCommand('a'), 'bash scripts/deploy-node.sh a');
-  assert.equal(nodeDeployCommand('a', '/Users/x/.farmslot'), 'bash scripts/deploy-node.sh a');
-  assert.match(nodeDeployCommand('a', '/Users/x/.farmslot-dev'), / a --instance dev$/);
-  assert.match(nodeDeployCommand('a', "/srv/it's"), / a --home '\/srv\/it'\\''s'$/);
+  assert.equal(
+    nodeDeployCommand('a', "/srv/it's/farm"),
+    "bash scripts/deploy-node.sh a --home '/srv/it'\\''s/farm'",
+  );
 });
 
 test('a node card never shows a check that has not run as passed', () => {

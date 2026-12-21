@@ -17,7 +17,7 @@ export interface FleetHealthConnection {
   refresh(params: FleetHealthRefreshParams, timeoutMs: number): Promise<FleetHealthRefreshResult>;
   onUpdated(event: string, listener: (payload: FleetHealthUpdatedPayload) => void): () => void;
   isConnected(): boolean;
-  /** The gateway and account the connection reads as; another one must not see held data. */
+  /** The gateway and account, with its roles, the connection reads as; another one must not see held data. */
   identity(): string;
   /** Called on every change of the connection, including to a new gateway. */
   onConnectionChange(listener: () => void): () => void;

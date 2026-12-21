@@ -26,8 +26,7 @@ function feedFor(client: GatewayClient): FleetHealthFeed {
       onUpdated: (event, listener) =>
         client.subscribe(event, (payload) => listener(payload as Parameters<typeof listener>[0])),
       isConnected: () => client.connectionState === 'connected',
-      identity: () =>
-        JSON.stringify([client.gatewayUrl, client.authenticatedPrincipal?.id ?? null]),
+      identity: () => JSON.stringify([client.gatewayUrl, client.authenticatedPrincipal]),
       onConnectionChange: (listener) => client.onConnectionChange(listener),
     });
     feeds.set(client, feed);

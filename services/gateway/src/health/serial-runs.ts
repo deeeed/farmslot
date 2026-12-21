@@ -1,22 +1,24 @@
-/** A run of one tier; `scope` limits it to one machine. */
+/** One run of a tier: of everything, or of these machines only. */
 interface Run {
-  scope?: string;
+  machines?: Set<string>;
   done: Promise<void>;
 }
 
-const covers = (run: Run, scope?: string) => run.scope === undefined || run.scope === scope;
+const covers = (run: Run, machine?: string) =>
+  run.machines === undefined || (machine !== undefined && run.machines.has(machine));
 
 /**
- * Runs that never overlap. A request joins a run that covers it: the current one, or one still
- * waiting. Otherwise it waits for a run of its own scope, so asking for one machine never checks
- * the others. `start` must not reject.
+ * Runs that never overlap, with at most one waiting. A request joins the current run when that one
+ * covers it, and the waiting run otherwise, which grows by exactly what was asked. So nobody waits
+ * for more than two runs, and asking for one machine never checks the others. `start` must not
+ * reject.
  */
 export class SerialRuns {
   private active: Run | undefined;
-  private readonly waiting: Run[] = [];
+  private next: Run | undefined;
   private last: Promise<void> = Promise.resolve();
 
-  constructor(private readonly start: (scope?: string) => Promise<void>) {}
+  constructor(private readonly start: (machines?: readonly string[]) => Promise<void>) {}
 
   /** A scheduled run of everything; skipped while one is running or waiting. */
   tick(): void {
@@ -24,17 +26,23 @@ export class SerialRuns {
   }
 
   /** `fresh`: what changed must be seen by a run that starts from now on, not by the current one. */
-  request(scope?: string, fresh = false): Promise<void> {
-    if (this.active && !fresh && covers(this.active, scope)) return this.active.done;
-    const joined = this.waiting.find((run) => covers(run, scope));
-    if (joined) return joined.done;
-    const run: Run = { scope, done: Promise.resolve() };
-    this.waiting.push(run);
+  request(machine?: string, fresh = false): Promise<void> {
+    if (this.active && !fresh && covers(this.active, machine)) return this.active.done;
+    if (this.next) {
+      if (machine === undefined) this.next.machines = undefined;
+      else this.next.machines?.add(machine);
+      return this.next.done;
+    }
+    const run: Run = {
+      machines: machine === undefined ? undefined : new Set([machine]),
+      done: Promise.resolve(),
+    };
+    this.next = run;
     run.done = this.last.then(async () => {
-      this.waiting.shift();
+      this.next = undefined;
       this.active = run;
       try {
-        await this.start(scope);
+        await this.start(run.machines && [...run.machines]);
       } finally {
         this.active = undefined;
       }
