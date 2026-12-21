@@ -6,6 +6,8 @@ import type { NodeTmuxPane, TmuxWorkerSummary } from '@farmslot/protocol';
 let connected = true;
 let allowed = true;
 let requireMetadata = false;
+let sessionArg = -1;
+let answer: unknown;
 const requests: Array<{ method: string; params: { argv: string[] } }> = [];
 const node = {};
 mock.module('../fleet/machine-registry.js', {
@@ -21,7 +23,8 @@ mock.module('../fleet/node-rpc.js', {
       requests.push({ method, params });
       if (requests.length > 1)
         return { exitCode: 0, stdout: JSON.stringify({ ok: true }), stderr: '' };
-      const session = params.argv.at(-1);
+      if (answer) return { exitCode: 0, stdout: JSON.stringify(answer), stderr: '' };
+      const session = params.argv.at(sessionArg);
       assert.match(session ?? '', /^cc-terminal-[0-9a-f-]{36}$/);
       return {
         exitCode: 0,
@@ -112,4 +115,47 @@ test('machine policy sees actual command, title and window metadata before allow
   } finally {
     requireMetadata = false;
   }
+});
+
+test('a chosen working directory reaches the machine as data, and an unusable one never leaves the gateway', async () => {
+  requests.length = 0;
+  sessionArg = -2;
+  try {
+    await tmuxWorkerCreateSession({ nodeId: 'mini', cwd: '~/work tree' });
+  } finally {
+    sessionArg = -1;
+  }
+  assert.equal(requests[0].params.argv.at(-1), '~/work tree');
+  assert.doesNotMatch(requests[0].params.argv[2], /work tree/);
+  requests.length = 0;
+  for (const [cwd, message] of [
+    ['', /folder path/],
+    ['relative/dir', /absolute path/],
+    ['~other/dir', /absolute path/],
+    ['/tmp/a\nb', /control characters/],
+    ['/tmp/a\u0000', /control characters/],
+    [`/${'a'.repeat(5000)}`, /at most/],
+  ] as const)
+    await assert.rejects(tmuxWorkerCreateSession({ nodeId: 'mini', cwd }), (error: Error) => {
+      assert.equal(Reflect.get(error, 'code'), 'INVALID_PARAMS');
+      assert.match(error.message, message);
+      return true;
+    });
+  assert.equal(requests.length, 0);
+});
+
+test('a folder the machine refuses is a parameter error, not a lost terminal', async () => {
+  requests.length = 0;
+  answer = { cwdError: 'Working directory does not exist: /gone' };
+  try {
+    await assert.rejects(
+      tmuxWorkerCreateSession({ nodeId: 'mini', cwd: '/gone' }),
+      (error: Error) =>
+        Reflect.get(error, 'code') === 'INVALID_PARAMS' &&
+        /does not exist: \/gone/.test(error.message),
+    );
+  } finally {
+    answer = undefined;
+  }
+  assert.equal(requests.length, 1);
 });

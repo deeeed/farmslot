@@ -30,6 +30,8 @@ export class TerminalLaunchView extends LitElement {
   @property() selection = '';
   @state() private busy = false;
   @state() private error = '';
+  /** The folder being typed; the address holds it once the field is left. */
+  @state() private cwdDraft?: string;
   private stopFilters?: () => void;
   connectedCallback() {
     super.connectedCallback();
@@ -87,6 +89,17 @@ export class TerminalLaunchView extends LitElement {
       .machine-meta span {
         color: ${unsafeCSS(colors.textPrimary)};
       }
+      input {
+        font: inherit;
+        color: inherit;
+        padding: 8px;
+        border: 1px solid #2a2a44;
+        border-radius: 5px;
+        background: ${unsafeCSS(colors.bgSurface)};
+      }
+      input:focus-visible {
+        outline: 2px solid ${unsafeCSS(colors.accent)};
+      }
       button {
         font: inherit;
         color: inherit;
@@ -124,6 +137,10 @@ export class TerminalLaunchView extends LitElement {
     return this.params.get('executionNodeId') ?? this.machines[0]?.machine ?? '';
   }
 
+  private get cwd() {
+    return (this.cwdDraft ?? this.params.get('cwd') ?? '').trim();
+  }
+
   private get unavailableReason() {
     if (this.nodes.state.status === 'loading') return 'Loading machines…';
     if (!this.machine) return 'No connected machine is available.';
@@ -134,6 +151,9 @@ export class TerminalLaunchView extends LitElement {
     return '';
   }
 
+  protected willUpdate(changed: Map<string, unknown>) {
+    if (changed.has('selection')) this.cwdDraft = undefined;
+  }
   protected updated() {
     this.nodes.setQuery(
       this.transport === 'tmux' ? resourceQuery<NodesListResult>(Methods.NODES_LIST) : undefined,
@@ -153,6 +173,14 @@ export class TerminalLaunchView extends LitElement {
     this.error = '';
     navigateHash(buildHash('terminal', params));
   }
+  private recordCwd() {
+    const params = hashParams();
+    if (this.cwd === (params.get('cwd') ?? '')) return;
+    if (this.cwd) params.set('cwd', this.cwd);
+    else params.delete('cwd');
+    params.delete('custom');
+    navigateHash(buildHash('terminal', params));
+  }
   private async createTerminal() {
     if (
       this.busy ||
@@ -169,7 +197,7 @@ export class TerminalLaunchView extends LitElement {
     try {
       const { worker } = await gateway.request<TmuxWorkerCreateSessionResult>(
         Methods.TMUX_WORKER_CREATE_SESSION,
-        { nodeId: this.machine },
+        { nodeId: this.machine, ...(this.cwd ? { cwd: this.cwd } : {}) },
       );
       if (
         !this.isConnected ||
@@ -182,9 +210,12 @@ export class TerminalLaunchView extends LitElement {
         buildHash('terminal', new URLSearchParams({ worker: encodeWorkerRouteParam(worker) })),
       );
     } catch (error) {
-      this.error =
-        (error instanceof Error ? error.message : String(error)) +
-        '. Check the session list before creating another terminal.';
+      const message = error instanceof Error ? error.message : String(error);
+      // A refused request created nothing; any other failure may have.
+      const refused = error instanceof Error && 'code' in error && error.code === 'INVALID_PARAMS';
+      this.error = refused
+        ? message
+        : `${message}. Check the session list before creating another terminal.`;
     } finally {
       this.busy = false;
     }
@@ -229,6 +260,18 @@ export class TerminalLaunchView extends LitElement {
                     )}
                   </choice-picker></label
                 >`}
+            <label
+              >Working directory (optional)<input
+                data-testid="terminal-launch-cwd"
+                spellcheck="false"
+                autocapitalize="off"
+                placeholder="~ (home folder)"
+                .value=${this.cwdDraft ?? params.get('cwd') ?? ''}
+                ?disabled=${this.busy}
+                @input=${(event: Event) =>
+                  (this.cwdDraft = (event.target as HTMLInputElement).value)}
+                @change=${() => this.recordCwd()}
+            /></label>
             <div class="notice" role="status" aria-live="polite">
               ${this.error || this.nodes.state.error?.message || this.unavailableReason}
             </div>

@@ -10,6 +10,7 @@ import { DiffTestFilterController } from '../shared/diff-test-filter-controller.
 // The viewers load @pierre/diffs, which needs a DOM; the gateway client opens sockets.
 mock.module('../diff-viewer/pierre-views.js', { namedExports: {} });
 mock.module('../../gateway-client.js', { namedExports: { gateway: {} } });
+mock.module('./native-workspace/workspace-terminal.js', { namedExports: {} });
 
 const { NativeWorkspace } = await import('./native-workspace.js');
 const { WorkspaceDropState } = await import('./native-workspace/workspace-drop-state.js');
@@ -17,7 +18,7 @@ const { getLoadedCsvPreviewRenderer } = await import('./native-workspace/workspa
 
 /** The private state and methods the tests drive. */
 interface Workspace {
-  tab: 'files' | 'changes';
+  tab: 'files' | 'changes' | 'terminal';
   changes?: NativeWorkspaceChangesResult;
   selected: string;
   diff?: NativeWorkspaceDiffResult;
@@ -1075,4 +1076,28 @@ test('workspace markdown preview delegates rendered view to shared markdown-docu
   const rawHtml = litText(view.render());
   assert.match(rawHtml, /<pierre-file-view/);
   assert.doesNotMatch(rawHtml, /data-testid="workspace-markdown"/);
+});
+
+test('the Terminal tab shows the chat panes without a file read, and a file link leaves it', async () => {
+  const methods: string[] = [];
+  const view = makeWorkspace(async (method) => {
+    methods.push(method);
+    return method === 'native.session.workspace.list'
+      ? { path: 'src', entries: [] }
+      : { path: 'src/app.ts', content: 'x' };
+  });
+  Object.assign(view, { sessionCwd: '/work/app' });
+  await Reflect.get(view, 'switchTab').call(view, 'terminal');
+  assert.equal(view.tab, 'terminal');
+  assert.deepEqual(methods, []);
+  const text = litText(view.render());
+  assert.match(text, /<workspace-terminal/);
+  assert.match(text, /Changes[^]*Files[^]*Terminal/);
+  assert.doesNotMatch(text, /tree-pane/);
+
+  await view.openPath('src/app.ts');
+  assert.equal(view.tab, 'files');
+  view.tab = 'terminal';
+  await view.openExternalPath('/etc/hosts');
+  assert.equal(view.tab, 'changes');
 });

@@ -17,6 +17,7 @@ import {
   isCacheEntryFresh,
   type NativeWorkspaceCache,
 } from './workspace-cache.js';
+import type { WorkspaceTab } from './workspace-effects.js';
 
 export interface WorkspaceReadHandle {
   clear(): void;
@@ -35,7 +36,7 @@ export interface WorkspaceTarget {
 }
 
 export interface WorkspaceHostState {
-  tab: 'files' | 'changes';
+  tab: WorkspaceTab;
   directory: string;
   listing?: NativeWorkspaceListResult;
   treeEntries: FileEntry[];

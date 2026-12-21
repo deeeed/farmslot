@@ -14,8 +14,15 @@ import type { RecentWorkspaceTab } from '../../workspace/tab-bar.js';
 
 import type { NativeWorkspaceCache } from './workspace-cache.js';
 import type { ChangeStatusFilter, ChangesViewMode } from './workspace-changes-nav.js';
-import { requestWorkspaceExpand } from './workspace-chrome-controls.js';
-import { computeNextChangedFilePath } from './workspace-effects.js';
+import {
+  requestWorkspaceExpand,
+  type WorkspaceExpandControl,
+} from './workspace-chrome-controls.js';
+import {
+  computeEditorTargetMeta,
+  computeNextChangedFilePath,
+  type WorkspaceTab,
+} from './workspace-effects.js';
 import {
   isBinaryMediaPath,
   type WorkspaceHtmlView,
@@ -25,7 +32,8 @@ import {
 } from './workspace-media.js';
 import type { WorkspaceMediaState } from './workspace-media-controller.js';
 import { renderNativeWorkspaceView, type WorkspacePresenterState } from './workspace-presenter.js';
-import type { WorkspaceCsvView, WorkspaceDiffLayout } from './workspace-renderers.js';
+import { type WorkspaceCsvView, type WorkspaceDiffLayout } from './workspace-renderers.js';
+import { renderWorkspaceTerminalTab } from './workspace-terminal-tab.js';
 
 export interface NativeWorkspaceViewHost {
   sessionId: string;
@@ -33,7 +41,7 @@ export interface NativeWorkspaceViewHost {
   sessionCwd: string;
   sessionHost: string;
   worker?: NativeWorkerControlTarget;
-  tab: 'files' | 'changes';
+  tab: WorkspaceTab;
   directory: string;
   listing?: NativeWorkspaceListResult;
   treeEntries: FileEntry[];
@@ -68,8 +76,10 @@ export interface NativeWorkspaceViewHost {
   editor: EditorId;
   copiedPath: boolean;
   copiedCwd: boolean;
+  disableUrlSync: boolean;
   reads: { error: string; status: string; retry(): Promise<unknown> };
   testFilter: DiffTestFilterController;
+  readonly renderRoot: HTMLElement | DocumentFragment;
   requestUpdate(): void;
   dispatchEvent(event: Event): boolean;
   openPath(path: string): Promise<void>;
@@ -81,7 +91,7 @@ export interface NativeWorkspaceHostHandlers {
   mediaState: WorkspaceMediaState;
   mediaTarget: WorkspacePresenterState['mediaTarget'];
   canOpenEditor: boolean;
-  switchTab(tab: 'files' | 'changes'): void;
+  switchTab(tab: WorkspaceTab): void;
   refresh(options?: { force?: boolean }): Promise<void>;
   copyCwd(): Promise<void>;
   copyPath(path?: string): Promise<void>;
@@ -104,10 +114,53 @@ export interface NativeWorkspaceHostHandlers {
   renderDiff(diff: NativeWorkspaceDiffResult): unknown;
 }
 
+function expandControl(host: NativeWorkspaceViewHost): WorkspaceExpandControl | undefined {
+  if (!host.expandable) return undefined;
+  return {
+    expandable: true,
+    expanded: Boolean(host.expanded),
+    onToggle: () => requestWorkspaceExpand(host, Boolean(host.expanded)),
+  };
+}
+
+function selectEditor(host: NativeWorkspaceViewHost, id: EditorId): void {
+  host.editor = id;
+  writePreferredEditor(id);
+}
+
+/** The shared header over the chat's live tmux panes; file reads and their errors stay hidden. */
+function renderTerminalTab(host: NativeWorkspaceViewHost, handlers: NativeWorkspaceHostHandlers) {
+  const meta = computeEditorTargetMeta({ ...host, canOpenEditor: handlers.canOpenEditor });
+  return renderWorkspaceTerminalTab(
+    {
+      changeCount: host.changes?.files.length ?? 0,
+      hasReadError: false,
+      canOpenEditor: meta.canOpenEditor,
+      isRemoteHost: meta.isRemoteHost,
+      editor: host.editor ?? 'cursor',
+      editorTargetTitle: meta.editorTargetTitle,
+      sessionCwd: host.sessionCwd,
+      copiedCwd: Boolean(host.copiedCwd),
+      onCopyCwd: () => void handlers.copyCwd(),
+      expandControl: expandControl(host),
+      onSwitchTab: (tab) => handlers.switchTab(tab),
+      onRetry: () => void host.reads.retry(),
+      onRefresh: () => {
+        host.renderRoot.querySelector('workspace-terminal')?.refresh();
+        void handlers.refresh({ force: true });
+      },
+      onOpenEditor: () => handlers.openInEditor(),
+      onSelectEditor: (id) => selectEditor(host, id),
+    },
+    host,
+  );
+}
+
 export function renderWorkspaceHost(
   host: NativeWorkspaceViewHost,
   handlers: NativeWorkspaceHostHandlers,
 ) {
+  if (host.tab === 'terminal') return renderTerminalTab(host, handlers);
   return renderNativeWorkspaceView(
     {
       sessionId: host.sessionId,
@@ -142,13 +195,7 @@ export function renderWorkspaceHost(
       loading: host.loading,
       filterQuery: host.filterQuery ?? '',
       sidebarCollapsed: Boolean(host.sidebarCollapsed),
-      expandControl: host.expandable
-        ? {
-            expandable: true,
-            expanded: Boolean(host.expanded),
-            onToggle: () => requestWorkspaceExpand(host, Boolean(host.expanded)),
-          }
-        : undefined,
+      expandControl: expandControl(host),
       navWidth: host.navWidth ?? 240,
       resizing: Boolean(host.resizing),
       editor: host.editor ?? 'cursor',
@@ -169,10 +216,7 @@ export function renderWorkspaceHost(
       onCopyCwd: () => void handlers.copyCwd(),
       onCopyPath: (path) => void handlers.copyPath(path),
       onOpenEditor: () => handlers.openInEditor(),
-      onSelectEditor: (id) => {
-        host.editor = id;
-        writePreferredEditor(id);
-      },
+      onSelectEditor: (id) => selectEditor(host, id),
       onSelectDiffScope: (scope) => handlers.selectDiffScope(scope),
       onSelectBaseRef: (ref) => handlers.selectBaseRef(ref),
       onSelectChangesViewMode: (mode) => (host.changesViewMode = mode),

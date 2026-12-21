@@ -55,6 +55,7 @@ import {
   resolveWorkspaceEditorUrl,
   type SplitResizeSession,
   startSplitResize,
+  type WorkspaceTab,
 } from './native-workspace/workspace-effects.js';
 import { renderWorkspaceHost } from './native-workspace/workspace-host-adapter.js';
 import {
@@ -105,7 +106,7 @@ export class NativeWorkspace extends LitElement {
   @property({ type: Boolean }) expanded = false;
   @property({ attribute: false }) api: NativeSessionApi = gateway;
   @property({ attribute: false }) worker?: NativeWorkerControlTarget;
-  @state() tab: 'files' | 'changes' = 'changes';
+  @state() tab: WorkspaceTab = 'changes';
   @state() directory = '.';
   @state() listing?: NativeWorkspaceListResult;
   @state() treeEntries: FileEntry[] = [];
@@ -349,11 +350,14 @@ export class NativeWorkspace extends LitElement {
 
   async openPath(path: string, line = 0) {
     this.drop.clear();
+    // The Terminal tab has no file viewer.
+    if (this.tab === 'terminal') this.tab = 'changes';
     return openWorkspacePath(this.ioContext(), path, line);
   }
 
   async openExternalPath(path: string, line = 0) {
     this.drop.clear();
+    if (this.tab === 'terminal') this.tab = 'changes';
     return openExternalWorkspacePath(this.ioContext(), path, line);
   }
 
@@ -436,10 +440,11 @@ export class NativeWorkspace extends LitElement {
     }
   }
 
-  private switchTab(tab: 'files' | 'changes'): Promise<void> {
-    if (this.tab === tab) return Promise.resolve();
-    this.reads.clear();
+  private switchTab(tab: WorkspaceTab): Promise<void> {
+    const from = this.tab;
     this.tab = tab;
+    if (from === tab || tab === 'terminal') return Promise.resolve();
+    this.reads.clear();
     if (
       tab === 'files' &&
       this.selected &&
