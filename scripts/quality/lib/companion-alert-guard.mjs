@@ -4,6 +4,24 @@ const ts = createRequire(import.meta.url)('typescript');
 
 const RN = 'react-native';
 const WORTH_PARSING = /\bAlert\b/;
+/** Every source the alert guard reads; the size checks walk TypeScript only. */
+export const ALERT_GUARD_SOURCE = /\.(tsx?|jsx?|mjs|cjs)$/;
+
+function scriptKind(rel) {
+  if (rel.endsWith('.tsx')) return ts.ScriptKind.TSX;
+  if (rel.endsWith('.ts')) return ts.ScriptKind.TS;
+  return rel.endsWith('.jsx') ? ts.ScriptKind.JSX : ts.ScriptKind.JS;
+}
+
+/** `Alert` as a member name: `RN.Alert` or `RN['Alert']`. */
+function alertMember(node) {
+  if (ts.isPropertyAccessExpression(node)) return node.name.text === 'Alert';
+  return (
+    ts.isElementAccessExpression(node) &&
+    ts.isStringLiteralLike(node.argumentExpression) &&
+    node.argumentExpression.text === 'Alert'
+  );
+}
 
 const isReactNative = (node) => ts.isStringLiteralLike(node) && node.text === RN;
 const isRequireReactNative = (node) =>
@@ -14,7 +32,7 @@ const isRequireReactNative = (node) =>
   isReactNative(node.arguments[0]);
 
 function scanSource(rel, source) {
-  const file = ts.createSourceFile(rel, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const file = ts.createSourceFile(rel, source, ts.ScriptTarget.Latest, true, scriptKind(rel));
   const namespaces = new Set();
   const lines = [];
   const at = (node) => file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1;
@@ -37,12 +55,16 @@ function scanSource(rel, source) {
       }
       return;
     }
-    if (
-      ts.isPropertyAccessExpression(node) &&
-      node.name.text === 'Alert' &&
-      isModule(node.expression)
-    ) {
+    if (alertMember(node) && isModule(node.expression)) {
       lines.push(at(node));
+    } else if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.initializer &&
+      isRequireReactNative(node.initializer)
+    ) {
+      // `const RN = require('react-native')`: later `RN.Alert` reaches it.
+      namespaces.add(node.name.text);
     } else if (
       ts.isVariableDeclaration(node) &&
       ts.isObjectBindingPattern(node.name) &&

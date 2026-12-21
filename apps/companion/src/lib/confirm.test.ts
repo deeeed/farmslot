@@ -71,6 +71,53 @@ test('a lone-button notice defaults to OK and a dismissal acknowledges it', asyn
   assert.equal((await result)?.text, 'OK');
 });
 
+test('a lone button that acts needs an explicit press', () => {
+  const confirms = createConfirmController();
+  let deleted = 0;
+  void confirms.request({
+    title: 'Delete?',
+    buttons: [{ text: 'Delete', style: 'destructive', onPress: () => deleted++ }],
+  });
+  const open = confirms.getSnapshot()!;
+  assert.equal(open.dismissible, false);
+  confirms.cancel(open.id);
+  assert.equal(confirms.back(), true, 'Back is spent on the open sheet');
+  assert.equal(confirms.getSnapshot()?.closing, false);
+  assert.equal(deleted, 0);
+});
+
+test('an explicit dismissible: false keeps a prompt with a cancel button up', () => {
+  const confirms = createConfirmController();
+  let cancelled = 0;
+  void confirms.request({
+    title: 'Pair with this gateway?',
+    buttons: [{ text: 'Cancel', style: 'cancel', onPress: () => cancelled++ }, { text: 'Pair' }],
+    dismissible: false,
+  });
+  const open = confirms.getSnapshot()!;
+  assert.equal(open.dismissible, false);
+  confirms.cancel(open.id);
+  confirms.back();
+  assert.equal(cancelled, 0);
+  confirms.choose(open.id, 0);
+  assert.equal(cancelled, 1, 'the button itself still answers');
+});
+
+test('Android Back dismisses an open confirmation, and passes through when none is up', async () => {
+  const confirms = createConfirmController();
+  assert.equal(confirms.back(), false);
+  const result = confirms.request({
+    title: 'Archive?',
+    buttons: [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Archive', style: 'destructive' },
+    ],
+  });
+  assert.equal(confirms.back(), true);
+  assert.equal((await result)?.text, 'Cancel');
+  assert.equal(confirms.back(), true, 'still spent while the sheet slides out');
+});
+
 test('concurrent requests wait their turn instead of replacing the open one', async () => {
   const confirms = createConfirmController();
   const first = confirms.request({ title: 'First', buttons: [{ text: 'A' }, { text: 'B' }] });

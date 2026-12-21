@@ -19,6 +19,7 @@ import {
 import Animated, { type AnimatedStyle } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { withConfirmBack } from '../lib/feedback';
 import { colors, spacing } from '../lib/theme';
 
 import { BottomSheetDismissContext } from './bottom-sheet-dismiss-context';
@@ -263,7 +264,7 @@ function SheetFrame({
       transparent
       animationType="none"
       statusBarTranslucent
-      onRequestClose={dismissible ? onClose : NOOP}
+      onRequestClose={withConfirmBack(dismissible ? onClose : NOOP)}
       onDismiss={onNativeDismiss}
     >
       {visible ? (

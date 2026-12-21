@@ -63,6 +63,7 @@ function renderer(platform: 'ios' | 'android', modal = false) {
       GatewayConnectionIndicator: 'GatewayConnectionIndicator',
     },
     '../../components/modal-feedback-slot': { ModalFeedbackSlot: 'ModalFeedbackSlot' },
+    '../../lib/feedback': { withConfirmBack: (close: () => void) => close },
   };
   function load(relative: string, name: string) {
     const file = new URL(relative, import.meta.url);

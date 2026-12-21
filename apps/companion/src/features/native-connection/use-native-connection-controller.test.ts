@@ -4,7 +4,7 @@ import test, { mock } from 'node:test';
 import { buildGatewayPairingQrPayload } from '@farmslot/protocol';
 
 import { testFeedback } from '../../lib/feedback.fixtures';
-import { forgetLastPairing } from '../../lib/gateway-pairing-claim';
+import { claimPairing, forgetLastPairing } from '../../lib/gateway-pairing-claim';
 
 const effects: Array<() => void | (() => void)> = [];
 const refs: Array<{ current: unknown }> = [];
@@ -385,6 +385,26 @@ test('manual setup forwards onCommitted so post-write readback failure preserves
     [],
     'committed device session must not be revoked when post-write readback fails',
   );
+});
+
+test('the pairing prompt answers only by its buttons, and a dropped prompt frees the claim', async () => {
+  connection.status = 'connected';
+  connection.profiles = [profile];
+  forgetLastPairing();
+  refs.length = 0;
+  stateValues.length = 0;
+  dismissed.length = 0;
+  renderConnection(pairingPayload);
+  const open = feedback.confirms.getSnapshot();
+  assert.equal(open?.dismissible, false, 'a stray tap cannot cancel a pairing link');
+  assert.equal(feedback.confirms.back(), true);
+  assert.equal(feedback.confirms.getSnapshot()?.closing, false);
+
+  feedback.confirms.reset();
+  await Promise.resolve();
+  forgetLastPairing();
+  assert.equal(claimPairing('another payload'), 'claimed', 'the dropped prompt released its claim');
+  assert.deepEqual(dismissed, [], 'and navigated nowhere');
 });
 
 test('manual connection clears password and username drafts when the gateway URL changes and refuses stale submits', async () => {

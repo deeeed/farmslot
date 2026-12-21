@@ -6,7 +6,9 @@ import { WebView } from 'react-native-webview';
 
 import { dropArtifactShortBadge, type DropItem } from '@farmslot/protocol';
 
+import { ModalFeedbackSlot } from '../../components/modal-feedback-slot';
 import { resolveDropLink } from '../../lib/clip-link';
+import { withConfirmBack } from '../../lib/feedback';
 import { colors, fonts, radii, spacing } from '../../lib/theme';
 
 import {
@@ -55,7 +57,12 @@ export function ClipArtifactModal({
   );
 
   return (
-    <Modal visible animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
+    <Modal
+      visible
+      animationType="slide"
+      presentationStyle="fullScreen"
+      onRequestClose={withConfirmBack(onClose)}
+    >
       <View
         testID="clip-artifact-modal"
         style={[styles.container, { paddingTop: topInset, paddingBottom: insets.bottom }]}
@@ -136,6 +143,7 @@ export function ClipArtifactModal({
           </View>
         )}
       </View>
+      <ModalFeedbackSlot />
     </Modal>
   );
 }

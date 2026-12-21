@@ -7,3 +7,13 @@ import { createToastApi, toastController } from './toast';
  */
 export const { showToast, dismissToast, toast } = createToastApi(toastController);
 export const { showConfirm, confirmAction } = createConfirmApi(confirmController);
+
+/**
+ * Wraps a native `<Modal>`'s `onRequestClose`. Android sends Back there, not to `BackHandler`, so
+ * an open confirmation drawn in that modal gets it first and the modal closes only on the next one.
+ */
+export function withConfirmBack(close: () => void): () => void {
+  return () => {
+    if (!confirmController.back()) close();
+  };
+}

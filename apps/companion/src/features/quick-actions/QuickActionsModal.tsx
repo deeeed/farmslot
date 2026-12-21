@@ -6,6 +6,7 @@ import type { CompanionViewLocation } from '@farmslot/protocol/surfaces/view-lin
 
 import { GatewayConnectionIndicator } from '../../components/GatewayConnectionIndicator';
 import { ModalFeedbackSlot } from '../../components/modal-feedback-slot';
+import { withConfirmBack } from '../../lib/feedback';
 
 import { FloatingQuickActions } from './FloatingQuickActions';
 import { useOptionalQuickActions } from './quick-actions-context';
@@ -45,7 +46,7 @@ export function QuickActionsModal({
   ...props
 }: QuickActionsModalProps) {
   return (
-    <Modal {...props} onRequestClose={onRequestClose}>
+    <Modal {...props} onRequestClose={onRequestClose && withConfirmBack(onRequestClose)}>
       <GestureHandlerRootView style={{ flex: 1 }}>
         {children}
         <ModalOutlet sharedView={sharedView} close={onRequestClose} />

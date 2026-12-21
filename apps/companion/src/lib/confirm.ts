@@ -11,6 +11,12 @@ export interface ConfirmRequest {
   message?: string;
   /** Defaults to a single `OK`. */
   buttons?: readonly ConfirmButton[];
+  /** `false` keeps the sheet up until a button is picked, even with a cancel button. */
+  dismissible?: boolean;
+}
+
+export interface ConfirmOptions {
+  dismissible?: boolean;
 }
 
 export interface ActiveConfirm {
@@ -19,8 +25,8 @@ export interface ActiveConfirm {
   message?: string;
   buttons: readonly ConfirmButton[];
   /**
-   * A backdrop tap, swipe or Back counts as the cancel button, or as the only button of a notice.
-   * Otherwise the sheet stays up until a button is picked.
+   * A backdrop tap, swipe or Back counts as the cancel button, or acknowledges a notice whose only
+   * button does nothing. Otherwise the sheet stays up until a button is picked.
    */
   dismissible: boolean;
   /** A choice was made and the sheet is sliding out; the next request waits for `finish`. */
@@ -44,11 +50,24 @@ export interface ConfirmController {
   finish(id: number): void;
   /** Drops every request without running a button. */
   reset(): void;
+  /**
+   * Android Back while a request is up: dismisses it when it can be dismissed. Returns whether a
+   * request was up, in which case Back is spent and must not also close what lies beneath.
+   */
+  back(): boolean;
   getSnapshot(): ActiveConfirm | null;
   subscribe(listener: () => void): () => void;
 }
 
 const DEFAULT_BUTTONS: readonly ConfirmButton[] = [{ text: 'OK' }];
+
+/** The button a dismissal stands for: the cancel button, or a lone button that runs nothing. */
+function dismissalIndex(buttons: readonly ConfirmButton[]): number {
+  const cancel = buttons.findIndex((button) => button.style === 'cancel');
+  if (cancel >= 0) return cancel;
+  const [only] = buttons;
+  return buttons.length === 1 && !only.onPress && only.style !== 'destructive' ? 0 : -1;
+}
 
 export function createConfirmController(): ConfirmController {
   let queue: Entry[] = [];
@@ -66,7 +85,7 @@ export function createConfirmController(): ConfirmController {
           title: head.request.title,
           message: head.request.message,
           buttons,
-          dismissible: buttons.length === 1 || buttons.some((button) => button.style === 'cancel'),
+          dismissible: head.request.dismissible ?? dismissalIndex(buttons) >= 0,
           closing,
         }
       : null;
@@ -83,6 +102,11 @@ export function createConfirmController(): ConfirmController {
     button?.onPress?.();
   };
 
+  const cancel = (id: number) => {
+    if (snapshot?.id !== id || !snapshot.dismissible) return;
+    settleHead(id, dismissalIndex);
+  };
+
   return {
     request(request) {
       return new Promise((settle) => {
@@ -93,12 +117,7 @@ export function createConfirmController(): ConfirmController {
     choose(id, index) {
       settleHead(id, () => index);
     },
-    cancel(id) {
-      if (snapshot?.id !== id || !snapshot.dismissible) return;
-      settleHead(id, (buttons) =>
-        buttons.length === 1 ? 0 : buttons.findIndex((button) => button.style === 'cancel'),
-      );
-    },
+    cancel,
     finish(id) {
       if (queue[0]?.id !== id || !closing) return;
       queue = queue.slice(1);
@@ -111,6 +130,11 @@ export function createConfirmController(): ConfirmController {
       closing = false;
       publish();
       dropped.forEach((entry) => entry.settle(null));
+    },
+    back() {
+      if (!snapshot) return false;
+      if (snapshot.dismissible && !closing) cancel(snapshot.id);
+      return true;
     },
     getSnapshot: () => snapshot,
     subscribe(listener) {
@@ -139,7 +163,9 @@ export function createConfirmApi(controller: ConfirmController) {
     title: string,
     message?: string,
     buttons?: readonly ConfirmButton[],
-  ): Promise<ConfirmButton | null> => controller.request({ title, message, buttons });
+    options: ConfirmOptions = {},
+  ): Promise<ConfirmButton | null> =>
+    controller.request({ title, message, buttons, dismissible: options.dismissible });
 
   /** Resolves `true` only when the user picks the confirm button. */
   const confirmAction = async (options: ConfirmActionOptions): Promise<boolean> => {

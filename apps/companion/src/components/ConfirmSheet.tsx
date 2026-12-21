@@ -1,10 +1,18 @@
 import React, { useEffect, useRef, useSyncExternalStore } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  AccessibilityInfo,
+  type HostInstance,
+  Keyboard,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 
 import { type ActiveConfirm, type ConfirmButton, confirmController } from '../lib/confirm';
 import { colors, fonts, radii, spacing } from '../lib/theme';
 
-import { BottomSheet } from './BottomSheet';
+import { BottomSheet, BottomSheetScrollView } from './BottomSheet';
 
 /** Actions first, in the order given; the cancel button sits last, nearest the thumb. */
 function orderedButtons(buttons: readonly ConfirmButton[]) {
@@ -19,8 +27,15 @@ function ConfirmSheetView({ confirm }: { confirm: ActiveConfirm }) {
   const { id } = confirm;
   // Drawn first mid-close (its outlet changed while it slid out): there is nothing left to animate.
   const mountedClosing = useRef(confirm.closing).current;
+  const titleRef = useRef<HostInstance>(null);
   useEffect(() => {
-    if (mountedClosing) confirmController.finish(id);
+    if (mountedClosing) {
+      confirmController.finish(id);
+      return;
+    }
+    // A raised keyboard would cover the buttons; a screen reader starts on the question.
+    Keyboard.dismiss();
+    if (titleRef.current) AccessibilityInfo.sendAccessibilityEvent(titleRef.current, 'focus');
   }, [id, mountedClosing]);
 
   return (
@@ -38,10 +53,13 @@ function ConfirmSheetView({ confirm }: { confirm: ActiveConfirm }) {
       accessibilityLabel={confirm.title}
     >
       <View style={styles.body}>
-        <Text style={styles.title} accessibilityRole="header">
-          {confirm.title}
-        </Text>
-        {confirm.message ? <Text style={styles.message}>{confirm.message}</Text> : null}
+        {/* A long message scrolls; the buttons below it always stay on screen. */}
+        <BottomSheetScrollView style={styles.copy} contentContainerStyle={styles.copyContent}>
+          <Text ref={titleRef} style={styles.title} accessibilityRole="header">
+            {confirm.title}
+          </Text>
+          {confirm.message ? <Text style={styles.message}>{confirm.message}</Text> : null}
+        </BottomSheetScrollView>
         <View style={styles.actions}>
           {orderedButtons(confirm.buttons).map(({ button, index }) => {
             const style = button.style ?? 'default';
@@ -89,9 +107,16 @@ export function ConfirmSheet() {
 
 const styles = StyleSheet.create({
   body: {
-    gap: spacing.md,
+    flexShrink: 1,
     paddingHorizontal: spacing.xl,
     paddingTop: spacing.md,
+  },
+  copy: {
+    flexGrow: 0,
+    flexShrink: 1,
+  },
+  copyContent: {
+    gap: spacing.md,
   },
   title: {
     color: colors.textPrimary,

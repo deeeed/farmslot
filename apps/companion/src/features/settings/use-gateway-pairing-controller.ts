@@ -41,6 +41,21 @@ const selectPairing = (s: ConnectionState) => ({
   setActiveProfile: s.setActiveProfile,
 });
 
+/** Only the buttons answer; a prompt dropped unanswered still frees the single-use claim. */
+function confirmPairingLink(prompt: string, onCancel: () => void, onPair: () => void) {
+  void showConfirm(
+    'Pair with this gateway?',
+    prompt,
+    [
+      { text: 'Cancel', style: 'cancel', onPress: onCancel },
+      { text: 'Pair', onPress: onPair },
+    ],
+    { dismissible: false },
+  ).then((picked) => {
+    if (!picked) releasePairing();
+  });
+}
+
 export function useGatewayPairingController(options: GatewayPairingControllerOptions) {
   const { connect, saveProfile, setActiveProfile } = useConnectionStore(useShallow(selectPairing));
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
@@ -171,20 +186,13 @@ export function useGatewayPairingController(options: GatewayPairingControllerOpt
       toast.error('Pairing link not valid', (error as Error).message);
       return;
     }
-    showConfirm(
-      'Pair with this gateway?',
+    confirmPairingLink(
       pairingLinkPrompt(payload, useConnectionStore.getState().profiles),
-      [
-        {
-          text: 'Cancel',
-          style: 'cancel',
-          onPress: () => {
-            releasePairing();
-            options.onPairingLinkCancelled?.();
-          },
-        },
-        { text: 'Pair', onPress: () => void pair(data) },
-      ],
+      () => {
+        releasePairing();
+        options.onPairingLinkCancelled?.();
+      },
+      () => void pair(data),
     );
   };
 

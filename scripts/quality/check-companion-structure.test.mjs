@@ -174,6 +174,11 @@ test('strict mode blocks every way of reaching the React Native Alert', (t) => {
     'features/demo/Destructured.ts':
       "import * as RN from 'react-native';\nconst { Alert: Dialog } = RN;",
     'features/demo/Mocked.test.ts': "import { Alert } from 'react-native';",
+    'features/demo/RequiredNamespace.js':
+      "const RN = require('react-native');\nRN.Alert.alert('Hi');",
+    'features/demo/Bracket.ts': "import * as RN from 'react-native';\nRN['Alert'].alert('Hi');",
+    'features/demo/Generic.ts':
+      "const id = <T>(value: T) => value;\nimport { Alert } from 'react-native';",
   });
   assert.equal(res.status, 1, res.stdout + res.stderr);
   for (const at of [
@@ -183,6 +188,9 @@ test('strict mode blocks every way of reaching the React Native Alert', (t) => {
     'Required.ts:1',
     'Destructured.ts:2',
     'Mocked.test.ts:1',
+    'RequiredNamespace.js:2',
+    'Bracket.ts:2',
+    'Generic.ts:2',
   ]) {
     assert.match(res.stdout, new RegExp(`FAIL \\[native-alert\\] features/demo/${at}: `));
   }
