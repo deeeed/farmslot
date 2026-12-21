@@ -27,7 +27,6 @@ import { resolveLocalGatewayMachine } from '../../../utils/local-gateway-machine
 import { browserViewState, viewBinding, ViewStateBindings } from '../../../utils/view-state.js';
 import { ResourceQueryController } from '../../shared/resource-query-controller.js';
 import { encodeWorkerTerminalRef } from '../../terminal/split-view-model.js';
-import { formatShortCwd } from '../native-session-cwd-chip.js';
 
 import { workspaceFields } from './workspace-effects.js';
 import {
@@ -37,7 +36,11 @@ import {
   tmuxPaneLink,
   tmuxPaneTarget,
 } from './workspace-terminal-model.js';
+import { renderTmuxPanePicker } from './workspace-terminal-picker.js';
 import { workspaceTerminalStyles } from './workspace-terminal-styles.js';
+
+/** A node reports new panes within a few seconds. */
+const LISTED_WITHIN_MS = 15_000;
 
 @customElement('workspace-terminal')
 export class WorkspaceTerminal extends LitElement {
@@ -52,12 +55,16 @@ export class WorkspaceTerminal extends LitElement {
   @state() private busy = '';
   @state() private error = '';
   @state() private notice = '';
+  private startedTimer?: ReturnType<typeof setTimeout>;
   private noticeTimer?: ReturnType<typeof setTimeout>;
   private stopState?: () => void;
-  /** Panes started here, until the machine's inventory lists them. */
+  /** Panes started here, until the machine's inventory lists them or LISTED_WITHIN_MS passes. */
   private readonly started = new Map<string, TmuxWorkerRef>();
   private readonly detail = new ResourceQueryController<WorkbenchGetResult>(this);
+  /** The chat's own machine, read by name: complete even when it has no enabled slot. */
   private readonly inventory = new ResourceQueryController<TmuxWorkerListResult>(this);
+  /** Links to other machines. The farm read keeps one unreachable machine to its own row. */
+  private readonly farmInventory = new ResourceQueryController<TmuxWorkerListResult>(this);
   readonly viewState = new ViewStateBindings(this, [
     viewBinding(
       workspaceFields.terminal,
@@ -83,12 +90,26 @@ export class WorkspaceTerminal extends LitElement {
     super.disconnectedCallback();
     this.stopState?.();
     clearTimeout(this.noticeTimer);
+    this.forgetStarted();
   }
 
-  /** tmux inventory names machines, so a chat on the gateway's own node is found by machine id. */
+  private forgetStarted() {
+    clearTimeout(this.startedTimer);
+    this.started.clear();
+  }
+
+  /** Reads the links and panes again, for the Workspace refresh button. */
+  refresh() {
+    for (const read of [this.detail, this.inventory, this.farmInventory]) void read.retry();
+  }
+
+  /**
+   * tmux inventory names machines, so a chat on the gateway's own node is found by machine id.
+   * Empty while no slot names that machine.
+   */
   get nodeId(): string {
     if (this.executionNodeId !== 'local') return this.executionNodeId;
-    return resolveLocalGatewayMachine(getState().fleet?.slots) ?? 'local';
+    return resolveLocalGatewayMachine(getState().fleet?.slots) ?? '';
   }
 
   private get chatKey(): string {
@@ -100,19 +121,36 @@ export class WorkspaceTerminal extends LitElement {
   }
 
   private get workers(): readonly TmuxWorkerSummary[] {
-    return this.inventory.state.data?.workers ?? [];
+    const { nodeId } = this;
+    return [
+      ...(this.inventory.state.data?.workers ?? []),
+      ...(this.farmInventory.state.data?.workers ?? []).filter(({ ref }) => ref.nodeId !== nodeId),
+    ];
+  }
+
+  private inventoryOf(link: SessionTmuxLinkView) {
+    return link.executionNodeId === this.nodeId ? this.inventory : this.farmInventory;
   }
 
   protected willUpdate(changed: Map<string, unknown>) {
     const otherChat = ['sessionId', 'executionNodeId'].some((key) => changed.get(key));
     if (otherChat && this.hasUpdated) {
       this.activeKey = '';
+      // The address may already name the pane chosen in the chat that opens.
+      this.viewState.restore();
       this.picking = false;
       this.filter = '';
       this.error = '';
       this.notice = '';
-      this.started.clear();
+      this.forgetStarted();
     }
+    for (const [key, ref] of this.started)
+      if (
+        this.workers.some(
+          (worker) => encodeWorkerTerminalRef(worker.ref) === encodeWorkerTerminalRef(ref),
+        )
+      )
+        this.started.delete(key);
   }
 
   protected updated() {
@@ -124,11 +162,18 @@ export class WorkspaceTerminal extends LitElement {
           })
         : undefined,
     );
-    const machines = [
-      ...new Set([this.nodeId, ...this.links.map((link) => link.executionNodeId)]),
-    ].sort();
+    const { nodeId } = this;
     this.inventory.setQuery(
-      resourceQuery<TmuxWorkerListResult>(Methods.TMUX_WORKER_LIST, { machines }),
+      nodeId
+        ? resourceQuery<TmuxWorkerListResult>(Methods.TMUX_WORKER_LIST, { machines: [nodeId] })
+        : undefined,
+    );
+    this.farmInventory.setQuery(
+      this.links.some((link) => link.executionNodeId !== nodeId)
+        ? resourceQuery<TmuxWorkerListResult>(Methods.TMUX_WORKER_LIST, {
+            includeDisconnected: true,
+          })
+        : undefined,
     );
   }
 
@@ -197,6 +242,12 @@ export class WorkspaceTerminal extends LitElement {
       // Never link to the chat or farm that took this one's place meanwhile.
       if (!current()) return;
       this.started.set(sessionTmuxLinkKey(tmuxPaneLink(worker, 'shell')), worker);
+      clearTimeout(this.startedTimer);
+      this.startedTimer = setTimeout(() => {
+        // Never listed: it ended at once, or the machine stopped reporting. Say what is known.
+        this.started.clear();
+        void this.inventory.retry().then(() => this.requestUpdate());
+      }, LISTED_WITHIN_MS);
       let key: string;
       try {
         key = await this.link(worker, 'shell');
@@ -246,7 +297,7 @@ export class WorkspaceTerminal extends LitElement {
     )
       return;
     return this.act('end', async (current) => {
-      const worker = linkedPane(link, (await this.inventory.requireFresh()).workers);
+      const worker = linkedPane(link, (await this.inventoryOf(link).requireFresh()).workers);
       if (!worker?.canEndSession || !worker.pid || worker.pid !== shown.pid)
         throw new Error('The session changed. Check the current pane before ending it.');
       await gateway.request(Methods.TMUX_WORKER_END_SESSION, {
@@ -254,7 +305,6 @@ export class WorkspaceTerminal extends LitElement {
         expectedPid: worker.pid,
       });
       if (!current()) return;
-      this.started.clear();
       this.activeKey = '';
       await this.removeLink(link);
     });
@@ -282,7 +332,7 @@ export class WorkspaceTerminal extends LitElement {
 
   private renderToolbar(active: SessionTmuxLinkView | undefined, readOnly: boolean) {
     const full = this.links.length >= SESSION_TMUX_LINK_CAP;
-    const blocked = readOnly || full || Boolean(this.busy) || !this.detail.actable;
+    const blocked = readOnly || full || Boolean(this.busy) || !this.detail.actable || !this.nodeId;
     const why = full ? `A chat links at most ${SESSION_TMUX_LINK_CAP} panes; unlink one first` : '';
     return html`<div class="bar">
       ${this.links.map((link) => {
@@ -323,44 +373,15 @@ export class WorkspaceTerminal extends LitElement {
 
   private renderPicker() {
     const { nodeId, sessionCwd: cwd, filter } = this;
-    const panes = attachablePanes(this.workers, this.links, { nodeId, cwd, filter });
-    const read = this.inventory.state;
-    return html`<div class="picker" data-testid="workspace-terminal-picker">
-      <input
-        type="search"
-        aria-label="Filter tmux panes"
-        placeholder=${`Filter tmux panes on ${nodeId}`}
-        .value=${filter}
-        @input=${(event: Event) => (this.filter = (event.target as HTMLInputElement).value)}
-      />
-      <div class="options">
-        ${panes.map(
-          (worker) =>
-            html`<button
-              type="button"
-              class="option"
-              data-testid="workspace-terminal-option"
-              data-pane=${worker.ref.target}
-              ?disabled=${Boolean(this.busy)}
-              @click=${() => void this.attach(worker)}
-            >
-              <span>${tmuxPaneTarget(worker.ref)}</span>
-              <span class="meta"
-                >${[worker.command, worker.cwd && formatShortCwd(worker.cwd), worker.linkedSlotId]
-                  .filter(Boolean)
-                  .join(' · ')}</span
-              >
-            </button>`,
-        )}
-      </div>
-      ${panes.length
-        ? nothing
-        : html`<span class="meta"
-            >${read.data
-              ? `No other tmux pane${filter ? ' matches' : ` runs on ${nodeId}`}.`
-              : (read.error?.message ?? 'Reading tmux panes…')}</span
-          >`}
-    </div>`;
+    return renderTmuxPanePicker({
+      nodeId,
+      filter,
+      panes: attachablePanes(this.workers, this.links, { nodeId, cwd, filter }),
+      busy: Boolean(this.busy),
+      read: this.inventory.state,
+      onFilter: (value) => (this.filter = value),
+      onAttach: (worker) => void this.attach(worker),
+    });
   }
 
   private renderActive(link: SessionTmuxLinkView, readOnly: boolean) {
@@ -423,7 +444,7 @@ export class WorkspaceTerminal extends LitElement {
 
   /** Why no terminal shows. The gateway attaches only panes its inventory lists. */
   private absence(started: TmuxWorkerRef | undefined): string {
-    const read = this.inventory.state;
+    const { state: read } = this.activeLink ? this.inventoryOf(this.activeLink) : this.inventory;
     if (started) return 'Opening the new terminal…';
     if (!read.data) return read.error?.message ?? 'Reading tmux panes…';
     const node = read.data.nodes.find(({ nodeId }) => nodeId === this.activeLink?.executionNodeId);
@@ -440,6 +461,11 @@ export class WorkspaceTerminal extends LitElement {
         ${error
           ? html`<button type="button" @click=${() => void this.detail.retry()}>Retry</button>`
           : nothing}
+      </p>`;
+    if (!this.nodeId && getState().fleet)
+      return html`<p class="empty">
+        This chat runs on the gateway's own machine, which has no farm slot. Its tmux panes are only
+        listed once it has one.
       </p>`;
     return html`<p class="empty" data-testid="workspace-terminal-empty">
       No tmux pane is linked to this chat. Start a terminal in its folder, or attach a running pane

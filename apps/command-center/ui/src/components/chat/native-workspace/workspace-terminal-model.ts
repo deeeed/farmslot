@@ -11,11 +11,14 @@ export function tmuxPaneTarget({ session, window, pane, target }: TmuxWorkerRef)
   return window !== undefined && pane !== undefined ? `${session}:${window}.${pane}` : target;
 }
 
-/** What the chat's agent needs to work in the pane the operator is watching. */
+/**
+ * What the chat's agent needs to work in the pane the operator is watching. The commands name the
+ * pane by id: the agent runs them later, when window and pane indexes may have shifted.
+ */
 export function tmuxPaneChatMessage(ref: TmuxWorkerRef): string {
-  const target = tmuxPaneTarget(ref);
+  const target = ref.paneId ?? tmuxPaneTarget(ref);
   return [
-    `I am watching tmux pane \`${target}\` on ${ref.nodeId}. Run your commands there so I can follow:`,
+    `I am watching tmux pane \`${tmuxPaneTarget(ref)}\` on ${ref.nodeId}. Run your commands there so I can follow:`,
     `- type: \`tmux send-keys -t '${target}' '<command>' Enter\``,
     `- read: \`tmux capture-pane -p -t '${target}'\``,
   ].join('\n');
@@ -61,7 +64,7 @@ export function linkedPane(
   return workers.find((worker) => !worker.dead && linkNames(link, worker.ref));
 }
 
-/** Running panes of the chat's machine that no link names yet, those in its folder first. */
+/** Running panes of the chat's machine that no link shows yet, those in its folder first. */
 export function attachablePanes(
   workers: readonly TmuxWorkerSummary[],
   links: readonly PaneLink[],
@@ -69,11 +72,13 @@ export function attachablePanes(
 ): TmuxWorkerSummary[] {
   const inside = (worker: TmuxWorkerSummary) =>
     Boolean(cwd) && (worker.cwd === cwd || Boolean(worker.cwd?.startsWith(`${cwd}/`)));
+  // A link to a whole session shows one pane; its other panes can still be attached.
+  const shown = new Set(links.map((link) => linkedPane(link, workers)));
   const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
   return workers
     .filter((worker) => {
       if (worker.dead || worker.ref.nodeId !== nodeId) return false;
-      if (links.some((link) => linkNames(link, worker.ref))) return false;
+      if (shown.has(worker)) return false;
       const text = [tmuxPaneTarget(worker.ref), worker.command, worker.cwd, worker.title]
         .join(' ')
         .toLowerCase();

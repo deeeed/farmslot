@@ -86,6 +86,7 @@ export interface NativeWorkspaceViewHost {
   disableUrlSync: boolean;
   reads: { error: string; status: string; retry(): Promise<unknown> };
   testFilter: DiffTestFilterController;
+  readonly renderRoot: HTMLElement | DocumentFragment;
   requestUpdate(): void;
   dispatchEvent(event: Event): boolean;
   openPath(path: string): Promise<void>;
@@ -152,7 +153,10 @@ function renderTerminalTab(host: NativeWorkspaceViewHost, handlers: NativeWorksp
       expandControl: expandControl(host),
       onSwitchTab: (tab) => handlers.switchTab(tab),
       onRetry: () => void host.reads.retry(),
-      onRefresh: () => void handlers.refresh({ force: true }),
+      onRefresh: () => {
+        host.renderRoot.querySelector('workspace-terminal')?.refresh();
+        void handlers.refresh({ force: true });
+      },
       onOpenEditor: () => handlers.openInEditor(),
       onSelectEditor: (id) => selectEditor(host, id),
     })}<workspace-terminal

@@ -51,8 +51,7 @@ const refusal=()=>{
     fs.accessSync(cwd,fs.constants.X_OK);
   }catch(error){
     if(error.code==='ENOENT'||error.code==='ENOTDIR')return 'Working directory does not exist: '+cwd;
-    if(error.code==='EACCES'||error.code==='EPERM')return 'Working directory cannot be opened: '+cwd;
-    throw error;
+    return 'Working directory cannot be opened ('+(error.code||error.message)+'): '+cwd;
   }
 };
 const create=()=>{

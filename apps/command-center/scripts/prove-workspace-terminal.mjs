@@ -26,7 +26,7 @@ const STATE = `const box=all.find(e=>e.tagName==='WORKSPACE-TERMINAL'&&shown(e))
   return {tab:text(tab),box:Boolean(box),empty:Boolean(id('workspace-terminal-empty')),
     links:ids('workspace-terminal-link').map(text),target:text(id('workspace-terminal-target')),
     options:ids('workspace-terminal-option').map(text),alert:text(box?.shadowRoot.querySelector('[role=alert]')),
-    status:text(box?.shadowRoot.querySelector('[role=status]')),phase:view?._attachPhase,
+    panel:text(box),status:text(box?.shadowRoot.querySelector('[role=status]')),phase:view?._attachPhase,
     screen:buffer?Array.from({length:buffer.length},(_,i)=>buffer.getLine(i)?.translateToString(true)??'').join('\\n'):'',
     form:text(all.find(e=>e.tagName==='TERMINAL-LAUNCH-VIEW'&&shown(e))),
     chat:text(all.find(e=>e.tagName==='NATIVE-SESSION-VIEW'&&shown(e))),
@@ -94,7 +94,11 @@ async function pairedChat(ctx) {
   await click(byId('workspace-terminal-copy'));
   await reach((s) => s.copied === live.target && /Copied/.test(s.status), 'copied target');
   await click(byId('workspace-terminal-send'));
-  await reach((s) => s.chat.includes(`tmux send-keys -t '${live.target}'`), 'message in the chat');
+  await reach(
+    (s) =>
+      s.chat.includes(`tmux pane \`${live.target}\``) && /tmux send-keys -t '%\d+'/.test(s.chat),
+    'message in the chat',
+  );
   await shot('3-sent');
 
   // A pane something else already runs.
@@ -133,6 +137,17 @@ async function pairedChat(ctx) {
   await reach((s) => s.empty, 'ended and unlinked');
   assert(!sessions().includes(session));
   assert(sessions().includes('agent-pane'), 'only the confirmed session ended');
+
+  // A shell that exits by itself leaves its link, which says so; Refresh keeps saying it.
+  await click(byId('workspace-terminal-start'));
+  const brief = await reach((s) => s.phase === 'live' && s.links.length === 1, 'second terminal');
+  tmux('send-keys', '-t', brief.target, 'exit', 'Enter');
+  await reach((s) => s.panel.includes('This pane is not running'), 'exited pane');
+  await click(byId('workspace-refresh'));
+  await reach((s) => s.panel.includes('This pane is not running'), 'still not running');
+  await shot('6b-exited');
+  await click(byId('workspace-terminal-unlink'));
+  await reach((s) => s.empty, 'exited pane unlinked');
   log('chat terminal');
 }
 
@@ -169,6 +184,7 @@ await runProof(
       'chat',
       90_000,
     );
+    await until(async () => (await ctx.call('nodes.list', {})).nodes.length > 0, 'node', 60_000);
     await pairedChat({ ...ctx, chat });
     await launchFolder(ctx);
     return { chat: chat.id };

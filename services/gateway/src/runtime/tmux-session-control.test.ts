@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import { promisify } from 'node:util';
@@ -51,11 +59,14 @@ test('the owning machine starts tmux in the chosen folder, or in its home', asyn
 test('a folder that cannot be used is refused before tmux runs', async () => {
   writeFileSync(path.join(root, 'file'), '');
   mkdirSync(path.join(root, 'style#[x'));
+  symlinkSync('loop', path.join(root, 'loop'));
   for (const [cwd, reason] of [
     [`${root}/gone`, /does not exist/],
     [`${root}/file`, /not a folder/],
     [`${root}/file/below`, /does not exist/],
     [`${root}/locked`, /cannot be opened/],
+    [`${root}/loop`, /cannot be opened \(ELOOP\)/],
+    [`${root}/${'n'.repeat(300)}`, /cannot be opened \(ENAMETOOLONG\)/],
     [`${root}/style#[x`, /cannot start in a folder/],
     ['relative', /absolute path/],
     [`${root}/a\nb`, /absolute path/],

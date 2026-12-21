@@ -24,19 +24,29 @@ const gateway = {
 };
 let links: SessionTmuxLinkView[] = [];
 let workers: TmuxWorkerSummary[] = [];
+let elsewhere: TmuxWorkerSummary[] = [];
+let localSlots = [{ machine: 'host', health: { ssh: 'LOCAL' } }];
 let queries = 0;
+const retried: string[] = [];
 class FixtureQuery {
-  /** The element makes the linked-panes read first, the inventory second. */
-  private readonly inventory = queries++ % 2 === 1;
+  /** The element makes its reads in this order. */
+  private readonly name = ['links', 'machine', 'farm'][queries++ % 3]!;
   actable = true;
   get state() {
-    return {
-      status: 'ready',
-      data: this.inventory ? { workers, nodes: [] } : { detail: { tmuxLinks: links } },
-    };
+    const data = {
+      links: { detail: { tmuxLinks: links } },
+      machine: { workers, nodes: [] },
+      farm: {
+        workers: elsewhere,
+        nodes: [{ nodeId: 'mini', ok: false, error: 'mini is offline' }],
+      },
+    }[this.name];
+    return { status: 'ready', data };
   }
   setQuery() {}
-  async retry() {}
+  async retry() {
+    retried.push(this.name);
+  }
   async requireFresh() {
     return { workers };
   }
@@ -47,7 +57,7 @@ mock.module('../../shared/resource-query-controller.js', {
 mock.module('../../../gateway-client.js', { namedExports: { gateway } });
 mock.module('../../../state.js', {
   namedExports: {
-    getState: () => ({ fleet: { slots: [{ machine: 'host', health: { ssh: 'LOCAL' } }] } }),
+    getState: () => ({ fleet: { slots: localSlots } }),
     subscribe: () => () => {},
   },
 });
@@ -106,6 +116,9 @@ beforeEach(() => {
   copied.length = 0;
   links = [];
   workers = [];
+  elsewhere = [];
+  retried.length = 0;
+  localSlots = [{ machine: 'host', health: { ssh: 'LOCAL' } }];
   respond = () => ({});
   gateway.isGlobalAdmin = true;
 });
@@ -160,6 +173,11 @@ test('Start opens a terminal in the chat folder on its machine, links it and att
     litBinding(view.render(), '.workerRefJson='),
     JSON.stringify({ nodeId: 'host', session: 'cc-terminal-1', target: '%7' }),
   );
+  // Listed once, it is a pane like any other: when its shell exits it is gone, not opening.
+  Reflect.get(view, 'willUpdate').call(view, new Map());
+  workers = [];
+  assert.match(litText(view.render()), /This pane is not running/);
+  assert.doesNotMatch(litText(view.render()), /workspace-terminal-send/);
 });
 
 test('a terminal that starts after the reader moved to another chat is not linked to it', async () => {
@@ -249,7 +267,7 @@ test('the target is copied for tmux -t, and sending it is one chat message', asy
   await press(view, 'workspace-terminal-send');
   assert.equal(calls.length, 1);
   assert.equal(calls[0]!.method, Methods.NATIVE_SESSION_SEND);
-  assert.match(String(calls[0]!.params.text), /tmux send-keys -t 'dev:0\.0'/);
+  assert.match(String(calls[0]!.params.text), /pane `dev:0\.0`[^]*tmux send-keys -t '%1'/);
 });
 
 test('at the link limit nothing new is started, and without admin access nothing is offered', () => {
@@ -260,4 +278,62 @@ test('at the link limit nothing new is started, and without admin access nothing
   gateway.isGlobalAdmin = false;
   assert.match(litText(view.render()), /need a farm admin/);
   assert.doesNotMatch(litText(view.render()), /workspace-terminal-start/);
+});
+
+test('a session-wide link shows one pane and leaves the others attachable', () => {
+  const first = pane('slot-1', 1);
+  const second = pane('slot-1', 2);
+  const whole = { ...link(first), pane: undefined };
+  assert.equal(linkedPane(whole, [first, second]), first);
+  assert.deepEqual(
+    attachablePanes([first, second], [whole], { nodeId: 'host', cwd: '', filter: '' }),
+    [second],
+  );
+});
+
+test('an unreachable machine explains its own link and leaves the chat machine working', () => {
+  const here = pane('dev', 1);
+  const far = pane('far', 2);
+  far.ref.nodeId = 'mini';
+  workers = [here];
+  links = [link(far), link(here)];
+  const view = mount();
+  assert.match(String(litBinding(view.render(), '.workerRefJson=')), /"dev"/);
+  view.activeKey = sessionTmuxLinkKey(links[0]!);
+  assert.match(litText(view.render()), /mini is offline/);
+  elsewhere = [far];
+  assert.match(String(litBinding(view.render(), '.workerRefJson=')), /"far"/);
+});
+
+test('a gateway machine without a slot offers no terminal and says why', () => {
+  localSlots = [];
+  const view = mount();
+  assert.match(litText(view.render()), /has no farm slot/);
+  assert.equal(litBindings(view.render(), '?disabled=')[0], true);
+});
+
+test('Refresh reads the links and both inventories again', () => {
+  mount().refresh();
+  assert.deepEqual(retried, ['links', 'machine', 'farm']);
+});
+
+test('opening another chat drops the shown pane but keeps the one its address names', () => {
+  const view = mount();
+  view.disableUrlSync = false;
+  view.hasUpdated = true;
+  view.activeKey = 'tmux:host/first:.%1';
+  const switched = new Map([['sessionId', 'chat-0']]);
+  Object.defineProperty(globalThis, 'location', {
+    configurable: true,
+    value: { hash: '#native?nativeTerminal=tmux%3Ahost%2Fsecond%3A.%252' },
+  });
+  try {
+    Reflect.get(view, 'willUpdate').call(view, switched);
+    assert.equal(view.activeKey, 'tmux:host/second:.%2');
+    location.hash = '#native';
+    Reflect.get(view, 'willUpdate').call(view, switched);
+    assert.equal(view.activeKey, '');
+  } finally {
+    Reflect.deleteProperty(globalThis, 'location');
+  }
 });
