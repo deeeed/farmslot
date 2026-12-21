@@ -34,6 +34,10 @@ const deps: AttachmentDependencies = {
 };
 
 async function fixture() {
+  // The previous test's queued writes must land before rm, or a late rename restores its rows.
+  await backlog.flushBacklogForTests();
+  await queue.persistQueueNow();
+  await graphs.flushWorkGraphWritesForTests();
   await rm(process.env.FARMSLOT_BACKLOG_FILE!, { force: true });
   await rm(process.env.FARMSLOT_DISPATCH_QUEUE_FILE!, { force: true });
   await rm(process.env.FARMSLOT_WORK_GRAPH_DIR!, { force: true, recursive: true });
