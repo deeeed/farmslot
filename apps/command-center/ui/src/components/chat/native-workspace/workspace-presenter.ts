@@ -36,7 +36,7 @@ import {
   hasCsvPreviewLoadFailed,
   renderPendingCsvPreview,
 } from './workspace-csv-loader.js';
-import { computeEditorTargetMeta } from './workspace-effects.js';
+import { computeEditorTargetMeta, type WorkspaceTab } from './workspace-effects.js';
 import {
   isBinaryMediaPath,
   renderNativeWorkspaceSource,
@@ -66,7 +66,7 @@ export interface WorkspacePresenterState {
   executionNodeId: string;
   sessionCwd: string;
   sessionHost: string;
-  tab: 'files' | 'changes';
+  tab: WorkspaceTab;
   directory: string;
   listing?: NativeWorkspaceListResult;
   treeEntries: FileEntry[];
@@ -115,7 +115,7 @@ export interface WorkspacePresenterState {
 }
 
 export interface WorkspacePresenterActions {
-  onSwitchTab: (tab: 'files' | 'changes') => void;
+  onSwitchTab: (tab: WorkspaceTab) => void;
   onRetry: () => void;
   onRefresh: () => void;
   onCopyCwd: () => void;

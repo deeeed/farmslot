@@ -3865,10 +3865,6 @@
       "lines": 150,
       "complexity": 21
     },
-    "services/gateway/src/methods/tmux-worker-create.ts::tmuxWorkerCreateSession": {
-      "lines": 82,
-      "complexity": 34
-    },
     "services/gateway/src/methods/tmux-workers.ts::buildSessionCorrelation": {
       "lines": 76,
       "complexity": 30

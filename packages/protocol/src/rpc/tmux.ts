@@ -105,7 +105,24 @@ export interface TmuxWorkerListParams {
 /** Creates an independent user shell, separate from run and slot sessions. */
 export interface TmuxWorkerCreateSessionParams {
   nodeId: string;
+  /** Folder on that machine to start in: absolute, or under `~`. Defaults to the home folder. */
+  cwd?: string;
 }
+
+const TMUX_SESSION_CWD_MAX = 4096;
+
+/** Why `cwd` can never name a starting folder; the machine itself checks that the folder exists. */
+export function tmuxSessionCwdError(cwd: unknown): string | undefined {
+  if (typeof cwd !== 'string' || !cwd.trim()) return 'Working directory must be a folder path';
+  if (cwd.length > TMUX_SESSION_CWD_MAX)
+    return `Working directory must be at most ${TMUX_SESSION_CWD_MAX} characters`;
+  if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(cwd))
+    return 'Working directory must not contain control characters';
+  if (!/^(?:\/|~(?:\/|$))/.test(cwd))
+    return 'Working directory must be an absolute path, or start with ~/';
+  return undefined;
+}
+
 export interface TmuxWorkerCreateSessionResult {
   worker: TmuxWorkerRef;
   pid: number;

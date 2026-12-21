@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 
-import type {
-  ExecResult,
-  NodeTmuxPane,
-  TmuxWorkerCreateSessionParams,
-  TmuxWorkerCreateSessionResult,
+import {
+  type ExecResult,
+  type NodeTmuxPane,
+  tmuxSessionCwdError,
+  type TmuxWorkerCreateSessionParams,
+  type TmuxWorkerCreateSessionResult,
 } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
@@ -17,17 +18,53 @@ import { createTmuxSessionArgv, endTmuxSessionArgv } from '../runtime/tmux-sessi
 
 import { tmuxWorkerAllowedByConfig, tmuxWorkerFromNodePane } from './tmux-workers.js';
 
-/** Admin-only creation of a fresh shell. It never attaches to or replaces managed work. */
-export async function tmuxWorkerCreateSession(
-  params: TmuxWorkerCreateSessionParams,
-): Promise<TmuxWorkerCreateSessionResult> {
+function assertCreateParams(params: TmuxWorkerCreateSessionParams): void {
   if (
     !params ||
     typeof params.nodeId !== 'string' ||
     !params.nodeId.trim() ||
-    Object.keys(params).some((key) => key !== 'nodeId')
+    Object.keys(params).some((key) => key !== 'nodeId' && key !== 'cwd')
   )
     throw new GatewayMethodError('INVALID_PARAMS', 'Choose a terminal machine');
+  const cwdError = params.cwd === undefined ? undefined : tmuxSessionCwdError(params.cwd);
+  if (cwdError) throw new GatewayMethodError('INVALID_PARAMS', cwdError);
+}
+
+const PANE_TEXT = ['window', 'pane', 'cwd', 'windowName', 'title', 'command'] as const;
+type CreatedPane = Record<'session' | 'paneId' | (typeof PANE_TEXT)[number], string> & {
+  pid: number;
+};
+
+function isCreatedPane(value: unknown, session: string): value is CreatedPane {
+  if (!value || typeof value !== 'object') return false;
+  const pane = value as Partial<CreatedPane>;
+  return (
+    pane.session === session &&
+    /^%\d+$/.test(pane.paneId ?? '') &&
+    Number.isSafeInteger(pane.pid) &&
+    (pane.pid ?? 0) > 0 &&
+    PANE_TEXT.every((field) => typeof pane[field] === 'string')
+  );
+}
+
+/** The new pane as its machine reports it, or the reason the machine refused the folder. */
+function createdPane(stdout: string, session: string): NodeTmuxPane & { pid: number } {
+  const value: unknown = JSON.parse(stdout);
+  if (value && typeof value === 'object' && 'cwdError' in value)
+    throw new GatewayMethodError('INVALID_PARAMS', String(value.cwdError));
+  if (!isCreatedPane(value, session))
+    throw new Error(
+      'Terminal creation returned an invalid identity; check the session list before retrying',
+    );
+  const { window, pane, paneId, pid, cwd, windowName, title, command } = value;
+  return { session, window, pane, paneId, target: paneId, pid, cwd, windowName, title, command };
+}
+
+/** Admin-only creation of a fresh shell. It never attaches to or replaces managed work. */
+export async function tmuxWorkerCreateSession(
+  params: TmuxWorkerCreateSessionParams,
+): Promise<TmuxWorkerCreateSessionResult> {
+  assertCreateParams(params);
   const pools = await loadPoolConfigs();
   const pool = resolveMachinePoolConfig(pools, params.nodeId);
   const node = getNode(params.nodeId);
@@ -37,58 +74,18 @@ export async function tmuxWorkerCreateSession(
   const result = (await sendNodeRequest(
     node,
     'exec',
-    { argv: createTmuxSessionArgv(session), timeout: 10_000 },
+    { argv: createTmuxSessionArgv(session, params.cwd), timeout: 10_000 },
     { timeout: 15_000, requireSameConnection: true },
   )) as ExecResult;
   if (result.exitCode !== 0) throw new Error(result.stderr || 'Could not create terminal');
-  const value: unknown = JSON.parse(result.stdout);
-  if (
-    !value ||
-    typeof value !== 'object' ||
-    !('session' in value) ||
-    value.session !== session ||
-    !('paneId' in value) ||
-    typeof value.paneId !== 'string' ||
-    !/^%\d+$/.test(value.paneId) ||
-    !('pid' in value) ||
-    typeof value.pid !== 'number' ||
-    !Number.isSafeInteger(value.pid) ||
-    value.pid < 1 ||
-    !('window' in value) ||
-    typeof value.window !== 'string' ||
-    !('pane' in value) ||
-    typeof value.pane !== 'string' ||
-    !('cwd' in value) ||
-    typeof value.cwd !== 'string' ||
-    !('windowName' in value) ||
-    typeof value.windowName !== 'string' ||
-    !('title' in value) ||
-    typeof value.title !== 'string' ||
-    !('command' in value) ||
-    typeof value.command !== 'string'
-  )
-    throw new Error(
-      'Terminal creation returned an invalid identity; check the session list before retrying',
-    );
-  const pane: NodeTmuxPane = {
-    session,
-    window: value.window,
-    pane: value.pane,
-    paneId: value.paneId,
-    target: value.paneId,
-    pid: value.pid,
-    cwd: value.cwd,
-    windowName: value.windowName,
-    title: value.title,
-    command: value.command,
-  };
+  const pane = createdPane(result.stdout, session);
   const summary = tmuxWorkerFromNodePane({ nodeId: params.nodeId, pane, observedAt: Date.now() });
   if (!tmuxWorkerAllowedByConfig(pool.tmuxWorkers, summary)) {
     const cleanup = (await sendNodeRequest(
       node,
       'exec',
       {
-        argv: endTmuxSessionArgv({ worker: summary.ref, expectedPid: value.pid }),
+        argv: endTmuxSessionArgv({ worker: summary.ref, expectedPid: pane.pid }),
         timeout: 10_000,
       },
       { timeout: 15_000, requireSameConnection: true },
@@ -98,5 +95,5 @@ export async function tmuxWorkerCreateSession(
     throw new Error('Machine policy excludes new terminal sessions');
   }
   publishWorkerResources(params.nodeId);
-  return { worker: summary.ref, pid: value.pid };
+  return { worker: summary.ref, pid: pane.pid };
 }

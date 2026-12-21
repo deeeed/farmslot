@@ -1,0 +1,1 @@
+- `tmux.worker.createSession` can start a terminal in a chosen folder, and refuses a folder that is invalid, missing or not accessible.

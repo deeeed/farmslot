@@ -186,3 +186,50 @@ test('multi-machine tmux launch shows the machine picker', () => {
   assert.match(rendered, /terminal-launch-machine"/);
   assert.doesNotMatch(rendered, /terminal-launch-machine-meta/);
 });
+
+test('a CLI terminal starts in the folder of the address or the one just typed', async () => {
+  calls.length = 0;
+  filters.machines = [];
+  const view = new TerminalLaunchView();
+  Object.defineProperty(view, 'isConnected', { configurable: true, value: true });
+  view.selection = 'view=new&transport=tmux&executionNodeId=mini&cwd=%2Fsrv%2Fapp';
+  const field = Reflect.get(view, 'render').call(view);
+  assert.match(litText(field), /data-testid="terminal-launch-cwd"/);
+  assert(litBindings(field, '.value=').includes('/srv/app'));
+  await Reflect.get(view, 'createTerminal').call(view);
+
+  location.hash =
+    '#terminal?view=new&transport=tmux&executionNodeId=mini&cwd=%2Fsrv%2Fapp&custom=1';
+  Reflect.set(view, 'cwdDraft', ' ~/other ');
+  Reflect.get(view, 'recordCwd').call(view);
+  const params = new URLSearchParams(location.hash.split('?')[1]);
+  assert.deepEqual([params.get('cwd'), params.has('custom')], ['~/other', false]);
+  await Reflect.get(view, 'createTerminal').call(view);
+  Reflect.set(view, 'cwdDraft', ' ');
+  await Reflect.get(view, 'createTerminal').call(view);
+  assert.deepEqual(
+    calls.map(({ params: sent }) => sent),
+    [{ nodeId: 'mini', cwd: '/srv/app' }, { nodeId: 'mini', cwd: '~/other' }, { nodeId: 'mini' }],
+  );
+});
+
+test('a refused folder is explained without suggesting a terminal may exist', async () => {
+  const view = new TerminalLaunchView();
+  view.selection = 'view=new&transport=tmux&executionNodeId=mini&cwd=%2Fgone';
+  const failures = [
+    Object.assign(new Error('Working directory does not exist: /gone'), { code: 'INVALID_PARAMS' }),
+    new Error('timed out'),
+  ];
+  const shown: string[] = [];
+  try {
+    for (const failure of failures) {
+      respond = () => Promise.reject(failure);
+      await Reflect.get(view, 'createTerminal').call(view);
+      shown.push(Reflect.get(view, 'error'));
+    }
+  } finally {
+    respond = async () => ({ worker, pid: 123 });
+  }
+  assert.equal(shown[0], 'Working directory does not exist: /gone');
+  assert.match(shown[1]!, /timed out\. Check the session list/);
+});

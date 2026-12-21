@@ -1,0 +1,3 @@
+- Add a Terminal tab to the chat Workspace: start a tmux terminal in the chat's folder or attach a running pane, and follow it live beside the conversation.
+- Copy a linked pane's tmux target or send it to the chat, unlink it without stopping it, or end its session after confirmation.
+- Choose the working directory of a new CLI terminal.

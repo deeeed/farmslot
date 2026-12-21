@@ -33,7 +33,7 @@
     "apps/command-center/ui/src/components/chat/native-session-styles.ts": 1665,
     "apps/command-center/ui/src/components/chat/native-workspace-picker-model.ts": 630,
     "apps/command-center/ui/src/components/chat/native-workspace-picker.ts": 1349,
-    "apps/command-center/ui/src/components/chat/native-workspace.ts": 676,
+    "apps/command-center/ui/src/components/chat/native-workspace.ts": 674,
     "apps/command-center/ui/src/components/chat/visual-card-viewer.ts": 1032,
     "apps/command-center/ui/src/components/chat/voice-dictation-controller.ts": 742,
     "apps/command-center/ui/src/components/clipboard/clipboard-panel.ts": 654,

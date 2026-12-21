@@ -21,12 +21,15 @@ import { browserViewState, viewBinding, type ViewStateBinding } from '../../../u
 
 import { HOVER_PREFETCH_DELAY_MS } from './workspace-cache.js';
 
+export type WorkspaceTab = 'files' | 'changes' | 'terminal';
+
 export const workspaceFields = {
-  tab: viewChoiceField<'files' | 'changes'>('nativeFilesTab', 'changes', ['files', 'changes']),
+  tab: viewChoiceField<WorkspaceTab>('nativeFilesTab', 'changes', ['files', 'changes', 'terminal']),
   directory: viewTextField('nativeDirectory', '.'),
   file: viewTextField('nativeFile'),
   line: viewIntegerField('nativeFileLine'),
   drop: viewTextField('nativeDrop'),
+  terminal: viewTextField('nativeTerminal'),
   fileView: viewChoiceField<'source' | 'diff'>('nativeFileView', 'diff', ['source', 'diff']),
   markdownView: viewChoiceField<'rendered' | 'raw'>('nativeMarkdownView', 'rendered', [
     'rendered',
@@ -49,8 +52,8 @@ export const workspaceFields = {
 
 export interface WorkspaceBindingAccessors {
   isDisabled: () => boolean;
-  getTab: () => 'files' | 'changes';
-  setTab: (value: 'files' | 'changes') => void;
+  getTab: () => WorkspaceTab;
+  setTab: (value: WorkspaceTab) => void;
   getDirectory: () => string;
   setDirectory: (value: string) => void;
   getFile: () => string;

@@ -15,6 +15,7 @@ import {
   renderWorkspaceSidebarToggle,
   type WorkspaceExpandControl,
 } from './workspace-chrome-controls.js';
+import type { WorkspaceTab } from './workspace-effects.js';
 import { isBinaryMediaPath, isSvgPath, type WorkspaceSvgView } from './workspace-media.js';
 import {
   countContentLines,
@@ -29,7 +30,7 @@ export type WorkspaceDiffLayout = 'unified' | 'split';
 export type WorkspaceCsvView = 'table' | 'raw';
 
 export interface WorkspaceHeaderContext {
-  tab: 'files' | 'changes';
+  tab: WorkspaceTab;
   changeCount: number;
   hasReadError: boolean;
   canOpenEditor: boolean;
@@ -41,7 +42,7 @@ export interface WorkspaceHeaderContext {
   onCopyCwd?: () => void;
   testFilterControls: unknown;
   expandControl?: WorkspaceExpandControl;
-  onSwitchTab: (tab: 'files' | 'changes') => void;
+  onSwitchTab: (tab: WorkspaceTab) => void;
   onRetry: () => void;
   onRefresh: () => void;
   onOpenEditor: () => void;
@@ -80,6 +81,15 @@ export function renderWorkspaceHeader(ctx: WorkspaceHeaderContext) {
         @click=${() => ctx.onSwitchTab('files')}
       >
         Files
+      </button>
+      <button
+        type="button"
+        role="tab"
+        data-testid="workspace-terminal-tab"
+        aria-selected=${ctx.tab === 'terminal'}
+        @click=${() => ctx.onSwitchTab('terminal')}
+      >
+        Terminal
       </button>
     </div>
     ${ctx.hasReadError
@@ -434,7 +444,7 @@ export function renderPreviewToolbar(ctx: PreviewToolbarContext) {
 }
 
 export interface WorkspaceBodyContext {
-  tab: 'files' | 'changes';
+  tab: WorkspaceTab;
   sidebarCollapsed: boolean;
   navWidth: number;
   resizing: boolean;
