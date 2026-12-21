@@ -7,12 +7,13 @@ import {
   describeNativeSessionHealth,
   dismissNativeSessionHealthBanner,
   evaluateNativeSessionInfoHealth,
+  explainNativeSessionHealth,
   formatNativeSessionHealthPillLabel,
   formatNativeSessionHealthStripDetail,
+  isNativeSessionHealthSnoozed,
   type NativeSessionHealthBannerState,
   type NativeSessionHealthDismissal,
   type NativeSessionHealthEvaluation,
-  nativeSessionHealthTurnKey,
   resolveNativeSessionHealthBannerState,
 } from '@farmslot/protocol/native-session-models';
 
@@ -20,6 +21,12 @@ import { copyTextToClipboard } from '../../utils/clipboard.js';
 import { safeLsGet } from '../../utils/storage.js';
 
 import type { NativeSessionViewState } from './native-session-view/native-session-view-state.js';
+import {
+  renderSessionHealthDetails,
+  SESSION_HEALTH_DETAILS_ID,
+  type SessionHealthDetailsActions,
+  type SessionHealthDetailsModel,
+} from './native-session-health-details.js';
 
 const BANNER_STYLE = html`<style>
   .session-health-banner {
@@ -41,13 +48,20 @@ const BANNER_STYLE = html`<style>
     border-color: rgba(239, 68, 68, 0.6);
     background: rgba(239, 68, 68, 0.12);
   }
-  .session-health-summary {
+  button.session-health-summary {
     display: flex;
     align-items: center;
     gap: 6px;
     flex: 1 1 0;
     min-width: 0;
     overflow: hidden;
+    padding: 0;
+    border: none;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
   }
   .session-health-dot {
     width: 6px;
@@ -155,8 +169,10 @@ export type SessionHealthBannerHost = Pick<
   renderRoot?: { querySelector(selector: string): unknown };
 };
 
-/** The turn and tone dismissed per view. Ephemeral: never in the URL. */
-const dismissedByHost = new WeakMap<SessionHealthBannerHost, NativeSessionHealthDismissal>();
+/** Session-scoped snoozes, kept across views of the same session. Ephemeral: never in the URL. */
+const snoozedBySession = new Map<string, NativeSessionHealthDismissal>();
+/** The session whose details panel is open in each view. Ephemeral: never in the URL. */
+const detailsOpenByHost = new WeakMap<SessionHealthBannerHost, string>();
 
 function focusControlAfterUpdate(host: SessionHealthBannerHost, testId: string): void {
   void host.updateComplete?.then(() => {
@@ -171,92 +187,125 @@ function focusControlAfterUpdate(host: SessionHealthBannerHost, testId: string):
   });
 }
 
-export interface SessionHealthBannerModel {
+export interface SessionHealthBannerModel extends SessionHealthDetailsModel {
   evaluation: NativeSessionHealthEvaluation;
   displayState: Exclude<NativeSessionHealthBannerState, 'hidden'>;
-  canCompact: boolean;
-  /** Open the launcher here with the brief as its first message; otherwise copy the brief. */
-  canStartHere: boolean;
+  description: string;
+  detailsOpen: boolean;
 }
 
-export interface SessionHealthBannerActions {
-  onCompact(): void;
-  onHandover(): void;
-  onDismiss(): void;
-  onExpand(): void;
+export interface SessionHealthBannerActions extends SessionHealthDetailsActions {
+  onOpenDetails(): void;
+  onToggleDetails(): void;
 }
 
+function renderBannerSurface(
+  model: SessionHealthBannerModel,
+  actions: SessionHealthBannerActions,
+): TemplateResult {
+  const { evaluation, description, detailsOpen } = model;
+  const pillLabel = formatNativeSessionHealthPillLabel(evaluation);
+  if (model.displayState === 'collapsed') {
+    return html`<div class="session-health-pill-row">
+      <button
+        type="button"
+        class="session-health-pill"
+        data-testid="native-session-health-pill"
+        data-tone=${evaluation.tone}
+        aria-expanded=${detailsOpen ? 'true' : 'false'}
+        aria-controls=${SESSION_HEALTH_DETAILS_ID}
+        title=${`${description} Click for details.`}
+        @click=${actions.onToggleDetails}
+      >
+        <span class="session-health-dot" aria-hidden="true"></span>
+        <span>${pillLabel}</span>
+      </button>
+    </div>`;
+  }
+  const critical = evaluation.tone === 'critical';
+  return html`<div
+    class="session-health-banner"
+    data-testid="native-session-health-banner"
+    data-tone=${evaluation.tone}
+    role=${critical ? 'alert' : 'status'}
+  >
+    <button
+      type="button"
+      class="session-health-summary"
+      data-testid="native-session-health-summary"
+      aria-expanded=${detailsOpen ? 'true' : 'false'}
+      aria-controls=${SESSION_HEALTH_DETAILS_ID}
+      aria-label=${`${description} Show details.`}
+      title=${description}
+      @click=${actions.onToggleDetails}
+    >
+      <span class="session-health-dot" aria-hidden="true"></span>
+      <span class="session-health-text">
+        <strong class="session-health-metric">${pillLabel}</strong>
+        <span class="session-health-detail">
+          · ${formatNativeSessionHealthStripDetail(evaluation)}</span
+        >
+      </span>
+    </button>
+    <div class="session-health-actions">
+      ${model.canCompact
+        ? html`<button
+            type="button"
+            data-testid="native-session-health-compact"
+            @click=${actions.onCompact}
+          >
+            Compact
+          </button>`
+        : nothing}
+      <button
+        type="button"
+        class="primary"
+        data-testid="native-session-health-handover"
+        @click=${actions.onOpenDetails}
+      >
+        Hand over
+      </button>
+      <button
+        type="button"
+        data-testid="native-session-health-dismiss"
+        title=${critical
+          ? 'Collapse into a red pill for this session'
+          : 'Collapse into a pill until this session turns critical'}
+        @click=${actions.onSnooze}
+      >
+        ${critical ? 'Collapse' : 'Snooze'}
+      </button>
+    </div>
+  </div>`;
+}
+
+/** The strip or pill, plus the explanation panel when it is open. */
 export function renderSessionHealthBanner(
   model: SessionHealthBannerModel,
   actions: SessionHealthBannerActions,
 ): TemplateResult {
-  const { evaluation, displayState } = model;
-  const critical = evaluation.tone === 'critical';
-  const pillLabel = formatNativeSessionHealthPillLabel(evaluation);
-  const detailLabel = formatNativeSessionHealthStripDetail(evaluation);
-  const fullDescription = describeNativeSessionHealth(evaluation);
+  return html`${BANNER_STYLE}${renderBannerSurface(model, actions)}${model.detailsOpen
+    ? renderSessionHealthDetails(model, actions)
+    : nothing}`;
+}
 
-  if (displayState === 'collapsed') {
-    return html`${BANNER_STYLE}
-      <div class="session-health-pill-row">
-        <button
-          type="button"
-          class="session-health-pill"
-          data-testid="native-session-health-pill"
-          data-tone=${evaluation.tone}
-          aria-expanded="false"
-          title=${`${fullDescription} Click to expand.`}
-          @click=${actions.onExpand}
-        >
-          <span class="session-health-dot" aria-hidden="true"></span>
-          <span>${pillLabel}</span>
-        </button>
-      </div>`;
+function handOver(
+  host: SessionHealthBannerHost,
+  session: NativeSessionInfo,
+  evaluation: NativeSessionHealthEvaluation,
+  canStartHere: boolean,
+): void {
+  const brief = buildNativeSessionHandoverBrief(session, evaluation);
+  if (!canStartHere) {
+    void copyTextToClipboard(brief);
+    return;
   }
-
-  return html`${BANNER_STYLE}
-    <div
-      class="session-health-banner"
-      data-testid="native-session-health-banner"
-      data-tone=${evaluation.tone}
-      role=${critical ? 'alert' : 'status'}
-      title=${fullDescription}
-    >
-      <div class="session-health-summary" aria-label=${fullDescription}>
-        <span class="session-health-dot" aria-hidden="true"></span>
-        <span class="session-health-text">
-          <strong class="session-health-metric">${pillLabel}</strong>
-          <span class="session-health-detail"> · ${detailLabel}</span>
-        </span>
-      </div>
-      <div class="session-health-actions">
-        ${model.canCompact
-          ? html`<button
-              type="button"
-              data-testid="native-session-health-compact"
-              @click=${actions.onCompact}
-            >
-              Compact
-            </button>`
-          : nothing}
-        <button
-          type="button"
-          class="primary"
-          data-testid="native-session-health-handover"
-          @click=${actions.onHandover}
-        >
-          ${model.canStartHere ? 'Hand over' : 'Copy brief'}
-        </button>
-        <button
-          type="button"
-          data-testid="native-session-health-dismiss"
-          title="Collapse into a compact pill until the next turn"
-          @click=${actions.onDismiss}
-        >
-          Dismiss
-        </button>
-      </div>
-    </div>`;
+  host.startNewSessionHere(session);
+  // The launcher's first message opens the fresh session with the brief, above any draft
+  // already saved for a new session so nothing typed there is lost.
+  const saved = safeLsGet(host.key('new-prompt'))?.trim();
+  // A repeat handover keeps the whole saved draft, including edits made below the brief.
+  host.prepareUnsentDraft(!saved ? brief : saved.includes(brief) ? saved : `${brief}\n\n${saved}`);
 }
 
 /** The growth banner for the open session: context fill, journal size, spend and age. */
@@ -266,50 +315,61 @@ export function renderHostSessionHealthBanner(
   contextFill: NativeContextFillMetrics | null,
 ): TemplateResult | typeof nothing {
   if (!session || host.worker) return nothing;
-  const evaluation = evaluateNativeSessionInfoHealth(session, contextFill?.fillPercent, Date.now());
-  const turnKey = nativeSessionHealthTurnKey(session);
-  const displayState = resolveNativeSessionHealthBannerState(
-    evaluation.tone,
-    dismissedByHost.get(host),
-    turnKey,
-  );
-  if (displayState === 'hidden') return nothing;
+  const now = Date.now();
+  const evaluation = evaluateNativeSessionInfoHealth(session, contextFill?.fillPercent, now);
+  const snooze = snoozedBySession.get(session.id);
+  const displayState = resolveNativeSessionHealthBannerState(evaluation, session, snooze);
+  if (displayState === 'hidden' || evaluation.tone === 'ok') return nothing;
   const canStartHere = !host.fixedTarget && !host.compact;
+  const detailsOpen = detailsOpenByHost.get(host) === session.id;
+  const setDetailsOpen = (open: boolean) => {
+    if (open) detailsOpenByHost.set(host, session.id);
+    else detailsOpenByHost.delete(host);
+    host.requestUpdate();
+  };
+  const closeDetails = () => {
+    setDetailsOpen(false);
+    focusControlAfterUpdate(
+      host,
+      displayState === 'collapsed' ? 'native-session-health-pill' : 'native-session-health-summary',
+    );
+  };
   return renderSessionHealthBanner(
     {
       evaluation,
+      tone: evaluation.tone,
       displayState,
+      description: describeNativeSessionHealth(evaluation, session),
+      explanation: explainNativeSessionHealth(evaluation, session, contextFill, now),
+      detailsOpen,
       canCompact: Boolean(host.canSend && session.capabilities.contextCompaction),
       canStartHere,
+      snoozed: isNativeSessionHealthSnoozed(evaluation.tone, session.id, snooze),
     },
     {
-      onCompact: () => void host.dispatchCompact(),
-      onHandover: () => {
-        const brief = buildNativeSessionHandoverBrief(session, evaluation);
-        if (!canStartHere) {
-          void copyTextToClipboard(brief);
-          return;
-        }
-        host.startNewSessionHere(session);
-        // The launcher's first message opens the fresh session with the brief, above any draft
-        // already saved for a new session so nothing typed there is lost.
-        const saved = safeLsGet(host.key('new-prompt'))?.trim();
-        // A repeat handover keeps the whole saved draft, including edits made below the brief.
-        host.prepareUnsentDraft(
-          !saved ? brief : saved.includes(brief) ? saved : `${brief}\n\n${saved}`,
-        );
+      onCompact: () => {
+        if (detailsOpen) setDetailsOpen(false);
+        void host.dispatchCompact();
       },
-      onDismiss: () => {
-        const next = dismissNativeSessionHealthBanner(evaluation.tone, turnKey);
-        if (next) dismissedByHost.set(host, next);
-        host.requestUpdate();
+      onOpenDetails: () => {
+        setDetailsOpen(true);
+        focusControlAfterUpdate(host, 'native-session-health-confirm-handover');
+      },
+      onToggleDetails: () => {
+        setDetailsOpen(!detailsOpen);
+        if (!detailsOpen) focusControlAfterUpdate(host, 'native-session-health-confirm-handover');
+      },
+      onConfirmHandover: () => {
+        setDetailsOpen(false);
+        handOver(host, session, evaluation, canStartHere);
+      },
+      onSnooze: () => {
+        const next = dismissNativeSessionHealthBanner(evaluation.tone, session.id);
+        if (next) snoozedBySession.set(session.id, next);
+        setDetailsOpen(false);
         focusControlAfterUpdate(host, 'native-session-health-pill');
       },
-      onExpand: () => {
-        dismissedByHost.delete(host);
-        host.requestUpdate();
-        focusControlAfterUpdate(host, 'native-session-health-dismiss');
-      },
+      onClose: closeDetails,
     },
   );
 }

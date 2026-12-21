@@ -1,0 +1,2 @@
+- The session health strip starts as a quiet pill for mild warnings on compacting sessions, and Snooze keeps it collapsed for the session until it turns critical.
+- Hand over, the strip text and the pill open a sheet that explains the metrics, why the banner appeared and what handing over does, with Copy brief & start new session, Compact context and Snooze actions.

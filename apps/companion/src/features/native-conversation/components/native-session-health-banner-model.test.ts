@@ -42,148 +42,97 @@ function makeSession(overrides: Partial<NativeSessionInfo> = {}): NativeSessionI
   };
 }
 
+const BASE = {
+  contextFill: null,
+  dismissal: undefined,
+  canCompact: true,
+  canStartHere: true,
+  now: NOW,
+};
+const NO_COMPACTION = { ...makeSession().capabilities, contextCompaction: false };
+
 test('resolveCompanionSessionHealthBannerModel hides healthy and worker-managed sessions', () => {
-  const healthy = resolveCompanionSessionHealthBannerModel({
-    session: makeSession({ journalBytes: 10 * MIB }),
-    contextFill: null,
-    dismissal: undefined,
-    canCompact: true,
-    canStartHere: true,
-    copyFailed: false,
-    now: NOW,
-  });
-  assert.equal(healthy, null);
-
-  const worker = resolveCompanionSessionHealthBannerModel({
-    session: makeSession({ workerManaged: true, journalBytes: 760 * MIB }),
-    contextFill: null,
-    dismissal: undefined,
-    canCompact: true,
-    canStartHere: true,
-    copyFailed: false,
-    now: NOW,
-  });
-  assert.equal(worker, null);
+  assert.equal(
+    resolveCompanionSessionHealthBannerModel({
+      ...BASE,
+      session: makeSession({ journalBytes: 10 * MIB }),
+    }),
+    null,
+  );
+  assert.equal(
+    resolveCompanionSessionHealthBannerModel({
+      ...BASE,
+      session: makeSession({ workerManaged: true, journalBytes: 760 * MIB }),
+    }),
+    null,
+  );
 });
 
-test('dismissing critical or warn collapses into a tappable pill and tapping re-expands', () => {
-  const session = makeSession({ journalBytes: 760 * MIB });
-  const expanded = resolveCompanionSessionHealthBannerModel({
-    session,
-    contextFill: null,
-    dismissal: undefined,
-    canCompact: true,
-    canStartHere: true,
-    copyFailed: false,
-    now: NOW,
+test('a journal warning on a compacting session with healthy context starts as a quiet pill', () => {
+  const quiet = resolveCompanionSessionHealthBannerModel({
+    ...BASE,
+    session: makeSession({ journalBytes: 60 * MIB }),
   });
-  assert.ok(expanded);
-  assert.equal(expanded.displayState, 'expanded');
-  assert.equal(expanded.tone, 'critical');
-  assert.equal(expanded.pillLabel, '760 MB');
-  assert.equal(expanded.detailLabel, 'Session too large');
-  assert.equal(expanded.showCompact, true);
-  assert.equal(expanded.handoverLabel, 'Hand over');
+  assert.ok(quiet);
+  assert.equal(quiet.displayState, 'collapsed');
+  assert.equal(quiet.explanation.urgency, 'optional');
+  assert.doesNotMatch(quiet.accessibilityDescription, /re-sends/);
+  assert.equal(quiet.snoozed, false);
+  assert.equal(quiet.sheetSnoozeLabel, 'Snooze until critical');
+  assert.equal(quiet.confirmLabel, 'Copy brief & start new session');
 
-  const dismissal = dismissNativeSessionHealthBanner(expanded.tone, expanded.turnKey);
-  const collapsed = resolveCompanionSessionHealthBannerModel({
-    session,
-    contextFill: null,
-    dismissal,
-    canCompact: true,
-    canStartHere: true,
-    copyFailed: false,
-    now: NOW,
+  const plain = resolveCompanionSessionHealthBannerModel({
+    ...BASE,
+    canStartHere: false,
+    session: makeSession({ journalBytes: 60 * MIB, capabilities: NO_COMPACTION }),
   });
-  assert.ok(collapsed);
-  assert.equal(collapsed.displayState, 'collapsed');
-  assert.equal(collapsed.tone, 'critical');
-  assert.equal(collapsed.pillLabel, '760 MB');
-
-  // Re-expanding clears dismissal; advancing turn also lapses dismissal.
-  const reExpanded = resolveCompanionSessionHealthBannerModel({
-    session,
-    contextFill: null,
-    dismissal: undefined,
-    canCompact: true,
-    canStartHere: true,
-    copyFailed: false,
-    now: NOW,
-  });
-  assert.equal(reExpanded?.displayState, 'expanded');
-
-  const nextTurn = resolveCompanionSessionHealthBannerModel({
-    session: makeSession({ journalBytes: 760 * MIB, turnCount: 9 }),
-    contextFill: null,
-    dismissal,
-    canCompact: true,
-    canStartHere: true,
-    copyFailed: false,
-    now: NOW,
-  });
-  assert.equal(nextTurn?.displayState, 'expanded');
+  assert.equal(plain?.displayState, 'expanded');
+  assert.equal(plain?.showCompact, false);
+  assert.equal(plain?.confirmLabel, 'Copy brief');
 });
 
-test('same-turn escalation from warn to critical re-expands and action labels reflect capabilities', () => {
-  const warnSession = makeSession({
-    journalBytes: 60 * MIB,
-    capabilities: {
-      modes: ['default'],
-      streaming: true,
-      tools: true,
-      approvals: true,
-      questions: true,
-      interrupt: true,
-      resume: true,
-      contextCompaction: false,
-    },
-  });
-  const warnExpanded = resolveCompanionSessionHealthBannerModel({
-    session: warnSession,
-    contextFill: null,
-    dismissal: undefined,
-    canCompact: true,
-    canStartHere: false,
-    copyFailed: false,
-    now: NOW,
-  });
-  assert.ok(warnExpanded);
-  assert.equal(warnExpanded.tone, 'warn');
-  assert.equal(warnExpanded.pillLabel, '60 MB');
-  assert.equal(warnExpanded.showCompact, false);
-  assert.equal(warnExpanded.handoverLabel, 'Copy brief');
+test('a snooze survives later turns until critical, and a critical snooze keeps the red pill', () => {
+  const session = makeSession({ journalBytes: 60 * MIB, capabilities: NO_COMPACTION });
+  const warn = resolveCompanionSessionHealthBannerModel({ ...BASE, session });
+  assert.ok(warn);
+  assert.equal(warn.displayState, 'expanded');
+  assert.equal(warn.snoozeLabel, 'Snooze');
+  const dismissal = dismissNativeSessionHealthBanner(warn.tone, session.id);
 
-  const warnDismissed = dismissNativeSessionHealthBanner(warnExpanded.tone, warnExpanded.turnKey);
-  const warnCollapsed = resolveCompanionSessionHealthBannerModel({
-    session: warnSession,
-    contextFill: null,
-    dismissal: warnDismissed,
-    canCompact: true,
-    canStartHere: false,
-    copyFailed: true,
-    now: NOW,
+  const laterTurn = resolveCompanionSessionHealthBannerModel({
+    ...BASE,
+    dismissal,
+    session: { ...session, turnCount: 30, journalBytes: 120 * MIB },
   });
-  assert.equal(warnCollapsed?.displayState, 'collapsed');
-  assert.equal(warnCollapsed?.handoverLabel, 'Retry');
+  assert.equal(laterTurn?.displayState, 'collapsed');
+  assert.equal(laterTurn?.snoozed, true);
 
-  // Context jumping to 92% on the same turn escalates to critical and re-expands the strip.
   const contextFill = buildContextFillMetrics({
     usedTokens: 184_000,
     contextWindowTokens: 200_000,
     source: 'reported',
   });
   const escalated = resolveCompanionSessionHealthBannerModel({
-    session: warnSession,
+    ...BASE,
+    dismissal,
     contextFill,
-    dismissal: warnDismissed,
-    canCompact: true,
-    canStartHere: true,
-    copyFailed: false,
-    now: NOW,
+    session,
   });
   assert.ok(escalated);
   assert.equal(escalated.displayState, 'expanded');
   assert.equal(escalated.tone, 'critical');
   assert.equal(escalated.pillLabel, '92% ctx');
   assert.equal(escalated.detailLabel, '60 MB · Session too large');
+  assert.equal(escalated.snoozeLabel, 'Collapse');
+  assert.equal(escalated.sheetSnoozeLabel, 'Collapse to pill');
+
+  const criticalSnooze = dismissNativeSessionHealthBanner('critical', session.id);
+  const collapsed = resolveCompanionSessionHealthBannerModel({
+    ...BASE,
+    dismissal: criticalSnooze,
+    contextFill,
+    session: { ...session, turnCount: 99 },
+  });
+  assert.equal(collapsed?.displayState, 'collapsed');
+  assert.equal(collapsed?.tone, 'critical');
 });

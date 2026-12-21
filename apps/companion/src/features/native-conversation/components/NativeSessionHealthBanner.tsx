@@ -1,4 +1,4 @@
-import React, { memo, useState } from 'react';
+import React, { memo, useCallback, useReducer, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type { NativeSessionInfo } from '@farmslot/protocol';
@@ -11,7 +11,11 @@ import {
 
 import { colors, radii, tabularNums } from '../../../lib/theme';
 
-import { resolveCompanionSessionHealthBannerModel } from './native-session-health-banner-model';
+import {
+  type CompanionSessionHealthBannerModel,
+  resolveCompanionSessionHealthBannerModel,
+} from './native-session-health-banner-model';
+import { NativeSessionHealthSheet } from './NativeSessionHealthSheet';
 
 export interface NativeSessionHealthBannerProps {
   session: NativeSessionInfo | undefined;
@@ -26,88 +30,68 @@ const TONE_BG = {
   warn: 'rgba(255, 204, 0, 0.12)',
   critical: 'rgba(255, 68, 68, 0.14)',
 } as const;
+const TONE_TINT = { warn: colors.statusWarn, critical: colors.statusFail } as const;
 
-/**
- * Compact single-line amber/red health strip for long sessions.
- * Dismissing either warn or critical collapses it into a tappable pill so risk stays visible
- * without consuming vertical chat space; tapping the pill re-expands the strip.
- */
-export const NativeSessionHealthBanner = memo(function NativeSessionHealthBanner({
-  session,
-  contextFill,
-  onCompact,
-  onNewSessionHere,
-}: NativeSessionHealthBannerProps) {
-  const [dismissal, setDismissal] = useState<NativeSessionHealthDismissal>();
-  const [copyFailedTurnKey, setCopyFailedTurnKey] = useState<string>();
+/** Session-scoped snoozes, kept while the app runs so reopening a session keeps its pill. */
+const snoozedBySession = new Map<string, NativeSessionHealthDismissal>();
 
-  const currentTurnKey = session ? `${session.id}:${session.turnCount ?? 0}` : undefined;
-  const model = resolveCompanionSessionHealthBannerModel({
-    session,
-    contextFill,
-    dismissal,
-    canCompact: Boolean(onCompact),
-    canStartHere: Boolean(onNewSessionHere),
-    copyFailed: Boolean(currentTurnKey && copyFailedTurnKey === currentTurnKey),
-    now: Date.now(),
-  });
-  if (!model || !session) return null;
+function useSessionSnooze(sessionId: string | undefined) {
+  const [, rerender] = useReducer((count: number) => count + 1, 0);
+  const snooze = useCallback((dismissal: NativeSessionHealthDismissal | undefined) => {
+    if (!dismissal) return;
+    snoozedBySession.set(dismissal.sessionId, dismissal);
+    rerender();
+  }, []);
+  return [sessionId ? snoozedBySession.get(sessionId) : undefined, snooze] as const;
+}
 
+interface SurfaceProps {
+  model: CompanionSessionHealthBannerModel;
+  onOpenSheet: () => void;
+  onCompact?: () => void;
+  onSnooze: () => void;
+}
+
+function HealthPill({ model, onOpenSheet }: SurfaceProps) {
+  const tint = TONE_TINT[model.tone];
+  return (
+    <View style={styles.pillRow}>
+      <Pressable
+        testID="companion-native-session-health-pill"
+        accessibilityRole="button"
+        accessibilityLabel={`${model.pillLabel}, ${model.detailLabel}. ${model.accessibilityDescription} Tap for details.`}
+        style={[styles.pill, { borderColor: tint, backgroundColor: TONE_BG[model.tone] }]}
+        onPress={onOpenSheet}
+      >
+        <View style={[styles.dot, { backgroundColor: tint }]} />
+        <Text style={[styles.pillText, { color: tint }]}>{model.pillLabel}</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+function HealthStrip({ model, onOpenSheet, onCompact, onSnooze }: SurfaceProps) {
   const critical = model.tone === 'critical';
-  const tint = critical ? colors.statusFail : colors.statusWarn;
-  const backgroundColor = TONE_BG[model.tone];
-
-  if (model.displayState === 'collapsed') {
-    return (
-      <View style={styles.pillRow}>
-        <Pressable
-          testID="companion-native-session-health-pill"
-          accessibilityRole="button"
-          accessibilityLabel={`${model.pillLabel}, ${model.detailLabel}. ${model.accessibilityDescription} Tap to expand.`}
-          style={[styles.pill, { borderColor: tint, backgroundColor }]}
-          onPress={() => setDismissal(undefined)}
-        >
-          <View style={[styles.dot, { backgroundColor: tint }]} />
-          <Text style={[styles.pillText, { color: tint }]}>{model.pillLabel}</Text>
-        </Pressable>
-      </View>
-    );
-  }
-
-  const handOver = () => {
-    // The brief goes to the clipboard so it can open the fresh session's first message. Loaded on
-    // press, so rendering the banner never loads the native clipboard module.
-    const brief = buildNativeSessionHandoverBrief(session, model.evaluation);
-    void import('expo-clipboard')
-      .then((clipboard) => clipboard.setStringAsync(brief))
-      .then(
-        (copied) => {
-          setCopyFailedTurnKey(copied ? undefined : model.turnKey);
-          if (copied) onNewSessionHere?.();
-        },
-        // A failed copy keeps the user here, with the retry prompt on the button.
-        () => setCopyFailedTurnKey(model.turnKey),
-      );
-  };
-
+  const tint = TONE_TINT[model.tone];
   return (
     <View
       testID="companion-native-session-health-banner"
       accessibilityRole={critical ? 'alert' : 'summary'}
-      style={[styles.strip, { borderColor: tint, backgroundColor }]}
+      style={[styles.strip, { borderColor: tint, backgroundColor: TONE_BG[model.tone] }]}
     >
-      <View style={styles.summary}>
+      <Pressable
+        testID="companion-native-session-health-summary"
+        accessibilityRole="button"
+        accessibilityLabel={`${model.accessibilityDescription} Tap for details.`}
+        style={styles.summary}
+        onPress={onOpenSheet}
+      >
         <View style={[styles.dot, { backgroundColor: tint }]} />
-        <Text
-          numberOfLines={1}
-          ellipsizeMode="tail"
-          accessibilityLabel={model.accessibilityDescription}
-          style={styles.summaryText}
-        >
+        <Text numberOfLines={1} ellipsizeMode="tail" style={styles.summaryText}>
           <Text style={[styles.metricText, { color: tint }]}>{model.pillLabel}</Text>
           <Text style={styles.detailText}>{` · ${model.detailLabel}`}</Text>
         </Text>
-      </View>
+      </Pressable>
       <View style={styles.actions}>
         {model.showCompact ? (
           <Pressable
@@ -122,22 +106,101 @@ export const NativeSessionHealthBanner = memo(function NativeSessionHealthBanner
         <Pressable
           testID="companion-native-session-health-handover"
           accessibilityRole="button"
+          accessibilityHint="Explains what handing over does before anything happens"
           style={[styles.action, { borderColor: tint }]}
-          onPress={handOver}
+          onPress={onOpenSheet}
         >
-          <Text style={[styles.actionText, styles.primaryActionText]}>{model.handoverLabel}</Text>
+          <Text style={[styles.actionText, styles.primaryActionText]}>Hand over</Text>
         </Pressable>
         <Pressable
           testID="companion-native-session-health-dismiss"
           accessibilityRole="button"
-          accessibilityHint="Collapses this alert into a compact pill until the next turn"
+          accessibilityHint={
+            critical
+              ? 'Collapses this alert into a red pill for this session'
+              : 'Collapses this alert into a pill until the session turns critical'
+          }
           style={styles.action}
-          onPress={() => setDismissal(dismissNativeSessionHealthBanner(model.tone, model.turnKey))}
+          onPress={onSnooze}
         >
-          <Text style={styles.actionText}>Dismiss</Text>
+          <Text style={styles.actionText}>{model.snoozeLabel}</Text>
         </Pressable>
       </View>
     </View>
+  );
+}
+
+/**
+ * Compact single-line amber/red health strip for long sessions. A mild warning on a compacting
+ * session starts as a pill; a snooze keeps the pill for the rest of the session until it turns
+ * critical. Hand over, the summary and the pill open a sheet that explains before acting.
+ */
+export const NativeSessionHealthBanner = memo(function NativeSessionHealthBanner({
+  session,
+  contextFill,
+  onCompact,
+  onNewSessionHere,
+}: NativeSessionHealthBannerProps) {
+  const [dismissal, snooze] = useSessionSnooze(session?.id);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
+
+  const model = resolveCompanionSessionHealthBannerModel({
+    session,
+    contextFill,
+    dismissal,
+    canCompact: Boolean(onCompact),
+    canStartHere: Boolean(onNewSessionHere),
+    now: Date.now(),
+  });
+  if (!model || !session) return null;
+
+  const openSheet = () => {
+    setCopyFailed(false);
+    setSheetOpen(true);
+  };
+  const snoozeHere = () => {
+    snooze(dismissNativeSessionHealthBanner(model.tone, session.id));
+    setSheetOpen(false);
+  };
+  const compactFromSheet = onCompact
+    ? () => {
+        setSheetOpen(false);
+        onCompact();
+      }
+    : undefined;
+  const confirmHandover = () => {
+    // The brief goes to the clipboard so it can open the fresh session's first message. Loaded on
+    // press, so rendering the banner never loads the native clipboard module.
+    const brief = buildNativeSessionHandoverBrief(session, model.evaluation);
+    void import('expo-clipboard')
+      .then((clipboard) => clipboard.setStringAsync(brief))
+      .then(
+        (copied) => {
+          setCopyFailed(!copied);
+          if (!copied) return;
+          setSheetOpen(false);
+          onNewSessionHere?.();
+        },
+        // A failed copy keeps the sheet open, with the retry prompt on the button.
+        () => setCopyFailed(true),
+      );
+  };
+  const Surface = model.displayState === 'collapsed' ? HealthPill : HealthStrip;
+  // The sheet stays a sibling of the strip or pill, so snoozing from it never remounts it mid-close.
+  return (
+    <>
+      <Surface model={model} onOpenSheet={openSheet} onCompact={onCompact} onSnooze={snoozeHere} />
+      <NativeSessionHealthSheet
+        visible={sheetOpen}
+        model={model}
+        copyFailed={copyFailed}
+        onClose={() => setSheetOpen(false)}
+        onConfirmHandover={confirmHandover}
+        onCompact={model.showCompact ? compactFromSheet : undefined}
+        onSnooze={snoozeHere}
+      />
+    </>
   );
 });
 

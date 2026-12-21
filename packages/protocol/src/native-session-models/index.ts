@@ -7,6 +7,7 @@ export * from './ops-dock.js';
 export * from './queued-followups.js';
 export * from './session-analytics.js';
 export * from './session-health.js';
+export * from './session-health-explain.js';
 export * from './session-liveness.js';
 export * from './session-origin.js';
 export * from './slash-commands.js';
