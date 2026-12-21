@@ -1,0 +1,1 @@
+- Command Center gains context-aware `Cmd+F` / `Ctrl+F` search focus and a find-on-page bar with match stepping (`Cmd+G`, `Cmd+Shift+G`).

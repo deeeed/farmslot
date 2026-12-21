@@ -1,14 +1,20 @@
-// Page-wide keyboard shortcuts: input focus, `g` navigation and the shortcuts reference.
+// Page-wide keyboard shortcuts: input focus, find, `g` navigation and the shortcuts reference.
 import {
+  deepActiveElement,
+  findSearchTarget,
   focusPrimaryInput,
   focusSessionSearch,
+  focusSessionsRailSearch,
   focusWhenReady,
+  isApplePlatform,
   isModalShown,
   leaveInput,
   shortcutFocus,
 } from '../../utils/keyboard-focus.js';
 import {
+  type FindShortcut,
   type GlobalShortcutAction,
+  stepFindShortcut,
   stepGlobalShortcut,
 } from '../../utils/keyboard-shortcuts-model.js';
 import { isShellRouteEnabled } from '../app-shell-nav-model.js';
@@ -19,16 +25,64 @@ import type { AppShellHost } from './types.js';
 type Navigate = (path: string) => void;
 
 /** Some dialogs of the shell do not mark themselves modal, so ask the shell about its own. */
-function isDialogOpen(host: AppShellHost): boolean {
+function isShellDialogOpen(host: AppShellHost): boolean {
   return (
     host.shortcutsOpen ||
     host.commandPaletteOpen ||
     host.quickActionsOpen ||
     host.versionDetailsOpen ||
     host.pairingOpen ||
-    host.whatsNewOpen ||
-    isModalShown()
+    host.whatsNewOpen
   );
+}
+
+function isDialogOpen(host: AppShellHost): boolean {
+  return isShellDialogOpen(host) || isModalShown();
+}
+
+/** The find bar, loaded on first use. The shell renders its tag on every screen. */
+async function findOverlay(): Promise<HTMLElementTagNameMap['page-find-overlay'] | null> {
+  await import('../shared/page-find-overlay.js');
+  return document.querySelector('page-find-overlay');
+}
+
+/**
+ * Cmd+F focuses the dialog's, drawer's or page's search box, opening a collapsed Sessions rail to
+ * reach it. Pressed again there, or where there is none, it opens the find bar. Cmd+G and
+ * Cmd+Shift+G step through the bar's matches. False when the key stays the browser's.
+ */
+export function runFindShortcut(host: AppShellHost, find: FindShortcut): boolean {
+  const overlay = document.querySelector('page-find-overlay');
+  if (find !== 'open') {
+    void findOverlay().then((bar) => bar?.step(find === 'next' ? 1 : -1));
+    return true;
+  }
+  if (overlay?.isOpen) {
+    void overlay.show();
+    return true;
+  }
+  const target = findSearchTarget(isShellDialogOpen(host));
+  switch (target.kind) {
+    case 'none':
+      return false;
+    case 'expand-rail':
+      target.toggle.click();
+      focusWhenReady(focusSessionsRailSearch);
+      return true;
+    case 'search':
+      if (deepActiveElement() !== target.input) {
+        target.input.focus();
+        if (target.input instanceof HTMLInputElement) target.input.select();
+        return true;
+      }
+      // The find bar would open behind the dialog.
+      if (target.inDialog) return false;
+      break;
+    case 'page':
+      break;
+  }
+  void findOverlay().then((bar) => bar?.show());
+  return true;
 }
 
 function runShortcut(
@@ -64,6 +118,13 @@ export function createShortcutHandler(
 ): (event: KeyboardEvent) => boolean {
   let chordStartedAt: number | null = null;
   return (event) => {
+    const find = stepFindShortcut(event, shortcutFocus(event), isApplePlatform());
+    if (find) {
+      chordStartedAt = null;
+      const ran = runFindShortcut(host, find);
+      if (ran) event.preventDefault();
+      return ran;
+    }
     const step = stepGlobalShortcut(chordStartedAt, event, shortcutFocus(event), performance.now());
     chordStartedAt = step.chordStartedAt;
     const { action } = step;

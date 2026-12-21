@@ -12,8 +12,10 @@ import { resolveHistoryShortcutDirection } from './history-shortcuts.js';
 import {
   CHORD_ROUTES,
   CHORD_TIMEOUT_MS,
+  findShortcutKey,
   isTerminalReleaseKey,
   type ShortcutKeyEvent,
+  stepFindShortcut,
   stepGlobalShortcut,
   workbenchShortcut,
 } from './keyboard-shortcuts-model.js';
@@ -115,6 +117,56 @@ test('a terminal releases only its two ways out', () => {
     assert.equal(isTerminalReleaseKey(event), false, JSON.stringify(event));
 });
 
+test('find keys are Cmd on a Mac and Ctrl elsewhere, from a page, a field or a composer', () => {
+  for (const [mac, modifier, other] of [
+    [true, { metaKey: true }, { ctrlKey: true }],
+    [false, { ctrlKey: true }, { metaKey: true }],
+  ] as const) {
+    for (const focus of [PAGE, FIELD]) {
+      assert.equal(stepFindShortcut(press('f', modifier), focus, mac), 'open');
+      assert.equal(stepFindShortcut(press('F', modifier), focus, mac), 'open', 'Caps Lock');
+      assert.equal(stepFindShortcut(press('g', modifier), focus, mac), 'next');
+      assert.equal(
+        stepFindShortcut(press('G', { ...modifier, shiftKey: true }), focus, mac),
+        'previous',
+      );
+    }
+    // The other platform's modifier is the editor's: Ctrl+F moves the caret in a Mac text field.
+    assert.equal(stepFindShortcut(press('f', other), FIELD, mac), null);
+    assert.equal(stepFindShortcut(press('f', { ...modifier, ...other }), PAGE, mac), null);
+    assert.equal(stepFindShortcut(press('f', { ...modifier, altKey: true }), PAGE, mac), null);
+    assert.equal(stepFindShortcut(press('F', { ...modifier, shiftKey: true }), PAGE, mac), null);
+    assert.equal(stepFindShortcut(press('f'), PAGE, mac), null);
+  }
+  // Held down, Cmd+G keeps stepping but Cmd+F opens once. An editor's own find keeps its key.
+  assert.equal(stepFindShortcut(press('g', { metaKey: true, repeat: true }), PAGE, true), 'next');
+  assert.equal(stepFindShortcut(press('f', { metaKey: true, repeat: true }), PAGE, true), null);
+  assert.equal(
+    stepFindShortcut(press('f', { metaKey: true, defaultPrevented: true }), FIELD, true),
+    null,
+  );
+  assert.equal(
+    stepFindShortcut(press('f', { metaKey: true, isComposing: true }), FIELD, true),
+    null,
+  );
+  // Find is not one of the page's own shortcuts, which leave modified keys alone.
+  assert.equal(global(press('f', { metaKey: true })), 'none');
+});
+
+test('a terminal gives up the Cmd find keys and keeps Ctrl+F and Ctrl+G for the shell', () => {
+  for (const key of ['f', 'g', 'G']) {
+    const cmd = press(key, { metaKey: true, shiftKey: key === 'G' });
+    assert.ok(isTerminalReleaseKey(cmd), key);
+    assert.notEqual(stepFindShortcut(cmd, XTERM, true), null, key);
+    // Off a Mac, Ctrl is the find modifier, and the terminal keeps it: Shift+Esc leaves first.
+    assert.equal(stepFindShortcut(cmd, XTERM, false), null, `${key} off a Mac`);
+    const ctrl = press(key, { ctrlKey: true, shiftKey: key === 'G' });
+    assert.equal(isTerminalReleaseKey(ctrl), false, key);
+    assert.equal(stepFindShortcut(ctrl, XTERM, false), null, `${key} stays the shell's`);
+  }
+  assert.equal(findShortcutKey(press('f', { metaKey: true }), true), 'open');
+});
+
 test('workbench keys step, open, search and switch panes', () => {
   const run = (event: ShortcutKeyEvent, focus = RAIL) => workbenchShortcut(event, focus);
   for (const event of [
@@ -153,6 +205,8 @@ test('no new shortcut takes a key that already means something, and none of thos
     assert.equal(global(event), 'none', JSON.stringify(event));
     assert.equal(workbenchShortcut(event, RAIL).kind, 'none', JSON.stringify(event));
     assert.equal(isTerminalReleaseKey(event), false, JSON.stringify(event));
+    for (const mac of [true, false])
+      assert.equal(stepFindShortcut(event, PAGE, mac), null, JSON.stringify(event));
   }
   const added = [
     ...['i', '/', 'g', '?', 'j', 'k', 'f', '1', 'Enter', 'ArrowDown', 'ArrowUp'].map((key) =>
@@ -161,6 +215,9 @@ test('no new shortcut takes a key that already means something, and none of thos
     press('Escape', { shiftKey: true }),
     press('L', { metaKey: true, shiftKey: true }),
     press('L', { ctrlKey: true, shiftKey: true }),
+    ...['f', 'g'].flatMap((key) => [press(key, { metaKey: true }), press(key, { ctrlKey: true })]),
+    press('G', { metaKey: true, shiftKey: true }),
+    press('G', { ctrlKey: true, shiftKey: true }),
   ];
   for (const event of added) {
     const label = JSON.stringify(event);
@@ -186,10 +243,10 @@ test('no new shortcut takes a key that already means something, and none of thos
   }
 });
 
-test('the shortcuts reference lists its five groups and every chord', () => {
+test('the shortcuts reference lists its six groups and every chord', () => {
   assert.deepEqual(
     SHORTCUT_GROUPS.map((group) => group.title),
-    ['Global', 'Navigation', 'Sessions & Input', 'Terminal', 'Slot View'],
+    ['Global', 'Navigation', 'Find', 'Sessions & Input', 'Terminal', 'Slot View'],
   );
   const keys = SHORTCUT_GROUPS.flatMap((group) => group.entries.flatMap((entry) => entry.keys));
   for (const key of Object.keys(CHORD_ROUTES)) assert.ok(keys.includes(`g ${key}`), key);

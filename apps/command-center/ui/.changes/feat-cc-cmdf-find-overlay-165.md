@@ -1,0 +1,3 @@
+- Add context-aware `Cmd+F` / `Ctrl+F`: it focuses the open dialog's, drawer's or screen's search box (expanding a collapsed `#sessions` rail first), works from composers and, with `Cmd+F`, from terminals, and a second press opens a compact find-on-page bar.
+- Add the find-on-page bar with a live `N / M` match count, `Enter` / `Cmd+G` for next, `Shift+Enter` / `Cmd+Shift+G` for previous, and `Esc` to close and return focus; matches are highlighted through shadow DOM without changing the page and cleared on close or route change.
+- List the find keys in the `?` shortcuts reference.

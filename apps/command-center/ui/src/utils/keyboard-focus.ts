@@ -120,3 +120,63 @@ export function focusWhenReady(focus: () => boolean): void {
   window.addEventListener('keydown', stop, true);
   window.addEventListener('pointerdown', stop, true);
 }
+
+/** Find keys are Cmd ones on Apple keyboards and Ctrl ones elsewhere, as in browsers. */
+export function isApplePlatform(): boolean {
+  return /Mac|iPhone|iPad/.test(navigator.userAgent);
+}
+
+const PRIMARY_SEARCH =
+  '[data-testid="sessions-search"], [data-testid="workbench-search-input"], [data-primary-search]';
+const ANY_SEARCH = `${PRIMARY_SEARCH}, input[type="search"], input[aria-label^="Filter" i], input[aria-label^="Search" i]`;
+/** A chat's pickers and file filters search something beside the conversation, not the page. */
+const CHAT_VIEWS = 'native-session-view, chat-panel';
+const COLLAPSED_SESSIONS_RAIL = '[data-testid="sessions-catalog-toggle"][aria-expanded="false"]';
+
+export type FindTarget =
+  | { kind: 'search'; input: HTMLElement; inDialog: boolean }
+  | { kind: 'expand-rail'; toggle: HTMLElement }
+  | { kind: 'page' }
+  | { kind: 'none' };
+
+function usable(element: HTMLElement): boolean {
+  return isShown(element) && !element.matches(':disabled');
+}
+
+function firstSearch(root: ParentNode, skipChats: boolean): HTMLElement | undefined {
+  const fields = deepQueryAll(ANY_SEARCH, root).filter(usable);
+  const chatFields = skipChats
+    ? new Set(deepQueryAll(CHAT_VIEWS, root).flatMap((view) => deepQueryAll(ANY_SEARCH, view)))
+    : new Set<HTMLElement>();
+  const own = fields.filter((field) => !chatFields.has(field));
+  return own.find((field) => field.matches(PRIMARY_SEARCH)) ?? own[0];
+}
+
+/**
+ * What Cmd+F means here: the search box of the open dialog, then of the open drawer, then of the
+ * page. A collapsed Sessions rail hides the page's, and a dialog without one keeps the key.
+ */
+export function findSearchTarget(dialogOpen: boolean): FindTarget {
+  const dialogs = deepQueryAll('[aria-modal="true"], dialog[open]').filter(isShown);
+  for (const dialog of dialogs.reverse()) {
+    const input = firstSearch(dialog, false);
+    if (input) return { kind: 'search', input, inDialog: true };
+  }
+  if (dialogOpen || dialogs.length) return { kind: 'none' };
+  const drawer = document.querySelector('.fa-copilot-overlay-drawer');
+  const inDrawer = drawer ? firstSearch(drawer, true) : undefined;
+  if (inDrawer) return { kind: 'search', input: inDrawer, inDialog: false };
+  const input = firstSearch(document, true);
+  if (input) return { kind: 'search', input, inDialog: false };
+  const toggle = deepQueryAll(COLLAPSED_SESSIONS_RAIL).find(isShown);
+  return toggle ? { kind: 'expand-rail', toggle } : { kind: 'page' };
+}
+
+/** Focuses the shown Sessions rail search box and selects what it holds. */
+export function focusSessionsRailSearch(): boolean {
+  const search = deepQueryAll('[data-testid="sessions-search"]').find(usable);
+  if (!(search instanceof HTMLInputElement)) return false;
+  search.focus();
+  search.select();
+  return true;
+}

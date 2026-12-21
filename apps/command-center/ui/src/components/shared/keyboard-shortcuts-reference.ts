@@ -43,6 +43,19 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
     ],
   },
   {
+    title: 'Find',
+    entries: [
+      {
+        keys: ['Cmd/Ctrl+F'],
+        description: 'Search box of the open dialog or page; opens a collapsed Sessions rail',
+      },
+      { keys: ['Cmd/Ctrl+F twice'], description: 'Find on page, from the search box too' },
+      { keys: ['Enter', 'Cmd/Ctrl+G'], description: 'Find: next match' },
+      { keys: ['Shift+Enter', 'Cmd/Ctrl+Shift+G'], description: 'Find: previous match' },
+      { keys: ['Esc'], description: 'Find: close and go back to where you were' },
+    ],
+  },
+  {
     title: 'Sessions & Input',
     entries: [
       { keys: ['i', '/'], description: 'Type in the open chat or terminal' },
@@ -64,7 +77,11 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
     title: 'Terminal',
     entries: [
       { keys: ['Shift+Esc', 'Cmd/Ctrl+Shift+L'], description: 'Leave the terminal' },
-      { keys: ['Esc', 'Ctrl+C', 'Ctrl+B'], description: 'Sent to the shell, like every other key' },
+      { keys: ['Cmd+F', 'Cmd+G'], description: 'Find, from the terminal too' },
+      {
+        keys: ['Esc', 'Ctrl+C', 'Ctrl+B', 'Ctrl+F'],
+        description: 'Sent to the shell, like every other key',
+      },
     ],
   },
   {

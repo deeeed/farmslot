@@ -71,9 +71,38 @@ export function isFocusInputKey(event: ShortcutKeyEvent): boolean {
   );
 }
 
+export type FindShortcut = 'open' | 'next' | 'previous';
+
+/** Cmd+F, Cmd+G and Cmd+Shift+G on a Mac, Ctrl elsewhere: the keys browsers bind to find. */
+export function findShortcutKey(event: ShortcutKeyEvent, mac: boolean): FindShortcut | null {
+  const primary = mac ? event.metaKey : event.ctrlKey;
+  const other = mac ? event.ctrlKey : event.metaKey;
+  if (!primary || other || event.altKey) return null;
+  const key = event.key.toLowerCase();
+  if (key === 'f') return event.shiftKey ? null : 'open';
+  if (key === 'g') return event.shiftKey ? 'previous' : 'next';
+  return null;
+}
+
 /** Keys a focused terminal gives up, so the keyboard can leave it. It keeps all others. */
 export function isTerminalReleaseKey(event: ShortcutKeyEvent): boolean {
-  return isInputToggleKey(event) || isFocusInputKey(event);
+  // Only the Cmd find keys: Ctrl+F and Ctrl+G are the shell's.
+  return isInputToggleKey(event) || isFocusInputKey(event) || findShortcutKey(event, true) !== null;
+}
+
+/**
+ * The find key a press means, from anywhere: a text field, a composer, or a terminal, which gives
+ * up only the Cmd ones. A key an editor already took, such as Monaco's own find, stays its.
+ */
+export function stepFindShortcut(
+  event: ShortcutKeyEvent,
+  focus: ShortcutFocus,
+  mac: boolean,
+): FindShortcut | null {
+  if (event.defaultPrevented || event.isComposing) return null;
+  const find = findShortcutKey(event, mac);
+  if (!find || (focus.terminal && !event.metaKey)) return null;
+  return find === 'open' && event.repeat ? null : find;
 }
 
 function chordRoute(key: string): ChordRoute | undefined {
@@ -94,7 +123,7 @@ export function stepGlobalShortcut(
   if (event.isComposing) return done(NONE);
   if (MODIFIER_KEYS.has(event.key)) return { action: NONE, chordStartedAt };
 
-  if (isTerminalReleaseKey(event)) {
+  if (isInputToggleKey(event) || isFocusInputKey(event)) {
     if (event.repeat) return done(NONE);
     const leaves = focus.terminal || (isInputToggleKey(event) && focus.editable);
     return done({ kind: leaves ? 'leave-input' : 'focus-input' });
