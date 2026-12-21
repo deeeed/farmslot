@@ -14,6 +14,8 @@ import {
 import { type DropReviewBreak, DropReviewBridge } from './drop-review-bridge.js';
 
 const READY_MS = 20_000;
+/** After the frame loaded: it reports earlier than that, unless it is an error page. */
+const READY_LOADED_MS = 2000;
 
 const BROKEN: Record<DropReviewBreak, string> = {
   protocol: 'The static copy sent something unexpected and was closed.',
@@ -96,7 +98,10 @@ export class DropReviewFrame {
     this.bridge?.accept(event, frame?.contentWindow);
   }
 
-  readonly loaded = (): void => this.bridge?.loaded();
+  readonly loaded = (): void => {
+    this.bridge?.loaded();
+    if (this.bridge && !this.open) this.expectReady(READY_LOADED_MS);
+  };
 
   mode(mode: 'off' | 'inspect'): void {
     this.bridge?.mode(mode);
@@ -123,9 +128,14 @@ export class DropReviewFrame {
       event: this.on.event,
       broken: (reason) => this.fail(BROKEN[reason]),
     });
-    this.readyTimer = setTimeout(() => this.fail('The static copy did not load.'), READY_MS);
+    this.expectReady(READY_MS);
     this.url = grant.reviewUrl;
     this.on.changed();
+  }
+
+  private expectReady(ms: number): void {
+    clearTimeout(this.readyTimer);
+    this.readyTimer = setTimeout(() => this.fail('The static copy did not load.'), ms);
   }
 
   private fail(error: string): void {

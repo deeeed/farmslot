@@ -23,6 +23,7 @@ import {
   blockTrigger,
   type DropNoteTrigger,
   DropOverlayGesture,
+  flashBlock,
   markNotedBlocks,
   selectionTrigger,
 } from './drop-annotations-dom.js';
@@ -43,7 +44,6 @@ import { DropReviewController } from './drop-review-controller.js';
 export type DropNoteShape = 'pin' | 'box' | 'inspect';
 
 const NOTICE_MS = 2000;
-const FLASH_MS = 1400;
 
 /**
  * Review notes on one drop: the draft (saved per drop), the note being written, the annotate mode,
@@ -76,6 +76,8 @@ export class DropAnnotationsController implements ReactiveController {
 
   private subject?: DropAnnotationSubject;
   private subjectKey = '';
+  /** Workspace (gateway and principal) the draft and findings are private to. */
+  private scope = '';
   private readonly draft = new DropNotesDraft((message) => (this.error = message));
   private noticeTimer?: ReturnType<typeof setTimeout>;
   private readonly sessions: ResourceQueryController<NativeSessionListResult>;
@@ -144,19 +146,23 @@ export class DropAnnotationsController implements ReactiveController {
 
   /** Follows the previewed drop; another drop (or version) loads its own draft. */
   setSubject(subject: DropAnnotationSubject | undefined): void {
+    const scope = getResourceWorkspaceKey() ?? '';
     const key = subject
-      ? `${subject.drop.id}:${subject.drop.artifact.sha256}:${subject.surface}`
+      ? `${subject.drop.id}:${subject.drop.artifact.sha256}:${subject.surface}:${scope}`
       : '';
     // A new version of the drop on screen keeps the reader's place: mode, target and open note.
     const sameDrop =
-      subject?.drop.id === this.subject?.drop.id && subject?.surface === this.subject?.surface;
+      scope === this.scope &&
+      subject?.drop.id === this.subject?.drop.id &&
+      subject?.surface === this.subject?.surface;
     this.subject = subject;
+    this.scope = scope;
     if (key !== this.subjectKey) this.changeSubject(key, sameDrop);
     this.review.sync({
       drop: subject?.reviewable
         ? { id: subject.drop.id, sha256: subject.drop.artifact.sha256 }
         : undefined,
-      scope: getResourceWorkspaceKey() ?? '',
+      scope,
       active: this.active,
       inspecting: this.inspecting,
       queued: new Set(this.notes.flatMap(({ finding }) => finding ?? [])),
@@ -165,9 +171,8 @@ export class DropAnnotationsController implements ReactiveController {
 
   private changeSubject(key: string, sameDrop: boolean): void {
     const id = this.subject?.drop.id;
-    const scope = getResourceWorkspaceKey();
     this.subjectKey = key;
-    this.draft.open(id && scope ? dropNotesStorageKey(scope, id) : '', sameDrop);
+    this.draft.open(id && this.scope ? dropNotesStorageKey(this.scope, id) : '', sameDrop);
     this.trigger = null;
     this.gesture.reset();
     this.error = '';
@@ -344,14 +349,7 @@ export class DropAnnotationsController implements ReactiveController {
       this.review.reveal(note.dom, { staleNote });
     }
     if (note?.blockIndex !== undefined && !isStaleDropNote(note, this.version)) {
-      const block = this.host.renderRoot.querySelector('.md-doc-rendered:not([hidden])')?.children[
-        note.blockIndex
-      ];
-      if (block instanceof HTMLElement) {
-        block.scrollIntoView({ block: 'center', behavior: 'smooth' });
-        block.dataset.dnFlash = '';
-        setTimeout(() => delete block.dataset.dnFlash, FLASH_MS);
-      }
+      flashBlock(this.host.renderRoot, note.blockIndex);
     }
     this.host.requestUpdate();
   }
@@ -390,7 +388,9 @@ export class DropAnnotationsController implements ReactiveController {
       return this.host.requestUpdate();
     }
     const sent = new Map(notes.map((note) => [note.id, note.text]));
-    const findings = new Set(notes.flatMap(({ finding }) => finding ?? []));
+    const findings = new Map(
+      notes.flatMap(({ finding, sha256 }) => (finding ? [[finding, sha256] as const] : [])),
+    );
     const record = this.review.recordKey;
     this.sending = true;
     this.error = '';

@@ -21,6 +21,7 @@ import {
   applyDropLayoutReport,
   describeDropFinding,
   dropFindingStatus,
+  dropFindingVersion,
   type DropLayoutEntry,
   type DropLayoutFinding,
   type DropLayoutReport,
@@ -302,7 +303,7 @@ test('a finding is sent on a receipt, and resolved only by a complete newer chec
   const queued = new Set([found.key]);
   assert.equal(dropFindingStatus(found, V1, none), 'open');
   assert.equal(dropFindingStatus(found, V1, queued), 'queued');
-  const sent = markDropFindingsSent([found], queued);
+  const sent = markDropFindingsSent([found], new Map([[found.key, V1]]));
   assert.equal(dropFindingStatus(sent[0], V1, none), 'sent');
 
   // The same version, an incomplete check, and another width settle nothing.
@@ -323,7 +324,7 @@ test('a finding is sent on a receipt, and resolved only by a complete newer chec
 test('a finding still there in a newer version is open again and keeps its key when it moves', () => {
   const sent = markDropFindingsSent(
     apply([], V1, report([finding()])),
-    new Set(['390|clipped|1.0.2']),
+    new Map([['390|clipped|1.0.2', V1]]),
   );
   const moved = finding({ target: { ...button, path: [1, 3, 2] }, px: 30 });
   const other = finding({ target: { ...button, quote: 'Cancel' } });
@@ -336,6 +337,32 @@ test('a finding still there in a newer version is open again and keeps its key w
     ],
   );
   assert.equal(dropFindingStatus(next[1], V2, none), 'open');
+});
+
+test('a receipt for a note on an older version leaves the newer finding open', () => {
+  const queued = apply([], V1, report([finding()]));
+  const newer = apply(queued, V2, report([finding({ px: 30 })]));
+  const [entry] = markDropFindingsSent(newer, new Map([[newer[0].key, V1]]));
+  assert.deepEqual([entry.sha256, entry.sentSha], [V2, V1]);
+  assert.equal(dropFindingStatus(entry, V2, none), 'open');
+});
+
+test('a resolution is news about its own version only', () => {
+  const V3 = 'c'.repeat(64);
+  const resolved = apply(apply([], V1, report([finding()])), V2, report([]));
+  assert.equal(dropFindingVersion(resolved[0]), V2);
+  const stopped = apply(resolved, V3, report([], { complete: false, reason: 'nodes' }));
+  assert.equal(dropFindingVersion(stopped[0]), V2, 'an incomplete check settles nothing for V3');
+  assert.deepEqual(apply(resolved, V3, report([])), []);
+});
+
+test('a dismissal survives resizing away and back on the same version', () => {
+  const at812 = finding({ width: 812 });
+  const [entry] = apply([], V1, report([at812], { width: 812 }));
+  const away = apply([{ ...entry, dismissedSha: V1 }], V1, report([], { width: 820 }));
+  const [back] = apply(away, V1, report([at812], { width: 812 }));
+  assert.equal(dropFindingStatus(back, V1, none), 'dismissed');
+  assert.deepEqual(apply(away, V2, report([], { width: 820 })), [], 'gone with the version');
 });
 
 test('dismissing lasts one version, and untracked findings at other widths are dropped', () => {

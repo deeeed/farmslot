@@ -78,7 +78,10 @@ export function renderCheckerFrame(review: DropReviewController): TemplateResult
 }
 
 function rowState({ entry, status, unverified }: DropFindingRow): string {
-  if (status === 'resolved') return 'Resolved in this version';
+  if (status === 'resolved')
+    return unverified
+      ? 'Resolved in an earlier version, not verified on this version'
+      : 'Resolved in this version';
   const parts = [];
   if (status === 'queued') parts.push('In your notes');
   if (status === 'sent') parts.push('Sent');

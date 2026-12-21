@@ -165,3 +165,14 @@ export class DropOverlayGesture {
     return regionFromGesture(this.origin, this.point(event, layer), { width, height }, this.shape);
   }
 }
+
+const FLASH_MS = 1400;
+
+/** Scrolls to a rendered Markdown block and highlights it for a moment. */
+export function flashBlock(root: ParentNode, index: number): void {
+  const block = root.querySelector('.md-doc-rendered:not([hidden])')?.children[index];
+  if (!(block instanceof HTMLElement)) return;
+  block.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  block.dataset.dnFlash = '';
+  setTimeout(() => delete block.dataset.dnFlash, FLASH_MS);
+}

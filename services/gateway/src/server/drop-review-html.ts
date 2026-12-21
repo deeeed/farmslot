@@ -21,11 +21,15 @@ const META_NAMES = new Set(['viewport', 'color-scheme', 'theme-color']);
 
 const REMOVED_ATTRIBUTES = new Set(
   (
-    'srcdoc action formaction formmethod formtarget formenctype target ping download autofocus ' +
+    'srcdoc action form formaction formmethod formtarget formenctype target ping download autofocus ' +
     'autoplay nonce integrity manifest http-equiv shadowrootmode background'
   ).split(' '),
 );
 const LINKS = new Set(['a', 'area']);
+/** Form fields. `form=""` leaves them without a form: nothing can submit, or hide a form's own API. */
+const FIELDS = new Set(['button', 'fieldset', 'input', 'output', 'select', 'textarea']);
+/** Elsewhere a `name` can stand in for a property of `document`, such as `body`. */
+const NAMED = new Set([...FIELDS, 'map', 'details']);
 const HREFS = new Set(['href', 'xlink:href']);
 const SOURCES = new Set(['src', 'srcset', 'imagesrcset', 'poster', 'data', 'lowsrc', 'dynsrc']);
 
@@ -36,6 +40,14 @@ const PLAIN_DOCTYPE = /^!doctype\s+html[\w\s"'/:.+-]*$/iu;
 
 const PLACEHOLDER = '<template></template>';
 const CHUNK = 64 * 1024;
+/** Browsers stop nesting at this depth too. The parser's work per tag grows with its depth. */
+const DEPTH_MAX = 512;
+
+export class DropNestingError extends Error {
+  constructor() {
+    super(`A static review shows pages nested at most ${DEPTH_MAX} elements deep`);
+  }
+}
 
 function escapeText(text: string): string {
   return text
@@ -54,6 +66,7 @@ const inertCss = (css: string) => css.replaceAll('\0', '').replace(/<(?=[a-z/!?]
 function staticAttribute(tag: string, name: string, value: string): string | undefined {
   if (name.startsWith('on') || REMOVED_ATTRIBUTES.has(name) || !ATTRIBUTE_NAME.test(name))
     return undefined;
+  if (name === 'name' && !NAMED.has(tag)) return undefined;
   if (HREFS.has(name)) {
     if (value.trim().startsWith('#')) return value.trim();
     // A link keeps its look (`a:link`) but goes nowhere.
@@ -70,7 +83,7 @@ function openTag(tag: string, attributes: Record<string, string>): string {
     const kept = staticAttribute(tag, name, value);
     if (kept !== undefined) out += ` ${name}="${escapeAttribute(kept)}"`;
   }
-  return `${out}>`;
+  return FIELDS.has(tag) ? `${out} form="">` : `${out}>`;
 }
 
 /** `meta` that only describes the page, and a stylesheet the drop carries inline. */
@@ -92,6 +105,7 @@ class StaticCopy {
   doctype = '';
   private readonly out: string[] = [];
   private started = false;
+  private depth = 0;
   private removed = 0;
   private css: string | undefined;
 
@@ -107,6 +121,8 @@ class StaticCopy {
     },
     onopentag: (tag: string, attributes: Record<string, string>): void => {
       this.started = true;
+      this.depth += 1;
+      if (this.depth > DEPTH_MAX) throw new DropNestingError();
       if (this.removed > 0 || REMOVED.has(tag) || !TAG_NAME.test(tag)) {
         if (this.removed === 0) this.out.push(keptVoid(tag, attributes) ?? PLACEHOLDER);
         this.removed += 1;
@@ -122,6 +138,7 @@ class StaticCopy {
       else this.out.push(escapeText(text));
     },
     onclosetag: (tag: string): void => {
+      this.depth -= 1;
       if (this.removed > 0) {
         this.removed -= 1;
         return;

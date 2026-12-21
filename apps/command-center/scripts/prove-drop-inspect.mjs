@@ -35,6 +35,7 @@ const board = ({ clipped, filler = 0, lead = 'Pick a plan' }) => `<!doctype html
 <p class="gone">Hidden on purpose</p>
 <p id="terms">Terms apply to every plan and renewal.</p>
 <form action="https://example.com/steal"><input value="typed secret"></form>
+<div id="draft" contenteditable><b>Private draft</b></div>
 <a id="away" href="https://example.com/away">Leave</a></main>
 <script>document.body.append(Object.assign(document.createElement('p'),{id:'scripted',textContent:'Added by script'}))</script>
 ${'<i></i>'.repeat(filler)}</body></html>`;
@@ -60,6 +61,7 @@ header{position:sticky;top:0;background:#fff;height:40px}footer{position:fixed;b
 <div class="hero"><p>Text under glass</p><div class="glass"></div></div>
 <svg width="120" height="40"><rect width="120" height="40" fill="#def"/><text x="10" y="25">In a chart</text></svg>
 <details><summary>More</summary><p style="width:2000px">Closed</p></details>
+<form><input name="checkVisibility"><img id="matches" alt=""><img name="body" alt=""></form>
 <dialog open>A dialog covers the page</dialog><p style="height:1500px">Long page</p><p>End</p></main><footer>Fixed footer</footer></body></html>`;
 
 const STATE = `const host=all.find(e=>(e.tagName==='CLIPBOARD-PANEL'||e.tagName==='WORKSPACE-DROP-PREVIEW')&&shown(e));
@@ -73,7 +75,7 @@ const STATE = `const host=all.find(e=>(e.tagName==='CLIPBOARD-PANEL'||e.tagName=
     checks:text(q('[data-testid=dn-layout-checks]')),checker:Boolean(q('[data-testid=dn-checker-frame]')),
     findings:qa('[data-testid=dn-finding]').map(e=>({status:e.dataset.status,rule:e.dataset.rule,width:e.dataset.width,
       unverified:'unverified' in e.dataset,text:text(e)})),
-    composer:text(q('[data-testid=dn-composer-box]')),notes:qa('[data-testid=dn-note]').map(e=>text(e)),
+    reviewNotice:text(q('[data-testid=dn-review-notice]')),composer:text(q('[data-testid=dn-composer-box]')),notes:qa('[data-testid=dn-note]').map(e=>text(e)),
     reattach:Boolean(q('[data-testid=dn-note-reattach]')),
     notice:text(q('[data-testid=dn-notice]')),error:text(q('[data-testid=dn-error]')),
     target:q('[data-testid=dn-target]')?.selectedOptions[0]?.textContent.trim()??'',
@@ -167,37 +169,52 @@ async function inertCopy(frame) {
   );
 }
 
-/** A sibling frame repeats the real load's ready message, nonce included, and forges a pick. */
-async function forgedSibling(drive, page, frame) {
-  const before = await drive.state();
-  const [, id, sha256, nonce] = JSON.parse(
-    Buffer.from(
-      new URL(frame.src).searchParams.get('_fs_drop').split('.')[0],
-      'base64url',
-    ).toString('utf8'),
-  );
-  const ready = { type: 'farmslot.drop-review.ready', v: 1, nonce, dropId: id, sha256 };
+/**
+ * A sibling frame that repeats the real load's ready message, nonce included, before the real one
+ * arrives, and offers a port that forges a pick. `replay` sends it again after the real one.
+ */
+async function forgedSibling(page, drive) {
   const pick = {
     v: 1,
     kind: 'target',
     cause: 'pick',
     target: { tag: 'p', path: [1], quote: 'forged', viewport: { width: 1, height: 1 } },
   };
-  const script = `const c=new MessageChannel();c.port1.postMessage(${JSON.stringify(pick)});
-    parent.postMessage(${JSON.stringify(ready)},'*',[c.port2]);`;
-  const heard = await page.evaluate(`new Promise(resolve=>{
-    addEventListener('message',event=>resolve(event.origin+' '+event.data.nonce),{once:true});
+  const script = `onmessage=({data})=>{const c=new MessageChannel();
+    c.port1.postMessage(${JSON.stringify(pick)});parent.postMessage(data,'*',[c.port2]);};`;
+  await drive.read(`const panel=all.find(e=>e.shadowRoot?.querySelector('[data-testid=dn-layer]'));
     const f=document.createElement('iframe');f.id='forged';f.sandbox='allow-scripts';
-    f.srcdoc=${JSON.stringify(`<script>${script}</script>`)};document.body.append(f);})`);
-  assert.equal(heard, `null ${nonce}`, 'the forged message did reach the page');
-  await delay(300);
-  await page.evaluate(`document.getElementById('forged').remove()`);
-  const after = await drive.state();
-  assert.deepEqual(
-    [after.composer, after.notes],
-    [before.composer, before.notes],
-    'forgery refused',
-  );
+    f.srcdoc=${JSON.stringify(`<script>${script}</script>`)};
+    f.onload=()=>{window.forgery={order:[],loaded:true};};document.body.append(f);
+    new MutationObserver((_,observer)=>{
+      const src=panel.shadowRoot.querySelector('iframe[data-review=visible]')?.src;if(!src)return;
+      observer.disconnect();
+      const [,dropId,sha256,nonce]=JSON.parse(atob(new URL(src).searchParams.get('_fs_drop').split('.')[0]
+        .replaceAll('-','+').replaceAll('_','/')));
+      addEventListener('message',event=>{if(event.data?.nonce===nonce)
+        forgery.order.push(event.source===f.contentWindow?'forged '+event.origin:'real')});
+      forgery.ready={type:'farmslot.drop-review.ready',v:1,nonce,dropId,sha256};
+      f.contentWindow.postMessage(forgery.ready,'*');
+    }).observe(panel.shadowRoot,{subtree:true,childList:true});return true;`);
+  await until(() => page.evaluate(`window.forgery?.loaded===true`), 'forging frame ready');
+  const heard = (count) =>
+    until(async () => {
+      const order = await page.evaluate(`forgery.order`);
+      return order.length === count && order;
+    }, `${count} ready messages`);
+  return {
+    async refused() {
+      assert.deepEqual(await heard(2), ['forged null', 'real'], 'the forged one came first');
+      await page.evaluate(
+        `document.getElementById('forged').contentWindow.postMessage(forgery.ready,'*')`,
+      );
+      await heard(3);
+      await delay(300);
+      const { composer, reviewError } = await drive.state();
+      assert.deepEqual([composer, reviewError], ['', ''], 'forgeries refused');
+      await page.evaluate(`document.getElementById('forged').remove()`);
+    },
+  };
 }
 
 async function review(ctx, name, { route, target, session }) {
@@ -223,6 +240,7 @@ async function review(ctx, name, { route, target, session }) {
   await until(async () => !(await drive.state()).checker, 'the offscreen copy is closed');
 
   // Inspect: the overlay steps aside, and the labelled copy takes the clicks.
+  const sibling = await forgedSibling(page, drive);
   await drive.click("id('dn-shape-inspect')");
   const inspecting = await drive.reach((s) => s.review, 'static copy');
   assert.deepEqual([inspecting.layerEvents, inspecting.live], ['none', LIVE_SANDBOX]);
@@ -231,11 +249,14 @@ async function review(ctx, name, { route, target, session }) {
   const frame = await reviewFrame(drive);
   await until(() => frame.read(`document.readyState==='complete'`), 'static copy loaded');
   await inertCopy(frame);
-  await forgedSibling(drive, page, frame);
+  await sibling.refused();
 
   // An element becomes a note; clicking a link in the copy picks it and goes nowhere.
   await keys.tap(await frame.point('#away', 0.5));
   await drive.reach((s) => /New note · a#away.*“Leave”/.test(s.composer), 'link picked');
+  await keys.tap(await frame.point('#draft b', 0.5));
+  const draft = await drive.reach((s) => /New note · b in #draft/.test(s.composer), 'draft picked');
+  assert.doesNotMatch(draft.composer, /Private/, 'what is in an editable box is not quoted');
   await keys.tap(await frame.point('h1', 0.2));
   await drive.reach((s) => /New note · h1 .*“Pick a plan”/.test(s.composer), 'heading picked');
   await drive.click("id('dn-composer')");
@@ -375,6 +396,37 @@ async function layoutRules({ page, drive, push }) {
   return findings;
 }
 
+/** A match past the search limit is no match to act on, and a page nested too deep says so. */
+async function limits({ page, drive, keys, push }, logged) {
+  const buy = '<button id="buy">Buy</button>';
+  const { id } = await push('inspect-limits', `<!doctype html>${buy}`);
+  await open({ page }, `#drops?drop=${id}`);
+  await drive.click("id('dn-annotate')");
+  await drive.click("id('dn-shape-inspect')");
+  await drive.reach((s) => s.review, 'static copy');
+  const frame = await reviewFrame(drive);
+  await until(() => frame.read(`document.readyState==='complete'`), 'static copy loaded');
+  await keys.tap(await frame.point('#buy', 0.5));
+  await drive.reach((s) => /New note · button#buy/.test(s.composer), 'button picked');
+  await drive.click("id('dn-composer')");
+  await keys.type('Which one');
+  await keys.key('Enter', 'Enter', 13, 2);
+  await drive.reach((s) => s.notes.length === 1, 'button note');
+  frame.close();
+  const twin = buy.replace(' id="buy"', '');
+  const page2 = `<!doctype html>${twin}${'<button>x</button>'.repeat(5000)}${twin}`;
+  await push('inspect-limits', page2);
+  await drive.reach((s) => /earlier version/.test(s.notes[0] ?? ''), 'button note is stale');
+  await drive.click("id('dn-note-jump')");
+  const seen = await drive.reach((s) => s.reviewNotice, 'reveal answered');
+  assert.deepEqual([seen.reviewNotice, seen.reattach], ['No single match in this version.', false]);
+
+  assert.deepEqual(logged.splice(0), []);
+  await push('inspect-limits', `<!doctype html>${'<div>'.repeat(600)}`);
+  await drive.reach((s) => /static copy did not load/.test(s.reviewError), 'too deep');
+  for (const entry of logged.splice(0)) assert.match(entry, /422/, 'only the refused copy');
+}
+
 async function prove({ page, drive, call, create, token }) {
   const { session: author } = await until(
     () => create({ name: 'drop-author' }),
@@ -415,6 +467,7 @@ async function prove({ page, drive, call, create, token }) {
   };
   await resize(page, 1280, 860, false);
   const rules = await layoutRules(ctx);
+  await limits(ctx, logged);
   const drops = await review(ctx, 'drops', {
     route: (id) => `#drops?drop=${id}`,
     target: 'drop-author',

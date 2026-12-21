@@ -439,4 +439,9 @@ test('a static review opens with its own grant, and raw content, live preview an
   assert.deepEqual(await raw(), before);
   push('<p>Next version</p>');
   assert.equal((await fetch(`${baseUrl}${grant.reviewUrl}`)).status, 401, 'the version moved on');
+
+  const deep = push('<div>'.repeat(600), 'text/html', 'deep').id;
+  const deepGrant = parseDropReviewGrant(await (await post(page, deep)).json());
+  assert.ok(deepGrant);
+  assert.equal((await fetch(`${baseUrl}${deepGrant.reviewUrl}`)).status, 422, 'nested too deep');
 });

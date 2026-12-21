@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { IncomingMessage } from 'node:http';
+import { Socket } from 'node:net';
 import test from 'node:test';
 import vm from 'node:vm';
 
-import { createDropReviewGrants, renderDropReview } from './drop-review.js';
-import { staticReviewHtml } from './drop-review-html.js';
+import { createDropReviewGrants, renderDropReview, reviewParentOrigin } from './drop-review.js';
+import { DropNestingError, staticReviewHtml } from './drop-review-html.js';
 
 const drop = { id: 'd1', sha256: 'a'.repeat(64) };
 const ORIGIN = 'http://localhost:5174';
@@ -55,7 +57,7 @@ test('the static copy drops what runs, loads a page, submits or navigates', asyn
   assert.match(html, /<html lang="en">/);
   assert.match(html, /<a id="out" href="#">out<\/a>/);
   assert.match(html, /<a href="#here">here<\/a>/);
-  assert.match(html, /<button>Go<\/button><\/form>/);
+  assert.match(html, /<button form="">Go<\/button><\/form>/);
   assert.match(html, /<circle r="1"><\/circle><\/svg>/);
 });
 
@@ -68,10 +70,39 @@ test('the static copy keeps the page as it looks, and its element positions', as
     ),
     '<!doctype html><meta name="viewport" content="width=device-width"><style>a > b{color:red}</style>' +
       '<p class="x" style="margin:0">1 &lt; 2 &amp; 3<br>two</p><template></template><p>last</p>' +
-      '<img alt="dot" src="data:image/png;base64,AA=="><input value="v">',
+      '<img alt="dot" src="data:image/png;base64,AA=="><input value="v" form="">',
   );
   assert.equal((await staticReviewHtml('<p>quirks')).doctype, '');
   assert.equal((await staticReviewHtml('<!doctype html foo<x><p>')).doctype, '');
+});
+
+test('no name or field in the copy can stand in for a DOM property the inspector uses', async () => {
+  assert.equal(
+    await copyOf(
+      '<form name="body"><input name="checkVisibility" form="f"><img name="querySelector"></form>',
+    ),
+    '<form><input name="checkVisibility" form=""><img></form>',
+  );
+});
+
+test('a page nested too deep is refused before it costs time', async () => {
+  const nested = (depth: number) => '<div>'.repeat(depth);
+  assert.match((await staticReviewHtml(nested(512))).html, /^<div>/);
+  await assert.rejects(staticReviewHtml(nested(100_000)), DropNestingError);
+  await staticReviewHtml('<br><p>one</p>'.repeat(2000));
+});
+
+test('only an allowed page origin can be reported to', () => {
+  const from = (origin?: string) =>
+    reviewParentOrigin(
+      Object.assign(new IncomingMessage(new Socket()), {
+        headers: { host: 'gateway.example:7777', origin },
+      }),
+    );
+  for (const origin of ['http://localhost:5174', 'http://127.0.0.1:5174', 'https://farmslot.io'])
+    assert.equal(from(origin), origin);
+  for (const origin of [undefined, 'null', 'https://127.example.org', 'https://evil.example'])
+    assert.equal(from(origin), undefined);
 });
 
 test('markup hidden in raw text cannot come back as elements', async () => {

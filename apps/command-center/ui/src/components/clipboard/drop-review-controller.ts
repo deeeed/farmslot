@@ -6,6 +6,7 @@ import {
   type DropDomTarget,
   type DropFindingStatus,
   dropFindingStatus,
+  dropFindingVersion,
   type DropLayoutEntry,
   type DropLayoutLimitHit,
   type DropLayoutReport,
@@ -75,7 +76,7 @@ export class DropReviewController implements ReactiveController {
     inspecting: false,
     queued: new Set(),
   };
-  private dropKey = '';
+  private subject = { scope: '', id: '', sha256: '' };
   private storageKey = '';
   private visibleReported = false;
   private visibleWidth = 0;
@@ -111,8 +112,13 @@ export class DropReviewController implements ReactiveController {
   sync(needs: DropReviewNeeds): void {
     this.needs = needs;
     const { drop, scope } = needs;
-    const key = drop ? `${drop.id}:${drop.sha256}` : '';
-    if (key !== this.dropKey) this.changeDrop(key, drop, scope);
+    const { id = '', sha256 = '' } = drop ?? {};
+    const before = this.subject;
+    const sameDrop = before.scope === scope && before.id === id;
+    if (!sameDrop || before.sha256 !== sha256) {
+      this.subject = { scope, id, sha256 };
+      this.changeDrop(sameDrop);
+    }
     if (!drop || !this.host.isConnected) return;
     if (needs.inspecting && !this.visible) this.openVisible(drop);
     if (!needs.inspecting && this.visible) this.closeVisible();
@@ -125,7 +131,7 @@ export class DropReviewController implements ReactiveController {
       .map((entry) => ({
         entry,
         status: dropFindingStatus(entry, version, this.needs.queued),
-        unverified: !entry.resolvedSha && entry.sha256 !== version,
+        unverified: dropFindingVersion(entry) !== version,
       }))
       .sort((a, b) => a.entry.finding.width - b.entry.finding.width);
   }
@@ -204,20 +210,19 @@ export class DropReviewController implements ReactiveController {
   }
 
   /** Records a confirmed send, also when another drop is on screen by then. */
-  markSent(recordKey: string, keys: ReadonlySet<string>): void {
-    if (keys.size === 0) return;
+  markSent(recordKey: string, sent: ReadonlyMap<string, string>): void {
+    if (sent.size === 0) return;
     if (recordKey === this.storageKey) {
-      this.keep(markDropFindingsSent(this.entries, keys));
+      this.keep(markDropFindingsSent(this.entries, sent));
       return;
     }
     if (!recordKey) return;
     const entries = parseDropLayoutEntries(getBrowserLocalStorage()?.getItem(recordKey));
-    this.save(recordKey, markDropFindingsSent(entries, keys));
+    this.save(recordKey, markDropFindingsSent(entries, sent));
   }
 
-  private changeDrop(key: string, drop: DropVersion | undefined, scope: string): void {
-    const sameDrop = drop !== undefined && this.dropKey.startsWith(`${drop.id}:`);
-    this.dropKey = key;
+  private changeDrop(sameDrop: boolean): void {
+    const { scope, id } = this.subject;
     this.closeFrames();
     this.checks.clear();
     this.selected.clear();
@@ -225,7 +230,7 @@ export class DropReviewController implements ReactiveController {
     this.reattach = undefined;
     this.notice = '';
     if (!sameDrop) this.width = undefined;
-    this.storageKey = drop && scope ? dropLayoutStorageKey(scope, drop.id) : '';
+    this.storageKey = id && scope ? dropLayoutStorageKey(scope, id) : '';
     if (this.storageKey)
       this.entries = parseDropLayoutEntries(getBrowserLocalStorage()?.getItem(this.storageKey));
     else if (!sameDrop) this.entries = [];
@@ -298,7 +303,7 @@ export class DropReviewController implements ReactiveController {
     this.pending = undefined;
     if (staleNote && event.target) this.reattach = { noteId: staleNote, target: event.target };
     else if (event.match === 'missing') this.notice = 'Not found in this version.';
-    else if (staleNote) this.notice = 'Several places match in this version.';
+    else if (staleNote) this.notice = 'No single match in this version.';
     this.host.requestUpdate();
   }
 

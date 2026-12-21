@@ -14,6 +14,7 @@ import {
   DROP_REVIEW_VERSION,
   type DropReviewGrant,
 } from '@farmslot/protocol';
+import { isLoopbackHost } from '@farmslot/protocol/node/loopback-host';
 
 import { allowedGatewayFrameAncestors, isGatewayOriginAllowed } from '../security/origin.js';
 
@@ -85,6 +86,10 @@ export function reviewParentOrigin(req: IncomingMessage): string | undefined {
   const parsed = new URL(origin);
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return undefined;
   if (parsed.origin !== origin || !isGatewayOriginAllowed(origin, host)) return undefined;
+  // The shared check takes any name that starts with `127.` for this machine.
+  const { hostname } = parsed;
+  if (hostname.startsWith('127.') && !isLoopbackHost(hostname) && parsed.host !== host)
+    return undefined;
   return origin;
 }
 

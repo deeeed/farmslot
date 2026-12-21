@@ -25,6 +25,7 @@ import {
   renderDropReview,
   reviewParentOrigin,
 } from './drop-review.js';
+import { DropNestingError } from './drop-review-html.js';
 
 const GRANT_LIFETIME_MS = 15 * 60 * 1000;
 const GRANT_TOKEN_RE = /^(\d{1,16})\.([a-f0-9]{64})\.([\w-]{43})$/u;
@@ -322,7 +323,16 @@ async function serveDropReview(request: DropRequest, grants: DropReviewGrants): 
   }
   const bytes = await readVerifiedDrop(res, drop);
   if (!bytes) return;
-  const { html, csp } = await renderDropReview(bytes, claims);
+  let page: Awaited<ReturnType<typeof renderDropReview>>;
+  try {
+    page = await renderDropReview(bytes, claims);
+  } catch (error) {
+    if (!(error instanceof DropNestingError)) throw error;
+    // The page's own shape, not a fault here: the host says the copy could not be opened.
+    sendPlain(res, 422, error.message);
+    return;
+  }
+  const { html, csp } = page;
   res.writeHead(200, {
     'Content-Type': 'text/html; charset=utf-8',
     'Content-Length': String(html.byteLength),

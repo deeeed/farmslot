@@ -7,7 +7,7 @@ const EDITABLE = 'input, textarea, select, [contenteditable]:not([contenteditabl
 const SILENT = 'script, style, template, title';
 const BUTTON_INPUTS = new Set(['submit', 'button', 'reset']);
 const SEARCH_MAX = 5000;
-const SEARCH_TEXT_MAX = 200_000;
+const SEARCH_TEXT_MAX = 2_000_000;
 
 const flat = (text) => text.replace(BLANKS, ' ').trim();
 const plain = (text, max) => {
@@ -19,7 +19,7 @@ const tail = (text) => flat(flat(text).slice(-limits.context));
 
 /** Shown text under `root`, never what a reader typed into a field. */
 function* textNodes(root) {
-  if (root.matches(`${EDITABLE}, ${SILENT}`)) return;
+  if (root.closest(`${EDITABLE}, ${SILENT}`)) return;
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
     acceptNode: (node) =>
       node instanceof Element
@@ -163,12 +163,13 @@ function describeRange(range) {
   });
 }
 
-/** Every place `quote` reads in the text of `root`, as ranges. */
-function rangesOf(root, quote) {
+/** Every place `quote` reads in the text of `root`, as ranges, while `search` has text left. */
+function rangesOf(root, quote, search) {
   const nodes = [];
   let text = '';
   for (const node of textNodes(root)) {
-    if (text.length > SEARCH_TEXT_MAX) break;
+    search.text -= node.data.length;
+    if (search.text < 0) break;
     nodes.push({ node, at: text.length });
     text += node.data;
   }
@@ -193,27 +194,28 @@ const holderOf = (range) => {
   return common instanceof Element ? common : common.parentElement;
 };
 
-/** Elements, and ranges in them, that read exactly as the target did. */
+/** Elements, and ranges in them, that read exactly as the target did; `partial` when it gave up. */
 function candidates(target) {
   const named = target.id ? byId(target.id) : undefined;
-  const pool = named
-    ? [named]
-    : [...document.getElementsByTagName(target.tag)].slice(0, SEARCH_MAX);
-  const matching = pool.filter((el) => el.localName === target.tag);
-  if (!target.range)
-    return matching.filter((el) => quoteOf(el) === target.quote).map((el) => ({ el }));
-  return matching.flatMap((el) =>
-    rangesOf(el, target.quote)
-      .filter((range) => holderOf(range) === el)
-      .map((range) => ({ el, range })),
-  );
+  const all = named ? [named] : [...document.getElementsByTagName(target.tag)];
+  const matching = all.slice(0, SEARCH_MAX).filter((el) => el.localName === target.tag);
+  const search = { text: SEARCH_TEXT_MAX };
+  const found = target.range
+    ? matching.flatMap((el) =>
+        rangesOf(el, target.quote, search)
+          .filter((range) => holderOf(range) === el)
+          .map((range) => ({ el, range })),
+      )
+    : matching.filter((el) => quoteOf(el) === target.quote).map((el) => ({ el }));
+  return { found, partial: all.length > SEARCH_MAX || search.text < 0 };
 }
 
 const describeFound = ({ el, range }) => (range ? describeRange(range) : describe(el));
 
 /**
  * Where a target is now. `unique` only when exactly one place reads the same: by id, by text, or
- * by text and what surrounds it. Otherwise the original position is shown if it still matches.
+ * by text and what surrounds it, after looking everywhere. Otherwise the original position is
+ * shown if it still matches.
  */
 function locate(target) {
   if (!target.quote) {
@@ -221,19 +223,19 @@ function locate(target) {
     if (el?.localName !== target.tag) return { match: 'missing' };
     return target.id ? { match: 'unique', el } : { match: 'ambiguous', el };
   }
-  const found = candidates(target);
-  if (found.length === 1) return { match: 'unique', ...found[0] };
+  const { found, partial } = candidates(target);
+  if (found.length === 1 && !partial) return { match: 'unique', ...found[0] };
   const described = found.map((entry) => ({ ...entry, now: describeFound(entry) }));
   const alike = described.filter(
     ({ now }) => now && now.before === target.before && now.after === target.after,
   );
-  if (alike.length === 1) return { match: 'unique', ...alike[0] };
+  if (alike.length === 1 && !partial) return { match: 'unique', ...alike[0] };
   const path = target.path.join();
   const start = target.range?.start.offset;
   const there = described.find(
     ({ now }) => now?.path.join() === path && now.range?.start.offset === start,
   );
-  return { match: found.length > 0 ? 'ambiguous' : 'missing', ...there };
+  return { match: found.length > 0 || partial ? 'ambiguous' : 'missing', ...there };
 }
 
 Object.assign(inspector, {

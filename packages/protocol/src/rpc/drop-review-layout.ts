@@ -230,7 +230,8 @@ export function applyDropLayoutReport(
     queued.has(entry.key) || (entry.sentSha !== undefined && !entry.resolvedSha);
   const elsewhere = entries.filter(
     (entry) =>
-      entry.finding.width !== report.width && (widths.has(entry.finding.width) || followed(entry)),
+      entry.finding.width !== report.width &&
+      (widths.has(entry.finding.width) || followed(entry) || entry.dismissedSha === version),
   );
   const before = new Set(entries.filter((entry) => entry.finding.width === report.width));
   const matched = new Map<DropLayoutFinding, DropLayoutEntry>();
@@ -271,17 +272,25 @@ export function applyDropLayoutReport(
   return [...elsewhere, ...found, ...left];
 }
 
-/** Marks findings sent. Only for a confirmed receipt (see `dropNotesDelivery`). */
+/**
+ * Marks findings sent, each on the version its note was about, which a republish can have left
+ * behind. Only for a confirmed receipt (see `dropNotesDelivery`).
+ */
 export function markDropFindingsSent(
   entries: readonly DropLayoutEntry[],
-  keys: ReadonlySet<string>,
+  sent: ReadonlyMap<string, string>,
 ): DropLayoutEntry[] {
-  return entries.map((entry) =>
-    keys.has(entry.key) ? { ...entry, sentSha: entry.sha256 } : entry,
-  );
+  return entries.map((entry) => {
+    const sentSha = sent.get(entry.key);
+    return sentSha ? { ...entry, sentSha } : entry;
+  });
 }
 
 export type DropFindingStatus = 'open' | 'queued' | 'sent' | 'dismissed' | 'resolved';
+
+/** The version the entry was last settled or measured on: news about any other is unverified. */
+export const dropFindingVersion = ({ resolvedSha, sha256 }: DropLayoutEntry) =>
+  resolvedSha ?? sha256;
 
 /** `sent` lasts for the version it was sent on; found again on a newer one, it is open again. */
 export function dropFindingStatus(

@@ -149,41 +149,49 @@ class Audit {
   }
 
   union(rects) {
-    return {
-      left: Math.min(...rects.map((rect) => rect.left)),
-      top: Math.min(...rects.map((rect) => rect.top)),
-      right: Math.max(...rects.map((rect) => rect.right)),
-      bottom: Math.max(...rects.map((rect) => rect.bottom)),
-    };
+    const all = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity };
+    for (const { left, top, right, bottom } of rects) {
+      all.left = Math.min(all.left, left);
+      all.top = Math.min(all.top, top);
+      all.right = Math.max(all.right, right);
+      all.bottom = Math.max(all.bottom, bottom);
+    }
+    return all;
   }
 
   /** The innermost elements that stretch the page sideways. */
   overflow() {
     const extra = this.page.scrollWidth - this.vw;
-    if (extra <= 1 || cuts(this.viewport)) return;
+    if (extra <= 1 || cuts(this.viewport)) return true;
     const edge = this.vw - scrollX;
     const texts = this.items.filter((item) => item.lines);
-    const wide = [...this.boxes, ...texts]
-      .filter(({ el, box }) => box.right > edge + 1 && this.style(el).position !== 'fixed')
-      .map(({ el, box, lines }) => ({ el, box, right: this.clip(el, box, lines && 1).seen.right }))
-      .filter(({ right }) => right > edge + 1);
-    const inner = wide.filter(
-      ({ el, right }) =>
-        !wide.some((other) => other.el !== el && el.contains(other.el) && other.right >= right - 1),
-    );
+    const wide = [];
+    // How far right anything inside an element reaches.
+    const inside = new Map();
+    for (const { el, box, lines } of [...this.boxes, ...texts]) {
+      if (this.late) return false;
+      if (box.right <= edge + 1 || this.style(el).position === 'fixed') continue;
+      const { right } = this.clip(el, box, lines && 1).seen;
+      if (right <= edge + 1) continue;
+      wide.push({ el, box, right });
+      for (let at = el.parentElement; at && !(inside.get(at) >= right); at = at.parentElement)
+        inside.set(at, right);
+    }
+    const inner = wide.filter(({ el, right }) => !(inside.get(el) >= right - 1));
     inner.sort((a, b) => b.right - a.right);
     const shown = new Set();
     for (const { el, box, right } of inner) {
       // Around or inside one already listed, it is the same problem.
-      const related = [...shown].some((other) => other.contains(el) || el.contains(other));
-      if (related || shown.size === OVERFLOW_MAX) continue;
+      if ([...shown].some((other) => other.contains(el) || el.contains(other))) continue;
       shown.add(el);
       this.report('page-overflow', el, right - edge, box, { side: 'right' });
+      if (shown.size === OVERFLOW_MAX) break;
     }
     if (shown.size === 0)
       this.report('page-overflow', document.body, extra, document.body.getBoundingClientRect(), {
         side: 'right',
       });
+    return true;
   }
 
   /** Controls and text partly cut off. What is entirely hidden is hidden on purpose. */
@@ -266,11 +274,12 @@ class Audit {
       for (const { item, x, y } of points) {
         const by = this.cover(document.elementFromPoint(x - scrollX, y - scrollY), item.el);
         if (by) item.hits.set(by, (item.hits.get(by) ?? 0) + 1);
+        if (this.late) {
+          done = false;
+          break;
+        }
       }
-      if (this.late) {
-        done = false;
-        break;
-      }
+      if (!done) break;
     }
     window.scrollTo(from);
     for (const { el, seen, lines, hits } of this.items) {
@@ -294,9 +303,7 @@ function run() {
   const elements = document.body.getElementsByTagName('*');
   if (elements.length > NODES_MAX) return { findings: [], reason: 'nodes' };
   const audit = new Audit();
-  const complete = audit.collect(elements);
-  if (complete) audit.overflow();
-  const done = complete && audit.clipped() && audit.overlap();
+  const done = audit.collect(elements) && audit.overflow() && audit.clipped() && audit.overlap();
   const width = innerWidth;
   const findings = audit.findings.slice(0, limits.findings).map(({ el, by, ...finding }) => ({
     ...finding,

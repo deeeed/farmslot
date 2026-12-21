@@ -102,7 +102,7 @@ function pick(event) {
   send({ kind: 'target', cause: 'pick', target: text ?? inspector.describe(el) });
 }
 
-/** Nothing in the copy navigates, submits or toggles; in Inspect mode a click picks. */
+/** Nothing in the copy navigates, submits, toggles or is typed into; in Inspect mode a click picks. */
 function onClick(event) {
   event.preventDefault();
   event.stopImmediatePropagation();
@@ -179,7 +179,10 @@ async function settle() {
 }
 
 function start() {
-  for (const type of ['click', 'auxclick', 'submit', 'dragstart'])
+  // An image's id can stand in for a method of the form it is in.
+  for (const image of document.querySelectorAll('img[id]'))
+    if (image.id in HTMLFormElement.prototype) image.removeAttribute('id');
+  for (const type of ['click', 'auxclick', 'submit', 'dragstart', 'beforeinput'])
     addEventListener(type, onClick, true);
   addEventListener('pointermove', ({ target }) => {
     if (mode === 'inspect') hovered.show(target instanceof Element ? target : undefined);
