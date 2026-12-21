@@ -3,6 +3,7 @@ import { type LayoutChangeEvent, PanResponder, Pressable, StyleSheet, View } fro
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   runOnJS,
+  type SharedValue,
   useAnimatedStyle,
   useDerivedValue,
   useSharedValue,
@@ -45,13 +46,10 @@ export interface SwipeToArchiveRowProps {
 function useSwipeToArchive(runId: string, openRows: OpenSwipeRowTracker) {
   const [open, setOpen] = useState(false);
   const translateX = useSharedValue(0);
-  const startOffset = useSharedValue(0);
-  const touchX = useSharedValue(0);
   // Counts the runs this row has shown. A touch belongs to the one it went down on, so nothing it
   // does later, on either thread, reaches the next run.
   const generation = useRef(0);
   const rowGeneration = useSharedValue(0);
-  const touchGeneration = useSharedValue(0);
   const dragging = useSharedValue(false);
   const actionWidth = useSharedValue(SWIPE_ACTION_FALLBACK_WIDTH);
   const progress = useDerivedValue(() => -translateX.value / actionWidth.value);
@@ -108,7 +106,49 @@ function useSwipeToArchive(runId: string, openRows: OpenSwipeRowTracker) {
 
   useEffect(() => () => openRows.release(row), [openRows, row]);
 
-  const gesture = useMemo(() => {
+  const gesture = useSwipePan({
+    open,
+    translateX,
+    actionWidth,
+    dragging,
+    rowGeneration,
+    claimRow,
+    handleSettled,
+  });
+
+  const handleActionLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      const { width } = event.nativeEvent.layout;
+      if (width > 0) actionWidth.value = width;
+    },
+    [actionWidth],
+  );
+
+  return { open, close, gesture, progress, translateX, handleActionLayout };
+}
+
+function useSwipePan({
+  open,
+  translateX,
+  actionWidth,
+  dragging,
+  rowGeneration,
+  claimRow,
+  handleSettled,
+}: {
+  open: boolean;
+  translateX: SharedValue<number>;
+  actionWidth: SharedValue<number>;
+  dragging: SharedValue<boolean>;
+  rowGeneration: SharedValue<number>;
+  claimRow: (touched: number) => void;
+  handleSettled: (touched: number, nextOpen: boolean) => void;
+}) {
+  const startOffset = useSharedValue(0);
+  const touchX = useSharedValue(0);
+  const touchGeneration = useSharedValue(0);
+
+  return useMemo(() => {
     const offsets = swipeGestureOffsets(open);
     return Gesture.Pan()
       .activeOffsetX(offsets.activeOffsetX)
@@ -161,16 +201,6 @@ function useSwipeToArchive(runId: string, openRows: OpenSwipeRowTracker) {
     touchX,
     translateX,
   ]);
-
-  const handleActionLayout = useCallback(
-    (event: LayoutChangeEvent) => {
-      const { width } = event.nativeEvent.layout;
-      if (width > 0) actionWidth.value = width;
-    },
-    [actionWidth],
-  );
-
-  return { open, close, gesture, progress, translateX, handleActionLayout };
 }
 
 /** Run card that a deliberate left swipe slides aside to reveal Archive. */
