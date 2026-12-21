@@ -13,6 +13,7 @@ const cliPath = path.join(packageRoot, 'bin', 'farmslot-skills.mjs');
 const MAX_DROP_BYTES = 5 * 1024 * 1024;
 
 const EXAMPLE_FILES = [
+  'examples/interactive-explanation.html',
   'examples/decision-comparison.html',
   'examples/status-table.html',
   'examples/architecture-diagram.html',
@@ -98,8 +99,15 @@ function validateInlineSvgs(html, label, issues) {
     if (!/\bviewBox=["'][^"']+["']/i.test(attrs)) {
       issues.push(`${label}: <svg> missing viewBox`);
     }
-    if (!/\brole=["']img["']/i.test(attrs)) {
-      issues.push(`${label}: <svg> missing role="img"`);
+    const isInteractiveSvg = /\brole\s*=\s*["']button["']|\btabindex\s*=/i.test(inner);
+    if (isInteractiveSvg) {
+      if (!/\brole\s*=\s*["']group["']/i.test(attrs)) {
+        issues.push(
+          `${label}: interactive <svg> must use role="group" (not role="img", which hides button descendants)`,
+        );
+      }
+    } else if (!/\brole\s*=\s*["']img["']/i.test(attrs)) {
+      issues.push(`${label}: static <svg> missing role="img"`);
     }
     const labelledBy = attrs.match(/\baria-labelledby=["']([^"']+)["']/i);
     if (!labelledBy) {
@@ -131,6 +139,125 @@ function validateInlineSvgs(html, label, issues) {
       }
     }
   }
+}
+
+export function validateDiagramStableIds(html, label) {
+  const issues = [];
+  const svgMatch = html.match(/<svg\b[^>]*>([\s\S]*?)<\/svg>/i);
+  if (!svgMatch) {
+    return [`${label}: missing inline <svg>`];
+  }
+  const inner = svgMatch[1];
+  const stageNodes = [
+    ...inner.matchAll(/<g\b([^>]*\bclass=["'][^"']*stage-node[^"']*["'][^>]*)>/gi),
+  ];
+  if (stageNodes.length === 0) {
+    issues.push(`${label}: expected at least one .stage-node group`);
+  }
+  for (const match of stageNodes) {
+    if (!/\bid=["']node-[a-z0-9-]+["']/.test(match[1])) {
+      issues.push(`${label}: .stage-node missing stable id="node-..."`);
+    }
+  }
+  const edges = [...inner.matchAll(/<line\b([^>]*)>/gi)];
+  if (edges.length === 0) {
+    issues.push(`${label}: expected at least one <line> edge connector`);
+  }
+  for (const match of edges) {
+    if (!/\bid=["']edge-[a-z0-9-]+["']/.test(match[1])) {
+      issues.push(`${label}: <line> edge missing stable id="edge-..."`);
+    }
+  }
+  return issues;
+}
+
+export function validateInteractiveExplanationSvg(html, label) {
+  const issues = [];
+  const svgMatch = html.match(/<svg\b([^>]*)>([\s\S]*?)<\/svg>/i);
+  if (!svgMatch) {
+    return [`${label}: missing inline <svg>`];
+  }
+  const [, svgAttrs, inner] = svgMatch;
+  if (!/\brole\s*=\s*["']group["']/i.test(svgAttrs)) {
+    issues.push(`${label}: interactive explanation <svg> must use role="group"`);
+  }
+
+  const allTargetGroups = [
+    ...inner.matchAll(
+      /<g\b([^>]*\bclass\s*=\s*["'][^"']*\bsvg-(?:target|node|edge)\b[^"']*["'][^>]*)>/gi,
+    ),
+  ];
+  const nodeGroups = allTargetGroups.filter((m) => /\bsvg-node\b/i.test(m[1]));
+  const edgeGroups = allTargetGroups.filter((m) => /\bsvg-edge\b/i.test(m[1]));
+
+  if (nodeGroups.length < 2) {
+    issues.push(`${label}: expected at least 2 interactive SVG nodes (.svg-node)`);
+  }
+  if (edgeGroups.length < 2) {
+    issues.push(`${label}: expected at least 2 interactive SVG edges (.svg-edge)`);
+  }
+  for (const [kind, prefix, groups] of [
+    ['node', 'node-', nodeGroups],
+    ['edge', 'edge-', edgeGroups],
+  ]) {
+    for (const match of groups) {
+      const attrs = match[1];
+      if (!/\bclass\s*=\s*["'][^"']*\bsvg-target\b[^"']*["']/i.test(attrs)) {
+        issues.push(`${label}: interactive SVG ${kind} missing .svg-target binding class`);
+      }
+      const idMatch = attrs.match(/\bid\s*=\s*["']([a-z0-9][a-z0-9-]*)["']/i);
+      if (!idMatch || !idMatch[1].startsWith(prefix)) {
+        issues.push(`${label}: interactive SVG ${kind} missing stable id="${prefix}..."`);
+      }
+      const targetMatch = attrs.match(/\bdata-target\s*=\s*["']([^"']+)["']/i);
+      if (!targetMatch || (idMatch && targetMatch[1] !== idMatch[1])) {
+        issues.push(`${label}: interactive SVG ${kind} missing matching data-target`);
+      }
+      if (!/\brole\s*=\s*["']button["']/i.test(attrs)) {
+        issues.push(`${label}: interactive SVG ${kind} missing role="button"`);
+      }
+      if (!/\btabindex\s*=\s*["']0["']/i.test(attrs)) {
+        issues.push(`${label}: interactive SVG ${kind} missing tabindex="0"`);
+      }
+      if (!/\baria-label\s*=\s*["'][^"']+["']/i.test(attrs)) {
+        issues.push(`${label}: interactive SVG ${kind} missing aria-label`);
+      }
+      if (!/\baria-pressed\s*=\s*["'](?:true|false)["']/i.test(attrs)) {
+        issues.push(`${label}: interactive SVG ${kind} missing aria-pressed`);
+      }
+    }
+  }
+
+  const scriptText = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)]
+    .map((m) => m[1])
+    .join('\n');
+  const svgTargetLoops = [];
+  for (const match of scriptText.matchAll(
+    /for\s*\(\s*const\s+(\w+)\s+of\s+svgTargets\s*\)\s*\{/g,
+  )) {
+    const start = match.index + match[0].length;
+    let depth = 1;
+    let idx = start;
+    while (idx < scriptText.length && depth > 0) {
+      if (scriptText[idx] === '{') depth += 1;
+      else if (scriptText[idx] === '}') depth -= 1;
+      idx += 1;
+    }
+    svgTargetLoops.push({ loopVar: match[1], body: scriptText.slice(start, idx - 1) });
+  }
+  const hasSvgClick = svgTargetLoops.some(({ loopVar, body }) =>
+    new RegExp(`\\b${loopVar}\\.addEventListener\\(\\s*['"]click['"]`).test(body),
+  );
+  const hasSvgKeydown = svgTargetLoops.some(({ loopVar, body }) =>
+    new RegExp(`\\b${loopVar}\\.addEventListener\\(\\s*['"]keydown['"]`).test(body),
+  );
+  if (!hasSvgClick) {
+    issues.push(`${label}: interactive SVG target missing click activation handler`);
+  }
+  if (!hasSvgKeydown) {
+    issues.push(`${label}: interactive SVG target missing keydown activation handler`);
+  }
+  return issues;
 }
 
 export function validateDropHtmlExample(
@@ -290,7 +417,18 @@ test('farmslot-drop SKILL.md documents corrected live CSP, playbook rules, and l
   for (const marker of [
     '390',
     '1440',
-    'Stable section IDs',
+    'Interactive explanations',
+    'before authoring',
+    'even if the answer would fit in Chat',
+    'Direct uploads unchanged',
+    '## Feedback Intents',
+    '**Ask**',
+    'leave the artifact unchanged',
+    '**Change**',
+    'same `--slug`',
+    '**Explore**',
+    'expand the selected detail',
+    'Stable section, node, and edge IDs',
     'Semantic headings',
     'overflow-wrap: anywhere',
     'overflow-x: auto',
@@ -322,7 +460,7 @@ test('farmslot-drop SKILL.md documents corrected live CSP, playbook rules, and l
 
 test('all farmslot-drop files pass OSS-purity and standalone HTML playbook validation', () => {
   const files = collectFiles(dropSkillDir);
-  assert.ok(files.length >= 4, 'expected SKILL.md plus three worked HTML examples');
+  assert.ok(files.length >= 5, 'expected SKILL.md plus four worked HTML examples');
 
   for (const file of files) {
     const content = readFileSync(file.full, 'utf8');
@@ -335,12 +473,23 @@ test('all farmslot-drop files pass OSS-purity and standalone HTML playbook valid
     }
   }
 
-  // Architecture diagram example must contain a titled inline SVG.
+  // Interactive explanation diagram must expose stable tappable/focusable SVG node and edge IDs.
+  const interactiveHtml = readFileSync(
+    path.join(dropSkillDir, 'examples/interactive-explanation.html'),
+    'utf8',
+  );
+  assert.deepEqual(
+    validateInteractiveExplanationSvg(interactiveHtml, 'interactive-explanation'),
+    [],
+  );
+
+  // Architecture diagram example must contain a titled inline SVG where every node & edge has a stable ID.
   const diagramHtml = readFileSync(
     path.join(dropSkillDir, 'examples/architecture-diagram.html'),
     'utf8',
   );
   assert.match(diagramHtml, /<svg\b[^>]*viewBox=/i);
+  assert.deepEqual(validateDiagramStableIds(diagramHtml, 'architecture-diagram'), []);
 });
 
 test('break-path: HTML drop validator rejects broken examples across every invariant', () => {
@@ -485,6 +634,116 @@ test('break-path: HTML drop validator rejects broken examples across every invar
     byteLength: MAX_DROP_BYTES + 1,
   });
   assert.ok(oversizeIssues.some((issue) => /byte size/.test(issue)));
+
+  // Break-path for interactive explanation SVG node/edge contract.
+  const interactiveBaseline = readFileSync(
+    path.join(dropSkillDir, 'examples/interactive-explanation.html'),
+    'utf8',
+  );
+  assert.deepEqual(validateDropHtmlExample(interactiveBaseline, 'interactive-html-base'), []);
+  assert.deepEqual(validateInteractiveExplanationSvg(interactiveBaseline, 'interactive-base'), []);
+  const interactiveRoleImgIssues = validateDropHtmlExample(
+    interactiveBaseline.replace('role="group"', 'role="img"'),
+    'interactive-role-img',
+  );
+  assert.ok(
+    interactiveRoleImgIssues.some((issue) => /interactive <svg> must use role="group"/.test(issue)),
+    `break-path role="img" on interactive SVG did not fail; got: ${JSON.stringify(interactiveRoleImgIssues)}`,
+  );
+  const interactiveBroken = [
+    [
+      'missing single node ID',
+      interactiveBaseline.replace('id="node-gateway"', ''),
+      /interactive SVG node missing stable id="node-\.\.\."/,
+    ],
+    [
+      'missing single edge ID',
+      interactiveBaseline.replace('id="edge-gateway-session"', ''),
+      /interactive SVG edge missing stable id="edge-\.\.\."/,
+    ],
+    [
+      'mismatched data-target on edge',
+      interactiveBaseline.replace('data-target="edge-gateway-session"', 'data-target="edge-wrong"'),
+      /interactive SVG edge missing matching data-target/,
+    ],
+    [
+      'non-focusable SVG edge',
+      interactiveBaseline.replace(
+        'id="edge-client-gateway"\n                  class="svg-target svg-edge is-selected"\n                  data-target="edge-client-gateway"\n                  role="button"\n                  tabindex="0"',
+        'id="edge-client-gateway"\n                  class="svg-target svg-edge is-selected"\n                  data-target="edge-client-gateway"\n                  role="button"',
+      ),
+      /interactive SVG edge missing tabindex="0"/,
+    ],
+    [
+      'missing role="button" on interactive edge',
+      interactiveBaseline.replace(
+        'data-target="edge-client-gateway"\n                  role="button"',
+        'data-target="edge-client-gateway"',
+      ),
+      /interactive SVG edge missing role="button"/,
+    ],
+    [
+      'missing aria-label on interactive edge',
+      interactiveBaseline.replace(
+        'aria-label="Arrow #edge-client-gateway: Client to Gateway WebSocket send (What happens if this disconnects?)"',
+        '',
+      ),
+      /interactive SVG edge missing aria-label/,
+    ],
+    [
+      'missing .svg-target binding class on node',
+      interactiveBaseline.replace('class="svg-target svg-node"', 'class="svg-node"'),
+      /interactive SVG node missing \.svg-target binding class/,
+    ],
+    [
+      'missing aria-pressed on interactive edge',
+      interactiveBaseline.replace(
+        'aria-pressed="true"\n                  aria-label="Arrow #edge-client-gateway',
+        'aria-label="Arrow #edge-client-gateway',
+      ),
+      /interactive SVG edge missing aria-pressed/,
+    ],
+    [
+      'missing keydown activation handler on SVG targets',
+      interactiveBaseline.replace("el.addEventListener('keydown'", "el.addEventListener('keyup'"),
+      /interactive SVG target missing keydown activation handler/,
+    ],
+    [
+      'missing click activation handler on SVG targets only',
+      interactiveBaseline.replace("el.addEventListener('click'", "el.addEventListener('dblclick'"),
+      /interactive SVG target missing click activation handler/,
+    ],
+  ];
+  for (const [name, mutated, expectedPattern] of interactiveBroken) {
+    assert.notEqual(mutated, interactiveBaseline, `break-path "${name}" mutation was a no-op`);
+    const issues = validateInteractiveExplanationSvg(mutated, name);
+    assert.ok(
+      issues.some((issue) => expectedPattern.test(issue)),
+      `break-path "${name}" did not fail with ${expectedPattern}; got: ${JSON.stringify(issues)}`,
+    );
+  }
+
+  // Break-path for architecture-diagram stable SVG node & edge IDs.
+  assert.deepEqual(validateDiagramStableIds(baseline, 'arch-base'), []);
+  for (const [name, mutated, expectedPattern] of [
+    [
+      'missing arch node ID',
+      baseline.replace('id="node-gateway"', ''),
+      /missing stable id="node-\.\.\."/,
+    ],
+    [
+      'missing arch edge ID',
+      baseline.replace('id="edge-gateway-viewer"', ''),
+      /missing stable id="edge-\.\.\."/,
+    ],
+  ]) {
+    assert.notEqual(mutated, baseline, `break-path "${name}" mutation was a no-op`);
+    const issues = validateDiagramStableIds(mutated, name);
+    assert.ok(
+      issues.some((issue) => expectedPattern.test(issue)),
+      `break-path "${name}" did not fail with ${expectedPattern}; got: ${JSON.stringify(issues)}`,
+    );
+  }
 });
 
 test('farmslot-skills copy install includes farmslot-drop examples and detects example drift', () => {
@@ -535,6 +794,6 @@ test('farmslot-skills copy install includes farmslot-drop examples and detects e
     assert.equal(driftCheck.status, 1);
     const report = JSON.parse(driftCheck.stdout);
     assert.equal(report.ok, false);
-    assert.match(report.issues[0].detail, /examples\/decision-comparison\.html/);
+    assert.match(report.issues[0].detail, /examples\/interactive-explanation\.html/);
   });
 });

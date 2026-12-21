@@ -400,7 +400,7 @@
                 </marker>
               </defs>
 
-              <g class="stage-node is-active" data-stage="cli">
+              <g id="node-cli" class="stage-node is-active" data-stage="cli">
                 <rect
                   x="16"
                   y="14"
@@ -423,6 +423,7 @@
               </g>
 
               <line
+                id="edge-cli-gateway"
                 x1="210"
                 y1="120"
                 x2="210"
@@ -432,7 +433,7 @@
                 marker-end="url(#arrow)"
               />
 
-              <g class="stage-node" data-stage="gateway">
+              <g id="node-gateway" class="stage-node" data-stage="gateway">
                 <rect
                   x="16"
                   y="152"
@@ -455,6 +456,7 @@
               </g>
 
               <line
+                id="edge-gateway-viewer"
                 x1="210"
                 y1="258"
                 x2="210"
@@ -464,7 +466,7 @@
                 marker-end="url(#arrow)"
               />
 
-              <g class="stage-node" data-stage="viewer">
+              <g id="node-viewer" class="stage-node" data-stage="viewer">
                 <rect
                   x="16"
                   y="290"
@@ -487,6 +489,7 @@
               </g>
 
               <line
+                id="edge-viewer-sandbox"
                 x1="210"
                 y1="396"
                 x2="210"
@@ -496,7 +499,7 @@
                 marker-end="url(#arrow)"
               />
 
-              <g class="stage-node" data-stage="sandbox">
+              <g id="node-sandbox" class="stage-node" data-stage="sandbox">
                 <rect
                   x="16"
                   y="428"

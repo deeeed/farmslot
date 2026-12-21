@@ -1,0 +1,974 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Interactive Explanation — Reliable Delivery and Reconnect Flow</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f6f8fb;
+        --surface: #ffffff;
+        --surface-alt: #eef2f7;
+        --text: #141b24;
+        --muted: #4b5868;
+        --border: #cfd8e3;
+        --accent: #1558d6;
+        --accent-fg: #ffffff;
+        --accent-soft: #e7f0ff;
+        --good: #116b41;
+        --good-bg: #e6f6ee;
+        --warn: #8a5300;
+        --warn-bg: #fff4df;
+        --focus: #0b57d0;
+        --shadow: 0 1px 2px rgba(20, 27, 36, 0.06);
+      }
+
+      @media (prefers-color-scheme: dark) {
+        :root:not([data-theme='light']) {
+          --bg: #0d1219;
+          --surface: #151c27;
+          --surface-alt: #1c2533;
+          --text: #edf2f8;
+          --muted: #a6b4c6;
+          --border: #2e3b4e;
+          --accent: #7cb1ff;
+          --accent-fg: #0b1320;
+          --accent-soft: #1a2d4a;
+          --good: #6be0a6;
+          --good-bg: #113425;
+          --warn: #f8c667;
+          --warn-bg: #3b2a0e;
+          --focus: #8cc0ff;
+          --shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+        }
+      }
+
+      :root[data-theme='dark'] {
+        --bg: #0d1219;
+        --surface: #151c27;
+        --surface-alt: #1c2533;
+        --text: #edf2f8;
+        --muted: #a6b4c6;
+        --border: #2e3b4e;
+        --accent: #7cb1ff;
+        --accent-fg: #0b1320;
+        --accent-soft: #1a2d4a;
+        --good: #6be0a6;
+        --good-bg: #113425;
+        --warn: #f8c667;
+        --warn-bg: #3b2a0e;
+        --focus: #8cc0ff;
+        --shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html {
+        font-family:
+          -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+        line-height: 1.55;
+        background: var(--bg);
+        color: var(--text);
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: var(--bg);
+        color: var(--text);
+      }
+
+      .skip-link {
+        position: absolute;
+        left: 12px;
+        top: -64px;
+        z-index: 10;
+        padding: 8px 12px;
+        border-radius: 8px;
+        background: var(--accent);
+        color: var(--accent-fg);
+        font-weight: 600;
+        text-decoration: none;
+      }
+
+      .skip-link:focus {
+        top: 12px;
+      }
+
+      :focus-visible {
+        outline: 2px solid var(--focus);
+        outline-offset: 2px;
+      }
+
+      .page {
+        width: 100%;
+        max-width: 1120px;
+        margin: 0 auto;
+        padding: 20px 16px 40px;
+      }
+
+      header.hero {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        padding: 20px;
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        background: var(--surface);
+        box-shadow: var(--shadow);
+      }
+
+      .hero-top {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+
+      .eyebrow {
+        display: inline-block;
+        padding: 3px 10px;
+        border-radius: 999px;
+        background: var(--accent-soft);
+        color: var(--accent);
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.03em;
+        text-transform: uppercase;
+      }
+
+      .theme-btn {
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 7px 12px;
+        background: var(--surface-alt);
+        color: var(--text);
+        font: inherit;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+
+      .theme-btn:hover {
+        border-color: var(--accent);
+      }
+
+      h1 {
+        margin: 0;
+        font-size: clamp(1.35rem, 2.4vw, 1.9rem);
+        line-height: 1.25;
+      }
+
+      .lead {
+        margin: 0;
+        color: var(--muted);
+        max-width: 74ch;
+      }
+
+      nav.jump-nav {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+
+      nav.jump-nav a {
+        padding: 5px 10px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--surface-alt);
+        color: var(--text);
+        font-size: 13px;
+        font-weight: 500;
+        text-decoration: none;
+      }
+
+      nav.jump-nav a:hover {
+        border-color: var(--accent);
+        color: var(--accent);
+      }
+
+      main {
+        display: flex;
+        flex-direction: column;
+        gap: 20px;
+        margin-top: 20px;
+      }
+
+      section.panel {
+        padding: 20px;
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        background: var(--surface);
+        box-shadow: var(--shadow);
+        min-width: 0;
+      }
+
+      h2 {
+        margin: 0 0 12px;
+        font-size: 1.2rem;
+        line-height: 1.3;
+      }
+
+      h3 {
+        margin: 0 0 6px;
+        font-size: 1rem;
+      }
+
+      p {
+        margin: 0 0 10px;
+      }
+
+      p:last-child {
+        margin-bottom: 0;
+      }
+
+      .muted {
+        color: var(--muted);
+      }
+
+      .explain-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+        gap: 16px;
+        align-items: start;
+      }
+
+      .diagram-shell {
+        width: 100%;
+        padding: 12px;
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        background: var(--surface-alt);
+        min-width: 0;
+      }
+
+      .diagram-svg {
+        display: block;
+        width: 100%;
+        max-width: 460px;
+        height: auto;
+        margin: 0 auto;
+      }
+
+      .svg-target {
+        cursor: pointer;
+      }
+
+      .svg-target:focus-visible {
+        outline: 2px solid var(--focus);
+        outline-offset: 2px;
+      }
+
+      .svg-node rect {
+        transition: stroke-width 120ms ease;
+      }
+
+      .svg-node.is-selected rect {
+        stroke: var(--accent);
+        stroke-width: 3;
+      }
+
+      .svg-edge .edge-hit {
+        stroke: transparent;
+        stroke-width: 26;
+        fill: none;
+      }
+
+      .svg-edge .edge-stroke {
+        stroke: var(--muted);
+        stroke-width: 2.5;
+        fill: none;
+        transition: stroke 120ms ease;
+      }
+
+      .svg-edge .edge-pill {
+        fill: var(--surface);
+        stroke: var(--border);
+        stroke-width: 1.5;
+      }
+
+      .svg-edge .edge-label {
+        fill: var(--text);
+      }
+
+      .svg-edge.is-selected .edge-stroke {
+        stroke: var(--accent);
+        stroke-width: 3.5;
+      }
+
+      .svg-edge.is-selected .edge-pill {
+        fill: var(--accent-soft);
+        stroke: var(--accent);
+        stroke-width: 2;
+      }
+
+      .svg-edge.is-selected .edge-label {
+        fill: var(--accent);
+      }
+
+      .inspector-card {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        padding: 16px;
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        background: var(--surface-alt);
+        min-width: 0;
+      }
+
+      .target-chip {
+        display: inline-block;
+        align-self: flex-start;
+        padding: 2px 9px;
+        border-radius: 999px;
+        background: var(--accent-soft);
+        color: var(--accent);
+        font-size: 12px;
+        font-weight: 700;
+      }
+
+      .prompt-box {
+        padding: 12px;
+        border-left: 3px solid var(--accent);
+        border-radius: 8px;
+        background: var(--surface);
+      }
+
+      .quick-picks {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+
+      .pick-btn {
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 6px 10px;
+        background: var(--surface);
+        color: var(--text);
+        font: inherit;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+
+      .pick-btn[aria-pressed='true'] {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: var(--accent-fg);
+      }
+
+      .intent-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+        gap: 12px;
+      }
+
+      .intent-card {
+        min-width: 0;
+        padding: 14px;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        background: var(--surface-alt);
+      }
+
+      .badge {
+        display: inline-block;
+        margin-bottom: 6px;
+        padding: 2px 9px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 700;
+      }
+
+      .badge.ask {
+        background: var(--accent-soft);
+        color: var(--accent);
+      }
+
+      .badge.change {
+        background: var(--warn-bg);
+        color: var(--warn);
+      }
+
+      .badge.explore {
+        background: var(--good-bg);
+        color: var(--good);
+      }
+
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 0.88em;
+        padding: 1px 5px;
+        border-radius: 5px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        overflow-wrap: anywhere;
+        word-break: break-word;
+      }
+
+      .table-scroll {
+        width: 100%;
+        max-width: 100%;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+      }
+
+      table {
+        width: 100%;
+        min-width: 640px;
+        border-collapse: collapse;
+        font-size: 14px;
+      }
+
+      th,
+      td {
+        padding: 10px 12px;
+        text-align: left;
+        vertical-align: top;
+        border-bottom: 1px solid var(--border);
+      }
+
+      thead th {
+        background: var(--surface-alt);
+        font-weight: 700;
+        white-space: nowrap;
+      }
+
+      tbody tr:last-child th,
+      tbody tr:last-child td {
+        border-bottom: 0;
+      }
+
+      footer {
+        margin-top: 24px;
+        font-size: 13px;
+        color: var(--muted);
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 8px;
+      }
+    </style>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to main content</a>
+    <div class="page">
+      <header class="hero" id="explanation-header">
+        <div class="hero-top">
+          <span class="eyebrow">Interactive Explanation · Delivery &amp; Reconnect</span>
+          <button
+            id="theme-toggle"
+            class="theme-btn"
+            type="button"
+            aria-pressed="false"
+            aria-label="Switch to dark theme"
+          >
+            Switch to dark theme
+          </button>
+        </div>
+        <h1>How Command Delivery Survives a Disconnect</h1>
+        <p class="lead">
+          Illustrative walkthrough of an idempotent delivery pipeline. Tap any node or arrow
+          directly in the diagram — or press Tab and Enter — to inspect its contract, failure
+          handling, and stable target ID for a follow-up question.
+        </p>
+        <nav class="jump-nav" aria-label="Page sections">
+          <a href="#interactive-flow">Interactive Diagram</a>
+          <a href="#feedback-intents">Feedback Intents</a>
+          <a href="#failure-matrix">Disconnect Matrix</a>
+        </nav>
+      </header>
+
+      <main id="main">
+        <section class="panel" id="interactive-flow" aria-labelledby="heading-flow">
+          <h2 id="heading-flow">Interactive Flow Diagram</h2>
+          <p class="muted">
+            Every node (<code>#node-*</code>) and arrow (<code>#edge-*</code>) is directly tappable.
+            Try tapping the <strong>WebSocket Send</strong> arrow
+            (<code>#edge-client-gateway</code>) to see what happens if it disconnects mid-flight.
+          </p>
+
+          <div class="explain-grid">
+            <div class="diagram-shell">
+              <svg
+                class="diagram-svg"
+                viewBox="0 0 420 564"
+                role="group"
+                aria-labelledby="explain-svg-title explain-svg-desc"
+              >
+                <title id="explain-svg-title">
+                  Interactive command delivery and disconnect retry flow
+                </title>
+                <desc id="explain-svg-desc">
+                  Vertical three-node, three-edge interactive diagram connecting Client Draft
+                  (#node-client), Gateway Dedupe Router (#node-gateway), and Target Session
+                  (#node-session) via tappable arrows (#edge-client-gateway, #edge-gateway-session,
+                  and #edge-session-receipt) with stable IDs for follow-up questions.
+                </desc>
+                <defs>
+                  <marker
+                    id="flow-arrow"
+                    viewBox="0 0 10 10"
+                    refX="8"
+                    refY="5"
+                    markerWidth="7"
+                    markerHeight="7"
+                    orient="auto-start-reverse"
+                  >
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--accent)" />
+                  </marker>
+                </defs>
+
+                <g
+                  id="node-client"
+                  class="svg-target svg-node"
+                  data-target="node-client"
+                  role="button"
+                  tabindex="0"
+                  aria-pressed="false"
+                  aria-label="Node 1: Client Draft and Command ID"
+                >
+                  <rect
+                    x="18"
+                    y="16"
+                    width="384"
+                    height="92"
+                    rx="12"
+                    fill="var(--surface)"
+                    stroke="var(--border)"
+                    stroke-width="1.5"
+                  />
+                  <text x="36" y="44" fill="var(--accent)" font-size="16" font-weight="700">
+                    #node-client · CLIENT
+                  </text>
+                  <text x="36" y="70" fill="var(--text)" font-size="20" font-weight="700">
+                    Generate commandId
+                  </text>
+                  <text x="36" y="94" fill="var(--muted)" font-size="16">
+                    Kept local until receipt arrives
+                  </text>
+                </g>
+
+                <g
+                  id="edge-client-gateway"
+                  class="svg-target svg-edge is-selected"
+                  data-target="edge-client-gateway"
+                  role="button"
+                  tabindex="0"
+                  aria-pressed="true"
+                  aria-label="Arrow #edge-client-gateway: Client to Gateway WebSocket send (What happens if this disconnects?)"
+                >
+                  <path class="edge-hit" d="M 210 110 L 210 198" />
+                  <path class="edge-stroke" d="M 210 110 L 210 194" marker-end="url(#flow-arrow)" />
+                  <rect class="edge-pill" x="56" y="132" width="308" height="38" rx="19" />
+                  <text
+                    class="edge-label"
+                    x="210"
+                    y="157"
+                    text-anchor="middle"
+                    font-size="16"
+                    font-weight="700"
+                  >
+                    Tap: WebSocket Send
+                  </text>
+                </g>
+
+                <g
+                  id="node-gateway"
+                  class="svg-target svg-node"
+                  data-target="node-gateway"
+                  role="button"
+                  tabindex="0"
+                  aria-pressed="false"
+                  aria-label="Node 2: Gateway Idempotency Ledger"
+                >
+                  <rect
+                    x="18"
+                    y="200"
+                    width="384"
+                    height="92"
+                    rx="12"
+                    fill="var(--surface)"
+                    stroke="var(--border)"
+                    stroke-width="1.5"
+                  />
+                  <text x="36" y="228" fill="var(--accent)" font-size="16" font-weight="700">
+                    #node-gateway · GATEWAY
+                  </text>
+                  <text x="36" y="254" fill="var(--text)" font-size="20" font-weight="700">
+                    Dedupe by commandId
+                  </text>
+                  <text x="36" y="278" fill="var(--muted)" font-size="16">
+                    Replays receipt on duplicate retry
+                  </text>
+                </g>
+
+                <g
+                  id="edge-gateway-session"
+                  class="svg-target svg-edge"
+                  data-target="edge-gateway-session"
+                  role="button"
+                  tabindex="0"
+                  aria-pressed="false"
+                  aria-label="Arrow #edge-gateway-session: Gateway to Target Session queue delivery"
+                >
+                  <path class="edge-hit" d="M 210 294 L 210 382" />
+                  <path class="edge-stroke" d="M 210 294 L 210 378" marker-end="url(#flow-arrow)" />
+                  <rect class="edge-pill" x="56" y="316" width="308" height="38" rx="19" />
+                  <text
+                    class="edge-label"
+                    x="210"
+                    y="341"
+                    text-anchor="middle"
+                    font-size="16"
+                    font-weight="700"
+                  >
+                    Tap: Queue Dispatch
+                  </text>
+                </g>
+
+                <g
+                  id="node-session"
+                  class="svg-target svg-node"
+                  data-target="node-session"
+                  role="button"
+                  tabindex="0"
+                  aria-pressed="false"
+                  aria-label="Node 3: Target Session Inbox"
+                >
+                  <rect
+                    x="18"
+                    y="384"
+                    width="384"
+                    height="92"
+                    rx="12"
+                    fill="var(--surface)"
+                    stroke="var(--border)"
+                    stroke-width="1.5"
+                  />
+                  <text x="36" y="412" fill="var(--good)" font-size="16" font-weight="700">
+                    #node-session · SESSION
+                  </text>
+                  <text x="36" y="438" fill="var(--text)" font-size="20" font-weight="700">
+                    Append &amp; Emit Receipt
+                  </text>
+                  <text x="36" y="462" fill="var(--muted)" font-size="16">
+                    Confirms delivery to client draft
+                  </text>
+                </g>
+
+                <g
+                  id="edge-session-receipt"
+                  class="svg-target svg-edge"
+                  data-target="edge-session-receipt"
+                  role="button"
+                  tabindex="0"
+                  aria-pressed="false"
+                  aria-label="Arrow #edge-session-receipt: Receipt acknowledgement back to client"
+                >
+                  <path class="edge-hit" d="M 210 478 L 210 548" />
+                  <path class="edge-stroke" d="M 210 478 L 210 544" marker-end="url(#flow-arrow)" />
+                  <rect class="edge-pill" x="56" y="492" width="308" height="38" rx="19" />
+                  <text
+                    class="edge-label"
+                    x="210"
+                    y="517"
+                    text-anchor="middle"
+                    font-size="16"
+                    font-weight="700"
+                  >
+                    Tap: Receipt Ack
+                  </text>
+                </g>
+              </svg>
+            </div>
+
+            <div class="inspector-card" id="detail-inspector" aria-live="polite">
+              <span class="target-chip" id="selected-id">#edge-client-gateway</span>
+              <h3 id="selected-title">Arrow: WebSocket Send (Client → Gateway)</h3>
+              <p id="selected-explanation">
+                Sends the annotated note bundle with a client-generated <code>commandId</code>.
+                Until a receipt returns, the draft remains marked unconfirmed instead of sent.
+              </p>
+              <div class="prompt-box">
+                <p><strong>What happens if this disconnects?</strong></p>
+                <p id="selected-disconnect" class="muted">
+                  The draft stays pending locally. When the socket reconnects, retrying sends the
+                  exact same <code>commandId</code> so the gateway delivers once or replays the
+                  prior receipt without duplicating the message.
+                </p>
+              </div>
+              <p class="muted">
+                Example module:
+                <code id="selected-path">src/client/draft-retry-queue.ts</code>
+              </p>
+              <div class="quick-picks" role="group" aria-label="Quick select diagram target">
+                <button
+                  class="pick-btn"
+                  type="button"
+                  data-target="edge-client-gateway"
+                  aria-pressed="true"
+                >
+                  #edge-client-gateway
+                </button>
+                <button
+                  class="pick-btn"
+                  type="button"
+                  data-target="edge-gateway-session"
+                  aria-pressed="false"
+                >
+                  #edge-gateway-session
+                </button>
+                <button
+                  class="pick-btn"
+                  type="button"
+                  data-target="edge-session-receipt"
+                  aria-pressed="false"
+                >
+                  #edge-session-receipt
+                </button>
+                <button
+                  class="pick-btn"
+                  type="button"
+                  data-target="node-gateway"
+                  aria-pressed="false"
+                >
+                  #node-gateway
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel" id="feedback-intents" aria-labelledby="heading-intents">
+          <h2 id="heading-intents">Three Feedback Intents</h2>
+          <p class="muted">
+            When pointing at any node, arrow, or passage, choose the intent that matches what you
+            want next:
+          </p>
+          <div class="intent-grid">
+            <article class="intent-card" id="intent-ask">
+              <span class="badge ask">Ask</span>
+              <h3>Answer in Chat, leave Drop unchanged</h3>
+              <p class="muted">
+                Example:
+                <em>"On <code>#edge-client-gateway</code>, how long is the retry window?"</em>
+                — replies directly in Chat without republishing the slug.
+              </p>
+            </article>
+            <article class="intent-card" id="intent-change">
+              <span class="badge change">Change</span>
+              <h3>Revise and republish same slug</h3>
+              <p class="muted">
+                Example:
+                <em>"Rename <code>#node-session</code> to Worker Queue and add a 15s timeout."</em>
+                — updates the HTML and pushes back to the same <code>--slug</code>.
+              </p>
+            </article>
+            <article class="intent-card" id="intent-explore">
+              <span class="badge explore">Explore</span>
+              <h3>Expand the selected detail</h3>
+              <p class="muted">
+                Example:
+                <em>"Explore <code>#edge-gateway-session</code> disconnect edge cases."</em>
+                — adds a deeper failure-state breakdown for that target without losing context.
+              </p>
+            </article>
+          </div>
+        </section>
+
+        <section class="panel" id="failure-matrix" aria-labelledby="heading-failures">
+          <h2 id="heading-failures">Disconnect &amp; Retry Summary</h2>
+          <div
+            class="table-scroll"
+            id="failure-matrix-scroll"
+            role="region"
+            aria-label="Disconnect and retry behavior by diagram target"
+            tabindex="0"
+          >
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Target ID</th>
+                  <th scope="col">Failure Mode</th>
+                  <th scope="col">Guarantee</th>
+                  <th scope="col">Source Reference</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row"><code>#edge-client-gateway</code></th>
+                  <td>Socket drops before server ack</td>
+                  <td>Client retries with same <code>commandId</code></td>
+                  <td><code>src/client/draft-retry-queue.ts</code></td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>#edge-gateway-session</code></th>
+                  <td>Target session temporarily busy</td>
+                  <td>Queued in order; no silent drop</td>
+                  <td><code>src/gateway/command-idempotency-ledger.ts</code></td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>#edge-session-receipt</code></th>
+                  <td>Receipt lost after session write</td>
+                  <td>Gateway replays stored receipt on retry</td>
+                  <td><code>src/session/inbox-receipt-writer.ts</code></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </main>
+
+      <footer>
+        <span>Slug: <code>delivery-reconnect-explanation</code></span>
+        <span>Share via <code>viewUrl</code> · Tap any node or arrow to ask a follow-up</span>
+      </footer>
+    </div>
+
+    <script>
+      (function () {
+        const root = document.documentElement;
+        const themeBtn = document.getElementById('theme-toggle');
+        const media = window.matchMedia('(prefers-color-scheme: dark)');
+
+        function currentTheme() {
+          const explicit = root.getAttribute('data-theme');
+          if (explicit === 'dark' || explicit === 'light') return explicit;
+          return media.matches ? 'dark' : 'light';
+        }
+
+        function syncThemeButton() {
+          if (!themeBtn) return;
+          const isDark = currentTheme() === 'dark';
+          themeBtn.setAttribute('aria-pressed', String(isDark));
+          themeBtn.textContent = isDark ? 'Switch to light theme' : 'Switch to dark theme';
+          themeBtn.setAttribute(
+            'aria-label',
+            isDark ? 'Switch to light theme' : 'Switch to dark theme',
+          );
+        }
+
+        if (themeBtn) {
+          themeBtn.addEventListener('click', function () {
+            const next = currentTheme() === 'dark' ? 'light' : 'dark';
+            root.setAttribute('data-theme', next);
+            syncThemeButton();
+          });
+        }
+        if (typeof media.addEventListener === 'function') {
+          media.addEventListener('change', syncThemeButton);
+        }
+        syncThemeButton();
+
+        const targets = {
+          'node-client': {
+            title: 'Node: Client Draft & Command ID',
+            explanation:
+              'Assigns one retry commandId per outbound send attempt and keeps the draft editable until a delivery receipt arrives.',
+            disconnect:
+              'While the page stays open across a disconnect, the pending draft keeps its retry commandId without falsely marking notes as sent.',
+            path: 'src/client/draft-retry-queue.ts',
+          },
+          'edge-client-gateway': {
+            title: 'Arrow: WebSocket Send (Client → Gateway)',
+            explanation:
+              'Sends the annotated note bundle with a client-generated commandId. Until a receipt returns, the draft remains marked unconfirmed instead of sent.',
+            disconnect:
+              'The draft stays pending locally. When the socket reconnects, retrying sends the exact same commandId so the gateway delivers once or replays the prior receipt without duplicating the message.',
+            path: 'src/client/draft-retry-queue.ts',
+          },
+          'node-gateway': {
+            title: 'Node: Gateway Dedupe Ledger',
+            explanation:
+              'Records every accepted commandId alongside its delivery receipt before acknowledging the sender.',
+            disconnect:
+              'If the sender reconnects and submits the same commandId, the gateway returns the recorded receipt instead of queueing a second copy.',
+            path: 'src/gateway/command-idempotency-ledger.ts',
+          },
+          'edge-gateway-session': {
+            title: 'Arrow: Queue Dispatch (Gateway → Session)',
+            explanation:
+              'Enqueues the formatted note payload onto the selected session inbox so running turns are never interrupted mid-stream.',
+            disconnect:
+              'If the worker session reconnects after a pause, queued entries stay ordered and drain on the next turn boundary.',
+            path: 'src/gateway/command-idempotency-ledger.ts',
+          },
+          'node-session': {
+            title: 'Node: Target Session Inbox',
+            explanation:
+              'Appends the note payload once, emits a durable receipt, and exposes the referenced #node-* or #edge-* target to the agent.',
+            disconnect:
+              'Once appended, the receipt is immutable; retries cannot re-trigger the same edit or follow-up.',
+            path: 'src/session/inbox-receipt-writer.ts',
+          },
+          'edge-session-receipt': {
+            title: 'Arrow: Receipt Acknowledgement (Session → Client)',
+            explanation:
+              'Returns the confirmed delivery receipt so the client transitions the draft state from pending to sent.',
+            disconnect:
+              'If the ack frame drops in flight, the client retries with the same commandId and receives the cached receipt cleanly.',
+            path: 'src/session/inbox-receipt-writer.ts',
+          },
+        };
+
+        const svgTargets = Array.from(document.querySelectorAll('.svg-target'));
+        const pickButtons = Array.from(document.querySelectorAll('.pick-btn'));
+        const idEl = document.getElementById('selected-id');
+        const titleEl = document.getElementById('selected-title');
+        const explainEl = document.getElementById('selected-explanation');
+        const disconnectEl = document.getElementById('selected-disconnect');
+        const pathEl = document.getElementById('selected-path');
+
+        function selectTarget(key) {
+          const info = targets[key] || targets['edge-client-gateway'];
+          const resolvedKey = targets[key] ? key : 'edge-client-gateway';
+          if (idEl) idEl.textContent = '#' + resolvedKey;
+          if (titleEl) titleEl.textContent = info.title;
+          if (explainEl) explainEl.textContent = info.explanation;
+          if (disconnectEl) disconnectEl.textContent = info.disconnect;
+          if (pathEl) pathEl.textContent = info.path;
+
+          for (const el of svgTargets) {
+            const active = el.getAttribute('data-target') === resolvedKey;
+            el.classList.toggle('is-selected', active);
+            el.setAttribute('aria-pressed', String(active));
+          }
+          for (const btn of pickButtons) {
+            btn.setAttribute(
+              'aria-pressed',
+              String(btn.getAttribute('data-target') === resolvedKey),
+            );
+          }
+        }
+
+        for (const el of svgTargets) {
+          el.addEventListener('click', function () {
+            selectTarget(el.getAttribute('data-target') || 'edge-client-gateway');
+          });
+          el.addEventListener('keydown', function (event) {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault();
+              selectTarget(el.getAttribute('data-target') || 'edge-client-gateway');
+            }
+          });
+        }
+        for (const btn of pickButtons) {
+          btn.addEventListener('click', function () {
+            selectTarget(btn.getAttribute('data-target') || 'edge-client-gateway');
+          });
+        }
+      })();
+    </script>
+  </body>
+</html>
