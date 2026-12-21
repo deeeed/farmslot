@@ -1,1 +1,1 @@
-- `farmslot paths migrate` starts faster: it no longer loads the whole protocol and recipe harness modules, only the run status list it checks, and the harness quoting only for a review workspace snapshot that needs it.
+- The `paths migrate` modules import only the run status list from `@farmslot/protocol` and load the recipe harness quoting only for a review workspace snapshot that needs it, so a process that loads them alone starts in about 1 s instead of 4 s. This keeps the migration crash-resume tests within their time budget on CI.

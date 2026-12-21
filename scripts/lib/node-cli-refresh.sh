@@ -496,14 +496,23 @@ if (existsSync(poolDir)) {
 WORKER_HOME
   )
   if [[ "$FARM_LAYOUT" == 2 ]]; then WORKER_FARMSLOT_HOME="$TARGET_HOME"; fi
+  # The command that redeploys this node to another gateway host, as the caller ran it.
+  REDEPLOY_PREFIX=""
+  if [[ -n "${CALLER_GATEWAY_PORT:-}" ]]; then REDEPLOY_PREFIX="GATEWAY_PORT=$(printf '%q' "$CALLER_GATEWAY_PORT") "; fi
+  REDEPLOY_FLAGS=""
+  if [[ "$FARM_LAYOUT" == 2 ]]; then
+    REDEPLOY_FLAGS=$(printf ' --home %q' "$TARGET_HOME")
+  elif [[ "$INSTANCE" != prod ]]; then
+    REDEPLOY_FLAGS=" --instance $INSTANCE"
+  fi
   WORKER_CLI_HEALTH_FILE=""
   if [[ "$INSTANCE" == dev ]]; then
     WORKER_CLI_HEALTH_FILE="$TARGET_HOME/node-worker-cli-health.json"
   fi
-  if ! run "bash -s $(printf '%q ' "$CLI_ENTRY" "$NODE_GATEWAY_URL" "$WORKER_ENV_PREFIX" "$TMUX_BIN_LOOKUP" "${CLI_VERIFY_TIMEOUT_SECONDS:-120}" "$INSTANCE" "$WORKER_FARMSLOT_HOME" "$NODE_PATH" "$MACHINE" "$WORKER_CLI_HEALTH_FILE" "$CLI_AGENT_ENTRY")" << 'VERIFY'
+  if ! run "bash -s $(printf '%q ' "$CLI_ENTRY" "$NODE_GATEWAY_URL" "$WORKER_ENV_PREFIX" "$TMUX_BIN_LOOKUP" "${CLI_VERIFY_TIMEOUT_SECONDS:-120}" "$INSTANCE" "$WORKER_FARMSLOT_HOME" "$NODE_PATH" "$MACHINE" "$WORKER_CLI_HEALTH_FILE" "$CLI_AGENT_ENTRY" "$REDEPLOY_PREFIX" "$REDEPLOY_FLAGS")" << 'VERIFY'
 set -uo pipefail
 entry=$1 gw_url=$2 prefix=$3 tmux_lookup=$4 timeout=$5 instance=$6 worker_home=$7
-node=$8 machine=$9 health_file=${10} agent_entry=${11}
+node=$8 machine=$9 health_file=${10} agent_entry=${11} redeploy_prefix=${12:-} redeploy_flags=${13:-}
 failure_reason=""
 tmux_with_timeout() {
   "$node" - "$TMUX_BIN" "$timeout" "$@" << 'TMUX_TIMEOUT'
@@ -568,8 +577,9 @@ trap finish EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 cat > "$work/probe.sh" << 'PROBE'
-entry=$1 instance=$2 agent_entry=$3 machine=$4
-unset FARMSLOT_NODE_TOKEN FARMSLOT_GATEWAY_TOKEN FARMSLOT_GATEWAY_PASSWORD
+entry=$1 instance=$2 agent_entry=$3 machine=$4 redeploy_prefix=$5 redeploy_flags=$6
+# GW_URL alone selects the gateway, as for a tmux worker: FARMSLOT_URL would take precedence.
+unset FARMSLOT_NODE_TOKEN FARMSLOT_GATEWAY_TOKEN FARMSLOT_GATEWAY_PASSWORD FARMSLOT_URL
 cd "$HOME" || exit 1
 resolved=$(command -v farmslot) || {
   echo "[deploy] ERROR: no farmslot on the worker PATH, though the worker prefix puts $HOME/.local/bin first" >&2
@@ -617,65 +627,77 @@ echo "  farmslot $version"
 echo "  farmslot profile home: ${FARMSLOT_HOME:-$HOME/.farmslot}"
 # A stopped gateway is classified below, so this check does not wait out a reload.
 if ! FARMSLOT_GATEWAY_RECONNECT_MS=0 farmslot rpc gateway.status < /dev/null > /dev/null; then
+  profile_home="${FARMSLOT_HOME:-$HOME/.farmslot}"
+  profile_fix() {
+    printf '    FARMSLOT_HOME=%q farmslot gateway add <name> %q && FARMSLOT_HOME=%q farmslot login <name>\n' "$profile_home" "$GW_URL" "$profile_home" >&2
+  }
+  # Workers take the stored profile whose URL is exactly GW_URL. Classify the stored
+  # profiles (names and URLs, never secrets): "exact <name>" for that profile, else
+  # "alias <name> <host>" for each logged-in one on the same scheme, port and path under
+  # another host name (macpro.local vs a MagicDNS name), which may be the same gateway.
+  profiles=$(farmslot --json gateway list < /dev/null 2> /dev/null | GW_URL="$GW_URL" node -e '
+    let input = "";
+    process.stdin.on("data", (chunk) => (input += chunk));
+    process.stdin.on("end", () => {
+      let parsed;
+      try { parsed = JSON.parse(input); } catch { return; }
+      const place = (u) =>
+        `${u.protocol}${u.port || (u.protocol === "wss:" ? "443" : "80")}${u.pathname.replace(/\/+$/u, "")}${u.search}`;
+      const target = new URL(process.env.GW_URL);
+      const listed = ((parsed.data ?? parsed).gateways ?? []).filter((p) => URL.canParse(p.url));
+      const exact = listed.find((p) => { const u = new URL(p.url); return u.hostname === target.hostname && place(u) === place(target); });
+      if (exact) return console.log(`exact\t${exact.name}`);
+      for (const p of listed) {
+        const u = new URL(p.url);
+        if (p.loggedIn && u.hostname !== target.hostname && place(u) === place(target)) console.log(`alias\t${p.name}\t${u.hostname}`);
+      }
+    });
+  ')
+  exact=""
+  while IFS=$'\t' read -r kind name alias_host; do
+    if [ "$kind" = exact ]; then exact=$name; continue; fi
+    [ "$kind" = alias ] || continue
+    # The alias answers with its own credential at its own host; GW_URL still has no profile.
+    FARMSLOT_GATEWAY_RECONNECT_MS=0 farmslot --gateway "$name" rpc gateway.status < /dev/null > /dev/null 2>&1 || continue
+    echo "[deploy] ERROR: farmslot rpc gateway.status failed against $GW_URL, which no stored profile names" >&2
+    echo "  profile '$name' answers gateway.status on the same port at host $alias_host" >&2
+    echo "  fix: if it is the same gateway, redeploy the node to dial that host:" >&2
+    printf '    %sbash scripts/deploy-node.sh %q %q%s\n' "$redeploy_prefix" "$machine" "$alias_host" "$redeploy_flags" >&2
+    echo "  or store a profile for $GW_URL:" >&2
+    profile_fix
+    exit 1
+  done <<< "$profiles"
   # Nothing listening on the gateway's port (the instance's gateway is down) is
   # not a CLI fault: the checks above passed, so warn and let the deploy finish.
   # Node runs the CLI, so it is on this PATH; GW_URL always carries the port
   # (NODE_GATEWAY_URL); exit 2 means no TCP connection.
-  node -e '
-    const url = new URL(process.argv[1]);
+  GW_URL="$GW_URL" node -e '
+    const url = new URL(process.env.GW_URL);
     const socket = require("node:net").connect({ host: url.hostname, port: Number(url.port) });
     const unreachable = () => process.exit(2);
     socket.setTimeout(5000, unreachable);
     socket.on("error", unreachable);
     socket.on("connect", () => process.exit(0));
-  ' "$GW_URL" < /dev/null
+  ' < /dev/null
   connect_status=$?
   if [ "$connect_status" = 2 ]; then
     echo "[deploy] WARNING: $instance gateway unreachable at $GW_URL; CLI installed and verified; rerun the deploy to verify when it is up"
     exit 0
   fi
   echo "[deploy] ERROR: farmslot rpc gateway.status failed against $GW_URL" >&2
-  profile_home="${FARMSLOT_HOME:-$HOME/.farmslot}"
-  # Workers take the profile whose URL is exactly GW_URL. A logged-in profile on the same
-  # port under another host name (macpro.local vs a MagicDNS name) is likely the same
-  # gateway: check it answers with its own credential, then name both exact fixes.
-  # Nothing here passes: the worker's own GW_URL still has no profile.
-  aliases=$(farmslot --json gateway list < /dev/null 2> /dev/null | node -e '
-    let input = "";
-    process.stdin.on("data", (chunk) => (input += chunk));
-    process.stdin.on("end", () => {
-      let parsed;
-      try { parsed = JSON.parse(input); } catch { return; }
-      const target = new URL(process.argv[1]);
-      const place = (u) => `${u.protocol}${u.port}${u.pathname.replace(/\/+$/u, "")}${u.search}`;
-      for (const profile of (parsed.data ?? parsed).gateways ?? []) {
-        if (!profile.loggedIn || !URL.canParse(profile.url)) continue;
-        const url = new URL(profile.url);
-        if (url.hostname !== target.hostname && place(url) === place(target))
-          console.log(`${profile.name}\t${url.hostname}`);
-      }
-    });
-  ' "$GW_URL")
-  while IFS=$'\t' read -r alias_name alias_host; do
-    [ -n "$alias_name" ] || continue
-    FARMSLOT_GATEWAY_RECONNECT_MS=0 farmslot --gateway "$alias_name" rpc gateway.status < /dev/null > /dev/null 2>&1 || continue
-    echo "  profile '$alias_name' answers gateway.status on the same port at host $alias_host, but workers get GW_URL=$GW_URL, which no profile names" >&2
-    echo "  fix: if it is the same gateway, redeploy the node to dial that host:" >&2
-    instance_flag=""
-    if [ "$instance" = dev ]; then instance_flag=" --instance dev"; fi
-    printf '    bash scripts/deploy-node.sh %q %q%s\n' "$machine" "$alias_host" "$instance_flag" >&2
-    echo "  or store a profile for $GW_URL:" >&2
-    printf '    FARMSLOT_HOME=%q farmslot gateway add <name> %q && FARMSLOT_HOME=%q farmslot login <name>\n' "$profile_home" "$GW_URL" "$profile_home" >&2
+  if [ -n "$exact" ]; then
+    echo "  fix: profile '$exact' stores that URL but its credential failed; log in again:" >&2
+    printf '    FARMSLOT_HOME=%q farmslot login %q\n' "$profile_home" "$exact" >&2
     exit 1
-  done <<< "$aliases"
+  fi
   echo "  fix: store a service gateway profile for that URL in $profile_home/gateways.json:" >&2
-  printf '    FARMSLOT_HOME=%q farmslot gateway add <name> %q && FARMSLOT_HOME=%q farmslot login <name>\n' "$profile_home" "$GW_URL" "$profile_home" >&2
+  profile_fix
   exit 1
 fi
 echo "  farmslot rpc gateway.status ok ($GW_URL)"
 PROBE
 if [ -n "$worker_home" ]; then prefix="$prefix; export FARMSLOT_HOME=$(printf '%q' "$worker_home")"; fi
-probe="$prefix && export GW_URL=$(printf '%q' "$gw_url") && bash $(printf '%q' "$work/probe.sh") $(printf '%q ' "$entry" "$instance" "$agent_entry" "$machine")"
+probe="$prefix && export GW_URL=$(printf '%q' "$gw_url") && bash $(printf '%q' "$work/probe.sh") $(printf '%q ' "$entry" "$instance" "$agent_entry" "$machine" "$redeploy_prefix" "$redeploy_flags")"
 launch="exec bash -lc $(printf '%q' "$probe > $(printf '%q' "$work/out") 2>&1; echo \$? > $(printf '%q' "$work/status")")"
 eval "$tmux_lookup"
 list_status=1

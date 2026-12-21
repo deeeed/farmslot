@@ -1,11 +1,12 @@
-# Sourced by deploy-node.sh, never run on its own. The gateway host an installed node
+# Sourced by deploy-node.sh, never run on its own. The gateway URL an installed node
 # already dials, so an update without [gateway-ip] keeps it: a node set up with a
 # Tailscale MagicDNS name keeps that name instead of becoming <deploying-host>.local,
 # which no worker gateway profile matches. Needs the deploy's `run`, REMOTE_OS,
 # REMOTE_HOME, PLIST_NAME, UNIT_NAME and GATEWAY_PORT.
+source "$(dirname "${BASH_SOURCE[0]}")/systemd-unit-env.sh"
 
 # The GATEWAY_URL the target's existing service definition carries, if any: the
-# launchd plist on macOS, the systemd unit elsewhere (last assignment wins).
+# launchd plist on macOS, the systemd unit's effective assignment elsewhere.
 service_definition_gateway_url() {
   if [[ "$REMOTE_OS" == Darwin ]]; then
     local plist key
@@ -15,27 +16,33 @@ service_definition_gateway_url() {
       run "/usr/bin/plutil -extract $key raw -o - $plist"
     fi
   else
-    local unit
-    unit=$(printf '%q' "$REMOTE_HOME/.config/systemd/user/${UNIT_NAME}.service")
-    # deploy-node writes Environment=GATEWAY_URL=ws://<host>:<port> unquoted; accept a quoted one too.
-    run "if test -f $unit; then sed -n -e 's/^Environment=GATEWAY_URL=//p' -e 's/^Environment=\"GATEWAY_URL=\\(.*\\)\"\$/\\1/p' $unit | tail -1; fi"
+    systemd_unit_env_value "$REMOTE_HOME/.config/systemd/user/${UNIT_NAME}.service" GATEWAY_URL
   fi
 }
 
-# The host of the installed ws://<host>:<port> gateway URL when <port> is this
-# instance's gateway port; empty when there is none or it has another shape, which
-# then takes the default address. Fails only when the definition cannot be read.
-installed_gateway_host() {
+# The installed gateway URL, unchanged, when it is a plain ws:// or wss:// origin on
+# this instance's gateway port; empty when there is none. Fails, saying why, on one this
+# deploy cannot keep: switching it silently could hand the node's token to another
+# endpoint. The value travels in the environment, never as argv a runtime could parse.
+installed_gateway_url() {
   local url
   url=$(service_definition_gateway_url) || return 1
   [[ -n "$url" ]] || return 0
-  node -e '
-    const [raw, port] = process.argv.slice(1);
-    if (!URL.canParse(raw)) process.exit(0);
+  INSTALLED_GATEWAY_URL="$url" INSTANCE_GATEWAY_PORT="$GATEWAY_PORT" node -e '
+    const raw = process.env.INSTALLED_GATEWAY_URL;
+    const port = process.env.INSTANCE_GATEWAY_PORT;
+    const refuse = (why) => {
+      console.error(`[deploy] ERROR: the installed node service dials a gateway URL this deploy cannot keep: ${why}`);
+      console.error("[deploy] Pass [gateway-ip] to replace it.");
+      process.exit(1);
+    };
+    if (!URL.canParse(raw)) refuse("it is not a URL");
     const url = new URL(raw);
-    const plain = url.protocol === "ws:" && url.port === port && url.pathname === "/" &&
-      !url.search && !url.hash && !url.username && !url.password;
-    if (plain) process.stdout.write(url.hostname);
-    else console.error(`[deploy] the installed node service dials no ws:// gateway on port ${port}; using the default gateway address`);
-  ' "$url" "$GATEWAY_PORT"
+    if (url.protocol !== "ws:" && url.protocol !== "wss:") refuse(`scheme ${url.protocol} is not ws: or wss:`);
+    if (url.username || url.password || url.pathname !== "/" || url.search || url.hash)
+      refuse("it carries credentials, a path, a query or a fragment");
+    const effective = url.port || (url.protocol === "wss:" ? "443" : "80");
+    if (effective !== port) refuse(`${url.protocol}//${url.hostname}:${effective} is not on this instance gateway port ${port}`);
+    process.stdout.write(raw);
+  '
 }
