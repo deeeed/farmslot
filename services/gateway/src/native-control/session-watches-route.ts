@@ -9,7 +9,6 @@ import {
   type NativeSessionWatchListResult,
   normalizeNativeSessionWatchCreate,
   type Principal,
-  runDisplayTitle,
 } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
@@ -19,7 +18,7 @@ import { onPRRawObservation } from '../methods/pr/raw-cache.js';
 import { nativeConversations } from '../resources/native-conversations.js';
 import { routeNativeExecution } from '../runners/native/node.js';
 import { getRun, getRunWithArchived } from '../runs/store.js';
-import { observeRun } from '../runs/store/run-observers.js';
+import { observeRun, runTransition } from '../runs/store/run-observers.js';
 import type { GatewayAuthRuntime } from '../security/auth.js';
 import { ownerAdminAuthority } from '../security/authorization.js';
 import { nativeRouteOwner } from '../security/native-standalone.js';
@@ -64,11 +63,7 @@ function gatewayPorts(runtime: GatewayAuthRuntime): SessionWatchPorts {
     readRun: async (runId) => {
       const run = await getRunWithArchived(runId);
       if (!run) return undefined;
-      return {
-        status: run.status,
-        archived: Boolean(run.archivedAt) || !getRun(runId),
-        title: runDisplayTitle(run).title,
-      };
+      return runTransition(run, Boolean(run.archivedAt) || !getRun(runId));
     },
     readPr,
   };

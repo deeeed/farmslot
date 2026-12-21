@@ -5,7 +5,10 @@ import type { RunStatus } from '../contracts/runs/status.js';
 import { isNativeSessionId } from './native-session-links.js';
 
 export type NativeSessionWatchKind = 'run' | 'pr' | 'timer' | 'interval';
-/** `archived`: the run was archived or left the live store. */
+/**
+ * `archived`: the run was archived or left the live store. `needs-decision` also matches an active
+ * run in any status while a decision waits for a person (never its retrospective).
+ */
 export type NativeSessionRunWatchState = RunStatus | 'archived';
 export type NativeSessionPrWatchTrigger = 'ci-settled' | 'merged';
 export type NativeSessionWatchState = 'active' | 'fired' | 'cancelled' | 'expired';
@@ -95,16 +98,18 @@ export const NATIVE_SESSION_WATCH_LIMITS = {
   prPollMs: 60_000,
 } as const;
 
+/** A run that ended, or that cannot go on without a person. */
 export const NATIVE_RUN_WATCH_DEFAULT_STATES: readonly NativeSessionRunWatchState[] = [
   'done',
   'failed',
   'cancelled',
   'archived',
+  'needs-decision',
 ];
 const RUN_WATCH_STATES = new Set<string>([
   ...['created', 'grading', 'writing-task', 'slot-finding', 'preparing', 'dispatching'],
   ...['monitoring', 'reviewing', 'fixing', 'review-failed', 'reconciling', 'completing'],
-  ...['human-gating', 'needs-decision', 'ci-watching', 'paused', 'blocked'],
+  ...['human-gating', 'ci-watching', 'paused', 'blocked'],
   ...NATIVE_RUN_WATCH_DEFAULT_STATES,
 ]);
 const PR_TRIGGERS = new Set<string>(['ci-settled', 'merged']);

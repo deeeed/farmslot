@@ -3,7 +3,7 @@
 import {
   awaitsHumanDecision,
   type CopilotRuntimeSession,
-  decisionNeedsOperator,
+  decisionBlocksRun,
   formatDecisionTypeLabel,
   HUMAN_GATE_DECISION_TYPE,
   type NativeSessionInfo,
@@ -94,12 +94,6 @@ export function selectShellWaitingSessions(host: ShellWaitingHost): NativeSessio
   ).filter((session) => isPinnedNativeSessionVisible(session, host.globalFilters, local));
 }
 
-const BACKGROUND_DECISION_TYPES: ReadonlySet<string> = new Set([
-  'retrospective',
-  'improvement',
-  'engine_learnings_draft',
-]);
-
 /**
  * A decision is urgent unless it is known background work, so a new gate type is never hidden.
  * A run queued for a busy slot offers actions but needs none; the gateway leaves it out of the
@@ -108,9 +102,7 @@ const BACKGROUND_DECISION_TYPES: ReadonlySet<string> = new Set([
 export function decisionUrgency(
   decision: Pick<PendingDecision, 'type'> & { payload?: unknown },
 ): NeedsYouUrgency {
-  return BACKGROUND_DECISION_TYPES.has(decision.type) || !decisionNeedsOperator(decision)
-    ? 'review_learnings'
-    : 'urgent';
+  return decisionBlocksRun(decision) ? 'urgent' : 'review_learnings';
 }
 
 /**

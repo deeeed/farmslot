@@ -3,6 +3,7 @@ import type { Command } from 'commander';
 import {
   describeNativeSessionWatch,
   Methods,
+  NATIVE_RUN_WATCH_DEFAULT_STATES,
   NATIVE_SESSION_WATCH_LIMITS,
   type NativeSessionListResult,
   type NativeSessionRunWatchState,
@@ -130,9 +131,12 @@ export function registerChatWatch(chat: Command): void {
     )
     .option(
       '--run <id>',
-      'Wake when the run reaches a state (default done|failed|cancelled|archived)',
+      `Wake when the run ends or needs a decision (default ${NATIVE_RUN_WATCH_DEFAULT_STATES.join('|')})`,
     )
-    .option('--state <list>', 'Comma-separated run states for --run')
+    .option(
+      '--state <list>',
+      'Comma-separated run states for --run; done,failed,cancelled,archived ignores decisions',
+    )
     .option('--pr <ref>', 'Wake when owner/repo#n CI settles or merges')
     .option('--on <list>', 'Comma-separated PR triggers for --pr: ci-settled,merged')
     .option('--after <dur>', 'Wake once after a duration (30s, 5m, 2h)')

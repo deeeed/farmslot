@@ -368,6 +368,8 @@ const GATEWAY_SERIAL_INVENTORY = [
   'src/resources/workspace-writer-publication.test.ts', // isolation pragma reviewed with its fixture
   'src/roadmap/store.test.ts', //                     real dirs under repo projects/
   'src/run-completion/artifact-mirror.test.ts', //    real JSON under repo pool/
+  // Creates and removes real project directories under the shared repo projects/.
+  'src/run-engine/blind-worker-loss.test.ts',
   'src/run-engine/gate-refresh-review-policy.test.ts', // isolation pragma reviewed with its fixture
   'src/run-engine/interrupted-cancel.test.ts', //       real status-file backstop fixture
   'src/run-engine/interrupted-release.test.ts', //      real status-file backstop fixture

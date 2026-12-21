@@ -17,7 +17,10 @@ import {
   resolveProjectTaskDirName,
   resolveTaskRelDir,
 } from '../../core/config.js';
-import { readMonitorSignalFile } from '../../host-services/monitor-slot-ops.js';
+import {
+  readMonitorSignalFile,
+  SIGNAL_FILE_MISSING_EXIT,
+} from '../../host-services/monitor-slot-ops.js';
 import { getRun } from '../../runs/store.js';
 import { resolveContextFilePath } from '../../tasks/watcher.js';
 import { isTerminalWorkerSignal, normalizeWorkerSignal } from '../../tasks/worker-signals.js';
@@ -230,6 +233,14 @@ export async function probeWorkerSignalForRun(
   try {
     const vars = await loadSlotVars(slotId);
     const result = await readMonitorSignalFile(vars, signalJsonPath);
+    if (result.exitCode !== 0 && result.exitCode !== SIGNAL_FILE_MISSING_EXIT) {
+      return {
+        ok: false,
+        code: 'unreadable',
+        message: `Failed to read SIGNAL.json: slot command exited ${result.exitCode}.`,
+        signalFile: displayPath,
+      };
+    }
     if (result.exitCode !== 0 || !result.stdout.trim()) {
       return {
         ok: false,
@@ -280,7 +291,7 @@ export async function probeWorkerSignalForRun(
   } catch (err) {
     return {
       ok: false,
-      code: 'missing',
+      code: 'unreadable',
       message: `Failed to read SIGNAL.json: ${(err as Error).message}`,
       signalFile: displayPath,
     };

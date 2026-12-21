@@ -1,12 +1,9 @@
 // Trigger checks for event-driven session watches: run lifecycle states and PR CI/merge settlement.
 import type { NativeSessionWatchSpec } from '@farmslot/protocol';
 
-export interface WatchRunSnapshot {
-  status: string;
-  /** Archived, or no longer in the live run store. */
-  archived: boolean;
-  title?: string;
-}
+import type { RunTransition } from '../runs/store/run-observers.js';
+
+export type WatchRunSnapshot = RunTransition;
 
 export interface WatchPrSnapshot {
   state: string;
@@ -40,7 +37,11 @@ export function runReason(
   const wantsArchived = spec.states.includes('archived');
   if (!run) return wantsArchived ? `run ${spec.runId} is no longer in the run store` : undefined;
   const title = run.title ? ` (${run.title.slice(0, 80)})` : '';
-  if (spec.states.some((state) => state === run.status))
+  if (spec.states.includes('needs-decision') && run.pendingDecision) {
+    const { type, title: asked } = run.pendingDecision;
+    return `run ${spec.runId} needs a decision: ${type} "${asked.slice(0, 120)}"${title}`;
+  }
+  if (!run.heldByEngine && spec.states.some((state) => state === run.status))
     return `run ${spec.runId} reached ${run.status}${title}`;
   if (wantsArchived && run.archived) return `run ${spec.runId} was archived${title}`;
   return undefined;

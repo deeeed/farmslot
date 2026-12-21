@@ -84,7 +84,7 @@ import {
   prepareCompletionPackage,
   runCompletionPipeline,
 } from '../run-completion/orchestrator.js';
-import { captureRunOutput, failRunOutputCapture } from '../run-completion/output.js';
+import { captureRunOutput } from '../run-completion/output.js';
 import { measureCompleteStep, timeCompletePhase } from '../run-completion/phase-timing.js';
 import { withPublicationPackageStorageWait } from '../run-completion/publication-package-wait.js';
 import {
@@ -122,6 +122,7 @@ import {
   supersedeStaleHumanGateDecisions,
 } from './gate-policy.js';
 import { assertRunGateReady, RunGateNotReadyError } from './gate-prerequisites.js';
+import { retainLostWorkerOutput, retainMonitorOutput } from './monitor-output.js';
 import { loadProjectVarsOrNull } from './project-vars.js';
 import { shouldResumePublicationGate } from './publication-finalization.js';
 import {
@@ -693,16 +694,14 @@ export async function executeMonitorStep(
       workerSignal,
       cliCommand,
     };
+    if (monitorResult?.failureReason) {
+      if (!(await retainLostWorkerOutput(runId, canSettle, context))) return retiredResult();
+      const reason = monitorResult.failureReason;
+      const terminal = { status: 'failed', outcome: 'failure', reason } as const;
+      throw monitorTerminalError({ ...terminal, stepInputs: inputs, stepOutputs });
+    }
     if (workerSignal && ['complete', 'done', 'blocked', 'failed'].includes(workerSignal.status)) {
-      try {
-        await captureRunOutput(runId, true, true);
-      } catch (error) {
-        if (!canSettle()) return retiredResult();
-        // Preserve the worker's outcome; a failed transfer is separately visible
-        // and retryable through run.refreshMirror, never an empty success card.
-        failRunOutputCapture(runId, error, true);
-      }
-      if (!canSettle()) return retiredResult();
+      if (!(await retainMonitorOutput(runId, canSettle))) return retiredResult();
       if (after.engineState?.evalExperiment?.blind?.proof)
         await assertQaCompletion(getRun(runId)!, { retained: true });
       await freezeBlindTrialFirstOutput(runId);

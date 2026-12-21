@@ -250,6 +250,8 @@ export type WorkerSignalProbeCode =
   | 'no_slot'
   | 'missing_path'
   | 'missing'
+  /** The slot could not be read, so whether a signal exists is unknown. */
+  | 'unreadable'
   | 'invalid_json'
   | 'invalid_schema'
   | 'non_terminal'
