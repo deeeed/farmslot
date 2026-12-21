@@ -129,6 +129,7 @@ export const STEPS = [
       '--test',
       'scripts/quality/run-tsx-tests.test.mjs',
       'scripts/quality/gateway-ci-shards.test.mjs',
+      'scripts/quality/check-node22-parity.test.mjs',
     ],
   ],
   ['worker template lint', ['node', 'scripts/quality/check-worker-template-contract.mjs']],

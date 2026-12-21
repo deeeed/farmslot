@@ -12,6 +12,7 @@ import {
 import { createServer } from 'node:net';
 import path from 'node:path';
 import { after, test, type TestContext } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import type {
   Run,
@@ -25,7 +26,7 @@ await import('../runtime/mock-pty.test-support.js');
 const f = await import('./run-recovery-fixture.js');
 
 after(f.close);
-const budget = { timeout: 5000 };
+const budget = { timeout: 15_000 };
 
 /** An unused loopback port, so the fixture never collides with a running slot. */
 async function freePort(): Promise<number> {
@@ -157,7 +158,7 @@ test(
   budget,
   async (t) => {
     const checkout = path.join(f.root, 'sandbox');
-    const framework = new URL('../../../../', import.meta.url).pathname;
+    const framework = fileURLToPath(new URL('../../../../', import.meta.url));
     const launcher = 'projects/farmslot-farm/setup/sandbox-dev.sh';
     for (const relative of [
       'scripts/dev.sh',
@@ -184,23 +185,37 @@ test(
     const bin = path.join(checkout, 'bin');
     mkdirSync(bin);
     const capture = path.join(checkout, 'child.json');
+    const pidfilePath = path.join(runtime, 'sandbox-dev.pid');
+    const yarnScript = `require('node:fs').writeFileSync(${JSON.stringify(capture)},JSON.stringify({node:process.env.FARMSLOT_NODE_TOKEN??null,gateway:process.env.FARMSLOT_GATEWAY_TOKEN??null,password:process.env.FARMSLOT_GATEWAY_PASSWORD??null,home:process.env.FARMSLOT_HOME}));setInterval(()=>{},20);`;
     writeFileSync(
       path.join(bin, 'yarn'),
-      `#!/usr/bin/env node\nrequire('node:fs').writeFileSync(${JSON.stringify(capture)},JSON.stringify({node:process.env.FARMSLOT_NODE_TOKEN??null,gateway:process.env.FARMSLOT_GATEWAY_TOKEN??null,password:process.env.FARMSLOT_GATEWAY_PASSWORD??null,home:process.env.FARMSLOT_HOME}));setInterval(()=>{},20);\n`,
+      `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} -e ${JSON.stringify(yarnScript)}\n`,
       { mode: 0o755 },
     );
     // Readiness needs every answering port held by the launched stack.
-    writeFileSync(
-      path.join(bin, 'lsof'),
-      `#!/bin/sh\ncat '${path.join(runtime, 'sandbox-dev.pid')}' 2>/dev/null\nexit 0\n`,
-      { mode: 0o755 },
-    );
+    writeFileSync(path.join(bin, 'lsof'), `#!/bin/sh\ncat '${pidfilePath}' 2>/dev/null\nexit 0\n`, {
+      mode: 0o755,
+    });
+    // Pure POSIX sh avoids 8+ Node cold starts (and asdf shim overhead) across pre/post health probes.
     writeFileSync(
       path.join(bin, 'curl'),
-      `#!/usr/bin/env node\nif(process.env.RECOVERY_STALE_HEALTH==='1')process.exit(0);const fs=require('node:fs');if(!fs.existsSync(${JSON.stringify(path.join(runtime, 'sandbox-dev.pid'))}))process.exit(1);const end=Date.now()+500;function poll(){if(fs.existsSync(${JSON.stringify(capture)}))process.exit(0);if(Date.now()>=end)process.exit(1);setTimeout(poll,10);}poll();\n`,
+      [
+        '#!/bin/sh',
+        '[ "${RECOVERY_STALE_HEALTH:-}" = "1" ] && exit 0',
+        `[ -f '${pidfilePath}' ] || exit 1`,
+        'i=0',
+        'while [ "$i" -lt 50 ]; do',
+        `  [ -f '${capture}' ] && exit 0`,
+        '  sleep 0.02',
+        '  i=$((i + 1))',
+        'done',
+        'exit 1',
+        '',
+      ].join('\n'),
       { mode: 0o755 },
     );
-    const command = `cd '${checkout}' && PATH='${bin}':"$PATH" FARMSLOT_RUNTIME_DIR='${runtime}' FARMSLOT_SLOT_REPO='${checkout}' FARMSLOT_NODE_TOKEN=stale-node FARMSLOT_GATEWAY_TOKEN=stale-gateway FARMSLOT_GATEWAY_PASSWORD=stale-password`;
+    // Put the running node ahead of PATH so sandbox-home.cjs bypasses slow asdf shims.
+    const command = `cd '${checkout}' && PATH='${bin}:${path.dirname(process.execPath)}':"$PATH" FARMSLOT_RUNTIME_DIR='${runtime}' FARMSLOT_SLOT_REPO='${checkout}' FARMSLOT_NODE_TOKEN=stale-node FARMSLOT_GATEWAY_TOKEN=stale-gateway FARMSLOT_GATEWAY_PASSWORD=stale-password`;
     f.configureProject({
       slot_actions: {
         'sandbox-health': {
@@ -225,7 +240,7 @@ test(
       process.kill(pid, 'SIGTERM');
       const { probeResourceProcess } = await import('../fleet/resource-process.js');
       const vars = await f.loadSlotVars(f.slotId);
-      const end = Date.now() + 1000;
+      const end = Date.now() + 3000;
       while (await probeResourceProcess(vars, pid)) {
         assert.ok(Date.now() < end, 'sandbox process closed');
         await new Promise((resolve) => setTimeout(resolve, 10));

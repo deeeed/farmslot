@@ -15,6 +15,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import ts from 'typescript';
+
 import { buildDistAtomic, inputHash, workspacePackages } from '../build-dist-atomic.mjs';
 
 import { compileCacheEnv } from './lib/compile-cache.mjs';
@@ -508,11 +510,59 @@ const FARM_OVERRIDE_ENV = ['FARMSLOT_POOL_DIR', 'FARMSLOT_PROJECTS_DIR'];
  * overrides must be provably inside a mkdtemp directory; and the root and the
  * status file must be set before the first dynamic import of a relative module.
  */
-/** `source` with comments removed and string contents emptied, for scanning code shapes. */
-const codeOnly = (source) =>
-  source
-    .replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '')
-    .replace(/'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"/g, "''");
+/**
+ * `source` with comments removed and string, template-text, and regex literal
+ * contents emptied using the TypeScript parser, so division operators (including
+ * after TS syntax like `total! / 2`) never hide subsequent statements.
+ */
+export function codeOnly(source) {
+  const sf = ts.createSourceFile(
+    'suite.test.ts',
+    source,
+    ts.ScriptTarget.Latest,
+    false,
+    ts.ScriptKind.TS,
+  );
+  const replacements = [];
+  const visit = (node) => {
+    if (ts.isStringLiteral(node)) {
+      replacements.push([node.getStart(sf), node.getEnd(), "''"]);
+      return;
+    }
+    if (ts.isNoSubstitutionTemplateLiteral(node)) {
+      replacements.push([node.getStart(sf), node.getEnd(), '``']);
+      return;
+    }
+    if (ts.isRegularExpressionLiteral(node)) {
+      replacements.push([node.getStart(sf), node.getEnd(), '/(?:)/']);
+      return;
+    }
+    if (ts.isTemplateHead(node)) {
+      replacements.push([node.getStart(sf), node.getEnd(), '`${']);
+      return;
+    }
+    if (ts.isTemplateMiddle(node)) {
+      replacements.push([node.getStart(sf), node.getEnd(), '}${']);
+      return;
+    }
+    if (ts.isTemplateTail(node)) {
+      replacements.push([node.getStart(sf), node.getEnd(), '}`']);
+      return;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  replacements.sort((a, b) => a[0] - b[0]);
+  const stripComments = (chunk) => chunk.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, ' ');
+  let out = '';
+  let cursor = 0;
+  for (const [start, end, token] of replacements) {
+    if (start < cursor) continue;
+    out += stripComments(source.slice(cursor, start)) + token;
+    cursor = end;
+  }
+  return out + stripComments(source.slice(cursor));
+}
 
 /**
  * Whether the suite reaches process.env only in shapes envAssignments reads: `process.env.X`
@@ -867,12 +917,74 @@ test('the mkdtemp isolation check refuses every way a suite can still reach shar
       'process.env\n  .FARMSLOT_POOL_DIR = sharedPool;',
       load,
     ],
+    'division operators must not hide a process alias between two slashes': [
+      ...setup('root', "path.join(root, 'status.json')"),
+      'const a = total / 2; const { env } = process; const b = count / 3;',
+      'env.FARMSLOT_POOL_DIR = sharedPool;',
+      load,
+    ],
+    'division on process itself stays visible': [
+      ...setup('root', "path.join(root, 'status.json')"),
+      'const ratio = (total + 1) / process / 2;',
+      load,
+    ],
+    'a property named like a keyword followed by division must not start a regex': [
+      ...setup('root', "path.join(root, 'status.json')"),
+      'const a = obj.return / 2; const { env } = process; const b = count / 3;',
+      load,
+    ],
+    'postfix increment followed by division must not start a regex': [
+      ...setup('root', "path.join(root, 'status.json')"),
+      'const a = x++ / 2; const { env } = process; const b = count / 3;',
+      load,
+    ],
+    'TypeScript non-null assertion followed by division must not start a regex': [
+      ...setup('root', "path.join(root, 'status.json')"),
+      'const a = total! / 2; const { env } = process; const b = count / 3;',
+      load,
+    ],
+    'a URL inside a template literal must not comment out a process alias': [
+      ...setup('root', "path.join(root, 'status.json')"),
+      'const url = `http://example.com`; const { env } = process;',
+      load,
+    ],
+    'a template interpolation still exposes a bare process reference': [
+      ...setup('root', "path.join(root, 'status.json')"),
+      'const label = `proc=${process}`;',
+      load,
+    ],
+    'a regex literal in process.env bracket access is rejected': [
+      ...setup('root', "path.join(root, 'status.json')"),
+      'process.env[/FARMSLOT_ROOT/] = sharedPool;',
+      load,
+    ],
   };
   for (const [reason, lines] of Object.entries(cases)) {
     const source = [...lines, 'await writeFile(state.statusFile, "{}");'].join('\n');
     assert.equal(reachesSharedState(source), true, reason);
     assert.equal(isolatesFarmRoot(source), false, reason);
   }
+});
+
+test('regex literals containing process text do not trip the mkdtemp isolation guard', () => {
+  const isolated = [
+    "const root = await mkdtemp(path.join(os.tmpdir(), 'fixture-'));",
+    'process.env.FARMSLOT_ROOT = root;',
+    "process.env.FARMSLOT_TEST_STATUS_FILE = path.join(root, 'status.json');",
+    "const state = await import('../core/state.js');",
+    'await writeFile(state.statusFile, "{}");',
+    'assert.match(reason, /Lost slot q-1: Node commands on q-1 have not closed out: process\\.exec cmd-1/);',
+    'assert.match(other, /foo[/]process\\.exec/i);',
+    'const check = () => /process\\b/;',
+    'const ratio = count / 2;',
+  ].join('\n');
+  assert.equal(reachesSharedState(isolated), true);
+  assert.equal(isolatesFarmRoot(isolated), true);
+  assert.equal(codeOnly('const r = /process\\.exec/g;'), 'const r = /(?:)/;');
+  assert.equal(
+    codeOnly('const a = x / 2; const { env } = process; const b = y / 3;'),
+    'const a = x / 2; const { env } = process; const b = y / 3;',
+  );
 });
 
 test('every gateway suite that can reach shared state is serial or justified', () => {
@@ -2201,21 +2313,49 @@ test('a failing or leaking file in a batch is reported by name with its own exit
 
 test('a stalled batched file hits its own deadline; the next file still runs and passes', (t) => {
   const pass = "import { test } from 'node:test';\ntest('passes', () => {});\n";
+  const fileTimeoutMs = 3000;
+  const pidFile = path.join(REPO_ROOT, 'temp', `tsx-runner-stall-pid-${process.pid}-${Date.now()}`);
+  t.after(() => {
+    if (existsSync(pidFile)) {
+      const pid = Number(readFileSync(pidFile, 'utf8'));
+      if (pid) {
+        try {
+          process.kill(pid, 'SIGKILL');
+        } catch {
+          // Already terminated by the runner's timeout cleanup.
+        }
+      }
+      rmSync(pidFile, { force: true });
+    }
+  });
   const run = countedRun(
     t,
     {
-      // Never exits, and leaves a process holding its output.
-      'a-stalls.test.ts': `import { spawn } from 'node:child_process';\nspawn('sleep', ['60'], { stdio: 'inherit' });\nsetInterval(() => {}, 1000);\n${pass}`,
+      // Never finishes its test, and leaves a child holding its inherited output pipe.
+      'a-stalls.test.ts':
+        [
+          "import { spawn } from 'node:child_process';",
+          "import { writeFileSync } from 'node:fs';",
+          "import { test } from 'node:test';",
+          "test('stalls', () => {",
+          "  const child = spawn('sleep', ['60'], { stdio: 'inherit' });",
+          `  writeFileSync(${JSON.stringify(pidFile)}, String(child.pid));`,
+          '  setInterval(() => {}, 1000);',
+          '  return new Promise(() => {});',
+          '});',
+        ].join('\n') + '\n',
       'b-healthy.test.ts': pass,
     },
     [],
-    { [FILE_TIMEOUT_ENV]: '2000' },
+    { [FILE_TIMEOUT_ENV]: String(fileTimeoutMs) },
   );
   assert.notEqual(run.result.status, 0, run.out);
   assert.match(run.out, /batch_size=16 invocations=1/);
   assert.match(
     run.out,
-    /a-stalls\.test\.ts did not finish within 2000 ms \(FARMSLOT_TSX_TEST_FILE_TIMEOUT_MS\); its batch stopped it and went on/,
+    new RegExp(
+      `a-stalls\\.test\\.ts did not finish within ${fileTimeoutMs} ms \\(FARMSLOT_TSX_TEST_FILE_TIMEOUT_MS\\); its batch stopped it and went on`,
+    ),
   );
   assert.match(run.out, /discovered=2 assigned=2 .*failed=1/);
   const failures = run.out
@@ -2226,9 +2366,33 @@ test('a stalled batched file hits its own deadline; the next file still runs and
     ['a-stalls.test.ts exit=1'],
     'only the stalled file fails; the healthy file after it passes',
   );
-  assert.match(run.out, /a process started by one of these batched files outlived its batch/);
-  // One deadline, not one per file of the batch.
-  assert.ok(Number(/total_ms=(\d+)/.exec(run.out)[1]) < 2 * 2000 + 3000, run.out);
+  assert.ok(existsSync(pidFile), 'the stalled file started its inherited-stdio child');
+  const childPid = Number(readFileSync(pidFile, 'utf8'));
+  assert.throws(() => process.kill(childPid, 0), { code: 'ESRCH' }, 'the child was cleaned up');
+  // One per-file deadline plus startup headroom, well short of waiting out `sleep 60`.
+  assert.ok(Number(/total_ms=(\d+)/.exec(run.out)[1]) < 2 * fileTimeoutMs + 6000, run.out);
+
+  // A synchronous CPU spin blocks the child's main event loop; the off-thread watchdog must
+  // still enforce the per-file deadline and let the following healthy file run and pass.
+  const syncRun = countedRun(
+    t,
+    {
+      'a-sync-stall.test.ts':
+        "import { test } from 'node:test';\ntest('sync spin', () => { const end = Date.now() + 30_000; while (Date.now() < end) {} });\n",
+      'b-healthy.test.ts': pass,
+    },
+    [],
+    { [FILE_TIMEOUT_ENV]: String(fileTimeoutMs) },
+  );
+  assert.notEqual(syncRun.result.status, 0, syncRun.out);
+  assert.match(
+    syncRun.out,
+    new RegExp(
+      `a-sync-stall\\.test\\.ts did not finish within ${fileTimeoutMs} ms \\(FARMSLOT_TSX_TEST_FILE_TIMEOUT_MS\\); its batch stopped it and went on`,
+    ),
+  );
+  assert.match(syncRun.out, /discovered=2 assigned=2 .*failed=1/);
+  assert.ok(Number(/total_ms=(\d+)/.exec(syncRun.out)[1]) < 2 * fileTimeoutMs + 6000, syncRun.out);
 });
 
 // ci:local's local preflight (scripts/quality/ci-local.mjs). These cases live in this file

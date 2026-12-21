@@ -6,6 +6,7 @@ import { after, test } from 'node:test';
 
 import type { WebSocket } from 'ws';
 
+import { hostReviewSandboxAvailable } from '@farmslot/agent-runtime/native/review-sandbox';
 import type { PRWorkspaceExecutionProfile } from '@farmslot/protocol';
 
 const root = mkdtempSync(path.join(tmpdir(), 'pr-execution-workspace-'));
@@ -86,8 +87,23 @@ const admissionInput = {
 
 test('workspace admission refuses explicit 0 capacity and invalid explicit runner/model/effort', async (t) => {
   await inspectReviewWorkspaceTarget({ ...admissionInput, transport: 'tmux' }, 'review-owner');
+  if (hostReviewSandboxAvailable()) {
+    await inspectReviewWorkspaceTarget(
+      { ...admissionInput, runner: 'claude', model: 'sonnet' },
+      'review-owner',
+    );
+  } else {
+    await assert.rejects(
+      inspectReviewWorkspaceTarget(
+        { ...admissionInput, runner: 'claude', model: 'sonnet' },
+        'review-owner',
+      ),
+      { code: 'REVIEW_WORKSPACE_UNSUPPORTED' },
+    );
+  }
   for (const change of [
-    { runner: 'claude', model: 'sonnet' },
+    { runner: 'unknown-runner', model: 'sonnet' },
+    { runner: 'codex', model: 'sonnet' },
     { model: 'unknown' },
     { model: '' },
     { effort: 'unsupported-effort' },

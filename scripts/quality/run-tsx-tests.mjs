@@ -19,6 +19,7 @@ import { basename, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { compileCacheEnv } from './lib/compile-cache.mjs';
+import { envWithNodeBin, resolveConfiguredNode22 } from './lib/node22-runtime.mjs';
 import {
   finish,
   formatDuration,
@@ -27,7 +28,7 @@ import {
   rankSlowest,
   writeTimingArtifact,
 } from './lib/step-timing.mjs';
-import { BATCH_PLAN_ENV } from './lib/tsx-batch-file.mjs';
+import { BATCH_PLAN_ENV, batchFileTimedOut, buildBatchPlan } from './lib/tsx-batch-file.mjs';
 import { withoutCallerEnv } from './lib/tsx-test-env.mjs';
 
 export { finish };
@@ -504,8 +505,9 @@ export function openTmuxSandbox(uid = process.getuid?.() ?? 0) {
 }
 
 /** The environment every test file starts from; openFileSandbox adds its own tmux sandbox. */
-function childEnvironment() {
-  const env = { ...withoutCallerEnv(process.env), ...compileCacheEnv(), NODE_TEST_CONTEXT: '1' };
+function childEnvironment(node22 = resolveConfiguredNode22(process.env)) {
+  const base = { ...withoutCallerEnv(process.env), ...compileCacheEnv(), NODE_TEST_CONTEXT: '1' };
+  const env = envWithNodeBin(base, node22);
   delete env.TMUX;
   delete env.TMUX_PANE;
   for (const key of GIT_LOCATION_ENV) delete env[key];
@@ -968,17 +970,15 @@ async function runBatch(files, context) {
   const planFile = join(batchDir, 'plan.json');
   const sandboxes = new Map();
   const closed = new Map();
+  const preloadTimedOut = new Set();
   let result;
   let outcomes;
   try {
     for (const file of files) sandboxes.set(file, openFileSandbox(context));
-    const plan = Object.fromEntries(
-      [...sandboxes].map(([file, { env }]) => [
-        realpathSync(file),
-        Object.fromEntries(BATCH_FILE_ENV.map((key) => [key, env[key]])),
-      ]),
+    writeFileSync(
+      planFile,
+      JSON.stringify(buildBatchPlan(sandboxes, BATCH_FILE_ENV, context.fileTimeoutMs)),
     );
-    writeFileSync(planFile, JSON.stringify(plan));
     // The parent runs no test: it gets the batch's own TMPDIR, and no NODE_TEST_CONTEXT,
     // which would make `node --test` skip every file.
     const { NODE_TEST_CONTEXT: _context, ...base } = context.env;
@@ -1007,7 +1007,10 @@ async function runBatch(files, context) {
   } finally {
     // Close each file's tmux sandbox first so legitimate private tmux servers shut down
     // before checking whether an unowned child process outlived the batch.
-    for (const [file, sandbox] of sandboxes) closed.set(file, closeFileSandbox(sandbox));
+    for (const [file, sandbox] of sandboxes) {
+      if (batchFileTimedOut(sandbox)) preloadTimedOut.add(file);
+      closed.set(file, closeFileSandbox(sandbox));
+    }
     if (result && groupAlive(result.pid)) {
       signalGroup({ pid: result.pid }, 'SIGKILL');
       context.runFailures.push(
@@ -1023,7 +1026,7 @@ async function runBatch(files, context) {
     const batchEnd = result.timedOut
       ? `its batch of ${files.length} ran past ${files.length + 1} x ${context.fileTimeoutMs} ms and was killed`
       : `its batch exited ${result.status}`;
-    if (outcome.timedOut)
+    if (outcome.timedOut || preloadTimedOut.has(outcome.file))
       notes.push(
         `[tsx-tests] ${label} did not finish within ${context.fileTimeoutMs} ms (${FILE_TIMEOUT_ENV}); its batch stopped it and went on`,
       );
@@ -1189,10 +1192,12 @@ async function main() {
   let parsed;
   let fileTimeoutMs;
   let batchSize;
+  let node22;
   try {
     parsed = parseArgs(process.argv.slice(2));
     fileTimeoutMs = resolveFileTimeout();
     batchSize = resolveBatchSize(parsed.batchSize, parsed.noBatch);
+    node22 = resolveConfiguredNode22(process.env);
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;
@@ -1284,7 +1289,7 @@ async function main() {
         });
     });
   }
-  env = childEnvironment();
+  env = childEnvironment(node22);
   const toLabel = (file) => relative(cwd, file);
 
   // Reject a bad partition before spending minutes running tests: a lost file
