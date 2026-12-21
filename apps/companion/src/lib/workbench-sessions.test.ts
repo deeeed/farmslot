@@ -671,3 +671,62 @@ test('an empty list says why', () => {
   assert.match(panesEmptyText({ ...panes, workerFilter: 'adhoc' }), /current filters/);
   assert.equal(panesEmptyText({ ...panes, connected: false, workerFilter: 'all' }), '');
 });
+
+test('Repo view keeps unique single-row counts for multi-repo sessions and passes groupMode for PR stack badges', () => {
+  const multi = chat(1, {
+    workspace: { repo: 'deeeed/farmslot', secondaryRepos: ['MetaMask/core'] },
+    current: { transport: 'native', executionNodeId: 'local', state: 'active' },
+    links: {
+      prs: [
+        { repo: 'deeeed/farmslot', number: 10 },
+        { repo: 'MetaMask/core', number: 20 },
+      ],
+      prCount: 2,
+      ticketCount: 0,
+      runCount: 0,
+      dropCount: 0,
+    },
+  });
+  const solePr = chat(2, {
+    current: { transport: 'native', executionNodeId: 'local', state: 'idle' },
+    links: {
+      prs: [{ repo: 'MetaMask/core', number: 99 }],
+      prCount: 1,
+      ticketCount: 0,
+      runCount: 0,
+      dropCount: 0,
+    },
+  });
+  const repoItems = buildSessionListItems({
+    inspecting: false,
+    orchestratorWatchItems: [],
+    watchEntries: [],
+    workerRows: [],
+    sessions: {
+      rows: [multi, multi, solePr],
+      group: 'project',
+      hint: '',
+      waitingCount: 0,
+      hasMore: false,
+    },
+  });
+  const groups = repoItems.filter((item) => item.type === 'session-group');
+  assert.deepEqual(
+    groups.map((g) => [g.label, g.count, g.activeCount]),
+    [
+      ['deeeed/farmslot', 1, 1],
+      ['MetaMask/core', 1, 1],
+    ],
+  );
+  assert.equal(repoItems.filter((item) => item.type === 'session').length, 2);
+  assert.deepEqual(sessionRowView(multi, 'project').secondaryReposBadge, {
+    label: '+1 repo',
+    accessibilityLabel: '+1 repo: deeeed/farmslot, MetaMask/core',
+  });
+  assert.equal(sessionRowView(multi, 'project').prStackBadge, undefined);
+  assert.deepEqual(sessionRowView(multi, 'work').prStackBadge, {
+    label: '+1 PR',
+    accessibilityLabel: 'PRs (2): deeeed/farmslot#10, MetaMask/core#20',
+  });
+  assert.equal(sessionRowView(solePr, 'work').prStackBadge, undefined);
+});

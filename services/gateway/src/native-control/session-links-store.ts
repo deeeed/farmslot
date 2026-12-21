@@ -73,23 +73,26 @@ export interface SessionLinksRecord extends SessionRef {
  * record another owner holds never lends its detection to the live row.
  */
 export function effectiveWorkLinks(
-  record: Pick<SessionLinksRecord, 'workLinks' | 'detectedGit' | 'ownerPrincipalId'> | undefined,
+  record:
+    | (Pick<SessionLinksRecord, 'workLinks' | 'detectedGit' | 'ownerPrincipalId'> &
+        Partial<Pick<SessionLinksRecord, 'autoOverflow'>>)
+    | undefined,
   live?: {
     workLinks?: NativeSessionWorkLinks;
     cwdGit?: NativeSessionCwdGit;
     ownerPrincipalId?: string;
   },
 ): NativeSessionWorkLinks | undefined {
-  const stored =
-    live?.ownerPrincipalId === undefined || live.ownerPrincipalId === record?.ownerPrincipalId
-      ? record?.detectedGit
-      : undefined;
+  const sameOwner =
+    live?.ownerPrincipalId === undefined || live.ownerPrincipalId === record?.ownerPrincipalId;
+  const stored = sameOwner ? record?.detectedGit : undefined;
+  const extraPrs = sameOwner ? record?.autoOverflow?.prs : undefined;
   // Host rows and stored records are both re-checked: a malformed value never reaches a link.
   const detected =
     normalizeNativeSessionCwdGit(live?.cwdGit) ?? normalizeNativeSessionCwdGit(stored);
   const links =
     record?.workLinks ?? live?.workLinks ?? (detected ? emptyNativeSessionWorkLinks() : undefined);
-  return links && withDetectedGitLinks(links, detected);
+  return links && withDetectedGitLinks(links, detected, extraPrs);
 }
 
 /** Host rows cross a trust boundary: a malformed `cwdGit` is dropped before use or storage. */
@@ -307,6 +310,7 @@ export class SessionLinksIndex {
     const links = withDetectedGitLinks(
       record.workLinks,
       normalizeNativeSessionCwdGit(record.detectedGit),
+      record.autoOverflow.prs,
     );
     const meta = this.db
       .prepare(

@@ -136,6 +136,8 @@ function chatEntry({ session, attention, cue }: NativeSessionMatch): DirectoryEn
     ...(session.name ? { name: session.name } : {}),
     ...(session.hierarchy ? { hierarchy: session.hierarchy } : {}),
     ...(session.workLinks ? { workLinks: session.workLinks } : {}),
+    ...(session.cwdGit ? { cwdGit: session.cwdGit } : {}),
+    ...(session.secondaryRepos?.length ? { secondaryRepos: session.secondaryRepos } : {}),
     ...(session.pendingRequestSince ? { pendingRequestSince: session.pendingRequestSince } : {}),
     source: { kind: 'chat', session, attention, ...(cue ? { cue } : {}) },
   };

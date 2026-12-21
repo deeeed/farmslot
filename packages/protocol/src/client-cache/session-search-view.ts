@@ -1,7 +1,7 @@
 // ADR-079 section 3: one session search for every client. The same `sessionQuery` admits the same
 // sessions, in the same order, with the same match cue in Command Center and Companion.
 import type { NativeSessionInfo } from '../rpc/native-session.js';
-import { nativeSessionTicketKey } from '../rpc/native-session-links.js';
+import { nativeSessionTicketKey, resolveNativeSessionRepos } from '../rpc/native-session-links.js';
 import {
   foldSessionSearchText as fold,
   type NativeSessionSearchMatchReason,
@@ -18,7 +18,16 @@ export type SessionSearchCandidate = Pick<NativeSessionInfo, 'id' | 'executionNo
   Partial<
     Pick<
       NativeSessionInfo,
-      'name' | 'cwd' | 'runner' | 'model' | 'observedModel' | 'state' | 'hierarchy' | 'workLinks'
+      | 'name'
+      | 'cwd'
+      | 'cwdGit'
+      | 'secondaryRepos'
+      | 'runner'
+      | 'model'
+      | 'observedModel'
+      | 'state'
+      | 'hierarchy'
+      | 'workLinks'
     >
   >;
 
@@ -30,6 +39,8 @@ type LabelledField = readonly [label: string, value: string];
 /** Searchable fields besides the title, most telling first: a cue names the first that matched. */
 function labelledFields(session: SessionSearchCandidate): LabelledField[] {
   const links = session.workLinks;
+  const resolved = resolveNativeSessionRepos(links, session.cwdGit);
+  const secondaryRepos = session.secondaryRepos ?? resolved.secondaryRepos;
   const fields: Array<readonly [string, string | undefined]> = [
     ['lane', session.hierarchy?.laneLabel],
     ['branch', links?.branch],
@@ -37,7 +48,8 @@ function labelledFields(session: SessionSearchCandidate): LabelledField[] {
     ...(links?.tickets.map((ticket) => ['ticket', nativeSessionTicketKey(ticket)] as const) ?? []),
     ...(links?.runIds.map((id) => ['run', id] as const) ?? []),
     ...(links?.dropIds.map((id) => ['artifact', id] as const) ?? []),
-    ['repo', links?.repo],
+    ['repo', resolved.primaryRepo],
+    ...secondaryRepos.map((repo) => ['repo', repo] as const),
     ['folder', session.cwd],
     ['runner', session.runner],
     ['model', session.observedModel],

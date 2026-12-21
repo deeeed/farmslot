@@ -9,6 +9,8 @@ import { Command } from 'commander';
 
 import { DROP_ARTIFACT_MAX_BYTES, DROP_TEXT_MAX_BYTES, type DropItem } from '@farmslot/protocol';
 
+import { withNativeSessionClaim } from '../native-session-attribution.js';
+
 import {
   dropCliLinks,
   dropCliResult,
@@ -263,5 +265,21 @@ test('--json prints only the drop and its links, even from a gateway that still 
   assert.deepEqual(dropCliResult('ws://farm.test/ws', { drop: text, nativeSession }), {
     drop: text,
     nativeSession,
+  });
+});
+
+test('drop --link with a GitHub PR URL attaches nativeSession claim from env for gateway auto-link', () => {
+  const sessionId = '11111111-2222-4333-8444-555555555555';
+  const params = withNativeSessionClaim(
+    dropPushParams({ link: 'https://github.com/deeeed/farmslot/pull/3178' }, undefined),
+    {
+      FARMSLOT_NATIVE_SESSION_ID: sessionId,
+      FARMSLOT_NATIVE_EXECUTION_NODE_ID: 'macwork',
+    },
+  );
+  assert.deepEqual(params, {
+    kind: 'link',
+    text: 'https://github.com/deeeed/farmslot/pull/3178',
+    nativeSession: { sessionId, executionNodeId: 'macwork' },
   });
 });

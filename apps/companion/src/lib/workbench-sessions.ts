@@ -1,8 +1,13 @@
 import {
   buildWorkbenchGroups,
   deriveRunLifecycleView,
+  formatPrStackBadge,
+  formatPrStackTooltip,
+  formatSecondaryReposAccessibleLabel,
+  formatSecondaryReposBadge,
   isTerminalRunStatus,
   parseWorkbenchSearchQuery,
+  resolveWorkbenchRecordRepos,
   type SessionGroupMode,
   type TmuxWorkerWatchEntry,
   type WorkbenchExecutionState,
@@ -176,24 +181,48 @@ const STATE_TONES: Readonly<Record<WorkbenchExecutionState, WatchlistStatusTone>
   unknown: 'muted',
 };
 
+export interface SessionRowBadge {
+  label: string;
+  accessibilityLabel: string;
+}
+
 export interface SessionRowView {
   /** Empty for another principal's row, whose state is not shown. */
   state: string;
   tone: WatchlistStatusTone;
   context: string;
   attention: string;
+  secondaryReposBadge?: SessionRowBadge;
+  prStackBadge?: SessionRowBadge;
   chips: string[];
 }
 
-export function sessionRowView(record: WorkbenchRecord): SessionRowView {
+export function sessionRowView(
+  record: WorkbenchRecord,
+  groupMode?: SessionGroupMode,
+): SessionRowView {
   const leases = record.leases.map(leaseLabel);
   if (record.foreignRedacted)
     return { state: '', tone: 'muted', context: '', attention: '', chips: leases };
   const { attention, layers, links, roles, workspace } = record;
+  const { primaryRepo, secondaryRepos } = resolveWorkbenchRecordRepos(record);
   const status = layers.run?.status;
   const state = record.current?.state ?? 'closed';
   const children = roles.lead?.childCount ?? 0;
   const { task } = layers;
+  const secondaryReposBadge: SessionRowBadge | undefined = secondaryRepos.length
+    ? {
+        label: formatSecondaryReposBadge(secondaryRepos.length),
+        accessibilityLabel: formatSecondaryReposAccessibleLabel(primaryRepo, secondaryRepos),
+      }
+    : undefined;
+  const prStackBadge: SessionRowBadge | undefined =
+    groupMode === 'work' && links.prCount > 1
+      ? {
+          label: formatPrStackBadge(links.prCount),
+          accessibilityLabel: formatPrStackTooltip(links.prs, links.prCount),
+        }
+      : undefined;
   return {
     state: status ? companionRunStatusLabel({ status }) : state,
     tone: attention.direct
@@ -201,14 +230,12 @@ export function sessionRowView(record: WorkbenchRecord): SessionRowView {
       : status
         ? deriveRunLifecycleView({ status }).tone
         : STATE_TONES[state],
-    context: [
-      workspace?.slotId ?? recordNode(record),
-      workspace?.repo ?? workspace?.project,
-      workspace?.branch,
-    ]
+    context: [workspace?.slotId ?? recordNode(record), primaryRepo, workspace?.branch]
       .filter(Boolean)
       .join(' · '),
     attention: attention.direct ? attentionLabel(attention.direct.reason) : '',
+    ...(secondaryReposBadge ? { secondaryReposBadge } : {}),
+    ...(prStackBadge ? { prStackBadge } : {}),
     chips: [
       ...(children
         ? [
@@ -268,6 +295,7 @@ export type SessionListItem =
   | {
       type: 'session';
       record: WorkbenchRecord;
+      groupMode?: SessionGroupMode;
       depth: number;
       childCount: number;
       activeChildCount: number;
@@ -324,6 +352,7 @@ function flattenCollapsibleTree(
   descendants: ReadonlyMap<WorkbenchTreeNode, TreeSubtreeCounts>,
   collapsedParents: ReadonlySet<string> | undefined,
   compact: boolean,
+  groupMode: SessionGroupMode,
 ): Extract<SessionListItem, { type: 'session' }>[] {
   const result: Extract<SessionListItem, { type: 'session' }>[] = [];
   const visit = (list: readonly WorkbenchTreeNode[]) => {
@@ -334,6 +363,7 @@ function flattenCollapsibleTree(
       result.push({
         type: 'session',
         record: node.record,
+        groupMode,
         depth: node.depth,
         childCount: descendantCounts.total,
         activeChildCount: descendantCounts.active,
@@ -406,7 +436,13 @@ function sessionRowItems(section: SessionRowsSection): SessionListItem[] {
           : []),
         ...(collapsed
           ? []
-          : flattenCollapsibleTree(group.nodes, descendants, section.collapsedParents, compact)),
+          : flattenCollapsibleTree(
+              group.nodes,
+              descendants,
+              section.collapsedParents,
+              compact,
+              section.group,
+            )),
       ];
     }),
     ...(section.hasMore ? [{ type: 'sessions-more' as const }] : []),

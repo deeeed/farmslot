@@ -1,0 +1,1 @@
+- Verify `farmslot chat watch --pr` and `farmslot drop --link` with GitHub PR URLs preserve native session attribution for automatic PR work-link attachment.

@@ -13,6 +13,10 @@ import type {
   WorkbenchRowArchetype,
   WorkbenchRowKey,
 } from '../contracts/workbench.js';
+import {
+  type NativeSessionRepoResolution,
+  resolveNativeSessionRepos,
+} from '../rpc/native-session-links.js';
 
 export interface WorkbenchFilterChoice {
   facet: WorkbenchFacet;
@@ -154,12 +158,39 @@ export function flattenWorkbenchTree(nodes: readonly WorkbenchTreeNode[]): Workb
   return nodes.flatMap((node) => [node, ...flattenWorkbenchTree(node.children)]);
 }
 
+/** Primary repo (`explicit/cwd/sole PR -> project`) and secondary PR repos for a workbench row. */
+export function resolveWorkbenchRecordRepos(record: WorkbenchRecord): NativeSessionRepoResolution {
+  if (record.foreignRedacted) return { secondaryRepos: [] };
+  const explicitOrProjected = record.workspace?.repo?.trim() || undefined;
+  const project = record.workspace?.project?.trim() || undefined;
+  const projectedSecondary = record.workspace?.secondaryRepos;
+  if (explicitOrProjected || projectedSecondary?.length) {
+    const primaryRepo = explicitOrProjected ?? project;
+    const secondaryRepos = projectedSecondary?.length
+      ? projectedSecondary
+      : resolveNativeSessionRepos({ repo: primaryRepo, project, prs: record.links.prs })
+          .secondaryRepos;
+    return { ...(primaryRepo ? { primaryRepo } : {}), secondaryRepos };
+  }
+  if (record.links.prCount > record.links.prs.length) {
+    // Truncated preview without gateway-projected `secondaryRepos`: only report secondary repos if
+    // multiple distinct repos are already visible in the preview (a single preview PR repo on a
+    // project-only run may just be the repo of that project).
+    const resolved = resolveNativeSessionRepos({ prs: record.links.prs });
+    return {
+      ...(project ? { primaryRepo: project } : {}),
+      secondaryRepos: resolved.primaryRepo ? [] : resolved.secondaryRepos,
+    };
+  }
+  return resolveNativeSessionRepos({ project, prs: record.links.prs });
+}
+
 function groupBucketFor(
   record: WorkbenchRecord,
   mode: SessionGroupMode,
 ): { key: string; label: string } {
   if (mode === 'project') {
-    const label = record.workspace?.repo || record.workspace?.project || 'Unassigned';
+    const label = resolveWorkbenchRecordRepos(record).primaryRepo || 'Unassigned';
     return { key: `repo:${label.toLowerCase()}`, label };
   }
   if (mode === 'work') {
@@ -183,12 +214,19 @@ export function buildWorkbenchGroups(
   records: readonly WorkbenchRecord[],
   mode: SessionGroupMode,
 ): WorkbenchGroup[] {
+  const uniqueRecords: WorkbenchRecord[] = [];
+  const seenKeys = new Set<WorkbenchRowKey>();
+  for (const record of records) {
+    if (seenKeys.has(record.key)) continue;
+    seenKeys.add(record.key);
+    uniqueRecords.push(record);
+  }
   if (mode === 'hierarchy' || mode === 'flat') {
     const nodes =
       mode === 'hierarchy'
-        ? buildHierarchyNodes(records)
-        : records.map((record) => ({ record, depth: 0, children: [] }));
-    const attentionCount = records.filter(
+        ? buildHierarchyNodes(uniqueRecords)
+        : uniqueRecords.map((record) => ({ record, depth: 0, children: [] }));
+    const attentionCount = uniqueRecords.filter(
       (r) => Boolean(r.attention.direct) || r.attention.descendantCount > 0,
     ).length;
     return [
@@ -196,14 +234,14 @@ export function buildWorkbenchGroups(
         key: mode,
         label: SESSION_GROUP_LABELS[mode],
         nodes,
-        count: records.length,
+        count: uniqueRecords.length,
         attentionCount,
       },
     ];
   }
 
   const buckets = new Map<string, { label: string; rows: WorkbenchRecord[] }>();
-  for (const record of records) {
+  for (const record of uniqueRecords) {
     const bucket = groupBucketFor(record, mode);
     const existing = buckets.get(bucket.key);
     if (existing) existing.rows.push(record);

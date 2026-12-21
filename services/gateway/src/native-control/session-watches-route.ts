@@ -3,6 +3,8 @@ import {
   isNativeSessionId,
   Methods,
   NATIVE_SESSION_WATCHES_CHANGED,
+  nativeSessionGitHubPrLink,
+  type NativeSessionInfo,
   type NativeSessionReadResult,
   type NativeSessionWatchCancelResult,
   type NativeSessionWatchCreateResult,
@@ -23,7 +25,13 @@ import type { GatewayAuthRuntime } from '../security/auth.js';
 import { ownerAdminAuthority } from '../security/authorization.js';
 import { nativeRouteOwner } from '../security/native-standalone.js';
 
-import { onSessionLinksSaved, sessionLinks } from './session-links.js';
+import {
+  attachAfterCommit,
+  ensureSessionLinksRecord,
+  noteSessionState,
+  onSessionLinksSaved,
+  sessionLinks,
+} from './session-links.js';
 import { settlePrSnapshot, type WatchPrSnapshot } from './session-watch-triggers.js';
 import { SessionWatchEngine, type SessionWatchPorts } from './session-watches.js';
 import { defaultSessionWatchesFile, SessionWatchStore } from './session-watches-store.js';
@@ -118,7 +126,11 @@ function sessionTarget(params: Record<string, unknown>): { sessionId: string; no
 }
 
 /** The owner-scoped read proves the session is this owner's, live, and not a task worker. */
-async function assertWatchableSession(owner: string, node: string, sessionId: string) {
+async function assertWatchableSession(
+  owner: string,
+  node: string,
+  sessionId: string,
+): Promise<NativeSessionInfo> {
   const { session } = (await routeNativeExecution(owner, Methods.NATIVE_SESSION_READ, {
     executionNodeId: node,
     sessionId,
@@ -130,6 +142,7 @@ async function assertWatchableSession(owner: string, node: string, sessionId: st
     throw new GatewayMethodError('INVALID_PARAMS', 'Task worker sessions take no watches');
   if (session.state === 'closed' || session.state === 'failed')
     throw new GatewayMethodError('INVALID_PARAMS', `Session is ${session.state}`);
+  return session;
 }
 
 export interface WatchRouteAccess {
@@ -155,11 +168,33 @@ async function createWatch(
   }
   if (spec.kind === 'pr' && !access.canCall(Methods.PR_STATUS))
     throw new GatewayMethodError('AUTH_FORBIDDEN', 'PR watches need PR read access');
-  await assertWatchableSession(owner, input.executionNodeId, input.sessionId);
-  return requireEngine().create(owner, input, {
+  const session = await assertWatchableSession(owner, input.executionNodeId, input.sessionId);
+  const result = await requireEngine().create(owner, input, {
     principalId: principal.id,
     generation: principal.generation ?? 0,
   });
+  if (spec.kind === 'pr') {
+    const ownedSession = {
+      ...session,
+      id: input.sessionId,
+      executionNodeId: input.executionNodeId,
+      ownerPrincipalId: owner,
+    };
+    try {
+      ensureSessionLinksRecord(ownedSession);
+      if (ownedSession.cwdGit) noteSessionState(ownedSession);
+    } catch (error) {
+      // Watch is already committed; a link-record write failure only warns.
+      console.warn(
+        `[session-watches] could not ensure session links for ${input.sessionId}: ${String(error)}`,
+      );
+    }
+    attachAfterCommit(
+      { executionNodeId: input.executionNodeId, sessionId: input.sessionId },
+      { prs: [nativeSessionGitHubPrLink(spec)] },
+    );
+  }
+  return result;
 }
 
 export async function nativeSessionWatchRoute(

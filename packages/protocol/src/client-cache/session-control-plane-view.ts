@@ -8,6 +8,7 @@ import {
   type NativeSessionWorkLinks,
   type NativeSessionWorkLinksInput,
   type NativeSessionWorkLinksRemoval,
+  resolveNativeSessionRepos,
 } from '../rpc/native-session-links.js';
 import {
   type NativeSessionSearchQuery,
@@ -42,7 +43,12 @@ export type SessionControlPlaneSession = Pick<
   NativeSessionSummary,
   'id' | 'executionNodeId' | 'state'
 > &
-  Partial<Pick<NativeSessionSummary, 'name' | 'hierarchy' | 'workLinks' | 'pendingRequestSince'>>;
+  Partial<
+    Pick<
+      NativeSessionSummary,
+      'name' | 'hierarchy' | 'workLinks' | 'cwdGit' | 'secondaryRepos' | 'pendingRequestSince'
+    >
+  >;
 
 export type SessionRollupStatus = 'attention' | 'running' | 'idle' | 'closed';
 
@@ -229,7 +235,7 @@ function workGroup(session: SessionControlPlaneSession): { key: string; label: s
 }
 
 function repoGroup(session: SessionControlPlaneSession): { key: string; label: string } | null {
-  const name = session.workLinks?.repo ?? session.workLinks?.project;
+  const name = resolveNativeSessionRepos(session.workLinks, session.cwdGit).primaryRepo;
   return name ? { key: `repo:${name.toLowerCase()}`, label: name } : null;
 }
 

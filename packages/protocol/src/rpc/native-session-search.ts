@@ -33,6 +33,8 @@ export interface NativeSessionSearchHit {
   parentSessionId?: string;
   project?: string;
   repo?: string;
+  /** Linked PR repos other than the primary repo, when the session spans multiple repos. */
+  secondaryRepos?: string[];
   branch?: string;
   /**
    * The last state the gateway observed on a launch, list, read, or close of this session. Absent

@@ -2,7 +2,7 @@
 // (run settles, PR settles, timer, bounded interval) instead of blocking its turn on a poll loop.
 import type { RunStatus } from '../contracts/runs/status.js';
 
-import { isNativeSessionId } from './native-session-links.js';
+import { isNativeSessionId, parseGitHubPrWorkLinkFromUrl } from './native-session-links.js';
 
 export type NativeSessionWatchKind = 'run' | 'pr' | 'timer' | 'interval';
 /**
@@ -113,8 +113,7 @@ const RUN_WATCH_STATES = new Set<string>([
   ...NATIVE_RUN_WATCH_DEFAULT_STATES,
 ]);
 const PR_TRIGGERS = new Set<string>(['ci-settled', 'merged']);
-const PR_REF_RE =
-  /^(?:https:\/\/github\.com\/)?([A-Za-z0-9][\w.-]*)\/([\w.-]+?)(?:#|\/pull\/)([1-9]\d{0,8})\/?$/u;
+const PR_SHORTHAND_RE = /^([A-Za-z0-9][\w.-]*)\/([\w.-]+?)#([1-9]\d{0,8})$/u;
 const RUN_ID_RE = /^[A-Za-z0-9][\w.:-]{0,127}$/u;
 const DURATION_RE = /^(\d+(?:\.\d+)?)(ms|s|m|h|d)?$/u;
 const DURATION_UNITS: Record<string, number> = { ms: 1, s: 1_000, m: 60_000, h: 3_600_000 };
@@ -131,10 +130,14 @@ export function parseNativeWatchDuration(raw: string): number | undefined {
   return Number.isFinite(ms) && ms > 0 ? ms : undefined;
 }
 
-/** `owner/repo#12` or a github.com pull URL. */
+/** `owner/repo#12` or a strict `https://github.com/owner/repo/pull/12` URL. */
 export function parseNativeWatchPrRef(raw: string): { repo: string; number: number } | undefined {
-  const match = PR_REF_RE.exec(raw.trim());
-  return match ? { repo: `${match[1]}/${match[2]}`, number: Number(match[3]) } : undefined;
+  const trimmed = raw.trim();
+  const fromUrl = parseGitHubPrWorkLinkFromUrl(trimmed);
+  if (fromUrl) return { repo: fromUrl.repo, number: fromUrl.number };
+  const match = PR_SHORTHAND_RE.exec(trimmed);
+  if (!match || match[2] === '.' || match[2] === '..') return undefined;
+  return { repo: `${match[1]}/${match[2]}`, number: Number(match[3]) };
 }
 
 function boundedText(value: unknown, name: string, max: number): Parsed<string | undefined> {

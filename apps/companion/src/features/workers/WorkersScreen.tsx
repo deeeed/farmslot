@@ -133,6 +133,7 @@ function renderRow(item: SessionListItem, list: RowProps) {
       return (
         <WorkbenchRowCard
           record={item.record}
+          groupMode={item.groupMode}
           depth={item.depth}
           childCount={item.childCount}
           activeChildCount={item.activeChildCount}

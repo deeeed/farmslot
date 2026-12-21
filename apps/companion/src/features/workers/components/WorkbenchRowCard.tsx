@@ -3,6 +3,7 @@ import React, { useCallback } from 'react';
 import { type GestureResponderEvent, Pressable, Text, View } from 'react-native';
 
 import {
+  type SessionGroupMode,
   WORKBENCH_ARCHETYPE_LABELS,
   type WorkbenchRecord,
   type WorkbenchRowKey,
@@ -176,8 +177,32 @@ const StandardWorkbenchCardBody = React.memo(function StandardWorkbenchCardBody(
           Needs you: {view.attention}
         </Text>
       ) : null}
-      {view.chips.length ? (
+      {view.secondaryReposBadge || view.prStackBadge || view.chips.length ? (
         <View style={styles.chipRow}>
+          {view.secondaryReposBadge ? (
+            <View
+              testID={`sessions-multi-repo-${record.key}`}
+              accessible
+              accessibilityLabel={view.secondaryReposBadge.accessibilityLabel}
+              style={styles.multiRepoBadge}
+            >
+              <Text style={styles.multiRepoBadgeText} numberOfLines={1}>
+                {view.secondaryReposBadge.label}
+              </Text>
+            </View>
+          ) : null}
+          {view.prStackBadge ? (
+            <View
+              testID={`sessions-pr-stack-${record.key}`}
+              accessible
+              accessibilityLabel={view.prStackBadge.accessibilityLabel}
+              style={styles.prStackBadge}
+            >
+              <Text style={styles.prStackBadgeText} numberOfLines={1}>
+                {view.prStackBadge.label}
+              </Text>
+            </View>
+          ) : null}
           {view.chips.map((chip) => (
             <Text key={chip} style={styles.chip} numberOfLines={1}>
               {chip}
@@ -191,6 +216,7 @@ const StandardWorkbenchCardBody = React.memo(function StandardWorkbenchCardBody(
 
 export const WorkbenchRowCard = React.memo(function WorkbenchRowCard({
   record,
+  groupMode,
   depth,
   watched,
   childCount = 0,
@@ -204,6 +230,7 @@ export const WorkbenchRowCard = React.memo(function WorkbenchRowCard({
   onToggleCollapse,
 }: {
   record: WorkbenchRecord;
+  groupMode?: SessionGroupMode;
   depth: number;
   watched: boolean;
   childCount?: number;
@@ -217,7 +244,7 @@ export const WorkbenchRowCard = React.memo(function WorkbenchRowCard({
   onToggleWatch: (record: WorkbenchRecord, event?: GestureResponderEvent) => void;
   onToggleCollapse?: (key: WorkbenchRowKey) => void;
 }) {
-  const view = sessionRowView(record);
+  const view = sessionRowView(record, groupMode);
   const foreign = Boolean(record.foreignRedacted);
   const chat = record.ref.entity === 'native';
   const rowTestID = rowTestIdFor(record);

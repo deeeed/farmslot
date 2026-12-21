@@ -5,6 +5,11 @@ import { repeat } from 'lit/directives/repeat.js';
 import {
   buildWorkbenchGroups,
   flattenWorkbenchTree,
+  formatPrStackBadge,
+  formatPrStackTooltip,
+  formatSecondaryReposBadge,
+  formatSecondaryReposTooltip,
+  resolveWorkbenchRecordRepos,
   type RuntimeCapabilityClaimEntry,
   SESSION_GROUP_LABELS,
   SESSION_GROUP_MODES,
@@ -62,10 +67,46 @@ const KIND_LABELS: Readonly<Record<WorkbenchKindFilter, string>> = {
   terminal: 'Terminal',
 };
 
+function renderRowRepoBadges(
+  record: WorkbenchRecord,
+  primaryRepo: string | undefined,
+  secondaryRepos: readonly string[],
+  groupMode: SessionGroupMode,
+) {
+  if (record.foreignRedacted) return nothing;
+  const secondaryTooltip = secondaryRepos.length
+    ? formatSecondaryReposTooltip(primaryRepo, secondaryRepos)
+    : '';
+  const showPrStack = groupMode === 'work' && record.links.prCount > 1;
+  const prStackTooltip = showPrStack
+    ? formatPrStackTooltip(record.links.prs, record.links.prCount)
+    : '';
+  return html`${secondaryRepos.length > 0
+    ? html`<span
+        class="wb-multi-repo-pill"
+        data-testid="workbench-multi-repo-pill"
+        aria-label=${secondaryTooltip}
+        data-tooltip=${secondaryTooltip}
+        data-tooltip-pos="bottom-end"
+        >${formatSecondaryReposBadge(secondaryRepos.length)}</span
+      >`
+    : nothing}${showPrStack
+    ? html`<span
+        class="wb-pr-stack-pill"
+        data-testid="workbench-pr-stack-pill"
+        aria-label=${prStackTooltip}
+        data-tooltip=${prStackTooltip}
+        data-tooltip-pos="bottom-end"
+        >${formatPrStackBadge(record.links.prCount)}</span
+      >`
+    : nothing}`;
+}
+
 function renderRow(
   node: WorkbenchTreeNode,
   selectedKey: string,
   onSelect: (key: WorkbenchRowKey) => void,
+  groupMode: SessionGroupMode,
 ) {
   const { record, depth } = node;
   const selected = selectedKey === record.key;
@@ -73,6 +114,7 @@ function renderRow(
   const childCount = record.roles.lead?.childCount ?? 0;
   const descAttention = record.attention.descendantCount;
   const indentStyle = depth > 0 ? `margin-left:${depth * 14}px;border-left:2px solid #2d2d52;` : '';
+  const { primaryRepo, secondaryRepos } = resolveWorkbenchRecordRepos(record);
 
   return html`<button
     type="button"
@@ -90,6 +132,7 @@ function renderRow(
         >${WORKBENCH_ARCHETYPE_LABELS[record.archetype]}</span
       >
       <span class="wb-row-title">${record.title}</span>
+      ${renderRowRepoBadges(record, primaryRepo, secondaryRepos, groupMode)}
       ${record.attention.direct
         ? html`<span class="wb-attention" data-attention-reason=${record.attention.direct.reason}
             >${record.attention.direct.reason}</span
@@ -98,9 +141,7 @@ function renderRow(
     </div>
     <div class="wb-row-meta">
       <span>${stateLabel}</span>
-      ${!record.foreignRedacted && record.workspace?.project
-        ? html`<span>${record.workspace.project}</span>`
-        : nothing}
+      ${!record.foreignRedacted && primaryRepo ? html`<span>${primaryRepo}</span>` : nothing}
       ${!record.foreignRedacted && record.workspace?.branch
         ? html`<span>${record.workspace.branch}</span>`
         : nothing}
@@ -247,7 +288,7 @@ export function renderWorkbenchRail(state: WorkbenchRailState, cb: WorkbenchRail
                 ${repeat(
                   flattenWorkbenchTree(group.nodes),
                   (node) => node.record.key,
-                  (node) => renderRow(node, state.selectedKey, cb.onSelectRow),
+                  (node) => renderRow(node, state.selectedKey, cb.onSelectRow, state.groupMode),
                 )}`,
             )}
       ${state.hasMoreRows

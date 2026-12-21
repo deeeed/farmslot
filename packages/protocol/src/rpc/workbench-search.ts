@@ -5,9 +5,12 @@ import type { WorkbenchLeaseSummary, WorkbenchRecord } from '../contracts/workbe
 import type { RunListRow } from '../runs/list-row.js';
 
 import {
+  matchesNativeSessionRepo,
   type NativeSessionHierarchy,
+  type NativeSessionPrLink,
   nativeSessionTicketKey,
   type NativeSessionWorkLinks,
+  resolveNativeSessionRepos,
 } from './native-session-links.js';
 import type { WorkbenchSearchQuery } from './workbench.js';
 
@@ -70,16 +73,19 @@ export function chatSearchMetadata(
   hierarchy: NativeSessionHierarchy | undefined,
   openingPrompt: string | undefined,
   closed: boolean,
+  extraPrs?: readonly Pick<NativeSessionPrLink, 'host' | 'repo' | 'number'>[],
 ): WorkbenchSearchMetadata {
+  const { primaryRepo } = resolveNativeSessionRepos(workLinks, undefined, extraPrs);
+  const allPrs = [...(workLinks?.prs ?? []), ...(extraPrs ?? [])];
   return {
     ...foreignSearchMetadata(closed ? 'closed' : 'active'),
     project: workLinks?.project,
-    repo: workLinks?.repo?.toLowerCase(),
+    repo: primaryRepo?.toLowerCase(),
     branch: workLinks?.branch,
     laneLabel: hierarchy?.laneLabel,
     openingPrompt,
     parentSessionId: hierarchy?.parentSessionId,
-    prs: (workLinks?.prs ?? []).map(searchedPr),
+    prs: allPrs.map(searchedPr),
     tickets: (workLinks?.tickets ?? []).map((ticket) => nativeSessionTicketKey(ticket)),
     runIds: workLinks?.runIds ?? [],
     dropIds: workLinks?.dropIds ?? [],
@@ -155,9 +161,11 @@ function matchesWorkQuery(
   query: WorkbenchSearchQuery,
 ): boolean {
   if (query.repo) {
-    const repoHit =
-      searchMeta.repo === query.repo || searchMeta.prs.some((pr) => pr.repo === query.repo);
-    if (!repoHit) return false;
+    if (
+      !matchesNativeSessionRepo(query.repo, searchMeta.repo, searchMeta.prs, searchMeta.project)
+    ) {
+      return false;
+    }
   }
   if (query.pr && !matchesPrQuery(searchMeta, query.pr)) return false;
   if (query.ticket) {

@@ -793,11 +793,11 @@ test('Tree, Repo, PR / Work and Flat lay the same sessions out four distinct way
   host._sessionGroup = 'project';
   const repo = renderText(renderSessionsRail(host));
   assert.match(repo, /data-dir-view=project/);
+  // The run's terminal shares the sole linked PR repo (`deeeed/farmslot`) with the chat.
   assert.match(
     repo,
-    /data-session-group=repo:deeeed\/farmslot[^]*?class="dir-group-name">deeeed\/farmslot<[^]*?1 session</,
+    /data-session-group=repo:deeeed\/farmslot[^]*?class="dir-group-name">deeeed\/farmslot<[^]*?2 sessions<[^]*?class="dir-pill">feat\/pr-3012</,
   );
-  assert.match(repo, /data-session-group=repo:farmslot[^]*?class="dir-pill">feat\/pr-3012</);
   assert.match(repo, /data-session-group=none[^]*?>No repo</);
   assert.doesNotMatch(repo, /dir-tree-children|data-session-depth=1\s/);
 
@@ -1291,4 +1291,71 @@ test('sessions chrome uses compact chat/tmux icons, single-row pane actions, + T
     />Remove</,
     'pane header must use neutral × hide instead of Remove',
   );
+});
+
+test('Repo view keeps one row per session with +N repos tooltip pill and PR / Work shows +N PR stack count', () => {
+  stored.clear();
+  mockSlots = [];
+  mockNativeSnapshots.clear();
+  const pr = (repo: string, number: number) => ({
+    host: 'github.com',
+    repo,
+    number,
+    url: `https://github.com/${repo}/pull/${number}`,
+    source: 'auto' as const,
+    attachedAt: '2026-12-21T00:00:00.000Z',
+  });
+  const host = makeHost({
+    _sessionGroup: 'project',
+    _nativeSessions: [
+      makeNative('n-multi', {
+        name: 'cross-repo-lead',
+        workLinks: {
+          repo: 'deeeed/farmslot',
+          branch: 'feat/stack',
+          prs: [pr('deeeed/farmslot', 10), pr('MetaMask/core', 20), pr('MetaMask/mobile', 30)],
+          tickets: [],
+          runIds: [],
+          dropIds: [],
+        },
+        secondaryRepos: ['MetaMask/core', 'MetaMask/mobile'],
+      }),
+      makeNative('n-single', {
+        name: 'single-pr-lane',
+        workLinks: {
+          prs: [pr('MetaMask/core', 99)],
+          tickets: [],
+          runIds: [],
+          dropIds: [],
+        },
+      }),
+    ],
+  });
+
+  const repoTpl = renderSessionsRail(host);
+  const repoHtml = renderText(repoTpl);
+  // Single row per session in Repo view with exact unique counts.
+  assert.equal((repoHtml.match(/data-native-session=n-multi/g) ?? []).length, 1);
+  assert.equal((repoHtml.match(/data-native-session=n-single/g) ?? []).length, 1);
+  assert.match(
+    repoHtml,
+    /data-session-group=repo:deeeed\/farmslot[^]*?class="dir-count">1 session</,
+  );
+  assert.match(repoHtml, /data-session-group=repo:metamask\/core[^]*?class="dir-count">1 session</);
+  // Multi-repo pill + full-list tooltip on cross-repo session only.
+  assert.match(
+    repoHtml,
+    /data-testid=session-multi-repo-pill[^>]*data-tooltip=Repos: deeeed\/farmslot, MetaMask\/core, MetaMask\/mobile[^>]*>\+2 repos</,
+  );
+  assert.equal((repoHtml.match(/data-testid=session-multi-repo-pill/g) ?? []).length, 1);
+  assert.doesNotMatch(repoHtml, /data-testid=session-pr-stack-pill/);
+
+  // PR / Work view renders +2 PRs stack count indicator for the 3-PR session and omits it for single-PR.
+  host._sessionGroup = 'work';
+  const workHtml = renderText(renderSessionsRail(host));
+  assert.match(
+    workHtml,
+    /data-testid=session-pr-stack-pill[^>]*data-tooltip=PRs \(3\): deeeed\/farmslot#10, MetaMask\/core#20, MetaMask\/mobile#30[^>]*>\+2 PRs</,
+  );
+  assert.equal((workHtml.match(/data-testid=session-pr-stack-pill/g) ?? []).length, 1);
 });

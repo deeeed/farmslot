@@ -5,6 +5,35 @@ import type { WorkbenchRecord } from '@farmslot/protocol';
 
 import { litText } from '../../testing/lit-text.js';
 
+import { renderWorkbenchRail } from './workbench-rail.js';
+
+function expandRepeat(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(expandRepeat);
+  if (value && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    if ('_$litDirective$' in record && Array.isArray(record.values)) {
+      const [items, second, third] = record.values;
+      if (items && typeof (items as Iterable<unknown>)[Symbol.iterator] === 'function') {
+        const templateFn = (typeof third === 'function' ? third : second) as
+          | ((item: unknown, index: number) => unknown)
+          | undefined;
+        if (typeof templateFn === 'function') {
+          return Array.from(items as Iterable<unknown>, (item, index) =>
+            expandRepeat(templateFn(item, index)),
+          );
+        }
+      }
+      return record.values.map(expandRepeat);
+    }
+    if ('strings' in record && Array.isArray(record.values)) {
+      return { strings: record.strings, values: record.values.map(expandRepeat) };
+    }
+  }
+  return value;
+}
+
+const renderExpandedText = (tpl: unknown) => litText(expandRepeat(tpl));
+
 mock.module('./workbench-attention.js', {});
 mock.module('./workbench-chat-layers.js', {});
 const { renderWorkbenchInspector } = await import('./workbench-inspector.js');
@@ -55,4 +84,101 @@ test('linked PRs take their color from the stylesheet, so hover can change it', 
   assert.ok(link, 'PR link rendered');
   assert.match(link, /class="wb-pr-link"/);
   assert.doesNotMatch(link, /\sstyle=/);
+});
+
+test('workbench rail renders single-row Repo counts, +N repos tooltip pill, and PR / Work +N PR stack badge', () => {
+  const multiRecord: WorkbenchRecord = {
+    key: 'native:node-a/11111111-0000-4000-8000-000000000000',
+    ref: {
+      entity: 'native',
+      executionNodeId: 'node-a',
+      sessionId: '11111111-0000-4000-8000-000000000000',
+    },
+    title: 'Multi-repo lead',
+    archetype: 'lead',
+    roles: {},
+    executionCount: 1,
+    links: {
+      prs: [
+        { repo: 'deeeed/farmslot', number: 10 },
+        { repo: 'MetaMask/core', number: 20 },
+      ],
+      prCount: 3,
+      ticketCount: 0,
+      runCount: 0,
+      dropCount: 0,
+    },
+    tmuxLinkCount: 0,
+    workspace: {
+      repo: 'deeeed/farmslot',
+      secondaryRepos: ['MetaMask/core', 'MetaMask/mobile'],
+      branch: 'feat/stack',
+    },
+    attention: { descendantCount: 0 },
+    leases: [],
+    leasesOverflow: false,
+    layers: { passive: { failingChecks: 0 } },
+    updatedAt: '2026-12-21T00:00:00.000Z',
+    revision: '1',
+  };
+  const foreignRecord: WorkbenchRecord = {
+    ...multiRecord,
+    key: 'native:node-a/22222222-0000-4000-8000-000000000000',
+    ref: {
+      entity: 'native',
+      executionNodeId: 'node-a',
+      sessionId: '22222222-0000-4000-8000-000000000000',
+    },
+    title: 'another principal',
+    foreignRedacted: true,
+  };
+  const callbacks = {
+    onGroupChange: () => undefined,
+    onFacetChange: () => undefined,
+    onKindChange: () => undefined,
+    onQueryInput: () => undefined,
+    onSearchKeyDown: () => undefined,
+    onSearchBlur: () => undefined,
+    onSelectRow: () => undefined,
+    onLoadMoreRows: () => undefined,
+    onLoadMoreClaims: () => undefined,
+    onSwitchClassic: () => undefined,
+  };
+  const baseState = {
+    rows: [multiRecord, multiRecord, foreignRecord],
+    totalRows: 2,
+    hasMoreRows: false,
+    loadingMoreRows: false,
+    counts: { all: 2, 'needs-you': 0, runs: 0, chats: 2, tmux: 0, 'holding-device': 0 },
+    claims: [],
+    totalClaims: 0,
+    hasMoreClaims: false,
+    loadingMoreClaims: false,
+    facet: 'all' as const,
+    kind: 'all' as const,
+    query: '',
+    selectedKey: '',
+    loading: false,
+    error: '',
+  };
+
+  const repoHtml = renderExpandedText(
+    renderWorkbenchRail({ ...baseState, groupMode: 'project' }, callbacks),
+  );
+  assert.equal((repoHtml.match(/data-workbench-row=native:node-a\/1111/g) ?? []).length, 1);
+  assert.match(
+    repoHtml,
+    /data-testid="workbench-multi-repo-pill"[^>]*data-tooltip=Repos: deeeed\/farmslot, MetaMask\/core, MetaMask\/mobile[^>]*>\+2 repos</,
+  );
+  assert.equal((repoHtml.match(/data-testid="workbench-multi-repo-pill"/g) ?? []).length, 1);
+  assert.doesNotMatch(repoHtml, /workbench-pr-stack-pill/);
+
+  const workHtml = renderExpandedText(
+    renderWorkbenchRail({ ...baseState, groupMode: 'work' }, callbacks),
+  );
+  assert.match(
+    workHtml,
+    /data-testid="workbench-pr-stack-pill"[^>]*data-tooltip=PRs \(3\): deeeed\/farmslot#10, MetaMask\/core#20, \+1 more[^>]*>\+2 PRs</,
+  );
+  assert.equal((workHtml.match(/data-testid="workbench-pr-stack-pill"/g) ?? []).length, 1);
 });

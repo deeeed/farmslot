@@ -1,0 +1,2 @@
+- Show a compact `+N repos` pill with a full-list tooltip in `#sessions` (classic and workbench) when a session spans linked PRs across multiple repos, keeping one row per session with exact unique counts in `Repo` view.
+- Show a `+N PRs` stack count indicator in `PR / Work` view when a session spans multiple PRs.

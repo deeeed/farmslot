@@ -35,6 +35,7 @@ import { resourceQuery } from '@farmslot/protocol/client-cache';
 import { focusVisibleInput } from '../../utils/keyboard-focus.js';
 import { writeSessionsWorkbenchEnabled } from '../../utils/ui-preferences-storage.js';
 import { browserViewState, viewBinding, ViewStateBindings } from '../../utils/view-state.js';
+import { fastTooltipStyles } from '../shared/fast-tooltip-styles.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 
 import { WorkbenchClaims } from './workbench-claims.js';
@@ -89,7 +90,7 @@ export class SessionsWorkbench extends LitElement implements WorkbenchKeyboardHo
   private _listedQuery = '';
   private _appliedListCursor?: string;
 
-  static styles = [workbenchStyles];
+  static styles = [workbenchStyles, fastTooltipStyles];
 
   readonly viewBindings = new ViewStateBindings(this, [
     viewBinding(

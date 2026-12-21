@@ -16,8 +16,10 @@ import {
   type NativeSessionSummary,
   type NativeSessionWorkLinks,
   type NativeSessionWorkLinksInput,
+  parseGitHubPrWorkLinkFromUrl,
   parseNativeSessionAttributionClaim,
   type Principal,
+  resolveNativeSessionRepos,
   type Run,
   type RunOrigin,
 } from '@farmslot/protocol';
@@ -176,16 +178,28 @@ function ownedRecord(ref: SessionRef, owner: string | undefined): SessionLinksRe
 /** Projects compact links onto a session row from the record map: O(1), no journal reads. */
 export function decorateNativeSession<T extends SessionRow>(
   session: T,
-): T & Partial<Pick<NativeSessionInfo, 'hierarchy' | 'workLinks' | 'openingPromptSnippet'>> {
+): T &
+  Partial<
+    Pick<NativeSessionInfo, 'hierarchy' | 'workLinks' | 'secondaryRepos' | 'openingPromptSnippet'>
+  > {
   const ref = { executionNodeId: session.executionNodeId ?? 'local', sessionId: session.id };
   const record = ownedRecord(ref, session.ownerPrincipalId);
   // Unrecorded sessions still group by the repo their own host detected.
   const workLinks = effectiveWorkLinks(record, session);
-  if (!record) return workLinks ? { ...session, workLinks } : session;
+  const { secondaryRepos } = resolveNativeSessionRepos(
+    workLinks,
+    undefined,
+    record?.autoOverflow.prs,
+  );
+  const extra = {
+    ...(workLinks ? { workLinks } : {}),
+    ...(secondaryRepos.length ? { secondaryRepos } : {}),
+  };
+  if (!record) return Object.keys(extra).length ? { ...session, ...extra } : session;
   return {
     ...session,
     ...(record.hierarchy ? { hierarchy: record.hierarchy } : {}),
-    ...(workLinks ? { workLinks } : {}),
+    ...extra,
     ...(record.openingPromptSnippet ? { openingPromptSnippet: record.openingPromptSnippet } : {}),
   };
 }
@@ -285,7 +299,7 @@ export function attachAutoLinks(ref: SessionRef, add: NativeSessionWorkLinksInpu
 }
 
 /** Post-commit hook: the work already exists durably, so a link failure only warns. */
-function attachAfterCommit(ref: SessionRef, add: NativeSessionWorkLinksInput): void {
+export function attachAfterCommit(ref: SessionRef, add: NativeSessionWorkLinksInput): void {
   try {
     attachAutoLinks(ref, add);
   } catch (error) {
@@ -390,7 +404,11 @@ export function attributedDropPush(principal: Principal, value: unknown): DropPu
   const verified = claim ? verifySessionClaim(principal, claim).verified : false;
   const result = dropPush(principal, params);
   if (!claim) return result;
-  if (verified) attachAfterCommit(claim, { dropIds: [result.drop.id] });
+  if (verified) {
+    const pr =
+      result.drop.kind === 'link' ? parseGitHubPrWorkLinkFromUrl(result.drop.text) : undefined;
+    attachAfterCommit(claim, { dropIds: [result.drop.id], ...(pr ? { prs: [pr] } : {}) });
+  }
   return { ...result, nativeSession: { ...claim, verified } };
 }
 

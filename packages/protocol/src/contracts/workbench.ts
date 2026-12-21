@@ -181,6 +181,8 @@ export interface WorkbenchRecord {
     workspaceId?: string;
     project?: string;
     repo?: string;
+    /** Linked PR repos other than the primary repo, when the session spans multiple repos. */
+    secondaryRepos?: string[];
     branch?: string;
   };
   attention: {
@@ -237,6 +239,8 @@ export interface WorkbenchPrDetail {
 export interface WorkbenchEntityDetail {
   rootPath?: string;
   workLinks?: NativeSessionWorkLinks;
+  /** Linked PR repos other than the primary repo, when the session spans multiple repos. */
+  secondaryRepos?: string[];
   leases: WorkbenchLeaseSummary[];
   executions: WorkbenchExecutionRef[];
   children: WorkbenchChildSummary[];

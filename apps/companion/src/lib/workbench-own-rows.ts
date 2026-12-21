@@ -7,6 +7,7 @@ import {
   matchesWorkbenchQuery,
   type NativeSessionInfo,
   parseWorkbenchSearchQuery,
+  resolveNativeSessionRepos,
   type RunListRow,
   runSearchMetadata,
   taskTitleText,
@@ -28,6 +29,13 @@ export function ownChatRecord(session: NativeSessionInfo): WorkbenchRecord {
   const ref = { entity: 'native' as const, executionNodeId, sessionId: id };
   const waiting = isStandaloneNativeSessionWaiting(session);
   const since = session.pendingRequestSince ?? '';
+  const resolved = resolveNativeSessionRepos(workLinks, session.cwdGit);
+  const secondaryRepos = session.secondaryRepos?.length
+    ? session.secondaryRepos
+    : resolved.secondaryRepos;
+  const repo =
+    workLinks?.repo ??
+    (resolved.primaryRepo !== workLinks?.project ? resolved.primaryRepo : undefined);
   return {
     key: workbenchRowKey(ref),
     ref,
@@ -55,7 +63,8 @@ export function ownChatRecord(session: NativeSessionInfo): WorkbenchRecord {
     tmuxLinkCount: 0,
     workspace: {
       project: workLinks?.project,
-      repo: workLinks?.repo,
+      ...(repo ? { repo } : {}),
+      ...(secondaryRepos.length ? { secondaryRepos } : {}),
       branch: workLinks?.branch,
     },
     attention: {

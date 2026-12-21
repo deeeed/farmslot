@@ -4,6 +4,7 @@ import {
   foreignSearchMetadata,
   nativeSessionPrKey,
   type NativeSessionTaskProgress,
+  resolveNativeSessionRepos,
   type SessionTmuxLink,
   type TmuxWorkerSummary,
   visibleSessionTmuxLinks,
@@ -89,12 +90,15 @@ function buildNativeAttention(
 
 function buildNativeWorkspace(
   workLinks: SessionLinksRecord['workLinks'] | undefined,
+  secondaryRepos: readonly string[],
 ): WorkbenchRecord['workspace'] {
-  if (!workLinks?.project && !workLinks?.repo && !workLinks?.branch) return undefined;
+  if (!workLinks?.project && !workLinks?.repo && !workLinks?.branch && secondaryRepos.length === 0)
+    return undefined;
   return {
-    ...(workLinks.project ? { project: workLinks.project } : {}),
-    ...(workLinks.repo ? { repo: workLinks.repo } : {}),
-    ...(workLinks.branch ? { branch: clampWorkbenchText(workLinks.branch, 96) } : {}),
+    ...(workLinks?.project ? { project: workLinks.project } : {}),
+    ...(workLinks?.repo ? { repo: workLinks.repo } : {}),
+    ...(secondaryRepos.length > 0 ? { secondaryRepos: [...secondaryRepos] } : {}),
+    ...(workLinks?.branch ? { branch: clampWorkbenchText(workLinks.branch, 96) } : {}),
   };
 }
 
@@ -177,6 +181,16 @@ function taskLayer({
   return progress;
 }
 
+function ownedOverflowPrs(
+  linkRecord: SessionLinksRecord | undefined,
+  live: WorkbenchProjectionInputs['liveNativeSessions'][number] | undefined,
+): SessionLinksRecord['autoOverflow']['prs'] | undefined {
+  if (!linkRecord) return undefined;
+  if (live?.ownerPrincipalId !== undefined && live.ownerPrincipalId !== linkRecord.ownerPrincipalId)
+    return undefined;
+  return linkRecord.autoOverflow.prs;
+}
+
 export function buildNativeItem(
   linkRecord: SessionLinksRecord | undefined,
   live: WorkbenchProjectionInputs['liveNativeSessions'][number] | undefined,
@@ -193,6 +207,8 @@ export function buildNativeItem(
   const ownerPrincipalId = live?.ownerPrincipalId ?? linkRecord?.ownerPrincipalId;
   const foreign = isForeignPrincipal(ownerPrincipalId, scope);
   const workLinks = effectiveWorkLinks(linkRecord, live);
+  const extraPrs = ownedOverflowPrs(linkRecord, live);
+  const { secondaryRepos } = resolveNativeSessionRepos(workLinks, undefined, extraPrs);
   const hierarchy = linkRecord?.hierarchy ?? live?.hierarchy;
   const parentKey = resolveNativeParentKey(hierarchy);
   const { prs, failingChecks } = collectNativePrs(workLinks, prCiByKey);
@@ -205,7 +221,7 @@ export function buildNativeItem(
     : workGraphId
       ? 'lead'
       : 'native-chat';
-  const workspace = buildNativeWorkspace(workLinks);
+  const workspace = buildNativeWorkspace(workLinks, secondaryRepos);
   const tmuxLinks = foreign ? [] : visibleSessionTmuxLinks(linkRecord ?? {}, autoTmuxLinks);
   const task = linkRecord?.task;
 
@@ -240,6 +256,7 @@ export function buildNativeItem(
           hierarchy,
           linkRecord?.openingPromptSnippet,
           execState === 'closed',
+          extraPrs,
         ),
   };
 }
