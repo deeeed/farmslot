@@ -187,10 +187,10 @@ function renderLane(lane: Lane, now: number) {
   const start = laneStart(lane.session, now);
   return html`<a
     class="fa-pinned-lane"
-    style=${`display:flex;align-items:center;gap:6px;min-width:0;text-decoration:none;color:${attention ? colors.statusWarn : colors.textSecondary}`}
     href=${laneHref(lane.session)}
     data-pinned-lane=${lane.key}
     data-lane-status=${status}
+    ?data-lane-attention=${attention > 0}
     title=${laneTitle(label, lane.session, start)}
     ><span
       aria-hidden="true"
@@ -223,8 +223,8 @@ export function renderPinnedChildLanes(key: string, lanes: readonly Lane[], onTo
   return html`<button
       type="button"
       class="fa-pinned-lanes-toggle"
-      style=${`position:absolute;top:5px;right:28px;padding:0 6px;border:1px solid ${colors.bgCardHover};border-radius:999px;background:${colors.bgSurface};font-size:10px;cursor:pointer;color:${attention ? colors.statusWarn : colors.textSecondary}`}
       data-testid="pinned-child-lanes-toggle"
+      ?data-lane-attention=${attention > 0}
       aria-expanded=${expanded ? 'true' : 'false'}
       title=${`${lanes.length} child ${lanes.length === 1 ? 'lane' : 'lanes'}: ${active} active, ${groups.idle.length} idle, ${closed.length} closed${attention ? `; ${attention} need input` : ''}`}
       @click=${onClick(togglePinnedLaneList)}
@@ -236,13 +236,13 @@ export function renderPinnedChildLanes(key: string, lanes: readonly Lane[], onTo
       ? html`<div
           class="fa-pinned-lanes"
           data-testid="pinned-child-lanes"
-          style="display:grid;grid-template-columns:minmax(0,1fr);gap:2px;padding:2px 0 2px 14px;font-size:11px"
+          style="display:grid;grid-template-columns:minmax(0,1fr);gap:2px;padding:2px 0 2px 8px;font-size:11px"
         >
           ${[...groups.attention, ...groups.running, ...groups.idle].map(row)}
           ${closed.length
             ? html`<button
                   type="button"
-                  style=${`justify-self:start;padding:0;border:0;background:none;font:inherit;cursor:pointer;color:${colors.textSecondary}`}
+                  class="fa-pinned-lanes-more"
                   data-testid="pinned-closed-lanes-toggle"
                   aria-expanded=${disclosure === 'all' ? 'true' : 'false'}
                   @click=${onClick(toggleClosedLanes)}

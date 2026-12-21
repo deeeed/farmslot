@@ -34,7 +34,7 @@
       "complexity": 2
     },
     "apps/command-center/ui/src/components/app-shell-styles.ts::renderAppShellStyles": {
-      "lines": 502,
+      "lines": 341,
       "complexity": 18
     },
     "apps/command-center/ui/src/components/chat/chat-action-card.ts::ChatActionCard.render": {

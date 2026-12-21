@@ -110,6 +110,15 @@ Check `@farmslot/protocol` before defining inline types (`OkResult`, `ExecResult
 - Per-runner behavior goes through typed provider registries (e.g., `KNOWN_RUNNER_STATUS_PROVIDERS`).
 - Callers outside `runners.ts` (`methods/`, `run-engine/`, UI) must remain runner-neutral.
 
+### Interactive Row and Link Affordance
+
+Every clickable row, sub-item, link and toggle needs, from stylesheet rules:
+
+- a subtle `:hover` background or contrast shift (`colors.bgCardHover`, `colors.textPrimary`), with `cursor: pointer`;
+- a `:focus-visible` outline (`colors.accent`).
+
+Never set `color` or `background` in an inline `style` on the interactive element: inline values beat `:hover`. For state tints such as attention, set a data attribute and style it after the `:hover` rule so the tint survives hovering.
+
 ### Isolation First & Dev Harness
 
 Every feature MUST work in isolation before integration (UI components accept data via props/state, gateway methods work with mock state, node daemon works standalone).

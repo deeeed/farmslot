@@ -1,0 +1,2 @@
+- Pinned child lane rows, their count badge and the closed-lanes toggle now highlight on hover and show a clear keyboard focus outline; lanes that need input keep their warning color.
+- Links, tabs, buttons and rows that gave no hover feedback now do: sidebar logo and shortcuts button, Settings tabs, Co-Pilot switcher, Needs You filters and links, Sessions inspector tabs and links, the All sessions link in Runs, run comparison steps, family run cards, slot family links, repair worktrees and Live Plan rows.

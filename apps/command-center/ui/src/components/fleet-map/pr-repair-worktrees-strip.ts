@@ -49,6 +49,9 @@ export class PRRepairWorktreesStrip extends LitElement {
       gap: ${unsafeCSS(spacing.md)};
       align-items: center;
     }
+    summary:hover {
+      background: ${unsafeCSS(colors.bgCardHover)};
+    }
     .rw-title {
       color: ${unsafeCSS(colors.textPrimary)};
     }
@@ -77,6 +80,9 @@ export class PRRepairWorktreesStrip extends LitElement {
       text-overflow: ellipsis;
       white-space: nowrap;
     }
+    .rw-pr:hover {
+      color: ${unsafeCSS(colors.textPrimary)};
+    }
     .rw-tier {
       padding: 0 ${unsafeCSS(spacing.sm)};
       border: 1px solid currentColor;
@@ -96,6 +102,15 @@ export class PRRepairWorktreesStrip extends LitElement {
       background: transparent;
       color: ${unsafeCSS(colors.statusFail)};
       cursor: pointer;
+    }
+    .rw-prune:hover:not(:disabled) {
+      background: ${unsafeCSS(colors.statusFail)}22;
+    }
+    summary:focus-visible,
+    .rw-pr:focus-visible,
+    .rw-prune:focus-visible {
+      outline: 1.5px solid ${unsafeCSS(colors.accent)};
+      outline-offset: -1px;
     }
     .rw-prune:disabled {
       border-color: ${unsafeCSS(colors.textMuted)};

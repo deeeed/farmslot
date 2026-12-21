@@ -5,6 +5,7 @@ import { colors, fonts } from '../../styles/theme-tokens.js';
 const WARN = unsafeCSS(colors.statusWarn);
 const ACCENT = unsafeCSS(colors.accent);
 const CARD = unsafeCSS(colors.bgCard);
+const HOVER = unsafeCSS(colors.bgCardHover);
 const TEXT = unsafeCSS(colors.textPrimary);
 const SECONDARY = unsafeCSS(colors.textSecondary);
 const MONO = unsafeCSS(fonts.mono);
@@ -44,6 +45,11 @@ export const needsYouStyles = css`
     font-family: ${MONO};
     font-size: 12px;
     cursor: pointer;
+  }
+  .ny-chip:hover,
+  .ny-bucket-link:hover {
+    background: ${HOVER};
+    color: ${TEXT};
   }
   .ny-chip[aria-pressed='true'] {
     border-color: ${ACCENT};
@@ -132,6 +138,13 @@ export const needsYouStyles = css`
     text-decoration: none;
     white-space: nowrap;
   }
+  .ny-open:hover {
+    background: ${ACCENT}2e;
+    color: ${TEXT};
+  }
+  .ny-chip:focus-visible,
+  .ny-bucket-link:focus-visible,
+  .ny-open:focus-visible,
   [data-needs-you-key]:focus-visible,
   [data-needs-you-key][data-active] {
     outline: 2px solid ${ACCENT};

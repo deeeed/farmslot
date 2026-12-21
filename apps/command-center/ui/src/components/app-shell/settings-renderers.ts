@@ -48,6 +48,14 @@ const settingsStyles = html`<style>
     text-decoration: none;
     font-size: 12px;
   }
+  farm-app .fa-settings-tabs a:hover {
+    background: ${colors.bgCardHover};
+    color: ${colors.textPrimary};
+  }
+  farm-app .fa-settings-tabs a:focus-visible {
+    outline: 1.5px solid ${colors.accent};
+    outline-offset: -1px;
+  }
   farm-app .fa-settings-tabs a[aria-current='page'] {
     color: ${colors.textPrimary};
     background: ${colors.bgCard};

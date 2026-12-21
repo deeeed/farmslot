@@ -1,12 +1,8 @@
 import { html } from 'lit';
 
-import {
-  colors,
-  fonts,
-  layout,
-  selectedItemDeclarations,
-  spacing,
-} from '../styles/theme-tokens.js';
+import { colors, fonts, layout, spacing } from '../styles/theme-tokens.js';
+
+import { pinnedSlotsCss } from './app-shell/pinned-slots-styles.js';
 
 export function renderAppShellAuthStyles(embedded = false) {
   return html`
@@ -529,145 +525,7 @@ export function renderAppShellStyles(
         padding: 0 4px 4px;
         text-align: center;
       }
-      farm-app .fa-active-runs {
-        margin: 2px 6px 8px;
-        padding: 6px;
-        border: 1px solid ${colors.bgCardHover};
-        border-radius: 8px;
-        background: rgba(0, 0, 0, 0.12);
-        display: flex;
-        flex-direction: column;
-        gap: 6px;
-        flex: 1 0 auto;
-      }
-      farm-app .fa-active-runs-head {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        color: ${colors.textMuted};
-        font-size: 10px;
-        font-weight: 800;
-        letter-spacing: 0.05em;
-        text-transform: uppercase;
-        padding: 0 2px;
-      }
-      farm-app .fa-active-runs-empty {
-        color: ${colors.textMuted};
-        font-size: 11px;
-        padding: 6px 2px 2px;
-      }
-      farm-app .fa-active-run-wrap {
-        position: relative;
-      }
-      farm-app .fa-pinned-item[data-dragging] {
-        opacity: 0.45;
-      }
-      farm-app .fa-pinned-item[data-drop='before'] {
-        box-shadow: 0 -3px 0 -1px ${colors.accent};
-      }
-      farm-app .fa-pinned-item[data-drop='after'] {
-        box-shadow: 0 3px 0 -1px ${colors.accent};
-      }
-      farm-app .fa-active-run {
-        display: flex;
-        flex-direction: column;
-        gap: 4px;
-        padding: 7px 7px 7px 11px;
-        border-radius: 7px;
-        border: 1px solid transparent;
-        background: ${colors.bgCard};
-        color: ${colors.textSecondary};
-        text-decoration: none;
-        min-width: 0;
-      }
-      farm-app .fa-active-run:hover {
-        background: ${colors.bgCardHover};
-        border-color: ${colors.accent}44;
-      }
-      farm-app .fa-active-run-unpin {
-        position: absolute;
-        top: 5px;
-        right: 5px;
-        width: 18px;
-        height: 18px;
-        border-radius: 999px;
-        border: 1px solid ${colors.bgCardHover};
-        background: ${colors.bgSurface};
-        color: ${colors.textMuted};
-        font-size: 12px;
-        line-height: 16px;
-        cursor: pointer;
-        opacity: 0;
-      }
-      farm-app .fa-active-run-wrap:hover .fa-active-run-unpin,
-      farm-app .fa-active-run-unpin:focus {
-        opacity: 1;
-      }
-      farm-app .fa-active-run-unpin:hover {
-        color: ${colors.statusFail};
-        border-color: ${colors.statusFail}88;
-      }
-      farm-app .fa-active-run.active {
-        ${selectedItemDeclarations}
-      }
-      farm-app .fa-active-run-top,
-      farm-app .fa-active-run-meta {
-        display: flex;
-        align-items: center;
-        gap: 6px;
-        min-width: 0;
-      }
-      farm-app .fa-active-run-ticket {
-        color: ${colors.textPrimary};
-        font-size: 12px;
-        font-weight: 800;
-        min-width: 0;
-        white-space: normal;
-        overflow-wrap: anywhere;
-        line-height: 1.25;
-      }
-      farm-app .fa-active-run-flow {
-        flex-shrink: 0;
-        border-radius: 4px;
-        background: var(--flow-color, ${colors.textMuted});
-        color: #000;
-        font-size: 9px;
-        font-weight: 800;
-        padding: 1px 4px;
-      }
-      farm-app .fa-active-run-summary {
-        color: ${colors.textSecondary};
-        font-size: 11px;
-        line-height: 1.3;
-        white-space: normal;
-        overflow-wrap: anywhere;
-      }
-      farm-app .fa-active-run-meta {
-        color: ${colors.textMuted};
-        font-size: 10px;
-        flex-wrap: wrap;
-      }
-      farm-app .fa-active-run-meta span {
-        overflow-wrap: anywhere;
-      }
-      farm-app .fa-active-run-worker {
-        display: inline-flex;
-        align-items: center;
-        gap: 4px;
-        color: var(--worker-color, ${colors.textMuted});
-        font-weight: 700;
-      }
-      farm-app .fa-active-run-worker-dot {
-        width: 6px;
-        height: 6px;
-        border-radius: 999px;
-        background: var(--worker-color, ${colors.textMuted});
-        box-shadow: 0 0 8px var(--worker-color, transparent);
-      }
-      farm-app .fa-pinned-run-pipeline {
-        width: 100%;
-        padding-top: 1px;
-      }
+      ${pinnedSlotsCss}
       /* The document reset (* { padding: 0 }) beats :host; keep the bar clear of the tray bell. */
       farm-app fleet-summary-bar {
         padding: 0 84px 0 ${spacing.xl};

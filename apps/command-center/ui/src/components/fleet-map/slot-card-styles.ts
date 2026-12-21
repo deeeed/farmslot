@@ -242,6 +242,17 @@ export const slotCardStyles = css`
     max-width: 100%;
     margin-top: 2px;
   }
+  .run-family-link {
+    color: ${unsafeCSS(colors.accent)};
+    text-decoration: none;
+  }
+  .run-family-link:hover {
+    color: ${unsafeCSS(colors.textPrimary)};
+  }
+  .run-family-link:focus-visible {
+    outline: 1.5px solid ${unsafeCSS(colors.accent)};
+    outline-offset: -1px;
+  }
   .card.expandable {
     border-bottom-color: ${unsafeCSS(colors.accent)}44;
   }

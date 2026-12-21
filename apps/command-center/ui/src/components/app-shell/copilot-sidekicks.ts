@@ -130,6 +130,14 @@ export const COPILOT_SIDEKICK_CSS = `
       farm-app .fa-copilot-switcher a.fa-copilot-overlay-btn {
         text-decoration: none;
       }
+      farm-app .fa-copilot-switcher-tab:hover {
+        color: ${colors.textPrimary};
+        background: ${colors.bgCardHover};
+      }
+      farm-app .fa-copilot-switcher-tab:focus-visible {
+        outline: 1.5px solid ${colors.accent};
+        outline-offset: -1px;
+      }
       farm-app .fa-copilot-switcher-tab[aria-pressed='true'] {
         color: ${colors.textPrimary};
         background: ${colors.bgCard};

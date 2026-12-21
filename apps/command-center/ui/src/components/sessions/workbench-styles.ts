@@ -1,4 +1,6 @@
-import { css } from 'lit';
+import { css, unsafeCSS } from 'lit';
+
+import { colors } from '../../styles/theme-tokens.js';
 
 export const workbenchStyles = css`
   :host {
@@ -264,6 +266,23 @@ export const workbenchStyles = css`
     text-decoration: underline;
   }
 
+  .wb-pr-link {
+    color: var(--fa-accent-light, #a5b4fc);
+  }
+
+  .wb-link-btn:hover,
+  .wb-pr-link:hover {
+    color: ${unsafeCSS(colors.textPrimary)};
+  }
+
+  .wb-row:focus-visible,
+  .wb-link-btn:focus-visible,
+  .wb-pr-link:focus-visible,
+  .wb-tab:focus-visible {
+    outline: 1.5px solid ${unsafeCSS(colors.accent)};
+    outline-offset: -1px;
+  }
+
   .wb-inspector {
     display: flex;
     flex-direction: column;
@@ -324,6 +343,11 @@ export const workbenchStyles = css`
     font-size: 12px;
     font-weight: 600;
     cursor: pointer;
+  }
+
+  .wb-tab:hover {
+    background: ${unsafeCSS(colors.bgCardHover)};
+    color: ${unsafeCSS(colors.textPrimary)};
   }
 
   .wb-tab.active {

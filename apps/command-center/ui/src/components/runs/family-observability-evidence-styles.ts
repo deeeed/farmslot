@@ -280,15 +280,6 @@ export const familyObservabilityEvidenceStyles = css`
     overflow: auto;
     margin-top: ${unsafeCSS(spacing.sm)};
   }
-  .recipe-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: ${unsafeCSS(spacing.sm)};
-    align-items: center;
-    margin-top: ${unsafeCSS(spacing.md)};
-    padding-top: ${unsafeCSS(spacing.sm)};
-    border-top: 1px solid ${unsafeCSS(colors.textMuted)}22;
-  }
   .action-btn:disabled {
     opacity: 0.4;
     cursor: not-allowed;
@@ -343,15 +334,23 @@ export const familyObservabilityEvidenceStyles = css`
     border-color: ${unsafeCSS(colors.accent)}66;
     border-left-color: var(--run-status-color);
   }
+  /* An overlay, so the selected tint and terminal-status gradient stay readable. */
+  .run-item:hover,
+  .comparison-card:hover {
+    box-shadow: inset 0 0 0 100vmax ${unsafeCSS(colors.textPrimary)}0d;
+  }
+  .run-item:focus-visible,
+  .comparison-card:focus-visible,
+  .token-session-link:focus-visible {
+    outline: 1.5px solid ${unsafeCSS(colors.accent)};
+    outline-offset: -1px;
+  }
   .run-item-top {
     display: flex;
     gap: 6px;
     margin-bottom: 6px;
     flex-wrap: wrap;
     align-items: center;
-  }
-  .run-item-meta {
-    word-break: break-word;
   }
   .slot-link {
     color: ${unsafeCSS(colors.accent)};
@@ -361,9 +360,6 @@ export const familyObservabilityEvidenceStyles = css`
   .ticket-link {
     color: ${unsafeCSS(colors.accent)};
     text-decoration: none;
-  }
-  .ticket-link:hover {
-    text-decoration: underline;
   }
   .pr-link {
     cursor: pointer;
@@ -411,6 +407,8 @@ export const familyObservabilityEvidenceStyles = css`
     margin-top: 6px;
     font-size: 12px;
   }
+  .ticket-link:hover,
+  .token-session-link:hover,
   .slot-link:hover {
     text-decoration: underline;
   }
@@ -450,6 +448,7 @@ export const familyObservabilityEvidenceStyles = css`
   .run-item-meta {
     color: ${unsafeCSS(colors.textMuted)};
     font-size: 11px;
+    word-break: break-word;
   }
   .related-list {
     display: grid;

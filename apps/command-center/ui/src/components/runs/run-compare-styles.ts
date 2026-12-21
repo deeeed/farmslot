@@ -174,7 +174,10 @@ export const runCompareStyles = css`
   .step-row.clickable {
     cursor: pointer;
   }
-  .step-row.selected .step-cell {
+  .step-row.clickable:hover .step-cell {
+    background: ${unsafeCSS(colors.bgCardHover)};
+  }
+  .step-row.clickable.selected .step-cell {
     outline: 1px solid ${unsafeCSS(colors.accent)}88;
     background: ${unsafeCSS(colors.accent)}11;
   }

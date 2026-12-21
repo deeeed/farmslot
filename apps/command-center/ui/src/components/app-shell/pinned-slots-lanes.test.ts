@@ -5,7 +5,9 @@ import { PartType } from 'lit/directive.js';
 
 import type { NativeSessionInfo } from '@farmslot/protocol';
 
-import { litBindings, litText } from '../../testing/lit-text.js';
+import { colors } from '../../styles/theme-tokens.js';
+import { cssDeclarations } from '../../testing/css-rules.js';
+import { litBindings, litButtonClick, litText } from '../../testing/lit-text.js';
 
 // A gateway whose connection the test drives: no socket or shared client state.
 type ConnectionState = 'connected' | 'disconnected';
@@ -26,6 +28,8 @@ mock.module('../../gateway-client.js', { namedExports: { gateway } });
 const { LaneElapsed, laneElapsedText, pinnedChildLanes, renderPinnedChildLanes } =
   await import('./pinned-slots-lanes.js');
 const { indexNativeSessions } = await import('../app-shell-nav-model.js');
+
+const { renderAppShellStyles } = await import('../app-shell-styles.js');
 
 const MIN = 60_000;
 const NOW = Date.parse('2026-12-02T00:00:00.000Z');
@@ -208,4 +212,50 @@ test('elapsed labels share a 30s clock that stops when they unmount or the gatew
   assert.deepEqual(paints(), [8, 5]);
   a.unmount();
   assert.equal(listeners.size, 0);
+});
+
+test('lane rows and toggles take hover and focus feedback from the shell stylesheet', () => {
+  const css = litText(renderAppShellStyles(true, 240));
+  const rule = (selector: string) => cssDeclarations(css, `farm-app ${selector}`);
+  for (const name of ['.fa-pinned-lane', '.fa-pinned-lanes-toggle', '.fa-pinned-lanes-more']) {
+    assert.equal(rule(name).color, colors.textSecondary, name);
+    assert.equal(rule(name).cursor, 'pointer', name);
+    assert.equal(rule(`${name}:hover`).background, colors.bgCardHover, name);
+    assert.equal(rule(`${name}:hover`).color, colors.textPrimary, name);
+    assert.equal(rule(`${name}:focus-visible`).outline, `1.5px solid ${colors.accent}`, name);
+  }
+  for (const name of ['.fa-pinned-lane', '.fa-pinned-lanes-toggle']) {
+    assert.equal(rule(`${name}[data-lane-attention]:hover`).color, colors.statusWarn, name);
+  }
+});
+
+test('lane rows and toggles set no inline style that would beat :hover', () => {
+  const sessions = indexNativeSessions([
+    session('lead', 'running'),
+    lane('asks', 'waiting'),
+    lane('busy', 'running'),
+    lane('done', 'closed'),
+  ]);
+  const lanes = pinnedChildLanes(sessions, 'node-a', 'lead');
+  const render = () => renderPinnedChildLanes('hover-pin', lanes, () => undefined);
+  const click = (testId: string) => {
+    const handler: ((event: Event) => unknown) | undefined = litButtonClick(render(), testId);
+    assert.ok(handler, testId);
+    handler(new Event('click'));
+  };
+  click('pinned-child-lanes-toggle');
+  click('pinned-closed-lanes-toggle');
+  const tags = [
+    ...litText(render()).matchAll(/<(?:a|button)\b[\s\S]*?class="([\w-]+)"[\s\S]*?\n?\s*>/g),
+  ];
+  assert.deepEqual(tags.map(([, name]) => name).sort(), [
+    'fa-pinned-lane',
+    'fa-pinned-lane',
+    'fa-pinned-lane',
+    'fa-pinned-lanes-more',
+    'fa-pinned-lanes-toggle',
+  ]);
+  for (const [tag, name] of tags) assert.doesNotMatch(tag, /\sstyle=/, name);
+  // The toggle, then the attention lane, then the two that need nothing.
+  assert.deepEqual(litBindings(render(), '?data-lane-attention='), [true, true, false, false]);
 });
