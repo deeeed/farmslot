@@ -6,6 +6,7 @@ import { repeat } from 'lit/directives/repeat.js';
 import {
   SESSION_GROUP_LABELS,
   SESSION_GROUP_MODES,
+  type SessionGroupMode,
   sourceObservationAge,
 } from '@farmslot/protocol';
 
@@ -134,12 +135,21 @@ function renderStatePill(host: TerminalSplitViewHost, pill: StatePill, count: nu
     class="rail-pill state ${pill.tone} ${pressed ? 'active' : ''}"
     data-testid=${`sessions-chip-${pill.filter === 'working' ? 'running' : pill.filter}`}
     aria-pressed=${pressed ? 'true' : 'false'}
-    title=${pill.title}
+    aria-label=${`${pill.label} ${count}: ${pill.title}`}
+    data-tooltip=${pill.title}
+    data-tooltip-pos="bottom-start"
     @click=${() => toggleAttentionFilter(host, pill.filter)}
   >
     <span class="dir-dot ${pill.tone}" aria-hidden="true"></span>${pill.label} ${count}
   </button>`;
 }
+
+const GROUP_MODE_TOOLTIP: Readonly<Record<SessionGroupMode, string>> = {
+  hierarchy: 'Group sessions by parent-child hierarchy',
+  project: 'Group sessions by repository',
+  work: 'Group sessions by PR or work item',
+  flat: 'Flat list of all sessions',
+};
 
 function renderViewTabs(host: TerminalSplitViewHost) {
   return html`<div class="rail-tabs">
@@ -150,6 +160,9 @@ function renderViewTabs(host: TerminalSplitViewHost) {
             type="button"
             class="rail-tab ${host._sessionGroup === mode ? 'active' : ''}"
             aria-pressed=${host._sessionGroup === mode ? 'true' : 'false'}
+            aria-label=${GROUP_MODE_TOOLTIP[mode]}
+            data-tooltip=${GROUP_MODE_TOOLTIP[mode]}
+            data-tooltip-pos=${mode === 'hierarchy' ? 'bottom-start' : 'bottom'}
             data-testid=${`sessions-group-${mode}`}
             @click=${() => {
               host._sessionGroup = mode;
@@ -166,7 +179,8 @@ function renderViewTabs(host: TerminalSplitViewHost) {
       aria-expanded="true"
       aria-controls="sessions-catalog-drawer"
       aria-label="Collapse sessions rail"
-      title="Collapse sessions rail"
+      data-tooltip="Collapse sessions rail"
+      data-tooltip-pos="bottom-end"
       @click=${() => setRailCollapsed(host, true)}
     >
       «
@@ -235,6 +249,11 @@ function renderSourceFilters(host: TerminalSplitViewHost, view: CatalogViewData)
           type="button"
           class="rail-pill ${host._showClosedNative ? 'active' : ''}"
           aria-pressed=${host._showClosedNative ? 'true' : 'false'}
+          aria-label=${`Closed ${view.closedNativeCount}: ${host._showClosedNative ? 'Hide closed chat sessions' : 'Show closed chat sessions'}`}
+          data-tooltip=${host._showClosedNative
+            ? 'Hide closed chat sessions'
+            : 'Show closed chat sessions'}
+          data-tooltip-pos="bottom"
           data-testid="sessions-toggle-closed"
           @click=${() => {
             host._showClosedNative = !host._showClosedNative;
@@ -248,14 +267,17 @@ function renderSourceFilters(host: TerminalSplitViewHost, view: CatalogViewData)
 
 function renderIdleShellToggle(host: TerminalSplitViewHost, hidden: number) {
   const hiding = !host._showIdleShells;
+  const tooltip = hiding
+    ? `Idle tmux shells are hidden${hidden ? ` (${hidden})` : ''}. Click to show them.`
+    : 'Hide unstarred, untiled tmux shells with nothing running';
   return html`<button
     type="button"
     class="rail-pill idle-shells ${hiding ? 'active' : ''}"
     aria-pressed=${hiding ? 'true' : 'false'}
     data-testid="sessions-hide-idle-shells"
-    title=${hiding
-      ? `Idle tmux shells are hidden${hidden ? ` (${hidden})` : ''}. Click to show them.`
-      : 'Hide unstarred, untiled tmux shells with nothing running'}
+    aria-label=${`Hide idle shells${hiding && hidden ? ` (${hidden})` : ''}: ${tooltip}`}
+    data-tooltip=${tooltip}
+    data-tooltip-pos="bottom-start"
     @click=${() => {
       host._showIdleShells = hiding;
     }}
@@ -287,7 +309,11 @@ function renderControls(
           host._workerSearch = (event.target as HTMLInputElement).value;
         }}
       />
-      <span class="rail-total" data-testid="sessions-count" title="Shown / total sessions"
+      <span
+        class="rail-total"
+        data-testid="sessions-count"
+        data-tooltip="Shown / total sessions"
+        data-tooltip-pos="bottom-end"
         >Sessions · ${countText}</span
       >
     </div>
@@ -298,7 +324,8 @@ function renderControls(
             class="rail-pill error"
             role="img"
             data-testid="sessions-bar-error"
-            title=${view.readErrorSummary}
+            data-tooltip=${view.readErrorSummary}
+            data-tooltip-pos="bottom-start"
             aria-label=${`Read error: ${view.readErrorSummary}`}
             >! Read error</span
           >`
@@ -397,7 +424,8 @@ function renderCollapsedRail(host: TerminalSplitViewHost, summary: SessionsAtten
       data-testid="sessions-catalog-toggle"
       aria-expanded="false"
       aria-label="Show sessions rail"
-      title="Show sessions rail"
+      data-tooltip="Show sessions rail"
+      data-tooltip-pos="right"
       @click=${() => setRailCollapsed(host, false)}
     >
       »
@@ -405,24 +433,29 @@ function renderCollapsedRail(host: TerminalSplitViewHost, summary: SessionsAtten
     ${summary.needsInputCount
       ? html`<span
           class="rail-strip-count needs-input"
-          title=${`${summary.needsInputCount} need input`}
+          aria-label=${`${summary.needsInputCount} need input`}
+          data-tooltip=${`${summary.needsInputCount} need input`}
+          data-tooltip-pos="right"
           >${summary.needsInputCount}</span
         >`
       : nothing}
     ${repeat(
       summary.untiledAlerts,
       (item) => item.id,
-      (item) =>
-        html`<button
+      (item) => {
+        const tooltip = alertTitle(item);
+        return html`<button
           type="button"
           class="rail-strip-alert ${item.status.kind}"
           data-alert-id=${item.id}
-          title=${alertTitle(item)}
-          aria-label=${alertTitle(item)}
+          data-tooltip=${tooltip}
+          data-tooltip-pos="right"
+          aria-label=${tooltip}
           @click=${() => openAlertItem(host, item)}
         >
           <span class="dir-dot ${item.status.kind}" aria-hidden="true"></span>
-        </button>`,
+        </button>`;
+      },
     )}
   </aside>`;
 }

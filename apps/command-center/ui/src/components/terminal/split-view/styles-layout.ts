@@ -13,6 +13,8 @@ export const splitViewLayoutStyles = css`
   }
 
   .toolbar {
+    position: relative;
+    z-index: 10;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -95,9 +97,13 @@ export const splitViewLayoutStyles = css`
     line-height: 1;
   }
   .close-slot-btn:hover {
-    color: ${unsafeCSS(colors.statusFail)};
-    border-color: ${unsafeCSS(colors.statusFail)}44;
-    background: ${unsafeCSS(colors.statusFail)}12;
+    color: ${unsafeCSS(colors.textPrimary)};
+    border-color: #3a3a5c;
+    background: ${unsafeCSS(colors.bgCardHover)};
+  }
+  .close-slot-btn:focus-visible {
+    outline: 2px solid ${unsafeCSS(colors.accent)};
+    outline-offset: 1px;
   }
 
   .layout-btns {
@@ -107,19 +113,39 @@ export const splitViewLayoutStyles = css`
   }
 
   .layout-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
     background: ${unsafeCSS(colors.bgCard)};
     color: ${unsafeCSS(colors.textSecondary)};
     border: 1px solid #1e1e36;
+    border-radius: ${unsafeCSS(radii.sm)};
     padding: ${unsafeCSS(spacing.sm)} ${unsafeCSS(spacing.md)};
     font-family: ${unsafeCSS(fonts.mono)};
     font-size: ${unsafeCSS(fonts.sizeXs)};
+    text-decoration: none;
+    white-space: nowrap;
     cursor: pointer;
   }
 
-  .layout-btn:first-child {
+  .layout-btn:hover {
+    color: ${unsafeCSS(colors.textPrimary)};
+    background: ${unsafeCSS(colors.bgCardHover)};
+    border-color: ${unsafeCSS(colors.accent)}66;
+  }
+
+  .layout-btn:focus-visible {
+    outline: 2px solid ${unsafeCSS(colors.accent)};
+    outline-offset: 1px;
+  }
+
+  .layout-btns .layout-btn {
+    border-radius: 0;
+  }
+  .layout-btns .layout-btn:first-child {
     border-radius: ${unsafeCSS(radii.sm)} 0 0 ${unsafeCSS(radii.sm)};
   }
-  .layout-btn:last-child {
+  .layout-btns .layout-btn:last-child {
     border-radius: 0 ${unsafeCSS(radii.sm)} ${unsafeCSS(radii.sm)} 0;
   }
 
@@ -127,12 +153,6 @@ export const splitViewLayoutStyles = css`
     background: ${unsafeCSS(colors.accent)};
     color: #fff;
     border-color: ${unsafeCSS(colors.accent)};
-  }
-
-  .layout-btn.danger:hover {
-    color: ${unsafeCSS(colors.statusFail)};
-    border-color: ${unsafeCSS(colors.statusFail)}66;
-    background: ${unsafeCSS(colors.statusFail)}14;
   }
 
   .grid {
@@ -184,6 +204,7 @@ export const splitViewLayoutStyles = css`
   }
 
   .native-grid-pane {
+    container-type: inline-size;
     display: flex;
     flex-direction: column;
     min-height: 0;
@@ -228,16 +249,25 @@ export const splitViewLayoutStyles = css`
   }
 
   .native-pane-header {
+    box-sizing: border-box;
+    position: relative;
+    z-index: 5;
     display: flex;
     align-items: center;
-    gap: 6px;
-    flex-wrap: wrap;
-    padding: 6px 8px;
+    gap: 5px;
+    flex-wrap: nowrap;
+    min-height: 32px;
+    padding: 4px 8px;
     background: ${unsafeCSS(colors.bgCard)};
     border-bottom: 1px solid #262642;
     font-family: ${unsafeCSS(fonts.mono)};
     font-size: ${unsafeCSS(fonts.sizeXs)};
     flex-shrink: 0;
+  }
+
+  .native-pane-header:hover,
+  .native-pane-header:focus-within {
+    z-index: 20;
   }
 
   .native-pane-title {
@@ -247,12 +277,23 @@ export const splitViewLayoutStyles = css`
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    flex: 1;
+    flex: 1 1 80px;
   }
 
   .native-pane-node {
     color: ${unsafeCSS(colors.textMuted)};
-    flex-shrink: 0;
+    flex: 0 8 auto;
+    min-width: 0;
+    max-width: 110px;
+    overflow: visible;
+    font-size: 11px;
+  }
+
+  .native-pane-node-text {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .native-pane-status {
@@ -260,6 +301,7 @@ export const splitViewLayoutStyles = css`
     align-items: center;
     gap: 4px;
     color: var(--pane-status-color, ${unsafeCSS(colors.textMuted)});
+    white-space: nowrap;
     flex-shrink: 0;
   }
 
@@ -273,8 +315,27 @@ export const splitViewLayoutStyles = css`
   .native-pane-actions {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    gap: 3px;
     flex-shrink: 0;
+  }
+
+  @container (max-width: 420px) {
+    .native-pane-node,
+    .native-pane-status-label {
+      display: none;
+    }
+  }
+
+  @container (max-width: 300px) {
+    .native-pane-header runner-model-badge {
+      display: none;
+    }
+  }
+
+  @container (max-width: 260px) {
+    .native-pane-header .pane-move {
+      display: none;
+    }
   }
 
   .native-grid-pane native-session-view {

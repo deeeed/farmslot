@@ -415,7 +415,7 @@ test('the collapsed rail still surfaces untiled alerts, and state pills filter t
   const collapsedTpl = renderSessionsRail(host);
   const collapsedHtml = renderText(collapsedTpl);
   assert.match(collapsedHtml, /class="rail-strip-count needs-input"[^>]*>2</);
-  const titles = renderBindings(collapsedTpl, 'title=') as string[];
+  const titles = renderBindings(collapsedTpl, 'data-tooltip=') as string[];
   assert.ok(
     titles.some((title) => title.startsWith('agent-wait') && title.endsWith('(click to tile)')),
   );
@@ -610,7 +610,7 @@ test('collapsed rail alerts carry full reasons in their tooltips without repeati
   });
 
   const tpl = renderSessionsRail(host);
-  const titles = renderBindings(tpl, 'title=') as string[];
+  const titles = renderBindings(tpl, 'data-tooltip=') as string[];
   assert.ok(
     titles.includes(
       'agent-1 (claude · sonnet) · Needs approval — 1 pending request (click to tile)',
@@ -625,7 +625,7 @@ test('collapsed rail alerts carry full reasons in their tooltips without repeati
   );
 });
 
-test('toolbar Close all button and Alt+Shift+W shortcut clear all displayed panes', () => {
+test('toolbar Clear grid button and Alt+Shift+W shortcut clear all displayed panes without destructive styling', () => {
   stored.clear();
   mockSlots = [];
   mockNativeSnapshots.clear();
@@ -670,7 +670,12 @@ test('toolbar Close all button and Alt+Shift+W shortcut clear all displayed pane
   );
   const toolbarHtml = renderText(toolbarTpl);
   assert.match(toolbarHtml, /data-testid="sessions-close-all"/);
-  assert.match(toolbarHtml, /Close all \(4\)/);
+  assert.match(toolbarHtml, /Clear grid \(4\)/);
+  assert.doesNotMatch(toolbarHtml, /class="layout-btn danger"/);
+  assert.match(
+    toolbarHtml,
+    /data-tooltip="Clear all panes from grid, keeps sessions running \(Alt\+Shift\+W\)"/,
+  );
   assert.match(toolbarHtml, /Alt\+Shift\+W/);
 
   closeAllDisplayedPanes(host);
@@ -766,7 +771,7 @@ test('Tree, Repo, PR / Work and Flat lay the same sessions out four distinct way
   );
   assert.match(
     tree,
-    /data-testid="session-tree-rollup"\s+title=1 lane · 2\/2 active · 1 need input\s*>2\/2</,
+    /data-testid="session-tree-rollup"[^>]*data-tooltip=1 lane · 2\/2 active · 1 need input[^>]*>2\/2</,
   );
   assert.match(
     tree,
@@ -1175,4 +1180,115 @@ test('sessionGroup and sessionQuery restore from the URL before paint; group per
   // Typing never pushes history: the query is written separately with replace.
   query!.persist(values);
   assert.equal(params.toString(), 'sessionQuery=repo%3Adeeeed%2Ffarmslot');
+});
+
+test('sessions chrome uses compact chat/tmux icons, single-row pane actions, + Terminal shortcut, and fast non-stacking tooltips', () => {
+  stored.clear();
+  mockSlots = [];
+  mockNativeSnapshots.clear();
+  const host = makeHost({
+    _layout: '2x2',
+    _availableSlots: ['node-a-1'],
+    _selectedNativeSessions: [
+      { sessionId: 'n-chat', executionNodeId: 'node-a' },
+      { sessionId: 'n-two', executionNodeId: 'node-a' },
+    ],
+    _selectedWorkers: [
+      { nodeId: 'node-a', session: 'dev-shell', target: '%1', window: '0', pane: '0' },
+    ],
+    _workerSessions: new Set(['{"nodeId":"node-a","session":"dev-shell","target":"%1"}']),
+    _nativeSessions: [
+      makeNative('n-chat', { name: 'alpha-chat', state: 'running' }),
+      makeNative('n-two', { name: 'beta-chat', state: 'idle' }),
+    ],
+    _tmuxWorkers: [makeWorker('dev-shell')],
+  });
+
+  // 1. Rail replaces repeated CHAT / TMUX text pills with compact SVG icons + fast tooltips.
+  const railHtml = renderText(renderSessionsRail(host));
+  assert.match(
+    railHtml,
+    /class="dir-kind dir-kind-icon chat"[^>]*data-tooltip="Native chat session"/,
+  );
+  assert.match(railHtml, /class=chat-glyph/);
+  assert.match(
+    railHtml,
+    /class="dir-kind dir-kind-icon tmux"[^>]*data-tooltip="CLI terminal \(tmux\) session"/,
+  );
+  assert.match(railHtml, /class=terminal-glyph/);
+  assert.doesNotMatch(railHtml, /class="dir-kind chat">chat</);
+  assert.doesNotMatch(railHtml, /class="dir-kind tmux">tmux</);
+  assert.match(
+    railHtml,
+    /data-testid=sessions-chip-running[^>]*aria-label=Running 2:/,
+    'filter pills preserve visible label and count in aria-label',
+  );
+
+  // 2. Stage toolbar includes direct + Terminal shortcut and fast tooltips on every control.
+  const built = buildSplitViewPanes(host);
+  const toolbarHtml = renderText(
+    renderSplitViewToolbar(host, built.slotsToShow, built.allPanes.length, built.max),
+  );
+  assert.match(
+    toolbarHtml,
+    /data-testid="terminal-new-tmux"[^>]*href="#terminal\?view=new&transport=tmux"[^>]*data-tooltip="Open a new CLI terminal session"[^>]*>\s*<svg[\s\S]*?\+ Terminal/,
+  );
+  for (const tooltip of [
+    'Open a new native chat session',
+    'Open a new CLI terminal session',
+    'View all runs in the run list',
+    'Add a slot terminal pane',
+    'Tile currently active run slots',
+    'Tile your pinned workspaces and sessions',
+    'Tile your starred tmux watchlist',
+    'Open unified Sessions Workbench',
+    'Clear all panes from grid, keeps sessions running (Alt+Shift+W)',
+    'Auto grid layout',
+    '1x1 single pane layout',
+    '2x1 side-by-side layout',
+    '2x2 four-pane grid',
+    '3x2 six-pane grid',
+    '4x2 eight-pane grid',
+  ]) {
+    assert.ok(
+      toolbarHtml.includes(`data-tooltip="${tooltip}"`) ||
+        toolbarHtml.includes(`data-tooltip=${tooltip}`),
+      `missing toolbar tooltip: ${tooltip}`,
+    );
+  }
+  assert.doesNotMatch(
+    toolbarHtml,
+    /\btitle=/,
+    'toolbar controls with data-tooltip must not stack native title',
+  );
+
+  // 3. Native pane headers use compact icons, compact pin, compact ↗ Open full, and neutral × hide.
+  const gridHtml = renderText(renderSplitViewGrid(host, { panes: built.panes }));
+  assert.match(
+    gridHtml,
+    /class="session-kind-badge native icon-only"[^>]*data-tooltip="Native chat session"[^>]*><svg/,
+  );
+  assert.match(
+    gridHtml,
+    /class="session-kind-badge tmux icon-only"[^>]*data-tooltip="?CLI terminal \(tmux\) pane"?[^>]*><svg/,
+  );
+  assert.match(gridHtml, /<workspace-pin\s+compact\s+tooltipPos="bottom-end"/);
+  assert.match(
+    gridHtml,
+    /class="worker-chip-btn pane-icon-btn"[^>]*data-tooltip="Open full conversation"[^>]*>↗</,
+  );
+  assert.match(
+    gridHtml,
+    /class="worker-chip-btn pane-icon-btn"[^>]*data-remove-native-pane=n-chat[^>]*data-tooltip="Hide pane from grid \(keeps session running\)"[^>]*>\s*×\s*</,
+  );
+  assert.doesNotMatch(
+    gridHtml,
+    /worker-chip-btn danger/,
+    'hide pane button must be neutral, not .danger',
+  );
+  assert.doesNotMatch(
+    gridHtml,
+    />Remove</,
+    'pane header must use neutral × hide instead of Remove',
+  );
 });

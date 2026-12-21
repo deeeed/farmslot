@@ -1,0 +1,4 @@
+- Sessions rail and pane headers replace repeated `CHAT` and `TMUX` text pills with compact monochrome chat and terminal icons with fast tooltips.
+- Pane headers now fit on a single row with compact icon controls (pin, expand, open full, color swatch, reorder, and neutral hide) and a direct `+ Terminal` shortcut next to `New session`.
+- Grid hiding (`×` and `Clear grid`) uses neutral styling distinct from destructive session termination (`Close session` is hidden on compact overview tiles and styled `.danger` in full chat view).
+- Added fast dark-themed CSS hover and `:focus-visible` tooltips across the `#sessions` rail, stage toolbar, native and terminal pane headers, and chat composer controls, and quieted unfocused compact tile footers.

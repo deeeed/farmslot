@@ -250,7 +250,8 @@ export function renderComposerActionButton(
     return html`<button
       type="button"
       class=${classes}
-      title=${action.title ?? action.label}
+      data-tooltip=${action.title ?? action.label}
+      data-tooltip-pos="top-start"
       aria-label=${action.ariaLabel}
       data-testid="native-steer"
       ?disabled=${action.disabled}
@@ -264,7 +265,8 @@ export function renderComposerActionButton(
   return html`<button
     type="button"
     class=${classes}
-    title=${action.title ?? action.label}
+    data-tooltip=${action.title ?? action.label}
+    data-tooltip-pos="top-start"
     aria-label=${action.ariaLabel}
     data-testid="native-send"
     ?disabled=${action.disabled}
@@ -281,7 +283,7 @@ export function renderComposerStopButton(
   return html`<button
     type="button"
     class="btn-stop ${stop.compactIconOnly ? 'icon-only' : ''}"
-    title=${stop.title}
+    data-tooltip=${stop.title}
     aria-label=${stop.ariaLabel}
     data-testid="native-stop"
     ?disabled=${stop.disabled}

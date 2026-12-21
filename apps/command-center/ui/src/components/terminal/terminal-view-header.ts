@@ -3,8 +3,10 @@ import { html } from 'lit';
 
 import '../shared/workspace-pin.js';
 
+import { renderChatGlyph } from '../shared/chat-icon.js';
 import { renderRunTitle } from '../shared/run-title.js';
 import { renderRunnerModelBadge } from '../shared/runner-model-badge-render.js';
+import { renderTerminalGlyph } from '../shared/terminal-icon.js';
 
 import { type TerminalAttachPhase, terminalShowsLiveBadge } from './terminal-view-attach-model.js';
 import type { TerminalChromeContext, TerminalMode } from './terminal-view-renderers.js';
@@ -27,8 +29,18 @@ function renderTerminalModeBadge(mode: TerminalMode, attachPhase: TerminalAttach
 }
 
 export function renderTerminalHeader(ctx: TerminalChromeContext) {
+  const isNativeChat = Boolean(ctx.nativeContent);
+  const kindLabel = isNativeChat ? 'Native chat session' : 'CLI terminal (tmux)';
   return html`
     <div class="header" @click=${ctx.onHeaderClick}>
+      <span
+        class="terminal-kind-icon"
+        role="img"
+        aria-label=${kindLabel}
+        data-tooltip=${kindLabel}
+        data-tooltip-pos="bottom-start"
+        >${isNativeChat ? renderChatGlyph(12) : renderTerminalGlyph(12)}</span
+      >
       <span class="slot-id">${ctx.targetLabel}</span>
       ${ctx.slotTerminal ? html`<span class="badge mode-poll">SLOT TERMINAL</span>` : ''}
       ${ctx.isWorkerTarget ? html`<span class="badge mode-pty">worker</span>` : ''}
@@ -43,18 +55,28 @@ export function renderTerminalHeader(ctx: TerminalChromeContext) {
       ${ctx.summary ? html`${renderRunTitle({ summary: ctx.summary }, 'task-summary')}` : ''}
       <span style="flex:1"></span>
       ${ctx.mode === 'pty' && !ctx.nativeContent
-        ? html`<kbd class="key-hint" title="Shift+Esc leaves the terminal; press it again to return"
+        ? html`<kbd
+            class="key-hint"
+            data-tooltip="Shift+Esc leaves the terminal; press it again to return"
+            data-tooltip-pos="bottom-end"
             >Shift+Esc</kbd
           >`
         : ''}
       ${!ctx.isWorkerTarget && (ctx.slotId || ctx.runId)
         ? html`
-            <workspace-pin .slotId=${ctx.slotId} .runId=${ctx.runId}></workspace-pin>
+            <workspace-pin
+              compact
+              tooltipPos="bottom-end"
+              .slotId=${ctx.slotId}
+              .runId=${ctx.runId}
+            ></workspace-pin>
             <a
               class="slot-link"
               href=${ctx.slotId ? `#slot/${ctx.slotId}` : `#run/${encodeURIComponent(ctx.runId)}`}
               @click=${(event: Event) => event.stopPropagation()}
-              title="Open workspace"
+              aria-label="Open workspace"
+              data-tooltip="Open workspace"
+              data-tooltip-pos="bottom-end"
               >&#x2197;</a
             >
             ${!ctx.slotId
@@ -63,7 +85,9 @@ export function renderTerminalHeader(ctx: TerminalChromeContext) {
                   data-testid="open-in-sessions"
                   href=${`#terminal?run=${encodeURIComponent(ctx.runId)}`}
                   @click=${(event: Event) => event.stopPropagation()}
-                  title="Open in Sessions"
+                  aria-label="Open in Sessions"
+                  data-tooltip="Open in Sessions"
+                  data-tooltip-pos="bottom-end"
                   >Sessions</a
                 >`
               : ''}
@@ -74,7 +98,9 @@ export function renderTerminalHeader(ctx: TerminalChromeContext) {
             class="slot-link close"
             type="button"
             @click=${ctx.onCloseClick}
-            title="Close terminal view"
+            aria-label="Hide terminal pane from grid (keeps session running)"
+            data-tooltip="Hide terminal pane from grid (keeps session running)"
+            data-tooltip-pos="bottom-end"
           >
             ×
           </button>`

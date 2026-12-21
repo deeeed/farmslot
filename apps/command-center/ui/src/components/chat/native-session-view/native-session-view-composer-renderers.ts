@@ -14,7 +14,6 @@ import {
 } from '@farmslot/protocol/client-cache';
 import { canSteerAllQueuedFollowUps } from '@farmslot/protocol/native-session-models/queued-followups';
 
-import { safeLsRemove, safeLsSet } from '../../../utils/storage.js';
 import { renderAttachButton, renderComposerAttachmentStrip } from '../native-attachments.js';
 import {
   confirmComposerAction,
@@ -58,6 +57,13 @@ import {
   openQuickAsksSettings,
   startVoiceDictation,
 } from './native-session-view-composer-effects.js';
+import {
+  composerDraftRenderKey,
+  flushDraftPersist,
+  isTypedDraftOnlyUpdate,
+  markTypedDraftOnly,
+  scheduleDraftPersist,
+} from './native-session-view-draft-persist.js';
 import {
   currentMultimodalCapabilities,
   resolveEffectiveQuickAskContext,
@@ -117,7 +123,8 @@ function renderQuickSteerBar(
           data-quick-ask=${chip.quickAsk ? 'true' : 'false'}
           data-testid=${`native-quick-steer-chip-${chip.id}`}
           aria-label=${chip.ariaLabel}
-          title=${chip.prompt}
+          data-tooltip=${chip.prompt}
+          data-tooltip-pos="bottom-start"
           @click=${() => applyQuickSteerChip(host, chip)}
         >
           ${chip.quickAsk
@@ -131,7 +138,8 @@ function renderQuickSteerBar(
       class="quick-steer-chip quick-steer-chip--config"
       data-testid="native-quick-asks-config"
       aria-label="Configure Quick Asks"
-      title="Configure Quick Asks in Settings"
+      data-tooltip="Configure Quick Asks in Settings"
+      data-tooltip-pos="bottom-end"
       @click=${() => openQuickAsksSettings()}
     >
       <span aria-hidden="true">⚙</span>
@@ -194,56 +202,7 @@ function syncCompactTextareaHeight(el: HTMLTextAreaElement): void {
   }
 }
 
-/**
- * What of the draft the view renders: whether it is empty, blank or text, and the whole of a
- * slash command. Typing that keeps it updates only the textarea, never the timeline.
- */
-export function composerDraftRenderKey(draft: string): string {
-  if (/^\s*\//.test(draft)) return `slash:${draft}`;
-  return draft.trim() ? 'text' : draft ? 'blank' : 'empty';
-}
-
-/** Views whose only pending change is typed text with an unchanged render key. */
-const typedDraftOnly = new WeakSet<NativeSessionViewState>();
-
-/** Whether this update carries nothing but such typing, so the view can skip it. Always consumes. */
-export function isTypedDraftOnlyUpdate(
-  host: NativeSessionViewState,
-  changed: ReadonlyMap<PropertyKey, unknown>,
-): boolean {
-  const typed = typedDraftOnly.delete(host);
-  return typed && changed.size === 1 && changed.has('draft');
-}
-
-const DRAFT_PERSIST_MS = 300;
-const pendingDraftPersist = new WeakMap<
-  NativeSessionViewState,
-  { timer: ReturnType<typeof setTimeout>; flush: () => void }
->();
-
-/** Write a typed draft once typing pauses, to the session it was typed in. */
-function scheduleDraftPersist(host: NativeSessionViewState): void {
-  const sessionId = host.selectedId;
-  const key = host.sessionKey(`draft:${sessionId}`);
-  const typed = host.draft;
-  const prior = pendingDraftPersist.get(host);
-  if (prior) clearTimeout(prior.timer);
-  const flush = () => {
-    clearTimeout(entry.timer);
-    if (pendingDraftPersist.get(host) === entry) pendingDraftPersist.delete(host);
-    // A send or clear since then owns the stored draft; write what the session holds now.
-    const value = host.selectedId === sessionId ? host.draft : typed;
-    if (value) safeLsSet(key, value);
-    else safeLsRemove(key);
-  };
-  const entry = { timer: setTimeout(flush, DRAFT_PERSIST_MS), flush };
-  pendingDraftPersist.set(host, entry);
-}
-
-/** Write a draft still waiting on its typing pause now (teardown, page hide). */
-export function flushDraftPersist(host: NativeSessionViewState): void {
-  pendingDraftPersist.get(host)?.flush();
-}
+export { composerDraftRenderKey, flushDraftPersist, isTypedDraftOnlyUpdate };
 
 function renderComposerTextarea(
   host: NativeSessionViewState,
@@ -268,7 +227,7 @@ function renderComposerTextarea(
         const textarea = e.target as HTMLTextAreaElement;
         const renderKey = composerDraftRenderKey(host.draft);
         host.draft = textarea.value;
-        if (composerDraftRenderKey(host.draft) === renderKey) typedDraftOnly.add(host);
+        if (composerDraftRenderKey(host.draft) === renderKey) markTypedDraftOnly(host);
         if (host.compact) syncCompactTextareaHeight(textarea);
         host.slashActiveIndex = 0;
         if (host.draft !== host.slashDismissedDraft) host.slashDismissedDraft = '';
@@ -280,6 +239,46 @@ function renderComposerTextarea(
   </label>`;
 }
 
+function hasUrgentDeliveryReceipt(
+  host: NativeSessionViewState,
+  lastReceipt: NativeCommandReceipt | undefined,
+): boolean {
+  if (host.localCommand) return true;
+  if (!lastReceipt) return false;
+  return (
+    lastReceipt.state === 'failed' ||
+    lastReceipt.state === 'pending' ||
+    lastReceipt.state === 'unknown' ||
+    Boolean(lastReceipt.queued) ||
+    lastReceipt.outcome === 'interrupted'
+  );
+}
+
+function renderComposerFooterMeta(
+  host: NativeSessionViewState,
+  composerState: CommandCenterComposerState,
+  lastReceipt: NativeCommandReceipt | undefined,
+) {
+  const quietCompactFooter = host.compact && host.hideQuickAsks;
+  const showDelivery = !quietCompactFooter || hasUrgentDeliveryReceipt(host, lastReceipt);
+  const hasDelivery = Boolean(lastReceipt || host.localCommand);
+  return html`${showDelivery
+    ? html`<span class="meta" data-testid="native-delivery"
+        >${hasDelivery ? nativeDeliveryLabel(lastReceipt) : composerState.shortcutHint}</span
+      >`
+    : nothing}
+  ${!quietCompactFooter && hasDelivery && composerState.turnActive && composerState.primaryAction
+    ? html`<span class="meta" data-testid="native-shortcut-hint"
+        >· ${composerState.shortcutHint}</span
+      >`
+    : nothing}
+  ${!quietCompactFooter
+    ? html`<span class="meta key-hint" data-testid="native-focus-hint"
+        ><kbd>i</kbd> focus · <kbd>Shift+Esc</kbd> leave</span
+      >`
+    : nothing}`;
+}
+
 function renderComposerActions(
   host: NativeSessionViewState,
   session: NativeSessionInfo,
@@ -287,6 +286,8 @@ function renderComposerActions(
   lastReceipt: NativeCommandReceipt | undefined,
   canResume: boolean,
 ) {
+  const canClose = !host.compact && !['closed', 'failed'].includes(session.state);
+  const composerDisabled = !host.inputAllowed || !host.connected || host.busy;
   return html`<div class="actions">
     ${composerState.primaryAction
       ? renderComposerActionButton(composerState.primaryAction, {
@@ -311,7 +312,7 @@ function renderComposerActions(
       : nothing}
     ${renderAttachButton({
       capabilities: currentMultimodalCapabilities(host),
-      disabled: !host.inputAllowed || !host.connected || host.busy,
+      disabled: composerDisabled,
       count: host.draftAttachments?.length ?? 0,
       inputTestId: 'native-attachment-input',
       onTrigger: () => triggerFilePicker(host, '[data-testid="native-attachment-input"]'),
@@ -321,14 +322,18 @@ function renderComposerActions(
       supported: isBrowserVoiceDictationSupported(host.voiceSttCapability),
       controller: host.voiceDictation,
       target: 'draft',
-      disabled: !host.inputAllowed || !host.connected || host.busy,
+      disabled: composerDisabled,
       testId: 'native-voice-dictate',
       onStart: () => startVoiceDictation(host, 'draft'),
     })}
-    ${!['closed', 'failed'].includes(session.state)
+    ${canClose
       ? html`<button
+          type="button"
+          class="danger"
           data-testid="native-close"
-          ?disabled=${!host.connected || host.busy || !host.inputAllowed}
+          aria-label="End this session on the host"
+          data-tooltip="End this session on the host"
+          ?disabled=${composerDisabled}
           @click=${() => void requestCloseNativeSession(host)}
         >
           Close session
@@ -337,26 +342,17 @@ function renderComposerActions(
     ${renderManualSlotHoldingPill(host)}
     ${canResume
       ? html`<button
+          type="button"
           data-testid="native-resume"
+          aria-label="Resume conversation"
+          data-tooltip="Resume this conversation in a new live turn"
           ?disabled=${!host.connected || !host.historyCurrent || host.busy}
           @click=${() => host.create(session)}
         >
           Resume conversation
         </button>`
       : nothing}
-    <span class="meta" data-testid="native-delivery"
-      >${lastReceipt || host.localCommand
-        ? nativeDeliveryLabel(lastReceipt)
-        : composerState.shortcutHint}</span
-    >
-    ${(lastReceipt || host.localCommand) && composerState.turnActive && composerState.primaryAction
-      ? html`<span class="meta" data-testid="native-shortcut-hint"
-          >· ${composerState.shortcutHint}</span
-        >`
-      : nothing}
-    <span class="meta key-hint" data-testid="native-focus-hint"
-      ><kbd>i</kbd> focus · <kbd>Shift+Esc</kbd> leave</span
-    >
+    ${renderComposerFooterMeta(host, composerState, lastReceipt)}
   </div>`;
 }
 

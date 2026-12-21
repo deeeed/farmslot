@@ -1,0 +1,1 @@
+- Refined `#sessions` overview chrome with compact chat/terminal icons, single-row pane headers, `+ Terminal` shortcut, neutral grid hide/clear actions, quiet unfocused tiles, and fast dark tooltips.

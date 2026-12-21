@@ -34,7 +34,12 @@ export function renderAttentionBadge(attention: SessionAttentionStatus | undefin
   if (!attention || (attention.kind !== 'needs-input' && attention.kind !== 'stalled')) {
     return nothing;
   }
-  return html`<span class="dir-badge ${attention.kind}" title=${attention.detail ?? attention.label}
+  const detail = attention.detail ?? attention.label;
+  return html`<span
+    class="dir-badge ${attention.kind}"
+    aria-label=${detail}
+    data-tooltip=${detail}
+    data-tooltip-pos="bottom"
     >${attention.label}</span
   >`;
 }
@@ -85,6 +90,8 @@ export function renderPinnedCopilotRow(
     <span class="dir-row-actions">
       ${target
         ? html`<workspace-pin
+              compact
+              tooltipPos="bottom-end"
               .nativeSessionId=${target.sessionId}
               .executionNodeId=${target.executionNodeId}
               .workspaceScope=${getResourceWorkspaceKey() ?? ''}
@@ -92,7 +99,14 @@ export function renderPinnedCopilotRow(
             ></workspace-pin>
             ${renderSessionTintPicker(host, encodeNativePaneKey(target), 'Co-Pilot', 'card')}`
         : nothing}
-      <a class="dir-action" href="#copilot">Open</a>
+      <a
+        class="dir-action"
+        href="#copilot"
+        aria-label="Open Co-Pilot"
+        data-tooltip="Open Co-Pilot"
+        data-tooltip-pos="bottom-end"
+        >Open</a
+      >
     </span>
   </div>`;
 }
@@ -133,7 +147,14 @@ export function renderAttentionRunRow(
       <span class="dir-row-meta">${run.project}</span>
     </button>
     <span class="dir-row-actions">
-      <a class="dir-action" href=${`#run/${encodeURIComponent(run.id)}`}>Run</a>
+      <a
+        class="dir-action"
+        href=${`#run/${encodeURIComponent(run.id)}`}
+        aria-label="Open run detail"
+        data-tooltip="Open run detail"
+        data-tooltip-pos="bottom-end"
+        >Run</a
+      >
       ${renderSessionTintPicker(host, tintKey, title, 'card')}
     </span>
   </div>`;
@@ -142,15 +163,35 @@ export function renderAttentionRunRow(
 /** Pin and workspace link for a terminal that belongs to a slot or run. */
 export function renderTmuxLinkActions(host: TerminalSplitViewHost, worker: TmuxWorkerSummary) {
   if (worker.linkedSlotId) {
-    return html`<workspace-pin .slotId=${worker.linkedSlotId}></workspace-pin
-      ><a class="dir-action" href=${`#slot/${worker.linkedSlotId}`}>Workspace</a>`;
+    return html`<workspace-pin
+        compact
+        tooltipPos="bottom-end"
+        .slotId=${worker.linkedSlotId}
+      ></workspace-pin
+      ><a
+        class="dir-action"
+        href=${`#slot/${worker.linkedSlotId}`}
+        aria-label="Open workspace"
+        data-tooltip="Open workspace"
+        data-tooltip-pos="bottom-end"
+        >Workspace</a
+      >`;
   }
   if (!worker.linkedRunId) return nothing;
   return html`<workspace-pin
+      compact
+      tooltipPos="bottom-end"
       .runId=${worker.linkedRunId}
       .label=${host._runs.find((run) => run.id === worker.linkedRunId)?.ticketOrPr ?? ''}
     ></workspace-pin
-    ><a class="dir-action" href=${`#run/${worker.linkedRunId}`}>Workspace</a>`;
+    ><a
+      class="dir-action"
+      href=${`#run/${worker.linkedRunId}`}
+      aria-label="Open workspace"
+      data-tooltip="Open workspace"
+      data-tooltip-pos="bottom-end"
+      >Workspace</a
+    >`;
 }
 
 /** Ends an unmanaged tmux session; admin-only and gated on a current worker inventory. */
@@ -164,17 +205,20 @@ export function renderEndSessionButton(
     !gateway.isGlobalAdmin || !worker?.canEndSession || !worker.pid || Boolean(host._endingSession);
   // A paced reread still blocks the action, but native disabling would drop focus.
   const endDisabled = cannotEnd || !host._workerInventoryVerified || !host.workerQuery.actable;
+  const endTooltip = !gateway.isGlobalAdmin
+    ? 'Only a farm administrator can end sessions'
+    : worker?.canEndSession
+      ? 'Stop every pane in this session'
+      : 'Session termination requires current inventory from an updated gateway';
   return html`<button
     type="button"
     class="dir-action danger"
     data-end-session=${ref.session}
     ?disabled=${endDisabled}
     aria-disabled=${endDisabled || !host._hasCurrentWorkerSession(ref)}
-    title=${!gateway.isGlobalAdmin
-      ? 'Only a farm administrator can end sessions'
-      : worker?.canEndSession
-        ? 'Stop every pane in this session'
-        : 'Session termination requires current inventory from an updated gateway'}
+    aria-label=${endTooltip}
+    data-tooltip=${endTooltip}
+    data-tooltip-pos="bottom-end"
     @click=${() => worker && endWorkerSession(host, worker)}
   >
     ${ending ? 'Ending…' : 'End'}

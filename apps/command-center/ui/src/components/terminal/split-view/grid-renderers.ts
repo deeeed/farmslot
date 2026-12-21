@@ -54,6 +54,58 @@ import {
 import { sessionTintStyle } from './session-tint.js';
 import { type TerminalSplitViewHost, waitForCurrentWorkerInventory } from './types.js';
 
+function renderNativePaneActions(
+  host: TerminalSplitViewHost,
+  ref: NativeSessionPaneRef,
+  paneKey: string,
+  name: string,
+  info: ReturnType<typeof resolveNativePaneHeaderInfo>,
+) {
+  const expanded = host._expandedPane === paneKey;
+  return html`<div class="native-pane-actions">
+    ${renderSessionTintPicker(host, paneKey, name, 'pane')}
+    <workspace-pin
+      compact
+      tooltipPos="bottom-end"
+      .nativeSessionId=${ref.sessionId}
+      .executionNodeId=${ref.executionNodeId}
+      .workspaceScope=${getResourceWorkspaceKey() ?? ''}
+      .label=${info.pinLabel}
+    ></workspace-pin>
+    <button
+      type="button"
+      class="worker-chip-btn pane-icon-btn"
+      aria-label=${expanded ? 'Restore split layout' : 'Expand pane'}
+      data-tooltip=${expanded ? 'Restore split layout' : 'Expand pane'}
+      data-tooltip-pos="bottom-end"
+      @click=${() => {
+        host._expandedPane = expanded ? null : paneKey;
+      }}
+    >
+      ${expanded ? '⤡' : '⤢'}
+    </button>
+    <a
+      class="worker-chip-btn pane-icon-btn"
+      href=${info.href}
+      aria-label="Open full conversation"
+      data-tooltip="Open full conversation"
+      data-tooltip-pos="bottom-end"
+      >↗</a
+    >
+    <button
+      type="button"
+      class="worker-chip-btn pane-icon-btn"
+      data-remove-native-pane=${ref.sessionId}
+      aria-label="Hide pane from grid (keeps session running)"
+      data-tooltip="Hide pane from grid (keeps session running)"
+      data-tooltip-pos="bottom-end"
+      @click=${() => closeNativePane(host, ref)}
+    >
+      ×
+    </button>
+  </div>`;
+}
+
 function renderNativeGridPane(
   host: TerminalSplitViewHost,
   ref: NativeSessionPaneRef,
@@ -69,8 +121,8 @@ function renderNativeGridPane(
     info.isCopilot,
   );
   const paneKey = encodeNativePaneKey(ref);
-  const expanded = host._expandedPane === paneKey;
   const showAttentionBadge = attention.kind === 'needs-input' || attention.kind === 'stalled';
+  const nodeLabel = `${ref.executionNodeId}${identity.folder ? ` · ${identity.folder}` : ''}`;
   return html`<section
     class="native-grid-pane"
     data-native-grid-pane=${ref.sessionId}
@@ -78,9 +130,21 @@ function renderNativeGridPane(
   >
     <header class="native-pane-header">
       ${renderPaneMoveControls(host, paneKey, paneKeys, identity.name)}
-      <span class="session-kind-badge ${info.isCopilot ? 'copilot' : 'native'}"
-        >${info.isCopilot ? nothing : renderChatGlyph(10)}${info.badge}</span
-      >
+      ${info.isCopilot
+        ? html`<span
+            class="session-kind-badge copilot"
+            data-tooltip="Co-Pilot session"
+            data-tooltip-pos="bottom-start"
+            >${info.badge}</span
+          >`
+        : html`<span
+            class="session-kind-badge native icon-only"
+            role="img"
+            aria-label="Native chat session"
+            data-tooltip="Native chat session"
+            data-tooltip-pos="bottom-start"
+            >${renderChatGlyph(12)}</span
+          >`}
       <span class="native-pane-title" title=${info.title}
         ><span class="session-name" data-testid="pane-session-name">${identity.name}</span></span
       >
@@ -89,46 +153,26 @@ function renderNativeGridPane(
         ? html`<span
             class="pane-attention-badge ${attention.kind}"
             data-testid="native-pane-attention-badge"
-            title=${attention.detail ?? attention.label}
+            aria-label=${attention.detail ?? attention.label}
+            data-tooltip=${attention.detail ?? attention.label}
+            data-tooltip-pos="bottom"
           >
             ${attention.label}
           </span>`
         : nothing}
-      <span class="native-pane-status" style="--pane-status-color:${info.statusColor}">
-        <span class="native-pane-status-dot"></span>${info.statusLabel}
-      </span>
-      <span class="native-pane-node"
-        >${ref.executionNodeId}${identity.folder ? ` · ${identity.folder}` : ''}</span
+      <span
+        class="native-pane-status"
+        style="--pane-status-color:${info.statusColor}"
+        data-tooltip=${`Status: ${info.statusLabel}`}
+        data-tooltip-pos="bottom"
       >
-      <div class="native-pane-actions">
-        ${renderSessionTintPicker(host, paneKey, identity.name, 'pane')}
-        <workspace-pin
-          .nativeSessionId=${ref.sessionId}
-          .executionNodeId=${ref.executionNodeId}
-          .workspaceScope=${getResourceWorkspaceKey() ?? ''}
-          .label=${info.pinLabel}
-        ></workspace-pin>
-        <button
-          type="button"
-          class="worker-chip-btn"
-          title=${expanded ? 'Restore split layout' : 'Expand pane'}
-          @click=${() => {
-            host._expandedPane = expanded ? null : paneKey;
-          }}
-        >
-          ${expanded ? '⤡' : '⤢'}
-        </button>
-        <a class="worker-chip-btn" href=${info.href}>Open full</a>
-        <button
-          type="button"
-          class="worker-chip-btn danger"
-          data-remove-native-pane=${ref.sessionId}
-          title="Remove pane from grid"
-          @click=${() => closeNativePane(host, ref)}
-        >
-          Remove
-        </button>
-      </div>
+        <span class="native-pane-status-dot"></span
+        ><span class="native-pane-status-label">${info.statusLabel}</span>
+      </span>
+      <span class="native-pane-node" data-tooltip=${nodeLabel} data-tooltip-pos="bottom-end"
+        ><span class="native-pane-node-text">${nodeLabel}</span></span
+      >
+      ${renderNativePaneActions(host, ref, paneKey, identity.name, info)}
     </header>
     <native-session-view
       compact
@@ -141,14 +185,15 @@ function renderNativeGridPane(
   </section>`;
 }
 
-function renderContextTerminal(
+type ResolvedContextSelection = ReturnType<typeof resolveSplitViewContextSelection>;
+
+function resolveContextForPane(
   host: TerminalSplitViewHost,
   runId: string,
-  focused: boolean,
   slotId = '',
-) {
+): ResolvedContextSelection {
   const key = `${slotId}/${runId}`;
-  const sel = resolveSplitViewContextSelection({
+  return resolveSplitViewContextSelection({
     contexts: host._runs.find((c) => c.id === runId)?.agentContexts ?? [],
     slots: getState().fleet?.slots,
     runId,
@@ -156,6 +201,17 @@ function renderContextTerminal(
     selectedContextId: host._selectedContexts[key],
     hashContextId: hashParams().get('run') === runId ? (hashParams().get('contextId') ?? '') : '',
   });
+}
+
+function renderContextTerminal(
+  host: TerminalSplitViewHost,
+  runId: string,
+  focused: boolean,
+  slotId = '',
+  resolved?: ResolvedContextSelection,
+) {
+  const key = `${slotId}/${runId}`;
+  const sel = resolved ?? resolveContextForPane(host, runId, slotId);
   return html`<terminal-view
     .slotId=${slotId}
     .runId=${runId}
@@ -174,12 +230,17 @@ function renderContextTerminal(
   ></terminal-view>`;
 }
 
-function renderRunPaneContent(host: TerminalSplitViewHost, runId: string, focused: boolean) {
+function renderRunPaneContent(
+  host: TerminalSplitViewHost,
+  runId: string,
+  focused: boolean,
+  resolved?: ResolvedContextSelection,
+) {
   const hasActiveWorkspace = host._runs.some(
     (run) => run.id === runId && run.reviewWorkspace && !run.reviewWorkspace.cleanedAt,
   );
   if (hasActiveWorkspace) {
-    return renderContextTerminal(host, runId, focused);
+    return renderContextTerminal(host, runId, focused, '', resolved);
   }
   const cleaned = host._runs.find((run) => run.id === runId)?.reviewWorkspace?.cleanedAt;
   return html`<div class="empty-slot">
@@ -235,6 +296,7 @@ interface PaneRenderContext {
   mountedWorkers: Set<string> | undefined;
   paneKeys: PaneKeys;
   focused: boolean;
+  resolvedContext?: ResolvedContextSelection;
 }
 
 function renderPaneContent(
@@ -246,12 +308,19 @@ function renderPaneContent(
   if (pane.type === 'native') {
     return renderNativeGridPane(host, pane.ref, ctx.attention, ctx.paneKeys, focused);
   }
-  if (pane.type === 'run') return renderRunPaneContent(host, pane.runId, focused);
+  if (pane.type === 'run')
+    return renderRunPaneContent(host, pane.runId, focused, ctx.resolvedContext);
   if (pane.type === 'worker') {
     return renderWorkerPaneContent(host, pane, ctx.workerScope, ctx.mountedWorkers, focused);
   }
   if (pane.slotId) {
-    return renderContextTerminal(host, currentRunIdForSlot(pane.slotId), focused, pane.slotId);
+    return renderContextTerminal(
+      host,
+      currentRunIdForSlot(pane.slotId),
+      focused,
+      pane.slotId,
+      ctx.resolvedContext,
+    );
   }
   return html`<div class="empty-slot">Select a slot</div>`;
 }
@@ -334,6 +403,12 @@ export function renderSplitViewGrid(
       );
       const tint = tintKey ? host._sessionTints[tintKey] : undefined;
       const focused = key === focusedKey;
+      const resolvedContext =
+        pane.type === 'run'
+          ? resolveContextForPane(host, pane.runId)
+          : pane.type === 'slot' && pane.slotId
+            ? resolveContextForPane(host, currentRunIdForSlot(pane.slotId), pane.slotId)
+            : undefined;
       return html`<div
         class="pane-slot split-pane"
         data-pane-key=${key}
@@ -350,13 +425,20 @@ export function renderSplitViewGrid(
       >
         ${pane.type === 'native'
           ? nothing
-          : renderPaneArrangeBar(host, key, tintKey, terminalPaneName(pane, host._runs))}
+          : renderPaneArrangeBar(
+              host,
+              key,
+              tintKey,
+              terminalPaneName(pane, host._runs),
+              resolvedContext?.nativeWorker ? 'chat' : 'tmux',
+            )}
         ${renderPaneContent(host, pane, {
           attention,
           workerScope,
           mountedWorkers,
           paneKeys,
           focused,
+          resolvedContext,
         })}
       </div>`;
     })}
