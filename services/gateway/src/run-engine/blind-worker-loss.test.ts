@@ -3,7 +3,7 @@
 // minutes on a monitor_interactive_handoff nobody answers. A blind trial's lost worker fails it.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test, { mock, type TestContext } from 'node:test';
@@ -13,7 +13,7 @@ import { NATIVE_RUN_WATCH_DEFAULT_STATES } from '@farmslot/protocol';
 import '../core/private-pool.test-support.js';
 import '../runtime/mock-pty.test-support.js';
 
-import { poolDirectory } from '../core/config.js';
+import { loadSlotVars, poolDirectory } from '../core/config.js';
 import { farmslotRoot } from '../fleet/state.js';
 import { runReason } from '../native-control/session-watch-triggers.js';
 import { createRun, getRun, updateRun } from '../runs/store.js';
@@ -175,7 +175,20 @@ test('a present signal file that cannot be read is unreadable, not missing', asy
   const hidden = await probeWorkerSignalForRun(f.run.id, f.slotId);
   await chmod(directory, 0o700);
   assert.equal(hidden.code, 'unreadable', 'an unsearchable directory proves nothing');
-  await rm(f.signalFile);
+  // The same through a link on the path: the link's own parent stays searchable.
+  const locked = `${directory}-locked`;
+  t.after(() => rm(locked, { recursive: true, force: true }));
+  await mkdir(path.join(locked, 'task'), { recursive: true });
+  await rename(f.signalFile, path.join(locked, 'task', 'SIGNAL.json'));
+  const link = path.join(directory, 'linked');
+  await symlink(path.join(locked, 'task'), link);
+  const vars = await loadSlotVars(f.slotId);
+  const linked = path.join(link, 'SIGNAL.json');
+  assert.equal((await slotOps.readMonitorSignalFile(vars, linked)).exitCode, 0);
+  await chmod(locked, 0o000);
+  const behindLink = await slotOps.readMonitorSignalFile(vars, linked);
+  await chmod(locked, 0o700);
+  assert.equal(behindLink.exitCode, 1, 'a link that cannot be followed proves nothing');
   assert.equal((await probeWorkerSignalForRun(f.run.id, f.slotId)).code, 'missing');
   await rm(directory, { recursive: true });
   assert.equal((await probeWorkerSignalForRun(f.run.id, f.slotId)).code, 'missing');

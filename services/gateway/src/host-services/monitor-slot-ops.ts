@@ -9,7 +9,7 @@ export const defaultMonitorSlotExec: MonitorSlotExec = execOnSlot;
 
 /**
  * `readMonitorSignalFile`'s exit code for a confirmed missing file: its nearest existing parent
- * can be searched and lacks it. Any other failure, such as a denied path or a command that never
+ * can be searched and lacks it. A link that does not resolve is not a confirmed absence. Any other failure, such as a denied path or a command that never
  * started (exit 1), proves nothing about the file.
  */
 export const SIGNAL_FILE_MISSING_EXIT = 74;
@@ -26,7 +26,7 @@ export async function readMonitorSignalFile(
       `file=${file}`,
       'cat "$file" 2>/dev/null && exit 0',
       'parent=$file',
-      'while [ ! -e "$parent" ] && [ "$parent" != / ]; do parent=$(dirname "$parent"); done',
+      'while [ ! -e "$parent" ] && [ ! -L "$parent" ] && [ "$parent" != / ]; do parent=$(dirname "$parent"); done',
       `[ "$parent" != "$file" ] && [ -d "$parent" ] && [ -x "$parent" ] && exit ${SIGNAL_FILE_MISSING_EXIT}`,
       'exit 1',
     ].join('\n'),
