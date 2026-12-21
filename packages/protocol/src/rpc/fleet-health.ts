@@ -3,7 +3,6 @@ import type { NodeFreshness } from '../node-freshness.js';
 import { Events } from '../transport/events.js';
 
 import type { DrainState } from './drain.js';
-import { Methods } from './registry.js';
 
 export const FLEET_HEALTH_UPDATED = Events.FLEET_HEALTH_UPDATED;
 
