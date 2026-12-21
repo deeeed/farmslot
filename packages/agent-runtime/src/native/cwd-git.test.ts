@@ -95,6 +95,8 @@ test('real checkouts: origin, linked worktree, no remote, detached, non-git and 
   assert.equal(await cache.read(plain), undefined);
   assert.equal(await cache.read(path.join(root, 'missing')), undefined);
   assert.equal(await cache.read('relative/dir'), undefined);
+  for (const cwd of [undefined, null, 42, ''])
+    assert.equal(await cache.read(cwd), undefined, String(cwd));
 
   const rows = await withCwdGit([
     { id: 'a', cwd: worktree },

@@ -118,8 +118,9 @@ export class CwdGitCache {
     private readonly ttlMs = TTL_MS,
   ) {}
 
-  read(cwd: string): Promise<NativeSessionCwdGit | undefined> {
-    if (!path.isAbsolute(cwd)) return Promise.resolve(undefined);
+  /** Rows from older or partial hosts may lack a cwd; those have no git identity. */
+  read(cwd: unknown): Promise<NativeSessionCwdGit | undefined> {
+    if (typeof cwd !== 'string' || !path.isAbsolute(cwd)) return Promise.resolve(undefined);
     const entry = this.entries.get(cwd);
     if (!entry) return this.refresh(cwd, { checkedAt: -Infinity });
     if (!entry.pending && this.now() - entry.checkedAt > this.ttlMs) void this.refresh(cwd, entry);
