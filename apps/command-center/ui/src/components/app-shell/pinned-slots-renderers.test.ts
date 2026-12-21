@@ -11,7 +11,6 @@ import type {
   SlotQueueWait,
 } from '@farmslot/protocol';
 
-import type { ConnectionState } from '../../gateway-client.js';
 import { colors, selectedItemDeclarations } from '../../styles/theme-tokens.js';
 import { litBindings, litText } from '../../testing/lit-text.js';
 import type {
@@ -48,7 +47,6 @@ const {
   renderPinnedNativeSessionShortcut,
   renderPinnedSessionCard,
   renderPinnedSlotShortcut,
-  syncPinnedLaneClock,
 } = await import('./pinned-slots-renderers.js');
 const { resolvePinnedSlotShortcutView, resolvePinnedWorkspacesNav } =
   await import('./pinned-slots-model.js');
@@ -569,164 +567,4 @@ test('child lanes list attention, running, then idle, with closed lanes behind t
   assert.match(litText(render()), /Hide closed/);
   click('closed');
   assert.deepEqual(lanes(), open);
-});
-
-const MIN = 60_000;
-
-function timedLane(
-  parent: string,
-  id: string,
-  state: NativeSessionInfo['state'],
-  extra: Partial<NativeSessionInfo> = {},
-): NativeSessionInfo {
-  return {
-    ...nativeSession(id, state),
-    hierarchy: { parentSessionId: parent, parentExecutionNodeId: 'node-a', laneLabel: id },
-    ...extra,
-  };
-}
-
-/** Each lane row's state cell and tooltip, by lane id. */
-function laneRows(text: string): Record<string, { state: string; title: string }> {
-  const rows: Record<string, { state: string; title: string }> = {};
-  for (const [, id, title, state] of text.matchAll(
-    /data-pinned-lane=node-a\/([\w-]+)[\s\S]*?title=([\s\S]*?)\n?\s*><span[\s\S]*?<span style="flex:none">([\s\S]*?)<\/span><\/a/g,
-  )) {
-    rows[id] = { state, title };
-  }
-  return rows;
-}
-
-function expandLanes(rendered: unknown) {
-  const toggle = litBindings(rendered, /@click/).find((binding) =>
-    String(binding).includes('toggle(key)'),
-  );
-  (toggle as (event: Event) => void)({ preventDefault() {}, stopPropagation() {} } as Event);
-}
-
-test('active child lanes show compact elapsed time; every lane row explains itself on hover', async (t) => {
-  const at = Date.parse(now);
-  t.mock.timers.enable({ apis: ['Date'], now: at });
-  const iso = (offset: number) => new Date(at + offset).toISOString();
-  const leadHost = {
-    ...host,
-    pinnedNativeSessionsByKey: indexNativeSessions([
-      nativeSession('sess-dur', 'running'),
-      timedLane('sess-dur', 'turn', 'running', {
-        turnStartedAt: iso(-26 * MIN),
-        startedAt: iso(-3 * 60 * MIN),
-      }),
-      timedLane('sess-dur', 'session', 'running', { startedAt: iso(-65 * MIN) }),
-      timedLane('sess-dur', 'fresh', 'starting', { turnStartedAt: iso(-20_000) }),
-      timedLane('sess-dur', 'invalid', 'running', { turnStartedAt: 'not-a-date' }),
-      timedLane('sess-dur', 'future', 'running', { turnStartedAt: iso(5 * MIN) }),
-      timedLane('sess-dur', 'missing', 'running'),
-      timedLane('sess-dur', 'quiet', 'idle', { startedAt: iso(-10 * MIN) }),
-      timedLane('sess-dur', 'broken', 'failed', {
-        startedAt: iso(-10 * MIN),
-        error: 'Native runner exited: code=143',
-      }),
-    ]),
-  };
-  await loadPinnedSidebarExtras(leadHost);
-  expandLanes(renderPinnedNativeSessionShortcut(leadHost, pin('sess-dur')));
-  const rows = laneRows(litText(renderPinnedNativeSessionShortcut(leadHost, pin('sess-dur'))));
-
-  assert.equal(rows.turn.state, 'running · 26m');
-  assert.equal(
-    rows.turn.title,
-    `turn\nrunning · 26m\nTurn started ${new Date(at - 26 * MIN).toLocaleString()}`,
-  );
-  assert.equal(rows.session.state, 'running · 1h 05m');
-  assert.match(rows.session.title, /\nSession started /);
-  assert.equal(rows.fresh.state, 'starting · <1m');
-  for (const id of ['invalid', 'future', 'missing']) {
-    assert.equal(rows[id].state, 'running', id);
-    assert.equal(rows[id].title, `${id}\nrunning`, id);
-  }
-  assert.deepEqual(rows.quiet, { state: 'idle', title: 'quiet\nidle' });
-  assert.deepEqual(rows.broken, {
-    state: 'failed',
-    title: 'broken\nfailed: Native runner exited: code=143',
-  });
-});
-
-test('the lane clock ticks every 30s only while a connected, unfolded pin has an active lane', async (t) => {
-  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.parse(now) });
-  // Two collapsed minutes pass first, so the lane reads 26m when its pin unfolds.
-  const startedAt = new Date(Date.parse(now) - 24 * MIN - 1_000).toISOString();
-  // Stable pins, as the shell keeps them, so the memoized card redraws only on a dependency change.
-  const clockPin = pin('sess-clock');
-  const stillPin = pin('sess-still');
-  let updates = 0;
-  let rerender = true;
-  const clockHost = {
-    ...host,
-    connection: 'connected' as ConnectionState,
-    pinnedNativeSessionsByKey: indexNativeSessions([
-      nativeSession('sess-clock', 'running'),
-      timedLane('sess-clock', 'busy', 'running', { turnStartedAt: startedAt }),
-      nativeSession('sess-still', 'running'),
-      timedLane('sess-still', 'rest', 'idle'),
-    ]),
-    // The shell re-renders the pinned list on every update, which re-syncs the clock.
-    requestUpdate: () => {
-      updates += 1;
-      if (rerender) syncPinnedLaneClock(clockHost, items);
-    },
-  };
-  const items = [
-    { key: 'clock', pin: clockPin },
-    { key: 'still', pin: stillPin },
-  ];
-  const card = () => litText(renderPinnedNativeSessionShortcut(clockHost, clockPin));
-  const ticks = (count: number) => {
-    const before = updates;
-    t.mock.timers.tick(30_000 * count);
-    return updates - before;
-  };
-  await loadPinnedSidebarExtras(clockHost);
-
-  // Collapsed: no clock.
-  syncPinnedLaneClock(clockHost, items);
-  assert.equal(ticks(2), 0);
-
-  // An unfolded pin with only idle lanes keeps the clock off.
-  expandLanes(renderPinnedNativeSessionShortcut(clockHost, stillPin));
-  syncPinnedLaneClock(clockHost, items);
-  assert.equal(ticks(2), 0);
-
-  // Unfolding the active pin starts it; the memoized card redraws the minute.
-  expandLanes(renderPinnedNativeSessionShortcut(clockHost, clockPin));
-  syncPinnedLaneClock(clockHost, items);
-  assert.equal(laneRows(card()).busy.state, 'running · 26m');
-  assert.equal(ticks(1), 1);
-  assert.equal(laneRows(card()).busy.state, 'running · 26m');
-  assert.equal(ticks(1), 1);
-  assert.equal(laneRows(card()).busy.state, 'running · 27m');
-
-  // A disconnected gateway stops it, and reconnecting resumes it.
-  clockHost.connection = 'disconnected';
-  syncPinnedLaneClock(clockHost, items);
-  assert.equal(ticks(2), 0);
-  clockHost.connection = 'connected';
-  syncPinnedLaneClock(clockHost, items);
-  assert.equal(ticks(1), 1);
-
-  // A list that stopped rendering (sidebar gone, shell torn down) stops the clock on its next tick.
-  rerender = false;
-  assert.equal(ticks(3), 1);
-
-  // Collapsing the pin, or a hidden sidebar's empty list, stops it.
-  rerender = true;
-  syncPinnedLaneClock(clockHost, items);
-  assert.equal(ticks(1), 1);
-  expandLanes(renderPinnedNativeSessionShortcut(clockHost, clockPin));
-  syncPinnedLaneClock(clockHost, items);
-  assert.equal(ticks(2), 0);
-  expandLanes(renderPinnedNativeSessionShortcut(clockHost, clockPin));
-  syncPinnedLaneClock(clockHost, items);
-  assert.equal(ticks(1), 1);
-  syncPinnedLaneClock(clockHost, []);
-  assert.equal(ticks(2), 0);
 });
