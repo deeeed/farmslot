@@ -14,7 +14,7 @@ import {
   DROP_PREVIOUS_MAX_BYTES,
   type DropArtifact,
   type DropArtifactContentType,
-  type DropCompareLimit,
+  type DropCompareOmission,
   type DropCompareParams,
   type DropCompareResult,
   type DropDiffHunk,
@@ -150,9 +150,14 @@ export function purgeReplacedBlobs(
 
 /**
  * Once per load: gives slugged blobs stored before revisions existed (`<id>.<ext>`) their immutable
- * name, and deletes revision blobs no drop names, left by a crash around an index write.
+ * name. With a `complete` index, also deletes the revision blobs no drop names, left by a crash
+ * around an index write.
  */
-export function reconcileBlobs(blobsDir: string, drops: readonly DropItem[]): void {
+export function reconcileBlobs(
+  blobsDir: string,
+  drops: readonly DropItem[],
+  complete: boolean,
+): void {
   if (!existsSync(blobsDir)) return;
   const stored = new Set(readdirSync(blobsDir));
   for (const drop of drops) {
@@ -161,6 +166,7 @@ export function reconcileBlobs(blobsDir: string, drops: readonly DropItem[]): vo
     const legacy = sharedBlobName(drop.id, drop.artifact.contentType);
     if (stored.has(legacy)) renameSync(path.join(blobsDir, legacy), path.join(blobsDir, name));
   }
+  if (!complete) return;
   const named = blobNames(drops);
   for (const name of stored)
     if (REVISION_BLOB_RE.test(name) && !named.has(name)) removeBlob(blobsDir, name);
@@ -226,10 +232,24 @@ async function readVerifiedRevision(
   return bytes;
 }
 
-function diffWithinBudget(base: Buffer, head: Buffer): DropDiffHunk[] | DropCompareLimit {
+const strictUtf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+
+function decodePair(base: Buffer, head: Buffer): [string, string] | undefined {
+  try {
+    return [strictUtf8.decode(base), strictUtf8.decode(head)];
+  } catch (error) {
+    // Replacing bad bytes would show different revisions as equal; the caller reports no text diff.
+    if (error instanceof TypeError) return undefined;
+    throw error;
+  }
+}
+
+function diffWithinBudget(base: Buffer, head: Buffer): DropDiffHunk[] | DropCompareOmission {
   if (Math.max(base.byteLength, head.byteLength) > DROP_COMPARE_MAX_REVISION_BYTES)
     return 'revision-bytes';
-  const [before, after] = [base.toString('utf8'), head.toString('utf8')];
+  const texts = decodePair(base, head);
+  if (!texts) return 'not-utf8';
+  const [before, after] = texts;
   const lines = Math.max(before.split('\n').length, after.split('\n').length);
   if (lines > DROP_COMPARE_MAX_REVISION_LINES) return 'revision-lines';
   const hunks = textDiffHunks(before, after, DROP_COMPARE_MAX_EDITS);
@@ -273,6 +293,6 @@ export async function compareDropRevisions(
   ]);
   const diff = diffWithinBudget(baseBytes, headBytes);
   return typeof diff === 'string'
-    ? { id, base, head, status: 'over-budget', limit: diff }
+    ? { id, base, head, status: 'metadata-only', reason: diff }
     : { id, base, head, status: 'compared', hunks: diff };
 }

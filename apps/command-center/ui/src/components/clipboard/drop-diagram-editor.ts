@@ -25,7 +25,7 @@ import { dropDiagramStyles, dropToolStyles } from './drop-diagram-styles.js';
 
 const dropsQuery = resourceQuery<DropListResult>(Methods.DROP_LIST, {});
 
-const deps: Omit<DropDiagramDeps, 'currentSha'> = {
+const deps: Omit<DropDiagramDeps, 'current'> = {
   read: async (drop, signal) => {
     const sha256 = drop.artifact?.sha256;
     if (!sha256) throw new Error('This drop has no file.');
@@ -56,9 +56,9 @@ export class DropDiagramEditor extends LitElement {
   private readonly drops = new ResourceQueryController<DropListResult>(this);
   private readonly editor = new DropDiagramController(this, {
     ...deps,
-    currentSha: async (dropId) => {
+    current: async (dropId) => {
       const { drops } = await this.drops.requireFresh();
-      return drops.find((drop) => drop.id === dropId)?.artifact?.sha256;
+      return drops.find((drop) => drop.id === dropId)?.artifact;
     },
   });
   private readonly sessions = new ResourceQueryController<NativeSessionListResult>(this);

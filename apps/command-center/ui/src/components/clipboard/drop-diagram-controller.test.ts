@@ -3,6 +3,7 @@ import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import type {
+  DropArtifactContentType,
   DropItem,
   NativeSessionSendParams,
   NativeSessionSendResult,
@@ -20,27 +21,35 @@ const V1 = '# Plan\n```mermaid\ngraph TD\n  A --> B\n```\n';
 const V2 = V1.replace('A --> B', 'A --> Z');
 const target = { key: 'n/s', sessionId: 's', executionNodeId: 'n', label: 'Lead' };
 
-const dropAt = (sha256: string, id = 'drop-1'): DropItem => ({
+const dropAt = (
+  sha256: string,
+  id = 'drop-1',
+  contentType: DropArtifactContentType = 'text/markdown',
+): DropItem => ({
   id,
   kind: 'artifact',
   text: 'Plan',
   slug: 'plan',
   principalId: 'p',
   createdAt: '',
-  artifact: { contentType: 'text/markdown', fileName: 'plan.md', byteLength: 1, sha256, path: '' },
+  artifact: { contentType, fileName: 'plan.md', byteLength: 1, sha256, path: '' },
 });
 
 function setup(store: DropDiagramStore = { drafts: new Map(), attempts: new Map() }) {
   const texts: Record<string, string> = { v1: V1, v2: V2 };
   const sent: NativeSessionSendParams[] = [];
-  const gateway = { sha: 'v1', state: 'accepted' as NativeSessionSendResult['state'] };
+  const gateway = {
+    sha: 'v1',
+    contentType: 'text/markdown' as DropArtifactContentType,
+    state: 'accepted' as NativeSessionSendResult['state'],
+  };
   const deps: DropDiagramDeps = {
     read: async (drop) => texts[drop.artifact!.sha256]!,
     draw: async (source) =>
       source.includes('!!')
         ? { error: 'Parse error on line 2' }
         : { imageUrl: `data:${source}`, width: 1, height: 1 },
-    currentSha: async () => gateway.sha,
+    current: async () => ({ sha256: gateway.sha, contentType: gateway.contentType }),
     send: async (params) => {
       sent.push(params);
       return { state: gateway.state } as NativeSessionSendResult;
@@ -129,6 +138,20 @@ test('the gateway decides at send time, before this view hears of the new revisi
   assert.equal(controller.stale, true);
   assert.match(controller.error, /Not sent: the drop changed/);
   assert.equal(controller.draft?.value, 'graph TD\n  A --> C');
+});
+
+test('the same bytes published as another type are another revision', async () => {
+  const { controller, open, edit, sent, gateway } = setup();
+  await open('v1');
+  await edit('graph TD\n  A --> C');
+  gateway.contentType = 'text/html';
+  await controller.send(target);
+  assert.deepEqual([sent.length, controller.stale], [0, true]);
+  controller.open(dropAt('v1', 'drop-1', 'text/html'));
+  await delay(5);
+  assert.deepEqual([controller.blocks.length, controller.stale], [0, true]);
+  controller.discard();
+  assert.equal(controller.draft, undefined);
 });
 
 test('a revision that applied the proposal closes its draft', async () => {

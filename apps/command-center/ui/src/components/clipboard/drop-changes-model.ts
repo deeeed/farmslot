@@ -1,5 +1,5 @@
 import type {
-  DropCompareLimit,
+  DropCompareOmission,
   DropCompareParams,
   DropDiffHunk,
   DropDiffLine,
@@ -48,12 +48,19 @@ export function hunkCounts(hunks: readonly DropDiffHunk[]): { added: number; rem
   return { added, removed };
 }
 
-const LIMITS: Readonly<Record<DropCompareLimit, string>> = {
+const OMISSIONS: Readonly<Record<DropCompareOmission, string>> = {
   'revision-bytes': 'One of the revisions is too large to compare.',
   'revision-lines': 'One of the revisions has too many lines to compare.',
   edits: 'Too many lines changed to list them.',
   'hunk-bytes': 'The changed lines are too long to list.',
+  'not-utf8': 'One of the revisions is not UTF-8 text.',
 };
 
-export const overBudgetText = (limit: DropCompareLimit) =>
-  LIMITS[limit] ?? 'These revisions are too large to compare.';
+const REFUSALS = new Set(['DROP_REVISION_STALE', 'DROP_REVISION_CORRUPT', 'NOT_FOUND']);
+
+/** The gateway no longer vouches for this pair, so a comparison held from before is not shown. */
+export const comparisonRefused = (error: { code: string } | undefined) =>
+  Boolean(error && REFUSALS.has(error.code));
+
+export const omissionText = (reason: DropCompareOmission) =>
+  OMISSIONS[reason] ?? 'These revisions are too large to compare.';

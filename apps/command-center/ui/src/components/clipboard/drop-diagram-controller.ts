@@ -21,7 +21,9 @@ import {
   DiagramDraft,
   diagramPatch,
   diagramPatchMessage,
+  type DiagramRevision,
   extractDiagramBlocks,
+  sameRevision,
   trimDiagram,
 } from './drop-diagram-model.js';
 
@@ -32,8 +34,8 @@ export interface DropDiagramDeps {
   /** The drop's source, already checked against its SHA-256. */
   read(drop: DropItem, signal: AbortSignal): Promise<string>;
   draw(source: string): Promise<MermaidOutcome>;
-  /** The SHA-256 the gateway serves for a drop right now. */
-  currentSha(dropId: string): Promise<string | undefined>;
+  /** The file the gateway serves for a drop right now. */
+  current(dropId: string): Promise<DiagramRevision | undefined>;
   send(params: NativeSessionSendParams): Promise<NativeSessionSendResult>;
   /** Names the signed-in gateway workspace, so accounts never share a draft. */
   owner(): string;
@@ -70,7 +72,7 @@ export class DropDiagramController implements ReactiveController {
   private drop?: DropItem;
   private text = '';
   /** A newer revision the gateway reported before this view received the drop list. */
-  private newerSha = '';
+  private superseded = false;
   private abort?: AbortController;
   private previewTimer?: ReturnType<typeof setTimeout>;
   private previewRun = 0;
@@ -92,11 +94,7 @@ export class DropDiagramController implements ReactiveController {
 
   /** The draft started from a revision the drop no longer serves; it can be copied, not sent. */
   get stale(): boolean {
-    if (!this.draft) return false;
-    const { sha256 } = this.draft;
-    return (
-      sha256 !== this.drop?.artifact?.sha256 || Boolean(this.newerSha && this.newerSha !== sha256)
-    );
+    return this.superseded || !sameRevision(this.draft?.revision, this.drop?.artifact);
   }
 
   /** Why the edit cannot be sent now, or nothing. */
@@ -115,9 +113,9 @@ export class DropDiagramController implements ReactiveController {
   /** Shows `drop`; a new revision of the same drop keeps an unfinished draft, marked stale. */
   open(drop: DropItem): void {
     const last = this.drop;
-    if (last?.id === drop.id && last.artifact?.sha256 === drop.artifact?.sha256) return;
+    if (last?.id === drop.id && sameRevision(last.artifact, drop.artifact)) return;
     this.drop = drop;
-    this.newerSha = '';
+    this.superseded = false;
     this.notice = '';
     this.error = '';
     if (last?.id !== drop.id) {
@@ -165,9 +163,7 @@ export class DropDiagramController implements ReactiveController {
     if (applied) this.store.drafts.delete(this.draftKey(blockId));
     const next = saved && !applied ? saved : (block ?? this.blocks[0]);
     this.draft =
-      next instanceof DiagramDraft || !next
-        ? next
-        : new DiagramDraft(this.drop!.artifact!.sha256, next);
+      next instanceof DiagramDraft || !next ? next : new DiagramDraft(this.drop!.artifact!, next);
     this.error = '';
     this.preview = undefined;
     this.schedulePreview(0);
@@ -229,15 +225,15 @@ export class DropDiagramController implements ReactiveController {
     const key = this.draftKey(draft.block.id);
     const shown = () => this.draft === draft;
     try {
-      const current = await this.deps.currentSha(drop.id);
+      const current = await this.deps.current(drop.id);
       if (!shown()) return;
-      if (current !== draft.sha256) this.newerSha = current ?? 'removed';
+      if (!sameRevision(current, draft.revision)) this.superseded = true;
       if (this.stale) {
         this.error = 'Not sent: the drop changed since this edit began. Your draft is kept.';
         return;
       }
-      const { contentType, fileName = drop.slug ?? drop.id } = drop.artifact;
-      const patch = diagramPatch({ id: drop.id, fileName, contentType }, this.text, draft);
+      const { fileName = drop.slug ?? drop.id } = drop.artifact;
+      const patch = diagramPatch({ id: drop.id, fileName }, this.text, draft);
       const text = diagramPatchMessage(patch, { title: dropTitle(drop), slug: drop.slug });
       const result = await this.deps.send(this.command(target, key, text));
       const delivery = dropNotesDelivery(result);

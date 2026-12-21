@@ -178,8 +178,13 @@ export interface DropDiffHunk {
   lines: DropDiffLine[];
 }
 
-/** Which budget a pair went over. */
-export type DropCompareLimit = 'revision-bytes' | 'revision-lines' | 'edits' | 'hunk-bytes';
+/** Why a comparison lists no lines: the budget the pair went over, or bytes that are not UTF-8. */
+export type DropCompareOmission =
+  | 'revision-bytes'
+  | 'revision-lines'
+  | 'edits'
+  | 'hunk-bytes'
+  | 'not-utf8';
 
 export type DropCompareResult = {
   id: string;
@@ -187,7 +192,7 @@ export type DropCompareResult = {
   head: DropRevision;
 } & (
   | { status: 'compared'; hunks: DropDiffHunk[] }
-  | { status: 'over-budget'; limit: DropCompareLimit }
+  | { status: 'metadata-only'; reason: DropCompareOmission }
 );
 
 export interface DropLinkTarget {

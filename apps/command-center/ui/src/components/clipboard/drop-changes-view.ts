@@ -13,11 +13,12 @@ import { ResourceQueryController } from '../shared/resource-query-controller.js'
 
 import { formatDropBytes } from './clipboard-panel-model.js';
 import {
+  comparisonRefused,
   dropComparePair,
   dropPairKey,
   hunkCounts,
   numberedLines,
-  overBudgetText,
+  omissionText,
 } from './drop-changes-model.js';
 import { dropChangesStyles } from './drop-changes-styles.js';
 import { dropToolStyles } from './drop-diagram-styles.js';
@@ -79,10 +80,10 @@ export class DropChangesView extends LitElement {
       ${new Date(base.pushedAt).toLocaleString()}) to ${head.sha256.slice(0, 8)}
       (${formatDropBytes(head.byteLength)}, ${new Date(head.pushedAt).toLocaleString()})
     </span>`;
-    if (result.status === 'over-budget')
+    if (result.status === 'metadata-only')
       return html`<div class="bar">${summary}</div>
-        <div class="message" data-testid="drop-changes-over-budget">
-          ${overBudgetText(result.limit)}
+        <div class="message" data-testid="drop-changes-omitted">
+          ${omissionText(result.reason)}
         </div>`;
     const { hunks } = result;
     const hunk = hunks[this.index];
@@ -120,7 +121,7 @@ export class DropChangesView extends LitElement {
     if (!dropComparePair(this.drop))
       return html`<div class="message">No earlier revision of this drop is kept.</div>`;
     const { data, error } = this.comparison.state;
-    if (data) return this.renderResult(data);
+    if (data && !comparisonRefused(error)) return this.renderResult(data);
     if (!error) return html`<div class="message">Comparing revisions…</div>`;
     return html`<div class="message" data-tone="error" role="alert">${error.message}</div>
       <div class="bar">

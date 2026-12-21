@@ -1,3 +1,4 @@
+import type { DropArtifact } from '@farmslot/protocol';
 import { createTextDiff, gitBlobHash } from '@farmslot/protocol/client-cache';
 
 const encoder = new TextEncoder();
@@ -66,7 +67,7 @@ function markdownRegions(text: string): Region[] {
 
 const HTML_TOKEN =
   /<!--[\s\S]*?(?:-->|$)|<(script|style|textarea|title|template|noscript|iframe)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)|<([a-z][^\s/>]*)((?:"[^"]*"|'[^']*'|[^"'>])*)>/gi;
-const CLASS_ATTRIBUTE = /(?:^|\s)class\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i;
+const ATTRIBUTE = /([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g;
 const ENTITIES: Readonly<Record<string, string>> = {
   lt: '<',
   gt: '>',
@@ -90,6 +91,12 @@ function decodeHtml(text: string): string {
 const encodeHtml = (text: string) =>
   text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
+function classNames(attributes: string): string[] {
+  for (const [, name, double, single, bare] of attributes.matchAll(ATTRIBUTE))
+    if (name!.toLowerCase() === 'class') return (double ?? single ?? bare ?? '').split(/\s+/);
+  return [];
+}
+
 function htmlReadOnlyReason(body: string): string | undefined {
   if (/<(?!br\s*\/?>)[a-z/!?]/i.test(body)) return 'This block contains nested HTML.';
   const unknown = [...body.matchAll(ENTITY)].some(([, , , name]) => name && !ENTITIES[name]);
@@ -102,9 +109,7 @@ function htmlRegions(text: string): Region[] {
   const tokens = new RegExp(HTML_TOKEN);
   for (let token = tokens.exec(text); token; token = tokens.exec(text)) {
     if (token[2]?.toLowerCase() !== 'pre') continue;
-    const names = CLASS_ATTRIBUTE.exec(token[3] ?? '');
-    const classes = (names?.[1] ?? names?.[2] ?? names?.[3] ?? '').split(/\s+/);
-    if (!classes.includes('mermaid')) continue;
+    if (!classNames(token[3] ?? '').includes('mermaid')) continue;
     const start = tokens.lastIndex;
     const length = text.slice(start).search(/<\/pre\s*>/i);
     if (length < 0) break;
@@ -158,6 +163,37 @@ export function extractDiagramBlocks(text: string, contentType: string): Diagram
   }));
 }
 
+const ALIGN_MAX_CELLS = 4_000_000;
+
+/** Encodes `next`, reusing the raw text of every line that also stands in `before`, in order. */
+function encodeLines(before: string[], next: string[], block: LocatedBlock): string[] {
+  const decoded = before.map(block.decode);
+  const width = next.length + 1;
+  if ((before.length + 1) * width > ALIGN_MAX_CELLS) return next.map(block.encode);
+  // Longest common subsequence of the lines from each pair of positions on.
+  const common = new Uint32Array((before.length + 1) * width);
+  for (let i = before.length - 1; i >= 0; i--)
+    for (let j = next.length - 1; j >= 0; j--)
+      common[i * width + j] =
+        decoded[i] === next[j]
+          ? common[(i + 1) * width + j + 1]! + 1
+          : Math.max(common[(i + 1) * width + j]!, common[i * width + j + 1]!);
+  const encoded: string[] = [];
+  let i = 0;
+  for (let j = 0; j < next.length; j++) {
+    while (
+      i < before.length &&
+      decoded[i] !== next[j] &&
+      common[(i + 1) * width + j]! >= common[i * width + j + 1]!
+    )
+      i++;
+    encoded.push(
+      i < before.length && decoded[i] === next[j] ? before[i++]! : block.encode(next[j]!),
+    );
+  }
+  return encoded;
+}
+
 /**
  * The document with one block's source replaced. Lines the edit left alone keep their exact bytes.
  * Throws when the block is not the one the edit started from, or the new text would not read back
@@ -177,13 +213,11 @@ export function replaceDiagram(
   const source = trimDiagram(next);
   if (!source) throw new Error('The diagram is empty.');
   const before = text.slice(target.start, target.end);
-  const kept = new Map(rawLines(before).map((line) => [target.decode(line), line]));
   const replaced =
     text.slice(0, target.start) +
-    source
-      .split('\n')
-      .map((line) => kept.get(line) ?? target.encode(line))
-      .join(before.includes('\r\n') ? '\r\n' : '\n') +
+    encodeLines(rawLines(before), source.split('\n'), target).join(
+      before.includes('\r\n') ? '\r\n' : '\n',
+    ) +
     text.slice(target.end);
   const after = locate(replaced, contentType);
   const written = after.find((entry) => entry.id === block.id);
@@ -195,6 +229,12 @@ export function replaceDiagram(
 const HISTORY_MAX = 200;
 const TYPING_MS = 600;
 
+/** The exact file an edit applies to: the same bytes as another type hold other diagrams. */
+export type DiagramRevision = Pick<DropArtifact, 'sha256' | 'contentType'>;
+
+export const sameRevision = (a: DiagramRevision | undefined, b: DiagramRevision | undefined) =>
+  a?.sha256 === b?.sha256 && a?.contentType === b?.contentType;
+
 /** One diagram being edited, tied to the exact revision and block it started from. */
 export class DiagramDraft {
   value: string;
@@ -203,8 +243,7 @@ export class DiagramDraft {
   private editedAt = -Infinity;
 
   constructor(
-    /** SHA-256 of the drop revision the edit started from. */
-    readonly sha256: string,
+    readonly revision: DiagramRevision,
     readonly block: DiagramBlock,
   ) {
     this.value = block.source;
@@ -262,15 +301,15 @@ export interface DiagramPatch {
 }
 
 export function diagramPatch(
-  drop: { id: string; fileName: string; contentType: string },
+  drop: { id: string; fileName: string },
   text: string,
   draft: DiagramDraft,
 ): DiagramPatch {
-  const { block, sha256, value } = draft;
-  const replaced = replaceDiagram(text, drop.contentType, block, value);
+  const { block, revision, value } = draft;
+  const replaced = replaceDiagram(text, revision.contentType, block, value);
   return {
     dropId: drop.id,
-    sha256,
+    sha256: revision.sha256,
     blockId: block.id,
     sourceHash: block.sourceHash,
     line: block.line,
@@ -297,7 +336,8 @@ export function diagramPatchMessage(
     'Nothing is published yet. Apply this only while the drop still has that SHA-256, then push the drop again. If it changed, say so instead of applying it.',
     '',
     `${fence}diff`,
-    patch.diff.trimEnd(),
+    // Blank and space-only lines at the end are context the patch needs.
+    patch.diff.replace(/\n$/, ''),
     fence,
   ].join('\n');
 }

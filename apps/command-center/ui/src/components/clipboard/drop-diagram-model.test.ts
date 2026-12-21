@@ -58,6 +58,7 @@ test('HTML blocks are pre.mermaid elements outside comments, scripts and attribu
     '<script>const s = `<pre class="mermaid">no</pre>`;</script>',
     `<p data-x='<pre class="mermaid">no</pre>'>text</p>`,
     '<pre class="mermaid-like">no</pre><pre data-class="mermaid">no</pre>',
+    `<pre title='use class="mermaid" here'>no</pre>`,
     '<PRE id=a class="wide mermaid">',
     'graph TD',
     '  A["1 &lt; 2 &amp; x<br/>y"] --> B',
@@ -87,6 +88,15 @@ test('HTML blocks are pre.mermaid elements outside comments, scripts and attribu
   assert.throws(() => replaceDiagram(text, HTML, blocks[1]!, 'graph TD'), /nested HTML/);
 });
 
+test('lines the edit left alone keep their spelling, also when another line reads the same', () => {
+  const text = '<pre class=mermaid>\ngraph TD\nA --> B\nA --&gt; B\nA --&#62; B\n</pre>';
+  const [block] = extractDiagramBlocks(text, HTML);
+  assert.equal(
+    replaceDiagram(text, HTML, block!, 'graph LR\nA --> B\nX\nA --> B\nA --> B'),
+    text.replace('TD', 'LR').replace('A --> B\n', 'A --> B\nX\n'),
+  );
+});
+
 test('CRLF documents keep their line ends', () => {
   const text = 'a\r\n```mermaid\r\ngraph TD\r\n  A --> B\r\n```\r\n';
   const [block] = extractDiagramBlocks(text, MD);
@@ -109,7 +119,7 @@ test('an edit is refused for another source, an empty diagram, or text that clos
 
 test('undo joins quick typing but not a paste, and an edit after undo drops redo', () => {
   const [block] = extractDiagramBlocks('```mermaid\ng\n```', MD);
-  const draft = new DiagramDraft('sha', block!);
+  const draft = new DiagramDraft({ sha256: 'sha', contentType: MD }, block!);
   draft.edit('gr', 1000);
   draft.edit('gra', 1100);
   draft.edit('graph', 1200);
@@ -126,11 +136,12 @@ test('undo joins quick typing but not a paste, and an edit after undo drops redo
 });
 
 test('a proposal names the drop SHA, block and source hash, and its fence holds the diff', () => {
-  const text = '````mermaid\ngraph TD\n````\n';
+  // The document ends in context lines a careless trim would cut from the patch.
+  const text = '````mermaid\ngraph TD\n````\n\n  \n';
   const [block] = extractDiagramBlocks(text, MD);
-  const draft = new DiagramDraft('d'.repeat(64), block!);
+  const draft = new DiagramDraft({ sha256: 'd'.repeat(64), contentType: MD }, block!);
   draft.edit('graph LR');
-  const patch = diagramPatch({ id: 'id-1', fileName: 'plan.md', contentType: MD }, text, draft);
+  const patch = diagramPatch({ id: 'id-1', fileName: 'plan.md' }, text, draft);
   assert.deepEqual(
     [patch.dropId, patch.sha256, patch.blockId, patch.sourceHash],
     ['id-1', 'd'.repeat(64), 'mermaid-1', block!.sourceHash],
@@ -139,5 +150,6 @@ test('a proposal names the drop SHA, block and source hash, and its fence holds 
   const sent = diagramPatchMessage(patch, { title: 'The\nplan', slug: 'plan' });
   for (const part of ['"The plan" (`/plan`)', patch.sha256, patch.sourceHash, '`mermaid-1`'])
     assert.ok(sent.includes(part), part);
+  assert.ok(sent.includes(`\n${patch.diff}\`\`\`\`\``), 'the diff is sent verbatim');
   assert.match(sent, /\n`{5}diff\n[\s\S]*\n`{5}$/);
 });

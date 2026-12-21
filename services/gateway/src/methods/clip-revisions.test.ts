@@ -184,7 +184,7 @@ test('drop.compare needs the indexed pair and bytes that match their SHA-256', a
   assert.equal((await dropCompare(pair(current))).status, 'compared');
 });
 
-test('a pair over any budget returns metadata and no hunks', async (t) => {
+test('a pair over any budget, or not UTF-8, returns metadata and no hunks', async (t) => {
   store(t);
   const lines = (count: number, text: string) =>
     Array.from({ length: count }, (_, index) => `${text}${index}`).join('\n');
@@ -192,13 +192,14 @@ test('a pair over any budget returns metadata and no hunks', async (t) => {
     ['revision-bytes', 'x'.repeat(1024 * 1024 + 1), 'y'],
     ['revision-lines', '\n'.repeat(DROP_COMPARE_MAX_REVISION_LINES), 'y'],
     ['edits', lines(DROP_COMPARE_MAX_EDITS, 'a'), lines(DROP_COMPARE_MAX_EDITS, 'b')],
+    ['not-utf8', Buffer.from('caf\xe9', 'latin1'), Buffer.from('caf\xe8', 'latin1')],
     ['hunk-bytes', 'x'.repeat(200 * 1024), 'y'.repeat(200 * 1024)],
   ] as const;
-  for (const [limit, before, after] of cases) {
-    push(before, limit);
-    const drop = push(after, limit);
+  for (const [reason, before, after] of cases) {
+    push(before, reason);
+    const drop = push(after, reason);
     const result = await dropCompare(pair(drop));
-    assert.equal(result.status === 'over-budget' && result.limit, limit);
+    assert.equal(result.status === 'metadata-only' && result.reason, reason);
     assert.equal('hunks' in result, false);
     assert.deepEqual(result.base, drop.previous);
   }
@@ -226,8 +227,13 @@ test('a load renames older slugged blobs, sweeps orphans, and strips malformed r
   assert.equal(kept?.id, drop.id);
   assert.equal(kept?.previous, undefined);
 
-  // An unreadable index names nothing, so it must not turn every stored revision into an orphan.
-  writeFileSync(index, '{');
-  reloadClipsForTests();
-  assert.equal(readdirSync(blobs).length, 1);
+  // An index read only in part cannot call a stored revision an orphan.
+  const stored = readdirSync(blobs);
+  assert.equal(stored.length, 2);
+  const partial = { version: 1, clips: [{ ...updated, principalId: undefined }] };
+  for (const text of ['{', 'null', '{"version":1}', JSON.stringify(partial)]) {
+    writeFileSync(index, text);
+    reloadClipsForTests();
+    assert.deepEqual(readdirSync(blobs), stored, text);
+  }
 });
