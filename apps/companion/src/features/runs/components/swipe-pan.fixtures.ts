@@ -5,6 +5,12 @@ export interface PanPoint {
   y: number;
 }
 
+/** Travel since the pan activated, and since the finger touched down. */
+export interface PanMove {
+  translationX: number;
+  travelX: number;
+}
+
 /**
  * What the native pan recognizer does with a touch path: fail offsets are checked before the
  * active offsets on every move, and translation restarts at zero when the pan activates.
@@ -12,13 +18,16 @@ export interface PanPoint {
 export function recognizePan(
   offsets: Partial<SwipeGestureOffsets>,
   path: readonly PanPoint[],
-): { state: 'failed' | 'waiting' } | { state: 'active'; translations: number[] } {
+): { state: 'failed' | 'waiting' } | { state: 'active'; moves: PanMove[] } {
   const [failStart, failEnd] = offsets.failOffsetY ?? [-Infinity, Infinity];
   const [activeStart, activeEnd] = offsets.activeOffsetX ?? [-Infinity, Infinity];
   for (const [index, { x, y }] of path.entries()) {
     if (y < failStart || y > failEnd) return { state: 'failed' };
     if (x < activeStart || x > activeEnd) {
-      return { state: 'active', translations: path.slice(index).map((point) => point.x - x) };
+      const moves = path
+        .slice(index)
+        .map((point) => ({ translationX: point.x - x, travelX: point.x }));
+      return { state: 'active', moves };
     }
   }
   return { state: 'waiting' };

@@ -4,7 +4,7 @@ import test from 'node:test';
 import { recognizePan, straightDrag } from './swipe-pan.fixtures';
 import {
   createOpenSwipeRowTracker,
-  isTapWithinSlop,
+  isSidewaysDrag,
   shouldSettleOpen,
   swipeGestureOffsets,
   swipeRowOffset,
@@ -50,7 +50,7 @@ test('a scroll that drifts sideways stays with the list', () => {
 
 test('small drags and flicks snap closed, deliberate swipes open', () => {
   const settle = (translationX: number, velocityX = 0) =>
-    shouldSettleOpen({ ...closed, translationX, velocityX });
+    shouldSettleOpen({ ...closed, translationX, travelX: translationX - 36, velocityX });
   assert.equal(settle(-20), false);
   assert.equal(settle(-49), false);
   assert.equal(settle(-20, -4000), false, 'a hard flick cannot replace travel');
@@ -60,15 +60,18 @@ test('small drags and flicks snap closed, deliberate swipes open', () => {
 });
 
 test('a wide action opens at 56px', () => {
-  const wide = { ...closed, actionWidth: 160 };
+  const wide = { ...closed, travelX: -90, actionWidth: 160 };
   assert.equal(shouldSettleOpen({ ...wide, translationX: -55 }), false);
   assert.equal(shouldSettleOpen({ ...wide, translationX: -56 }), true);
 });
 
 test('a right drag closes an open row unless the finger goes back', () => {
-  assert.equal(shouldSettleOpen({ ...opened, translationX: 0 }), false);
-  assert.equal(shouldSettleOpen({ ...opened, translationX: 30 }), false);
-  assert.equal(shouldSettleOpen({ ...opened, translationX: -10 }), true);
+  const settle = (translationX: number, travelX: number) =>
+    shouldSettleOpen({ ...opened, translationX, travelX });
+  assert.equal(settle(0, 17), false);
+  assert.equal(settle(30, 47), false);
+  assert.equal(settle(-2, 20), false, 'a small wobble after 16px still closes');
+  assert.equal(settle(-20, -3), true);
 });
 
 test('the row never moves right of closed or past the action', () => {
@@ -78,11 +81,11 @@ test('the row never moves right of closed or past the action', () => {
   assert.equal(swipeRowOffset(-WIDTH, 400, WIDTH), 0);
 });
 
-test('a dropped swipe is not a tap, a press without coordinates is', () => {
-  assert.equal(isTapWithinSlop(200, 195), true);
-  assert.equal(isTapWithinSlop(200, 170), false);
-  assert.equal(isTapWithinSlop(undefined, 170), true);
-  assert.equal(isTapWithinSlop(200, undefined), true);
+test('a sideways drag is not a tap; a still finger or a scroll is not a sideways drag', () => {
+  assert.equal(isSidewaysDrag(-5, 2), false);
+  assert.equal(isSidewaysDrag(-30, 4), true);
+  assert.equal(isSidewaysDrag(30, 4), true);
+  assert.equal(isSidewaysDrag(-30, 80), false);
 });
 
 test('opening a row closes the previous one, and scrolling closes the last', () => {

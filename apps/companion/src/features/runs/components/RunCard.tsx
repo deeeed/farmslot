@@ -1,5 +1,5 @@
 import { useRouter } from 'expo-router';
-import React, { useCallback, useContext, useMemo, useRef } from 'react';
+import React, { useCallback, useContext, useMemo } from 'react';
 import { type GestureResponderEvent, Pressable, Text, View } from 'react-native';
 
 import {
@@ -38,7 +38,7 @@ import { runCardStyles as styles } from '../styles/run-card.styles';
 
 import { ProjectBadge } from './ProjectBadge';
 import { RunEvidenceSignals } from './RunEvidenceSignals';
-import { isTapWithinSlop, type OpenSwipeRowTracker } from './swipe-to-archive-model';
+import type { OpenSwipeRowTracker } from './swipe-to-archive-model';
 import { SwipeToArchiveRow } from './SwipeToArchiveRow';
 
 export interface RunCardProps {
@@ -223,7 +223,6 @@ function useRunCardInteractions({
   onArchive: (run: RunListRow) => void;
 }) {
   const router = useRouter();
-  const pressStartX = useRef<number | undefined>(undefined);
   const visualPairSummary = useMemo(
     () =>
       groupVisualArtifactPairs(extractRunArtifactManifest(run), (artifact) =>
@@ -233,20 +232,9 @@ function useRunCardInteractions({
   );
   const tags = useMemo(() => normalizeRunTags(run.tags), [run.tags]);
 
-  const handlePressIn = useCallback((event: GestureResponderEvent) => {
-    pressStartX.current = event.nativeEvent.pageX;
-  }, []);
-
-  const handleOpenRun = useCallback(
-    (event?: GestureResponderEvent) => {
-      const startX = pressStartX.current;
-      pressStartX.current = undefined;
-      // A swipe dropped before it reveals Archive must not open the run.
-      if (!isTapWithinSlop(startX, event?.nativeEvent.pageX)) return;
-      router.push(resolveRunCardHref(run));
-    },
-    [router, run],
-  );
+  const handleOpenRun = useCallback(() => {
+    router.push(resolveRunCardHref(run));
+  }, [router, run]);
 
   const handleOpenArtifact = useCallback(
     (artifactPath: string) => {
@@ -277,7 +265,6 @@ function useRunCardInteractions({
   return {
     visualPairs: visualPairSummary.pairs,
     tags,
-    handlePressIn,
     handleOpenRun,
     handleOpenArtifact,
     handlePressWatch,
@@ -321,7 +308,6 @@ export const RunCard = React.memo(function RunCard({
         isFamilyRoot && styles.rootRunCard,
         isEvalRun(run) && styles.evalRunCard,
       ]}
-      onPressIn={interactions.handlePressIn}
       onPress={interactions.handleOpenRun}
     >
       <RunCardHeader

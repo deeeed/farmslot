@@ -15,8 +15,8 @@ const VELOCITY_PROJECTION_S = 0.05;
 /** A flick alone cannot replace travel: velocity adds at most this much. */
 const VELOCITY_PROJECTION_MAX = 12;
 
-/** Horizontal travel past which lifting the finger is a dropped swipe, not a tap. */
-const TAP_SLOP_X = 12;
+/** Sideways travel past which a touch on the card can no longer press anything. */
+const PRESS_SLOP_X = 12;
 
 export interface SwipeGestureOffsets {
   activeOffsetX: [start: number, end: number];
@@ -47,12 +47,16 @@ export function shouldSettleOpen({
   wasOpen,
   startOffset,
   translationX,
+  travelX,
   velocityX,
   actionWidth,
 }: {
   wasOpen: boolean;
   startOffset: number;
+  /** Travel since the swipe started; the recognizer restarts it at zero there. */
   translationX: number;
+  /** Travel since the finger touched the card. */
+  travelX: number;
   velocityX: number;
   actionWidth: number;
 }): boolean {
@@ -61,16 +65,14 @@ export function shouldSettleOpen({
     VELOCITY_PROJECTION_MAX,
     Math.max(-VELOCITY_PROJECTION_MAX, velocityX * VELOCITY_PROJECTION_S),
   );
-  // An open row only starts to move on a rightward drag, so it closes unless the finger went back.
-  if (wasOpen) return translationX + projection < 0;
+  if (wasOpen) return travelX + projection < SWIPE_CLOSE_ACTIVATION_X;
   const revealed = -(swipeRowOffset(startOffset, translationX, actionWidth) + projection);
   return revealed >= Math.min(actionWidth * OPEN_RATIO, OPEN_MAX_DISTANCE);
 }
 
-/** Screen readers press without coordinates, which always counts as a tap. */
-export function isTapWithinSlop(startX: number | undefined, endX: number | undefined): boolean {
-  if (startX === undefined || endX === undefined) return true;
-  return Math.abs(endX - startX) <= TAP_SLOP_X;
+/** A sideways drag, so lifting the finger must not press the card or a button on it. */
+export function isSidewaysDrag(dx: number, dy: number): boolean {
+  return Math.abs(dx) > PRESS_SLOP_X && Math.abs(dx) > Math.abs(dy);
 }
 
 export interface OpenSwipeRow {

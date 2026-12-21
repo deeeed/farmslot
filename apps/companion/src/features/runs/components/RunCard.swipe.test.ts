@@ -11,40 +11,54 @@ import { installMinimalDom } from '../../../components/minimal-dom.fixtures';
 import { type PanPoint, recognizePan, straightDrag } from './swipe-pan.fixtures';
 import { createOpenSwipeRowTracker, type SwipeGestureOffsets } from './swipe-to-archive-model';
 
-interface PressEvent {
-  nativeEvent: { pageX?: number };
-}
 interface PrimitiveProps {
   children?: ReactNode;
   testID?: string;
   accessibilityLabel?: string;
   disabled?: boolean;
-  pointerEvents?: string;
+  accessibilityElementsHidden?: boolean;
   style?: unknown;
-  onPressIn?: (event: PressEvent) => void;
-  onPress?: (event?: PressEvent) => void;
+  onPress?: () => void;
 }
 interface PanEvent {
+  absoluteX: number;
   translationX: number;
   velocityX: number;
 }
 
+interface ResponderConfig {
+  onMoveShouldSetPanResponderCapture: (event: null, move: { dx: number; dy: number }) => boolean;
+  onShouldBlockNativeResponder: () => boolean;
+}
+
 /** Mounted pressables by test id, or by label when they have none. */
-const pressables = new Map<string, PrimitiveProps>();
+const pressables = new Map<string, PrimitiveProps & { hidden: boolean }>();
+const HiddenFromScreenReader = React.createContext(false);
 const box = ({ children }: PrimitiveProps) => React.createElement('div', {}, children);
 const nothing = () => null;
 
 function Pressable(props: PrimitiveProps) {
   const id = props.testID ?? props.accessibilityLabel ?? '';
+  const hidden = React.useContext(HiddenFromScreenReader);
   React.useEffect(() => {
-    pressables.set(id, props);
+    pressables.set(id, { ...props, hidden });
     return () => void pressables.delete(id);
   });
   return box(props);
 }
 
+function View({ accessibilityElementsHidden, children }: PrimitiveProps) {
+  const hidden = React.useContext(HiddenFromScreenReader) || Boolean(accessibilityElementsHidden);
+  return React.createElement(
+    'div',
+    {},
+    React.createElement(HiddenFromScreenReader.Provider, { value: hidden }, children),
+  );
+}
+
 class FakePan {
   offsets: Partial<SwipeGestureOffsets> = {};
+  begin = (_event: PanEvent) => {};
   start = () => {};
   update = (_event: PanEvent) => {};
   finalize = (_event: PanEvent, _success: boolean) => {};
@@ -54,6 +68,10 @@ class FakePan {
   }
   failOffsetY(value: SwipeGestureOffsets['failOffsetY']) {
     this.offsets.failOffsetY = value;
+    return this;
+  }
+  onBegin(callback: FakePan['begin']) {
+    this.begin = callback;
     return this;
   }
   onStart(callback: FakePan['start']) {
@@ -70,6 +88,10 @@ class FakePan {
   }
 }
 
+let responder: ResponderConfig | null = null;
+/** Calls from the UI thread to JS that wait here while `holdUiCalls` is set. */
+const heldUiCalls: Array<() => void> = [];
+let holdUiCalls = false;
 let pan: FakePan | null = null;
 let offsetOf: () => number = () => 0;
 const routes: unknown[] = [];
@@ -77,10 +99,16 @@ let haptics = 0;
 
 mock.module('react-native', {
   namedExports: {
+    PanResponder: {
+      create: (config: ResponderConfig) => {
+        responder = config;
+        return { panHandlers: {} };
+      },
+    },
     Pressable,
     StyleSheet: { create: (styles: unknown) => styles, absoluteFill: {}, hairlineWidth: 1 },
     Text: box,
-    View: box,
+    View,
   },
 });
 mock.module('react-native-gesture-handler', {
@@ -107,7 +135,12 @@ mock.module('react-native-reanimated', {
   namedExports: {
     Extrapolation: { CLAMP: 'clamp' },
     interpolate: (value: number) => value,
-    runOnJS: <T>(callback: T) => callback,
+    runOnJS:
+      <Args extends unknown[]>(callback: (...args: Args) => void) =>
+      (...args: Args) => {
+        if (holdUiCalls) heldUiCalls.push(() => callback(...args));
+        else callback(...args);
+      },
     useAnimatedStyle: <T>(style: () => T) => style,
     useDerivedValue: <T>(read: () => T) => ({
       get value() {
@@ -143,16 +176,24 @@ mock.module('../../../components/ui/LivePulseDot', { namedExports: { LivePulseDo
 mock.module('./ProjectBadge', { namedExports: { ProjectBadge: nothing } });
 mock.module('./RunEvidenceSignals', { namedExports: { RunEvidenceSignals: nothing } });
 
-const runRow = (id: string) =>
-  ({
-    id,
-    project: 'demo',
-    ticketOrPr: `T-${id}`,
-    flowType: 'dev',
-    status: 'done',
-    tags: [],
-    steps: [],
-  }) as Partial<RunListRow> as RunListRow;
+const runRow = (id: string): RunListRow => ({
+  id,
+  familyId: id,
+  parentRunId: null,
+  lane: 'production',
+  project: 'demo',
+  ticketOrPr: `T-${id}`,
+  flowType: 'dev',
+  status: 'done',
+  slotId: null,
+  branch: null,
+  taskFile: null,
+  steps: [],
+  decisions: [],
+  metrics: { nudgeCount: 0, runner: null, model: null },
+  createdAt: '2026-12-06T12:00:00Z',
+  updatedAt: '2026-12-06T12:00:00Z',
+});
 
 async function mountCard(t: { after: (done: () => Promise<void>) => void }) {
   const { RunCard } = await import('./RunCard');
@@ -193,25 +234,29 @@ async function mountCard(t: { after: (done: () => Promise<void>) => void }) {
     show,
     offset: () => offsetOf(),
     isOpen: (id = 'a') => pressables.has(`companion-run-swipe-close-${id}`),
-    press: (id: string, fromX = 200, toX = fromX) =>
+    isHidden: (id: string) => pressables.get(id)?.hidden,
+    press: (id: string, move = { dx: 0, dy: 0 }) =>
       act(async () => {
         const target = pressables.get(id);
         assert.ok(target, `${id} is on screen`);
-        target.onPressIn?.({ nativeEvent: { pageX: fromX } });
-        target.onPress?.({ nativeEvent: { pageX: toX } });
+        // React Native ends a press when a parent takes the touch during a move.
+        if (!responder?.onMoveShouldSetPanResponderCapture(null, move)) target.onPress?.();
       }),
     drag: (path: PanPoint[], velocityX = 0) =>
       act(async () => {
         const gesture = pan!;
         const result = recognizePan(gesture.offsets, path);
-        const last = result.state === 'active' ? result.translations.at(-1)! : 0;
+        const downX = 300;
+        let last = { absoluteX: downX, translationX: 0, velocityX };
+        gesture.begin(last);
         if (result.state === 'active') {
           gesture.start();
-          for (const translationX of result.translations) {
-            gesture.update({ translationX, velocityX });
+          for (const { translationX, travelX } of result.moves) {
+            last = { absoluteX: downX + travelX, translationX, velocityX };
+            gesture.update(last);
           }
         }
-        gesture.finalize({ translationX: last, velocityX }, result.state === 'active');
+        gesture.finalize(last, result.state === 'active');
       }),
   };
 }
@@ -231,8 +276,11 @@ test('a short swipe springs back and does not open the run', async (t) => {
   await card.drag(straightDrag(-55, 0), -3000);
   assert.equal(card.offset(), 0);
   assert.equal(card.isOpen(), false);
-  await card.press('companion-run-a', 200, 170);
+  await card.press('companion-run-a', { dx: -30, dy: 2 });
+  await card.press('companion-run-archive-a', { dx: -30, dy: 2 });
   assert.deepEqual(routes, []);
+  assert.deepEqual(card.archived, []);
+  assert.equal(responder?.onShouldBlockNativeResponder(), false, 'the list can still scroll');
   await card.press('companion-run-a');
   assert.equal(routes.length, 1);
 });
@@ -243,6 +291,10 @@ test('a deliberate left swipe opens; a tap on the card only closes it', async (t
   assert.equal(card.offset(), -84);
   assert.equal(card.isOpen(), true);
   assert.equal(haptics, 1);
+  // Screen readers reach the revealed action and the close button, not the covered card.
+  assert.equal(card.isHidden('companion-run-a'), true);
+  assert.equal(card.isHidden('Archive run T-a'), false);
+  assert.equal(card.isHidden('companion-run-swipe-close-a'), false);
   await card.press('companion-run-swipe-close-a');
   assert.equal(card.offset(), 0);
   assert.equal(card.isOpen(), false);
@@ -281,4 +333,32 @@ test('a card reused for another run starts closed', async (t) => {
   await card.drag(SWIPE_OPEN);
   await card.press('Archive run T-b');
   assert.deepEqual(card.archived, ['b']);
+});
+
+test('a late answer about the previous run leaves the reused card closed', async (t) => {
+  const card = await mountCard(t);
+  holdUiCalls = true;
+  await card.drag(SWIPE_OPEN);
+  await card.show('b');
+  holdUiCalls = false;
+  assert.equal(heldUiCalls.length, 2);
+  await act(async () => heldUiCalls.splice(0).forEach((call) => call()));
+  assert.equal(card.isOpen('b'), false);
+  assert.equal(card.offset(), 0);
+  assert.equal(haptics, 0);
+});
+
+test('a scroll that closes the row wins over its late open answer', async (t) => {
+  const card = await mountCard(t);
+  holdUiCalls = true;
+  await card.drag(SWIPE_OPEN);
+  holdUiCalls = false;
+  const [claim, settled] = heldUiCalls.splice(0);
+  await act(async () => {
+    claim!();
+    card.openRows.closeOpenRow();
+    settled!();
+  });
+  assert.equal(card.isOpen(), false);
+  assert.equal(card.offset(), 0);
 });
