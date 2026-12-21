@@ -3,13 +3,16 @@ import { useRouter } from 'expo-router';
 import { memo, useCallback } from 'react';
 import { Alert, Linking } from 'react-native';
 
+import { parseChatSessionMentionLink } from '@farmslot/protocol';
+
 import { recordNativeMarkdown } from '../../farmslot/native-render-proof';
-import { resolveClipLink } from '../../lib/clip-link';
+import { dropRoute } from '../../lib/clip-link';
 import {
   nativeFileLocation,
   nativeFileRouteParams,
   type NativeWorkspaceTarget,
 } from '../../lib/native-workspace-target';
+import { nativeSessionHref } from '../../lib/sessions-screen';
 import { useConnectionStore } from '../../store/connection';
 import {
   fileChipClipboardPath,
@@ -30,8 +33,8 @@ function copy(text: string) {
 
 /**
  * A message's markdown, drawn natively. File links become chips that open the file viewer at
- * their line. Drop and view links (inline code naming a session too) stay in the app and other
- * web links open in the browser.
+ * their line. Drop and session links (inline code naming a session too) stay in the app and
+ * other web links open in the browser.
  */
 export const NativeMarkdown = memo(function NativeMarkdown({
   text,
@@ -62,9 +65,10 @@ export const NativeMarkdown = memo(function NativeMarkdown({
   );
   const onLinkPress = useCallback(
     (href: string) => {
-      const inApp = resolveClipLink(href, useConnectionStore.getState().gatewayUrl);
-      if (inApp?.kind === 'in-app' && inApp.target.kind === 'route')
-        return router.push(inApp.target.route);
+      const route = dropRoute(href, useConnectionStore.getState().gatewayUrl);
+      if (route) return router.push(route);
+      const session = parseChatSessionMentionLink(href);
+      if (session) return router.push(nativeSessionHref(session));
       const link = resolveMarkdownLinkPresentation(href);
       if (link.kind === 'file') openFile(href);
       else if (link.kind === 'external' || link.href)

@@ -4,6 +4,7 @@ import { chatSessionMentionIndex, type NativeSessionInfo } from '@farmslot/proto
 
 import { useResourceQuery } from '../../hooks/useResourceQuery';
 import { getResourceNativeOwnerId } from '../../lib/resource-cache';
+import { useSafeIsFocused } from '../../lib/safe-navigation-focus';
 import { createStandaloneNativeListQuery } from '../../lib/sessions-screen';
 import { sessionMentionInlineCodeLink } from '../../t3/lib/markdownLinks';
 
@@ -17,8 +18,8 @@ export const useChatSessionMentionLink = () => useContext(ChatSessionMentionCont
 
 /**
  * Lets messages link inline code naming another session (by unique name or ID) from the cached
- * `native.session.list`. The link only changes when what a mention resolves to may change, so a
- * session's state flipping does not re-scan every message.
+ * `native.session.list`, observed while the conversation is focused. The link only changes when
+ * what a mention resolves to may change, so a session's state flipping does not re-scan messages.
  */
 export function ChatSessionMentionProvider({
   sessionId,
@@ -29,12 +30,14 @@ export function ChatSessionMentionProvider({
   executionNodeId?: string;
   children: ReactNode;
 }) {
-  const sessions =
-    useResourceQuery(createStandaloneNativeListQuery(getResourceNativeOwnerId())).data?.sessions ??
-    NO_SESSIONS;
-  const index = chatSessionMentionIndex(sessions);
+  // The conversation's own inventory read is focus-gated too; the cache shares one request.
+  const focused = useSafeIsFocused();
+  const query = focused ? createStandaloneNativeListQuery(getResourceNativeOwnerId()) : undefined;
+  const sessions = useResourceQuery(query).data?.sessions;
+  const index = chatSessionMentionIndex(sessions ?? NO_SESSIONS);
   const [stable, setStable] = useState(index);
-  if (stable.key !== index.key) setStable(index);
+  // A screen in the background, or a reread in flight, keeps the links it showed.
+  if (sessions && stable.key !== index.key) setStable(index);
   const link = useMemo(
     () =>
       stable.key

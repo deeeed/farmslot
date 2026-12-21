@@ -1,7 +1,6 @@
 import { html, nothing } from 'lit';
 
 import {
-  chatSessionMentionIndex,
   dropTextLinkParts,
   type NativeCommandReceipt,
   type NativeSessionInfo,
@@ -33,6 +32,7 @@ import type { NativeInteractiveCardSubmitDetail } from '../native-interactive-ca
 import { renderThinkingDrawer, renderTurnTelemetryPill } from '../native-session-streaming.js';
 
 import { nativeMessagePathTargets } from './native-path-links-view.js';
+import { chatSessionMentionsOf } from './native-session-mentions-controller.js';
 import { effectiveCardReceipt } from './native-session-view-model.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
 import {
@@ -59,7 +59,7 @@ export function renderMarkdownMessage(
     .message=${message}
     ?fileLinks=${host.workspaceAllowed}
     .pathTargets=${nativeMessagePathTargets(host, entry, content)}
-    .sessionMentions=${chatSessionMentionIndex(host.sessions)}
+    .sessionMentions=${chatSessionMentionsOf(host)}
     .currentSession=${host.session}
   ></chat-message>`;
 }
@@ -185,7 +185,7 @@ function renderAssistantContent(
         .message=${message}
         ?fileLinks=${host.workspaceAllowed}
         .pathTargets=${nativeMessagePathTargets(host, entry, message.content)}
-        .sessionMentions=${chatSessionMentionIndex(host.sessions)}
+        .sessionMentions=${chatSessionMentionsOf(host)}
         .currentSession=${host.session}
       ></chat-message>`;
     }

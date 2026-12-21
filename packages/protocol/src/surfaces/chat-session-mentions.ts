@@ -33,10 +33,12 @@ export interface ChatSessionMentionIndex {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const ID_PREFIX = /^[0-9a-f]{8}$/;
+const SAFE_ID = /^[\w.:@-]{1,200}$/;
 // A slug names one session: long enough, joined by `-` or `_`, and not shaped like a path,
 // file, URL or address.
 const SLUG = /^(?=.{5,}$)(?=.*[-_])[\w.-]+$/;
-const FILE_EXTENSION = /\.[A-Za-z0-9]{1,10}$/;
+// `notes.md`, `app.xcworkspace`, `app.code-workspace`; a version (`v1.2-rc`) keeps its dot.
+const FILE_EXTENSION = /\.[A-Za-z][\w-]*$/;
 
 function add(map: Map<string, Entry>, key: string, ref: ChatSessionRef): void {
   const seen = map.get(key);
@@ -45,14 +47,22 @@ function add(map: Map<string, Entry>, key: string, ref: ChatSessionRef): void {
     map.set(key, null);
 }
 
-/** FNV-1a: a short fingerprint so cache keys do not carry the whole session list. */
-function fingerprint(text: string): string {
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < text.length; index++) {
-    hash ^= text.charCodeAt(index);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return (hash >>> 0).toString(36);
+// Index keys stand for exact index content: equal content gets the same key, and a key is never
+// reused for other content, so a cache keyed on it cannot serve a stale link. Bounded: content
+// seen again after eviction gets a fresh key, which only costs a cache miss.
+const contentKeys = new Map<string, string>();
+const CONTENT_KEY_LIMIT = 32;
+let nextContentKey = 0;
+
+function contentKey(content: string): string {
+  let key = contentKeys.get(content);
+  if (key === undefined) {
+    key = (++nextContentKey).toString(36);
+    if (contentKeys.size >= CONTENT_KEY_LIMIT)
+      contentKeys.delete(contentKeys.keys().next().value ?? '');
+  } else contentKeys.delete(content);
+  contentKeys.set(content, key);
+  return key;
 }
 
 /**
@@ -74,7 +84,7 @@ export function buildChatSessionMentionIndex(
     if (name) add(byName, name, ref);
     parts.push(`${session.executionNodeId}\t${session.id}\t${name ?? ''}`);
   }
-  const key = parts.length ? `${parts.length}.${fingerprint(parts.sort().join('\n'))}` : '';
+  const key = parts.length ? contentKey(parts.sort().join('\n')) : '';
   return { key, byName, byId };
 }
 
@@ -93,7 +103,8 @@ export function chatSessionMentionIndex(
 }
 
 /**
- * The session an inline code span names: a distinctive slug matching exactly one session name,
+ * The session an inline code span's content (after CommonMark's one-space strip) names: a
+ * distinctive slug matching exactly one session name,
  * or a full session ID / 8-character lowercase hex prefix matching exactly one session. Anything
  * else (prose words, paths, files, URLs, ambiguous or unknown names, the current session) is not.
  */
@@ -102,10 +113,9 @@ export function resolveChatSessionMention(
   index: ChatSessionMentionIndex,
   currentSession?: ChatSessionRef,
 ): ChatSessionMention | undefined {
-  const text = code.trim();
   let entry: Entry | undefined;
-  if (UUID.test(text) || ID_PREFIX.test(text)) entry = index.byId.get(text);
-  else if (SLUG.test(text) && !FILE_EXTENSION.test(text)) entry = index.byName.get(text);
+  if (UUID.test(code) || ID_PREFIX.test(code)) entry = index.byId.get(code);
+  else if (SLUG.test(code) && !FILE_EXTENSION.test(code)) entry = index.byName.get(code);
   if (!entry) return undefined;
   if (
     currentSession &&
@@ -124,4 +134,20 @@ export function resolveChatSessionMention(
     hash,
     farmslotUrl: `farmslot://view/${hash}`,
   };
+}
+
+/**
+ * The session a link names when it is exactly a mention link (`farmslot://view/#native?sessionId=…
+ * &executionNodeId=…`, nothing else), so a client can route mention taps without opening every
+ * view link a message might hold.
+ */
+export function parseChatSessionMentionLink(href: string): ChatSessionRef | undefined {
+  const prefix = 'farmslot://view/#native?';
+  if (!href.startsWith(prefix)) return undefined;
+  const params = new URLSearchParams(href.slice(prefix.length));
+  const id = params.get('sessionId');
+  const executionNodeId = params.get('executionNodeId');
+  if (!id || !executionNodeId || [...params.keys()].length !== 2) return undefined;
+  if (!SAFE_ID.test(id) || !SAFE_ID.test(executionNodeId)) return undefined;
+  return { id, executionNodeId };
 }

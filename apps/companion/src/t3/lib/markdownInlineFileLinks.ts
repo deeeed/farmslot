@@ -38,7 +38,8 @@ function normalizeRefLabel(label: string): string {
 function collectLinkRefDefinitions(markdown: string): Set<string> | null {
   if (!markdown.includes(']:')) return null;
   const defs = new Set<string>();
-  const re = /^[ \t]{0,3}\[([^\]\r\n]+)\]:[ \t]*\S/gm;
+  // The destination may start on the next line.
+  const re = /^[ \t]{0,3}\[([^\]\r\n]+)\]:[ \t]*(?:\r?\n[ \t]*)?\S/gm;
   let match: RegExpExecArray | null;
   while ((match = re.exec(markdown)) !== null) {
     defs.add(normalizeRefLabel(match[1]!));
@@ -356,7 +357,9 @@ export function markdownWithInlineFileLinks(
           continue;
         }
         const value = normalizeCodeSpanValue(markdown.slice(i + tickLen, codeEnd - tickLen));
-        const content = codeSpanLink(value, fileLink, inlineCodeLink);
+        // After `!` a link would become an image.
+        const content =
+          markdown[i - 1] === '!' ? undefined : codeSpanLink(value, fileLink, inlineCodeLink);
         if (content) edits.push({ start: i, end: codeEnd, content });
         i = codeEnd;
         continue;

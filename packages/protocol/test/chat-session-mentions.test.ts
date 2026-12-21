@@ -5,6 +5,7 @@ import {
   buildChatSessionMentionIndex,
   chatSessionMentionIndex,
   type ChatSessionMentionSource,
+  parseChatSessionMentionLink,
   resolveChatSessionMention,
 } from '../src/surfaces/chat-session-mentions.js';
 
@@ -20,6 +21,13 @@ const sessions: ChatSessionMentionSource[] = [
   { id: 'feedface-1111-4222-8333-444455556666', executionNodeId: 'mini', name: 'perf-notes.md' },
   { id: 'c0c0a000-1111-4222-8333-444455556666', executionNodeId: 'mini', name: 'copilot' },
   { id: 'c0c0a001-1111-4222-8333-444455556666', executionNodeId: 'mini', name: 'a-b' },
+  { id: 'c0c0a002-1111-4222-8333-444455556666', executionNodeId: 'mini', name: 'app.xcworkspace' },
+  {
+    id: 'c0c0a003-1111-4222-8333-444455556666',
+    executionNodeId: 'mini',
+    name: 'ui.code-workspace',
+  },
+  { id: 'c0c0a004-1111-4222-8333-444455556666', executionNodeId: 'mini', name: 'perf-v1.2' },
   {
     id: '0badc0de-1111-4222-8333-444455556666',
     executionNodeId: 'mini',
@@ -59,8 +67,13 @@ test('a name or ID prefix shared by two sessions is ambiguous', () => {
 });
 
 test('paths, files, URLs and multi-token code never link', () => {
-  assert.equal(resolve('perf-notes.md'), undefined);
+  for (const file of ['perf-notes.md', 'app.xcworkspace', 'ui.code-workspace'])
+    assert.equal(resolve(file), undefined, file);
+  assert.equal(resolve('perf-v1.2'), 'c0c0a004-1111-4222-8333-444455556666', 'a version dot');
   for (const code of [
+    ' 68a4ca41',
+    '68a4ca41\t',
+    ' mm-harness-perf-architecture',
     'src/mm-harness-perf-architecture',
     'mm-harness-perf-architecture.ts',
     'https://mm-harness-perf-architecture',
@@ -85,9 +98,35 @@ test('a mention of the current session is not a link', () => {
   );
 });
 
-test('the index key follows content, and the memo follows array identity', () => {
+test('the index key is exact content, and the memo follows array identity', () => {
   assert.equal(buildChatSessionMentionIndex([...sessions].reverse()).key, index.key);
-  assert.notEqual(buildChatSessionMentionIndex(sessions.slice(1)).key, index.key);
+  const keys = new Set([index.key]);
+  // Each one-character change of one session is new content, so a new key.
+  for (const swap of ['bfb26fa4', '6288383c', '6288383d', '00000000']) {
+    const changed = [{ ...sessions[0]!, id: `${swap}-0b6e-4c1f-9d2a-5e7f8a9b0c1d` }];
+    const key = buildChatSessionMentionIndex(changed).key;
+    assert.ok(!keys.has(key), swap);
+    keys.add(key);
+    assert.equal(buildChatSessionMentionIndex([...changed]).key, key, 'equal content, same key');
+  }
   assert.equal(buildChatSessionMentionIndex([]).key, '');
   assert.equal(chatSessionMentionIndex(sessions), chatSessionMentionIndex(sessions));
+});
+
+test('only an exact mention link parses back to its session', () => {
+  const mention = resolveChatSessionMention('68a4ca41', index)!;
+  assert.deepEqual(parseChatSessionMentionLink(mention.farmslotUrl), {
+    id: PERF,
+    executionNodeId: 'macpro',
+  });
+  for (const href of [
+    'farmslot://view/#native?sessionId=s1',
+    'farmslot://view/#native?sessionId=s1&executionNodeId=n1&prefillCwd=/tmp',
+    'farmslot://view/#native?sessionId=s1&executionNodeId=n1&draft=hi',
+    'farmslot://view/#native?sessionId=s%201&executionNodeId=n1',
+    'farmslot://view/#settings?section=pairing',
+    'farmslot://view/#fleet',
+    'https://example.com/#native?sessionId=s1&executionNodeId=n1',
+  ])
+    assert.equal(parseChatSessionMentionLink(href), undefined, href);
 });

@@ -233,7 +233,8 @@ function createChatMarked({ fileLinks = false }: ChatMarkdownOptions): Marked {
         const target = candidate === null ? null : linkedFile(parseMarkdownFileLink(candidate));
         if (target) return fileChip(target, `<code>${token.text}</code>`);
         // A unique session name or ID opens that session; real file chips keep priority.
-        const session = 'inLink' in token ? undefined : sessionMention(code);
+        // `text` is the span's CommonMark content; any character marked escapes never links.
+        const session = 'inLink' in token ? undefined : sessionMention(token.text);
         return session
           ? `<a href="${escapeText(session.hash)}"><code>${token.text}</code></a>`
           : `<code>${token.text}</code>`;

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { buildChatSessionMentionIndex } from '@farmslot/protocol';
+import { buildChatSessionMentionIndex, parseChatSessionMentionLink } from '@farmslot/protocol';
 
 import { resolveClipLink } from '../../lib/clip-link';
 import { nativeSessionHref } from '../../lib/sessions-screen';
@@ -44,11 +44,26 @@ test('file chips keep priority over a session mention', () => {
   assert.equal(link('`src/demo.ts:3`'), '[src/demo.ts:3](<src/demo.ts:3>)');
 });
 
-test('a tapped mention opens that session chat screen', () => {
+test('a mention after `!` or inside a reference link with a next-line destination stays code', () => {
+  assert.equal(link('Wow!`68a4ca41`'), 'Wow!`68a4ca41`');
+  const reference = '[`68a4ca41`]\n\n[`68a4ca41`]:\n  https://example.com/doc';
+  assert.equal(link(reference), reference);
+});
+
+test('a tapped mention opens that session chat screen; other view links do not route', () => {
+  const session = parseChatSessionMentionLink(URL);
+  assert.ok(session);
   const resolved = resolveClipLink(URL);
-  assert.equal(resolved?.kind, 'in-app');
   assert.deepEqual(
     resolved?.kind === 'in-app' && resolved.target.kind === 'route' && resolved.target.route,
-    nativeSessionHref({ id: PERF, executionNodeId: 'macpro' }),
+    nativeSessionHref(session),
+    'the same chat screen a session link opens',
   );
+  for (const other of [
+    'farmslot://view/#settings',
+    'farmslot://view/#fleet',
+    'farmslot://pair?code=abc',
+    `farmslot://view/#native?sessionId=${PERF}&executionNodeId=macpro&prefillCwd=/tmp`,
+  ])
+    assert.equal(parseChatSessionMentionLink(other), undefined, other);
 });
