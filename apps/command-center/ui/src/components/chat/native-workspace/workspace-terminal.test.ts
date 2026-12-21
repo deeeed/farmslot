@@ -11,6 +11,8 @@ import {
 
 import { litBinding, litBindings, litButtonClick, litText } from '../../../testing/lit-text.js';
 
+// Notices and discovery wait on timers that would keep the test process alive.
+mock.timers.enable({ apis: ['setTimeout'] });
 const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
 let respond: (method: string) => unknown = () => ({});
 const gateway = {
