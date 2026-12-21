@@ -17,6 +17,7 @@ interface PrimitiveProps {
   accessibilityLabel?: string;
   disabled?: boolean;
   accessibilityElementsHidden?: boolean;
+  takesTouch?: TakesTouch;
   style?: unknown;
   onPress?: () => void;
 }
@@ -26,33 +27,42 @@ interface PanEvent {
   velocityX: number;
 }
 
+type TakesTouch = (move: { dx: number; dy: number }) => boolean;
 interface ResponderConfig {
-  onMoveShouldSetPanResponderCapture: (event: null, move: { dx: number; dy: number }) => boolean;
+  onMoveShouldSetPanResponderCapture: (event: null, move: Parameters<TakesTouch>[0]) => boolean;
   onShouldBlockNativeResponder: () => boolean;
 }
 
 /** Mounted pressables by test id, or by label when they have none. */
 const pressables = new Map<string, PrimitiveProps & { hidden: boolean }>();
 const HiddenFromScreenReader = React.createContext(false);
+/** The move handler of the closest ancestor view that has one. */
+const AncestorTakesTouch = React.createContext<TakesTouch>(() => false);
 const box = ({ children }: PrimitiveProps) => React.createElement('div', {}, children);
 const nothing = () => null;
 
 function Pressable(props: PrimitiveProps) {
   const id = props.testID ?? props.accessibilityLabel ?? '';
   const hidden = React.useContext(HiddenFromScreenReader);
+  const takesTouch = React.useContext(AncestorTakesTouch);
   React.useEffect(() => {
-    pressables.set(id, { ...props, hidden });
+    pressables.set(id, { ...props, hidden, takesTouch });
     return () => void pressables.delete(id);
   });
   return box(props);
 }
 
-function View({ accessibilityElementsHidden, children }: PrimitiveProps) {
+function View({ accessibilityElementsHidden, takesTouch, children }: PrimitiveProps) {
+  const inherited = React.useContext(AncestorTakesTouch);
   const hidden = React.useContext(HiddenFromScreenReader) || Boolean(accessibilityElementsHidden);
   return React.createElement(
     'div',
     {},
-    React.createElement(HiddenFromScreenReader.Provider, { value: hidden }, children),
+    React.createElement(
+      AncestorTakesTouch.Provider,
+      { value: takesTouch ?? inherited },
+      React.createElement(HiddenFromScreenReader.Provider, { value: hidden }, children),
+    ),
   );
 }
 
@@ -102,7 +112,9 @@ mock.module('react-native', {
     PanResponder: {
       create: (config: ResponderConfig) => {
         responder = config;
-        return { panHandlers: {} };
+        const takesTouch: TakesTouch = (move) =>
+          config.onMoveShouldSetPanResponderCapture(null, move);
+        return { panHandlers: { takesTouch } };
       },
     },
     Pressable,
@@ -240,15 +252,17 @@ async function mountCard(t: { after: (done: () => Promise<void>) => void }) {
         const target = pressables.get(id);
         assert.ok(target, `${id} is on screen`);
         // React Native ends a press when a parent takes the touch during a move.
-        if (!responder?.onMoveShouldSetPanResponderCapture(null, move)) target.onPress?.();
+        if (!target.takesTouch?.(move)) target.onPress?.();
       }),
-    drag: (path: PanPoint[], velocityX = 0) =>
-      act(async () => {
+    drag: async (path: PanPoint[], velocityX = 0, whileDown?: () => Promise<void>) => {
+      const downX = 300;
+      let last = { absoluteX: downX, translationX: 0, velocityX };
+      await act(async () => pan!.begin(last));
+      await whileDown?.();
+      // A re-render swaps the callbacks under a touch that is already down.
+      await act(async () => {
         const gesture = pan!;
         const result = recognizePan(gesture.offsets, path);
-        const downX = 300;
-        let last = { absoluteX: downX, translationX: 0, velocityX };
-        gesture.begin(last);
         if (result.state === 'active') {
           gesture.start();
           for (const { translationX, travelX } of result.moves) {
@@ -257,7 +271,8 @@ async function mountCard(t: { after: (done: () => Promise<void>) => void }) {
           }
         }
         gesture.finalize(last, result.state === 'active');
-      }),
+      });
+    },
   };
 }
 
@@ -340,12 +355,23 @@ test('a late answer about the previous run leaves the reused card closed', async
   holdUiCalls = true;
   await card.drag(SWIPE_OPEN);
   await card.show('b');
+  // Back to the first run: the same id, but no longer the card that was swiped.
+  await card.show('a');
   holdUiCalls = false;
   assert.equal(heldUiCalls.length, 2);
   await act(async () => heldUiCalls.splice(0).forEach((call) => call()));
-  assert.equal(card.isOpen('b'), false);
+  assert.equal(card.isOpen(), false);
   assert.equal(card.offset(), 0);
   assert.equal(haptics, 0);
+});
+
+test('a touch that went down on the previous run cannot swipe the next one', async (t) => {
+  const card = await mountCard(t);
+  await card.drag(SWIPE_OPEN, 0, () => card.show('b'));
+  assert.equal(card.offset(), 0);
+  assert.equal(card.isOpen('b'), false);
+  await card.drag(SWIPE_OPEN);
+  assert.equal(card.isOpen('b'), true);
 });
 
 test('a scroll that closes the row wins over its late open answer', async (t) => {

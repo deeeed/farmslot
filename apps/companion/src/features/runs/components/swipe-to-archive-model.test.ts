@@ -33,7 +33,7 @@ test('a closed row only follows a deliberate left drag', () => {
 test('an open row follows a right drag from 16px and ignores further left drags', () => {
   const offsets = swipeGestureOffsets(true);
   assert.equal(recognizePan(offsets, straightDrag(15, 0)).state, 'waiting');
-  assert.equal(recognizePan(offsets, straightDrag(20, 0)).state, 'active');
+  assert.equal(recognizePan(offsets, straightDrag(16, 0)).state, 'active');
   assert.equal(recognizePan(offsets, straightDrag(-390, 0)).state, 'waiting');
 });
 
@@ -66,9 +66,10 @@ test('a wide action opens at 56px', () => {
 });
 
 test('a right drag closes an open row unless the finger goes back', () => {
-  const settle = (translationX: number, travelX: number) =>
-    shouldSettleOpen({ ...opened, translationX, travelX });
-  assert.equal(settle(0, 17), false);
+  const settle = (translationX: number, travelX: number, velocityX = 0) =>
+    shouldSettleOpen({ ...opened, translationX, travelX, velocityX });
+  assert.equal(settle(0, 16), false);
+  assert.equal(settle(-2, 20, -400), false, 'a finger slowing down still closes');
   assert.equal(settle(30, 47), false);
   assert.equal(settle(-2, 20), false, 'a small wobble after 16px still closes');
   assert.equal(settle(-20, -3), true);

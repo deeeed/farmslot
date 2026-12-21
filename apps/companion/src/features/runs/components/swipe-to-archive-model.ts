@@ -2,8 +2,8 @@
 export const SWIPE_FAIL_OFFSET_Y = 10;
 /** Leftward travel a closed row needs before it follows the finger. */
 export const SWIPE_OPEN_ACTIVATION_X = 36;
-/** Rightward travel an open row needs before it follows the finger. */
-export const SWIPE_CLOSE_ACTIVATION_X = 16;
+/** Rightward travel that closes an open row. */
+export const SWIPE_CLOSE_DISTANCE = 16;
 /** An offset no finger reaches, so that direction never starts the swipe. */
 const UNREACHABLE_OFFSET_X = 9999;
 
@@ -25,8 +25,9 @@ export interface SwipeGestureOffsets {
 
 export function swipeGestureOffsets(open: boolean): SwipeGestureOffsets {
   return {
+    // The recognizer starts strictly past its offset, so it must be under way at the close distance.
     activeOffsetX: open
-      ? [-UNREACHABLE_OFFSET_X, SWIPE_CLOSE_ACTIVATION_X]
+      ? [-UNREACHABLE_OFFSET_X, SWIPE_CLOSE_DISTANCE - 1]
       : [-SWIPE_OPEN_ACTIVATION_X, UNREACHABLE_OFFSET_X],
     failOffsetY: [-SWIPE_FAIL_OFFSET_Y, SWIPE_FAIL_OFFSET_Y],
   };
@@ -61,11 +62,11 @@ export function shouldSettleOpen({
   actionWidth: number;
 }): boolean {
   'worklet';
+  if (wasOpen) return travelX < SWIPE_CLOSE_DISTANCE;
   const projection = Math.min(
     VELOCITY_PROJECTION_MAX,
     Math.max(-VELOCITY_PROJECTION_MAX, velocityX * VELOCITY_PROJECTION_S),
   );
-  if (wasOpen) return travelX + projection < SWIPE_CLOSE_ACTIVATION_X;
   const revealed = -(swipeRowOffset(startOffset, translationX, actionWidth) + projection);
   return revealed >= Math.min(actionWidth * OPEN_RATIO, OPEN_MAX_DISTANCE);
 }

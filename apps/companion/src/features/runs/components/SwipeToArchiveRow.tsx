@@ -47,7 +47,11 @@ function useSwipeToArchive(runId: string, openRows: OpenSwipeRowTracker) {
   const translateX = useSharedValue(0);
   const startOffset = useSharedValue(0);
   const touchX = useSharedValue(0);
-  const currentRunId = useRef(runId);
+  // Counts the runs this row has shown. A touch belongs to the one it went down on, so nothing it
+  // does later, on either thread, reaches the next run.
+  const generation = useRef(0);
+  const rowGeneration = useSharedValue(0);
+  const touchGeneration = useSharedValue(0);
   const dragging = useSharedValue(false);
   const actionWidth = useSharedValue(SWIPE_ACTION_FALLBACK_WIDTH);
   const progress = useDerivedValue(() => -translateX.value / actionWidth.value);
@@ -68,14 +72,16 @@ function useSwipeToArchive(runId: string, openRows: OpenSwipeRowTracker) {
     row.close();
   }, [openRows, row]);
 
-  // UI-thread answers arrive late: one about the run this row showed before must change nothing.
-  const claimRow = useCallback(() => {
-    if (currentRunId.current === runId) openRows.claim(row);
-  }, [openRows, row, runId]);
+  const claimRow = useCallback(
+    (touched: number) => {
+      if (touched === generation.current) openRows.claim(row);
+    },
+    [openRows, row],
+  );
 
   const handleSettled = useCallback(
-    (nextOpen: boolean) => {
-      if (currentRunId.current !== runId) return;
+    (touched: number, nextOpen: boolean) => {
+      if (touched !== generation.current) return;
       if (!nextOpen) {
         openRows.release(row);
         setOpen(false);
@@ -87,17 +93,18 @@ function useSwipeToArchive(runId: string, openRows: OpenSwipeRowTracker) {
         row.close();
       }
     },
-    [openRows, row, runId],
+    [openRows, row],
   );
 
   // The list reuses this row for another run: start that run closed, without an animation.
   useLayoutEffect(() => {
-    currentRunId.current = runId;
+    generation.current += 1;
+    rowGeneration.value = generation.current;
     dragging.value = false;
     translateX.value = 0;
     setOpen(false);
     openRows.release(row);
-  }, [dragging, openRows, row, runId, translateX]);
+  }, [dragging, openRows, row, rowGeneration, runId, translateX]);
 
   useEffect(() => () => openRows.release(row), [openRows, row]);
 
@@ -109,12 +116,14 @@ function useSwipeToArchive(runId: string, openRows: OpenSwipeRowTracker) {
       .onBegin((event) => {
         'worklet';
         touchX.value = event.absoluteX;
+        touchGeneration.value = rowGeneration.value;
       })
       .onStart(() => {
         'worklet';
+        if (touchGeneration.value !== rowGeneration.value) return;
         dragging.value = true;
         startOffset.value = translateX.value;
-        runOnJS(claimRow)();
+        runOnJS(claimRow)(touchGeneration.value);
       })
       .onUpdate((event) => {
         'worklet';
@@ -138,9 +147,20 @@ function useSwipeToArchive(runId: string, openRows: OpenSwipeRowTracker) {
           : open;
         translateX.value = withSpring(nextOpen ? -actionWidth.value : 0, SETTLE_SPRING);
         // A row that was open and stays open has nothing to announce.
-        if (!open || !nextOpen) runOnJS(handleSettled)(nextOpen);
+        if (!open || !nextOpen) runOnJS(handleSettled)(touchGeneration.value, nextOpen);
       });
-  }, [actionWidth, claimRow, dragging, handleSettled, open, startOffset, touchX, translateX]);
+  }, [
+    actionWidth,
+    claimRow,
+    dragging,
+    handleSettled,
+    open,
+    rowGeneration,
+    startOffset,
+    touchGeneration,
+    touchX,
+    translateX,
+  ]);
 
   const handleActionLayout = useCallback(
     (event: LayoutChangeEvent) => {
