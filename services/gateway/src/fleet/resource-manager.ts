@@ -1559,24 +1559,27 @@ async function executeResourceControlWithSources(
   const node = isLocal ? undefined : getNode(machine);
   if (!isLocal && !node)
     return { ok: false, detail: `No node connected for ${machine}`, hookSent: false };
-  const command = withProjectMachineEnv(expanded, slotVars, projectJson, projectVars);
+  const command = () => withProjectMachineEnv(expanded, slotVars, projectJson, projectVars);
   const sent: ControlHookResult = node
     ? await sendControlHook(node, slotVars, command, timeoutMs)
-    : { exec: await execLocal(command, { cwd: slotVars.repo, timeout: timeoutMs }) };
+    : { exec: await execLocal(command(), { cwd: slotVars.repo, timeout: timeoutMs }) };
   let result: ResourceControlResult;
   if (!sent.exec) {
     result = { ok: false, ...sent };
   } else if (sent.exec.exitCode === 0) {
     result = { ok: true, detail: sent.exec.stdout?.trim() || undefined };
   } else {
-    result = await reconcileFailedDeviceControl({
+    const reconciled = reconcileFailedDeviceControl({
       slotId,
       cwd: slotVars.repo,
       platform: resourceDef.platform,
       action,
       identity: deviceIdentityForControl(slotVars.resourceVars, extraVars),
       failure: sent.exec.stderr?.trim() || `exit ${sent.exec.exitCode}`,
-    }).catch((error: Error) => ({ ok: false, detail: error.message }));
+    });
+    result = await (node
+      ? reconciled.catch((error: Error) => ({ ok: false, detail: error.message }))
+      : reconciled);
   }
 
   // Say what was run, before any of the bookkeeping below. This is the one

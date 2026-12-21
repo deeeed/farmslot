@@ -17,6 +17,9 @@ import type {
 import type { EnvRecord } from './profile.js';
 import type { TaskWorkspaceSnapshot } from './task-workspace.js';
 import type { LiveTelemetrySnapshot, LiveTelemetryTracker, RolloverTone } from './telemetry.js';
+import { formatSessionCost } from './usage-totals.js';
+
+export { formatCostUsd } from './usage-totals.js';
 
 export const PI_UI_ENV_VAR = 'FARMSLOT_PI_UI' as const;
 export const TASK_WIDGET_KEY = 'farmslot-task' as const;
@@ -82,12 +85,6 @@ export function formatDurationSeconds(ms: number): string {
   const mins = Math.floor(sec / 60);
   const rem = Math.floor(sec % 60);
   return `${mins}m${String(rem).padStart(2, '0')}s`;
-}
-
-export function formatCostUsd(costUsd: number): string {
-  if (!Number.isFinite(costUsd) || costUsd <= 0) return '$0.00';
-  if (costUsd < 0.01) return `$${costUsd.toFixed(3)}`;
-  return `$${costUsd.toFixed(2)}`;
 }
 
 export function formatProgressBar(completed: number, total: number, barWidth = 8): string {
@@ -235,7 +232,7 @@ export function renderFooterLines(options: RenderFooterOptions): string[] {
     metricsParts.push(applyFg(theme, 'dim', `cache ${Math.round(telemetry.cacheHitPercent)}%`));
   }
 
-  metricsParts.push(applyFg(theme, 'dim', formatCostUsd(telemetry.sessionUsage.costUsd)));
+  metricsParts.push(applyFg(theme, 'dim', formatSessionCost(telemetry.sessionUsage)));
 
   if (!toolBadge && telemetry.touchedFiles.length > 0) {
     metricsParts.push(
@@ -375,7 +372,7 @@ export function formatStatsSnapshot(
   const cacheSummary =
     telemetry.cacheHitPercent !== null ? `${Math.round(telemetry.cacheHitPercent)}%` : 'n/a';
   lines.push(
-    `- Context: ${ctxSummary} | cache=${cacheSummary} | cost=${formatCostUsd(telemetry.sessionUsage.costUsd)}`,
+    `- Context: ${ctxSummary} | cache=${cacheSummary} | cost=${formatSessionCost(telemetry.sessionUsage)}`,
   );
 
   lines.push(

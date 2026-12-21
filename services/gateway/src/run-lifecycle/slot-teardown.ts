@@ -82,6 +82,7 @@ import {
   type ProcessCensusRow,
 } from './process-census.js';
 import {
+  retryHoldOnceStopped,
   settleShutdown,
   SHUTDOWN_HOOK_SETTLE_GRACE_MS,
   stopUnconfirmed,
@@ -994,7 +995,8 @@ export async function releaseRunSlotOwnership(
     }
     return resetSlotIf(run.slotId, current, true);
   }
-  await updateSlotStatusIf(run.slotId, current, {
+  const slotId = run.slotId;
+  const held = await updateSlotStatusIf(slotId, current, {
     current_run_id: null,
     cleanup_run_id: run.id,
     current_flow_type: null,
@@ -1015,6 +1017,10 @@ export async function releaseRunSlotOwnership(
     agent: 'idle',
     ...(before?.handoff_run_id === run.id ? { handoff_run_id: null } : {}),
   });
-  unconfirmedStops?.retryHoldOnceStopped(run);
+  if (held)
+    retryHoldOnceStopped(
+      { slotId, runId: run.id, epoch: before?.slot_epoch, reason: blocker },
+      unconfirmedStops,
+    );
   return false;
 }

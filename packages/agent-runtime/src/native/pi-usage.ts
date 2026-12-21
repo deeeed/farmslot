@@ -68,7 +68,11 @@ export function parsePiAssistantUsage(
   const costUsd = resolvePiCostUsd(piNumber(cost?.total), isLocal, totalTokens > 0);
   // Pi quotes LiteLLM turns from the rates written in its models.json, which can lag what LiteLLM
   // charges; the settled session is priced from LiteLLM's own rates.
-  const quoted = provider === 'litellm' && cost?.totalFromProvider !== true;
+  const quoted =
+    provider === 'litellm' &&
+    cost?.totalFromProvider !== true &&
+    costUsd !== undefined &&
+    costUsd > 0;
   if (Object.values(counts).every((v) => v === undefined) && costUsd === undefined) return null;
 
   const usage: NativeTurnUsage = {

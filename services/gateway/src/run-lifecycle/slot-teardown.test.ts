@@ -800,6 +800,45 @@ for (const healthy of [false, true])
     },
   );
 
+for (const superseded of ['failed operator release', 'second cleanup', 'new epoch'] as const)
+  test(
+    `a stop confirmed after the grace leaves a hold from a ${superseded} alone`,
+    { timeout: 5_000 },
+    async (t) => {
+      t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+      run.status = 'done';
+      configuredResources = slotRuntimeResources().filter(
+        (resource) => resource.id === 'dev-server',
+      );
+      slowShutdown = true;
+      const holdOnce = async () => {
+        const started = once(slowShutdownStarted, 'dev-server');
+        const released = releaseCompletedRunSlot(run);
+        await started;
+        t.mock.timers.tick(15_000);
+        await setImmediate();
+        t.mock.timers.tick(30_000);
+        assert.equal((await released).released, false);
+        return finishSlowShutdowns.get('dev-server')!;
+      };
+      const settle = async (finish: () => void) => {
+        finish();
+        for (let turn = 0; turn < 20; turn++) await setImmediate();
+      };
+      const finishFirst = await holdOnce();
+      if (superseded === 'failed operator release')
+        slotRow = { ...slotRow, held_reason: 'timed out. Cleanup stop is unconfirmed; retry' };
+      if (superseded === 'new epoch')
+        slotRow = { ...slotRow, slot_epoch: Number(slotRow?.slot_epoch) + 1 };
+      const finishSecond = superseded === 'second cleanup' ? await holdOnce() : undefined;
+      await settle(finishFirst);
+      assert.equal(slotRow?.cleanup_stop_unconfirmed, true);
+      if (!finishSecond) return;
+      await settle(finishSecond);
+      assert.notEqual(slotRow?.cleanup_stop_unconfirmed, true, 'its own stop still clears it');
+    },
+  );
+
 for (const resourceId of ['browser', 'dev-server'])
   for (const healthy of [false, true]) {
     test(

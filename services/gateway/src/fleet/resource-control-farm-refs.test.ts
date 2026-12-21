@@ -13,6 +13,7 @@ const sentTimeouts: number[] = [];
 const transportTimeouts: Array<number | undefined> = [];
 let deliveryPending: boolean | 'hook' = true;
 let hookLost = false;
+let hookRefused = false;
 let deliveryMs = 0;
 let now = 0;
 
@@ -20,6 +21,7 @@ let now = 0;
 const realConfig = await import('../core/config.js');
 const realRegistry = await import('./machine-registry.js');
 const realRpc = await import('./node-rpc.js');
+const { NodeRequestNotAcceptedError } = await import('./node-transport-errors.js');
 mock.module('../core/config.js', {
   namedExports: {
     ...realConfig,
@@ -73,6 +75,8 @@ mock.module('./node-rpc.js', {
       sent.push(params.cmd);
       sentTimeouts.push(params.timeout);
       transportTimeouts.push(options?.timeout);
+      if (hookRefused && params.cmd.endsWith('/stop.sh'))
+        throw new NodeRequestNotAcceptedError('mini', 'draining');
       if (hookLost && params.cmd.endsWith('/stop.sh')) throw new Error('node disconnected');
       if (options?.timeout === 1) throw new realRpc.NodeRpcTimeoutError('mini', 1);
       return { stdout: '', stderr: '', exitCode: 0 };
@@ -128,6 +132,11 @@ test('a stop whose machine never got the hook says so, and one that ran does not
   hookLost = false;
   assert.equal(lost.torn, false);
   assert.equal(lost.hookSent, undefined, 'the node may have run a hook whose reply was lost');
+
+  hookRefused = true;
+  const refused = await stop();
+  hookRefused = false;
+  assert.equal(refused.hookSent, false, 'a draining node refuses the hook without running it');
 });
 
 test('once delivered, health and shutdown both run from the bundle', async () => {

@@ -233,15 +233,17 @@ export class LiveTelemetryTracker {
 
   hydrateFromSessionEntries(entries: readonly PiSessionEntry[]): void {
     const totals = createEmptyUsageTotals();
+    let provider = this.provider;
     let cacheHit: number | null = null;
     let assistantTurns = 0;
 
     for (const entry of entries) {
       if (entry.type === 'usage' && entry.usage) {
-        addUsage(totals, entry.usage);
+        addUsage(totals, entry.usage, provider);
       } else if (entry.type === 'message' && entry.message?.role === 'assistant') {
         assistantTurns += 1;
-        addUsage(totals, entry.message.usage);
+        provider = entry.message.provider ?? provider;
+        addUsage(totals, entry.message.usage, provider);
         if (entry.message.usage) {
           const hit = computeCacheHitPercent(entry.message.usage);
           if (hit !== null) cacheHit = hit;
@@ -251,9 +253,9 @@ export class LiveTelemetryTracker {
         entry.message?.role === 'toolResult' &&
         entry.message.usage
       ) {
-        addUsage(totals, entry.message.usage);
+        addUsage(totals, entry.message.usage, provider);
       } else if ((entry.type === 'compaction' || entry.type === 'branch_summary') && entry.usage) {
-        addUsage(totals, entry.usage);
+        addUsage(totals, entry.usage, provider);
       }
     }
 
@@ -394,7 +396,7 @@ export class LiveTelemetryTracker {
     const usage = message?.role === 'assistant' ? message.usage : undefined;
 
     if (usage) {
-      addUsage(this.sessionUsage, usage);
+      addUsage(this.sessionUsage, usage, message?.provider ?? this.provider);
       const cacheHit = computeCacheHitPercent(usage);
       if (cacheHit !== null) this.latestCacheHitPercent = cacheHit;
     }

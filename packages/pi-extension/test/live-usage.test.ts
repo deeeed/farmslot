@@ -139,3 +139,25 @@ test('a LiteLLM cost Pi quoted from its own model prices is an estimate, not a r
   assert.equal(source('litellm', true), 'reported');
   assert.equal(source('openai'), 'reported');
 });
+
+test('each turn is quoted by the provider that served it, live or restored', () => {
+  const model = (provider: string) => ({ id: 'm', provider, contextWindow: 128_000 });
+  const turn = (provider: string, total: number) => ({
+    role: 'assistant',
+    provider,
+    usage: { input: 10, output: 10, cacheRead: 0, cacheWrite: 0, cost: { total } },
+  });
+  // The session now runs on `current`; its restored history came from the turn's own provider.
+  const quoted = (current: string, restored: string, live: string) => {
+    const tracker = new LiveTelemetryTracker();
+    tracker.reset([{ type: 'message', message: turn(restored, 0.1) }], {
+      cwd: '/tmp/workspace',
+      model: model(current),
+    });
+    tracker.onTurnEnd({ type: 'turn_end', turnIndex: 1, message: turn(live, 0.02) });
+    return Number(tracker.getSnapshot().sessionUsage.quotedCostUsd.toFixed(9));
+  };
+  assert.equal(quoted('openai', 'litellm', 'openai'), 0.1);
+  assert.equal(quoted('litellm', 'openai', 'litellm'), 0.02);
+  assert.equal(quoted('openai', 'openai', 'openai'), 0);
+});

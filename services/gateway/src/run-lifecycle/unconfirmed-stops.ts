@@ -1,7 +1,5 @@
 // Stops of a finished run's slot resources that its cleanup could not confirm in time.
-import type { Run } from '@farmslot/protocol';
-
-import { readSlotRow, SLOT_CLEANUP_STOP_UNCONFIRMED, updateSlotStatusIf } from '../core/index.js';
+import { SLOT_CLEANUP_STOP_UNCONFIRMED, updateSlotStatusIf } from '../core/index.js';
 import type { ResourceShutdownOutcome } from '../fleet/slot-cleanup.js';
 
 // A hook still running past this holds its slot, not every slot's runtime controls (F330).
@@ -10,7 +8,7 @@ export const SHUTDOWN_HOOK_SETTLE_GRACE_MS = 30_000;
 /** Resources whose stop hook ran without confirming; `late` holds those still running. */
 export class UnconfirmedStops {
   readonly resourceIds: string[] = [];
-  private readonly late: Promise<ResourceShutdownOutcome | undefined>[] = [];
+  readonly late: Promise<ResourceShutdownOutcome | undefined>[] = [];
 
   add(resourceId: string, late?: Promise<ResourceShutdownOutcome | undefined>): void {
     this.resourceIds.push(resourceId);
@@ -20,39 +18,53 @@ export class UnconfirmedStops {
   get any(): boolean {
     return this.resourceIds.length > 0;
   }
+}
 
-  /**
-   * Hands the run's hold back to the held-slot pass once every hook that outlived its grace has
-   * ended in a confirmed stop, or never ran. A stop that failed keeps waiting for an operator, and
-   * so does one whose gateway restarted first: nothing is left to say how it ended.
-   */
-  retryHoldOnceStopped(run: Pick<Run, 'id' | 'slotId'>): void {
-    this.clearSettledHold(run).catch((error: Error) => {
-      // The slot stays held for an operator, as it was before this check.
-      console.error(`[teardown] slot=${run.slotId} late stop not recorded: ${error.message}`);
-    });
-  }
+/** A cleanup hold this gateway wrote, and the row it wrote it on. */
+interface CleanupHold {
+  slotId: string;
+  runId: string;
+  epoch: unknown;
+  reason: string;
+}
 
-  private async clearSettledHold(run: Pick<Run, 'id' | 'slotId'>): Promise<void> {
-    if (!run.slotId || !this.any || this.late.length < this.resourceIds.length) return;
-    const epoch = (await readSlotRow(run.slotId))?.slot_epoch;
-    const outcomes = await Promise.all(this.late);
-    if (!outcomes.every((outcome) => outcome && !stopUnconfirmed(outcome))) return;
-    const cleared = await updateSlotStatusIf(
-      run.slotId,
-      (row) =>
-        row.cleanup_run_id === run.id &&
-        row.slot_epoch === epoch &&
-        row.lifecycle === 'held' &&
-        row.phase === 'occupied' &&
-        row[SLOT_CLEANUP_STOP_UNCONFIRMED] === true,
-      { [SLOT_CLEANUP_STOP_UNCONFIRMED]: null },
+/** The last hold written per slot: a stop from an earlier one says nothing about it. */
+const latestHold = new Map<string, CleanupHold>();
+
+/**
+ * Hands `hold` back to the held-slot pass once every hook that outlived its grace has ended in a
+ * confirmed stop, or never ran. A stop that failed keeps waiting for an operator, and so does one
+ * whose gateway restarted first: nothing is left to say how it ended.
+ */
+export function retryHoldOnceStopped(hold: CleanupHold, stops: UnconfirmedStops | undefined): void {
+  latestHold.set(hold.slotId, hold);
+  if (!stops?.any || stops.late.length < stops.resourceIds.length) return;
+  clearSettledHold(hold, stops).catch((error: Error) => {
+    // The slot stays held for an operator, as it was before this check.
+    console.error(`[teardown] slot=${hold.slotId} late stop not recorded: ${error.message}`);
+  });
+}
+
+async function clearSettledHold(hold: CleanupHold, stops: UnconfirmedStops): Promise<void> {
+  const outcomes = await Promise.all(stops.late);
+  if (!outcomes.every((outcome) => outcome && !stopUnconfirmed(outcome))) return;
+  const cleared = await updateSlotStatusIf(
+    hold.slotId,
+    (row) =>
+      latestHold.get(hold.slotId) === hold &&
+      row.cleanup_run_id === hold.runId &&
+      row.slot_epoch === hold.epoch &&
+      row.lifecycle === 'held' &&
+      row.phase === 'occupied' &&
+      // An operator release that failed since wrote its own reason over this one.
+      row.held_reason === hold.reason &&
+      row[SLOT_CLEANUP_STOP_UNCONFIRMED] === true,
+    { [SLOT_CLEANUP_STOP_UNCONFIRMED]: null },
+  );
+  if (cleared)
+    console.log(
+      `[teardown] slot=${hold.slotId} run=${hold.runId.slice(0, 8)}: ${stops.resourceIds.join(', ')} settled after the grace; the held slot is retried`,
     );
-    if (cleared)
-      console.log(
-        `[teardown] slot=${run.slotId} run=${run.id.slice(0, 8)}: ${this.resourceIds.join(', ')} settled after the grace; the held slot is retried`,
-      );
-  }
 }
 
 /** A hook ran, or may have, and did not confirm its stop. One that never ran is only retried. */

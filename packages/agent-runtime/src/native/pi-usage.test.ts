@@ -26,4 +26,12 @@ test('a LiteLLM turn Pi priced from its models.json is an estimate unless LiteLL
   assert.equal(turn('openai', { total: 0.2 })?.costEstimated, undefined);
   // No cost at all leaves nothing to call an estimate.
   assert.equal(turn('litellm', { total: 0 })?.costEstimated, undefined);
+  const aborted = parsePiAssistantUsage(
+    { provider: 'litellm', usage: { input: 0, output: 0, cost: { total: 0 } } },
+    undefined,
+    undefined,
+    undefined,
+  )?.usage;
+  assert.equal(aborted?.costUsd, 0);
+  assert.equal(aborted?.costEstimated, undefined, 'an aborted turn quotes nothing');
 });

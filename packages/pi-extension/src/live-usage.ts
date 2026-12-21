@@ -104,11 +104,9 @@ export function toLiveSessionUsage(
 
   const localFree = meta.localFree ?? isLocalProvider(snapshot.provider, snapshot.modelId);
   const resolvedCostUsd = costUsd > 0 ? Number(costUsd.toFixed(10)) : localFree ? 0 : null;
-  // Pi quotes LiteLLM turns from the rates written in its models.json, which can lag what LiteLLM
-  // charges; the settled session is priced from LiteLLM's own rates.
-  const quoted = snapshot.provider?.trim().toLowerCase() === 'litellm' && quotedCostUsd > 0;
+  const reported: LiveSessionUsageCostSource = quotedCostUsd > 0 ? 'estimated' : 'reported';
   const costSource: LiveSessionUsageCostSource =
-    costUsd > 0 ? (quoted ? 'estimated' : 'reported') : localFree ? 'local-free' : 'unavailable';
+    costUsd > 0 ? reported : localFree ? 'local-free' : 'unavailable';
 
   return {
     sessionKey,

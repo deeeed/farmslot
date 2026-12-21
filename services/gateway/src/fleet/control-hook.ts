@@ -9,6 +9,7 @@ import { resolveRemoteFarmCommand } from '../node-support/remote-command.js';
 
 import type { ConnectedNode } from './machine-registry.js';
 import { sendNodeRequest } from './node-rpc.js';
+import { isNodeRequestNotAcceptedError } from './node-transport-errors.js';
 
 /** The hook's exit, or why it could not be sent. `hookSent: false` means it certainly never ran. */
 export type ControlHookResult =
@@ -18,12 +19,12 @@ export type ControlHookResult =
 export async function sendControlHook(
   node: ConnectedNode,
   slotVars: SlotVars,
-  command: string,
+  command: () => string,
   timeoutMs: number,
 ): Promise<ControlHookResult> {
   let cmd: string;
   try {
-    cmd = await resolveRemoteFarmCommand(slotVars, command, controlWaitOpts(timeoutMs));
+    cmd = await resolveRemoteFarmCommand(slotVars, command(), controlWaitOpts(timeoutMs));
   } catch (error) {
     return { detail: (error as Error).message, hookSent: false };
   }
@@ -36,8 +37,9 @@ export async function sendControlHook(
     )) as { stdout: string; stderr: string; exitCode: number };
     return { exec };
   } catch (error) {
-    // Sent, or possibly sent: the node may have run it.
-    return { detail: (error as Error).message };
+    // Unless the node refused it, the hook was or may have been run.
+    const refused = isNodeRequestNotAcceptedError(error);
+    return { detail: (error as Error).message, ...(refused ? { hookSent: false } : {}) };
   }
 }
 
