@@ -7,7 +7,7 @@
   "files": {
     ".agents/skills/tmux-model-driver/scripts/driver.mjs": 1027,
     ".agents/skills/tmux-model-driver/scripts/native-evidence.mjs": 662,
-    "apps/command-center-desktop/src/main.mjs": 1218,
+    "apps/command-center-desktop/src/main.mjs": 1207,
     "apps/command-center-desktop/src/ui-sync.mjs": 705,
     "apps/command-center/scripts/agentic/run-recipe.mjs": 791,
     "apps/command-center/scripts/cdp.mjs": 1725,

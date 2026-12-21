@@ -4,6 +4,8 @@ import {
   PersonSessionChangedError,
 } from '@farmslot/protocol';
 
+import type { FindShortcut } from './utils/keyboard-shortcuts-model.js';
+
 /** Narrow API exposed by the Electron preload. No Node APIs enter the renderer. */
 export interface DesktopConnection {
   url: string;
@@ -20,6 +22,8 @@ export interface FarmslotDesktopBridge {
   copyCurrentLink?(): Promise<string>;
   updateAttention?(value: { connected: boolean; ready: boolean; decisions: number }): Promise<void>;
   onResume(callback: () => void): () => void;
+  /** The Edit menu's Find items. Absent in Desktop builds older than the find bar. */
+  onFind?(callback: (find: FindShortcut) => void): () => void;
 }
 
 declare global {
