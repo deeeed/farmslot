@@ -187,10 +187,10 @@ export class PageFindOverlay extends LitElement {
       void this.show();
       return;
     }
-    // A query typed before its search ran starts from the end the key points to. A live page
-    // re-renders under its marks, or adds new ones after none: find again from about the same place.
+    // A live page re-renders under its marks and adds new matches, so each step finds again from
+    // about the same place. A query typed before its search ran starts from the end the key points to.
     const index = this.searchPending ? -1 : this.index;
-    if (this.searchPending || this.isStale()) this.search(false);
+    this.search(false);
     this.select(stepMatch(Math.min(index, this.count - 1), this.count, direction));
   }
 
@@ -240,14 +240,6 @@ export class PageFindOverlay extends LitElement {
 
   private get searchPending(): boolean {
     return this.searchTimer !== undefined;
-  }
-
-  private isStale(): boolean {
-    const query = this.query.toLowerCase();
-    if (query && this.count === 0) return true;
-    return this.ranges.some(
-      (range) => !range.startContainer.isConnected || range.toString().toLowerCase() !== query,
-    );
   }
 
   /** Marks every match, and shows the first unless the caller picks one. */

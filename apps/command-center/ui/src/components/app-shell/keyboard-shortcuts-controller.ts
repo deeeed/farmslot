@@ -75,9 +75,10 @@ export function runFindShortcut(host: AppShellHost, find: FindShortcut): boolean
         if (target.input instanceof HTMLInputElement) target.input.select();
         return true;
       }
-      // A modal dialog makes the rest of the page inert, the find bar included: the dialog keeps
-      // the keyboard, and the browser's own find, if any, takes the key.
-      if (target.inDialog) return false;
+      // A modal `<dialog>` makes the rest of the page inert, the find bar included: the dialog
+      // keeps the keyboard, and the browser's own find, if any, takes the key. The bar opens over
+      // other dialogs and gives the keyboard back to their search box when it closes.
+      if (target.topLayer) return false;
       break;
     case 'page':
       break;

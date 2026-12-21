@@ -135,7 +135,8 @@ const CHAT_VIEWS = 'native-session-view, chat-panel';
 const COLLAPSED_SESSIONS_RAIL = '[data-testid="sessions-catalog-toggle"][aria-expanded="false"]';
 
 export type FindTarget =
-  | { kind: 'search'; input: HTMLElement; inDialog: boolean }
+  /** `topLayer`: the box is in a modal `<dialog>`, which makes the rest of the page inert. */
+  | { kind: 'search'; input: HTMLElement; topLayer: boolean }
   | { kind: 'expand-rail'; toggle: HTMLElement }
   | { kind: 'page' }
   | { kind: 'none' };
@@ -173,14 +174,14 @@ export function findSearchTarget(dialogOpen: boolean): FindTarget {
   const dialogs = deepQueryAll('[aria-modal="true"], dialog[open]').filter(isShown);
   for (const dialog of dialogs.reverse()) {
     const input = firstSearch(dialog, false);
-    if (input) return { kind: 'search', input, inDialog: true };
+    if (input) return { kind: 'search', input, topLayer: dialog.matches(':modal') };
   }
   if (dialogOpen || dialogs.length) return { kind: 'none' };
   const drawer = document.querySelector('.fa-copilot-overlay-drawer');
   const inDrawer = drawer ? firstSearch(drawer, true) : undefined;
-  if (inDrawer) return { kind: 'search', input: inDrawer, inDialog: false };
+  if (inDrawer) return { kind: 'search', input: inDrawer, topLayer: false };
   const input = firstSearch(document, true);
-  if (input) return { kind: 'search', input, inDialog: false };
+  if (input) return { kind: 'search', input, topLayer: false };
   const toggle = deepQueryAll(COLLAPSED_SESSIONS_RAIL).find(isShown);
   return toggle ? { kind: 'expand-rail', toggle } : { kind: 'page' };
 }
