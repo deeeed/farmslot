@@ -77,11 +77,8 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
     title: 'Terminal',
     entries: [
       { keys: ['Shift+Esc', 'Cmd/Ctrl+Shift+L'], description: 'Leave the terminal' },
-      { keys: ['Cmd+F', 'Cmd+G'], description: 'Find, from the terminal too' },
-      {
-        keys: ['Esc', 'Ctrl+C', 'Ctrl+B', 'Ctrl+F'],
-        description: 'Sent to the shell, like every other key',
-      },
+      { keys: ['Cmd+F', 'Cmd+G', 'Ctrl+F'], description: 'Find. Ctrl+F only off a Mac' },
+      { keys: ['Esc', 'Ctrl+C', 'Ctrl+B'], description: 'Sent to the shell, like every other key' },
     ],
   },
   {

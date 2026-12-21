@@ -153,17 +153,29 @@ test('find keys are Cmd on a Mac and Ctrl elsewhere, from a page, a field or a c
   assert.equal(global(press('f', { metaKey: true })), 'none');
 });
 
-test('a terminal gives up the Cmd find keys and keeps Ctrl+F and Ctrl+G for the shell', () => {
+test('a terminal gives up the find keys: all three on a Mac, only Ctrl+F elsewhere', () => {
   for (const key of ['f', 'g', 'G']) {
     const cmd = press(key, { metaKey: true, shiftKey: key === 'G' });
-    assert.ok(isTerminalReleaseKey(cmd), key);
+    assert.ok(isTerminalReleaseKey(cmd, true), key);
     assert.notEqual(stepFindShortcut(cmd, XTERM, true), null, key);
-    // Off a Mac, Ctrl is the find modifier, and the terminal keeps it: Shift+Esc leaves first.
-    assert.equal(stepFindShortcut(cmd, XTERM, false), null, `${key} off a Mac`);
+    // On a Mac, Ctrl+F and Ctrl+G are the shell's.
     const ctrl = press(key, { ctrlKey: true, shiftKey: key === 'G' });
-    assert.equal(isTerminalReleaseKey(ctrl), false, key);
-    assert.equal(stepFindShortcut(ctrl, XTERM, false), null, `${key} stays the shell's`);
+    assert.equal(isTerminalReleaseKey(ctrl, true), false, `${key} on a Mac`);
+    assert.equal(stepFindShortcut(ctrl, XTERM, true), null, `${key} on a Mac`);
   }
+  const ctrlF = press('f', { ctrlKey: true });
+  assert.ok(isTerminalReleaseKey(ctrlF, false));
+  assert.equal(stepFindShortcut(ctrlF, XTERM, false), 'open');
+  for (const event of [
+    press('g', { ctrlKey: true }),
+    press('G', { ctrlKey: true, shiftKey: true }),
+    press('f', { metaKey: true }),
+  ]) {
+    assert.equal(isTerminalReleaseKey(event, false), false, JSON.stringify(event));
+    assert.equal(stepFindShortcut(event, XTERM, false), null, JSON.stringify(event));
+  }
+  // Out of a terminal, Ctrl+G steps through matches off a Mac.
+  assert.equal(stepFindShortcut(press('g', { ctrlKey: true }), FIELD, false), 'next');
   assert.equal(findShortcutKey(press('f', { metaKey: true }), true), 'open');
 });
 
@@ -204,9 +216,10 @@ test('no new shortcut takes a key that already means something, and none of thos
   for (const event of existing) {
     assert.equal(global(event), 'none', JSON.stringify(event));
     assert.equal(workbenchShortcut(event, RAIL).kind, 'none', JSON.stringify(event));
-    assert.equal(isTerminalReleaseKey(event), false, JSON.stringify(event));
-    for (const mac of [true, false])
+    for (const mac of [true, false]) {
+      assert.equal(isTerminalReleaseKey(event, mac), false, JSON.stringify(event));
       assert.equal(stepFindShortcut(event, PAGE, mac), null, JSON.stringify(event));
+    }
   }
   const added = [
     ...['i', '/', 'g', '?', 'j', 'k', 'f', '1', 'Enter', 'ArrowDown', 'ArrowUp'].map((key) =>

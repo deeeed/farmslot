@@ -6,12 +6,12 @@ import {
   focusSessionSearch,
   focusSessionsRailSearch,
   focusWhenReady,
-  isApplePlatform,
   isModalShown,
   leaveInput,
   shortcutFocus,
 } from '../../utils/keyboard-focus.js';
 import {
+  APPLE_PLATFORM,
   type FindShortcut,
   type GlobalShortcutAction,
   stepFindShortcut,
@@ -75,7 +75,8 @@ export function runFindShortcut(host: AppShellHost, find: FindShortcut): boolean
         if (target.input instanceof HTMLInputElement) target.input.select();
         return true;
       }
-      // The find bar would open behind the dialog.
+      // A modal dialog makes the rest of the page inert, the find bar included: the dialog keeps
+      // the keyboard, and the browser's own find, if any, takes the key.
       if (target.inDialog) return false;
       break;
     case 'page':
@@ -118,7 +119,7 @@ export function createShortcutHandler(
 ): (event: KeyboardEvent) => boolean {
   let chordStartedAt: number | null = null;
   return (event) => {
-    const find = stepFindShortcut(event, shortcutFocus(event), isApplePlatform());
+    const find = stepFindShortcut(event, shortcutFocus(event), APPLE_PLATFORM);
     if (find) {
       chordStartedAt = null;
       const ran = runFindShortcut(host, find);

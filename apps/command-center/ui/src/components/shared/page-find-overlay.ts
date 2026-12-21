@@ -4,7 +4,7 @@ import { css, html, LitElement, nothing, unsafeCSS } from 'lit';
 import { customElement, query, state } from 'lit/decorators.js';
 
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
-import { deepActiveElement, isShown } from '../../utils/keyboard-focus.js';
+import { composedParent, deepActiveElement, isShown } from '../../utils/keyboard-focus.js';
 
 import {
   findBarKeyAction,
@@ -64,12 +64,6 @@ function collectMatches(root: Node, query: string, found: Range[]): void {
   }
 }
 
-function composedParent(element: Element): Element | null {
-  if (element.parentElement) return element.parentElement;
-  const root = element.getRootNode();
-  return root instanceof ShadowRoot ? root.host : null;
-}
-
 /** Scrolls each scrolling box around `range` until the match sits in view. */
 function scrollRangeIntoView(range: Range): void {
   for (
@@ -98,6 +92,8 @@ export class PageFindOverlay extends LitElement {
   @query('input') private input?: HTMLInputElement;
   private ranges: Range[] = [];
   private returnFocus?: WeakRef<HTMLElement>;
+  /** The page selection showing the current match where highlights are unsupported. */
+  private shownSelection?: Range;
   private searchTimer?: ReturnType<typeof setTimeout>;
   private readonly onRouteChange = () => this.close(false);
 
@@ -191,9 +187,10 @@ export class PageFindOverlay extends LitElement {
       void this.show();
       return;
     }
-    // A live page re-renders under its marks; find again from about the same place.
-    const index = this.index;
-    if (this.isStale()) this.search(false);
+    // A query typed before its search ran starts from the end the key points to. A live page
+    // re-renders under its marks, or adds new ones after none: find again from about the same place.
+    const index = this.searchPending ? -1 : this.index;
+    if (this.searchPending || this.isStale()) this.search(false);
     this.select(stepMatch(Math.min(index, this.count - 1), this.count, direction));
   }
 
@@ -223,6 +220,22 @@ export class PageFindOverlay extends LitElement {
       CSS.highlights.delete(ALL);
       CSS.highlights.delete(CURRENT);
     }
+    this.clearShownSelection();
+  }
+
+  /** Clears the fallback selection, unless the operator has since selected something else. */
+  private clearShownSelection(): void {
+    const shown = this.shownSelection;
+    this.shownSelection = undefined;
+    const selection = getSelection();
+    if (!shown || !selection?.rangeCount) return;
+    const current = selection.getRangeAt(0);
+    const same =
+      current.startContainer === shown.startContainer &&
+      current.startOffset === shown.startOffset &&
+      current.endContainer === shown.endContainer &&
+      current.endOffset === shown.endOffset;
+    if (same) selection.removeAllRanges();
   }
 
   private get searchPending(): boolean {
@@ -231,6 +244,7 @@ export class PageFindOverlay extends LitElement {
 
   private isStale(): boolean {
     const query = this.query.toLowerCase();
+    if (query && this.count === 0) return true;
     return this.ranges.some(
       (range) => !range.startContainer.isConnected || range.toString().toLowerCase() !== query,
     );
@@ -263,8 +277,10 @@ export class PageFindOverlay extends LitElement {
       CSS.highlights.set(CURRENT, new Highlight(range));
     } else {
       // Without highlights, the page's own selection shows the match; the bar keeps the keyboard.
+      this.clearShownSelection();
       getSelection()?.removeAllRanges();
       getSelection()?.addRange(range);
+      this.shownSelection = range.cloneRange();
     }
     scrollRangeIntoView(range);
   }
@@ -275,28 +291,26 @@ export class PageFindOverlay extends LitElement {
     this.searchTimer = setTimeout(() => this.search(), SEARCH_DELAY_MS);
   }
 
+  /** Esc from anywhere in the bar; Enter from its field, since a focused button has its own. */
   private onKeyDown(event: KeyboardEvent): void {
     const action = findBarKeyAction(event);
-    if (!action) return;
+    if (!action || (action !== 'close' && event.target !== this.input)) return;
     event.preventDefault();
     // Esc closes the bar only, not the drawer or dialog around the page.
     event.stopPropagation();
-    if (action === 'close') {
-      this.close();
-      return;
-    }
-    if (this.searchPending) {
-      // Enter typed before the search ran: its first match is the one to show.
-      this.search();
-      return;
-    }
-    this.step(action === 'next' ? 1 : -1);
+    if (action === 'close') this.close();
+    else this.step(action === 'next' ? 1 : -1);
   }
 
   render() {
     if (!this.open) return nothing;
     const keepFocus = (event: Event) => event.preventDefault();
-    return html`<div class="bar" role="search" data-testid="page-find-overlay">
+    return html`<div
+      class="bar"
+      role="search"
+      data-testid="page-find-overlay"
+      @keydown=${this.onKeyDown}
+    >
       <input
         type="text"
         aria-label="Find on page"
@@ -306,7 +320,6 @@ export class PageFindOverlay extends LitElement {
         data-testid="page-find-input"
         .value=${this.query}
         @input=${this.onInput}
-        @keydown=${this.onKeyDown}
       />
       <span class="count" aria-live="polite" data-testid="page-find-count"
         >${matchCountLabel(this.query, this.index, this.count)}</span

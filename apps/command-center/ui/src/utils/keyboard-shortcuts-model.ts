@@ -84,15 +84,26 @@ export function findShortcutKey(event: ShortcutKeyEvent, mac: boolean): FindShor
   return null;
 }
 
+/** Apple keyboards find with Cmd, others with Ctrl. False where there is no browser. */
+export const APPLE_PLATFORM = /Mac|iPhone|iPad/.test(globalThis.navigator?.userAgent ?? '');
+
+/**
+ * The find key a terminal gives up: all three on a Mac, where Cmd is no shell key, and only
+ * Ctrl+F elsewhere, so Ctrl+G stays the shell's.
+ */
+function isTerminalFindKey(event: ShortcutKeyEvent, mac: boolean): boolean {
+  const find = findShortcutKey(event, mac);
+  return find === 'open' || (find !== null && mac);
+}
+
 /** Keys a focused terminal gives up, so the keyboard can leave it. It keeps all others. */
-export function isTerminalReleaseKey(event: ShortcutKeyEvent): boolean {
-  // Only the Cmd find keys: Ctrl+F and Ctrl+G are the shell's.
-  return isInputToggleKey(event) || isFocusInputKey(event) || findShortcutKey(event, true) !== null;
+export function isTerminalReleaseKey(event: ShortcutKeyEvent, mac = APPLE_PLATFORM): boolean {
+  return isInputToggleKey(event) || isFocusInputKey(event) || isTerminalFindKey(event, mac);
 }
 
 /**
  * The find key a press means, from anywhere: a text field, a composer, or a terminal, which gives
- * up only the Cmd ones. A key an editor already took, such as Monaco's own find, stays its.
+ * up the keys `isTerminalFindKey` names. A key an editor already took, such as Monaco's, stays its.
  */
 export function stepFindShortcut(
   event: ShortcutKeyEvent,
@@ -101,7 +112,7 @@ export function stepFindShortcut(
 ): FindShortcut | null {
   if (event.defaultPrevented || event.isComposing) return null;
   const find = findShortcutKey(event, mac);
-  if (!find || (focus.terminal && !event.metaKey)) return null;
+  if (!find || (focus.terminal && !isTerminalFindKey(event, mac))) return null;
   return find === 'open' && event.repeat ? null : find;
 }
 

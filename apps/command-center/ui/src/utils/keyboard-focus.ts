@@ -121,14 +121,15 @@ export function focusWhenReady(focus: () => boolean): void {
   window.addEventListener('pointerdown', stop, true);
 }
 
-/** Find keys are Cmd ones on Apple keyboards and Ctrl ones elsewhere, as in browsers. */
-export function isApplePlatform(): boolean {
-  return /Mac|iPhone|iPad/.test(navigator.userAgent);
-}
-
 const PRIMARY_SEARCH =
   '[data-testid="sessions-search"], [data-testid="workbench-search-input"], [data-primary-search]';
-const ANY_SEARCH = `${PRIMARY_SEARCH}, input[type="search"], input[aria-label^="Filter" i], input[aria-label^="Search" i]`;
+const ANY_SEARCH = [
+  PRIMARY_SEARCH,
+  'input[type="search"]',
+  ...['aria-label', 'placeholder'].flatMap((attribute) =>
+    ['Search', 'Filter'].map((word) => `input[${attribute}^="${word}" i]`),
+  ),
+].join(', ');
 /** A chat's pickers and file filters search something beside the conversation, not the page. */
 const CHAT_VIEWS = 'native-session-view, chat-panel';
 const COLLAPSED_SESSIONS_RAIL = '[data-testid="sessions-catalog-toggle"][aria-expanded="false"]';
@@ -143,13 +144,25 @@ function usable(element: HTMLElement): boolean {
   return isShown(element) && !element.matches(':disabled');
 }
 
+/** The element's parent, or the shadow host when it is a shadow root's child. */
+export function composedParent(element: Element): Element | null {
+  if (element.parentElement) return element.parentElement;
+  const root = element.getRootNode();
+  return root instanceof ShadowRoot ? root.host : null;
+}
+
+function isInChat(element: Element): boolean {
+  for (let node = composedParent(element); node; node = composedParent(node)) {
+    if (node.matches(CHAT_VIEWS)) return true;
+  }
+  return false;
+}
+
 function firstSearch(root: ParentNode, skipChats: boolean): HTMLElement | undefined {
-  const fields = deepQueryAll(ANY_SEARCH, root).filter(usable);
-  const chatFields = skipChats
-    ? new Set(deepQueryAll(CHAT_VIEWS, root).flatMap((view) => deepQueryAll(ANY_SEARCH, view)))
-    : new Set<HTMLElement>();
-  const own = fields.filter((field) => !chatFields.has(field));
-  return own.find((field) => field.matches(PRIMARY_SEARCH)) ?? own[0];
+  const fields = deepQueryAll(ANY_SEARCH, root).filter(
+    (field) => usable(field) && !(skipChats && isInChat(field)),
+  );
+  return fields.find((field) => field.matches(PRIMARY_SEARCH)) ?? fields[0];
 }
 
 /**
