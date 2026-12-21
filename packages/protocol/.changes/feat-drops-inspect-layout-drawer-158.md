@@ -1,0 +1,1 @@
+- Add the shared drop review contracts: note, element and text targets, layout findings and their record across versions, the static review grant, and strict validation of every message a review frame may send. Note formatting and send-receipt rules moved here from Command Center.

@@ -13,6 +13,8 @@ export * from './device-control.js';
 export * from './diagnostics.js';
 export * from './dispatch.js';
 export * from './drain.js';
+export * from './drop-review.js';
+export * from './drop-review-layout.js';
 export * from './eval.js';
 export * from './file-transfer.js';
 export * from './fleet.js';

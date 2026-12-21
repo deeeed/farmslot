@@ -31,7 +31,7 @@ import { pointerGestureEvents } from '../cdp-pointer.mjs';
 export const source = fileURLToPath(new URL('../../../../', import.meta.url));
 const port = Number(process.env.WORKBENCH_PROOF_GATEWAY_PORT ?? 8851);
 const uiPort = Number(process.env.WORKBENCH_PROOF_UI_PORT ?? 5851);
-const cdpPort = Number(process.env.FARMSLOT_CDP_PORT ?? 9323);
+export const cdpPort = Number(process.env.FARMSLOT_CDP_PORT ?? 9323);
 export const url = `ws://127.0.0.1:${port}`;
 export const ui = `http://127.0.0.1:${uiPort}`;
 // tmux refuses socket paths over 104 bytes, so this root stays short.

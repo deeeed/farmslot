@@ -1,9 +1,15 @@
 import type { LitElement, ReactiveController } from 'lit';
 
 import {
+  type DropDomTarget,
+  type DropLayoutEntry,
+  type DropNote,
+  type DropNoteAnchor,
+  dropNotesStorageKey,
+  formatDropNotesMessage,
+  isStaleDropNote,
   Methods,
   type NativeSessionListResult,
-  type NativeSessionSendParams,
   type NativeSessionSendResult,
 } from '@farmslot/protocol';
 import { nativeObservationQuery } from '@farmslot/protocol/client-cache';
@@ -11,7 +17,6 @@ import { nativeObservationQuery } from '@farmslot/protocol/client-cache';
 import { gateway } from '../../gateway-client.js';
 import { getResourceNativeOwnerId, getResourceWorkspaceKey } from '../../resource-cache.js';
 import { copyTextToClipboard } from '../../utils/clipboard.js';
-import { type BrowserStorageLike, getBrowserLocalStorage } from '../../utils/storage.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 
 import {
@@ -24,31 +29,20 @@ import {
 import {
   type DropAnnotationSubject,
   type DropAnnotationSurface,
-  type DropNote,
-  type DropNoteAnchor,
-  dropNotesDelivery,
-  dropNotesSendParams,
-  dropNotesStorageKey,
   type DropNoteTarget,
   dropNoteTargets,
-  formatDropNotesMessage,
-  isStaleNote,
-  loadDropNotes,
-  notesLeftAfterSend,
-  saveDropNotes,
 } from './drop-annotations-model.js';
+import {
+  deliverDropNotes,
+  DropNotesDraft,
+  notesFromFindings,
+  type SendNotes,
+} from './drop-notes-draft.js';
+import { DropReviewController } from './drop-review-controller.js';
 
-export type DropAnnotateMode = 'off' | 'pin' | 'box';
-/**
- * Sends whose receipt never came, per draft: sending the same review to the same session again
- * reuses the command id, which the gateway deduplicates. Kept for this page's lifetime.
- */
-const unconfirmedSends = new Map<string, { commandId: string; fingerprint: string }>();
-
-type SendNotes = (params: NativeSessionSendParams) => Promise<NativeSessionSendResult>;
+export type DropNoteShape = 'pin' | 'box' | 'inspect';
 
 const NOTICE_MS = 2000;
-const HISTORY_MAX = 20;
 const FLASH_MS = 1400;
 
 /**
@@ -58,12 +52,19 @@ const FLASH_MS = 1400;
  */
 export class DropAnnotationsController implements ReactiveController {
   active = false;
-  shape: 'pin' | 'box' = 'pin';
-  notes: DropNote[] = [];
-  composer: { anchor: DropNoteAnchor; text: string; editingId?: string } | null = null;
+  shape: DropNoteShape = 'pin';
+  /** `sha256` is the version the note is about, which a republish can leave behind. */
+  composer: {
+    anchor: DropNoteAnchor;
+    text: string;
+    sha256: string;
+    editingId?: string;
+  } | null = null;
   trigger: DropNoteTrigger | null = null;
   /** The pin or box being drawn on the overlay layer. */
   readonly gesture = new DropOverlayGesture();
+  /** Static copies of an HTML drop, and its layout findings. */
+  readonly review: DropReviewController;
   trayOpen = true;
   targetKey = '';
   sending = false;
@@ -75,9 +76,7 @@ export class DropAnnotationsController implements ReactiveController {
 
   private subject?: DropAnnotationSubject;
   private subjectKey = '';
-  /** Where this drop's draft is saved; empty keeps it in memory (no signed-in workspace). */
-  private storageKey = '';
-  private history: DropNote[][] = [];
+  private readonly draft = new DropNotesDraft((message) => (this.error = message));
   private noticeTimer?: ReturnType<typeof setTimeout>;
   private readonly sessions: ResourceQueryController<NativeSessionListResult>;
 
@@ -87,6 +86,7 @@ export class DropAnnotationsController implements ReactiveController {
       gateway.request<NativeSessionSendResult>(Methods.NATIVE_SESSION_SEND, params),
   ) {
     host.addController(this);
+    this.review = new DropReviewController(host, (target) => this.pick(target));
     this.sessions = new ResourceQueryController<NativeSessionListResult>(host);
   }
 
@@ -121,8 +121,17 @@ export class DropAnnotationsController implements ReactiveController {
     return this.active || Boolean(this.composer);
   }
 
-  get mode(): DropAnnotateMode {
+  get mode(): 'off' | DropNoteShape {
     return this.active ? this.shape : 'off';
+  }
+
+  /** Ways to mark this drop: only HTML has a static copy to inspect. */
+  get shapes(): readonly DropNoteShape[] {
+    return this.subject?.reviewable ? ['pin', 'box', 'inspect'] : ['pin', 'box'];
+  }
+
+  get inspecting(): boolean {
+    return this.active && this.shape === 'inspect' && Boolean(this.subject?.reviewable);
   }
 
   get surface(): DropAnnotationSurface | undefined {
@@ -138,19 +147,35 @@ export class DropAnnotationsController implements ReactiveController {
     const key = subject
       ? `${subject.drop.id}:${subject.drop.artifact.sha256}:${subject.surface}`
       : '';
+    // A new version of the drop on screen keeps the reader's place: mode, target and open note.
+    const sameDrop =
+      subject?.drop.id === this.subject?.drop.id && subject?.surface === this.subject?.surface;
     this.subject = subject;
-    if (key === this.subjectKey) return;
-    this.subjectKey = key;
+    if (key !== this.subjectKey) this.changeSubject(key, sameDrop);
+    this.review.sync({
+      drop: subject?.reviewable
+        ? { id: subject.drop.id, sha256: subject.drop.artifact.sha256 }
+        : undefined,
+      scope: getResourceWorkspaceKey() ?? '',
+      active: this.active,
+      inspecting: this.inspecting,
+      queued: new Set(this.notes.flatMap(({ finding }) => finding ?? [])),
+    });
+  }
+
+  private changeSubject(key: string, sameDrop: boolean): void {
+    const id = this.subject?.drop.id;
     const scope = getResourceWorkspaceKey();
-    this.storageKey = subject && scope ? dropNotesStorageKey(scope, subject.drop.id) : '';
-    this.notes = this.storageKey ? loadDropNotes(getBrowserLocalStorage(), this.storageKey) : [];
-    this.history = [];
-    this.targetKey = '';
-    this.active = false;
-    this.composer = null;
+    this.subjectKey = key;
+    this.draft.open(id && scope ? dropNotesStorageKey(scope, id) : '', sameDrop);
     this.trigger = null;
     this.gesture.reset();
     this.error = '';
+    if (sameDrop) return;
+    this.targetKey = '';
+    this.active = false;
+    this.shape = 'pin';
+    this.composer = null;
     this.activeId = '';
   }
 
@@ -185,7 +210,7 @@ export class DropAnnotationsController implements ReactiveController {
   get currentNotes(): Array<{ note: DropNote; number: number }> {
     return this.notes
       .map((note, index) => ({ note, number: index + 1 }))
-      .filter(({ note }) => !isStaleNote(note, this.version));
+      .filter(({ note }) => !isStaleDropNote(note, this.version));
   }
 
   toggle(): void {
@@ -196,13 +221,14 @@ export class DropAnnotationsController implements ReactiveController {
     this.host.requestUpdate();
   }
 
-  setShape(shape: 'pin' | 'box'): void {
+  setShape(shape: DropNoteShape): void {
     this.shape = shape;
+    this.gesture.reset();
     this.host.requestUpdate();
   }
 
   begin(anchor: DropNoteAnchor): void {
-    this.composer = { anchor, text: '' };
+    this.composer = { anchor, text: '', sha256: this.version };
     this.trigger = null;
     this.trayOpen = true;
     this.error = '';
@@ -210,10 +236,19 @@ export class DropAnnotationsController implements ReactiveController {
     void this.focus('[data-dn="composer"]');
   }
 
+  /** An element or text clicked in the static copy. An open new note moves there with its text. */
+  private pick(dom: DropDomTarget): void {
+    if (!this.inspecting || this.composer?.editingId) return;
+    if (!this.composer) return this.begin({ dom });
+    this.composer = { ...this.composer, anchor: { dom }, sha256: this.version };
+    this.host.requestUpdate();
+    void this.focus('[data-dn="composer"]');
+  }
+
   edit(id: string): void {
     const note = this.notes.find((entry) => entry.id === id);
     if (!note) return;
-    this.composer = { anchor: note, text: note.text, editingId: id };
+    this.composer = { anchor: note, text: note.text, sha256: note.sha256, editingId: id };
     this.trayOpen = true;
     this.host.requestUpdate();
     void this.focus('[data-dn="composer"]');
@@ -230,7 +265,7 @@ export class DropAnnotationsController implements ReactiveController {
     const subject = this.subject;
     if (!composer || !subject || !text.trim()) return;
     const editing = composer.editingId;
-    this.commit(
+    this.draft.commit(
       editing
         ? this.notes.map((note) => (note.id === editing ? { ...note, text: text.trim() } : note))
         : [
@@ -239,10 +274,10 @@ export class DropAnnotationsController implements ReactiveController {
               ...composer.anchor,
               id: crypto.randomUUID(),
               dropKey: subject.drop.slug ?? subject.drop.id,
-              targetKind: subject.surface,
+              targetKind: composer.anchor.dom ? 'html' : subject.surface,
               text: text.trim(),
               createdAt: new Date().toISOString(),
-              sha256: this.version,
+              sha256: composer.sha256,
             },
           ],
     );
@@ -252,29 +287,63 @@ export class DropAnnotationsController implements ReactiveController {
   }
 
   remove(id: string): void {
-    this.commit(this.notes.filter((note) => note.id !== id));
+    this.draft.commit(this.notes.filter((note) => note.id !== id));
     if (this.composer?.editingId === id) this.composer = null;
     this.host.requestUpdate();
   }
 
-  get canUndo(): boolean {
-    return this.history.length > 0;
-  }
-
-  undo(): void {
-    const previous = this.history.pop();
-    if (!previous) return;
-    this.notes = previous;
-    this.dropOrphanEditor();
-    this.persist();
+  /** Puts the selected layout findings in the draft as notes to edit; nothing is sent. */
+  queueSelected(): void {
+    const { subject } = this;
+    const entries = this.review.takeSelected();
+    if (!subject || entries.length === 0) return;
+    const dropKey = subject.drop.slug ?? subject.drop.id;
+    this.draft.commit([...this.notes, ...notesFromFindings(dropKey, entries)]);
+    this.trayOpen = true;
     this.host.requestUpdate();
   }
 
-  /** Scrolls to a note's block, or highlights its pin. */
+  /** Shows a finding in the static copy, held at the width it was measured at. */
+  revealFinding({ finding }: DropLayoutEntry): void {
+    this.active = true;
+    this.setShape('inspect');
+    this.review.reveal(finding.target, { width: finding.width });
+  }
+
+  /** Moves a note from an earlier version to its one verified match in this version. */
+  reattach(): void {
+    const found = this.review.reattach;
+    if (!found) return;
+    this.review.reattach = undefined;
+    this.draft.reattach(found.noteId, found.target, this.version);
+    this.host.requestUpdate();
+  }
+
+  get notes(): DropNote[] {
+    return this.draft.notes;
+  }
+
+  get canUndo(): boolean {
+    return this.draft.canUndo;
+  }
+
+  undo(): void {
+    if (!this.draft.undo()) return;
+    this.dropOrphanEditor();
+    this.host.requestUpdate();
+  }
+
+  /** Scrolls to a note's block or element, or highlights its pin. */
   jumpTo(id: string): void {
     this.activeId = id;
     const note = this.notes.find((entry) => entry.id === id);
-    if (note?.blockIndex !== undefined && !isStaleNote(note, this.version)) {
+    if (note?.dom && this.subject?.reviewable) {
+      this.active = true;
+      this.setShape('inspect');
+      const staleNote = isStaleDropNote(note, this.version) ? id : undefined;
+      this.review.reveal(note.dom, { staleNote });
+    }
+    if (note?.blockIndex !== undefined && !isStaleDropNote(note, this.version)) {
       const block = this.host.renderRoot.querySelector('.md-doc-rendered:not([hidden])')?.children[
         note.blockIndex
       ];
@@ -313,61 +382,28 @@ export class DropAnnotationsController implements ReactiveController {
    * across drops), so sending the same review again cannot deliver it twice.
    */
   async send(): Promise<void> {
-    const target = this.target;
-    const key = this.subjectKey;
-    const storageKey = this.storageKey;
-    if (!key || this.sending || this.composer || this.notes.length === 0) return;
+    const { target, notes, message, sendNotes, subjectKey: key, draft } = this;
+    const { storageKey } = draft;
+    if (!key || this.sending || this.composer || notes.length === 0) return;
     if (!target) {
       this.error = 'Choose a Farmslot Chat session to send to.';
-      this.host.requestUpdate();
-      return;
+      return this.host.requestUpdate();
     }
-    const message = this.message;
-    const attemptKey = storageKey || key;
-    const fingerprint = `${target.key}\n${message}`;
-    const prior = unconfirmedSends.get(attemptKey);
-    const commandId = prior?.fingerprint === fingerprint ? prior.commandId : crypto.randomUUID();
-    unconfirmedSends.set(attemptKey, { commandId, fingerprint });
-    const sent = new Map(this.notes.map((note) => [note.id, note.text]));
-    const shown = () => this.subjectKey === key;
+    const sent = new Map(notes.map((note) => [note.id, note.text]));
+    const findings = new Set(notes.flatMap(({ finding }) => finding ?? []));
+    const record = this.review.recordKey;
     this.sending = true;
     this.error = '';
     this.host.requestUpdate();
-    try {
-      const delivery = dropNotesDelivery(
-        await this.sendNotes(dropNotesSendParams(target, commandId, message)),
-      );
-      if (delivery !== 'unconfirmed') unconfirmedSends.delete(attemptKey);
-      if (delivery !== 'delivered') {
-        if (shown())
-          this.error =
-            delivery === 'refused'
-              ? 'Not delivered: the session refused the message. Your notes are kept.'
-              : 'Not confirmed yet. Your notes are kept; sending again will not duplicate it.';
-        return;
-      }
-      if (shown()) {
-        this.commit(notesLeftAfterSend(this.notes, sent));
-        this.history = [];
-      } else {
-        // Another drop opened meanwhile; the sent notes still leave the draft they came from.
-        const storage = getBrowserLocalStorage();
-        if (storage && storageKey)
-          this.write(
-            storage,
-            storageKey,
-            notesLeftAfterSend(loadDropNotes(storage, storageKey), sent),
-          );
-      }
+    const failure = await deliverDropNotes(sendNotes, storageKey || key, target, message);
+    this.sending = false;
+    const shown = this.subjectKey === key;
+    if (failure === undefined) {
+      this.draft.settle(storageKey, sent, shown);
+      this.review.markSent(record, findings);
       this.flash(`Sent ${sent.size} ${sent.size === 1 ? 'note' : 'notes'} to ${target.label}`);
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
-      if (shown())
-        this.error = `Not confirmed: ${reason}. Your notes are kept; sending again will not duplicate it.`;
-    } finally {
-      this.sending = false;
-      this.host.requestUpdate();
-    }
+    } else if (shown) this.error = failure;
+    this.host.requestUpdate();
   }
 
   /** Offers a note on the block under the pointer, beside its left edge. */
@@ -400,6 +436,7 @@ export class DropAnnotationsController implements ReactiveController {
 
   pointerDown(event: PointerEvent): void {
     if (!this.active || this.composer) return;
+    if (this.shape === 'inspect') return;
     if (this.gesture.start(event, this.shape)) this.host.requestUpdate();
   }
 
@@ -425,27 +462,6 @@ export class DropAnnotationsController implements ReactiveController {
     else this.toggle();
   };
 
-  private commit(notes: DropNote[]): void {
-    this.history = [...this.history.slice(1 - HISTORY_MAX), this.notes];
-    this.notes = notes;
-    this.persist();
-  }
-
-  private persist(): void {
-    const storage = getBrowserLocalStorage();
-    if (this.storageKey && storage) this.write(storage, this.storageKey, this.notes);
-  }
-
-  private write(storage: BrowserStorageLike, key: string, notes: readonly DropNote[]): void {
-    try {
-      saveDropNotes(storage, key, notes);
-    } catch (error) {
-      // The notes stay in this view, so only their saving failed; the reader is told.
-      const reason = error instanceof Error ? error.message : String(error);
-      this.error = `Notes are not saved in this browser: ${reason}`;
-    }
-  }
-
   /** Touch handles and keyboard selection move the selection without a mouseup. */
   private readonly onSelectionChange = (): void => {
     const wrapper = this.active && this.host.renderRoot.querySelector('.dn-md');
@@ -454,9 +470,8 @@ export class DropAnnotationsController implements ReactiveController {
 
   /** Another tab changed this drop's draft: show it, so neither tab overwrites the other. */
   private readonly onStorage = (event: StorageEvent): void => {
-    if (!this.storageKey || event.key !== this.storageKey) return;
-    this.notes = loadDropNotes(getBrowserLocalStorage(), this.storageKey);
-    this.history = [];
+    if (!this.draft.storageKey || event.key !== this.draft.storageKey) return;
+    this.draft.reload();
     this.dropOrphanEditor();
     this.host.requestUpdate();
   };

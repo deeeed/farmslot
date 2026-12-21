@@ -1,0 +1,154 @@
+// The static copy of an HTML drop that a review frame shows: the author's markup and styles, with
+// everything that runs, loads a document, submits or navigates taken out. The response policy
+// (`dropReviewCsp`) and the frame's sandbox forbid the same things again.
+import { setImmediate } from 'node:timers/promises';
+
+import { Parser } from 'htmlparser2';
+
+/** Removed with their content. An inert placeholder keeps `:nth-child` and sibling rules true. */
+const REMOVED = new Set(
+  (
+    'script noscript iframe frame frameset object embed applet portal fencedframe noembed ' +
+    'noframes base meta link animate animatecolor animatemotion animatetransform set discard'
+  ).split(' '),
+);
+/** Raw-text elements the browser reads differently from the parser; shown as preformatted text. */
+const PREFORMATTED = new Set(['xmp', 'plaintext', 'listing']);
+const VOID = new Set(
+  'area base br col embed hr img input keygen link meta param source track wbr'.split(' '),
+);
+const META_NAMES = new Set(['viewport', 'color-scheme', 'theme-color']);
+
+const REMOVED_ATTRIBUTES = new Set(
+  (
+    'srcdoc action formaction formmethod formtarget formenctype target ping download autofocus ' +
+    'autoplay nonce integrity manifest http-equiv shadowrootmode background'
+  ).split(' '),
+);
+const LINKS = new Set(['a', 'area']);
+const HREFS = new Set(['href', 'xlink:href']);
+const SOURCES = new Set(['src', 'srcset', 'imagesrcset', 'poster', 'data', 'lowsrc', 'dynsrc']);
+
+const TAG_NAME = /^[a-z][^\s<>/"'=\0]*$/u;
+const ATTRIBUTE_NAME = /^[^\s<>/"'=\0]+$/u;
+const DATA_IMAGE = /^\s*data:image\//iu;
+const PLAIN_DOCTYPE = /^!doctype\s+html[\w\s"'/:.+-]*$/iu;
+
+const PLACEHOLDER = '<template></template>';
+const CHUNK = 64 * 1024;
+
+function escapeText(text: string): string {
+  return text
+    .replaceAll('\0', '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;');
+}
+
+const escapeAttribute = (value: string) => escapeText(value).replaceAll('"', '&quot;');
+
+/** A CSS escape for `<` wherever it could open a tag, also for an SVG `<style>`, read as markup. */
+const inertCss = (css: string) => css.replaceAll('\0', '').replace(/<(?=[a-z/!?])/giu, '\\3c ');
+
+/** The value to keep, or undefined to leave the attribute out. */
+function staticAttribute(tag: string, name: string, value: string): string | undefined {
+  if (name.startsWith('on') || REMOVED_ATTRIBUTES.has(name) || !ATTRIBUTE_NAME.test(name))
+    return undefined;
+  if (HREFS.has(name)) {
+    if (value.trim().startsWith('#')) return value.trim();
+    // A link keeps its look (`a:link`) but goes nowhere.
+    if (LINKS.has(tag)) return '#';
+    return DATA_IMAGE.test(value) ? value : undefined;
+  }
+  if (SOURCES.has(name)) return DATA_IMAGE.test(value) ? value : undefined;
+  return value;
+}
+
+function openTag(tag: string, attributes: Record<string, string>): string {
+  let out = `<${tag}`;
+  for (const [name, value] of Object.entries(attributes)) {
+    const kept = staticAttribute(tag, name, value);
+    if (kept !== undefined) out += ` ${name}="${escapeAttribute(kept)}"`;
+  }
+  return `${out}>`;
+}
+
+/** `meta` that only describes the page, and a stylesheet the drop carries inline. */
+function keptVoid(tag: string, attributes: Record<string, string>): string | undefined {
+  if (tag === 'meta') {
+    const name = attributes.name?.trim().toLowerCase() ?? '';
+    if ('http-equiv' in attributes || !META_NAMES.has(name)) return undefined;
+    return `<meta name="${name}" content="${escapeAttribute(attributes.content ?? '')}">`;
+  }
+  if (tag !== 'link' || attributes.rel?.trim().toLowerCase() !== 'stylesheet') return undefined;
+  const href = attributes.href?.trim() ?? '';
+  if (!/^data:text\/css[;,]/iu.test(href)) return undefined;
+  const media = attributes.media ? ` media="${escapeAttribute(attributes.media)}"` : '';
+  return `<link rel="stylesheet" href="${escapeAttribute(href)}"${media}>`;
+}
+
+/** Rebuilds markup from parser events, so nothing of the source is copied through unread. */
+class StaticCopy {
+  doctype = '';
+  private readonly out: string[] = [];
+  private started = false;
+  private removed = 0;
+  private css: string | undefined;
+
+  get html(): string {
+    return this.out.join('');
+  }
+
+  readonly handler = {
+    onprocessinginstruction: (name: string, data: string): void => {
+      if (name !== '!doctype' || this.started) return;
+      this.started = true;
+      this.doctype = PLAIN_DOCTYPE.test(data) ? `<${data}>` : '';
+    },
+    onopentag: (tag: string, attributes: Record<string, string>): void => {
+      this.started = true;
+      if (this.removed > 0 || REMOVED.has(tag) || !TAG_NAME.test(tag)) {
+        if (this.removed === 0) this.out.push(keptVoid(tag, attributes) ?? PLACEHOLDER);
+        this.removed += 1;
+        return;
+      }
+      this.out.push(openTag(PREFORMATTED.has(tag) ? 'pre' : tag, attributes));
+      if (tag === 'style') this.css = '';
+    },
+    ontext: (text: string): void => {
+      if (this.removed > 0) return;
+      this.started ||= text.trim() !== '';
+      if (this.css !== undefined) this.css += text;
+      else this.out.push(escapeText(text));
+    },
+    onclosetag: (tag: string): void => {
+      if (this.removed > 0) {
+        this.removed -= 1;
+        return;
+      }
+      if (this.css !== undefined) {
+        this.out.push(inertCss(this.css));
+        this.css = undefined;
+      }
+      if (!VOID.has(tag)) this.out.push(`</${PREFORMATTED.has(tag) ? 'pre' : tag}>`);
+    },
+  };
+}
+
+export interface StaticReviewHtml {
+  /** The author's doctype, or empty: a page without one keeps its quirks layout. */
+  doctype: string;
+  html: string;
+}
+
+export async function staticReviewHtml(source: string): Promise<StaticReviewHtml> {
+  const copy = new StaticCopy();
+  const parser = new Parser(copy.handler, { decodeEntities: true });
+  // A drop can be 5 MB; yield between chunks so parsing cannot hold up gateway requests.
+  for (let offset = 0; offset < source.length; offset += CHUNK) {
+    parser.write(source.slice(offset, offset + CHUNK));
+    if (offset + CHUNK < source.length) await setImmediate();
+  }
+  parser.end();
+  return { doctype: copy.doctype, html: copy.html };
+}
