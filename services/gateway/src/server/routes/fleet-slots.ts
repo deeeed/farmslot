@@ -2,6 +2,7 @@
 
 import {
   Events,
+  type FleetHealthRefreshParams,
   type FleetPrSummaryParams,
   type FleetRefreshSlotsCancelParams,
   type FleetRefreshSlotsParams,
@@ -36,6 +37,7 @@ import { slotCleanup } from '../../fleet/slot-cleanup.js';
 import { fleetStatusIds, fleetStatusVersions } from '../../fleet/slot-entities.js';
 import { slotEntityBase } from '../../fleet/state.js';
 import { fleetWorktreesPrune } from '../../fleet/worktree-prune.js';
+import { fleetHealthGet, fleetHealthRefresh } from '../../health/fleet-health.js';
 import {
   fleetRefresh,
   fleetStatus,
@@ -97,6 +99,8 @@ export const fleetSlotsRoutes: DomainRouteTable = {
     );
   },
   [Methods.FLEET_REFRESH]: () => fleetRefresh(),
+  [Methods.FLEET_HEALTH_GET]: () => fleetHealthGet(),
+  [Methods.FLEET_HEALTH_REFRESH]: (p) => fleetHealthRefresh(p as FleetHealthRefreshParams),
   [Methods.FLEET_REFRESH_SLOTS]: (p, { emit }) =>
     fleetRefreshSlots(p as FleetRefreshSlotsParams, emit),
   [Methods.FLEET_REFRESH_SLOTS_CANCEL]: (p) =>

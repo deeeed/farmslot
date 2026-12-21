@@ -607,7 +607,7 @@
     "services/gateway/src/runtime/screen-session.ts": 746,
     "services/gateway/src/runtime/session-usage.ts": 644,
     "services/gateway/src/security/auth.ts": 599,
-    "services/gateway/src/security/authorization-classification.generated.ts": 504,
+    "services/gateway/src/security/authorization-classification.generated.ts": 506,
     "services/gateway/src/server.ts": 1441,
     "services/gateway/src/sources/authority.ts": 873,
     "services/gateway/src/sources/runtime.ts": 878,

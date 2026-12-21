@@ -36,6 +36,7 @@ import {
   checkGatewayProviderAuth,
   type ProviderAuthPreflightResult,
 } from '../llm/auth-preflight.js';
+import type { GatewayUpdateClientInterest } from '../resources/gateway-update-observation.js';
 import { getReviewConfig } from '../review/templates.js';
 import type { RunBundleSpoolStatus } from '../run-completion/retained-artifacts.js';
 import type { GatewayAuthRuntime } from '../security/auth.js';
@@ -54,7 +55,7 @@ export const DOCTOR_HOST_CONCURRENCY = 4;
 type GatewayDoctorRunner = () => Promise<GatewayDoctorSection>;
 
 const SECTION_RUNNERS: Record<GatewayDoctorSectionId, GatewayDoctorRunner> = {
-  gateway: gatewaySection,
+  gateway: () => gatewaySection(),
   workspace: workspaceSection,
   readiness: () => readinessSection(),
   capture: captureHelperSection,
@@ -62,6 +63,16 @@ const SECTION_RUNNERS: Record<GatewayDoctorSectionId, GatewayDoctorRunner> = {
   simulator: simulatorSection,
   android: () => androidSection({ runCommand: runDoctorCommand }),
   'node-parity': () => nodeParitySection(),
+};
+
+/**
+ * The sections the fleet health monitor reads on its own schedule. Nobody is looking at them, so
+ * the gateway section must not count as a viewer: that would keep `git fetch` running forever.
+ */
+export const monitoredDoctorSections = {
+  gateway: () => gatewaySection({ legacyInterest: false }),
+  capture: captureHelperSection,
+  workspace: workspaceSection,
 };
 
 export async function gatewayDoctor(
@@ -140,10 +151,12 @@ async function loadGatewayProviderAuthResult(): Promise<ProviderAuthPreflightRes
   return checkGatewayProviderAuth({ reviewConfigs });
 }
 
-async function gatewaySection(): Promise<GatewayDoctorSection> {
+async function gatewaySection(
+  interest?: GatewayUpdateClientInterest,
+): Promise<GatewayDoctorSection> {
   const checks: GatewayDoctorCheck[] = [];
   const [status, providerAuth] = await Promise.all([
-    gatewayStatus(),
+    gatewayStatus(undefined, interest),
     loadGatewayProviderAuthResult(),
   ]);
   checks.push({
@@ -494,10 +507,21 @@ export function runBundleSpoolCheck(spool: RunBundleSpoolStatus): GatewayDoctorC
   };
 }
 
-async function captureHelperSection(): Promise<GatewayDoctorSection> {
+let captureCheck: Promise<GatewayDoctorSection> | undefined;
+
+/** One capture-helper doctor at a time: two would fight over the host's one capture slot. */
+function captureHelperSection(): Promise<GatewayDoctorSection> {
+  captureCheck ??= checkCaptureHelper().finally(() => (captureCheck = undefined));
+  return captureCheck;
+}
+
+async function checkCaptureHelper(): Promise<GatewayDoctorSection> {
   const helper = captureHelperPath();
   const command = await runDoctorCommand(helper, ['doctor', '--json']);
-  const ok = command.ok && captureDoctorPassed(command.stdout);
+  const failed = captureDoctorFailures(command.stdout);
+  const ok = command.ok && failed?.length === 0;
+  // Another capture holds the host's one capture slot: the helper works, it is in use.
+  const busy = !!failed?.length && failed.every(({ code }) => code === 'capture_busy');
   return {
     id: 'capture',
     label: 'Evidence capture',
@@ -505,13 +529,18 @@ async function captureHelperSection(): Promise<GatewayDoctorSection> {
       {
         id: 'capture-helper',
         label: 'capture-helper',
-        ok,
+        ok: ok || busy,
+        ...(busy ? { warn: true } : {}),
         detail: ok
           ? `${helper} doctor passed`
-          : command.stderr || command.stdout || 'capture-helper doctor failed',
-        hint: ok
-          ? undefined
-          : 'Install the external capture-helper package and run `capture-helper doctor --open-permissions`.',
+          : failed?.map(({ message, code }) => message ?? code ?? 'failed check').join('; ') ||
+            command.stderr ||
+            command.stdout ||
+            'capture-helper doctor failed',
+        hint:
+          ok || busy
+            ? undefined
+            : 'Install the external capture-helper package and run `capture-helper doctor --open-permissions`.',
       },
     ],
   };
@@ -607,13 +636,16 @@ export async function runDoctorCommand(
   }
 }
 
-function captureDoctorPassed(stdout: string): boolean {
-  if (!stdout.trim()) return false;
+/** The required checks that failed, or undefined when stdout is no doctor report. */
+function captureDoctorFailures(stdout: string) {
+  if (!stdout.trim()) return undefined;
   try {
-    const parsed = JSON.parse(stdout) as { checks?: Array<{ ok?: boolean; required?: boolean }> };
-    return (parsed.checks ?? []).every((check) => check.ok || check.required === false);
+    const parsed = JSON.parse(stdout) as {
+      checks?: Array<{ code?: string; message?: string; ok?: boolean; required?: boolean }>;
+    };
+    return (parsed.checks ?? []).filter((check) => !check.ok && check.required !== false);
   } catch {
     // Older or broken capture-helper builds can print non-JSON; treat that as a failed doctor check.
-    return false;
+    return undefined;
   }
 }

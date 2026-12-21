@@ -454,6 +454,8 @@
       "surface": "rpc-only",
       "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."
     },
+    "fleet.health.get": { "surface": "rpc-only", "note": "Cached fleet health snapshot." },
+    "fleet.health.refresh": { "surface": "rpc-only", "note": "On-demand fleet health check." },
     "fleet.prSummary": {
       "surface": "rpc-only",
       "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."

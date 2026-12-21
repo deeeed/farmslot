@@ -5,6 +5,7 @@ import { InlineSearchInput } from '../../components/InlineSearchInput';
 import { LivePulseDot } from '../../components/ui/LivePulseDot';
 import { ScalePressable } from '../../components/ui/ScalePressable';
 import { colors, fonts, radii, spacing, tabularNums } from '../../lib/theme';
+import { FleetHealthPill } from '../fleet-health/FleetHealthPill';
 
 import type { FleetCountsSummary, FleetStatusFilter } from './fleet-filter-model';
 
@@ -55,6 +56,7 @@ export function FleetSummaryControls({
             ? ` · ${counts.issues} issue${counts.issues === 1 ? '' : 's'}`
             : ' · 0 issues'}
         </Text>
+        <FleetHealthPill />
       </View>
 
       <InlineSearchInput

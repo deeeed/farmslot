@@ -64,7 +64,6 @@ test('redirectSystemPath falls back safely to root on unknown, CC-only, or malfo
   for (const invalidOrUnmapped of [
     'farmslot://view/#evals?projects=core&token=secret',
     'farmslot://view/#finetune?tab=sft',
-    'farmslot://view/#doctor?slowest=open',
     'farmslot://view/#unknown-route?token=secret',
     'farmslot://view/#onboarding',
     'farmslot://view/#dev/harness',

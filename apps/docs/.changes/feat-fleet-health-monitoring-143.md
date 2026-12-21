@@ -1,0 +1,1 @@
+- Document the `fleet.health.*` gateway methods and event.

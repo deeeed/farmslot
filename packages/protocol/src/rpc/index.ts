@@ -16,6 +16,7 @@ export * from './drain.js';
 export * from './eval.js';
 export * from './file-transfer.js';
 export * from './fleet.js';
+export * from './fleet-health.js';
 export * from './fs.js';
 export * from './gateway.js';
 export * from './git.js';

@@ -20,6 +20,7 @@ import { connectedNodeFreshness, refreshNodeFreshness } from '../../fleet/node-f
 import { markMachineOnline } from '../../fleet/node-health.js';
 import { isNodeSocketStopping } from '../../fleet/node-rpc.js';
 import { gatewayBuild, gatewayPeerVersions } from '../../fleet/peer-versions.js';
+import { noteFleetNodeConnected } from '../../health/fleet-health.js';
 import { nativeConversations } from '../../resources/native-conversations.js';
 import { nativeObservations } from '../../resources/native-observations.js';
 import { rememberNativeExecutionNode } from '../../runners/native/execution-nodes.js';
@@ -175,6 +176,7 @@ function completeNodeRegistration(
     },
     seq: nextEventSeq(),
   });
+  noteFleetNodeConnected(machine);
   schedulePostConnectSubscriptions(machine, state, broadcast, nextEventSeq);
   return {
     registered: true,

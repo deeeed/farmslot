@@ -226,6 +226,8 @@ CI fails when a registry method is missing from the matrix or this file is stale
 | --------------------------- | ------------- | ---------------- | --- | ---------------------------------------------------------------------------------------------- |
 | `fleet.status`              | typed-command | `farmslot fleet` | yes |                                                                                                |
 | `fleet.refresh`             | typed-command | `farmslot fleet` |     |                                                                                                |
+| `fleet.health.get`          | rpc-only      |                  |     | Cached fleet health snapshot.                                                                  |
+| `fleet.health.refresh`      | rpc-only      |                  |     | On-demand fleet health check.                                                                  |
 | `fleet.refreshSlots`        | rpc-only      |                  |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted. |
 | `fleet.refreshSlots.cancel` | rpc-only      |                  |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted. |
 | `fleet.prSummary`           | rpc-only      |                  |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted. |

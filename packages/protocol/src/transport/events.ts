@@ -43,6 +43,7 @@ export const Events = {
   RESOURCE_CHANGED: 'resource.changed',
   // Fleet state changes
   FLEET_UPDATED: 'fleet.updated',
+  FLEET_HEALTH_UPDATED: 'fleet.health.updated',
   SLOT_CHANGED: 'slot.changed',
   // Script execution streaming
   SCRIPT_OUTPUT: 'script.output',
@@ -75,7 +76,6 @@ export const Events = {
   DECISION_RESOLVED: 'decision.resolved',
   DECISION_UPDATED: 'decision.updated',
 
-  // Monitor
   MONITOR_VIOLATION: 'monitor.violation',
 
   // Nodes (per-machine daemon)

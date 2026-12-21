@@ -59,8 +59,10 @@ export function describeBuild(build: NodeBuildProvenance, now = Date.now()): str
   return [sha, age && `${age} ago`].filter(Boolean).join(' · ');
 }
 
-export function nodeDeployCommand(machine: string): string {
-  return `bash scripts/deploy-node.sh ${machine}`;
+/** Names the farm home the node reports, when known: the script's default is one instance only. */
+export function nodeDeployCommand(machine: string, home?: string): string {
+  const command = `bash scripts/deploy-node.sh ${machine}`;
+  return home ? `${command} --home '${home.replaceAll("'", `'\\''`)}'` : command;
 }
 
 const VERSION_FIELDS = [

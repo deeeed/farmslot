@@ -60,6 +60,11 @@ import {
 import { stopSlotEntityExpiries } from './fleet/slot-entities.js';
 import { acceptNodeStorageEvent } from './fleet/slot-storage.js';
 import { loadFleetStatus, onStateChange } from './fleet/state.js';
+import {
+  noteFleetNodeDisconnected,
+  startFleetHealthMonitor,
+  stopFleetHealthMonitor,
+} from './health/fleet-health.js';
 import { forgetGitHubAccountsClientInterest } from './integrations/github-accounts.js';
 import {
   observedFleetStatus,
@@ -128,7 +133,6 @@ import {
 } from './runtime/screen-session.js';
 import { INPUT_SEQUENCE_INSTANCE } from './runtime/terminal-input-sequence.js';
 import { unsubscribeAll } from './runtime/tmux-stream.js';
-// Method handlers
 import {
   authenticateGatewayClient,
   GatewayAuthError,
@@ -478,6 +482,7 @@ export function createWebSocketServer(
         invalidateTaskProgressForMachine(disconnectedMachine);
         invalidateReviewProgressForMachine(disconnectedMachine);
         markMachineOffline(disconnectedMachine);
+        noteFleetNodeDisconnected(disconnectedMachine);
         cleanupAgentScreenSessions(disconnectedMachine);
         clearMachineResourceStatus(disconnectedMachine).catch((err) => {
           console.warn(
@@ -549,9 +554,7 @@ export function createWebSocketServer(
         unsubscribe();
       }
       state.workerSessionHistoryHandlers.clear();
-      // Cleanup metro watchers for this client
       metroUnsubscribeAll(state.id);
-      // Cleanup screen subscriptions for this client
       for (const [key, handler] of state.screenHandlers) {
         const resourceId = key.slice(key.indexOf(':') + 1);
         streamUnsubscribe(state.ws, key, handler, resourceId === 'auto' ? undefined : resourceId);
@@ -626,6 +629,7 @@ export function initServerGlobals(): void {
   startScreenRelaunchWatcher();
 
   startLocalNativeHost();
+  startFleetHealthMonitor(broadcastEvent);
   // Init thumbnail cache (demand-driven — only polls when clients subscribe)
   initThumbnailCache(broadcastEvent);
   resourceRevisions.setPublisher((payload) => {
@@ -671,6 +675,7 @@ export function initServerGlobals(): void {
 }
 
 export function disposeServerResourceObservations(): void {
+  stopFleetHealthMonitor();
   stopLocalNativeHostKeeper();
   nativeObservations.dispose();
   workspaceObservations.dispose();
