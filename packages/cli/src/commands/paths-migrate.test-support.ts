@@ -18,11 +18,15 @@ export async function put(file: string, value: unknown): Promise<void> {
 }
 export async function fixture(t: TestContext) {
   const started = performance.now();
-  t.after(() =>
-    assert.ok(performance.now() - started < 5000, 'new migration test must stay under 5 s'),
-  );
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'farm-migrate-')));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  // One hook, cleanup first: a failed duration check must never leak the fixture directory.
+  t.after(async () => {
+    try {
+      await rm(root, { recursive: true, force: true });
+    } finally {
+      assert.ok(performance.now() - started < 5000, 'new migration test must stay under 5 s');
+    }
+  });
   const home = path.join(root, 'home');
   const checkout = path.join(root, 'checkout');
   const runs = path.join(checkout, '.runs');
