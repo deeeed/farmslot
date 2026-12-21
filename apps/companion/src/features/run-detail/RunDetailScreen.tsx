@@ -105,6 +105,7 @@ import { RunCostCard } from './components/RunCostCard';
 import { RunDetailHeaderCard } from './components/RunDetailHeaderCard';
 import { RunDetailModals } from './components/RunDetailModals';
 import { RunDetailSkeleton } from './components/RunDetailSkeleton';
+import { RunEvalProvenanceCard } from './components/RunEvalProvenanceCard';
 import { RunPosturePanel } from './components/RunPosturePanel';
 import { RunResultsCard } from './components/RunResultsCard';
 import { runDetailStyles as styles } from './styles/run-detail.styles';
@@ -810,6 +811,7 @@ export default function RunDetailScreen() {
           </Text>
         ) : null}
         <RunCostCard run={run} />
+        <RunEvalProvenanceCard run={run} />
 
         {reviewStatus ? (
           <Text accessibilityLiveRegion="polite" style={baseStyles.textSecondary}>

@@ -1,5 +1,7 @@
 import { html, nothing } from 'lit';
 
+import { shortFamilyId } from '@farmslot/protocol';
+
 interface Option<T extends string> {
   label: string;
   value: T;
@@ -144,7 +146,6 @@ export interface RunListFilterBarContext<Status extends string, Lane extends str
   clearFamilyFilter: () => void;
   clearFilters: () => void;
   startCleanup: () => void | Promise<void>;
-  shortId: (id: string) => string;
 }
 
 function renderPills<T extends string>(
@@ -190,7 +191,7 @@ export function renderRunListFilterBar<Status extends string, Lane extends strin
         : nothing}
       ${ctx.familyFilter
         ? html`<button class="pill active" @click=${ctx.clearFamilyFilter}>
-            Family ${ctx.shortId(ctx.familyFilter)} ×
+            Family ${shortFamilyId(ctx.familyFilter)} ×
           </button>`
         : nothing}
       ${ctx.hasFilters

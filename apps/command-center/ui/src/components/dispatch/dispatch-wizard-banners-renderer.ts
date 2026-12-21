@@ -5,6 +5,7 @@ import {
   type ProfileFitSuggestion,
   resolveRunSlotId,
   type RunListRow,
+  shortFamilyId,
 } from '@farmslot/protocol';
 
 import '../runs/run-pipeline-mini.js';
@@ -264,7 +265,7 @@ export function renderActiveComparisonBanner(ctx: ActiveComparisonBannerRenderCo
   const baselineSelected = Boolean(ctx.parentRunId || ctx.comparisonLane);
   const targetLabel =
     ctx.baselineLabel ||
-    (ctx.parentRunId ? `run ${ctx.parentRunId.slice(0, 8)}` : ctx.familyId.slice(0, 8));
+    (ctx.parentRunId ? `run ${ctx.parentRunId.slice(0, 8)}` : shortFamilyId(ctx.familyId));
   return html`
     <div class="comparison-active-banner" data-testid="dispatch-comparison-banner">
       <div class="comparison-active-head">
@@ -308,7 +309,7 @@ export function renderActiveComparisonBanner(ctx: ActiveComparisonBannerRenderCo
             <div class="comparison-mode-meta">
               ${ctx.familyId
                 ? html`<span
-                    ><span class="cm-label">family</span> ${ctx.familyId.slice(0, 8)}</span
+                    ><span class="cm-label">family</span> ${shortFamilyId(ctx.familyId)}</span
                   >`
                 : nothing}
               ${ctx.parentRunId

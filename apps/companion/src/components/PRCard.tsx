@@ -1,7 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { type PRRecommendation, type PRStatus, sourceObservationAge } from '@farmslot/protocol';
+import {
+  type PRRecommendation,
+  type PRStatus,
+  shortFamilyId,
+  sourceObservationAge,
+} from '@farmslot/protocol';
 
 import { baseStyles, colors, fonts, radii, spacing } from '../lib/theme';
 
@@ -208,7 +213,7 @@ function PRCardActionsBar({
       {hasFamily ? (
         <PRAction
           label="Family"
-          value={shortId(pr.familyId ?? '')}
+          value={shortFamilyId(pr.familyId)}
           onPress={() => onAction('family', pr)}
         />
       ) : null}

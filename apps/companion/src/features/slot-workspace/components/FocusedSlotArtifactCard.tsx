@@ -1,11 +1,12 @@
 import { ScrollView, Text, View } from 'react-native';
 
+import { shortFamilyId } from '@farmslot/protocol';
+
 import { diffArtifactCandidate } from '../../../lib/diff';
 import {
   artifactFilterParamForArtifactPath,
   recipeWorkspaceScopeLabel,
 } from '../../../lib/workspace-navigation';
-import { shortId } from '../../workspace-shared/format';
 import { slotWorkspaceStyles as styles } from '../styles/slot-workspace.styles';
 
 import { WorkspaceAction } from './SlotWorkspacePrimitives';
@@ -82,7 +83,7 @@ export function FocusedSlotArtifactCard({
         <WorkspaceAction label="Run detail" value="open" onPress={onOpenRun} />
         <WorkspaceAction
           label="Family"
-          value={shortId(familyId)}
+          value={shortFamilyId(familyId)}
           onPress={onOpenFamily}
           disabled={!familyId}
         />

@@ -2,6 +2,7 @@ import {
   type QuickAskConfig,
   type QuickAskContext,
   resolveQuickAsksForContext,
+  shortFamilyId,
 } from '@farmslot/protocol';
 
 import type { GlobalFilters } from '../../state.js';
@@ -156,7 +157,7 @@ function resolveRouteIdentity(
 
     case 'family': {
       const familyId = input.familyParam?.trim() || '';
-      const label = familyId ? `Family ${shortId(familyId)}` : 'Run Family';
+      const label = familyId ? `Family ${shortFamilyId(familyId)}` : 'Run Family';
       return {
         badgeLabel: label,
         screenSummary: familyId ? `Run family ${familyId}` : 'Run family observability',

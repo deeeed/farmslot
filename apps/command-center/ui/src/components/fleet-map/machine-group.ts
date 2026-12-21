@@ -13,6 +13,7 @@ import {
   type ProviderRunnerAccountStatus,
   type RunGetResult,
   type RunListRow,
+  shortFamilyId,
   type SlotStatus,
   type TaskProgressResult,
   type TaskProgressSummary,
@@ -1068,7 +1069,7 @@ ${deployHint}"
           <span
             class="run-panel-flow"
             style="background:${colors.bgCard}22; color:${colors.textMuted}"
-            >family:${run.familyId.slice(0, 8)}</span
+            >family:${shortFamilyId(run.familyId)}</span
           >
           ${run.parentRunId
             ? html`<span

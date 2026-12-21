@@ -66,6 +66,7 @@ export * from './runs/ci-decision-context.js';
 export * from './runs/credential-redaction.js';
 export * from './runs/decision-resolution.js';
 export * from './runs/decision-type-label.js';
+export * from './runs/eval-run-provenance.js';
 export * from './runs/eval-runs.js';
 export * from './runs/evidence-summary.js';
 export * from './runs/family-iteration-ledger.js';

@@ -13,6 +13,7 @@ import {
   type RunListResult,
   type RunListRow,
   type RunStep,
+  shortFamilyId,
   sortRunsForFamilyView,
   sourceObservationAge,
   viewTextField,
@@ -29,6 +30,7 @@ import { openMediaLightbox } from '../shared/media-lightbox.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 import { runArtifactUrl } from '../workspace/workspace-artifacts.js';
 
+import { semanticColor } from './family-observability-display-model.js';
 import { runCompareStyles } from './run-compare-styles.js';
 import {
   formatDuration,
@@ -42,19 +44,6 @@ import {
 
 const RAW_PREVIEW_LIMIT = 1800;
 const ARTIFACT_PREVIEW_LIMIT = 8;
-
-function gradeColor(semantic: string): string {
-  switch (semantic) {
-    case 'good':
-      return colors.statusOk;
-    case 'ok':
-      return colors.statusWarn;
-    case 'bad':
-      return colors.statusFail;
-    default:
-      return colors.textMuted;
-  }
-}
 
 @customElement('run-compare')
 export class RunCompare extends LitElement {
@@ -444,7 +433,7 @@ export class RunCompare extends LitElement {
           <span class="meta-label">ID</span>
           <span class="meta-value">${run.id.slice(0, 8)}</span>
           <span class="meta-label">Family</span>
-          <span class="meta-value">${run.familyId.slice(0, 8)}</span>
+          <span class="meta-value">${shortFamilyId(run.familyId)}</span>
           <span class="meta-label">Family root</span>
           <span class="meta-value">${run.familyRootTicketOrPr ?? '-'}</span>
           <span class="meta-label">Project</span>
@@ -469,9 +458,9 @@ export class RunCompare extends LitElement {
               ? html`
                   <span
                     class="grade-inline"
-                    style="background:${gradeColor(
+                    style="background:${semanticColor(
                       run.humanGrade.recipe_semantic,
-                    )}22; color:${gradeColor(run.humanGrade.recipe_semantic)}"
+                    )}22; color:${semanticColor(run.humanGrade.recipe_semantic)}"
                     >${run.humanGrade.recipe_semantic}</span
                   >
                 `

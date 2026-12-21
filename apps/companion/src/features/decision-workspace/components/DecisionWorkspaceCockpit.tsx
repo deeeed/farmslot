@@ -5,6 +5,7 @@ import { ScrollView, Text, View } from 'react-native';
 import {
   type CIDecisionCheckView,
   type Run,
+  shortFamilyId,
   type TaskProgressStructured,
 } from '@farmslot/protocol';
 import { taskProgressPercent } from '@farmslot/review-dispatch';
@@ -385,7 +386,7 @@ export const DecisionWorkspaceCockpit = React.memo(function DecisionWorkspaceCoc
         />
         <DecisionCockpitTile
           label="Family"
-          value={presentation.familyId ? shortId(presentation.familyId) : '-'}
+          value={shortFamilyId(presentation.familyId)}
           onPress={() =>
             router.push(
               buildDecisionFamilyHref({

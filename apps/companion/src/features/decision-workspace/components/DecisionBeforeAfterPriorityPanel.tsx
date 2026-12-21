@@ -1,9 +1,10 @@
 import React from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 
+import { shortFamilyId } from '@farmslot/protocol';
+
 import { BeforeAfterPreview } from '../../../components/BeforeAfterPreview';
 import { type VisualArtifactPair } from '../../../lib/artifact-url';
-import { shortId } from '../decision-workspace-model';
 import { decisionWorkspaceStyles as styles } from '../styles/decision-workspace.styles';
 
 import { DecisionCockpitTile } from './DecisionCockpitPrimitives';
@@ -103,7 +104,7 @@ export const DecisionBeforeAfterPriorityPanel = React.memo(
           <DecisionCockpitTile label="Run" value="detail" onPress={onOpenRun} />
           <DecisionCockpitTile
             label="Family"
-            value={familyId ? shortId(familyId) : '-'}
+            value={familyId ? shortFamilyId(familyId) : '-'}
             onPress={onOpenFamily}
             disabled={!familyId}
           />

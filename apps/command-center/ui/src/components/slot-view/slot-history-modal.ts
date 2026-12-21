@@ -4,6 +4,7 @@ import { customElement, property, state } from 'lit/decorators.js';
 import {
   canActivateRunOnSlot,
   Methods,
+  shortFamilyId,
   type SlotRunHistoryEntry,
   type SlotRunHistoryResult,
   sourceObservationAge,
@@ -14,6 +15,7 @@ import '../shared/slot-prepare-popover.js';
 
 import { getResourceWorkspaceKey } from '../../resource-cache.js';
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
+import { shortId } from '../../utils/short-id.js';
 import { formatCreatedAt, formatDuration, routeForRun, runStatusColor } from '../runs/run-utils.js';
 import { CopyFeedbackTimer } from '../shared/copy-feedback-model.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
@@ -474,10 +476,6 @@ export class SlotHistoryModal extends LitElement {
     if (!ok) throw new Error("document.execCommand('copy') returned false");
   }
 
-  private _short(id: string): string {
-    return id.slice(0, 8);
-  }
-
   private _renderCopyField(label: string, key: string, value: string | null | undefined) {
     return html`
       <div class="shm-field">
@@ -533,7 +531,7 @@ export class SlotHistoryModal extends LitElement {
       } else {
         groups.set(familyId, {
           familyId,
-          familyRootTicketOrPr: run.ticketOrPr || familyId.slice(0, 8),
+          familyRootTicketOrPr: run.ticketOrPr || shortFamilyId(familyId),
           runs: [run],
           freshest: run.createdAt,
           rootSeen: isRoot,
@@ -569,7 +567,7 @@ export class SlotHistoryModal extends LitElement {
           aria-controls=${`slot-history-detail-${run.runId}`}
         >
           <span class="shm-cell shm-compact-cell shm-id"
-            >${this._short(run.runId)}${run.currentForSlot
+            >${shortId(run.runId)}${run.currentForSlot
               ? html`<span class="shm-current">CURRENT</span>`
               : nothing}</span
           >
@@ -736,7 +734,7 @@ export class SlotHistoryModal extends LitElement {
                               <header class="shm-family-header">
                                 <span class="shm-family-title">${group.familyRootTicketOrPr}</span>
                                 <span class="shm-family-meta"
-                                  >family ${group.familyId.slice(0, 8)} · ${group.runs.length}
+                                  >family ${shortFamilyId(group.familyId)} · ${group.runs.length}
                                   run${group.runs.length === 1 ? '' : 's'}</span
                                 >
                               </header>

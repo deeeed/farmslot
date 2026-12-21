@@ -14,7 +14,6 @@ import {
   formatRunPositionLabel,
   formatRunsScopeSummary,
   selectRecentFamilyShortcuts,
-  shortFamilyId,
 } from './runs-list-model';
 
 function makeRun(id: string, overrides: Partial<RunListRow> = {}): RunListRow {
@@ -58,11 +57,6 @@ function makeGroup(overrides: Partial<RunFamilyGroup> = {}): RunFamilyGroup {
     ...overrides,
   };
 }
-
-test('shortFamilyId truncates IDs longer than 8 characters without ellipsis', () => {
-  assert.equal(shortFamilyId('12345678'), '12345678');
-  assert.equal(shortFamilyId('1234567890abcdef'), '12345678');
-});
 
 test('familyRetrospectiveLabel prefers pending count over recorded count', () => {
   assert.equal(familyRetrospectiveLabel(makeGroup()), null);

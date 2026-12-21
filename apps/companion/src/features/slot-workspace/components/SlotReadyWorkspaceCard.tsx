@@ -1,6 +1,6 @@
 import { ScrollView, Text, View } from 'react-native';
 
-import type { SlotRunHistoryEntry } from '@farmslot/protocol';
+import { shortFamilyId, type SlotRunHistoryEntry } from '@farmslot/protocol';
 
 import { BeforeAfterPreview } from '../../../components/BeforeAfterPreview';
 import {
@@ -190,7 +190,7 @@ function ReadyWorkspaceLatestContextActions({
         <>
           <WorkspaceAction
             label="Latest family"
-            value={shortId(entry.familyId)}
+            value={shortFamilyId(entry.familyId)}
             onPress={() =>
               router.push({
                 pathname: '/family/[familyId]',

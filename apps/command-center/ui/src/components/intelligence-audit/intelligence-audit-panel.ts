@@ -6,17 +6,15 @@ import {
   type IntelligenceActionsSummary,
   Methods,
   type MonitorViolation,
+  shortFamilyId,
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 
 import { gateway } from '../../gateway-client.js';
 import { type AppState, getState, subscribe } from '../../state.js';
 import { colors, fonts, spacing } from '../../styles/theme-tokens.js';
+import { shortId } from '../../utils/short-id.js';
 import { readStored } from '../shared/read-current.js';
-
-function shortId(id: string | undefined): string {
-  return id ? id.slice(0, 8) : '-';
-}
 
 function formatDate(value: string | undefined): string {
   if (!value) return '-';
@@ -450,7 +448,7 @@ export class IntelligenceAuditPanel extends LitElement {
           </div>
           <div>
             <span class="field-label">Project / family</span>${record.project ?? '-'} /
-            ${shortId(record.familyId)}
+            ${shortFamilyId(record.familyId)}
           </div>
           <div>
             <span class="field-label">Decision input timestamp</span>${formatDate(record.timestamp)}

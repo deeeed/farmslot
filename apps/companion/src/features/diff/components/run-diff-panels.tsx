@@ -1,7 +1,7 @@
 import { useRouter } from 'expo-router';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 
-import { type RecipeRunArtifactGroup, type Run } from '@farmslot/protocol';
+import { type RecipeRunArtifactGroup, type Run, shortFamilyId } from '@farmslot/protocol';
 
 import {
   artifactsForRecipeRun,
@@ -246,7 +246,7 @@ export function DiffWorkspaceCockpit({
         />
         <DiffCockpitTile
           label="Family"
-          value={shortId(run?.familyId)}
+          value={shortFamilyId(run?.familyId)}
           onPress={openFamily}
           disabled={!run?.familyId}
         />

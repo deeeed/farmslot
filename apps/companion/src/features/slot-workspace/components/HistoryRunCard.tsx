@@ -1,10 +1,12 @@
 import { ScrollView, Text, View } from 'react-native';
 
+import { shortFamilyId } from '@farmslot/protocol';
+
 import { BeforeAfterPreview } from '../../../components/BeforeAfterPreview';
 import { RunTitle } from '../../../components/RunTitle';
 import type { ArtifactHttpHeaders } from '../../../lib/artifact-url';
 import { baseStyles, colors } from '../../../lib/theme';
-import { formatDuration, relativeTime, shortId } from '../../workspace-shared/format';
+import { formatDuration, relativeTime } from '../../workspace-shared/format';
 import {
   type HistoryRecipeEvidenceSummary,
   type HistoryRunVisualEvidenceSummary,
@@ -129,7 +131,11 @@ function HistoryRunActionRail({
         onPress={onOpenDiff}
         disabled={diffValue === '-'}
       />
-      <WorkspaceAction label="Family" value={shortId(entry.familyId)} onPress={onOpenFamily} />
+      <WorkspaceAction
+        label="Family"
+        value={shortFamilyId(entry.familyId)}
+        onPress={onOpenFamily}
+      />
       <WorkspaceAction
         label="Retros"
         value={entry.familyId ? 'family' : '-'}
