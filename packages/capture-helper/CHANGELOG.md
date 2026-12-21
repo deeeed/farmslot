@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## 2.0.1 - 2026-12-21
+
+- Recording snapshots and timing sidecars are staged beside their destination and renamed. Foundation's atomic write staged them in `/var/folders`, so a sandboxed caller that may write only its own directory got `NSCocoaErrorDomain Code=513` saving `frame.png`.
+- When the host capture lock can only be opened for reading, as in a blind Farmslot trial's sandbox, `capture-helper` still takes the lock on a read-only descriptor. It writes no holder marker then.
+
 ## 2.0.0 - 2026-12-20
 
 - Add `stream --framed --protocol-version 2`: a `hello` capability line, JSON stdin commands (`add`, `reconfigure`, `idr`, `remove`, `quit`) with generation checks, and an 18-byte frame header carrying capture/geometry generations, capture PTS and discontinuity/geometry-trusted flags. v1 streams are unchanged.
