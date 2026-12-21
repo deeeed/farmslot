@@ -26,8 +26,10 @@ interface CoverageOptions {
   machine?: string[];
 }
 
-/** A cases file holds the RPC's `cases` array, bare or under a `cases` key. */
-export function readCoverageCases(file: string): EvalCoverageCase[] {
+/** A cases file holds the RPC's `cases` array, or an object with it and its shared defaults. */
+export function readCoverageCases(
+  file: string,
+): Pick<EvalCoveragePreflightParams, 'cases' | 'platform' | 'machines'> {
   let parsed: unknown;
   try {
     parsed = JSON.parse(readFileSync(file, 'utf8'));
@@ -37,24 +39,29 @@ export function readCoverageCases(file: string): EvalCoverageCase[] {
       { cause: error },
     );
   }
-  const cases =
-    typeof parsed === 'object' && parsed !== null && 'cases' in parsed ? parsed.cases : parsed;
-  if (!Array.isArray(cases))
+  const split = (
+    Array.isArray(parsed) ? { cases: parsed } : parsed
+  ) as EvalCoveragePreflightParams | null;
+  if (!Array.isArray(split?.cases))
     throw new Error(`${file} must hold an array of cases, or an object with a cases array`);
-  return cases as EvalCoverageCase[];
+  const { cases, platform, machines } = split;
+  return { cases, platform, machines };
 }
 
 export function coverageParams(options: CoverageOptions): EvalCoveragePreflightParams {
-  const cases = [
-    ...(options.cases ? readCoverageCases(options.cases) : []),
+  const split = options.cases ? readCoverageCases(options.cases) : undefined;
+  const platform = options.platform ?? split?.platform;
+  const machines = options.machine?.length ? options.machine : split?.machines;
+  const cases: EvalCoverageCase[] = [
+    ...(split?.cases ?? []),
     ...(options.base ?? []).map((baseSha) => ({ baseSha })),
   ];
   if (!cases.length) throw new Error('Name the commits to check with --base or --cases');
   return {
     project: options.project,
     cases,
-    ...(options.platform ? { platform: options.platform } : {}),
-    ...(options.machine?.length ? { machines: options.machine } : {}),
+    ...(platform !== undefined ? { platform } : {}),
+    ...(machines !== undefined ? { machines } : {}),
   };
 }
 
@@ -121,7 +128,10 @@ export function registerEvalCommand(program: Command): void {
     )
     .requiredOption('--project <name>', 'Project the cases belong to')
     .option('--base <sha...>', 'Full base commit id; repeatable')
-    .option('--cases <file>', 'JSON array of { id?, baseSha, platform?, machines? }')
+    .option(
+      '--cases <file>',
+      'JSON array of { id?, baseSha, platform?, machines? }, or { cases, platform?, machines? }',
+    )
     .option('--platform <name>', 'Slot platform for cases that name none (default: all)')
     .option('--machine <name...>', 'Host for cases that name none; repeatable (default: all)')
     .action(async (options: CoverageOptions, cmd: Command) => {

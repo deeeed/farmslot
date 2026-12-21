@@ -213,7 +213,8 @@ eval split first, in one read-only call that starts no run and builds nothing:
 farmslot eval coverage --project example --platform ios --cases holdout.json
 ```
 
-`holdout.json` is an array of `{ id?, baseSha, platform?, machines? }`; `--base <sha>`
+`holdout.json` is an array of `{ id?, baseSha, platform?, machines? }`, or an object with
+that array as `cases` and shared `platform` and `machines` defaults; `--base <sha>`
 checks single commits. The command exits 1 unless every case is covered, so run it
 before sealing a split. `missingBuilds` groups the uncovered cases by native
 fingerprint: one build per row unblocks them.
@@ -269,6 +270,11 @@ up to two more slots on that host, since one checkout may lack the commit.
 - `eval.trial.start` refuses before it creates the run when no host covers the base, or
   when a slot it could land on is on a host known to lack the build. Limit `slotId` or
   `allowedSlots` to the covered hosts the error names.
+
+A queued cell whose hosts could not answer stays queued, lets other rows dispatch and is
+checked again after five minutes. A cell with a known missing build is cancelled. A case
+with no enabled slot, or no full base commit, is refused as unverified. Slots reserved by
+`slot_selection.physical_devices: on-request` count only when pinned.
 
 The guards look only at platforms whose pinned profile installs a prebuilt artifact. A
 trial whose `prepareProfile` has `pinned_kind: "source"`, a proof trial, and a project

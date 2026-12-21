@@ -24,8 +24,14 @@ const bases = process.env.FARMSLOT_COVERAGE_BASE_SHAS.split(' ');
 appendFileSync(path.join(cache, '..', 'hook-calls.jsonl'), JSON.stringify({ cwd: process.cwd(), machine: process.env.FARMSLOT_MACHINE, bases }) + '\\n');
 const override = path.join(cache, 'hook.json');
 if (existsSync(override)) {
-  const { exitCode, stdout = '', stderr = '' } = JSON.parse(readFileSync(override, 'utf8'));
-  process.stdout.write(stdout); process.stderr.write(stderr); process.exit(exitCode);
+  const { exitCode, stdout = '', stderr = '', delayMs = 0 } = JSON.parse(readFileSync(override, 'utf8'));
+  if (delayMs) {
+    process.on('SIGTERM', () => {});
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delayMs);
+  }
+  if (exitCode !== undefined) {
+    process.stdout.write(stdout); process.stderr.write(stderr); process.exit(exitCode);
+  }
 }
 const builds = readdirSync(cache).filter((run) => existsSync(path.join(cache, run, 'App.app')))
   .map((run) => JSON.parse(readFileSync(path.join(cache, run, 'metadata.json'), 'utf8')));
@@ -53,10 +59,10 @@ export interface CoverageFarm {
   git(cwd: string, ...args: string[]): string;
   addBuild(machine: string, runId: string, revision: string): void;
   removeBuild(machine: string, runId: string): void;
-  /** Replaces the hook's behavior on one host until cleared. */
+  /** Delays the hook on one host, or with an exit code replaces its answer, until cleared. */
   overrideHook(
     machine: string,
-    result?: { exitCode: number; stdout?: string; stderr?: string },
+    result?: { exitCode?: number; stdout?: string; stderr?: string; delayMs?: number },
   ): void;
   hookCalls(): { cwd: string; machine: string; bases: string[] }[];
   setSlots(rows?: Record<string, Record<string, unknown>>): void;
@@ -94,8 +100,9 @@ export function createCoverageFarm(): CoverageFarm {
         runway: { phases: ['git', 'preflight'], pinned_kind: 'runway' },
         full: { phases: ['git', 'preflight'], pinned_kind: 'source' },
       },
-      pinned_profiles: { ios: ['runway', 'full'] },
+      pinned_profiles: { ios: ['runway', 'full'], android: ['runway'] },
     },
+    slot_selection: { physical_devices: 'on-request' },
   });
 
   const origin = path.join(root, 'origin');

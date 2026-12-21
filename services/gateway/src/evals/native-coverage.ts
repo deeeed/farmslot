@@ -137,6 +137,7 @@ async function askSlot(
   slot: SlotStatus,
   bases: string[],
   timeout: number,
+  signal: AbortSignal,
 ): Promise<{ reports: Map<string, BuildCoverage> } | { failure: string }> {
   try {
     const vars = await loadSlotVars(slot.slot);
@@ -152,12 +153,37 @@ async function askSlot(
     const result = await execOnSlot(
       vars,
       withProjectMachineEnv(command, vars, projectJson, project),
-      { timeout, selectNodeSupport: false },
+      { timeout, signal, selectNodeSupport: false },
     );
     return parseCoverageReport(result);
   } catch (error) {
     // An unreachable host is a result of this check, reported as `unverified`, never as covered.
     return { failure: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/**
+ * One deadline for the whole question: slot config, history and bundle delivery each wait outside
+ * the command's own timeout. The abort stops the command and its retries.
+ */
+async function askSlotWithin(
+  project: ProjectVars,
+  slot: SlotStatus,
+  bases: string[],
+  budgetMs: number,
+): ReturnType<typeof askSlot> {
+  const stop = new AbortController();
+  let timer: NodeJS.Timeout | undefined;
+  const expired = new Promise<{ failure: string }>((resolve) => {
+    timer = setTimeout(() => {
+      resolve({ failure: `slot ${slot.slot} did not answer in time` });
+      stop.abort();
+    }, budgetMs);
+  });
+  try {
+    return await Promise.race([askSlot(project, slot, bases, budgetMs, stop.signal), expired]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -178,7 +204,7 @@ async function probeHost(
   for (const slot of slots.slice(0, MAX_SLOTS_PER_HOST)) {
     const remaining = deadline - Date.now();
     if (!open.length || remaining <= 0) break;
-    const answer = await askSlot(project, slot, open, remaining);
+    const answer = await askSlotWithin(project, slot, open, remaining);
     for (const base of open) {
       const report: BuildCoverage =
         'failure' in answer

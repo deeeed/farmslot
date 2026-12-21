@@ -216,6 +216,8 @@ export async function admitBlindTrial(input: {
   proof: EvalProofInput | undefined;
   evalRoot: string;
   baseSha: string;
+  /** A queued start's own pin, null for none; a direct start pins `params.slotId`. */
+  requestedSlotId?: string | null;
 }): Promise<{ blind: EvalBlindTrial; problem: string }> {
   const { params, evalCase, referencePackage, proof } = input;
   const policy = trialExecutionPolicy(params, evalCase, proof);
@@ -246,7 +248,8 @@ export async function admitBlindTrial(input: {
     baseSha: input.baseSha,
     taskProfile: evalCase.taskProfile,
     prepareProfile: params.prepareProfile?.trim() || undefined,
-    slotId: params.slotId,
+    slotId:
+      input.requestedSlotId === undefined ? params.slotId : (input.requestedSlotId ?? undefined),
     allowedSlots: params.allowedSlots,
     nativeCoverage: params.nativeCoverage,
   });

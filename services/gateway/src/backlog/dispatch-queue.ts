@@ -1938,6 +1938,9 @@ function liveQueuedItem(itemId: string): QueueRecord | null {
 /** Backoff for claim-loss / retry loops so a slow uncontested path cannot spin. */
 let dispatchRetryBackoffMs = 0;
 const pendingDispatchRetries = new Set<() => void>();
+/** Eval cells whose hosts could not say whether they hold the native build. */
+const coverageHolds = new Set<string>();
+const COVERAGE_RETRY_MS = 5 * 60_000;
 const DISPATCH_RETRY_BACKOFF_MIN_MS = 250;
 const DISPATCH_RETRY_BACKOFF_MAX_MS = 30_000;
 
@@ -1976,6 +1979,36 @@ function scheduleDispatchRetry(reason: string): void {
     cancel = () => clearTimeout(retry);
   }
   pendingDispatchRetries.add(cancel);
+}
+
+/** Revert to queued on failure when we still own the claim and no Run exists. */
+function requeueFailedDispatch(item: QueueRecord, claim: QueueClaim, err: unknown): void {
+  const message = err instanceof Error ? err.message : String(err);
+  if (releaseQueueClaim(claim, { quiet: true })) {
+    item.waitingReason = message;
+    schedulePersist('auto-dispatch-failure');
+    broadcastQueue();
+    if (err instanceof GatewayMethodError && err.code === 'NATIVE_COVERAGE_UNVERIFIED')
+      holdForCoverage(item.id);
+  }
+  console.error(`[dispatch-queue] auto-dispatch failed for ${item.id.slice(0, 8)}: ${message}`);
+}
+
+/** A host that cannot answer may stay that way: ask again later and let other rows go first. */
+function holdForCoverage(itemId: string): void {
+  coverageHolds.add(itemId);
+  const timer = setTimeout(() => {
+    pendingDispatchRetries.delete(cancel);
+    coverageHolds.delete(itemId);
+    scheduleDispatchRetry('native-coverage-hold');
+  }, COVERAGE_RETRY_MS);
+  timer.unref();
+  const cancel = () => {
+    clearTimeout(timer);
+    coverageHolds.delete(itemId);
+  };
+  pendingDispatchRetries.add(cancel);
+  scheduleDispatchRetry('native-coverage-unverified');
 }
 
 function stopIfClaimLost(claim: QueueClaim, phase: string): boolean {
@@ -2127,7 +2160,8 @@ async function tryDispatchNextOnce(readDefault = reviewDefaultTransportReader())
 
   for (const pendingItem of pending) {
     const item = liveQueuedItem(pendingItem.id);
-    if (!item || isQueueCapHeld(item, queue, { schedulePersist, broadcastQueue })) continue;
+    if (!item || coverageHolds.has(item.id)) continue;
+    if (isQueueCapHeld(item, queue, { schedulePersist, broadcastQueue })) continue;
     if (isRestoreQueueItem(item)) {
       const outcome = await tryProcessRestoreQueueItem(item, fleet.slots);
       if (outcome === 'handled') return;
@@ -2382,15 +2416,7 @@ async function tryDispatchNextOnce(readDefault = reviewDefaultTransportReader())
           return;
         }
       }
-      // Revert to queued on failure when we still own the claim and no Run exists.
-      if (releaseQueueClaim(claim, { quiet: true })) {
-        item.waitingReason = err instanceof Error ? err.message : String(err);
-        schedulePersist('auto-dispatch-failure');
-        broadcastQueue();
-      }
-      console.error(
-        `[dispatch-queue] auto-dispatch failed for ${item.id.slice(0, 8)}: ${(err as Error).message}`,
-      );
+      requeueFailedDispatch(item, claim, err);
     }
 
     // Only dispatch one at a time per cycle

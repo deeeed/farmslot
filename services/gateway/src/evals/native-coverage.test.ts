@@ -10,6 +10,7 @@ import {
   type EvalCoveragePreflightResult,
   type EvalExperimentCreateParams,
   type EvalExperimentCreateResult,
+  type EvalTrialStartParams,
   type EvalTrialStartResult,
   Methods,
 } from '@farmslot/protocol';
@@ -23,8 +24,12 @@ const { commits } = farm;
 const { routeRunMethod } = await import('../server/run-route.js');
 const { loadFleetStatus } = await import('../fleet/state.js');
 const { createRun, deleteRun, getAllRuns, updateRun } = await import('../runs/store.js');
+const { evalTrialStart } = await import('../methods/eval.js');
+const { loadProjectVars } = await import('../core/index.js');
+const { dispatchableProjectSlots, nativeCoverageOn } = await import('./native-coverage.js');
 const { parseCoverageReport } = await import('./native-coverage-report.js');
-const { writeResultPackageManifest } = await import('./package-store.js');
+const { readEvalExperimentManifest, writeEvalExperimentManifest, writeResultPackageManifest } =
+  await import('./package-store.js');
 const { makeEvalResultPackage } = await import('../run-engine/test-fixtures.js');
 
 after(() => farm.dispose());
@@ -141,6 +146,23 @@ test('a host that cannot answer is unverified, not missing and not covered', asy
   assert.match(result.cases[1].hosts[0].detail ?? '', /no enabled slot of this project on alfa/u);
   assert.equal(result.covered, false);
   assert.deepEqual(result.missingBuilds, []);
+});
+
+test('a host that outlives its budget is unverified as soon as the budget ends', async () => {
+  // The hook ignores the stop signal, so only the overall deadline can end the wait.
+  farm.overrideHook('alpha', { delayMs: 3_000 });
+  const project = await loadProjectVars(COVERAGE_PROJECT);
+  const slots = await dispatchableProjectSlots(COVERAGE_PROJECT);
+  const startedAt = Date.now();
+  const result = await nativeCoverageOn(
+    project,
+    slots,
+    { project: COVERAGE_PROJECT, machines: ['alpha'], cases: [{ baseSha: commits.nativeV1 }] },
+    400,
+  );
+  assert.ok(Date.now() - startedAt < 1_500);
+  assert.equal(result.cases[0].status, 'unverified');
+  assert.match(result.cases[0].hosts[0].detail ?? '', /did not answer in time/u);
 });
 
 test('a commit one checkout never fetched is looked up in the next slot of the host', async () => {
@@ -287,6 +309,37 @@ test('eval.experiment.create refuses to freeze an uncovered base unless told to 
   );
 });
 
+test('eval.experiment.create refuses when nothing could be asked', async () => {
+  const off = { enabled: false };
+  await setSlots({ 'alpha-1': off, 'alpha-2': off, 'beta-1': off });
+  await assert.rejects(createCase(commits.nativeV1, { datasetItemId: 'no-slots' }), {
+    code: 'NATIVE_COVERAGE_UNVERIFIED',
+    message: /no enabled slot of this project/u,
+  });
+  await setSlots();
+  await assert.rejects(
+    createCase(commits.nativeV1, {
+      datasetItemId: 'no-base',
+      source: { kind: 'git-ref', ref: 'main', repository: 'owner/repo' },
+    }),
+    { code: 'NATIVE_COVERAGE_UNVERIFIED', message: /names no full base commit/u },
+  );
+});
+
+test('a create that waited for hosts keeps the experiment another create froze meanwhile', async () => {
+  const item = { datasetItemId: 'raced' };
+  farm.overrideHook('alpha', { delayMs: 800 });
+  const slow = createCase(commits.nativeV1, item);
+  const quick = await createCase(commits.nativeV1, { ...item, nativeCoverage: 'skip' });
+  await writeEvalExperimentManifest(quick.experimentManifestPath, {
+    ...quick.experimentManifest,
+    missingData: ['written-meanwhile'],
+  });
+  await slow;
+  const kept = await readEvalExperimentManifest(quick.experimentManifestPath);
+  assert.deepEqual(kept.missingData, ['written-meanwhile']);
+});
+
 test('eval.trial.start refuses hosts without the build before any run exists', async (t) => {
   const packageDir = path.join(farm.root, 'source/artifacts/result-packages');
   mkdirSync(packageDir, { recursive: true });
@@ -321,15 +374,15 @@ test('eval.trial.start refuses hosts without the build before any run exists', a
       nativeCoverage: 'skip',
     });
   };
+  const trial = (created: EvalExperimentCreateResult): EvalTrialStartParams => ({
+    project: COVERAGE_PROJECT,
+    experimentManifestPath: created.experimentManifestPath,
+    axes: { runner: { name: 'claude' }, model: { name: 'opus' } },
+    runner: 'claude',
+    model: 'opus',
+  });
   const start = (created: EvalExperimentCreateResult, extra: Record<string, unknown> = {}) =>
-    call<EvalTrialStartResult>(Methods.EVAL_TRIAL_START, {
-      project: COVERAGE_PROJECT,
-      experimentManifestPath: created.experimentManifestPath,
-      axes: { runner: { name: 'claude' }, model: { name: 'opus' } },
-      runner: 'claude',
-      model: 'opus',
-      ...extra,
-    });
+    call<EvalTrialStartResult>(Methods.EVAL_TRIAL_START, { ...trial(created), ...extra });
   t.after(deleteRuns);
 
   const uncovered = await experiment(commits.jsOnV2);
@@ -353,7 +406,25 @@ test('eval.trial.start refuses hosts without the build before any run exists', a
     code: 'NATIVE_BUILD_MISSING',
     userAction: /Limit slotId or allowedSlots to alpha/u,
   });
+  // The queue picked alpha itself; a lost claim could still move the run to beta.
+  await assert.rejects(
+    evalTrialStart(
+      { ...trial(partly), slotId: 'alpha-1', allowedSlots: ['alpha-1', 'beta-1'] },
+      () => {},
+      { requestedSlotId: null },
+    ),
+    { code: 'NATIVE_BUILD_MISSING' },
+  );
   assert.deepEqual(getAllRuns(), [], 'no refused start left a run');
+
+  // Automatic selection never picks a reserved phone, so its missing build refuses nothing.
+  const phone = { platform: 'android', resources: { 'android-device': { adb_serial: 'P1' } } };
+  await setSlots({ 'beta-1': phone });
+  assert.ok((await start(partly, { trialId: 'beside-phone' })).run);
+  await assert.rejects(start(partly, { trialId: 'on-phone', slotId: 'beta-1' }), {
+    code: 'NATIVE_BUILD_MISSING',
+  });
+  await setSlots();
 
   assert.ok((await start(partly, { allowedSlots: ['alpha-1'] })).run);
   farm.hookCalls();

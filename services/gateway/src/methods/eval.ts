@@ -403,6 +403,9 @@ export async function evalExperimentCreate(
     taskProfile: params.taskProfile,
     nativeCoverage: params.nativeCoverage,
   });
+  // Another create may have frozen it, and started trials, while the hosts were asked.
+  if (await fileExists(experimentManifestPath))
+    return reuseExperiment(experimentManifestPath, experimentKey, params);
 
   await mkdir(path.join(evalRoot, 'artifacts', RESULT_PACKAGE_DIR), { recursive: true });
   const contextArtifacts = await writeMergedPrInputs(evalRoot, resolved);
@@ -645,6 +648,8 @@ async function writeCandidateInputs(input: {
 }
 
 type EvalTrialStartOptions = {
+  /** The queued row's own slot pin; `params.slotId` is then only the scheduler's pick. */
+  requestedSlotId?: string | null;
   beforeCreate?: () => void;
   /** Sync stamp immediately after in-memory createRun (before awaitPersist). */
   afterCreateSync?: (run: import('@farmslot/protocol').Run) => void;
@@ -784,6 +789,7 @@ async function startTrial(
     proof,
     evalRoot,
     baseSha: candidateStartRef.requestedRef,
+    requestedSlotId: options.requestedSlotId,
   });
   const candidateDir = path.join(
     evalRoot,

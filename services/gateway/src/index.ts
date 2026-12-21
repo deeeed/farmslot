@@ -655,6 +655,7 @@ async function main(): Promise<void> {
             },
             observedBroadcast,
             {
+              requestedSlotId: item.requestedSlotId ?? null,
               beforeCreate,
               afterCreateSync: (created) => {
                 created.queuedAt = item.createdAt;

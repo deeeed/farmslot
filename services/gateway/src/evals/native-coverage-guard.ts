@@ -3,6 +3,11 @@ import type { EvalCaseCoverage, EvalHostCoverage, EvalTaskProfile } from '@farms
 
 import { loadProjectVars, type RawProjectJson } from '../core/index.js';
 import { GatewayMethodError } from '../core/method-error.js';
+import {
+  physicalDevicePolicyBlocker,
+  projectConfigsFromProjects,
+} from '../dispatch/slot-scoring.js';
+import { loadProjectConfig } from '../fleet/state.js';
 import { resolvePinnedProfile } from '../prepare/pinned-prepare.js';
 
 import { FULL_COMMIT } from './blind-inputs.js';
@@ -16,6 +21,8 @@ import { EVAL_TRIAL_START_VALIDATION_PREFIX } from './trial-validation.js';
 /** Leaves the rest of the 60 s trial-start deadline to admission. */
 const GUARD_BUDGET_MS = 40_000;
 
+type GuardedCoverage = EvalCaseCoverage & { detail?: string };
+
 interface GuardedCase {
   project: string;
   baseSha: string | undefined;
@@ -25,6 +32,7 @@ interface GuardedCase {
 
 export interface GuardedTrial extends GuardedCase {
   prepareProfile?: string;
+  /** The operator's own pin; the queue's pick can still move within `allowedSlots`. */
   slotId?: string;
   allowedSlots?: string[];
 }
@@ -48,21 +56,46 @@ function installsPrebuilt(
   }
 }
 
+/** Slots the trial could be placed on: automatic selection leaves reserved phones alone. */
+async function placeableSlots({ project, slotId, allowedSlots }: GuardedTrial) {
+  const allowed = slotId ? [slotId] : allowedSlots;
+  const config = await loadProjectConfig(project);
+  const policy = {
+    projectConfigs: projectConfigsFromProjects(config ? [config] : []),
+    pinnedSlotSelection: allowed?.length === 1,
+  };
+  return (await dispatchableProjectSlots(project)).filter(
+    (slot) =>
+      (!allowed?.length || allowed.includes(slot.slot)) &&
+      !physicalDevicePolicyBlocker(slot, policy),
+  );
+}
+
+/** No host could be asked; a missing answer is never a pass. */
+const unasked = (baseSha: string, detail: string): GuardedCoverage => ({
+  id: baseSha,
+  baseSha,
+  status: 'unverified',
+  hosts: [],
+  detail,
+});
+
 /** Undefined when the case prepares without a prebuilt artifact, or the project cannot tell. */
-async function guardedCoverage(trial: GuardedTrial): Promise<EvalCaseCoverage | undefined> {
+async function guardedCoverage(trial: GuardedTrial): Promise<GuardedCoverage | undefined> {
   const { project, baseSha } = trial;
   // Proof trials run QA, which pinned prepare excludes.
   if (trial.nativeCoverage === 'skip' || trial.taskProfile === 'proof') return undefined;
-  if (!baseSha || !FULL_COMMIT.test(baseSha)) return undefined;
   const vars = await loadProjectVars(project);
   if (!projectReportsNativeCoverage(vars)) return undefined;
-  const allowed = trial.slotId ? [trial.slotId] : trial.allowedSlots;
-  const slots = (await dispatchableProjectSlots(project)).filter(
-    (slot) =>
-      (!allowed?.length || allowed.includes(slot.slot)) &&
-      installsPrebuilt(vars.projectJson, slot.platform, trial.prepareProfile),
+  const placeable = await placeableSlots(trial);
+  if (!placeable.length)
+    return unasked(baseSha ?? 'unknown', 'no enabled slot of this project can take it');
+  const slots = placeable.filter((slot) =>
+    installsPrebuilt(vars.projectJson, slot.platform, trial.prepareProfile),
   );
   if (!slots.length) return undefined;
+  if (!baseSha || !FULL_COMMIT.test(baseSha))
+    return unasked(baseSha ?? 'unknown', 'the source names no full base commit');
   const result = await nativeCoverageOn(
     vars,
     slots,
@@ -82,13 +115,13 @@ function hostLine(host: EvalHostCoverage): string {
   return `${host.machine} (${host.platform}) ${host.status}${reason ? `: ${reason}` : ''}`;
 }
 
-function refusal(prefix: string, coverage: EvalCaseCoverage, userAction: string) {
+function refusal(prefix: string, coverage: GuardedCoverage, userAction: string) {
   const { hosts, baseSha } = coverage;
   const missing = hosts.some((host) => host.status === 'missing-native-build');
   const uncovered = hosts.filter((host) => host.status !== 'covered').map(hostLine);
   return new GatewayMethodError(
     missing ? 'NATIVE_BUILD_MISSING' : 'NATIVE_COVERAGE_UNVERIFIED',
-    `${prefix} ${missing ? 'no native build for' : 'could not verify a native build for'} base ${baseSha}: ${uncovered.join(' | ')}`,
+    `${prefix} ${missing ? 'no native build for' : 'could not verify a native build for'} base ${baseSha}: ${uncovered.join(' | ') || coverage.detail}`,
     { userAction, details: coverage },
   );
 }

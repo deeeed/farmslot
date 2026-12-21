@@ -23,6 +23,17 @@ test('cases come from a file and from repeated bases, with shared defaults', (t)
       { project: 'app', cases: [listed, { baseSha: other }], machines: ['mini'] },
     );
   }
+  // A saved request keeps its own host and platform limits; flags win.
+  writeFileSync(file, JSON.stringify({ cases: [listed], platform: 'ios', machines: ['beta'] }));
+  assert.deepEqual(coverageParams({ project: 'app', cases: file }), {
+    project: 'app',
+    cases: [listed],
+    platform: 'ios',
+    machines: ['beta'],
+  });
+  assert.deepEqual(coverageParams({ project: 'app', cases: file, machine: ['mini'] }).machines, [
+    'mini',
+  ]);
   writeFileSync(file, '{"cases": 1}');
   assert.throws(() => coverageParams({ project: 'app', cases: file }), /array of cases/u);
   writeFileSync(file, 'nope');
