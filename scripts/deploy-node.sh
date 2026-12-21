@@ -369,19 +369,23 @@ sync_pack_files() {
   fi
 }
 
-# True when the gateway URL the node dials names this host (loopback, its host names or
-# one of its interface addresses): then the local projects/ is the gateway's own pack set.
+# True when the gateway URL the node dials names this host (its host names or interface
+# addresses, or loopback on a local target): then the local projects/ is the gateway's own pack
+# set. Loopback on a remote target names that node's own gateway.
 gateway_is_this_host() {
-  node - "$NODE_GATEWAY_URL" "$(scutil --get LocalHostName 2>/dev/null || true)" <<'GWHOST'
+  node - "$NODE_GATEWAY_URL" "$IS_LOCAL" "$(scutil --get LocalHostName 2>/dev/null || true)" <<'GWHOST'
 const os = require('node:os');
-const [url, localHostName] = process.argv.slice(2);
+const [url, isLocal, localHostName] = process.argv.slice(2);
 let host;
 try { host = new URL(url).hostname.replace(/^\[|\]$/g, '').toLowerCase(); } catch { process.exit(1); }
 const fqdn = os.hostname().toLowerCase();
-const names = new Set(['localhost', fqdn, fqdn.split('.')[0], `${fqdn.split('.')[0]}.local`]);
+const loopback = host === 'localhost' || host === '::1' || host.startsWith('127.');
+if (loopback) process.exit(isLocal === 'true' ? 0 : 1);
+const names = new Set([fqdn, fqdn.split('.')[0], `${fqdn.split('.')[0]}.local`]);
 if (localHostName) names.add(`${localHostName.toLowerCase()}.local`);
-const addresses = Object.values(os.networkInterfaces()).flat().map((entry) => entry.address.toLowerCase());
-process.exit(names.has(host) || host.startsWith('127.') || addresses.includes(host) ? 0 : 1);
+const addresses = Object.values(os.networkInterfaces()).flat()
+  .filter((entry) => !entry.internal).map((entry) => entry.address.toLowerCase());
+process.exit(names.has(host) || addresses.includes(host) ? 0 : 1);
 GWHOST
 }
 
@@ -391,7 +395,7 @@ check_pack_repos() {
   for proj_dir in "$FARMSLOT_PROJECTS_DIR"/*/; do
     [[ -e "$proj_dir.git" ]] || continue
     proj_name=$(basename "$proj_dir")
-    if ! status=$(git -C "$proj_dir" status --porcelain 2>&1); then
+    if ! status=$(git -C "$proj_dir" status --porcelain --untracked-files=all 2>&1); then
       stale+=("$proj_name: git status failed: ${status%%$'\n'*}")
       continue
     fi
@@ -403,10 +407,10 @@ check_pack_repos() {
       echo "[deploy] WARN: pack repo $proj_name has no upstream; cannot check it is current" >&2
       continue
     }
-    GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=10' \
-      git -C "$proj_dir" fetch --quiet "${upstream%%/*}" >/dev/null 2>&1 ||
-      echo "[deploy] WARN: could not fetch $upstream for pack repo $proj_name; checking the last fetched state" >&2
-    if ! behind=$(git -C "$proj_dir" rev-list --count 'HEAD..@{u}' 2>/dev/null); then
+    if ! GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=10' \
+      git -C "$proj_dir" fetch --quiet "${upstream%%/*}" >/dev/null 2>&1; then
+      stale+=("$proj_name: could not fetch $upstream to check it is current")
+    elif ! behind=$(git -C "$proj_dir" rev-list --count 'HEAD..@{u}' 2>/dev/null); then
       stale+=("$proj_name: cannot compare with $upstream")
     elif [[ "$behind" != 0 ]]; then
       stale+=("$proj_name: $behind commit(s) behind $upstream")

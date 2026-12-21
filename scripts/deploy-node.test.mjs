@@ -1670,23 +1670,21 @@ test('deploy-node installs node deps with no npm age gate and stops before the s
   assert.equal(fixture.systemctl().length, restarts);
 });
 
-test('an ordinary deploy leaves projects/ alone when the node dials another host gateway, unless --sync-packs', (t) => {
+test('an ordinary deploy leaves projects/ alone unless the node dials this host or --sync-packs', (t) => {
   const fixture = cliFixture(t);
   fixture.write('projects/example/project.json', '{"name":"example"}\n');
+  const skipped = /skipping projects\/\* sync: ws:\/\/[^ ]+ is not this host's gateway/;
+  const synced = /syncing project configs and hook scripts/;
 
-  const skipped = fixture.deploy({ gatewayIp: '192.0.2.10' });
-  assert.match(
-    skipped,
-    /skipping projects\/\* sync: ws:\/\/192\.0\.2\.10:\d+ is not this host's gateway/,
-  );
-  assert.doesNotMatch(skipped, /syncing project configs/);
-
-  assert.match(
-    fixture.deploy({ gatewayIp: '192.0.2.10', args: ['--sync-packs'] }),
-    /syncing project configs and hook scripts/,
-  );
-  // 127.0.0.1 is this host: the gateway's own pack set syncs as before.
-  assert.match(fixture.deploy(), /syncing project configs and hook scripts/);
+  // Another host's gateway, and loopback on a remote target (that node's own gateway).
+  for (const gatewayIp of ['192.0.2.10', '127.0.0.1']) {
+    const output = fixture.deploy({ gatewayIp });
+    assert.match(output, skipped, gatewayIp);
+    assert.doesNotMatch(output, synced, gatewayIp);
+  }
+  assert.match(fixture.deploy({ gatewayIp: '192.0.2.10', args: ['--sync-packs'] }), synced);
+  // The node dials this host by name: the gateway's own pack set syncs as before.
+  assert.match(fixture.deploy({ gatewayIp: os.hostname() }), synced);
 });
 
 test('a pack sync refuses a dirty or behind-upstream pack repo unless --allow-stale-packs', (t) => {
@@ -1739,6 +1737,25 @@ test('a pack sync refuses a dirty or behind-upstream pack repo unless --allow-st
   fixtureGit(pack, 'pull', '-q', '--ff-only');
   packsOnly();
   assert.equal(fs.readFileSync(synced, 'utf8'), '{"name":"v2"}\n');
+
+  // An untracked hook still counts when the repo hides untracked files from status.
+  fixtureGit(pack, 'config', 'status.showUntrackedFiles', 'no');
+  fixture.write('projects/example/scripts/new-hook.sh', '#!/bin/sh\n', true);
+  assert.throws(
+    () => packsOnly(),
+    (error) => /stale pack repo example: uncommitted changes/.test(error.stderr),
+  );
+  fs.rmSync(path.join(pack, 'scripts'), { recursive: true });
+
+  // An upstream that cannot be fetched cannot prove the pack is current.
+  fixtureGit(pack, 'remote', 'set-url', 'origin', path.join(fixture.root, 'missing-upstream.git'));
+  assert.throws(
+    () => packsOnly(),
+    (error) =>
+      /stale pack repo example: could not fetch origin\/main to check it is current/.test(
+        error.stderr,
+      ),
+  );
 });
 
 for (const mode of ['--packs-only', '--cli-only']) {

@@ -358,9 +358,11 @@ interface CleanTreeDigest {
 
 const cleanTreeDigests = new Map<string, CleanTreeDigest>();
 
-/** Diagnostic: the clean tree digest a later inspection of `canonicalPath` may reuse. */
-export function cachedCleanSkillsTreeDigest(canonicalPath: string): string | undefined {
-  return cleanTreeDigests.get(canonicalPath)?.treeDigest;
+const treeDigestCounts = { cacheHits: 0, fullDigests: 0 };
+
+/** Diagnostic: tree digests served from the clean-digest cache vs. computed from file bytes. */
+export function skillsTreeDigestCounts(): { cacheHits: number; fullDigests: number } {
+  return { ...treeDigestCounts };
 }
 
 /** Symlinks can resolve to bytes outside their own stat; a recent coarse timestamp may be racy. */
@@ -408,14 +410,17 @@ async function computeCheckoutTreeDigest(input: {
     : isCleanAtHead(input.canonicalPath, input.resolvedSha);
   const plan = await planCheckoutTree(input.canonicalPath, budget);
   const cacheable = isCacheableTreeShape(plan) && (await cleanAtHead);
+  budget.checkDeadline();
   const cached = cacheable ? cleanTreeDigests.get(input.canonicalPath) : undefined;
   if (
     cached?.resolvedSha === input.resolvedSha &&
     cached.treeSha === input.treeSha &&
     cached.fingerprint === plan.fingerprint
   ) {
+    treeDigestCounts.cacheHits += 1;
     return { treeDigest: cached.treeDigest };
   }
+  treeDigestCounts.fullDigests += 1;
   const captured: CapturedTreeEntry[] | undefined = input.captureEntries ? [] : undefined;
   const { canonicalPath, resolvedSha, treeSha } = input;
   const treeDigest = await hashPlannedTree({
@@ -426,16 +431,19 @@ async function computeCheckoutTreeDigest(input: {
     budget,
     captured,
   });
-  // Drop any stale entry; re-cache only when no entry changed while its bytes were read.
+  // Drop any stale entry; cache only a digest whose tree kept its fingerprint while it was read.
   cleanTreeDigests.delete(canonicalPath);
   if (cacheable) {
     const recheck = new TreeWalkBudget(maxEntries, budget.remainingMs(), 'tree inspection');
-    if ((await planCheckoutTree(canonicalPath, recheck)).fingerprint === plan.fingerprint) {
-      const fingerprint = plan.fingerprint;
-      cleanTreeDigests.set(canonicalPath, { resolvedSha, treeSha, fingerprint, treeDigest });
-      const [oldest] = cleanTreeDigests.keys();
-      if (cleanTreeDigests.size > DIGEST_CACHE_MAX_PATHS) cleanTreeDigests.delete(oldest);
+    if ((await planCheckoutTree(canonicalPath, recheck)).fingerprint !== plan.fingerprint) {
+      throw new Error(
+        `Skills override tree ${canonicalPath} changed while it was hashed; refusing fail-closed.`,
+      );
     }
+    const fingerprint = plan.fingerprint;
+    cleanTreeDigests.set(canonicalPath, { resolvedSha, treeSha, fingerprint, treeDigest });
+    const [oldest] = cleanTreeDigests.keys();
+    if (cleanTreeDigests.size > DIGEST_CACHE_MAX_PATHS) cleanTreeDigests.delete(oldest);
   }
   return { treeDigest, ...(captured ? { captured } : {}) };
 }

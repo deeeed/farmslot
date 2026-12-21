@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { lstat, opendir, readFile, realpath } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { lstat, open, opendir, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 
 import { hashSymlinkEntry } from './skills-source-boundary.js';
@@ -100,9 +101,16 @@ export async function readBoundedDirNames(
 }
 
 async function readBoundedFile(filePath: string, budget: TreeWalkBudget): Promise<Buffer> {
+  return withReadDeadline(budget, (signal) => readFile(filePath, { signal }));
+}
+
+async function withReadDeadline(
+  budget: TreeWalkBudget,
+  read: (signal: AbortSignal) => Promise<Buffer>,
+): Promise<Buffer> {
   const remaining = budget.remainingMs();
   try {
-    return await readFile(filePath, { signal: AbortSignal.timeout(remaining) });
+    return await read(AbortSignal.timeout(remaining));
   } catch (error) {
     if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
       throw new Error(
@@ -116,7 +124,7 @@ async function readBoundedFile(filePath: string, budget: TreeWalkBudget): Promis
 
 type PlannedTreeEntry =
   | { kind: 'dir'; relPath: string; mode: number }
-  | { kind: 'file'; relPath: string; fullPath: string; mode: number }
+  | { kind: 'file'; relPath: string; fullPath: string; mode: number; dev: bigint; ino: bigint }
   | { kind: 'symlink'; relPath: string; fullPath: string };
 
 export interface PlannedTree {
@@ -219,7 +227,7 @@ export async function planCheckoutTree(
             `Skills override content exceeds the ${MAX_TREE_TOTAL_BYTES} byte digest limit.`,
           );
         }
-        entries.push({ kind: 'file', relPath, fullPath, mode });
+        entries.push({ kind: 'file', relPath, fullPath, mode, dev: info.dev, ino: info.ino });
       } else {
         throw new Error(
           `Skills override contains unsupported file type at "${relPath}"; refusing fail-closed.`,
@@ -230,6 +238,36 @@ export async function planCheckoutTree(
 
   await walk(canonicalPath, '');
   return { entries, fingerprint: fingerprint.digest('hex'), hasSymlink, newestCoarseChangeNs };
+}
+
+/**
+ * Read a planned regular file without following a symlink swapped in since planning (O_NOFOLLOW)
+ * or blocking on a swapped-in FIFO (O_NONBLOCK), and refuse any file whose identity changed.
+ */
+async function readPlannedFile(
+  file: Extract<PlannedTreeEntry, { kind: 'file' }>,
+  budget: TreeWalkBudget,
+): Promise<Buffer> {
+  const handle = await open(
+    file.fullPath,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  );
+  try {
+    const info = await handle.stat({ bigint: true });
+    if (!info.isFile() || info.dev !== file.dev || info.ino !== file.ino) {
+      throw new Error(
+        `Skills override file "${file.relPath}" was replaced while it was hashed; refusing fail-closed.`,
+      );
+    }
+    if (info.size > BigInt(MAX_TREE_FILE_BYTES)) {
+      throw new Error(
+        `Skills override file "${file.relPath}" exceeds the ${MAX_TREE_FILE_BYTES} byte digest limit.`,
+      );
+    }
+    return await withReadDeadline(budget, (signal) => handle.readFile({ signal }));
+  } finally {
+    await handle.close();
+  }
 }
 
 /**
@@ -256,7 +294,7 @@ export async function hashPlannedTree(input: {
     const batch = entries.slice(start, start + DIGEST_HASH_BATCH);
     const files = batch.flatMap((entry) => (entry.kind === 'file' ? [entry] : []));
     const contents = await mapBounded(files, DIGEST_IO_CONCURRENCY, (file) =>
-      readBoundedFile(file.fullPath, budget),
+      readPlannedFile(file, budget),
     );
     let fileIndex = 0;
     for (const entry of batch) {
