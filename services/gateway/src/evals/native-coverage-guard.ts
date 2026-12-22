@@ -3,6 +3,7 @@ import type {
   EvalCaseCoverage,
   EvalHostCoverage,
   EvalTaskProfile,
+  Run,
   RunCreateParams,
   SlotStatus,
 } from '@farmslot/protocol';
@@ -59,6 +60,12 @@ const RUN_WORDING: RefusalWording = {
   final: 'run.create refused:',
   retried: 'run.create refused:',
   optOut: 'or choose a prepareProfile whose pinned_kind is "source"',
+};
+
+const ADMISSION_WORDING: RefusalWording = {
+  final: 'slot admission refused:',
+  retried: 'slot admission refused:',
+  optOut: RUN_WORDING.optOut,
 };
 
 /** Refusals of a queued run that no later attempt can pass. */
@@ -231,23 +238,14 @@ async function namedCommit(
 }
 
 /**
- * Undefined when the case prepares without a prebuilt artifact. `unanswerable` when it would
- * install one but the project declares no coverage hook. `no-slot` when placement takes none of
- * the candidates.
+ * The candidates whose prepare installs a prebuilt artifact, under the project configuration in
+ * scope. Undefined when none does. `unanswerable` when one would but the project declares no
+ * coverage hook. `no-slot` when placement takes none of the candidates.
  */
-type CoverageAnswer = GuardedCoverage | 'unanswerable' | 'no-slot' | undefined;
-
-interface CoverageQuestion {
-  trial: GuardedTrial;
-  candidates: SlotStatus[];
-  namedBase: () => Promise<string | undefined>;
-  execute: OnMachine;
-  deadline: number;
-}
-
-/** Answers under the project configuration in scope, for candidates that share it. */
-async function coverageUnder(question: CoverageQuestion): Promise<CoverageAnswer> {
-  const { trial, candidates, namedBase, execute, deadline } = question;
+async function slotsToCheck(
+  trial: GuardedTrial,
+  candidates: SlotStatus[],
+): Promise<SlotStatus[] | 'unanswerable' | 'no-slot' | undefined> {
   const { project, prepareProfile } = trial;
   const vars = await loadProjectVars(project);
   const reports = projectReportsNativeCoverage(vars);
@@ -258,44 +256,22 @@ async function coverageUnder(question: CoverageQuestion): Promise<CoverageAnswer
     installsPrebuilt(vars.projectJson, slot.platform, prepareProfile),
   );
   if (!slots.length) return undefined;
-  if (!reports) return 'unanswerable';
-  const baseSha = await namedBase();
-  if (!baseSha)
-    return unasked(
-      trial.baseSha ?? 'unknown',
-      trial.resolveBase
-        ? 'the start ref does not name one commit on the hosts that answered'
-        : 'the source names no full base commit',
-    );
-  const result = await execute(slots[0]!.machine, async () =>
-    nativeCoverageOn(
-      await loadProjectVars(project),
-      slots,
-      { project, cases: [{ baseSha }] },
-      Math.max(1, deadline - Date.now()),
-    ),
-  );
-  return result.cases[0];
+  return reports ? slots : 'unanswerable';
 }
 
-/** One machine's answer; one that cannot give it in time is no evidence of a build. */
-async function machineAnswer(
-  machine: string,
-  question: CoverageQuestion,
-  machines: MachineSources,
-): Promise<CoverageAnswer> {
-  const unverified = (reason: string) =>
-    unasked(question.trial.baseSha ?? 'unknown', `${machine}: ${reason}`);
+/** The operation's result, or `late` once the deadline passes. */
+async function before<T, L>(
+  deadline: number,
+  operation: () => Promise<T>,
+  late: L,
+): Promise<T | L> {
   let timer: NodeJS.Timeout | undefined;
   // Just after the hook's own deadline, whose answer says more. Delivering sources can take longer.
-  const expired = new Promise<CoverageAnswer>((resolve) => {
-    const wait = question.deadline - Date.now() + 1_000;
-    timer = setTimeout(() => resolve(unverified('did not answer in time')), wait);
+  const expired = new Promise<L>((resolve) => {
+    timer = setTimeout(() => resolve(late), deadline - Date.now() + 1_000);
   });
   try {
-    return await Promise.race([machines.read(machine, () => coverageUnder(question)), expired]);
-  } catch (error) {
-    return unverified(error instanceof Error ? error.message : String(error));
+    return await Promise.race([operation(), expired]);
   } finally {
     clearTimeout(timer);
   }
@@ -305,35 +281,70 @@ async function machineAnswer(
 async function guardedCoverage(
   trial: GuardedTrial,
 ): Promise<GuardedCoverage | 'unanswerable' | undefined> {
-  const { baseSha } = trial;
+  const { project, baseSha } = trial;
   // Proof trials run QA, which pinned prepare excludes.
   if (trial.nativeCoverage === 'skip' || trial.taskProfile === 'proof') return undefined;
-  const machines = trial.machines ?? machineSources(trial.project);
   const candidates = await candidateSlots(trial);
+  const machines = candidates.length ? (trial.machines ?? machineSources(project)) : undefined;
   const execute: OnMachine = machines?.execute ?? ((_machine, operation) => operation());
-  let named: Promise<string | undefined> | undefined;
-  const namedBase = () =>
-    (named ??=
-      !baseSha || FULL_COMMIT.test(baseSha)
-        ? Promise.resolve(baseSha)
-        : trial.resolveBase
-          ? namedCommit(candidates, baseSha, execute)
-          : Promise.resolve(undefined));
   const deadline = Date.now() + GUARD_BUDGET_MS;
-  const question = { trial, candidates, namedBase, execute, deadline };
-  const answers =
-    machines && candidates.length
-      ? await Promise.all(
-          [...new Set(candidates.map((slot) => slot.machine))].map((machine) => {
-            const own = candidates.filter((slot) => slot.machine === machine);
-            return machineAnswer(machine, { ...question, candidates: own }, machines);
+  const unverified = (detail: string) => unasked(baseSha ?? 'unknown', detail);
+  /** A machine that fails or takes too long is no evidence of a build. */
+  const answerOf = async <T>(machine: string, operation: () => Promise<T>) => {
+    try {
+      const late = unverified(`${machine}: did not answer in time`);
+      return await before(deadline, operation, late);
+    } catch (error) {
+      return unverified(`${machine}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+  const checks = machines
+    ? await Promise.all(
+        [...new Set(candidates.map((slot) => slot.machine))].map((machine) => {
+          const own = candidates.filter((slot) => slot.machine === machine);
+          return answerOf(machine, () => machines.read(machine, () => slotsToCheck(trial, own)));
+        }),
+      )
+    : [await slotsToCheck(trial, candidates)];
+  if (checks.includes('unanswerable')) return 'unanswerable';
+  if (checks.every((check) => check === 'no-slot'))
+    return unverified('no enabled slot of this project can take it');
+  const groups = checks.filter((check) => Array.isArray(check));
+  const asked = checks.filter(
+    (check): check is GuardedCoverage => typeof check === 'object' && !Array.isArray(check),
+  );
+  if (groups.length) {
+    // Only hosts the run can land on have a say in what its start ref names.
+    const named =
+      baseSha && !FULL_COMMIT.test(baseSha)
+        ? trial.resolveBase &&
+          (await before(deadline, () => namedCommit(groups.flat(), baseSha, execute), undefined))
+        : baseSha;
+    const ask = async (slots: SlotStatus[], base: string) => {
+      const vars = await loadProjectVars(project);
+      const params = { project, cases: [{ baseSha: base }] };
+      const remaining = Math.max(1, deadline - Date.now());
+      return (await nativeCoverageOn(vars, slots, params, remaining)).cases[0]!;
+    };
+    if (!named)
+      asked.push(
+        unverified(
+          trial.resolveBase
+            ? 'the start ref does not name one commit on the hosts that answered'
+            : 'the source names no full base commit',
+        ),
+      );
+    else if (!machines) asked.push(await ask(groups.flat(), named));
+    else
+      asked.push(
+        ...(await Promise.all(
+          groups.map((slots) => {
+            const { machine } = slots[0]!;
+            return answerOf(machine, () => execute(machine, () => ask(slots, named)));
           }),
-        )
-      : [await coverageUnder(question)];
-  if (answers.includes('unanswerable')) return 'unanswerable';
-  if (answers.every((answer) => answer === 'no-slot'))
-    return unasked(baseSha ?? 'unknown', 'no enabled slot of this project can take it');
-  const asked = answers.filter((answer) => answer !== undefined && typeof answer !== 'string');
+        )),
+      );
+  }
   if (!asked.length) return undefined;
   const best = asked.find((answer) => answer.status === 'covered') ?? asked[0]!;
   const details = asked.flatMap((answer) => answer.detail ?? []);
@@ -425,6 +436,7 @@ export async function assertPinnedRunNativeCoverage(
     callerRequest,
     machines,
   }: { callerRequest?: Pick<RunCreateParams, 'slotId'>; machines?: MachineSources } = {},
+  wording = RUN_WORDING,
 ): Promise<void> {
   const { flowType, project, allowedSlots, requiredCapabilities } = params;
   const requestedRef = params.startRef?.trim();
@@ -440,9 +452,25 @@ export async function assertPinnedRunNativeCoverage(
       slotId: callerRequest ? boundSlotId(allowedSlots, callerRequest.slotId) : params.slotId,
       namedSlotId: callerRequest?.slotId,
       allowedSlots,
-      requiredCapabilities,
+      // As the run record stores them for placement.
+      requiredCapabilities: requiredCapabilities?.map((id) => id.trim()),
       machines,
     },
-    RUN_WORDING,
+    wording,
+  );
+}
+
+/**
+ * The slot a source-backed run is about to be admitted on, under the sources in scope. Those can
+ * be newer than the ones creation checked, and a pick can name a slot creation left out.
+ */
+export async function assertAdmittedNativeCoverage(run: Run, slotId: string): Promise<void> {
+  const request = run.dispatchRequest;
+  if (!request || run.engineState?.evalExperiment?.nativeCoverage === 'skip') return;
+  const here = <T>(_machine: string, operation: () => Promise<T>) => operation();
+  await assertPinnedRunNativeCoverage(
+    { ...request, slotId, allowedSlots: undefined },
+    { machines: { read: here, execute: here } },
+    ADMISSION_WORDING,
   );
 }

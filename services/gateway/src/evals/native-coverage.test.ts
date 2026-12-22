@@ -451,7 +451,8 @@ test('eval.trial.start refuses hosts without the build before any run exists', a
 
   assert.ok((await start(partly, { allowedSlots: ['alpha-1'] })).run);
   farm.hookCalls();
-  assert.ok((await start(uncovered, { nativeCoverage: 'skip' })).run);
+  const { run: skipped } = await start(uncovered, { nativeCoverage: 'skip' });
+  assert.equal(skipped?.engineState?.evalExperiment?.nativeCoverage, 'skip');
   // A source build needs no prebuilt artifact.
   assert.ok((await start(uncovered, { prepareProfile: 'full' })).run);
   assert.deepEqual(farm.hookCalls(), []);
@@ -541,6 +542,14 @@ test('a directly created pinned run is checked like a trial', async () => {
     }),
     { code: 'NATIVE_COVERAGE_UNVERIFIED', message: /does not name one commit/u },
   );
+  // A host the run cannot land on has no say in what the ref names.
+  await setSlots({ 'beta-1': { lifecycle: 'custom' } });
+  await assertPinnedRunNativeCoverage({
+    ...pinned,
+    startRef: 'on-v1',
+    allowedSlots: ['alpha-1', 'beta-1'],
+  });
+  await setSlots();
   farm.git(farm.repo('beta-1'), 'remote', 'set-url', 'origin', origin);
 });
 
@@ -613,7 +622,8 @@ test('run creation checks every host the run could land on, once', async (t) => 
   invalidateProjectVarsCache(COVERAGE_PROJECT);
   const asking = (id: string) =>
     assertPinnedRunNativeCoverage({ ...pinned, requiredCapabilities: [id] }, { callerRequest: {} });
-  await assert.rejects(asking('phone'), { ...refused, message: /beta \(android\)/u });
+  for (const id of ['phone', ' phone '])
+    await assert.rejects(asking(id), { ...refused, message: /beta \(android\)/u });
   farm.hookCalls();
   await assert.rejects(asking('camera'), {
     code: 'NATIVE_COVERAGE_UNVERIFIED',

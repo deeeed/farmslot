@@ -280,7 +280,9 @@ project sources, and one that cannot answer in time is unverified.
 
 `run.create` of a pinned run (a comparison `dev` or `fix-bug` run with a `startRef`) is
 checked the same way before the run exists. Its start ref may be a branch, tag or short
-commit. A queued run refused for a missing build or a missing hook is cancelled.
+commit. A queued run refused for a missing build or a missing hook is cancelled. With a
+source authority, the slot the run is finally given is checked once more, under the sources
+the run is locked to, so a pack update in between cannot let an uncovered slot through.
 
 The guards look only at platforms whose pinned profile installs a prebuilt artifact. A
 trial whose `prepareProfile` has `pinned_kind: "source"` and a proof trial are not

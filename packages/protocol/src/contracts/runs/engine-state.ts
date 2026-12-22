@@ -215,6 +215,8 @@ export interface RunEngineState {
     };
     /** Trial-level judging opt-out, retained across retries and resumes. */
     review?: false;
+    /** Trial-level native-coverage opt-out; slot admission honors it like the trial start did. */
+    nativeCoverage?: 'skip';
     /** Resolved trial judge override, retained across retries and resumes. */
     reviewRunner?: string;
     reviewModel?: string;
