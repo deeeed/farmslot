@@ -368,17 +368,17 @@ for (const platform of ['Darwin', 'Linux']) {
         assert.ok(pathEntries.includes('/home/node-validation/.local/bin'));
         assert.ok(pathEntries.includes('/home/node-validation/.npm-global/bin'));
         // The bundled capture-helper floor. A deployed lockfile keeps whatever
-        // satisfied the previous range; @farmslot/capture-helper@^2.0.1 brings
-        // ADR-081 v2 streaming while keeping the parallel capture broker
-        // (`parallel_sessions_v1`), WindowServer session guard, and bounded
-        // SCK discovery. Only a raised range makes repeated installs upgrade
-        // an older lockfile.
+        // satisfied the previous range; @farmslot/capture-helper@^2.1.0 brings
+        // ADR-081 v2 streaming and persistent `serve` (`serve_ndjson_v1`) while
+        // keeping the parallel capture broker (`parallel_sessions_v1`),
+        // WindowServer session guard, and bounded SCK discovery. Only a raised
+        // range makes repeated installs upgrade an older lockfile.
         const standalone = JSON.parse(
           fs.readFileSync(path.join(output, 'standalone-package.json'), 'utf8'),
         );
         assert.equal(
           standalone.dependencies['@farmslot/capture-helper'],
-          platform === 'Darwin' ? '^2.0.1' : undefined,
+          platform === 'Darwin' ? '^2.1.0' : undefined,
           'macOS nodes bundle capture-helper at the supported floor; Linux nodes bundle none',
         );
         assert.equal(

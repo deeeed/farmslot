@@ -861,10 +861,11 @@ if [[ "$REMOTE_OS" == "Darwin" && -z "$CAPTURE_HELPER_REMOTE" && -z "$LOCAL_CAPT
 fi
 
 # --- Install deps (before protocol rsync — yarn wipes unmanaged packages) ---
-# Bundled capture-helper floor: @farmslot/capture-helper@^2.0.1 replaces the
-# legacy 0.4.x helper with ADR-081 v2 streaming (`--protocol-version 2`) while
-# keeping the single-owner parallel broker (`parallel_sessions_v1`), WindowServer
-# session guard, 10s SCK discovery timeout, and leak-proof disconnect cleanup.
+# Bundled capture-helper floor: @farmslot/capture-helper@^2.1.0 replaces the
+# legacy 0.4.x helper with ADR-081 v2 streaming (`--protocol-version 2`) and
+# persistent `serve` (`serve_ndjson_v1`) while keeping the single-owner parallel
+# broker (`parallel_sessions_v1`), WindowServer session guard, 10s SCK discovery
+# timeout, and leak-proof disconnect cleanup.
 # Raising the range makes repeated installs upgrade an older deployed lockfile.
 echo "[deploy] writing standalone package.json..."
 standalone_package_json="$(node - "$REPO_ROOT" "$REMOTE_OS" "$FARMSLOT_DEPS" <<'PKGJSON'
@@ -881,7 +882,7 @@ for (const pkg of [read('services/node/package.json'),
     dependencies[name] ??= version;
   }
 }
-if (platform === 'Darwin') dependencies['@farmslot/capture-helper'] = '^2.0.1';
+if (platform === 'Darwin') dependencies['@farmslot/capture-helper'] = '^2.1.0';
 console.log(JSON.stringify({name: '@farmslot/node-standalone', version: '0.1.0',
   private: true, type: 'module', dependencies}, null, 2));
 PKGJSON

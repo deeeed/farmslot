@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## 2.1.0 - 2026-12-22
+
+- Add `capture-helper serve` (macOS, capability `serve_ndjson_v1`): `list`, `resolve` and `snapshot` requests as JSON lines over one persistent broker connection, without a process start per call. A lost broker fails the unanswered requests and ends the process; it is never respawned mid-session.
+- A broker-run `snapshot` whose client disconnects or is cancelled now kills its `screencapture` child instead of leaving it running.
+
 ## 2.0.1 - 2026-12-21
 
 - Recording snapshots and timing sidecars are staged beside their destination and renamed. Foundation's atomic write staged them in `/var/folders`, so a sandboxed caller that may write only its own directory got `NSCocoaErrorDomain Code=513` saving `frame.png`.
