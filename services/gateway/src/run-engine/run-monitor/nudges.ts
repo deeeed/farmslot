@@ -12,6 +12,7 @@ import {
 import { resolveAgentTarget, selectAgentContext } from '../../agents/contexts.js';
 import { loadSlotVars } from '../../core/config.js';
 import { isMaxNudgesDecision } from '../../evals/trial-comparison-eligibility.js';
+import { hostMayHoldInstruction } from '../../runners/native/instruction-command.js';
 import {
   readNativeWorkerSnapshot,
   sendNativeWorkerInstruction,
@@ -143,34 +144,29 @@ export function artifactContractNoticeText(
   }
 }
 
-/** Sends the nudge; false only when the host certainly does not hold it. */
+/** Sends the nudge; false only when the host does not hold it. */
 async function deliverNativeMonitorNudge(
   input: Parameters<typeof sendNativeWorkerInstruction>[0],
 ): Promise<boolean> {
-  let commandId: string | undefined;
+  let settle: ((error: unknown) => Promise<boolean>) | undefined;
   try {
     const result = await sendNativeWorkerInstruction({
       ...input,
-      onSend: (id) => {
-        commandId = id;
+      onSend: (binding, commandId) => {
+        settle = (error) => hostMayHoldInstruction(binding, commandId, error);
       },
     });
     // Every other result means the host holds the text and delivers it without another send, so
     // waiting for a later `confirmed` would lose the count once the worker moves on.
     return result !== 'not-attempted';
   } catch (error) {
-    if (!commandId) throw error;
+    // A throw before the send, or a refused one, is a failed nudge: sendNudge logs it.
+    if (!(await settle?.(error))) throw error;
     const reason = error instanceof Error ? error.message : String(error);
     console.warn(
-      `[run-monitor] run ${input.runId.slice(0, 8)} — nudge send reply lost, checking the host: ${reason}`,
+      `[run-monitor] run ${input.runId.slice(0, 8)} — nudge counted after its send reply failed: ${reason}`,
     );
-    // The reply was lost or the host refused. Only its receipt list tells them apart; when that
-    // cannot be read either, count the nudge: the worker may have it.
-    const commands = await readNativeWorkerSnapshot(input.runId, input.role, input.contextId).then(
-      (snapshot) => snapshot.commands,
-      () => undefined,
-    );
-    return commands?.some((command) => command.commandId === commandId) ?? true;
+    return true;
   }
 }
 

@@ -6,6 +6,7 @@ import path from 'node:path';
 import test, { after, mock } from 'node:test';
 
 import { NATIVE_WORKER_SEND } from '@farmslot/agent-runtime/native';
+import { NATIVE_SESSION_COMMAND_STATUS } from '@farmslot/agent-runtime/native/service';
 import {
   Events,
   type MonitorViolation,
@@ -29,19 +30,32 @@ await import('../core/private-pool.test-support.js');
 let snapshot: NativeSessionReadResult;
 let reply: Omit<NativeSessionSendResult, 'commandId'>;
 let sent: string[] = [];
-let failSend = false;
-let failRead = false;
+let sendError: Error | undefined;
+let status: 'held' | 'absent' | 'unreachable' = 'absent';
+/** The host's own record of a command it took before the reply failed. */
+const receipt = (commandId: string): NativeCommandReceipt => ({
+  commandId,
+  generation: binding.generation,
+  state: 'unknown',
+  submitted: true,
+  accepted: false,
+});
 const node = await import('../runners/native/node.js');
 mock.module('../runners/native/node.js', {
   namedExports: {
     ...node,
     routeNativeExecution: async (_owner: string, method: string, params: { commandId: string }) => {
-      if (method !== NATIVE_WORKER_SEND) {
-        if (failRead && sent.length) throw new Error('execution node disconnected');
-        return snapshot;
+      if (method === NATIVE_SESSION_COMMAND_STATUS) {
+        if (status === 'unreachable') throw new Error('execution node disconnected');
+        const held = status === 'held' && sent.includes(params.commandId);
+        return {
+          session: snapshot.session,
+          ...(held ? { receipt: receipt(params.commandId) } : {}),
+        };
       }
+      if (method !== NATIVE_WORKER_SEND) return snapshot;
       sent.push(params.commandId);
-      if (failSend) throw new Error('send failed');
+      if (sendError) throw sendError;
       return { commandId: params.commandId, ...reply };
     },
   },
@@ -51,13 +65,15 @@ const { freezeEvalFirstOutputPackage, finalizeEvalResultPackageForRun } =
   await import('../evals/package-store.js');
 const { firstOutputFixture } = await import('../evals/first-output.test-support.js');
 const { createRun, getRun, runsDirectory, updateRun } = await import('../runs/store.js');
+const { NodeRequestNotAcceptedError } = await import('../fleet/node-transport-errors.js');
 const { sendNudge } = await import('./run-monitor/nudges.js');
 const { initRunMonitor } = await import('./run-monitor/runtime.js');
 const { deleteTestRunIfPresent } = await import('./test-fixtures.js');
 
 let broadcasts: unknown[] = [];
 initRunMonitor((event, payload) => {
-  if (event === Events.RUN_UPDATED) broadcasts.push(payload);
+  // The store mutates runs in place, so keep the payload as it was when sent.
+  if (event === Events.RUN_UPDATED) broadcasts.push(structuredClone(payload));
 });
 
 const binding = {
@@ -109,7 +125,8 @@ function workerSnapshot(state: 'idle' | 'running'): NativeSessionReadResult {
 function monitoredRun(t: test.TestContext) {
   sent = [];
   broadcasts = [];
-  failSend = failRead = false;
+  sendError = undefined;
+  status = 'absent';
   const run = createRun(
     {
       project: 'nudge-count',
@@ -206,31 +223,24 @@ for (const [outcome, hostReply] of [
     assert.equal(getRun(runId)?.metrics.nudgeCount, 1);
   });
 
-/** The host's own record of a command it took before the reply failed. */
-const receipt = (commandId: string): NativeCommandReceipt => ({
-  commandId,
-  generation: binding.generation,
-  state: 'unknown',
-  submitted: true,
-  accepted: false,
-});
-
-for (const [name, hostHas, readable, counted] of [
-  ['the host took is counted without waiting for a retry', true, true, 1],
-  ['the host cannot be asked about is counted', false, false, 1],
-  ['the host refused is not counted', false, true, 0],
+const lostReply = new Error('Node reply timed out');
+const refusal = new NodeRequestNotAcceptedError('local');
+// The session read lists only recent receipts, so these snapshots never show the command.
+for (const [name, error, hostStatus, counted] of [
+  ['the host holds is counted without waiting for a retry', lostReply, 'held', 1],
+  ['the host cannot be asked about is counted', lostReply, 'unreachable', 1],
+  ['the host does not hold is not counted', lostReply, 'absent', 0],
+  ['the node refused is not counted, even when it cannot be asked', refusal, 'unreachable', 0],
 ] as const)
   test(`a nudge with a failed send that ${name}`, async (t) => {
     const runId = monitoredRun(t);
     snapshot = workerSnapshot('idle');
-    failSend = true;
-    failRead = !readable;
-    if (hostHas)
-      // The receipt exists only once the send reaches the host.
-      Object.defineProperty(snapshot, 'commands', { get: () => sent.map(receipt) });
+    sendError = error;
+    status = hostStatus;
     assert.equal(await nudge(runId, stuck()), counted === 1);
     assert.equal(sent.length, 1);
     assert.equal(getRun(runId)?.metrics.nudgeCount, counted);
+    assert.equal(broadcasts.length, counted);
     assert.equal((await eligibility(runId))?.status, counted ? 'invalid' : 'eligible');
   });
 
