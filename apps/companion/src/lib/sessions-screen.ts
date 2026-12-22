@@ -241,7 +241,7 @@ export function resolveNativePickerSessionRoute(
 
 /**
  * Conversation snapshots come from the native host without gateway-owned links. Overlay the
- * session's `hierarchy` and `workLinks` from the owner-scoped `native.session.list` inventory.
+ * session's `hierarchy`, `workLinks` and current `observableWork` from the owner-scoped `native.session.list` inventory.
  */
 export function withInventoryWorkLinks<T extends NativeSessionInfo>(
   session: T | undefined,
@@ -252,11 +252,15 @@ export function withInventoryWorkLinks<T extends NativeSessionInfo>(
         (item) => item.id === session.id && item.executionNodeId === session.executionNodeId,
       )
     : undefined;
-  if (!session || !listed || (!listed.workLinks && !listed.hierarchy)) return session;
+  if (!session || !listed) return session;
+  const { hierarchy, workLinks, observableWork } = listed;
+  if (!workLinks && !hierarchy && !observableWork && !session.observableWork) return session;
   return {
     ...session,
-    ...(listed.hierarchy ? { hierarchy: listed.hierarchy } : {}),
-    ...(listed.workLinks ? { workLinks: listed.workLinks } : {}),
+    ...(hierarchy ? { hierarchy } : {}),
+    ...(workLinks ? { workLinks } : {}),
+    // The unit moves in the live list; the conversation keeps the one it was read with.
+    observableWork,
   };
 }
 

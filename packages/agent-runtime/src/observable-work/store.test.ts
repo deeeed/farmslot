@@ -86,6 +86,46 @@ describe('observable work store', () => {
       });
   });
 
+  it('derives the plan from named steps and never takes both', (t) => {
+    const root = temporaryDirectory(t);
+    let at = 1_000;
+    const options = { root, now: () => at };
+    const step = (id: string, status: string) => ({ id, title: `Step ${id}`, status });
+    const steps = [step('a', 'in_progress'), step('b', 'pending'), step('c', 'pending')];
+    const unit = createWorkUnit(initial({ steps }), options);
+    assert.deepEqual(unit.plan, { total: 3, done: 0, current: 'Step a' });
+    assert.equal(unit.progressAt, 1_000);
+    at = 2_000;
+    const moved = putWorkUnit(
+      unit.id,
+      1,
+      { steps: [step('a', 'done'), step('b', 'skipped'), step('c', 'failed')] },
+      options,
+    );
+    // Skipped work needs nothing more; failed work does.
+    assert.deepEqual(moved.plan, { total: 3, done: 2 });
+    assert.equal(moved.progressAt, 2_000);
+    const both: JsonObject[] = [
+      { plan: { total: 3, done: 3 } },
+      { plan: null },
+      { plan: { total: 1, done: 0 }, steps: [step('a', 'pending')] },
+    ];
+    for (const fields of both)
+      assert.throws(() => putWorkUnit(unit.id, 2, fields, options), {
+        exitCode: 3,
+        message: /plan follows from the named steps/,
+      });
+    assert.throws(() => createWorkUnit(initial({ steps, plan: { total: 3, done: 0 } }), options), {
+      exitCode: 2,
+      message: /plan follows from the named steps/,
+    });
+    const untouched = putWorkUnit(unit.id, 2, { note: 'Same steps' }, options);
+    assert.deepEqual([untouched.steps, untouched.plan], [moved.steps, moved.plan]);
+    // Without its steps the unit counts by itself again.
+    const scalar = putWorkUnit(unit.id, 3, { steps: null, plan: { total: 9, done: 2 } }, options);
+    assert.deepEqual([scalar.steps, scalar.plan], [undefined, { total: 9, done: 2 }]);
+  });
+
   it('keeps extensions it does not know', (t) => {
     const options = { root: temporaryDirectory(t) };
     const foreign = { 'org.unknown.tool': { deep: { list: [1, 'two'] } } };

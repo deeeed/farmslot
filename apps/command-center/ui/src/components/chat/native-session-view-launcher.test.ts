@@ -89,6 +89,7 @@ function makeHost(overrides: Partial<NativeSessionViewState> = {}): NativeSessio
     launchMode: 'chat' as const,
     prompt: '',
     sessionName: '',
+    observableWork: false,
     mode: 'default' as const,
     approvalMode: 'ask' as const,
     busy: false,
@@ -151,4 +152,14 @@ test('native new-session launcher hides Run Flow when workspace is a non-slot fo
   const copilotRendered = litText(renderNewSessionView(copilotHost)).replace(/\s+/g, ' ');
   assert.doesNotMatch(copilotRendered, /unified-launcher-mode-tabs/);
   assert.doesNotMatch(copilotRendered, /Run Flow/);
+});
+
+test('New Chat offers Observable Work off by default, and not for the Co-Pilot', () => {
+  const host = makeHost();
+  assert.match(litText(renderNewSessionView(host)), /native-observable-work/);
+  assert.equal(host.observableWork, false);
+  assert.doesNotMatch(
+    litText(renderNewSessionView(makeHost({ fixedTarget: true }))),
+    /native-observable-work/,
+  );
 });

@@ -1,0 +1,2 @@
+- Tap the progress strip in an open chat to see its named steps and their live status.
+- New chat has an "Observable work" switch that asks the agent to report its steps.

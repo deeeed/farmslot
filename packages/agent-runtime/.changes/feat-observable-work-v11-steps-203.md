@@ -1,0 +1,2 @@
+- Observable Work units can name up to 20 plan steps in an optional `steps` list. Progress counts follow from it, and units with counts alone stay valid.
+- The Observable Work rule given to chats now asks for named steps.

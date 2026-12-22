@@ -4,6 +4,7 @@ import {
   createWorkUnit,
   isWorkResolution,
   isWorkState,
+  type JsonObject,
   putWorkUnit,
   readWorkCollection,
   readWorkUnit,
@@ -12,6 +13,7 @@ import {
   sumWorkCost,
   WORK_RESOLUTIONS,
   WORK_STATES,
+  WORK_STEP_STATUSES,
 } from '@farmslot/agent-runtime/observable-work';
 
 import {
@@ -34,6 +36,13 @@ import {
   type WorkCallContext,
 } from './work-output.js';
 import { registerProveAndWait } from './work-prove.js';
+import {
+  assertStepCount,
+  newSteps,
+  refusePlanFlags,
+  type StepOptions,
+  stepsAfter,
+} from './work-steps.js';
 import { registerChecks } from './work-verify.js';
 
 // `farmslot work`: the reference interface of docs/specs/observable-work-v1.md §9.
@@ -96,22 +105,33 @@ function registerOwnerVerbs(work: Command): void {
     .description('Start a unit: one attempt at some work, with a fresh id')
     .option('--producer <name>', 'Who reports, like org.example.agent (default: local.agent-cli)')
     .option('--parent <id>', 'The unit this one is part of; it never changes')
+    .option('--step <title>', 'Name a plan step, in order; repeat for up to 20', collect)
     .action(
       async (
-        options: WorkFieldOptions & RootOptions & { producer?: string; parent?: string },
+        options: WorkFieldOptions &
+          RootOptions & { producer?: string; parent?: string; step?: string[] },
         cmd: Command,
       ) => {
         const context: WorkCallContext = {};
         await runWorkCommand(cmd, context, () => {
           const target = store(options, context);
-          const { root: _root, lockTimeout: _timeout, producer, parent, ...fields } = options;
+          const { root: _root, lockTimeout: _timeout, producer, parent, step, ...fields } = options;
+          if (step) {
+            // First: past the cap only counts are left, so they must stay in the corrected command.
+            assertStepCount(step);
+            refusePlanFlags(fields);
+          }
           const input = readStdinFields({ ...fields }, { '--title': '"<title>"' });
+          const report: JsonObject = {
+            state: 'running',
+            ...input,
+            ...fieldsFromFlags(fields, input),
+          };
           const snapshot = createWorkUnit(
             {
               producer: 'local.agent-cli',
-              state: 'running',
-              ...input,
-              ...fieldsFromFlags(fields, input),
+              ...report,
+              ...(step ? newSteps(step, report) : {}),
               ...(producer === undefined ? {} : { producer }),
               ...(parent === undefined ? {} : { parent }),
             },
@@ -129,14 +149,21 @@ function registerOwnerVerbs(work: Command): void {
     );
   planFlags(seqFlags(work.command('step [id]')))
     .description('Report plan progress; also moves progressAt')
-    .action(async (id: string | undefined, options: WorkFieldOptions & SeqOptions, cmd: Command) =>
-      edit(id, options, cmd, false),
+    .option('--step <n>', 'A named step, counted from 1; the plan follows from it')
+    .option('--status <status>', WORK_STEP_STATUSES.join(' | '))
+    .option('--next <n>', 'The named step you start now')
+    .action(
+      async (
+        id: string | undefined,
+        options: WorkFieldOptions & SeqOptions & StepOptions,
+        cmd: Command,
+      ) => edit(id, options, cmd, false),
     );
 }
 
 async function edit(
   id: string | undefined,
-  options: WorkFieldOptions & SeqOptions,
+  options: WorkFieldOptions & SeqOptions & StepOptions,
   cmd: Command,
   stdin: boolean,
 ): Promise<void> {
@@ -145,12 +172,17 @@ async function edit(
     const target = store(options, context);
     const unit = requireId(id);
     const seq = expectedSeq(options, target, unit);
-    const { root: _root, lockTimeout: _timeout, ifSeq: _seq, ...fields } = options;
+    const { root: _root, lockTimeout: _timeout, ifSeq: _seq, ...given } = options;
+    const { step, status, next, ...fields } = given;
+    const named = [step, status, next].some((value) => value !== undefined);
     const planned = [fields.done, fields.total, fields.current].some(
       (value) => value !== undefined,
     );
-    if (!stdin && !planned) {
-      const { plan } = readWorkUnit(target.root, unit).snapshot;
+    if (named) refusePlanFlags(fields);
+    if (!stdin && !planned && !named) {
+      const { plan, steps } = readWorkUnit(target.root, unit).snapshot;
+      if (steps)
+        throw usage('step needs --step and --status', { '--step': '<n>', '--status': '<status>' });
       throw usage('step needs --done, --total or --current', {
         '--done': '<n>',
         ...(plan ? {} : { '--total': '<n>' }),
@@ -163,7 +195,11 @@ async function edit(
       seq,
       (current) => ({
         ...input,
-        ...fieldsFromFlags(fields, { ...(current.plan ? { plan: current.plan } : {}), ...input }),
+        ...fieldsFromFlags(fields, {
+          ...(current.plan ? { plan: { ...current.plan } } : {}),
+          ...input,
+        }),
+        ...(named ? stepsAfter(current, { step, status, next }) : {}),
       }),
       target,
     );

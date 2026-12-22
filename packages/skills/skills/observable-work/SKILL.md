@@ -18,8 +18,8 @@ Units live in one root per Git worktree, outside the checkout. To use another, p
 Every write prints the next command with the right `<id>` and `<seq>`. Pass the `seq` you last read.
 
 ```bash
-farmslot work init --title "Fix the login redirect" --total 4
-farmslot work step <id> --if-seq 1 --done 1 --current "Write the fix"
+farmslot work init --title "Fix the login redirect" --step "Reproduce it" --step "Write the fix" --step "Run the tests"
+farmslot work step <id> --if-seq 1 --step 1 --status done --next 2
 farmslot work put <id> --if-seq 2 --ask "Keep the old cookies?" --choice keep="Keep them" --choice drop="Drop them"
 farmslot work wait <id> --timeout 600                  # blocks until ask.reply; exit 6 on timeout
 farmslot work resolve <id> --if-seq 4 accept running   # or: reject, withdraw
@@ -27,6 +27,15 @@ farmslot work prove <id> --if-seq 5 -- yarn test       # runs it and links the e
 farmslot work put <id> --if-seq 6 --state done         # or failed, cancelled
 farmslot work verify <id> --require-pass
 ```
+
+Named steps show people a live checklist. `init` starts the first one. `--step <n>` counts from 1, `--status` is `pending`, `in_progress`, `done`, `skipped` or `failed`, and `--next <n>` starts another step in the same write. The counts follow from the steps, so never pass `--done`, `--total` or `--current` as well. Name at most 20. For longer or unnamed plans, count instead:
+
+```bash
+farmslot work init --title "Migrate the fixtures" --total 64
+farmslot work step <id> --if-seq 1 --done 1 --current "Billing fixtures"
+```
+
+To change the list itself, send all of it: `echo '{"steps":[{"id":"s1","title":"Reproduce it","status":"done"}]}' | farmslot work put <id> --if-seq <seq> --stdin`.
 
 A person or another agent answers with the `replyCommand` that `--ask` printed, like `farmslot work reply <id> --if-seq 3 keep`. Never answer your own question. The first reply wins. Until you close the question, every other write is refused.
 
@@ -83,7 +92,7 @@ farmslot work put <id> --if-seq <seq> --review owner/repo#12 --revision <sha> --
 ```markdown
 ## Observable work
 
-- Start each task with `farmslot work init --title "<task>" --total <steps>`.
+- Start each task with `farmslot work init --title "<task>" --step "<first>" --step "<second>"`, at most 20 steps. For more, count them with `--total <steps>`.
 - After each step run the `step` command the last write printed.
 - For a decision, use `work put --ask` with `--choice key=label`, then `work wait <id>`.
 - Prove with `work prove <id> --if-seq <seq> -- <test command>` after you commit.

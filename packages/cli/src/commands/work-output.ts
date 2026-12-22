@@ -7,6 +7,8 @@ import {
   ObservableWorkError,
   WORK_ID,
   type WorkSnapshot,
+  type WorkStep,
+  type WorkStepStatus,
 } from '@farmslot/agent-runtime/observable-work';
 
 import { commandPathOf, errorEnvelope, isMachineMode, okEnvelope } from '../envelope.js';
@@ -63,9 +65,22 @@ export function replyCommand(
   return workCommand(`reply ${id} --if-seq ${seq} <choice>`, context);
 }
 
+/** Finish the step in progress and start the one after it, or start one, or end the unit. */
+function nextStep({ id, seq, plan }: WorkSnapshot, steps: readonly WorkStep[]): string {
+  const step = `step ${id} --if-seq ${seq} --step`;
+  const active = steps.findIndex(({ status }) => status === 'in_progress');
+  const following = steps.findIndex(({ status }, index) => status === 'pending' && index > active);
+  const waiting = following < 0 ? steps.findIndex(({ status }) => status === 'pending') : following;
+  if (active >= 0)
+    return `${step} ${active + 1} --status done${waiting < 0 ? '' : ` --next ${waiting + 1}`}`;
+  if (waiting >= 0) return `${step} ${waiting + 1} --status in_progress`;
+  // A failed step is left: whether the unit still succeeded is the owner's to say.
+  return `put ${id} --if-seq ${seq} --state ${plan?.done === steps.length ? 'done' : '<state>'}`;
+}
+
 /** The command that moves this unit on from where it is now. */
 export function nextCommand(snapshot: WorkSnapshot, context: WorkCallContext): string {
-  const { id, seq, ask, plan } = snapshot;
+  const { id, seq, ask, plan, steps } = snapshot;
   if (isTerminalWorkState(snapshot.state)) {
     if (!snapshot.proof) return workCommand(`read ${id}`, context);
     // A captured command's evidence is beside the unit and its target is the reader's checkout.
@@ -76,6 +91,7 @@ export function nextCommand(snapshot: WorkSnapshot, context: WorkCallContext): s
     return workCommand(`resolve ${id} --if-seq ${seq} accept running`, context);
   // Only someone else may answer, so the owner waits until ask.reply is there.
   if (ask) return workCommand(`wait ${id}`, context);
+  if (steps) return workCommand(nextStep(snapshot, steps), context);
   if (plan && plan.done < plan.total)
     return workCommand(`step ${id} --if-seq ${seq} --done ${plan.done + 1}`, context);
   return workCommand(`put ${id} --if-seq ${seq} --state done`, context);
@@ -100,8 +116,9 @@ function sameCommand(cmd: Command, fix: FlagFix, context: WorkCallContext): stri
     const flag = option.long!;
     const value: unknown = cmd.getOptionValue(option.attributeName());
     if (flag === '--root') continue;
-    if (Object.hasOwn(fix, flag)) parts.push(`${flag} ${fix[flag]}`);
-    else if (value === true) parts.push(flag);
+    if (Object.hasOwn(fix, flag)) {
+      if (fix[flag]) parts.push(`${flag} ${fix[flag]}`);
+    } else if (value === true) parts.push(flag);
     else if (value !== undefined)
       for (const entry of Array.isArray(value) ? value : [value])
         // After a space, a value like --timeout could be read as a flag of its own.
@@ -230,11 +247,20 @@ export function teachUsageErrors(command: Command): Command {
   });
 }
 
+const STEP_MARKS: Record<WorkStepStatus, string> = {
+  pending: '[ ]',
+  in_progress: '[>]',
+  done: '[x]',
+  skipped: '[-]',
+  failed: '[!]',
+};
+
 export function describeUnit(snapshot: WorkSnapshot): string {
-  const { plan, ask, cost } = snapshot;
+  const { plan, steps = [], ask, cost } = snapshot;
   return [
     `${snapshot.id}  ${snapshot.state}  seq ${snapshot.seq}  ${snapshot.title}`,
     plan && `  plan ${plan.done}/${plan.total}${plan.current ? ` · ${plan.current}` : ''}`,
+    ...steps.map(({ status, title }, index) => `    ${STEP_MARKS[status]} ${index + 1}. ${title}`),
     snapshot.note && `  ${snapshot.note}`,
     ask &&
       `  ask: ${ask.text} [${Object.keys(ask.choices).join(', ')}]${ask.reply ? ` reply: ${ask.reply}` : ''}`,

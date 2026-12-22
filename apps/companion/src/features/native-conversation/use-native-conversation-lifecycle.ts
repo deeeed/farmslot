@@ -95,12 +95,12 @@ export function useNativeConversationLifecycle(input: {
 
   const creationActions = {
     ...creation.actions,
-    create: async (prompt: string) => {
+    create: async (prompt: string, observableWork: boolean) => {
       if (!prompt.trim() || launching.current || !conn.client) return;
       launching.current = true;
       try {
         const generation = conn.client.connectionGeneration;
-        const next = await creation.actions.create();
+        const next = await creation.actions.create(observableWork);
         if (!next || !refs.alive.current || conn.client.connectionGeneration !== generation) return;
         if (!(await deliverFirstMessage(next, prompt.trim()))) return;
         return refs.alive.current && conn.client.connectionGeneration === generation

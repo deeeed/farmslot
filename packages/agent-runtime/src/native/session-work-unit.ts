@@ -169,18 +169,25 @@ export function displayText(value: string, max: number): string {
 }
 
 function summarize(
-  { id, title, state, at, plan, ask }: WorkSnapshot,
+  { id, title, state, at, plan, steps, ask }: WorkSnapshot,
   verifiedPass: boolean,
 ): NativeSessionObservableWork | undefined {
   const caps = NATIVE_SESSION_OBSERVABLE_WORK_CAPS;
   const open = ask && ask.reply === undefined ? displayText(ask.text, caps.ask) : '';
-  const current = plan?.current ? displayText(plan.current, caps.currentStep) : '';
+  const named = steps?.map((step, index) => ({
+    ...step,
+    title: displayText(step.title, caps.stepTitle) || `Step ${index + 1}`,
+  }));
+  const current = named
+    ? named.find(({ status }) => status === 'in_progress')?.title
+    : plan?.current && displayText(plan.current, caps.currentStep);
   return normalizeNativeSessionObservableWork({
     id,
     title: displayText(title, caps.title) || 'Untitled work',
     state,
     ...(plan ? { done: plan.done, total: plan.total } : {}),
     ...(current ? { currentStep: current } : {}),
+    ...(named ? { steps: named } : {}),
     ...(open ? { ask: { text: open } } : {}),
     verifiedPass,
     updatedAt: at,

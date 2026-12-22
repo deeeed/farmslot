@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   Methods,
-  nativeProfileSessionParams,
   type NativeSessionCatalogResult,
   type NativeSessionInfo,
 } from '@farmslot/protocol';
@@ -17,6 +16,7 @@ import {
 } from '@farmslot/review-dispatch';
 
 import { useResourceQuery } from '../../hooks/useResourceQuery';
+import { nativeLaunchRequest } from '../../lib/native-profile';
 import {
   type NativeSessionPrefill,
   resolveNativeSessionPrefill,
@@ -269,7 +269,7 @@ export function useNativeSessionSetup(enabled: boolean, prefill?: NativeSessionP
             ?.retry(catalogQuery)
             .catch((cause) => setError(String(cause)));
       },
-      create: async (): Promise<NativeSessionInfo | undefined> => {
+      create: async (observableWork = false): Promise<NativeSessionInfo | undefined> => {
         if (
           !enabled ||
           !client ||
@@ -298,15 +298,14 @@ export function useNativeSessionSetup(enabled: boolean, prefill?: NativeSessionP
             throw new Error('Conversation settings changed before launch.');
           const result = await client.request<{ session: NativeSessionInfo }>(
             Methods.NATIVE_SESSION_CREATE,
-            {
-              executionNodeId: context.executionNodeId ?? 'local',
-              cwd: context.cwd,
+            nativeLaunchRequest(context, {
               runner: runner.runner,
-              ...(model ? { model } : {}),
+              model,
               mode: selectedMode,
-              ...(effort ? { effort } : {}),
-              ...nativeProfileSessionParams(profile),
-            },
+              effort,
+              observableWork,
+              profile,
+            }),
             30_000,
           );
           if (

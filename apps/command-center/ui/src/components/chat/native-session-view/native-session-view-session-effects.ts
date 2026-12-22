@@ -108,6 +108,7 @@ function buildCreateSessionParams(
     approvalMode: host.approvalMode,
     cwd: host.cwd,
     ...(trimmedName ? { name: trimmedName } : {}),
+    ...(host.observableWork && !host.fixedTarget ? { observableWork: true } : {}),
     ...(host.profile
       ? { profileId: host.profile.id, accountContextId: host.profile.accountContextId }
       : {}),
@@ -312,6 +313,7 @@ export async function createNativeSession(
     if (host.fixedTarget) host.select(result.session.id, result.session.executionNodeId);
     else host.selectRouted(result.session.id, result.session.executionNodeId);
     host.sessionName = '';
+    host.observableWork = false;
     revision = host.revision;
     host.session = result.session;
     host.busy = true;

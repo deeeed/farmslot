@@ -121,3 +121,11 @@ export function restoredFolds(values: Readonly<Record<string, boolean>>): Map<nu
     }),
   );
 }
+
+export interface QueuedEditState {
+  revision: number;
+  commandId: string;
+  draft: string;
+  saving: boolean;
+  error: string;
+}

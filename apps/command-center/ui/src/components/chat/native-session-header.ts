@@ -23,7 +23,7 @@ import '../shared/workspace-pin.js';
 import { shortcutHint } from '../../utils/keyboard-shortcuts-live.js';
 import { defaultNativeSessionPinLabel } from '../../utils/pinned-slots.js';
 import type { UiToolbarControls } from '../../utils/ui-preferences-storage.js';
-import { renderObservableWork } from '../shared/observable-work-strip.js';
+import { renderObservableWorkChecklist } from '../shared/observable-work-checklist.js';
 import { renderRunnerModelBadge } from '../shared/runner-model-badge-render.js';
 
 import type { NativeDisplayMode } from './native-display-mode.js';
@@ -477,7 +477,7 @@ export function renderNativeSessionHeader(ctx: NativeSessionHeaderContext) {
           .session=${session}
         ></native-linked-work-bar>`
       : nothing}
-    ${session && !ctx.worker ? renderObservableWork(ctx.observableWork, true) : nothing}
+    ${session && !ctx.worker ? renderObservableWorkChecklist(ctx.observableWork) : nothing}
     <native-read-status .context=${status}></native-read-status>
     ${renderHostUpdatePendingNotice(ctx.hostUpdatePending)}
   `;

@@ -21,6 +21,7 @@ let connectionStatus: 'connected' | 'disconnected' = 'connected';
 let hasClient = true;
 const sentRequests: Array<{ method: string; params: Record<string, unknown> }> = [];
 let failAttachmentUpload = false;
+const createRequests: unknown[] = [];
 
 const mockClient = {
   connectionGeneration: 1,
@@ -176,7 +177,11 @@ mock.module('./use-native-session-setup', {
   namedExports: {
     useNativeSessionSetup: () => ({
       viewModel: { error: undefined },
-      actions: { create: async () => undefined },
+      actions: {
+        create: async (observableWork: boolean) => {
+          createRequests.push(observableWork);
+        },
+      },
     }),
   },
 });
@@ -291,4 +296,13 @@ test('Stop & Send dispatches overrideText once and clears persisted draft on suc
   assert.equal(sendCalls[0]!.params.text, 'Ship the voice dictation PR');
   const saved = JSON.parse(storageMap.get(STORAGE_KEY) ?? '{}') as { draft?: string };
   assert.equal(saved.draft, '');
+});
+
+test('New Chat hands its Observable Work choice to the session it starts', async () => {
+  connectionStatus = 'connected';
+  hasClient = true;
+  const controller = await renderController(true);
+  await controller.actions.creation.create('hi', true);
+  await controller.actions.creation.create('hi', false);
+  assert.deepEqual(createRequests, [true, false]);
 });

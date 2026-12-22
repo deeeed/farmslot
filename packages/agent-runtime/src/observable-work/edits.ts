@@ -4,7 +4,9 @@ import { invalid, refused } from './errors.js';
 import { isJsonObject, type JsonObject, parseStrictJsonObject } from './json.js';
 import {
   assertWorkSnapshot,
+  assertWorkSteps,
   isTerminalWorkState,
+  planOfSteps,
   type WorkSnapshot,
   type WorkState,
 } from './schema.js';
@@ -16,6 +18,7 @@ const MUTABLE_FIELDS = [
   'state',
   'note',
   'plan',
+  'steps',
   'progressAt',
   'change',
   'review',
@@ -52,6 +55,21 @@ function assertFields(input: JsonObject, allowed: readonly string[], action: str
     throw invalid(`${action} cannot set ${unknown.join(', ')}; it accepts ${allowed.join(', ')}`);
   if (isJsonObject(input.ask) && Object.hasOwn(input.ask, 'reply'))
     throw invalid(`${action} cannot set ask.reply; only a responder's reply can`);
+}
+
+/** Named steps carry their own progress, so a writer names the steps or the plan, never both. */
+function withDerivedPlan(input: JsonObject, current?: WorkSnapshot): JsonObject {
+  const { steps } = input;
+  const named = steps === undefined ? current?.steps !== undefined : steps !== null;
+  if (!named) return input;
+  if (Object.hasOwn(input, 'plan'))
+    throw (current?.steps ? refused : invalid)(
+      'plan follows from the named steps; set the steps alone, not plan too',
+      current && { currentSeq: current.seq },
+    );
+  if (steps === undefined) return input;
+  assertWorkSteps(steps);
+  return { ...input, plan: { ...planOfSteps(steps) } };
 }
 
 function nextSeq(current: WorkSnapshot): number {
@@ -92,8 +110,9 @@ export function assertEditable(current: WorkSnapshot): void {
 }
 
 export function createSnapshot(fields: JsonObject, id: string, at: number): WorkSnapshot {
-  const input = detached(fields);
-  assertFields(input, CREATE_FIELDS, 'init');
+  const given = detached(fields);
+  assertFields(given, CREATE_FIELDS, 'init');
+  const input = withDerivedPlan(given);
   const snapshot: unknown = {
     v: 1,
     ...input,
@@ -115,8 +134,9 @@ const progressOf = (plan: unknown) =>
  */
 export function applyEdit(current: WorkSnapshot, fields: JsonObject, at: number): WorkSnapshot {
   assertEditable(current);
-  const changes = detached(fields);
-  assertFields(changes, MUTABLE_FIELDS, 'put');
+  const given = detached(fields);
+  assertFields(given, MUTABLE_FIELDS, 'put');
+  const changes = withDerivedPlan(given, current);
   if (changes.ext === null) throw invalid('put removes extensions by name, not all at once');
   const merged: JsonObject = { ...changes };
   if (isJsonObject(changes.ext)) {

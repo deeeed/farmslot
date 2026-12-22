@@ -12,12 +12,30 @@ export const NATIVE_SESSION_OBSERVABLE_WORK_STATES = [
 export type NativeSessionObservableWorkState =
   (typeof NATIVE_SESSION_OBSERVABLE_WORK_STATES)[number];
 
-/** Characters (code points) of each text and the largest step count. */
+export const NATIVE_SESSION_OBSERVABLE_WORK_STEP_STATUSES = [
+  'pending',
+  'in_progress',
+  'done',
+  'skipped',
+  'failed',
+] as const;
+export type NativeSessionObservableWorkStepStatus =
+  (typeof NATIVE_SESSION_OBSERVABLE_WORK_STEP_STATUSES)[number];
+
+export interface NativeSessionObservableWorkStep {
+  id: string;
+  title: string;
+  status: NativeSessionObservableWorkStepStatus;
+}
+
+/** Characters (code points) of each text, the largest step count and the most named steps. */
 export const NATIVE_SESSION_OBSERVABLE_WORK_CAPS = {
   title: 120,
   currentStep: 120,
   ask: 160,
   steps: 10_000,
+  stepTitle: 120,
+  namedSteps: 20,
 } as const;
 
 export interface NativeSessionObservableWork {
@@ -28,6 +46,8 @@ export interface NativeSessionObservableWork {
   done?: number;
   total?: number;
   currentStep?: string;
+  /** The plan's named steps, `total` of them. Absent for a unit that only counts. */
+  steps?: NativeSessionObservableWorkStep[];
   /** The unit's open question. Absent once it has a reply. */
   ask?: { text: string };
   /** All three proof checks hold: bytes verified, target matches, run passed. */
@@ -45,6 +65,7 @@ export interface NativeSessionObservableWorkRequest {
 }
 
 const WORK_ID = /^[0-9a-f]{32}$/;
+const STEP_ID = /^[a-z][a-z0-9_-]{0,31}$/;
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 
 function boundedText(value: unknown, max: number): value is string {
@@ -62,6 +83,32 @@ function wholeNumber(value: unknown, min: number, max: number): value is number 
 
 function workState(value: unknown): NativeSessionObservableWorkState | undefined {
   return NATIVE_SESSION_OBSERVABLE_WORK_STATES.find((state) => state === value);
+}
+
+/** The named steps rebuilt from their known fields, or undefined when any of them is malformed. */
+function namedSteps(value: unknown): NativeSessionObservableWorkStep[] | undefined {
+  const caps = NATIVE_SESSION_OBSERVABLE_WORK_CAPS;
+  if (!Array.isArray(value) || value.length < 1 || value.length > caps.namedSteps) return undefined;
+  const steps = new Map<string, NativeSessionObservableWorkStep>();
+  for (const entry of value) {
+    if (!entry || typeof entry !== 'object') return undefined;
+    const { id, title, status: reported }: Record<string, unknown> = { ...entry };
+    const status = NATIVE_SESSION_OBSERVABLE_WORK_STEP_STATUSES.find((item) => item === reported);
+    if (typeof id !== 'string' || !STEP_ID.test(id) || steps.has(id) || !status) return undefined;
+    if (!boundedText(title, caps.stepTitle)) return undefined;
+    steps.set(id, { id, title, status });
+  }
+  return [...steps.values()];
+}
+
+/** Named steps carry the counts, so a summary whose counts say something else is not trusted. */
+function countsMatch(
+  steps: readonly NativeSessionObservableWorkStep[],
+  { done, total, currentStep }: NativeSessionObservableWork,
+): boolean {
+  const finished = steps.filter(({ status }) => status === 'done' || status === 'skipped');
+  const active = steps.find(({ status }) => status === 'in_progress');
+  return total === steps.length && done === finished.length && currentStep === active?.title;
 }
 
 /**
@@ -89,6 +136,11 @@ export function normalizeNativeSessionObservableWork(
     if (!boundedText(currentStep, caps.currentStep)) return undefined;
     work.currentStep = currentStep;
   }
+  if (input.steps !== undefined) {
+    const steps = namedSteps(input.steps);
+    if (!steps || !countsMatch(steps, work)) return undefined;
+    work.steps = steps;
+  }
   if (ask !== undefined) {
     if (!ask || typeof ask !== 'object' || !('text' in ask) || state !== 'blocked')
       return undefined;
@@ -96,6 +148,21 @@ export function normalizeNativeSessionObservableWork(
     work.ask = { text: ask.text };
   }
   return work;
+}
+
+const STEP_WORDS: Readonly<
+  Record<NativeSessionObservableWorkStepStatus, { mark: string; statusLabel: string }>
+> = {
+  pending: { mark: '○', statusLabel: 'Pending' },
+  in_progress: { mark: '●', statusLabel: 'In progress' },
+  done: { mark: '✓', statusLabel: 'Done' },
+  skipped: { mark: '–', statusLabel: 'Skipped' },
+  failed: { mark: '✕', statusLabel: 'Failed' },
+};
+
+export interface NativeSessionObservableWorkStepView extends NativeSessionObservableWorkStep {
+  mark: string;
+  statusLabel: string;
 }
 
 /** What Command Center and Companion show for a unit, worded and computed once. */
@@ -110,6 +177,8 @@ export interface NativeSessionObservableWorkView {
   needsDecision: boolean;
   verified: boolean;
   accessibleLabel: string;
+  /** The checklist, absent for a unit that only counts. */
+  steps?: NativeSessionObservableWorkStepView[];
 }
 
 export function nativeSessionObservableWorkView(
@@ -141,5 +210,8 @@ export function nativeSessionObservableWorkView(
       ...(ask ? [`Needs decision: ${ask.text}`] : []),
       ...(verified ? ['Verified'] : []),
     ].join(' · '),
+    ...(work.steps
+      ? { steps: work.steps.map((step) => ({ ...step, ...STEP_WORDS[step.status] })) }
+      : {}),
   };
 }

@@ -77,6 +77,27 @@ export function nativeProfileSelectionReady(input: {
   return input.enabled && input.connected && (!input.selected || input.current) && !input.reason;
 }
 
+/** New Chat's choices as a create request; what was left at its default stays out. */
+export function nativeLaunchRequest(
+  { executionNodeId = 'local', cwd }: { executionNodeId?: string; cwd: string },
+  launch: Pick<NativeSessionCreateParams, 'runner' | 'model' | 'mode'> & {
+    effort: string | null;
+    observableWork: boolean;
+    profile: NativeProfileReference | undefined;
+  },
+): NativeSessionCreateParams {
+  return {
+    executionNodeId,
+    cwd,
+    runner: launch.runner,
+    ...(launch.model ? { model: launch.model } : {}),
+    mode: launch.mode,
+    ...(launch.effort ? { effort: launch.effort } : {}),
+    ...(launch.observableWork ? { observableWork: true } : {}),
+    ...nativeProfileSessionParams(launch.profile),
+  };
+}
+
 export function nativeResumeRequest(
   session: NativeSessionInfo,
   profile: NativeProfileReference | undefined,

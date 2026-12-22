@@ -8,7 +8,7 @@ import {
   normalizeNativeSessionObservableWork,
 } from '../src/index.js';
 
-const work: NativeSessionObservableWork = {
+const blocked: NativeSessionObservableWork = {
   id: 'a'.repeat(32),
   title: 'Ship it',
   state: 'blocked',
@@ -19,7 +19,8 @@ const work: NativeSessionObservableWork = {
   verifiedPass: false,
   updatedAt: 1_797_900_000_000,
 };
-const { done: _done, total: _total, currentStep: _step, ask: _ask, ...bare } = work;
+const { done: _done, total: _total, currentStep: _step, ask: _ask, ...bare } = blocked;
+const work = blocked;
 
 test('a well-formed summary survives, rebuilt from its known fields only', () => {
   assert.deepEqual(normalizeNativeSessionObservableWork(work), work);
@@ -60,6 +61,57 @@ test('an older host omits the field, and any malformed or oversized one reads as
   // Bounds count characters, not UTF-16 units.
   const title = '😀'.repeat(CAPS.title);
   assert.equal(normalizeNativeSessionObservableWork({ ...work, title })?.title, title);
+});
+
+test('named steps survive within their bounds, and one bad step drops the summary', () => {
+  const steps = Array.from({ length: 7 }, (_, index) => ({
+    id: `s${index}`,
+    title: `Step ${index}`,
+    status: index < 3 ? 'done' : 'pending',
+  }));
+  const [first, ...rest] = steps;
+  const { currentStep: _none, ...work } = blocked;
+  const noisy = { ...work, steps: [{ ...first, note: 'private' }, ...rest] };
+  assert.deepEqual(normalizeNativeSessionObservableWork(noisy)?.steps, steps);
+  const many = (count: number) => ({
+    ...work,
+    done: count,
+    total: count,
+    steps: Array.from({ length: count }, (_, index) => ({ ...first, id: `s${index}` })),
+  });
+  assert.equal(normalizeNativeSessionObservableWork(many(20))?.steps?.length, CAPS.namedSteps);
+  const malformed: [string, unknown][] = [
+    ['21 steps', many(21)],
+    ['no step', { ...work, steps: [] }],
+    ['a duplicate id', { ...work, steps: [first, first, ...rest.slice(1)] }],
+    // Seven entries that would pass for six if the repeated one were merged away.
+    ['a repeated id', { ...work, done: 2, total: 6, steps: [first, first, ...rest.slice(1)] }],
+    ['an unknown status', { ...work, steps: [{ ...first, status: 'running' }, ...rest] }],
+    ['a long title', { ...work, steps: [{ ...first, title: 'x'.repeat(121) }, ...rest] }],
+    ['a foreign id', { ...work, steps: [{ ...first, id: '../x' }, ...rest] }],
+    ['a step that is no object', { ...work, steps: ['first', ...rest] }],
+    ['another total', { ...work, total: 8, steps }],
+    ['no total', { ...bare, steps }],
+    ['another done', { ...work, done: 4, steps }],
+    ['a current step none is in', { ...work, currentStep: 'Old', steps }],
+    [
+      'no current step though one is in progress',
+      { ...work, steps: [...steps.slice(0, 6), { ...steps[6], status: 'in_progress' }] },
+    ],
+  ];
+  for (const [name, value] of malformed)
+    assert.equal(normalizeNativeSessionObservableWork(value), undefined, name);
+});
+
+test('the view words each named step, and has no list for a unit that only counts', () => {
+  const steps = (['done', 'skipped', 'failed', 'in_progress', 'pending'] as const).map(
+    (status) => ({ id: status, title: status, status }),
+  );
+  assert.deepEqual(
+    nativeSessionObservableWorkView({ ...work, steps }).steps?.map((step) => step.statusLabel),
+    ['Done', 'Skipped', 'Failed', 'In progress', 'Pending'],
+  );
+  assert.equal('steps' in nativeSessionObservableWorkView(work), false);
 });
 
 test('the view words progress, decision and proof once for every client', () => {

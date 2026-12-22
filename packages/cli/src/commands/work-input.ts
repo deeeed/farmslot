@@ -33,7 +33,10 @@ export interface WorkFieldOptions {
   clear?: string[];
 }
 
-/** Flags to add to, or replace in, the command that failed. Values are printed as they are. */
+/**
+ * Flags to add to, or replace in, the command that failed. Values are printed as they are, and an
+ * empty one drops the flag.
+ */
 export type FlagFix = Readonly<Record<string, string>>;
 
 /** A mistake in the command line, with the flags that fix it when they are known. */

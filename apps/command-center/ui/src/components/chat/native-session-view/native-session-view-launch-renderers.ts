@@ -14,6 +14,7 @@ import {
 import { getState } from '../../../state.js';
 import { safeLsSet } from '../../../utils/storage.js';
 import { navigateHash } from '../../../utils/url-state.js';
+import { renderObservableWorkToggle } from '../../shared/observable-work-toggle.js';
 import {
   resolveEffectiveLauncherMode,
   resolveSlotForLaunchChoice,
@@ -391,7 +392,15 @@ function renderLaunchControls(host: NativeSessionViewState) {
       /></label>
     </div>
 
-    ${host.renderApprovalMode()} ${renderLaunchAdvanced(host)}`;
+    ${host.renderApprovalMode()}
+    ${renderObservableWorkToggle({
+      checked: host.observableWork,
+      disabled: host.busy,
+      onChange: (checked) => {
+        host.observableWork = checked;
+      },
+    })}
+    ${renderLaunchAdvanced(host)}`;
 }
 
 export function renderNewSessionView(host: NativeSessionViewState) {

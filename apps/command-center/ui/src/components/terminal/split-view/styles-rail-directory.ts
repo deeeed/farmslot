@@ -119,6 +119,7 @@ const rowStyles = css`
     white-space: nowrap;
   }
   observable-work-strip {
+    flex: 1 1 100%;
     padding: 0 4px 3px 22px;
   }
   .dir-dot {
