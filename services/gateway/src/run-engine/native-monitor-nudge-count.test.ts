@@ -74,6 +74,7 @@ function workerSnapshot(state: 'idle' | 'running'): NativeSessionReadResult {
       mode: 'default',
       accountMode: 'native',
       state,
+      hostPid: process.pid,
       processStopped: false,
       capabilities: {
         modes: ['default'],

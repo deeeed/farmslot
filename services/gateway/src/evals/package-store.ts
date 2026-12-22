@@ -5,8 +5,6 @@ import path from 'node:path';
 
 import { readTaskProvenance } from '@farmslot/agent-runtime';
 import {
-  type EvalBlindTrial,
-  type EvalComparisonEligibility,
   type EvalEvidenceRequirement,
   type EvalExperimentManifest,
   type EvalMedia,
@@ -33,8 +31,8 @@ import { writeAtomicText } from '../core/atomic-json.js';
 import { inferArtifactPurpose } from '../core/index.js';
 import { resolveHarnessProfile } from '../runners/registry.js';
 
-import { blindTrialEligibility } from './blind-inputs.js';
 import { pinJudgeSharedWorkerEvidence, verifyFrozenEvidence } from './judge-shared-evidence.js';
+import { trialComparisonEligibility } from './trial-comparison-eligibility.js';
 
 export const EXPERIMENT_MANIFEST_FILENAME = 'experiment-manifest.json';
 export const RESULT_PACKAGE_DIR = 'packages';
@@ -587,22 +585,6 @@ async function readTemplateProvenance(taskDir: string): Promise<TemplateProvenan
   return parsed;
 }
 
-/** A trial the monitor had to nudge is not comparable with one that finished unassisted. */
-function unassistedTrialEligibility(
-  run: Run,
-  blind: EvalBlindTrial | undefined,
-): EvalComparisonEligibility {
-  const eligibility = blindTrialEligibility(blind);
-  const { nudgeCount } = run.metrics;
-  return eligibility.status === 'eligible' && nudgeCount > 0
-    ? {
-        ...eligibility,
-        status: 'invalid',
-        reason: `The monitor nudged the worker before its first output (nudge count ${nudgeCount}).`,
-      }
-    : eligibility;
-}
-
 async function captureEvalPackage(
   run: Run,
   currentPackage: ResultPackageManifest,
@@ -671,7 +653,7 @@ async function captureEvalPackage(
   };
   return {
     ...currentPackage,
-    comparisonEligibility: unassistedTrialEligibility(run, link.blind),
+    comparisonEligibility: trialComparisonEligibility(run, link.blind),
     ...(link.blind?.firstOutput?.proofPackage
       ? { proofOutputSha256: link.blind.firstOutput.proofPackage.sha256 }
       : {}),
