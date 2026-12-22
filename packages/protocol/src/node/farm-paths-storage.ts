@@ -7,6 +7,17 @@ import { expandHome } from './farmslot-home.js';
 /** Where farmdev keeps its automation secrets, below the user's home. */
 export const FARM_AUTOMATION_DIRECTORY = '.farmslot-automation';
 
+const LEGACY_INSTANCE_HOMES: Readonly<Record<string, 'prod' | 'dev'>> = {
+  '.farmslot': 'prod',
+  '.farmslot-dev': 'dev',
+};
+
+/** Maps a standard `.farmslot` or `.farmslot-dev` home path to its `--instance` name. */
+export function farmInstanceForHome(home: string | undefined): 'prod' | 'dev' | undefined {
+  const trimmed = home?.trim().replace(/\/+$/u, '');
+  return trimmed ? LEGACY_INSTANCE_HOMES[path.posix.basename(trimmed)] : undefined;
+}
+
 function readOptional(file: string): unknown {
   try {
     return JSON.parse(readFileSync(file, 'utf8'));

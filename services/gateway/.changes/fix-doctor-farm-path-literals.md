@@ -1,0 +1,1 @@
+- Use `farmInstanceForHome` from `@farmslot/protocol/node/farm-paths` in `gateway-doctor-deploy-parity` instead of raw farm-home string literals.

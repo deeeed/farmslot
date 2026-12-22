@@ -3,9 +3,13 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { FARM_AUTOMATION_DIRECTORY, readLegacyStorageFacts } from './farm-paths-storage.js';
+import {
+  FARM_AUTOMATION_DIRECTORY,
+  farmInstanceForHome,
+  readLegacyStorageFacts,
+} from './farm-paths-storage.js';
 import { expandHome } from './farmslot-home.js';
-export { FARM_AUTOMATION_DIRECTORY, readLegacyStorageFacts };
+export { FARM_AUTOMATION_DIRECTORY, farmInstanceForHome, readLegacyStorageFacts };
 
 export const FARM_INSTANCE_CLAIM = '.farmslot-instance';
 /** Prior eval inputs stay beside the resolved checkout so parking is a rename. */
@@ -600,11 +604,6 @@ export function currentFarmPaths(
   return paths;
 }
 
-function isLegacyDevHome(value: string | undefined): boolean {
-  const trimmed = value?.trim().replace(/\/+$/u, '');
-  return Boolean(trimmed && path.posix.basename(trimmed) === '.farmslot-dev');
-}
-
 /** Older nodes have no report. Keep their shell-expanded legacy paths in one place.
  * Template expansion historically honors WORKSPACE; helper execution does not.
  */
@@ -620,7 +619,8 @@ export function legacyRemoteFarmPaths(
   state: { runs: string; tmp: string };
 } {
   const defaultNodeDir =
-    isLegacyDevHome(env.FARMSLOT_HOME) || isLegacyDevHome(env.FARMSLOT_STATE_DIR)
+    farmInstanceForHome(env.FARMSLOT_HOME) === 'dev' ||
+    farmInstanceForHome(env.FARMSLOT_STATE_DIR) === 'dev'
       ? 'farmslot-node-dev'
       : 'farmslot-node';
   const node =

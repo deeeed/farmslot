@@ -1,8 +1,7 @@
 // Doctor-only node-parity checks about what is deployed: each node's build against the gateway's,
 // and the recipe provider roots its pool env names.
-import path from 'node:path';
-
 import { type GatewayDoctorCheck, nodeDeployCommand, shortBuildSha } from '@farmslot/protocol';
+import { farmInstanceForHome } from '@farmslot/protocol/node/farm-paths';
 
 import {
   describeProviderRoot,
@@ -12,11 +11,9 @@ import {
 
 import type { NodeParityReport } from './gateway-doctor-parity.js';
 
-const INSTANCES: Record<string, 'dev' | 'prod'> = { '.farmslot': 'prod', '.farmslot-dev': 'dev' };
-
 /** The deploy command for a node's own farm home, draining its runs first. */
 export function nodeRedeployCommand(machine: string, home: string | undefined): string {
-  const instance = home ? INSTANCES[path.basename(home)] : undefined;
+  const instance = farmInstanceForHome(home);
   if (instance) return `bash scripts/deploy-node.sh ${machine} --instance ${instance} --drain`;
   return `${nodeDeployCommand(machine, home)} --drain`;
 }
