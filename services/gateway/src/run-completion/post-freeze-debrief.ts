@@ -3,7 +3,7 @@
 // the run, its package and its slot are never touched.
 import { AsyncResource } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
-import { constants, existsSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { mkdir, open, realpath, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -23,7 +23,7 @@ import { onStatusCommit } from '../core/state.js';
 import { readEvalReviewContribution } from '../evals/judge.js';
 import { readResultPackageManifest } from '../evals/package-store.js';
 import { callClaudeReadOnly } from '../host-services/claude-read-only.js';
-import { readArchivedTranscript } from '../runners/debrief-context.js';
+import { readArchivedTranscript, readBoundedFile } from '../runners/debrief-context.js';
 import { archiveRefsOf } from '../runners/session-archive.js';
 import { getAllRuns, getRun } from '../runs/store.js';
 
@@ -146,16 +146,7 @@ async function readLearnings(run: Run, candidate: ResultPackageManifest): Promis
     const taskDir = await realpath(path.dirname(run.taskFile));
     const file = path.join(taskDir, entry.path);
     if ((await realpath(file)) !== file) throw new Error('The frozen worker learnings moved.');
-    const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = constants;
-    const handle = await open(file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
-    try {
-      const info = await handle.stat();
-      if (!info.isFile() || info.size > MAX_LEARNINGS_BYTES)
-        throw new Error('The frozen worker learnings are not a readable file.');
-      bytes = await handle.readFile();
-    } finally {
-      await handle.close();
-    }
+    bytes = await readBoundedFile(file, MAX_LEARNINGS_BYTES);
   } catch (error) {
     // Learnings are optional evidence, and retention may already have removed the task directory.
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return '';
@@ -225,19 +216,21 @@ ${digest.text}
 `;
 }
 
-const HEADING = /^(?=##\s+\**\d+[.)])/mu;
-
 /** The answer's text before section 1, then its seven sections; anything less is not a debrief. */
 function sectionsOf(answer: string): string[] {
+  // Sections share the level of the first one, so a numbered subheading never starts a section.
+  const level = /^(#{1,6})\s+\**1[.)]/mu.exec(answer)?.[1] ?? '##';
   const sections = [''];
-  for (const block of answer.split(HEADING)) {
-    const number = Number(/^##\s+\**(\d+)/u.exec(block)?.[1]);
+  for (const block of answer.split(new RegExp(`^(?=${level}\\s+\\**\\d+[.)])`, 'mu'))) {
+    const number = Number(new RegExp(`^${level}\\s+\\**(\\d+)`, 'u').exec(block)?.[1]);
     // Only the next expected number starts a section; a repeated number belongs to this one.
     if (number === sections.length && number <= DIMENSIONS.length) sections.push(block);
     else sections[sections.length - 1] += block;
   }
   if (sections.length <= DIMENSIONS.length)
-    throw new Error(`The answer has no section ${sections.length} in its place.`);
+    throw new Error(
+      `The answer has no section ${sections.length} in its place (${answer.length} chars, starting ${JSON.stringify(answer.slice(0, 120))}).`,
+    );
   return sections;
 }
 

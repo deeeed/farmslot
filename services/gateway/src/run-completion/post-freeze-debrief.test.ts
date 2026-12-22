@@ -300,12 +300,24 @@ for (const by of ['person', 'external grader'])
     };
     const grades = externalGradesFile(run.id);
     await mkdir(path.dirname(grades), { recursive: true });
-    for (const partial of ['', '{"verdict":"mat']) {
+    const stamp = { gradedAt: 'now', recordedAt: 'now' };
+    const offScale = {
+      source: 'wave',
+      grader: 'lead',
+      scale: ['match'],
+      verdict: 'other',
+      ...stamp,
+    };
+    for (const partial of [
+      '',
+      '{"verdict":"match"}\n',
+      `${JSON.stringify(offScale)}\n`,
+      '{"verdict":"mat',
+    ]) {
       await writeFile(grades, partial);
       await requestPostFreezeDebrief(run.id);
       assert.equal(calls, 0);
     }
-    await rm(grades);
     if (by === 'person')
       runGrade(
         {

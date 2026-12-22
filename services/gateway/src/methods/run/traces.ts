@@ -1,6 +1,6 @@
 // ADR-039 Amendment 10: grade, interview and episode-recapture records for run traces.
 import { existsSync } from 'node:fs';
-import { appendFile, mkdir, open, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, open, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import {
@@ -17,7 +17,7 @@ import {
 } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../../core/method-error.js';
-import { externalGradesFile } from '../../run-completion/external-grades.js';
+import { appendExternalGrade } from '../../run-completion/external-grades.js';
 import { captureRunEpisode, runEpisodeDir } from '../../run-completion/run-episode.js';
 import { requestTrialDebrief } from '../../run-lifecycle/episode-capture-effect.js';
 import { getRun, getRunWithArchived } from '../../runs/store.js';
@@ -81,10 +81,7 @@ export async function runGradeExternalRecord(
     recordedBy: principal.id,
     recordedAt,
   };
-  const file = externalGradesFile(runId);
-  await mkdir(path.dirname(file), { recursive: true });
-  // One write call per line: concurrent appends never interleave inside a line.
-  await appendFile(file, `${JSON.stringify(grade)}\n`, 'utf8');
+  await appendExternalGrade(runId, grade);
   const run = getRun(runId);
   if (run) requestTrialDebrief(run);
   return { grade };

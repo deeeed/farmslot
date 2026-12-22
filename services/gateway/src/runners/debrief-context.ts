@@ -90,6 +90,27 @@ export function projectPiDebriefText(lines: readonly string[]): { role: string; 
   });
 }
 
+/** A regular file's bytes, never more than its size when opened; links and devices are refused. */
+export async function readBoundedFile(file: string, maxBytes: number): Promise<Buffer> {
+  const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || info.size > maxBytes)
+      throw new Error('Retained evidence exceeds its file limits.');
+    const buffer = Buffer.alloc(info.size + 1);
+    let offset = 0;
+    while (offset < buffer.length) {
+      const read = await handle.read(buffer, offset, buffer.length - offset, offset);
+      if (read.bytesRead === 0) break;
+      offset += read.bytesRead;
+    }
+    if (offset !== info.size) throw new Error('Retained evidence changed while reading.');
+    return buffer.subarray(0, offset);
+  } finally {
+    await handle.close();
+  }
+}
+
 /** A captured session's whole transcript, checked against the digest recorded at capture. */
 export async function readArchivedTranscript(
   runId: string,
@@ -98,26 +119,7 @@ export async function readArchivedTranscript(
 ): Promise<string> {
   const file = await confinedArchiveTranscript(runId, contextId, archive);
   if (!file) throw new Error('Retained runner transcript is missing.');
-  const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  const bytes = await (async () => {
-    try {
-      const info = await handle.stat();
-      if (!info.isFile() || info.size > SESSION_ARCHIVE_MAX_BYTES)
-        throw new Error('Retained runner transcript exceeds its file limits.');
-      const buffer = Buffer.alloc(info.size + 1);
-      let offset = 0;
-      while (offset < buffer.length) {
-        const read = await handle.read(buffer, offset, buffer.length - offset, offset);
-        if (read.bytesRead === 0) break;
-        offset += read.bytesRead;
-      }
-      if (offset !== info.size)
-        throw new Error('Retained runner transcript changed while reading.');
-      return buffer.subarray(0, offset);
-    } finally {
-      await handle.close();
-    }
-  })();
+  const bytes = await readBoundedFile(file, SESSION_ARCHIVE_MAX_BYTES);
   const sha256 = createHash('sha256').update(bytes).digest('hex');
   if (sha256 !== archive.sha256) throw new Error('Retained runner transcript digest changed.');
   return bytes.toString('utf8');
