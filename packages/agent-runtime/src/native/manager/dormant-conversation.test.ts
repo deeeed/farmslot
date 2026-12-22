@@ -1,0 +1,155 @@
+import assert from 'node:assert/strict';
+import fs, { rmSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { join } from 'node:path';
+import { test, type TestContext } from 'node:test';
+
+import type { NativeSessionEvent } from '@farmslot/protocol';
+
+import type { NativeConversationJournal } from '../conversation.js';
+
+import { openConversation } from './conversation-view.js';
+import { openDormantConversation } from './dormant-conversation.js';
+import { appendSessionEvent } from './events.js';
+import { loadPersistedSessions, sessionRecord } from './journal.js';
+import { readSession } from './session-control.js';
+import {
+  makeInfo,
+  makeState,
+  OWNER,
+  textEvent,
+  writeJournal,
+} from './session-state.test-support.js';
+
+const TURN = 50;
+const TOTAL = 6_000;
+const PADDING = 'x'.repeat(900);
+
+/** Turns of a prompt, streamed text, a tool call and its usage. */
+function turnEvent(id: string, sequence: number): NativeSessionEvent {
+  const commandId = `cmd-${Math.floor((sequence - 1) / TURN)}`;
+  const base = { ...textEvent(id, sequence), commandId, text: undefined };
+  const tool = { name: 'bash', kind: 'command' as const, command: 'ls' };
+  switch ((sequence - 1) % TURN) {
+    case 0:
+      return { ...base, type: 'command.submitted', text: `prompt of ${commandId}` };
+    case 1:
+      return { ...base, type: 'command.accepted' };
+    case 40:
+      return { ...base, type: 'tool.started', nativeId: commandId, tool };
+    case 41:
+      return { ...base, type: 'tool.completed', nativeId: commandId, tool };
+    case TURN - 2:
+      return {
+        ...base,
+        type: 'turn.usage',
+        usage: { inputTokens: 100, outputTokens: 10, costUsd: 0.01 },
+      };
+    case TURN - 1:
+      return { ...base, type: 'turn.completed', status: 'completed' };
+    default:
+      return { ...base, type: 'text.delta', text: `${sequence} ${PADDING}` };
+  }
+}
+
+function dormantState(t: TestContext, ids: string[], count = TOTAL) {
+  const state = makeState();
+  t.after(() => rmSync(state.root, { recursive: true, force: true }));
+  for (const id of ids)
+    writeJournal(
+      state,
+      makeInfo(id, { state: 'closed', processStopped: true }),
+      count,
+      (sequence) => turnEvent(id, sequence),
+    );
+  loadPersistedSessions(state, () => {});
+  return state;
+}
+
+function snapshotOf(journal: NativeConversationJournal | undefined) {
+  const update = journal?.resume();
+  assert.ok(update?.kind === 'reset');
+  return update;
+}
+
+test('a dormant conversation matches a replayed one and reads only the journal tail', (t) => {
+  const state = dormantState(t, ['long']);
+  const record = state.sessions.get('long')!;
+  const journalBytes = fs.statSync(join(state.root, 'long.journal')).size;
+
+  let bytesRead = 0;
+  const readSync = fs.readSync;
+  t.mock.method(fs, 'readSync', (...args: Parameters<typeof readSync>) => {
+    const bytes = readSync(...args);
+    bytesRead += bytes;
+    return bytes;
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  const dormant = snapshotOf(openDormantConversation(state, OWNER, 'long'));
+  assert.ok(bytesRead <= journalBytes / 3, `read ${bytesRead} bytes of ${journalBytes}`);
+  assert.equal(state.dormant.has(record), true, 'opening it never replays the session');
+
+  const before = dormant.snapshot.historyBefore;
+  assert.ok(before > 0 && dormant.snapshot.truncated);
+  assert.equal(dormant.snapshot.openingPrompt?.text, 'prompt of cmd-0');
+  const page = readSession(state, OWNER, 'long', before - 100, 100);
+  assert.deepEqual(
+    page.events.map((event) => event.sequence),
+    Array.from({ length: 100 }, (_, index) => before - 99 + index),
+    'older history continues exactly where the snapshot starts',
+  );
+
+  const replayed = snapshotOf(openConversation(state, sessionRecord(state, OWNER, 'long')));
+  assert.equal(state.dormant.has(record), false);
+  assert.deepEqual(dormant.cursor, replayed.cursor);
+  // A replay trims its memory window in batches, so it can start a little later than the tail.
+  assert.ok(before <= replayed.snapshot.historyBefore);
+  const shared = Math.ceil(replayed.snapshot.historyBefore / TURN) * TURN;
+  const fromShared = ({ historyBefore: _start, events, ...rest }: typeof dormant.snapshot) => ({
+    ...rest,
+    events: events.filter((event) => event.sequence > shared),
+  });
+  assert.ok(fromShared(dormant.snapshot).events.length > 50);
+  assert.deepEqual(fromShared(dormant.snapshot), fromShared(replayed.snapshot));
+});
+
+test('a short dormant conversation is whole', (t) => {
+  const state = dormantState(t, ['short'], TURN * 2);
+  const dormant = snapshotOf(openDormantConversation(state, OWNER, 'short'));
+  assert.equal(dormant.snapshot.historyBefore, 0);
+  assert.equal(dormant.snapshot.truncated, false);
+  const replayed = snapshotOf(openConversation(state, sessionRecord(state, OWNER, 'short')));
+  assert.deepEqual(dormant.snapshot, replayed.snapshot);
+});
+
+test('a viewer of a dormant conversation gets the events written after it is replayed', (t) => {
+  const state = dormantState(t, ['resumed'], TURN * 2);
+  const journal = openDormantConversation(state, OWNER, 'resumed')!;
+  const seen: number[] = [];
+  t.after(
+    journal.listen((page) => {
+      seen.push(...page.events.map((event) => event.sequence));
+    }),
+  );
+  const record = sessionRecord(state, OWNER, 'resumed');
+  appendSessionEvent(state, record, { type: 'error', text: 'later' });
+  assert.deepEqual(seen, [TURN * 2 + 1]);
+});
+
+test('dormant conversations are bounded, belong to their owner and exclude workers', (t) => {
+  const ids = Array.from({ length: 12 }, (_, index) => `s${index}`);
+  const state = dormantState(t, ids, TURN);
+  const viewed = openDormantConversation(state, OWNER, 's0')!;
+  t.after(viewed.listen(() => {}));
+  for (const id of ids) openDormantConversation(state, OWNER, id);
+  const kept = ids.filter((id) => state.sessions.get(id)!.conversations.size);
+  assert.deepEqual(kept, ['s0', ...ids.slice(-7)]);
+  assert.equal(openDormantConversation(state, OWNER, 's0'), viewed);
+  assert.equal(openDormantConversation(state, 'someone-else', 's1'), undefined);
+  state.sessions.get('s1')!.info.workerManaged = true;
+  assert.equal(openDormantConversation(state, OWNER, 's1'), undefined);
+});

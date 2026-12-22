@@ -1,0 +1,1 @@
+- Open a closed session's conversation from the end of its journal instead of replaying the whole file, so a 127 MB session opens in milliseconds without blocking the host.
