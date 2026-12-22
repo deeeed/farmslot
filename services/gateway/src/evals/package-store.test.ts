@@ -1606,12 +1606,23 @@ test('imported eval runs remap frozen bundle refs via importProvenance and skip 
     true,
   );
 
-  // Case D: Same-store reference-only import with a reassigned run ID skips the unmapped
-  // original worker bundle instead of failing ownership validation.
+  // Case D: Same-store reference-only import with a reassigned run ID and its own target-owned
+  // primary bundle skips the inherited source-run frozen bundle without failing ownership checks.
+  const reassignedId = `${run.id}-reassigned`;
+  const reassignedBase: Run = { ...run, id: reassignedId };
+  const reassignedPrimary = await materializeRunBundle({
+    store,
+    farmslotRoot: root,
+    run: reassignedBase,
+    taskDir,
+    artifacts: judgeArtifacts,
+    manifestDigest: judgeDigest,
+    captureKey: 'eval-import-reassigned-primary',
+    commit: async () => {},
+  });
   const reassignedRun: Run = {
-    ...run,
-    id: `${run.id}-reassigned`,
-    artifactBundle: undefined,
+    ...reassignedBase,
+    artifactBundle: reassignedPrimary.ref,
     output: undefined,
     importProvenance: {
       importedFromRunId: run.id,
@@ -1628,6 +1639,58 @@ test('imported eval runs remap frozen bundle refs via importProvenance and skip 
   assert.equal(
     reassignedScan.some((entry) => entry.path === videoRel),
     false,
+  );
+
+  // Case E: Writable seed import that captures a new local worker bundle under its reassigned
+  // run ID retains that worker media after a subsequent judge capture replaces run.artifactBundle.
+  const seedVideoRel = 'artifacts/recipe-runs/seed-replay/videos/recipe-run.mp4';
+  await mkdir(path.join(taskDir, 'artifacts/recipe-runs/seed-replay/videos'), { recursive: true });
+  await writeFile(path.join(taskDir, seedVideoRel), 'seed-replayed-video-bytes');
+  const seedWorkerArtifacts = await scanResultPackageArtifacts(taskDir, {
+    id: reassignedId,
+    familyId: run.familyId,
+  });
+  const seedWorkerDigest = createHash('sha256')
+    .update(JSON.stringify(seedWorkerArtifacts))
+    .digest('hex');
+  const seedWorkerBundle = await materializeRunBundle({
+    store,
+    farmslotRoot: root,
+    run: reassignedBase,
+    taskDir,
+    artifacts: seedWorkerArtifacts,
+    manifestDigest: seedWorkerDigest,
+    captureKey: 'eval-import-seed-replayed-worker',
+    commit: async () => {},
+  });
+  await rm(path.join(taskDir, seedVideoRel));
+  const seedReplayedRun: Run = {
+    ...reassignedRun,
+    artifactBundle: reassignedPrimary.ref,
+    importProvenance: {
+      importedFromRunId: run.id,
+      importedAt: new Date().toISOString(),
+      mode: 'seed',
+      artifactBundleRefs: {},
+    },
+    engineState: {
+      ...reassignedRun.engineState,
+      evalExperiment: {
+        ...reassignedRun.engineState!.evalExperiment!,
+        blind: {
+          ...reassignedRun.engineState!.evalExperiment!.blind!,
+          firstOutput: {
+            ...reassignedRun.engineState!.evalExperiment!.blind!.firstOutput!,
+            artifactBundle: seedWorkerBundle.ref,
+          },
+        },
+      },
+    },
+  };
+  const seedReplayScan = await scanResultPackageArtifacts(taskDir, seedReplayedRun);
+  assert.equal(
+    seedReplayScan.some((entry) => entry.path === seedVideoRel && Boolean(entry.sha256)),
+    true,
   );
 });
 

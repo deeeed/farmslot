@@ -304,16 +304,24 @@ export async function scanResultPackageArtifacts(
     const resolvedFrozen = resolveImportedBundleRef(run, rawFrozen);
     const frozenRef = resolvedFrozen?.ref;
     if (frozenRef && frozenRef.bundleDigest !== primaryRef?.bundleDigest) {
-      const sameStorePreservedMirror =
-        run.importProvenance?.mode === 'mirror' &&
-        run.importProvenance.importedFromRunId === run.id &&
-        primaryRef !== undefined &&
-        frozenRef.storeId === primaryRef.storeId;
-      const skipUnmappedImport =
-        Boolean(run.importProvenance && resolvedFrozen && !resolvedFrozen.mapped) &&
-        !sameStorePreservedMirror;
-      if (!skipUnmappedImport) {
+      const unmappedImport = Boolean(
+        run.importProvenance && resolvedFrozen && !resolvedFrozen.mapped,
+      );
+      if (!unmappedImport) {
         await mergeRetainedBundleArtifacts(byPath, run, frozenRef, strict);
+      } else if (primaryRef && frozenRef.storeId === primaryRef.storeId) {
+        // Same-store unmapped frozen refs can be either a mirror/locally-captured seed bundle
+        // owned by run.id (keep) or an inherited source-run ref after ID reassignment (skip).
+        try {
+          await mergeRetainedBundleArtifacts(byPath, run, frozenRef, strict);
+        } catch (error) {
+          if (
+            !(error instanceof Error) ||
+            error.message !== 'Retained bundle does not belong to this run.'
+          ) {
+            throw error;
+          }
+        }
       }
     }
   }
