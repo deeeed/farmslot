@@ -17,41 +17,46 @@ import { routeNativeExecution } from '../runners/native/node.js';
 
 import { dispatchableProjectSlots } from './native-coverage.js';
 
-/** The older runtime a slot's native host still runs, or undefined when it is current. */
-function staleRuntime({ host, machine }: SlotHost): string | undefined {
-  // As in native dispatch: the gateway owns the host of a local slot, a node the others.
-  if (isLocal(host, machine)) {
+type SlotHost = { host: string; machine: string };
+
+/** As in native dispatch: the gateway owns the host of a local slot, a node the others. */
+const executionNode = ({ host, machine }: SlotHost): string =>
+  isLocal(host, machine) ? 'local' : machine;
+
+/** The older runtime an execution node's native host still runs, or undefined when current. */
+function staleRuntime(executionNodeId: string): string | undefined {
+  if (executionNodeId === 'local') {
     const local = nativeSessionManager.metadata();
     return local.hostUpdatePending ? (local.hostRuntimeVersion ?? 'of an older build') : undefined;
   }
-  const node = getNode(machine);
+  const node = getNode(executionNodeId);
   return node?.nativeHostSkew ? (node.nativeHostRuntimeVersion ?? 'of an older build') : undefined;
 }
 
-type SlotHost = { host: string; machine: string };
-
-/** Why a native trial must not start on one of `slots` now, or undefined when it may. */
+/** Why a native trial must not start on one of `hosts` now, or undefined when it may. */
 function staleHostRefusal(
-  slots: readonly SlotHost[],
+  hosts: readonly { machine: string; executionNodeId: string }[],
 ): { message: string; userAction: string } | undefined {
   const stale = new Map<string, string>();
-  for (const slot of slots) {
-    const version = staleRuntime(slot);
-    if (version) stale.set(slot.machine, version);
+  for (const { machine, executionNodeId } of hosts) {
+    const version = staleRuntime(executionNodeId);
+    if (version) stale.set(machine, version);
   }
   if (!stale.size) return undefined;
-  const hosts = [...stale].map(
+  const named = [...stale].map(
     ([machine, version]) => `${machine} still runs native/host.js runtime ${version}`,
   );
   return {
-    message: `Native eval trial refused: ${hosts.join('; ')}, from before its last deploy.`,
+    message: `Native eval trial refused: ${named.join('; ')}, from before its last deploy.`,
     userAction: `Let the native sessions on ${[...stale.keys()].join(', ')} go idle so the host refreshes, or limit slotId or allowedSlots to other machines.`,
   };
 }
 
 /** No validation prefix: a queued trial is retried, since the host refreshes once it is idle. */
 function assertNativeHostsCurrent(slots: readonly SlotHost[]): void {
-  const refusal = staleHostRefusal(slots);
+  const refusal = staleHostRefusal(
+    slots.map((slot) => ({ machine: slot.machine, executionNodeId: executionNode(slot) })),
+  );
   if (refusal)
     throw new GatewayMethodError('EVAL_NATIVE_HOST_STALE', refusal.message, {
       userAction: refusal.userAction,
@@ -67,22 +72,23 @@ export async function assertTrialWorkerHostCurrent(run: Run, slot: SlotHost): Pr
     role: primaryRoleForFlow(run.flowType),
   })?.nativeSession;
   if (!binding) return assertNativeHostsCurrent([slot]);
-  const refusal = staleHostRefusal([slot]);
-  // A generation means the host confirmed this worker, which is reconciled where it runs.
-  if (!refusal || binding.generation) return;
-  // Reserved, but the gateway may have stopped before or after it sent the launch.
+  // The saved route decides: it can name the machine for a slot that now counts as local.
+  const { executionNodeId } = binding;
+  const refusal = staleHostRefusal([{ machine: slot.machine, executionNodeId }]);
+  if (!refusal) return;
+  // A saved worker may never have started, or its host may have lost it: both would start fresh.
   const listed = (await routeNativeExecution(
     binding.ownerPrincipalId,
     Methods.NATIVE_SESSION_LIST,
-    { executionNodeId: binding.executionNodeId },
+    { executionNodeId },
   )) as NativeSessionListResult;
   // Without an answer the launch itself refuses, as it cannot tell whether the worker exists.
   if (listed.unavailableExecutionNodes?.length) return;
   if (listed.sessions.some(({ id }) => id === binding.sessionId)) return;
-  // The code that says nothing was launched; any other would hold this worker as uncertain.
-  throw new GatewayMethodError(NATIVE_HOST_VERSION_SKEW, refusal.message, {
-    userAction: refusal.userAction,
-  });
+  // NATIVE_HOST_VERSION_SKEW says nothing was launched. A generation says something was, so that
+  // worker gets the other code, which dispatch reports as uncertain.
+  const code = binding.generation ? 'EVAL_NATIVE_HOST_STALE' : NATIVE_HOST_VERSION_SKEW;
+  throw new GatewayMethodError(code, refusal.message, { userAction: refusal.userAction });
 }
 
 /** Admission: refuses while any machine the trial could land on has a stale native host. */

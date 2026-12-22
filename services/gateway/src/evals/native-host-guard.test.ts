@@ -34,6 +34,7 @@ const { getAllRuns, updateRun, deleteRun } = await import('../runs/store.js');
 const { writeResultPackageManifest } = await import('./package-store.js');
 const { makeEvalResultPackage, makeRun } = await import('../run-engine/test-fixtures.js');
 const { nativeSessionManager } = await import('../runners/native/manager.js');
+const { NativeWorkerOperationUncertainError } = await import('../runners/native/worker-error.js');
 const { wrapRetainedNativeLaunchError } = await import('../runners/native/host-skew-launch.js');
 const { makeVars } = await import('../runners/test-fixtures.js');
 const { verifyBlindTrialWorkerForDispatch } = await import('./blind-trial-browser.js');
@@ -231,11 +232,12 @@ test('a host that went stale after admission is refused at dispatch, a worker it
       assert.equal(wrapRetainedNativeLaunchError(error), error);
       return true;
     });
-  await assert.rejects(
-    dispatch(reserved({ launchDigest: 'digest', generation: 'one' }), local),
-    checked,
-    'the host confirmed this worker before',
-  );
+  const confirmed = reserved({ launchDigest: 'digest', generation: 'one' });
+  await assert.rejects(dispatch(confirmed, local), (error: unknown) => {
+    // It ran once and its host lost it, so what became of it is uncertain.
+    assert.ok(wrapRetainedNativeLaunchError(error) instanceof NativeWorkerOperationUncertainError);
+    return /^Native eval trial refused: alpha still runs/u.test(String((error as Error).message));
+  });
   t.mock.method(nativeSessionManager, 'list', async () => [
     {
       id: 'session',
@@ -249,4 +251,15 @@ test('a host that went stale after admission is refused at dispatch, a worker it
     },
   ]);
   await assert.rejects(dispatch(reserved({ launchDigest: 'digest' }), local), checked);
+  await assert.rejects(dispatch(confirmed, local), checked, 'the host still has it');
+
+  // A saved route naming the machine is judged by that node, though the slot is local now.
+  const routed = reserved({ launchDigest: 'digest' });
+  routed.agentContexts![0]!.nativeSession!.executionNodeId = 'alpha';
+  await assert.rejects(dispatch(routed, local), checked, 'node current, own host stale');
+  t.mock.method(nativeSessionManager, 'metadata', () => current);
+  skew('alpha', true);
+  // The stale node is asked for the session; this fixture's node cannot answer.
+  await assert.rejects(dispatch(routed, local), (error: Error) => !checked.test(error.message));
+  skew('alpha', false);
 });
