@@ -33,7 +33,7 @@ import { bindDraftAttachments, unbindDraftAttachments } from '../native-draft-at
 import { nativeWorkerViewKey, type NativeWorkerViewTarget } from '../native-worker-target.js';
 
 import { revokeSentPreviews } from './native-session-view-card-attachment-effects.js';
-import { retryDefaultLaunch } from './native-session-view-launch-memory.js';
+import { retryUnnamedLaunch } from './native-session-view-launch-memory.js';
 import { currentVoiceComposerScope } from './native-session-view-model.js';
 import { loadEarlierNearTop } from './native-session-view-paging.js';
 import { scrollStreamingTails } from './native-session-view-run-effects.js';
@@ -247,7 +247,7 @@ export function connectNativeSessionView(
   host.globalStop = subscribe(() => {
     host.syncRunProgressObservation();
     host.syncCopilotObservation();
-    retryDefaultLaunch(host);
+    retryUnnamedLaunch(host);
     host.requestUpdate();
   });
   const params = hashParams();

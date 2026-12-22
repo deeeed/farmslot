@@ -1,4 +1,5 @@
 import {
+  applyOperatorPrefs,
   Events,
   isOperatorPrefs,
   Methods,
@@ -127,7 +128,10 @@ export async function saveOperatorPrefs(changes: Partial<OperatorUiPreferences>)
   const connected = gateway.connectionState === 'connected';
   if (connected && gateway.authenticatedConnection?.capabilities.operatorPrefs !== 1) {
     // An older gateway keeps no preferences: this browser holds the choice until one does.
-    writeLocal({ synced: false, preferences: { ...readLocal().preferences, ...changes } });
+    writeLocal({
+      synced: false,
+      preferences: applyOperatorPrefs(readLocal().preferences, changes),
+    });
     return;
   }
   await operatorPrefs.save(changes);

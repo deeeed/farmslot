@@ -1,0 +1,1 @@
+- Add `prove-launch-memory.mjs`, a browser proof that CLI Terminal and New Chat share the last machine and recent folders.

@@ -199,18 +199,15 @@ export class TerminalLaunchView extends LitElement {
   private navigate(transport: string, machine?: string) {
     // The native launcher updates the address without remounting this wrapper.
     const params = hashParams();
-    // Chat takes a folder typed or picked here as a custom one; it knows only its own workspaces.
-    if (
-      transport === 'native' &&
-      params.get('transport') === 'tmux' &&
-      params.get('cwd') &&
-      !params.has('custom')
-    )
-      params.set('custom', 'true');
+    if (transport === 'native' && params.get('transport') === 'tmux') {
+      if (this.machine) params.set('executionNodeId', this.machine);
+      // Chat takes a folder typed or picked here as a custom one: it knows only its workspaces.
+      if (params.get('cwd') && !params.has('custom')) params.set('custom', 'true');
+    }
     params.set('view', 'new');
     params.set('transport', transport);
     params.delete('sessionId');
-    if (machine && machine !== (params.get('executionNodeId') ?? this.machine)) {
+    if (machine && machine !== launchNodeId(params.get('executionNodeId') ?? this.machine)) {
       params.set('executionNodeId', machine);
       params.delete('cwd');
       params.delete('custom');
@@ -224,6 +221,8 @@ export class TerminalLaunchView extends LitElement {
     const cwd = this.cwd || HOME;
     if (cwd === params.get('cwd')) return;
     params.set('cwd', cwd);
+    // The folder belongs to the machine shown, which a later default must not change.
+    if (this.machine) params.set('executionNodeId', this.machine);
     params.delete('custom');
     navigateHash(buildHash('terminal', params));
   }

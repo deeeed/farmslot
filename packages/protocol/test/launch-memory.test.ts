@@ -7,13 +7,18 @@ import {
   isOperatorPrefs,
   launchFoldersFor,
   type LaunchMemory,
+  launchRecord,
   MAX_RECENT_LAUNCH_FOLDERS,
+  mergeLaunchMemory,
   normalizeLaunchFolder,
-  recordLaunch,
   resolveOperatorPrefs,
   validateInteractiveCard,
 } from '../src/index.js';
 
+function recordLaunch(memory: LaunchMemory, nodeId: string, path: string): LaunchMemory {
+  const launch = launchRecord(nodeId, path);
+  return launch ? mergeLaunchMemory(memory, launch) : memory;
+}
 const memoryOf = (...launches: Array<[string, string]>): LaunchMemory =>
   launches.reduce<LaunchMemory>(
     (memory, [nodeId, path]) => recordLaunch(memory, nodeId, path),
@@ -66,7 +71,8 @@ test('a folder or machine that cannot be kept leaves the rest as it was', () => 
       { ...memory, lastNodeId: 'macpro' },
       JSON.stringify(path.slice(0, 20)),
     );
-  assert.equal(recordLaunch(memory, 'not a node', '/x'), memory);
+  assert.equal(launchRecord('not a node', '/x'), undefined);
+  assert.equal(recordLaunch(memory, 'mini', '/srv/app/'), memory, 'a repeat changes nothing');
 });
 
 test('a machine offers its own folders first, then the others, each path once', () => {

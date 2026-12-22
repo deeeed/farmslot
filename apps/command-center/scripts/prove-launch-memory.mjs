@@ -245,6 +245,19 @@ async function steps({ call, page, drive }) {
   await shot('5-after-chat');
   log('CLI Terminal starts where the chat did');
 
+  // A folder picked for one machine stays on that machine when the form becomes a chat.
+  await click(MACHINE(OTHER));
+  await reach((s) => pressed(OTHER, s), 'the other machine');
+  await click(RECENT(beta));
+  await reach((s) => s.cwd === beta, 'a folder for it');
+  await click("id('terminal-launch-transport-native')");
+  await reach(
+    (s) => s.chat?.includes('beta') && s.chat.includes(OTHER) && s.hash.includes(OTHER),
+    'the chat keeps machine and folder',
+  );
+  await open({ page }, FORM);
+  log('switching to Chat keeps machine and folder');
+
   // Another device's launch, a machine that is gone, and a phone.
   const now = await memory();
   await call('operator.prefs.set', {

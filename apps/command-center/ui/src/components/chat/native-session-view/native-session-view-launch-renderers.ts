@@ -45,7 +45,7 @@ import {
   startVoiceDictation,
 } from './native-session-view-composer-effects.js';
 import { chooseCustomLaunch, chooseLaunch } from './native-session-view-launch-effects.js';
-import { recentLaunchFolders, rememberNativeLaunch } from './native-session-view-launch-memory.js';
+import { recentLaunchFolders, rememberFlowLaunch } from './native-session-view-launch-memory.js';
 import {
   currentMultimodalCapabilities,
   isCreateButtonDisabled,
@@ -408,7 +408,7 @@ export function renderNewSessionView(host: NativeSessionViewState) {
         .disabled=${host.busy || !host.connected}
         @unified-launcher-launched=${(event: CustomEvent<UnifiedLauncherLaunchResult>) => {
           if (event.detail.kind !== 'run') return;
-          rememberNativeLaunch(host, host);
+          rememberFlowLaunch(host, event.detail.slotId);
           navigateHash(`run/${event.detail.runId}`);
         }}
       ></unified-session-launcher>

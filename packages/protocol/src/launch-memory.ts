@@ -78,16 +78,28 @@ export function isLaunchMemory(value: unknown): value is LaunchMemory {
   );
 }
 
-/** `memory` after a launch in `path` on `nodeId`. A value it cannot keep leaves that part as it was. */
-export function recordLaunch(memory: LaunchMemory, nodeId: string, path: string): LaunchMemory {
-  if (!isLaunchNodeId(nodeId)) return memory;
+/** One launch, to add to the saved memory. A folder that cannot be kept leaves only the machine. */
+export function launchRecord(nodeId: string, path: string): LaunchMemory | undefined {
+  if (!isLaunchNodeId(nodeId)) return undefined;
   const folder = { nodeId, path: normalizeLaunchFolder(path) };
-  if (!isLaunchFolder(folder.path)) return { ...memory, lastNodeId: nodeId };
-  const others = memory.recentFolders.filter((entry) => folderKey(entry) !== folderKey(folder));
-  return {
-    lastNodeId: nodeId,
-    recentFolders: [folder, ...others].slice(0, MAX_RECENT_LAUNCH_FOLDERS),
+  return { lastNodeId: nodeId, recentFolders: isLaunchFolder(folder.path) ? [folder] : [] };
+}
+
+/** `saved` with the launches in `added` in front, or `saved` itself when they change nothing. */
+export function mergeLaunchMemory(saved: LaunchMemory, added: LaunchMemory): LaunchMemory {
+  const keys = new Set(added.recentFolders.map(folderKey));
+  const rest = saved.recentFolders.filter((entry) => !keys.has(folderKey(entry)));
+  const merged = {
+    lastNodeId: added.lastNodeId || saved.lastNodeId,
+    recentFolders: [...added.recentFolders, ...rest].slice(0, MAX_RECENT_LAUNCH_FOLDERS),
   };
+  const unchanged =
+    merged.lastNodeId === saved.lastNodeId &&
+    merged.recentFolders.length === saved.recentFolders.length &&
+    merged.recentFolders.every(
+      (entry, index) => folderKey(entry) === folderKey(saved.recentFolders[index]!),
+    );
+  return unchanged ? saved : merged;
 }
 
 /** Folders to offer on `nodeId`: its own first, then those of other machines, each path once. */

@@ -305,7 +305,18 @@ test('picking the machine already shown keeps the folder; emptying the field mea
     Reflect.get(view, 'recordCwd').call(view);
     assert.equal(new URLSearchParams(location.hash.split('?')[1]).get('cwd'), '~');
     Reflect.get(view, 'navigate').call(view, 'native');
-    assert.equal(new URLSearchParams(location.hash.split('?')[1]).get('custom'), 'true');
+    const params = new URLSearchParams(location.hash.split('?')[1]);
+    assert.deepEqual([params.get('custom'), params.get('executionNodeId')], ['true', 'mini']);
+
+    location.hash = '#terminal?view=new&transport=tmux';
+    Reflect.get(view, 'navigate').call(view, 'native');
+    const bare = new URLSearchParams(location.hash.split('?')[1]);
+    assert.deepEqual([bare.get('executionNodeId'), bare.has('custom')], ['mini', false]);
+
+    // `local` in the address is the machine shown as macpro.
+    location.hash = '#terminal?view=new&transport=tmux&executionNodeId=local&cwd=%2Fsrv';
+    Reflect.get(view, 'navigate').call(view, 'tmux', 'macpro');
+    assert.equal(new URLSearchParams(location.hash.split('?')[1]).get('cwd'), '/srv');
   } finally {
     memory = EMPTY_LAUNCH_MEMORY;
   }

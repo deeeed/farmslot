@@ -3,7 +3,13 @@ import { readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { DEFAULT_OPERATOR_UI_PREFERENCES, Events, isRecord, Methods } from '@farmslot/protocol';
+import {
+  DEFAULT_OPERATOR_UI_PREFERENCES,
+  Events,
+  isLaunchMemory,
+  isRecord,
+  Methods,
+} from '@farmslot/protocol';
 
 import '../runtime/mock-pty.test-support.js';
 
@@ -83,6 +89,27 @@ test('each principal reads, changes and hears about only its own preferences', a
   assert.deepEqual(await adaDesktop.get(), changed);
   assert.equal(adaDesktop.updates.length, 1);
   assert.equal(bobDesktop.updates.length, 2);
+});
+
+test('two devices launching at once both stay in the recent folders', async (t) => {
+  const gateway = await startGateway(t);
+  const desktop = await signIn(gateway);
+  const phone = await signIn(gateway);
+  const launch = (nodeId: string, path: string) => ({
+    'launch.memory': { lastNodeId: nodeId, recentFolders: [{ nodeId, path }] },
+  });
+  await desktop.set(launch('mini', '/old'));
+  await Promise.all([desktop.set(launch('mini', '/a')), phone.set(launch('macpro', '/b'))]);
+  const record = await desktop.get();
+  assert.ok(isRecord(record) && isRecord(record.preferences));
+  const memory = record.preferences['launch.memory'];
+  assert.ok(isLaunchMemory(memory));
+  assert.deepEqual(memory.recentFolders.map((folder) => folder.path).sort(), ['/a', '/b', '/old']);
+  assert.equal(memory.recentFolders[2]?.path, '/old');
+  const heard = desktop.updates.length;
+  await desktop.set(launch(memory.lastNodeId, memory.recentFolders[0]!.path));
+  await desktop.get();
+  assert.equal(desktop.updates.length, heard, 'repeating the last launch sends nothing');
 });
 
 test('a reissued principal id starts clean and hears nothing of its predecessor', async (t) => {

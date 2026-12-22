@@ -1,5 +1,10 @@
 import type { SettingKey } from './surfaces/settings-view-state.js';
-import { EMPTY_LAUNCH_MEMORY, isLaunchMemory, type LaunchMemory } from './launch-memory.js';
+import {
+  EMPTY_LAUNCH_MEMORY,
+  isLaunchMemory,
+  type LaunchMemory,
+  mergeLaunchMemory,
+} from './launch-memory.js';
 
 /**
  * Personal UI preferences with a closed list of values, which a `client-setting` card may also
@@ -35,7 +40,10 @@ export interface KeyboardShortcutPreferences {
   'ui.keyboardShortcuts': Readonly<Record<string, string>>;
 }
 
-/** Launching a terminal or chat updates it; it has no settings row and no card may propose it. */
+/**
+ * Launching a terminal or chat adds to it; it has no settings row and no card may propose it.
+ * Saving it adds the launches it names to the saved ones, so two devices never lose each other's.
+ */
 export interface LaunchPreferences {
   'launch.memory': LaunchMemory;
 }
@@ -199,6 +207,18 @@ export function resolveOperatorPrefs(saved: unknown): OperatorUiPreferences {
     'ui.keyboardShortcuts': savedOrDefault(source, 'ui.keyboardShortcuts'),
     'launch.memory': savedOrDefault(source, 'launch.memory'),
   };
+}
+
+/** The saved preferences after `changes`. Every value replaces the saved one but `launch.memory`. */
+export function applyOperatorPrefs(
+  saved: Partial<OperatorUiPreferences>,
+  changes: Partial<OperatorUiPreferences>,
+): Partial<OperatorUiPreferences> {
+  const next = { ...saved, ...changes };
+  const kept = saved['launch.memory'];
+  const added = changes['launch.memory'];
+  if (kept && added) next['launch.memory'] = mergeLaunchMemory(kept, added);
+  return next;
 }
 
 /** A gateway reply or event. Preferences a newer gateway adds are ignored. */

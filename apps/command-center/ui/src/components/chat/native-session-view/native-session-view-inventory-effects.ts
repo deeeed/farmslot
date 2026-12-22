@@ -25,7 +25,7 @@ import { nativeWorkerAttemptKey } from '../native-worker-target.js';
 
 import { revokeSentPreviews } from './native-session-view-card-attachment-effects.js';
 import { chooseLaunch } from './native-session-view-launch-effects.js';
-import { adoptAddressedFolder, applyDefaultLaunch } from './native-session-view-launch-memory.js';
+import { dropFilledLaunch, settleLaunch } from './native-session-view-launch-memory.js';
 import {
   parseStoredLocalCommand,
   resolveDefaultLaunchChoice,
@@ -37,6 +37,7 @@ import { disclosureFields, restoredFolds } from './native-session-view-types.js'
 import { subagentSelectionField } from './native-session-view-url-bindings.js';
 
 function resetStorageScope(host: NativeSessionViewState, scope: string): void {
+  dropFilledLaunch(host);
   host.storageScope = scope;
   host.creatingAttempt = undefined;
   host.recoveredFirstPrompt = undefined;
@@ -241,7 +242,6 @@ function observeLiveInventory(host: NativeSessionViewState): void {
         host.catalogUnsupported = state.status === 'unsupported';
         host.catalogError = state.error?.message ?? '';
         host.catalogErrorCode = state.error?.code;
-        const firstCatalog = !host.catalog;
         host.catalog = state.data;
         host.catalogCurrent = state.status === 'ready';
         if (host.catalog && !host.selectedId) host.creating = true;
@@ -250,8 +250,7 @@ function observeLiveInventory(host: NativeSessionViewState): void {
             catalogForNativeRunners(host.catalog.runners, undefined, host.executionNodeId),
           );
         }
-        if (firstCatalog && host.catalog) adoptAddressedFolder(host);
-        void applyDefaultLaunch(host);
+        void settleLaunch(host);
       },
     ),
   );
