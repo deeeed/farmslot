@@ -434,7 +434,6 @@ async function streamRequestBodyToFile(
       req.off('error', onReqError);
       req.off('aborted', onAborted);
       req.off('close', onReqClose);
-      out.off('error', onOutError);
       out.off('finish', onOutFinish);
       out.off('drain', onOutDrain);
     };
@@ -444,8 +443,9 @@ async function streamRequestBodyToFile(
       settled = true;
       cleanupListeners();
       req.pause();
+      // The caller removes the directory next; an open still pending would fail unheard.
+      out.once('close', () => reject(error));
       out.destroy();
-      reject(error);
     };
 
     const onOutDrain = () => {

@@ -1202,40 +1202,49 @@ test('retained fallback uses an exact runner hook when the task signal baseline 
   });
 });
 
-test('warm Cursor retained handoff uses argv relaunch and requires a fresh task signal', async (t) => {
-  commands.length = 0;
-  paneCount = 1;
-  advanceTaskSignalOnRespawn = true;
-  taskSignalOutput = '0\n\n';
-  t.after(() => {
-    advanceTaskSignalOnRespawn = false;
-    taskSignalOutput = '2000000000\n{"status":"running","timestamp":"2026-08-02T00:00:00.000Z"}\n';
-  });
-  const result = await deliverPromptWithRetainedFallback({
-    vars,
-    target: '%1',
-    runnerId: 'cursor',
-    prompt: 'Read and execute REVIEW-FIX.md',
-    replacementReadySignalPath: '/tmp/PRIOR-TASK-SIGNAL.json',
-    launchAckSignalPath: '/tmp/REVIEW-FIX-SIGNAL.json',
-    launchAckBaseline: { raw: null, status: null, mtimeNs: '0' },
-    timeoutMs: 5,
-  });
+test(
+  'warm Cursor retained handoff uses argv relaunch and requires a fresh task signal',
+  {
+    timeout: 5_000,
+  },
+  async (t) => {
+    // The delivery budget is not under test: a loaded host must not spend it before the first probe.
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+    commands.length = 0;
+    paneCount = 1;
+    advanceTaskSignalOnRespawn = true;
+    taskSignalOutput = '0\n\n';
+    t.after(() => {
+      advanceTaskSignalOnRespawn = false;
+      taskSignalOutput =
+        '2000000000\n{"status":"running","timestamp":"2026-08-02T00:00:00.000Z"}\n';
+    });
+    const result = await deliverPromptWithRetainedFallback({
+      vars,
+      target: '%1',
+      runnerId: 'cursor',
+      prompt: 'Read and execute REVIEW-FIX.md',
+      replacementReadySignalPath: '/tmp/PRIOR-TASK-SIGNAL.json',
+      launchAckSignalPath: '/tmp/REVIEW-FIX-SIGNAL.json',
+      launchAckBaseline: { raw: null, status: null, mtimeNs: '0' },
+      timeoutMs: 5,
+    });
 
-  assert.deepEqual(result, {
-    delivered: true,
-    acknowledgement: 'structured',
-    runnerReplaced: true,
-  });
-  assert.equal(
-    commands.some((command) => command.includes('respawn-window')),
-    true,
-  );
-  assert.equal(
-    commands.some((command) => command.includes('send-keys')),
-    false,
-  );
-});
+    assert.deepEqual(result, {
+      delivered: true,
+      acknowledgement: 'structured',
+      runnerReplaced: true,
+    });
+    assert.equal(
+      commands.some((command) => command.includes('respawn-window')),
+      true,
+    );
+    assert.equal(
+      commands.some((command) => command.includes('send-keys')),
+      false,
+    );
+  },
+);
 
 test('retained fallback disables hook proof when the slot-clock baseline is unavailable', async (t) => {
   commands.length = 0;

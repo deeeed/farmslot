@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import fs, { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
@@ -21,6 +21,8 @@ import {
   VOICE_STT_MIN_DURATION_SEC,
   type VoiceSttHandlerDeps,
 } from './stt.js';
+
+type OpenCallback = (error: NodeJS.ErrnoException | null, fd: number) => void;
 
 async function withServer(
   handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>,
@@ -212,6 +214,48 @@ test('POST /api/voice/transcribe enforces streaming maxBytes cap with 413', asyn
       assert.equal(res2.status, 413);
       const body2 = (await res2.json()) as { error: string };
       assert.equal(body2.error, 'PAYLOAD_TOO_LARGE');
+    },
+  );
+});
+
+test('an upload rejected before its temp file opens leaves no late error and no temp directory', async (t) => {
+  // The disk opens the file 50 ms late, long after the oversized body has arrived.
+  const open = fs.open.bind(fs);
+  let staged = '';
+  let opened = false;
+  t.mock.method(fs, 'open', (file: string, flags: string, mode: number, done: OpenCallback) => {
+    staged = file;
+    setTimeout(() => {
+      open(file, flags, mode, (error, fd) => {
+        opened = error === null;
+        done(error, fd);
+      });
+    }, 50);
+  });
+  const deps: VoiceSttHandlerDeps = {
+    env: {
+      FARMSLOT_VOICE_STT_ENABLED: '1',
+      FARMSLOT_VOICE_STT_URL: 'http://127.0.0.1:9999',
+      FARMSLOT_VOICE_STT_MAX_BYTES: String(VOICE_STT_MIN_BYTES),
+    },
+  };
+  await withServer(
+    (req, res) => handleVoiceTranscribeHttpRequest(req, res, deps),
+    async (baseUrl) => {
+      const response = await fetch(`${baseUrl}/api/voice/transcribe`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'audio/webm' },
+        body: new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new Uint8Array(VOICE_STT_MIN_BYTES + 1));
+            controller.close();
+          },
+        }),
+        duplex: 'half',
+      } as RequestInit);
+      assert.equal(response.status, 413);
+      assert.equal(opened, true, 'the temp directory was removed under a pending open');
+      assert.equal(existsSync(path.dirname(staged)), false, 'temp directory must be cleaned up');
     },
   );
 });
