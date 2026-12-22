@@ -7,6 +7,7 @@ import test from 'node:test';
 
 import { WebSocket } from 'ws';
 
+import { NativeSourceUnavailable } from '@farmslot/agent-runtime/native/observation';
 import type {
   NativeProfileStatusResult,
   NativeSessionInfo,
@@ -954,6 +955,20 @@ test('profile interests use the authenticated owner and exact node for list/stat
   }
 });
 
+/** macOS can deliver a fixture's own writes while its source arms. Production re-arms on a timer,
+ * which some of these tests mock. */
+async function arm(start: () => Promise<void>) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await start();
+    } catch (error) {
+      const changed =
+        error instanceof NativeSourceUnavailable && error.reason === 'arming-source-changed';
+      if (!changed || attempt === 10) throw error;
+    }
+  }
+}
+
 /** Real journal/profile files and runtime source; only the account collector is a test seam. */
 async function actualProducerFixture(t: import('node:test').TestContext) {
   const { mkdirSync, readFileSync, writeFileSync } = await import('node:fs');
@@ -1046,8 +1061,8 @@ async function actualProducerFixture(t: import('node:test').TestContext) {
     f.owner.id,
     (receipt) => {
       if (delivering) f.source.acceptRemote(f.socket, receipt, () => true);
-      // The first account sample publishes `profiles` after arming.
-      if (receipt.revision > 0 && receipt.changed?.includes('profiles')) sampled();
+      // The first account sample publishes `profiles` after arming; a failed arming names it too.
+      if (receipt.ready && receipt.revision > 0 && receipt.changed?.includes('profiles')) sampled();
     },
     f.home,
     async () => {
@@ -1062,7 +1077,7 @@ async function actualProducerFixture(t: import('node:test').TestContext) {
     resourceRevisions.setPublisher(() => {});
     t.mock.timers.reset();
   });
-  await producer.start();
+  await arm(() => producer.start());
   await firstSample;
   const history: NativeInterest[] = [
     {
@@ -1307,7 +1322,7 @@ for (const change of ['advance', 'disconnect', 'assignment'] as const)
       undefined,
       (home) => new NativeSessionClient(join(home, 'local-source'), 'local'),
     );
-    await f.source.startLocal(f.owner.id);
+    await arm(() => f.source.startLocal(f.owner.id));
     const fence = NativeHostObservation.prototype.fence;
     let entered!: () => void;
     const scanning = new Promise<void>((resolve) => {

@@ -1,0 +1,2 @@
+- Monitor nudges that a native worker's host queues or has not yet confirmed now count in `nudgeCount`. Before, the worker received them while the run reported zero nudges.
+- A blind eval trial whose worker was nudged is no longer eligible for comparison; the package records the nudge count as the reason.

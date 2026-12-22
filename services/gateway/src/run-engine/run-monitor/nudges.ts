@@ -161,7 +161,9 @@ async function sendNativeMonitorNudge(
     key: `monitor:${violation.type}:${currentNudgeCount}`,
     text: nudgeMsg,
   });
-  if (result !== 'confirmed') return false;
+  // The host holds the text for every other result and delivers it without another send, so
+  // waiting for a later `confirmed` would lose the count once the worker moves on.
+  if (result === 'not-attempted') return false;
   const latest = getRun(runId);
   if (!latest) return false;
   updateRun(runId, {
