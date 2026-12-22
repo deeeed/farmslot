@@ -18,6 +18,7 @@ import {
 import type { AppShellHost } from './types.js';
 
 export type ShellLazyPanelKey =
+  | 'home'
   | 'terminal-split'
   | 'terminal-launch'
   | 'dispatch'
@@ -53,6 +54,11 @@ export type ShellLazyPanelKey =
   | 'file-transfer-banner';
 
 export const shellLazyPanels = createLazyViewRegistry<ShellLazyPanelKey>({
+  home: {
+    label: 'Home',
+    tagName: 'progress-home',
+    load: () => import('../front-door/progress-home.js'),
+  },
   'terminal-split': {
     label: 'Terminal',
     tagName: 'terminal-split-view',
@@ -246,6 +252,7 @@ export const shellLazyPanels = createLazyViewRegistry<ShellLazyPanelKey>({
 });
 
 const STATIC_ROUTE_LAZY_KEYS: Partial<Record<ShellRoute, ShellLazyPanelKey>> = {
+  home: 'home',
   copilot: 'copilot',
   native: 'native',
   devices: 'devices',

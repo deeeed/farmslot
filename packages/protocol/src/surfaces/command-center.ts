@@ -34,6 +34,20 @@ export interface CommandCenterSurfaceMatch {
 
 export const COMMAND_CENTER_SURFACES: CommandCenterSurfaceDefinition[] = [
   {
+    surfaceId: 'home',
+    routePattern: '#home',
+    routeRegex: '^home$',
+    routeParamNames: [],
+    queryParams: ['sel', 'workPanel'],
+    componentPath: 'apps/command-center/ui/src/components/front-door/progress-home.ts',
+    componentSymbol: 'ProgressHome',
+    primaryEntities: ['decisions', 'observable work', 'native sessions', 'ideas'],
+    affordances: ['answer-decision', 'inspect-work', 'capture-idea', 'refine-idea', 'promote-idea'],
+    preferredTools: ['operator_snapshot', 'list_active_runs'],
+    sourceAnchors: ['apps/command-center/ui/src/components/front-door/progress-home.ts'],
+    sampleHash: '#home',
+  },
+  {
     surfaceId: 'fleet',
     routePattern: '#fleet',
     routeRegex: '^fleet$',

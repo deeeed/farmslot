@@ -322,6 +322,7 @@ export class FleetSummaryBar extends LitElement {
       </nav>
       <span class="conn">
         ${quota?.warning ? this.renderQuotaChip(quota) : nothing}
+        <slot name="controls"></slot>
         <slot name="ui-update"></slot>
         <slot name="transfers"></slot>
         <button

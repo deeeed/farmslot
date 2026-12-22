@@ -438,7 +438,8 @@ export function renderAppShellStyles(
       farm-app .fa-palette-trigger-icon {
         color: ${colors.accent};
         font-weight: 700;
-        font-size: 11px;
+        font-size: 22px;
+        line-height: 1;
       }
       farm-app .fa-palette-trigger-label {
         color: ${colors.textMuted};
@@ -455,11 +456,6 @@ export function renderAppShellStyles(
         border-radius: 4px;
         border: 1px solid rgba(255, 255, 255, 0.12);
         background: rgba(255, 255, 255, 0.05);
-        color: ${colors.textSecondary};
-      }
-      farm-app .fa-palette-trigger-compact-kbd {
-        font-size: 10px;
-        font-weight: 700;
         color: ${colors.textSecondary};
       }
       farm-app .fa-badge-count {

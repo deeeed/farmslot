@@ -51,7 +51,7 @@ async function signOutAccount(host: AppShellHost): Promise<void> {
         host.pairingQrDataUrl = '';
         host.pairingPayload = null;
         host.pairingLinkStatus = '';
-        navigateShellRoute('fleet');
+        navigateShellRoute('home');
       },
     );
   } catch (error) {

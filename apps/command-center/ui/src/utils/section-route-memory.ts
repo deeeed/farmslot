@@ -7,6 +7,7 @@ import { buildHash, parseHashRoute } from './url-state.js';
 const STORAGE_KEY_PREFIX = 'farmslot:section-route-memory:v1:';
 
 export const TOP_LEVEL_SECTIONS: ReadonlySet<ShellRoute> = new Set<ShellRoute>([
+  'home',
   'copilot',
   'fleet',
   'terminal',

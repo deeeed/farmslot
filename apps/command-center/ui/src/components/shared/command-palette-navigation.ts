@@ -10,6 +10,7 @@ import type {
 
 const NAV_KEYWORDS: Partial<Record<ShellRoute, readonly string[]>> = {
   copilot: ['copilot', 'co-pilot', 'chat', 'agent', 'assistant'],
+  home: ['home', 'progress', 'front door', 'start', 'overview', 'ideas', 'active work'],
   fleet: ['fleet', 'slots', 'overview', 'machines', 'map'],
   terminal: ['sessions', 'terminals', 'tmux', 'native', 'chat'],
   devices: ['devices', 'simulators', 'emulators', 'phones'],
@@ -48,6 +49,7 @@ const NAV_KEYWORDS: Partial<Record<ShellRoute, readonly string[]>> = {
 
 const NAV_SUBTITLES: Partial<Record<ShellRoute, string>> = {
   copilot: 'Chat with the farm Co-Pilot agent',
+  home: 'What needs you, active work and ideas',
   fleet: 'Live fleet slots and machine status',
   terminal: 'Farmslot Chat and terminal agent sessions',
   devices: 'Connected phones and simulators',

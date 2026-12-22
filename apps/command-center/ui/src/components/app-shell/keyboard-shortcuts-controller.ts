@@ -22,6 +22,7 @@ import {
 import { isShellRouteEnabled } from '../app-shell-nav-model.js';
 import type { CommandPaletteItem } from '../shared/command-palette-model.js';
 
+import { isCommandBarOpen, openFrontDoor } from './front-door.js';
 import type { AppShellHost } from './types.js';
 
 type Navigate = (path: string) => void;
@@ -117,6 +118,9 @@ function runShortcut(
     case 'new-session':
       navigate(NEW_SESSION_PATH);
       return true;
+    case 'front-door':
+      openFrontDoor(action.surface);
+      return true;
     case 'start-chord':
       return true;
     case 'none':
@@ -129,7 +133,8 @@ function isOverlayField(event: KeyboardEvent): boolean {
   const path = event.composedPath();
   const overlay = '[aria-modal="true"], dialog[open], page-find-overlay';
   return (
-    path[0] instanceof HTMLInputElement &&
+    path[0] instanceof Element &&
+    path[0].matches('input, [data-overlay-field]') &&
     path.some((node) => node instanceof Element && node.matches(overlay))
   );
 }
@@ -181,7 +186,9 @@ export function createShortcutHandler(
     );
     chordStartedAt = step.chordStartedAt;
     const { action } = step;
-    if (action.kind === 'none' || isDialogOpen(host)) {
+    // The Command Bar is itself a dialog, and its own keys close it or switch what it shows.
+    const switchesBar = action.kind === 'front-door' && isCommandBarOpen();
+    if (action.kind === 'none' || (!switchesBar && isDialogOpen(host))) {
       if (action.kind === 'start-chord') chordStartedAt = null;
       return false;
     }

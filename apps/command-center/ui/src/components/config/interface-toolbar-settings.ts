@@ -19,7 +19,8 @@ import { SETTING_SPOTLIGHT_CSS, SettingSpotlightController } from './setting-spo
 const PRESET_COPY: Record<UiDensityPreset, { label: string; detail: string }> = {
   minimal: {
     label: 'Minimal',
-    detail: 'Clean canvas. Optional chat and shell controls live in ✦ Quick Actions and ⌘K.',
+    detail:
+      'Clean canvas. Optional chat and shell controls live in ✦ Quick Actions and the Command Palette.',
   },
   standard: { label: 'Standard', detail: 'Balanced default for chat headers and the shell.' },
   direct: {
@@ -114,7 +115,7 @@ export class InterfaceToolbarSettings extends LitElement {
       <h2 data-settings-section="interface">Interface &amp; Toolbar</h2>
       <p>
         Saved in this browser for your account. Hidden controls stay reachable through ✦ Quick
-        Actions and ⌘K Quick Jump.
+        Actions and the Command Palette.
       </p>
       <div class="presets" role="group" aria-label="Density preset" data-setting-id="ui.density">
         ${UI_DENSITY_PRESETS.map(

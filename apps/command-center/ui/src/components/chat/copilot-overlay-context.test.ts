@@ -16,17 +16,33 @@ import {
   shouldShowCopilotOverlayTrigger,
 } from './copilot-overlay-context.js';
 
-test('isCopilotOverlayShortcutKey matches Cmd+J on a Mac and Ctrl+J elsewhere, without Shift or Alt', () => {
-  assert.equal(isCopilotOverlayShortcutKey({ key: 'j', metaKey: true }, true), true);
-  assert.equal(isCopilotOverlayShortcutKey({ key: 'J', ctrlKey: true }, false), true);
-  assert.equal(isCopilotOverlayShortcutKey({ key: 'j', ctrlKey: true }, true), false);
-  assert.equal(isCopilotOverlayShortcutKey({ key: 'j', metaKey: true }, false), false);
+test('isCopilotOverlayShortcutKey matches Cmd+Shift+J on a Mac and Ctrl+Shift+J elsewhere', () => {
   assert.equal(
-    isCopilotOverlayShortcutKey({ key: 'j', metaKey: true, shiftKey: true }, true),
+    isCopilotOverlayShortcutKey({ key: 'J', metaKey: true, shiftKey: true }, true),
+    true,
+  );
+  assert.equal(
+    isCopilotOverlayShortcutKey({ key: 'J', ctrlKey: true, shiftKey: true }, false),
+    true,
+  );
+  assert.equal(
+    isCopilotOverlayShortcutKey({ key: 'J', ctrlKey: true, shiftKey: true }, true),
     false,
   );
-  assert.equal(isCopilotOverlayShortcutKey({ key: 'j', metaKey: true, altKey: true }, true), false);
-  assert.equal(isCopilotOverlayShortcutKey({ key: 'k', metaKey: true }, true), false);
+  assert.equal(
+    isCopilotOverlayShortcutKey({ key: 'J', metaKey: true, shiftKey: true }, false),
+    false,
+  );
+  // Cmd+J is the Command Bar's.
+  assert.equal(isCopilotOverlayShortcutKey({ key: 'j', metaKey: true }, true), false);
+  assert.equal(
+    isCopilotOverlayShortcutKey({ key: 'J', metaKey: true, shiftKey: true, altKey: true }, true),
+    false,
+  );
+  assert.equal(
+    isCopilotOverlayShortcutKey({ key: 'K', metaKey: true, shiftKey: true }, true),
+    false,
+  );
   assert.equal(isCopilotOverlayShortcutKey({ key: 'j' }, true), false);
 });
 

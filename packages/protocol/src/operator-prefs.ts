@@ -5,6 +5,7 @@ import {
   type LaunchMemory,
   mergeLaunchMemory,
 } from './launch-memory.js';
+import { DEFAULT_LEAD_MODE, isLeadMode, type LeadMode } from './lead-mode.js';
 
 /**
  * Personal UI preferences with a closed list of values, which a `client-setting` card may also
@@ -48,11 +49,17 @@ export interface LaunchPreferences {
   'launch.memory': LaunchMemory;
 }
 
+/** The Lead Mode control in the top bar sets it; it has no settings row and no card may propose it. */
+export interface LeadPreferences {
+  'lead.mode': LeadMode;
+}
+
 export type OperatorUiPreferences = {
   [K in OperatorPrefChoiceKey]: (typeof OPERATOR_PREF_VALUES)[K][number];
 } & SessionChapterPreferences &
   KeyboardShortcutPreferences &
-  LaunchPreferences;
+  LaunchPreferences &
+  LeadPreferences;
 
 /** Every preference the gateway keeps per identity. */
 export type OperatorPrefKey = keyof OperatorUiPreferences;
@@ -70,6 +77,7 @@ export const DEFAULT_OPERATOR_UI_PREFERENCES: Readonly<OperatorUiPreferences> = 
   'chat.chapters.model': '',
   'ui.keyboardShortcuts': {},
   'launch.memory': EMPTY_LAUNCH_MEMORY,
+  'lead.mode': DEFAULT_LEAD_MODE,
 };
 
 /** The caller's own preferences, named by the exact identity generation they belong to. */
@@ -152,6 +160,7 @@ function isOperatorPrefValue<K extends OperatorPrefKey>(
   if (key === 'chat.chapters.model') return value === '' || isChapterModel(value);
   if (key === 'ui.keyboardShortcuts') return isKeyboardShortcutOverrides(value);
   if (key === 'launch.memory') return isLaunchMemory(value);
+  if (key === 'lead.mode') return isLeadMode(value);
   if (!isOperatorPrefChoiceKey(key)) return false;
   const accepted: readonly unknown[] = OPERATOR_PREF_VALUES[key];
   return accepted.includes(value);
@@ -206,6 +215,7 @@ export function resolveOperatorPrefs(saved: unknown): OperatorUiPreferences {
     'chat.chapters.model': savedOrDefault(source, 'chat.chapters.model'),
     'ui.keyboardShortcuts': savedOrDefault(source, 'ui.keyboardShortcuts'),
     'launch.memory': savedOrDefault(source, 'launch.memory'),
+    'lead.mode': savedOrDefault(source, 'lead.mode'),
   };
 }
 
@@ -247,6 +257,7 @@ const OPERATOR_PREF_LABELS: Readonly<Record<OperatorPrefKey, string>> = {
   'chat.chapters.model': 'Chapter model',
   'ui.keyboardShortcuts': 'Keyboard shortcuts',
   'launch.memory': 'Last machine and recent folders',
+  'lead.mode': 'Lead Mode',
 };
 
 export function operatorPrefLabel(key: OperatorPrefKey): string {

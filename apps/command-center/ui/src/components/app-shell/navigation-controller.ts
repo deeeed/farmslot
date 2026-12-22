@@ -22,6 +22,7 @@ import {
 
 import { applyWorkspaceAnchorNavigation, isPrimaryUnmodifiedClick } from './anchor-navigation.js';
 import { openFullCopilot, setCopilotOverlayOpen } from './copilot-controller.js';
+import { closeCommandBar } from './front-door.js';
 import {
   createShortcutHandler,
   runKeyboardPaletteAction,
@@ -159,6 +160,7 @@ export function handleGlobalShellKeyDown(host: AppShellHost, e: KeyboardEvent): 
   if (isCommandPaletteShortcutKey(e, APPLE_PLATFORM, bindings, focus)) {
     e.preventDefault();
     host.shortcutsOpen = false;
+    closeCommandBar();
     host.commandPaletteOpen = !host.commandPaletteOpen;
     return;
   }
@@ -172,6 +174,7 @@ export function handleGlobalShellKeyDown(host: AppShellHost, e: KeyboardEvent): 
     })
   ) {
     e.preventDefault();
+    closeCommandBar();
     setCopilotOverlayOpen(host, !host.copilotOverlayOpen);
   }
 }
