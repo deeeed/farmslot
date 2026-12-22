@@ -311,9 +311,7 @@ export function resolveAcpAutoApprovalEvent(
   previousTool?: NativeEventInput['tool'],
 ): NativeEventInput | undefined {
   if (method !== 'session/request_permission') return undefined;
-  const workerApproval =
-    options.approvalMode === undefined &&
-    (options.approvalPolicy === 'never' || runsToolsUnasked(options));
+  const workerApproval = options.approvalMode === undefined && options.approvalPolicy === 'never';
   if (workerApproval || approvalMode === 'bypass') {
     return buildAcpAutoApprovalEvent(messageId, request, workerApproval, provenance);
   }
@@ -362,7 +360,15 @@ export function resolveClaudeCanUseToolEvent(
   const workerBypass =
     approvalMode === undefined && (options.approvalPolicy === 'never' || runsToolsUnasked(options));
   if (approvalMode === 'bypass' || workerBypass) {
-    return { auto: true, event: bypassApprovalEvent(requestId, approvalRequest, evidence) };
+    return {
+      auto: true,
+      event: bypassApprovalEvent(
+        requestId,
+        approvalRequest,
+        evidence,
+        workerBypass ? 'worker-launch' : undefined,
+      ),
+    };
   }
   if (
     (approvalMode ?? 'ask') === 'ask' &&

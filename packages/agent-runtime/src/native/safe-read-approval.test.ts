@@ -761,7 +761,7 @@ test('resolveClaudeCanUseToolEvent auto-approves autonomous workers and sandboxe
     decisionReason: 'zsh parameter expansion requires confirmation',
   };
 
-  // 1. Autonomous worker (dangerous tier, no interactive approvalMode) -> auto-approve
+  // 1. Autonomous worker (dangerous tier, no interactive approvalMode) -> auto-approve with worker-launch policy
   const dangerousWorker = resolveClaudeCanUseToolEvent(
     undefined,
     { cwd: '/tmp/workspace', executable: 'claude', safetyTier: 'dangerous' },
@@ -774,9 +774,24 @@ test('resolveClaudeCanUseToolEvent auto-approves autonomous workers and sandboxe
   assert.equal(dangerousWorker.event.type, 'approval.resolved');
   assert.equal(dangerousWorker.event.data?.decision, 'approve');
   assert.equal(dangerousWorker.event.data?.automatic, true);
-  assert.equal(dangerousWorker.event.data?.approvalMode, 'bypass');
+  assert.equal(dangerousWorker.event.data?.policy, 'worker-launch');
+  assert.equal(dangerousWorker.event.data?.approvalMode, undefined);
 
-  // 2. Sandboxed reviewer (approvalPolicy: 'never', no interactive approvalMode) -> auto-approve
+  // 1b. Standalone bypass keeps approvalMode: 'bypass' without worker-launch policy
+  const standaloneBypass = resolveClaudeCanUseToolEvent(
+    'bypass',
+    { cwd: '/tmp/workspace', executable: 'claude', approvalMode: 'bypass' },
+    'req-bypass',
+    'Bash',
+    bashInput,
+    evidence,
+  );
+  assert.equal(standaloneBypass.auto, true);
+  assert.equal(standaloneBypass.event.type, 'approval.resolved');
+  assert.equal(standaloneBypass.event.data?.approvalMode, 'bypass');
+  assert.equal(standaloneBypass.event.data?.policy, undefined);
+
+  // 2. Sandboxed reviewer (approvalPolicy: 'never', no interactive approvalMode) -> auto-approve with worker-launch policy
   const sandboxedReviewer = resolveClaudeCanUseToolEvent(
     undefined,
     {
@@ -793,6 +808,8 @@ test('resolveClaudeCanUseToolEvent auto-approves autonomous workers and sandboxe
   assert.equal(sandboxedReviewer.auto, true);
   assert.equal(sandboxedReviewer.event.type, 'approval.resolved');
   assert.equal(sandboxedReviewer.event.data?.decision, 'approve');
+  assert.equal(sandboxedReviewer.event.data?.policy, 'worker-launch');
+  assert.equal(sandboxedReviewer.event.data?.approvalMode, undefined);
 
   // 3. Sandboxed producer (no approvalPolicy, no review sandbox) -> still asks
   const sandboxedProducer = resolveClaudeCanUseToolEvent(
@@ -916,7 +933,9 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
           (e) =>
             e.type === 'approval.resolved' &&
             e.data?.decision === 'approve' &&
-            e.data?.automatic === true,
+            e.data?.automatic === true &&
+            e.data?.policy === 'worker-launch' &&
+            e.data?.approvalMode === undefined,
         ),
         true,
       );
@@ -995,7 +1014,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
   }
 });
 
-test('resolveAcpAutoApprovalEvent aligns autonomous workers with runsToolsUnasked while preserving ask and sandboxed producer boundaries', () => {
+test('resolveAcpAutoApprovalEvent preserves runner permission boundaries when approvalPolicy is not never', () => {
   const req = {
     event: {
       type: 'approval.requested' as const,
@@ -1006,28 +1025,34 @@ test('resolveAcpAutoApprovalEvent aligns autonomous workers with runsToolsUnaske
   };
   const params = { toolCall: { kind: 'execute', rawInput: { command: 'rm -rf /tmp/x' } } };
 
-  const dangerousWorker = resolveAcpAutoApprovalEvent(
+  // OpenCode keeps its own interactive rules on full-auto/dangerous unless approvalPolicy is 'never'.
+  const dangerousWithoutPolicy = resolveAcpAutoApprovalEvent(
     'session/request_permission',
     1,
     req,
     {},
     'ask',
-    { cwd: '/tmp/workspace', executable: 'cursor', safetyTier: 'dangerous' },
+    { cwd: '/tmp/workspace', executable: 'opencode', safetyTier: 'dangerous' },
     params,
   );
-  assert.equal(dangerousWorker?.type, 'approval.resolved');
-  assert.equal(dangerousWorker?.data?.policy, 'worker-launch');
+  assert.equal(dangerousWithoutPolicy, undefined);
 
-  const sandboxedProducer = resolveAcpAutoApprovalEvent(
+  const neverPolicyWorker = resolveAcpAutoApprovalEvent(
     'session/request_permission',
     2,
     req,
     {},
     'ask',
-    { cwd: '/tmp/workspace', executable: 'cursor', safetyTier: 'sandboxed' },
+    {
+      cwd: '/tmp/workspace',
+      executable: 'cursor',
+      safetyTier: 'sandboxed',
+      approvalPolicy: 'never',
+    },
     params,
   );
-  assert.equal(sandboxedProducer, undefined);
+  assert.equal(neverPolicyWorker?.type, 'approval.resolved');
+  assert.equal(neverPolicyWorker?.data?.policy, 'worker-launch');
 
   const interactiveAsk = resolveAcpAutoApprovalEvent(
     'session/request_permission',
