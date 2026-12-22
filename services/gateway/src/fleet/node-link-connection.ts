@@ -25,6 +25,8 @@ export type NodeLinkLane = 'normal' | 'control';
 
 /** Connections whose node link registered. It stays registered until the socket closes. */
 const readySockets = new WeakSet<WebSocket>();
+/** Settles with the status request a connection has in flight. Its error is its caller's alone. */
+const statusRequests = new WeakMap<WebSocket, Promise<unknown>>();
 
 export async function awaitNodeLinkReady(
   node: ConnectedNode,
@@ -36,7 +38,16 @@ export async function awaitNodeLinkReady(
   const deadline = Date.now() + 15_000;
   while (Date.now() < deadline) {
     await assertCurrent();
-    const value = await call('node.link.status', {});
+    if (readySockets.has(node.ws)) return;
+    const asked = statusRequests.get(node.ws);
+    if (asked) {
+      await asked;
+      continue;
+    }
+    const answer = call('node.link.status', {});
+    const settled = Promise.allSettled([answer]).then(() => statusRequests.delete(node.ws));
+    statusRequests.set(node.ws, settled);
+    const value = await answer;
     if (value && typeof value === 'object' && 'ready' in value && value.ready === true) {
       readySockets.add(node.ws);
       return;

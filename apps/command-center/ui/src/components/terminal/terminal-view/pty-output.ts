@@ -3,7 +3,7 @@ import type { Terminal } from '@xterm/xterm';
 import { interceptOsc52 } from './clipboard-and-attachments.js';
 import type { TerminalViewHost } from './types.js';
 
-/** Output held while the terminal attaches. With more than this, tmux has to draw it again. */
+/** Output held while the terminal attaches. With more than this, it attaches again. */
 const MAX_EARLY_OUTPUT_CHARS = 1024 * 1024;
 /** How long an attached terminal may stay blank before its screen is read from tmux. */
 const FIRST_PAINT_TIMEOUT_MS = 200;

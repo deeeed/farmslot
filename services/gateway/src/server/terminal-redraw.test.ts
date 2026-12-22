@@ -81,8 +81,13 @@ test('a failed redraw is tried again and reports only its last failure', async (
   const failing = (times: number) => async () => {
     if (++calls <= times) throw new Error(`resize ${calls} failed`);
   };
-  await redrawWithRetry(failing(2), [0, 0]);
+  const wanted = () => true;
+  await redrawWithRetry(failing(2), wanted, [0, 0]);
   assert.equal(calls, 3);
   calls = 0;
-  await assert.rejects(redrawWithRetry(failing(9), [0, 0]), /resize 3 failed/);
+  await assert.rejects(redrawWithRetry(failing(9), wanted, [0, 0]), /resize 3 failed/);
+  // The viewer left during the first try.
+  calls = 0;
+  await redrawWithRetry(failing(9), () => calls === 0, [0, 0]);
+  assert.equal(calls, 1);
 });

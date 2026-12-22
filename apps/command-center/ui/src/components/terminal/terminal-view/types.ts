@@ -136,6 +136,7 @@ export interface TerminalViewHost {
   _targetLabel(): string;
   _targetParams(): ReturnType<typeof terminalTargetParams>;
   _matchesTarget(p: TerminalTargetPayload): boolean;
+  _attachAgain(): void;
   _log(action: string, detail?: string): void;
   _warn(action: string, err: unknown): void;
 }

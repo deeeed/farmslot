@@ -120,6 +120,7 @@ export function createHost(overrides: Partial<TerminalViewHost> = {}): {
       host._postmortem || host.bareSession ? host.slotId : `${host.slotId}:${host.role}`,
     _targetParams: () => terminalTargetParams(host._targetState()),
     _matchesTarget: (payload: { slotId?: string }) => payload.slotId === host.slotId,
+    _attachAgain: () => undefined,
     _log: () => undefined,
     _warn: () => undefined,
     ...overrides,

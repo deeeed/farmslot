@@ -6,19 +6,23 @@ export const REDRAW_PENDING_MS = 10_000;
 /** Waits before each further try of a redraw that failed. */
 export const REDRAW_RETRY_MS = [250, 1_000];
 
+/** Tries a redraw again after a failure, for as long as somebody still wants it. */
 export async function redrawWithRetry(
   redraw: () => Promise<void>,
+  wanted: () => boolean,
   waits: readonly number[] = REDRAW_RETRY_MS,
 ): Promise<void> {
   for (const wait of waits) {
+    if (!wanted()) return;
     try {
-      return await redraw();
+      await redraw();
+      return;
     } catch (error) {
       console.warn(`[terminal] redraw failed, trying again in ${wait} ms: ${String(error)}`);
       await new Promise((resolve) => setTimeout(resolve, wait));
     }
   }
-  return redraw();
+  if (wanted()) await redraw();
 }
 
 interface PendingRedraw {

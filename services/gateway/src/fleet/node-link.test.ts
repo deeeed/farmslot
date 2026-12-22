@@ -3677,8 +3677,9 @@ test('an ephemeral probe is one request without durable state, and only for exac
     ).length;
   const methods = () => calls.splice(0).map(({ method }) => method);
 
-  await inspectNodeLinkPrograms(machine, ['node']);
-  assert.deepEqual(methods(), ['node.link.status', 'node.link.command']);
+  // Requests that start together on a new connection ask for its status once.
+  await Promise.all([1, 2, 3].map(() => inspectNodeLinkPrograms(machine, ['node'])));
+  assert.deepEqual(methods(), ['node.link.status', ...Array(3).fill('node.link.command')]);
   const probe = await run(['has-session', '-t', '=slot']);
   assert.deepEqual(probe.result, { exitCode: 0, stdout: 'has-session -t =slot\n', stderr: '' });
   assert.ok(!methods().some((method) => method.endsWith('.authorize')));
@@ -3701,4 +3702,49 @@ test('an ephemeral probe is one request without durable state, and only for exac
   assert(command && typeof command === 'object' && 'commandId' in command, 'a bare command');
   assert.ok(methods().includes('node.link.authorize'));
   assert.equal(await stored('receipts'), 2);
+});
+
+test('an attachment whose cancellation fails leaves no request waiting', async (t) => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'node-link-abandoned-')));
+  const machine = 'node-link-abandoned';
+  const { agent, principal, calls, commandHandled } = await linkedNode(t, root, machine, true);
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { createNodeLinkCommandId } = await import('./node-link.js');
+  const tmux = path.join(root, 'bin', 'tmux');
+  await mkdir(path.dirname(tmux));
+  await writeFile(tmux, '#!/bin/sh\n', { mode: 0o755 });
+  const timers = () => process.getActiveResourcesInfo().filter((name) => name === 'Timeout').length;
+  const before = timers();
+  const abort = new AbortController();
+  const running = invokeNodeLink(
+    {
+      operation: 'process.run',
+      input: {
+        argv: [tmux, 'has-session', '-t', '=slot'],
+        cwd: root,
+        timeoutMs: 5000,
+        maxOutputBytes: 1024,
+      },
+    },
+    {
+      commandId: createNodeLinkCommandId(),
+      target: { nodeId: machine, resourceId: 'terminal' },
+      mode: 'ephemeral',
+      authority: {
+        requester: { principalId: 'operator', generation: 1 },
+        executor: principal,
+        grantId: 'probe',
+        approvalId: 'probe',
+        approval: 'framework',
+      },
+      assertCurrent: () => undefined,
+      signal: abort.signal,
+    },
+  );
+  await commandHandled; // Its reply is dropped.
+  await agent.retire();
+  abort.abort();
+  await assert.rejects(running);
+  assert.ok(calls.some(({ method }) => method === 'node.link.cancel'));
+  assert.equal(timers(), before);
 });
