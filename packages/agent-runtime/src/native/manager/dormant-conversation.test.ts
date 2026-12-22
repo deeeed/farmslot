@@ -73,16 +73,13 @@ function snapshotOf(journal: NativeConversationJournal | undefined) {
   return update;
 }
 
-test('a dormant conversation matches a replayed one and reads only the journal tail', (t) => {
-  const state = dormantState(t, ['long']);
-  const record = state.sessions.get('long')!;
-  const journalBytes = fs.statSync(join(state.root, 'long.journal')).size;
-
-  let bytesRead = 0;
+/** Counts the bytes the journal readers read. */
+function countReads(t: TestContext) {
+  const read = { bytes: 0 };
   const readSync = fs.readSync;
   t.mock.method(fs, 'readSync', (...args: Parameters<typeof readSync>) => {
     const bytes = readSync(...args);
-    bytesRead += bytes;
+    read.bytes += bytes;
     return bytes;
   });
   syncBuiltinESMExports();
@@ -90,28 +87,39 @@ test('a dormant conversation matches a replayed one and reads only the journal t
     t.mock.restoreAll();
     syncBuiltinESMExports();
   });
+  return read;
+}
+
+test('a dormant conversation matches a replayed one and reads only the journal tail', (t) => {
+  const state = dormantState(t, ['long']);
+  const record = state.sessions.get('long')!;
+  const journalBytes = fs.statSync(join(state.root, 'long.journal')).size;
+
+  const read = countReads(t);
   const dormant = snapshotOf(openDormantConversation(state, OWNER, 'long'));
   // The tail is up to 1,000 events; nothing before it is read, not even for the opening prompt.
-  assert.ok(bytesRead <= journalBytes / 4, `read ${bytesRead} bytes of ${journalBytes}`);
+  assert.ok(read.bytes <= journalBytes / 4, `read ${read.bytes} bytes of ${journalBytes}`);
   assert.equal(state.dormant.has(record), true, 'opening it never replays the session');
 
   const before = dormant.snapshot.historyBefore;
   assert.ok(before > 0 && dormant.snapshot.truncated);
   assert.equal(dormant.snapshot.openingPrompt?.text, 'prompt of cmd-0');
-  bytesRead = 0;
+  read.bytes = 0;
   const page = readSession(state, OWNER, 'long', before - 100, 100);
-  assert.ok(bytesRead <= journalBytes / 4, `paging read ${bytesRead} bytes of ${journalBytes}`);
+  assert.ok(read.bytes <= journalBytes / 4, `paging read ${read.bytes} bytes of ${journalBytes}`);
   assert.deepEqual(
     page.events.map((event) => event.sequence),
     Array.from({ length: 100 }, (_, index) => before - 99 + index),
     'older history continues exactly where the snapshot starts',
   );
 
-  bytesRead = 0;
+  read.bytes = 0;
   const start = readSession(state, OWNER, 'long', 0, 200);
   assert.deepEqual([start.events[0]?.sequence, start.cursor, start.hasMore], [1, 200, true]);
-  assert.ok(bytesRead <= journalBytes / 4, `the first page read ${bytesRead} bytes`);
+  assert.ok(read.bytes <= journalBytes / 4, `the first page read ${read.bytes} bytes`);
   assert.equal(state.dormant.has(record), true, 'paging never replays it either');
+  assert.equal(start.session.journalBytes, journalBytes);
+  assert.ok(start.session.startedAt);
 
   const replayed = snapshotOf(openConversation(state, sessionRecord(state, OWNER, 'long')));
   assert.equal(state.dormant.has(record), false);
@@ -176,6 +184,25 @@ test('a page is found among lines of any size and past long stretches without ev
   }
 });
 
+test('looking for a page never reads a huge line twice', (t) => {
+  const state = makeState();
+  t.after(() => rmSync(state.root, { recursive: true, force: true }));
+  const info = makeInfo('huge', { state: 'closed', processStopped: true });
+  // Of 9 MB, one line takes the bytes from 2 to 8 MB.
+  const path = writeJournal(state, info, 1_000, (sequence) =>
+    textEvent('huge', sequence, 'z'.repeat(sequence === 667 ? 6_000_000 : 3_000)),
+  );
+  loadPersistedSessions(state, () => {});
+  const read = countReads(t);
+  const page = readSession(state, OWNER, 'huge', 100, 5);
+  assert.deepEqual(
+    page.events.map((event) => event.sequence),
+    [101, 102, 103, 104, 105],
+  );
+  const size = fs.statSync(path).size;
+  assert.ok(read.bytes < size, `read ${read.bytes} bytes of ${size}`);
+});
+
 test('a conversation that starts without text opens from the tail alone', (t) => {
   const state = makeState();
   t.after(() => rmSync(state.root, { recursive: true, force: true }));
@@ -219,10 +246,13 @@ test('a resumed session keeps its totals once it is closed and opened again', (t
 
   const restarted = makeState(state.root);
   loadPersistedSessions(restarted, () => {});
+  const revision = () => readFileSync(join(state.root, 'metadata.json'), 'utf8');
+  const listedRevision = revision();
   const listedCost = () => listSessions(restarted, OWNER)[0]?.liveUsage?.costUsd;
   assert.equal(listedCost(), 0.01);
   const { snapshot } = snapshotOf(openDormantConversation(restarted, OWNER, 'again'));
   assert.equal(listedCost(), total, 'the list follows the upgraded summary');
+  assert.notEqual(revision(), listedRevision, 'and clients watching it are told');
   const replayed = snapshotOf(
     openConversation(restarted, sessionRecord(restarted, OWNER, 'again')),
   );

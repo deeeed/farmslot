@@ -202,7 +202,10 @@ export function ensureWindow(state: ManagerState, record: SessionRecord, file: s
   if (!window) throw new Error('Native journal changed since its summary');
   dormantWindows.set(record, window);
   // An older summary can hold the usage of the session's last generation only.
-  record.info = attachSessionLiveUsage(record.info, window.analytics);
+  const info = attachSessionLiveUsage(record.info, window.analytics);
+  if (JSON.stringify(info.liveUsage) === JSON.stringify(record.info.liveUsage)) return;
+  record.info = info;
+  commitSessionsRevision(state);
 }
 
 /** The info to journal: its command catalog only when that changed (see `restoreJournalInfo`). */

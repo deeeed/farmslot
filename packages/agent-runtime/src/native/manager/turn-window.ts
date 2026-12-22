@@ -229,17 +229,14 @@ export function dormantEventPage(
     throw new Error('Invalid native event cursor');
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500)
     throw new Error('Invalid native event limit');
-  const events = eventPage(
-    { events: [], eventWindow: journalWindow(file, length) },
-    after,
-    length,
-    limit,
-  );
+  const eventWindow = journalWindow(file, length);
+  const events = eventPage({ events: [], eventWindow }, after, length, limit);
   return {
     events,
     commands,
     queuedCount,
     analytics,
+    eventWindow,
     cursor: after + events.length,
     hasMore: after + events.length < length,
   };

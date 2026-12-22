@@ -201,11 +201,19 @@ export function readSession(
     // A page of a dormant session reads its slice from the journal's seek index; replaying
     // the whole journal for it would block the host on a long session.
     ensureWindow(state, candidate, file);
-    const { queuedCount, analytics, ...page } = dormantEventPage(candidate, file, after, limit);
+    const { queuedCount, analytics, eventWindow, ...page } = dormantEventPage(
+      candidate,
+      file,
+      after,
+      limit,
+    );
     return {
       ...page,
       // An older summary has no live usage of its own; the window's analytics carry it.
-      session: { ...snapshotSession({ ...candidate, analytics }), queuedCount },
+      session: {
+        ...snapshotSession({ ...candidate, analytics, eventWindow }),
+        queuedCount,
+      },
       pendingRequests: [...candidate.pendingRequests.values()],
       ...(hasNativeSessionAnalyticsAccumulatorData(analytics)
         ? { analytics: structuredClone(analytics) }
