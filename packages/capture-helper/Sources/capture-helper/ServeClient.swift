@@ -21,6 +21,7 @@ final class ServeRelay: @unchecked Sendable {
     private var pending: [Pending] = []
     private var sawHello = false
     private var closed = false
+    private var closedFatally = false
     private var outputFailed = false
     private var blockedOnWindow = false
     /// Its own lock: a signal must stop the relay even while a stdout write holds `condition`.
@@ -112,6 +113,7 @@ final class ServeRelay: @unchecked Sendable {
         condition.withLock {
             guard !closed else { return }
             closed = true
+            closedFatally = fatal
             for entry in pending {
                 switch entry {
                 case .forwarded(let id):
@@ -138,7 +140,8 @@ final class ServeRelay: @unchecked Sendable {
     func finish(inputEnded: Bool, brokerExit: Int32?, detail: String) -> Int32 {
         if isStopping {
             close(code: "cancelled", message: "serve was stopped by a signal", fatal: false)
-            return 0
+            // A fatal close that came first stands: its line is already on stdout.
+            return condition.withLock { closedFatally } ? 1 : 0
         }
         if inputEnded && brokerExit == 0 && isDrained { return 0 }
         close(

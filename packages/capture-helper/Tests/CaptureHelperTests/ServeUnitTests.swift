@@ -185,6 +185,17 @@ final class ServeUnitTests: XCTestCase {
         XCTAssertEqual((output.lines.last?["error"] as? [String: Any])?["code"] as? String, "cancelled")
     }
 
+    func testSignalAfterAFatalCloseKeepsTheFailureStatus() throws {
+        let output = Output()
+        let relay = try makeRelay(output)
+        XCTAssertNotNil(admit(relay, request(1)))
+        relay.close(code: "input_failed", message: "cannot read stdin", fatal: true)
+        relay.requestStop()
+        XCTAssertEqual(relay.finish(inputEnded: false, brokerExit: nil, detail: "connection closed"), 1)
+        XCTAssertEqual(output.lines.count, 3)
+        XCTAssertEqual(output.lines.last?["type"] as? String, "fatal")
+    }
+
     func testLinesBeingReadWhenTheConnectionFailsAreAnsweredBeforeTheFatalLine() throws {
         let output = Output()
         let relay = try makeRelay(output)
