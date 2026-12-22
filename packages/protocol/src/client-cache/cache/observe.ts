@@ -7,7 +7,7 @@ import type {
 } from '../types.js';
 
 import type { ContentStoreController } from './content-store.js';
-import type { NativeConversationsController } from './conversations.js';
+import type { ConversationsBinding } from './conversation-runtime.js';
 import type { EntityViewsController } from './entity-views.js';
 import type { CacheMetricsController } from './metrics.js';
 import type { CacheNotifier } from './notifications.js';
@@ -27,7 +27,7 @@ export interface CacheFacadeDeps {
   contentStore: ContentStoreController;
   entityViews: EntityViewsController;
   runList: RunListController;
-  conversations: NativeConversationsController;
+  conversations: ConversationsBinding;
   hydration: QueryHydrationController;
   fetcher: QueryFetchController;
   retryQuery: <T>(
@@ -145,7 +145,9 @@ export function createGatewayResourceCacheApi(deps: CacheFacadeDeps): GatewayRes
     deps;
 
   return {
-    conversations: conversations.api,
+    get conversations() {
+      return conversations.api;
+    },
     observedKey(match) {
       for (const entry of state.entries.values()) {
         if (entry.listeners.size && entry.query.dependencies.some(match)) return true;

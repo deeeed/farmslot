@@ -4,7 +4,7 @@ import {
   type CopilotStatusResult,
   Methods,
 } from '@farmslot/protocol';
-import { resourceQuery } from '@farmslot/protocol/client-cache';
+import { type NativeConversationState, resourceQuery } from '@farmslot/protocol/client-cache';
 
 import { gateway } from '../../gateway-client.js';
 import { getResourceWorkspaceKey } from '../../resource-cache.js';
@@ -17,7 +17,6 @@ import type {
   CommandCenterOverlayContext,
   CopilotOverlayQuickAsk,
 } from '../chat/copilot-overlay-context.js';
-import { observeNativeConversationResource } from '../chat/native-session-observation.js';
 
 import { shellLazyPanels } from './lazy-panels.js';
 import { applyShellHash } from './navigation-controller.js';
@@ -112,7 +111,7 @@ export function syncCopilotAlertSubscription(
       });
     }
   };
-  host.stopCopilotAlertStream = observeNativeConversationResource(target, (convState) => {
+  const receive = (convState: NativeConversationState): void => {
     if (!convState.data || trackerLoadFailed) return;
     const data = convState.data;
     const ready = convState.status === 'ready';
@@ -131,7 +130,24 @@ export function syncCopilotAlertSubscription(
         // Background alert badges are optional; the Co-Pilot view still streams directly on open.
         console.warn('[copilot-alerts] failed to load alert monitor:', error);
       });
-  });
+  };
+  let stopped = false;
+  let stopObserving: (() => void) | undefined;
+  const stop = (): void => {
+    stopped = true;
+    stopObserving?.();
+  };
+  host.stopCopilotAlertStream = stop;
+  // Conversation code loads for a pinned Co-Pilot, not for every page.
+  void import('../chat/native-session-observation.js')
+    .then(({ observeNativeConversationResource }) => {
+      if (!stopped) stopObserving = observeNativeConversationResource(target, receive);
+    })
+    .catch((error: unknown) => {
+      // Optional like the monitor above. Forget the stream so the next status update tries again.
+      if (host.stopCopilotAlertStream === stop) host.stopCopilotAlertStream = undefined;
+      console.warn('[copilot-alerts] failed to load conversation observation:', error);
+    });
 }
 
 export async function focusCopilotOverlayTarget(host: AppShellHost): Promise<void> {

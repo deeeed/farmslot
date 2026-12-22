@@ -11,6 +11,7 @@ import type { RunListViewMode } from '../runs/list-row.js';
 import type { RunListProjection } from '../runs/run-list-filter.js';
 import type { ResourceChangedPayload } from '../transport/events.js';
 
+import type { NativeConversationRuntimeSource } from './cache/conversation-runtime.js';
 import type { ResourceKey, ResourceReadStamp } from './keys.js';
 import type {
   NativeConversationCache,
@@ -125,6 +126,11 @@ export interface GatewayResourceCacheOptions {
   runListRowView?: RunListViewMode;
 }
 
+export interface ResourceCacheCoreOptions extends GatewayResourceCacheOptions {
+  /** Where the conversation runtime comes from, for a client that loads it on first use. */
+  conversationRuntime: NativeConversationRuntimeSource;
+}
+
 /** Opaque: the connection, owner and store incarnation a content read started under. */
 export interface ResourceContentWriteToken {
   readonly connectionId: number | string;
@@ -160,6 +166,7 @@ export interface GatewayResourceCache {
     listener: (state: ResourceSyncState) => void,
     match?: (query: ResourceQuery) => boolean,
   ): () => void;
+  /** Absent while a client that loads the conversation runtime on first use has not loaded it. */
   readonly conversations?: NativeConversationCache;
   observe<T>(query: ResourceQuery<T>, listener: (state: ResourceQueryState<T>) => void): () => void;
   /**

@@ -4,6 +4,7 @@ import { AppState } from 'react-native';
 import { ResourceCacheOwner, resourceIdentityStorageKey } from '@farmslot/local-store';
 import { createNativeSqliteResourceStore } from '@farmslot/local-store/native';
 import {
+  bundledConversationRuntime,
   createResourceCacheTransport,
   type GatewayResourceCache,
   networkCostHint,
@@ -49,6 +50,7 @@ const owner = new ResourceCacheOwner({
   contentBudgetBytes: 500 * 1024 * 1024,
   maxInactiveEntries: 25,
   runListRowView: 'summary',
+  conversationRuntime: bundledConversationRuntime,
   identities(gatewayUrl, profileId) {
     const key = resourceIdentityStorageKey(gatewayUrl, profileId);
     return {

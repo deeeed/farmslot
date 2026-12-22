@@ -8,6 +8,8 @@ import {
   type ResourceQueryState,
 } from '@farmslot/protocol/client-cache';
 
+import '../../conversation-runtime-bundle.js';
+
 import {
   getResourceCache,
   getResourceWorkspaceKey,

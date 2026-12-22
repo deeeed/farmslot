@@ -1,0 +1,1 @@
+- Start Command Center with about 30 kB less compressed JavaScript: native conversation streaming and history code now loads with Chat or a pinned Co-Pilot instead of on every page.

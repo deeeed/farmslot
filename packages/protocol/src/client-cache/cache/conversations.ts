@@ -12,17 +12,21 @@ import {
   nativeHistoryQuery,
   type NativeHistorySnapshot,
   nativeHistoryStorageId,
+  readNativeHistory,
   storedNativeHistoryMatches,
 } from '../native-history.js';
 import { utf8ByteLength } from '../store.js';
 
 import type { ContentStoreController } from './content-store.js';
+import type {
+  NativeConversationRuntime,
+  NativeConversationRuntimeSource,
+  NativeConversationsController,
+} from './conversation-runtime.js';
 import type { CacheMetricsController } from './metrics.js';
 import type { CacheNotifier } from './notifications.js';
 import type { StoreLifecycleController } from './store-lifecycle.js';
 import { type CacheState, canPersist } from './types.js';
-
-export type NativeConversationsController = ReturnType<typeof createNativeConversationCache>;
 
 function loadConversationSnapshot(
   state: CacheState,
@@ -152,7 +156,7 @@ function forgetConversationSnapshot(
   return deleting;
 }
 
-export function createConversationsController(
+function createConversationsController(
   state: CacheState,
   metrics: CacheMetricsController,
   notifier: CacheNotifier,
@@ -185,3 +189,15 @@ export function createConversationsController(
     },
   );
 }
+
+/** Reads, streams and stores native conversations for a resource cache. */
+export const nativeConversationRuntime: NativeConversationRuntime = {
+  createConversations: createConversationsController,
+  readHistory: readNativeHistory,
+};
+
+/** The runtime for clients that ship it with the cache. */
+export const bundledConversationRuntime: NativeConversationRuntimeSource = {
+  current: () => nativeConversationRuntime,
+  load: () => Promise.resolve(nativeConversationRuntime),
+};

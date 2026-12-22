@@ -888,13 +888,34 @@ PKGJSON
 )"
 run "cat > $(printf '%q' "$REMOTE_DIR/package.json")" <<< "$standalone_package_json"
 
+# yarn_has_age_gate <version>: Yarn 4.10.0 added npmMinimalAgeGate, and an older Yarn refuses to
+# install with a setting it does not know. A version this cannot parse counts as older: a missing
+# gate setting can only delay a fresh package, an unknown one fails every install.
+yarn_has_age_gate() {
+  [[ "$1" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]] || return 1
+  local major=$((10#${BASH_REMATCH[1]})) minor=$((10#${BASH_REMATCH[2]})) patch=$((10#${BASH_REMATCH[3]}))
+  # 4.10.0-rc.1 comes before 4.10.0.
+  [[ "$major.$minor.$patch" != 4.10.0 || -z "${BASH_REMATCH[4]}" ]] || return 1
+  ((major > 4 || (major == 4 && minor >= 10)))
+}
+
 echo "[deploy] installing dependencies..."
 # Use yarn if available (with node-modules linker), otherwise npm
 HAS_YARN=$(run "PATH=$NODE_DIR:\$PATH which yarn 2>/dev/null && echo yes || echo no")
-# npmMinimalAgeGate: 0 keeps Yarn 4 from quarantining a just-published @farmslot/capture-helper.
 # The install's own exit status decides: a failed install never reaches the service restart.
 if [[ "$HAS_YARN" == *"yes" ]]; then
-  install_cmd="printf 'nodeLinker: node-modules\\nnpmMinimalAgeGate: 0\\n' > .yarnrc.yml && PATH=$NODE_DIR:\$PATH yarn install"
+  yarn_in_dir="cd $(printf '%q' "$REMOTE_DIR") && PATH=$NODE_DIR:\$PATH yarn"
+  # Replace the last deploy's settings before asking for the version: its yarnPath could name
+  # another Yarn than the one that installs. An unreadable version is handled below.
+  run "printf 'nodeLinker: node-modules\\n' > $(printf '%q' "$REMOTE_DIR/.yarnrc.yml")"
+  yarn_version=$(run "$yarn_in_dir --version 2>/dev/null" </dev/null | tail -1 | tr -d '\r' || true)
+  if yarn_has_age_gate "$yarn_version"; then
+    # Keeps Yarn from quarantining a just-published @farmslot/capture-helper.
+    run "printf 'npmMinimalAgeGate: 0\\n' >> $(printf '%q' "$REMOTE_DIR/.yarnrc.yml")"
+  else
+    echo "[deploy] WARNING: Yarn ${yarn_version:-(unknown version)} on $MACHINE has no known npmMinimalAgeGate support (added in 4.10.0); .yarnrc.yml leaves it out" >&2
+  fi
+  install_cmd="PATH=$NODE_DIR:\$PATH yarn install"
 else
   install_cmd="PATH=$NODE_DIR:\$PATH npm install"
 fi
