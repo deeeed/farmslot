@@ -1592,7 +1592,7 @@ test('imported eval runs remap frozen bundle refs via importProvenance and skip 
     false,
   );
 
-  // Case C: Same-store mirror restoration without an import mapping still resolves localWorkerBundle.
+  // Case C: Same-store mirror restoration preserving run ID without an import mapping still resolves localWorkerBundle.
   run.engineState!.evalExperiment!.blind!.firstOutput!.artifactBundle = localWorkerBundle.ref;
   run.importProvenance = {
     importedFromRunId: run.id,
@@ -1604,6 +1604,30 @@ test('imported eval runs remap frozen bundle refs via importProvenance and skip 
   assert.equal(
     sameStoreMirrorScan.some((entry) => entry.path === videoRel && Boolean(entry.sha256)),
     true,
+  );
+
+  // Case D: Same-store reference-only import with a reassigned run ID skips the unmapped
+  // original worker bundle instead of failing ownership validation.
+  const reassignedRun: Run = {
+    ...run,
+    id: `${run.id}-reassigned`,
+    artifactBundle: undefined,
+    output: undefined,
+    importProvenance: {
+      importedFromRunId: run.id,
+      importedAt: new Date().toISOString(),
+      mode: 'reference-only',
+      artifactBundleRefs: {},
+    },
+  };
+  const reassignedScan = await scanResultPackageArtifacts(taskDir, reassignedRun);
+  assert.equal(
+    reassignedScan.some((entry) => entry.path === 'artifacts/report.md'),
+    true,
+  );
+  assert.equal(
+    reassignedScan.some((entry) => entry.path === videoRel),
+    false,
   );
 });
 

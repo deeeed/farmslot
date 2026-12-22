@@ -15,7 +15,7 @@ import { type ResolvedRunBundleEntry, type RetainedRunBundleSnapshot } from '@fa
 import { writeAtomicText } from '../core/atomic-json.js';
 import { sha256File as streamSha256File } from '../core/file-hash.js';
 import { inferArtifactPurpose } from '../core/index.js';
-import { readRetainedBundleFor, runBundleStoreFor } from '../run-completion/retained-artifacts.js';
+import { readRetainedBundleFor } from '../run-completion/retained-artifacts.js';
 import { getRun, persistRunNow, updateRun } from '../runs/store.js';
 
 import { isMissingRetainedEntryError } from './eval-artifact-fallback.js';
@@ -304,10 +304,15 @@ export async function scanResultPackageArtifacts(
     const resolvedFrozen = resolveImportedBundleRef(run, rawFrozen);
     const frozenRef = resolvedFrozen?.ref;
     if (frozenRef && frozenRef.bundleDigest !== primaryRef?.bundleDigest) {
-      const skipForeign =
+      const sameStorePreservedMirror =
+        run.importProvenance?.mode === 'mirror' &&
+        run.importProvenance.importedFromRunId === run.id &&
+        primaryRef !== undefined &&
+        frozenRef.storeId === primaryRef.storeId;
+      const skipUnmappedImport =
         Boolean(run.importProvenance && resolvedFrozen && !resolvedFrozen.mapped) &&
-        frozenRef.storeId !== (await runBundleStoreFor(frozenRef)).id;
-      if (!skipForeign) {
+        !sameStorePreservedMirror;
+      if (!skipUnmappedImport) {
         await mergeRetainedBundleArtifacts(byPath, run, frozenRef, strict);
       }
     }
