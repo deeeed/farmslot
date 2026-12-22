@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { once } from 'node:events';
 import {
   existsSync,
   mkdirSync,
@@ -11,6 +12,8 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { createServer } from 'node:https';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import test, { after, type TestContext } from 'node:test';
@@ -134,7 +137,7 @@ test('a ref snapshot is refused before cloning when its missing blobs cannot be 
   renameSync(f.upstream, `${f.upstream}-gone`);
   await assert.rejects(f.resolve(), (error: Error) => {
     assert.match(error.message, new RegExp(`${f.sha} is missing 2 Git object\\(s\\)`));
-    assert.ok(error.message.includes(`git -C ${f.base} archive --output=/dev/null ${f.sha}`));
+    assert.match(error.message, /access to its remote, or use a full clone, then retry/);
     assert.ok(error.cause instanceof Error);
     return true;
   });
@@ -150,7 +153,6 @@ test('hydration runs no transport command the clone configures for itself', asyn
   git(f.base, 'config', 'remote.origin.uploadpack', `touch ${ran}; git-upload-pack`);
   await assert.rejects(f.resolve(), (error: Error) => {
     assert.match(error.message, /sets remote\.<name>\.uploadpack.* Remove that setting/);
-    assert.doesNotMatch(error.message, /archive/, 'it does not suggest the refused command');
     return true;
   });
   git(f.base, 'config', '--unset', 'remote.origin.uploadpack');
@@ -165,6 +167,33 @@ test('hydration uses no SSH or askpass command the gateway inherited', async (t)
   // Nothing listens on port 1, so the plain ssh client fails at once.
   git(f.base, 'config', 'remote.origin.url', 'ssh://git@127.0.0.1:1/skills.git');
   await assert.rejects(f.resolve(), /could not be fetched .*Connection refused/su);
+  assert.equal(existsSync(inheritedRan), false);
+
+  // A remote that asks for a password, which is when Git runs an askpass command.
+  const [key, cert] = ['key.pem', 'cert.pem'].map((name) => path.join(f.root, name));
+  execFileSync(
+    'openssl',
+    [
+      ...['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1'],
+      ...['-subj', '/CN=localhost', '-keyout', key!, '-out', cert!],
+    ],
+    { stdio: 'ignore', timeout: 15_000 },
+  );
+  let requests = 0;
+  const server = createServer(
+    { key: readFileSync(key!), cert: readFileSync(cert!) },
+    (_, response) => {
+      requests += 1;
+      response.writeHead(401, { 'WWW-Authenticate': 'Basic realm="skills"' }).end();
+    },
+  ).listen(0, '127.0.0.1');
+  t.after(() => server.close());
+  await once(server, 'listening');
+  const { port } = server.address() as AddressInfo;
+  git(f.base, 'config', 'http.sslVerify', 'false');
+  git(f.base, 'config', 'remote.origin.url', `https://127.0.0.1:${port}/skills.git`);
+  await assert.rejects(f.resolve(), /could not be fetched/);
+  assert.ok(requests > 0, 'Git reached the server and was asked to log in');
   assert.equal(existsSync(inheritedRan), false);
 });
 

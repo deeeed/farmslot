@@ -217,7 +217,7 @@ export async function ensureCommitObjectsPresent(cwd: string, sha: string): Prom
   throw new Error(
     `Skills commit ${sha} is missing ${missing.length} Git object(s) in ${cwd}, a partial clone, and they could not be fetched${
       cause instanceof Error ? ` (${cause.message})` : ''
-    }. Run \`git -C ${cwd} archive --output=/dev/null ${sha}\` there with access to its remote, then retry.`,
+    }. Give the gateway host non-interactive HTTPS or SSH access to its remote, or use a full clone, then retry.`,
     { cause },
   );
 }
