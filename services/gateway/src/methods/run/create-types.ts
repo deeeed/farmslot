@@ -51,6 +51,8 @@ export interface RunCreateInternalOptions {
   sourceCreationPins?: import('../../sources/authority.js').PreparedSourcePins;
   /** Revalidate an existing provisional run without treating it as a competing dispatch. */
   replanningRunId?: string;
+  /** eval.trial.start already ran the native-coverage gate for this pinned run. */
+  nativeCoverageAdmitted?: true;
   /** Carry and verify the original Skills override binding across source replans. */
   expectedSkillsSourceOverride?: RunSkillsSourceOverride;
   prWork?: Run['prWork'];

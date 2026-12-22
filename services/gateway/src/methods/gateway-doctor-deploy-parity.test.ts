@@ -1,0 +1,158 @@
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+
+import { main as probeProviderRoots } from '../../../../scripts/lib/provider-root-probe.mjs';
+import type { ProviderRootFact, ProviderRootRequest } from '../host-services/provider-roots.js';
+
+import { nodeRedeployCommand } from './gateway-doctor-deploy-parity.js';
+import { type NodeParityReport, nodeParitySection } from './gateway-doctor-parity.js';
+
+const GATEWAY = 'a'.repeat(40);
+const request = (root: string): ProviderRootRequest => ({
+  env: 'ACME_PACKAGE_ROOT',
+  root,
+  module: '@acme/harness/provider',
+  packages: ['@acme/harness', '@legacy/harness'],
+});
+const installed = (version: string): ProviderRootFact => ({
+  root: `/p/${version}/lib/node_modules/@acme/harness`,
+  name: '@acme/harness',
+  version,
+  sourceCheckout: false,
+  resolved: `/p/${version}/lib/node_modules/@acme/harness/provider.mjs`,
+});
+const node = (
+  machine: string,
+  changes: Partial<NodeParityReport> = {},
+  fact: ProviderRootFact | undefined = installed('1.2.3'),
+): NodeParityReport => ({
+  machine,
+  host: `${machine}.local`,
+  deploy: { instance: 'prod' },
+  home: '/Users/me/.farmslot',
+  build: { buildSha: GATEWAY },
+  providers: [{ request: request(fact?.root ?? '/missing'), fact }],
+  ...changes,
+});
+const section = async (reports: NodeParityReport[], gateway = { buildSha: GATEWAY }) =>
+  new Map(
+    (await nodeParitySection(async () => reports, gateway)).checks.map((check) => [
+      check.id,
+      check,
+    ]),
+  );
+
+test('nodes on the gateway build with one installed provider version pass', async () => {
+  const checks = await section([node('a'), node('b')]);
+  for (const id of [
+    'build-sha',
+    'provider-root:ACME_PACKAGE_ROOT',
+    'provider-version:ACME_PACKAGE_ROOT',
+  ]) {
+    assert.equal(checks.get(id)?.ok, true, id);
+    assert.equal(checks.get(id)?.warn, undefined, id);
+  }
+  assert.match(checks.get('provider-version:ACME_PACKAGE_ROOT')!.detail, /@acme\/harness@1\.2\.3/);
+});
+
+test('a node on another build fails with a drained deploy command for its instance', async () => {
+  const checks = await section([
+    node('a'),
+    node('b', {
+      home: '/Users/me/.farmslot-dev',
+      build: { buildSha: 'b'.repeat(40), freshnessReason: 'Node build is older.' },
+    }),
+    node('c', { build: {} }),
+  ]);
+  const build = checks.get('build-sha')!;
+  assert.equal(build.ok, false);
+  assert.match(
+    build.detail,
+    /gateway aaaaaaa; b: bbbbbbb \(Node build is older\.\), c: no build SHA/,
+  );
+  assert.equal(
+    build.hint,
+    'bash scripts/deploy-node.sh b --instance dev --drain\nbash scripts/deploy-node.sh c --instance prod --drain',
+  );
+  assert.deepEqual(
+    build.fixes?.map(({ machine }) => machine),
+    ['b', 'c'],
+  );
+});
+
+test('a gateway without a build SHA warns instead of passing silently', async () => {
+  const build = (await section([node('a')], { buildSha: '' })).get('build-sha')!;
+  assert.equal(build.ok, true);
+  assert.equal(build.warn, true);
+});
+
+test('a source checkout, an unresolved provider and a version drift each fail', async () => {
+  const checks = await section([
+    node('a'),
+    node('b', {}, { ...installed('0.100.0'), root: '/src/harness', sourceCheckout: true }),
+    node('c', {}, { ...installed('1.2.3'), resolved: null }),
+  ]);
+  const pin = checks.get('provider-root:ACME_PACKAGE_ROOT')!;
+  assert.equal(pin.ok, false);
+  assert.match(pin.detail, /b: ACME_PACKAGE_ROOT=\/src\/harness is a source checkout/);
+  assert.match(pin.detail, /PROVIDER_MISSING: @acme\/harness\/provider does not resolve .* on c/);
+  assert.deepEqual(
+    pin.fixes?.map(({ machine }) => machine),
+    ['b', 'c'],
+  );
+  const version = checks.get('provider-version:ACME_PACKAGE_ROOT')!;
+  assert.equal(version.ok, false);
+  assert.match(version.detail, /@acme\/harness@1\.2\.3 on a; @acme\/harness@0\.100\.0 on b/);
+});
+
+test('a farm home outside the default instances keeps its --home', () => {
+  assert.equal(
+    nodeRedeployCommand('m', '/opt/farm'),
+    "bash scripts/deploy-node.sh m --home '/opt/farm' --drain",
+  );
+});
+
+test('the node probe tells an installed provider from a source checkout and a missing export', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'provider-root-probe-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const write = async (dir: string, manifest: object, files: Record<string, string> = {}) => {
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, 'package.json'), JSON.stringify(manifest));
+    for (const [file, content] of Object.entries(files))
+      await writeFile(path.join(dir, file), content);
+  };
+  const exportsProvider = { exports: { './provider': './provider.mjs' } };
+  const pinned = path.join(root, '1.2.3/lib/node_modules/@acme/harness');
+  await write(
+    pinned,
+    { name: '@acme/harness', version: '1.2.3', ...exportsProvider },
+    { 'provider.mjs': '' },
+  );
+  // An alias-named checkout resolves its own name first.
+  const checkout = path.join(root, 'checkout');
+  await write(
+    checkout,
+    { name: '@legacy/harness', version: '0.100.0', ...exportsProvider },
+    { 'provider.mjs': '' },
+  );
+  const stale = path.join(root, 'stale');
+  await write(stale, { name: '@acme/harness', version: '0.9.0', exports: { '.': './x.js' } });
+  const facts = await Promise.all(
+    [pinned, checkout, stale, path.join(root, 'absent')].map(
+      async (dir) => Object.values(await probeProviderRoots({ providers: [request(dir)] }))[0],
+    ),
+  );
+  assert.deepEqual(
+    facts.map((fact) => [fact?.version, fact?.sourceCheckout, Boolean(fact?.resolved)]),
+    [
+      ['1.2.3', false, true],
+      ['0.100.0', true, true],
+      ['0.9.0', true, false],
+      [null, false, false],
+    ],
+  );
+  assert.match(facts[1]!.resolved!, /checkout\/provider\.mjs$/);
+});

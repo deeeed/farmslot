@@ -92,6 +92,7 @@ import {
   createUnlockIndexHelpers,
   FETCH_MAINTENANCE_COMMAND,
   gitMaintenanceNotes,
+  integrateMainCommands,
   recreateBranchCommand,
 } from './git-cleanup-commands.js';
 import {
@@ -1754,6 +1755,7 @@ async function slotPrepareInner(
     );
     const softFailIntegration = shouldSoftFailPrepareIntegration(params.flowType);
     const linkedWorktree = await detectLinkedWorktree(vars);
+    const integration = integrateMainCommands(vars.remoteRepo, defaultBranch, shellQuote);
     const resetToOriginBranch = async (detail: string) => {
       await mutateGit(
         'reset-integration-branch',
@@ -1784,22 +1786,12 @@ async function slotPrepareInner(
       }
     } else if (mergeStrategy === 'rebase') {
       step('merge', `Rebasing ${branch} onto origin/${defaultBranch}...`);
-      const rebaseR = await execGit(
-        'rebase',
-        vars,
-        withFarmGitConfig(
-          `cd ${shellQuote(vars.remoteRepo)} && git rebase ${shellQuote(`origin/${defaultBranch}`)} 2>&1`,
-        ),
-      );
+      const rebaseR = await execGit('rebase', vars, withFarmGitConfig(integration.rebase));
       const rebaseConflict =
         rebaseR.exitCode !== 0 ||
         /CONFLICT|could not apply|patch failed/i.test(rebaseR.stdout + rebaseR.stderr);
       if (rebaseConflict) {
-        await execGit(
-          'abort-rebase',
-          vars,
-          withFarmGitConfig(`cd ${shellQuote(vars.remoteRepo)} && git rebase --abort 2>/dev/null`),
-        );
+        await execGit('abort-rebase', vars, withFarmGitConfig(integration.abortRebase));
         if (softFailIntegration) {
           await resetToOriginBranch(
             `Rebase onto origin/${defaultBranch} conflicted — reviewing branch at origin/${branch} instead`,
@@ -1812,21 +1804,16 @@ async function slotPrepareInner(
       }
     } else {
       step('merge', `Merging origin/${defaultBranch}...`);
-      const mergeR = await execGit(
-        'merge',
-        vars,
-        withFarmGitConfig(
-          `cd ${shellQuote(vars.remoteRepo)} && git merge ${shellQuote(`origin/${defaultBranch}`)} --no-edit 2>&1`,
-        ),
-      );
+      const mergeR = await execGit('merge', vars, withFarmGitConfig(integration.merge));
       const mergeConflict = /CONFLICT|merge failed|Automatic merge failed/i.test(
         mergeR.stdout + mergeR.stderr,
       );
       if (mergeConflict) {
-        const abortCmd = linkedWorktree
-          ? `cd ${shellQuote(vars.remoteRepo)} && git merge --abort 2>/dev/null`
-          : `cd ${shellQuote(vars.remoteRepo)} && git merge --abort 2>/dev/null; git checkout ${defaultBranch} 2>/dev/null`;
-        await execGit('abort-merge', vars, withFarmGitConfig(abortCmd));
+        await execGit(
+          'abort-merge',
+          vars,
+          withFarmGitConfig(integration.abortMerge(linkedWorktree)),
+        );
         if (softFailIntegration) {
           await resetToOriginBranch(
             `Merge origin/${defaultBranch} conflicted — reviewing branch at origin/${branch} instead`,

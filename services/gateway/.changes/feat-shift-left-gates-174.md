@@ -1,0 +1,5 @@
+- `farmslot doctor --nodes` fails when a node runs a different build than the gateway, with a `deploy-node.sh <machine> --instance <dev|prod> --drain` fix per node.
+- `farmslot doctor --nodes` reports each recipe provider root a pool names (`recipe.provider.root.env`): it fails when the root is a source checkout instead of an installed versioned package, when the provider module does not resolve from it, or when nodes run different provider versions.
+- Execution readiness refuses a run whose pool provider root does not resolve the project's recipe provider (`PROVIDER_MISSING`) before prepare touches the checkout, instead of at task initialization after deps and preflight.
+- Eval admission refuses a pinned trial or case with `NATIVE_COVERAGE_UNAVAILABLE` when its project installs a prebuilt native build but declares no `native_coverage` hook, instead of letting it fail late with `Pinned build refused`. A directly created pinned run now passes the same native-coverage gate.
+- Prepare's integrate-main rebase, merge and abort commands clear a provably stale `index.lock` first, so an orphaned lock is no longer reported as a merge or rebase conflict.

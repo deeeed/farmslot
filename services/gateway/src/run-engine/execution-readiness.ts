@@ -6,6 +6,11 @@ import { withFarmGitConfig } from '../core/farm-git.js';
 import { withMachineEnv } from '../core/project-env.js';
 import { shellQuote } from '../core/tmux.js';
 import {
+  probeProviderRoots,
+  providerMissingReason,
+  providerRootRequests,
+} from '../host-services/provider-roots.js';
+import {
   readReadinessTargetCommit,
   runReadinessProbe,
 } from '../host-services/readiness-slot-ops.js';
@@ -233,7 +238,8 @@ function resolveTargetCommand(repo: string, defaultBranch: string, target?: Read
 /**
  * Refuses a run whose slot cannot execute it, before prepare changes anything and before a worker
  * or model starts: an index lock left behind, a Node, package manager or program the worker shell
- * cannot run, or a browser or device the run requires and the slot does not offer. Apart from an
+ * cannot run, a recipe provider the pool's provider root does not resolve (PROVIDER_MISSING), or a
+ * browser or device the run requires and the slot does not offer. Apart from an
  * index lock whose Git command is provably gone, it repairs and retries nothing. Prepare may be
  * what starts a browser or app, so live health is not read here:
  * dispatch checks it, still before the worker starts, when it acquires what the template declares.
@@ -242,12 +248,14 @@ function resolveTargetCommand(repo: string, defaultBranch: string, target?: Read
 export async function assertExecutionReadiness(input: ExecutionReadinessInput): Promise<void> {
   const { run, vars, projectVars, signal } = input;
   if (!needsExecutionReadiness(run)) return;
+  const bound = Boolean(currentProjectSources() ?? projectVars?.sourceContext);
   const packPins = projectVars
-    ? await readLaunchPackPins({
-        fixturesDir: projectVars.projectFixturesDir,
-        bound: Boolean(currentProjectSources() ?? projectVars.sourceContext),
-      })
+    ? await readLaunchPackPins({ fixturesDir: projectVars.projectFixturesDir, bound })
     : null;
+  // A bound execution takes its provider from the source lock, never from the pool root.
+  const providers = bound
+    ? []
+    : providerRootRequests([projectVars?.projectJson.recipe?.provider], vars.machineEnv);
   // A failed fetch is prepare's own to report; the commits already here are still checked.
   const targetCommit = await readReadinessTargetCommit(
     vars,
@@ -267,19 +275,26 @@ export async function assertExecutionReadiness(input: ExecutionReadinessInput): 
     packPins: packPins ?? '',
     lockWaitSeconds: input.lockWaitSeconds,
   });
-  const result = await runReadinessProbe(
-    vars,
-    wrapWorkerShellCommand(withMachineEnv(`/bin/sh -c ${shellQuote(probe)}`, vars), {
+  const [result, providerFacts] = await Promise.all([
+    runReadinessProbe(
       vars,
-      projectVars,
-      projectJson: projectVars?.projectJson ?? {},
-      runDomain: run.domain,
-    }),
-    signal,
-  );
+      wrapWorkerShellCommand(withMachineEnv(`/bin/sh -c ${shellQuote(probe)}`, vars), {
+        vars,
+        projectVars,
+        projectJson: projectVars?.projectJson ?? {},
+        runDomain: run.domain,
+      }),
+      signal,
+    ),
+    probeProviderRoots(vars, providers),
+  ]);
   if (signal?.aborted) throw new Error('Prepare cancelled');
   if ('failure' in result) throw new ExecutionReadinessRefusal(vars.slotId, [result.failure]);
   const { blockers, notes } = readReadinessReport(result.stdout, vars);
+  for (const request of providers) {
+    const missing = providerMissingReason(request, providerFacts[request.env], vars.machine);
+    if (missing) blockers.push(missing);
+  }
   const capabilityIds = await declaredRunCapabilityIds(run, vars, projectVars);
   if (capabilityIds.length) {
     const catalogs = await slotCapabilityCatalogs([vars.slotId], capabilityIds);
@@ -289,7 +304,7 @@ export async function assertExecutionReadiness(input: ExecutionReadinessInput): 
   if (blockers.length) throw new ExecutionReadinessRefusal(vars.slotId, blockers);
   input.onStep(
     [
-      'Index lock, worker toolchain and programs are ready',
+      `Index lock, worker toolchain${providers.length ? ', recipe provider' : ''} and programs are ready`,
       ...notes,
       ...(capabilityIds.length ? [`capabilities available: ${capabilityIds.join(', ')}`] : []),
     ].join('; '),

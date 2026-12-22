@@ -20,6 +20,7 @@ import {
 } from '@farmslot/review-dispatch';
 
 import { isValidManualBacklogRunHandoff } from '../../backlog/store.js';
+import { assertPinnedRunNativeCoverage } from '../../evals/native-coverage-guard.js';
 import { buildFollowUpLineage, isFollowUpFlow } from '../../family-observability/context.js';
 import { findFollowUpParentRun } from '../../family-observability/state.js';
 import { loadFleetStatus, type loadProjectConfig } from '../../fleet/state.js';
@@ -290,6 +291,14 @@ export async function validateReuseAndDuplicateGuards(
   options: RunCreateInternalOptions,
 ): Promise<boolean> {
   applyComparisonBranchPolicy(params);
+  // A pinned run whose base has no native build would fail late in prepare. A preview or a
+  // replan creates nothing new; eval.trial.start checked its own run.
+  if (
+    !options.nativeCoverageAdmitted &&
+    !options.replanningRunId &&
+    options.sourcePlanningPurpose !== 'preview'
+  )
+    await assertPinnedRunNativeCoverage(params);
   let startRefSkipPrepareVerified = false;
   if (params.startRef?.trim() && params.skipPrepare) {
     await assertStartRefSkipPrepareEligible(params);

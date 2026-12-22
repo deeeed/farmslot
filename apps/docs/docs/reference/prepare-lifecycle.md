@@ -276,10 +276,16 @@ checked again after five minutes. A cell with a known missing build is cancelled
 with no enabled slot, or no full base commit, is refused as unverified. Slots reserved by
 `slot_selection.physical_devices: on-request` count only when pinned.
 
+- `run.create` of a pinned run (a comparison `dev` or `fix-bug` run with a start commit)
+  is checked the same way before the run exists.
+
 The guards look only at platforms whose pinned profile installs a prebuilt artifact. A
-trial whose `prepareProfile` has `pinned_kind: "source"`, a proof trial, and a project
-without the hook are not checked. Pass `nativeCoverage: "skip"` to either call to go
-ahead without the check.
+trial whose `prepareProfile` has `pinned_kind: "source"` and a proof trial are not
+checked. A project that installs a prebuilt artifact for pinned runs but declares no
+`native_coverage` hook is refused with `NATIVE_COVERAGE_UNAVAILABLE`: nothing could say
+before prepare whether the build exists. Pass `nativeCoverage: "skip"` to
+`eval.experiment.create` or `eval.trial.start` to go ahead without the check; a direct
+`run.create` opts out with a source-build `prepareProfile`.
 
 ## Hook overrides
 

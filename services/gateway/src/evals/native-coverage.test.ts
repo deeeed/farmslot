@@ -1,6 +1,14 @@
 // Coverage through the real RPC route, hook processes, Git checkouts and per-host cache directories.
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { after, afterEach, beforeEach, test } from 'node:test';
 
@@ -27,6 +35,7 @@ const { createRun, deleteRun, getAllRuns, updateRun } = await import('../runs/st
 const { evalTrialStart } = await import('../methods/eval.js');
 const { loadProjectVars } = await import('../core/index.js');
 const { dispatchableProjectSlots, nativeCoverageOn } = await import('./native-coverage.js');
+const { assertPinnedRunNativeCoverage } = await import('./native-coverage-guard.js');
 const { parseCoverageReport } = await import('./native-coverage-report.js');
 const { readEvalExperimentManifest, writeEvalExperimentManifest, writeResultPackageManifest } =
   await import('./package-store.js');
@@ -446,4 +455,63 @@ test('eval.trial.start refuses hosts without the build before any run exists', a
   // A source build needs no prebuilt artifact.
   assert.ok((await start(uncovered, { prepareProfile: 'full' })).run);
   assert.deepEqual(farm.hookCalls(), []);
+});
+
+test('a pinned prebuilt project without the hook is refused before any slot work, not let through', async (t) => {
+  const file = path.join(farm.root, 'projects', COVERAGE_PROJECT, 'project.json');
+  const original = readFileSync(file, 'utf8');
+  t.after(() => writeFileSync(file, original));
+  const { hooks: _hooks, ...withoutHook } = JSON.parse(original) as Record<string, unknown>;
+  writeFileSync(file, JSON.stringify(withoutHook));
+  farm.hookCalls();
+  await assert.rejects(createCase(commits.jsOnV1, { datasetItemId: 'no-hook' }), {
+    code: 'NATIVE_COVERAGE_UNAVAILABLE',
+    message: /^eval\.experiment\.create refused: .* declares no hooks\.native_coverage/u,
+  });
+  // The run a direct create would make is pinned (comparison fix-bug with a start commit).
+  const pinned = {
+    project: COVERAGE_PROJECT,
+    flowType: 'fix-bug' as const,
+    lane: 'comparison' as const,
+    startRef: commits.jsOnV1,
+  };
+  await assert.rejects(
+    call(Methods.RUN_CREATE, {
+      ...pinned,
+      ticketOrPr: 'PROJ-4242',
+      familyId: 'family-no-hook',
+      variant: 'v1',
+      completionPolicy: 'artifact-only',
+    }),
+    { code: 'NATIVE_COVERAGE_UNAVAILABLE', message: /^run\.create refused:/u },
+  );
+  assert.deepEqual(getAllRuns(), [], 'the refused create left no run');
+  // Opt-outs: a skipped check, a source build, an unpinned run.
+  assert.ok(
+    existsSync(
+      (await createCase(commits.jsOnV1, { datasetItemId: 'no-hook-skip', nativeCoverage: 'skip' }))
+        .experimentManifestPath,
+    ),
+  );
+  await assertPinnedRunNativeCoverage({ ...pinned, prepareProfile: 'full' });
+  await assertPinnedRunNativeCoverage({ ...pinned, lane: 'production' });
+  await assertPinnedRunNativeCoverage({ ...pinned, startRef: undefined });
+  assert.deepEqual(farm.hookCalls(), []);
+});
+
+test('a directly created pinned run is checked like a trial', async () => {
+  const pinned = {
+    project: COVERAGE_PROJECT,
+    flowType: 'dev' as const,
+    lane: 'comparison' as const,
+  };
+  await assert.rejects(assertPinnedRunNativeCoverage({ ...pinned, startRef: commits.jsOnV2 }), {
+    code: 'NATIVE_BUILD_MISSING',
+    message: /^run\.create refused: no native build for base/u,
+  });
+  await assertPinnedRunNativeCoverage({
+    ...pinned,
+    startRef: commits.jsOnV1,
+    allowedSlots: ['alpha-1'],
+  });
 });

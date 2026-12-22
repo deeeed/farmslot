@@ -125,6 +125,33 @@ export function recreateBranchCommand(
 }
 
 /**
+ * Prepare's integrate-main commands. They run outside the guarded mutation (whose index wait
+ * clears a provably stale lock), so each drops one itself first: otherwise an orphaned
+ * `index.lock` fails them with "File exists", which prepare reads as a merge or rebase conflict.
+ */
+export function integrateMainCommands(
+  repo: string,
+  defaultBranch: string,
+  quote: (value: string) => string,
+) {
+  const unlocked = (command: string) =>
+    `cd ${quote(repo)} && { ${UNLOCK_STALE_INDEX_LOCK_COMMAND}; ${command}; }`;
+  const base = quote(`origin/${defaultBranch}`);
+  return {
+    rebase: unlocked(`git rebase ${base} 2>&1`),
+    abortRebase: unlocked('git rebase --abort 2>/dev/null'),
+    merge: unlocked(`git merge ${base} --no-edit 2>&1`),
+    /** A linked worktree cannot check out the default branch the primary clone holds. */
+    abortMerge: (linkedWorktree: boolean) =>
+      unlocked(
+        linkedWorktree
+          ? 'git merge --abort 2>/dev/null'
+          : `git merge --abort 2>/dev/null; git checkout ${defaultBranch} 2>/dev/null`,
+      ),
+  };
+}
+
+/**
  * Unlock-prefixed `git` mutation runners: `unlockReset` runs a
  * reset after the stale-lock guard and an index refresh; `sweepIndexFlags` runs the index flag
  * sweep after the guard, optionally followed by a refresh that keeps the sweep's exit status.
