@@ -1,0 +1,1 @@
+- Move the fleet release view model into its own module, so a web app can load it with its dialog. The package exports are unchanged.
