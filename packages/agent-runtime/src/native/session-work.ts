@@ -158,6 +158,8 @@ class WatchedWorktree {
       });
       watcher.on('error', () => this.unwatch(key));
       this.watchers.set(key, { target, watcher });
+      // macOS delivers events only some time after this returns: look once more for a missed one.
+      this.schedule(subject);
       return true;
     } catch (error) {
       if (!(error instanceof Error)) throw error;
