@@ -1,4 +1,8 @@
-import type { NativeTurnUsage, SessionModelUsage } from '@farmslot/protocol';
+import {
+  estimateNativeSessionCostUsd,
+  type NativeTurnUsage,
+  type SessionModelUsage,
+} from '@farmslot/protocol';
 
 import type { NativeEventInput } from './types.js';
 
@@ -113,6 +117,7 @@ const RESUME_BASELINE_REQUEST_ID = 'farmslot-resume-usage';
 export class ClaudeTurnUsageTracker {
   private readonly seenMessages = new Map<string, MessageTokenTotals>();
   private fallbackSequence = 0;
+  private turnModel: string | undefined;
   /** Process-lifetime totals, kept across turns. Cost stays undefined until it is known. */
   private cumulativeCostUsd: number | undefined;
   private cumulativeModelUsage: Record<string, SessionModelUsage> | undefined;
@@ -136,7 +141,8 @@ export class ClaudeTurnUsageTracker {
     const answer = isRecord(response.response) ? response.response : {};
     const session = isRecord(answer.session) ? answer.session : {};
     const costUsd = finiteNonNegative(session.total_cost_usd);
-    // An older CLI rejects the request; the first result then becomes the baseline.
+    // An older CLI rejects the request. The first result then becomes the baseline, and the
+    // cost of that turn is estimated from its own tokens.
     if (response.subtype !== 'success' || costUsd === undefined) return true;
     this.cumulativeCostUsd ??= costUsd;
     this.cumulativeModelUsage ??= parseClaudeModelUsage(session.model_usage) ?? {};
@@ -147,9 +153,9 @@ export class ClaudeTurnUsageTracker {
   private takeCostDelta(next: number | undefined): number | undefined {
     if (next === undefined) return undefined;
     const previous = this.cumulativeCostUsd;
-    // An error frame can report zero without a restart; it must not drop the baseline.
-    if (next > 0 || previous === undefined) this.cumulativeCostUsd = next;
-    if (previous === undefined) return next === 0 ? 0 : undefined;
+    // An error frame can report zero without a restart; it says nothing about the baseline.
+    if (next > 0) this.cumulativeCostUsd = next;
+    if (previous === undefined) return undefined;
     // A lower reading means the counter restarted, so all of it is new.
     return next >= previous ? next - previous : next;
   }
@@ -173,6 +179,11 @@ export class ClaudeTurnUsageTracker {
   observeAssistantMessage(
     assistant: JsonRecord,
   ): { usage: NativeTurnUsage; model?: string } | null {
+    const model =
+      typeof assistant.model === 'string' && assistant.model.trim().length > 0
+        ? assistant.model.trim()
+        : undefined;
+    if (model) this.turnModel = model;
     const totals = parseAnthropicUsage(assistant.usage);
     if (!totals) return null;
     const messageId =
@@ -198,10 +209,6 @@ export class ClaudeTurnUsageTracker {
     if (deltaInput === 0 && deltaOutput === 0 && deltaCacheRead === 0 && deltaCacheWrite === 0) {
       return null;
     }
-    const model =
-      typeof assistant.model === 'string' && assistant.model.trim().length > 0
-        ? assistant.model.trim()
-        : undefined;
     const usage: NativeTurnUsage = {
       ...(deltaInput > 0 ? { inputTokens: deltaInput } : {}),
       ...(deltaOutput > 0 ? { outputTokens: deltaOutput } : {}),
@@ -228,6 +235,15 @@ export class ClaudeTurnUsageTracker {
     const totals = parseAnthropicUsage(result.usage);
     const modelUsage = this.takeModelUsageDelta(parseClaudeModelUsage(result.modelUsage));
     if (costUsd === undefined && !totals && !modelUsage) return undefined;
+    const estimatedCostUsd =
+      costUsd === undefined && totals
+        ? estimateNativeSessionCostUsd(this.turnModel, {
+            inputTokens: totals.input,
+            outputTokens: totals.output,
+            cacheReadTokens: totals.cacheRead,
+            cacheWriteTokens: totals.cacheWrite,
+          })
+        : undefined;
     const totalTokens = totals
       ? totals.input + totals.output + totals.cacheRead + totals.cacheWrite
       : undefined;
@@ -248,6 +264,7 @@ export class ClaudeTurnUsageTracker {
           }
         : {}),
       ...(costUsd !== undefined ? { costUsd } : {}),
+      ...(estimatedCostUsd !== undefined ? { costUsd: estimatedCostUsd, costEstimated: true } : {}),
       ...(modelUsage ? { modelUsage } : {}),
     };
   }

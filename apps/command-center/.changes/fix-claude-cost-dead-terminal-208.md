@@ -1,0 +1,1 @@
+- Added `prove-dead-terminal-close.mjs`, a browser proof that an ended terminal tile says so and closes for good.

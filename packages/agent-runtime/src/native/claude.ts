@@ -309,6 +309,13 @@ export const claudeNativeAdapter: NativeAdapter = {
         return;
       }
 
+      // Read before the compaction branch below, which drops every other control response.
+      if (
+        message.type === 'control_response' &&
+        usageTracker.observeResumeBaseline(record(message.response))
+      )
+        return;
+
       if (pendingCompaction) {
         if (message.type === 'system' && message.subtype === 'compact_boundary') {
           pendingCompaction.evidence = claudeCompactionBoundary(message, nativeSessionId);
@@ -359,7 +366,6 @@ export const claudeNativeAdapter: NativeAdapter = {
           if (turn === turnSequence) interruptedTurn = turn;
         };
         if (interrupts.settle(response, acknowledged)) return;
-        if (usageTracker.observeResumeBaseline(response)) return;
         if (pendingApprovalMode && response.request_id === pendingApprovalMode.requestId) {
           const pending = pendingApprovalMode;
           pendingApprovalMode = undefined;

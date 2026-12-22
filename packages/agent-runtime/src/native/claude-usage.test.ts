@@ -4,7 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 
-import { deriveNativeSessionAnalytics, type NativeSessionEvent } from '@farmslot/protocol';
+import {
+  deriveNativeSessionAnalytics,
+  estimateNativeSessionCostUsd,
+  type NativeSessionEvent,
+} from '@farmslot/protocol';
 
 import { claudeNativeAdapter } from './claude.js';
 import { ClaudeTurnUsageTracker } from './claude-usage.js';
@@ -111,25 +115,40 @@ test('a resumed process counts only what it adds to the totals it restored', () 
   }
 });
 
-test('without a baseline answer, the first resumed result is the baseline and reports no cost', () => {
+test('without a baseline answer, the first resumed turn is estimated and becomes the baseline', () => {
   const tracker = new ClaudeTurnUsageTracker(true);
   assert.equal(tracker.observeResumeBaseline({ request_id: 'farmslot-initialize' }), false);
   assert.equal(tracker.observeResumeBaseline(answer(undefined, 'error')), true);
+  // A zero error frame does not make zero the baseline.
+  assert.equal(tracker.observeResult({ total_cost_usd: 0, modelUsage: {} }), undefined);
+  tracker.resetTurn();
+
+  const usage = { input_tokens: 100_000, output_tokens: 10_000 };
+  tracker.observeAssistantMessage({ id: 'msg-1', model: 'claude-sonnet-5', usage });
   const first = tracker.observeResult({
     total_cost_usd: 100,
-    usage: { input_tokens: 7, output_tokens: 1 },
+    usage,
     modelUsage: { [OPUS]: model(1000, 100) },
   });
-  assert.equal(first?.costUsd, undefined);
+  const estimate = estimateNativeSessionCostUsd('claude-sonnet-5', {
+    inputTokens: 100_000,
+    outputTokens: 10_000,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+  });
+  assert.ok(estimate !== undefined && estimate < 1);
+  assert.equal(first?.costUsd, estimate);
+  assert.equal(first?.costEstimated, true, 'the total is not presented as reported');
   assert.equal(first?.modelUsage, undefined);
-  assert.equal(first?.inputTokens, 7, 'the tokens of the turn are still known');
   // An answer after a result is too late to describe the start.
   tracker.observeResumeBaseline(answer({ total_cost_usd: 0, model_usage: {} }));
-  near(
-    tracker.observeResult({ total_cost_usd: 101, modelUsage: { [OPUS]: model(1010, 101) } })
-      ?.costUsd,
-    1,
-  );
+  const next = tracker.observeResult({
+    total_cost_usd: 101,
+    usage,
+    modelUsage: { [OPUS]: model(1010, 101) },
+  });
+  near(next?.costUsd, 1);
+  assert.equal(next?.costEstimated, undefined);
 });
 
 /** Claude's own accounting: totals span the process, and `--resume` restores RESTORED_USD. */
@@ -147,6 +166,8 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
   return send({type:'control_response',response:{request_id:m.request_id,subtype:'success',response}});
  }
  send({...m,session_id});
+ if (String(m.message.content).startsWith('/compact'))
+  return send({type:'result',session_id,subtype:'success',is_error:false});
  total += 1.5;
  send({type:'result',session_id,subtype:'success',is_error:false,total_cost_usd:total,
   usage:{input_tokens:150,output_tokens:0},modelUsage:usage()});
@@ -157,7 +178,7 @@ async function runTurns(
   t: TestContext,
   executable: string,
   cwd: string,
-  options: { resumeSessionId?: string; restored?: number },
+  options: { resumeSessionId?: string; restored?: number; compactFirst?: boolean },
 ) {
   const events: NativeEventInput[] = [];
   const session = await claudeNativeAdapter.start(
@@ -170,6 +191,11 @@ async function runTurns(
     (event) => events.push(event),
   );
   t.after(() => session.close());
+  // Sent before the baseline answer can arrive. This CLI answers without a boundary.
+  if (options.compactFirst) {
+    assert.ok(session.compact);
+    await assert.rejects(session.compact('keep the plan'));
+  }
   for (let turn = 1; turn <= 3; turn += 1) {
     await session.send(`turn ${turn}`, `cmd-${turn}`);
     const deadline = Date.now() + 5_000;
@@ -191,7 +217,11 @@ test('the adapter reports the true session cost over turns, a clean resume and a
   const first = await runTurns(t, executable, cwd, {});
   // The clean exit saved $4.50. The next process is killed at $9.00, so the third restores $4.50.
   const second = await runTurns(t, executable, cwd, { resumeSessionId: first.id, restored: 4.5 });
-  const third = await runTurns(t, executable, cwd, { resumeSessionId: first.id, restored: 4.5 });
+  const third = await runTurns(t, executable, cwd, {
+    resumeSessionId: first.id,
+    restored: 4.5,
+    compactFirst: true,
+  });
 
   const events = [first, second, third]
     .flatMap((run) => run.events)
