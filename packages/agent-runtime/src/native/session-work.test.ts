@@ -277,8 +277,8 @@ test('a first snapshot that comes long after its directory is still noticed', as
   assert.equal((await read())?.id, id);
 });
 
-test('a unit that went away does not come back older or reopened', async (t) => {
-  for (const last of ['running', 'done']) {
+for (const last of ['running', 'done'])
+  test(`a ${last} unit that went away does not come back older or reopened`, async (t) => {
     const { base, root, read, nextChange } = worktree(t);
     const { id, older, newer } = revisions(base, last);
     const directory = path.join(root, id);
@@ -298,8 +298,7 @@ test('a unit that went away does not come back older or reopened', async (t) => 
     const marker = start(root, { state: 'done', title: 'Marker' });
     await changed;
     assert.equal((await read())?.id, marker.id, last);
-  }
-});
+  });
 
 test('a chat that reports to another collection shows no unit of its worktree', async (t) => {
   const { root, observer, row } = worktree(t);
@@ -329,10 +328,15 @@ test('a replaced proof is unverified until its own check, and a lost snapshot is
   };
   const units = new WorktreeUnits((await worktreeIdentity(cwd))!);
   const all = { target: true, evidence: true };
-  const { snapshot } = await prove(start(root), '0');
+  const { snapshot: proven } = await prove(start(root), '0');
   await units.discover();
   await units.verify(all);
   assert.equal(units.summary()?.verifiedPass, true);
+  // The same digest under a format this reader cannot check is not the proof that passed.
+  const proof = { ...proven.proof!, format: 'org.example.other' };
+  const snapshot = putWorkUnit(proven.id, proven.seq, { proof }, { root });
+  await units.read([proven.id]);
+  assert.equal(units.summary()?.verifiedPass, false);
   const failed = await prove(snapshot, 'process.exit(1)');
   await units.read([snapshot.id]);
   // What a list answers while the check of the new proof is still running.
