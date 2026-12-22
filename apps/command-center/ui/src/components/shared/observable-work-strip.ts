@@ -16,7 +16,8 @@ export class ObservableWorkStrip extends LitElement {
     :host {
       ${unsafeCSS(publicationGateCssVariables('dark', 'checklist'))}
       display: block;
-      flex: 1 1 100%;
+      /* A caller in a row sizes it; growing here would stretch it down a column. */
+      flex: none;
       min-width: 0;
       box-sizing: border-box;
       font-size: 11px;

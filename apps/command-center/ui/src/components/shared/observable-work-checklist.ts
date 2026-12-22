@@ -37,6 +37,10 @@ export class ObservableWorkChecklist extends LitElement {
       cursor: pointer;
       anchor-name: --work-steps;
     }
+    .toggle observable-work-strip {
+      flex: 1 1 auto;
+      min-width: 0;
+    }
     .toggle:hover {
       background: var(--checklist-surface);
     }

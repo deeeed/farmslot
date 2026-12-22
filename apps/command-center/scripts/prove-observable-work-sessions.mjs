@@ -36,6 +36,7 @@ const STATE = `const strips=ids('observable-work').map(e=>{const r=e.shadowRoot;
     return {counts:text(r.querySelector('.counts')),item:text(r.querySelector('.item')),
       state:q('work-state')?.dataset.state,decision:Boolean(q('work-decision')),
       verified:Boolean(q('work-verified')),
+      height:Math.round(e.getBoundingClientRect().height),
       width:r.querySelector('.fill')?.style.width??null,
       row:text(e.closest('.dir-row,button,.native-header')).slice(0,60)};});
   const pick=id('native-session-select');
@@ -46,7 +47,13 @@ const STATE = `const strips=ids('observable-work').map(e=>{const r=e.shadowRoot;
     gap:Math.round(popover.getBoundingClientRect().top-list.host.getBoundingClientRect().bottom),
     expanded:list.querySelector('[data-testid=work-steps-toggle]').getAttribute('aria-expanded'),
     steps:[...popover.querySelectorAll('li')].map(e=>e.dataset.status+':'+text(e.querySelector('.title')))}:null;
-  return {strips,checklist,toggle:id('native-observable-work')?.checked??null,cards:ids('session-card-name').map(text),rows:text(id('workbench-row-list')),
+  // How much of an element the window shows, and whether that is all of it.
+  const view=e=>{const b=e?.getBoundingClientRect();return b?{height:Math.round(b.height),
+    seen:Math.round(Math.min(b.bottom,innerHeight)-Math.max(b.top,0)),
+    whole:b.top>=0&&b.bottom<=innerHeight+1}:null;};
+  const layout={strip:view(id('observable-work-checklist')),composer:view(id('native-message')),
+    timeline:view(all.find(e=>e.classList.contains('timeline')&&e.hasAttribute('data-parent-timeline')))};
+  return {strips,checklist,layout,toggle:id('native-observable-work')?.checked??null,cards:ids('session-card-name').map(text),rows:text(id('workbench-row-list')),
     options:[...(pick?.shadowRoot?.querySelectorAll('.option')??[])].map(e=>({text:text(e),
       width:e.querySelector('.option-track span')?.style.width??null}))};`;
 
@@ -63,6 +70,18 @@ const git = (cwd, ...args) =>
   );
 
 const chat = (session) => `#native?sessionId=${session.id}&executionNodeId=local`;
+
+/** The strip stays a thin line, with the conversation and the message box on screen below it. */
+async function proveLayout(drive, label) {
+  const { layout } = await drive.reach(
+    ({ layout: { strip, timeline, composer } }) =>
+      strip?.height > 0 &&
+      strip.height < 48 &&
+      [timeline, composer].every((part) => part?.whole && part.seen > 0),
+    `${label}: strip under 48px, conversation and message box on screen`,
+  );
+  log(`layout, ${label}`, JSON.stringify(layout));
+}
 
 async function pressEscape(page) {
   for (const type of ['keyDown', 'keyUp'])
@@ -109,6 +128,7 @@ async function proveChecklist({ page, drive, farmslot, lane }) {
       ...['--step', 'Write the fix', '--step', 'Run the tests'],
     ],
   );
+  await proveLayout(drive, 'named steps');
   assert.equal(first.open, false, 'another unit starts with a closed list');
   await drive.click(STRIP_TEXT);
   await drive.reach((s) => s.checklist?.open && s.checklist.expanded === 'true', 'checklist opens');
@@ -139,6 +159,7 @@ async function proveChecklist({ page, drive, farmslot, lane }) {
   await drive.click(STRIP_TEXT);
   await drive.reach((s) => s.checklist?.open && s.checklist.gap === 2, 'checklist at phone width');
   await drive.shot('checklist-phone');
+  await proveLayout(drive, 'named steps on a phone');
   await resize(page, 1280, 860, false);
   return live;
 }
@@ -222,6 +243,7 @@ async function prove({ call, create, page, drive }) {
       label,
     );
     const [{ row: _row, ...strip }] = strips;
+    assert.ok(strip.height < 48, 'a chat row is not stretched');
     live.push({ label, command: written - since, shownAfter: Date.now() - written, ...strip });
     log(label, JSON.stringify(live.at(-1)));
     await drive.shot(`row-${live.length}-${label.replaceAll(' ', '-')}`);
@@ -249,11 +271,13 @@ async function prove({ call, create, page, drive }) {
   const chat = (session) => `#native?sessionId=${session}&executionNodeId=local`;
   await open({ page }, chat(lane.id));
   await drive.reach((s) => s.strips.some((e) => e.verified && e.state === 'done'), 'chat header');
+  await proveLayout(drive, 'counts only');
   await drive.shot('header');
   await open({ page }, '#sessions');
   await drive.click("id('sessions-workbench-enable-btn')");
   const bench = await drive.reach((s) => s.rows && s.strips.length === 1, 'workbench row');
   assert.equal(bench.strips[0].verified, true);
+  assert.ok(bench.strips[0].height < 48, 'a workbench row is not stretched');
   await drive.shot('workbench');
   // The same evidence says nothing about another commit.
   git(repo, 'commit', '-q', '--allow-empty', '-m', 'second');
