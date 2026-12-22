@@ -1,7 +1,10 @@
 import { type Run, type RunArtifactBundleRef } from '@farmslot/protocol';
 import { type ResolvedRunBundleEntry, resolveRunBundleEntry } from '@farmslot/run-bundle';
 
-import { retainedRunBundleRef, runBundleStoreFor } from '../run-completion/retained-artifacts.js';
+import { lazyImport } from '../core/lazy-import.js';
+
+// Imported lazily so callers like methods/filesystem.ts stay safe under partial test module mocks.
+const loadRetainedArtifacts = lazyImport(() => import('../run-completion/retained-artifacts.js'));
 
 export function isMissingRetainedEntryError(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
@@ -30,6 +33,7 @@ export async function resolveRetainedRunEntryWithEvalFallback(input: {
   expectedDigest?: string | null;
   metadataOnly: boolean;
 }): Promise<{ entry: ResolvedRunBundleEntry; ref: RunArtifactBundleRef; artifactPath: string }> {
+  const { retainedRunBundleRef, runBundleStoreFor } = await loadRetainedArtifacts();
   const frozenRef = input.allowEvalFallback
     ? input.run.engineState?.evalExperiment?.blind?.firstOutput?.artifactBundle
     : undefined;
