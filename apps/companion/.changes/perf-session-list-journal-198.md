@@ -1,1 +1,0 @@
-- Load all linked work of a closed chat when its session list row carries only the newest links.

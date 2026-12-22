@@ -18,9 +18,10 @@ import { useViewChoice } from '../../components/view-state';
 import { useResourceQuery } from '../../hooks/useResourceQuery';
 import { DECISION_EVIDENCE_RECIPE_RUN_PARAM } from '../../lib/artifact-url';
 import { mergeIncomingConversationDraft } from '../../lib/native-conversation';
-import { getResourceCache } from '../../lib/resource-cache';
+import { getResourceCache, getResourceNativeOwnerId } from '../../lib/resource-cache';
 import { useSafeIsFocused } from '../../lib/safe-navigation-focus';
 import {
+  createStandaloneNativeListQuery,
   isCopilotNativeSession,
   nativeSessionTitle,
   resolveNativePickerSessionRoute,
@@ -46,7 +47,6 @@ import {
 } from './live-capture-sources-model';
 import { NativeConversationScreen } from './NativeConversationScreen';
 import { openCompanionCardTarget } from './open-companion-card-target';
-import { useLinkInventory } from './use-link-inventory';
 import {
   type NativeConversationParams,
   useNativeConversationController,
@@ -54,6 +54,15 @@ import {
 import { useNativeStackOptions } from './use-native-stack-options';
 
 const copilotStatusQuery = resourceQuery<CopilotStatusResult>(Methods.COPILOT_STATUS, {});
+
+/** Conversation snapshots carry no gateway-owned links; the owner-scoped inventory does. */
+function useLinkInventory(observe: boolean) {
+  const query = useMemo(
+    () => (observe ? createStandaloneNativeListQuery(getResourceNativeOwnerId()) : undefined),
+    [observe],
+  );
+  return useResourceQuery(query).data?.sessions;
+}
 
 export interface NativeQuickSendRequest {
   text: string;
@@ -347,7 +356,7 @@ export function NativeConversation({
     screen.viewModel.session,
     screen.viewModel.writable,
   ]);
-  const linkInventory = useLinkInventory(screen.viewModel.session, focused);
+  const linkInventory = useLinkInventory(Boolean(screen.viewModel.session) && focused);
   const effectiveViewModel = useMemo(() => {
     const session = withInventoryWorkLinks(screen.viewModel.session, linkInventory);
     const base =

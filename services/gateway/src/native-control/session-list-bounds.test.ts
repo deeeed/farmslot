@@ -112,12 +112,13 @@ function row(index: number, state: NativeSessionSummary['state'], links = 20) {
 
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 
-test('120 heavily linked sessions list in a bounded reply that hides none of them', () => {
-  const rows = Array.from({ length: 120 }, (_, index) => row(index, index < 4 ? 'idle' : 'closed'));
+test('ended sessions list for less, and nothing is hidden or cut from the others', () => {
+  const rows = Array.from({ length: 120 }, (_, index) =>
+    row(index, index < 4 ? 'idle' : 'closed', 0),
+  );
   const listed = boundListedSessions(rows);
-  assert.ok(bytes(rows) > 1_000_000, `fixture is ${bytes(rows)} bytes`);
   const ended = bytes(listed.slice(4));
-  assert.ok(ended < 116 * 1_800, `116 ended rows are ${ended} bytes`);
+  assert.ok(ended < bytes(rows.slice(4)) * 0.8, `116 ended rows are ${ended} bytes`);
   assert.deepEqual(
     listed.map(({ id }) => id),
     rows.map(({ id }) => id),
@@ -126,26 +127,16 @@ test('120 heavily linked sessions list in a bounded reply that hides none of the
   for (let index = 0; index < 4; index++) assert.equal(listed[index], rows[index]);
 });
 
-test('the most recently closed sessions keep every link and older ones a counted preview', () => {
-  const rows = Array.from({ length: 40 }, (_, index) => row(index, 'closed'));
-  const listed: NativeSessionSummary[] = boundListedSessions<NativeSessionSummary>(rows);
-  assert.deepEqual(listed[39]!.workLinks, rows[39]!.workLinks);
-  assert.equal(listed[39]!.workLinkTotals, undefined);
-  const oldest = listed[0]!;
-  assert.deepEqual(oldest.workLinks, {
-    ...rows[0]!.workLinks,
-    prs: rows[0]!.workLinks.prs.slice(-1).map(({ branch: _b, role: _r, ...pr }) => pr),
-    tickets: rows[0]!.workLinks.tickets.slice(-1).map(({ url: _url, ...ticket }) => ticket),
-    runIds: rows[0]!.workLinks.runIds.slice(-1),
-    dropIds: rows[0]!.workLinks.dropIds.slice(-1),
-  });
-  assert.deepEqual(oldest.workLinkTotals, { prs: 20, tickets: 20, runIds: 20, dropIds: 20 });
-  assert.equal(oldest.prCount, 20);
-  assert.equal(rows[0]!.workLinks.prs.length, 20, 'the stored row is not changed');
+test('an ended session whose process may still run does not list as resumable', () => {
+  const running = { ...row(1, 'closed'), processStopped: false };
+  const [listed] = boundListedSessions<NativeSessionSummary>([running]);
+  assert.equal(listed?.processPid, running.processPid);
+  const [stopped] = boundListedSessions<NativeSessionSummary>([row(1, 'closed')]);
+  assert.equal(stopped?.processPid, undefined);
 });
 
-test('an ended row keeps what lists show: state, name, capabilities, cost and prompt start', () => {
-  const source = row(1, 'closed', 1);
+test('an ended row keeps what lists show: state, name, capabilities, cost, prompt and links', () => {
+  const source = row(1, 'closed');
   const [listed] = boundListedSessions<NativeSessionSummary>([source]);
   assert.ok(listed);
   assert.equal(listed.processIdentity, undefined);
@@ -154,7 +145,7 @@ test('an ended row keeps what lists show: state, name, capabilities, cost and pr
   assert.deepEqual(listed.capabilities, ended);
   assert.equal(listed.liveUsage?.costUsd, 12.5);
   assert.equal(listed.liveUsage?.inputTokens, undefined);
-  assert.equal(listed.openingPromptSnippet, source.openingPromptSnippet.slice(0, 80));
+  assert.equal(listed.openingPromptSnippet, source.openingPromptSnippet);
   assert.equal(listed.closedAt, source.closedAt);
   assert.deepEqual(listed.workLinks, source.workLinks);
   // A reading without a price of its own keeps the estimate a list would make from its tokens.

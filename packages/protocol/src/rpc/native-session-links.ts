@@ -251,8 +251,6 @@ export interface NativeSessionLinkProjection {
   secondaryRepoCount?: number;
   /** Exact linked PR count including auto-overflow PRs; omitted when equal to `workLinks.prs.length`. */
   prCount?: number;
-  /** On an ended session's list row that keeps only the newest `workLinks`: how many there are. */
-  workLinkTotals?: Record<LinkList, number>;
   /** Repo and branch of `cwd`, detected by the owning host; absent on older hosts or non-git dirs. */
   cwdGit?: NativeSessionCwdGit;
   /** The worktree's current Observable Work unit, read by the owning host. Absent without one. */
