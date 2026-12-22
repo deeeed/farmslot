@@ -37,6 +37,9 @@ const names = (value: unknown): value is string[] =>
 export function decodeNativeWorkerBlindBoundary(value: unknown): NativeWorkerBlindBoundary {
   if (!value || typeof value !== 'object' || Array.isArray(value))
     throw new Error('Invalid native worker blind boundary');
+  // First: a gateway from before Amendment 11 also sends fields that are gone now.
+  if ('seatbelt' in value && value.seatbelt === true)
+    throw new Error('Blind eval trials no longer run under macOS Seatbelt');
   if (Object.keys(value).some((key) => !FIELDS.includes(key)))
     throw new Error('Unsupported native worker blind boundary field');
   const { capsule, seatbelt, environmentNames, environment } = value as Partial<
@@ -44,7 +47,6 @@ export function decodeNativeWorkerBlindBoundary(value: unknown): NativeWorkerBli
   >;
   if (!hostPath(capsule))
     throw new Error('Native worker blind capsule must be a normalized absolute path');
-  if (seatbelt === true) throw new Error('Blind eval trials no longer run under macOS Seatbelt');
   if (seatbelt !== undefined && seatbelt !== false)
     throw new Error('Invalid native worker blind boundary seatbelt');
   if (!names(environmentNames)) throw new Error('Invalid native worker blind environment names');

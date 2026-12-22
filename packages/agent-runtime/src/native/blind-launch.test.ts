@@ -44,6 +44,16 @@ test('the launch contract carries a blind boundary strictly', () => {
     [{ ...blind, capsule: 'relative' }, /normalized absolute path/],
     [{ ...blind, capsule: '/work/../other' }, /normalized absolute path/],
     [{ ...blind, seatbelt: true }, /Blind eval trials no longer run under macOS Seatbelt/],
+    [
+      {
+        ...blind,
+        seatbelt: true,
+        authEnvironment: ['LITELLM_API_KEY'],
+        storedLoginHome: '/claude',
+      },
+      /Blind eval trials no longer run under macOS Seatbelt/,
+    ],
+    [{ ...blind, authEnvironment: ['LITELLM_API_KEY'] }, /Unsupported/],
     [{ ...blind, seatbelt: 'no' }, /boundary seatbelt/],
     [{ ...blind, environmentNames: [] }, /environment names/],
     [{ ...blind, environmentNames: ['PATH', 'a b'] }, /environment names/],
