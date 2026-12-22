@@ -43,6 +43,8 @@ export interface ClientState extends TerminalSubscriptionState {
   screenHandlers: Map<string, ScreenFrameHandler>;
   thumbnailSubscribed: boolean;
   authenticated: boolean;
+  /** Largest frame the client may send once authenticated. */
+  maxPayload?: number;
   clientKind?: GatewayAuthClientKind;
   authMode?: GatewayAuthMode;
   authenticatedAt?: number;

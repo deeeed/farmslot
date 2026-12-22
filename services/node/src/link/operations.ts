@@ -1,6 +1,8 @@
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 
 import {
+  isEphemeralNodeLinkRequest,
   isNodeLinkAuthority,
   isNodeLinkCommand,
   isNodeLinkTarget,
@@ -8,6 +10,7 @@ import {
   NODE_LINK_OPERATIONS,
   type NodeFsPathParams,
   type NodeLinkCommand,
+  type NodeLinkCommandEnvelope,
   type NodeLinkCursor,
   NodeLinkFailure,
   type NodeLinkGrant,
@@ -37,8 +40,68 @@ export const NODE_LINK_CAPABILITIES = {
   priority: 1 as const,
   terminalWrite: 1 as const,
   resourceSettle: 1 as const,
+  ephemeral: 1 as const,
+  streamWindow: 1 as const,
   operations: NODE_LINK_OPERATIONS,
 };
+
+const ENVELOPE_KEYS = ['command', 'priority', 'grant', 'streamWindow'];
+
+/** `node.link.command` takes a bare command, or an envelope with its delivery options. */
+export function parseNodeLinkCommandRequest(
+  value: unknown,
+): NodeLinkCommandEnvelope & { command: TypedNodeLinkCommand } {
+  const envelope =
+    object(value) &&
+    'command' in value &&
+    Object.keys(value).every((key) => ENVELOPE_KEYS.includes(key))
+      ? value
+      : { command: value };
+  const { command, priority, grant, streamWindow } = envelope as Record<string, unknown>;
+  if (
+    priority !== undefined &&
+    priority !== 'control' &&
+    priority !== 'interactive' &&
+    priority !== 'bulk'
+  )
+    invalid('Invalid command priority.');
+  if (
+    streamWindow !== undefined &&
+    !integer(streamWindow, NODE_LINK_LIMITS.queuedBytes, NODE_LINK_LIMITS.streamWindowMinBytes)
+  )
+    invalid('Invalid stream window.');
+  if (!isNodeLinkCommand(command)) invalid('Invalid node link command.');
+  const parsed = parseNodeLinkOperation(command);
+  if (grant !== undefined && !isEphemeralNodeLinkRequest(parsed))
+    throw new NodeLinkFailure(
+      'POLICY_REFUSED',
+      'This operation requires a durable command receipt.',
+      { admitted: false },
+    );
+  const inline = grant === undefined ? undefined : parseNodeLinkGrant(grant);
+  if (inline && !isGrantFor(inline, parsed))
+    throw new NodeLinkFailure('POLICY_REFUSED', 'The inline grant is for another command.', {
+      admitted: false,
+    });
+  return {
+    command: parsed,
+    ...(priority ? { priority } : {}),
+    ...(inline ? { grant: inline } : {}),
+    ...(streamWindow === undefined
+      ? {}
+      : { streamWindow: Math.min(streamWindow, NODE_LINK_LIMITS.streamWindowMaxBytes) }),
+  };
+}
+
+/** An inline grant covers its one command exactly, so nothing else can be bound with it. */
+function isGrantFor(grant: NodeLinkGrant, command: NodeLinkCommand): boolean {
+  return (
+    isDeepStrictEqual(grant.operations, [command.operation]) &&
+    isDeepStrictEqual(grant.target, command.target) &&
+    isDeepStrictEqual(grant.authority, command.authority) &&
+    (command.operation !== 'process.run' || isDeepStrictEqual(grant.process, command.input))
+  );
+}
 
 export function parseNodeLinkCursor(value: unknown): NodeLinkCursor {
   if (

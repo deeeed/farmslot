@@ -26,8 +26,12 @@ export interface NodeLinkTerminal {
 /** Bounded sliding-window output flow control (replaces per-chunk stop-and-wait pause/resume). */
 const PTY_HIGH_WATER_BYTES = 64 * 1024;
 const PTY_LOW_WATER_BYTES = 16 * 1024;
-const PTY_BURST_COALESCE_MS = 4;
-const PTY_IMMEDIATE_FLUSH_BYTES = 8 * 1024;
+/** Output below this rate is interactive and leaves in the turn it arrives. */
+const PTY_BULK_BYTES = 8 * 1024;
+const PTY_BULK_WINDOW_MS = 10;
+/** The PTY hands over about 1 KiB per read; bulk reads share a frame until this long a pause. */
+const PTY_BULK_PAUSE_MS = 0.2;
+const PTY_FLUSH_BYTES = 64 * 1024;
 const MAX_WRITTEN_STREAMS = 16;
 
 function createTerminalOutputFlow(
@@ -42,7 +46,10 @@ function createTerminalOutputFlow(
   let inFlightBytes = 0;
   let bufferedText = '';
   let bufferedBytes = 0;
-  let burstTimer: ReturnType<typeof setTimeout> | undefined;
+  let flushTurn: ReturnType<typeof setImmediate> | undefined;
+  let readAt = 0;
+  let windowStart = -Infinity;
+  let windowBytes = 0;
   let paused = false;
   let tail = '';
 
@@ -75,17 +82,27 @@ function createTerminalOutputFlow(
     );
   };
 
-  const flushBuffered = () => {
-    if (burstTimer) {
-      clearTimeout(burstTimer);
-      burstTimer = undefined;
-    }
-    if (!bufferedText) return;
-    const text = bufferedText;
-    const bytes = bufferedBytes;
+  const takeBuffered = () => {
+    if (flushTurn) clearImmediate(flushTurn);
+    flushTurn = undefined;
+    const taken = { text: bufferedText, bytes: bufferedBytes };
+    // Terminal output is streamed, not returned as an ever-growing transcript.
+    tail = (tail + bufferedText).slice(-8000);
     bufferedText = '';
     bufferedBytes = 0;
-    enqueueDelivery(text, bytes);
+    return taken;
+  };
+
+  const flushBuffered = () => {
+    const { text, bytes } = takeBuffered();
+    if (text) enqueueDelivery(text, bytes);
+  };
+
+  const flushOnPause = () => {
+    const bulk = windowBytes >= PTY_BULK_BYTES;
+    if (bulk && performance.now() - readAt < PTY_BULK_PAUSE_MS)
+      flushTurn = setImmediate(flushOnPause);
+    else flushBuffered();
   };
 
   return {
@@ -95,21 +112,16 @@ function createTerminalOutputFlow(
         stop('Terminal output limit reached.');
         return;
       }
-      // Terminal output is streamed, not returned as an ever-growing transcript.
-      tail = (tail + text).slice(-8000);
-      // Idle single-keystroke echo flushes immediately with 0ms delay; heavy output coalesces.
-      if (inFlightBytes === 0 && bufferedBytes === 0 && !burstTimer) {
-        enqueueDelivery(text, bytes);
-      } else {
-        bufferedText += text;
-        bufferedBytes += bytes;
-        if (bufferedBytes >= PTY_IMMEDIATE_FLUSH_BYTES) {
-          flushBuffered();
-        } else if (!burstTimer) {
-          burstTimer = setTimeout(flushBuffered, PTY_BURST_COALESCE_MS);
-          burstTimer.unref();
-        }
+      bufferedText += text;
+      bufferedBytes += bytes;
+      readAt = performance.now();
+      if (readAt - windowStart > PTY_BULK_WINDOW_MS) {
+        windowStart = readAt;
+        windowBytes = 0;
       }
+      windowBytes += bytes;
+      if (bufferedBytes >= PTY_FLUSH_BYTES) flushBuffered();
+      else flushTurn ??= setImmediate(flushOnPause);
       if (!paused && inFlightBytes + bufferedBytes >= PTY_HIGH_WATER_BYTES) {
         paused = true;
         client.pause();
@@ -120,12 +132,7 @@ function createTerminalOutputFlow(
       return delivery;
     },
     clear(): void {
-      if (burstTimer) {
-        clearTimeout(burstTimer);
-        burstTimer = undefined;
-      }
-      bufferedText = '';
-      bufferedBytes = 0;
+      takeBuffered();
       paused = false;
     },
     getTail(): string {
@@ -139,6 +146,7 @@ function createTerminalDirectWriter(
   isClosed: () => boolean,
 ): {
   write: NodeLinkTerminal['write'];
+  prewarm(): void;
   close(): void;
 } {
   const writtenSeqs = new Map<string, number>();
@@ -161,6 +169,7 @@ function createTerminalDirectWriter(
       }
       return true;
     },
+    prewarm() {},
     close() {},
   };
 }
@@ -244,7 +253,10 @@ export async function openNodeLinkTerminal(
     const timeout = setTimeout(() => stop('Terminal attachment timed out.'), input.timeoutMs);
     timeout.unref();
     const data = client.onData((text) => {
-      if (!stopped) flow.push(text);
+      if (stopped) return;
+      flow.push(text);
+      // The first screen is on its way: get the input channel ready before the first key.
+      writer.prewarm();
     });
     const exit = client.onExit(({ exitCode }) => {
       exited = true;

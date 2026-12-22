@@ -17,6 +17,7 @@ import { createTerminalRuntime } from '../terminal-view-xterm.js';
 
 import { handleCommandPaste } from './clipboard-and-attachments.js';
 import { createTerminalInputCoalescer } from './input-coalescer.js';
+import { firstPaint, flushEarlyOutput, hasVisibleText } from './pty-output.js';
 import type { TerminalViewHost } from './types.js';
 
 function terminalLineHeightPx(host: TerminalViewHost): number {
@@ -285,23 +286,38 @@ async function runCommitInitialPtySize(
   }
 
   host._log('commit-pty-size', `cols=${cols} rows=${rows}`);
-  try {
-    await gateway.request(
-      host._workerRef() ? Methods.TERMINAL_WORKER_RESIZE : Methods.TERMINAL_RESIZE,
-      {
-        ...host._targetParams(),
-        cols,
-        rows,
+  const sizeChanged = cols !== host._attachment?.cols || rows !== host._attachment?.rows;
+  const drawnBefore = host._earlyOutput?.length ?? 0;
+  // Sent for an unchanged size too: a PTY another viewer opened may have a different one.
+  const resized = gateway
+    .request(host._workerRef() ? Methods.TERMINAL_WORKER_RESIZE : Methods.TERMINAL_RESIZE, {
+      ...host._targetParams(),
+      cols,
+      rows,
+    })
+    .then(
+      () => true,
+      (err) => {
+        host._warn('terminal resize', err);
+        return false;
       },
     );
-  } catch (err) {
-    host._warn('terminal resize', err);
+  // tmux redraws everything for a new size, so output drawn for the old one is not needed.
+  if (sizeChanged && (await resized)) host._earlyOutput?.splice(0, drawnBefore);
+  if (subscribeSeq !== host._subscribeSeq || !host._terminal) return;
+  if (!host._earlyOutput) {
+    // What came later cannot stand alone. The gateway has tmux draw the screen for a new viewer.
+    host._log('commit-pty-size', 'output lost while attaching, attaching again');
+    host._attachAgain();
+    return;
   }
-  if (subscribeSeq !== host._subscribeSeq) return;
 
   // Accept PTY bytes after the single authoritative size commit. Repeated
   // shrink/restore nudges leave stale tmux status rows in xterm.
   host._ptyReady = true;
+  const painted = firstPaint(host._terminal);
+  flushEarlyOutput(host);
+  await painted;
   await seedPtyViewportIfEmpty(host, subscribeSeq);
   if (subscribeSeq !== host._subscribeSeq) return;
 
@@ -311,15 +327,11 @@ async function runCommitInitialPtySize(
   host._recoveryMessage = '';
 }
 
-/** When SIGWINCH redraw is dropped during sizing, seed from tmux capture-pane once. */
+/** When no output painted the screen, seed it from tmux capture-pane once. */
 async function seedPtyViewportIfEmpty(host: TerminalViewHost, subscribeSeq: number): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, 200));
   if (subscribeSeq !== host._subscribeSeq || !host._terminal || host._mode !== 'pty') return;
+  if (hasVisibleText(host._terminal)) return;
   const rows = host._terminal.rows;
-  const hasVisible = Array.from({ length: rows }, (_, i) =>
-    host._terminal!.buffer.active.getLine(i)?.translateToString(true),
-  ).some((line) => line?.trim());
-  if (hasVisible) return;
 
   const worker = host._workerRef();
   try {

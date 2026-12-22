@@ -10,8 +10,10 @@ import {
   type NodeLinkTarget,
 } from '@farmslot/protocol';
 
-interface RetainedFrame<Payload> {
+/** Serialized once: a frame is measured, sent and retained as the same text. */
+export interface RetainedFrame<Payload> {
   frame: NodeLinkStreamFrame<Payload>;
+  json: string;
   bytes: number;
 }
 
@@ -22,13 +24,19 @@ export class NodeLinkReplay<Payload> {
   private bytes = 0;
   readonly incarnation = randomUUID();
 
+  private readonly target: NodeLinkTarget;
+  private readonly authority: NodeLinkAuthority;
+
   constructor(
     readonly streamId: string,
-    private readonly target: NodeLinkTarget,
-    private readonly authority: NodeLinkAuthority,
+    target: NodeLinkTarget,
+    authority: NodeLinkAuthority,
     private readonly snapshot: () => Payload,
     private readonly limit = NODE_LINK_LIMITS.streamBytes,
-  ) {}
+  ) {
+    this.target = structuredClone(target);
+    this.authority = structuredClone(authority);
+  }
 
   get retainedBytes(): number {
     return this.bytes;
@@ -40,19 +48,21 @@ export class NodeLinkReplay<Payload> {
     return { streamId: this.streamId, incarnation: this.incarnation, offset: this.offset };
   }
 
+  /** The journal keeps `payload`; the caller must not change it afterwards. */
   append(payload: Payload): NodeLinkStreamFrame<Payload> {
     const frame: NodeLinkStreamFrame<Payload> = {
       ...this.cursor,
       offset: this.offset + 1,
-      target: structuredClone(this.target),
-      authority: structuredClone(this.authority),
-      payload: structuredClone(payload),
+      target: this.target,
+      authority: this.authority,
+      payload,
     };
-    const bytes = Buffer.byteLength(JSON.stringify(frame));
+    const json = JSON.stringify(frame);
+    const bytes = Buffer.byteLength(json);
     if (bytes > this.limit)
       throw new NodeLinkFailure('FRAME_TOO_LARGE', 'Stream unit requires bounded producer chunks.');
     this.offset++;
-    this.frames.set(this.offset, { frame, bytes });
+    this.frames.set(this.offset, { frame, json, bytes });
     this.bytes += bytes;
     while (this.bytes > this.limit) {
       const first = this.frames.keys().next().value;
@@ -62,27 +72,38 @@ export class NodeLinkReplay<Payload> {
       this.frames.delete(first);
       this.bytes -= removed.bytes;
     }
-    return structuredClone(frame);
+    return frame;
   }
 
   resume(cursor: NodeLinkCursor): NodeLinkResumeResult<Payload> {
+    const next = this.after(cursor);
+    if (!Array.isArray(next)) return next;
+    return { kind: 'replay', frames: next.map(({ frame }) => frame), cursor: this.cursor };
+  }
+
+  /** The retained frames after `cursor`, or the reset a reader that fell behind needs. */
+  after(
+    cursor: NodeLinkCursor,
+  ): RetainedFrame<Payload>[] | Extract<NodeLinkResumeResult<Payload>, { kind: 'reset' }> {
     if (cursor.streamId !== this.streamId || cursor.incarnation !== this.incarnation)
       return this.reset('source-replaced');
     if (!Number.isSafeInteger(cursor.offset) || cursor.offset < 0 || cursor.offset > this.offset)
       throw new NodeLinkFailure('INVALID_CURSOR', 'Stream cursor is outside the source range.');
-    if (cursor.offset === this.offset) return { kind: 'replay', frames: [], cursor: this.cursor };
+    if (cursor.offset === this.offset) return [];
     const first = this.frames.keys().next().value;
     if (first === undefined || cursor.offset < first - 1) return this.reset('expired');
-    const frames: NodeLinkStreamFrame<Payload>[] = [];
+    const frames: RetainedFrame<Payload>[] = [];
     for (let offset = cursor.offset + 1; offset <= this.offset; offset++) {
       const retained = this.frames.get(offset);
       if (!retained) return this.reset('gap');
-      frames.push(structuredClone(retained.frame));
+      frames.push(retained);
     }
-    return { kind: 'replay', frames, cursor: this.cursor };
+    return frames;
   }
 
-  private reset(reason: 'expired' | 'gap' | 'source-replaced'): NodeLinkResumeResult<Payload> {
+  private reset(
+    reason: 'expired' | 'gap' | 'source-replaced',
+  ): Extract<NodeLinkResumeResult<Payload>, { kind: 'reset' }> {
     const reset = {
       kind: 'reset' as const,
       reason,

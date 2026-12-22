@@ -1,0 +1,38 @@
+import type { WebSocket } from 'ws';
+
+import { NodeLinkFailure } from '@farmslot/protocol';
+
+import { getNode } from './machine-registry.js';
+import { inspectNodeLinkPrograms } from './node-link.js';
+
+/** The tmux path a node reported, kept for as long as that connection lives. */
+const binaries = new WeakMap<WebSocket, Promise<string>>();
+
+async function findTmux(machine: string): Promise<string> {
+  const { tmux } = (await inspectNodeLinkPrograms(machine, ['tmux'])).paths;
+  if (!tmux)
+    throw new NodeLinkFailure('UNSUPPORTED_OPERATION', 'Tmux is unavailable on this node.');
+  return tmux;
+}
+
+/** Terminals that open together share one lookup. */
+export async function nodeLinkTmuxBinary(machine: string): Promise<string> {
+  const socket = getNode(machine)?.ws;
+  if (!socket) return findTmux(machine);
+  const known = binaries.get(socket);
+  if (known) return known;
+  const lookup = findTmux(machine);
+  binaries.set(socket, lookup);
+  try {
+    return await lookup;
+  } catch (error) {
+    if (binaries.get(socket) === lookup) binaries.delete(socket);
+    throw error;
+  }
+}
+
+/** After a failure that a moved or removed tmux explains: the next use looks it up again. */
+export function forgetNodeLinkTmux(machine: string): void {
+  const socket = getNode(machine)?.ws;
+  if (socket) binaries.delete(socket);
+}

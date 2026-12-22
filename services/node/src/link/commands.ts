@@ -57,6 +57,14 @@ function canonical(value: unknown, depth = 0): string {
 }
 
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
+export const nodeLinkDigest = (command: NodeLinkCommand) => sha256(canonical(command));
+export function assertNodeLinkDigest(previous: string, next: string): void {
+  if (previous !== next)
+    throw new NodeLinkFailure(
+      'IDEMPOTENCY_CONFLICT',
+      'Command key is already bound to different arguments or authority.',
+    );
+}
 const copy = (receipt: NodeLinkReceipt): NodeLinkReceipt => structuredClone(receipt);
 const missing = (error: unknown) =>
   error instanceof Error && 'code' in error && error.code === 'ENOENT';
@@ -141,7 +149,7 @@ export class NodeLinkCommands {
     const previous = this.active.get(command.commandId);
     if (previous) {
       await this.executor.authorize(command);
-      this.assertDigest(previous.digest, digest);
+      assertNodeLinkDigest(previous.digest, digest);
       return copy(await previous.result);
     }
     let confirmAdmission!: () => void;
@@ -187,7 +195,7 @@ export class NodeLinkCommands {
         'RECEIPT_UNKNOWN',
         'No retained outcome; reconcile before executing.',
       );
-    this.assertDigest(stored.digest, sha256(canonical(command)));
+    assertNodeLinkDigest(stored.digest, nodeLinkDigest(command));
     const held = this.active.get(command.commandId);
     if (!held && !isNodeLinkTerminal(stored.state))
       return { ...stored, state: 'unknown', closeoutConfirmed: false };
@@ -198,7 +206,7 @@ export class NodeLinkCommands {
     const held = this.active.get(command.commandId);
     if (!held) return this.receipt(command);
     await this.authorizeCloseout(command);
-    this.assertDigest(held.digest, sha256(canonical(command)));
+    assertNodeLinkDigest(held.digest, nodeLinkDigest(command));
     held.cancelRequested = true;
     const admission = await held.admitted;
     if (!admission.ok) throw admission.error;
@@ -248,14 +256,6 @@ export class NodeLinkCommands {
     return this.executor.authorizeCloseout
       ? this.executor.authorizeCloseout(command)
       : this.executor.authorize(command);
-  }
-
-  private assertDigest(previous: string, next: string): void {
-    if (previous !== next)
-      throw new NodeLinkFailure(
-        'IDEMPOTENCY_CONFLICT',
-        'Command key is already bound to different arguments or authority.',
-      );
   }
 
   private file(id: string): string {
@@ -525,7 +525,7 @@ export class NodeLinkCommands {
       await mkdir(this.root, { recursive: true, mode: 0o700 });
       const stored = await this.read(command.commandId);
       if (stored) {
-        this.assertDigest(stored.digest, digest);
+        assertNodeLinkDigest(stored.digest, digest);
         held.confirmAdmission();
         return isNodeLinkTerminal(stored.state)
           ? stored
@@ -562,7 +562,7 @@ export class NodeLinkCommands {
             'RECEIPT_UNKNOWN',
             'Concurrent admission requires reconciliation.',
           );
-        this.assertDigest(winner.digest, digest);
+        assertNodeLinkDigest(winner.digest, digest);
         held.confirmAdmission();
         return isNodeLinkTerminal(winner.state)
           ? winner

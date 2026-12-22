@@ -101,8 +101,8 @@ those from `farmslot_event_loop_lag_seconds` on the operator gateway.
 For terminal fan-out, run the
 [terminal backpressure recipe](../../scripts/runner-validation/terminal-backpressure.recipe.json).
 One viewer stops reading while a pane floods on an isolated gateway. It fails unless the gateway
-closes that viewer for a resync (1013), the viewer's stream has no gap, and it re-attaches to the
-current screen.
+keeps that viewer connected, bounds what it queues for it, and repaints the current screen once the
+viewer reads again.
 
 The nightly canary saves a dated snapshot and budget verdict using the versioned
 [normal workload](../reference/performance-diagnostics.md). Injected faults stay

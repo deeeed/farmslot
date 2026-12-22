@@ -211,6 +211,42 @@ test('tmux control writer pipelines steady-state writes and exits copy-mode via 
   assert.equal(await readUntil(file, 5), 'wabcZ');
 });
 
+test('a prewarmed writer finds its channel and pane ready, and types nothing by itself', async (t) => {
+  const sandbox = await startTmuxSandbox(t);
+  if (!sandbox) return;
+  const session = `fs_prewarm_${process.pid}_${Date.now()}`;
+  const file = path.join(sandbox.logDir, 'pipe.log');
+  t.after(() => sandbox.runTmux(['kill-session', '-t', session]).catch(() => undefined));
+  await sandbox.runTmux([
+    ...['new-session', '-d', '-s', session],
+    `sh -c 'stty raw -echo && exec cat > "${file}"'`,
+  ]);
+  await waitFileReady(file);
+  const cmdLog = path.join(sandbox.logDir, 'cmds.log');
+  const binary = await writeTmuxProxy(
+    sandbox.logDir,
+    'tmux-prewarm',
+    `appendFileSync(${JSON.stringify(cmdLog)}, line.split(' ')[0] + '\\n');
+     child.stdin.write(line + '\\n');`,
+  );
+  const commands = async () => (await readFile(cmdLog, 'utf8').catch(() => '')).split('\n');
+  const writer = createTmuxControlWriter({
+    ...{ binary, session, target: session, env: sandbox.tmuxEnv },
+  });
+  t.after(() => writer.close());
+  writer.prewarm();
+  writer.prewarm();
+  for (let i = 0; i < 100 && !(await commands()).includes('display-message'); i += 1)
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal((await commands()).filter((name) => name === 'display-message').length, 1);
+  assert.ok(!(await commands()).some((name) => /paste-buffer|send-keys/.test(name)));
+
+  const key = { stream: 'prewarm', n: 1 };
+  assert.equal(await writer.write('a', key), true);
+  assert.equal(await writer.write('a', key), false, 'a resent key is typed once');
+  assert.equal(await readUntil(file, 1), 'a');
+});
+
 test('named role window rejects pre-admission after target window dies and sends 0 bytes to sibling window', async (t) => {
   const sandbox = await startTmuxSandbox(t);
   if (!sandbox) return;

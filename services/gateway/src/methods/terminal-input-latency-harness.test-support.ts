@@ -1,7 +1,8 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { rm, writeFile } from 'node:fs/promises';
-import { createServer, type Server } from 'node:http';
+import { open, rm, writeFile } from 'node:fs/promises';
+import { createServer, type RequestListener, type Server } from 'node:http';
+import { connect, createServer as createTcpServer, type Server as TcpServer } from 'node:net';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
@@ -27,6 +28,7 @@ export interface BenchCleanupState {
   wss?: WebSocketServer;
   nodeChild?: ReturnType<typeof spawn>;
   disposeObs?: () => void;
+  delayProxy?: TcpServer;
   tmuxSock: string;
   tmuxEnv: NodeJS.ProcessEnv;
   tmuxDir: string;
@@ -161,6 +163,39 @@ export function instrumentNodeRpcs(nodeWs: WebSocket) {
   return { reset: () => (counts = {}), snapshot: () => ({ ...counts }) };
 }
 
+/** Counts the gateway process's own `FileHandle.sync()` calls; the node is another process. */
+export function countFileSyncs() {
+  let count = 0;
+  const patched = open('/dev/null', 'r').then(async (handle) => {
+    const prototype = Object.getPrototypeOf(handle) as { sync(): Promise<void> };
+    const original = prototype.sync;
+    prototype.sync = function (this: unknown) {
+      count += 1;
+      return Reflect.apply(original, this, []);
+    };
+    await handle.close();
+  });
+  return { ready: patched, reset: () => void (count = 0), count: () => count };
+}
+
+/** Forwards to the gateway with a fixed one-way delay each way, as a slower network would. */
+async function startDelayProxy(port: number, delayMs: number): Promise<TcpServer> {
+  const proxy = createTcpServer((client) => {
+    const upstream = connect(port, '127.0.0.1');
+    for (const [from, to] of [
+      [client, upstream],
+      [upstream, client],
+    ] as const) {
+      from.setNoDelay(true);
+      from.on('data', (chunk) => setTimeout(() => to.writable && to.write(chunk), delayMs));
+      from.on('close', () => to.destroy());
+      from.on('error', () => to.destroy());
+    }
+  });
+  await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve));
+  return proxy;
+}
+
 export async function writePoolFile(
   root: string,
   machine: string,
@@ -232,6 +267,7 @@ export async function startBenchRuntime(
   machine: string,
   benchRuns: Run[],
   statusPath: string,
+  options: { nodeDelayMs?: number; http?: RequestListener } = {},
 ) {
   const farmEnv = {
     FARMSLOT_ROOT: WORKTREE,
@@ -271,7 +307,7 @@ export async function startBenchRuntime(
     'Bench Node',
   );
 
-  const server = createServer();
+  const server = createServer(options.http);
   state.server = server;
   state.wss = createWebSocketServer(server, auth);
   state.disposeObs = disposeServerResourceObservations;
@@ -279,6 +315,14 @@ export async function startBenchRuntime(
   const addr = server.address();
   if (!addr || typeof addr === 'string') throw new Error('Failed to bind isolated gateway');
   const gwUrl = `ws://127.0.0.1:${addr.port}/ws`;
+
+  let nodeUrl = gwUrl;
+  if (options.nodeDelayMs) {
+    state.delayProxy = await startDelayProxy(addr.port, options.nodeDelayMs);
+    const proxied = state.delayProxy.address();
+    if (!proxied || typeof proxied === 'string') throw new Error('Failed to bind delay proxy');
+    nodeUrl = `ws://127.0.0.1:${proxied.port}/ws`;
+  }
 
   let nodeOutput = '';
   let childExited: number | null = null;
@@ -291,7 +335,7 @@ export async function startBenchRuntime(
         ...state.tmuxEnv,
         ...farmEnv,
         TSX_TSCONFIG_PATH: path.join(WORKTREE, 'services/node/tsconfig.json'),
-        GATEWAY_URL: gwUrl,
+        GATEWAY_URL: nodeUrl,
         MACHINE_NAME: machine,
         FARMSLOT_NODE_TOKEN: nodeCred.secret,
         FARMSLOT_SCREEN_CONTROL_SOCKET: path.join(state.root, 'screen-control.sock'),
@@ -332,6 +376,7 @@ export async function stopBenchRuntime(state: BenchCleanupState): Promise<void> 
   }
   if (state.server?.listening) await new Promise<void>((r) => state.server!.close(() => r()));
   state.disposeObs?.();
+  state.delayProxy?.close();
   spawnSync('tmux', ['-S', state.tmuxSock, 'kill-server'], {
     env: state.tmuxEnv,
     stdio: 'ignore',

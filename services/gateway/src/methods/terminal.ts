@@ -94,6 +94,7 @@ import {
   buildLinkedSlotPtyOptions,
   createLinkedSessionProbe,
   ensureLinkedTmuxSession,
+  readLinkedWindowName,
   resolveLinkedSlotInputLanding,
   workspaceNodeLinkLanding,
 } from './terminal-linked.js';
@@ -201,7 +202,7 @@ async function isInteractiveTargetReady(
   slotId: string,
   target: string,
   session: string,
-  nodeLinkLane?: 'control' | 'normal',
+  linkedTmux?: string,
 ): Promise<boolean> {
   if (target === session) return true;
   const vars = await loadSlotVars(slotId);
@@ -210,11 +211,15 @@ async function isInteractiveTargetReady(
   // one — that is how a reopen command got typed into the `worker` window after
   // dispatch's pane-died hook removed `dev`. Compare the window tmux actually
   // resolved against the one that was asked for.
-  const result = await execOnSlot(
-    vars,
-    tmuxShellSnippet(`display-message -p -t ${shellQuote(target)} '#{window_name}' 2>/dev/null`),
-    { timeout: 5000, ...(nodeLinkLane ? { nodeLinkLane } : {}) },
-  );
+  const result = linkedTmux
+    ? await readLinkedWindowName(vars, linkedTmux, target, execArgvOnSlot)
+    : await execOnSlot(
+        vars,
+        tmuxShellSnippet(
+          `display-message -p -t ${shellQuote(target)} '#{window_name}' 2>/dev/null`,
+        ),
+        { timeout: 5000 },
+      );
   if (result.exitCode !== 0) return false;
   const requestedWindow = requestedWindowName(target);
   if (!requestedWindow) return true;
@@ -239,9 +244,9 @@ async function assertInteractiveTargetReady(
   session: string,
   role?: AgentRole,
   selector?: Parameters<typeof resolveAgentTarget>[1],
-  nodeLinkLane?: 'control' | 'normal',
+  linkedTmux?: string,
 ): Promise<void> {
-  if (!(await isInteractiveTargetReady(slotId, target, session, nodeLinkLane))) {
+  if (!(await isInteractiveTargetReady(slotId, target, session, linkedTmux))) {
     throw unavailableTerminalTarget(target, role, selector);
   }
 }
@@ -405,9 +410,7 @@ export async function terminalSubscribe(
       tmuxBinary = (
         await ensureLinkedTmuxSession(params.slotId, resolved.session, execArgvOnSlot, {
           cwd: repoDir,
-          tmuxBinary: await linkedProbe!.getTmuxBinary(),
-          nodeLinkLane: 'control',
-          sessionConfirmed: linkedProbe?.isSessionConfirmed(),
+          sessionState: linkedProbe!.sessionState(),
         })
       ).tmuxBinary;
     } else await reinitTmuxSession(resolved.session, repoDir, sshTarget);
@@ -417,7 +420,7 @@ export async function terminalSubscribe(
       resolved.session,
       role,
       params,
-      linked ? 'control' : undefined,
+      tmuxBinary,
     );
     const payload = terminalDataPayload(eventIdentity);
     const ptyHandler: PtyDataHandler = (data: string) => {
@@ -845,7 +848,6 @@ export async function terminalReinit(
     ? (
         await ensureLinkedTmuxSession(params.slotId, session, execArgvOnSlot, {
           cwd: repoDir,
-          nodeLinkLane: 'control',
         })
       ).ok
     : await reinitTmuxSession(session, repoDir, sshTarget);

@@ -305,6 +305,8 @@ async function deliverControlWrite(
 
 export interface TmuxControlWriter {
   write(text: string, seq?: TerminalInputSequence, expectedPaneId?: string): Promise<boolean>;
+  /** Opens the control channel and resolves the target pane ahead of the first write, once. */
+  prewarm(): void;
   close(): void;
 }
 
@@ -330,6 +332,26 @@ function prepareControlWritePayload(
   return { skip: false, payload };
 }
 
+function controlAttachRefusal(
+  target: string,
+  closed: boolean,
+  controlModeUnsupported: boolean,
+): NodeLinkFailure | undefined {
+  if (closed)
+    return new NodeLinkFailure('TERMINAL_CLOSED', 'Terminal attachment is closed.', {
+      admitted: false,
+    });
+  if (controlModeUnsupported)
+    return new NodeLinkFailure(
+      'UNSUPPORTED_OPERATION',
+      'tmux does not support control-mode no-output attach.',
+      { admitted: false },
+    );
+  if (!SAFE_TMUX_TARGET_RE.test(target))
+    return preAdmissionFallback('Target requires buffer-backed tmux.send.');
+  return undefined;
+}
+
 /**
  * Persistent `tmux -C attach-session -f no-output` input channel for a linked terminal attachment.
  * Pastes raw bytes into the pinned pane (`paste-buffer -d -r -S -t %N`), cancels copy-mode, and
@@ -350,28 +372,12 @@ export function createTmuxControlWriter(options: {
   let readyPromise: Promise<ControlPipe> | undefined;
   let closed = false;
   let controlModeUnsupported = false;
+  let prewarmed = false;
   let queue: Promise<unknown> = Promise.resolve();
 
   const ensurePipe = (): Promise<ControlPipe> => {
-    if (closed) {
-      return Promise.reject(
-        new NodeLinkFailure('TERMINAL_CLOSED', 'Terminal attachment is closed.', {
-          admitted: false,
-        }),
-      );
-    }
-    if (controlModeUnsupported) {
-      return Promise.reject(
-        new NodeLinkFailure(
-          'UNSUPPORTED_OPERATION',
-          'tmux does not support control-mode no-output attach.',
-          { admitted: false },
-        ),
-      );
-    }
-    if (!SAFE_TMUX_TARGET_RE.test(options.target)) {
-      return Promise.reject(preAdmissionFallback('Target requires buffer-backed tmux.send.'));
-    }
+    const refusal = controlAttachRefusal(options.target, closed, controlModeUnsupported);
+    if (refusal) return Promise.reject(refusal);
     if (readyPromise) return readyPromise;
     readyPromise = (async () => {
       const { pipe, initialAttach } = openTmuxControlPipe(
@@ -433,6 +439,15 @@ export function createTmuxControlWriter(options: {
     );
   };
 
+  const prepare = async () => {
+    if (closed) return;
+    const pipe = await ensurePipe();
+    const { target, explicitPaneId } = options;
+    const pane = await resolveControlTargetPane(pipe, target, explicitPaneId, tracker);
+    // A pane in copy mode stays there until a key arrives.
+    if (pane.probedInMode === false) pipe.markPaneModeClean(pane.paneId);
+  };
+
   return {
     write(text, seq, expectedPaneId) {
       const next = queue.then(() => writeOne(text, seq, expectedPaneId));
@@ -441,6 +456,14 @@ export function createTmuxControlWriter(options: {
         () => undefined,
       );
       return next;
+    },
+    prewarm() {
+      if (prewarmed) return;
+      prewarmed = true;
+      queue = queue.then(prepare).catch((error: unknown) => {
+        // No input is lost: the first write opens the channel again and reports its own failure.
+        if (!closed) console.warn(`[node-link] terminal input not prewarmed: ${String(error)}`);
+      });
     },
     close() {
       if (closed) return;

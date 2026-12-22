@@ -176,6 +176,10 @@ export class TerminalView extends TerminalViewState implements TerminalViewHost 
     }
   }
 
+  _attachAgain() {
+    void subscribeTerminal(this);
+  }
+
   updated(changed: Map<string, unknown>) {
     handleTerminalUpdated(this, changed, this._onWheelCapture);
   }

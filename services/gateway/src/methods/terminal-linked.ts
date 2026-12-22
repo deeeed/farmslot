@@ -13,9 +13,9 @@ import {
 import type { ExecOnSlotOptions, ExecResult } from '../core/exec.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import { readSlotRow } from '../core/state.js';
-import { tmuxSessionCandidates, tmuxSessionProbeShouldKeepConfigured } from '../core/tmux.js';
-import { inspectNodeLinkPrograms } from '../fleet/node-link.js';
+import { tmuxSessionCandidates } from '../core/tmux.js';
 import { usesNodeLink } from '../fleet/node-link-policy.js';
+import { forgetNodeLinkTmux, nodeLinkTmuxBinary } from '../fleet/node-link-tmux.js';
 import { loadPoolConfigs } from '../fleet/state.js';
 import {
   getLinkedPtyTarget,
@@ -88,108 +88,118 @@ export function terminalSlotFence(row: Readonly<Record<string, unknown>> | null)
   ]);
 }
 
-export async function resolveLinkedTmuxBinary(machine: string): Promise<string> {
-  const binary = (await inspectNodeLinkPrograms(machine, ['tmux'])).paths.tmux;
-  if (!binary) throw new Error('Tmux is unavailable on this node');
-  return binary;
+/** What a probe says about the chosen session. `unknown`: the probe itself failed. */
+export type LinkedSessionState = 'live' | 'absent' | 'unknown';
+
+/** Options shared by the direct tmux calls of a terminal subscribe. */
+function linkedTmuxOptions(cwd: string): ExecOnSlotOptions {
+  return {
+    cwd,
+    timeout: 5000,
+    noRetry: true,
+    nodeLinkLane: 'control',
+    nodeLinkMode: 'ephemeral',
+    // Match `openLinkedPty` (`environment: 'login'`) so TMUX_TMPDIR/server resolution agrees.
+    environment: 'login',
+  };
 }
 
 /**
- * Probe candidate tmux session names on a node-link slot directly through `tmuxBinary`
- * on the reserved control lane, avoiding shell wrappers and normal-lane queueing while
- * telling the caller whether the chosen session is already confirmed live.
+ * Finds the slot's live tmux session with one `list-sessions` on the reserved control lane, however
+ * many names the slot may use. The configured name wins, as it does for every other caller.
  */
 export async function probeLinkedTmuxSession(
   slotId: string,
   vars: SlotVars,
   tmuxBinary: string,
   execArgv: ExecSlotArgv,
-  nodeLinkLane: 'control' | 'normal' = 'control',
-): Promise<{ session: string; confirmed: boolean }> {
+): Promise<{ session: string; state: LinkedSessionState }> {
   const { configured, candidates } = tmuxSessionCandidates(slotId, vars, await loadPoolConfigs());
-  const options: ExecOnSlotOptions = {
-    cwd: vars.remoteRepo,
-    timeout: 5000,
-    noRetry: true,
-    nodeLinkLane,
-    // Match `openLinkedPty` (`environment: 'login'`) so TMUX_TMPDIR/server resolution agrees.
-    environment: 'login',
-  };
-  for (const candidate of candidates) {
-    const result = await execArgv(
-      vars,
-      [tmuxBinary, 'has-session', '-t', `=${candidate}`],
-      options,
-    );
-    if (result.exitCode === 0) return { session: candidate, confirmed: true };
-    if (tmuxSessionProbeShouldKeepConfigured(result.exitCode)) {
-      return { session: configured, confirmed: false };
-    }
-  }
-  return { session: configured, confirmed: false };
+  const listed = await execArgv(
+    vars,
+    [tmuxBinary, 'list-sessions', '-F', '#{session_name}'],
+    linkedTmuxOptions(vars.remoteRepo),
+  );
+  // tmux exits 1 when no server runs: no session exists.
+  if (listed.exitCode === 1) return { session: configured, state: 'absent' };
+  if (listed.exitCode !== 0) return { session: configured, state: 'unknown' };
+  const live = new Set(listed.stdout.split('\n'));
+  const session = candidates.find((candidate) => live.has(candidate));
+  return session === undefined
+    ? { session: configured, state: 'absent' }
+    : { session, state: 'live' };
 }
 
 /**
- * Lazy per-subscribe session probe for node-link slots: defers `system.which` until after
- * local run/context validation so retired targets still return TERMINAL_TARGET_RETIRED
- * even when the remote node is offline, while sharing one binary lookup across probe,
- * session ensure, and PTY attachment.
+ * Lazy per-subscribe session probe for node-link slots: nothing reaches the node until local
+ * run/context validation passed, so retired targets still return TERMINAL_TARGET_RETIRED while
+ * the remote node is offline.
  */
 export function createLinkedSessionProbe(
   machine: string,
   execArgv: ExecSlotArgv,
 ): {
-  getTmuxBinary: () => Promise<string>;
-  isSessionConfirmed: () => boolean;
+  sessionState: () => LinkedSessionState;
   resolveSession: (slotId: string, vars: SlotVars) => Promise<string>;
 } {
-  let binaryPromise: Promise<string> | undefined;
-  let confirmed = false;
-  const getTmuxBinary = (): Promise<string> => (binaryPromise ??= resolveLinkedTmuxBinary(machine));
+  let state: LinkedSessionState = 'unknown';
   return {
-    getTmuxBinary,
-    isSessionConfirmed: () => confirmed,
+    sessionState: () => state,
     resolveSession: async (slotId, vars) => {
-      const tmuxBinary = await getTmuxBinary();
-      const probed = await probeLinkedTmuxSession(slotId, vars, tmuxBinary, execArgv, 'control');
-      confirmed = probed.confirmed;
+      const tmuxBinary = await nodeLinkTmuxBinary(machine);
+      const probed = await probeLinkedTmuxSession(slotId, vars, tmuxBinary, execArgv);
+      state = probed.state;
       return probed.session;
     },
   };
 }
 
+/** The name of the window tmux resolves `target` to. */
+export function readLinkedWindowName(
+  vars: SlotVars,
+  tmuxBinary: string,
+  target: string,
+  execArgv: ExecSlotArgv,
+): Promise<ExecResult> {
+  return execArgv(
+    vars,
+    [tmuxBinary, 'display-message', '-p', '-t', target, '#{window_name}'],
+    linkedTmuxOptions(vars.remoteRepo),
+  );
+}
+
+/** Creates the slot's tmux session unless it exists. Creation keeps its durable receipt. */
 export async function ensureLinkedTmuxSession(
   slotId: string,
   session: string,
   execArgv: ExecSlotArgv,
-  options?: {
-    cwd?: string;
-    tmuxBinary?: string;
-    nodeLinkLane?: 'control' | 'normal';
-    sessionConfirmed?: boolean;
-  },
+  options?: { cwd?: string; sessionState?: LinkedSessionState },
 ): Promise<{ ok: boolean; tmuxBinary: string }> {
   const vars = await loadSlotVars(slotId);
-  const binary = options?.tmuxBinary ?? (await resolveLinkedTmuxBinary(vars.machine));
-  if (options?.sessionConfirmed) return { ok: true, tmuxBinary: binary };
-  const execOpts: ExecOnSlotOptions = {
-    cwd: options?.cwd ?? vars.remoteRepo,
-    timeout: 5000,
-    noRetry: true,
-    // Match `openLinkedPty` (`environment: 'login'`) so new-session lands on the same tmux server.
-    environment: 'login',
-    ...(options?.nodeLinkLane ? { nodeLinkLane: options.nodeLinkLane } : {}),
-  };
-  const exists = await execArgv(vars, [binary, 'has-session', '-t', `=${session}`], execOpts);
-  if (exists.exitCode === 0) return { ok: true, tmuxBinary: binary };
-  if (exists.exitCode !== 1) throw new Error(`Tmux session inspection failed: ${exists.stderr}`);
-  const created = await execArgv(
-    vars,
-    [binary, 'new-session', '-d', '-s', session, '-c', execOpts.cwd!],
-    execOpts,
-  );
-  if (created.exitCode !== 0) throw new Error(`Tmux session creation failed: ${created.stderr}`);
-  return { ok: true, tmuxBinary: binary };
+  const binary = await nodeLinkTmuxBinary(vars.machine);
+  const ready = { ok: true, tmuxBinary: binary };
+  if (options?.sessionState === 'live') return ready;
+  const cwd = options?.cwd ?? vars.remoteRepo;
+  const exists = () =>
+    execArgv(vars, [binary, 'has-session', '-t', `=${session}`], linkedTmuxOptions(cwd));
+  if (options?.sessionState !== 'absent') {
+    const probe = await exists();
+    if (probe.exitCode === 0) return ready;
+    if (probe.exitCode !== 1) {
+      forgetNodeLinkTmux(vars.machine);
+      throw new Error(`Tmux session inspection failed: ${probe.stderr}`);
+    }
+  }
+  const created = await execArgv(vars, [binary, 'new-session', '-d', '-s', session, '-c', cwd], {
+    ...linkedTmuxOptions(cwd),
+    nodeLinkMode: 'durable',
+  });
+  // Another subscribe may have created it since the probe.
+  if (created.exitCode !== 0 && (await exists()).exitCode !== 0) {
+    forgetNodeLinkTmux(vars.machine);
+    throw new Error(`Tmux session creation failed: ${created.stderr}`);
+  }
+  return ready;
 }
 
 export interface VerifiedLinkedPty {

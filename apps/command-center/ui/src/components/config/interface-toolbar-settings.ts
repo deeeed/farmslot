@@ -4,10 +4,12 @@ import { customElement } from 'lit/decorators.js';
 import { colors, fonts } from '../../styles/theme-tokens.js';
 import { currentUiPreferenceScope, UiDensityController } from '../../utils/ui-density.js';
 import {
+  readTerminalClipboardAllowed,
   UI_DENSITY_PRESETS,
   UI_TOOLBAR_CONTROLS,
   type UiDensityPreset,
   type UiToolbarControl,
+  writeTerminalClipboardAllowed,
   writeUiDensityPreset,
   writeUiToolbarControl,
 } from '../../utils/ui-preferences-storage.js';
@@ -147,6 +149,21 @@ export class InterfaceToolbarSettings extends LitElement {
             ${CONTROL_COPY[control]}
           </label>`,
       )}
+      <h3>Terminal</h3>
+      <label>
+        <input
+          type="checkbox"
+          data-testid="ui-terminal-clipboard"
+          .checked=${readTerminalClipboardAllowed(scope)}
+          @change=${(event: Event) =>
+            writeTerminalClipboardAllowed((event.target as HTMLInputElement).checked, scope)}
+        />
+        Let terminal programs write to the clipboard (OSC 52)
+      </label>
+      <p>
+        Off by default, because a program or remote host shown in a terminal could replace what you
+        copied. tmux copy mode needs it; selecting text with the mouse does not.
+      </p>
     `;
   }
 }

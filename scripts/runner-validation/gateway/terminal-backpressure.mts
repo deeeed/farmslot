@@ -1,8 +1,8 @@
 // Live proof of terminal fan-out backpressure on a private authenticated gateway.
-// Two viewers attach to one worker terminal on a private tmux server. One stops reading its
-// socket while the pane floods output. The gateway must close that viewer for a resync (1013)
-// without dropping bytes from what it did send, keep the healthy viewer streaming, and let the
-// slow viewer re-attach to the current screen. Only owned processes and the private tmux socket
+// Two viewers attach to one slot terminal on a private tmux server. One stops reading its
+// socket while the pane floods output. The gateway must keep both connections open, stop queueing
+// output for the slow viewer, keep the healthy one streaming, and have tmux repaint the current
+// screen for the slow viewer once it reads again. Only owned processes and the private tmux socket
 // are touched.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -22,6 +22,8 @@ const output = path.resolve(
 // A short private tmux directory: the socket path must stay under the Unix socket length limit.
 const tmuxDir = await mkdtemp('/tmp/fs-pressure-tmux-');
 const tmuxSocket = path.join(tmuxDir, `tmux-${os.userInfo().uid}`, 'default');
+// tmux creates this directory for its default socket, but not for one named with -S.
+await mkdir(path.dirname(tmuxSocket), { mode: 0o700 });
 delete process.env.TMUX;
 delete process.env.TMUX_PANE;
 Object.assign(process.env, {
@@ -71,13 +73,14 @@ const grant = await auth.writer.exchangePersonCredential(secret.secret, {
   deviceKind: 'cli',
 });
 const { createWebSocketServer } = await load('services/gateway/src/server.ts');
-const { TERMINAL_BUFFER_LIMIT } = await load('services/gateway/src/methods/terminal-frame.ts');
+const { TERMINAL_BUFFER_LIMIT, TERMINAL_RESYNC_MARK } = await load(
+  'services/gateway/src/methods/terminal-frame.ts',
+);
 
 interface Viewer {
   ws: WebSocket;
   data: string[];
   bytes: number;
-  closed: Promise<{ code: number; reason: string }>;
   call<T>(method: string, params: unknown): Promise<T>;
 }
 const tmux = (...args: string[]) =>
@@ -93,9 +96,7 @@ const until = async (condition: () => boolean, what: string | (() => string), ms
 
 const server = createServer();
 const wss: { clients: Set<WebSocket> } = createWebSocketServer(server, auth);
-// The gateway has started closing a viewer's socket (sent its close frame).
-const gatewayClosing = () =>
-  [...wss.clients].some((socket) => socket.readyState === WebSocket.CLOSING);
+const queuedBytes = () => Math.max(...[...wss.clients].map((socket) => socket.bufferedAmount));
 const viewers: Viewer[] = [];
 const evidence: Record<string, unknown> = { limitBytes: TERMINAL_BUFFER_LIMIT };
 try {
@@ -112,9 +113,6 @@ try {
       ws,
       data: [],
       bytes: 0,
-      closed: new Promise((resolve) =>
-        ws.on('close', (code, reason) => resolve({ code, reason: reason.toString() })),
-      ),
       call<T>(method: string, params: unknown) {
         const id = `pressure-${++seq}`;
         ws.send(JSON.stringify({ type: 'req', id, method, params }));
@@ -148,8 +146,6 @@ try {
     viewers.push(self);
     return self;
   }
-  // Worker terminals attach to an existing tmux pane without re-applying session options, which
-  // would make tmux repaint every client and hide a missing redraw.
   tmux(
     'new-session',
     '-d',
@@ -162,22 +158,14 @@ try {
     '-c',
     path.join(home, 'checkout'),
   );
-  // The pane's real address: a user tmux.conf may number windows and panes from 1.
-  const target = tmux(
-    'display-message',
-    '-p',
-    '-t',
-    slotId,
-    '#{session_name}:#{window_index}.#{pane_index}',
-  ).trim();
-  const worker = { nodeId: 'local', session: slotId, target };
-  const subscribe = (v: Viewer) =>
-    v.call('terminal.worker.subscribe', { worker, cols: 200, rows: 50 });
+  const size = { slotId, interactive: true, cols: 200, rows: 50 };
+  const subscribe = (v: Viewer) => v.call('terminal.subscribe', size);
+  const resize = (v: Viewer) => v.call('terminal.resize', size);
 
   const healthy = await viewer();
   await subscribe(healthy);
   // Like Command Center, the first viewer sizes the PTY; a later same-size resize changes nothing.
-  await healthy.call('terminal.worker.resize', { worker, cols: 200, rows: 50 });
+  await resize(healthy);
   const slow = await viewer();
   await subscribe(slow);
   // The slow viewer stops reading: its unsent frames pile up in the gateway's socket buffer.
@@ -186,74 +174,70 @@ try {
 
   tmux('send-keys', '-t', slotId, '-l', `yes ${'0123456789abcdefghijklmnopqrstuvwxyz'.repeat(4)}`);
   tmux('send-keys', '-t', slotId, 'Enter');
-  // Resume the slow viewer as soon as the gateway starts closing it, inside the close-handshake
-  // timeout, so it reads the close frame. Without a close it resumes once the flood is done.
-  await until(
-    () => gatewayClosing() || healthy.bytes > 8 * TERMINAL_BUFFER_LIMIT,
-    () => `a close or the flood (healthy ${healthy.bytes} B, slow ${slow.bytes} B)`,
-    60_000,
-  );
-  evidence.gatewayClosedSlowViewer = gatewayClosing();
-  slow.ws.resume();
   // Several times the limit plus kernel socket buffers.
   await until(
     () => healthy.bytes > 8 * TERMINAL_BUFFER_LIMIT,
     () => `the pane to flood (healthy ${healthy.bytes} B, slow ${slow.bytes} B)`,
     60_000,
   );
+  const queuedForSlowViewer = queuedBytes();
   tmux('send-keys', '-t', slotId, 'C-c');
   tmux('send-keys', '-t', slotId, '-l', 'clear; echo PRESSURE-DONE');
   tmux('send-keys', '-t', slotId, 'Enter');
   await until(() => healthy.data.join('').includes('PRESSURE-DONE'), 'the marker');
-
-  let waited: ReturnType<typeof setTimeout> | undefined;
-  const close = await Promise.race([
-    slow.closed,
-    new Promise<{ code: number; reason: string }>((resolve) => {
-      waited = setTimeout(() => resolve({ code: 0, reason: 'still open after 10 s' }), 10_000);
-    }),
-  ]);
-  clearTimeout(waited);
-  // Output after the slow viewer drains: a viewer that silently lost frames would now receive
-  // this after a gap, so its stream would stop being a prefix of the healthy one.
+  // The pane is idle now, so only a repaint can bring the slow viewer up to date.
+  slow.ws.resume();
+  const afterMark = () => {
+    const mark = slow.data.indexOf(TERMINAL_RESYNC_MARK);
+    return mark < 0 ? undefined : slow.data.slice(mark + 1).join('');
+  };
+  await until(() => afterMark()?.includes('PRESSURE-DONE') ?? false, 'the repaint', 10_000);
+  // Both viewers get each PTY chunk in the same pass, but the healthy one subscribed first: up to
+  // the mark, the slow viewer's chunks must be one unbroken run of the healthy viewer's chunks.
+  const beforeMark = slow.data.slice(0, slow.data.indexOf(TERMINAL_RESYNC_MARK));
+  const contiguous =
+    beforeMark.length > 0 &&
+    healthy.data.some(
+      (chunk, start) =>
+        chunk === beforeMark[0] && beforeMark.every((next, k) => healthy.data[start + k] === next),
+    );
   tmux('send-keys', '-t', slotId, '-l', 'echo AFTER-RESUME');
   tmux('send-keys', '-t', slotId, 'Enter');
-  await until(() => healthy.data.join('').includes('AFTER-RESUME'), 'the second marker');
-  await new Promise((resolve) => setTimeout(resolve, 500));
-  // Both viewers get each PTY chunk in the same pass, but the healthy one subscribed first: the
-  // slow viewer's chunks must be one unbroken run of the healthy viewer's chunks.
-  const healthyStream = healthy.data;
-  const slowStream = slow.data;
-  const contiguous =
-    slowStream.length > 0 &&
-    healthyStream.some(
-      (chunk, start) =>
-        chunk === slowStream[0] && slowStream.every((next, k) => healthyStream[start + k] === next),
-    );
+  await until(
+    () => afterMark()?.includes('AFTER-RESUME') ?? false,
+    'live output after the repaint',
+  );
   Object.assign(evidence, {
-    slowClose: close,
+    queuedForSlowViewer,
     slowBytesAtPause,
     slowBytes: slow.bytes,
     healthyBytes: healthy.bytes,
-    healthyOpen: healthy.ws.readyState === WebSocket.OPEN,
+    healthyChunks: healthy.data.length,
+    resyncs: slow.data.filter((chunk) => chunk === TERMINAL_RESYNC_MARK).length,
   });
-  assert.ok(contiguous, 'the slow viewer got an unbroken run of the stream: no chunk was skipped');
-  assert.deepEqual(close, { code: 1013, reason: 'Terminal resync required' });
-  assert.ok(slow.bytes < healthy.bytes, 'the slow viewer was cut off before the flood ended');
-  assert.equal(healthy.ws.readyState, WebSocket.OPEN, 'the healthy viewer keeps streaming');
+  assert.ok(contiguous, 'up to the mark the slow viewer got an unbroken run of the stream');
+  // The socket also counts frame envelopes and other events, so allow it twice the limit.
+  assert.ok(queuedForSlowViewer < 2 * TERMINAL_BUFFER_LIMIT, `${queuedForSlowViewer} B queued`);
+  assert.ok(slow.bytes < healthy.bytes / 2, 'the slow viewer skipped most of the flood');
+  assert.equal(
+    healthy.data.includes(TERMINAL_RESYNC_MARK),
+    false,
+    'the healthy viewer skipped none',
+  );
+  for (const v of [healthy, slow]) assert.equal(v.ws.readyState, WebSocket.OPEN);
 
-  // Re-attach and redraw: the healthy viewer keeps the PTY alive, so the slow viewer's new
-  // connection joins it. Like Command Center, it ignores terminal output until its first resize is
+  // Re-attach and redraw: the healthy viewer keeps the PTY alive, so a new connection
+  // joins it. Like Command Center, it ignores terminal output until its first resize is
   // answered, and that resize comes a slow round trip after subscribing. The pane is idle, so only
   // a redraw that tmux makes after that resize can deliver the marker.
   const again = await viewer();
   await subscribe(again);
   await new Promise((resolve) => setTimeout(resolve, 300));
-  await again.call('terminal.worker.resize', { worker, cols: 200, rows: 50 });
+  await resize(again);
   const ready = again.data.length;
   await until(
     () => again.data.slice(ready).join('').includes('PRESSURE-DONE'),
-    'the re-attached viewer to be redrawn once it is ready',
+    'the joining viewer to be redrawn once it is ready',
     10_000,
   );
   evidence.reattachedScreenHasMarker = true;

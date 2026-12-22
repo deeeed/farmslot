@@ -33,14 +33,23 @@ await mkdir(process.env.FARMSLOT_HOME, { recursive: true });
 await mkdir(process.env.FARMSLOT_RUNS_DIR, { recursive: true });
 await mkdir(process.env.FARMSLOT_PROJECTS_DIR, { recursive: true });
 
-// Minimal fake tmux binary that answers `has-session` and keeps `attach-session` open
+// Minimal fake tmux binary that answers session probes and keeps `attach-session` open
 // on a real node-pty until killed, so tests run deterministically without a tmux server.
-const fakeTmuxPath = path.join(suiteRoot, 'fake-tmux');
+const fakeTmuxPath = path.join(suiteRoot, 'bin', 'tmux');
+await mkdir(path.dirname(fakeTmuxPath));
 await writeFile(
   fakeTmuxPath,
   `#!${process.execPath}
+const fs = require('node:fs');
 const args = process.argv.slice(2);
 if (args.includes('has-session')) process.exit(0);
+if (args.includes('list-sessions')) {
+  const pool = ${JSON.stringify(path.join(suiteRoot, 'pool'))};
+  for (const file of fs.readdirSync(pool))
+    for (const slot of JSON.parse(fs.readFileSync(pool + '/' + file, 'utf8')).slots ?? [])
+      process.stdout.write(slot.session + '\\n');
+  process.exit(0);
+}
 if (args.includes('display-message')) {
   process.stdout.write('worker\\n');
   process.exit(0);
@@ -75,6 +84,8 @@ const {
   invokeNodeLink,
   NODE_LINK_GATEWAY_CONCURRENCY,
 } = await import('./node-link.js');
+const { forgetNodeLinkTmux, nodeLinkTmuxBinary } = await import('./node-link-tmux.js');
+const { ensureLinkedTmuxSession } = await import('../methods/terminal-linked.js');
 const { execThroughNodeLink } = await import('./node-link-process.js');
 const { handleNodeResponse, NodeExecUnconfirmedError } = await import('./node-rpc.js');
 const { resolveTerminalKey, terminalResize, terminalSubscribe, terminalUnsubscribe } =
@@ -155,6 +166,7 @@ async function linkedSlotNode(t: TestContext, root: string, machine: string, slo
     }
     if (frame.method === 'node.link.command' && frame.params && typeof frame.params === 'object') {
       const params = frame.params as Record<string, unknown>;
+      if (params.grant) grants.push(params.grant as NodeLinkGrant);
       const envelopeCommand =
         'command' in params && params.command && typeof params.command === 'object'
           ? (params.command as Record<string, unknown>)
@@ -605,16 +617,16 @@ test(
     await outputReady;
 
     const whichCommands = commands.filter((c) => c.operation === 'system.which');
-    const hasSessionCommands = commands.filter(
-      (c) => c.operation === 'process.run' && c.argv?.includes('has-session'),
+    const probes = commands.filter(
+      (c) => c.operation === 'process.run' && c.argv?.includes('list-sessions'),
     );
     const ptyCommands = commands.filter(
       (c) => c.operation === 'process.run' && c.terminal !== undefined,
     );
     assert.equal(whichCommands.length, 1, 'expected a single system.which lookup for tmux');
-    assert.equal(hasSessionCommands.length, 1, 'expected a single tmux has-session probe');
+    assert.equal(probes.length, 1, 'expected a single tmux session probe');
     assert.equal(
-      hasSessionCommands[0]?.environment,
+      probes[0]?.environment,
       'login',
       'session probe must run in the same login environment as PTY attach',
     );
@@ -646,6 +658,22 @@ test(
       countAfterAttach,
       'stream delivery, resize, and bare unsubscribe must not run remote tmux discovery',
     );
+
+    // Terminals that open together share one lookup, and a failed creation starts a new one.
+    const lookups = () => commands.filter((c) => c.operation === 'system.which').length;
+    forgetNodeLinkTmux(machine);
+    await Promise.all([1, 2, 3].map(() => nodeLinkTmuxBinary(machine)));
+    assert.equal(lookups(), 2);
+    await assert.rejects(
+      ensureLinkedTmuxSession(slotId, 'moved', async () => ({
+        exitCode: 1,
+        stdout: '',
+        stderr: 'tmux: not found',
+      })),
+      /creation failed/,
+    );
+    await nodeLinkTmuxBinary(machine);
+    assert.equal(lookups(), 3);
   },
 );
 

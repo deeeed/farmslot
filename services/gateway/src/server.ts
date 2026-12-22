@@ -167,6 +167,11 @@ import {
 } from './server/local-native-host.js';
 import { forgetTerminalRedraws, routeMethod } from './server/route-method.js';
 import { activateStreamSubscription } from './server/routes/stream.js';
+import {
+  DEFAULT_WS_MAX_PAYLOAD_BYTES,
+  liftPreAuthPayloadLimit,
+  webSocketLimits,
+} from './server/ws-limits.js';
 import { currentSourceResourceChanges, noteRunEvent } from './sources/change-signal.js';
 import { handleAgentFsChanged, invalidateTaskProgressForMachine } from './tasks/watcher.js';
 import { getGatewayVoiceSttCapability } from './voice/stt.js';
@@ -193,15 +198,6 @@ const nodePushEvents = new Map<string, (ws: WebSocket, payload: unknown) => void
 ]);
 let activeAuthRuntime: GatewayAuthRuntime | null = null;
 const invalidationInstalled = new WeakSet<GatewayAuthRuntime>();
-
-/**
- * Inbound WebSocket frame limit (matches `ws` library default of 100 MiB).
- * Oversized frames are rejected with close code 1009. Without a socket-level
- * `error` listener, `ws` emits an unhandled `error` event and Node exits —
- * that is what took the farmdev gateway down on large reconnect/re-present
- * traffic. Keep the cap intentional and always attach the handler below.
- */
-export const DEFAULT_WS_MAX_PAYLOAD_BYTES = 100 * 1024 * 1024;
 
 export type CreateWebSocketServerOptions = {
   /** Override inbound max payload (bytes). Tests use a tiny value. */
@@ -240,7 +236,7 @@ export function createWebSocketServer(
   const maxPayload = options?.maxPayload ?? DEFAULT_WS_MAX_PAYLOAD_BYTES;
   const wss = new WebSocketServer({
     server: httpServer,
-    maxPayload,
+    ...webSocketLimits(httpServer, maxPayload),
     verifyClient: (info, done) => {
       done(isGatewayOriginAllowed(info.origin, info.req.headers.host));
     },
@@ -291,12 +287,14 @@ export function createWebSocketServer(
       screenHandlers: new Map(),
       thumbnailSubscribed: false,
       authenticated: soloMode,
+      maxPayload,
       clientKind: soloMode ? 'ui' : undefined,
       authMode: soloMode ? 'none' : undefined,
       authenticatedAt: soloMode ? Date.now() : undefined,
     };
     initializedState = state;
     clients.set(ws, state);
+    liftPreAuthPayloadLimit(state);
     nativeObservations.attachClient(ws, () =>
       authorizeGatewayMethod(authRuntime, state, Methods.NATIVE_SESSION_READ),
     );
@@ -394,7 +392,7 @@ export function createWebSocketServer(
             ws.close(1008, 'node authentication required');
             return;
           }
-          void acceptNodeLinkStream(ws, peek.payload);
+          void acceptNodeLinkStream(ws, peek.payload, raw.length);
           return;
         }
         if (peek.type === 'event' && peek.event === 'node.native.conversation') {
@@ -849,6 +847,7 @@ async function dispatchMessage(
       return;
     }
     state.authenticated = true;
+    liftPreAuthPayloadLimit(state);
     state.clientKind = clientKind;
     state.authMode = result.mode ?? authRuntime.auth.mode;
     state.authenticatedAt = Date.now();

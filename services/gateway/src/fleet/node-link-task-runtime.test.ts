@@ -200,7 +200,8 @@ for (const size of [1024, 180000]) {
         assertCurrent() {},
       };
       const receipt = await invokeNodeLink(request, invocation);
-      const command = calls.find((entry) => entry.method === 'node.link.command')?.params;
+      const sent = calls.find((entry) => entry.method === 'node.link.command')?.params;
+      const command = sent && typeof sent === 'object' && 'command' in sent ? sent.command : sent;
       assert(isNodeLinkCommand(command));
       // The first command ran on the real clock. The checks below reuse its 4 s deadline, so
       // the clock holds just inside it however long the task process took to boot.

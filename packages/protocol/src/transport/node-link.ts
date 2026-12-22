@@ -8,6 +8,9 @@ export const NODE_LINK_LIMITS = {
   inFlight: 32,
   reservedControl: 8,
   streamBytes: 256 * 1024,
+  /** Bounds of the adaptive window for peers that negotiate `streamWindow`. */
+  streamWindowMinBytes: 64 * 1024,
+  streamWindowMaxBytes: 1024 * 1024,
 } as const;
 
 export type NodeLinkPriority = 'control' | 'interactive' | 'bulk';
@@ -21,6 +24,10 @@ export interface NodeLinkCapabilities {
   terminalWrite?: 1;
   /** Reports, awaits and cancels a resource's unfinished commands (`node.link.resource.settle`). */
   resourceSettle?: 1;
+  /** Runs reads and terminal attachments from one request with a memory-only receipt. */
+  ephemeral?: 1;
+  /** Takes the gateway's stream window with a command instead of the fixed `streamBytes`. */
+  streamWindow?: 1;
 }
 
 /** Waits for commands that would refuse the resource's next owner. */
