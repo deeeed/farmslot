@@ -17,6 +17,7 @@ import {
 } from './acp-requests.js';
 import { type AcpObject, acpObject } from './acp-rpc.js';
 import { bypassApprovalEvent } from './bypass-approval.js';
+import { runsToolsUnasked } from './review-sandbox.js';
 import {
   checkSensitiveFileDenylist,
   checkSensitiveFilePathAndRealpath,
@@ -310,7 +311,9 @@ export function resolveAcpAutoApprovalEvent(
   previousTool?: NativeEventInput['tool'],
 ): NativeEventInput | undefined {
   if (method !== 'session/request_permission') return undefined;
-  const workerApproval = options.approvalMode === undefined && options.approvalPolicy === 'never';
+  const workerApproval =
+    options.approvalMode === undefined &&
+    (options.approvalPolicy === 'never' || runsToolsUnasked(options));
   if (workerApproval || approvalMode === 'bypass') {
     return buildAcpAutoApprovalEvent(messageId, request, workerApproval, provenance);
   }
@@ -342,7 +345,7 @@ export function resolveAcpAutoApprovalEvent(
   };
 }
 
-/** Build the journaled event for Claude `can_use_tool`, auto-approving bypass or safe-read calls. */
+/** Build the journaled event for Claude `can_use_tool`, auto-approving bypass, autonomous workers, or safe-read calls. */
 export function resolveClaudeCanUseToolEvent(
   approvalMode: NativeApprovalMode | undefined,
   options: NativeAdapterOptions,
@@ -356,7 +359,9 @@ export function resolveClaudeCanUseToolEvent(
     title: 'Allow runner action?',
     detail: typeof input.command === 'string' ? input.command : toolName,
   };
-  if (approvalMode === 'bypass') {
+  const workerBypass =
+    approvalMode === undefined && (options.approvalPolicy === 'never' || runsToolsUnasked(options));
+  if (approvalMode === 'bypass' || workerBypass) {
     return { auto: true, event: bypassApprovalEvent(requestId, approvalRequest, evidence) };
   }
   if (

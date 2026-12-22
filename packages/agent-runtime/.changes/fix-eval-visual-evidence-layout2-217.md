@@ -1,0 +1,1 @@
+- Auto-approve Claude `can_use_tool` (and ACP `session/request_permission`) prompts for autonomous managed workers (`approvalMode: undefined` with `approvalPolicy: 'never'` or `runsToolsUnasked`) while preserving `AskUserQuestion`, interactive `approvalMode: 'ask'`, and sandboxed producer approval boundaries.
