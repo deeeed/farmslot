@@ -297,7 +297,7 @@ const COPILOT_ALERT =
   "all.some(e=>shown(e)&&/needs attention/.test((e.title??'')+(e.getAttribute?.('aria-label')??'')+text(e)))";
 
 /** No conversation code without a conversation; a Co-Pilot brings it, and so does a chat. */
-async function conversations(drive, client, name) {
+async function conversations(drive, page, client, name) {
   const { read, reach, click, block, route, shot } = drive;
   await fresh(drive, TABLE);
   for (const chunk of CONVERSATION_CODE)
@@ -309,7 +309,12 @@ async function conversations(drive, client, name) {
 
   // The Co-Pilot starts while its alert code cannot load; its next status brings the code after all.
   await block('*native-session-observation*');
-  const chatHash = await seed(client);
+  const failed = await watchFailures(page, 'native-session-observation');
+  let chatHash;
+  await failed.next(async () => {
+    chatHash = await seed(client);
+  }, 'the first load of the alert code fails');
+  failed.stop();
   await reach(
     "return Boolean(document.querySelector('farm-app').pinnedCopilotSession);",
     'Co-Pilot',
@@ -411,7 +416,7 @@ async function main() {
   const { page, errors } = await openBrowser();
   const drive = driver(page);
   await signIn(page, drive, token);
-  await conversations(drive, client, 'desktop');
+  await conversations(drive, page, client, 'desktop');
   log('conversation code on demand');
   for (const viewport of VIEWPORTS) {
     const [name] = viewport;

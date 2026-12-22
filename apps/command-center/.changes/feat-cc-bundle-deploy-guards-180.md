@@ -1,0 +1,1 @@
+- Extend the live proof of on-demand panels to conversation code, the Co-Pilot alert and the shell's menus and dialogs.

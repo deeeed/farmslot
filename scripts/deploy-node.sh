@@ -906,9 +906,10 @@ HAS_YARN=$(run "PATH=$NODE_DIR:\$PATH which yarn 2>/dev/null && echo yes || echo
 if [[ "$HAS_YARN" == *"yes" ]]; then
   yarn_in_dir="cd $(printf '%q' "$REMOTE_DIR") && PATH=$NODE_DIR:\$PATH yarn"
   # Replace the last deploy's settings before asking for the version: its yarnPath could name
-  # another Yarn than the one that installs. An unreadable version is handled below.
+  # another Yarn than the one that installs. A version it cannot vouch for is handled below.
   run "printf 'nodeLinker: node-modules\\n' > $(printf '%q' "$REMOTE_DIR/.yarnrc.yml")"
-  yarn_version=$(run "$yarn_in_dir --version 2>/dev/null" </dev/null | tail -1 | tr -d '\r' || true)
+  yarn_version=$(run "$yarn_in_dir --version 2>/dev/null" </dev/null) || yarn_version=""
+  yarn_version=$(tail -1 <<< "$yarn_version" | tr -d '\r')
   if yarn_has_age_gate "$yarn_version"; then
     # Keeps Yarn from quarantining a just-published @farmslot/capture-helper.
     run "printf 'npmMinimalAgeGate: 0\\n' >> $(printf '%q' "$REMOTE_DIR/.yarnrc.yml")"

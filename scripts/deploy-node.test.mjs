@@ -774,7 +774,7 @@ const cliFixture = (t, { tmuxServer = true } = {}) => {
   write(
     'bin/yarn',
     '#!/bin/sh\n' +
-      'if [ "$1" = --version ]; then cat "$HOME/yarn-version" 2>/dev/null || echo 4.5.3; exit 0; fi\n' +
+      'if [ "$1" = --version ]; then cat "$HOME/yarn-version" 2>/dev/null || echo 4.18.0; [ ! -f "$HOME/yarn-version-fails" ]; exit; fi\n' +
       'echo "$PWD $* immutable=$YARN_ENABLE_IMMUTABLE_INSTALLS via=${YARN_VIA:-path}" >> "$HOME/yarn.log"\n' +
       'case "$*" in install)\n' +
       // As Yarn before 4.10 does with a setting it does not know.
@@ -1701,16 +1701,19 @@ test('yarn_has_age_gate accepts Yarn 4.10.0 and later, and no version it cannot 
   );
 });
 
-for (const [version, gate] of [
+for (const [version, gate, failure] of [
   ['4.7.0', false],
   ['4.10.0', true],
   ['4.18.0', true],
   ['not a version', false],
   ['', false],
+  // A version from a command that then failed vouches for nothing.
+  ['4.18.0', false, 'yarn-version-fails'],
 ]) {
-  test(`deploy-node ${gate ? 'turns off' : 'leaves out'} the npm age gate for Yarn "${version}"`, (t) => {
+  test(`deploy-node ${gate ? 'turns off' : 'leaves out'} the npm age gate for Yarn "${version}"${failure ? ' from a failed probe' : ''}`, (t) => {
     const fixture = cliFixture(t);
     fixture.write('home/yarn-version', version);
+    if (failure) fixture.write(`home/${failure}`, '');
     if (!gate) fixture.write('home/yarn-rejects-age-gate', '');
     // An earlier deploy's file, which must neither survive nor pick the Yarn that is asked.
     fixture.write(
@@ -1727,7 +1730,7 @@ for (const [version, gate] of [
       fs.readFileSync(path.join(fixture.home, 'farmslot-node/.yarnrc.yml'), 'utf8'),
       `nodeLinker: node-modules\n${gate ? 'npmMinimalAgeGate: 0\n' : ''}`,
     );
-    const warning = `WARNING: Yarn ${version || '(unknown version)'} on ${localMachine()} has no known npmMinimalAgeGate support`;
+    const warning = `WARNING: Yarn ${(!failure && version) || '(unknown version)'} on ${localMachine()} has no known npmMinimalAgeGate support`;
     assert.equal(stderr.includes(warning), !gate, stderr);
   });
 }
