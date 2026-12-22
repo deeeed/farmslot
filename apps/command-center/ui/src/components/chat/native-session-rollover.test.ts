@@ -61,6 +61,7 @@ function makeHost(session: NativeSessionInfo, overrides: Partial<SessionRollover
     copilotTarget: undefined,
     connected: true,
     historyCurrent: true,
+    inventoryCurrent: true,
     session,
     sessions: [session],
     selectedId: session.id,
@@ -272,6 +273,20 @@ test('a tool policy changed meanwhile stops the close, and the next try starts f
   await view.answer();
   assert.match(view.text(), /Tool approvals changed since this rollover began/);
   assert.equal(view.calls.length, 2);
+});
+
+test('a reader elsewhere pauses the rollover once the session list is no longer live', async () => {
+  const view = makeHost(makeSession('sess-stale'));
+  view.open();
+  view.click('native-session-rollover-confirm');
+  Object.assign(view.host, {
+    selectedId: 'elsewhere',
+    session: undefined,
+    inventoryCurrent: false,
+  });
+  await view.answer();
+  assert.equal(view.calls.length, 1);
+  assert.match(view.text(), /The rollover paused/);
 });
 
 test('a session resumed after a failed close starts a new rollover, not the old retry', async () => {

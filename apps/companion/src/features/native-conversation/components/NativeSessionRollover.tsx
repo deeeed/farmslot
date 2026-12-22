@@ -58,9 +58,10 @@ function useRollover(
   const connected = useConnectionStore((state) => state.status === 'connected');
   const principalId = useConnectionStore((state) => state.principalId);
   const [, rerender] = useReducer((count: number) => count + 1, 0);
-  // Absent while the session on screen is only a held copy.
+  // Absent while the session on screen is only a held copy. A closed one is never writable, and
+  // the rollover closes nothing on its word.
   const latest = useRef<NativeSessionInfo | undefined>(undefined);
-  latest.current = connected && ready ? session : undefined;
+  latest.current = connected && (ready || session.state === 'closed') ? session : undefined;
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -105,8 +106,8 @@ function useRollover(
     summary: describeNativeSessionRollover(state?.rollover?.source ?? session, sessions),
     running: Boolean(state?.running),
     error: state?.error ?? '',
-    /** The successor once it has the handover, to open even when closing this session fails. */
-    ready: state?.rollover?.briefSent ? state.rollover.successor : undefined,
+    /** The successor once it started, to open even when a later step fails. */
+    ready: state?.rollover?.successor,
     sourceClosed: Boolean(state?.rollover?.sourceClosed),
     canRun,
     run,

@@ -65,6 +65,7 @@ export type SessionRolloverHost = Pick<
   | 'copilotTarget'
   | 'connected'
   | 'historyCurrent'
+  | 'inventoryCurrent'
   | 'session'
   | 'sessions'
   | 'selectedId'
@@ -154,7 +155,7 @@ const canRun = (
 function currentSession(host: SessionRolloverHost, session: NativeSessionInfo) {
   if (!host.isConnected || !host.connected) return undefined;
   const open = host.historyCurrent && host.session && listedNativeSession(session, [host.session]);
-  return open || listedNativeSession(session, host.sessions);
+  return open || (host.inventoryCurrent ? listedNativeSession(session, host.sessions) : undefined);
 }
 
 async function runRollover(host: SessionRolloverHost, session: NativeSessionInfo): Promise<void> {
@@ -205,7 +206,7 @@ function renderActions(
   state: RolloverState | undefined,
 ): TemplateResult {
   const running = Boolean(state?.running);
-  const ready = state?.rollover?.briefSent ? state.rollover.successor : undefined;
+  const ready = state?.rollover?.successor;
   return html`<div class="session-rollover-actions">
     <button
       type="button"

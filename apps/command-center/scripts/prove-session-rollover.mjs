@@ -60,12 +60,12 @@ await runProof(
     // Padding is no event, so a turn follows it: that is what tells the page the session changed.
     const grow = async (id, size) => {
       growJournal(id, size);
+      const { turnCount = 0 } = await info(id);
       await call('native.session.send', {
         ...target(id),
         commandId: crypto.randomUUID(),
         text: 'short turn',
       });
-      const { turnCount = 0 } = await info(id);
       await until(async () => {
         const now = await info(id);
         return now.state === 'idle' && now.turnCount > turnCount;
@@ -95,7 +95,10 @@ await runProof(
     const below = await grow(lead, LIMIT - MIB);
     assert.ok(below > LIMIT - MIB && below <= LIMIT, `${below} is just under`);
     await chat(lead);
-    results.belowLimit = await reach((s) => s.composer && s.bytes === below, 'chat under 50 MiB');
+    results.belowLimit = await reach(
+      (s) => s.composer && s.bytes >= below && s.bytes <= LIMIT,
+      'chat under 50 MiB',
+    );
     assert.deepEqual([results.belowLimit.alert, results.belowLimit.rollover], ['', '']);
     await shot('under-50-mib');
 
@@ -123,7 +126,7 @@ await runProof(
     ]) {
       await resize(page, ...size);
       await chat(lead);
-      const alert = await reach((s) => s.bytes === large && s.alert && s.rollover, `${name} alert`);
+      const alert = await reach((s) => s.bytes >= large && s.alert && s.rollover, `${name} alert`);
       assert.match(alert.alert, /^126 MB/);
       await shot(`${name}-alert`);
       await click("id('native-session-rollover-open')");

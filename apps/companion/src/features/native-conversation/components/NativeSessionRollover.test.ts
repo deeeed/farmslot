@@ -251,3 +251,21 @@ test('nothing starts before the inventory names the session, its parent and its 
   assert.equal(shown.get(CONFIRM)?.disabled, true);
   await view.close();
 });
+
+test('a close whose answer was lost continues once the session shows as closed', async () => {
+  const session = makeSession('lost', { name: 'lead', journalBytes: 60 * MIB });
+  const view = await mount(session);
+  await press(OPEN);
+  await press(CONFIRM);
+  await answer();
+  await answer();
+  await answer('timed out');
+  await view.render({ ...session, state: 'closed' }, true);
+  await press(CONFIRM);
+  await answer();
+  await answer();
+  assert.deepEqual(steps(), ['ensure', 'send', 'close', 'ensure', 'rename']);
+  dismiss?.();
+  assert.deepEqual(view.opened, [calls[0]!.params.sessionId]);
+  await view.close();
+});

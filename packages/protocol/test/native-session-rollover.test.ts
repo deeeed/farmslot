@@ -387,17 +387,23 @@ test('a tool policy changed while the new session starts keeps the handover back
   assert.deepEqual(host.methods(), [ALL[0]]);
 });
 
-test('a new session restarted since gets the handover again before the old one closes', async () => {
+test('a new session restarted since is asked for the same handover, and must complete it', async () => {
   const plan = planNativeSessionRollover(SOURCE, [], ids(), NOW);
   const host = gateway(new Map([[ALL[2]!, 'busy']]));
   await assert.rejects(run(plan, host.request), /could not be closed/);
   host.refuse.clear();
   host.started.generation = 'gen-2';
-  await run(plan, host.request, () => 'again');
+  // Queued, moved to the new run, taken by it, and done.
+  host.receipts.push(
+    { state: 'pending', queued: true, submitted: false, accepted: false },
+    { state: 'accepted', submitted: true, accepted: true },
+    { state: 'completed', submitted: true, accepted: true },
+  );
+  await run(plan, host.request);
   const commands = host.calls
     .filter(([method]) => method === ALL[1])
     .map(([, params]) => (params as { commandId: string }).commandId);
-  assert.deepEqual(commands, ['id-1', 'again']);
+  assert.deepEqual(commands, ['id-1', 'id-1', 'id-1', 'id-1']);
 
   // Restarted while its runner took the handover: the receipt no longer counts.
   const slow = planNativeSessionRollover(SOURCE, [], ids(), NOW);
@@ -431,4 +437,13 @@ test('a new session replaced after the old one closed still gets the handover', 
   const successor = await run(plan, host.request, ids(), () => undefined);
   assert.equal(successor.id, 'fresh');
   assert.deepEqual(host.methods().slice(from), [ALL[0], ALL[1], ALL[3]]);
+});
+
+test('a source that closed though the answer was lost is not closed again, and the name still moves', async () => {
+  const plan = planNativeSessionRollover(SOURCE, [], ids(), NOW);
+  const host = gateway(new Map([[ALL[2]!, 'timed out']]));
+  await assert.rejects(run(plan, host.request), /could not be closed: timed out/);
+  const from = host.calls.length;
+  await run(plan, host.request, ids(), () => ({ ...SOURCE, state: 'closed' }));
+  assert.deepEqual(host.methods().slice(from), [ALL[0], ALL[3]]);
 });

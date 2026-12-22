@@ -81,6 +81,8 @@ export interface NativeSessionRollover {
   params: NativeSessionEnsureParams;
   successor?: NativeSessionInfo;
   briefSent?: true;
+  /** The successor was restarted, so an accepted brief may be of a turn that died with its run. */
+  restarted?: true;
   sourceClosed?: true;
 }
 
@@ -142,16 +144,24 @@ export interface NativeSessionRolloverIo {
   current: () => NativeSessionInfo | undefined;
 }
 
-/** Closing goes by ID alone, so a session restarted or changed since the plan must stop here. */
-function assertSourceUnchanged(
-  { source, params, successor, sourceClosed }: NativeSessionRollover,
+/**
+ * Closing goes by ID alone, so a session restarted or changed since the plan must stop here. One
+ * already closed, as after a close whose answer was lost, is not closed again.
+ */
+function checkSource(
+  rollover: NativeSessionRollover,
   current: NativeSessionInfo | undefined,
 ): void {
+  const { source, params, successor, sourceClosed } = rollover;
   if (sourceClosed) return;
   if (!current)
     throw new Error(
       'The rollover paused, because this session is no longer followed here. It stays open. Retry continues.',
     );
+  if (current.generation === source.generation && current.state === 'closed') {
+    rollover.sourceClosed = true;
+    return;
+  }
   assertApprovalConfirmed(current);
   const changed =
     current.generation !== source.generation
@@ -183,14 +193,15 @@ async function startSuccessor(
     rollover.commandId = newId();
     delete rollover.successor;
     delete rollover.briefSent;
+    delete rollover.restarted;
     throw new Error(
       `The new session could not start${rollover.sourceClosed ? '' : ', and this one stays open'}: ${session.error ?? session.state}`,
     );
   }
   if (rollover.successor && rollover.successor.generation !== session.generation) {
-    // It was restarted, and its receipt is from the run that ended: this one needs the handover.
-    rollover.commandId = newId();
+    // The host moves a queued command to the new run, so the same ID never delivers it twice.
     delete rollover.briefSent;
+    rollover.restarted = true;
   }
   rollover.successor = session;
   return session;
@@ -220,7 +231,7 @@ async function deliverBrief(
       delete rollover.briefSent;
       throw new Error('the runner did not complete it');
     }
-    if (receipt.accepted) {
+    if (rollover.restarted ? receipt.state === 'completed' : receipt.accepted) {
       rollover.briefSent = true;
       return check > 0;
     }
@@ -238,18 +249,18 @@ export async function runNativeSessionRollover(
   io: NativeSessionRolloverIo,
 ): Promise<NativeSessionInfo> {
   const { source } = rollover;
-  assertSourceUnchanged(rollover, io.current());
+  checkSource(rollover, io.current());
   const successor = await startSuccessor(rollover, io);
   // Checked before each step that acts on it: the last answer may have taken a while.
-  assertSourceUnchanged(rollover, io.current());
+  checkSource(rollover, io.current());
   if (!rollover.sourceClosed || !rollover.briefSent) {
     const unconfirmed = `The new session started, but its handover was not confirmed${rollover.sourceClosed ? '' : '. This one stays open'}`;
     const waited = await step(unconfirmed, () => deliverBrief(rollover, successor, io));
     if (waited) await startSuccessor(rollover, io);
     if (!rollover.briefSent) throw new Error(`${unconfirmed}: the new session was restarted`);
   }
+  checkSource(rollover, io.current());
   if (!rollover.sourceClosed) {
-    assertSourceUnchanged(rollover, io.current());
     await step('The new session is ready, but this one could not be closed', () =>
       io.request(Methods.NATIVE_SESSION_CLOSE, {
         sessionId: source.id,
