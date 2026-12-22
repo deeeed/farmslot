@@ -252,7 +252,7 @@ function wireProc(mc: MachineCapture, proc: CaptureChildProcess, handlers: Helpe
     }
   });
   wireStderr(mc, proc, handlers);
-  proc.on('exit', (code, signal) => {
+  const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
     if (mc.proc !== proc) return;
     if (mc.protocol === 'negotiating' && !mc.disposed && !mc.negotiationError) {
       fallbackToV1(mc, `exited code=${code} signal=${signal ?? 'none'}`, handlers);
@@ -265,6 +265,17 @@ function wireProc(mc: MachineCapture, proc: CaptureChildProcess, handlers: Helpe
       `exit code=${code} signal=${signal ?? 'none'} sessions=${mc.sessions.size}`,
       mc.negotiationError ?? undefined,
     );
+  };
+  proc.on('exit', (code, signal) => {
+    // `capture_busy` can still be in the pipe when the exit arrives, and it decides between a retry
+    // and v1. The hello timer bounds the wait.
+    if (mc.proc === proc && mc.protocol === 'negotiating' && !mc.disposed && proc.stderr) {
+      if (!proc.stderr.readableEnded) {
+        proc.stderr.once('end', () => onExit(code, signal));
+        return;
+      }
+    }
+    onExit(code, signal);
   });
   proc.on('error', (err) => {
     if (mc.proc !== proc) return;

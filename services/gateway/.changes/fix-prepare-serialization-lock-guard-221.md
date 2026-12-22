@@ -1,3 +1,3 @@
 - Browser and Extension slots on one host now prepare one at a time, so concurrent builds and launches no longer stall the browser compositor. Queued prepares report their position, a cancelled one leaves the queue, and other platforms are not held back. Raise the limit with `FARMSLOT_MAX_CONCURRENT_BROWSER_PREPARE`, in the pool's `env` for one host or on the gateway for all.
-- Prepare's Git steps retry for a bounded time when another Git process takes `index.lock` just before them, instead of failing with "File exists". A lock that stays still fails the prepare and is never removed.
-- `slot.release` waits for the checkout's Git index to be free before it reports the slot ready.
+- Prepare's Git steps retry for a bounded time when another Git process takes `index.lock` just before them, instead of failing with "File exists". A lock that stays still fails the prepare, and only a lock whose Git process is provably gone is removed.
+- `slot.release` waits for the checkout's Git index to be free before it reports the slot ready, and holds the slot when it stays locked.

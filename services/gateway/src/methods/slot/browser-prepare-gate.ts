@@ -72,6 +72,12 @@ export async function acquireBrowserPreparePermit(input: {
       clearInterval(progress);
       signal.removeEventListener('abort', cancel);
     };
+    const leave = (error: unknown) => {
+      settle();
+      host.waiting.splice(host.waiting.indexOf(waiter), 1);
+      grantNext(machine, host);
+      reject(error);
+    };
     const waiter: Waiter = {
       slotId,
       limit,
@@ -81,21 +87,27 @@ export async function acquireBrowserPreparePermit(input: {
         resolve();
       },
     };
-    const cancel = () => {
-      settle();
-      host.waiting.splice(host.waiting.indexOf(waiter), 1);
-      grantNext(machine, host);
-      reject(new Error('Prepare cancelled'));
+    const cancel = () => leave(new Error('Prepare cancelled'));
+    // A run removed meanwhile makes the step update throw; its place in the queue goes with it.
+    const report = () => {
+      try {
+        onStep(
+          `Waiting for a browser prepare permit on ${machine} (${waited()}): ${[...host.holders].join(', ')} preparing, limit ${limit}, queue position ${host.waiting.indexOf(waiter) + 1} of ${host.waiting.length}`,
+        );
+      } catch (error) {
+        leave(error);
+      }
     };
-    const report = () =>
-      onStep(
-        `Waiting for a browser prepare permit on ${machine} (${waited()}): ${[...host.holders].join(', ')} preparing, limit ${limit}, queue position ${host.waiting.indexOf(waiter) + 1} of ${host.waiting.length}`,
-      );
     const progress = setInterval(report, input.progressMs ?? WAIT_PROGRESS_MS);
     host.waiting.push(waiter);
     signal.addEventListener('abort', cancel, { once: true });
     report();
   });
-  onStep(`Browser prepare permit acquired on ${machine} after ${waited()}`);
+  try {
+    onStep(`Browser prepare permit acquired on ${machine} after ${waited()}`);
+  } catch (error) {
+    release();
+    throw error;
+  }
   return release;
 }

@@ -19,6 +19,7 @@ function prepare(
     limit?: string;
     bindOnly?: boolean;
     progressMs?: number;
+    failOn?: RegExp;
   },
 ) {
   const controller = new AbortController();
@@ -33,7 +34,10 @@ function prepare(
     },
     params: options.bindOnly ? { bindRunId: 'run', bindOnly: true } : {},
     signal: controller.signal,
-    onStep: (detail) => steps.push(detail),
+    onStep: (detail) => {
+      if (options.failOn?.test(detail)) throw new Error('run is gone');
+      steps.push(detail);
+    },
     progressMs: options.progressMs,
   }).then((release) => {
     state.granted = true;
@@ -107,6 +111,29 @@ test('a cancelled wait leaves the queue and leaks no permit', async () => {
   next.abort();
   releaseNext();
   (await prepare('ext-4', { machine }).permit)();
+});
+
+test('a wait or grant whose progress step throws gives its place back', async () => {
+  const machine = 'throwing';
+  const release = await prepare('ext-1', { machine }).permit;
+  const unqueued = prepare('ext-2', { machine, failOn: /^Waiting/ });
+  await assert.rejects(unqueued.permit, /run is gone/);
+  const later = prepare('ext-3', { machine, failOn: /\([1-9]\d*s\)|acquired/, progressMs: 5 });
+  const last = prepare('ext-4', { machine });
+  release();
+  await assert.rejects(later.permit, /run is gone/);
+  (await last.permit)();
+  (await prepare('ext-5', { machine }).permit)();
+});
+
+test('a cancel in the same turn as the grant still gives the permit back', async () => {
+  const machine = 'same-turn';
+  const release = await prepare('ext-1', { machine }).permit;
+  const next = prepare('ext-2', { machine });
+  release();
+  next.abort();
+  (await next.permit)();
+  (await prepare('ext-3', { machine }).permit)();
 });
 
 test('the limit comes from the pool env, then the gateway env, and must be a positive integer', async (t) => {

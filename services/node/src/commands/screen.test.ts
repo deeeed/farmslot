@@ -83,6 +83,7 @@ class FakeCaptureHelper extends EventEmitter implements CaptureChildProcess {
     this.exitCode = code;
     this.signalCode = signal;
     this.emit('exit', code, signal);
+    this.stderr.end();
   }
 
   emitStderrJson(payload: Record<string, unknown>): void {
@@ -2342,7 +2343,12 @@ test('parseHelperFrames splits 18 B v2 and 6 B v1 records across chunk boundarie
 });
 
 /** Helpers that exit busy before `hello`, except the ones from `freeFrom` on, which negotiate v2. */
-function useBusyHost(t: TestContext, busyRetryDelaysMs: number[], freeFrom = Infinity) {
+function useBusyHost(
+  t: TestContext,
+  busyRetryDelaysMs: number[],
+  freeFrom = Infinity,
+  exitFirst = false,
+) {
   const spawned: FakeCaptureHelper[] = [];
   setScreenCaptureHooksForTests({
     captureHelperPath: () => '/fake/capture-helper',
@@ -2355,8 +2361,16 @@ function useBusyHost(t: TestContext, busyRetryDelaysMs: number[], freeFrom = Inf
       const free = spawned.push(proc) > freeFrom;
       setImmediate(() => {
         if (free) return proc.emitStderrJson({ type: 'hello', protocolVersion: 2 });
-        proc.emitStderrJson({ type: 'error', code: 'capture_busy', message: 'host capture busy' });
-        setImmediate(() => proc.finish(1));
+        const busy = { type: 'error', code: 'capture_busy', message: 'host capture busy' };
+        if (!exitFirst) {
+          proc.emitStderrJson(busy);
+          setImmediate(() => proc.finish(1));
+          return;
+        }
+        // The process is gone before its last stderr line is read.
+        proc.exitCode = 1;
+        proc.emit('exit', 1, null);
+        setImmediate(() => proc.stderr.end(`${JSON.stringify(busy)}\n`));
       });
       return proc;
     },
@@ -2386,11 +2400,20 @@ test('a start that met a briefly busy host streams once the host is free', async
   assert.equal(getMacOsCaptureOwnerStatus().helperPid, proc.pid);
 });
 
+test('capture_busy read after the helper exited is still a busy host, not an old helper', async (t) => {
+  const spawned = useBusyHost(t, [1], Infinity, true);
+  await assert.rejects(startV2Stream([]), /host capture busy/);
+  assert.equal(spawned.length, 2);
+  for (const proc of spawned) assert.ok(proc.spawnArgs.includes('2'));
+});
+
 test('stopping captures while a busy host is retried starts no further helper', async (t) => {
   const spawned = useBusyHost(t, [40]);
-  const started = assert.rejects(startV2Stream([]));
+  let settled = false;
+  const started = assert.rejects(startV2Stream([])).finally(() => (settled = true));
   await waitForProc(spawned, 0);
-  while (spawned[0]!.exitCode === null) await sleep(1);
+  while (!spawned[0]!.stderr.readableEnded) await sleep(1);
+  assert.equal(settled, false, 'the start still waits for its retry');
   stopAllCaptures();
   await started;
   await sleep(80);

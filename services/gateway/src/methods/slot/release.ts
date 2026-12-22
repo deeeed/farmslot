@@ -68,7 +68,7 @@ import {
   parkTaskScratch,
 } from '../../fleet/slot-storage-cleanup.js';
 import { deleteTempScratch, TEMP_TASK_ROOT } from '../../fleet/temp-scrub.js';
-import { waitForSlotGitIndex } from '../../host-services/parked-work.js';
+import { ParkedWorkError, waitForSlotGitIndex } from '../../host-services/parked-work.js';
 import { publicationStatusForRun } from '../../run-completion/publication-status.js';
 import {
   findActiveGateHeldRunForSlot,
@@ -511,6 +511,25 @@ export function assertReleaseRunGuards(params: SlotReleaseParams, boundOwner: st
       );
     }
   }
+}
+
+/**
+ * Why the slot may not read ready yet: the next prepare can start as soon as it does, and would
+ * meet the index lock of a Git process still running here. Null once the index is free.
+ */
+async function gitIndexBusy(
+  vars: SlotVars,
+  step: (name: string, detail: string) => void,
+): Promise<string | null> {
+  try {
+    await waitForSlotGitIndex(vars, execOnSlot);
+  } catch (error) {
+    if (error instanceof ParkedWorkError && error.code === 'PARKED_WORK_GIT_BUSY')
+      return `Git did not settle: ${error.message}`;
+    // An unreachable or broken checkout says nothing about a lock; prepare checks it again itself.
+    step('git', `Git index not checked: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  return null;
 }
 
 async function recycleApp(input: {
@@ -1260,12 +1279,6 @@ async function slotReleaseImpl(
     } else {
       await recycleApp({ vars, projectJson, projectVars, step, beforeRun: assertReleaseClaim });
     }
-    // The next prepare may start as soon as the slot reads ready.
-    try {
-      await waitForSlotGitIndex(vars, execOnSlot);
-    } catch (error) {
-      return holdAfterCleanupFailure(`Git did not settle: ${(error as Error).message}`);
-    }
   }
 
   // 5. Teardown — DELIBERATELY DOES NOTHING for resources. (The preflight
@@ -1284,6 +1297,9 @@ async function slotReleaseImpl(
     await assertReleaseClaim();
     killSlotScreenSessions(params.slotId);
   }
+
+  const indexBusy = await gitIndexBusy(vars, step);
+  if (indexBusy) return holdAfterCleanupFailure(indexBusy);
 
   // 6. Update status fields — epoch-guarded: a rival claim landing after the
   // release marker (only possible through a writer not yet on the claim
@@ -1338,11 +1354,12 @@ async function slotReleaseImpl(
     step('reprepare', 'Re-preparing slot...');
     try {
       await slotPrepare({ slotId: params.slotId }, emit, undefined, { duringRelease: true });
-      if (!(await resetSlotIf(params.slotId, epochStillOurs, true))) return abortReset();
     } catch (err) {
       step('reprepare', `Re-prepare had issues: ${(err as Error).message}`);
-      if (!(await resetSlotIf(params.slotId, epochStillOurs, true))) return abortReset();
     }
+    const stillBusy = await gitIndexBusy(vars, step);
+    if (stillBusy) return holdAfterCleanupFailure(stillBusy);
+    if (!(await resetSlotIf(params.slotId, epochStillOurs, true))) return abortReset();
   } else {
     if (!(await resetSlotIf(params.slotId, epochStillOurs))) return abortReset();
   }

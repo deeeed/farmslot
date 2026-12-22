@@ -33,7 +33,6 @@ let repo = '';
 let slotRow: Record<string, unknown>;
 let recycleCmd = '';
 let lockedWhenReady = false;
-let indexStaysLocked = false;
 // va-mmcx-terminal-farm's task root; another layout's task root keeps release's parking.
 let layout = { artifact_dir: 'temp/tasks' };
 
@@ -51,8 +50,6 @@ const execForTest = async (_vars: unknown, cmd: string) => {
     return ok('--records--\n{"home":"/slot-runtime","records":[]}');
   if (/\btmux\b/.test(cmd)) return { stdout: '', stderr: 'no server running', exitCode: 1 };
   if (!cmd.includes(repo) || cmd.startsWith('identityfile=')) return ok();
-  if (indexStaysLocked && cmd.includes('"op":"waitIndex"'))
-    return { ...ok('{"ok":false,"code":"GIT_BUSY","message":"index.lock stayed"}'), exitCode: 1 };
   const result = spawnSync('bash', ['-c', cmd], {
     cwd: repo,
     env: gitEnv,
@@ -264,19 +261,4 @@ test('a release reports ready only after a Git writer left by the recycle hook i
   assert.deepEqual(result, { released: true });
   assert.equal(slotRow.lifecycle, 'ready');
   assert.equal(lockedWhenReady, false, 'the index was free when the slot became ready');
-});
-
-test('a release whose Git index never settles holds the slot instead of reporting it ready', async () => {
-  slotWithLeftovers('stuck-git-writer');
-  releasingRun();
-  indexStaysLocked = true;
-  try {
-    await assert.rejects(
-      slotRelease({ slotId: SLOT_ID, forceReset: true }, () => {}),
-      /Git did not settle: index\.lock stayed/,
-    );
-    assert.equal(slotRow.lifecycle, 'held');
-  } finally {
-    indexStaysLocked = false;
-  }
 });

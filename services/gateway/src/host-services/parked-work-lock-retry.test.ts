@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,7 +13,12 @@ import type { execOnSlot } from '../core/exec.js';
 import { shellQuote } from '../core/tmux.js';
 import { makeVars } from '../runners/test-fixtures.js';
 
-import { executeParkedGitMutation, executeSavedGitMutation, parkGitWork } from './parked-work.js';
+import {
+  executeParkedGitMutation,
+  executeSavedGitMutation,
+  parkGitWork,
+  restoreParkedGitWork,
+} from './parked-work.js';
 import { PARKED_WORK_PROGRAM } from './parked-work-program.js';
 
 // Another Git process takes index.lock after the guard saw it free and before the guarded command
@@ -23,6 +28,8 @@ const exec: typeof execOnSlot = async (_vars, command) => {
   return { stdout: result.stdout, stderr: result.stderr, exitCode: result.status ?? 1 };
 };
 
+const identity = ['-c', 'user.name=Proof', '-c', 'user.email=proof@example.invalid'];
+
 function fixture(t: test.TestContext) {
   const root = mkdtempSync(path.join(os.tmpdir(), 'park-lock-'));
   t.after(() => rmSync(root, { force: true, recursive: true }));
@@ -30,7 +37,6 @@ function fixture(t: test.TestContext) {
   const git = (...args: string[]) =>
     execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
   execFileSync('git', ['init', '-q', '-b', 'main', repo]);
-  const identity = ['-c', 'user.name=Proof', '-c', 'user.email=proof@example.invalid'];
   writeFileSync(path.join(repo, 'tracked'), 'base\n');
   git('add', '.');
   git(...identity, 'commit', '-qm', 'base');
@@ -110,6 +116,72 @@ test('a command that changed something before it met the lock is reported, not r
   );
   assert.notEqual(result.exitCode, 0);
   assert.match(result.stderr, /index\.lock': File exists/);
+  assert.equal(attempts(), 1);
+  assert.equal(git('branch', '--show-current'), 'ticket');
+});
+
+test('a target that moved during the wait is not reset to by the retry', async (t) => {
+  const { vars, git, options, raced, attempts } = fixture(t);
+  const capture = await parkGitWork(vars, options, exec);
+  const slot = { slotId: 'proof' };
+  const { state } = await executeParkedGitMutation(vars, slot, capture, 'true', exec);
+  const target = 'refs/remotes/origin/main';
+  const before = git('rev-parse', 'HEAD');
+  // A sibling worktree's fetch moves the shared remote ref while this command waits.
+  const moved = git(...identity, 'commit-tree', '-m', 'moved', git('mktree', '--missing'));
+  const result = await executeSavedGitMutation(
+    vars,
+    { ...slot, expectedTrees: { [target]: git('rev-parse', `${target}^{tree}`) } },
+    capture,
+    state,
+    raced(
+      `[ "$(git rev-parse ${target})" = ${moved} ] || git update-ref ${target} ${moved}\ngit reset -q --hard ${target}`,
+      0.3,
+    ),
+    exec,
+  );
+  assert.notEqual(result.exitCode, 0);
+  assert.equal(attempts(), 1);
+  assert.equal(git('rev-parse', 'HEAD'), before);
+});
+
+test('restoring parked work waits out a lock another process takes between its steps', async (t) => {
+  const { vars, repo, git, lock, options } = fixture(t);
+  writeFileSync(path.join(repo, 'tracked'), 'edited\n');
+  const saved = await parkGitWork(vars, options, exec);
+  const receipt = saved.receipts[0]!;
+  // Its own `git clean` is the last step before the first index write: lock the index there.
+  const real = execFileSync('bash', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  const bin = path.join(path.dirname(repo), 'bin');
+  mkdirSync(bin);
+  writeFileSync(
+    path.join(bin, 'git'),
+    `#!/bin/bash\n${shellQuote(real)} "$@"; status=$?\ncase " $* " in *" clean -fd "*) : > ${shellQuote(lock)}; (sleep 0.3; rm -f ${shellQuote(lock)}) >/dev/null 2>&1 & ;; esac\nexit $status\n`,
+    { mode: 0o755 },
+  );
+  const racedExec: typeof execOnSlot = (target, command) =>
+    exec(target, `export PATH=${shellQuote(bin)}:"$PATH"\n${command}`);
+  const restored = await restoreParkedGitWork(vars, { slotId: 'proof' }, saved, receipt, racedExec);
+  assert.equal(git('branch', '--show-current'), restored.branch);
+  assert.equal(readFileSync(path.join(repo, 'tracked'), 'utf8'), 'edited\n');
+});
+
+test('no retry starts too close to the time limit of the slot command', async (t) => {
+  const { repo, git, options, raced, attempts, vars } = fixture(t);
+  const capture = await parkGitWork(vars, options, exec);
+  const input = {
+    ...options,
+    repo,
+    op: 'mutate',
+    budgetMs: 25_000,
+    expectedFingerprint: capture.fingerprint,
+    saved: capture.receipts,
+    command: raced('git checkout -q main', 0.1),
+  };
+  const result = spawnSync(process.execPath, ['-e', PARKED_WORK_PROGRAM, JSON.stringify(input)], {
+    encoding: 'utf8',
+  });
+  assert.match(result.stdout, /"exitCode":(?!0)/);
   assert.equal(attempts(), 1);
   assert.equal(git('branch', '--show-current'), 'ticket');
 });
