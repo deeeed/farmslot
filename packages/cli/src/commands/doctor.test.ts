@@ -19,58 +19,77 @@ import {
   runProcess,
   uiRecordingFixture,
 } from '../../test/helpers/project-doctor.js';
-import { nodeFreshnessSections } from '../onboarding/doctor-node-freshness.js';
 import { OutputContext } from '../output.js';
 
 import { registerDoctorCommand } from './doctor.js';
 
-test('doctor adds the CLI revision warning to its JSON without failing on it', async (t) => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'doctor-cli-revision-'));
+/** A gateway newer than any CLI; `nodesList: false` refuses that one call. */
+async function newerGateway(t: TestContext, nodesList = true): Promise<string> {
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
   server.on('connection', (socket) =>
     socket.on('message', (data) => {
       const { id, method } = JSON.parse(String(data)) as { id: string; method: string };
+      const refused = method === 'nodes.list' && !nodesList;
       const payload =
         method === 'nodes.list'
           ? { nodes: [], gatewayProtocolVersion: '999.0.0', gatewayRuntimeVersion: '999.0.0' }
           : method === 'gateway.doctor'
             ? { sections: [{ id: 'node-parity', label: 'Node parity', checks: [] }] }
             : {};
-      socket.send(JSON.stringify({ type: 'res', id, ok: true, payload }));
+      const answer = refused
+        ? { ok: false, error: { code: 'INTERNAL', message: 'refused' } }
+        : { ok: true, payload };
+      socket.send(JSON.stringify({ type: 'res', id, ...answer }));
     }),
   );
+  t.after(() => server.close());
   await once(server, 'listening');
-  const saved = { ...process.env };
+  return `ws://127.0.0.1:${(server.address() as AddressInfo).port}`;
+}
+
+/** The one JSON envelope `farmslot --json --url <url> doctor ...flags` writes, in an empty home. */
+async function doctorSections(t: TestContext, url: string, ...flags: string[]) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'doctor-cli-revision-'));
+  const saved = process.env;
   const exitCode = process.exitCode;
-  const url = `ws://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  Object.assign(process.env, { FARMSLOT_HOME: home });
+  // The environment names a gateway that is not there: only the flag reaches the live one.
+  process.env = { ...saved, FARMSLOT_HOME: home, FARMSLOT_URL: 'ws://127.0.0.1:1' };
   delete process.env.FARMSLOT_MINIMAL;
-  t.after(() => {
-    process.env = saved;
-    process.exitCode = exitCode;
-    server.close();
-    fs.rmSync(home, { recursive: true, force: true });
-  });
   const written: string[] = [];
-  t.mock.method(OutputContext.prototype, 'writeJson', (data: unknown) => {
+  const write = t.mock.method(OutputContext.prototype, 'writeJson', (data: unknown) => {
     written.push(JSON.stringify(data));
   });
-  const program = new Command().option('--json').option('--url <url>');
-  registerDoctorCommand(program);
-  await program.parseAsync(['--json', '--url', url, 'doctor', '--nodes'], { from: 'user' });
+  try {
+    const program = new Command().option('--json').option('--url <url>');
+    registerDoctorCommand(program);
+    await program.parseAsync(['--json', '--url', url, 'doctor', ...flags], { from: 'user' });
+  } finally {
+    write.mock.restore();
+    process.env = saved;
+    process.exitCode = exitCode;
+    fs.rmSync(home, { recursive: true, force: true });
+  }
   assert.equal(written.length, 1);
   const { data } = JSON.parse(written[0] ?? '');
-  assert.equal(data.ok, true, 'the warning does not fail the comparison of the nodes');
-  // Plain doctor reads the same section through runDoctor.
-  const plain = await nodeFreshnessSections({ FARMSLOT_HOME: home, FARMSLOT_URL: url });
-  assert.deepEqual(
-    [...data.sections, ...plain].map(({ title }) => title),
-    ['Node parity', 'Farmslot CLI', 'Farmslot CLI'],
-  );
-  for (const { checks } of [data.sections[1], plain[0]]) {
-    assert.deepEqual([checks[0].ok, checks[0].warn], [true, true]);
-    assert.match(checks[0].detail, /^the CLI is behind the gateway/);
-  }
+  const cli = data.sections.filter(({ title }: { title: string }) => title === 'Farmslot CLI');
+  assert.equal(cli.length, 1);
+  return { data, check: cli[0].checks[0] };
+}
+
+for (const flags of [['--nodes'], []]) {
+  test(`${['doctor', ...flags].join(' ')} warns about an old CLI against the selected gateway`, async (t) => {
+    const { data, check } = await doctorSections(t, await newerGateway(t), ...flags);
+    assert.deepEqual([check.ok, check.warn], [true, true]);
+    assert.match(check.detail, /^the CLI is behind the gateway/);
+    if (flags.length) assert.equal(data.ok, true, 'the warning does not fail the nodes');
+  });
+}
+
+test('doctor --nodes keeps its node report when the CLI cannot be compared', async (t) => {
+  const { data, check } = await doctorSections(t, await newerGateway(t, false), '--nodes');
+  assert.deepEqual([data.ok, data.sections[0].title], [true, 'Node parity']);
+  assert.deepEqual([check.ok, check.warn], [true, undefined]);
+  assert.match(check.detail, /^not compared/);
 });
 
 test('public doctor refuses discovered code before import', async (t) => {

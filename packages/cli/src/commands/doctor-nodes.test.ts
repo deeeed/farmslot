@@ -437,8 +437,9 @@ test('the CLI revision check warns only on evidence that this CLI is older', (t)
       { encoding: 'utf8', stdio: 'pipe' },
     ).trim();
   execFileSync('git', ['init', '-q', '-b', 'main', repo]);
+  let commits = 0;
   const commit = () => {
-    git('commit', '-q', '--allow-empty', '-m', 'test: fixture');
+    git('commit', '-q', '--allow-empty', '-m', `test: fixture ${commits++}`);
     return git('rev-parse', 'HEAD');
   };
   const [older, newer] = [commit(), commit()];
@@ -472,6 +473,11 @@ test('the CLI revision check warns only on evidence that this CLI is older', (t)
   assert.deepEqual(checks(listing(newer), snapshot(older, after)), [behind]);
   assert.deepEqual(checks(listing(newer), snapshot(newer, before)), [[false, 'CLI current']]);
   assert.deepEqual(checks(listing(older), snapshot(newer, before)), [[false, 'CLI ahead']]);
+
+  // Neither of two diverged builds is older than the other.
+  git('checkout', '-q', '--detach', older);
+  const sibling = commit();
+  assert.deepEqual(checks(listing(newer), snapshot(sibling, before)), [[false, 'CLI diverged']]);
 
   // No history here holds both commits, as on a machine without a checkout: say what is known.
   assert.deepEqual(checks(listing(newer), snapshot(older, before), root), [

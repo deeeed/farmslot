@@ -12,7 +12,10 @@ import { bold, dim, green, red, yellow } from '../colors.js';
 import { resolveContext } from '../context.js';
 import { createEmitter, isMachineMode, okEnvelope } from '../envelope.js';
 import type { DoctorSection } from '../onboarding/doctor.js';
-import { cliRevisionSection, listNodesWithin } from '../onboarding/doctor-node-freshness.js';
+import {
+  NODE_FRESHNESS_TIMEOUT_MS,
+  readCliRevisionSection,
+} from '../onboarding/doctor-node-freshness.js';
 import type { OutputContext } from '../output.js';
 import { withProgress } from '../progress.js';
 
@@ -212,9 +215,8 @@ async function renderNodeParity(
 ): Promise<void> {
   const section = await nodeParitySection(cmd, output);
   const shown = machine ? await machineView(section, machine) : section;
-  const { client } = resolveContext(cmd, { timeout: NODE_PARITY_TIMEOUT_MS });
-  const nodes = await listNodesWithin(client, NODE_PARITY_TIMEOUT_MS);
-  const sections = [...reportSections(shown), cliRevisionSection(nodes)];
+  const { client } = resolveContext(cmd, { timeout: NODE_FRESHNESS_TIMEOUT_MS });
+  const sections = [...reportSections(shown), await readCliRevisionSection(client)];
   const ok = shown.checks.every((check) => check.ok);
   if (isMachineMode(output)) {
     const envelope = okEnvelope('doctor', { ok, sections });

@@ -92,8 +92,9 @@ function cliAncestry(cliSha: string, peerSha: string, repos: readonly string[]):
       }).status;
     const older = isAncestor(cliSha, peerSha);
     if (older === 0) return 'ancestor';
-    if (older !== 1) continue;
-    return isAncestor(peerSha, cliSha) === 0 ? 'descendant' : 'diverged';
+    const newer = older === 1 ? isAncestor(peerSha, cliSha) : undefined;
+    if (newer === 0) return 'descendant';
+    if (newer === 1) return 'diverged';
   }
   return 'unknown';
 }
@@ -116,11 +117,14 @@ export function cliRevisionChecks(
   const describe = (facts: GatewayBuildFacts) =>
     `${describeBuild(facts, now) ?? 'unknown build'}, protocol ${facts.protocolVersion ?? '?'}, runtime ${facts.runtimeVersion ?? '?'}`;
   return peers.map(([peerName, peer]) => {
-    const { freshness } = classifyNodeFreshness({
+    let ancestry: BuildAncestry | undefined;
+    const compared = classifyNodeFreshness({
       node: cli,
       gateway: peer,
-      ancestry: (cliSha, peerSha) => cliAncestry(cliSha, peerSha, repos),
+      ancestry: (cliSha, peerSha) => (ancestry = cliAncestry(cliSha, peerSha, repos)),
     });
+    // A node on a diverged build should be redeployed; for the CLI it says nothing about age.
+    const freshness = ancestry === 'diverged' ? ancestry : compared.freshness;
     const installedEarlier =
       freshness === 'unknown' &&
       !cli.checkout &&
@@ -144,6 +148,19 @@ export function cliRevisionChecks(
         : `run: ${nodeDeployCommand(machine)} --cli-only`,
     };
   });
+}
+
+/** The CLI section for a doctor that reports something else too: a failed read is only a note. */
+export async function readCliRevisionSection(client: GatewayClient): Promise<DoctorSection> {
+  let result: NodesListResult;
+  try {
+    result = await listNodesWithin(client);
+  } catch {
+    // The caller's own report stands without this advisory check, which says it was not made.
+    const detail = 'not compared: the gateway did not answer nodes.list';
+    return { title: 'Farmslot CLI', checks: [{ name: 'farmslot CLI', ok: true, detail }] };
+  }
+  return cliRevisionSection(result);
 }
 
 /** Advisory: an outdated CLI warns and never fails the doctor. */

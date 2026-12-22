@@ -23,6 +23,7 @@ import { parseRecipeParamAssignments } from '@farmslot/recipe-runner/cli/support
 
 import { dim, green, red, yellow } from '../colors.js';
 import { createEmitter, errorEnvelope, isMachineMode, okEnvelope } from '../envelope.js';
+import { resolveGatewayTarget } from '../gateway-profiles.js';
 import { runDoctor } from '../onboarding/doctor.js';
 import { maybePromptGithubStar, starSupportHint } from '../onboarding/star-prompt.js';
 import { resolveWorkspace } from '../onboarding/workspace.js';
@@ -147,7 +148,13 @@ export function registerDoctorCommand(program: Command): void {
       }
       let report;
       try {
-        report = await runDoctor(resolveWorkspace());
+        // --url and --gateway select the gateway here as they do for --nodes.
+        const { url, gateway } = cmd.optsWithGlobals<{ url?: string; gateway?: string }>();
+        const env =
+          url || gateway
+            ? { ...process.env, FARMSLOT_URL: resolveGatewayTarget({ url, gateway }).url }
+            : process.env;
+        report = await runDoctor(resolveWorkspace(), { env });
       } catch (err) {
         if (isMachineMode(output)) {
           const envelope = errorEnvelope('doctor', err);
