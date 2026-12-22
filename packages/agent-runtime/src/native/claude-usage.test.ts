@@ -4,11 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 
-import {
-  deriveNativeSessionAnalytics,
-  estimateNativeSessionCostUsd,
-  type NativeSessionEvent,
-} from '@farmslot/protocol';
+import { deriveNativeSessionAnalytics, type NativeSessionEvent } from '@farmslot/protocol';
 
 import { claudeNativeAdapter } from './claude.js';
 import { ClaudeTurnUsageTracker } from './claude-usage.js';
@@ -116,39 +112,41 @@ test('a resumed process counts only what it adds to the totals it restored', () 
 });
 
 test('without a baseline answer, the first resumed turn is estimated and becomes the baseline', () => {
-  const tracker = new ClaudeTurnUsageTracker(true);
-  assert.equal(tracker.observeResumeBaseline({ request_id: 'farmslot-initialize' }), false);
-  assert.equal(tracker.observeResumeBaseline(answer(undefined, 'error')), true);
+  const rejected = () => {
+    const tracker = new ClaudeTurnUsageTracker(true);
+    assert.equal(tracker.observeResumeBaseline({ request_id: 'farmslot-initialize' }), false);
+    assert.equal(tracker.observeResumeBaseline(answer(undefined, 'error')), true);
+    return tracker;
+  };
+  // model(n) holds 16n tokens, so this turn holds 10 of the 1000 units.
+  const usage = { input_tokens: 160, output_tokens: 0 };
+  const frame = (units: number, cost: number) => ({
+    total_cost_usd: cost,
+    usage,
+    modelUsage: { [OPUS]: model(units, cost) },
+  });
+
+  const tracker = rejected();
   // A zero error frame does not make zero the baseline.
   assert.equal(tracker.observeResult({ total_cost_usd: 0, modelUsage: {} }), undefined);
-  tracker.resetTurn();
-
-  const usage = { input_tokens: 100_000, output_tokens: 10_000 };
-  tracker.observeAssistantMessage({ id: 'msg-1', model: 'claude-sonnet-5', usage });
-  const first = tracker.observeResult({
-    total_cost_usd: 100,
-    usage,
-    modelUsage: { [OPUS]: model(1000, 100) },
-  });
-  const estimate = estimateNativeSessionCostUsd('claude-sonnet-5', {
-    inputTokens: 100_000,
-    outputTokens: 10_000,
-    cacheReadTokens: 0,
-    cacheWriteTokens: 0,
-  });
-  assert.ok(estimate !== undefined && estimate < 1);
-  assert.equal(first?.costUsd, estimate);
+  const first = tracker.observeResult(frame(1000, 100));
+  near(first?.costUsd, 1);
   assert.equal(first?.costEstimated, true, 'the total is not presented as reported');
   assert.equal(first?.modelUsage, undefined);
   // An answer after a result is too late to describe the start.
   tracker.observeResumeBaseline(answer({ total_cost_usd: 0, model_usage: {} }));
-  const next = tracker.observeResult({
-    total_cost_usd: 101,
-    usage,
-    modelUsage: { [OPUS]: model(1010, 101) },
-  });
-  near(next?.costUsd, 1);
+  // The next reading covers a turn that came without one, so that turn is not estimated.
+  const silent = tracker.observeResult({ usage });
+  assert.deepEqual([silent?.costUsd, silent?.costEstimated], [undefined, undefined]);
+  const next = tracker.observeResult(frame(1020, 102));
+  near(next?.costUsd, 2);
   assert.equal(next?.costEstimated, undefined);
+
+  // A process that started from zero holds only this turn: the estimate is the exact cost.
+  near(rejected().observeResult(frame(10, 0.83))?.costUsd, 0.83);
+  // With nothing to estimate from, the total still says that it is not exact.
+  const blind = rejected().observeResult({ total_cost_usd: 100, usage });
+  assert.deepEqual([blind?.costUsd, blind?.costEstimated], [0, true]);
 });
 
 /** Claude's own accounting: totals span the process, and `--resume` restores RESTORED_USD. */

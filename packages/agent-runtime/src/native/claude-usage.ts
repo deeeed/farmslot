@@ -1,8 +1,4 @@
-import {
-  estimateNativeSessionCostUsd,
-  type NativeTurnUsage,
-  type SessionModelUsage,
-} from '@farmslot/protocol';
+import type { NativeTurnUsage, SessionModelUsage } from '@farmslot/protocol';
 
 import type { NativeEventInput } from './types.js';
 
@@ -103,6 +99,20 @@ function modelUsageDelta(
   };
 }
 
+/**
+ * Cost of a turn whose starting total is unknown: its token share of the cumulative cost. Exact
+ * when the process started from zero, since the turn then holds all of the tokens.
+ */
+function estimateTurnShare(
+  cumulativeCostUsd: number | undefined,
+  modelUsage: Record<string, SessionModelUsage> | undefined,
+  turnTokens: number,
+): number {
+  const tokens = Object.values(modelUsage ?? {}).reduce((sum, row) => sum + row.totalTokens, 0);
+  if (!cumulativeCostUsd || tokens === 0) return 0;
+  return cumulativeCostUsd * Math.min(1, turnTokens / tokens);
+}
+
 const RESUME_BASELINE_REQUEST_ID = 'farmslot-resume-usage';
 
 /**
@@ -117,7 +127,6 @@ const RESUME_BASELINE_REQUEST_ID = 'farmslot-resume-usage';
 export class ClaudeTurnUsageTracker {
   private readonly seenMessages = new Map<string, MessageTokenTotals>();
   private fallbackSequence = 0;
-  private turnModel: string | undefined;
   /** Process-lifetime totals, kept across turns. Cost stays undefined until it is known. */
   private cumulativeCostUsd: number | undefined;
   private cumulativeModelUsage: Record<string, SessionModelUsage> | undefined;
@@ -142,7 +151,7 @@ export class ClaudeTurnUsageTracker {
     const session = isRecord(answer.session) ? answer.session : {};
     const costUsd = finiteNonNegative(session.total_cost_usd);
     // An older CLI rejects the request. The first result then becomes the baseline, and the
-    // cost of that turn is estimated from its own tokens.
+    // cost of that turn is estimated from its share of the tokens.
     if (response.subtype !== 'success' || costUsd === undefined) return true;
     this.cumulativeCostUsd ??= costUsd;
     this.cumulativeModelUsage ??= parseClaudeModelUsage(session.model_usage) ?? {};
@@ -179,11 +188,6 @@ export class ClaudeTurnUsageTracker {
   observeAssistantMessage(
     assistant: JsonRecord,
   ): { usage: NativeTurnUsage; model?: string } | null {
-    const model =
-      typeof assistant.model === 'string' && assistant.model.trim().length > 0
-        ? assistant.model.trim()
-        : undefined;
-    if (model) this.turnModel = model;
     const totals = parseAnthropicUsage(assistant.usage);
     if (!totals) return null;
     const messageId =
@@ -209,6 +213,10 @@ export class ClaudeTurnUsageTracker {
     if (deltaInput === 0 && deltaOutput === 0 && deltaCacheRead === 0 && deltaCacheWrite === 0) {
       return null;
     }
+    const model =
+      typeof assistant.model === 'string' && assistant.model.trim().length > 0
+        ? assistant.model.trim()
+        : undefined;
     const usage: NativeTurnUsage = {
       ...(deltaInput > 0 ? { inputTokens: deltaInput } : {}),
       ...(deltaOutput > 0 ? { outputTokens: deltaOutput } : {}),
@@ -231,22 +239,20 @@ export class ClaudeTurnUsageTracker {
 
   /** Extract this turn's usage and provider-reported USD cost from a Claude `result` frame. */
   observeResult(result: JsonRecord): NativeTurnUsage | undefined {
-    const costUsd = this.takeCostDelta(finiteNonNegative(result.total_cost_usd ?? result.cost_usd));
+    const cumulativeCostUsd = finiteNonNegative(result.total_cost_usd ?? result.cost_usd);
+    const cumulativeModelUsage = parseClaudeModelUsage(result.modelUsage);
+    const startUnknown = this.cumulativeCostUsd === undefined;
     const totals = parseAnthropicUsage(result.usage);
-    const modelUsage = this.takeModelUsageDelta(parseClaudeModelUsage(result.modelUsage));
+    const costUsd = this.takeCostDelta(cumulativeCostUsd);
+    const modelUsage = this.takeModelUsageDelta(cumulativeModelUsage);
     if (costUsd === undefined && !totals && !modelUsage) return undefined;
-    const estimatedCostUsd =
-      costUsd === undefined && totals
-        ? estimateNativeSessionCostUsd(this.turnModel, {
-            inputTokens: totals.input,
-            outputTokens: totals.output,
-            cacheReadTokens: totals.cacheRead,
-            cacheWriteTokens: totals.cacheWrite,
-          })
-        : undefined;
     const totalTokens = totals
       ? totals.input + totals.output + totals.cacheRead + totals.cacheWrite
       : undefined;
+    const estimatedCostUsd =
+      startUnknown && totalTokens
+        ? estimateTurnShare(cumulativeCostUsd, cumulativeModelUsage, totalTokens)
+        : undefined;
     return {
       ...(totals && totalTokens !== undefined && totalTokens > 0
         ? {
