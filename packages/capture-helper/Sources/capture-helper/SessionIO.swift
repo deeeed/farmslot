@@ -59,6 +59,8 @@ final class SessionIO: @unchecked Sendable {
     let executablePath: String
     let isBrokerSession: Bool
     let brokerInfo: BrokerRuntimeInfo?
+    /// Replaces the line buffer below for `serve`, which bounds and answers each line itself.
+    let serveInput: ServeInput?
 
     private let stdoutHandler: (Data) -> Void
     private let stderrHandler: (Data) -> Void
@@ -97,6 +99,7 @@ final class SessionIO: @unchecked Sendable {
         self.executablePath = executablePath
         self.isBrokerSession = isBrokerSession
         self.brokerInfo = brokerInfo
+        self.serveInput = config.command == .serve ? ServeInput() : nil
         self.stdoutHandler = stdoutHandler
         self.stderrHandler = stderrHandler
     }
@@ -318,6 +321,10 @@ final class SessionIO: @unchecked Sendable {
 
     func feedStdinData(_ data: Data) {
         guard !data.isEmpty else { return }
+        if let serveInput {
+            serveInput.feed(data)
+            return
+        }
         var toResume: [(CheckedContinuation<String?, Never>, String?)] = []
         var overflowed = false
 
@@ -373,6 +380,10 @@ final class SessionIO: @unchecked Sendable {
     }
 
     func finishStdin() {
+        if let serveInput {
+            serveInput.finish()
+            return
+        }
         var toResume: [(CheckedContinuation<String?, Never>, String?)] = []
         stdinLock.lock()
         if !stdinEOF {

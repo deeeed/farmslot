@@ -86,6 +86,8 @@ struct BrokerHello: Codable {
     let activeSessionCount: Int?
     /// Framed stream protocol versions the broker can run; nil for brokers older than v2 support.
     let streamProtocolVersions: [Int]?
+    /// `BuildInfo.capabilities` of the running broker; nil for brokers older than `serve_ndjson_v1`.
+    let capabilities: [String]?
 
     init(
         protocolVersion: Int,
@@ -93,8 +95,10 @@ struct BrokerHello: Codable {
         brokerPid: Int32,
         brokerStartedAtUnixSeconds: Int64? = nil,
         activeSessionCount: Int? = nil,
-        streamProtocolVersions: [Int]? = nil
+        streamProtocolVersions: [Int]? = nil,
+        capabilities: [String]? = nil
     ) {
+        self.capabilities = capabilities
         self.streamProtocolVersions = streamProtocolVersions
         self.protocolVersion = protocolVersion
         self.brokerVersion = brokerVersion

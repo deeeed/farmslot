@@ -363,7 +363,8 @@ final class BrokerServer: @unchecked Sendable {
             brokerPid: getpid(),
             brokerStartedAtUnixSeconds: brokerSnapshot.0 > 0 ? brokerSnapshot.0 : nil,
             activeSessionCount: brokerSnapshot.1,
-            streamProtocolVersions: StreamProtocol.supportedVersions
+            streamProtocolVersions: StreamProtocol.supportedVersions,
+            capabilities: BuildInfo.capabilities
         )
         guard let helloData = try? JSONEncoder().encode(hello),
               connection.sendImmediate(type: .hello, payload: helloData) else {
@@ -492,10 +493,13 @@ final class BrokerServer: @unchecked Sendable {
             }
         }
 
+        let maxInboundBytes = request.config.command == .serve
+            ? ServeProtocol.maxInboundFrameBytes
+            : BrokerConfig.maxServerInboundFrameBytes
         // Read client stdin/signal frames until EOF, error, or session completion.
         while true {
             do {
-                let frame = try BrokerWire.readFrame(fd: fd, maxPayloadBytes: BrokerConfig.maxServerInboundFrameBytes)
+                let frame = try BrokerWire.readFrame(fd: fd, maxPayloadBytes: maxInboundBytes)
                 switch frame.type {
                 case .stdin:
                     session.feedStdinData(frame.payload)

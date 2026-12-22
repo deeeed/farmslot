@@ -10,6 +10,7 @@ enum CommandMode: String, Codable, Equatable {
     case permissions
     case version
     case daemon
+    case serve
 }
 
 struct Config: Codable {
@@ -88,6 +89,8 @@ func parseArgs(_ args: [String] = CommandLine.arguments) -> Config {
             cfg.command = .version; sawCommand = true; i += 1
         case "daemon":
             cfg.command = .daemon; sawCommand = true; i += 1
+        case "serve":
+            return parseServeArgs(args.dropFirst(2))
         case "help":
             exitUsage()
         default:
@@ -213,6 +216,26 @@ func parseArgs(_ args: [String] = CommandLine.arguments) -> Config {
     return cfg
 }
 
+private func parseServeArgs(_ args: ArraySlice<String>) -> Config {
+    var config = Config()
+    config.command = .serve
+    var rest = args
+    while let argument = rest.popFirst() {
+        switch argument {
+        case "--socket":
+            guard let path = rest.popFirst(), !path.isEmpty else {
+                exitInvalidArguments(code: "invalid_arguments", message: "--socket requires a path")
+            }
+            config.socketPath = path
+        case "--help", "-h":
+            exitUsage()
+        default:
+            exitInvalidArguments(code: "invalid_arguments", message: "serve does not accept \(argument); targets are sent as requests")
+        }
+    }
+    return config
+}
+
 /// Rejects arguments with a machine-readable stderr error (non-zero exit, unlike `help`).
 func exitInvalidArguments(code: String, message: String) -> Never {
     logErrorMessage(code: code, message: message)
@@ -237,6 +260,7 @@ func exitUsage() -> Never {
       capture-helper doctor [--json] [--request-permission] [--open-permissions]   (human output by default)
       capture-helper permissions [--status-only | --open-permissions] [--request-permission]
       capture-helper daemon [--socket PATH] [--idle-timeout SECONDS]
+      capture-helper serve [--socket PATH]
       capture-helper version
 
     Legacy usage remains supported:
@@ -294,6 +318,11 @@ func exitUsage() -> Never {
       {"cmd":"reconfigure"|"idr"|"remove","index":..,"generation":..}
       {"cmd":"quit"}
 
+    Serve stdin (one JSON object per line, see docs/protocol.md):
+      {"id":1,"op":"list","params":{"onScreen":true}}
+      {"id":2,"op":"resolve","params":{"windowId":123}}
+      {"id":3,"op":"snapshot","params":{"windowId":123,"output":"/abs/shot.png"}}
+
     Framed record stdin commands:
       snapshot <path>          Write a PNG from the active recording stream
       stop                     Finalize the MP4 and exit
@@ -306,7 +335,7 @@ func supportsHumanOutput(_ command: CommandMode) -> Bool {
     switch command {
     case .list, .doctor, .permissions, .version:
         return true
-    case .capture, .record, .resolve, .snapshot, .daemon:
+    case .capture, .record, .resolve, .snapshot, .daemon, .serve:
         return false
     }
 }

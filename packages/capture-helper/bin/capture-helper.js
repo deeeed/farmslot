@@ -29,6 +29,7 @@ const primaryCommand = childArgs.find((a) => !a.startsWith('-')) || null;
 // from installing on Windows), rather than falling through to the macOS binary path.
 const NODE_BACKEND_PLATFORMS = new Set(['linux', 'win32']);
 if (NODE_BACKEND_PLATFORMS.has(process.platform)) {
+  if (childArgs[0] === 'serve') refuseServe();
   const backend = join(__dirname, 'backend.js');
   dispatch(process.execPath, [backend, ...childArgs]);
 } else {
@@ -41,6 +42,18 @@ if (NODE_BACKEND_PLATFORMS.has(process.platform)) {
   }
 
   dispatch(resolution.path, childArgs);
+}
+
+// `serve` needs the macOS broker. Its readers parse stdout, so the refusal goes there as the
+// protocol's fatal line, and to stderr in the usual error shape.
+function refuseServe() {
+  const error = {
+    code: 'unsupported_capability',
+    message: `serve (serve_ndjson_v1) is not supported on ${process.platform}`,
+  };
+  process.stdout.write(`${JSON.stringify({ type: 'fatal', ok: false, error })}\n`);
+  process.stderr.write(`${JSON.stringify({ type: 'error', ...error })}\n`);
+  process.exit(1);
 }
 
 function dispatch(executable, executableArgs) {

@@ -36,17 +36,9 @@ func runBrokerClient(_ config: Config) -> Never {
         ))
     }
 
-    let request = BrokerSessionRequest(
-        protocolVersion: BrokerConfig.protocolVersion,
-        clientVersion: BuildInfo.version,
-        config: config,
-        cwd: FileManager.default.currentDirectoryPath,
-        executablePath: currentExecutablePath(),
-        environment: BrokerConfig.forwardedEnvironment(from: environment)
-    )
     let requestData: Data
     do {
-        requestData = try JSONEncoder().encode(request)
+        requestData = try encodeBrokerSessionRequest(config, environment: environment)
     } catch {
         Darwin.close(fd)
         logError(CaptureError.setupFailed("failed to encode broker request: \(error)"))
@@ -153,7 +145,18 @@ func runBrokerClient(_ config: Config) -> Never {
     }
 }
 
-private enum BrokerConnectOutcome {
+func encodeBrokerSessionRequest(_ config: Config, environment: [String: String]) throws -> Data {
+    try JSONEncoder().encode(BrokerSessionRequest(
+        protocolVersion: BrokerConfig.protocolVersion,
+        clientVersion: BuildInfo.version,
+        config: config,
+        cwd: FileManager.default.currentDirectoryPath,
+        executablePath: currentExecutablePath(),
+        environment: BrokerConfig.forwardedEnvironment(from: environment)
+    ))
+}
+
+enum BrokerConnectOutcome {
     case connected(Int32, BrokerHello)
     case legacyLockBusy
     case failed(Error)
@@ -165,7 +168,7 @@ private enum HandshakeAttempt {
     case unavailable
 }
 
-private func connectOrSpawnBroker(
+func connectOrSpawnBroker(
     socketPath: String,
     environment: [String: String]
 ) -> BrokerConnectOutcome {

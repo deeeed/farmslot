@@ -119,6 +119,9 @@ capture-helper -l
 capture-helper version
 capture-helper --version
 
+# Answer list/resolve/snapshot requests over one connection (macOS, see docs/protocol.md)
+echo '{"id":1,"op":"list","params":{"onScreen":true}}' | capture-helper serve
+
 # Environment readiness and permissions diagnostics (human-readable by default)
 capture-helper doctor
 capture-helper doctor --json
