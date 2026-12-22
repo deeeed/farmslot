@@ -64,6 +64,16 @@ const git = (cwd, ...args) =>
 
 const chat = (session) => `#native?sessionId=${session.id}&executionNodeId=local`;
 
+async function pressEscape(page) {
+  for (const type of ['keyDown', 'keyUp'])
+    await page.session.call('Input.dispatchKeyEvent', {
+      type,
+      key: 'Escape',
+      code: 'Escape',
+      windowsVirtualKeyCode: 27,
+    });
+}
+
 /** A second unit, with named steps, followed in the open chat's header. */
 async function proveChecklist({ page, drive, farmslot, lane }) {
   let unit;
@@ -83,6 +93,14 @@ async function proveChecklist({ page, drive, farmslot, lane }) {
   };
   await open({ page }, chat(lane));
   await page.evaluate('window.__sameDocument=true');
+  await follow(
+    'earlier unit',
+    ['in_progress:Look around'],
+    [...['init', '--title', 'Find the cause', '--step', 'Look around']],
+  );
+  await drive.click(STRIP_TEXT);
+  await drive.reach((s) => s.checklist?.open, 'the earlier list opens');
+  unit = undefined;
   const first = await follow(
     'named steps',
     ['in_progress:Reproduce it', 'pending:Write the fix', 'pending:Run the tests'],
@@ -91,7 +109,7 @@ async function proveChecklist({ page, drive, farmslot, lane }) {
       ...['--step', 'Write the fix', '--step', 'Run the tests'],
     ],
   );
-  assert.equal(first.open, false, 'closed until asked for');
+  assert.equal(first.open, false, 'another unit starts with a closed list');
   await drive.click(STRIP_TEXT);
   await drive.reach((s) => s.checklist?.open && s.checklist.expanded === 'true', 'checklist opens');
   await drive.shot('checklist-open');
@@ -113,13 +131,7 @@ async function proveChecklist({ page, drive, farmslot, lane }) {
     ['step', '--step', '3', '--status', 'skipped'],
   );
   assert.equal(live.at(-1).counts, '2/3', 'skipped work is finished, failed work is not');
-  for (const type of ['keyDown', 'keyUp'])
-    await page.session.call('Input.dispatchKeyEvent', {
-      type,
-      key: 'Escape',
-      code: 'Escape',
-      windowsVirtualKeyCode: 27,
-    });
+  await pressEscape(page);
   await drive.reach((s) => s.checklist?.open === false, 'Escape closes the checklist');
   assert.equal(await page.evaluate('window.__sameDocument'), true, 'never reloaded');
   await resize(page, 375, 812, true);
@@ -295,6 +307,18 @@ async function prove({ call, create, page, drive }) {
   assert.equal(option('Plain parent').width, null);
 
   log('switcher', option('Child lane').text);
+
+  // Here one view serves every chat, so only the launch itself can have cleared the choice.
+  await pressEscape(page);
+  await drive.reach((s) => s.toggle === false, 'New session: option is off');
+  await drive.click("id('native-observable-work')");
+  await drive.reach((s) => s.toggle === true, 'New session: option is on');
+  await drive.type("id('native-prompt')", 'hello');
+  await drive.click("id('native-create')");
+  await drive.reach((s) => s.toggle === null, 'New session: started');
+  await drive.click("id('native-new')");
+  await drive.reach((s) => s.toggle === false, 'the next New session starts with the option off');
+  log('new session', 'the option is forgotten after a launch');
   return { live };
 }
 

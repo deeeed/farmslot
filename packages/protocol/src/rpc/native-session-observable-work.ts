@@ -101,6 +101,16 @@ function namedSteps(value: unknown): NativeSessionObservableWorkStep[] | undefin
   return [...steps.values()];
 }
 
+/** Named steps carry the counts, so a summary whose counts say something else is not trusted. */
+function countsMatch(
+  steps: readonly NativeSessionObservableWorkStep[],
+  { done, total, currentStep }: NativeSessionObservableWork,
+): boolean {
+  const finished = steps.filter(({ status }) => status === 'done' || status === 'skipped');
+  const active = steps.find(({ status }) => status === 'in_progress');
+  return total === steps.length && done === finished.length && currentStep === active?.title;
+}
+
 /**
  * A host-reported summary, rebuilt from its known fields only. Any malformed or oversized field
  * makes the whole summary absent, so a client never renders a half-trusted one.
@@ -128,7 +138,7 @@ export function normalizeNativeSessionObservableWork(
   }
   if (input.steps !== undefined) {
     const steps = namedSteps(input.steps);
-    if (!steps || steps.length !== total) return undefined;
+    if (!steps || !countsMatch(steps, work)) return undefined;
     work.steps = steps;
   }
   if (ask !== undefined) {

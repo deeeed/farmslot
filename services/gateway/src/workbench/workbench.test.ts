@@ -1122,8 +1122,18 @@ test('A5.5 bounds: row serialization <= 2kB p99 / 4kB hard cap and 500 sessions 
         id: 'a'.repeat(32),
         title: 't'.repeat(120),
         state: 'blocked',
-        done: 9_999,
-        total: 10_000,
+        // The longest counts, and every other chat the most named steps instead.
+        ...(i % 2
+          ? { done: 9_999, total: 10_000 }
+          : {
+              done: 0,
+              total: 20,
+              steps: Array.from({ length: 20 }, (_, step) => ({
+                id: `s${step}`,
+                title: step ? '漢'.repeat(120) : 'c'.repeat(120),
+                status: step ? ('pending' as const) : ('in_progress' as const),
+              })),
+            }),
         currentStep: 'c'.repeat(120),
         ask: { text: 'a'.repeat(160) },
         verifiedPass: false,
@@ -1246,7 +1256,8 @@ test('A5.5 bounds: row serialization <= 2kB p99 / 4kB hard cap and 500 sessions 
       assert.equal(chat?.attention.direct?.action?.kind, 'native-request');
       assert.equal(chat?.tmuxLinkCount, 20);
       assert.equal(chat?.layers.task?.totalSteps, 240);
-      assert.equal(chat?.layers.observableWork?.total, 10_000);
+      assert.equal(chat?.layers.observableWork?.total, 20);
+      assert.equal('steps' in (chat?.layers.observableWork ?? {}), false);
       assert.equal(recordOf('run:bench-run-0')?.attention.direct?.action?.kind, 'quarantine');
       payloadBytes = Buffer.byteLength(JSON.stringify(result), 'utf8');
       const sizes = snapshot.items

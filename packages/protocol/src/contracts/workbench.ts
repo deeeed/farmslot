@@ -151,8 +151,8 @@ export interface WorkbenchRecordLayers {
     acTotal?: number;
     observedAt: string;
   };
-  /** The live chat's Observable Work unit. */
-  observableWork?: NativeSessionObservableWork;
+  /** The live chat's Observable Work unit. Its named steps come with the session itself. */
+  observableWork?: Omit<NativeSessionObservableWork, 'steps'>;
   run?: {
     runId: string;
     status: RunStatus;

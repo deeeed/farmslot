@@ -54,7 +54,7 @@ All optional fields are neutral. None names a vendor, a product, a hosting servi
 
 - Each step has an `id` (`^[a-z][a-z0-9_-]{0,31}$`, distinct within the unit), a `title` of 1 to 120 code points and a `status`: `pending`, `in_progress`, `done`, `skipped` or `failed`.
 - With `steps`, `plan` is required and is derived, never set by hand: `total` is the number of steps, `done` counts those `done` or `skipped`, and `current` is the title of the first one `in_progress`, absent when there is none. A snapshot whose `plan` says anything else is invalid.
-- A writer refuses a change that names `plan` while the unit has `steps`. It MAY replace `steps` as a whole, or remove them and keep the plan.
+- A writer refuses a change that names `plan` while the unit has `steps`, unless the same change removes them. It MAY replace `steps` as a whole. Removing them keeps the last derived `plan`, or takes the one given with it.
 - Work with more than 20 steps uses `plan` alone.
 - The end of a unit does not settle its steps. A `failed` unit may show the step it stopped in.
 - Only the owner writes `steps`, like every other field. An observer MUST NOT infer a step's status (§7).

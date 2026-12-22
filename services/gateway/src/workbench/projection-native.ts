@@ -185,7 +185,10 @@ function taskLayer({
   return progress;
 }
 
-/** A row draws one line of the unit; its texts are cut to keep the row inside its byte bound. */
+/**
+ * A row draws one line of the unit; its texts are cut, and its named steps left to the open chat,
+ * to keep the row inside its byte bound.
+ */
 const WORK_ROW_TEXT_MAX = 72;
 
 function observableWorkLayer(
@@ -193,9 +196,10 @@ function observableWorkLayer(
 ): WorkbenchRecord['layers']['observableWork'] {
   const work = normalizeNativeSessionObservableWork(live?.observableWork);
   if (!work) return undefined;
-  const { title, currentStep, ask } = work;
+  const { steps: _steps, ...line } = work;
+  const { title, currentStep, ask } = line;
   return {
-    ...work,
+    ...line,
     title: clampWorkbenchText(title, WORK_ROW_TEXT_MAX),
     ...(currentStep ? { currentStep: clampWorkbenchText(currentStep, WORK_ROW_TEXT_MAX) } : {}),
     ...(ask ? { ask: { text: clampWorkbenchText(ask.text, WORK_ROW_TEXT_MAX) } } : {}),

@@ -29,9 +29,17 @@ export const ObservableWorkChecklist = memo(function ObservableWorkChecklist({
 }: {
   work: NativeSessionObservableWork;
 }) {
+  // Keyed: another unit, or the same one without its steps, never inherits an open list.
+  return work.steps ? (
+    <NamedSteps key={work.id} work={work} />
+  ) : (
+    <ObservableWorkStrip work={work} />
+  );
+});
+
+function NamedSteps({ work }: { work: NativeSessionObservableWork }) {
   const [open, setOpen] = useState(false);
   const { steps, counts, stateLabel, accessibleLabel } = nativeSessionObservableWorkView(work);
-  if (!steps) return <ObservableWorkStrip work={work} />;
   return (
     <>
       <Pressable
@@ -61,7 +69,7 @@ export const ObservableWorkChecklist = memo(function ObservableWorkChecklist({
           }
         >
           <BottomSheetScrollView contentContainerStyle={styles.list}>
-            {steps.map(({ id, title, status, mark, statusLabel }) => (
+            {steps?.map(({ id, title, status, mark, statusLabel }) => (
               <View
                 key={id}
                 testID={`companion-observable-work-step-${id}`}
@@ -81,7 +89,7 @@ export const ObservableWorkChecklist = memo(function ObservableWorkChecklist({
       ) : null}
     </>
   );
-});
+}
 
 const styles = StyleSheet.create({
   body: { paddingHorizontal: spacing.xl, paddingTop: spacing.md },

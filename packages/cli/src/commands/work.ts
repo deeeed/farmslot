@@ -36,7 +36,13 @@ import {
   type WorkCallContext,
 } from './work-output.js';
 import { registerProveAndWait } from './work-prove.js';
-import { newSteps, type StepOptions, stepsAfter, WITHOUT_PLAN_FLAGS } from './work-steps.js';
+import {
+  assertStepCount,
+  newSteps,
+  refusePlanFlags,
+  type StepOptions,
+  stepsAfter,
+} from './work-steps.js';
 import { registerChecks } from './work-verify.js';
 
 // `farmslot work`: the reference interface of docs/specs/observable-work-v1.md §9.
@@ -110,6 +116,10 @@ function registerOwnerVerbs(work: Command): void {
         await runWorkCommand(cmd, context, () => {
           const target = store(options, context);
           const { root: _root, lockTimeout: _timeout, producer, parent, step, ...fields } = options;
+          if (step) {
+            refusePlanFlags(fields);
+            assertStepCount(step);
+          }
           const input = readStdinFields({ ...fields }, { '--title': '"<title>"' });
           const report: JsonObject = {
             state: 'running',
@@ -167,11 +177,7 @@ async function edit(
     const planned = [fields.done, fields.total, fields.current].some(
       (value) => value !== undefined,
     );
-    if (named && planned)
-      throw usage(
-        '--step reports the plan by itself; leave out --done, --total and --current',
-        WITHOUT_PLAN_FLAGS,
-      );
+    if (named) refusePlanFlags(fields);
     if (!stdin && !planned && !named) {
       const { plan, steps } = readWorkUnit(target.root, unit).snapshot;
       if (steps)

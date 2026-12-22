@@ -1,4 +1,4 @@
-import { css, html, LitElement, nothing, unsafeCSS } from 'lit';
+import { css, html, LitElement, nothing, type PropertyValues, unsafeCSS } from 'lit';
 import { customElement, property } from 'lit/decorators.js';
 
 import {
@@ -119,6 +119,13 @@ export class ObservableWorkChecklist extends LitElement {
   `;
 
   private expanded = false;
+
+  /** Another unit, or this one without its steps, closes the list. */
+  protected override willUpdate(changed: PropertyValues<this>) {
+    const last = changed.get('work');
+    if (last && (last.id !== this.work?.id || !this.work.steps))
+      this.renderRoot.querySelector<HTMLElement>('#steps')?.hidePopover();
+  }
 
   private toggled(event: ToggleEvent) {
     this.expanded = event.newState === 'open';

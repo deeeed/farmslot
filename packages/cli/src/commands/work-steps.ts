@@ -1,4 +1,5 @@
 import {
+  invalid,
   isWorkStepStatus,
   type JsonObject,
   MAX_WORK_STEPS,
@@ -7,7 +8,7 @@ import {
   type WorkSnapshot,
 } from '@farmslot/agent-runtime/observable-work';
 
-import { type FlagFix, usage, wholeNumber } from './work-input.js';
+import { type FlagFix, usage, wholeNumber, type WorkFieldOptions } from './work-input.js';
 
 // The named steps of a plan, as `farmslot work init --step` and `step --step` report them.
 
@@ -17,8 +18,20 @@ export interface StepOptions {
   next?: string;
 }
 
-/** Named steps carry the plan, so the flags that count it are dropped from a corrected call. */
-export const WITHOUT_PLAN_FLAGS: FlagFix = { '--done': '', '--total': '', '--current': '' };
+/** Named steps carry the plan, so a call that also counts it is refused, and corrected without. */
+export function refusePlanFlags({ done, total, current }: WorkFieldOptions): void {
+  if ([done, total, current].every((value) => value === undefined)) return;
+  const fix: FlagFix = { '--done': '', '--total': '', '--current': '' };
+  throw usage('--step reports the plan by itself; leave out --done, --total and --current', fix);
+}
+
+export function assertStepCount(titles: readonly string[]): void {
+  if (titles.length > MAX_WORK_STEPS)
+    throw usage(`at most ${MAX_WORK_STEPS} steps can be named, got ${titles.length}; count them`, {
+      '--step': '',
+      '--total': String(titles.length),
+    });
+}
 
 /** The checklist of a new unit. Running work has begun, so its first step is in progress. */
 export function newSteps(
@@ -26,14 +39,7 @@ export function newSteps(
   { state, plan, steps }: JsonObject,
 ): JsonObject {
   if (plan !== undefined || steps !== undefined)
-    throw usage(
-      '--step names the whole plan; leave out --done, --total, --current and other steps',
-      WITHOUT_PLAN_FLAGS,
-    );
-  if (titles.length > MAX_WORK_STEPS)
-    throw usage(
-      `at most ${MAX_WORK_STEPS} steps can be named, got ${titles.length}; count more with --total`,
-    );
+    throw invalid('--step names the whole plan; leave plan and steps out of the JSON fields');
   return {
     steps: titles.map((title, index) => ({
       id: `s${index + 1}`,

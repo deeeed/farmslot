@@ -15,26 +15,38 @@ interface PrimitiveProps {
   children?: ReactNode;
   testID?: string;
   onPress?: () => void;
+  onChangeText?: (text: string) => void;
+  onValueChange?: (value: boolean) => void;
 }
 
 // Platform stub: react-native primitives render as plain elements so the markup can be read.
 const primitive = (tag: string) => (props: PrimitiveProps) =>
   React.createElement(tag, { 'data-testid': props.testID }, props.children);
-let press: (() => void) | undefined;
+// The latest props of each named control, so a test can act on it as a person would.
+const controls = new Map<string | undefined, PrimitiveProps>();
+const control = (tag: string) => (props: PrimitiveProps) => {
+  controls.set(props.testID, props);
+  return primitive(tag)(props);
+};
+const press = (testID: string) => act(() => controls.get(testID)?.onPress?.());
 mock.module('react-native', {
   namedExports: {
-    Pressable: (props: PrimitiveProps) => {
-      if (props.testID === 'companion-observable-work-toggle') press = props.onPress;
-      return primitive('button')(props);
-    },
+    Pressable: control('button'),
     StyleSheet: { create: (styles: unknown) => styles },
+    Switch: control('i'),
     Text: primitive('span'),
+    TextInput: control('i'),
     View: primitive('div'),
   },
 });
 mock.module('../../../components/BottomSheet', {
   namedExports: bottomSheetStub(primitive('section')),
 });
+
+mock.module('../../review-dispatch/ReviewDispatchPicker', {
+  namedExports: { ReviewDispatchPicker: primitive('i') },
+});
+mock.module('./NativeProfilePicker', { namedExports: { NativeProfilePicker: primitive('i') } });
 
 const work: NativeSessionObservableWork = {
   id: 'f'.repeat(32),
@@ -76,10 +88,18 @@ test('a press opens the list, which then follows the unit', async (t) => {
   const text = () => dom.container.textContent ?? '';
   show({ ...work, steps });
   assert.doesNotMatch(text(), /PlanDone/);
-  act(() => press?.());
+  press('companion-observable-work-toggle');
   assert.match(text(), /✓PlanDone●Write testsIn progress/);
   show({ ...work, done: 2, steps: steps.map((step) => ({ ...step, status: 'done' as const })) });
   assert.match(text(), /✓PlanDone✓Write testsDone/);
+  // Neither this unit's steps coming back nor another unit finds the list open.
+  show(work);
+  show({ ...work, steps });
+  assert.doesNotMatch(text(), /PlanDone/);
+  press('companion-observable-work-toggle');
+  assert.match(text(), /PlanDone/);
+  show({ ...work, id: 'e'.repeat(32), steps });
+  assert.doesNotMatch(text(), /PlanDone/);
 });
 
 test('New Chat asks for Observable Work only when it is switched on', () => {
@@ -100,4 +120,72 @@ test('New Chat asks for Observable Work only when it is switched on', () => {
     runner: 'codex',
     mode: 'default',
   });
+});
+
+test('the New Chat switch reaches the start request', async (t) => {
+  const { NativeSessionSetup } = await import('./NativeSessionSetup');
+  const dom = installMinimalDom();
+  const root = createRoot(dom.container);
+  t.after(() => {
+    act(() => root.unmount());
+    dom.restore();
+  });
+  const created: unknown[][] = [];
+  const nothing = () => undefined;
+  act(() =>
+    root.render(
+      React.createElement(NativeSessionSetup, {
+        viewModel: {
+          catalog: undefined,
+          choices: [],
+          contextKey: '',
+          customCwd: '',
+          custom: false,
+          executionPicker: undefined,
+          contextIndex: -1,
+          contextUnavailable: false,
+          runner: 'codex',
+          model: '',
+          mode: 'default',
+          loading: false,
+          profiles: {
+            visible: false,
+            profiles: [],
+            selected: undefined,
+            status: undefined,
+            readIssue: undefined,
+            error: '',
+            reason: undefined,
+            loading: false,
+            ready: true,
+          },
+          creating: false,
+          controlsDisabled: false,
+          catalogError: '',
+          error: '',
+          canCreate: true,
+        },
+        actions: {
+          profiles: { choose: nothing, refresh: nothing, validate: async () => undefined },
+          selectChoice: nothing,
+          selectCustomCwd: nothing,
+          selectEffort: nothing,
+          selectContext: nothing,
+          selectRunner: nothing,
+          selectModel: nothing,
+          selectMode: nothing,
+          refresh: nothing,
+        },
+        onCreate: (...args) => created.push(args),
+      }),
+    ),
+  );
+  act(() => controls.get('companion-native-prompt')?.onChangeText?.('hi'));
+  press('companion-native-create');
+  act(() => controls.get('companion-native-observable-work')?.onValueChange?.(true));
+  press('companion-native-create');
+  assert.deepEqual(created, [
+    ['hi', false],
+    ['hi', true],
+  ]);
 });
