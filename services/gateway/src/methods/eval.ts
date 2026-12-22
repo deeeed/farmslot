@@ -71,6 +71,7 @@ import {
 import { evalSuiteCapUsage, setEvalSuiteCap } from '../evals/suite-cap-store.js';
 import {
   admitBlindTrial,
+  assertRetainedTrialDebrief,
   assertRetainedTrialIsolation,
   assertTrialIsolationRequest,
   boundTrialStart,
@@ -614,6 +615,7 @@ async function retainedTrialStart(input: {
       `Reviewer override conflicts with retained trial ${trialId}; start a new trial to change its reviewer.`,
     );
   await assertRetainedTrialIsolation(existingTrial, params.isolation);
+  await assertRetainedTrialDebrief(existingTrial, params.postFreezeDebrief);
   return existingTrialStartResult({ ...input, existingTrial });
 }
 
@@ -914,6 +916,7 @@ async function startTrial(
   const evalEngineState = {
     evalExperiment: {
       ...reviewOverride,
+      ...(params.postFreezeDebrief ? { postFreezeDebrief: true as const } : {}),
       ...(params.candidateTemplatePath && templateResolution.executionTemplate
         ? {
             candidateTemplate: {

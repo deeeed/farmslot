@@ -44,6 +44,7 @@ const EVAL_TRIAL_START_PARAMS: Record<keyof EvalTrialStartParams, true> = {
   suiteId: true,
   isolation: true,
   nativeCoverage: true,
+  postFreezeDebrief: true,
 };
 
 export function assertEvalTrialStartParams(params: EvalTrialStartParams): void {
@@ -89,9 +90,15 @@ export function assertEvalTrialStartParams(params: EvalTrialStartParams): void {
   if (params.nativeProfile !== undefined && !isNativeProfileReference(params.nativeProfile))
     throw new Error('Invalid native profile reference');
   assertNativeCoverageRequest(params.nativeCoverage, EVAL_TRIAL_START_VALIDATION_PREFIX);
+  assertPostFreezeDebrief(params.postFreezeDebrief);
   trialPrepareProfile(params);
   trialDomain(params);
   trialSkillsSource(params);
+}
+
+function assertPostFreezeDebrief(value: unknown): void {
+  if (value !== undefined && typeof value !== 'boolean')
+    throw new Error(`${EVAL_TRIAL_START_VALIDATION_PREFIX} postFreezeDebrief must be a boolean`);
 }
 
 /** Same fail-closed normalization as `run.create`; the trial accepts only the path string form. */

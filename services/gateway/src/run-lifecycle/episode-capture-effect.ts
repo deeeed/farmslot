@@ -1,5 +1,7 @@
 // The run-end episode effect (ADR-039 Amendment 4), shared by every terminal plan.
 
+import type { Run } from '@farmslot/protocol';
+
 import { captureRunEpisode } from '../run-completion/run-episode.js';
 import { getRun } from '../runs/store.js';
 
@@ -13,6 +15,17 @@ import type { RunTransitionEffect, RunTransitionEffectOutcome } from './transiti
 function requestSpoolArchival(): void {
   void import('../run-completion/retained-artifacts.js').then(({ requestRunBundleSpoolFlush }) =>
     requestRunBundleSpoolFlush('run end'),
+  );
+}
+
+/**
+ * Asks for an opted-in trial's debrief. Both captures follow the slot release and the final
+ * package. Runs behind: it never delays or fails the transition.
+ */
+function requestDebrief(run: Run): void {
+  if (!run.engineState?.evalExperiment?.postFreezeDebrief) return;
+  void import('../run-completion/post-freeze-debrief.js').then(({ requestPostFreezeDebrief }) =>
+    requestPostFreezeDebrief(run.id),
   );
 }
 
@@ -36,9 +49,13 @@ export function episodeCaptureEffect(deferred?: string): RunTransitionEffect {
     severity: 'advisory',
     apply: async ({ run }) => {
       if (deferred) return { status: 'skipped', detail: deferred };
-      const captured = await captureRunEpisode(run);
-      requestSpoolArchival();
-      return captured ? 'ok' : 'skipped';
+      try {
+        const captured = await captureRunEpisode(run);
+        requestSpoolArchival();
+        return captured ? 'ok' : 'skipped';
+      } finally {
+        requestDebrief(run);
+      }
     },
   };
 }
@@ -63,5 +80,7 @@ export async function captureEpisodeAfterRelease(
     const detail = error instanceof Error ? error.message : String(error);
     console.warn(`[run-episode] ${runId}: capture after release failed: ${detail}`);
     return { name: 'episode-capture', status: 'failed', detail };
+  } finally {
+    requestDebrief(run);
   }
 }

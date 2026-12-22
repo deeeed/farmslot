@@ -209,6 +209,19 @@ export async function assertRetainedTrialIsolation(
   if (!blind || blind.executionPolicy === 'normal-slot') throw conflict();
 }
 
+/** An idempotent start cannot add a debrief to a retained trial; dropping the request would hide it. */
+export async function assertRetainedTrialDebrief(
+  existing: ExperimentTrial | undefined,
+  requested: EvalTrialStartParams['postFreezeDebrief'],
+): Promise<void> {
+  if (!existing || !requested) return;
+  const retained = existing.runId ? await getRunWithArchived(existing.runId) : undefined;
+  if (!retained?.engineState?.evalExperiment?.postFreezeDebrief)
+    throw new Error(
+      `${EVAL_TRIAL_START_VALIDATION_PREFIX} postFreezeDebrief conflicts with retained trial ${existing.trialId}; start a new trial to debrief it.`,
+    );
+}
+
 export async function admitBlindTrial(input: {
   params: EvalTrialStartParams;
   evalCase: EvalCase;

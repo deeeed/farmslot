@@ -78,6 +78,13 @@ Status: proposed contract for ADR-030 Amendment 4.
 - Keep the existing public-network limitation visible. Provided code may be read; undisclosed golden proof is still an answer key. Every benchmark result carries its exposure check, and possible/unknown exposure is not certified clean by a successful run or filesystem receipt. Bench context must exclude held-out golden/prior-task material, including retrieval inputs.
 - Existing eval manifests/result projections expose profile and input/output identities. Legacy implementation packages retain their original bytes and interpretation; no background migration or reclassification occurs.
 
+### Post-freeze debrief
+
+- `eval.trial.start` `postFreezeDebrief: true` (default false) records a seven-part debrief of the worker's transcript as a `debrief` run interview. It starts only when the run is terminal, its first output is frozen, its package is final and its slot is released. A judged trial's package becomes final only with the judge's verdict, so its debrief waits for that. For `review:false`, the final package plus slot release is the trigger by design: those trials are graded outside the gateway, which never receives a verdict first. This is safe because the debrief only reads the final package and writes only an interview, so it cannot change the package or a grade recorded later. A blocked worker or an invalid output has no verdict to wait for. A slot released late starts the debrief then. It never messages the worker and never writes to the run, package, patch or slot.
+- The gateway asks Claude on the host's subscription login through `claude -p` with no built-in tools, MCP servers, hooks, skills or settings files, and stops the call if the CLI reports any tool, server or API key at start. API-key and gateway variables are removed from its environment.
+- The interview header records the model, the trial's generation and package hash, the digest's size in bytes and whether it exceeded the digest cap. Shortened passages are marked in the digest and keep their failure lines.
+- Each end of a trial gets one attempt. A failed call or an answer without all seven sections is logged and not repeated. A debrief that a gateway restart interrupted before its call is resumed for runs that ended within a day. A trial replayed during the call discards the answer and is debriefed when it ends again. The option is not part of the candidate identity, so an idempotent start that adds it to a retained trial is refused.
+
 ## Git isolation and cleanup
 
 This section applies to capsule trials.
