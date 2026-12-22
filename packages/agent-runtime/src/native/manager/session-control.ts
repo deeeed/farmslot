@@ -101,6 +101,7 @@ function queuedCount(record: SessionRecord): number {
 }
 
 interface SettledRow {
+  info: SessionRecord['info'];
   persisted: unknown;
   analytics: SessionRecord['analytics'];
   workerLeaseError: SessionRecord['workerLeaseError'];
@@ -110,13 +111,14 @@ interface SettledRow {
 /**
  * A settled session's row changes only when its record is persisted again (rename, resume) or
  * hydrated, and each of those replaces its persisted snapshot. A dormant record has none until
- * hydration. Either way the row is computed once per change, not on every list. An edit to a
+ * hydration, but upgrading its summary replaces its info. Either way the row is computed once per change, not on every list. An edit to a
  * settled record's info that is never persisted would keep serving the stale row.
  */
 const settledRows = new WeakMap<SessionRecord, SettledRow>();
 
 function settledRow(state: ManagerState, record: SessionRecord): NativeSessionSummary {
   const key = {
+    info: record.info,
     persisted: state.persisted.get(record),
     analytics: record.analytics,
     workerLeaseError: record.workerLeaseError,
@@ -125,6 +127,7 @@ function settledRow(state: ManagerState, record: SessionRecord): NativeSessionSu
   const cached = settledRows.get(record);
   if (
     cached &&
+    cached.info === key.info &&
     cached.persisted === key.persisted &&
     cached.analytics === key.analytics &&
     cached.workerLeaseError === key.workerLeaseError &&
@@ -192,11 +195,10 @@ export function readSession(
   if (
     candidate &&
     file &&
-    after > 0 &&
     candidate.info.ownerPrincipalId === owner &&
     !candidate.info.workerManaged
   ) {
-    // A later page of a dormant session reads its slice from the journal's seek index; replaying
+    // A page of a dormant session reads its slice from the journal's seek index; replaying
     // the whole journal for it would block the host on a long session.
     ensureWindow(state, candidate, file);
     const { queuedCount, analytics, ...page } = dormantEventPage(candidate, file, after, limit);

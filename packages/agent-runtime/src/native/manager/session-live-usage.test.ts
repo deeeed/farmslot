@@ -10,7 +10,7 @@ import { NativeAttachmentStore } from '../attachments.js';
 import { NativeWorkerHistory } from '../worker-history.js';
 
 import { appendSessionEvent } from './events.js';
-import { loadPersistedSessions, persistRecord } from './journal.js';
+import { loadPersistedSessions, persistRecord, sessionRecord } from './journal.js';
 import { listSessions, readSession } from './session-control.js';
 import { type ManagerState, NativeCommandReceipts, type SessionRecord } from './types.js';
 
@@ -161,7 +161,7 @@ test('a later page of a dormant session from an older summary keeps its live usa
     loadPersistedSessions(reloaded, () => assert.fail('a closed session was not running'));
     const dormant = readSession(reloaded, 'owner-1', id, 1, 50);
     assert.equal(reloaded.dormant.has(reloaded.sessions.get(id)!), true);
-    readSession(reloaded, 'owner-1', id, 0, 50);
+    sessionRecord(reloaded, 'owner-1', id);
     assert.equal(reloaded.dormant.has(reloaded.sessions.get(id)!), false);
     const replayed = readSession(reloaded, 'owner-1', id, 1, 50);
     assert.ok(replayed.session.liveUsage?.costUsd);

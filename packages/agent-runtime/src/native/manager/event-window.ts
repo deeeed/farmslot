@@ -107,7 +107,8 @@ const SEEK_BYTES = 128 * 1024;
 /**
  * A line start from which the events after `after` can be read, found by halving the journal from
  * byte `start`, whose next event is at or before `after + 1`. Works because an event's sequence is
- * its position. Costs about one small read per halving, however long the journal is.
+ * its position. Costs about one small read per halving, however long the journal is. A run of
+ * lines without events is read at most once in total: a probe that crosses it ends the search there.
  */
 function seekEvent(
   path: string,
@@ -155,7 +156,8 @@ function forEachJournalEvent(
   if (after >= index.events) [position, offset] = [index.events, index.end];
   else if (checkpoint < index.offsets.length)
     [position, offset] = [checkpoint * index.stride, index.offsets[checkpoint]!];
-  if (after - position > index.stride)
+  // Within the index a checkpoint is close; past its end, events can be any distance apart.
+  if (after >= index.events && after > position)
     ({ position, offset } = seekEvent(path, { position, offset }, after));
   let stopped = false;
   scanJournalLines(path, offset, (line, lineOffset, next) => {

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import fs, { rmSync } from 'node:fs';
+import fs, { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -11,8 +11,8 @@ import type { NativeConversationJournal } from '../conversation.js';
 import { openConversation } from './conversation-view.js';
 import { openDormantConversation } from './dormant-conversation.js';
 import { appendSessionEvent } from './events.js';
-import { loadPersistedSessions, persistRecord, sessionRecord } from './journal.js';
-import { readSession } from './session-control.js';
+import { loadPersistedSessions, persistRecord, sessionRecord, summaryPath } from './journal.js';
+import { listSessions, readSession } from './session-control.js';
 import {
   makeInfo,
   makeState,
@@ -107,6 +107,12 @@ test('a dormant conversation matches a replayed one and reads only the journal t
     'older history continues exactly where the snapshot starts',
   );
 
+  bytesRead = 0;
+  const start = readSession(state, OWNER, 'long', 0, 200);
+  assert.deepEqual([start.events[0]?.sequence, start.cursor, start.hasMore], [1, 200, true]);
+  assert.ok(bytesRead <= journalBytes / 4, `the first page read ${bytesRead} bytes`);
+  assert.equal(state.dormant.has(record), true, 'paging never replays it either');
+
   const replayed = snapshotOf(openConversation(state, sessionRecord(state, OWNER, 'long')));
   assert.equal(state.dormant.has(record), false);
   assert.deepEqual(dormant.cursor, replayed.cursor);
@@ -144,6 +150,32 @@ test('a viewer of a dormant conversation gets the events written after it is rep
   assert.deepEqual(seen, [TURN * 2 + 1]);
 });
 
+test('a page is found among lines of any size and past long stretches without events', (t) => {
+  const state = makeState();
+  t.after(() => rmSync(state.root, { recursive: true, force: true }));
+  const info = makeInfo('sparse', { state: 'closed', processStopped: true });
+  const path = writeJournal(state, info, 900, (sequence) =>
+    textEvent('sparse', sequence, sequence % 90 ? `e${sequence}` : 'y'.repeat(200_000)),
+  );
+  const lines = readFileSync(path, 'utf8').trimEnd().split('\n');
+  const quiet = Array.from({ length: 600 }, () => JSON.stringify({ info, note: PADDING }));
+  lines.splice(301, 0, ...quiet);
+  writeFileSync(path, `${lines.join('\n')}\n`, { mode: 0o600 });
+  for (const after of [899, 0, 299, 300, 301, 600, 150, 88, 90, 700]) {
+    // A state per cursor starts without anything learned about the journal.
+    const cold = makeState(state.root);
+    loadPersistedSessions(cold, () => {});
+    const copy = join(state.root, 'sparse.journal');
+    writeFileSync(`${copy}.new`, readFileSync(copy), { mode: 0o600 });
+    renameSync(`${copy}.new`, copy);
+    const page = readSession(cold, OWNER, 'sparse', after, 5);
+    assert.deepEqual(
+      page.events.map((event) => event.sequence),
+      [1, 2, 3, 4, 5].map((step) => after + step).filter((sequence) => sequence <= 900),
+    );
+  }
+});
+
 test('a conversation that starts without text opens from the tail alone', (t) => {
   const state = makeState();
   t.after(() => rmSync(state.root, { recursive: true, force: true }));
@@ -176,15 +208,28 @@ test('a resumed session keeps its totals once it is closed and opened again', (t
   record.info = { ...record.info, state: 'closed', processStopped: true };
   persistRecord(state, record);
 
+  // The summary an older host left: usage of the last generation, and no opening prompt.
+  const file = summaryPath(state, join(state.root, 'again.journal'));
+  const saved = JSON.parse(readFileSync(file, 'utf8'));
+  const total = saved.info.liveUsage.costUsd;
+  saved.info.liveUsage.costUsd = 0.01;
+  saved.window.version = 2;
+  delete saved.window.openingPrompt;
+  writeFileSync(file, JSON.stringify(saved), { mode: 0o600 });
+
   const restarted = makeState(state.root);
   loadPersistedSessions(restarted, () => {});
+  const listedCost = () => listSessions(restarted, OWNER)[0]?.liveUsage?.costUsd;
+  assert.equal(listedCost(), 0.01);
   const { snapshot } = snapshotOf(openDormantConversation(restarted, OWNER, 'again'));
+  assert.equal(listedCost(), total, 'the list follows the upgraded summary');
   const replayed = snapshotOf(
     openConversation(restarted, sessionRecord(restarted, OWNER, 'again')),
   );
   assert.ok(snapshot.analytics);
-  // Compared as sent: the summary leaves out unset fields.
-  assert.deepEqual(snapshot.analytics, JSON.parse(JSON.stringify(replayed.snapshot.analytics)));
+  // Compared as sent, without unset fields.
+  const sent = (value: unknown) => JSON.parse(JSON.stringify(value));
+  assert.deepEqual(sent(snapshot.analytics), sent(replayed.snapshot.analytics));
 });
 
 test('dormant conversations are bounded, belong to their owner and exclude workers', (t) => {

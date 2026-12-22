@@ -212,7 +212,7 @@ export function turnPage(
 }
 
 /**
- * A page of at most `limit` events after a positive cursor `after` of a dormant session, read from
+ * A page of at most `limit` events after `after` of a dormant session, read from
  * its journal through the seek index without replaying the session.
  */
 export function dormantEventPage(
@@ -225,7 +225,7 @@ export function dormantEventPage(
   // `ensureWindow` installs it before any dormant read.
   if (!window) throw new Error('Native session journal changed since its summary');
   const { length, commands, queuedCount, analytics } = window;
-  if (!Number.isSafeInteger(after) || after < 1 || after > length)
+  if (!Number.isSafeInteger(after) || after < 0 || after > length)
     throw new Error('Invalid native event cursor');
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500)
     throw new Error('Invalid native event limit');
