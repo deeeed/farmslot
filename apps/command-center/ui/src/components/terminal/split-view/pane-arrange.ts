@@ -195,13 +195,17 @@ export function paneDropHandlers(host: TerminalSplitViewHost, key: string, keys:
   };
 }
 
-/** Name and tint strip above terminal panes (chat panes carry these in their own header). */
+/**
+ * Name and tint strip above terminal panes (chat panes carry these in their own header).
+ * `onClose` is for tiles without a live `<terminal-view>`, which brings its own close button.
+ */
 export function renderPaneArrangeBar(
   host: TerminalSplitViewHost,
   key: string,
   tintKey: string | null,
   name: string,
   kind: 'chat' | 'tmux' = 'tmux',
+  onClose?: () => void,
 ) {
   const isChat = kind === 'chat';
   const label = isChat ? 'Native chat session' : 'CLI terminal (tmux) pane';
@@ -216,5 +220,18 @@ export function renderPaneArrangeBar(
     >
     <span class="pane-arrange-name session-name" title=${name}>${name}</span>
     ${tintKey ? renderSessionTintPicker(host, tintKey, name, 'pane') : nothing}
+    ${onClose
+      ? html`<button
+          type="button"
+          class="worker-chip-btn pane-icon-btn"
+          data-testid="pane-arrange-close"
+          aria-label=${`Close pane ${name}`}
+          data-tooltip="Close pane"
+          data-tooltip-pos="bottom-end"
+          @click=${onClose}
+        >
+          ×
+        </button>`
+      : nothing}
   </div>`;
 }

@@ -14,9 +14,9 @@ import {
   type ViewStateField,
 } from '@farmslot/protocol';
 
-import { litBindings, litText } from '../../../testing/lit-text.js';
+import { litBindings, litButtonClick, litText } from '../../../testing/lit-text.js';
 import { SESSIONS_RAIL_KEY } from '../../../utils/terminal-split-storage.js';
-import { encodeWorkerTerminalRef } from '../split-view-model.js';
+import { encodeWorkerTerminalRef, RUN_PANES_KEY, WORKER_PANES_KEY } from '../split-view-model.js';
 
 import type { TerminalSplitViewHost } from './types.js';
 
@@ -623,6 +623,73 @@ test('collapsed rail alerts carry full reasons in their tooltips without repeati
     titles.some((title) => title.includes(longDecisionTitle) && title.includes('(click to tile)')),
     'tooltip should include the full untruncated decision reason',
   );
+});
+
+test('an ended or unobserved saved terminal says which it is and closes from its body or its bar', () => {
+  const ended = { nodeId: 'node-a', session: 'gone', target: '%1' };
+  const live = { nodeId: 'node-a', session: 'live', target: '%2' };
+  const hostWith = (
+    node: { connected: boolean; ok: boolean },
+    status = 'ready',
+    nodeId = 'node-a',
+  ) =>
+    makeHost({
+      _selectedWorkers: [ended, live],
+      _workerSessions: new Set([encodeWorkerTerminalRef(live)]),
+      _workerObservation: {
+        status,
+        data: { observedAt: 1, nodes: [{ nodeId, workers: [], ...node }], workers: [] },
+      } as never,
+      _expandedPane: 'worker:node-a:%1',
+    });
+  const grid = (host: TerminalSplitViewHost) =>
+    expandRepeat(renderSplitViewGrid(host, buildSplitViewPanes(host)));
+
+  const answered = { connected: true, ok: true };
+  assert.match(renderText(grid(hostWith(answered))), /Terminal session ended\./);
+  for (const host of [
+    hostWith({ connected: false, ok: false }),
+    hostWith({ connected: true, ok: false }),
+    hostWith(answered, 'stale'),
+    hostWith(answered, 'ready', 'node-b'),
+  ]) {
+    const waiting = renderText(grid(host));
+    assert.match(waiting, /Waiting for current worker inventory…/);
+    assert.doesNotMatch(waiting, /Terminal session ended/);
+  }
+
+  for (const testId of ['worker-pane-close', 'pane-arrange-close']) {
+    stored.clear();
+    const host = hostWith(answered);
+    const tpl = grid(host);
+    // The live tile keeps only the close button of its own <terminal-view>.
+    assert.equal(renderText(tpl).split(`data-testid="${testId}"`).length - 1, 1, testId);
+    litButtonClick(tpl, testId)?.();
+    assert.deepEqual(host._selectedWorkers, [live], testId);
+    assert.equal(host._expandedPane, null);
+    assert.deepEqual(JSON.parse(stored.get(WORKER_PANES_KEY)!), [live]);
+  }
+
+  const other = hostWith(answered);
+  other._expandedPane = 'worker:node-a:%2';
+  litButtonClick(grid(other), 'worker-pane-close')?.();
+  assert.equal(other._expandedPane, 'worker:node-a:%2', 'another expanded pane stays expanded');
+});
+
+test('a run without its worktree and an empty slot also close from the bar', () => {
+  stored.clear();
+  const host = makeHost({ _selectedRuns: ['run-gone'], _selectedSlots: ['', 'node-a-1'] });
+  const close = () =>
+    litButtonClick(
+      expandRepeat(renderSplitViewGrid(host, buildSplitViewPanes(host))),
+      'pane-arrange-close',
+    );
+  close()?.();
+  assert.deepEqual([host._selectedRuns, host._selectedSlots], [[], ['', 'node-a-1']]);
+  assert.deepEqual(JSON.parse(stored.get(RUN_PANES_KEY)!), []);
+  close()?.();
+  assert.deepEqual(host._selectedSlots, ['node-a-1']);
+  assert.equal(close(), undefined, 'a slot with its terminal has no second close button');
 });
 
 test('toolbar Clear grid button and Alt+Shift+W shortcut clear all displayed panes without destructive styling', () => {
