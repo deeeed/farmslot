@@ -5,6 +5,7 @@ import type {
   NativeSessionExecutionNode,
   NativeSessionInfo,
   NativeSessionLivenessSummary,
+  NativeSessionObservableWork,
 } from '@farmslot/protocol';
 import type {
   NativeContextFillMetrics,
@@ -22,6 +23,7 @@ import '../shared/workspace-pin.js';
 import { shortcutHint } from '../../utils/keyboard-shortcuts-live.js';
 import { defaultNativeSessionPinLabel } from '../../utils/pinned-slots.js';
 import type { UiToolbarControls } from '../../utils/ui-preferences-storage.js';
+import { renderObservableWork } from '../shared/observable-work-strip.js';
 import { renderRunnerModelBadge } from '../shared/runner-model-badge-render.js';
 
 import type { NativeDisplayMode } from './native-display-mode.js';
@@ -154,6 +156,8 @@ interface NativeSessionHeaderContext {
   /** Live Activity inputs and controls behind the clickable liveness pill. */
   activity?: NativeActivityPanel;
   hostUpdatePending?: boolean;
+  /** The live list row's unit; a history read carries an older one or none. */
+  observableWork?: NativeSessionObservableWork;
   /** Why the session's node needs a redeploy or host refresh (`sessionNodeDrift`). */
   nodeDrift?: string;
   omissionNotice?: string;
@@ -473,6 +477,7 @@ export function renderNativeSessionHeader(ctx: NativeSessionHeaderContext) {
           .session=${session}
         ></native-linked-work-bar>`
       : nothing}
+    ${session && !ctx.worker ? renderObservableWork(ctx.observableWork, true) : nothing}
     <native-read-status .context=${status}></native-read-status>
     ${renderHostUpdatePendingNotice(ctx.hostUpdatePending)}
   `;

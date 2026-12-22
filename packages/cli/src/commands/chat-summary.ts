@@ -55,6 +55,8 @@ export interface ChatSessionSummary {
   slotId?: string;
   mode: NativeSessionInfo['mode'];
   approvalMode?: NativeSessionInfo['approvalMode'];
+  /** The session was launched with the Observable Work rule. */
+  observableWorkGuidance?: true;
   costUsd?: number;
   costSource?: 'reported' | 'estimated';
   costLabel?: string;
@@ -133,6 +135,7 @@ export function summarizeChatSession(
     ...(slotId ? { slotId } : {}),
     mode: session.mode,
     ...(session.approvalMode ? { approvalMode: session.approvalMode } : {}),
+    ...(session.observableWorkGuidance ? { observableWorkGuidance: true } : {}),
     ...(inlineCost
       ? {
           costUsd: inlineCost.costUsd,

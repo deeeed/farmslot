@@ -72,6 +72,9 @@ function assertReservedLaunchFieldsMatch(
   }
   if (!workerLaunch && params.effort !== undefined && record.info.effort !== params.effort)
     throw new Error('Reserved sessionId launch configuration differs: effort');
+  const guided = record.info.observableWorkGuidance === true;
+  if (params.observableWork !== undefined && params.observableWork !== guided)
+    throw new Error('Reserved sessionId launch configuration differs: observableWork');
 }
 
 function assertReservedContextMatch(

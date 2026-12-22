@@ -1,9 +1,22 @@
 import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { lstat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import type { HostIdentity } from './ipc.js';
+import { NativeSourceUnavailable } from './source-receipt.js';
 import { alive, readJsonAsync } from './storage.js';
+
+/** The directory itself, or its closest ancestor that exists and so can be watched. */
+export function nearestDirectory(path: string): string {
+  let current = path;
+  while (!existsSync(current)) {
+    const parent = dirname(current);
+    if (parent === current) throw new NativeSourceUnavailable();
+    current = parent;
+  }
+  return current;
+}
 
 export async function statIfPresent(file: string) {
   try {

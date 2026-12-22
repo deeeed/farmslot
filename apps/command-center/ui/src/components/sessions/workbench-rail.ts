@@ -26,6 +26,8 @@ import {
   type WorkbenchTreeNode,
 } from '@farmslot/protocol';
 
+import { renderObservableWork } from '../shared/observable-work-strip.js';
+
 import { renderWorkbenchLeaseStrip } from './workbench-lease-strip.js';
 
 export interface WorkbenchRailCallbacks {
@@ -169,6 +171,7 @@ function renderRow(
           )
         : nothing}
     </div>
+    ${record.foreignRedacted ? nothing : renderObservableWork(record.layers.observableWork)}
   </button>`;
 }
 

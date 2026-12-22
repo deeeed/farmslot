@@ -40,7 +40,7 @@ import {
   type SessionLinksRecord,
   SessionLinksStore,
   type SessionRef,
-  withCheckedCwdGit,
+  withCheckedHostFields,
 } from './session-links-store.js';
 
 interface SessionLinksRuntime {
@@ -248,12 +248,12 @@ export function noteSessionClosed(ownerPrincipalId: string, id: string): void {
 export function decorateNativeResult(result: unknown): unknown {
   if (!result || typeof result !== 'object') return result;
   if ('session' in result && result.session && typeof result.session === 'object') {
-    const session = withCheckedCwdGit(result.session as SessionRow);
+    const session = withCheckedHostFields(result.session as SessionRow);
     noteSessionState(session);
     return { ...result, session: decorateNativeSession(session) };
   }
   if ('sessions' in result && Array.isArray(result.sessions)) {
-    const sessions = (result.sessions as SessionRow[]).map(withCheckedCwdGit);
+    const sessions = (result.sessions as SessionRow[]).map(withCheckedHostFields);
     for (const session of sessions) noteSessionState(session);
     return { ...result, sessions: sessions.map(decorateNativeSession) };
   }

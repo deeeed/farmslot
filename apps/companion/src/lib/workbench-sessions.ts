@@ -6,6 +6,7 @@ import {
   formatSecondaryReposAccessibleLabel,
   formatSecondaryReposBadge,
   isTerminalRunStatus,
+  type NativeSessionObservableWork,
   parseWorkbenchSearchQuery,
   resolveWorkbenchRecordRepos,
   type SessionGroupMode,
@@ -194,6 +195,8 @@ export interface SessionRowView {
   attention: string;
   secondaryReposBadge?: SessionRowBadge;
   prStackBadge?: SessionRowBadge;
+  /** The chat's Observable Work unit; absent for a chat without one. */
+  work?: NativeSessionObservableWork;
   chips: string[];
 }
 
@@ -241,6 +244,7 @@ export function sessionRowView(
     attention: attention.direct ? attentionLabel(attention.direct.reason) : '',
     ...(secondaryReposBadge ? { secondaryReposBadge } : {}),
     ...(prStackBadge ? { prStackBadge } : {}),
+    ...(layers.observableWork ? { work: layers.observableWork } : {}),
     chips: [
       ...(children
         ? [

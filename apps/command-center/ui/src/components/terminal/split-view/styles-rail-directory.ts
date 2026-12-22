@@ -118,6 +118,9 @@ const rowStyles = css`
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  observable-work-strip {
+    padding: 0 4px 3px 22px;
+  }
   .dir-dot {
     width: 7px;
     height: 7px;
@@ -331,6 +334,10 @@ const layoutStyles = css`
   .dir-flat .dir-row-cue {
     flex: 0 1 auto;
     max-width: 45%;
+    padding: 0;
+  }
+  .dir-flat observable-work-strip {
+    flex: 0 1 45%;
     padding: 0;
   }
   .dir-flat .dir-kind {

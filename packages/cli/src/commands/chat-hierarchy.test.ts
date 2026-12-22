@@ -8,7 +8,12 @@ import { Methods, type NativeSessionInfo } from '@farmslot/protocol';
 import { type GatewayClient, GatewayConnectionError, GatewayRpcError } from '../gateway-client.js';
 
 import { createChatSession, registerChatCommand } from './chat.js';
-import { chatHierarchy, type ChatHierarchyOptions } from './chat-hierarchy.js';
+import {
+  chatHierarchy,
+  type ChatHierarchyOptions,
+  chatLineage,
+  createdChatNotes,
+} from './chat-hierarchy.js';
 
 const LEAD = 'aaaaaaaa-1111-4111-8111-111111111111';
 const LANE = 'aaaaaaaa-2222-4222-8222-222222222222';
@@ -234,4 +239,51 @@ test('createChatSession forwards the resolved hierarchy to native.session.create
   });
   const unlinked = calls.find((c) => c.method === Methods.NATIVE_SESSION_CREATE)?.params;
   assert.equal(unlinked && 'hierarchy' in unlinked, false);
+});
+
+test('a linked session asks for the Observable Work rule, and either flag overrides', async () => {
+  const { client, calls } = gateway();
+  const requested = async (options: ChatHierarchyOptions) => {
+    calls.length = 0;
+    await createChatSession(client, { runner: 'claude', cwd: '/tmp', ...options });
+    return calls.find((c) => c.method === Methods.NATIVE_SESSION_CREATE)?.params.observableWork;
+  };
+  assert.equal(await requested({ parent: 'lane' }), true);
+  assert.equal(await requested({ parent: 'lane', observableWork: false }), undefined);
+  assert.equal(await requested({ noParent: true }), undefined);
+  assert.equal(await requested({ noParent: true, observableWork: true }), true);
+  // A parent inherited from the calling chat makes a child lane too.
+  assert.equal((await chatLineage(client, {}, NATIVE_ENV)).observableWork, true);
+  assert.deepEqual(await chatLineage(client, {}, {}), {});
+});
+
+test('--observable-work and --no-observable-work parse, and stay undefined when absent', async () => {
+  const flag = async (...argv: string[]) => {
+    const program = new Command();
+    registerChatCommand(program);
+    const newCmd = program.commands
+      .find((c) => c.name() === 'chat')
+      ?.commands.find((c) => c.name() === 'new');
+    assert.ok(newCmd);
+    let seen: ChatHierarchyOptions = {};
+    newCmd.action((opts: ChatHierarchyOptions) => {
+      seen = opts;
+    });
+    await program.parseAsync(['chat', 'new', ...argv], { from: 'user' });
+    return seen.observableWork;
+  };
+  assert.equal(await flag(), undefined);
+  assert.equal(await flag('--observable-work'), true);
+  assert.equal(await flag('--no-observable-work'), false);
+});
+
+test('an explicit request that an older node dropped is said once, a default is not', () => {
+  const created = session(CHILD);
+  const attach = `Attach with: farmslot chat ${CHILD}`;
+  assert.deepEqual(createdChatNotes({}, created), [attach]);
+  assert.deepEqual(
+    createdChatNotes({ observableWork: true }, { ...created, observableWorkGuidance: true }),
+    [attach],
+  );
+  assert.match(createdChatNotes({ observableWork: true }, created)[1] ?? '', /older version/);
 });

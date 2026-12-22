@@ -5,6 +5,7 @@ import type { Command } from 'commander';
 import {
   Methods,
   type NativeSessionHierarchy,
+  type NativeSessionInfo,
   type NativeSessionListResult,
 } from '@farmslot/protocol';
 
@@ -20,6 +21,8 @@ export interface ChatHierarchyOptions {
   laneLabel?: string;
   /** Set by `--no-parent` regardless of flag order. */
   noParent?: boolean;
+  /** `--observable-work` / `--no-observable-work`; undefined when neither was given. */
+  observableWork?: boolean;
 }
 
 type ListClient = Pick<GatewayClient, 'call'>;
@@ -31,6 +34,11 @@ export function hierarchyFlags(cmd: Command): Command {
     .option('--parent-node <nodeId>', 'Execution node of the --parent session')
     .option('--lane-label <label>', 'Lane label shown for this session in the parent tree')
     .option('--no-parent', 'Do not link to a parent session, even one inherited from the env');
+  cmd.option(
+    '--observable-work',
+    'Ask the agent to report progress with `farmslot work` (default for a session with a parent)',
+  );
+  cmd.option('--no-observable-work', 'Leave the progress rule out, even under a parent session');
   // `--parent` and `--no-parent` share one attribute where the last flag wins; record the
   // opt-out separately so it wins in any order.
   cmd.on('option:no-parent', () => cmd.setOptionValue('noParent', true));
@@ -125,4 +133,32 @@ export async function chatHierarchy(
       ...(laneLabel ? { laneLabel } : {}),
     },
   };
+}
+
+/** The parent link, and the Observable Work rule: a child lane reports progress unless told not to. */
+export async function chatLineage(
+  client: ListClient,
+  options: ChatHierarchyOptions,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<{ hierarchy?: NativeSessionHierarchy; observableWork?: true }> {
+  const link = await chatHierarchy(client, options, env);
+  const observed = options.observableWork ?? link.hierarchy !== undefined;
+  return { ...link, ...(observed ? { observableWork: true } : {}) };
+}
+
+/** What `chat new` says after it created a session, one line each. */
+export function createdChatNotes(
+  options: Pick<ChatHierarchyOptions, 'observableWork'>,
+  session: Pick<NativeSessionInfo, 'id' | 'executionNodeId' | 'observableWorkGuidance'>,
+): string[] {
+  // Only an explicit request is worth a word: an older node starts the session without the rule.
+  const missed = options.observableWork === true && !session.observableWorkGuidance;
+  return [
+    `Attach with: farmslot chat ${session.id}`,
+    ...(missed
+      ? [
+          `Node ${session.executionNodeId} runs an older version and left the Observable Work rule out.`,
+        ]
+      : []),
+  ];
 }

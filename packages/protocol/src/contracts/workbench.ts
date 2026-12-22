@@ -1,6 +1,7 @@
 // ADR-080 Part A: Unified `#sessions` workbench entity contracts, row projection, and view fields.
 import type { NativeSessionCapabilities, NativeSessionEvent } from '../rpc/native-session.js';
 import { isNativeSessionId, type NativeSessionWorkLinks } from '../rpc/native-session-links.js';
+import type { NativeSessionObservableWork } from '../rpc/native-session-observable-work.js';
 import type { SessionTmuxLinkView } from '../rpc/native-session-tmux-links.js';
 import { viewChoiceField, type ViewStateField, viewTextField } from '../surfaces/view-state.js';
 
@@ -150,6 +151,8 @@ export interface WorkbenchRecordLayers {
     acTotal?: number;
     observedAt: string;
   };
+  /** The live chat's Observable Work unit. */
+  observableWork?: NativeSessionObservableWork;
   run?: {
     runId: string;
     status: RunStatus;

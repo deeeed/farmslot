@@ -1359,3 +1359,28 @@ test('Repo view keeps one row per session with +N repos tooltip pill and PR / Wo
   );
   assert.equal((workHtml.match(/data-testid=session-pr-stack-pill/g) ?? []).length, 1);
 });
+
+test('a live chat row shows its Observable Work strip, a plain or closed one adds nothing', () => {
+  stored.clear();
+  mockSlots = [];
+  mockNativeSnapshots.clear();
+  const observableWork = {
+    id: 'e'.repeat(32),
+    title: 'Lane task',
+    state: 'running' as const,
+    done: 1,
+    total: 2,
+    verifiedPass: false,
+    updatedAt: 1_797_900_000_000,
+  };
+  const strips = (session: NativeSessionInfo) => {
+    const rail = renderSessionsRail(
+      makeHost({ _nativeSessions: [session], _showClosedNative: true }),
+    );
+    assert.match(renderText(rail), /data-native-session=n-1/);
+    return renderBindings(rail, '.work=');
+  };
+  assert.deepEqual(strips(makeNative('n-1', { observableWork })), [observableWork]);
+  assert.deepEqual(strips(makeNative('n-1')), []);
+  assert.deepEqual(strips(makeNative('n-1', { observableWork, state: 'closed' })), []);
+});

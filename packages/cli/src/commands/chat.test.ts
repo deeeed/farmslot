@@ -23,7 +23,6 @@ import type { GatewayClient, GatewayConnection } from '../gateway-client.js';
 import {
   createChatSession,
   listChatSessions,
-  parseChatEnvOptions,
   readChatSession,
   registerChatCommand,
   renameChatSession,
@@ -32,6 +31,7 @@ import {
   sendChatMessage,
   waitForChatTurn,
 } from './chat.js';
+import { parseChatEnvOptions } from './chat-env.js';
 import {
   buildChatSessionList,
   describeSendReceipt,

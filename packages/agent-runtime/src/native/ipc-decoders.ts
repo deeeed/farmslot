@@ -3,7 +3,9 @@ import {
   NATIVE_QUEUED_EDIT_MAX_BYTES,
   NATIVE_SESSION_ARCHIVE_LIMIT,
   type NativeChatAttachmentInput,
+  type NativeSessionCreateParams,
   type NativeSessionRequester,
+  normalizeNativeSessionEnv,
 } from '@farmslot/protocol';
 
 import type { NativeAttachmentChunkPayload } from './attachments.js';
@@ -19,6 +21,37 @@ function objectValue(value: unknown): Record<string, unknown> {
 function nonemptyString(p: Record<string, unknown>, key: string): string {
   if (typeof p[key] !== 'string' || !p[key].trim()) throw new Error(`Invalid IPC ${key}`);
   return p[key];
+}
+
+/** Copies a create request's Observable Work choice. A run worker reports its own checklist. */
+export function applyObservableWork(
+  params: NativeSessionCreateParams,
+  value: unknown,
+  isWorker = false,
+): void {
+  if (value === undefined) return;
+  if (typeof value !== 'boolean' || isWorker)
+    throw Object.assign(
+      new Error(
+        isWorker
+          ? 'Worker sessions do not accept observableWork'
+          : 'observableWork must be true or false',
+      ),
+      { code: 'INVALID_PARAMS' },
+    );
+  params.observableWork = value;
+}
+
+export function applyCreateEnv(
+  params: NativeSessionCreateParams,
+  raw: Record<string, unknown>,
+  isWorker: boolean,
+): void {
+  if (raw.env === undefined) return;
+  if (isWorker) throw new Error('Worker sessions do not accept standalone env overrides');
+  const parsed = normalizeNativeSessionEnv(raw.env);
+  if (!parsed.ok) throw new Error(parsed.error);
+  if (parsed.env !== undefined) params.env = parsed.env;
 }
 
 export function decodeArchiveIds(ids: unknown): string[] {

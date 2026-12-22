@@ -7,12 +7,12 @@ import {
   filterSleekPickerOptions,
   groupSleekPickerOptions,
   handleSleekPickerKeydown,
-  normalizeOptionLabel,
   resolveInitialActiveIndex,
   resolveSelectedOption,
   type SleekPickerBadgeTone,
   type SleekPickerFilterPill,
   type SleekPickerOption,
+  sleekPickerOptionFromElement,
   trapModalTabKey,
 } from './sleek-picker-model.js';
 
@@ -21,19 +21,11 @@ export interface SleekSelectChangeDetail {
   option?: SleekPickerOption;
 }
 
-const VALID_BADGE_TONES = new Set<SleekPickerBadgeTone>([
-  'default',
-  'accent',
-  'ok',
-  'warn',
-  'fail',
-]);
-
-function parseBadgeTone(raw: string | null | undefined): SleekPickerBadgeTone | undefined {
-  if (!raw) return undefined;
-  return VALID_BADGE_TONES.has(raw as SleekPickerBadgeTone)
-    ? (raw as SleekPickerBadgeTone)
-    : undefined;
+function renderOptionProgress(progress: number | undefined) {
+  if (progress === undefined) return nothing;
+  return html`<span class="option-track" aria-hidden="true"
+    ><span style=${`width:${progress}%`}></span
+  ></span>`;
 }
 
 /**
@@ -429,6 +421,17 @@ export class SleekSelect extends LitElement {
       color: ${unsafeCSS(colors.textSecondary)};
       overflow-wrap: anywhere;
     }
+    .option-track {
+      height: 2px;
+      border-radius: 2px;
+      overflow: hidden;
+      background: #35355a;
+    }
+    .option-track span {
+      display: block;
+      height: 100%;
+      background: ${unsafeCSS(colors.accent)};
+    }
     .option-meta {
       flex: none;
       display: inline-flex;
@@ -558,17 +561,7 @@ export class SleekSelect extends LitElement {
   get resolvedOptions(): SleekPickerOption[] {
     if (this.options && this.options.length > 0) return this.options;
     if (typeof this.querySelectorAll !== 'function') return [];
-    return [...this.querySelectorAll('option')].map((element) => ({
-      value: element.value,
-      label: normalizeOptionLabel(element.label || element.textContent || element.value),
-      subtitle: element.dataset.subtitle || undefined,
-      badge: element.dataset.badge || undefined,
-      badgeTone: parseBadgeTone(element.dataset.badgeTone),
-      group: element.dataset.group || undefined,
-      filterKey: element.dataset.filter || undefined,
-      keywords: element.dataset.keywords || undefined,
-      disabled: element.disabled,
-    }));
+    return [...this.querySelectorAll('option')].map(sleekPickerOptionFromElement);
   }
 
   private get visibleOptions(): SleekPickerOption[] {
@@ -658,6 +651,13 @@ export class SleekSelect extends LitElement {
     event.stopPropagation();
     this.query = (event.target as HTMLInputElement).value;
     this.activeIndex = resolveInitialActiveIndex(this.visibleOptions, this.value);
+  }
+
+  private renderBadges({ extraBadges = [], badge, badgeTone }: SleekPickerOption) {
+    return [
+      ...extraBadges.map(({ text, tone }) => this.renderBadge(text, tone)),
+      this.renderBadge(badge, badgeTone),
+    ];
   }
 
   private renderBadge(badge?: string, tone?: SleekPickerBadgeTone) {
@@ -787,10 +787,10 @@ export class SleekSelect extends LitElement {
                         <span class="option-label">${option.label}</span>
                         ${option.subtitle
                           ? html`<span class="option-subtitle">${option.subtitle}</span>`
-                          : nothing}
+                          : nothing}${renderOptionProgress(option.progress)}
                       </span>
                       <span class="option-meta">
-                        ${this.renderBadge(option.badge, option.badgeTone)}
+                        ${this.renderBadges(option)}
                         <span class="check" aria-hidden="true">${isSelected ? '✓' : ''}</span>
                       </span>
                     </button>

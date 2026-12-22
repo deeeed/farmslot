@@ -1,6 +1,6 @@
 import { html, nothing } from 'lit';
 
-import type { NativeSessionInfo } from '@farmslot/protocol';
+import { type NativeSessionInfo, nativeSessionObservableWorkView } from '@farmslot/protocol';
 
 import '../shared/sleek-select.js';
 
@@ -50,6 +50,24 @@ export function nativeSessionFilterPills(
   ];
 }
 
+/** The option's unit: a text line, a bar, and the badges of the header strip. */
+function observableWorkOption({ observableWork, state }: NativeSessionInfo) {
+  if (!observableWork || !isLiveNativeSessionState(state)) return undefined;
+  const { counts, label, stateLabel, needsDecision, verified, progress } =
+    nativeSessionObservableWorkView(observableWork);
+  return {
+    line: `${[counts, label].filter(Boolean).join(' · ')} — `,
+    percent: progress?.percent,
+    badges: [
+      needsDecision ? 'warn:Needs decision' : '',
+      verified ? 'ok:Verified' : '',
+      `default:${stateLabel}`,
+    ]
+      .filter(Boolean)
+      .join('|'),
+  };
+}
+
 function renderSessionOption(item: NativeSessionInfo, selected: boolean) {
   const folder = item.cwd.split('/').filter(Boolean).at(-1) || item.id.slice(0, 8);
   const badgeTone =
@@ -62,11 +80,14 @@ function renderSessionOption(item: NativeSessionInfo, selected: boolean) {
           : 'accent';
   const alias = item.name?.trim();
   const profileLabel = item.profileId ?? 'node default';
+  const work = observableWorkOption(item);
   return html`<option
     value=${nativeSessionChoice(item)}
     data-filter=${isLiveNativeSessionState(item.state) || selected ? 'active' : 'closed'}
     data-keywords=${alias ?? ''}
-    data-subtitle=${`${item.cwd} · ${item.executionNodeId} · ${profileLabel}`}
+    data-subtitle=${`${work?.line ?? ''}${item.cwd} · ${item.executionNodeId} · ${profileLabel}`}
+    data-progress=${work?.percent ?? nothing}
+    data-extra-badges=${work?.badges ?? nothing}
     data-badge=${item.state}
     data-badge-tone=${badgeTone}
     .selected=${selected}

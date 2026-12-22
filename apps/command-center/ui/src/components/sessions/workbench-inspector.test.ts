@@ -182,3 +182,71 @@ test('workbench rail renders single-row Repo counts, +N repos tooltip pill, and 
   );
   assert.equal((workHtml.match(/data-testid="workbench-pr-stack-pill"/g) ?? []).length, 1);
 });
+
+test('a workbench chat row carries the Observable Work strip only when it has a unit', () => {
+  const observableWork = {
+    id: 'd'.repeat(32),
+    title: 'Lane task',
+    state: 'running' as const,
+    done: 1,
+    total: 2,
+    verifiedPass: false,
+    updatedAt: 1_797_900_000_000,
+  };
+  const row = (layers: Partial<WorkbenchRecord['layers']>, foreignRedacted = false) => {
+    const record: WorkbenchRecord = {
+      key: 'native:node-a/s1',
+      ref: { entity: 'native', executionNodeId: 'node-a', sessionId: 's1' },
+      title: 'Lane',
+      archetype: 'native-chat',
+      roles: {},
+      executionCount: 1,
+      links: { prs: [], prCount: 0, ticketCount: 0, runCount: 0, dropCount: 0 },
+      tmuxLinkCount: 0,
+      attention: { descendantCount: 0 },
+      leases: [],
+      leasesOverflow: false,
+      layers: { passive: { failingChecks: 0 }, ...layers },
+      ...(foreignRedacted ? { foreignRedacted } : {}),
+      updatedAt: '2026-12-21T00:00:00.000Z',
+      revision: '1',
+    };
+    return renderExpandedText(
+      renderWorkbenchRail(
+        {
+          rows: [record],
+          totalRows: 1,
+          hasMoreRows: false,
+          loadingMoreRows: false,
+          counts: { all: 1, 'needs-you': 0, runs: 0, chats: 1, tmux: 0, 'holding-device': 0 },
+          claims: [],
+          totalClaims: 0,
+          hasMoreClaims: false,
+          loadingMoreClaims: false,
+          groupMode: 'flat',
+          facet: 'all',
+          kind: 'all',
+          query: '',
+          selectedKey: '',
+          loading: false,
+          error: '',
+        },
+        {
+          onGroupChange: () => undefined,
+          onFacetChange: () => undefined,
+          onKindChange: () => undefined,
+          onQueryInput: () => undefined,
+          onSearchKeyDown: () => undefined,
+          onSearchBlur: () => undefined,
+          onSelectRow: () => undefined,
+          onLoadMoreRows: () => undefined,
+          onLoadMoreClaims: () => undefined,
+          onSwitchClassic: () => undefined,
+        },
+      ),
+    );
+  };
+  assert.match(row({ observableWork }), /observable-work-strip/);
+  assert.doesNotMatch(row({}), /observable-work-strip/);
+  assert.doesNotMatch(row({ observableWork }, true), /observable-work-strip/);
+});

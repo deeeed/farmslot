@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, type FSWatcher, statSync, watch } from 'node:fs';
+import { type FSWatcher, statSync, watch } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import type { NativeProfileStatusResult } from '@farmslot/protocol';
@@ -11,8 +11,9 @@ import {
   sampleActiveProfiles,
 } from './account-profiles.js';
 import { type NativeSessionClient, observeExistingNativeHost } from './client.js';
-import { scanObservedHost, statIfPresent } from './observation-host.js';
+import { nearestDirectory, scanObservedHost, statIfPresent } from './observation-host.js';
 import { routeNativeProfile } from './profile-service.js';
+import { sessionWork } from './session-work.js';
 import {
   assertNativeSessionsCurrent,
   assertNativeSourceCurrent,
@@ -83,6 +84,7 @@ export class NativeHostObservation {
   private accountsAvailable = false;
   private readonly profileStatuses = new Map<string, NativeProfileStatusResult>();
   private timer?: ReturnType<typeof setTimeout>;
+  private unwatchWork?: () => void;
   private generation = 0;
   private stopped = true;
   private refreshing = false;
@@ -156,6 +158,10 @@ export class NativeHostObservation {
   async start(): Promise<void> {
     this.stop();
     this.stopped = false;
+    // A unit moves in its own files, outside the journals: tell clients to list again.
+    this.unwatchWork = sessionWork.onChange(() => {
+      if (this.receipt.ready) this.advance(['native-session']);
+    });
     this.failed = false;
     this.failedSource = undefined;
     this.arming = true;
@@ -223,6 +229,7 @@ export class NativeHostObservation {
 
   stop(): void {
     this.stopped = true;
+    this.unwatchWork?.();
     this.generation++;
     if (this.timer) clearTimeout(this.timer);
     this.timer = undefined;
@@ -682,15 +689,6 @@ function sourceFailureKey(error: unknown): string {
   if (error instanceof NativeSourceUnavailable) return `unavailable:${error.reason}`;
   const code = (error as NodeJS.ErrnoException)?.code;
   return `error:${code ?? ''}:${error instanceof Error ? error.message : String(error)}`;
-}
-function nearestDirectory(path: string): string {
-  let current = path;
-  while (!existsSync(current)) {
-    const parent = dirname(current);
-    if (parent === current) throw new NativeSourceUnavailable();
-    current = parent;
-  }
-  return current;
 }
 /** An unavailable sample has its own digest, so a later successful one reads as a change. */
 function accountsDigest(accounts: NativeProfileStatusResult[] | undefined): string {

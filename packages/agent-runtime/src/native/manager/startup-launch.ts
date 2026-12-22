@@ -5,6 +5,7 @@ import type {
   NativeSessionInfo,
 } from '@farmslot/protocol';
 
+import { workStoreId } from '../../observable-work/root.js';
 import { AcpRpcError } from '../acp-rpc.js';
 import {
   ACP_AUTH_REQUIRED_CODE,
@@ -18,6 +19,7 @@ import {
   bundledSkillInstructions,
   extractErrorStringArray,
 } from '../commands.js';
+import { sessionInstructions } from '../observable-work-rule.js';
 import type { ProcessIdentity } from '../process-tree.js';
 import type { NativeProcessSandbox } from '../review-sandbox.js';
 import { bindSessionTask, SESSION_TASK_DIR_ENV } from '../session-task-dir.js';
@@ -210,6 +212,7 @@ function launchEnvironment(
   if (workerLaunch?.blind) return environment;
   const identified = nativeSessionIdentityEnvironment(environment, state.executionNodeId, info.id);
   if (workerLaunch) return identified;
+  info.observableWorkStore = workStoreId(identified);
   const bound = bindSessionTask(identified, info);
   const taskDir = bound[SESSION_TASK_DIR_ENV];
   if (taskDir) watchSessionTask(state, record, taskDir);
@@ -252,11 +255,11 @@ export async function launchAdapter(options: {
     // A blind worker controls its checkout's Git configuration, so the host never runs Git there.
     record.readOnlyCheckout = !!filesystemPolicy || !!workerLaunch?.blind;
     record.startupAbort = new AbortController();
-    const { env: _standaloneEnv, ...adapterParams } = params;
+    const { env: _standaloneEnv, observableWork: _guidance, ...adapterParams } = params;
     record.startup = transport.adapter.start(
       {
         ...adapterParams,
-        skillInstructions: bundledSkillInstructions(discoveredSkills),
+        skillInstructions: sessionInstructions(bundledSkillInstructions(discoveredSkills), info),
         resultSchema: info.resultSchema,
         signal: record.startupAbort.signal,
         mode,
