@@ -1,16 +1,22 @@
 import type { NativeEventInput } from './types.js';
 
-/** Journals a grant the host made because the session runs in bypass. */
+/** Journals a grant the host made for standalone bypass or an autonomous managed worker. */
 export function bypassApprovalEvent(
   nativeId: string,
   request: NonNullable<NativeEventInput['request']>,
   data: Record<string, unknown>,
+  policy?: 'worker-launch',
 ): NativeEventInput {
   return {
     type: 'approval.resolved',
     nativeId,
     request,
-    data: { ...data, decision: 'approve', automatic: true, approvalMode: 'bypass' },
+    data: {
+      ...data,
+      decision: 'approve',
+      automatic: true,
+      ...(policy ? { policy } : { approvalMode: 'bypass' }),
+    },
   };
 }
 

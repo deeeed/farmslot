@@ -18,7 +18,12 @@ import { cursorNativeAdapter } from './cursor.js';
 import { buildDrainRehydrateLaunch } from './host-drain-rehydrate.js';
 import { decodeRequest } from './ipc.js';
 import { NativeSessionManager } from './manager.js';
-import { isSafeReadOnlyToolPermission, SAFE_READ_ALLOWLIST_REASON } from './safe-read-approval.js';
+import {
+  isSafeReadOnlyToolPermission,
+  resolveAcpAutoApprovalEvent,
+  resolveClaudeCanUseToolEvent,
+  SAFE_READ_ALLOWLIST_REASON,
+} from './safe-read-approval.js';
 import type { NativeEventInput } from './types.js';
 
 function createFixtureWorkspace() {
@@ -744,4 +749,324 @@ test('cwd=$HOME blocks .farmslot* credential files, trusted safeReadRoots allows
   } finally {
     rmSync(tempHome, { recursive: true, force: true });
   }
+});
+
+test('resolveClaudeCanUseToolEvent auto-approves autonomous workers and sandboxed reviewers while preserving ask and sandboxed producer boundaries', () => {
+  const bashInput = { command: 'echo ${(P)v}' };
+  const evidence = {
+    toolName: 'Bash',
+    input: bashInput,
+    toolUseId: 'tu-safety-1',
+    decisionReasonType: 'safetyCheck',
+    decisionReason: 'zsh parameter expansion requires confirmation',
+  };
+
+  // 1. Autonomous worker (dangerous tier, no interactive approvalMode) -> auto-approve with worker-launch policy
+  const dangerousWorker = resolveClaudeCanUseToolEvent(
+    undefined,
+    { cwd: '/tmp/workspace', executable: 'claude', safetyTier: 'dangerous' },
+    'req-dangerous',
+    'Bash',
+    bashInput,
+    evidence,
+  );
+  assert.equal(dangerousWorker.auto, true);
+  assert.equal(dangerousWorker.event.type, 'approval.resolved');
+  assert.equal(dangerousWorker.event.data?.decision, 'approve');
+  assert.equal(dangerousWorker.event.data?.automatic, true);
+  assert.equal(dangerousWorker.event.data?.policy, 'worker-launch');
+  assert.equal(dangerousWorker.event.data?.approvalMode, undefined);
+
+  // 1b. Standalone bypass keeps approvalMode: 'bypass' without worker-launch policy
+  const standaloneBypass = resolveClaudeCanUseToolEvent(
+    'bypass',
+    { cwd: '/tmp/workspace', executable: 'claude', approvalMode: 'bypass' },
+    'req-bypass',
+    'Bash',
+    bashInput,
+    evidence,
+  );
+  assert.equal(standaloneBypass.auto, true);
+  assert.equal(standaloneBypass.event.type, 'approval.resolved');
+  assert.equal(standaloneBypass.event.data?.approvalMode, 'bypass');
+  assert.equal(standaloneBypass.event.data?.policy, undefined);
+
+  // 2. Sandboxed reviewer (approvalPolicy: 'never', no interactive approvalMode) -> auto-approve with worker-launch policy
+  const sandboxedReviewer = resolveClaudeCanUseToolEvent(
+    undefined,
+    {
+      cwd: '/tmp/workspace',
+      executable: 'claude',
+      safetyTier: 'sandboxed',
+      approvalPolicy: 'never',
+    },
+    'req-reviewer',
+    'Bash',
+    bashInput,
+    evidence,
+  );
+  assert.equal(sandboxedReviewer.auto, true);
+  assert.equal(sandboxedReviewer.event.type, 'approval.resolved');
+  assert.equal(sandboxedReviewer.event.data?.decision, 'approve');
+  assert.equal(sandboxedReviewer.event.data?.policy, 'worker-launch');
+  assert.equal(sandboxedReviewer.event.data?.approvalMode, undefined);
+
+  // 3. Sandboxed producer (no approvalPolicy, no review sandbox) -> still asks
+  const sandboxedProducer = resolveClaudeCanUseToolEvent(
+    undefined,
+    { cwd: '/tmp/workspace', executable: 'claude', safetyTier: 'sandboxed' },
+    'req-producer',
+    'Bash',
+    bashInput,
+    evidence,
+  );
+  assert.equal(sandboxedProducer.auto, false);
+  assert.equal(sandboxedProducer.event.type, 'approval.requested');
+
+  // 3b. Blind-capsule sandboxed producer (runnerHome set, sandboxed tier) -> still asks
+  const blindSandboxedProducer = resolveClaudeCanUseToolEvent(
+    undefined,
+    {
+      cwd: '/tmp/workspace',
+      executable: 'claude',
+      safetyTier: 'sandboxed',
+      processSandbox: { executable: 'sandbox-exec', args: [], runnerHome: '/tmp/capsule-home' },
+    },
+    'req-blind-producer',
+    'Bash',
+    bashInput,
+    evidence,
+  );
+  assert.equal(blindSandboxedProducer.auto, false);
+  assert.equal(blindSandboxedProducer.event.type, 'approval.requested');
+
+  // 4. Interactive session (approvalMode: 'ask', even with dangerous safetyTier) -> still asks
+  const interactiveAsk = resolveClaudeCanUseToolEvent(
+    'ask',
+    { cwd: '/tmp/workspace', executable: 'claude', approvalMode: 'ask', safetyTier: 'dangerous' },
+    'req-ask',
+    'Bash',
+    bashInput,
+    evidence,
+  );
+  assert.equal(interactiveAsk.auto, false);
+  assert.equal(interactiveAsk.event.type, 'approval.requested');
+});
+
+test('Claude adapter auto-approves Bash safetyCheck for autonomous workers and sandboxed reviewers while keeping AskUserQuestion, sandboxed producers, and ask mode interactive', async () => {
+  const f = createFixtureWorkspace();
+  const script = `#!/usr/bin/env node
+const fs = require('node:fs');
+const send = (m) => process.stdout.write(JSON.stringify(m) + '\\n');
+let sid = 'claude-worker-bypass';
+for (let i = 0; i < process.argv.length; i++) {
+  if (process.argv[i] === '--session-id' && process.argv[i + 1]) sid = process.argv[i + 1];
+}
+require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
+  const m = JSON.parse(line);
+  if (m.type === 'control_request' && m.request?.subtype === 'initialize') {
+    return send({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { commands: [] } } });
+  }
+  if (m.type === 'control_request' && m.request?.subtype === 'set_permission_mode') {
+    return send({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: {} } });
+  }
+  if (m.type === 'user') {
+    const text = m.message?.content;
+    if (text === 'run-bash-safety') {
+      return send({
+        type: 'control_request',
+        request_id: 'req-bash-' + sid,
+        request: {
+          subtype: 'can_use_tool',
+          tool_name: 'Bash',
+          tool_use_id: 'tu-bash',
+          decision_reason_type: 'safetyCheck',
+          decision_reason: 'zsh parameter expansion requires confirmation',
+          input: { command: 'echo \${(P)v}' },
+        },
+      });
+    }
+    if (text === 'ask-user') {
+      return send({
+        type: 'control_request',
+        request_id: 'req-q-' + sid,
+        request: {
+          subtype: 'can_use_tool',
+          tool_name: 'AskUserQuestion',
+          tool_use_id: 'tu-q',
+          input: {
+            questions: [
+              { question: 'Continue?', header: 'Next', options: [{ label: 'Yes', description: 'Go' }] },
+            ],
+          },
+        },
+      });
+    }
+  }
+  if (m.type === 'control_response' && String(m.response?.request_id || '').startsWith('req-')) {
+    fs.writeFileSync('reply-' + m.response.request_id + '.json', JSON.stringify(m.response));
+    return send({ type: 'result', subtype: 'success', session_id: sid, is_error: false });
+  }
+});
+`;
+  const executable = join(f.cwd, 'claude-worker-bypass-fixture');
+  writeFileSync(executable, script);
+  chmodSync(executable, 0o700);
+
+  try {
+    // 1. Autonomous worker (dangerous) auto-approves Bash safetyCheck, keeps AskUserQuestion interactive
+    const workerEvents: NativeEventInput[] = [];
+    const worker = await claudeNativeAdapter.start(
+      { cwd: f.cwd, executable, safetyTier: 'dangerous' },
+      (event) => workerEvents.push(event),
+    );
+    try {
+      await worker.send('run-bash-safety', 'c-bash');
+      await until(() => workerEvents.filter((e) => e.type === 'turn.completed').length === 1);
+      assert.equal(
+        workerEvents.some((e) => e.type === 'approval.requested'),
+        false,
+        'autonomous dangerous worker must never stall on approval.requested',
+      );
+      assert.equal(
+        workerEvents.some(
+          (e) =>
+            e.type === 'approval.resolved' &&
+            e.data?.decision === 'approve' &&
+            e.data?.automatic === true &&
+            e.data?.policy === 'worker-launch' &&
+            e.data?.approvalMode === undefined,
+        ),
+        true,
+      );
+      const reply = JSON.parse(
+        readFileSync(join(f.cwd, `reply-req-bash-${worker.nativeSessionId}.json`), 'utf8'),
+      );
+      assert.equal(reply.response.behavior, 'allow');
+
+      await worker.send('ask-user', 'c-q');
+      await until(() => workerEvents.some((e) => e.type === 'question.requested'));
+      const q = workerEvents.find((e) => e.type === 'question.requested')!;
+      await worker.respond(q.nativeId!, { answers: { 'Continue?': ['Yes'] } });
+      await until(() => workerEvents.filter((e) => e.type === 'turn.completed').length === 2);
+      const qReply = JSON.parse(
+        readFileSync(join(f.cwd, `reply-req-q-${worker.nativeSessionId}.json`), 'utf8'),
+      );
+      assert.equal(qReply.response.behavior, 'allow');
+      assert.equal(qReply.response.updatedInput.answers['Continue?'], 'Yes');
+    } finally {
+      await worker.close();
+    }
+
+    // 2. Sandboxed reviewer (approvalPolicy: 'never') auto-approves Bash safetyCheck
+    const reviewerEvents: NativeEventInput[] = [];
+    const reviewer = await claudeNativeAdapter.start(
+      { cwd: f.cwd, executable, safetyTier: 'sandboxed', approvalPolicy: 'never' },
+      (event) => reviewerEvents.push(event),
+    );
+    try {
+      await reviewer.send('run-bash-safety', 'c-rev');
+      await until(() => reviewerEvents.filter((e) => e.type === 'turn.completed').length === 1);
+      assert.equal(
+        reviewerEvents.some((e) => e.type === 'approval.requested'),
+        false,
+      );
+      assert.equal(
+        reviewerEvents.some((e) => e.type === 'approval.resolved' && e.data?.automatic === true),
+        true,
+      );
+      const reply = JSON.parse(
+        readFileSync(join(f.cwd, `reply-req-bash-${reviewer.nativeSessionId}.json`), 'utf8'),
+      );
+      assert.equal(reply.response.behavior, 'allow');
+    } finally {
+      await reviewer.close();
+    }
+
+    // 3. Sandboxed producer (no approvalPolicy) still prompts approval.requested
+    const producerEvents: NativeEventInput[] = [];
+    const producer = await claudeNativeAdapter.start(
+      { cwd: f.cwd, executable, safetyTier: 'sandboxed' },
+      (event) => producerEvents.push(event),
+    );
+    try {
+      await producer.send('run-bash-safety', 'c-prod');
+      await until(() => producerEvents.some((e) => e.type === 'approval.requested'));
+      const req = producerEvents.find((e) => e.type === 'approval.requested')!;
+      await producer.respond(req.nativeId!, { decision: 'deny' });
+      await until(() => producerEvents.filter((e) => e.type === 'turn.completed').length === 1);
+    } finally {
+      await producer.close();
+    }
+
+    // 4. Interactive session (approvalMode: 'ask', even with dangerous tier) still prompts approval.requested
+    const interactiveEvents: NativeEventInput[] = [];
+    const interactive = await claudeNativeAdapter.start(
+      { cwd: f.cwd, executable, approvalMode: 'ask', safetyTier: 'dangerous' },
+      (event) => interactiveEvents.push(event),
+    );
+    try {
+      await interactive.send('run-bash-safety', 'c-ask');
+      await until(() => interactiveEvents.some((e) => e.type === 'approval.requested'));
+      const req = interactiveEvents.find((e) => e.type === 'approval.requested')!;
+      await interactive.respond(req.nativeId!, { decision: 'deny' });
+      await until(() => interactiveEvents.filter((e) => e.type === 'turn.completed').length === 1);
+    } finally {
+      await interactive.close();
+    }
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('resolveAcpAutoApprovalEvent preserves runner permission boundaries when approvalPolicy is not never', () => {
+  const req = {
+    event: {
+      type: 'approval.requested' as const,
+      request: { id: '', title: 'Run shell' },
+      data: {},
+    },
+    response: () => ({ outcome: { outcome: 'selected', optionId: 'allow' } }),
+  };
+  const params = { toolCall: { kind: 'execute', rawInput: { command: 'rm -rf /tmp/x' } } };
+
+  // OpenCode keeps its own interactive rules on full-auto/dangerous unless approvalPolicy is 'never'.
+  const dangerousWithoutPolicy = resolveAcpAutoApprovalEvent(
+    'session/request_permission',
+    1,
+    req,
+    {},
+    'ask',
+    { cwd: '/tmp/workspace', executable: 'opencode', safetyTier: 'dangerous' },
+    params,
+  );
+  assert.equal(dangerousWithoutPolicy, undefined);
+
+  const neverPolicyWorker = resolveAcpAutoApprovalEvent(
+    'session/request_permission',
+    2,
+    req,
+    {},
+    'ask',
+    {
+      cwd: '/tmp/workspace',
+      executable: 'cursor',
+      safetyTier: 'sandboxed',
+      approvalPolicy: 'never',
+    },
+    params,
+  );
+  assert.equal(neverPolicyWorker?.type, 'approval.resolved');
+  assert.equal(neverPolicyWorker?.data?.policy, 'worker-launch');
+
+  const interactiveAsk = resolveAcpAutoApprovalEvent(
+    'session/request_permission',
+    3,
+    req,
+    {},
+    'ask',
+    { cwd: '/tmp/workspace', executable: 'cursor', approvalMode: 'ask', safetyTier: 'dangerous' },
+    params,
+  );
+  assert.equal(interactiveAsk, undefined);
 });

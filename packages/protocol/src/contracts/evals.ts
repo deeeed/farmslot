@@ -8,6 +8,7 @@ import {
 } from './execution-templates.js';
 import { type HarnessProfile, isHarnessProfile } from './harness-profile.js';
 import { type QaProfileSelection, validateQaConfig } from './qa.js';
+import type { RunArtifactBundleRef } from './run-bundles.js';
 import {
   type FamilyDiffProvenance,
   type FamilyInputCommitMetadata,
@@ -351,6 +352,8 @@ export interface EvalBlindTrial {
     patchId: string;
     diff: FamilyDiffProvenance;
     proofPackage?: { path: string; sha256: string };
+    /** Retained worker bundle frozen with first output so judge captures cannot orphan it. */
+    artifactBundle?: RunArtifactBundleRef;
   };
 }
 

@@ -3961,3 +3961,58 @@ test('deploy-node refuses --drain without a service restart or with a bad timeou
     /--drain-timeout must be a positive whole number/,
   );
 });
+
+for (const [name, tokenArgs, nativeOwner] of [
+  ['with node token and native owner', ['--node-token-file', 'TOKEN_FILE'], 'owner-1'],
+  ['with node token only', ['--node-token-file', 'TOKEN_FILE'], ''],
+  ['without node token', ['--no-node-token'], ''],
+]) {
+  test(`deploy-node renders every LaunchAgent plist EnvironmentVariables tag on its own line (${name})`, (t) => {
+    const root = sharedRenderCheckout();
+    const output = fs.mkdtempSync(path.join(os.tmpdir(), 'node-deploy-plist-lines-'));
+    t.after(() => fs.rmSync(output, { recursive: true, force: true }));
+    const env = {
+      ...process.env,
+      PATH: `${root}/bin:${process.env.PATH}`,
+      RENDER_ROOT: output,
+      RENDER_OS: 'Darwin',
+      RENDER_CAPTURE_MODE: 'bundled',
+      RENDER_NATIVE_OWNER: '',
+      FARMSLOT_NODE_PATH: '/opt/node/bin/node',
+      FARMSLOT_NODE_INSTANCE: 'dev',
+      CAPTURE_HELPER_PATH: '',
+      FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID: nativeOwner,
+    };
+    const resolvedArgs = tokenArgs.map((arg) =>
+      arg === 'TOKEN_FILE' ? path.join(root, 'node-token') : arg,
+    );
+    execFileSync(
+      'bash',
+      [path.join(root, 'scripts/deploy-node.sh'), 'fixture-machine', '127.0.0.1', ...resolvedArgs],
+      { cwd: root, env, stdio: 'pipe' },
+    );
+    const raw = fs.readFileSync(path.join(output, 'service.plist'), 'utf8');
+    const envSection = /<key>EnvironmentVariables<\/key>\s*<dict>([\s\S]*?)<\/dict>/.exec(raw);
+    assert.ok(envSection, 'EnvironmentVariables dict must exist');
+    assert.doesNotMatch(
+      envSection[1],
+      /<\/string>[^\n]*<key>/,
+      `</string> and <key> must never share a line:\n${envSection[1]}`,
+    );
+    for (const line of envSection[1].replace(/^\n|\n\s*$/g, '').split('\n')) {
+      assert.match(
+        line,
+        /^ {8}(?:<key>[^<]+<\/key>|<string>[^<]*<\/string>)$/,
+        `unexpected EnvironmentVariables plist line: ${JSON.stringify(line)}`,
+      );
+    }
+    const document = readRenderedPlist(path.join(output, 'service.plist'));
+    assert.equal(
+      Boolean(document.EnvironmentVariables.FARMSLOT_NODE_TOKEN),
+      tokenArgs[0] !== '--no-node-token',
+    );
+    assert.ok(document.EnvironmentVariables.FARMSLOT_HOME);
+    assert.ok(document.EnvironmentVariables.SCREEN_CONTROL_SOCKET);
+    assert.ok(document.EnvironmentVariables.PATH);
+  });
+}
