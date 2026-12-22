@@ -1,6 +1,6 @@
 import { Methods } from '../../rpc/registry.js';
 import { RESOURCE_PUBLISH_INTERVAL_MS, RESOURCE_RETRY_MAX_WAIT_MS } from '../keys.js';
-import { nativeHistoryStorageId } from '../native-history.js';
+import { nativeHistoryStorageId } from '../native-history-query.js';
 import type { ResourceQueryError, ResourceQueryPlacement } from '../types.js';
 
 import type { CacheNotifier } from './notifications.js';

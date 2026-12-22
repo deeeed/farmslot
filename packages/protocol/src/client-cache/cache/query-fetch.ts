@@ -3,7 +3,7 @@ import type {
   NativeSessionTargetParams,
 } from '../../rpc/native-session.js';
 import { Methods } from '../../rpc/registry.js';
-import { readNativeHistory } from '../native-history.js';
+import type { NativeHistoryReader } from '../native-history.js';
 import type { ResourceStore } from '../store.js';
 import type { ResourceQueryPlacement } from '../types.js';
 
@@ -65,13 +65,15 @@ function executeRead(
   if (entityView) return entityViews.readEntityView(entry, entityView, signal);
   if (fromRunList) return runList.readRunListView(entry, signal);
   if (entry.query.method === Methods.NATIVE_SESSION_READ) {
-    return readNativeHistory(
-      entry.query.params as NativeSessionTargetParams,
-      entry.state.data as NativeSessionReadResult | undefined,
-      (params, readSignal) =>
-        metrics.request<NativeSessionReadResult>(Methods.NATIVE_SESSION_READ, params, readSignal),
-      signal,
-    );
+    const target = entry.query.params as NativeSessionTargetParams;
+    const previous = entry.state.data as NativeSessionReadResult | undefined;
+    const request: NativeHistoryReader = (params, readSignal) =>
+      metrics.request<NativeSessionReadResult>(Methods.NATIVE_SESSION_READ, params, readSignal);
+    const source = state.options.conversationRuntime;
+    const runtime = source.current();
+    return runtime
+      ? runtime.readHistory(target, previous, request, signal)
+      : source.load().then((loaded) => loaded.readHistory(target, previous, request, signal));
   }
   if (
     entry.query.method === Methods.RUN_LIST &&

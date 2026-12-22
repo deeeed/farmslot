@@ -1,6 +1,12 @@
 /** Experimental ADR-071 client cache; Command Center and Companion are its consumers. */
 export { readStoredArtifactResponse } from './artifact-response.js';
 export { createGatewayResourceCache, readRefused } from './cache.js';
+export type {
+  NativeConversationRuntime,
+  NativeConversationRuntimeSource,
+} from './cache/conversation-runtime.js';
+export { bundledConversationRuntime, nativeConversationRuntime } from './cache/conversations.js';
+export { createResourceCacheCore } from './cache/core.js';
 export * from './command-method.js';
 export { runResourceStoreConformance } from './conformance.js';
 export * from './content.js';

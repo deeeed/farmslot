@@ -2,6 +2,7 @@ import type { RunListViewMode } from '@farmslot/protocol';
 import {
   canonicalResourceJson,
   type GatewayResourceCache,
+  type NativeConversationRuntimeSource,
   normalizeResourceStoreScope,
   type ResourceClientConnection,
   type ResourceConnectionInputs,
@@ -25,6 +26,7 @@ export interface ResourceCacheOwnerOptions {
   contentBudgetBytes?: number;
   maxInactiveEntries?: number;
   runListRowView?: RunListViewMode;
+  conversationRuntime: NativeConversationRuntimeSource;
   identities(gatewayUrl: string, profileId?: string): ResourceIdentityStorage;
   openStore(
     metadata: ResourceStoreMetadata,
@@ -144,6 +146,7 @@ export class ResourceCacheOwner {
       contentBudgetBytes: this.options.contentBudgetBytes,
       maxInactiveEntries: this.options.maxInactiveEntries,
       runListRowView: this.options.runListRowView,
+      conversationRuntime: this.options.conversationRuntime,
     };
   }
 

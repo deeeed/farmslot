@@ -19,8 +19,8 @@ import {
 } from '../store.js';
 import type { ResourceSyncState } from '../sync-state.js';
 import type {
-  GatewayResourceCacheOptions,
   ResourceCacheConnection,
+  ResourceCacheCoreOptions,
   ResourceConnectionReason,
   ResourceQueryError,
   ResourceQueryPlacement,
@@ -183,7 +183,7 @@ export function stampCovers(
 }
 
 export interface CacheState {
-  options: GatewayResourceCacheOptions;
+  options: ResourceCacheCoreOptions;
   store: ResourceStore;
   metadata: ResourceStoreMetadata | undefined;
   startupStore: ResourceStore | undefined;
@@ -217,7 +217,7 @@ export interface CacheState {
   entityViewGeneration: number;
 }
 
-export function createCacheState(options: GatewayResourceCacheOptions): CacheState {
+export function createCacheState(options: ResourceCacheCoreOptions): CacheState {
   return {
     options,
     store: options.store ?? createMemoryResourceStore(),

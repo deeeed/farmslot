@@ -24,6 +24,7 @@ import {
 
 import { bindPersonalOwner } from './utils/personal-storage.js';
 import type { OwnerContentPrefetch } from './content-prefetch.js';
+import { lazyConversationRuntime } from './conversation-runtime.js';
 import { retireDraftScope } from './draft-scopes.js';
 import { gateway } from './gateway-client.js';
 
@@ -44,6 +45,7 @@ function reportCloseError(error: unknown): void {
 }
 const owner = new ResourceCacheOwner({
   contentBudgetBytes: 2 * 1024 * 1024 * 1024,
+  conversationRuntime: lazyConversationRuntime,
   identities(gatewayUrl, profileId) {
     const key = resourceIdentityStorageKey(gatewayUrl, profileId);
     return {

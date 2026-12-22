@@ -1,8 +1,9 @@
 import type { RunListViewMode } from '@farmslot/protocol';
 import {
-  createGatewayResourceCache,
+  createResourceCacheCore,
   createResourceCacheTransport,
   type GatewayResourceCache,
+  type NativeConversationRuntimeSource,
   type ResourceClientConnection,
   type ResourceConnectionInputs,
   type ResourceConnectionReason,
@@ -24,6 +25,8 @@ export interface StoredResourceCacheOptions {
   contentBudgetBytes?: number;
   maxInactiveEntries?: number;
   runListRowView?: RunListViewMode;
+  /** Bundled with the client, or loaded with the views that read conversations. */
+  conversationRuntime: NativeConversationRuntimeSource;
   client: ResourceClientConnection;
   snapshot(): ResourceConnectionInputs;
   identities: ResourceIdentityStorage;
@@ -46,6 +49,21 @@ function cacheSizeOptions(options: StoredResourceCacheOptions) {
     contentBudgetBytes: options.contentBudgetBytes,
     maxInactiveEntries: options.maxInactiveEntries,
     runListRowView: options.runListRowView,
+    conversationRuntime: options.conversationRuntime,
+  };
+}
+
+function withDispose(
+  cache: GatewayResourceCache,
+  dispose: GatewayResourceCache['dispose'],
+): GatewayResourceCache {
+  return {
+    ...cache,
+    // A spread would keep the value from before the runtime loaded.
+    get conversations() {
+      return cache.conversations;
+    },
+    dispose,
   };
 }
 
@@ -177,7 +195,7 @@ export function createStoredResourceCache(
         `Offline storage could not be opened: ${error instanceof Error ? error.message : String(error)}`,
       );
   });
-  const cache = createGatewayResourceCache({
+  const cache = createResourceCacheCore({
     ...cacheSizeOptions(options),
     transport,
     openStore: async (metadata) => {
@@ -189,23 +207,20 @@ export function createStoredResourceCache(
       if (!disposed) options.onNotice?.(notice);
     },
   });
-  return {
-    ...cache,
-    async dispose(reason) {
-      if (disposed) return;
-      if (reason && revocations.has(reason)) {
-        revoked = true;
-        if (remembered)
-          deletedIdentities.set(resourceStoreScopeId(remembered.metadata.scope), remembered);
-        remembered = undefined;
-        volatileIdentity = undefined;
-        save(undefined);
-      }
-      options.onIdentity?.(undefined);
-      disposed = true;
-      stopIdentity();
-      await Promise.all([cache.dispose(reason), identityReady, writeTail]);
-      if (identityFailure) throw identityFailure;
-    },
-  };
+  return withDispose(cache, async (reason) => {
+    if (disposed) return;
+    if (reason && revocations.has(reason)) {
+      revoked = true;
+      if (remembered)
+        deletedIdentities.set(resourceStoreScopeId(remembered.metadata.scope), remembered);
+      remembered = undefined;
+      volatileIdentity = undefined;
+      save(undefined);
+    }
+    options.onIdentity?.(undefined);
+    disposed = true;
+    stopIdentity();
+    await Promise.all([cache.dispose(reason), identityReady, writeTail]);
+    if (identityFailure) throw identityFailure;
+  });
 }

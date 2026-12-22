@@ -67,7 +67,18 @@ const LAZY_CLIENT_CACHE_MODULES = [
   'index.ts',
   'live-plan-field.ts',
   'live-plan-panel.ts',
+  'cache.ts',
+  'cache/conversations.ts',
+  'delta-coalescer.ts',
   'native-context-meter.ts',
+  'native-conversation-events.ts',
+  'native-conversation-history.ts',
+  'native-conversation-omissions.ts',
+  'native-conversation-opening-prompt.ts',
+  'native-conversation-reset.ts',
+  'native-conversation-window.ts',
+  'native-conversation.ts',
+  'native-history.ts',
   'native-profile-read-issue.ts',
   'native-session-bookmarks.ts',
   'native-session-chapters.ts',
@@ -75,6 +86,8 @@ const LAZY_CLIENT_CACHE_MODULES = [
   'native-session-outline-fields.ts',
   'native-session-skills.ts',
   'native-session-terms.ts',
+  'native-subagent-coalesce.ts',
+  'native-turn-usage-equal.ts',
   'prefetch-state.ts',
   'prefetch.ts',
   'session-control-plane-view.ts',
@@ -83,6 +96,7 @@ const LAZY_CLIENT_CACHE_MODULES = [
   'terminal-text.ts',
   'text-diff.ts',
   'text-links.ts',
+  'tool-output-delta.ts',
   'work-graph-dismiss.ts',
   'work-graph-goal-form.ts',
   'work-graph-node-views.ts',
@@ -199,25 +213,7 @@ export default defineConfig({
           }
           if (
             id.includes('/packages/protocol/src/surfaces/view-links-schema.ts') ||
-            id.includes('/packages/protocol/src/client-cache/') ||
-            id.includes(
-              '/packages/protocol/src/native-session-models/session-analytics-accumulator.ts',
-            ) ||
-            id.includes(
-              '/packages/protocol/src/native-session-models/session-analytics-subagents.ts',
-            ) ||
-            id.includes(
-              '/packages/protocol/src/native-session-models/session-analytics-subagent-classify.ts',
-            ) ||
-            id.includes(
-              '/packages/protocol/src/native-session-models/session-analytics-subagent-eviction.ts',
-            ) ||
-            id.includes(
-              '/packages/protocol/src/native-session-models/session-analytics-pricing.ts',
-            ) ||
-            id.includes(
-              '/packages/protocol/src/native-session-models/session-analytics-compaction-display.ts',
-            )
+            id.includes('/packages/protocol/src/client-cache/')
           ) {
             return 'protocol-cache';
           }

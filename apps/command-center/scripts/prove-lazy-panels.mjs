@@ -1,5 +1,5 @@
-// The fleet panels Command Center loads on first use (Node Setup and the slot cards), and every lazy
-// route, with real clicks and keys at 1280x860 and 375x812 on the private stack of
+// What Command Center loads on first use: conversation code, the fleet panels (Node Setup and the
+// slot cards), the shell's menus and dialogs, and every lazy route, with real clicks and keys at 1280x860 and 375x812 on the private stack of
 // prove-shell-redesign.mjs. Run it against the built bundle, where the real chunks are:
 //   yarn --cwd apps/command-center/ui build
 //   SHELL_PROOF_DIST=1 FARMSLOT_CDP_PORT=<port> \
@@ -19,6 +19,7 @@ import {
 import {
   interrupted,
   output,
+  seed,
   startStack,
   stopStack,
   until,
@@ -251,6 +252,7 @@ const ROUTES = {
   dispatch: 'DISPATCH-WIZARD',
   decisions: 'DECISION-INBOX',
   config: 'CONFIG-PANEL',
+  'config/shortcuts': 'KEYBOARD-SHORTCUTS-SETTINGS',
   'config/interface': 'INTERFACE-TOOLBAR-SETTINGS',
   doctor: 'GATEWAY-DOCTOR',
   devices: 'DEVICE-HUB',
@@ -288,12 +290,134 @@ async function lazyRoutes({ read, reach }, page, name) {
   }
 }
 
+const CONVERSATION_CODE = ['native-session-observation', 'conversation-runtime-bundle'];
+const fetched = (name) =>
+  `performance.getEntriesByType('resource').some(e=>e.name.includes('${name}')&&e.responseStatus===200)`;
+const COPILOT_ALERT =
+  "all.some(e=>shown(e)&&/needs attention/.test((e.title??'')+(e.getAttribute?.('aria-label')??'')+text(e)))";
+
+/** No conversation code without a conversation; a Co-Pilot brings it, and so does a chat. */
+async function conversations(drive, page, client, name) {
+  const { read, reach, click, block, route, shot } = drive;
+  await fresh(drive, TABLE);
+  for (const chunk of CONVERSATION_CODE)
+    assert.equal(
+      await read(`return ${fetched(chunk)};`),
+      false,
+      `${name} fleet leaves out ${chunk}`,
+    );
+
+  // The Co-Pilot starts while its alert code cannot load; its next status brings the code after all.
+  await block('*native-session-observation*');
+  const failed = await watchFailures(page, 'native-session-observation');
+  let chatHash;
+  await failed.next(async () => {
+    chatHash = await seed(client);
+  }, 'the first load of the alert code fails');
+  failed.stop();
+  await reach(
+    "return Boolean(document.querySelector('farm-app').pinnedCopilotSession);",
+    'Co-Pilot',
+  );
+  assert.equal(await read(`return ${fetched('native-session-observation')};`), false, 'blocked');
+  await block();
+  const { session } = await client.call('copilot.status', {});
+  const target = {
+    sessionId: session.nativeSession.sessionId,
+    executionNodeId: session.nativeSession.executionNodeId ?? 'local',
+  };
+  await client.call('copilot.configure', { displayName: 'lead again' });
+  for (const chunk of CONVERSATION_CODE) await reach(`return ${fetched(chunk)};`, `${chunk} loads`);
+  const sidebar = "document.querySelector('.fa-nav-toggle')";
+  await click(sidebar);
+  await reach("return text(id('sidebar-settings')).includes('Settings');", 'expanded sidebar');
+  assert.equal(await read(`return ${COPILOT_ALERT};`), false, 'no alert yet');
+  const approval = { ...target, commandId: crypto.randomUUID(), text: 'approval' };
+  await client.call('native.session.send', approval);
+  await until(
+    async () =>
+      (await client.call('native.session.read', { ...target, limit: 1 })).session.state ===
+      'waiting',
+    'the Co-Pilot waits for an approval',
+  );
+  await reach(`return ${COPILOT_ALERT};`, 'a waiting Co-Pilot asks for attention in the sidebar');
+  await shot(`${name}-0-copilot-alert`);
+  await click(sidebar);
+
+  // A new document, opened straight on a chat.
+  await route(chatHash);
+  await fresh(drive, "Boolean(tag('NATIVE-SESSION-VIEW'))");
+  await reach(
+    "return text(tag('NATIVE-SESSION-VIEW')).includes('proof-board');",
+    'saved transcript',
+  );
+  const { sessionId } = Object.fromEntries(new URLSearchParams(chatHash.split('?')[1]));
+  const before = await read(
+    "return text(tag('NATIVE-SESSION-VIEW')).split('streamed line').length;",
+  );
+  await client.call('native.session.send', {
+    sessionId,
+    executionNodeId: 'local',
+    commandId: crypto.randomUUID(),
+    text: 'streamed line',
+  });
+  await reach(
+    `return text(tag('NATIVE-SESSION-VIEW')).split('streamed line').length>${before};`,
+    'a new message streams in',
+  );
+  await shot(`${name}-0-chat`);
+}
+
+/** The shell's own menus and dialogs, each opened the way an operator opens it. */
+async function overlays({ reach, click, key, route, shot }, name) {
+  await route('#fleet', TABLE);
+  const version = "document.querySelector('.fa-version-footer')";
+  const dialogs = [
+    ['palette', () => key('k', 'KeyK', 75, 4), "id('cc-command-palette')"],
+    ['shortcuts', () => key('?', 'Slash', 191, 8), "id('keyboard-shortcuts-modal')"],
+    ['version', () => click(version), "document.querySelector('.fa-version-modal')"],
+    [
+      'whats-new',
+      async () => {
+        await click(version);
+        await click(button("What\\'s new"));
+      },
+      button('Got it'),
+    ],
+    [
+      'pairing',
+      async () => {
+        await click("id('connection-host-pill')");
+        await click("id('connection-details-popover').querySelector('.details-action')");
+      },
+      "all.find(e=>e.className?.startsWith?.('pairing-')&&shown(e))",
+    ],
+    [
+      'account',
+      () => click("id('account-menu')"),
+      "document.querySelector('.fa-account-menu[open] [data-testid=account-sign-out]')",
+      () => click("id('account-menu')"),
+    ],
+    ['quick-actions', () => click("id('cc-copilot-overlay-trigger')"), "id('quick-actions-menu')"],
+    ['copilot-drawer', () => key('j', 'KeyJ', 74, 4), "id('cc-copilot-overlay-drawer')"],
+  ];
+  for (const [label, open, dialog, close = () => escape(key)] of dialogs) {
+    await open();
+    await reach(`return Boolean(${dialog});`, `${label} opens`);
+    await shot(`${name}-5-${label}`);
+    await close();
+    await reach(`return !${dialog};`, `${label} closes`);
+  }
+}
+
 async function main() {
-  const { token } = await startStack();
+  const { client, token } = await startStack();
   log('gateway and UI up');
   const { page, errors } = await openBrowser();
   const drive = driver(page);
   await signIn(page, drive, token);
+  await conversations(drive, page, client, 'desktop');
+  log('conversation code on demand');
   for (const viewport of VIEWPORTS) {
     const [name] = viewport;
     await setViewport(page, viewport);
@@ -303,6 +427,8 @@ async function main() {
     log(`${name} Node Setup`);
     await slotCards(drive, name);
     log(`${name} slot cards`);
+    await overlays(drive, name);
+    log(`${name} menus and dialogs`);
     await showAlphaScreens(drive);
     await lazyRoutes(drive, page, name);
     log(`${name} ${Object.keys(ROUTES).length} lazy routes`);

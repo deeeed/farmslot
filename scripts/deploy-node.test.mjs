@@ -773,9 +773,14 @@ const cliFixture = (t, { tmuxServer = true } = {}) => {
   write('bin/uname', '#!/bin/sh\necho Linux\n', true);
   write(
     'bin/yarn',
-    '#!/bin/sh\n[ "$1" != --version ] || { echo 4.5.3; exit 0; }\n' +
+    '#!/bin/sh\n' +
+      'if [ "$1" = --version ]; then cat "$HOME/yarn-version" 2>/dev/null || echo 4.18.0; [ ! -f "$HOME/yarn-version-fails" ]; exit; fi\n' +
       'echo "$PWD $* immutable=$YARN_ENABLE_IMMUTABLE_INSTALLS via=${YARN_VIA:-path}" >> "$HOME/yarn.log"\n' +
       'case "$*" in install)\n' +
+      // As Yarn before 4.10 does with a setting it does not know.
+      '  if [ -f "$HOME/yarn-rejects-age-gate" ] && grep -q npmMinimalAgeGate .yarnrc.yml; then\n' +
+      '    echo "Usage Error: Unrecognized or legacy configuration settings found: npmMinimalAgeGate"; exit 1\n' +
+      '  fi\n' +
       '  [ ! -f "$HOME/yarn-install-fails" ] || { echo "fixture install failure"; exit 1; } ;;\n' +
       'workspaces\\ focus*)\n' +
       '  [ ! -f "$HOME/yarn-fails" ] || { echo "fixture yarn failure"; exit 1; }\n' +
@@ -878,6 +883,7 @@ esac
       nodeTokenFile = true,
       gatewayIp = '127.0.0.1',
       env: extraEnv = {},
+      stderr = 'pipe',
     } = {}) => {
       // rsync is stubbed, so stand in for the synced node: the compiled token
       // check the deploy runs there with plain node.
@@ -914,7 +920,7 @@ esac
           ...(nodeTokenFile ? ['--node-token-file', path.join(root, 'node-token')] : []),
           ...args,
         ],
-        { env, cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60000 },
+        { env, cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', stderr], timeout: 60000 },
       );
     },
     read,
@@ -1648,13 +1654,90 @@ const fixtureGit = (cwd, ...args) =>
     { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
   );
 
-test('deploy-node installs node deps with no npm age gate and stops before the service when the install fails', (t) => {
+// The real function out of the script, so each version costs a shell call and not a deploy.
+test('yarn_has_age_gate accepts Yarn 4.10.0 and later, and no version it cannot read', () => {
+  const script = fs.readFileSync(path.join(repo, 'scripts/deploy-node.sh'), 'utf8');
+  const body = /^yarn_has_age_gate\(\) \{\n[\s\S]*?^\}$/m.exec(script)?.[0];
+  assert.ok(body, 'deploy-node.sh defines yarn_has_age_gate');
+  const versions = {
+    '4.10.0': true,
+    '4.10.0+build.1': true,
+    '4.10.1-rc.1': true,
+    '4.18.0': true,
+    '5.0.0': true,
+    '1.22.22': false,
+    '3.10.0': false,
+    '4.5.3': false,
+    '4.7.0': false,
+    '4.09.0': false,
+    '4.9.4': false,
+    '4.10.0-rc.1': false,
+    '': false,
+    '4.10': false,
+    v4: false,
+    'command not found: yarn': false,
+    '4.10.0; touch pwned': false,
+  };
+  const results = execFileSync(
+    'bash',
+    [
+      '-euo',
+      'pipefail',
+      '-c',
+      `${body}\nfor v; do if yarn_has_age_gate "$v"; then echo true; else echo false; fi; done`,
+      'bash',
+      ...Object.keys(versions),
+    ],
+    { encoding: 'utf8' },
+  );
+  assert.deepEqual(
+    Object.fromEntries(
+      results
+        .trim()
+        .split('\n')
+        .map((line, i) => [Object.keys(versions)[i], line]),
+    ),
+    Object.fromEntries(Object.entries(versions).map(([version, gate]) => [version, String(gate)])),
+  );
+});
+
+for (const [version, gate, failure] of [
+  ['4.7.0', false],
+  ['4.10.0', true],
+  ['4.18.0', true],
+  ['not a version', false],
+  ['', false],
+  // A version from a command that then failed vouches for nothing.
+  ['4.18.0', false, 'yarn-version-fails'],
+]) {
+  test(`deploy-node ${gate ? 'turns off' : 'leaves out'} the npm age gate for Yarn "${version}"${failure ? ' from a failed probe' : ''}`, (t) => {
+    const fixture = cliFixture(t);
+    fixture.write('home/yarn-version', version);
+    if (failure) fixture.write(`home/${failure}`, '');
+    if (!gate) fixture.write('home/yarn-rejects-age-gate', '');
+    // An earlier deploy's file, which must neither survive nor pick the Yarn that is asked.
+    fixture.write(
+      'home/farmslot-node/.yarnrc.yml',
+      'nodeLinker: pnp\nnpmMinimalAgeGate: 0\nyarnPath: old.cjs\n',
+    );
+    const log = path.join(fixture.root, 'deploy-stderr.log');
+    const stderrFd = fs.openSync(log, 'w');
+    t.after(() => fs.closeSync(stderrFd));
+    // A local deploy installs the same way and leaves the CLI, which has its own Yarn, alone.
+    fixture.deploy({ machine: localMachine(), stderr: stderrFd });
+    const stderr = fs.readFileSync(log, 'utf8');
+    assert.equal(
+      fs.readFileSync(path.join(fixture.home, 'farmslot-node/.yarnrc.yml'), 'utf8'),
+      `nodeLinker: node-modules\n${gate ? 'npmMinimalAgeGate: 0\n' : ''}`,
+    );
+    const warning = `WARNING: Yarn ${(!failure && version) || '(unknown version)'} on ${localMachine()} has no known npmMinimalAgeGate support`;
+    assert.equal(stderr.includes(warning), !gate, stderr);
+  });
+}
+
+test('deploy-node stops before the service when the install fails', (t) => {
   const fixture = cliFixture(t);
   fixture.deploy();
-  assert.equal(
-    fs.readFileSync(path.join(fixture.home, 'farmslot-node/.yarnrc.yml'), 'utf8'),
-    'nodeLinker: node-modules\nnpmMinimalAgeGate: 0\n',
-  );
   const restarts = fixture.systemctl().length;
   assert.ok(restarts > 0);
 

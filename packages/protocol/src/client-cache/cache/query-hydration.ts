@@ -1,7 +1,7 @@
 import type { NativeSessionTargetParams } from '../../rpc/native-session.js';
 import { Methods } from '../../rpc/registry.js';
 import { resourceKeyId } from '../keys.js';
-import { nativeHistoryStorageId, storedNativeHistoryMatches } from '../native-history.js';
+import { nativeHistoryStorageId, storedNativeHistoryMatches } from '../native-history-query.js';
 import type { ResourceQuery } from '../registry.js';
 import type { StoredResourceQuery } from '../store.js';
 

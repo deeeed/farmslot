@@ -39,7 +39,7 @@ import {
   triageParams,
 } from './d07-domains.js';
 import { canonicalResourceJson, type ResourceKey } from './keys.js';
-import { nativeHistoryParams, nativeObservationDependencies } from './native-history.js';
+import { nativeHistoryParams, nativeObservationDependencies } from './native-history-query.js';
 import {
   nativeWorkspaceReadParams,
   validateWorkspacePath,

@@ -4,7 +4,10 @@ import test from 'node:test';
 import { setImmediate as turn } from 'node:timers/promises';
 
 import {
+  bundledConversationRuntime,
   createMemoryResourceStore,
+  type NativeConversationRuntime,
+  nativeConversationRuntime,
   type ResourceClientConnection,
   type ResourceConnectionInputs,
   resourceQuery,
@@ -41,6 +44,7 @@ test('owner visibility changes reach collector admission without a socket event 
     return { version: 1, sequence: params.sequence, applied: true };
   };
   const owner = new ResourceCacheOwner({
+    conversationRuntime: bundledConversationRuntime,
     identities: () => ({ load: async () => null, save: async () => {} }),
     openStore: async () => createMemoryResourceStore(),
     onNotice() {},
@@ -153,6 +157,7 @@ test(
       authentication,
     };
     const cache = createStoredResourceCache({
+      conversationRuntime: bundledConversationRuntime,
       client: source.client,
       snapshot: () => input,
       identities: { load: async () => null, save: async () => {} },
@@ -180,6 +185,7 @@ test(
   async () => {
     const source = fixture();
     const owner = new ResourceCacheOwner({
+      conversationRuntime: bundledConversationRuntime,
       identities: () => ({ load: async () => JSON.stringify(saved), save: async () => {} }),
       openStore: async () => createMemoryResourceStore(),
       onNotice() {},
@@ -239,6 +245,7 @@ test(
       release = resolve;
     });
     const owner = new ResourceCacheOwner({
+      conversationRuntime: bundledConversationRuntime,
       identities: () => ({ load: () => load, save: async () => {} }),
       openStore: async () => createMemoryResourceStore(),
       onNotice() {},
@@ -282,6 +289,7 @@ test(
         async () => {
           const source = fixture();
           const owner = new ResourceCacheOwner({
+            conversationRuntime: bundledConversationRuntime,
             identities: () => ({ load: async () => null, save: async () => {} }),
             openStore: async () => createMemoryResourceStore(),
             onNotice() {},
@@ -345,6 +353,7 @@ test(
       );
     }
     const cache = createStoredResourceCache({
+      conversationRuntime: bundledConversationRuntime,
       client: source.client,
       snapshot: () => ({ id: 0, connected: false, gatewayUrl: url }),
       identities: { load: () => loaded, save: async () => {} },
@@ -383,6 +392,7 @@ test(
     });
     const stores = new Map([[resourceStoreScopeId(scope), old]]);
     const cache = createStoredResourceCache({
+      conversationRuntime: bundledConversationRuntime,
       client: source.client,
       snapshot: () => ({ id: 1, connected: true, gatewayUrl: url, authentication: auth('new') }),
       identities: { load: async () => JSON.stringify(saved), save: async () => {} },
@@ -412,6 +422,7 @@ test(
     const source = fixture();
     const profiles: string[] = [];
     const owner = new ResourceCacheOwner({
+      conversationRuntime: bundledConversationRuntime,
       identities(gatewayUrl) {
         profiles.push(gatewayUrl);
         return { load: async () => null, save: async () => {} };
@@ -444,6 +455,7 @@ test(
     const source = fixture();
     const profiles: string[] = [];
     const owner = new ResourceCacheOwner({
+      conversationRuntime: bundledConversationRuntime,
       identities(_gatewayUrl, profileId) {
         profiles.push(profileId!);
         return { load: async () => null, save: async () => {} };
@@ -495,6 +507,7 @@ test(
     const notices: (string | undefined)[] = [];
     const errors: string[] = [];
     const owner = new ResourceCacheOwner({
+      conversationRuntime: bundledConversationRuntime,
       identities: () => ({ load: async () => null, save: async () => {} }),
       async openStore(metadata) {
         opened.push(metadata.scope.principalId!);
@@ -564,6 +577,7 @@ test(
     };
     const errors: string[] = [];
     const owner = new ResourceCacheOwner({
+      conversationRuntime: bundledConversationRuntime,
       identities: () => ({ load: async () => null, save: async () => {} }),
       openStore: (metadata) => createSqliteResourceStore({ database, scope: metadata.scope }),
       onNotice() {},
@@ -613,6 +627,7 @@ test(
 test('owner forwards maxInactiveEntries to its resource cache', async () => {
   const source = fixture();
   const owner = new ResourceCacheOwner({
+    conversationRuntime: bundledConversationRuntime,
     maxInactiveEntries: 2,
     identities: () => ({ load: async () => null, save: async () => {} }),
     openStore: async () => createMemoryResourceStore(),
@@ -648,4 +663,26 @@ test('owner forwards maxInactiveEntries to its resource cache', async () => {
   } finally {
     await owner.dispose();
   }
+});
+
+test('a conversation runtime that arrives after the cache opened reaches the owner cache', async () => {
+  let runtime: NativeConversationRuntime | undefined;
+  const owner = new ResourceCacheOwner({
+    conversationRuntime: {
+      current: () => runtime,
+      load: async () => nativeConversationRuntime,
+    },
+    identities: () => ({ load: async () => null, save: async () => {} }),
+    openStore: async () => createMemoryResourceStore(),
+    onNotice() {},
+    onError(error) {
+      throw error;
+    },
+  });
+  const connection = { id: 1, gatewayUrl: url, connected: true, authentication: auth('old') };
+  owner.update({ client: fixture().client, connection });
+  assert.equal(owner.cache!.conversations, undefined);
+  runtime = nativeConversationRuntime;
+  assert.ok(owner.cache!.conversations);
+  await owner.dispose();
 });

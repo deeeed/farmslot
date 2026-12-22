@@ -3,8 +3,8 @@
   "distDir": "apps/command-center/ui/dist",
   "eagerDynamicEntryNames": ["start"],
   "budgets": {
-    "initialEntryRawBytes": 960000,
-    "initialEntryGzipBytes": 290000,
+    "initialEntryRawBytes": 900000,
+    "initialEntryGzipBytes": 273700,
     "maxInitialChunkRawBytes": 560000,
     "maxInitialChunkGzipBytes": 160000
   },

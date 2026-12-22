@@ -2,7 +2,7 @@ import type { ResourceChangedPayload } from '../../transport/events.js';
 import type { EntityView } from '../entity-views.js';
 import { isKnownResourceFamily, RESOURCE_REREAD_INTERVAL_MS, resourceKeyId } from '../keys.js';
 
-import type { NativeConversationsController } from './conversations.js';
+import type { ConversationsBinding } from './conversation-runtime.js';
 import type { EntityViewsController } from './entity-views.js';
 import type { CacheNotifier } from './notifications.js';
 import type { QueryFetchController } from './query-fetch.js';
@@ -14,7 +14,7 @@ export function createResourceChangeHandler(
   notifier: CacheNotifier,
   entityViews: EntityViewsController,
   runList: RunListController,
-  conversations: NativeConversationsController,
+  conversations: ConversationsBinding,
   fetcher: QueryFetchController,
 ): (payload: ResourceChangedPayload) => void {
   function applyResourceChange(

@@ -1,6 +1,6 @@
 import { Methods } from '../../rpc/registry.js';
 import { FLEET_ENTITY_STORE_ID, isEntityStoreId } from '../entity-views.js';
-import { nativeHistoryStorageId } from '../native-history.js';
+import { nativeHistoryStorageId } from '../native-history-query.js';
 import { RESOURCE_QUERY_DEFINITIONS, type ResourceQueryDefinition } from '../registry.js';
 import { RUN_LIST_COLLECTION_ID } from '../run-list-versions.js';
 import { type ResourceStore, type StoredResourceQuery, utf8ByteLength } from '../store.js';

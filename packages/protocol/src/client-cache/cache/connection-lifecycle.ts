@@ -7,7 +7,7 @@ import {
 import type { ResourceCacheConnection, ResourceConnectionReason } from '../types.js';
 import { upstreamRetentionEvictions } from '../upstream-retention.js';
 
-import type { NativeConversationsController } from './conversations.js';
+import type { ConversationsBinding } from './conversation-runtime.js';
 import type { EntityViewsController } from './entity-views.js';
 import type { CacheMetricsController } from './metrics.js';
 import type { CacheNotifier } from './notifications.js';
@@ -33,7 +33,7 @@ interface ConnectionContext {
   lifecycle: StoreLifecycleController;
   entityViews: EntityViewsController;
   runList: RunListController;
-  conversations: NativeConversationsController;
+  conversations: ConversationsBinding;
   fetcher: QueryFetchController;
 }
 
@@ -213,7 +213,7 @@ export function createConnectionChangeHandler(
   lifecycle: StoreLifecycleController,
   entityViews: EntityViewsController,
   runList: RunListController,
-  conversations: NativeConversationsController,
+  conversations: ConversationsBinding,
   fetcher: QueryFetchController,
 ): (input: ResourceCacheConnection, reason?: ResourceConnectionReason) => void {
   const ctx: ConnectionContext = {
