@@ -42,7 +42,7 @@ import { withoutCleanupSignal } from '../core/cleanup-scope.js';
 import { isolatedTestPath } from '../core/isolated-test-path.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import type { InternalDispatchQueueAddParams } from '../core/queue-types.js';
-import { EVAL_TRIAL_START_VALIDATION_PREFIX } from '../evals/trial-validation.js';
+import { isPermanentCoverageRefusal } from '../evals/native-coverage-guard.js';
 import {
   isNodeTransportUnavailableError,
   type NodeTransportUnavailableError,
@@ -100,6 +100,10 @@ import { beginGoalAdmissionPass } from '../work-graph/goal-policy.js';
 
 import { holdCoverage, withoutHeldCoverage } from './coverage-holds.js';
 import { isQueueCapHeld } from './dispatch-caps.js';
+import {
+  isNonRetryableAuthDispatchError,
+  isNonRetryableEvalQueueError,
+} from './non-retryable-errors.js';
 import { isPinnedPRExecution, preparePRQueueAdmission } from './pr-admission.js';
 import {
   admitQueueTransport,
@@ -1949,26 +1953,6 @@ export async function tryDispatchNext(): Promise<void> {
   return dispatchInFlight;
 }
 
-function isNonRetryableEvalQueueError(err: unknown): boolean {
-  const message = err instanceof Error ? err.message : String(err);
-  return (
-    message.startsWith(EVAL_TRIAL_START_VALIDATION_PREFIX) ||
-    message.startsWith('Invalid candidate axes:') ||
-    message.startsWith('Experiment manifest project mismatch:') ||
-    message.startsWith('Existing trial has no package path:')
-  );
-}
-
-/** Authorization / native-owner errors are permanent policy rejections, never transient slot waits. */
-export function isNonRetryableAuthDispatchError(err: unknown): boolean {
-  if (err instanceof GatewayMethodError && err.code === 'AUTH_FORBIDDEN') return true;
-  if (err instanceof Error) {
-    if ('code' in err && err.code === 'AUTH_FORBIDDEN') return true;
-    if (err.message.includes('Native execution requires this principal to own')) return true;
-  }
-  return false;
-}
-
 function liveQueuedItem(itemId: string): QueueRecord | null {
   const item = queue.find((candidate) => candidate.id === itemId);
   return item?.status === 'queued' ? item : null;
@@ -2342,7 +2326,8 @@ async function tryDispatchNextOnce(readDefault = reviewDefaultTransportReader())
       // Ownership lost while the run was being created requeues a defaulted row for tmux.
       const isAuthForbidden =
         isNonRetryableAuthDispatchError(err) && !settleDefaultedTransport(item);
-      if (isStartRef || isEvalInvalid || isAuthForbidden) {
+      const isUncovered = isPermanentCoverageRefusal(err);
+      if (isStartRef || isEvalInvalid || isAuthForbidden || isUncovered) {
         // Defense-in-depth: addItem validates startRef, native ownership, and eval queue shape
         // before persistence, but queued JSON or principal posture can change before dispatch.
         // Cancel non-retryable items loudly instead of head-of-line retry loops.
@@ -2354,7 +2339,7 @@ async function tryDispatchNextOnce(readDefault = reviewDefaultTransportReader())
           item.runId = undefined;
           clearClaimFields(item);
           const pendingRefusal: PendingBacklogDispatchRefusal | undefined =
-            isAuthForbidden && item.backlogItemId
+            (isAuthForbidden || isUncovered) && item.backlogItemId
               ? {
                   backlogItemId: item.backlogItemId,
                   queueItemId: item.id,
@@ -2370,7 +2355,9 @@ async function tryDispatchNextOnce(readDefault = reviewDefaultTransportReader())
             ? 'auto-dispatch-start-ref-policy-failure'
             : isAuthForbidden
               ? 'auto-dispatch-auth-forbidden'
-              : 'auto-dispatch-eval-policy-failure';
+              : isEvalInvalid
+                ? 'auto-dispatch-eval-policy-failure'
+                : 'auto-dispatch-native-coverage-failure';
           console.error(
             `[dispatch-queue] cancelling non-retryable queued item ${item.id.slice(0, 8)}: ${errorMessage}`,
           );

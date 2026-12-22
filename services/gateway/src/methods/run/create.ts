@@ -3,7 +3,9 @@ import { Events, type Run, type RunCreateParams, type RunCreateResult } from '@f
 
 import { linkDirectRunToMatchingBacklog } from '../../backlog/store.js';
 import { assertGatewayStorageAvailable } from '../../core/storage-volume.js';
+import { assertPinnedRunNativeCoverage } from '../../evals/native-coverage-guard.js';
 import { assertPackAutoUpdateAdmissionOpen } from '../../host-services/pack-auto-update.js';
+import { normalizeStartRefRequest } from '../../projects/start-ref-policy.js';
 import { captureRunResources, publishRunResources } from '../../resources/run-changes.js';
 import { assertReviewWorkspaceAdmitted } from '../../review-workspaces/admission.js';
 import {
@@ -25,6 +27,7 @@ import {
 import type { WorkerTransportDefault } from '../../runs/worker-transport.js';
 import { runTransportDefault } from '../../runs/worker-transport-default.js';
 import { captureRunCreationRequest } from '../../sources/creation-request.js';
+import { machineSources } from '../../sources/machine-sources.js';
 import { withSourceCreationPlan } from '../../sources/runtime.js';
 
 import { runArchive } from './admin.js';
@@ -193,6 +196,13 @@ async function runCreateWithSources(
   const dispatchRequest = captureRunCreationRequest(options.sourceCallerRequest ?? params);
   const expectedQa = options.expectedQa ? structuredClone(options.expectedQa) : undefined;
   const plan = preparedPlan ?? (await planRunCreation(params, options));
+  // Checked once, on what the caller asked for: planning covers one slot, and the run may move
+  // later. A start ref the policy refuses asks no host; eval.trial.start checked its own run.
+  if (!options.nativeCoverageAdmitted && normalizeStartRefRequest(plan.params))
+    await assertPinnedRunNativeCoverage(params, {
+      callerRequest: options.sourceCallerRequest,
+      machines: machineSources(params.project, options),
+    });
   params = { ...plan.params, ...(preparedPlan ? { slotId: params.slotId } : {}) };
   // Read once, after the planner's local checks; the planner also runs per
   // candidate slot and on source replans.
@@ -264,11 +274,16 @@ export async function runCreate(
   return useReviewWorkspaceStorage(
     () =>
       withTaskAdmission(params.taskFile, () =>
-        withSourceCreationPlan(params, options, (plan, seal, runId) =>
+        withSourceCreationPlan(params, options, (plan, seal, runId, planning) =>
           runCreateWithSources(
             params,
             emit,
-            { ...options, sourceCreationSeal: seal, sourceCreationRunId: runId },
+            {
+              ...options,
+              sourceCreationSeal: seal,
+              sourceCreationRunId: runId,
+              sourceCreationPins: planning?.sourceCreationPins,
+            },
             plan,
           ),
         ),

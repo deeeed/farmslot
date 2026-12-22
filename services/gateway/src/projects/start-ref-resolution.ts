@@ -370,3 +370,51 @@ export async function resolveStartRefInRepo(args: {
     resolvedAt: new Date().toISOString(),
   };
 }
+
+/**
+ * The commit a start ref names now, read without fetching or changing anything in `repo`, or
+ * undefined when that cannot be told: an abbreviated commit the checkout does not have, a ref
+ * origin does not list, or names that disagree. Prepare still resolves the ref for real.
+ */
+export async function peekStartRefCommit(args: {
+  repo: string;
+  requestedRef: string;
+  exec: StartRefExec;
+}): Promise<string | undefined> {
+  const ref = sanitizeStartRef(args.requestedRef);
+  if (isShaLike(ref)) {
+    const found = await runGit(
+      args.repo,
+      args.exec,
+      `git rev-parse --verify --quiet ${shellQuote(`${ref}^{commit}`)}`,
+    );
+    return found.exitCode === 0 ? found.stdout.trim() : undefined;
+  }
+  const heads = startRefCandidateRefs(ref).flatMap(
+    (candidate) => headRefFromRemoteTrackingRef(candidate, 'origin') ?? [],
+  );
+  const tag = shouldResolveFetchedRemoteTag(ref)
+    ? `refs/tags/${ref.replace(/^refs\/tags\//, '')}`
+    : undefined;
+  const names = [...heads, ...(tag ? [tag, `${tag}^{}`] : [])];
+  const listed = await runGit(
+    args.repo,
+    args.exec,
+    `git ls-remote origin ${names.map(shellQuote).join(' ')}`,
+  );
+  if (listed.exitCode !== 0) return undefined;
+  const byName = new Map(
+    listed.stdout.split('\n').map((line) => {
+      const [sha, name] = line.trim().split(/\s+/);
+      return [name, sha] as const;
+    }),
+  );
+  // An annotated tag's own object is not a commit; its peeled entry is.
+  const commits = new Set(
+    [
+      ...heads.map((head) => byName.get(head)),
+      tag && (byName.get(`${tag}^{}`) ?? byName.get(tag)),
+    ].filter(Boolean),
+  );
+  return commits.size === 1 ? [...commits][0] : undefined;
+}

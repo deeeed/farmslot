@@ -1431,6 +1431,41 @@ test('an eval cell with unverified native coverage waits aside while later rows 
   assert.deepEqual(attempted.slice(3), [cell.id, second.id]);
 });
 
+test('a direct row with no native build is cancelled once and the next row dispatches', async () => {
+  for (const code of ['NATIVE_BUILD_MISSING', 'NATIVE_COVERAGE_UNAVAILABLE']) {
+    const enqueue = (ticketOrPr: string, priority: number) =>
+      addItem(
+        {
+          flowType: 'fix-bug',
+          project: 'farmslot-farm',
+          ticketOrPr,
+          priority,
+          autoDispatch: false,
+          allowedSlots: ['uncovered-slot'],
+        },
+        { kind: 'system' },
+      );
+    const uncovered = enqueue(`${code}-UNCOVERED`, 1);
+    const later = enqueue(`${code}-LATER`, 2);
+    const attempted: string[] = [];
+    initDispatchQueue(
+      () => {},
+      async (item) => {
+        attempted.push(item.id);
+        if (item.id === uncovered.id) throw new GatewayMethodError(code, 'no native build');
+      },
+    );
+    const fleet = readyFleetSlot('uncovered-slot');
+    setCachedFleetForTests({ ...fleet, slots: [...fleet.slots] });
+    await tryDispatchNext();
+    await tryDispatchNext();
+    assert.deepEqual(attempted, [uncovered.id, later.id]);
+    const row = getQueueSnapshot().find((item) => item.id === uncovered.id);
+    assert.equal(row?.status, 'cancelled');
+    assert.equal(row?.waitingReason, 'no native build');
+  }
+});
+
 test('claimQueueItem records exclusive holder and rejects a second claimer', () => {
   const item = addItem(
     {

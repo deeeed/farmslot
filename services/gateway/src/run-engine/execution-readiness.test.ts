@@ -132,7 +132,7 @@ function slotFixture(t: TestContext, lockWaitSeconds = 0.4) {
       ...(remoteRef ? { target: { remoteRef, ...(required ? { required } : {}) } } : {}),
       onStep: (detail) => steps.push(detail),
     });
-  return { root, repo, git, commit, shim, steps, admit };
+  return { root, repo, git, commit, shim, steps, admit, vars, projectVars };
 }
 
 function refusal(...patterns: RegExp[]) {
@@ -380,6 +380,61 @@ test('browser and device availability is read only for a run that requires one',
     refusal(/'browser-cdp' is unavailable: Slot does not configure resource browser/),
   );
   assert.equal(catalogReads, 1);
+});
+
+test('a pool provider root the recipe provider does not resolve from is refused before prepare', async (t) => {
+  const slot = slotFixture(t);
+  const write = (dir: string, manifest: object, files: Record<string, string> = {}) => {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, 'package.json'), JSON.stringify(manifest));
+    for (const [file, content] of Object.entries(files))
+      writeFileSync(path.join(dir, file), content);
+  };
+  const installed = path.join(slot.root, 'providers/1.2.3/lib/node_modules/@acme/harness');
+  write(
+    installed,
+    { name: '@acme/harness', version: '1.2.3', exports: { './provider': './provider.mjs' } },
+    { 'provider.mjs': 'export default {};\n' },
+  );
+  // A source checkout of an older release that does not export the provider.
+  const source = path.join(slot.root, 'checkouts/harness');
+  write(source, { name: '@acme/harness', version: '0.9.0', exports: { '.': './index.js' } });
+  slot.projectVars.projectJson = {
+    ...slot.projectVars.projectJson,
+    recipe: {
+      provider: {
+        module: '@acme/harness/provider',
+        package: '@acme/harness',
+        root: { env: 'ACME_PACKAGE_ROOT' },
+      },
+    },
+  };
+  slot.vars.machineEnv = { ACME_PACKAGE_ROOT: source };
+  await assert.rejects(
+    slot.admit(),
+    refusal(
+      /PROVIDER_MISSING: @acme\/harness\/provider does not resolve from ACME_PACKAGE_ROOT=/,
+      /@acme\/harness@0\.9\.0/,
+      /pool\/fixture-node\.json/,
+    ),
+  );
+  slot.vars.machineEnv = { ACME_PACKAGE_ROOT: installed };
+  await slot.admit();
+  assert.match(slot.steps.at(-1)!, /recipe provider and programs are ready/);
+  // No root at all is refused like the recipe CLI refuses it, not skipped.
+  const rootless: Record<string, string>[] = [{}, { ACME_PACKAGE_ROOT: '' }];
+  for (const machineEnv of rootless) {
+    slot.vars.machineEnv = machineEnv;
+    await assert.rejects(
+      slot.admit(),
+      refusal(/SOURCE_ROOT_MISSING: ACME_PACKAGE_ROOT names no provider root/),
+    );
+  }
+  // A project without a package provider root is not asked about one.
+  slot.projectVars.projectJson = { command_env: slot.projectVars.projectJson.command_env };
+  slot.vars.machineEnv = { ACME_PACKAGE_ROOT: source };
+  await slot.admit();
+  assert.match(slot.steps.at(-1)!, /^Index lock, worker toolchain and programs are ready/);
 });
 
 test('a run outside the gate reads nothing from the slot', async (t) => {

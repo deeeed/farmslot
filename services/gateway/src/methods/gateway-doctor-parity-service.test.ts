@@ -29,6 +29,7 @@ process.env.CAPTURE_HELPER_PATH = path.join(root, 'gateway/capture-helper');
 process.env.HOME = path.join(root, 'gateway-home');
 await mkdir(process.env.HOME);
 process.env.LITELLM_API_KEY = 'gateway-only-key';
+process.env.FARMSLOT_PROJECTS_DIR = path.join(root, 'projects');
 const { registerNode, unregisterByWs } = await import('../fleet/machine-registry.js');
 const { handleNodeResponse } = await import('../fleet/node-rpc.js');
 const { nodeParitySection } = await import('./gateway-doctor-parity.js');
@@ -46,8 +47,32 @@ test('the doctor reports the helper the node service on the gateway host runs', 
   const profile = `export CAPTURE_HELPER_PATH=${path.join(root, 'login/capture-helper')}\n`;
   for (const file of ['.zprofile', '.profile']) await put(path.join(root, 'home', file), profile);
   // `localhost` makes this machine the gateway's own host: its slot commands run in this process.
-  const slots = [{ id: 'parity-probe-1', repo: root, session: 'parity-probe-1' }];
-  const pool = { machine, host: 'localhost', ssh_user: 'fixture', platform: 'cli', slots };
+  const slot = { repo: root, enabled: true };
+  const slots = [
+    { ...slot, id: 'parity-probe-1', session: 'parity-probe-1' },
+    { ...slot, id: 'parity-probe-3', session: 'parity-probe-3', project: 'plain-app' },
+    { ...slot, id: 'parity-probe-4', session: 'parity-probe-4', project: 'gone', mode: 'disabled' },
+    { ...slot, id: 'parity-probe-2', session: 'parity-probe-2', project: 'acme-app' },
+  ];
+  // Only one slot's project declares a recipe provider; the pool points it at a checkout.
+  const checkout = path.join(root, 'checkouts/harness');
+  const provider = {
+    module: '@acme/harness/provider',
+    package: '@acme/harness',
+    root: { env: 'ACME_PACKAGE_ROOT' },
+  };
+  for (const [file, content] of [
+    [path.join(root, 'projects/plain-app/project.json'), { name: 'plain-app' }],
+    [path.join(root, 'projects/acme-app/project.json'), { name: 'acme-app', recipe: { provider } }],
+    [
+      path.join(checkout, 'package.json'),
+      { name: '@acme/harness', version: '0.9.0', exports: { './provider': './provider.mjs' } },
+    ],
+  ] as const)
+    await put(file, JSON.stringify(content), 0o644);
+  await put(path.join(checkout, 'provider.mjs'), '', 0o644);
+  const env = { ACME_PACKAGE_ROOT: checkout };
+  const pool = { machine, host: 'localhost', ssh_user: 'fixture', platform: 'cli', env, slots };
   await writeFile(path.join(privatePool, `${machine}.json`), JSON.stringify(pool));
 
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
@@ -124,5 +149,21 @@ test('the doctor reports the helper the node service on the gateway host runs', 
   assert.equal(detail('capture-helper'), '0.4.7 on 1 node(s)');
   const key = createHash('sha256').update('gateway-only-key').digest('hex').slice(0, 8);
   assert.equal(detail('litellm-key'), `${key} on 1 node(s)`);
+  const providerRoot = checks.find(({ id }) => id === 'provider-root:ACME_PACKAGE_ROOT');
+  assert.equal(providerRoot?.ok, false);
+  assert.match(providerRoot!.detail, /is a source checkout \(@acme\/harness@0\.9\.0\)/);
+  // A slot whose project has no pack fails its own check and hides nothing else about the node.
+  pool.slots.push({ ...slot, id: 'parity-probe-5', session: 'parity-probe-5', project: 'gone' });
+  await writeFile(path.join(privatePool, `${machine}.json`), JSON.stringify(pool));
+  const { checks: partial } = await nodeParitySection();
+  assert.match(
+    partial.find(({ id }) => id === `provider-probe:${machine}`)?.detail ?? '',
+    /Project config not found/,
+  );
+  assert.equal(partial.find(({ id }) => id === 'capture-helper')?.detail, '0.4.7 on 1 node(s)');
+  assert.deepEqual(
+    partial.find(({ id }) => id === providerRoot!.id),
+    providerRoot,
+  );
   assert.equal(existsSync(ran), false, 'the gateway environment never runs a capture-helper');
 });

@@ -116,6 +116,12 @@ test(
 
     await execFileAsync('git', ['init', '--initial-branch=main', slotRepo]);
     await execFileAsync('git', ['init', '--bare', '--initial-branch=main', originRepo]);
+    // Prepare runs its own Git here, without the helper's `-c` identity. `useConfigOnly` keeps a host
+    // from guessing one from its passwd entry, which works on macOS and fails on Linux CI.
+    await git(slotRepo, 'config', 'user.useConfigOnly', 'true');
+    await git(slotRepo, 'config', 'user.name', 'Fixture');
+    await git(slotRepo, 'config', 'user.email', 'fixture@example.invalid');
+    await git(slotRepo, 'config', 'commit.gpgsign', 'false');
     await mkdir(path.join(slotRepo, 'scripts/agentic'), { recursive: true });
     await writeFile(path.join(slotRepo, manifestPath), unsortedManifest);
     await writeFile(path.join(slotRepo, 'README.md'), 'fixture\n');
@@ -189,6 +195,33 @@ test(
       );
       assert.equal(result.prepared, true);
       assert.equal(await git(slotRepo, 'status', '--porcelain', '--untracked-files=no'), '');
+    });
+
+    await t.test('a main merge that fails without a conflict fails prepare', async () => {
+      await git(slotRepo, 'checkout', '-q', '-b', 'integrate-work', 'main');
+      await writeFile(path.join(slotRepo, 'work.txt'), 'work\n');
+      await git(slotRepo, 'add', '.');
+      await git(slotRepo, 'commit', '-qm', 'work');
+      await git(slotRepo, 'push', '-q', '--set-upstream', 'origin', 'integrate-work');
+      await git(slotRepo, 'checkout', '-q', 'main');
+      await writeFile(path.join(slotRepo, 'main.txt'), 'main\n');
+      await git(slotRepo, 'add', '.');
+      await git(slotRepo, 'commit', '-qm', 'main moves');
+      await git(slotRepo, 'push', '-q', 'origin', 'main');
+      // Nothing conflicts; the merge cannot be written.
+      const hook = path.join(slotRepo, '.git/hooks/pre-merge-commit');
+      await mkdir(path.dirname(hook), { recursive: true });
+      await writeFile(hook, '#!/bin/sh\necho refused by fixture >&2\nexit 1\n', { mode: 0o755 });
+      await reset();
+      await assert.rejects(
+        slotPrepare(
+          { slotId, branch: 'integrate-work', prepareProfile: 'core', mergeMain: true },
+          () => {},
+        ),
+        /git merge origin\/main failed on \S+ .*refused by fixture/s,
+      );
+      await rm(hook);
+      await git(slotRepo, 'checkout', '-q', 'sorted-work');
     });
 
     await t.test('uncommitted work a replay preserves is the baseline, not a change', async () => {

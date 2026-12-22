@@ -215,10 +215,11 @@ test('fix commands survive spaces and a home-relative path', () => {
 });
 
 test('a node that cannot be probed fails by name and does not hide the others', async () => {
-  const { checks } = await nodeParitySection(async () => [
-    node('a'),
-    { ...node('b'), facts: undefined, error: 'timed out' },
-  ]);
+  // Build parity has its own tests; this gateway reports no build to compare.
+  const { checks } = await nodeParitySection(
+    async () => [node('a'), { ...node('b'), facts: undefined, error: 'timed out' }],
+    {},
+  );
   assert.deepEqual(
     checks.filter((check) => !check.ok).map(({ id, detail }) => ({ id, detail })),
     [{ id: 'probe:b', detail: 'timed out' }],

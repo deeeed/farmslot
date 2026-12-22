@@ -22,6 +22,8 @@ import { promisify } from 'node:util';
 
 import { WebSocketServer } from 'ws';
 
+import { gatewayBuild } from '../fleet/peer-versions.js';
+
 import { nodeParitySection } from './gateway-doctor-parity.js';
 
 const repoFile = (name: string) => fileURLToPath(new URL(`../../../../${name}`, import.meta.url));
@@ -112,6 +114,7 @@ async function gateway(t: TestContext, root: string, machines: string[]) {
       host: machine,
       skillsDir: '~/my skills',
       deploy: { instance: 'prod' as const },
+      build: gatewayBuild,
       facts,
     };
   };

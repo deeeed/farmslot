@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -11,6 +11,7 @@ import {
   DISABLE_AUTO_MAINTENANCE_COMMAND,
   FETCH_MAINTENANCE_COMMAND,
   gitMaintenanceNotes,
+  integrateMainCommands,
   PRE_FETCH_CLEANUP_COMMAND,
   recreateBranchCommand,
   REFRESH_INDEX_AND_UNLOCK_COMMAND,
@@ -232,6 +233,33 @@ function slotBehindOrigin(prefix: string) {
   git(slot, 'checkout', '-q', '-b', 'feat/x');
   return { root, slot };
 }
+
+test('integrate-main rebase and merge clear an orphaned index lock instead of reading it as a conflict', () => {
+  for (const strategy of ['rebase', 'merge'] as const) {
+    const { root, slot } = slotBehindOrigin(`farmslot-integrate-${strategy}-`);
+    try {
+      git(slot, 'config', 'commit.gpgsign', 'false');
+      git(slot, 'config', 'core.hooksPath', '.git/hooks');
+      writeFileSync(path.join(slot, 'w.txt'), 'w\n');
+      git(slot, 'add', '.');
+      git(slot, 'commit', '-qm', 'work');
+      // A killed Git command's lock: an hour old, and no process holds it.
+      const lock = path.join(slot, '.git/index.lock');
+      writeFileSync(lock, '');
+      const old = new Date(Date.now() - 3_600_000);
+      utimesSync(lock, old, old);
+      const commands = integrateMainCommands(slot, 'main', quote);
+      const result = runBash(commands[strategy], slot);
+      assert.equal(result.status, 0, `${strategy}: ${result.stdout}${result.stderr}`);
+      assert.doesNotMatch(result.stdout + result.stderr, /File exists/);
+      assert.equal(existsSync(lock), false, strategy);
+      git(slot, 'merge-base', '--is-ancestor', 'origin/main', 'HEAD');
+      assert.equal(git(slot, 'symbolic-ref', '--short', 'HEAD').stdout.trim(), 'feat/x');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+});
 
 test('recreateBranchCommand recreates the branch at its base with no config from the old one', () => {
   const { root, slot } = slotBehindOrigin('farmslot-recreate-');

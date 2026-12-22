@@ -220,7 +220,7 @@ export async function withSourcePlanning<T>(
   return withProjectSources(selected, operation);
 }
 
-async function nodeMaterialization(
+export async function nodeMaterialization(
   nodeId: string,
   lock: SourceLock,
 ): Promise<SourceMaterialization> {

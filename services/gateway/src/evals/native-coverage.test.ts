@@ -1,6 +1,14 @@
 // Coverage through the real RPC route, hook processes, Git checkouts and per-host cache directories.
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { after, afterEach, beforeEach, test } from 'node:test';
 
@@ -27,6 +35,7 @@ const { createRun, deleteRun, getAllRuns, updateRun } = await import('../runs/st
 const { evalTrialStart } = await import('../methods/eval.js');
 const { loadProjectVars } = await import('../core/index.js');
 const { dispatchableProjectSlots, nativeCoverageOn } = await import('./native-coverage.js');
+const { assertPinnedRunNativeCoverage } = await import('./native-coverage-guard.js');
 const { parseCoverageReport } = await import('./native-coverage-report.js');
 const { readEvalExperimentManifest, writeEvalExperimentManifest, writeResultPackageManifest } =
   await import('./package-store.js');
@@ -446,4 +455,253 @@ test('eval.trial.start refuses hosts without the build before any run exists', a
   // A source build needs no prebuilt artifact.
   assert.ok((await start(uncovered, { prepareProfile: 'full' })).run);
   assert.deepEqual(farm.hookCalls(), []);
+});
+
+test('a pinned prebuilt project without the hook is refused before any slot work, not let through', async (t) => {
+  const file = path.join(farm.root, 'projects', COVERAGE_PROJECT, 'project.json');
+  const original = readFileSync(file, 'utf8');
+  t.after(() => writeFileSync(file, original));
+  const { hooks: _hooks, ...withoutHook } = JSON.parse(original) as Record<string, unknown>;
+  writeFileSync(file, JSON.stringify(withoutHook));
+  farm.hookCalls();
+  await assert.rejects(createCase(commits.jsOnV1, { datasetItemId: 'no-hook' }), {
+    code: 'NATIVE_COVERAGE_UNAVAILABLE',
+    message: /^eval\.experiment\.create refused: .* declares no hooks\.native_coverage/u,
+  });
+  // The run a direct create would make is pinned (comparison fix-bug with a start commit).
+  const pinned = {
+    project: COVERAGE_PROJECT,
+    flowType: 'fix-bug' as const,
+    lane: 'comparison' as const,
+    startRef: commits.jsOnV1,
+  };
+  await assert.rejects(
+    call(Methods.RUN_CREATE, {
+      ...pinned,
+      ticketOrPr: 'PROJ-4242',
+      familyId: 'family-no-hook',
+      variant: 'v1',
+      completionPolicy: 'artifact-only',
+    }),
+    { code: 'NATIVE_COVERAGE_UNAVAILABLE', message: /^run\.create refused:/u },
+  );
+  assert.deepEqual(getAllRuns(), [], 'the refused create left no run');
+  // Opt-outs: a skipped check, a source build, an unpinned run.
+  assert.ok(
+    existsSync(
+      (await createCase(commits.jsOnV1, { datasetItemId: 'no-hook-skip', nativeCoverage: 'skip' }))
+        .experimentManifestPath,
+    ),
+  );
+  await assertPinnedRunNativeCoverage({ ...pinned, prepareProfile: 'full' });
+  await assertPinnedRunNativeCoverage({ ...pinned, lane: 'production' });
+  await assertPinnedRunNativeCoverage({ ...pinned, startRef: undefined });
+  assert.deepEqual(farm.hookCalls(), []);
+});
+
+test('a directly created pinned run is checked like a trial', async () => {
+  const pinned = {
+    project: COVERAGE_PROJECT,
+    flowType: 'dev' as const,
+    lane: 'comparison' as const,
+  };
+  await assert.rejects(assertPinnedRunNativeCoverage({ ...pinned, startRef: commits.jsOnV2 }), {
+    code: 'NATIVE_BUILD_MISSING',
+    message: /^run\.create refused: no native build for base/u,
+  });
+  await assertPinnedRunNativeCoverage({
+    ...pinned,
+    startRef: commits.jsOnV1,
+    allowedSlots: ['alpha-1'],
+  });
+  // A branch, a tag and an abbreviated commit name their base like a full SHA does.
+  const origin = path.join(farm.root, 'origin');
+  farm.git(origin, 'branch', 'on-v1', commits.jsOnV1);
+  farm.git(origin, 'tag', '-a', 'v1-tag', '-m', 'v1', commits.jsOnV1);
+  for (const startRef of ['on-v1', 'origin/on-v1', 'v1-tag', commits.jsOnV1.slice(0, 12)])
+    await assertPinnedRunNativeCoverage({ ...pinned, startRef, allowedSlots: ['alpha-1'] });
+  await assert.rejects(assertPinnedRunNativeCoverage({ ...pinned, startRef: 'main' }), {
+    code: 'NATIVE_BUILD_MISSING',
+    message: new RegExp(commits.jsOnV2, 'u'),
+    userAction: /pinned_kind is "source"\.$/u,
+  });
+  await assert.rejects(assertPinnedRunNativeCoverage({ ...pinned, startRef: 'no-such-branch' }), {
+    code: 'NATIVE_COVERAGE_UNVERIFIED',
+  });
+  // Hosts that see the branch at different commits could each prepare another base.
+  const lagging = path.join(farm.root, 'lagging-origin');
+  farm.git(farm.root, 'clone', '--quiet', '--bare', origin, lagging);
+  farm.git(lagging, 'branch', '-f', 'on-v1', commits.nativeV1);
+  farm.git(farm.repo('beta-1'), 'remote', 'set-url', 'origin', lagging);
+  await assert.rejects(
+    assertPinnedRunNativeCoverage({
+      ...pinned,
+      startRef: 'on-v1',
+      allowedSlots: ['alpha-1', 'beta-1'],
+    }),
+    { code: 'NATIVE_COVERAGE_UNVERIFIED', message: /does not name one commit/u },
+  );
+  // A host the run cannot land on has no say in what the ref names.
+  await setSlots({ 'beta-1': { lifecycle: 'custom' } });
+  await assertPinnedRunNativeCoverage({
+    ...pinned,
+    startRef: 'on-v1',
+    allowedSlots: ['alpha-1', 'beta-1'],
+  });
+  await setSlots();
+  farm.git(farm.repo('beta-1'), 'remote', 'set-url', 'origin', origin);
+});
+
+test('run creation checks every host the run could land on, once', async (t) => {
+  t.after(deleteRuns);
+  const { runCreate } = await import('../methods/run.js');
+  const request = {
+    project: COVERAGE_PROJECT,
+    flowType: 'fix-bug' as const,
+    lane: 'comparison' as const,
+    variant: 'v1',
+    completionPolicy: 'artifact-only' as const,
+    startRef: commits.jsOnV1,
+    ticketOrPr: 'PROJ-4343',
+    familyId: 'family-hosts',
+  };
+  // Only alpha has the build. The queue put the row on alpha, and it may move to beta later.
+  const both = { ...request, allowedSlots: ['alpha-1', 'beta-1'] };
+  for (const [params, sourceCallerRequest] of [
+    [both, undefined],
+    [{ ...both, slotId: 'alpha-1' }, both],
+    [
+      { ...both, slotId: 'alpha-1' },
+      { ...both, slotId: 'alpha-1' },
+    ],
+    [{ ...request, slotId: 'alpha-1' }, request],
+  ] as const)
+    await assert.rejects(
+      runCreate(structuredClone(params), () => {}, { sourceCallerRequest }),
+      { code: 'NATIVE_BUILD_MISSING', userAction: /Limit slotId or allowedSlots to alpha/u },
+    );
+  assert.deepEqual(getAllRuns(), [], 'no refused create left a run');
+
+  const pinned = { ...both, slotId: 'alpha-1' };
+  // A manual slot takes no automatic placement, so its missing build refuses nothing. A phone the
+  // caller named is tried first, whatever else the run may fall back to.
+  await setSlots({ 'beta-1': { lifecycle: 'custom' } });
+  await assertPinnedRunNativeCoverage(pinned, { callerRequest: {} });
+  const phone = { platform: 'android', resources: { 'android-device': { adb_serial: 'P1' } } };
+  await setSlots({ 'beta-1': phone });
+  await assertPinnedRunNativeCoverage(pinned, { callerRequest: {} });
+  const refused = { code: 'NATIVE_BUILD_MISSING' };
+  const named = { callerRequest: { slotId: 'beta-1' } };
+  await assert.rejects(assertPinnedRunNativeCoverage(pinned, named), refused);
+  // Asking for a capability opens reserved phones, but only those that provide it.
+  const file = path.join(farm.root, 'projects', COVERAGE_PROJECT, 'project.json');
+  const original = readFileSync(file, 'utf8');
+  t.after(() => writeFileSync(file, original));
+  const action = (action_id: string) => ({ kind: 'slot-action', action_id });
+  writeFileSync(
+    file,
+    JSON.stringify({
+      ...(JSON.parse(original) as object),
+      slot_actions: { boot: { label: 'boot', command: 'true' } },
+      runtime_capabilities: {
+        providers: {
+          phone: {
+            label: 'Phone',
+            version: '1',
+            share_policy: 'exclusive',
+            cost: { class: 'low', resources: [] },
+            actions: { acquire: action('boot'), health: action('boot'), release: action('boot') },
+            release_effects: [],
+          },
+        },
+      },
+    }),
+  );
+  const { invalidateProjectVarsCache } = await import('../core/config.js');
+  invalidateProjectVarsCache(COVERAGE_PROJECT);
+  const asking = (id: string) =>
+    assertPinnedRunNativeCoverage({ ...pinned, requiredCapabilities: [id] }, { callerRequest: {} });
+  for (const id of ['phone', ' phone '])
+    await assert.rejects(asking(id), { ...refused, message: /beta \(android\)/u });
+  farm.hookCalls();
+  await assert.rejects(asking('camera'), {
+    code: 'NATIVE_COVERAGE_UNVERIFIED',
+    message: /no enabled slot of this project can take it/u,
+  });
+  assert.deepEqual(farm.hookCalls(), [], 'no host was asked for slots that lack the capability');
+  writeFileSync(file, original);
+  invalidateProjectVarsCache(COVERAGE_PROJECT);
+  await setSlots();
+
+  farm.hookCalls();
+  const { run } = await runCreate({ ...request, slotId: 'alpha-1' }, () => {});
+  assert.equal(run?.slotId, 'alpha-1');
+  assert.deepEqual(
+    farm.hookCalls().map(({ machine }) => machine),
+    ['alpha'],
+  );
+});
+
+test('each machine is checked under the project configuration its own sources give it', async (t) => {
+  const file = path.join(farm.root, 'projects', COVERAGE_PROJECT, 'project.json');
+  const original = readFileSync(file, 'utf8');
+  const { invalidateProjectVarsCache } = await import('../core/config.js');
+  t.after(() => writeFileSync(file, original));
+  const config = JSON.parse(original) as { prepare: { pinned_profiles: object } };
+  // One machine's pack builds from source by default; the other's installs a prebuilt artifact.
+  const packs = {
+    source: { ...config, prepare: { ...config.prepare, pinned_profiles: { ios: ['full'] } } },
+    prebuilt: config,
+  };
+  let turn = Promise.resolve();
+  const under = (byMachine: Record<string, keyof typeof packs>) => ({
+    execute: <T>(_machine: string, run: () => Promise<T>) => run(),
+    read: <T>(machine: string, read: () => Promise<T>): Promise<T> => {
+      const next = turn.then(() => {
+        writeFileSync(file, JSON.stringify(packs[byMachine[machine]!]));
+        invalidateProjectVarsCache(COVERAGE_PROJECT);
+        return read();
+      });
+      turn = next.then(
+        () => undefined,
+        () => undefined,
+      );
+      return next;
+    },
+  });
+  const pinned = {
+    project: COVERAGE_PROJECT,
+    flowType: 'dev' as const,
+    lane: 'comparison' as const,
+    startRef: commits.jsOnV2,
+  };
+  await assertPinnedRunNativeCoverage(pinned, {
+    machines: under({ alpha: 'source', beta: 'source' }),
+  });
+  await assert.rejects(
+    assertPinnedRunNativeCoverage(pinned, {
+      machines: under({ alpha: 'source', beta: 'prebuilt' }),
+    }),
+    { code: 'NATIVE_BUILD_MISSING', message: /beta \(ios\) missing-native-build/u },
+  );
+  // A machine whose sources do not resolve is no evidence of a build.
+  const unresolved = async () => {
+    throw new Error('pack lock unavailable');
+  };
+  await assert.rejects(
+    assertPinnedRunNativeCoverage(pinned, {
+      machines: { read: unresolved, execute: unresolved },
+    }),
+    { code: 'NATIVE_COVERAGE_UNVERIFIED', message: /alpha: pack lock unavailable/u },
+  );
+  // Neither is one that takes longer than a trial start may.
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const stalled = <T>() => {
+    t.mock.timers.tick(41_000);
+    return new Promise<T>(() => {});
+  };
+  await assert.rejects(
+    assertPinnedRunNativeCoverage(pinned, { machines: { read: stalled, execute: stalled } }),
+    { code: 'NATIVE_COVERAGE_UNVERIFIED', message: /alpha: did not answer in time/u },
+  );
 });

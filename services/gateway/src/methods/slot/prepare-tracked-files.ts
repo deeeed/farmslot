@@ -1,4 +1,5 @@
 import { shellQuote } from '../../core/tmux.js';
+import { UNLOCK_STALE_INDEX_LOCK_COMMAND } from '../../prepare/stale-index-lock.js';
 
 /**
  * Prepare must not change tracked files. A dependency step that re-serializes a
@@ -77,8 +78,9 @@ export function buildTrackedFilesSnapshotCommand(
       : DISCOVER_SUBMODULES;
   const merged = [
     // A file rewritten with identical bytes is only stat-dirty; `git stash create`
-    // exits 1 without output on that, so refresh the stat cache first.
-    '{ git update-index -q --refresh >/dev/null 2>&1 || true; }',
+    // exits 1 without output on that, so refresh the stat cache first,
+    // once an index lock whose Git command is provably gone is out of the way.
+    `{ ${UNLOCK_STALE_INDEX_LOCK_COMMAND}; git update-index -q --refresh >/dev/null 2>&1 || true; }`,
     // Only the stash commit's trees are compared, so a fixed identity keeps slots
     // without a configured committer working.
     'stash=$(git -c user.name=farmslot -c user.email=prepare@farmslot.invalid stash create)',

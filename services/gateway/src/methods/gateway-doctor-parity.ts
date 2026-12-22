@@ -9,6 +9,7 @@ import {
   nodeParityActionRefusal,
   type NodeParityFix,
   type NodeParityFixAction,
+  type PoolConfig,
 } from '@farmslot/protocol';
 import { isLoopbackHost } from '@farmslot/protocol/node/loopback-host';
 
@@ -16,11 +17,19 @@ import type {
   NodeParityFacts,
   NodeParityRequest,
 } from '../../../../scripts/lib/node-parity-probe.mjs';
-import { loadSlotVars } from '../core/config.js';
+import { loadProjectVars, loadSlotVars, type SlotVars } from '../core/config.js';
 import { shellQuote } from '../core/tmux.js';
 import { getAllNodes } from '../fleet/machine-registry.js';
+import { gatewayBuild } from '../fleet/peer-versions.js';
 import { loadPoolConfigs } from '../fleet/state.js';
 import { loadNodeProgram, runNodeProgram } from '../host-services/node-program.js';
+import {
+  probeProviderRoots,
+  type ProviderRootProbe,
+  providerRootRequests,
+} from '../host-services/provider-roots.js';
+
+import { buildShaChecks, providerRootChecks } from './gateway-doctor-deploy-parity.js';
 
 const PROBE_TIMEOUT_MS = 30_000;
 const probeProgram = loadNodeProgram(
@@ -36,6 +45,14 @@ export interface NodeParityReport {
   deploy: { instance: 'dev' | 'prod' } | { refusal: string };
   facts?: NodeParityFacts;
   error?: string;
+  /** The farm home the node reports, for its deploy command. */
+  home?: string;
+  /** The build the connected node reported, and how it relates to the gateway's. */
+  build?: { buildSha?: string; freshnessReason?: string };
+  /** The recipe provider roots its projects load from, as read on the node (doctor only). */
+  providers?: ProviderRootProbe[];
+  /** Why those roots could not be read. */
+  providerError?: string;
 }
 
 interface ParityItem {
@@ -306,58 +323,108 @@ export function nodeDeployTarget(
   return { refusal: 'the node does not run from the default dev or prod farm home' };
 }
 
-/** Probe every connected node, or only these `machines`. */
+/** The recipe provider roots of the projects a machine's dispatchable slots run. */
+async function readProviderRoots(
+  vars: SlotVars,
+  slots: PoolConfig['slots'],
+): Promise<Pick<NodeParityReport, 'providers' | 'providerError'>> {
+  const projects = new Set(
+    slots
+      .filter(({ enabled, mode }) => enabled !== false && mode !== 'disabled')
+      .flatMap(({ project }) => project || []),
+  );
+  const loaded = await Promise.allSettled(
+    [...projects].sort().map(async (name) => (await loadProjectVars(name)).projectJson.recipe),
+  );
+  const declared = loaded.flatMap((result) =>
+    result.status === 'fulfilled' ? result.value?.provider : [],
+  );
+  // What cannot be read hides neither the other providers nor the node's other facts; it is its own check.
+  const errors = loaded.flatMap((result) => (result.status === 'rejected' ? [result.reason] : []));
+  let providers: ProviderRootProbe[] = [];
+  try {
+    providers = await probeProviderRoots(vars, providerRootRequests(declared, vars.machineEnv));
+  } catch (error) {
+    errors.push(error);
+  }
+  const reasons = errors.map((error) => (error instanceof Error ? error.message : String(error)));
+  return { providers, ...(reasons.length ? { providerError: reasons.join(' | ') } : {}) };
+}
+
+/**
+ * Probe every connected node, or only these `machines`. `providers` also reads the recipe provider
+ * roots of each node's projects; only the doctor asks for them.
+ */
 export async function probeConnectedNodes(
   machines?: readonly string[],
+  options: { providers?: boolean } = {},
 ): Promise<NodeParityReport[]> {
   const pools = await loadPoolConfigs();
   const nodes = getAllNodes()
     .filter((node) => !machines || machines.includes(node.machine))
     .sort((left, right) => left.machine.localeCompare(right.machine));
   return Promise.all(
-    nodes.map(async ({ machine, farmPaths }): Promise<NodeParityReport> => {
-      const slots = pools.filter((pool) => pool.machine === machine).flatMap((pool) => pool.slots);
-      const deploy = nodeDeployTarget(machine, farmPaths?.home);
-      if (!slots[0])
-        return { machine, host: machine, deploy, error: 'no pool slot names this machine' };
-      let report: NodeParityReport = { machine, host: machine, deploy };
-      try {
-        const vars = await loadSlotVars(slots[0].id);
-        const env = vars.machineEnv ?? {};
-        const skillsDir = env.METAMASK_SKILLS_DIR;
-        report = { machine, host: vars.sshTarget || vars.host, skillsDir, deploy };
-        const request: NodeParityRequest = {
-          nodeBins: Object.fromEntries(
-            Object.entries(env).filter(([name]) => /(^|_)NODE\d*_BIN$/.test(name)),
-          ),
-          skillsDir,
-          nodeRoot: farmPaths?.code.node,
-        };
-        // The helper is the node service's own, read inside that service from its environment. The
-        // other facts keep the environment slot commands see (a login shell, or here the gateway's).
-        const timeout = PROBE_TIMEOUT_MS;
-        const helperRequest = { ...request, captureHelperOnly: true };
-        type HelperFact = Pick<NodeParityFacts, 'captureHelper'>;
-        const [facts, { captureHelper }] = await Promise.all([
-          runNodeProgram<Omit<NodeParityFacts, 'captureHelper'>>(vars, probeProgram, request, {
-            timeout,
-          }),
-          runNodeProgram<HelperFact>(vars, probeProgram, helperRequest, {
-            timeout,
-            inNodeService: true,
-          }),
-        ]);
-        return { ...report, facts: { ...facts, captureHelper } };
-      } catch (error) {
-        // One unreachable or misconfigured node must not hide the others; its failure is reported as a check.
-        return { ...report, error: error instanceof Error ? error.message : String(error) };
-      }
-    }),
+    nodes.map(
+      async ({ machine, farmPaths, buildSha, freshnessReason }): Promise<NodeParityReport> => {
+        const slots = pools
+          .filter((pool) => pool.machine === machine)
+          .flatMap((pool) => pool.slots);
+        const deploy = nodeDeployTarget(machine, farmPaths?.home);
+        const known = { home: farmPaths?.home, build: { buildSha, freshnessReason } };
+        if (!slots[0])
+          return {
+            machine,
+            host: machine,
+            deploy,
+            ...known,
+            error: 'no pool slot names this machine',
+          };
+        let report: NodeParityReport = { machine, host: machine, deploy, ...known };
+        try {
+          const vars = await loadSlotVars(slots[0].id);
+          const env = vars.machineEnv ?? {};
+          const skillsDir = env.METAMASK_SKILLS_DIR;
+          report = { machine, host: vars.sshTarget || vars.host, skillsDir, deploy, ...known };
+          const request: NodeParityRequest = {
+            nodeBins: Object.fromEntries(
+              Object.entries(env).filter(([name]) => /(^|_)NODE\d*_BIN$/.test(name)),
+            ),
+            skillsDir,
+            nodeRoot: farmPaths?.code.node,
+          };
+          // The helper is the node service's own, read inside that service from its environment. The
+          // other facts keep the environment slot commands see (a login shell, or here the gateway's).
+          const timeout = PROBE_TIMEOUT_MS;
+          const helperRequest = { ...request, captureHelperOnly: true };
+          type HelperFact = Pick<NodeParityFacts, 'captureHelper'>;
+          const [facts, { captureHelper }, providerRoots] = await Promise.all([
+            runNodeProgram<Omit<NodeParityFacts, 'captureHelper'>>(vars, probeProgram, request, {
+              timeout,
+            }),
+            runNodeProgram<HelperFact>(vars, probeProgram, helperRequest, {
+              timeout,
+              inNodeService: true,
+            }),
+            options.providers ? readProviderRoots(vars, slots) : {},
+          ]);
+          return {
+            ...report,
+            facts: { ...facts, captureHelper },
+            ...providerRoots,
+          };
+        } catch (error) {
+          // One unreachable or misconfigured node must not hide the others; its failure is reported as a check.
+          return { ...report, error: error instanceof Error ? error.message : String(error) };
+        }
+      },
+    ),
   );
 }
 
 export async function nodeParitySection(
-  probe: () => Promise<NodeParityReport[]> = () => probeConnectedNodes(),
+  probe: () => Promise<NodeParityReport[]> = () =>
+    probeConnectedNodes(undefined, { providers: true }),
+  gateway: { buildSha?: string } = gatewayBuild,
 ): Promise<GatewayDoctorSection> {
   const reports = await probe();
   return {
@@ -365,7 +432,11 @@ export async function nodeParitySection(
     label: 'Node parity',
     machines: reports.map(({ machine }) => machine),
     checks: reports.length
-      ? nodeParityChecks(reports)
+      ? [
+          ...nodeParityChecks(reports),
+          ...providerRootChecks(reports),
+          ...buildShaChecks(reports, gateway),
+        ]
       : [{ id: 'node-parity', label: 'Nodes', ok: true, warn: true, detail: 'no node connected' }],
   };
 }

@@ -1,0 +1,1 @@
+- Native coverage guards: document the `run.create` pinned-run check and the `NATIVE_COVERAGE_UNAVAILABLE` refusal for pinned prebuilt projects without a `native_coverage` hook.

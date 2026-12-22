@@ -102,6 +102,7 @@ import {
   PREPARE_SIGNING_PROBE_TIMEOUT_MS,
   syncGitIdentity,
 } from './git-identity.js';
+import { integrateMain } from './integrate-main.js';
 import {
   blindHistoryGitDirExports,
   checkPrepareArtifactReceipt,
@@ -1747,97 +1748,22 @@ async function slotPrepareInner(
 
   // 2c. Merge main (opt-in only for review-pr; worker flows use explicit mergeMain)
   if (mergeMain && branch) {
-    const mergeStrategy = resolvePrepareMergeMainStrategy(
-      projectJson,
-      params.flowType,
-      params.mergeMainStrategy as 'merge' | 'rebase' | undefined,
-    );
-    const softFailIntegration = shouldSoftFailPrepareIntegration(params.flowType);
-    const linkedWorktree = await detectLinkedWorktree(vars);
-    const resetToOriginBranch = async (detail: string) => {
-      await mutateGit(
-        'reset-integration-branch',
-        `cd ${shellQuote(vars.remoteRepo)} && git checkout ${shellQuote(branch)} 2>/dev/null && git reset --hard ${shellQuote(`origin/${branch}`)} 2>/dev/null`,
-        [`origin/${branch}`],
-      );
-      step('merge', detail);
-    };
-    step('merge', `Fetching origin/${defaultBranch} before integrate-main...`);
-    const fetchDefaultR = await execGit(
-      'fetch-integration-default',
-      vars,
-      withFarmGitConfig(
-        `cd ${shellQuote(vars.remoteRepo)} && git fetch origin ${shellQuote(remoteBranchRefspec(defaultBranch))}`,
+    await integrateMain({
+      slotId: vars.slotId,
+      repo: vars.remoteRepo,
+      branch,
+      defaultBranch,
+      strategy: resolvePrepareMergeMainStrategy(
+        projectJson,
+        params.flowType,
+        params.mergeMainStrategy as 'merge' | 'rebase' | undefined,
       ),
-    );
-    if (fetchDefaultR.exitCode !== 0) {
-      const fetchErr =
-        fetchDefaultR.stderr.slice(-200) || fetchDefaultR.stdout.slice(-200) || 'unknown error';
-      if (softFailIntegration) {
-        await resetToOriginBranch(
-          `Fetch origin/${defaultBranch} failed — reviewing branch at origin/${branch} instead (${fetchErr})`,
-        );
-      } else {
-        throw new Error(
-          `git fetch origin ${defaultBranch} failed on ${vars.slotId} (${vars.remoteRepo}): ${fetchErr}`,
-        );
-      }
-    } else if (mergeStrategy === 'rebase') {
-      step('merge', `Rebasing ${branch} onto origin/${defaultBranch}...`);
-      const rebaseR = await execGit(
-        'rebase',
-        vars,
-        withFarmGitConfig(
-          `cd ${shellQuote(vars.remoteRepo)} && git rebase ${shellQuote(`origin/${defaultBranch}`)} 2>&1`,
-        ),
-      );
-      const rebaseConflict =
-        rebaseR.exitCode !== 0 ||
-        /CONFLICT|could not apply|patch failed/i.test(rebaseR.stdout + rebaseR.stderr);
-      if (rebaseConflict) {
-        await execGit(
-          'abort-rebase',
-          vars,
-          withFarmGitConfig(`cd ${shellQuote(vars.remoteRepo)} && git rebase --abort 2>/dev/null`),
-        );
-        if (softFailIntegration) {
-          await resetToOriginBranch(
-            `Rebase onto origin/${defaultBranch} conflicted — reviewing branch at origin/${branch} instead`,
-          );
-        } else {
-          throw new Error(`Rebase conflict — PR author must rebase/merge ${defaultBranch}`);
-        }
-      } else {
-        step('merge', `Rebased ${branch} onto origin/${defaultBranch}`);
-      }
-    } else {
-      step('merge', `Merging origin/${defaultBranch}...`);
-      const mergeR = await execGit(
-        'merge',
-        vars,
-        withFarmGitConfig(
-          `cd ${shellQuote(vars.remoteRepo)} && git merge ${shellQuote(`origin/${defaultBranch}`)} --no-edit 2>&1`,
-        ),
-      );
-      const mergeConflict = /CONFLICT|merge failed|Automatic merge failed/i.test(
-        mergeR.stdout + mergeR.stderr,
-      );
-      if (mergeConflict) {
-        const abortCmd = linkedWorktree
-          ? `cd ${shellQuote(vars.remoteRepo)} && git merge --abort 2>/dev/null`
-          : `cd ${shellQuote(vars.remoteRepo)} && git merge --abort 2>/dev/null; git checkout ${defaultBranch} 2>/dev/null`;
-        await execGit('abort-merge', vars, withFarmGitConfig(abortCmd));
-        if (softFailIntegration) {
-          await resetToOriginBranch(
-            `Merge origin/${defaultBranch} conflicted — reviewing branch at origin/${branch} instead`,
-          );
-        } else {
-          throw new Error(`Merge conflict — PR author must rebase/merge ${defaultBranch}`);
-        }
-      } else {
-        step('merge', `Merged origin/${defaultBranch} into ${branch}`);
-      }
-    }
+      softFail: shouldSoftFailPrepareIntegration(params.flowType),
+      linkedWorktree: await detectLinkedWorktree(vars),
+      git: (operation, command) => execGit(operation, vars, command),
+      mutateGit,
+      step: (detail) => step('merge', detail),
+    });
   }
 
   // 3. Fixtures — after checkout/reset/merge so tracked fixture outputs (for

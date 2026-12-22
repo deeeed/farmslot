@@ -988,6 +988,7 @@ async function startTrial(
             },
           }
         : {}),
+      nativeCoverageAdmitted: true,
       expectedExecutionTemplate: params.slotId ? templateResolution.executionTemplate : undefined,
       ...(skillsSourceOverride ? { expectedSkillsSourceOverride: skillsSourceOverride } : {}),
       ...trialCreateGuards(startedAt, options.caller, options.beforeCreate),
