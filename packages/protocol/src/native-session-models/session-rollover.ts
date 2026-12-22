@@ -138,16 +138,20 @@ export interface NativeSessionRolloverIo {
   request: NativeSessionRolloverRequest;
   newId: () => string;
   wait: (ms: number) => Promise<void>;
-  /** The source as the client sees it now, if it still does. */
+  /** The source as the gateway has it now; absent once the client stopped following it. */
   current: () => NativeSessionInfo | undefined;
 }
 
 /** Closing goes by ID alone, so a session restarted or changed since the plan must stop here. */
 function assertSourceUnchanged(
-  { source, params, successor }: NativeSessionRollover,
+  { source, params, successor, sourceClosed }: NativeSessionRollover,
   current: NativeSessionInfo | undefined,
 ): void {
-  if (!current) return;
+  if (sourceClosed) return;
+  if (!current)
+    throw new Error(
+      'The rollover paused, because this session is no longer followed here. It stays open. Retry continues.',
+    );
   assertApprovalConfirmed(current);
   const changed =
     current.generation !== source.generation
@@ -182,6 +186,11 @@ async function startSuccessor(
     throw new Error(
       `The new session could not start${rollover.sourceClosed ? '' : ', and this one stays open'}: ${session.error ?? session.state}`,
     );
+  }
+  if (rollover.successor && rollover.successor.generation !== session.generation) {
+    // It was restarted, and its receipt is from the run that ended: this one needs the handover.
+    rollover.commandId = newId();
+    delete rollover.briefSent;
   }
   rollover.successor = session;
   return session;
@@ -229,15 +238,17 @@ export async function runNativeSessionRollover(
   io: NativeSessionRolloverIo,
 ): Promise<NativeSessionInfo> {
   const { source } = rollover;
-  if (!rollover.sourceClosed) assertSourceUnchanged(rollover, io.current());
+  assertSourceUnchanged(rollover, io.current());
   const successor = await startSuccessor(rollover, io);
-  if (!rollover.sourceClosed) {
-    const waited = await step(
-      'The new session started, but its handover was not confirmed. This one stays open',
-      () => deliverBrief(rollover, successor, io),
-    );
-    // Either session may have changed while the runner took its time.
+  // Checked before each step that acts on it: the last answer may have taken a while.
+  assertSourceUnchanged(rollover, io.current());
+  if (!rollover.sourceClosed || !rollover.briefSent) {
+    const unconfirmed = `The new session started, but its handover was not confirmed${rollover.sourceClosed ? '' : '. This one stays open'}`;
+    const waited = await step(unconfirmed, () => deliverBrief(rollover, successor, io));
     if (waited) await startSuccessor(rollover, io);
+    if (!rollover.briefSent) throw new Error(`${unconfirmed}: the new session was restarted`);
+  }
+  if (!rollover.sourceClosed) {
     assertSourceUnchanged(rollover, io.current());
     await step('The new session is ready, but this one could not be closed', () =>
       io.request(Methods.NATIVE_SESSION_CLOSE, {

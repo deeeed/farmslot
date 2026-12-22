@@ -235,13 +235,20 @@ test('a held copy, or one the inventory does not list yet, cannot start a rollov
   }
 });
 
-test('a view that left the page neither opens nor loads anything', async () => {
+test('leaving the page pauses the rollover before anything is sent or closed', async () => {
   const view = makeHost(makeSession('sess-left'));
   view.open();
   view.click('native-session-rollover-confirm');
   Object.assign(view.host, { isConnected: false });
-  for (let step = 0; step < 3; step += 1) await view.answer();
+  await view.answer();
+  assert.equal(view.calls.length, 1);
   assert.deepEqual([view.opened, view.seen.refreshes], [[], 0]);
+  // Back on the page, the same rollover is there to continue.
+  Object.assign(view.host, { isConnected: true });
+  assert.match(view.text(), /The rollover paused/);
+  view.click('native-session-rollover-confirm');
+  for (let step = 0; step < 3; step += 1) await view.answer();
+  assert.equal(view.opened.length, 1);
 });
 
 test('once the old session closed, closing the panel opens the new one', async () => {

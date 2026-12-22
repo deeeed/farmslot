@@ -147,10 +147,14 @@ const canRun = (
   (Boolean(state?.rollover) ||
     (host.historyCurrent && Boolean(listedNativeSession(session, host.sessions))));
 
-/** The session as this view has it now: the open conversation, else its inventory row. */
+/**
+ * The session as the gateway has it now: the open conversation, else its inventory row. A view that
+ * left the page or lost the gateway follows neither.
+ */
 function currentSession(host: SessionRolloverHost, session: NativeSessionInfo) {
-  const open = host.session && listedNativeSession(session, [host.session]);
-  return open ?? listedNativeSession(session, host.sessions);
+  if (!host.isConnected || !host.connected) return undefined;
+  const open = host.historyCurrent && host.session && listedNativeSession(session, [host.session]);
+  return open || listedNativeSession(session, host.sessions);
 }
 
 async function runRollover(host: SessionRolloverHost, session: NativeSessionInfo): Promise<void> {

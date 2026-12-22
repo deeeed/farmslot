@@ -58,8 +58,9 @@ function useRollover(
   const connected = useConnectionStore((state) => state.status === 'connected');
   const principalId = useConnectionStore((state) => state.principalId);
   const [, rerender] = useReducer((count: number) => count + 1, 0);
-  const latest = useRef(session);
-  latest.current = session;
+  // Absent while the session on screen is only a held copy.
+  const latest = useRef<NativeSessionInfo | undefined>(undefined);
+  latest.current = connected && ready ? session : undefined;
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -87,7 +88,7 @@ function useRollover(
       const successor = await runNativeSessionRollover(attempt.rollover, {
         request: (method, params) => client.request(method, params, REQUEST_TIMEOUT_MS),
         newId: randomUUID,
-        current: () => latest.current,
+        current: () => (alive.current ? latest.current : undefined),
         wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
       });
       rollovers.delete(key);
