@@ -3,8 +3,8 @@
 // the run, its package and its slot are never touched.
 import { AsyncResource } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
-import { mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { constants, existsSync } from 'node:fs';
+import { mkdir, open, realpath, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
@@ -27,7 +27,7 @@ import { readArchivedTranscript } from '../runners/debrief-context.js';
 import { archiveRefsOf } from '../runners/session-archive.js';
 import { getAllRuns, getRun } from '../runs/store.js';
 
-import { externalGradesFile } from './external-grades.js';
+import { hasExternalGrade } from './external-grades.js';
 import { runEpisodeDir } from './run-episode.js';
 import { buildTranscriptDigest, clipBlock, type TranscriptDigest } from './transcript-digest.js';
 
@@ -37,6 +37,7 @@ const TIMEOUT_MS = 10 * 60_000;
 const RESUME_WINDOW_MS = 24 * 60 * 60 * 1000;
 /** The interview store takes 64 KiB; the rest is for the header and the truncation marker. */
 const MAX_ANSWER_CHARS = 60_000;
+const MAX_LEARNINGS_BYTES = 4 * 1024 * 1024;
 
 const DIMENSIONS = [
   '**Harness and CLI latency and ergonomics** (flags, daemon and screenshot delays, output bloat, missing actions)',
@@ -93,8 +94,8 @@ async function debriefSubject(
   const candidate = await readResultPackageManifest(experiment.packagePath);
   if (candidate.status !== 'final') return skipped('the trial is not graded');
   const review = run.steps.find(({ name }) => name === 'review')?.outputs;
-  const graded = !!run.humanGrade || existsSync(externalGradesFile(run.id));
-  if (review?.reason === 'disabled-for-project' && !graded)
+  const unjudged = review?.reason === 'disabled-for-project';
+  if (unjudged && !run.humanGrade && !(await hasExternalGrade(run.id)))
     return skipped('the trial has no judge and no grade is recorded for it yet');
   if (run.slotId && !(await slotReleased(run.slotId, run.id)))
     return { status: 'waiting', slotId: run.slotId };
@@ -112,7 +113,7 @@ const attemptMarker = (runId: string, identity: string) =>
 async function claimAttempt(marker: string): Promise<boolean> {
   await mkdir(path.dirname(marker), { recursive: true });
   try {
-    await writeFile(marker, `${new Date().toISOString()}\n`, { flag: 'wx' });
+    await (await open(marker, 'wx')).close();
     return true;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false;
@@ -145,7 +146,16 @@ async function readLearnings(run: Run, candidate: ResultPackageManifest): Promis
     const taskDir = await realpath(path.dirname(run.taskFile));
     const file = path.join(taskDir, entry.path);
     if ((await realpath(file)) !== file) throw new Error('The frozen worker learnings moved.');
-    bytes = await readFile(file);
+    const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = constants;
+    const handle = await open(file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+    try {
+      const info = await handle.stat();
+      if (!info.isFile() || info.size > MAX_LEARNINGS_BYTES)
+        throw new Error('The frozen worker learnings are not a readable file.');
+      bytes = await handle.readFile();
+    } finally {
+      await handle.close();
+    }
   } catch (error) {
     // Learnings are optional evidence, and retention may already have removed the task directory.
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return '';
@@ -215,14 +225,14 @@ ${digest.text}
 `;
 }
 
-const HEADING = /^(?=#{1,6}\s+\**\d+[.)])/mu;
+const HEADING = /^(?=##\s+\**\d+[.)])/mu;
 
 /** The answer's text before section 1, then its seven sections; anything less is not a debrief. */
 function sectionsOf(answer: string): string[] {
   const sections = [''];
   for (const block of answer.split(HEADING)) {
-    const number = Number(/^#+\s+\**(\d+)/u.exec(block)?.[1]);
-    // Only the next expected number starts a section; other numbered headings belong to this one.
+    const number = Number(/^##\s+\**(\d+)/u.exec(block)?.[1]);
+    // Only the next expected number starts a section; a repeated number belongs to this one.
     if (number === sections.length && number <= DIMENSIONS.length) sections.push(block);
     else sections[sections.length - 1] += block;
   }

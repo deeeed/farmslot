@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { mock, test, type TestContext } from 'node:test';
 
@@ -51,6 +51,7 @@ const { requestPostFreezeDebrief, resumePostFreezeDebriefs, runPostFreezeDebrief
   await import('./post-freeze-debrief.js');
 const { runGrade } = await import('../methods/run/grade.js');
 const { runGradeExternalRecord } = await import('../methods/run/traces.js');
+const { externalGradesFile } = await import('./external-grades.js');
 const { frozenTrial } = await import('./post-freeze-debrief.test-support.js');
 
 const experimentOf = (runId: string) => getRun(runId)!.engineState!.evalExperiment!;
@@ -297,8 +298,14 @@ for (const by of ['person', 'external grader'])
       answered();
       return ANSWER;
     };
-    await requestPostFreezeDebrief(run.id);
-    assert.equal(calls, 0);
+    const grades = externalGradesFile(run.id);
+    await mkdir(path.dirname(grades), { recursive: true });
+    for (const partial of ['', '{"verdict":"mat']) {
+      await writeFile(grades, partial);
+      await requestPostFreezeDebrief(run.id);
+      assert.equal(calls, 0);
+    }
+    await rm(grades);
     if (by === 'person')
       runGrade(
         {
@@ -332,7 +339,8 @@ test('worker learnings removed after the freeze are left out', async (t) => {
 
 test('a long answer keeps all seven sections and an incomplete one is refused', async (t) => {
   const long = await endedTrial(t);
-  answer = async () => ANSWER.replace('## 7.', `${'error line\n'.repeat(9_000)}\n## 7.`);
+  answer = async () =>
+    ANSWER.replace('## 7.', `### 7. Aside\n${'error line\n'.repeat(9_000)}\n## 7.`);
   assert.equal((await runPostFreezeDebrief(long.run.id)).status, 'recorded');
   const [stored] = await long.interviews();
   assert.match(stored, /\[DEBRIEF TRUNCATED: \d+ chars omitted\]/u);
