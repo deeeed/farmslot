@@ -3,7 +3,7 @@ const EXACT_AC_HEADING = /^##\s+Acceptance Criteria\s*$/i;
 const AC_HEADING = /^##\s+(?:\S.*\s)?Acceptance Criteria\s*$/i;
 // `## Notes on the Acceptance Criteria` talks about criteria; it does not list them.
 const AC_PROSE_HEADING =
-  /^##\s+(?:how|what|why)\b|\s(?:about|an|for|from|no|not|of|on|our|the|these|this|to|with|without)\s+Acceptance Criteria\s*$/i;
+  /^##\s+(?:how|what|where|why|writing)\b|\s(?:about|an|for|from|no|not|of|on|our|the|these|this|to|with|without)(?:\s+(?:write|writing))?\s+Acceptance Criteria\s*$/i;
 
 /**
  * The first exact section when there is one: roadmap items keep older drafts
