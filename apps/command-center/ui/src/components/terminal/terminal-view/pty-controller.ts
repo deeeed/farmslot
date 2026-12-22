@@ -269,6 +269,18 @@ export async function commitInitialPtySize(
   }
 }
 
+/** Time for tmux to handle one size before the next, so the two do not cancel out. */
+const REPAINT_SIZE_STEP_MS = 60;
+
+async function requestPtySize(host: TerminalViewHost, cols: number, rows: number): Promise<void> {
+  const method = host._workerRef() ? Methods.TERMINAL_WORKER_RESIZE : Methods.TERMINAL_RESIZE;
+  try {
+    await gateway.request(method, { ...host._targetParams(), cols, rows });
+  } catch (err) {
+    host._warn('terminal resize', err);
+  }
+}
+
 async function runCommitInitialPtySize(
   host: TerminalViewHost,
   subscribeSeq: number,
@@ -288,16 +300,17 @@ async function runCommitInitialPtySize(
   host._log('commit-pty-size', `cols=${cols} rows=${rows}`);
   // tmux redraws everything for a new size, so output drawn for the old one is not needed.
   const sizeChanged = cols !== host._attachment?.cols || rows !== host._attachment?.rows;
-  if (sizeChanged) host._earlyOutput = [];
+  const outputLost = host._earlyOutput === null;
+  if (sizeChanged || outputLost) host._earlyOutput = [];
+  if (outputLost && !sizeChanged) {
+    await requestPtySize(host, Math.max(1, cols - 1), rows);
+    await new Promise((resolve) => setTimeout(resolve, REPAINT_SIZE_STEP_MS));
+    if (subscribeSeq !== host._subscribeSeq) return;
+    host._earlyOutput = [];
+  }
   // Sent for an unchanged size too: a PTY another viewer opened may have a different one.
-  const resized = gateway
-    .request(host._workerRef() ? Methods.TERMINAL_WORKER_RESIZE : Methods.TERMINAL_RESIZE, {
-      ...host._targetParams(),
-      cols,
-      rows,
-    })
-    .catch((err) => host._warn('terminal resize', err));
-  if (sizeChanged) await resized;
+  const resized = requestPtySize(host, cols, rows);
+  if (sizeChanged || outputLost) await resized;
   if (subscribeSeq !== host._subscribeSeq || !host._terminal) return;
 
   // Accept PTY bytes after the single authoritative size commit. Repeated

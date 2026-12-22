@@ -251,19 +251,18 @@ export function resizePty(key: string, cols: number, rows: number): void | Promi
 
 /** Time for tmux to handle one size change before the next, so the two do not cancel out. */
 const REDRAW_SIZE_STEP_MS = 60;
-/**
- * Makes tmux repaint every viewer of a running PTY, with its own cursor and screen state. tmux
- * redraws a client only when it attaches or its size changes, so a viewer joining a running PTY
- * would otherwise see nothing until the next output. The PTY steps one column narrower and back.
- */
+/** Makes tmux repaint every viewer of a running PTY, which it does only for a new size. */
 export async function redrawPty(key: string): Promise<void> {
   const ps = ptySessions.get(key);
   if (!ps) return;
   log('redraw', key, `cols=${ps.cols} rows=${ps.rows}`);
-  await ps.ptyProcess.resize(Math.max(1, ps.cols - 1), ps.rows);
-  await new Promise((resolve) => setTimeout(resolve, REDRAW_SIZE_STEP_MS));
-  // A viewer may have resized meanwhile; the PTY returns to the size last asked for.
-  if (ptySessions.get(key) === ps) await ps.ptyProcess.resize(ps.cols, ps.rows);
+  try {
+    await ps.ptyProcess.resize(Math.max(1, ps.cols - 1), ps.rows);
+    await new Promise((resolve) => setTimeout(resolve, REDRAW_SIZE_STEP_MS));
+  } finally {
+    // Also after a failure, since the first step may have reached tmux. Viewers may have resized.
+    if (ptySessions.get(key) === ps) await ps.ptyProcess.resize(ps.cols, ps.rows);
+  }
 }
 
 export function hasPty(key: string, handler?: PtyDataHandler): boolean {

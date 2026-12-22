@@ -3,6 +3,24 @@ export const REDRAW_FALLBACK_MS = 1_500;
 /** A resize this long after the join no longer asks for a redraw. */
 export const REDRAW_PENDING_MS = 10_000;
 
+/** Waits before each further try of a redraw that failed. */
+export const REDRAW_RETRY_MS = [250, 1_000];
+
+export async function redrawWithRetry(
+  redraw: () => Promise<void>,
+  waits: readonly number[] = REDRAW_RETRY_MS,
+): Promise<void> {
+  for (const wait of waits) {
+    try {
+      return await redraw();
+    } catch (error) {
+      console.warn(`[terminal] redraw failed, trying again in ${wait} ms: ${String(error)}`);
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
+  }
+  return redraw();
+}
+
 interface PendingRedraw {
   /** Stops whichever timer the entry currently holds. */
   stop: () => void;

@@ -99,7 +99,8 @@ export interface TerminalViewHost {
   _tmuxListInFlight: boolean;
   _tmuxListBackoffUntil: number;
   _ptyReady: boolean;
-  _earlyOutput: string[];
+  /** Output that came before the terminal was ready. Null when there was too much to hold. */
+  _earlyOutput: string[] | null;
   /** What the terminal is attached, or attaching, to and the size it asked for. */
   _attachment?: { identity: TerminalTargetIdentity; cols?: number; rows?: number };
   _paneDirectedInput: boolean;

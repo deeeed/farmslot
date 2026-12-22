@@ -9,6 +9,7 @@
     );
   const bench = {
     subscribedAt: 0,
+    subscribes: 0,
     clipboard: [],
     walk,
     screen: () => '',
@@ -17,8 +18,10 @@
   };
   const send = WebSocket.prototype.send;
   WebSocket.prototype.send = function (data) {
-    if (typeof data === 'string' && data.includes('"method":"terminal.subscribe"'))
+    if (typeof data === 'string' && data.includes('"method":"terminal.subscribe"')) {
       bench.subscribedAt ||= performance.now();
+      bench.subscribes += 1;
+    }
     return send.call(this, data);
   };
   Object.defineProperty(navigator, 'clipboard', {

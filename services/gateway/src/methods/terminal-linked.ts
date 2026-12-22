@@ -195,8 +195,10 @@ export async function ensureLinkedTmuxSession(
     nodeLinkMode: 'durable',
   });
   // Another subscribe may have created it since the probe.
-  if (created.exitCode !== 0 && (await exists()).exitCode !== 0)
+  if (created.exitCode !== 0 && (await exists()).exitCode !== 0) {
+    forgetNodeLinkTmux(vars.machine);
     throw new Error(`Tmux session creation failed: ${created.stderr}`);
+  }
   return ready;
 }
 

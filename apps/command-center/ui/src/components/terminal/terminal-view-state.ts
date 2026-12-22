@@ -90,7 +90,7 @@ export abstract class TerminalViewState extends LitElement {
   _tmuxListInFlight = false;
   _tmuxListBackoffUntil = 0;
   _ptyReady = false; // true once xterm has the size the PTY draws for
-  _earlyOutput: string[] = [];
+  _earlyOutput: string[] | null = [];
   _attachment?: { identity: TerminalTargetIdentity; cols?: number; rows?: number };
   _paneDirectedInput = false;
   _outputFilter: TerminalOutputFilter = createTerminalOutputFilter(() => this._paneDirectedInput);

@@ -58,7 +58,7 @@ import { unsubscribe as unsubscribeTerminalPoll } from '../../runtime/tmux-strea
 import { requireAuthenticatedSession } from '../../security/auth.js';
 import { authorizeGatewayMethod } from '../../security/authorization.js';
 import type { ClientState } from '../client-state.js';
-import { createTerminalRedraws } from '../terminal-redraw.js';
+import { createTerminalRedraws, redrawWithRetry } from '../terminal-redraw.js';
 import {
   adoptWorkerTerminalSubscription,
   removeTerminalSubscriptionForKey,
@@ -69,14 +69,20 @@ import {
 import type { DomainRouteContext, DomainRouteTable } from './types.js';
 
 /** Repaints for viewers that joined a running PTY (see createTerminalRedraws). */
-const terminalRedraws = createTerminalRedraws<ClientState>(repaintPty);
-
-/** False when `key` has no PTY to repaint. */
-function repaintPty(key: string): boolean {
-  if (!hasPty(key)) return false;
-  redrawPty(key).catch((error: unknown) => {
+const terminalRedraws = createTerminalRedraws<ClientState>((key) => {
+  redrawWithRetry(() => redrawPty(key)).catch((error: unknown) => {
     // The live stream continues; this viewer's screen fills in with the next output.
-    console.warn(`[terminal] redraw failed key=${key}: ${String(error)}`);
+    console.warn(`[terminal] redraw for a joining viewer failed key=${key}: ${String(error)}`);
+  });
+});
+
+/** Repaints for a viewer that skipped output. False when `key` has no PTY. */
+function repaintAfterSkip(state: ClientState, key: string): boolean {
+  if (!hasPty(key)) return false;
+  redrawWithRetry(() => redrawPty(key)).catch((error: unknown) => {
+    // Its screen would stay wrong. A client that reconnects gets a new one.
+    console.warn(`[terminal] repaint failed, closing the viewer key=${key}: ${String(error)}`);
+    state.ws.close(1013, 'Terminal resync required');
   });
   return true;
 }
@@ -112,7 +118,7 @@ async function handleTerminalSubscribe(p: unknown, ctx: DomainRouteContext): Pro
     joined,
   } = await terminalSubscribe(
     sub,
-    withTerminalBackpressure(emit, () => repaintPty(key)),
+    withTerminalBackpressure(emit, () => repaintAfterSkip(state, key)),
   );
   if (state.terminalSubscribeSeq.get(registration) !== mySeq || !isActiveClient(state)) {
     if (ptyHandler) unsubscribePty(subscribedKey, ptyHandler);
@@ -166,7 +172,7 @@ async function handleTerminalWorkerSubscribe(
     inputDelivery,
   } = await terminalWorkerSubscribe(
     sub,
-    withTerminalBackpressure(emit, () => repaintPty(key)),
+    withTerminalBackpressure(emit, () => repaintAfterSkip(state, key)),
   );
   if (!hasPty(ptyKey, ptyHandler)) throw new Error('Worker terminal closed during attachment');
   const subscribed = adoptWorkerTerminalSubscription(

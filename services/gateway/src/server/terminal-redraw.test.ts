@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { createTerminalRedraws, REDRAW_FALLBACK_MS, REDRAW_PENDING_MS } from './terminal-redraw.js';
+import {
+  createTerminalRedraws,
+  REDRAW_FALLBACK_MS,
+  REDRAW_PENDING_MS,
+  redrawWithRetry,
+} from './terminal-redraw.js';
 
 function fixture(t: test.TestContext) {
   t.mock.timers.enable({ apis: ['setTimeout', 'setImmediate', 'Date'], now: 1_000_000 });
@@ -69,4 +74,15 @@ test('the fallback redraws; a late resize within the window redraws again; then 
   redraws.afterResize(client, 'never');
   tick(0);
   assert.deepEqual(redrawn, ['late', 'never', 'late'], 'the entry is gone once its window ends');
+});
+
+test('a failed redraw is tried again and reports only its last failure', async () => {
+  let calls = 0;
+  const failing = (times: number) => async () => {
+    if (++calls <= times) throw new Error(`resize ${calls} failed`);
+  };
+  await redrawWithRetry(failing(2), [0, 0]);
+  assert.equal(calls, 3);
+  calls = 0;
+  await assert.rejects(redrawWithRetry(failing(9), [0, 0]), /resize 3 failed/);
 });

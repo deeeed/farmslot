@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 
 import {
   isEphemeralNodeLinkRequest,
@@ -77,14 +78,29 @@ export function parseNodeLinkCommandRequest(
       'This operation requires a durable command receipt.',
       { admitted: false },
     );
+  const inline = grant === undefined ? undefined : parseNodeLinkGrant(grant);
+  if (inline && !isGrantFor(inline, parsed))
+    throw new NodeLinkFailure('POLICY_REFUSED', 'The inline grant is for another command.', {
+      admitted: false,
+    });
   return {
     command: parsed,
     ...(priority ? { priority } : {}),
-    ...(grant === undefined ? {} : { grant: parseNodeLinkGrant(grant) }),
+    ...(inline ? { grant: inline } : {}),
     ...(streamWindow === undefined
       ? {}
       : { streamWindow: Math.min(streamWindow, NODE_LINK_LIMITS.streamWindowMaxBytes) }),
   };
+}
+
+/** An inline grant covers its one command exactly, so nothing else can be bound with it. */
+function isGrantFor(grant: NodeLinkGrant, command: NodeLinkCommand): boolean {
+  return (
+    isDeepStrictEqual(grant.operations, [command.operation]) &&
+    isDeepStrictEqual(grant.target, command.target) &&
+    isDeepStrictEqual(grant.authority, command.authority) &&
+    (command.operation !== 'process.run' || isDeepStrictEqual(grant.process, command.input))
+  );
 }
 
 export function parseNodeLinkCursor(value: unknown): NodeLinkCursor {

@@ -27,7 +27,11 @@ import {
   commandRpcTimeoutMs,
   NODE_LINK_CANCEL_RPC_TIMEOUT_MS,
 } from './node-link-timeouts.js';
-import { NodeTransportUnavailableError, sendNodeRequest } from './node-rpc.js';
+import {
+  NodeTransportUnavailableError,
+  retireBoundNodeRequest,
+  sendNodeRequest,
+} from './node-rpc.js';
 
 function buildCommand(
   { request }: PendingInvocation,
@@ -80,6 +84,7 @@ export async function invokeEphemeralNodeLink(
       requireSameConnection: true,
     }).catch(giveUp);
   };
+  let requestId: string | undefined;
   const response = sendNodeRequest(
     node,
     'node.link.command',
@@ -87,6 +92,9 @@ export async function invokeEphemeralNodeLink(
     {
       timeout: commandRpcTimeoutMs(invocation.timeoutMs, request),
       requireSameConnection: true,
+      onRequestId: (id) => {
+        requestId = id;
+      },
       onSent: () => invocation.onDispatch?.(node),
     },
   );
@@ -106,6 +114,13 @@ export async function invokeEphemeralNodeLink(
   } finally {
     clearTimeout(timer);
     invocation.signal?.removeEventListener('abort', cancel);
+    // Without this an abandoned attachment would stay registered until its own long timeout.
+    if (requestId)
+      retireBoundNodeRequest(
+        requestId,
+        node.ws,
+        new NodeTransportUnavailableError(node.machine, 'timeout', 'The node did not close out.'),
+      );
   }
   if (!isNodeLinkReceipt(receipt) || receipt.commandId !== command.commandId)
     throw new NodeLinkFailure(

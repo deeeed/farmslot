@@ -1,20 +1,15 @@
 import assert from 'node:assert/strict';
 import { beforeEach, mock, test } from 'node:test';
 
-import type { Terminal } from '@xterm/xterm';
-
-import { Events, Methods, type TaskProgressResult } from '@farmslot/protocol';
-import type { ResourceQueryState } from '@farmslot/protocol/client-cache';
+import { Events, Methods } from '@farmslot/protocol';
 
 import { TERMINAL_SUBSCRIBE_TIMEOUT_MS } from '../../../gateway-request-timeout.js';
 import {
   TERMINAL_CLIPBOARD_PREF_KEY,
   writeTerminalClipboardAllowed,
 } from '../../../utils/ui-preferences-storage.js';
-import type { ResourceQueryController } from '../../shared/resource-query-controller.js';
-import { terminalTargetParams, terminalTargetStateFromIdentity } from '../terminal-view-model.js';
-import { createTerminalOutputFilter } from '../terminal-view-queries.js';
 
+import { createHost } from './terminal-view-host.test-support.js';
 import type { TerminalViewHost } from './types.js';
 
 interface RecordedRequest {
@@ -115,124 +110,6 @@ function emitGatewayEvent(event: string, payload: unknown): void {
   for (const listener of [...(eventListeners.get(event) ?? [])]) {
     listener(payload);
   }
-}
-
-function createHost(overrides: Partial<TerminalViewHost> = {}): {
-  host: TerminalViewHost;
-  lines: string[];
-  dispatchedEvents: Event[];
-} {
-  const lines: string[] = [];
-  const dispatchedEvents: Event[] = [];
-  const terminalStub: Pick<Terminal, 'cols' | 'rows' | 'writeln' | 'write' | 'clear'> = {
-    cols: 120,
-    rows: 40,
-    writeln: (line: string) => lines.push(line),
-    write: () => undefined,
-    clear: () => undefined,
-  };
-  const emptyProgressObservation: ResourceQueryState<TaskProgressResult> = {
-    status: 'loading',
-  };
-  const emptyProgressQuery = {
-    setQuery: () => undefined,
-    belongsToWorkspace: false,
-    state: emptyProgressObservation,
-  };
-  const host: TerminalViewHost = {
-    slotId: 'slot-1',
-    role: 'dev',
-    contextId: 'dev',
-    runId: 'run-1',
-    workerRefJson: '',
-    compact: false,
-    quietChrome: false,
-    nativeWorkers: [],
-    bareSession: false,
-    _lifecycle: '',
-    _agent: '',
-    _runner: '',
-    _model: '',
-    _taskId: '',
-    _summary: '',
-    _inputText: '',
-    _connected: true,
-    _taskMarkdown: '',
-    _mode: 'none',
-    _attachPhase: 'idle',
-    _exited: false,
-    _reconnecting: false,
-    _recoveryMessage: '',
-    _postmortem: false,
-    _retiredTarget: false,
-    _lastSubscribeError: '',
-    _subscribeOkAt: 0,
-    _tmuxWindows: [],
-    _renaming: false,
-    _renameValue: '',
-    _selectMode: false,
-    _hasSelection: false,
-    _copyToast: '',
-    _attachments: [],
-    _dragActive: false,
-    _termContainer: {} as HTMLDivElement,
-    _inputField: {} as HTMLInputElement,
-    _terminal: terminalStub as Terminal,
-    _instanceId: 1,
-    _dataCount: 0,
-    _tmuxListInFlight: false,
-    _tmuxListBackoffUntil: 0,
-    _ptyReady: false,
-    _earlyOutput: [],
-    _paneDirectedInput: false,
-    _outputFilter: createTerminalOutputFilter(() => host._paneDirectedInput),
-    _wheelCaptureBound: false,
-    _subscribeSeq: 0,
-    _ptySizeCommitSeq: 0,
-    _ptyInputBound: false,
-    _activeSubscribeIdentity: null,
-    _activeSubscribePostmortem: false,
-    _dragDepth: 0,
-    _pasteCaptureBound: false,
-    _workerParent: null,
-    _workerAttachDeferred: false,
-    _retryWaitingForInventory: false,
-    _pendingOperatorMessage: null,
-    progressObservation: emptyProgressObservation,
-    progressQuery: emptyProgressQuery as ResourceQueryController<TaskProgressResult>,
-    _quickAskConfig: { hiddenBuiltInIds: [], editedBuiltIns: {}, customPresets: [] },
-    _quickAsksOpen: false,
-    renderRoot: {} as DocumentFragment,
-    style: {} as CSSStyleDeclaration,
-    dispatchEvent: (event: Event) => {
-      dispatchedEvents.push(event);
-      return true;
-    },
-    _workerRef: () => (host.workerRefJson ? JSON.parse(host.workerRefJson) : null),
-    _targetState: () =>
-      terminalTargetStateFromIdentity(
-        {
-          slotId: host.slotId,
-          runId: host.runId,
-          role: host.role,
-          contextId: host.contextId,
-          workerRefJson: host.workerRefJson,
-        },
-        {
-          postmortem: host._postmortem || host.bareSession,
-          worker: host._workerRef(),
-        },
-      ),
-    _hasTarget: () => Boolean(host.slotId || host.runId || host.workerRefJson),
-    _targetLabel: () =>
-      host._postmortem || host.bareSession ? host.slotId : `${host.slotId}:${host.role}`,
-    _targetParams: () => terminalTargetParams(host._targetState()),
-    _matchesTarget: (payload: { slotId?: string }) => payload.slotId === host.slotId,
-    _log: () => undefined,
-    _warn: () => undefined,
-    ...overrides,
-  };
-  return { host, lines, dispatchedEvents };
 }
 
 beforeEach(() => {
@@ -429,7 +306,7 @@ test('output that comes before the terminal is ready is held and then written in
 test('a terminal that never gets ready does not hold output without bound', () => {
   const { host } = outputHost();
   for (let i = 0; i < 40; i++) receivePtyOutput(host, 'x'.repeat(100_000));
-  assert.ok(host._earlyOutput.join('').length <= 1024 * 1024);
+  assert.equal(host._earlyOutput, null);
 });
 
 test('programs in a terminal reach the clipboard only after the operator allowed it', async (t) => {

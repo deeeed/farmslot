@@ -4,8 +4,10 @@ import { isDeepStrictEqual } from 'node:util';
 import {
   type EventFrame,
   isNodeLinkCommand,
+  isNodeLinkTerminal,
   NODE_LINK_LIMITS,
   type NodeLinkCommand,
+  type NodeLinkCursor,
   NodeLinkFailure,
   type NodeLinkGrant,
   type NodeLinkPrincipal,
@@ -126,11 +128,13 @@ export class NodeLinkAgent {
       const request = parseNodeLinkCommandRequest(value);
       const { command, grant } = request;
       this.pruneStreams(grant !== undefined);
-      if (grant && !this.pending.has(command.commandId)) this.bindInline(grant);
+      const inline = grant !== undefined && !this.pending.has(command.commandId);
+      if (inline) this.bindInline(grant);
       const store = grant ? this.executor.ephemeral : this.executor.commands;
       try {
         this.executor.authorize(command);
       } catch (error) {
+        if (inline) this.executor.release(command);
         if (
           error instanceof NodeLinkFailure &&
           (error.code === 'STALE_AUTHORITY' || error.code === 'POLICY_REFUSED') &&
@@ -265,22 +269,9 @@ export class NodeLinkAgent {
       if (value.command.operation !== 'process.run' && value.command.operation !== 'task.runtime')
         throw new NodeLinkFailure('UNSUPPORTED_OPERATION', 'Command has no process stream.');
       const cursor = parseNodeLinkCursor(value.cursor);
-      const source = await this.authorizedSource(value.command, method === 'node.link.ack');
-      if (method === 'node.link.resume') return source.journal.resume(cursor);
-      if (
-        cursor.streamId !== source.sent.streamId ||
-        cursor.incarnation !== source.sent.incarnation ||
-        cursor.offset < source.acknowledged ||
-        cursor.offset > source.sent.offset
-      )
-        throw new NodeLinkFailure(
-          'INVALID_CURSOR',
-          'Acknowledgment is not in the sent contiguous stream.',
-        );
-      source.acknowledged = cursor.offset;
-      source.window.acknowledged(cursor.offset);
-      this.drain(source);
-      return { acknowledged: source.acknowledged };
+      if (method === 'node.link.resume')
+        return (await this.authorizedSource(value.command)).journal.resume(cursor);
+      return { acknowledged: await this.acknowledge(value.command, cursor) };
     }
     throw new NodeLinkFailure('UNSUPPORTED_OPERATION', 'Unknown node link method.');
   }
@@ -324,20 +315,36 @@ export class NodeLinkAgent {
     }
   }
 
-  /** An acknowledgment comes with nearly every frame, so the open stream itself vouches for it. */
-  private async authorizedSource(
-    command: NodeLinkCommand,
-    acknowledges: boolean,
-  ): Promise<ProcessStream> {
-    const open = this.streams.get(command.commandId);
-    if (acknowledges && open && isDeepStrictEqual(open.command, command)) {
-      this.executor.authorizeCloseout(command);
-      return open;
-    }
+  private async authorizedSource(command: NodeLinkCommand): Promise<ProcessStream> {
     const receipt = await this.executor.receipts(command.commandId).receipt(command);
     const source = this.source(command);
     source.state = receipt.state;
     return source;
+  }
+
+  /**
+   * The open stream vouches for an acknowledgment, which comes with nearly every frame. A late one
+   * never opens a stream again: once its command settled, nothing waits for it.
+   */
+  private async acknowledge(command: NodeLinkCommand, cursor: NodeLinkCursor): Promise<number> {
+    const source = this.streams.get(command.commandId);
+    if (!source || !isDeepStrictEqual(source.command, command)) {
+      const receipt = await this.executor.receipts(command.commandId).receipt(command);
+      if (isNodeLinkTerminal(receipt.state)) return cursor.offset;
+      throw new NodeLinkFailure('INVALID_CURSOR', 'The command has no stream to acknowledge.');
+    }
+    this.executor.authorizeCloseout(command);
+    if (
+      cursor.streamId !== source.sent.streamId ||
+      cursor.incarnation !== source.sent.incarnation ||
+      cursor.offset < source.acknowledged ||
+      cursor.offset > source.sent.offset
+    )
+      throw new NodeLinkFailure('INVALID_CURSOR', 'Acknowledgment is not in the sent stream.');
+    source.acknowledged = cursor.offset;
+    source.window.acknowledged(cursor.offset);
+    this.drain(source);
+    return source.acknowledged;
   }
 
   private source(command: NodeLinkCommand): ProcessStream {

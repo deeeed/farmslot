@@ -6,6 +6,7 @@ import { test, type TestContext } from 'node:test';
 
 import {
   isNodeLinkReceipt,
+  NODE_LINK_LIMITS,
   type NodeLinkCommand,
   type NodeLinkGrant,
   type NodeLinkProcessInput,
@@ -129,4 +130,36 @@ test('cancelling a probe ends its process and reports it cancelled', async (t) =
     await new Promise((resolve) => setTimeout(resolve, 5));
   await agent.handle('node.link.cancel', probe.command);
   assert.equal((await running).state, 'cancelled');
+});
+
+test('refused inline commands leave no grant behind', async (t) => {
+  const { envelope, run } = await fixture(t);
+  for (let n = 0; n < NODE_LINK_LIMITS.inFlight + 8; n++) {
+    const { command, grant } = envelope(['has-session', '-t', '=slot']);
+    const authority = { ...command.authority, grantId: `grant-${n}` };
+    // Its own grant, but for less time than the command asks for.
+    const later = { ...command, authority, expiresAt: command.expiresAt + 60_000 };
+    await assert.rejects(run({ command: later, grant: { ...grant, authority } }), {
+      code: 'STALE_AUTHORITY',
+    });
+    // A grant for another command.
+    const foreign = { ...grant, authority: { ...authority, grantId: `foreign-${n}` } };
+    await assert.rejects(run({ command, grant: foreign }), { code: 'POLICY_REFUSED' });
+  }
+  assert.equal((await run(envelope(['has-session', '-t', '=slot']))).state, 'completed');
+});
+
+test('late acknowledgments do not open streams again', async (t) => {
+  const { agent, envelope, run } = await fixture(t);
+  const settled = [];
+  for (let n = 0; n < 2 * NODE_LINK_LIMITS.inFlight; n++) {
+    const probe = envelope(['has-session', '-t', '=slot']);
+    await run(probe);
+    settled.push(probe.command);
+  }
+  const cursor = { streamId: 'dropped', incarnation: 'dropped', offset: 1 };
+  // Streams of the first half were dropped to make room for the second half.
+  for (const command of settled.slice(0, NODE_LINK_LIMITS.inFlight))
+    assert.deepEqual(await agent.handle('node.link.ack', { command, cursor }), { acknowledged: 1 });
+  assert.equal((await run(envelope(['has-session', '-t', '=slot']))).state, 'completed');
 });

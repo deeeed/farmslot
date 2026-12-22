@@ -84,6 +84,8 @@ const {
   invokeNodeLink,
   NODE_LINK_GATEWAY_CONCURRENCY,
 } = await import('./node-link.js');
+const { forgetNodeLinkTmux, nodeLinkTmuxBinary } = await import('./node-link-tmux.js');
+const { ensureLinkedTmuxSession } = await import('../methods/terminal-linked.js');
 const { execThroughNodeLink } = await import('./node-link-process.js');
 const { handleNodeResponse, NodeExecUnconfirmedError } = await import('./node-rpc.js');
 const { resolveTerminalKey, terminalResize, terminalSubscribe, terminalUnsubscribe } =
@@ -656,6 +658,22 @@ test(
       countAfterAttach,
       'stream delivery, resize, and bare unsubscribe must not run remote tmux discovery',
     );
+
+    // Terminals that open together share one lookup, and a failed creation starts a new one.
+    const lookups = () => commands.filter((c) => c.operation === 'system.which').length;
+    forgetNodeLinkTmux(machine);
+    await Promise.all([1, 2, 3].map(() => nodeLinkTmuxBinary(machine)));
+    assert.equal(lookups(), 2);
+    await assert.rejects(
+      ensureLinkedTmuxSession(slotId, 'moved', async () => ({
+        exitCode: 1,
+        stdout: '',
+        stderr: 'tmux: not found',
+      })),
+      /creation failed/,
+    );
+    await nodeLinkTmuxBinary(machine);
+    assert.equal(lookups(), 3);
   },
 );
 
