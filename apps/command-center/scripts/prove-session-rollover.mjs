@@ -174,7 +174,19 @@ await runProof(
     results.rollover = { source: source.state, successors: added.length, brief };
     log('rolled over', successor.id);
 
-    // 5. A start the host refuses is shown, and the old session stays open.
+    // 5. A lane rolled over stays a lane: its parent link lives in the gateway, not on its host.
+    await grow(live, 60 * MIB);
+    await chat(live);
+    await click("id('native-session-rollover-open')");
+    await click("id('native-session-rollover-confirm')");
+    const lane = await reach((s) => s.selected && s.selected !== live && s.composer, 'new lane');
+    const moved = await info(lane.selected);
+    assert.equal(moved.hierarchy?.parentSessionId, lead);
+    assert.equal(moved.hierarchy.laneLabel, 'live-lane');
+    assert.equal((await info(live)).state, 'closed');
+    log('lane rolled over');
+
+    // 6. A start the host refuses is shown, and the old session stays open.
     const gone = path.join(fixture.cwd, 'gone');
     mkdirSync(gone);
     const stuck = await start({ name: 'proof-stuck', cwd: gone });

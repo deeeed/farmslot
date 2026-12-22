@@ -5,11 +5,12 @@ import {
   activeNativeChildLanes,
   canRollOverNativeSession,
   describeNativeSessionRollover,
+  type NativeSessionRollover,
   type NativeSessionRolloverRequest,
   planNativeSessionRollover,
   runNativeSessionRollover,
 } from '../src/native-session-models/session-rollover.js';
-import type { NativeSessionInfo } from '../src/rpc/native-session.js';
+import type { NativeSessionInfo, NativeSessionSendResult } from '../src/rpc/native-session.js';
 
 const MIB = 1024 * 1024;
 const NOW = Date.parse('2026-12-22T12:00:00.000Z');
@@ -75,14 +76,27 @@ function gateway(
   started: Partial<NativeSessionInfo> = {},
 ) {
   const calls: Call[] = [];
+  const receipts: Array<Omit<NativeSessionSendResult, 'commandId'>> = [];
   const request: NativeSessionRolloverRequest = async <T>(method: string, params: unknown) => {
     calls.push([method, params]);
     const refusal = refuse.get(method);
     if (refusal) throw new Error(refusal);
+    if (method === ALL[1]) {
+      const { commandId } = params as { commandId: string };
+      const receipt = receipts.shift() ?? { state: 'accepted', submitted: true, accepted: true };
+      return { commandId, ...receipt } as T;
+    }
     const reserved = (params as { sessionId: string }).sessionId;
     return { session: session(reserved, started) } as T;
   };
-  return { calls, request, refuse, methods: () => calls.map(([method]) => method) };
+  return {
+    calls,
+    request,
+    refuse,
+    receipts,
+    started,
+    methods: () => calls.map(([method]) => method),
+  };
 }
 
 const ALL = [
@@ -92,11 +106,17 @@ const ALL = [
   'native.session.rename',
 ];
 
+const run = (
+  plan: NativeSessionRollover,
+  request: NativeSessionRolloverRequest,
+  newId: () => string = ids(),
+) => runNativeSessionRollover(plan, { request, newId, wait: async () => {} });
+
 test('a rollover carries the launch settings, then briefs, closes the old session and moves the name', async () => {
   const inventory = [SOURCE, lane('a', 'running'), lane('b', 'closed'), lane('c', 'failed')];
   const plan = planNativeSessionRollover(SOURCE, inventory, ids(), NOW);
   const { calls, request } = gateway();
-  const successor = await runNativeSessionRollover(plan, request, ids());
+  const successor = await run(plan, request);
   assert.equal(successor.id, 'id-2');
   const target = { sessionId: 'id-2', executionNodeId: 'node-a' };
   assert.deepEqual(calls, [
@@ -139,14 +159,17 @@ test('each failed step leaves the old session as said, and a retry continues wit
   for (const [index, method] of ALL.entries()) {
     const plan = planNativeSessionRollover(SOURCE, [], ids(), NOW);
     const host = gateway(new Map([[method, 'timed out']]));
-    await assert.rejects(runNativeSessionRollover(plan, host.request, ids()), /: timed out$/);
+    await assert.rejects(run(plan, host.request), /: timed out$/);
     assert.deepEqual(host.methods(), ALL.slice(0, index + 1), method);
     host.refuse.clear();
     const failed = host.calls.length;
-    const successor = await runNativeSessionRollover(plan, host.request, ids());
+    const successor = await run(plan, host.request);
     assert.equal(successor.id, 'id-2', method);
-    assert.deepEqual(host.methods().slice(failed), ALL.slice(index), method);
-    assert.deepEqual(host.calls[failed], host.calls[failed - 1], method);
+    // Every attempt first checks the successor is still there, under the same reserved ID.
+    const rest = ALL.slice(Math.max(index, 1));
+    assert.deepEqual(host.methods().slice(failed), [ALL[0], ...rest], method);
+    assert.deepEqual(host.calls[failed], host.calls[0], method);
+    assert.deepEqual(host.calls[failed + (index ? 1 : 0)], host.calls[failed - 1], method);
   }
 });
 
@@ -154,12 +177,71 @@ test('a successor that failed to start keeps the old session, and the next try r
   const plan = planNativeSessionRollover(SOURCE, [], ids(), NOW);
   const host = gateway(new Map(), { state: 'failed', error: 'login expired' });
   await assert.rejects(
-    runNativeSessionRollover(plan, host.request, () => 'fresh'),
+    run(plan, host.request, () => 'fresh'),
     /could not start, and this one stays open: login expired/,
   );
   assert.deepEqual(host.methods(), [ALL[0]]);
-  const next = await runNativeSessionRollover(plan, gateway().request, ids());
+  const next = await run(plan, gateway().request);
   assert.equal(next.id, 'fresh');
+});
+
+test('the old session stays open until the runner took the handover', async () => {
+  const plan = planNativeSessionRollover(SOURCE, [], ids(), NOW);
+  const host = gateway();
+  const pending = { state: 'unknown', submitted: true, accepted: false } as const;
+  host.receipts.push(...Array.from({ length: 30 }, () => pending));
+  await assert.rejects(run(plan, host.request), /not confirmed: the runner has not taken it yet/);
+  assert.equal(host.methods().includes(ALL[2]!), false);
+  // The same command reads its receipt again, so the runner never gets the handover twice.
+  host.receipts.push(pending);
+  await run(plan, host.request);
+  const sent = host.calls.filter(([method]) => method === ALL[1]).map(([, params]) => params);
+  assert.equal(new Set(sent.map((params) => JSON.stringify(params))).size, 1);
+  assert.deepEqual(host.methods().slice(-3), ALL.slice(1));
+});
+
+test('a handover the runner failed keeps the old session, and the next try sends a new command', async () => {
+  const plan = planNativeSessionRollover(SOURCE, [], ids(), NOW);
+  const host = gateway();
+  host.receipts.push({ state: 'failed', submitted: true, accepted: true });
+  await assert.rejects(
+    run(plan, host.request, () => 'again'),
+    /the runner did not complete it/,
+  );
+  assert.deepEqual(host.methods(), ALL.slice(0, 2));
+  await run(plan, host.request);
+  assert.equal((host.calls[3]![1] as { commandId: string }).commandId, 'again');
+});
+
+test('a successor that ended before a retry is replaced before the old session closes', async () => {
+  const plan = planNativeSessionRollover(SOURCE, [], ids(), NOW);
+  const host = gateway(new Map([[ALL[2]!, 'busy']]));
+  await assert.rejects(run(plan, host.request), /could not be closed: busy/);
+  host.refuse.clear();
+  host.started.state = 'closed';
+  await assert.rejects(
+    run(plan, host.request, () => 'fresh'),
+    /could not start/,
+  );
+  delete host.started.state;
+  const from = host.calls.length;
+  assert.equal((await run(plan, host.request)).id, 'fresh');
+  assert.deepEqual(host.methods().slice(from), ALL);
+});
+
+test('an unconfirmed tool policy refuses the rollover', () => {
+  assert.throws(
+    () => planNativeSessionRollover({ ...SOURCE, approvalModePending: 'ask' }, [], ids(), NOW),
+    /Tool approvals are unconfirmed/,
+  );
+});
+
+test('the parent link comes from the inventory, and the model asked for is the model shown', () => {
+  const { hierarchy, model: _, ...fromHost } = SOURCE;
+  const plan = planNativeSessionRollover(fromHost, [SOURCE], ids(), NOW);
+  assert.deepEqual(plan.params.hierarchy, hierarchy);
+  assert.equal(plan.params.model, 'opus-observed');
+  assert.match(describeNativeSessionRollover(fromHost, []).target, /opus-observed$/);
 });
 
 test('lanes belong to the session on its own node, and the brief stays bounded with many', () => {
@@ -192,7 +274,7 @@ test('the confirmation names the old session, the target, the size and what stop
     lane('a', 'running'),
   ]);
   assert.equal(summary.title, 'Roll over "lead"?');
-  assert.equal(summary.target, '/repo on node-a · claude · opus-observed');
+  assert.equal(summary.target, '/repo on node-a · claude · opus');
   assert.equal(summary.journal, '127.0 MB');
   const text = summary.consequences.join('\n');
   assert.match(text, /current turn and queued messages stop/);

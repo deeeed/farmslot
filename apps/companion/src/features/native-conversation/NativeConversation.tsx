@@ -450,6 +450,7 @@ export function NativeConversation({
           hideQuickAsks={hideQuickAsks}
           onOpenQuickAsksSettings={handleOpenQuickAsksSettings}
           {...successorActions}
+          sessionInventory={linkInventory}
           liveSlotCapture={effectiveLiveSlotCapture}
           recentRecipeFrames={recentRecipeFrames}
           onOpenSlotEvidence={effectiveOpenSlotEvidence}

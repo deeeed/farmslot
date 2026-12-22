@@ -1,6 +1,6 @@
 import { View } from 'react-native';
 
-import { NATIVE_ATTACHMENT_MAX_COUNT } from '@farmslot/protocol';
+import { NATIVE_ATTACHMENT_MAX_COUNT, type NativeSessionInfo } from '@farmslot/protocol';
 
 import { ResourceReadStatus } from '../../../components/ResourceReadStatus';
 import type { ConversationArtifactItem } from '../../../lib/native-artifacts';
@@ -28,6 +28,8 @@ import { NativeSessionActivitySheet } from './NativeSessionActivitySheet';
 import { NativeSessionLauncher } from './NativeSessionLauncher';
 import { NativeSessionRollover } from './NativeSessionRollover';
 
+const NO_SESSIONS: readonly NativeSessionInfo[] = [];
+
 export interface NativeConversationBodyProps {
   screenProps: NativeConversationScreenProps;
   displayMode: NativeDisplayMode;
@@ -50,7 +52,7 @@ function renderHealthBanner({ screenProps, meta }: NativeConversationBodyProps) 
   return (
     <NativeSessionRollover
       bannerHidden={vm.resume.available}
-      sessions={vm.sessions}
+      sessions={screenProps.sessionInventory ?? NO_SESSIONS}
       ready={vm.writable}
       onRolledOver={screenProps.onRolledOver}
       session={vm.session}

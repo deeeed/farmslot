@@ -49,9 +49,13 @@ mock.module('react-native', {
   },
 });
 let dismiss: (() => void) | undefined;
+let dismissible: boolean | undefined;
 mock.module('../../../components/BottomSheet', {
   // The health sheet comes first; the rollover's is the last one drawn.
-  namedExports: bottomSheetStub(Primitive, (props) => (dismiss = props.onDismiss)),
+  namedExports: bottomSheetStub(Primitive, (props) => {
+    dismiss = props.onDismiss;
+    dismissible = props.dismissible;
+  }),
 });
 
 interface Call {
@@ -72,7 +76,11 @@ const connection = {
           answer: (error) =>
             error
               ? reject(new Error(error))
-              : resolve({ session: { ...makeSession(params.sessionId) } }),
+              : resolve({
+                  session: makeSession(params.sessionId),
+                  state: 'accepted',
+                  accepted: true,
+                }),
         }),
       ),
   },
@@ -119,7 +127,7 @@ function makeSession(id: string, overrides: Partial<NativeSessionInfo> = {}): Na
   };
 }
 
-async function mount(session: NativeSessionInfo, offered = true) {
+async function mount(session: NativeSessionInfo, offered = true, listed = true) {
   calls.length = 0;
   const opened: string[] = [];
   const { NativeSessionRollover } = await import('./NativeSessionRollover');
@@ -130,7 +138,7 @@ async function mount(session: NativeSessionInfo, offered = true) {
       root.render(
         React.createElement(NativeSessionRollover, {
           session: next,
-          sessions: [next],
+          sessions: listed ? [next] : [],
           contextFill: null,
           bannerHidden,
           ready: next.state !== 'closed',
@@ -183,6 +191,10 @@ test('a double tap starts one successor, which opens after the old session close
     calls[0]!.params.sessionId,
     /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
   );
+  // The sheet stays until the new session can open from it.
+  assert.equal(dismissible, false);
+  await press('companion-native-session-rollover-close');
+  assert.equal(shown.has(SHEET), true);
   await answer();
   await answer();
   // The old session closes under the sheet, which hides the banner but must not end the rollover.
@@ -215,5 +227,27 @@ test('an error stays on the sheet, and a retry reuses the reserved session', asy
   await press('companion-native-session-rollover-open-successor');
   dismiss?.();
   assert.deepEqual(view.opened, [calls[0]!.params.sessionId]);
+  await view.close();
+});
+
+test('once the old session closed, closing the sheet opens the new one', async () => {
+  const session = makeSession('renamed', { name: 'lead', journalBytes: 60 * MIB });
+  const view = await mount(session);
+  await press(OPEN);
+  await press(CONFIRM);
+  for (let step = 0; step < 3; step += 1) await answer();
+  await view.render({ ...session, state: 'closed' }, true);
+  await answer('name is taken');
+  assert.match(view.text(), /could not take the name "lead": name is taken/);
+  await press('companion-native-session-rollover-close');
+  dismiss?.();
+  assert.deepEqual(view.opened, [calls[0]!.params.sessionId]);
+  await view.close();
+});
+
+test('nothing starts before the inventory names the session, its parent and its lanes', async () => {
+  const view = await mount(makeSession('unlisted', { journalBytes: 60 * MIB }), true, false);
+  await press(OPEN);
+  assert.equal(shown.get(CONFIRM)?.disabled, true);
   await view.close();
 });

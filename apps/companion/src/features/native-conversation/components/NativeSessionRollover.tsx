@@ -5,8 +5,8 @@ import type { NativeSessionInfo } from '@farmslot/protocol';
 import {
   canRollOverNativeSession,
   describeNativeSessionRollover,
+  listedNativeSession,
   type NativeSessionRollover as Rollover,
-  type NativeSessionRolloverRequest,
   planNativeSessionRollover,
   runNativeSessionRollover,
 } from '@farmslot/protocol/native-session-models';
@@ -41,7 +41,10 @@ interface RolloverState {
   rollover?: Rollover;
 }
 
-/** Rollovers by account and session, kept while the app runs so reopening a session resumes one. */
+/**
+ * Rollovers by account and session run, kept while the app runs so reopening a session continues
+ * one; a resumed session starts afresh.
+ */
 const rollovers = new Map<string, RolloverState>();
 
 function useRollover(
@@ -61,30 +64,34 @@ function useRollover(
       alive.current = false;
     };
   }, []);
-  const key = `${principalId ?? ''}:${session.executionNodeId}:${session.id}`;
+  const key = `${principalId ?? ''}:${session.executionNodeId}:${session.id}:${session.generation}`;
   const state = rollovers.get(key);
-  // A first attempt needs the session as it is now; a retry only needs the gateway.
+  // A first attempt needs the session as it is now, and the inventory that names its parent and
+  // its lanes; a retry only needs the gateway.
+  const current = ready && Boolean(listedNativeSession(session, sessions));
   const canRun =
-    Boolean(client) && connected && !state?.running && (Boolean(state?.rollover) || ready);
+    Boolean(client) && connected && !state?.running && (Boolean(state?.rollover) || current);
 
   const run = async () => {
-    const current = rollovers.get(key) ?? { running: false, error: '' };
-    if (!client || !canRun || current.running) return;
-    rollovers.set(key, current);
-    current.running = true;
-    current.error = '';
+    const attempt = rollovers.get(key) ?? { running: false, error: '' };
+    if (!client || !canRun || attempt.running) return;
+    rollovers.set(key, attempt);
+    attempt.running = true;
+    attempt.error = '';
     rerender();
-    current.rollover ??= planNativeSessionRollover(session, sessions, randomUUID, Date.now());
-    const request: NativeSessionRolloverRequest = (method, params) =>
-      client.request(method, params, REQUEST_TIMEOUT_MS);
     try {
-      const successor = await runNativeSessionRollover(current.rollover, request, randomUUID);
+      attempt.rollover ??= planNativeSessionRollover(session, sessions, randomUUID, Date.now());
+      const successor = await runNativeSessionRollover(attempt.rollover, {
+        request: (method, params) => client.request(method, params, REQUEST_TIMEOUT_MS),
+        newId: randomUUID,
+        wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      });
       rollovers.delete(key);
       if (alive.current) onDone(successor);
     } catch (cause) {
-      current.error = cause instanceof Error ? cause.message : String(cause);
+      attempt.error = cause instanceof Error ? cause.message : String(cause);
     } finally {
-      current.running = false;
+      attempt.running = false;
       if (alive.current) rerender();
     }
   };
@@ -94,6 +101,7 @@ function useRollover(
     error: state?.error ?? '',
     /** The successor once it has the handover, to open even when closing this session fails. */
     ready: state?.rollover?.briefSent ? state.rollover.successor : undefined,
+    sourceClosed: Boolean(state?.rollover?.sourceClosed),
     canRun,
     run,
   };
@@ -112,21 +120,25 @@ function RolloverSheet(props: RolloverSheetProps) {
   const { session, sessions, visible, ready, onClose, onRolledOver } = props;
   // Opened only once the sheet is gone: iOS refuses a navigation under a closing modal.
   const openOnDismiss = useRef<NativeSessionInfo | undefined>(undefined);
-  const visibleRef = useRef(visible);
-  visibleRef.current = visible;
   const finish = (successor: NativeSessionInfo) => {
-    // Without the sheet the reader is not waiting here any more.
-    if (!visibleRef.current) return;
     openOnDismiss.current = successor;
     onClose();
   };
   const rollover = useRollover(session, sessions, ready, finish);
   const { summary, running, error, ready: successor } = rollover;
+  const close = () => {
+    if (running) return;
+    // With the old session closed, the new one is the only place left to go.
+    if (successor && rollover.sourceClosed) finish(successor);
+    else onClose();
+  };
   return (
     <BottomSheet
       presentation="modal"
       visible={visible}
-      onClose={onClose}
+      // A rollover under way opens the new session from this sheet.
+      dismissible={!running}
+      onClose={close}
       onDismiss={() => {
         const next = openOnDismiss.current;
         openOnDismiss.current = undefined;
@@ -141,7 +153,7 @@ function RolloverSheet(props: RolloverSheetProps) {
           subtitle={summary.journal ? `${summary.journal} session log` : undefined}
           closeLabel="Close"
           closeTestID="companion-native-session-rollover-close"
-          onClose={onClose}
+          onClose={close}
         />
       }
     >

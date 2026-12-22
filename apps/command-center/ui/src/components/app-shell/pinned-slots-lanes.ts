@@ -172,6 +172,12 @@ export function splitClosedLanes(
   return { recent, archived };
 }
 
+/** Folded lanes under an unfolded pin, so a memoized card re-renders when one turns 24 hours old. */
+export function pinnedArchivedCount(key: string, lanes: readonly Lane[]): number {
+  if (!expandedPins.has(key)) return 0;
+  return splitClosedLanes(lanesByStatus(lanes).closed, Date.now()).archived.length;
+}
+
 function laneHref(session: NativeSessionInfo): string {
   return `#native?sessionId=${encodeURIComponent(session.id)}&executionNodeId=${encodeURIComponent(session.executionNodeId)}`;
 }

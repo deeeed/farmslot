@@ -53,6 +53,7 @@ function makeSession(id: string, overrides: Partial<NativeSessionInfo> = {}): Na
 function makeHost(session: NativeSessionInfo, overrides: Partial<SessionRolloverHost> = {}) {
   const calls: Array<{ method: string; settle: (error?: string) => void }> = [];
   const opened: string[] = [];
+  const seen = { refreshes: 0 };
   const host: SessionRolloverHost = {
     worker: undefined,
     fixedTarget: false,
@@ -66,7 +67,7 @@ function makeHost(session: NativeSessionInfo, overrides: Partial<SessionRollover
     storageScope: 'scope',
     isConnected: true,
     selectRouted: (id: string) => void opened.push(id),
-    refreshSessions: async () => {},
+    refreshSessions: async () => void (seen.refreshes += 1),
     requestUpdate: () => {},
     updateComplete: Promise.resolve(true),
     renderRoot: { querySelector: () => null } as never,
@@ -80,6 +81,8 @@ function makeHost(session: NativeSessionInfo, overrides: Partial<SessionRollover
                 ? reject(new Error(error))
                 : resolve({
                     session: makeSession((params as { sessionId: string }).sessionId),
+                    state: 'accepted',
+                    accepted: true,
                   } as T),
           }),
         ),
@@ -92,6 +95,7 @@ function makeHost(session: NativeSessionInfo, overrides: Partial<SessionRollover
     host,
     calls,
     opened,
+    seen,
     click,
     text: () => litText(renderSessionRolloverPanel(host, session)),
     open: () =>
@@ -204,9 +208,10 @@ test('a failed close is shown with a retry and the new session, and the retry do
 
   view.click('native-session-rollover-confirm');
   await view.answer();
+  await view.answer();
   assert.deepEqual(
     view.calls.map((call) => call.method.split('.').at(-1)),
-    ['ensure', 'send', 'close', 'close'],
+    ['ensure', 'send', 'close', 'ensure', 'close'],
   );
   assert.equal(view.opened.length, 1);
 });
@@ -221,9 +226,49 @@ test('a reader who moved to another conversation is not pulled back', async () =
   assert.deepEqual(view.opened, []);
 });
 
-test('a held copy of the session cannot start a rollover', () => {
-  const view = makeHost(makeSession('sess-held'), { historyCurrent: false });
+test('a held copy, or one the inventory does not list yet, cannot start a rollover', () => {
+  for (const overrides of [{ historyCurrent: false }, { sessions: [] }]) {
+    const view = makeHost(makeSession('sess-held'), overrides);
+    view.open();
+    view.click('native-session-rollover-confirm');
+    assert.equal(view.calls.length, 0);
+  }
+});
+
+test('a view that left the page neither opens nor loads anything', async () => {
+  const view = makeHost(makeSession('sess-left'));
   view.open();
   view.click('native-session-rollover-confirm');
-  assert.equal(view.calls.length, 0);
+  Object.assign(view.host, { isConnected: false });
+  for (let step = 0; step < 3; step += 1) await view.answer();
+  assert.deepEqual([view.opened, view.seen.refreshes], [[], 0]);
+});
+
+test('once the old session closed, closing the panel opens the new one', async () => {
+  const view = makeHost(makeSession('sess-name', { name: 'lead' }));
+  view.open();
+  view.click('native-session-rollover-confirm');
+  for (let step = 0; step < 3; step += 1) await view.answer();
+  await view.answer('name is taken');
+  assert.match(view.text(), /could not take the name "lead": name is taken/);
+  view.click('native-session-rollover-cancel');
+  assert.equal(view.opened.length, 1);
+});
+
+test('a session resumed after a failed close starts a new rollover, not the old retry', async () => {
+  const session = makeSession('sess-resumed');
+  const view = makeHost(session);
+  view.open();
+  view.click('native-session-rollover-confirm');
+  await view.answer();
+  await view.answer();
+  await view.answer('host is busy');
+  const resumed = makeHost({ ...session, generation: 'gen-2' });
+  resumed.open();
+  assert.doesNotMatch(resumed.text(), /host is busy|Retry/);
+  resumed.click('native-session-rollover-confirm');
+  assert.deepEqual(
+    resumed.calls.map((call) => call.method),
+    ['native.session.ensure'],
+  );
 });

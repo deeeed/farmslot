@@ -25,8 +25,14 @@ const setConnection = (state: ConnectionState) => {
 };
 mock.module('../../gateway-client.js', { namedExports: { gateway } });
 
-const { LaneElapsed, laneElapsedText, pinnedChildLanes, renderPinnedChildLanes, splitClosedLanes } =
-  await import('./pinned-slots-lanes.js');
+const {
+  LaneElapsed,
+  laneElapsedText,
+  pinnedArchivedCount,
+  pinnedChildLanes,
+  renderPinnedChildLanes,
+  splitClosedLanes,
+} = await import('./pinned-slots-lanes.js');
 const { indexNativeSessions } = await import('../app-shell-nav-model.js');
 
 const { renderAppShellStyles } = await import('../app-shell-styles.js');
@@ -302,4 +308,10 @@ test('closed lanes fold into a "+N archived" row only once closed more than 24 h
   assert.match(litText(render()), /Hide archived/);
   click('pinned-archived-lanes-toggle');
   assert.deepEqual(shown(), live);
+
+  // Time alone folds the next lane, which the memoized card learns from the count.
+  assert.equal(pinnedArchivedCount('fold-pin', lanes), 2);
+  t.mock.timers.setTime(NOW + 1);
+  assert.equal(pinnedArchivedCount('fold-pin', lanes), 3);
+  assert.equal(pinnedArchivedCount('never-opened', lanes), 0);
 });

@@ -5,6 +5,7 @@ import { formatBytes } from '@farmslot/protocol/format';
 import {
   canRollOverNativeSession,
   describeNativeSessionRollover,
+  listedNativeSession,
   type NativeSessionHealthEvaluation,
   type NativeSessionRollover,
   planNativeSessionRollover,
@@ -82,13 +83,13 @@ interface RolloverState {
   rollover?: NativeSessionRollover;
 }
 
-/** Rollovers by session, shared by every view of it. Ephemeral: never in the URL. */
+/** Rollovers by session run, shared by every view of it: a resumed session starts afresh. Ephemeral: never in the URL. */
 const rollovers = new Map<string, RolloverState>();
 /** The session each view asks about. */
 const openPanels = new WeakMap<SessionRolloverHost, string>();
 
 const keyOf = (host: SessionRolloverHost, session: NativeSessionInfo) =>
-  `${host.storageScope}:${session.executionNodeId}:${session.id}`;
+  `${host.storageScope}:${session.executionNodeId}:${session.id}:${session.generation}`;
 
 /** The Co-Pilot rolls itself over, and a worker belongs to its run. */
 function offersRollover(host: SessionRolloverHost, session: NativeSessionInfo): boolean {
@@ -130,26 +131,36 @@ export function renderSessionRolloverButton(
   </button>`;
 }
 
-/** A first attempt needs the session as it is now; a retry only needs the gateway. */
-const canRun = (host: SessionRolloverHost, state: RolloverState | undefined): boolean =>
-  !state?.running && host.connected && (Boolean(state?.rollover) || host.historyCurrent);
+/**
+ * A first attempt needs the session as it is now, and the inventory that names its parent and its
+ * lanes; a retry only needs the gateway.
+ */
+const canRun = (
+  host: SessionRolloverHost,
+  session: NativeSessionInfo,
+  state: RolloverState | undefined,
+): boolean =>
+  !state?.running &&
+  host.connected &&
+  (Boolean(state?.rollover) ||
+    (host.historyCurrent && Boolean(listedNativeSession(session, host.sessions))));
 
 async function runRollover(host: SessionRolloverHost, session: NativeSessionInfo): Promise<void> {
   const key = keyOf(host, session);
   const state = rollovers.get(key) ?? { running: false, error: '' };
-  if (!canRun(host, state)) return;
+  if (!canRun(host, session, state)) return;
   rollovers.set(key, state);
   state.running = true;
   state.error = '';
   host.requestUpdate();
   const newId = () => crypto.randomUUID();
-  state.rollover ??= planNativeSessionRollover(session, host.sessions, newId, Date.now());
   try {
-    const successor = await runNativeSessionRollover(
-      state.rollover,
-      (method, params) => host.api.request(method, params),
+    state.rollover ??= planNativeSessionRollover(session, host.sessions, newId, Date.now());
+    const successor = await runNativeSessionRollover(state.rollover, {
+      request: (method, params) => host.api.request(method, params),
       newId,
-    );
+      wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    });
     rollovers.delete(key);
     showSuccessor(host, session, successor);
   } catch (error) {
@@ -166,12 +177,10 @@ function showSuccessor(
   session: NativeSessionInfo,
   successor: NativeSessionInfo,
 ): void {
+  // A view that left the page or the account must not load anything again.
+  if (!host.isConnected || openPanels.get(host) !== keyOf(host, session)) return;
   openPanels.delete(host);
-  if (
-    host.isConnected &&
-    host.selectedId === session.id &&
-    host.selectedNodeId === session.executionNodeId
-  )
+  if (host.selectedId === session.id && host.selectedNodeId === session.executionNodeId)
     host.selectRouted(successor.id, successor.executionNodeId);
   void host.refreshSessions();
 }
@@ -188,7 +197,7 @@ function renderActions(
       type="button"
       class="primary"
       data-testid="native-session-rollover-confirm"
-      ?disabled=${!canRun(host, state)}
+      ?disabled=${!canRun(host, session, state)}
       @click=${() => void runRollover(host, session)}
     >
       ${running ? 'Rolling over…' : state?.error ? 'Retry' : 'Roll over'}
@@ -207,6 +216,8 @@ function renderActions(
       data-testid="native-session-rollover-cancel"
       ?disabled=${running}
       @click=${() => {
+        // With the old session closed, the new one is the only place left to go.
+        if (ready && state?.rollover?.sourceClosed) return showSuccessor(host, session, ready);
         openPanels.delete(host);
         host.requestUpdate();
       }}

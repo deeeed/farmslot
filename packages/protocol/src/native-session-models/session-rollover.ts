@@ -1,7 +1,11 @@
 import { nativeImplementSession } from '../client-cache/native-history.js';
 import { formatBytes } from '../format.js';
 import { recordedApprovalMode } from '../rpc/native-approval-mode.js';
-import type { NativeSessionEnsureParams, NativeSessionInfo } from '../rpc/native-session.js';
+import type {
+  NativeSessionEnsureParams,
+  NativeSessionInfo,
+  NativeSessionSendResult,
+} from '../rpc/native-session.js';
 import { Methods } from '../rpc/registry.js';
 
 import {
@@ -42,6 +46,20 @@ export function activeNativeChildLanes(
   });
 }
 
+/** The model the successor starts with: the one asked for, else the one the runner picked. */
+const rolloverModel = (session: Pick<NativeSessionInfo, 'model' | 'observedModel'>) =>
+  session.model ?? session.observedModel;
+
+/** The inventory's row for `session`; without it, neither its lanes nor its parent are known. */
+export function listedNativeSession<T extends InventorySession>(
+  session: Pick<NativeSessionInfo, 'id' | 'executionNodeId'>,
+  inventory: readonly T[],
+): T | undefined {
+  return inventory.find(
+    (row) => row.id === session.id && row.executionNodeId === session.executionNodeId,
+  );
+}
+
 /**
  * One rollover and how far it got. A retry continues it under the same reserved session and
  * command IDs, so a lost answer or a second press never starts a second successor.
@@ -49,7 +67,7 @@ export function activeNativeChildLanes(
 export interface NativeSessionRollover {
   readonly source: NativeSessionInfo;
   readonly brief: string;
-  readonly commandId: string;
+  commandId: string;
   params: NativeSessionEnsureParams;
   successor?: NativeSessionInfo;
   briefSent?: true;
@@ -62,6 +80,11 @@ export function planNativeSessionRollover(
   newId: () => string,
   now: number,
 ): NativeSessionRollover {
+  if (source.approvalModePending)
+    throw new Error('Tool approvals are unconfirmed. Set them again before rolling over.');
+  // The parent link is the gateway's: a session read from its host does not carry it.
+  const hierarchy = listedNativeSession(source, inventory)?.hierarchy ?? source.hierarchy;
+  const model = rolloverModel(source);
   return {
     source,
     brief: buildNativeSessionHandoverBrief(
@@ -74,7 +97,9 @@ export function planNativeSessionRollover(
       ...nativeImplementSession(source),
       mode: source.mode,
       approvalMode: recordedApprovalMode(source),
-      ...(source.hierarchy ? { hierarchy: source.hierarchy } : {}),
+      ...(model ? { model } : {}),
+      ...(source.resultSchema ? { resultSchema: source.resultSchema } : {}),
+      ...(hierarchy ? { hierarchy } : {}),
       ...(source.observableWorkGuidance ? { observableWork: true } : {}),
       sessionId: newId(),
     },
@@ -100,48 +125,86 @@ async function step<T>(failed: string, run: () => Promise<T>): Promise<T> {
   }
 }
 
+export interface NativeSessionRolloverIo {
+  request: NativeSessionRolloverRequest;
+  newId: () => string;
+  wait: (ms: number) => Promise<void>;
+}
+
+const BRIEF_CHECK_MS = 1_000;
+const BRIEF_CHECKS = 30;
+
+/** Confirms the successor, again on a retry: it may have ended since the last attempt. */
+async function startSuccessor(
+  rollover: NativeSessionRollover,
+  { request, newId }: NativeSessionRolloverIo,
+): Promise<NativeSessionInfo> {
+  const { session } = await step(
+    `The new session was not confirmed${rollover.sourceClosed ? '' : ', and this one stays open'}. Retry continues the same start`,
+    () => request<{ session: NativeSessionInfo }>(Methods.NATIVE_SESSION_ENSURE, rollover.params),
+  );
+  if (session.state === 'closed' || session.state === 'closing' || session.state === 'failed') {
+    // The host keeps an ended session under its ID, so the next try needs another.
+    rollover.params = { ...rollover.params, sessionId: newId() };
+    rollover.commandId = newId();
+    delete rollover.successor;
+    delete rollover.briefSent;
+    throw new Error(
+      `The new session could not start${rollover.sourceClosed ? '' : ', and this one stays open'}: ${session.error ?? session.state}`,
+    );
+  }
+  rollover.successor = session;
+  return session;
+}
+
 /**
- * Starts the successor, gives it the brief, and only then closes the source and passes its name
- * on. Closing keeps the source's journal and transcript. A failure says what is left as it was;
- * calling again continues from there.
+ * Sends the brief and waits until the runner took it: a send alone may only be queued, or written
+ * to a runner that never answers. Sending the same command again only reads its receipt.
+ */
+async function deliverBrief(
+  rollover: NativeSessionRollover,
+  successor: NativeSessionInfo,
+  { request, newId, wait }: NativeSessionRolloverIo,
+): Promise<void> {
+  for (let check = 0; check < BRIEF_CHECKS; check += 1) {
+    if (check) await wait(BRIEF_CHECK_MS);
+    const receipt = await request<NativeSessionSendResult>(Methods.NATIVE_SESSION_SEND, {
+      sessionId: successor.id,
+      executionNodeId: successor.executionNodeId,
+      commandId: rollover.commandId,
+      text: rollover.brief,
+    });
+    if (receipt.state === 'failed') {
+      // A failed command stays failed under its ID, so the next try needs another.
+      rollover.commandId = newId();
+      throw new Error('the runner did not complete it');
+    }
+    if (receipt.accepted) {
+      rollover.briefSent = true;
+      return;
+    }
+  }
+  throw new Error('the runner has not taken it yet');
+}
+
+/**
+ * Starts the successor, gives it the brief, and only once its runner has that closes the source
+ * and passes its name on. Closing keeps the source's journal and transcript. A failure says what
+ * is left as it was; calling again continues from there.
  */
 export async function runNativeSessionRollover(
   rollover: NativeSessionRollover,
-  request: NativeSessionRolloverRequest,
-  newId: () => string,
+  io: NativeSessionRolloverIo,
 ): Promise<NativeSessionInfo> {
   const { source } = rollover;
-  if (!rollover.successor) {
-    const { session } = await step(
-      'The new session was not confirmed, and this one stays open. Retry continues the same start',
-      () => request<{ session: NativeSessionInfo }>(Methods.NATIVE_SESSION_ENSURE, rollover.params),
+  const successor = await startSuccessor(rollover, io);
+  if (!rollover.briefSent)
+    await step('The new session started, but its handover was not confirmed', () =>
+      deliverBrief(rollover, successor, io),
     );
-    if (session.state === 'closed' || session.state === 'failed') {
-      // The host keeps a failed start under its ID, so the next try needs another.
-      rollover.params = { ...rollover.params, sessionId: newId() };
-      throw new Error(
-        `The new session could not start, and this one stays open: ${session.error ?? session.state}`,
-      );
-    }
-    rollover.successor = session;
-  }
-  const successor = rollover.successor;
-  const target = { sessionId: successor.id, executionNodeId: successor.executionNodeId };
-  if (!rollover.briefSent) {
-    await step(
-      'The new session started, but its handover was not confirmed. This one stays open',
-      () =>
-        request(Methods.NATIVE_SESSION_SEND, {
-          ...target,
-          commandId: rollover.commandId,
-          text: rollover.brief,
-        }),
-    );
-    rollover.briefSent = true;
-  }
   if (!rollover.sourceClosed) {
     await step('The new session is ready, but this one could not be closed', () =>
-      request(Methods.NATIVE_SESSION_CLOSE, {
+      io.request(Methods.NATIVE_SESSION_CLOSE, {
         sessionId: source.id,
         executionNodeId: source.executionNodeId,
       }),
@@ -151,7 +214,11 @@ export async function runNativeSessionRollover(
   // Names are unique among open sessions, so the name moves once the source has closed.
   if (source.name)
     await step(`The new session is ready, but it could not take the name "${source.name}"`, () =>
-      request(Methods.NATIVE_SESSION_RENAME, { ...target, name: source.name }),
+      io.request(Methods.NATIVE_SESSION_RENAME, {
+        sessionId: successor.id,
+        executionNodeId: successor.executionNodeId,
+        name: source.name,
+      }),
     );
   return successor;
 }
@@ -170,7 +237,7 @@ export function describeNativeSessionRollover(
   inventory: readonly InventorySession[],
 ): NativeSessionRolloverSummary {
   const lanes = activeNativeChildLanes(session, inventory).length;
-  const model = session.observedModel ?? session.model ?? 'default model';
+  const model = rolloverModel(session) ?? 'default model';
   return {
     title: `Roll over "${session.name ?? session.id.slice(0, 8)}"?`,
     target: `${session.cwd} on ${session.executionNodeId} · ${session.runner} · ${model}`,
