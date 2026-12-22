@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 
-import { retainTaskInput, taskInputDigest } from './pin.js';
+import { removeTaskPinTreeSync, retainTaskInput, taskInputDigest } from './pin.js';
 
 /**
  * A writable directory on another filesystem than os.tmpdir(), where a rename from the temp
@@ -56,3 +56,120 @@ test(
     assert.deepEqual(fs.readdirSync(path.dirname(destination)), ['cli']);
   },
 );
+
+const modeOf = (file: string): number => fs.lstatSync(file).mode & 0o777;
+
+/** A staged skills bundle as the gateway writes it: 0500 directories, 0400 files, one link. */
+function readOnlyFixture(t: TestContext, volume?: string) {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'task-pin-readonly-')));
+  const previousTmp = process.env.TMPDIR;
+  // A private umask, as on the farm hosts, exposes a copy that drops group and other exec bits.
+  const previousUmask = process.umask(0o077);
+  t.after(() => {
+    process.umask(previousUmask);
+    if (previousTmp === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = previousTmp;
+    removeTaskPinTreeSync(root);
+    removeTaskPinTreeSync(store);
+  });
+  const source = path.join(root, 'source');
+  const temp = path.join(root, 'tmp');
+  const store = fs.mkdtempSync(path.join(volume ?? root, 'store-'));
+  const nested = path.join(source, 'dev', 'skill');
+  fs.mkdirSync(nested, { recursive: true });
+  fs.mkdirSync(temp);
+  fs.writeFileSync(path.join(nested, 'SKILL.md'), 'read me\n', { mode: 0o400 });
+  fs.writeFileSync(path.join(nested, 'run.sh'), '#!/bin/sh\n');
+  fs.chmodSync(path.join(nested, 'run.sh'), 0o555);
+  fs.symlinkSync('skill/SKILL.md', path.join(source, 'dev', 'link'));
+  for (const directory of [nested, path.dirname(nested), source]) fs.chmodSync(directory, 0o500);
+  // Private temp directory, so a leftover staging tree is visible.
+  process.env.TMPDIR = temp;
+  return { root, source, temp, store, destination: path.join(store, 'bundle') };
+}
+
+/** Fail renames out of the temp directory as a second volume would; CI often has only one. */
+function simulateCrossDevice(t: TestContext, temp: string) {
+  const rename = fs.renameSync;
+  return t.mock.method(fs, 'renameSync', (from: fs.PathLike, to: fs.PathLike) => {
+    if (String(from).startsWith(temp) && !String(to).startsWith(temp))
+      throw Object.assign(new Error('EXDEV: cross-device link not permitted'), { code: 'EXDEV' });
+    rename(from, to);
+  });
+}
+
+for (const volumes of ['one volume', 'simulated volumes', 'real volumes'] as const)
+  test(
+    `retainTaskInput pins a read-only tree on ${volumes} and leaves no staging`,
+    { skip: volumes === 'real volumes' && !crossDevice },
+    (t) => {
+      const { source, temp, store, destination } = readOnlyFixture(
+        t,
+        volumes === 'real volumes' ? crossDevice : undefined,
+      );
+      const renames = volumes === 'simulated volumes' ? simulateCrossDevice(t, temp) : undefined;
+
+      const retained = retainTaskInput(source, destination);
+
+      // The staged copy was refused once, then the sibling copy moved into place.
+      if (renames) assert.equal(renames.mock.callCount(), 2);
+      assert.equal(retained.sha256, taskInputDigest(source));
+      assert.equal(taskInputDigest(destination), taskInputDigest(source));
+      const skill = path.join(destination, 'dev', 'skill');
+      for (const directory of [destination, path.dirname(skill), skill])
+        assert.equal(modeOf(directory), 0o700);
+      assert.equal(modeOf(path.join(skill, 'SKILL.md')), 0o400);
+      assert.equal(modeOf(path.join(skill, 'run.sh')), 0o555);
+      assert.equal(fs.readlinkSync(path.join(destination, 'dev', 'link')), 'skill/SKILL.md');
+      assert.equal(modeOf(path.join(source, 'dev')), 0o500);
+      assert.deepEqual(fs.readdirSync(temp), []);
+      assert.deepEqual(fs.readdirSync(store), ['bundle']);
+    },
+  );
+
+for (const [failing, name] of [
+  [1, 'staging'],
+  [2, 'sibling'],
+] as const)
+  test(`a copy that fails after writing read-only directories leaves no ${name} tree`, (t) => {
+    const { source, temp, store, destination } = readOnlyFixture(t);
+    simulateCrossDevice(t, temp);
+    const copy = fs.cpSync;
+    let copies = 0;
+    t.mock.method(fs, 'cpSync', (from: string, to: string, options: fs.CopySyncOptions) => {
+      copies++;
+      copy(copies === failing ? source : from, to, options);
+      if (copies === failing) throw new Error('disk full');
+    });
+
+    assert.throws(() => retainTaskInput(source, destination), /disk full/);
+
+    assert.deepEqual(fs.readdirSync(temp), []);
+    assert.deepEqual(fs.readdirSync(store), []);
+  });
+
+test('removeTaskPinTreeSync removes read-only trees and never touches symlink targets', (t) => {
+  const { root, source } = readOnlyFixture(t);
+  const outside = path.join(root, 'outside');
+  fs.mkdirSync(outside);
+  fs.writeFileSync(path.join(outside, 'keep'), 'keep', { mode: 0o400 });
+  const tree = path.join(root, 'tree');
+  fs.cpSync(source, tree, { recursive: true, verbatimSymlinks: true });
+  fs.chmodSync(tree, 0o700);
+  fs.symlinkSync(outside, path.join(tree, 'directory-link'));
+  fs.symlinkSync(path.join(outside, 'keep'), path.join(tree, 'file-link'));
+  const rootLink = path.join(root, 'root-link');
+  fs.symlinkSync(outside, rootLink);
+  fs.chmodSync(tree, 0o500);
+  fs.chmodSync(outside, 0o500);
+
+  removeTaskPinTreeSync(tree);
+  removeTaskPinTreeSync(rootLink);
+  removeTaskPinTreeSync(path.join(root, 'missing'));
+
+  assert.equal(fs.existsSync(tree), false);
+  assert.equal(fs.readdirSync(root).includes('root-link'), false);
+  assert.equal(modeOf(outside), 0o500);
+  assert.equal(modeOf(path.join(outside, 'keep')), 0o400);
+  assert.equal(fs.readFileSync(path.join(outside, 'keep'), 'utf8'), 'keep');
+});

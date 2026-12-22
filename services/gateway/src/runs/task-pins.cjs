@@ -206,6 +206,13 @@ async function stageTaskPins(input, hooks = {}) {
     swept,
   };
 }
+/** Pins written before 2026-12-22 can hold 0500 directories, whose entries rm cannot unlink. */
+async function makeDirsWritable(dir) {
+  const info = await fs.lstat(dir).catch(unlessMissing(null));
+  if (!info?.isDirectory()) return;
+  if ((info.mode & 0o700) !== 0o700) await fs.chmod(dir, info.mode | 0o700);
+  for (const name of await fs.readdir(dir)) await makeDirsWritable(path.join(dir, name));
+}
 async function purgeTaskPins(root, result) {
   if (!result.stage) return { inspected: result.inspected, removed: [] };
   if (!/^\.retention-stage-[a-f0-9-]+$/.test(result.stage)) throw new Error('Invalid pin stage');
@@ -215,6 +222,7 @@ async function purgeTaskPins(root, result) {
   for (const id of result.staged) {
     if (path.basename(id) !== id || id === '.' || id === '..')
       throw new Error('Invalid pin identity');
+    await makeDirsWritable(path.join(stage, id));
     await fs.rm(path.join(stage, id), { recursive: true, force: true });
   }
   await fs.rmdir(stage);

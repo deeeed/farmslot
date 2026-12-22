@@ -1,0 +1,2 @@
+- Pinning a task input with read-only directories, such as a staged skills bundle, no longer fails with `EACCES` during cleanup when the pin store is on another volume.
+- Pinning to a store on another volume keeps group and other exec bits under a private umask, so the pin still matches its recorded digest.

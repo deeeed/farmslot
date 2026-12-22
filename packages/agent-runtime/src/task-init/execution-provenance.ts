@@ -12,6 +12,7 @@ import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
 import {
   ensureTaskPinStore,
+  removeTaskPinTreeSync,
   retainTaskInput,
   taskInputDigest,
   taskInputDigests,
@@ -634,7 +635,7 @@ function writeTaskExecution(
     }
     return receipt;
   } finally {
-    fs.rmSync(staging, { recursive: true, force: true });
+    removeTaskPinTreeSync(staging);
     if (previousPin) {
       fs.rmSync(staged(receiptPath), { force: true });
       if (!swapped) fs.rmSync(staged(selection), { force: true });
