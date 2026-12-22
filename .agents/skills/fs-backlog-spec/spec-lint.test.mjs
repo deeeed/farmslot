@@ -6,6 +6,10 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+// The gateway's own parser: the lint must produce identical criteria or the
+// filed item's AC count diverges from what was linted.
+import { extractBacklogAcceptanceCriteria as gatewayExtract } from '../../../services/gateway/src/backlog/spec.ts';
+
 import { lintSpecText, parseAcceptanceCriteria } from './spec-lint.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -20,26 +24,6 @@ function runCli(args) {
   } catch (err) {
     return { status: err.status, stdout: err.stdout ?? '', stderr: err.stderr ?? '' };
   }
-}
-
-// Copied VERBATIM from extractBacklogAcceptanceCriteria in
-// services/gateway/src/backlog/spec.ts — keep in sync. The lint's parser must
-// produce identical criteria or the filed item's AC count diverges from what
-// was linted.
-function gatewayExtract(markdown) {
-  const lines = markdown.split(/\r?\n/);
-  const headingIndex = lines.findIndex((line) => /^##\s+Acceptance Criteria\s*$/i.test(line));
-  if (headingIndex < 0) return [];
-  const body = [];
-  for (const line of lines.slice(headingIndex + 1)) {
-    if (/^#{1,2}\s+\S/.test(line) || /^Backlog (?:notes|source):/i.test(line)) break;
-    body.push(line);
-  }
-  return body
-    .join('\n')
-    .split(/\r?\n/)
-    .map((line) => line.replace(/^\s*[-*]\s+/, '').trim())
-    .filter(Boolean);
 }
 
 test('good fixture exits 0; bad fixture exits 1 reporting every seeded violation', () => {
@@ -88,6 +72,22 @@ test('AC parsing ignores legacy backlog context trailers', () => {
   const ours = parseAcceptanceCriteria(text).criteria.map((criterion) => criterion.text);
   assert.deepEqual(ours, gatewayExtract(text));
   assert.deepEqual(ours, ['`yarn test` passes.']);
+});
+
+test('AC parsing agrees with the gateway on qualified, repeated, prose and fenced headings', () => {
+  const cases = [
+    ['## Backend Acceptance Criteria\n- [ ] A\n## UI Acceptance Criteria\n- B', ['A', 'B']],
+    ['## Old Acceptance Criteria\n- A\n## Acceptance Criteria\n- B', ['B']],
+    ['## Acceptance Criteria\n- A\n## Acceptance Criteria\n- B', ['A']],
+    ['## Notes on the Acceptance Criteria\n- A', []],
+    ['```md\n## Backend Acceptance Criteria\n- A\n```', []],
+    ['## Acceptance Criteria\n```sh\n# x\n```\n- A', ['```sh', '# x', '```', 'A']],
+  ];
+  for (const [text, expected] of cases) {
+    const ours = parseAcceptanceCriteria(text).criteria.map((criterion) => criterion.text);
+    assert.deepEqual(ours, expected, text);
+    assert.deepEqual(ours, gatewayExtract(text), text);
+  }
 });
 
 test('--print-ac output count equals the gateway parse count', () => {

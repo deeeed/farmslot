@@ -506,7 +506,7 @@ async function assertBacklogSpecReady(item: BacklogItem): Promise<void> {
   const acceptanceCriteria = extractBacklogAcceptanceCriteria(markdown ?? '');
   if (acceptanceCriteria.length === 0) {
     throw new Error(
-      'Markdown-backed backlog specs require a non-empty ## Acceptance Criteria section',
+      `Markdown-backed backlog specs require a non-empty ## Acceptance Criteria section: ${item.specPath}`,
     );
   }
 }
@@ -1417,7 +1417,7 @@ export async function createBacklogItem(
     setBacklogOriginator(item, originator);
     assertExecutionHintsCompatible(item);
     await assertAllowedSlotsBelongToProject(item);
-    if (item.status === 'ready') await assertBacklogSpecReady(item);
+    await assertBacklogSpecReady(item);
     items.push(item);
     itemsById.set(item.id, item);
     schedulePersist('create');
@@ -1763,7 +1763,13 @@ export async function updateBacklogItem(
       ) {
         await assertAllowedSlotsBelongToProject(item);
       }
-      if (item.status === 'ready') await assertBacklogSpecReady(item);
+      // Saving a spec path checks the spec now, not at mark-ready. Updates that leave the path out
+      // (slots, priority, tags) must still work on candidates saved before this check existed, and
+      // finished items keep accepting edits after their spec file is gone.
+      const specSubmitted =
+        params.specPath !== undefined &&
+        (item.status === 'candidate' || item.specPath !== snapshot.specPath);
+      if (item.status === 'ready' || specSubmitted) await assertBacklogSpecReady(item);
       item.updatedAt = new Date().toISOString();
       restampBacklogRecord(item, originator);
     } catch (err) {

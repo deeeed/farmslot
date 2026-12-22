@@ -1,22 +1,47 @@
-function acceptanceCriteriaBounds(lines: string[]): { start: number; end: number } | null {
-  const headingIndex = lines.findIndex((line) => /^##\s+Acceptance Criteria\s*$/i.test(line));
-  if (headingIndex < 0) return null;
-  let end = lines.length;
-  for (let i = headingIndex + 1; i < lines.length; i += 1) {
-    if (/^#{1,2}\s+\S/.test(lines[i]) || /^Backlog (?:notes|source):/i.test(lines[i])) {
-      end = i;
-      break;
+// `## Acceptance Criteria`, optionally qualified (`## Integration Acceptance Criteria`).
+const EXACT_AC_HEADING = /^##\s+Acceptance Criteria\s*$/i;
+const AC_HEADING = /^##\s+(?:\S.*\s)?Acceptance Criteria\s*$/i;
+// `## Notes on the Acceptance Criteria` talks about criteria; it does not list them.
+const AC_PROSE_HEADING =
+  /\b(?:about|an?|for|from|no|not|of|on|our|the|these|this|to|with|without)\s+Acceptance Criteria\s*$/i;
+
+/**
+ * The first exact section when there is one: roadmap items keep older drafts
+ * with their own headings further down. Otherwise every qualified section,
+ * because a spec can split its criteria across them.
+ * Headings inside fenced code are sample text, not structure.
+ * Keep in sync with `.agents/skills/fs-backlog-spec/spec-lint.mjs`.
+ */
+function acceptanceCriteriaSections(lines: string[]): { start: number; end: number }[] {
+  const sections: { start: number; end: number }[] = [];
+  let open: { start: number; end: number } | null = null;
+  let fence: string | null = null;
+  for (const [i, line] of lines.entries()) {
+    const marker = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence !== null) {
+      if (marker?.[1].startsWith(fence) && !marker[2].trim()) fence = null;
+      continue;
+    }
+    if (marker) {
+      fence = marker[1];
+      continue;
+    }
+    if (!/^#{1,2}\s+\S/.test(line) && !/^Backlog (?:notes|source):/i.test(line)) continue;
+    if (open) open.end = i;
+    open = null;
+    if (AC_HEADING.test(line) && !AC_PROSE_HEADING.test(line)) {
+      open = { start: i, end: lines.length };
+      sections.push(open);
     }
   }
-  return { start: headingIndex, end };
+  const exact = sections.find(({ start }) => EXACT_AC_HEADING.test(lines[start]));
+  return exact ? [exact] : sections;
 }
 
 export function extractBacklogAcceptanceCriteria(markdown: string): string[] {
   const lines = markdown.split(/\r?\n/);
-  const bounds = acceptanceCriteriaBounds(lines);
-  if (!bounds) return [];
-  return lines
-    .slice(bounds.start + 1, bounds.end)
+  return acceptanceCriteriaSections(lines)
+    .flatMap(({ start, end }) => lines.slice(start + 1, end))
     .map((line) =>
       line
         .replace(/^\s*[-*]\s+/, '')
@@ -30,15 +55,16 @@ export function extractBacklogAcceptanceCriteria(markdown: string): string[] {
 }
 
 /**
- * Remove the `## Acceptance Criteria` section from a spec body. Used when the
+ * Remove the acceptance-criteria sections from a spec body. Used when the
  * ACs are extracted and rendered separately, so the same list is not duplicated
  * (once as checkboxes, once as text) in generated task markdown.
  */
 export function stripBacklogAcceptanceCriteriaSection(markdown: string): string {
   const lines = markdown.split(/\r?\n/);
-  const bounds = acceptanceCriteriaBounds(lines);
-  if (!bounds) return markdown;
-  return [...lines.slice(0, bounds.start), ...lines.slice(bounds.end)]
+  const sections = acceptanceCriteriaSections(lines);
+  if (sections.length === 0) return markdown;
+  return lines
+    .filter((_, i) => !sections.some(({ start, end }) => i >= start && i < end))
     .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();

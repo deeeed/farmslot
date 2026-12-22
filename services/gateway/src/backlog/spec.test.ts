@@ -42,3 +42,87 @@ test('stripBacklogAcceptanceCriteriaSection is a no-op without an AC section', (
   const markdown = '# Spec\n\n## Problem\n\nNo ACs here.';
   assert.equal(stripBacklogAcceptanceCriteriaSection(markdown), markdown);
 });
+
+test('qualified Acceptance Criteria headings are extracted and stripped like the exact one', () => {
+  for (const heading of [
+    '## Integration & Independent Review Acceptance Criteria',
+    '## Phased Deliverables & Acceptance criteria  ',
+    '## Backend Acceptance Criteria',
+  ]) {
+    const markdown = SPEC.replace('## Acceptance Criteria', heading);
+    assert.deepEqual(
+      extractBacklogAcceptanceCriteria(markdown),
+      extractBacklogAcceptanceCriteria(SPEC),
+      heading,
+    );
+    assert.equal(
+      stripBacklogAcceptanceCriteriaSection(markdown),
+      stripBacklogAcceptanceCriteriaSection(SPEC),
+      heading,
+    );
+  }
+});
+
+test('criteria split across qualified headings are all kept', () => {
+  const markdown = [
+    '## Backend Acceptance Criteria',
+    '- [ ] API',
+    '## Context',
+    'Prose.',
+    '## UI Acceptance Criteria',
+    '- [ ] Button',
+  ].join('\n');
+  assert.deepEqual(extractBacklogAcceptanceCriteria(markdown), ['API', 'Button']);
+  assert.equal(stripBacklogAcceptanceCriteriaSection(markdown), '## Context\nProse.');
+});
+
+test('the first exact heading wins over qualified and repeated ones', () => {
+  const markdown = [
+    '## Draft Acceptance Criteria',
+    '- Old',
+    '## Acceptance Criteria',
+    '- Current',
+    '## Acceptance Criteria',
+    '- Repeated',
+  ].join('\n');
+  assert.deepEqual(extractBacklogAcceptanceCriteria(markdown), ['Current']);
+  assert.equal(
+    stripBacklogAcceptanceCriteriaSection(markdown),
+    '## Draft Acceptance Criteria\n- Old\n## Acceptance Criteria\n- Repeated',
+  );
+});
+
+test('an acceptance section without criteria is empty', () => {
+  for (const heading of ['## Acceptance Criteria', '## Backend Acceptance Criteria']) {
+    assert.deepEqual(
+      extractBacklogAcceptanceCriteria(`${heading}\n\n- [ ]\n\n## Notes\n\n- x`),
+      [],
+    );
+  }
+});
+
+test('prose and unrelated headings are not acceptance sections', () => {
+  for (const line of [
+    'The ## Backend Acceptance Criteria are below.',
+    'See the Acceptance Criteria',
+    '## Acceptance Criteria Rationale',
+    '## Notes on the Acceptance Criteria',
+    '## How to write Acceptance Criteria guides',
+    '## Non-Acceptance Criteria',
+    '## Work without Acceptance Criteria',
+    '### Backend Acceptance Criteria',
+    '# Backend Acceptance Criteria',
+  ]) {
+    const markdown = `${line}\n\n- not a criterion`;
+    assert.deepEqual(extractBacklogAcceptanceCriteria(markdown), [], line);
+    assert.equal(stripBacklogAcceptanceCriteriaSection(markdown), markdown, line);
+  }
+});
+
+test('headings inside fenced code neither open nor close an acceptance section', () => {
+  const sample = '# Spec\n\n````md\n```\n## Backend Acceptance Criteria\n- sample\n````';
+  assert.deepEqual(extractBacklogAcceptanceCriteria(sample), []);
+  const markdown = '## Acceptance Criteria\n- One\n```sh\n# comment\n```\n- Two\n## Notes\nKept';
+  assert.equal(extractBacklogAcceptanceCriteria(markdown).at(-1), 'Two');
+  assert.equal(stripBacklogAcceptanceCriteriaSection(markdown), '## Notes\nKept');
+});

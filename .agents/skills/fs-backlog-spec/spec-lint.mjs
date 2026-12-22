@@ -7,26 +7,54 @@ import { readFileSync, realpathSync } from 'node:fs';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
+// `## Acceptance Criteria`, optionally qualified (`## Integration Acceptance Criteria`).
+const EXACT_AC_HEADING = /^##\s+Acceptance Criteria\s*$/i;
+const AC_HEADING = /^##\s+(?:\S.*\s)?Acceptance Criteria\s*$/i;
+// `## Notes on the Acceptance Criteria` talks about criteria; it does not list them.
+const AC_PROSE_HEADING =
+  /\b(?:about|an?|for|from|no|not|of|on|our|the|these|this|to|with|without)\s+Acceptance Criteria\s*$/i;
+
 /**
- * Parse the `## Acceptance Criteria` section with the SAME rules as the
- * gateway's extractBacklogAcceptanceCriteria (services/gateway/src/backlog/
- * spec.ts): stop at the next `#`/`##` heading or legacy backlog context
- * boundary, strip a leading `-`/`*` marker, and keep every remaining nonblank
- * line as its own criterion. Parity matters because the filed item's parsed AC
- * must equal what was linted.
+ * Parse the acceptance-criteria sections with the SAME rules as the gateway's
+ * extractBacklogAcceptanceCriteria (services/gateway/src/backlog/spec.ts):
+ * read the first exact heading outside fenced code, or every qualified one when
+ * none is exact, stop at the next `#`/`##` heading or legacy backlog context boundary, strip a leading
+ * `-`/`*` marker and checkbox, and keep every remaining nonblank line as its
+ * own criterion. Parity matters because the filed item's parsed AC must equal
+ * what was linted.
  * Returns entries with their 1-based source line for diagnostics.
  */
 export function parseAcceptanceCriteria(markdown) {
-  const lines = markdown.split(/\r?\n/);
-  const headingIndex = lines.findIndex((line) => /^##\s+Acceptance Criteria\s*$/i.test(line));
-  if (headingIndex < 0) return { headingLine: null, criteria: [] };
-  const criteria = [];
-  for (let i = headingIndex + 1; i < lines.length; i += 1) {
-    if (/^#{1,2}\s+\S/.test(lines[i]) || /^Backlog (?:notes|source):/i.test(lines[i])) break;
-    const text = lines[i].replace(/^\s*[-*]\s+/, '').trim();
-    if (text) criteria.push({ line: i + 1, text });
+  const sections = [];
+  let open = null;
+  let fence = null;
+  for (const [i, line] of markdown.split(/\r?\n/).entries()) {
+    const marker = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence !== null) {
+      if (marker?.[1].startsWith(fence) && !marker[2].trim()) fence = null;
+    } else if (marker) {
+      fence = marker[1];
+    } else if (/^#{1,2}\s+\S/.test(line) || /^Backlog (?:notes|source):/i.test(line)) {
+      open = null;
+      if (AC_HEADING.test(line) && !AC_PROSE_HEADING.test(line)) {
+        open = { headingLine: i + 1, exact: EXACT_AC_HEADING.test(line), criteria: [] };
+        sections.push(open);
+      }
+      continue;
+    }
+    if (!open) continue;
+    const text = line
+      .replace(/^\s*[-*]\s+/, '')
+      .replace(/^\[(?: |x|X)\]\s*/, '')
+      .trim();
+    if (text) open.criteria.push({ line: i + 1, text });
   }
-  return { headingLine: headingIndex + 1, criteria };
+  const exact = sections.find((section) => section.exact);
+  const chosen = exact ? [exact] : sections;
+  return {
+    headingLine: chosen[0]?.headingLine ?? null,
+    criteria: chosen.flatMap((section) => section.criteria),
+  };
 }
 
 /**

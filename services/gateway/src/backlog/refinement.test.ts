@@ -504,19 +504,18 @@ test('backlog refinement rejects unknown safety tiers', async () => {
 
 test('backlog refinement fails closed when an attached spec path cannot be read', async () => {
   const { backlog, refinement } = await fresh();
+  const specPath = await writeSpec('missing-spec.md', '## Acceptance Criteria\n\n- Present\n');
   const created = await backlog.createBacklogItem(
     {
       project: 'farmslot-farm',
       title: 'Broken attached spec',
       sourceKind: 'manual',
       flowType: 'dev',
-      specPath: path.relative(
-        farmslotRoot(),
-        path.join(specRoot, 'farmslot-farm', 'missing-spec.md'),
-      ),
+      specPath,
     },
     { kind: 'system' },
   );
+  await rm(path.resolve(farmslotRoot(), specPath));
   await assert.rejects(
     () => refinement.startBacklogRefinement({ itemId: created.item.id, launch: false }, operator),
     /ENOENT|no such file|attached spec|specPath|Backlog item has no attached spec|must stay within/i,
