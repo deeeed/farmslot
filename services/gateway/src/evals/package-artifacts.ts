@@ -309,19 +309,15 @@ export async function scanResultPackageArtifacts(
       );
       if (!unmappedImport) {
         await mergeRetainedBundleArtifacts(byPath, run, frozenRef, strict);
-      } else if (primaryRef && frozenRef.storeId === primaryRef.storeId) {
-        // Same-store unmapped frozen refs can be either a mirror/locally-captured seed bundle
-        // owned by run.id (keep) or an inherited source-run ref after ID reassignment (skip).
-        try {
-          await mergeRetainedBundleArtifacts(byPath, run, frozenRef, strict);
-        } catch (error) {
-          if (
-            !(error instanceof Error) ||
-            error.message !== 'Retained bundle does not belong to this run.'
-          ) {
-            throw error;
-          }
-        }
+      } else if (
+        primaryRef &&
+        frozenRef.storeId === primaryRef.storeId &&
+        frozenRef.taskKey === run.id
+      ) {
+        // Same-store unmapped frozen refs owned by this run (mirror restores or locally
+        // captured seed runs) merge with full manifest ownership validation; inherited
+        // source-run refs (taskKey !== run.id) are skipped before touching storage/archive.
+        await mergeRetainedBundleArtifacts(byPath, run, frozenRef, strict);
       }
     }
   }

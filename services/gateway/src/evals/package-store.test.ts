@@ -1641,6 +1641,40 @@ test('imported eval runs remap frozen bundle refs via importProvenance and skip 
     false,
   );
 
+  // Case D2: Same-store reassigned import whose inherited source-run frozen bundle is missing
+  // or offline still succeeds because inherited refs are skipped by taskKey before storage lookup.
+  const missingInheritedRef = {
+    storeId: reassignedPrimary.ref.storeId,
+    bundleDigest: '2'.repeat(64),
+    taskKey: run.id,
+    manifestDigest: workerDigest,
+  };
+  const missingInheritedRun: Run = {
+    ...reassignedRun,
+    engineState: {
+      ...reassignedRun.engineState,
+      evalExperiment: {
+        ...reassignedRun.engineState!.evalExperiment!,
+        blind: {
+          ...reassignedRun.engineState!.evalExperiment!.blind!,
+          firstOutput: {
+            ...reassignedRun.engineState!.evalExperiment!.blind!.firstOutput!,
+            artifactBundle: missingInheritedRef,
+          },
+        },
+      },
+    },
+  };
+  const missingInheritedScan = await scanResultPackageArtifacts(taskDir, missingInheritedRun);
+  assert.equal(
+    missingInheritedScan.some((entry) => entry.path === 'artifacts/report.md'),
+    true,
+  );
+  assert.equal(
+    missingInheritedScan.some((entry) => entry.path === videoRel),
+    false,
+  );
+
   // Case E: Writable seed import that captures a new local worker bundle under its reassigned
   // run ID retains that worker media after a subsequent judge capture replaces run.artifactBundle.
   const seedVideoRel = 'artifacts/recipe-runs/seed-replay/videos/recipe-run.mp4';
