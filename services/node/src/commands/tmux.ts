@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 import { expandTilde } from '@farmslot/capabilities/fs-watch';
@@ -16,9 +17,26 @@ import { GitHeadCache } from './git-head-cache.js';
 import { exitCopyModeIfActive, writeLiteralTerminalInput } from './terminal-input.js';
 import { PANE_FORMAT, parseTmuxPaneList } from './tmux-pane-list.js';
 
+/**
+ * Resolve `scripts/lib/runner-runtime.cjs` beside the deployed node bundle first
+ * (Layout 2 places `pool/` at `FARMSLOT_HOME/pool` while `scripts/` lives under
+ * `FARMSLOT_HOME/code/node/scripts/`), falling back to the repo/support root.
+ */
+export function resolveRunnerRuntimePath(
+  moduleUrl = import.meta.url,
+  fallbackRoot = path.dirname(resolveExecPoolDir(moduleUrl, '')),
+): string {
+  const bundled = path.resolve(
+    path.dirname(fileURLToPath(moduleUrl)),
+    '../../scripts/lib/runner-runtime.cjs',
+  );
+  if (existsSync(bundled)) return bundled;
+  return path.join(fallbackRoot, 'scripts/lib/runner-runtime.cjs');
+}
+
 const supportRoot = path.dirname(resolveExecPoolDir(import.meta.url, ''));
 const { runnerRuntimeDir }: { runnerRuntimeDir(repo: string, runtimeDir?: string): string } =
-  createRequire(import.meta.url)(path.join(supportRoot, 'scripts/lib/runner-runtime.cjs'));
+  createRequire(import.meta.url)(resolveRunnerRuntimePath(import.meta.url, supportRoot));
 
 const execFileAsync = promisify(execFile);
 const TMUX_INVENTORY_CACHE_MS = 3_000;

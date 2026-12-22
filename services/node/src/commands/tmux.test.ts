@@ -4,9 +4,10 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
-import { readPaneSignals } from './tmux.js';
+import { readPaneSignals, resolveRunnerRuntimePath } from './tmux.js';
 import { PANE_FIELD_SEPARATOR, PANE_FORMAT, parseTmuxPaneList } from './tmux-pane-list.js';
 
 // Real tmux only on the test runner's private server (scripts/quality/run-tsx-tests.mjs):
@@ -94,6 +95,7 @@ test('parseTmuxPaneList parses real tmux list-panes output with the production f
 
   const session = `farmslot_parser_smoke_${process.pid}_${Date.now()}`;
   const cwd = await mkdtemp(path.join(os.tmpdir(), 'farmslot_parser_cwd_with_underscores_'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
   const resolvedCwd = await realpath(cwd);
 
   await execFileAsync('tmux', [
@@ -154,8 +156,9 @@ test('parseTmuxPaneList surfaces malformed rows', () => {
   );
 });
 
-test('readPaneSignals reads hook statusline and task signals from pane cwd', async () => {
+test('readPaneSignals reads hook statusline and task signals from pane cwd', async (t) => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'farmslot-tmux-signals-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
   await mkdir(path.join(dir, '.observability'));
   await writeFile(
     path.join(dir, '.observability', 'hooks.jsonl'),
@@ -216,4 +219,48 @@ test('a pane with a deleted cwd does not break the node signal inventory', async
     if (previous === undefined) delete process.env.FARMSLOT_POOL_DIR;
     else process.env.FARMSLOT_POOL_DIR = previous;
   }
+});
+
+test('resolveRunnerRuntimePath resolves bundled Layout-2 scripts when pool lives outside code/node', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'node-tmux-layout2-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  // Layout 2: FARMSLOT_HOME/{config,pool,projects} beside FARMSLOT_HOME/code/node/{dist,scripts}.
+  const home = path.join(root, 'fleet-child');
+  const codeNode = path.join(home, 'code/node');
+  const bundledScript = path.join(codeNode, 'scripts/lib/runner-runtime.cjs');
+  await mkdir(path.join(home, 'config'), { recursive: true });
+  await mkdir(path.join(home, 'pool'), { recursive: true });
+  await mkdir(path.join(codeNode, 'dist/commands'), { recursive: true });
+  await mkdir(path.dirname(bundledScript), { recursive: true });
+  await writeFile(path.join(home, 'config/instance.json'), '{"layout":2}\n');
+  await writeFile(
+    path.join(codeNode, 'package.json'),
+    JSON.stringify({ name: '@farmslot/node-standalone' }),
+  );
+  await writeFile(bundledScript, 'module.exports = { runnerRuntimeDir: (r) => r };\n');
+
+  const deployedModuleUrl = pathToFileURL(path.join(codeNode, 'dist/commands/tmux.js')).href;
+  const previousHome = process.env.FARMSLOT_HOME;
+  process.env.FARMSLOT_HOME = home;
+  try {
+    assert.equal(resolveRunnerRuntimePath(deployedModuleUrl), bundledScript);
+  } finally {
+    if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previousHome;
+  }
+
+  // Monorepo checkout fallback: no services/node/scripts/, resolves under repo root.
+  const checkout = path.join(root, 'checkout');
+  const checkoutNode = path.join(checkout, 'services/node');
+  const checkoutScript = path.join(checkout, 'scripts/lib/runner-runtime.cjs');
+  await mkdir(path.join(checkoutNode, 'src/commands'), { recursive: true });
+  await mkdir(path.dirname(checkoutScript), { recursive: true });
+  await writeFile(
+    path.join(checkoutNode, 'package.json'),
+    JSON.stringify({ name: '@farmslot/node' }),
+  );
+  await writeFile(checkoutScript, 'module.exports = { runnerRuntimeDir: (r) => r };\n');
+  const checkoutModuleUrl = pathToFileURL(path.join(checkoutNode, 'src/commands/tmux.ts')).href;
+  assert.equal(resolveRunnerRuntimePath(checkoutModuleUrl, checkout), checkoutScript);
 });

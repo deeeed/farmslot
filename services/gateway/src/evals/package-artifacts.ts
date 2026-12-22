@@ -1,0 +1,242 @@
+import { existsSync } from 'node:fs';
+import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises';
+import path from 'node:path';
+
+import {
+  type EvalMedia,
+  type FamilyObservabilityArtifact,
+  isRecord,
+  isRunArtifactImagePath,
+  isRunEvidenceVideoArtifact,
+  type Run,
+  type RunArtifactBundleRef,
+} from '@farmslot/protocol';
+import type { ResolvedRunBundleEntry } from '@farmslot/run-bundle';
+
+import { writeAtomicText } from '../core/atomic-json.js';
+import { sha256File as streamSha256File } from '../core/file-hash.js';
+import { inferArtifactPurpose } from '../core/index.js';
+import { readRetainedBundleFor } from '../run-completion/retained-artifacts.js';
+
+export const EXPERIMENT_MANIFEST_FILENAME = 'experiment-manifest.json';
+export const RESULT_PACKAGE_DIR = 'packages';
+export const REFERENCE_PACKAGE_FILENAME = 'reference.result-package.json';
+export const CANDIDATE_PACKAGE_FILENAME = 'candidate.result-package.json';
+export const MAX_RESULT_PACKAGE_ARTIFACT_SCAN_FILES = 2000;
+export const MAX_RESULT_PACKAGE_ARTIFACT_SCAN_DEPTH = 8;
+
+const FIRST_OUTPUT_BUNDLE_FILENAME = 'first-output.bundle.json';
+
+const GATEWAY_OWNED_ARTIFACTS = new Set([
+  `artifacts/${EXPERIMENT_MANIFEST_FILENAME}`,
+  `artifacts/${RESULT_PACKAGE_DIR}/${REFERENCE_PACKAGE_FILENAME}`,
+  `artifacts/${RESULT_PACKAGE_DIR}/${CANDIDATE_PACKAGE_FILENAME}`,
+  `artifacts/${RESULT_PACKAGE_DIR}/first-output.result-package.json`,
+  `artifacts/${RESULT_PACKAGE_DIR}/${FIRST_OUTPUT_BUNDLE_FILENAME}`,
+]);
+
+export type ResultPackageArtifactRun = Pick<Run, 'id' | 'familyId'> &
+  Partial<Pick<Run, 'artifactBundle' | 'output'>>;
+
+export interface ScanResultPackageArtifactsOptions {
+  /** Override which retained bundle supplies archived media; `null` disables bundle merge. */
+  bundleRef?: RunArtifactBundleRef | null;
+}
+
+export function firstOutputBundlePath(packagePath: string): string {
+  return path.join(path.dirname(packagePath), FIRST_OUTPUT_BUNDLE_FILENAME);
+}
+
+function isRunArtifactBundleRef(value: unknown): value is RunArtifactBundleRef {
+  return (
+    isRecord(value) &&
+    typeof value.storeId === 'string' &&
+    typeof value.bundleDigest === 'string' &&
+    typeof value.taskKey === 'string' &&
+    typeof value.manifestDigest === 'string'
+  );
+}
+
+export async function writeFrozenFirstOutputBundleRef(
+  packagePath: string,
+  ref: RunArtifactBundleRef,
+): Promise<void> {
+  await writeAtomicText(firstOutputBundlePath(packagePath), `${JSON.stringify(ref, null, 2)}\n`);
+}
+
+export async function readFrozenFirstOutputBundleRef(
+  packagePath: string,
+): Promise<RunArtifactBundleRef | null> {
+  const filePath = firstOutputBundlePath(packagePath);
+  let raw: string;
+  try {
+    raw = await readFile(filePath, 'utf-8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
+  const parsed: unknown = JSON.parse(raw);
+  if (!isRunArtifactBundleRef(parsed)) {
+    throw new Error(`Invalid frozen first-output bundle reference: ${filePath}`);
+  }
+  return parsed;
+}
+
+async function scanDiskArtifacts(
+  taskDir: string,
+  run: Pick<Run, 'id' | 'familyId'>,
+  strict: boolean,
+): Promise<Map<string, FamilyObservabilityArtifact>> {
+  const byPath = new Map<string, FamilyObservabilityArtifact>();
+  const artifactsDir = path.join(taskDir, 'artifacts');
+  if (!existsSync(artifactsDir)) return byPath;
+
+  async function walk(dir: string, prefix: string, depth = 0): Promise<void> {
+    if (
+      byPath.size >= MAX_RESULT_PACKAGE_ARTIFACT_SCAN_FILES ||
+      depth > MAX_RESULT_PACKAGE_ARTIFACT_SCAN_DEPTH
+    ) {
+      if (strict) throw new Error('Proof artifact inventory exceeds its bounded manifest');
+      return;
+    }
+    const entries = (await readdir(dir)).sort((a, b) => a.localeCompare(b));
+    for (const name of entries) {
+      if (byPath.size >= MAX_RESULT_PACKAGE_ARTIFACT_SCAN_FILES) {
+        if (strict) throw new Error('Proof artifact inventory exceeds its bounded manifest');
+        return;
+      }
+      const full = path.join(dir, name);
+      const s = await (strict ? lstat(full) : stat(full));
+      if (
+        strict &&
+        (s.isSymbolicLink() ||
+          !(await realpath(full)).startsWith((await realpath(artifactsDir)) + path.sep))
+      )
+        throw new Error('Proof artifact escapes its task');
+      if (s.isDirectory()) {
+        await walk(full, `${prefix}${name}/`, depth + 1);
+        continue;
+      }
+      if (!s.isFile()) continue;
+      const relativePath = `artifacts/${prefix}${name}`;
+      if (GATEWAY_OWNED_ARTIFACTS.has(relativePath)) continue;
+      byPath.set(relativePath, {
+        runId: run.id,
+        familyId: run.familyId,
+        path: relativePath,
+        purpose: inferArtifactPurpose(`${prefix}${name}`),
+        source: 'task-artifact',
+        sizeBytes: s.size,
+        sha256: await streamSha256File(full),
+      });
+    }
+  }
+
+  await walk(artifactsDir, '');
+  return byPath;
+}
+
+async function mergeRetainedBundleArtifacts(
+  byPath: Map<string, FamilyObservabilityArtifact>,
+  run: Pick<Run, 'id' | 'familyId'>,
+  ref: RunArtifactBundleRef,
+  strict: boolean,
+): Promise<void> {
+  const bundle = await readRetainedBundleFor(ref, run.id);
+  const taskPrefix = `tasks/${ref.taskKey}/`;
+  const artifactsPrefix = `${taskPrefix}artifacts/`;
+  const artifactKeys = Object.keys(bundle.manifest.entries)
+    .filter((key) => key.startsWith(artifactsPrefix))
+    .sort((a, b) => a.localeCompare(b));
+
+  for (const key of artifactKeys) {
+    const relativePath = key.slice(taskPrefix.length);
+    if (GATEWAY_OWNED_ARTIFACTS.has(relativePath) || byPath.has(relativePath)) continue;
+    if (byPath.size >= MAX_RESULT_PACKAGE_ARTIFACT_SCAN_FILES) {
+      if (strict) throw new Error('Proof artifact inventory exceeds its bounded manifest');
+      break;
+    }
+    let resolved: ResolvedRunBundleEntry;
+    try {
+      resolved = await bundle.resolveEntry(relativePath);
+    } catch (error) {
+      // Pruned, capacity-deferred, or absent bundle payloads are skipped rather than
+      // advertised with broken hashes; verifyFrozenEvidence still catches missing frozen files.
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') continue;
+      throw error;
+    }
+    const actualSha = await streamSha256File(resolved.path);
+    if (actualSha !== resolved.sha256) {
+      throw new Error(`Retained artifact bytes changed: ${relativePath}`);
+    }
+    byPath.set(relativePath, {
+      runId: run.id,
+      familyId: run.familyId,
+      path: relativePath,
+      purpose: inferArtifactPurpose(relativePath.slice('artifacts/'.length)),
+      source: 'task-artifact',
+      sizeBytes: resolved.bytes,
+      sha256: resolved.sha256,
+    });
+  }
+}
+
+export async function scanResultPackageArtifacts(
+  taskDir: string,
+  run: ResultPackageArtifactRun,
+  strict = false,
+  options?: ScanResultPackageArtifactsOptions,
+): Promise<FamilyObservabilityArtifact[]> {
+  const byPath = await scanDiskArtifacts(taskDir, run, strict);
+  const ref =
+    options?.bundleRef === undefined
+      ? (run.output?.artifactBundle ?? run.artifactBundle)
+      : options.bundleRef;
+  if (ref) {
+    await mergeRetainedBundleArtifacts(byPath, run, ref, strict);
+  }
+  return [...byPath.values()].sort((a, b) => a.path.localeCompare(b.path));
+}
+
+function artifactStem(artifactPath: string): string {
+  return path
+    .basename(artifactPath)
+    .replace(/\.[^.]+$/, '')
+    .toLowerCase();
+}
+
+function mediaRoleForArtifact(artifact: FamilyObservabilityArtifact): EvalMedia['role'] | null {
+  const purpose = artifact.purpose.toLowerCase();
+  if (isRunEvidenceVideoArtifact({ path: artifact.path }) || purpose.includes('video'))
+    return 'eval-video';
+  if (!isRunArtifactImagePath(artifact.path) && !purpose.includes('screenshot')) return null;
+  const stem = artifactStem(artifact.path);
+  if (
+    purpose === 'screenshot-before' ||
+    stem === 'before' ||
+    stem.startsWith('before-') ||
+    stem.startsWith('before_') ||
+    stem.startsWith('eval-before') ||
+    stem.startsWith('baseline')
+  )
+    return 'eval-before';
+  return 'eval-after';
+}
+
+export function visualEvidenceFromArtifacts(
+  artifacts: FamilyObservabilityArtifact[],
+  run: Pick<Run, 'id'>,
+): EvalMedia[] {
+  return artifacts.flatMap((artifact) => {
+    const role = mediaRoleForArtifact(artifact);
+    if (!role) return [];
+    return [
+      {
+        role,
+        artifact,
+        source: 'eval-run',
+        sourceRunId: run.id,
+      } satisfies EvalMedia,
+    ];
+  });
+}

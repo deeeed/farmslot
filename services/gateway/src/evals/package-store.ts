@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 import { readTaskProvenance } from '@farmslot/agent-runtime';
@@ -18,7 +18,6 @@ import {
   isFamilyDiffProvenance,
   isRecord,
   isResultPackageManifest,
-  isRunArtifactImagePath,
   type PortableTemplateProvenance,
   type ResultPackageManifest,
   type ResultPackageMetrics,
@@ -28,24 +27,33 @@ import {
 } from '@farmslot/protocol';
 
 import { writeAtomicText } from '../core/atomic-json.js';
-import { inferArtifactPurpose } from '../core/index.js';
 import { resolveHarnessProfile } from '../runners/registry.js';
 
 import { pinJudgeSharedWorkerEvidence, verifyFrozenEvidence } from './judge-shared-evidence.js';
+import {
+  CANDIDATE_PACKAGE_FILENAME,
+  EXPERIMENT_MANIFEST_FILENAME,
+  MAX_RESULT_PACKAGE_ARTIFACT_SCAN_DEPTH,
+  MAX_RESULT_PACKAGE_ARTIFACT_SCAN_FILES,
+  readFrozenFirstOutputBundleRef,
+  REFERENCE_PACKAGE_FILENAME,
+  RESULT_PACKAGE_DIR,
+  scanResultPackageArtifacts,
+  visualEvidenceFromArtifacts,
+  writeFrozenFirstOutputBundleRef,
+} from './package-artifacts.js';
 import { trialComparisonEligibility } from './trial-comparison-eligibility.js';
 
-export const EXPERIMENT_MANIFEST_FILENAME = 'experiment-manifest.json';
-export const RESULT_PACKAGE_DIR = 'packages';
-export const REFERENCE_PACKAGE_FILENAME = 'reference.result-package.json';
-export const CANDIDATE_PACKAGE_FILENAME = 'candidate.result-package.json';
-export const MAX_RESULT_PACKAGE_ARTIFACT_SCAN_FILES = 2000;
-export const MAX_RESULT_PACKAGE_ARTIFACT_SCAN_DEPTH = 8;
-
-const GATEWAY_OWNED_ARTIFACTS = new Set([
-  `artifacts/${EXPERIMENT_MANIFEST_FILENAME}`,
-  `artifacts/${RESULT_PACKAGE_DIR}/${REFERENCE_PACKAGE_FILENAME}`,
-  `artifacts/${RESULT_PACKAGE_DIR}/${CANDIDATE_PACKAGE_FILENAME}`,
-]);
+export {
+  CANDIDATE_PACKAGE_FILENAME,
+  EXPERIMENT_MANIFEST_FILENAME,
+  MAX_RESULT_PACKAGE_ARTIFACT_SCAN_DEPTH,
+  MAX_RESULT_PACKAGE_ARTIFACT_SCAN_FILES,
+  REFERENCE_PACKAGE_FILENAME,
+  RESULT_PACKAGE_DIR,
+  scanResultPackageArtifacts,
+  visualEvidenceFromArtifacts,
+};
 
 export function stableJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
@@ -394,102 +402,6 @@ export async function readTaskDiffProvenance(
   return parsed;
 }
 
-export async function scanResultPackageArtifacts(
-  taskDir: string,
-  run: Pick<Run, 'id' | 'familyId'>,
-  strict = false,
-): Promise<FamilyObservabilityArtifact[]> {
-  const artifactsDir = path.join(taskDir, 'artifacts');
-  if (!existsSync(artifactsDir)) return [];
-
-  const refs: FamilyObservabilityArtifact[] = [];
-  async function walk(dir: string, prefix: string, depth = 0): Promise<void> {
-    if (
-      refs.length >= MAX_RESULT_PACKAGE_ARTIFACT_SCAN_FILES ||
-      depth > MAX_RESULT_PACKAGE_ARTIFACT_SCAN_DEPTH
-    ) {
-      if (strict) throw new Error('Proof artifact inventory exceeds its bounded manifest');
-      return;
-    }
-    const entries = (await readdir(dir)).sort((a, b) => a.localeCompare(b));
-    for (const name of entries) {
-      if (refs.length >= MAX_RESULT_PACKAGE_ARTIFACT_SCAN_FILES) {
-        if (strict) throw new Error('Proof artifact inventory exceeds its bounded manifest');
-        return;
-      }
-      const full = path.join(dir, name);
-      const s = await (strict ? lstat(full) : stat(full));
-      if (
-        strict &&
-        (s.isSymbolicLink() ||
-          !(await realpath(full)).startsWith((await realpath(artifactsDir)) + path.sep))
-      )
-        throw new Error('Proof artifact escapes its task');
-      if (s.isDirectory()) {
-        await walk(full, `${prefix}${name}/`, depth + 1);
-        continue;
-      }
-      if (!s.isFile()) continue;
-      const relativePath = `artifacts/${prefix}${name}`;
-      if (GATEWAY_OWNED_ARTIFACTS.has(relativePath)) continue;
-      refs.push({
-        runId: run.id,
-        familyId: run.familyId,
-        path: relativePath,
-        purpose: inferArtifactPurpose(`${prefix}${name}`),
-        source: 'task-artifact',
-        sizeBytes: s.size,
-        sha256: await sha256File(full),
-      });
-    }
-  }
-
-  await walk(artifactsDir, '');
-  return refs.sort((a, b) => a.path.localeCompare(b.path));
-}
-
-function artifactStem(artifactPath: string): string {
-  return path
-    .basename(artifactPath)
-    .replace(/\.[^.]+$/, '')
-    .toLowerCase();
-}
-
-function mediaRoleForArtifact(artifact: FamilyObservabilityArtifact): EvalMedia['role'] | null {
-  const purpose = artifact.purpose.toLowerCase();
-  if (/\.(mp4|mov|webm)$/i.test(artifact.path) || purpose.includes('video')) return 'eval-video';
-  if (!isRunArtifactImagePath(artifact.path) && !purpose.includes('screenshot')) return null;
-  const stem = artifactStem(artifact.path);
-  if (
-    purpose === 'screenshot-before' ||
-    stem === 'before' ||
-    stem.startsWith('before-') ||
-    stem.startsWith('before_') ||
-    stem.startsWith('eval-before') ||
-    stem.startsWith('baseline')
-  )
-    return 'eval-before';
-  return 'eval-after';
-}
-
-export function visualEvidenceFromArtifacts(
-  artifacts: FamilyObservabilityArtifact[],
-  run: Pick<Run, 'id'>,
-): EvalMedia[] {
-  return artifacts.flatMap((artifact) => {
-    const role = mediaRoleForArtifact(artifact);
-    if (!role) return [];
-    return [
-      {
-        role,
-        artifact,
-        source: 'eval-run',
-        sourceRunId: run.id,
-      } satisfies EvalMedia,
-    ];
-  });
-}
-
 function metricsForRun(run: Run): ResultPackageMetrics {
   const createdAt = Date.parse(run.createdAt);
   const completedAt = run.completedAt ? Date.parse(run.completedAt) : Date.now();
@@ -731,6 +643,10 @@ export async function freezeEvalFirstOutputPackage(
     throw new Error('The worker package was not frozen before judging started');
   const snapshot = await captureEvalPackage(run, current, metrics);
   const first = link.blind.firstOutput;
+  const bundleRef = run.output?.artifactBundle ?? run.artifactBundle;
+  if (bundleRef) {
+    await writeFrozenFirstOutputBundleRef(link.packagePath, bundleRef);
+  }
   return writeResultPackageManifest(firstOutputPackagePath(run), {
     ...snapshot,
     outcomeClaims: [...snapshot.outcomeClaims, ...outcomeClaims],
@@ -745,6 +661,63 @@ export async function freezeEvalFirstOutputPackage(
       ),
     ),
   });
+}
+
+async function finalizeFrozenFirstOutputSnapshot(
+  run: Run,
+  packagePath: string,
+  frozen: ResultPackageManifest,
+): Promise<ResultPackageManifest> {
+  const taskDir = path.dirname(run.taskFile!);
+  const frozenBundleRef = await readFrozenFirstOutputBundleRef(packagePath);
+  const currentBundleRef = run.output?.artifactBundle ?? run.artifactBundle;
+  const workerBundleRef = frozenBundleRef ?? currentBundleRef;
+  const artifacts = await scanResultPackageArtifacts(taskDir, run, false, {
+    bundleRef: workerBundleRef ?? null,
+  });
+  const verified = verifyFrozenEvidence(frozen, artifacts);
+  const reviewArtifacts =
+    currentBundleRef &&
+    (!workerBundleRef || currentBundleRef.bundleDigest !== workerBundleRef.bundleDigest)
+      ? await scanResultPackageArtifacts(taskDir, run, false, {
+          bundleRef: currentBundleRef,
+        })
+      : artifacts;
+  const review = run.steps.find(({ name }) => name === 'review')?.outputs;
+  const invalidSkipped =
+    frozen.comparisonEligibility?.status === 'invalid' &&
+    review?.skipped === true &&
+    review.reason === 'eval-first-output-invalid';
+  // A worker that blocked itself has no output to judge; its reason is frozen.
+  const blockedSkipped =
+    review?.skipped === true &&
+    review.reason === 'eval-first-output-blocked' &&
+    frozen.outcomeClaims.includes(`Worker blocked: ${review.blockedReason}`);
+  const configSkipped = review?.skipped === true && review.reason === 'disabled-for-project';
+  if (
+    !invalidSkipped &&
+    !blockedSkipped &&
+    !configSkipped &&
+    review?.verdict !== 'pass' &&
+    review?.verdict !== 'issues'
+  )
+    throw new Error('The eval first-output judge has no completed verdict');
+  const paths = new Set(
+    Array.isArray(review.attempts)
+      ? review.attempts.flatMap((attempt: unknown) =>
+          isRecord(attempt) && Array.isArray(attempt.artifactPaths)
+            ? attempt.artifactPaths.filter(
+                (file: unknown): file is string => typeof file === 'string',
+              )
+            : [],
+        )
+      : [],
+  );
+  return {
+    ...frozen,
+    ...verified,
+    reviewEvidence: reviewArtifacts.filter(({ path: file }) => paths.has(file)),
+  };
 }
 
 export async function finalizeEvalResultPackageForRun(
@@ -771,46 +744,9 @@ export async function finalizeEvalResultPackageForRun(
     const frozen = link.blind?.firstOutput ? await readFrozenEvalFirstOutputPackage(run) : null;
     if (link.blind?.firstOutput && !frozen)
       throw new Error('The eval first-output worker package is missing');
-    let snapshot = frozen ?? (await captureEvalPackage(run, currentPackage));
-    if (frozen) {
-      const artifacts = await scanResultPackageArtifacts(path.dirname(run.taskFile), run);
-      const verified = verifyFrozenEvidence(frozen, artifacts);
-      const review = run.steps.find(({ name }) => name === 'review')?.outputs;
-      const invalidSkipped =
-        frozen.comparisonEligibility?.status === 'invalid' &&
-        review?.skipped === true &&
-        review.reason === 'eval-first-output-invalid';
-      // A worker that blocked itself has no output to judge; its reason is frozen.
-      const blockedSkipped =
-        review?.skipped === true &&
-        review.reason === 'eval-first-output-blocked' &&
-        frozen.outcomeClaims.includes(`Worker blocked: ${review.blockedReason}`);
-      const configSkipped = review?.skipped === true && review.reason === 'disabled-for-project';
-      if (
-        !invalidSkipped &&
-        !blockedSkipped &&
-        !configSkipped &&
-        review?.verdict !== 'pass' &&
-        review?.verdict !== 'issues'
-      )
-        throw new Error('The eval first-output judge has no completed verdict');
-      const paths = new Set(
-        Array.isArray(review.attempts)
-          ? review.attempts.flatMap((attempt: unknown) =>
-              isRecord(attempt) && Array.isArray(attempt.artifactPaths)
-                ? attempt.artifactPaths.filter(
-                    (file: unknown): file is string => typeof file === 'string',
-                  )
-                : [],
-            )
-          : [],
-      );
-      snapshot = {
-        ...frozen,
-        ...verified,
-        reviewEvidence: artifacts.filter(({ path: file }) => paths.has(file)),
-      };
-    }
+    const snapshot = frozen
+      ? await finalizeFrozenFirstOutputSnapshot(run, link.packagePath, frozen)
+      : await captureEvalPackage(run, currentPackage);
     finalized = await writeResultPackageManifest(link.packagePath, {
       ...snapshot,
       finalizedAt: new Date().toISOString(),
