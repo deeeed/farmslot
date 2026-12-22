@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 
+import { fitAsks, withAsk } from './asks.js';
 import { invalid, refused } from './errors.js';
 import { isJsonObject, type JsonObject, parseStrictJsonObject } from './json.js';
 import {
@@ -10,6 +11,7 @@ import {
   type WorkSnapshot,
   type WorkState,
 } from './schema.js';
+import { stampSteps } from './steps.js';
 
 // Observable Work Spec v1 §2.4, §2.5 and §9: what an owner may create or change.
 
@@ -58,7 +60,7 @@ function assertFields(input: JsonObject, allowed: readonly string[], action: str
 }
 
 /** Named steps carry their own progress, so a writer names the steps or the plan, never both. */
-function withDerivedPlan(input: JsonObject, current?: WorkSnapshot): JsonObject {
+function withDerivedPlan(input: JsonObject, at: number, current?: WorkSnapshot): JsonObject {
   const { steps } = input;
   const named = steps === undefined ? current?.steps !== undefined : steps !== null;
   if (!named) return input;
@@ -69,7 +71,9 @@ function withDerivedPlan(input: JsonObject, current?: WorkSnapshot): JsonObject 
     );
   if (steps === undefined) return input;
   assertWorkSteps(steps);
-  return { ...input, plan: { ...planOfSteps(steps) } };
+  // A unit that names its steps only now has no earlier statuses to compare with.
+  const stamped = stampSteps(steps, current?.steps, at).map((step): JsonObject => ({ ...step }));
+  return { ...input, steps: stamped, plan: { ...planOfSteps(steps) } };
 }
 
 function nextSeq(current: WorkSnapshot): number {
@@ -87,7 +91,7 @@ export function successor(
     throw refused(`state cannot go from ${current.state} to ${candidate.state}`, {
       currentSeq: current.seq,
     });
-  const next = { ...candidate, seq: nextSeq(current), at };
+  const next = fitAsks({ ...candidate, seq: nextSeq(current), at });
   assertWorkSnapshot(next);
   return next;
 }
@@ -112,7 +116,7 @@ export function assertEditable(current: WorkSnapshot): void {
 export function createSnapshot(fields: JsonObject, id: string, at: number): WorkSnapshot {
   const given = detached(fields);
   assertFields(given, CREATE_FIELDS, 'init');
-  const input = withDerivedPlan(given);
+  const input = withDerivedPlan(given, at);
   const snapshot: unknown = {
     v: 1,
     ...input,
@@ -122,7 +126,9 @@ export function createSnapshot(fields: JsonObject, id: string, at: number): Work
     ...(input.plan !== undefined && input.progressAt === undefined ? { progressAt: at } : {}),
   };
   assertWorkSnapshot(snapshot);
-  return snapshot;
+  return snapshot.ask
+    ? fitAsks({ ...snapshot, asks: withAsk(undefined, 1, snapshot.ask, 'open', at) })
+    : snapshot;
 }
 
 const progressOf = (plan: unknown) =>
@@ -136,7 +142,7 @@ export function applyEdit(current: WorkSnapshot, fields: JsonObject, at: number)
   assertEditable(current);
   const given = detached(fields);
   assertFields(given, MUTABLE_FIELDS, 'put');
-  const changes = withDerivedPlan(given, current);
+  const changes = withDerivedPlan(given, at, current);
   if (changes.ext === null) throw invalid('put removes extensions by name, not all at once');
   const merged: JsonObject = { ...changes };
   if (isJsonObject(changes.ext)) {
@@ -159,7 +165,9 @@ export function applyEdit(current: WorkSnapshot, fields: JsonObject, at: number)
   );
   // The schema check types the merged value; successor() then assigns the real seq and at.
   assertWorkSnapshot(candidate);
-  const next = successor(current, candidate, at);
+  // An editable unit has no open question, so an `ask` here opens one at the next revision.
+  const asks = candidate.ask && withAsk(candidate.asks, current.seq + 1, candidate.ask, 'open', at);
+  const next = successor(current, asks ? { ...candidate, asks } : candidate, at);
   if (!substantiveChange(current, next))
     throw refused('nothing changed; writes report real changes, never heartbeats', {
       currentSeq: current.seq,

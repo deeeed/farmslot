@@ -118,10 +118,12 @@ test('the view words progress, decision and proof once for every client', () => 
   assert.deepEqual(nativeSessionObservableWorkView(work), {
     counts: '3/7',
     progress: { completed: 3, total: 7, percent: 43 },
+    segments: ['done', 'done', 'done', 'pending', 'pending', 'pending', 'pending'],
     label: 'Write tests',
     stateLabel: 'Blocked',
     needsDecision: true,
     verified: false,
+    stale: false,
     accessibleLabel:
       'Ship it · Blocked · 3 of 7 steps done · Write tests · Needs decision: Keep the old rows?',
   });

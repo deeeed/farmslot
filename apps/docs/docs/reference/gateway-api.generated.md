@@ -260,6 +260,7 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `native.session.watch.cancel`           | native           | bounded-write | —                                  | —                                  | Native Session Watch Cancel gateway method.           |
 | `native.session.watch.create`           | native           | bounded-write | —                                  | —                                  | Native Session Watch Create gateway method.           |
 | `native.session.watch.list`             | native           | read-only     | —                                  | —                                  | Native Session Watch List gateway method.             |
+| `native.session.work.read`              | native           | read-only     | —                                  | —                                  | Native Session Work Read gateway method.              |
 | `native.session.workspace.changes`      | native           | bounded-write | —                                  | —                                  | Native Session Workspace Changes gateway method.      |
 | `native.session.workspace.diff`         | native           | bounded-write | —                                  | —                                  | Native Session Workspace Diff gateway method.         |
 | `native.session.workspace.list`         | native           | read-only     | —                                  | —                                  | Native Session Workspace List gateway method.         |

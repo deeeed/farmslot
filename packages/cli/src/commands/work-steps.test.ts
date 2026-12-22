@@ -10,8 +10,10 @@ describe('farmslot work with named steps', () => {
     const { work } = inProcess(t);
     const started = await work(['init', '--title', 'Ship', ...named('Plan it', 'Build', 'Test')]);
     const { id, steps, plan } = started.data.snapshot;
+    const { startedAt } = steps![0]!;
+    assert.ok(startedAt);
     assert.deepEqual(steps, [
-      { id: 's1', title: 'Plan it', status: 'in_progress' },
+      { id: 's1', title: 'Plan it', status: 'in_progress', startedAt },
       { id: 's2', title: 'Build', status: 'pending' },
       { id: 's3', title: 'Test', status: 'pending' },
     ]);
@@ -124,5 +126,65 @@ describe('farmslot work with named steps', () => {
       assert.equal(both.code, 2);
       assert.equal(both.error.userAction, 'farmslot work init --title Both --step A');
     }
+  });
+});
+
+describe('farmslot work details', () => {
+  it('keeps notes, evidence and files on the step they belong to', async (t) => {
+    const { work } = inProcess(t);
+    const { id } = (await work(['init', '--title', 'D', ...named('A', 'B')])).data.snapshot;
+    const run = async (verb: string, ...rest: string[]) => {
+      const { code, data, error } = await work([verb, id, ...rest]);
+      assert.equal(code, 0, error?.message);
+      return data.snapshot;
+    };
+    // Given with the move to step 2, the evidence is still step 1's.
+    const moved = await run(
+      'step',
+      ...['--if-seq', '1', '--step', '1', '--status', 'done', '--next', '2'],
+      ...['--note', 'Schema in', '--evidence', '12 pass', '--file', 'src/a.ts'],
+    );
+    const [first, second] = moved.steps!;
+    assert.deepEqual(
+      [first!.note, first!.evidence, first!.files],
+      ['Schema in', ['12 pass'], ['src/a.ts']],
+    );
+    assert.ok(first!.startedAt && first!.finishedAt && second!.startedAt);
+    assert.deepEqual(
+      [second!.status, second!.note, second!.evidence],
+      ['in_progress', undefined, undefined],
+    );
+    // Without --step it is the step in progress, and a step can be noted without moving.
+    const put = await run('put', '--if-seq', '2', '--file', 'src/b.ts');
+    assert.deepEqual(put.steps?.[1]?.files, ['src/b.ts']);
+    const added = await run('step', '--if-seq', '3', '--evidence', 'lint clean');
+    assert.deepEqual(added.steps?.[1]?.evidence, ['lint clean']);
+    const noted = await run('step', '--if-seq', '4', '--step', '1', '--note', 'Again');
+    assert.deepEqual([noted.steps?.[0]?.note, noted.steps?.[0]?.status], ['Again', 'done']);
+    const asked = await run(
+      'put',
+      ...['--if-seq', '5', '--ask', 'Ship?', '--choice', 'y=Yes', '--choice', 'n=No'],
+      ...['--evidence', 'canary green'],
+    );
+    assert.equal(asked.asks?.[0]?.status, 'open');
+    assert.deepEqual(asked.steps?.[1]?.evidence, ['lint clean', 'canary green']);
+    await run('reply', '--if-seq', '6', 'y');
+    const resolved = await run(
+      'resolve',
+      ...['--if-seq', '7', 'accept', 'running', '--note', 'Shipping', '--file', 'CHANGES.md'],
+    );
+    assert.deepEqual([resolved.asks?.[0]?.chosen, resolved.note], ['y', 'Shipping']);
+    assert.deepEqual(resolved.steps?.[1]?.files, ['src/b.ts', 'CHANGES.md']);
+  });
+
+  it('says when there is no step or proof to add to', async (t) => {
+    const { work } = inProcess(t);
+    const { id } = (await work(['init', '--title', 'D', '--total', '2'])).data.snapshot;
+    const file = await work(['put', id, '--if-seq', '1', '--file', 'a.ts']);
+    assert.match(file.error.message, /no named steps/);
+    const paths = await work(['put', id, '--if-seq', '1', '--break-paths', '3/3']);
+    assert.match(paths.error.message, /run prove first/);
+    const bad = await work(['put', id, '--if-seq', '1', '--break-paths', 'three']);
+    assert.match(bad.error.message, /caught\/total/);
   });
 });

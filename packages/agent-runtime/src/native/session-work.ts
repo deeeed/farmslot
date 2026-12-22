@@ -3,10 +3,15 @@
 import { existsSync, type FSWatcher, watch } from 'node:fs';
 import path from 'node:path';
 
-import type { NativeSessionInfo, NativeSessionObservableWork } from '@farmslot/protocol';
+import type {
+  NativeSessionInfo,
+  NativeSessionObservableWork,
+  NativeSessionWorkReadResult,
+} from '@farmslot/protocol';
 
 import { SNAPSHOT_FILE, WORK_ID, worktreeStoreId } from '../observable-work/index.js';
 
+import { readWorkDetail, type WorkReadRequest } from './session-work-detail.js';
 import { worktreeIdentity, WorktreeUnits } from './session-work-unit.js';
 
 /** One write renames several files into place; clients are told once. */
@@ -36,6 +41,8 @@ const isLive = ({ cwd, state, workerManaged, observableWorkStore }: WorkRow, own
   state !== 'closed' &&
   state !== 'failed' &&
   path.isAbsolute(cwd);
+
+const startOf = ({ startedAt }: WorkRow) => Date.parse(startedAt ?? '') || 0;
 
 /** One directory's units, their watches, and the owners whose lists show it. */
 class WatchedWorktree {
@@ -241,8 +248,19 @@ export class SessionWorkObserver {
   ): Promise<T & { observableWork?: NativeSessionObservableWork }> {
     if (!isLive(row, ownStore)) return row;
     const units = await this.follow(row.cwd, scope).current();
-    const observableWork = units?.summary(Date.parse(row.startedAt ?? '') || 0);
+    const observableWork = units?.shown(startOf(row))?.summary;
     return observableWork ? { ...row, observableWork } : row;
+  }
+
+  /** Everything about the unit `row` shows, and one of its artifacts when named. */
+  async detail(
+    row: WorkRow,
+    scope: string,
+    request: WorkReadRequest = {},
+  ): Promise<NativeSessionWorkReadResult> {
+    if (!isLive(row, worktreeStoreId())) return { work: null };
+    const units = await this.follow(row.cwd, scope).current();
+    return units ? readWorkDetail(units, startOf(row), request) : { work: null };
   }
 
   private follow(cwd: string, scope: string): WatchedWorktree {

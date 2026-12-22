@@ -22,6 +22,7 @@ import {
   type WorkSnapshot,
   type WorkState,
 } from './schema.js';
+import type { WorkDetail } from './steps.js';
 
 // Observable Work Spec v1 §3.2: every mutation is one read, check and publish under owner.lock.
 
@@ -200,8 +201,9 @@ export function resolveWorkUnit(
   resolution: WorkResolution,
   state: WorkState,
   options: WorkStoreOptions,
+  detail: WorkDetail = {},
 ): WorkSnapshot {
   return mutateAt(id, expectedSeq, options, (current, at) =>
-    applyResolve(current, resolution, state, at),
+    applyResolve(current, resolution, state, at, detail),
   );
 }

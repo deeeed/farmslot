@@ -1,0 +1,2 @@
+- Observable Work steps can carry a note, start and finish times, evidence and files. Units keep a log of their questions, and a proof can carry its commit, named checks, break-path counts and a review verdict. Existing units stay valid.
+- Hosts answer `native.session.work.read` with a unit's detail, its evidence previews and a read-only view of the worktree's Git state. A proof turns stale when HEAD moves.

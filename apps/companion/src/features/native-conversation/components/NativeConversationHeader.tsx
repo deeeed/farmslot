@@ -30,7 +30,7 @@ import { NativeSessionCostPill } from './NativeSessionCostPill';
 import { NativeSessionLivenessPill } from './NativeSessionLivenessPill';
 import { NativeSessionState } from './NativeSessionState';
 import { NativeSkillsButton } from './NativeSkillsButton';
-import { ObservableWorkChecklist } from './ObservableWorkChecklist';
+import { NativeWorkInspectorButton } from './NativeWorkInspectorButton';
 
 /** Skill chip wiring; the callbacks must be stable so typing never re-renders the header. */
 export interface NativeHeaderSkillProps {
@@ -71,6 +71,8 @@ export interface NativeConversationHeaderProps extends NativeHeaderSkillProps {
   onOpenOutline: () => void;
   onRefresh: () => void;
   onRetryRun: () => void;
+  /** Opens the roll over sheet, where this session can be rolled over. */
+  onRollOver?: () => void;
 }
 
 interface SelectedHeaderControlsProps {
@@ -228,6 +230,7 @@ interface SelectedConversationHeaderProps extends NativeHeaderSkillProps {
   onOpenOutline: () => void;
   onRefresh: () => void;
   onRetryRun: () => void;
+  onRollOver?: () => void;
 }
 
 function SelectedConversationHeader(props: SelectedConversationHeaderProps) {
@@ -299,7 +302,13 @@ function SelectedConversationHeader(props: SelectedConversationHeaderProps) {
         </ScrollView>
       ) : null}
       {session?.observableWork && !session.workerManaged ? (
-        <ObservableWorkChecklist work={session.observableWork} />
+        <NativeWorkInspectorButton
+          session={session}
+          work={session.observableWork}
+          analytics={props.sessionAnalytics}
+          activeToolName={props.livenessSummary?.activeToolName}
+          onRollOver={props.onRollOver}
+        />
       ) : null}
       {!connected ? (
         <Text testID="companion-native-offline" style={styles.muted}>
@@ -366,6 +375,7 @@ export const NativeConversationHeader = memo(function NativeConversationHeader({
   onOpenOutline,
   onRefresh,
   onRetryRun,
+  onRollOver,
   skillsDisabled,
   onInsertSkills,
   onLoadSkills,
@@ -401,6 +411,7 @@ export const NativeConversationHeader = memo(function NativeConversationHeader({
           onOpenOutline={onOpenOutline}
           onRefresh={onRefresh}
           onRetryRun={onRetryRun}
+          onRollOver={onRollOver}
           skillsDisabled={skillsDisabled}
           onInsertSkills={onInsertSkills}
           onLoadSkills={onLoadSkills}

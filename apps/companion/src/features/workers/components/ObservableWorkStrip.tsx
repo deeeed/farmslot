@@ -3,10 +3,19 @@ import { StyleSheet, Text, View } from 'react-native';
 
 import {
   type NativeSessionObservableWork,
+  type NativeSessionObservableWorkStepStatus,
   nativeSessionObservableWorkView,
 } from '@farmslot/protocol';
 
 import { colors, radii, spacing } from '../../../lib/theme';
+
+const SEGMENT: Readonly<Record<NativeSessionObservableWorkStepStatus, string>> = {
+  pending: colors.borderSubtle,
+  in_progress: colors.accent,
+  done: colors.statusOk,
+  skipped: colors.textMuted,
+  failed: colors.statusFail,
+};
 
 /** A chat's Observable Work unit under its row, in the look of a run's checklist strip. */
 export const ObservableWorkStrip = React.memo(function ObservableWorkStrip({
@@ -30,10 +39,17 @@ export const ObservableWorkStrip = React.memo(function ObservableWorkStrip({
         {view.needsDecision ? (
           <Text style={[styles.text, styles.decision]}>Needs decision</Text>
         ) : null}
+        {view.stale ? <Text style={[styles.text, styles.decision]}>Stale</Text> : null}
         {view.verified ? <Text style={[styles.text, styles.verified]}>Verified</Text> : null}
         <Text style={styles.text}>{view.stateLabel}</Text>
       </View>
-      {view.progress ? (
+      {view.segments ? (
+        <View testID={`sessions-work-bar-${work.id}`} style={styles.segments}>
+          {view.segments.map((status, index) => (
+            <View key={index} style={[styles.segment, { backgroundColor: SEGMENT[status] }]} />
+          ))}
+        </View>
+      ) : view.progress ? (
         <View testID={`sessions-work-bar-${work.id}`} style={styles.track}>
           <View style={[styles.fill, { width: `${view.progress.percent}%` }]} />
         </View>
@@ -56,5 +72,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
     overflow: 'hidden',
   },
+  segments: { flexDirection: 'row', gap: 2, marginTop: 2 },
+  segment: { borderRadius: radii.pill, flex: 1, height: 3 },
   fill: { backgroundColor: colors.accent, height: 2 },
 });

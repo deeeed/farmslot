@@ -43,6 +43,13 @@ export interface Envelope {
   };
 }
 
+interface CallOptions {
+  cwd?: string;
+  input?: string;
+  /** Added to the call's environment; undefined removes a name. */
+  extraEnv?: NodeJS.ProcessEnv;
+}
+
 export function setup(t: TestContext) {
   const home = realpathSync(mkdtempSync(path.join(tmpdir(), 'farmslot-work-')));
   t.after(() => rmSync(home, { recursive: true, force: true }));
@@ -59,11 +66,11 @@ export function setup(t: TestContext) {
     execFileSync('git', args, { cwd: checkout, env: { PATH: process.env.PATH, HOME: home } });
   git('init', '-q');
   /** The real CLI as an agent's shell runs it: no terminal, JSON on stdout. */
-  const work = (args: string[], { cwd = checkout, input }: { cwd?: string; input?: string } = {}) =>
+  const work = (args: string[], { cwd = checkout, input, extraEnv = {} }: CallOptions = {}) =>
     new Promise<Envelope & { code: number | null }>((resolve, reject) => {
       const child = spawn(process.execPath, [BIN, 'work', ...args], {
         cwd,
-        env,
+        env: { ...env, ...extraEnv },
         stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
       });
       let stdout = '';

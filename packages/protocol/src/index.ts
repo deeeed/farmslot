@@ -14,6 +14,7 @@ export * from './client-cache/session-work-link-list.js';
 export * from './client-cache/work-graph-dismiss.js';
 export * from './client-cache/work-graph-goal-form.js';
 export * from './client-cache/work-graph-node-views.js';
+export * from './client-cache/work-panel-field.js';
 export * from './configuration-resources.js';
 export * from './contracts/index.js';
 export * from './contracts/run-artifact-media.js';

@@ -55,6 +55,7 @@ describe('observable work prove', () => {
     assert.deepEqual(proved.snapshot.proof, {
       format: COMMAND_CAPTURE_FORMAT,
       digest: proved.digest,
+      headSha: target.revision,
     });
     const store = unitEvidenceStore(options.root, id);
     const hex = proved.digest.slice('sha256:'.length);

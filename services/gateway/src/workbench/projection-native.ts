@@ -216,6 +216,14 @@ function ownedLinkRecord(
   return linkRecord;
 }
 
+const passiveLayer = (
+  failingChecks: number,
+  live: WorkbenchProjectionInputs['liveNativeSessions'][number] | undefined,
+): WorkbenchRecord['layers']['passive'] => ({
+  failingChecks,
+  ...(live?.journalBytes === undefined ? {} : { journalBytes: live.journalBytes }),
+});
+
 export function buildNativeItem(
   linkRecord: SessionLinksRecord | undefined,
   live: WorkbenchProjectionInputs['liveNativeSessions'][number] | undefined,
@@ -277,7 +285,7 @@ export function buildNativeItem(
     leases: [],
     leasesOverflow: false,
     layers: {
-      passive: { failingChecks },
+      passive: passiveLayer(failingChecks, live),
       ...(task ? { task: taskLayer(task) } : {}),
       ...(observableWork ? { observableWork } : {}),
     },

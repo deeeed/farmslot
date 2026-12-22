@@ -26,7 +26,11 @@ import { NativeConversationTranscript } from './NativeConversationTranscript';
 import { NativeRunProgressStrip } from './NativeRunProgressStrip';
 import { NativeSessionActivitySheet } from './NativeSessionActivitySheet';
 import { NativeSessionLauncher } from './NativeSessionLauncher';
-import { NativeSessionRollover } from './NativeSessionRollover';
+import {
+  NativeSessionRollover,
+  type RolloverPanel,
+  useRolloverPanel,
+} from './NativeSessionRollover';
 
 const NO_SESSIONS: readonly NativeSessionInfo[] = [];
 
@@ -46,11 +50,20 @@ export interface NativeConversationBodyProps {
   onRetryRun: () => void;
 }
 
-function renderHealthBanner({ screenProps, meta }: NativeConversationBodyProps) {
+function renderReadStatus({ readObservations }: ConversationScreenMeta) {
+  if (!readObservations.length) return null;
+  return <ResourceReadStatus observations={readObservations} collapseWhenIdle />;
+}
+
+function renderHealthBanner(
+  { screenProps, meta }: NativeConversationBodyProps,
+  panel: RolloverPanel,
+) {
   const vm = screenProps.viewModel;
   if (!screenProps.selected) return null;
   return (
     <NativeSessionRollover
+      panel={panel}
       bannerHidden={vm.resume.available}
       sessions={screenProps.sessionInventory ?? NO_SESSIONS}
       ready={vm.writable}
@@ -187,6 +200,7 @@ export function NativeConversationBody(body: NativeConversationBodyProps) {
   const skillActions = useNativeSkillActions(vm, actions);
   const activity = useNativeSessionActivity(vm, screenProps.sessionWatches);
   const outline = useNativeSessionOutline(vm.session, vm.entries, !vm.workerLabel);
+  const rollover = useRolloverPanel(vm.session, screenProps.onRolledOver);
   const interrupt = vm.canStop ? composerState.handleStop : undefined;
 
   return (
@@ -235,12 +249,11 @@ export function NativeConversationBody(body: NativeConversationBodyProps) {
         onRetryRun={body.onRetryRun}
         skillsDisabled={!composerState.composerEditable}
         onInsertSkills={skillActions.insertSkills}
+        onRollOver={rollover.show}
         onLoadSkills={skillActions.loadSkills}
       />
-      {renderHealthBanner(body)}
-      {meta.readObservations.length > 0 ? (
-        <ResourceReadStatus observations={meta.readObservations} collapseWhenIdle />
-      ) : null}
+      {renderHealthBanner(body, rollover)}
+      {renderReadStatus(meta)}
       {selected && vm.runProgress && !(screenProps.hideRunProgressStrip ?? false) ? (
         <NativeRunProgressStrip
           progress={vm.runProgress}

@@ -402,6 +402,18 @@ export function monitoredPRKey(pr: MonitoredPRIdentity): string {
   return `${pr.host.toLowerCase()}/${pr.repo.toLowerCase()}#${pr.number}`;
 }
 
+/** The PR's CI in one word, or undefined while no check was observed. */
+export function monitoredPRCi(
+  monitor: Pick<PRMonitor, 'observation'>,
+): 'pass' | 'fail' | 'pending' | undefined {
+  const checks = monitor.observation?.checks;
+  if (!checks?.length) return undefined;
+  if (checks.some(({ status }) => status === 'failed')) return 'fail';
+  return checks.some(({ status }) => status === 'pending' || status === 'unknown')
+    ? 'pending'
+    : 'pass';
+}
+
 export function monitoredPRUrl(pr: MonitoredPRIdentity): string {
   assertMonitoredPRIdentity(pr);
   return `https://${pr.host.toLowerCase()}/${pr.repo}/pull/${pr.number}`;

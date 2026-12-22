@@ -250,6 +250,25 @@ test('resolves Command Center view hash deep links including snapshot pins, sele
     },
   );
 
+  // So does a Work Inspector link, with its tab; an unknown tab is dropped.
+  for (const [value, kept] of [
+    ['git', 'git'],
+    ['nope', undefined],
+  ]) {
+    const link = resolveClipLink(
+      `farmslot://view/#native?sessionId=sess-1&executionNodeId=local&workPanel=${value}`,
+    );
+    assert.ok(link?.kind === 'in-app' && link.target.kind === 'route');
+    assert.deepEqual(link.target.route, {
+      pathname: '/native',
+      params: {
+        sessionId: 'sess-1',
+        executionNodeId: 'local',
+        ...(kept ? { workPanel: kept } : {}),
+      },
+    });
+  }
+
   // Reviewer terminal hash links keep run + contextId instead of opening the Sessions picker.
   assert.deepEqual(
     resolveClipLink('farmslot://view/#terminal?run=review-run&contextId=retained-reviewer'),

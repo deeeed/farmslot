@@ -38,6 +38,10 @@ export const NATIVE_SESSION_OBSERVABLE_WORK_CAPS = {
   namedSteps: 20,
 } as const;
 
+/** Whether the unit's proof holds for the commit the worktree is on now. */
+export const NATIVE_SESSION_WORK_FRESHNESS = ['verified', 'stale', 'unverified'] as const;
+export type NativeSessionWorkFreshness = (typeof NATIVE_SESSION_WORK_FRESHNESS)[number];
+
 export interface NativeSessionObservableWork {
   id: string;
   title: string;
@@ -52,6 +56,10 @@ export interface NativeSessionObservableWork {
   ask?: { text: string };
   /** All three proof checks hold: bytes verified, target matches, run passed. */
   verifiedPass: boolean;
+  /** Present when the unit has a proof. `stale`: HEAD is no longer the commit it was made for. */
+  freshness?: NativeSessionWorkFreshness;
+  /** First 12 characters of the worktree's HEAD, read to judge `freshness`. */
+  headSha?: string;
   /** Unix milliseconds of the snapshot. */
   updatedAt: number;
 }
@@ -66,6 +74,7 @@ export interface NativeSessionObservableWorkRequest {
 
 const WORK_ID = /^[0-9a-f]{32}$/;
 const STEP_ID = /^[a-z][a-z0-9_-]{0,31}$/;
+const SHORT_SHA = /^[0-9a-f]{12}$/;
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 
 function boundedText(value: unknown, max: number): value is string {
@@ -111,6 +120,32 @@ function countsMatch(
   return total === steps.length && done === finished.length && currentStep === active?.title;
 }
 
+function openAsk(ask: unknown): NativeSessionObservableWork['ask'] {
+  if (!ask || typeof ask !== 'object' || !('text' in ask)) return undefined;
+  return boundedText(ask.text, NATIVE_SESSION_OBSERVABLE_WORK_CAPS.ask)
+    ? { text: ask.text }
+    : undefined;
+}
+
+/** What the proof stands for now, or undefined when either field is malformed. */
+function proofCommit(
+  { freshness: reported, headSha }: Record<string, unknown>,
+  verifiedPass: boolean,
+): Pick<NativeSessionObservableWork, 'freshness' | 'headSha'> | undefined {
+  const commit: Pick<NativeSessionObservableWork, 'freshness' | 'headSha'> = {};
+  if (reported !== undefined) {
+    const freshness = NATIVE_SESSION_WORK_FRESHNESS.find((item) => item === reported);
+    // A pass and its freshness are one check: a summary where they disagree is not trusted.
+    if (!freshness || (freshness === 'verified') !== verifiedPass) return undefined;
+    commit.freshness = freshness;
+  }
+  if (headSha !== undefined) {
+    if (typeof headSha !== 'string' || !SHORT_SHA.test(headSha)) return undefined;
+    commit.headSha = headSha;
+  }
+  return commit;
+}
+
 /**
  * A host-reported summary, rebuilt from its known fields only. Any malformed or oversized field
  * makes the whole summary absent, so a client never renders a half-trusted one.
@@ -141,16 +176,18 @@ export function normalizeNativeSessionObservableWork(
     if (!steps || !countsMatch(steps, work)) return undefined;
     work.steps = steps;
   }
+  const commit = proofCommit(input, verifiedPass);
+  if (!commit) return undefined;
+  Object.assign(work, commit);
   if (ask !== undefined) {
-    if (!ask || typeof ask !== 'object' || !('text' in ask) || state !== 'blocked')
-      return undefined;
-    if (!boundedText(ask.text, caps.ask)) return undefined;
-    work.ask = { text: ask.text };
+    const open = state === 'blocked' && openAsk(ask);
+    if (!open) return undefined;
+    work.ask = open;
   }
   return work;
 }
 
-const STEP_WORDS: Readonly<
+export const NATIVE_SESSION_WORK_STEP_WORDS: Readonly<
   Record<NativeSessionObservableWorkStepStatus, { mark: string; statusLabel: string }>
 > = {
   pending: { mark: '○', statusLabel: 'Pending' },
@@ -171,37 +208,61 @@ export interface NativeSessionObservableWorkView {
   counts: string;
   /** The plan's progress, absent without one. `done` may exceed `total` in the unit. */
   progress?: { completed: number; total: number; percent: number };
-  /** The current step while the unit is open, else its title. */
+  /** One entry per step, for a segmented bar. Absent for a plan of more than 20 counted steps. */
+  segments?: NativeSessionObservableWorkStepStatus[];
+  /** The current or next step while the unit is open, else its title. */
   label: string;
   stateLabel: string;
   needsDecision: boolean;
   verified: boolean;
+  /** It was proven, and commits since then left the proof behind. */
+  stale: boolean;
   accessibleLabel: string;
   /** The checklist, absent for a unit that only counts. */
   steps?: NativeSessionObservableWorkStepView[];
 }
 
+function workSegments({
+  steps,
+  done = 0,
+  total = 0,
+  state,
+}: NativeSessionObservableWork): NativeSessionObservableWorkStepStatus[] | undefined {
+  if (steps) return steps.map(({ status }) => status);
+  if (total < 1 || total > NATIVE_SESSION_OBSERVABLE_WORK_CAPS.namedSteps) return undefined;
+  // A unit that only counts still has one step under way while it runs.
+  return Array.from({ length: total }, (_, index) => {
+    if (index < done) return 'done';
+    return index === done && state === 'running' ? 'in_progress' : 'pending';
+  });
+}
+
 export function nativeSessionObservableWorkView(
   work: NativeSessionObservableWork,
 ): NativeSessionObservableWorkView {
-  const { title, state, done, total, currentStep, ask } = work;
+  const { title, state, done, total, currentStep, ask, steps } = work;
   const planned = done !== undefined && total !== undefined && total > 0;
   const completed = planned ? Math.min(done, total) : 0;
   const counts = planned ? `${done}/${total}` : '';
   const needsDecision = ask !== undefined;
   const verified = work.verifiedPass === true;
+  const stale = work.freshness === 'stale';
   const ended = state === 'done' || state === 'failed' || state === 'cancelled';
   const stateLabel = state[0]!.toUpperCase() + state.slice(1);
-  const label = (!ended && currentStep) || title;
+  const next = steps?.find(({ status }) => status === 'pending')?.title;
+  const label = (!ended && (currentStep || (next && `Next: ${next}`))) || title;
+  const segments = workSegments(work);
   return {
     counts,
     ...(planned
       ? { progress: { completed, total, percent: Math.round((completed / total) * 100) } }
       : {}),
+    ...(segments ? { segments } : {}),
     label,
     stateLabel,
     needsDecision,
     verified,
+    stale,
     accessibleLabel: [
       title,
       stateLabel,
@@ -209,9 +270,15 @@ export function nativeSessionObservableWorkView(
       ...(label === title ? [] : [label]),
       ...(ask ? [`Needs decision: ${ask.text}`] : []),
       ...(verified ? ['Verified'] : []),
+      ...(stale ? ['Proof is stale'] : []),
     ].join(' · '),
     ...(work.steps
-      ? { steps: work.steps.map((step) => ({ ...step, ...STEP_WORDS[step.status] })) }
+      ? {
+          steps: work.steps.map((step) => ({
+            ...step,
+            ...NATIVE_SESSION_WORK_STEP_WORDS[step.status],
+          })),
+        }
       : {}),
   };
 }

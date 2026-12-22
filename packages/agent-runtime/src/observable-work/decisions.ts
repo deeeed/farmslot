@@ -1,6 +1,8 @@
+import { withAsk } from './asks.js';
 import { successor } from './edits.js';
 import { invalid, refused } from './errors.js';
-import type { WorkSnapshot, WorkState } from './schema.js';
+import { assertWorkSnapshot, type WorkSnapshot, type WorkState } from './schema.js';
+import { detailFields, type WorkDetail } from './steps.js';
 
 // Observable Work Spec v1 §4: one recorded outcome per question, decided under the owner's lock.
 
@@ -35,20 +37,32 @@ export function applyResolve(
   resolution: WorkResolution,
   state: WorkState,
   at: number,
+  detail: WorkDetail = {},
 ): WorkSnapshot {
   const details = { currentSeq: current.seq };
   const q = questionRevision(current);
   if (!current.ask || q === undefined) throw refused('no question is open', details);
-  const { ask, ...rest } = current;
+  const { ask, ...kept } = current;
+  /** The unit without its question, which is logged with the detail in the same commit. */
+  const closed = (last: NonNullable<WorkSnapshot['last']>): WorkSnapshot => {
+    const next: unknown = {
+      ...kept,
+      ...detailFields(current, detail),
+      state,
+      last,
+      asks: withAsk(kept.asks, q, ask, 'resolved', at, last.accepted),
+    };
+    assertWorkSnapshot(next);
+    return successor(current, next, at);
+  };
   if (resolution === 'withdraw') {
     if (ask.reply !== undefined)
       throw refused('a reply arrived first; accept or reject it', details);
-    return successor(current, { ...rest, state, last: { q } }, at);
+    return closed({ q });
   }
   if (ask.reply === undefined)
     throw refused(`there is no reply to ${resolution}; withdraw the question instead`, details);
   if (resolution === 'accept' && state === 'cancelled')
     throw invalid('cancelling rejects the reply: use reject cancelled', details);
-  const last = resolution === 'accept' ? { q, accepted: ask.reply } : { q };
-  return successor(current, { ...rest, state, last }, at);
+  return closed(resolution === 'accept' ? { q, accepted: ask.reply } : { q });
 }

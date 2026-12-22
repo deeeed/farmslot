@@ -8,6 +8,7 @@ import type {
 } from '@farmslot/protocol';
 
 import { litBindings, litButtonClick, litText } from '../../testing/lit-text.js';
+import { pageWindow } from '../../testing/page-globals.js';
 import type { PaletteSessionResults } from '../shared/command-palette-sessions.js';
 
 import {
@@ -126,11 +127,9 @@ test('popover rows show resolved drop labels, kind and age, and open or remove t
   let question = '';
   let answer = false;
   // Stubbed browser dialog.
-  Reflect.set(globalThis, 'window', {
-    confirm: (text: string) => {
-      question = text;
-      return answer;
-    },
+  Reflect.set(pageWindow, 'confirm', (text: string) => {
+    question = text;
+    return answer;
   });
   const clicks = litBindings(template, /@click=$/).filter((value) => typeof value === 'function');
   for (const click of clicks) (click as () => void)();

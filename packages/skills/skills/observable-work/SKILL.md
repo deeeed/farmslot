@@ -35,6 +35,15 @@ farmslot work init --title "Migrate the fixtures" --total 64
 farmslot work step <id> --if-seq 1 --done 1 --current "Billing fixtures"
 ```
 
+Say what a step did as you close it. People open the step to read it:
+
+```bash
+farmslot work step <id> --if-seq <seq> --step 1 --status done --next 2 \
+  --note "The cookie path is wrong" --evidence "curl shows two redirects" --file src/redirect.ts
+```
+
+Repeat `--evidence` (up to 8) and `--file` (up to 20). The start and finish times are stamped for you, and answered questions stay in the unit's log.
+
 To change the list itself, send all of it: `echo '{"steps":[{"id":"s1","title":"Reproduce it","status":"done"}]}' | farmslot work put <id> --if-seq <seq> --stdin`.
 
 A person or another agent answers with the `replyCommand` that `--ask` printed, like `farmslot work reply <id> --if-seq 3 keep`. Never answer your own question. The first reply wins. Until you close the question, every other write is refused.
@@ -56,6 +65,8 @@ farmslot work prove 3f2a…c9 --if-seq 5 --attach coverage/summary.json -- yarn 
 # The command passed; its evidence is sha256:1b66…
 farmslot work verify 3f2a…c9 --require-pass && echo "verified, passed"
 ```
+
+Add what the run stands for. `--check <name>` records the result under that name and keeps earlier checks of the same commit. `--break-paths 3/3` says how many deliberate breaks the checks caught, and `--review-verdict approved` what a review said. These are your reports: people see them apart from what the node verified. A new commit makes the proof stale, so prove again after you commit.
 
 `verify --store <dir> --run-result <file>` reads evidence and a run result from somewhere else, such as an external runner's (`outcomeSource: external-run-result`).
 

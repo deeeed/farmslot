@@ -209,7 +209,11 @@ function renderChatRow(
     ${cue
       ? html`<span class="dir-row-cue" data-testid="session-match-cue" title=${cue}>${cue}</span>`
       : nothing}
-    ${live ? renderObservableWork(session.observableWork) : nothing}
+    ${live
+      ? renderObservableWork(session.observableWork, {
+          facts: { prs: session.workLinks?.prs, journalBytes: session.journalBytes },
+        })
+      : nothing}
   </div>`;
 }
 

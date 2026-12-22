@@ -56,6 +56,7 @@ export function createEmptySessionAnalyticsAccumulator(): NativeSessionAnalytics
     totalTurns: 0,
     totalUserMessages: 0,
     totalAssistantMessages: 0,
+    totalToolCalls: 0,
     compactionCount: 0,
     compactionTokensReclaimed: 0,
     inputTokens: 0,
@@ -212,6 +213,15 @@ function foldUsageEvent(
   return settleRunningSubagents(applyTurnCompletedCounters(next, event), event, false);
 }
 
+/** An accumulator saved before calls were counted has no true total, so it keeps none. */
+function countToolCall(
+  base: NativeSessionAnalyticsAccumulator,
+  event: NativeSessionEvent,
+): NativeSessionAnalyticsAccumulator {
+  if (event.type !== 'tool.started' || base.totalToolCalls === undefined) return base;
+  return { ...base, totalToolCalls: base.totalToolCalls + 1 };
+}
+
 /** Fold one committed native session event into an accumulator without double-counting sequences. */
 export function foldNativeSessionAnalyticsEvent(
   accumulator: NativeSessionAnalyticsAccumulator | undefined,
@@ -266,7 +276,7 @@ export function foldNativeSessionAnalyticsEvent(
     return foldSubagentLifecycleEvent(base, event);
   }
   if (event.type === 'tool.started' || event.type === 'tool.completed') {
-    return foldSubagentToolEvent(base, event);
+    return foldSubagentToolEvent(countToolCall(base, event), event);
   }
   return { ...base, lastSequence: event.sequence };
 }

@@ -91,6 +91,15 @@ test('the workbench row carries the unit for its owner and never for another pri
   assert.deepEqual(project(live, 'alice').layers.observableWork, work);
   assert.equal(project(live, 'bob').layers.observableWork, undefined);
   assert.equal(project(live, 'bob').foreignRedacted, true);
+  const stale = { ...work, freshness: 'stale' as const, headSha: 'a1b2c3d4e5f6' };
+  assert.deepEqual(project(wire({ observableWork: stale }), 'alice').layers.observableWork, stale);
   const malformed = wire({ observableWork: { ...work, verifiedPass: 1 } });
   assert.equal('observableWork' in project(malformed, 'alice').layers, false);
+});
+
+test('the workbench row carries the size of the session log for its owner alone', () => {
+  const live = wire({ journalBytes: 60_000_000 });
+  assert.equal(project(live, 'alice').layers.passive.journalBytes, 60_000_000);
+  assert.equal(project(live, 'bob').layers.passive.journalBytes, undefined);
+  assert.equal('journalBytes' in project(row, 'alice').layers.passive, false);
 });

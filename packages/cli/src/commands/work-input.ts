@@ -2,12 +2,15 @@ import { fstatSync, readFileSync } from 'node:fs';
 
 import {
   isJsonObject,
+  isReviewVerdict,
   isWorkState,
   type JsonObject,
   type JsonValue,
   ObservableWorkError,
   parseStrictJsonObject,
+  REVIEW_VERDICTS,
   WORK_STATES,
+  type WorkProof,
 } from '@farmslot/agent-runtime/observable-work';
 
 // Turns `farmslot work` flags and JSON stdin into one change document for the runtime.
@@ -30,7 +33,16 @@ export interface WorkFieldOptions {
   checks?: string;
   proof?: string;
   proofFormat?: string;
+  breakPaths?: string;
+  reviewVerdict?: string;
   clear?: string[];
+}
+
+/** What backs up a step, beside the --note every write takes. */
+export interface DetailOptions {
+  note?: string;
+  evidence?: string[];
+  file?: string[];
 }
 
 /**
@@ -57,6 +69,26 @@ export function wholeNumber(value: string, flag: string): number {
       [flag]: '<n>',
     });
   return number;
+}
+
+/** What the owner says about its proof: the deliberate breaks tried and the review outcome. */
+export function proofReport(
+  options: Pick<WorkFieldOptions, 'breakPaths' | 'reviewVerdict'>,
+): Pick<WorkProof, 'breakPaths' | 'reviewVerdict'> {
+  const { breakPaths, reviewVerdict } = options;
+  const counts = breakPaths === undefined ? undefined : /^(\d{1,5})\/(\d{1,5})$/.exec(breakPaths);
+  if (counts === null)
+    throw usage('--break-paths must be caught/total, like 3/3', {
+      '--break-paths': '<caught>/<total>',
+    });
+  if (reviewVerdict !== undefined && !isReviewVerdict(reviewVerdict))
+    throw usage(`--review-verdict must be one of ${REVIEW_VERDICTS.join(', ')}`, {
+      '--review-verdict': '<verdict>',
+    });
+  return {
+    ...(counts ? { breakPaths: { caught: Number(counts[1]), total: Number(counts[2]) } } : {}),
+    ...(reviewVerdict === undefined ? {} : { reviewVerdict }),
+  };
 }
 
 function choices(entries: readonly string[], lacksAsk: FlagFix): JsonObject {
@@ -133,12 +165,31 @@ export function fieldsFromFlags(options: WorkFieldOptions, current: JsonObject =
     };
   else if (options.revision !== undefined || options.checks !== undefined)
     throw usage('--revision and --checks need --review <ref>', { '--review': '<ref>' });
+  const proof = proofFromFlags(options, current.proof);
+  if (proof) fields.proof = proof;
+  return fields;
+}
+
+/** A named proof, or the current one, with what the flags report about it. */
+function proofFromFlags(
+  options: WorkFieldOptions,
+  current: JsonValue | undefined,
+): JsonObject | undefined {
+  let named: JsonObject | undefined;
   if (options.proof !== undefined) {
     if (options.proofFormat === undefined)
       throw usage('--proof needs --proof-format <name>', { '--proof-format': '<name>' });
-    fields.proof = { format: options.proofFormat, digest: options.proof };
+    named = { format: options.proofFormat, digest: options.proof };
   }
-  return fields;
+  const report = proofReport(options);
+  if (!Object.keys(report).length) return named;
+  const proof = named ?? current;
+  if (!isJsonObject(proof))
+    throw usage('--break-paths and --review-verdict describe a proof; run prove first', {
+      '--break-paths': '',
+      '--review-verdict': '',
+    });
+  return { ...proof, ...report };
 }
 
 const hasFlags = ({ stdin: _stdin, ...fields }: WorkFieldOptions) =>

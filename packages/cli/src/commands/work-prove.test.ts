@@ -122,4 +122,27 @@ describe('farmslot work prove and wait', () => {
     const tampered = await work(['verify', id, '--require-pass']);
     assert.deepEqual([tampered.code, tampered.data.byteIntegrity], [1, 'mismatch']);
   });
+
+  it("runs the command with the caller's TSX settings, never this CLI's own", async (t) => {
+    const { home, git, work } = setup(t);
+    git(...AUTHOR, 'commit', '-q', '--allow-empty', '-m', 'first');
+    const prove = async (name: string, extraEnv: NodeJS.ProcessEnv) => {
+      const { id } = (await work(['init', '--title', name])).data.snapshot;
+      const seen = path.join(home, `${name}.json`);
+      const names = ['TSX_TSCONFIG_PATH', 'TSX_DISABLE_CACHE'];
+      const script = `require('fs').writeFileSync(${JSON.stringify(seen)}, JSON.stringify(${JSON.stringify(names)}.map((name) => process.env[name] ?? null)))`;
+      const { code } = await work(
+        ['prove', id, '--if-seq', '1', '--check', 'env', '--', process.execPath, '-e', script],
+        { extraEnv },
+      );
+      assert.equal(code, 0);
+      return JSON.parse(readFileSync(seen, 'utf8')) as unknown;
+    };
+    const [unset, own] = await Promise.all([
+      prove('unset', { TSX_TSCONFIG_PATH: undefined, TSX_DISABLE_CACHE: undefined }),
+      prove('own', { TSX_TSCONFIG_PATH: 'tests/tsconfig.json', TSX_DISABLE_CACHE: undefined }),
+    ]);
+    assert.deepEqual(unset, [null, null]);
+    assert.deepEqual(own, ['tests/tsconfig.json', null]);
+  });
 });

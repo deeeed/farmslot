@@ -141,6 +141,8 @@ export interface WorkbenchRecordLinks {
 export interface WorkbenchRecordLayers {
   passive: {
     failingChecks: number;
+    /** The live chat's log size. */
+    journalBytes?: number;
     diff?: { files: number; added: number; removed: number; observedAt: string };
   };
   task?: {

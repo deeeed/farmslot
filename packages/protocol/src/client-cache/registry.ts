@@ -39,6 +39,7 @@ import {
   triageParams,
 } from './d07-domains.js';
 import { canonicalResourceJson, type ResourceKey } from './keys.js';
+import { nativeTurnDiffParams, nativeWorkReadParams } from './native-detail-params.js';
 import { nativeHistoryParams, nativeObservationDependencies } from './native-history-query.js';
 import {
   nativeWorkspaceReadParams,
@@ -1289,6 +1290,8 @@ export const RESOURCE_QUERY_DEFINITIONS = {
         { family: 'capabilities' },
         { family: 'capability-claims' },
         { family: 'copilot', ownerId: 'gateway-copilot' },
+        // The detail shows each linked PR's CI, as the list does.
+        farmKey('pr-automation'),
       ];
     },
   },
@@ -1576,26 +1579,22 @@ export const RESOURCE_QUERY_DEFINITIONS = {
     normalizeParams: (params: unknown) => domainParams(params, []),
     dependencies: () => [],
   },
+  // The row's `revision` is part of the key, so a changed unit is another entry, read once.
+  [Methods.NATIVE_SESSION_WORK_READ]: {
+    persisted: false,
+    maxBytes: 3 * mb,
+    retention: { maxEntries: 20, maxBytes: 8 * mb },
+    live: false,
+    normalizeParams: nativeWorkReadParams,
+    dependencies: () => [],
+  },
   // One turn's diff of one file does not change; a pruned checkpoint reads NOT_FOUND.
   [Methods.NATIVE_SESSION_TURN_DIFF]: {
     persisted: true,
     maxBytes: 5 * mb,
     retention: { maxEntries: 50, maxBytes: 20 * mb },
     live: false,
-    normalizeParams: (params: unknown) => {
-      const { sequence, path, ...target } = domainParams(params, [
-        'sessionId',
-        'executionNodeId',
-        'worker',
-        'sequence',
-        'path',
-      ]);
-      if (!Number.isSafeInteger(sequence) || Number(sequence) < 0)
-        throw new Error('Invalid native turn sequence');
-      if (typeof path !== 'string' || !path) throw new Error('Native turn diff requires a path');
-      validateWorkspacePath(path);
-      return { ...nativeHistoryParams(target), sequence, path };
-    },
+    normalizeParams: nativeTurnDiffParams,
     dependencies: () => [],
   },
 } satisfies Record<string, ResourceQueryDefinition>;

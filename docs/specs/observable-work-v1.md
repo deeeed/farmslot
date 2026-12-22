@@ -2,6 +2,7 @@
 
 - **Status:** Final draft for implementation, 2026-12-20. Vendor-neutral.
 - **Revision note:** this replaces the earlier draft of the same name. It folds in five fixes from an independent review (`observable-work-spec-astra.md`): vendor-neutral identity, one serialization point, decisions without an inbox, three-part proof verification, and single-authority reconciliation.
+- **v1.2 (2026-12-22):** steps, questions and proofs can carry detail (§2.2.2, §4.1, §6.1). Every new field is optional and `v` stays `1`.
 - **One line:** one small JSON file per attempt at some work. Any producer can write it offline, any reader can render it without knowing who wrote it, and a writer that loses a race never destroys someone else's answer.
 
 Normative text uses MUST, MUST NOT, SHOULD and MAY. Sections marked _non-normative_ are examples or adapter guidance, and a conforming implementation can ignore them.
@@ -44,6 +45,7 @@ All optional fields are neutral. None names a vendor, a product, a hosting servi
 | `change`       | `{ added, removed, files }` integers                                                              | Size of the working change, if the producer tracks one.                                                                                                                                                                                 |
 | `review`       | `{ ref, revision, checks }` with `checks` one of `pending` \| `passing` \| `failing` \| `unknown` | A pointer to an external review request (`ref` is an opaque string, like a URL or `repo#123`) and the revision it reviews. `checks` is the producer's last observation and MAY be stale. Readers SHOULD refresh it from its own source. |
 | `cost`         | `{ usd, basis }` with `basis` one of `metered` \| `estimate`                                      | Spend the producer attributes to this attempt alone, excluding children. Unknown spend means the field is absent. Absent spend is never zero, and readers MUST NOT sum it into a total as zero.                                         |
+| `asks`         | 1 to 12 of `{ id, status, prompt, options, chosen?, at }`                                         | The unit's questions, kept after they close (§4.1). Added in v1.2.                                                                                                                                                                      |
 | `ask` / `last` | §4                                                                                                | An open question and the record of the last closed one.                                                                                                                                                                                 |
 | `proof`        | §6                                                                                                | A pointer to immutable evidence.                                                                                                                                                                                                        |
 | `ext`          | object, ≤ 8 keys                                                                                  | Extensions (§2.5).                                                                                                                                                                                                                      |
@@ -60,6 +62,15 @@ All optional fields are neutral. None names a vendor, a product, a hosting servi
 - Only the owner writes `steps`, like every other field. An observer MUST NOT infer a step's status (§7).
 
 `v` stays `1`. A reader older than v1.1 treats a snapshot with `steps` as unsupported (§2.3), so upgrade readers before writers use it.
+
+#### 2.2.2 Step detail (v1.2)
+
+A step MAY also say what happened in it. A reader without a detail view ignores these.
+
+- `note` (≤ 512) says it in the owner's words. `evidence` holds 1 to 8 short results or links (≤ 200 each). `files` holds 1 to 20 repository-relative paths (≤ 200 each).
+- `startedAt` and `finishedAt` are ISO 8601 UTC times. The writer stamps them when the status changes, so they say when a step was **reported**, not how long a process ran.
+
+A reader older than v1.2 treats a snapshot with any v1.2 field as unsupported (§2.3), so upgrade readers first.
 
 No prompts or prompt hashes by default. A producer that wants a prompt visible puts a scrubbed excerpt in an extension the user opted into.
 
@@ -120,7 +131,12 @@ No prompts or prompt hashes by default. A producer that wants a prompt visible p
         "properties": {
           "id": { "$ref": "#/definitions/key" },
           "title": { "type": "string", "minLength": 1, "maxLength": 120 },
-          "status": { "enum": ["pending", "in_progress", "done", "skipped", "failed"] }
+          "status": { "enum": ["pending", "in_progress", "done", "skipped", "failed"] },
+          "note": { "type": "string", "minLength": 1, "maxLength": 512 },
+          "startedAt": { "type": "string", "format": "date-time" },
+          "finishedAt": { "type": "string", "format": "date-time" },
+          "evidence": { "allOf": [{ "$ref": "#/definitions/lines" }, { "maxItems": 8 }] },
+          "files": { "allOf": [{ "$ref": "#/definitions/lines" }, { "maxItems": 20 }] }
         }
       }
     },
@@ -170,6 +186,30 @@ No prompts or prompt hashes by default. A producer that wants a prompt visible p
         "reply": { "$ref": "#/definitions/key" }
       }
     },
+    "asks": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 12,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "status", "prompt", "options", "at"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^q[1-9][0-9]{0,15}$" },
+          "status": { "enum": ["open", "resolved"] },
+          "prompt": { "type": "string", "minLength": 1, "maxLength": 512 },
+          "options": {
+            "type": "object",
+            "minProperties": 2,
+            "maxProperties": 12,
+            "propertyNames": { "$ref": "#/definitions/key" },
+            "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 120 }
+          },
+          "chosen": { "$ref": "#/definitions/key" },
+          "at": { "type": "string", "format": "date-time" }
+        }
+      }
+    },
     "last": {
       "type": "object",
       "additionalProperties": false,
@@ -185,7 +225,33 @@ No prompts or prompt hashes by default. A producer that wants a prompt visible p
       "required": ["format", "digest"],
       "properties": {
         "format": { "$ref": "#/definitions/name" },
-        "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }
+        "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+        "headSha": { "type": "string", "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$" },
+        "checks": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "status"],
+            "properties": {
+              "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+              "status": { "enum": ["pass", "fail", "warn", "pending"] },
+              "detail": { "type": "string", "minLength": 1, "maxLength": 200 }
+            }
+          }
+        },
+        "breakPaths": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["caught", "total"],
+          "properties": {
+            "caught": { "type": "integer", "minimum": 0, "maximum": 10000 },
+            "total": { "type": "integer", "minimum": 1, "maximum": 10000 }
+          }
+        },
+        "reviewVerdict": { "enum": ["approved", "changes_requested", "commented"] }
       }
     },
     "ext": {
@@ -205,6 +271,11 @@ No prompts or prompt hashes by default. A producer that wants a prompt visible p
     "ms": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
     "count": { "type": "integer", "minimum": 0, "maximum": 100000000 },
     "key": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}$" },
+    "lines": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1, "maxLength": 200 }
+    },
     "name": {
       "type": "string",
       "maxLength": 96,
@@ -214,7 +285,7 @@ No prompts or prompt hashes by default. A producer that wants a prompt visible p
 }
 ```
 
-The schema can't express two rules of §2.2.1: distinct step ids, and a `plan` that matches its `steps`.
+The schema can't express a few rules: distinct step ids and a `plan` that matches its `steps` (§2.2.1), an open entry in `asks` only beside `ask` and a `chosen` that is one of its `options` (§4.1), and `breakPaths` that catch no more than their total (§6.1).
 
 `cost.usd` is the only non-integer number the format allows. Readers SHOULD compare it in cents.
 
@@ -270,6 +341,15 @@ A responder calls a constrained operation of the **owner's writer**, under the s
 - After a lost acknowledgement, the responder reads the unit: a pending `reply` with its key, or `last.accepted` equal to its key, confirms the choice (not who sent it). Anything else means the choice lost. The responder never replays against a newer question.
 - This guarantees one recorded outcome per question. It does not guarantee exactly-once delivery to the outside world. Consumers key side effects by `(source, id, q)`.
 
+### 4.1 The question log (v1.2)
+
+`last` keeps only the most recent answer. `asks` keeps the questions of the unit, oldest first, so a reader can show what was decided.
+
+- The writer keeps it, as a by-product of the commits above. A caller can't set it: an edit that names `asks` is refused.
+- An entry has the `id` `q<seq>` of the revision that asked, `status` (`open` or `resolved`), the `prompt`, the `options`, and `at`, an ISO 8601 UTC time. `chosen` is the accepted key. A resolved entry without it was rejected or withdrawn.
+- At most one entry is `open`, and only while `ask` is there.
+- It holds the last 12. The oldest go first, also when the snapshot would outgrow §2.3.
+
 ## 5. Composition
 
 Each child is an ordinary attempt with its own writer, `seq` and optional `parent`. Any number of children can point at one parent. There is no child list, shared counter or row number on disk. Readers resolve `parent` by `id` within the same root, or across roots they joined explicitly, and only when the match is unambiguous. Readers MUST NOT follow a path supplied by a record. Self-links are rejected, cycles are suppressed with a visited set, and display traversal stops at 64 hops. Parent completion, ownership, cost and cancellation are never inferred from an edge.
@@ -292,6 +372,14 @@ Rules for readers:
 - Per-criterion verdicts inside the manifest are detail, not the gate. A run can prove every criterion and then fail a later step.
 - A positive "verified, passed" badge requires all three checks: `verified`, `match` and `passed`. Any other combination shows the weakest result in words ("bytes verified · outcome unverified", "target moved", "run failed").
 - Cache results by digest plus verifier policy, never by work `id`.
+
+### 6.1 What the owner says about a proof (v1.2)
+
+`proof` MAY carry `headSha` (the full commit proved), `checks` (1 to 20 of `{ name, status, detail? }`, with `status` one of `pass`, `fail`, `warn`, `pending`), `breakPaths` (`{ caught, total }`: deliberate breaks tried, and how many were caught) and `reviewVerdict` (`approved`, `changes_requested` or `commented`).
+
+- These are **reports by the owner**. No verifier establishes them. A reader shows them apart from the three checks above and MUST NOT turn them into a verified badge.
+- `headSha` lets a reader notice that HEAD moved without opening the evidence. A proof whose commit is not the reader's own HEAD is **stale**, whatever it once established.
+- A new `proof` on another commit starts with no checks from the one before.
 
 ## 7. Boundary with process telemetry
 

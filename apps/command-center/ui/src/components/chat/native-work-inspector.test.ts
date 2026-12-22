@@ -1,0 +1,210 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { nothing } from 'lit';
+
+import {
+  emptyNativeSessionWorkLinks,
+  type NativeSessionInfo,
+  type NativeSessionObservableWork,
+  type NativeSessionWorkDetail,
+  type WorkbenchEntityDetail,
+} from '@farmslot/protocol';
+
+import '../../testing/page-globals.js';
+
+import { litButtonClick, litText } from '../../testing/lit-text.js';
+import { ObservableWorkStrip } from '../shared/observable-work-strip.js';
+
+import { NativeWorkBar } from './native-work-bar.js';
+import { NativeWorkInspector } from './native-work-inspector.js';
+import {
+  renderGitTab,
+  renderHealthTab,
+  renderProofsTab,
+  renderStepsTab,
+  type WorkInspectorData,
+} from './native-work-inspector-tabs.js';
+
+const HEAD = 'a1b2c3d4e5f6';
+const LOG = { name: 'run.log', sha256: 'd'.repeat(64), bytes: 2048 };
+const work: NativeSessionObservableWork = {
+  id: 'c'.repeat(32),
+  title: 'Ship it',
+  state: 'running',
+  done: 1,
+  total: 2,
+  currentStep: 'Test',
+  steps: [
+    { id: 'a', title: 'Plan', status: 'done' },
+    { id: 'b', title: 'Test', status: 'in_progress' },
+  ],
+  verifiedPass: true,
+  freshness: 'verified',
+  headSha: HEAD,
+  updatedAt: 1,
+};
+const session: NativeSessionInfo = {
+  id: '11111111-1111-4111-8111-111111111111',
+  generation: 'gen-1',
+  hostPid: 1,
+  runner: 'claude',
+  nativeSessionId: 'conversation',
+  ownerPrincipalId: 'owner',
+  executionNodeId: 'node-a',
+  accountContextId: 'ambient',
+  cwd: '/dev/app',
+  executable: 'claude',
+  version: '1',
+  mode: 'default',
+  accountMode: 'native',
+  state: 'running',
+  capabilities: {
+    modes: ['default'],
+    streaming: true,
+    tools: true,
+    approvals: true,
+    questions: true,
+    interrupt: true,
+    resume: true,
+  },
+};
+const detail: NativeSessionWorkDetail = {
+  summary: work,
+  steps: [
+    { id: 'a', title: 'Plan', status: 'done', note: 'Agreed on it', files: ['src/plan.ts'] },
+    { id: 'b', title: 'Test', status: 'in_progress' },
+  ],
+  asks: [
+    {
+      id: 'q3',
+      status: 'resolved',
+      prompt: 'Keep rows?',
+      options: [{ key: 'yes', label: 'Yes, keep' }],
+      chosen: 'yes',
+      at: '2026-01-01T00:00:00.000Z',
+    },
+  ],
+  proof: {
+    digest: 'e'.repeat(64),
+    headSha: HEAD,
+    byteIntegrity: 'verified',
+    targetMatch: 'match',
+    executionOutcome: 'passed',
+    reasons: [],
+    run: {
+      command: 'yarn test',
+      exitCode: 0,
+      headSha: HEAD,
+      dirty: false,
+      log: LOG,
+      attachments: [],
+    },
+    checks: [{ name: 'Lint', status: 'pass' }],
+    breakPaths: { caught: 3, total: 3 },
+    reviewVerdict: 'approved',
+  },
+  git: {
+    branch: 'feat/x',
+    headSha: HEAD,
+    base: 'origin/main',
+    ahead: 2,
+    diffstat: { added: 30, deleted: 10, files: 4 },
+    dirtyFiles: [{ path: 'src/a.ts', status: 'M' }],
+    dirtyCount: 3,
+    signature: { kind: 'ssh', status: 'valid' },
+  },
+};
+const data: WorkInspectorData = { session, work, detail, now: 2 };
+const flat = (value: unknown) => litText(value).replace(/\s+/g, ' ');
+
+test('a step opens in place to its note and files, and one with nothing more stays shut', () => {
+  const toggled: string[] = [];
+  const closed = renderStepsTab(data, new Set(), (id) => toggled.push(id));
+  assert.match(flat(closed), /Plan.*Test/);
+  assert.doesNotMatch(flat(closed), /Agreed on it|src\/plan\.ts/);
+  const open = flat(renderStepsTab(data, new Set(['a', 'b']), () => {}));
+  assert.match(open, /Agreed on it.*src\/plan\.ts/);
+  assert.equal(open.match(/work-step-detail/g)?.length, 1);
+});
+
+test('proofs keep the node checks apart from the report, and open one piece of evidence', () => {
+  const opened: string[] = [];
+  const preview = { toggle: (sha: string) => void opened.push(sha) };
+  const tab = renderProofsTab(data, preview);
+  assert.match(flat(tab), /work-node-checks.*work-reported-checks.*Lint.*yarn test.*run\.log/);
+  assert.doesNotMatch(flat(tab), /work-artifact-preview/);
+  litButtonClick(tab, 'work-artifact-open')?.();
+  assert.deepEqual(opened, [LOG.sha256]);
+  const artifact = { ...LOG, kind: 'text' as const, text: 'all green', truncated: true };
+  assert.match(
+    flat(renderProofsTab(data, { ...preview, open: LOG.sha256, artifact })),
+    /all green.*Cut to 64 KB/,
+  );
+  assert.match(
+    flat(renderProofsTab(data, { ...preview, open: LOG.sha256, error: 'gone' })),
+    /gone/,
+  );
+  assert.match(
+    flat(renderProofsTab({ ...data, detail: { ...detail, proof: undefined } }, preview)),
+    /work-no-proof/,
+  );
+});
+
+test('git shows the branch, what is dirty beyond the list, and CI only for a monitored PR', () => {
+  const pr = (number: number) => ({
+    host: 'github.com',
+    repo: 'acme/app',
+    number,
+    url: `https://github.com/acme/app/pull/${number}`,
+  });
+  const attached = { source: 'manual' as const, attachedAt: '2026-01-01T00:00:00.000Z' };
+  const links: WorkbenchEntityDetail = {
+    workLinks: {
+      ...emptyNativeSessionWorkLinks(),
+      prs: [
+        { ...pr(7), ...attached },
+        { ...pr(8), ...attached },
+      ],
+    },
+    leases: [],
+    executions: [],
+    children: [],
+    prs: [{ ...pr(7), ci: 'pass' }, pr(8)],
+  };
+  const text = flat(renderGitTab({ ...data, links }));
+  assert.match(text, /feat\/x @ a1b2c3d.*\+30.*−10.*src\/a\.ts.*modified.*and 2 more/);
+  assert.match(text, /acme\/app#7.*data-ci=pass.*acme\/app#8.*CI not monitored/);
+});
+
+test('health offers Roll over only for a large log that may be rolled over', () => {
+  const large = { ...session, journalBytes: 60 * 1024 * 1024 };
+  let rolled = 0;
+  const roll = () => void rolled++;
+  const tab = renderHealthTab({ ...data, session: large }, roll);
+  assert.match(flat(tab), /Keep rows\?.*Yes, keep/);
+  litButtonClick(tab, 'work-roll-over')?.();
+  assert.equal(rolled, 1);
+  for (const none of [
+    renderHealthTab({ ...data, session: large }, undefined),
+    renderHealthTab({ ...data, session: { ...session, journalBytes: 1024 } }, roll),
+  ])
+    assert.doesNotMatch(flat(none), /work-roll-over/);
+});
+
+test('a chat without a unit gets no bar and no drawer', () => {
+  assert.equal(new NativeWorkBar().render(), nothing);
+  assert.equal(new NativeWorkInspector().render(), nothing);
+});
+
+test('a row flags a stale proof and a large log, each only when it is so', () => {
+  const strip = new ObservableWorkStrip();
+  strip.work = { ...work, verifiedPass: false, freshness: 'stale' };
+  strip.facts = { journalBytes: 60 * 1024 * 1024 };
+  assert.match(flat(strip.render()), /work-stale.*work-journal/);
+  assert.doesNotMatch(flat(strip.render()), /work-verified/);
+  strip.work = work;
+  strip.facts = { journalBytes: 1024 };
+  assert.match(flat(strip.render()), /work-verified/);
+  assert.doesNotMatch(flat(strip.render()), /work-stale|work-journal/);
+});

@@ -17,13 +17,13 @@ import type {
 import './native-linked-work-bar.js';
 import './native-session-cockpit-chips.js';
 import './native-read-status-view.js';
+import './native-work-bar.js';
 import './native-session-liveness-ui.js';
 import '../shared/workspace-pin.js';
 
 import { shortcutHint } from '../../utils/keyboard-shortcuts-live.js';
 import { defaultNativeSessionPinLabel } from '../../utils/pinned-slots.js';
 import type { UiToolbarControls } from '../../utils/ui-preferences-storage.js';
-import { renderObservableWorkChecklist } from '../shared/observable-work-checklist.js';
 import { renderRunnerModelBadge } from '../shared/runner-model-badge-render.js';
 
 import type { NativeDisplayMode } from './native-display-mode.js';
@@ -39,6 +39,7 @@ import {
   renderNativeSessionSwitcher,
 } from './native-session-switcher.js';
 import { renderSubagentsPill } from './native-subagents-ui.js';
+import type { WorkInspectorSource } from './native-work-bar.js';
 import type { NativeWorkerViewTarget } from './native-worker-target.js';
 
 export interface NativeSessionCopilotTarget {
@@ -158,6 +159,8 @@ interface NativeSessionHeaderContext {
   hostUpdatePending?: boolean;
   /** The live list row's unit; a history read carries an older one or none. */
   observableWork?: NativeSessionObservableWork;
+  /** The rest of what the Work Inspector needs, for a session with a unit. */
+  workInspector?: WorkInspectorSource;
   /** Why the session's node needs a redeploy or host refresh (`sessionNodeDrift`). */
   nodeDrift?: string;
   omissionNotice?: string;
@@ -477,7 +480,15 @@ export function renderNativeSessionHeader(ctx: NativeSessionHeaderContext) {
           .session=${session}
         ></native-linked-work-bar>`
       : nothing}
-    ${session && !ctx.worker ? renderObservableWorkChecklist(ctx.observableWork) : nothing}
+    ${session && !ctx.worker && ctx.observableWork
+      ? html`<native-work-bar
+          data-testid="native-work-bar"
+          .work=${ctx.observableWork}
+          .source=${ctx.workInspector ?? { session }}
+          .analytics=${ctx.sessionAnalytics}
+          .activeToolName=${ctx.livenessSummary?.activeToolName}
+        ></native-work-bar>`
+      : nothing}
     <native-read-status .context=${status}></native-read-status>
     ${renderHostUpdatePendingNotice(ctx.hostUpdatePending)}
   `;

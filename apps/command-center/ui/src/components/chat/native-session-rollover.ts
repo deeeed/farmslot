@@ -105,6 +105,14 @@ function offersRollover(host: SessionRolloverHost, session: NativeSessionInfo): 
   );
 }
 
+/** Opens the rollover panel, or undefined for a session that cannot roll over from this view. */
+export function sessionRolloverAction(
+  host: SessionRolloverHost,
+  session: NativeSessionInfo,
+): (() => void) | undefined {
+  return offersRollover(host, session) ? () => openSessionRollover(host, session) : undefined;
+}
+
 export function openSessionRollover(host: SessionRolloverHost, session: NativeSessionInfo): void {
   openPanels.set(host, keyOf(host, session));
   host.requestUpdate();

@@ -230,6 +230,7 @@ export const AUTHORIZATION_METHOD_CLASSIFICATION = {
   'native.session.watch.cancel': { classification: 'native-owner' },
   'native.session.watch.create': { classification: 'native-owner' },
   'native.session.watch.list': { classification: 'native-owner' },
+  'native.session.work.read': { classification: 'native-owner' },
   'native.session.workspace.changes': { classification: 'native-owner' },
   'native.session.workspace.diff': { classification: 'native-owner' },
   'native.session.workspace.list': { classification: 'native-owner' },

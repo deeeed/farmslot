@@ -8,6 +8,8 @@ import {
 } from '@farmslot/protocol';
 import { buildContextFillMetrics } from '@farmslot/protocol/client-cache';
 
+import '../../testing/page-globals.js';
+
 import { litBinding, litBindings, litText } from '../../testing/lit-text.js';
 import { APPLE_PLATFORM } from '../../utils/keyboard-chord.js';
 

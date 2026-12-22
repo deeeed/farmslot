@@ -171,7 +171,11 @@ function renderRow(
           )
         : nothing}
     </div>
-    ${record.foreignRedacted ? nothing : renderObservableWork(record.layers.observableWork)}
+    ${record.foreignRedacted
+      ? nothing
+      : renderObservableWork(record.layers.observableWork, {
+          facts: { journalBytes: record.layers.passive.journalBytes },
+        })}
   </button>`;
 }
 

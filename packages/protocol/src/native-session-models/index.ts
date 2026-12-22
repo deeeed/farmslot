@@ -13,3 +13,4 @@ export * from './session-origin.js';
 export * from './session-rollover.js';
 export * from './slash-commands.js';
 export * from './streaming.js';
+export * from './work-inspector.js';

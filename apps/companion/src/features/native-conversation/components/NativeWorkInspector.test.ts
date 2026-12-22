@@ -1,0 +1,331 @@
+import assert from 'node:assert/strict';
+import test, { mock, type TestContext } from 'node:test';
+
+import React, { act, type ReactNode } from 'react';
+import { createRoot } from 'react-dom/client';
+
+import {
+  Methods,
+  type NativeSessionInfo,
+  type NativeSessionObservableWork,
+  type NativeSessionWorkDetail,
+} from '@farmslot/protocol';
+
+import { bottomSheetStub } from '../../../components/bottom-sheet.fixtures';
+import { installMinimalDom } from '../../../components/minimal-dom.fixtures';
+import { nativeLaunchRequest } from '../../../lib/native-profile';
+
+interface PrimitiveProps {
+  children?: ReactNode;
+  testID?: string;
+  onPress?: () => void;
+  onChangeText?: (text: string) => void;
+  onValueChange?: (value: boolean) => void;
+}
+
+// Platform stub: react-native primitives render as plain elements so the markup can be read.
+const primitive = (tag: string) => (props: PrimitiveProps) =>
+  React.createElement(tag, { 'data-testid': props.testID }, props.children);
+// The latest props of each named control, so a test can act on it as a person would.
+const controls = new Map<string | undefined, PrimitiveProps>();
+const control = (tag: string) => (props: PrimitiveProps) => {
+  controls.set(props.testID, props);
+  return primitive(tag)(props);
+};
+let dismissed: (() => void) | undefined;
+const press = (testID: string) => act(() => controls.get(testID)?.onPress?.());
+mock.module('react-native', {
+  namedExports: {
+    Image: primitive('i'),
+    Linking: { openURL: async () => undefined },
+    Pressable: control('button'),
+    ScrollView: primitive('div'),
+    StyleSheet: { create: (styles: unknown) => styles },
+    Switch: control('i'),
+    Text: primitive('span'),
+    TextInput: control('i'),
+    View: primitive('div'),
+  },
+});
+mock.module('../../../components/BottomSheet', {
+  namedExports: bottomSheetStub(primitive('section'), (props) => {
+    dismissed = props.onDismiss;
+  }),
+});
+// The view state and the shared reads, held by the test instead of a route and a gateway.
+mock.module('../../../components/view-state', {
+  namedExports: { useViewChoice: () => React.useState<string>('closed') },
+});
+const reads = new Map<string, { data?: unknown; error?: Error }>();
+mock.module('../../../hooks/useResourceQuery', {
+  namedExports: {
+    useResourceQuery: (query?: { method: string }) => (query && reads.get(query.method)) ?? {},
+  },
+});
+mock.module('../../../lib/use-workspace-render-access', {
+  namedExports: { useWorkspaceRenderAccess: () => 'farm' },
+});
+mock.module('../../../components/ui/SegmentedControl', {
+  namedExports: {
+    SegmentedControl: (props: {
+      options: { value: string; label: string; testID: string }[];
+      onChange: (value: string) => void;
+    }) =>
+      props.options.map(({ value, label, testID }) =>
+        React.createElement(
+          control('button'),
+          { key: value, testID, onPress: () => props.onChange(value) },
+          label,
+        ),
+      ),
+  },
+});
+
+mock.module('../../review-dispatch/ReviewDispatchPicker', {
+  namedExports: { ReviewDispatchPicker: primitive('i') },
+});
+mock.module('./NativeProfilePicker', { namedExports: { NativeProfilePicker: primitive('i') } });
+
+const work: NativeSessionObservableWork = {
+  id: 'f'.repeat(32),
+  title: 'Lane task',
+  state: 'running',
+  done: 1,
+  total: 2,
+  currentStep: 'Write tests',
+  verifiedPass: false,
+  updatedAt: 1_797_900_000_000,
+};
+const steps: NonNullable<NativeSessionObservableWork['steps']> = [
+  { id: 'a', title: 'Plan', status: 'done' },
+  { id: 'b', title: 'Write tests', status: 'in_progress' },
+];
+
+const session: NativeSessionInfo = {
+  id: 'session-1',
+  generation: 'gen-1',
+  hostPid: 1,
+  runner: 'claude',
+  nativeSessionId: 'ns-1',
+  ownerPrincipalId: 'owner-1',
+  executionNodeId: 'local',
+  accountContextId: 'ambient',
+  cwd: '/dev/app',
+  executable: 'claude',
+  version: '1',
+  mode: 'default',
+  accountMode: 'native',
+  state: 'running',
+  journalBytes: 60 * 1024 * 1024,
+  capabilities: {
+    modes: ['default'],
+    streaming: true,
+    tools: true,
+    approvals: true,
+    questions: true,
+    interrupt: true,
+    resume: true,
+  },
+};
+const LOG = { name: 'run.log', sha256: 'd'.repeat(64), bytes: 2048 };
+const HEAD = 'a1b2c3d4e5f6';
+const detail: NativeSessionWorkDetail = {
+  summary: { ...work, steps },
+  steps: [{ ...steps[0]!, note: 'Agreed on it', files: ['src/plan.ts'] }, steps[1]!],
+  asks: [
+    {
+      id: 'q2',
+      status: 'resolved',
+      prompt: 'Keep rows?',
+      options: [{ key: 'yes', label: 'Yes, keep' }],
+      chosen: 'yes',
+      at: '2026-01-01T00:00:00.000Z',
+    },
+  ],
+  proof: {
+    digest: 'e'.repeat(64),
+    byteIntegrity: 'verified',
+    targetMatch: 'match',
+    executionOutcome: 'passed',
+    reasons: [],
+    run: {
+      command: 'yarn test',
+      exitCode: 0,
+      headSha: HEAD,
+      dirty: false,
+      log: LOG,
+      attachments: [],
+    },
+    breakPaths: { caught: 3, total: 3 },
+  },
+  git: {
+    branch: 'feat/x',
+    headSha: HEAD,
+    dirtyFiles: [{ path: 'src/a.ts', status: 'M' }],
+    dirtyCount: 3,
+    signature: { kind: 'ssh', status: 'valid' },
+  },
+};
+
+function mountDom(t: TestContext) {
+  const dom = installMinimalDom();
+  const root = createRoot(dom.container);
+  t.after(() => {
+    act(() => root.unmount());
+    dom.restore();
+  });
+  return { root, text: () => dom.container.textContent ?? '' };
+}
+
+test('the active step opens the sheet, which follows the unit and its tab', async (t) => {
+  const { NativeWorkInspectorButton } = await import('./NativeWorkInspectorButton');
+  await import('./NativeWorkInspectorSheet');
+  reads.clear();
+  reads.set(Methods.NATIVE_SESSION_WORK_READ, { data: { work: detail } });
+  const { root, text } = mountDom(t);
+  let rolled = 0;
+  const onRollOver = () => void rolled++;
+  const show = (value: NativeSessionObservableWork) =>
+    act(async () =>
+      root.render(
+        React.createElement(NativeWorkInspectorButton, { session, work: value, onRollOver }),
+      ),
+    );
+  await show({ ...work, steps });
+  assert.match(text(), /1\/2.*Write tests.*Running/);
+  assert.doesNotMatch(text(), /feat\/x/);
+  await act(async () => press('companion-work-inspector-toggle'));
+  assert.match(text(), /local · feat\/x.*✓PlanDone · 1 file.*●Write testsIn progress/);
+  press('companion-work-step-a');
+  assert.match(text(), /Agreed on it.*src\/plan\.ts/);
+
+  press('companion-work-tab-proofs');
+  assert.match(text(), /Checked by this node.*Reported by the agent.*3\/3 caught.*yarn test/);
+  const artifact = { ...LOG, kind: 'text', text: 'all green', truncated: false };
+  reads.set(Methods.NATIVE_SESSION_WORK_READ, { data: { work: detail, artifact } });
+  press('companion-work-artifact-run.log');
+  assert.match(text(), /all green/);
+
+  press('companion-work-tab-git');
+  assert.match(text(), /feat\/x @ a1b2c3d.*SSH signed · valid.*src\/a\.tsmodified.*and 2 more/);
+
+  press('companion-work-tab-health');
+  assert.match(text(), /60\.0 MB of 50 MB.*Keep rows\?.*Chose: Yes, keep/);
+  press('companion-work-roll-over');
+  assert.equal(rolled, 0, 'the other sheet waits until this one has left');
+  act(() => dismissed?.());
+  assert.equal(rolled, 1);
+  act(() => dismissed?.());
+  assert.equal(rolled, 1, 'a plain close rolls nothing over');
+});
+
+test('an open question is pinned, and an older node still shows the steps', async (t) => {
+  const { NativeWorkInspectorButton } = await import('./NativeWorkInspectorButton');
+  reads.clear();
+  reads.set(Methods.NATIVE_SESSION_WORK_READ, {
+    error: new Error('Unknown native session method'),
+  });
+  const { root, text } = mountDom(t);
+  const asking = { ...work, state: 'blocked' as const, steps, ask: { text: 'Keep rows?' } };
+  await act(async () =>
+    root.render(React.createElement(NativeWorkInspectorButton, { session, work: asking })),
+  );
+  await act(async () => press('companion-work-inspector-toggle'));
+  assert.match(text(), /Needs decisionKeep rows\?.*runs an older Farmslot.*PlanDone/);
+});
+
+test('New Chat asks for Observable Work only when it is switched on', () => {
+  const context = { cwd: '/dev/app' };
+  const launch = {
+    runner: 'codex' as const,
+    mode: 'default' as const,
+    effort: null,
+    profile: undefined,
+  };
+  assert.equal(
+    nativeLaunchRequest(context, { ...launch, observableWork: true }).observableWork,
+    true,
+  );
+  assert.deepEqual(nativeLaunchRequest(context, { ...launch, observableWork: false }), {
+    executionNodeId: 'local',
+    cwd: '/dev/app',
+    runner: 'codex',
+    mode: 'default',
+  });
+});
+
+test('the New Chat switch reaches the start request', async (t) => {
+  const { NativeSessionLauncher } = await import('./NativeSessionLauncher');
+  const dom = installMinimalDom();
+  const root = createRoot(dom.container);
+  t.after(() => {
+    act(() => root.unmount());
+    dom.restore();
+  });
+  const created: unknown[][] = [];
+  const nothing = () => undefined;
+  act(() =>
+    root.render(
+      React.createElement(NativeSessionLauncher, {
+        creationViewModel: {
+          catalog: undefined,
+          choices: [],
+          contextKey: '',
+          customCwd: '',
+          custom: false,
+          executionPicker: undefined,
+          contextIndex: -1,
+          contextUnavailable: false,
+          runner: 'codex',
+          model: '',
+          mode: 'default',
+          loading: false,
+          profiles: {
+            visible: false,
+            profiles: [],
+            selected: undefined,
+            status: undefined,
+            readIssue: undefined,
+            error: '',
+            reason: undefined,
+            loading: false,
+            ready: true,
+          },
+          creating: false,
+          controlsDisabled: false,
+          catalogError: '',
+          error: '',
+          canCreate: true,
+        },
+        creationActions: {
+          create: async (...args) => {
+            created.push(args);
+            return undefined;
+          },
+          profiles: { choose: nothing, refresh: nothing, validate: async () => undefined },
+          selectChoice: nothing,
+          selectCustomCwd: nothing,
+          selectEffort: nothing,
+          selectContext: nothing,
+          selectRunner: nothing,
+          selectModel: nothing,
+          selectMode: nothing,
+          refresh: nothing,
+        },
+        sessions: [],
+        unavailable: [],
+        ready: false,
+        copilotIdentityPending: false,
+        onSelect: nothing,
+      }),
+    ),
+  );
+  act(() => controls.get('companion-native-prompt')?.onChangeText?.('hi'));
+  press('companion-native-create');
+  act(() => controls.get('companion-native-observable-work')?.onValueChange?.(true));
+  press('companion-native-create');
+  assert.deepEqual(created, [
+    ['hi', false],
+    ['hi', true],
+  ]);
+});

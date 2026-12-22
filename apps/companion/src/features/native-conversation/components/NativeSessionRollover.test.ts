@@ -10,6 +10,8 @@ import type { NativeSessionInfo } from '@farmslot/protocol';
 import { bottomSheetStub } from '../../../components/bottom-sheet.fixtures';
 import { installMinimalDom } from '../../../components/minimal-dom.fixtures';
 
+import type { NativeSessionRolloverProps } from './NativeSessionRollover';
+
 interface PrimitiveProps {
   children?: ReactNode;
   testID?: string;
@@ -130,13 +132,18 @@ function makeSession(id: string, overrides: Partial<NativeSessionInfo> = {}): Na
 async function mount(session: NativeSessionInfo, offered = true, listed = true) {
   calls.length = 0;
   const opened: string[] = [];
-  const { NativeSessionRollover } = await import('./NativeSessionRollover');
+  const { NativeSessionRollover, useRolloverPanel } = await import('./NativeSessionRollover');
+  const Rollover = (props: Omit<NativeSessionRolloverProps, 'panel'>) =>
+    React.createElement(NativeSessionRollover, {
+      ...props,
+      panel: useRolloverPanel(props.session, props.onRolledOver),
+    });
   const { container, restore } = installMinimalDom();
   const root = createRoot(container);
   const render = (next: NativeSessionInfo, bannerHidden = false) =>
     act(async () =>
       root.render(
-        React.createElement(NativeSessionRollover, {
+        React.createElement(Rollover, {
           session: next,
           sessions: listed ? [next] : [],
           contextFill: null,

@@ -10,6 +10,8 @@ import {
 import { nativeTimeline } from '@farmslot/protocol/client-cache';
 import { applyQueuedCardReplies } from '@farmslot/protocol/native-session-models/artifacts';
 
+import '../../testing/page-globals.js';
+
 import { litText } from '../../testing/lit-text.js';
 
 import {

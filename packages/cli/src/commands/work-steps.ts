@@ -1,14 +1,23 @@
 import {
+  assertWorkSteps,
+  detailFields,
   invalid,
   isWorkStepStatus,
   type JsonObject,
   MAX_WORK_STEPS,
   refused,
   WORK_STEP_STATUSES,
+  type WorkDetail,
   type WorkSnapshot,
 } from '@farmslot/agent-runtime/observable-work';
 
-import { type FlagFix, usage, wholeNumber, type WorkFieldOptions } from './work-input.js';
+import {
+  type DetailOptions,
+  type FlagFix,
+  usage,
+  wholeNumber,
+  type WorkFieldOptions,
+} from './work-input.js';
 
 // The named steps of a plan, as `farmslot work init --step` and `step --step` report them.
 
@@ -16,6 +25,37 @@ export interface StepOptions {
   step?: string;
   status?: string;
   next?: string;
+}
+
+/** The detail the flags give. With `step`, the note is kept on that step too. */
+export function detailFromFlags(
+  { note, evidence, file }: DetailOptions,
+  step?: string,
+): WorkDetail {
+  const number = step === undefined ? undefined : wholeNumber(step, '--step');
+  return {
+    ...(number === undefined ? {} : { step: number - 1 }),
+    ...(note === undefined ? {} : { note }),
+    ...(evidence ? { evidence } : {}),
+    ...(file ? { files: file } : {}),
+  };
+}
+
+/**
+ * The fields of a write with its detail added. By default the detail belongs to the step that was
+ * in progress before the write, not to one the same write starts.
+ */
+export function withDetail(
+  current: WorkSnapshot,
+  fields: JsonObject,
+  detail: WorkDetail,
+): JsonObject {
+  if (!detail.evidence && !detail.files && detail.step === undefined) return fields;
+  const steps: unknown = fields.steps ?? current.steps;
+  if (steps !== undefined) assertWorkSteps(steps);
+  const active = current.steps?.findIndex(({ status }) => status === 'in_progress') ?? -1;
+  const step = detail.step ?? (active < 0 ? undefined : active);
+  return { ...fields, ...detailFields({ seq: current.seq, steps }, { ...detail, step }) };
 }
 
 /** Named steps carry the plan, so a call that also counts it is refused, and corrected without. */

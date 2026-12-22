@@ -1,0 +1,1 @@
+- The active step under a chat's header opens the Work Inspector: steps, proofs, Git and pull requests, and decisions with session health.

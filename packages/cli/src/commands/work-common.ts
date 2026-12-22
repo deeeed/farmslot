@@ -5,6 +5,7 @@ import type { Command } from 'commander';
 import {
   readWorkUnit,
   resolveWorkRoot,
+  REVIEW_VERDICTS,
   type WorkSnapshot,
   type WorkStoreOptions,
 } from '@farmslot/agent-runtime/observable-work';
@@ -75,6 +76,18 @@ export function writeFlags(command: Command): Command {
 }
 export function seqFlags(command: Command): Command {
   return writeFlags(command).option('--if-seq <n>', 'The revision you read; a mismatch exits 3');
+}
+
+/** What backs up the step in progress, or the one --step names. */
+export function detailFlags(command: Command): Command {
+  return command
+    .option('--evidence <text>', 'A result or link that backs the step up (repeatable)', collect)
+    .option('--file <path>', 'A file the step touched (repeatable)', collect);
+}
+export function proofReportFlags(command: Command): Command {
+  return command
+    .option('--break-paths <caught/total>', 'Deliberate breaks tried against the proof, like 3/3')
+    .option('--review-verdict <verdict>', REVIEW_VERDICTS.join(' | '));
 }
 
 export function requireId(id: string | undefined): string {

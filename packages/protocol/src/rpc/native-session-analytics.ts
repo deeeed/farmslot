@@ -240,6 +240,8 @@ export interface NativeSessionAnalyticsAccumulator {
   totalUserMessages?: number;
   /** Lifetime count of turns that produced assistant text or `turn.completed`. */
   totalAssistantMessages?: number;
+  /** Lifetime count of `tool.started` events. Absent when counting began part way through. */
+  totalToolCalls?: number;
   /** Lifetime count of `context.compacted` events folded into this accumulator. */
   compactionCount?: number;
   /** Cumulative tokens reclaimed across folded `context.compacted` events. */
