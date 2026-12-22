@@ -1,14 +1,20 @@
 import assert from 'node:assert/strict';
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+
+import { Methods } from '@farmslot/protocol/rpc';
 
 import { claudeAccountState, observeClaudeAccount } from './account-claude.js';
 import { codexAccountState, observeCodexAccount } from './account-codex.js';
 import { accountProtocolProbe, observeNativeAccount } from './account-common.js';
 import { cursorAccountState, observeCursorAccount } from './account-cursor.js';
 import { grokAccountState, observeGrokAccount } from './account-grok.js';
+import { addNativeProfile } from './account-profiles.js';
+import { NativeSessionClient } from './client.js';
+import { routeNativeProfile } from './profile-service.js';
+import { nativeRunnerDefinitions } from './registry.js';
 
 const secret = 'DO_NOT_EXPOSE_NATIVE_SECRET';
 test('native status parsers allowlist identity fields and preserve differing identity quality', () => {
@@ -362,4 +368,62 @@ test('unconfirmed protocol cleanup overrides successful identity and hides the n
   } finally {
     f.close();
   }
+});
+
+test("account checks start a runner without this process's secrets, default and named profile alike", async (t) => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'native-account-secrets-')));
+  // Listed independently of secret-env.cjs, so dropping any key fails here.
+  const secrets = [
+    'FARMSLOT_NODE_TOKEN',
+    'FARMSLOT_GATEWAY_TOKEN',
+    'FARMSLOT_GATEWAY_PASSWORD',
+    'METAMASK_FARM_SRP',
+    'METAMASK_FARM_INFURA_PROJECT_ID',
+  ];
+  const changed = ['FARMSLOT_HOME', ...secrets].map((key) => [key, process.env[key]] as const);
+  t.after(() => {
+    for (const [key, value] of changed) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    rmSync(home, { recursive: true, force: true });
+  });
+  process.env.FARMSLOT_HOME = home;
+  for (const key of secrets) process.env[key] = 'synthetic';
+  const runs = join(home, 'runs.jsonl');
+  const executable = join(home, 'claude');
+  writeFileSync(
+    executable,
+    `#!${process.execPath}
+const probe = process.argv.includes('--version') ? 'version' : 'account';
+require('node:fs').appendFileSync(${JSON.stringify(runs)}, JSON.stringify([probe, ${JSON.stringify(secrets)}.filter((key) => key in process.env)]) + '\\n');
+console.log(probe === 'version' ? '2.0.0' : JSON.stringify({ loggedIn: false }));
+`,
+    { mode: 0o700 },
+  );
+  await nativeRunnerDefinitions.claude!.account.observe({ cwd: home, executable });
+  await addNativeProfile({ profileId: 'named', runner: 'claude' });
+  await routeNativeProfile(
+    new NativeSessionClient(join(home, 'unused-host')),
+    'owner',
+    Methods.NATIVE_PROFILE_STATUS,
+    { profileId: 'named' },
+    { resolveExecutable: () => executable },
+  );
+  const clean = [
+    ['version', []],
+    ['account', []],
+  ];
+  assert.deepEqual(
+    readFileSync(runs, 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line)),
+    [...clean, ...clean],
+  );
+  assert.deepEqual(
+    secrets.filter((key) => !(key in process.env)),
+    [],
+    'the node keeps its own credentials',
+  );
 });

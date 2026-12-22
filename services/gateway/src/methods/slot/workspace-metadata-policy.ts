@@ -53,4 +53,6 @@ export interface WorkspaceMetadataVersion {
   alternatesPath?: string;
   indexErrors?: string[];
   indexWarnings?: string[];
+  /** Limits of the inspection that say nothing against the slot, such as unread scratch indexes. */
+  indexNotes?: string[];
 }

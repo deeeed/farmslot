@@ -8,6 +8,7 @@ import { promisify } from 'node:util';
 
 import type { NativeProfileInfo } from '@farmslot/protocol';
 
+import { withoutSecrets } from '../account-common.js';
 import { nativeProfileEnvironment } from '../account-profiles.js';
 import { blindRunnerHomes } from '../blind-boundary.js';
 import { resolveRunnerLaunchCommand, versionProbeOptions } from '../node-entrypoint.js';
@@ -175,7 +176,7 @@ export function applyStandaloneSessionEnv(
   overrides: Readonly<Record<string, string>> | undefined,
   profile?: NativeProfileInfo,
 ): NodeJS.ProcessEnv {
-  if (!overrides || Object.keys(overrides).length === 0) return base;
+  if (!overrides || Object.keys(overrides).length === 0) return withoutSecrets(base);
   const mergedEntries: Array<[string, string | undefined]> = Object.entries(base);
   let pathOverride: string | undefined;
   for (const [key, value] of Object.entries(overrides)) {
@@ -189,22 +190,20 @@ export function applyStandaloneSessionEnv(
   if (pathOverride !== undefined) {
     env.PATH = mergeNativeSessionPath(pathOverride, base.PATH);
   }
-  delete env.CLAUDECODE;
-  return profile ? nativeProfileEnvironment(profile, env) : env;
+  const stripped = withoutSecrets(env);
+  return profile ? nativeProfileEnvironment(profile, stripped) : stripped;
 }
 
 export function nativeEnvironment(
   executable: string,
   base: NodeJS.ProcessEnv = process.env,
 ): NodeJS.ProcessEnv {
-  // Native configuration may reference environment credentials. Inherit it in-process only;
-  // never persist or send it over IPC. Remove parent Claude invocation context.
-  const env: NodeJS.ProcessEnv = {
+  // Native configuration may reference provider credentials. Inherit them in-process only; never
+  // persist or send them over IPC. Farmslot's own secrets and the parent Claude context are removed.
+  return withoutSecrets({
     ...base,
     PATH: `${dirname(executable)}${delimiter}${base.PATH ?? ''}`,
-  };
-  delete env.CLAUDECODE;
-  return env;
+  });
 }
 
 export function resolveBaseEnvironment(
@@ -215,7 +214,7 @@ export function resolveBaseEnvironment(
   if (sessionEnvironmentOverrides) {
     const baseEnvironment: NodeJS.ProcessEnv = { ...process.env, ...sessionEnvironmentOverrides };
     if (sessionEnvironmentOverrides.FARMSLOT_URL) delete baseEnvironment.GW_URL;
-    return baseEnvironment;
+    return withoutSecrets(baseEnvironment);
   }
-  return process.env;
+  return withoutSecrets(process.env);
 }

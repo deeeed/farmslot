@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { constants } from 'node:fs';
 import { access, realpath } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 
@@ -11,6 +12,15 @@ import type {
 } from './account-types.js';
 import { type AcpAuthMethod, AcpRpc, selectAcpAuthMethod } from './acp-rpc.js';
 import { resolveRunnerLaunchCommand, versionProbeOptions } from './node-entrypoint.js';
+
+const secretEnv = createRequire(import.meta.url)('../../scripts/secret-env.cjs') as {
+  stripSecrets(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv;
+};
+
+/** A copy of `env` without the gateway, node and farm secrets no runner process receives. */
+export function withoutSecrets(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return secretEnv.stripSecrets({ ...env });
+}
 
 export class AccountProbeError extends Error {
   constructor(
@@ -140,8 +150,7 @@ export async function observeNativeAccount(
     ...unavailableAccount(),
     observedAt: new Date().toISOString(),
   };
-  const env = { ...(options.env ?? process.env) };
-  delete env.CLAUDECODE;
+  const env = withoutSecrets(options.env ?? process.env);
   try {
     const executable = await resolveNativeAccountExecutable(
       options.executable ?? binary,

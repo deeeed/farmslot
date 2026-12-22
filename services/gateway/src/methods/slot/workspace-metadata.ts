@@ -97,7 +97,7 @@ async function remoteVersions(
             typeof row.ancestryCacheable !== 'boolean' ||
             (row.alternatesPath !== undefined &&
               (typeof row.alternatesPath !== 'string' || row.alternatesPath.length === 0)) ||
-            [row.indexErrors, row.indexWarnings].some(
+            [row.indexErrors, row.indexWarnings, row.indexNotes].some(
               (value) =>
                 value !== undefined &&
                 (!Array.isArray(value) || value.some((entry) => typeof entry !== 'string')),
@@ -110,6 +110,7 @@ async function remoteVersions(
               ancestryCacheable: row.ancestryCacheable,
               ...(Array.isArray(row.indexErrors) ? { indexErrors: row.indexErrors } : {}),
               ...(Array.isArray(row.indexWarnings) ? { indexWarnings: row.indexWarnings } : {}),
+              ...(Array.isArray(row.indexNotes) ? { indexNotes: row.indexNotes } : {}),
               ...(typeof row.alternatesPath === 'string'
                 ? { alternatesPath: row.alternatesPath }
                 : {}),

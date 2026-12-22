@@ -72,16 +72,20 @@ def version(root):
  value=dict(version=fingerprint,ancestryCacheable=cacheable)
  alternates_index=next(index for index,entry in enumerate(policy['files']) if entry['directory']=='common' and entry['path']==policy['alternates'])
  if metadata[alternates_index] is not None: value['alternatesPath']=os.path.normpath(pathlib.Path(common,policy['alternates']))
- ${inspectIndexes ? 'value.update(index_health(gitdir,common))' : ''}
+ ${inspectIndexes ? 'value.update(live_index_health(gitdir,common))' : ''}
  return value
 
-rows=[]
+values=[]
 for root in json.loads(sys.argv[1]):
  try: value=version(root)
  except OSError:
   # Optional metadata cannot justify reuse. The full inspection reports the actual failure.
   value=None
- rows.append(dict(slotId=root['slotId'],version=value['version'] if value else None,ancestryCacheable=value['ancestryCacheable'] if value else False,**({key:value[key] for key in ('alternatesPath','indexErrors','indexWarnings') if key in value} if value else {})))
+ values.append((root,value))
+${inspectIndexes ? 'scratch_index_health()' : ''}
+rows=[]
+for root,value in values:
+ rows.append(dict(slotId=root['slotId'],version=value['version'] if value else None,ancestryCacheable=value['ancestryCacheable'] if value else False,**({key:value[key] for key in ('alternatesPath','indexErrors','indexWarnings','indexNotes') if key in value} if value else {})))
 print(json.dumps(rows))
 FARMSLOT_WORKSPACE_METADATA`;
 }
