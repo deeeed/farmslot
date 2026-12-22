@@ -68,7 +68,6 @@ import {
   parkTaskScratch,
 } from '../../fleet/slot-storage-cleanup.js';
 import { deleteTempScratch, TEMP_TASK_ROOT } from '../../fleet/temp-scrub.js';
-import { ParkedWorkError, waitForSlotGitIndex } from '../../host-services/parked-work.js';
 import { publicationStatusForRun } from '../../run-completion/publication-status.js';
 import {
   findActiveGateHeldRunForSlot,
@@ -124,6 +123,7 @@ import { terminalAttachmentCleanup } from '../terminal-attachment.js';
 import { slotPrepare } from './prepare.js';
 import { prepareIdentityPath, reapSlotPrepareScope } from './prepare-command.js';
 import { closeDevServerLogTailWindow } from './prepare-devserver-log.js';
+import { gitIndexBusy } from './release-git-index.js';
 import { releaseOwnerRefusal } from './release-owner-refusal.js';
 import {
   detachRunsForReleasedSlot,
@@ -513,25 +513,6 @@ export function assertReleaseRunGuards(params: SlotReleaseParams, boundOwner: st
   }
 }
 
-/**
- * Why the slot may not read ready yet: the next prepare can start as soon as it does, and would
- * meet the index lock of a Git process still running here. Null once the index is free.
- */
-async function gitIndexBusy(
-  vars: SlotVars,
-  step: (name: string, detail: string) => void,
-): Promise<string | null> {
-  try {
-    await waitForSlotGitIndex(vars, execOnSlot);
-  } catch (error) {
-    if (error instanceof ParkedWorkError && error.code === 'PARKED_WORK_GIT_BUSY')
-      return `Git did not settle: ${error.message}`;
-    // An unreachable or broken checkout says nothing about a lock; prepare checks it again itself.
-    step('git', `Git index not checked: ${error instanceof Error ? error.message : String(error)}`);
-  }
-  return null;
-}
-
 async function recycleApp(input: {
   vars: SlotVars;
   projectJson: RawProjectJson;
@@ -853,10 +834,14 @@ async function slotReleaseImpl(
   /**
    * Hold the slot with `reason` after a cleanup step failed, and throw it. Returns a result only
    * when another claim already owns the slot. Checkouts may have moved before the failure, so the
-   * held status still shows what the slot retains (F310).
+   * held status still shows what the slot retains (F310). Once this release cleared the owner
+   * itself, only the epoch and fence that every teardown write checks still name its claim.
    */
-  const holdAfterCleanupFailure = async (reason: string): Promise<SlotReleaseResult> => {
-    await assertReleaseClaim();
+  const holdAfterCleanupFailure = async (
+    reason: string,
+    ownerCleared = false,
+  ): Promise<SlotReleaseResult> => {
+    if (!ownerCleared) await assertReleaseClaim();
     const retained = await measureSlotRetention(vars).catch(() => undefined);
     const held = await guardedTeardownWrite({
       lifecycle: 'held',
@@ -1358,7 +1343,7 @@ async function slotReleaseImpl(
       step('reprepare', `Re-prepare had issues: ${(err as Error).message}`);
     }
     const stillBusy = await gitIndexBusy(vars, step);
-    if (stillBusy) return holdAfterCleanupFailure(stillBusy);
+    if (stillBusy) return holdAfterCleanupFailure(stillBusy, !keepWork);
     if (!(await resetSlotIf(params.slotId, epochStillOurs, true))) return abortReset();
   } else {
     if (!(await resetSlotIf(params.slotId, epochStillOurs))) return abortReset();

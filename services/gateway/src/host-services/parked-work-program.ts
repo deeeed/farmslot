@@ -263,12 +263,11 @@ function ignoredTrackedPaths(trees) {
   }
   return [...files].sort();
 }
-function quickState() {
+function quickState(trees = input.stateTrees||[]) {
   const head=git(['rev-parse','--verify','--quiet','HEAD'], {allow:[1]}).stdout.toString('utf8').trim();
   const status=git(['status','--porcelain=v2','-z','--untracked-files=all','--ignore-submodules=none']).stdout;
   const flags=git(['ls-files','-v','-z']).stdout;
   const refs=git(['for-each-ref','--format=%(refname)%00%(objectname)','refs/heads']).stdout;
-  const trees=input.stateTrees||[];
   const headTree=head ? text(['rev-parse',head+'^{tree}']) : '';
   // Ignored files the restored ignore rules of HEAD or a target would hand to git clean.
   const exposed=trees.length || headTree ? exposedIgnoredPaths([...new Set([headTree,...trees].filter(Boolean))]) : [];
@@ -298,23 +297,25 @@ function retryLocked(attempt, unchanged) {
 }
 function runCommand(unchanged) {
   const commandEnv={...env,GIT_CONFIG_PARAMETERS:(env.GIT_CONFIG_PARAMETERS?env.GIT_CONFIG_PARAMETERS+' ':'')+"'core.hooksPath=/dev/null' 'submodule.recurse=false'"};
-  let timeout;
+  let again=false;
   const {r}=retryLocked(() => {
-    const r=cp.spawnSync('bash',['-c',input.command],{cwd:repo,env:commandEnv,encoding:'utf8',maxBuffer:64*1024*1024,timeout});
     // The first attempt has the caller's limit; a later one stops in time to report itself.
-    timeout=Math.max(1,deadline-Date.now());
+    const timeout=again ? Math.max(1,deadline-Date.now()) : undefined;
+    again=true;
+    const r=cp.spawnSync('bash',['-c',input.command],{cwd:repo,env:commandEnv,encoding:'utf8',maxBuffer:64*1024*1024,timeout});
     return {r,locked:r.status!==0 && INDEX_LOCKED.test(r.stderr||'')};
   }, unchanged);
   finishing();
   return {stdout:r.stdout||'',stderr:r.stderr||'',exitCode:r.status === null?1:r.status,state:quickState()};
 }
-/** One restore step. Git takes the index lock before it changes anything, so a locked step did nothing. */
-function restoreStep(step) {
-  const before=quickState();
+// One restore step. Git takes the index lock before it changes anything, so a locked step did
+// nothing. The trees are what restore checks out: an ignored file they track counts as work.
+function restoreStep(trees, step) {
+  const before=quickState(trees);
   const {error}=retryLocked(() => {
     try { step(); return {}; }
     catch(error) { if(!error.indexLocked) throw error; return {error,locked:true}; }
-  }, () => quickState()===before);
+  }, () => quickState(trees)===before);
   if(error) throw error;
 }
 function mutate() {
@@ -344,12 +345,13 @@ function restore() {
   const saved=input.receipt;
   if(refSha(saved.ref) !== saved.headSha) fail('SNAPSHOT_MISSING','The selected parked snapshot is missing');
   const original=saved.sourceHeadSha||saved.headSha;
+  const trees=saved.kind === 'worktree' ? [original,saved.worktreeTreeSha] : [original];
   let name=input.restoreBranch || 'restored/parked-'+hash(saved.ref).slice(0,12);
   if(input.restoreBranch && refSha('refs/heads/'+name)) fail('BRANCH_EXISTS','The replay branch already exists');
   if(!input.restoreBranch && refSha('refs/heads/'+name)) name+='-'+crypto.randomBytes(4).toString('hex');
   git(['clean','-fd']);
-  restoreStep(() => git(['reset','--hard','--no-recurse-submodules','HEAD']));
-  restoreStep(() => git(['checkout','-b',name,original]));
+  restoreStep(trees, () => git(['reset','--hard','--no-recurse-submodules','HEAD']));
+  restoreStep(trees, () => git(['checkout','-b',name,original]));
   if(saved.kind === 'worktree') {
     const working=path.join(temporary,'restore-index');
     git(['read-tree',original],{index:working});
@@ -357,7 +359,7 @@ function restore() {
     const indexFile=text(['rev-parse','--git-path','index']);
     const target=path.resolve(repo,indexFile), lock=target+'.lock';
     let fd;
-    restoreStep(() => {
+    restoreStep(trees, () => {
       try { fd=fs.openSync(lock,'wx',0o600); }
       catch(error) { if(error.code==='EEXIST') error.indexLocked=true; throw error; }
     });

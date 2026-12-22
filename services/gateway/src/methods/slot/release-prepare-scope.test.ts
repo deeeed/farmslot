@@ -602,6 +602,17 @@ for (const kind of ['cold', 'keep-work', 'keep-warm'] as const)
     assert.equal(slotRow.lifecycle, 'held');
   });
 
+test('a warm release that ended its finished owner still names the busy Git index', async () => {
+  slotRow.current_run_id = 'finished';
+  indexLockedFrom = 2;
+  await assert.rejects(
+    slotRelease({ slotId: SLOT_ID, keepWarm: true, expectedRunId: 'finished' }, emit),
+    /Git did not settle: index\.lock stayed/,
+  );
+  assert.equal(slotRow.lifecycle, 'held');
+  assert.match(String(slotRow.held_reason), /Git did not settle/);
+});
+
 test('a checkout whose index cannot be read is left to the next prepare to refuse', async () => {
   indexUnreadable = true;
   const result = await slotRelease({ slotId: SLOT_ID, forceReset: true }, emit);

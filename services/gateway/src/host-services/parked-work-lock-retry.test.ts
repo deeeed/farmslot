@@ -145,25 +145,60 @@ test('a target that moved during the wait is not reset to by the retry', async (
   assert.equal(git('rev-parse', 'HEAD'), before);
 });
 
+/** Runs slot commands with a `git` that runs a shell `case` arm before or after the real one. */
+function execWithGitHook(repo: string, hook: { before?: string; after?: string }) {
+  const real = execFileSync('bash', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  const bin = path.join(path.dirname(repo), 'bin');
+  mkdirSync(bin);
+  const arm = (body?: string) => (body ? `case " $* " in ${body} esac` : ':');
+  writeFileSync(
+    path.join(bin, 'git'),
+    `#!/bin/bash\n${arm(hook.before)}\n${shellQuote(real)} "$@"; status=$?\n${arm(hook.after)}\nexit $status\n`,
+    { mode: 0o755 },
+  );
+  const hooked: typeof execOnSlot = (target, command) =>
+    exec(target, `export PATH=${shellQuote(bin)}:"$PATH"\n${command}`);
+  return hooked;
+}
+
 test('restoring parked work waits out a lock another process takes between its steps', async (t) => {
   const { vars, repo, git, lock, options } = fixture(t);
   writeFileSync(path.join(repo, 'tracked'), 'edited\n');
   const saved = await parkGitWork(vars, options, exec);
   const receipt = saved.receipts[0]!;
   // Its own `git clean` is the last step before the first index write: lock the index there.
-  const real = execFileSync('bash', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
-  const bin = path.join(path.dirname(repo), 'bin');
-  mkdirSync(bin);
-  writeFileSync(
-    path.join(bin, 'git'),
-    `#!/bin/bash\n${shellQuote(real)} "$@"; status=$?\ncase " $* " in *" clean -fd "*) : > ${shellQuote(lock)}; (sleep 0.3; rm -f ${shellQuote(lock)}) >/dev/null 2>&1 & ;; esac\nexit $status\n`,
-    { mode: 0o755 },
-  );
-  const racedExec: typeof execOnSlot = (target, command) =>
-    exec(target, `export PATH=${shellQuote(bin)}:"$PATH"\n${command}`);
+  const racedExec = execWithGitHook(repo, {
+    after: `*" clean -fd "*) : > ${shellQuote(lock)}; (sleep 0.3; rm -f ${shellQuote(lock)}) >/dev/null 2>&1 & ;;`,
+  });
   const restored = await restoreParkedGitWork(vars, { slotId: 'proof' }, saved, receipt, racedExec);
   assert.equal(git('branch', '--show-current'), restored.branch);
   assert.equal(readFileSync(path.join(repo, 'tracked'), 'utf8'), 'edited\n');
+});
+
+test('a restore that waited does not overwrite an ignored file written meanwhile', async (t) => {
+  const { vars, repo, git, lock, options } = fixture(t);
+  // The parked commit tracks a file that the branch the slot is on now ignores.
+  mkdirSync(path.join(repo, 'out'));
+  writeFileSync(path.join(repo, 'out/data'), 'parked\n');
+  git('add', '.');
+  git(...identity, 'commit', '-qm', 'tracks out');
+  const receipt = (await parkGitWork(vars, options, exec)).receipts[0]!;
+  git('checkout', '-q', 'main');
+  writeFileSync(path.join(repo, '.gitignore'), 'out\n');
+  git('add', '.');
+  git(...identity, 'commit', '-qm', 'ignores out');
+  const targets = { targetTrees: [receipt.headSha] };
+  const current = await parkGitWork(vars, { ...options, ...targets }, exec);
+  const file = path.join(repo, 'out/data');
+  const racedExec = execWithGitHook(repo, {
+    before: `*" checkout -b "*) if [ ! -e ${shellQuote(file)} ]; then mkdir -p ${shellQuote(path.dirname(file))}; echo new > ${shellQuote(file)}; : > ${shellQuote(lock)}; (sleep 0.3; rm -f ${shellQuote(lock)}) >/dev/null 2>&1 & fi ;;`,
+  });
+  await assert.rejects(
+    restoreParkedGitWork(vars, { slotId: 'proof', ...targets }, current, receipt, racedExec),
+    /index\.lock': File exists/,
+  );
+  assert.equal(readFileSync(file, 'utf8'), 'new\n');
+  assert.equal(git('branch', '--show-current'), 'main');
 });
 
 test('no retry starts too close to the time limit of the slot command', async (t) => {
@@ -186,9 +221,14 @@ test('no retry starts too close to the time limit of the slot command', async (t
   assert.equal(git('branch', '--show-current'), 'ticket');
 });
 
-test('a lock that stays ends in GIT_BUSY within the bound and is left in place', async (t) => {
-  const { vars, repo, git, lock, options, raced, attempts } = fixture(t);
-  const capture = await parkGitWork(vars, options, exec);
+/** Runs the slot program on a clock that only waits and `onSpawn` move. */
+function runClocked(
+  input: Record<string, unknown>,
+  hooks: {
+    onWait?: () => void;
+    onSpawn?: (file: string, args: string[], timeout: number | undefined, now: number) => number;
+  } = {},
+) {
   let clock = 0;
   let output = '';
   class ClockDate extends Date {
@@ -196,36 +236,76 @@ test('a lock that stays ends in GIT_BUSY within the bound and is left in place',
       return clock;
     }
   }
+  const load = createRequire(import.meta.url);
+  const spawn = (file: string, args: string[], options: { timeout?: number }) => {
+    clock += hooks.onSpawn?.(file, args, options.timeout, clock) ?? 0;
+    return spawnSync(file, args, options);
+  };
   vm.runInNewContext(PARKED_WORK_PROGRAM, {
-    require: createRequire(import.meta.url),
+    require: (id: string) => (id === 'node:child_process' ? { spawnSync: spawn } : load(id)),
     Buffer,
     Date: ClockDate,
     Atomics: {
       wait: (_array: Int32Array, _index: number, _value: number, delay: number) => {
         clock += delay;
+        hooks.onWait?.();
         return 'timed-out';
       },
     },
     process: {
-      argv: [
-        'node',
-        JSON.stringify({
-          ...options,
-          repo,
-          op: 'mutate',
-          expectedFingerprint: capture.fingerprint,
-          saved: capture.receipts,
-          command: raced('git checkout -q main'),
-        }),
-      ],
+      argv: ['node', JSON.stringify(input)],
       env: process.env,
       stdout: { write: (text: string) => (output += text) },
       stderr: { write: () => {} },
     },
+  });
+  return { clock, output };
+}
+
+test('a lock that stays ends in GIT_BUSY within the bound and is left in place', async (t) => {
+  const { vars, repo, git, lock, options, raced, attempts } = fixture(t);
+  const capture = await parkGitWork(vars, options, exec);
+  const { clock, output } = runClocked({
+    ...options,
+    repo,
+    op: 'mutate',
+    expectedFingerprint: capture.fingerprint,
+    saved: capture.receipts,
+    command: raced('git checkout -q main'),
   });
   assert.match(output, /"ok":false,"code":"GIT_BUSY".*index\.lock did not settle/);
   assert.ok(clock > 1_000 && clock <= 15_000, `waited ${clock}ms`);
   assert.equal(attempts(), 1);
   assert.ok(existsSync(lock), 'an unproven lock is never removed');
   assert.equal(git('branch', '--show-current'), 'ticket');
+});
+
+test('a retry gets the time left after its checks, not the time left before them', async (t) => {
+  const { vars, repo, git, lock, options, raced } = fixture(t);
+  const capture = await parkGitWork(vars, options, exec);
+  const command = raced('git checkout -q main');
+  const runs: Array<{ timeout: number | undefined; now: number }> = [];
+  const { output } = runClocked(
+    {
+      ...options,
+      repo,
+      op: 'mutate',
+      expectedFingerprint: capture.fingerprint,
+      saved: capture.receipts,
+      command,
+    },
+    {
+      onWait: () => rmSync(lock, { force: true }),
+      onSpawn: (file, args, timeout, now) => {
+        if (file === 'bash' && args[1] === command) runs.push({ timeout, now });
+        return file === 'git' ? 100 : 0;
+      },
+    },
+  );
+  assert.match(output, /"exitCode":0/);
+  assert.equal(git('branch', '--show-current'), 'main');
+  assert.equal(runs.length, 2);
+  assert.equal(runs[0]!.timeout, undefined);
+  assert.ok(runs[1]!.now - runs[0]!.now > 1_000, 'the checks before the retry took time');
+  assert.equal(runs[1]!.timeout, 110_000 - runs[1]!.now);
 });
