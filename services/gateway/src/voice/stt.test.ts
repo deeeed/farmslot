@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import fs, { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import fsPromises from 'node:fs/promises';
+import { createServer, IncomingMessage, type Server, ServerResponse } from 'node:http';
+import { syncBuiltinESMExports } from 'node:module';
+import { type AddressInfo, Socket } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -21,6 +23,8 @@ import {
   VOICE_STT_MIN_DURATION_SEC,
   type VoiceSttHandlerDeps,
 } from './stt.js';
+
+type OpenCallback = (error: NodeJS.ErrnoException | null, fd: number) => void;
 
 async function withServer(
   handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>,
@@ -212,6 +216,86 @@ test('POST /api/voice/transcribe enforces streaming maxBytes cap with 413', asyn
       assert.equal(res2.status, 413);
       const body2 = (await res2.json()) as { error: string };
       assert.equal(body2.error, 'PAYLOAD_TOO_LARGE');
+    },
+  );
+});
+
+test('an upload rejected before its temp file opens is cleaned up only after that open', async (t) => {
+  // The disk opens the file only once the oversized body was refused.
+  let refused!: () => void;
+  const refusal = new Promise<void>((resolve) => (refused = resolve));
+  const destroy = fs.WriteStream.prototype.destroy;
+  t.mock.method(
+    fs.WriteStream.prototype,
+    'destroy',
+    function (this: fs.WriteStream, error?: Error) {
+      refused();
+      return destroy.call(this, error);
+    },
+  );
+  const open = fs.open.bind(fs);
+  const events: string[] = [];
+  let staged = '';
+  t.mock.method(fs, 'open', (file: string, flags: string, mode: number, done: OpenCallback) => {
+    staged = file;
+    void refusal.then(() =>
+      open(file, flags, mode, (error, fd) => {
+        events.push(error ? `open failed: ${error.code}` : 'opened');
+        done(error, fd);
+      }),
+    );
+  });
+  const remove = fsPromises.rm;
+  t.mock.method(fsPromises, 'rm', (...args: Parameters<typeof remove>) => {
+    events.push('removed');
+    return remove(...args);
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  // One chunk, not a socket: a body split at the stream's buffer size waits for the held open.
+  const req = new IncomingMessage(new Socket());
+  req.method = 'POST';
+  req.headers['content-type'] = 'audio/webm';
+  req.push(Buffer.alloc(VOICE_STT_MIN_BYTES + 1));
+  const res = new ServerResponse(req);
+  await handleVoiceTranscribeHttpRequest(req, res, {
+    env: {
+      FARMSLOT_VOICE_STT_ENABLED: '1',
+      FARMSLOT_VOICE_STT_URL: 'http://127.0.0.1:9999',
+      FARMSLOT_VOICE_STT_MAX_BYTES: String(VOICE_STT_MIN_BYTES),
+    },
+  });
+  assert.equal(res.statusCode, 413);
+  assert.deepEqual(events, ['opened', 'removed']);
+  assert.equal(existsSync(path.dirname(staged)), false, 'temp directory must be cleaned up');
+});
+
+test('a write error reported while the temp file closes fails the upload', async (t) => {
+  const close = fs.close.bind(fs);
+  t.mock.method(fs, 'close', (fd: number, done: (error: Error | null) => void) =>
+    close(fd, () => done(new Error('EIO: delayed write failed'))),
+  );
+  await withServer(
+    (req, res) =>
+      handleVoiceTranscribeHttpRequest(req, res, {
+        env: {
+          FARMSLOT_VOICE_STT_ENABLED: '1',
+          FARMSLOT_VOICE_STT_PROVIDER: 'whisper-cli',
+          FARMSLOT_VOICE_STT_COMMAND: 'whisper-cli {file}',
+        },
+        execFileImpl: async () => ({ stdout: 'transcribed a damaged file', stderr: '' }),
+      }),
+    async (baseUrl) => {
+      const response = await fetch(`${baseUrl}/api/voice/transcribe`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'audio/webm' },
+        body: Buffer.from('clip'),
+      });
+      assert.equal(response.status, 500);
+      assert.equal(((await response.json()) as { error: string }).error, 'TEMP_WRITE_ERROR');
     },
   );
 });

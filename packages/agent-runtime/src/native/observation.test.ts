@@ -5,7 +5,7 @@ import fsPromises from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import type { NativeProfileStatusResult } from '@farmslot/protocol';
@@ -28,6 +28,46 @@ function firstSample() {
     if (receipt.revision > 0 && receipt.changed?.includes('profiles')) resolve();
   };
   return { sampled, see };
+}
+
+/**
+ * Watchers that deliver only what the test emits, for tests of scans and fences. Real ones
+ * can deliver the fixture's own earlier writes at any later moment, and scan again for them.
+ */
+function heldWatchers(t: TestContext) {
+  const watch = fs.watch;
+  const silent = mkdtempSync(join(tmpdir(), 'native-silent-'));
+  let listener: ((event: string, filename: string | null) => void) | undefined;
+  let armed = 0;
+  t.mock.method(
+    fs,
+    'watch',
+    (_path: unknown, options: { recursive?: boolean }, listen: NonNullable<typeof listener>) => {
+      armed++;
+      listener = listen;
+      return watch(silent, options, () => undefined);
+    },
+  );
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.reset(); // Mocked timers too: the sync below would otherwise export them for good.
+    syncBuiltinESMExports();
+    rmSync(silent, { recursive: true, force: true });
+  });
+  return { armed: () => armed, emit: () => listener?.('change', 'metadata.json') };
+}
+
+/** Arms over real watchers, which can deliver the fixture's own writes while arming. */
+async function arm(source: NativeHostObservation) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await source.start();
+    } catch (error) {
+      const changed =
+        error instanceof NativeSourceUnavailable && error.reason === 'arming-source-changed';
+      if (!changed || attempt === 10) throw error;
+    }
+  }
 }
 
 function setup() {
@@ -100,7 +140,7 @@ test('armed source sees real journal appends before fs.watch callback; no comman
   const fixture = setup();
   try {
     await assert.rejects(() => fixture.source.fence(), NativeSourceUnavailable);
-    await fixture.source.start();
+    await arm(fixture.source);
     const before = await fixture.source.fence();
     for (const entry of [
       { info: { id: 'session', ownerPrincipalId: 'A', state: 'idle' } },
@@ -141,7 +181,7 @@ test('source events keep their watchers; a created or replaced directory re-arms
     assert.ok(fixture.notices.length > seen && ready(), label);
   };
   try {
-    await fixture.source.start();
+    await arm(fixture.source);
     const started = armed;
     assert.ok(started > 0);
     // A just-created FSEvents stream can miss its first events: commit until it delivers one.
@@ -186,6 +226,7 @@ test('source events keep their watchers; a created or replaced directory re-arms
 });
 
 test('healthy journal append supersedes a held read without revoking source admission', async (t) => {
+  heldWatchers(t);
   const fixture = setup();
   const notices: unknown[][] = [];
   t.mock.method(console, 'info', (...args: unknown[]) => notices.push(args));
@@ -231,6 +272,7 @@ test('healthy journal append supersedes a held read without revoking source admi
 });
 
 test('uncommitted journal bytes do not invalidate metadata; a corrupt receipt revokes admission', async (t) => {
+  heldWatchers(t);
   const fixture = setup();
   const logs: unknown[][] = [];
   t.mock.method(console, 'warn', (...args: unknown[]) => logs.push(args));
@@ -256,6 +298,7 @@ test('uncommitted journal bytes do not invalidate metadata; a corrupt receipt re
 });
 
 test('a failed profile sample keeps sessions observable; profile reads recover on a later sample', async (t) => {
+  heldWatchers(t);
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const warnings: unknown[] = [];
   t.mock.method(console, 'warn', (...args: unknown[]) => warnings.push(args));
@@ -336,7 +379,7 @@ test('an unreadable profile file leaves sessions observable until it is repaired
       fixture.home,
     );
     try {
-      await source.start();
+      await arm(source);
       assert.equal((await source.fence()).ready, true);
       await assert.rejects(() => source.profileStatus('profile'), {
         code: 'NATIVE_PROFILES_UNAVAILABLE',
@@ -379,7 +422,8 @@ test('manager missing identity is structured and indistinguishable from foreign 
   }
 });
 
-test('marked profile readers reuse one real capability sample and preserve its observed time', async () => {
+test('marked profile readers reuse one real capability sample and preserve its observed time', async (t) => {
+  heldWatchers(t);
   const fixture = setup();
   let probes = 0;
   const status: NativeProfileStatusResult = {
@@ -431,6 +475,7 @@ test('marked profile readers reuse one real capability sample and preserve its o
 });
 
 test('metadata fences never read journal bodies, including rewritten token files', async (t) => {
+  heldWatchers(t);
   const f = setup();
   const journal = join(f.root, 'sessions', 'cache.journal');
   writeFileSync(journal, '{"value":1}\n', { mode: 0o600 });
@@ -468,6 +513,7 @@ test('metadata fences never read journal bodies, including rewritten token files
 });
 
 test('a fresh fence queues behind an older active scan rather than inheriting its prefix', async (t) => {
+  heldWatchers(t);
   const f = setup();
   const journal = join(f.root, 'sessions', 'metadata.json');
   let armed = false;
@@ -541,12 +587,11 @@ test('a dead host fails once; its events do not re-arm until the source changes'
     }
     assert.equal(armed, failedArms, 'events of an unchanged failed source keep its watchers');
     assert.equal(fixture.source.current().ready, false);
-    // The dead host's files go away: the source differs, so the next event arms it.
+    // The dead host's files go away: the source differs, so the next event arms it. One commit:
+    // a commit every 20 ms would keep changing the source under an arming on a loaded host.
     rmSync(join(fixture.root, 'host.json'));
-    for (let i = 0; i < 250 && !fixture.source.current().ready; i++) {
-      fixture.commitMetadata();
-      await delay(20);
-    }
+    fixture.commitMetadata();
+    for (let i = 0; i < 250 && !fixture.source.current().ready; i++) await delay(20);
     assert.ok(armed > failedArms && fixture.source.current().ready, 'a changed source re-arms');
   } finally {
     fixture.close();
@@ -556,12 +601,8 @@ test('a dead host fails once; its events do not re-arm until the source changes'
 });
 
 test('a source repaired while arming failed is armed without another event', async (t) => {
-  const watch = fs.watch;
-  const silent = mkdtempSync(join(tmpdir(), 'native-silent-'));
   // No watcher delivers: only the failed arming's own check can see the repair.
-  t.mock.method(fs, 'watch', (_path: unknown, options: { recursive?: boolean }, listener: never) =>
-    watch(silent, options, listener),
-  );
+  heldWatchers(t);
   const open = fsPromises.open;
   let repaired = false;
   const fixture = setup();
@@ -586,13 +627,99 @@ test('a source repaired while arming failed is armed without another event', asy
     assert.ok(fixture.source.current().ready, 'the repaired source is armed');
   } finally {
     fixture.close();
-    rmSync(silent, { recursive: true, force: true });
-    t.mock.restoreAll();
-    syncBuiltinESMExports();
   }
 });
 
-test('a cleanly retired legacy host with completed cleanup is treated as host-absent rather than host-identity-invalid', async () => {
+test('an event that lands while arming is followed without another event', async (t) => {
+  const watchers = heldWatchers(t);
+  const fixture = setup();
+  const open = fsPromises.open;
+  let scans = 0;
+  // Arming scans twice; the event lands in the second scan, and no other one follows it.
+  const landInSecondScan = () => (scans = 2);
+  t.mock.method(fsPromises, 'open', async (...args: Parameters<typeof open>) => {
+    const handle = await open(...args);
+    if (String(args[0]).endsWith('metadata.json') && scans > 0 && --scans === 0) watchers.emit();
+    return handle;
+  });
+  syncBuiltinESMExports();
+  const ready = async (label: string) => {
+    // Wait for the account sample too: its scans must not count as the next arming's.
+    const sampled = () => {
+      const { ready, changed } = fixture.source.current();
+      return ready && Boolean(changed?.includes('profiles'));
+    };
+    // The ceiling only reports a hang; arming is two scans.
+    for (let i = 0; i < 250 && !sampled(); i++) await delay(20);
+    assert.ok(sampled(), label);
+  };
+  try {
+    landInSecondScan();
+    await assert.rejects(fixture.source.start(), { reason: 'arming-source-changed' });
+    await ready('a failed start is armed again');
+    landInSecondScan();
+    await assert.rejects(fixture.source.retry(), { reason: 'arming-source-changed' });
+    await ready('a failed Retry is armed again');
+    // A registration change re-arms the source by itself, and an event lands meanwhile.
+    writeFileSync(join(fixture.home, 'provider-accounts.json'), '{not json', { mode: 0o600 });
+    await assert.rejects(fixture.source.fence(), { reason: 'profiles-changed' });
+    landInSecondScan();
+    await ready('a failed recovery is armed again');
+    assert.equal(scans, 0, 'the event landed in the recovery');
+  } finally {
+    fixture.close();
+  }
+});
+
+test('events that keep interrupting arming space the armings out; stopping ends them', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const watchers = heldWatchers(t);
+  const fixture = setup();
+  const open = fsPromises.open;
+  let interrupting = true;
+  t.mock.method(fsPromises, 'open', async (...args: Parameters<typeof open>) => {
+    const handle = await open(...args);
+    if (interrupting && String(args[0]).endsWith('metadata.json')) watchers.emit();
+    return handle;
+  });
+  syncBuiltinESMExports();
+  // No timer runs here unless ticked: turns of the event loop let the scans finish.
+  const settled = async (done: () => boolean) => {
+    const deadline = Date.now() + 5_000;
+    while (!done() && Date.now() < deadline) await new Promise((next) => setImmediate(next));
+    assert.ok(done());
+  };
+  const failures = () => fixture.notices.length;
+  try {
+    await assert.rejects(fixture.source.start(), { reason: 'arming-source-changed' });
+    for (const wait of [50, 100, 200, 400]) {
+      const armed = watchers.armed();
+      const failed = failures();
+      t.mock.timers.tick(wait - 1);
+      assert.equal(watchers.armed(), armed, `no arming within ${wait} ms`);
+      t.mock.timers.tick(1);
+      assert.ok(watchers.armed() > armed, `armed again after ${wait} ms`);
+      await settled(() => failures() > failed);
+    }
+    interrupting = false;
+    t.mock.timers.tick(800);
+    await settled(() => fixture.source.current().ready);
+    interrupting = true;
+    await assert.rejects(fixture.source.start(), { reason: 'arming-source-changed' });
+    fixture.source.stop();
+    const armed = watchers.armed();
+    const published = fixture.notices.length;
+    t.mock.timers.tick(5_000);
+    await new Promise((next) => setImmediate(next));
+    assert.equal(watchers.armed(), armed, 'a stopped source is not armed again');
+    assert.equal(fixture.notices.length, published, 'a stopped source publishes nothing');
+  } finally {
+    fixture.close();
+  }
+});
+
+test('a cleanly retired legacy host with completed cleanup is treated as host-absent rather than host-identity-invalid', async (t) => {
+  heldWatchers(t);
   const fixture = setup();
   const deadSup = spawnSync(process.execPath, ['-e', '']).pid;
   const deadWorker = spawnSync(process.execPath, ['-e', '']).pid;
