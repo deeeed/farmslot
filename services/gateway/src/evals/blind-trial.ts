@@ -49,6 +49,7 @@ import {
 } from './blind-restore-state.js';
 import { recordBoundaryReceipt, verifiedIsolation } from './isolation-probe.js';
 import { sha256Text } from './package-store.js';
+import { proofBundleRefFromProofJson } from './proof-bundle-ref.js';
 import { freezeProofOutput, readProofOutput } from './proof-output.js';
 import { usesEvalTrialCapsule } from './trial-policy.js';
 
@@ -393,6 +394,23 @@ export function freezeBlindTrialFirstOutput(runId: string): Promise<void> {
   return capture;
 }
 
+async function freezeProofOutputIntoFirstOutput(
+  run: Run,
+  firstOutput: NonNullable<EvalBlindTrial['firstOutput']>,
+): Promise<void> {
+  firstOutput.proofPackage = await freezeProofOutput(run);
+  const bundle = proofBundleRefFromProofJson(await readProofOutput(run, firstOutput.proofPackage));
+  if (bundle) firstOutput.artifactBundle = bundle;
+}
+
+async function verifyProofOutputForFirstOutput(
+  run: Run,
+  firstOutput: NonNullable<EvalBlindTrial['firstOutput']>,
+): Promise<void> {
+  const bundle = proofBundleRefFromProofJson(await readProofOutput(run, firstOutput.proofPackage));
+  if (bundle) firstOutput.artifactBundle = bundle;
+}
+
 async function captureFirstOutput(runId: string): Promise<void> {
   const run = getRun(runId);
   const link = run?.engineState?.evalExperiment;
@@ -481,7 +499,7 @@ async function captureFirstOutput(runId: string): Promise<void> {
         ? { proofPackage: { path: output.proofPackage.path, sha256: output.proofPackage.sha256 } }
         : {}),
     };
-    await readProofOutput(run, firstOutput.proofPackage);
+    await verifyProofOutputForFirstOutput(run, firstOutput);
     diffText = checkpoint.diffText;
     invalidReason = checkpoint.invalidReason;
   } else {
@@ -511,7 +529,7 @@ async function captureFirstOutput(runId: string): Promise<void> {
       patchId: await stablePatchId(diffText),
       diff,
     };
-    if (blind.proof) firstOutput.proofPackage = await freezeProofOutput(run);
+    if (blind.proof) await freezeProofOutputIntoFirstOutput(run, firstOutput);
     await assertOwner();
     // One atomic checkpoint binds bytes and provenance before the run JSON write.
     // A restart reuses this exact first output rather than recapturing a later fix.

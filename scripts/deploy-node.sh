@@ -793,6 +793,11 @@ launchd_instance_env_xml() {
 
 }
 
+launchd_env_xml() {
+  launchd_auth_env_xml
+  launchd_instance_env_xml
+}
+
 systemd_path_env_line() {
   printf 'Environment="PATH=%s"' "$(printf '%s' "$NODE_SERVICE_PATH" | sed 's/\\/\\\\/g; s/"/\\"/g; s/%/%%/g')"
 }
@@ -1093,7 +1098,8 @@ $(launchd_node_arguments)
         <string>${NODE_MACHINE_NAME}</string>
         <key>CAPTURE_HELPER_PATH</key>
         <string>$(printf '%s' "$CAPTURE_HELPER_REMOTE" | xml_escape)</string>
-$(launchd_auth_env_xml)$(launchd_instance_env_xml)        <key>PATH</key>
+$(launchd_env_xml)
+        <key>PATH</key>
         <string>$(printf '%s' "$NODE_SERVICE_PATH" | xml_escape)</string>
     </dict>
     <key>WorkingDirectory</key>

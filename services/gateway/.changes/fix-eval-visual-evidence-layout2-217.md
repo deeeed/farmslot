@@ -1,0 +1,1 @@
+- Archive retained run-bundle media (`.mp4`, `.png`, `.jpg`, `.webp`, etc.) into eval candidate package `validationEvidence` and `visualEvidence` even after capture staging media is released, setting `evidenceRequirements[id=visuals].state = 'present'` and preserving frozen worker bundle verification across judge runs.

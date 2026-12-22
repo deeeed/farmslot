@@ -37,6 +37,7 @@ import { resolveRunBundleEntry } from '@farmslot/run-bundle';
 import { farmslotRoot } from '../core/index.js';
 import { lazyImport } from '../core/lazy-import.js';
 import { GatewayMethodError } from '../core/method-error.js';
+import { resolveRetainedRunEntryWithEvalFallback } from '../evals/eval-artifact-fallback.js';
 import { type ConnectedNode, getNode } from '../fleet/machine-registry.js';
 import { getSlotLocality, sendNodeRequest } from '../fleet/node-rpc.js';
 import { loadPoolConfigs } from '../fleet/state.js';
@@ -872,9 +873,7 @@ export async function resolveRetainedRunArtifact(
   metadataOnly = false,
 ) {
   assertArtifactPathSafe(requested);
-  const runId = run.id;
-  const { retainedRunTaskDirectory, runBundleStoreFor, selectedRetainedRecipeGroup } =
-    await loadRetainedArtifacts();
+  const { retainedRunTaskDirectory, selectedRetainedRecipeGroup } = await loadRetainedArtifacts();
   const recipeRunId = selectors.get('recipeRunId');
   const ref = await retainedRunArtifactRef(run, selectors);
   let artifactPath = requested;
@@ -911,21 +910,16 @@ export async function resolveRetainedRunArtifact(
         requested.slice('artifacts/'.length),
       );
   }
-  const entry = await resolveRunBundleEntry({
-    store: await runBundleStoreFor(ref),
+  return resolveRetainedRunEntryWithEvalFallback({
+    run,
     ref,
-    runId,
-    path: artifactPath,
+    artifactPath,
+    requested,
+    allowEvalFallback:
+      !selectors.get('bundleDigest') && !selectors.get('decisionId') && !recipeRunId,
+    expectedDigest: selectors.get('v'),
     metadataOnly,
   });
-  const expected = selectors.get('v');
-  if (
-    expected &&
-    !expected.startsWith('s') &&
-    !entry.sha256.startsWith(expected.replace(/^sha256:/u, ''))
-  )
-    throw new Error('This artifact link refers to a different retained snapshot.');
-  return { entry, ref, artifactPath };
 }
 
 /** Used only after grant verification. The manifest still proves run ownership and byte identity. */

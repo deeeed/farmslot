@@ -1,0 +1,1 @@
+- Resolve `scripts/lib/runner-runtime.cjs` beside the deployed node bundle before falling back to the pool parent directory so Layout-2 child nodes (where `pool/` lives outside `code/node/`) boot without `MODULE_NOT_FOUND`.
