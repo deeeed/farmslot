@@ -37,7 +37,6 @@ export function usesBlindTrialBrowser(
  * browser there. Otherwise nothing listens on it, and the worker keeps the slot's own CDP port.
  */
 export function usesTrialCdpPort(
-  _trial: EvalBlindTrial,
   projectJson: RawProjectJson,
   slotResources: Record<string, unknown> | undefined,
 ): boolean {

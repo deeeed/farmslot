@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { assertBlindLogin, blindRunnerHomes, prepareBlindBoundary } from './blind-boundary.js';
+import { blindRunnerHomes, prepareBlindBoundary } from './blind-boundary.js';
 import type { NativeWorkerBlindBoundary } from './blind-launch.js';
 import {
   decodeNativeWorkerLaunch,
@@ -27,7 +27,6 @@ const blind: NativeWorkerBlindBoundary = {
   seatbelt: false,
   environmentNames: ['PATH', 'HOME', 'FARMSLOT_BLIND_TRIAL', 'LITELLM_API_KEY'],
   environment: { FARMSLOT_BLIND_TRIAL: '1' },
-  authEnvironment: ['LITELLM_API_KEY'],
 };
 const launch: NativeWorkerLaunch = {
   leaseId: '11111111-1111-4111-8111-111111111111',
@@ -49,7 +48,6 @@ test('the launch contract carries a blind boundary strictly', () => {
     [{ ...blind, environmentNames: [] }, /environment names/],
     [{ ...blind, environmentNames: ['PATH', 'a b'] }, /environment names/],
     [{ ...blind, environment: { GH_TOKEN: 'x' } }, /blind environment/],
-    [{ ...blind, storedLoginHome: 'relative' }, /login home/],
     [{ ...blind, profile: '/elsewhere.sb' }, /Unsupported/],
     [null, /Invalid native worker blind boundary/],
   ];
@@ -72,35 +70,11 @@ test('the launch digest binds the capsule and its environment', () => {
     { ...blind, capsule: `${blind.capsule}-other` },
     { ...blind, environmentNames: [...blind.environmentNames, 'GH_TOKEN'] },
     { ...blind, environment: {} },
-    { ...blind, storedLoginHome: '/trial/claude' },
   ];
   for (const next of changed)
     assert.notEqual(nativeWorkerLaunchDigest({ ...launch, blind: next }), digest);
   const reordered = { ...blind, environmentNames: [...blind.environmentNames].reverse() };
   assert.equal(nativeWorkerLaunchDigest({ ...launch, blind: reordered }), digest);
-});
-
-test('a missing login names the variables and never a value', async () => {
-  await assertBlindLogin(blind, { LITELLM_API_KEY: 'key' }, 'pi', 'node');
-  await assert.rejects(
-    assertBlindLogin(blind, { LITELLM_API_KEY: ' ', OTHER: 'secret-value' }, 'pi', 'node'),
-    (error: Error & { code?: string }) =>
-      error.code === 'RUNNER_AUTH_REQUIRED' &&
-      /Set one of LITELLM_API_KEY/.test(error.message) &&
-      !error.message.includes('secret-value'),
-  );
-});
-
-test('a login stored in a configured Claude home counts', async (t) => {
-  const home = realpathSync(mkdtempSync(join(tmpdir(), 'blind-login-')));
-  t.after(() => rmSync(home, { recursive: true, force: true }));
-  const credentials = join(home, '.credentials.json');
-  const check = () => assertBlindLogin({ ...blind, storedLoginHome: home }, {}, 'claude', 'node');
-  await assert.rejects(check(), /Set one of/, 'no stored login');
-  writeFileSync(credentials, 'not json');
-  await assert.rejects(check(), /Set one of/);
-  writeFileSync(credentials, JSON.stringify({ claudeAiOauth: { accessToken: 'token' } }));
-  await check();
 });
 
 test('a blind worker records the runner homes its host uses, or the ones it was given', () => {
@@ -151,7 +125,6 @@ test(
     symlinkSync(name, join(boundary, 'tmp'));
     symlinkSync('/trial/pi', join(boundary, 'pi-agent'));
     const prepared = await prepareBlindBoundary(trial);
-    assert.equal(prepared.processSandbox, undefined);
     const base = {
       PATH: `/tools:${boundary}/bin:/usr/bin`,
       HOME: '/home',

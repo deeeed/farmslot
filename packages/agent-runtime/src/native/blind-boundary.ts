@@ -1,9 +1,8 @@
 import { constants, type Stats } from 'node:fs';
-import { access, lstat, readFile, readlink, stat } from 'node:fs/promises';
+import { access, lstat, readlink, stat } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import { delimiter, join } from 'node:path';
 
-import { NativeRunnerAuthError } from './auth-error.js';
 import type { NativeWorkerBlindBoundary } from './blind-launch.js';
 
 /** blind-git.py worker_temp allocates exactly this. */
@@ -22,8 +21,6 @@ const BOUNDARY_MARKERS = [
 export interface PreparedBlindBoundary {
   /** The worker's whole environment. Apply it last: it also puts the recording stand-ins first. */
   environment(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv;
-  /** Never set: no eval trial runs under macOS Seatbelt (ADR-030 Amendment 11). */
-  processSandbox?: undefined;
 }
 
 const refuse = (reason: string, cause?: unknown): never => {
@@ -138,33 +135,4 @@ export function blindRunnerHomes(
   // The worker keeps the home its host uses.
   const home = (name: string) => set[name] ?? host[name] ?? '';
   return { codexHome: home('CODEX_HOME'), claudeConfigDir: home('CLAUDE_CONFIG_DIR') };
-}
-
-async function storedClaudeLogin(home: string): Promise<boolean> {
-  try {
-    const stored = JSON.parse(await readFile(join(home, '.credentials.json'), 'utf8'));
-    const token: unknown = stored?.claudeAiOauth?.accessToken;
-    return typeof token === 'string' && token.trim() !== '';
-  } catch {
-    // Missing, unreadable or not JSON, so it holds no login; the caller refuses the launch and
-    // names the remedy.
-    return false;
-  }
-}
-
-/** Refuses a launch that names required logins when the worker's environment has none. Names only. */
-export async function assertBlindLogin(
-  blind: NativeWorkerBlindBoundary,
-  environment: NodeJS.ProcessEnv,
-  runner: string,
-  node: string,
-): Promise<void> {
-  if (!blind.authEnvironment || blind.authEnvironment.some((name) => environment[name]?.trim()))
-    return;
-  if (blind.storedLoginHome && (await storedClaudeLogin(blind.storedLoginHome))) return;
-  throw new NativeRunnerAuthError({
-    runner,
-    node,
-    detail: `this blind trial worker has no login. Set one of ${blind.authEnvironment.join(', ')} in this machine's pool environment, or in the environment its native host starts from`,
-  });
 }

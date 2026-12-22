@@ -387,9 +387,6 @@ for (const linked of [false, true])
     git(source, 'update-ref', 'refs/remotes/origin/main', reference);
     const refs = git(source, 'for-each-ref', '--format=%(refname) %(objectname)');
     const repo = linked ? path.join(root, 'linked') : source;
-    const sibling = path.join(root, 'sibling');
-    mkdirSync(sibling);
-    writeFileSync(path.join(sibling, 'answer.txt'), 'reference\n');
     if (linked) git(source, 'worktree', 'add', '-q', '--detach', repo, 'main');
     writeFileSync(path.join(repo, 'private-input.txt'), 'preserved\n');
     const farmPool = path.join(root, 'farm/pool');
@@ -401,8 +398,6 @@ for (const linked of [false, true])
       slotEpoch: 1,
       repo,
       capsule: path.join(root, '.farmslot-blind-evals/fixture-slot/trial-1-1'),
-      siblingRepos: [sibling],
-      farmConfigRoots: [farmPool],
       runId: 'trial-1',
       branch: 'eval/trial-1',
       baseSha: base,

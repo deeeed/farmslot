@@ -6,8 +6,6 @@ import { reportedFarmPaths, resolveEffectiveDomain } from '@farmslot/slot-config
 
 import {
   getOrchestratorTaskRoot,
-  loadMachineSlots,
-  loadSlotVars,
   type ProjectVars,
   resolveProjectRuntimeDir,
   resolveProjectTaskDirName,
@@ -40,15 +38,6 @@ export function inWorkerLaunchEnvironment(
 ): (command: string) => string {
   const domain = resolveEffectiveDomain(run.domain, vars.domain);
   return (command) => withProjectMachineEnv(command, vars, project.projectJson, project, domain);
-}
-
-/** The node's other slot checkouts, resolved as each slot's own launch resolves them. */
-export async function resolvedSiblingRepos(vars: SlotVars): Promise<string[]> {
-  return Promise.all(
-    (await loadMachineSlots(vars.machine))
-      .filter((slot) => slot.id !== vars.slotId)
-      .map(async (slot) => (await loadSlotVars(slot.id)).remoteRepo),
-  );
 }
 
 /** The node's farm config and state roots. */

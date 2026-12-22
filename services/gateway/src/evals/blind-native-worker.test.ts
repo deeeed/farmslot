@@ -51,10 +51,8 @@ test('a native blind launch drops unlisted values and clears what the host proce
 });
 
 test('a blind worker keeps the operator runner login, and only its Pi home is the trial own', () => {
-  const { environment, blind } = launch('claude', 'opus', { CLAUDE_CONFIG_DIR: '/pool/claude' });
+  const { environment } = launch('claude', 'opus', { CLAUDE_CONFIG_DIR: '/pool/claude' });
   assert.equal(environment.set.CLAUDE_CONFIG_DIR, '/pool/claude');
-  assert.equal(blind.authEnvironment, undefined);
-  assert.equal(blind.storedLoginHome, undefined);
   for (const name of ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'GROK_HOME'])
     assert.ok(!launch('claude', 'opus').environment.unset.includes(name), name);
 });

@@ -23,9 +23,6 @@ export interface BlindGitSpec {
   slotEpoch: number;
   repo: string;
   capsule: string;
-  /** Passed by blind-trial.ts; nothing in the capsule reads them (ADR-030 Amendment 11). */
-  siblingRepos?: string[];
-  farmConfigRoots?: string[];
   /** The node's farm home, data, archive and run roots, where a trial's Pi home may not be. */
   hostDeniedRoots?: string[];
   /** The capture-helper the node service runs; `boundary` links it as `bin/capture-helper`. */

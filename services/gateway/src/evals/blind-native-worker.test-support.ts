@@ -95,7 +95,6 @@ export function blindGit(action: Parameters<typeof buildBlindGitCommand>[0], spe
 export function trial(t: TestContext) {
   const root = mkdtempSync(path.join(home, 'work-'));
   const repo = path.join(root, 'slot');
-  const sibling = path.join(root, 'sibling');
   const upstream = path.join(root, 'upstream.git');
   mkdirSync(repo);
   const git = (...args: string[]) =>
@@ -131,7 +130,6 @@ export function trial(t: TestContext) {
     branch: `eval/${runId}`,
     baseSha,
     referenceCommits: [reference],
-    siblingRepos: [sibling],
     hostDeniedRoots: [path.join(root, 'farm/.runs')],
   };
   blindGit('isolate', spec);
@@ -218,7 +216,6 @@ export function trial(t: TestContext) {
   return {
     root,
     repo,
-    sibling,
     upstream,
     spec,
     temporary,

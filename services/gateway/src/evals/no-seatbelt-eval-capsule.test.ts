@@ -146,7 +146,7 @@ for (const [name, flowType, proof] of PROFILES)
       // The host's private temp directory is macOS-shaped, so only macOS can prepare one.
       if (process.platform !== 'darwin') continue;
       const prepared = await prepareBlindBoundary(native.blind!);
-      assert.equal(prepared.processSandbox, undefined, runner);
+      assert.deepEqual(Object.keys(prepared), ['environment'], runner);
       const environment = prepared.environment({ PATH: '/bin', FARMSLOT_BLIND_SEATBELT: '1' });
       assert.equal(environment.FARMSLOT_BLIND_TRIAL, '1', runner);
       assert.doesNotMatch(JSON.stringify(environment), SEATBELT, runner);
@@ -221,7 +221,7 @@ test('a project that keeps its slot browser keeps the slot CDP port in the worke
           project,
           async () => ({ browser: {} }),
         );
-      assert.equal(usesTrialCdpPort(blind, slotBrowserProject, { browser: {} }), false);
+      assert.equal(usesTrialCdpPort(slotBrowserProject, { browser: {} }), false);
       assert.equal(
         (await receipt(trialBrowserProject)).browserCdpPort,
         19444,
