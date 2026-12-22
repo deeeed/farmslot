@@ -84,18 +84,27 @@ final class ServeUnitTests: XCTestCase {
         return relay
     }
 
+    private func admit(_ relay: ServeRelay, _ line: ServeLine) -> Data? {
+        relay.offer([line])
+        return relay.nextForward()
+    }
+
     private func request(_ id: Int) -> ServeLine { .line(Data(#"{"id":\#(id),"op":"list"}"#.utf8)) }
     private func response(_ id: Any) -> Data { jsonLineData(["type": "response", "id": id, "ok": true, "result": [:]]) }
 
     func testRelayRejectsAnswersThatDoNotMatchTheOldestPendingRequest() throws {
-        for wrong in [2, "1", NSNull()] as [Any] {
+        for wrong in [2, "1", NSNull(), true, 1.5] as [Any] {
             let relay = try makeRelay(Output())
-            XCTAssertNotNil(relay.admit(request(1)))
-            XCTAssertNotNil(relay.admit(request(2)))
+            XCTAssertNotNil(admit(relay, request(1)))
+            XCTAssertNotNil(admit(relay, request(2)))
             XCTAssertThrowsError(try relay.receive(response(wrong)), "\(wrong)")
         }
         let relay = try makeRelay(Output())
         XCTAssertThrowsError(try relay.receive(response(1)), "nothing pending")
+        XCTAssertNotNil(admit(relay, request(1)))
+        for malformed in [["id": 1], ["id": 1, "ok": true], ["id": 1, "ok": false], ["ok": true, "result": [:]]] as [[String: Any]] {
+            XCTAssertThrowsError(try relay.receive(jsonLineData(malformed.merging(["type": "response"]) { $1 })), "\(malformed)")
+        }
         XCTAssertThrowsError(try relay.receive(jsonLineData(["type": "hello", "protocol": ServeProtocol.capability])))
         XCTAssertThrowsError(try ServeRelay(output: { _ in true }).receive(response(1)), "answer before hello")
     }
@@ -103,9 +112,9 @@ final class ServeUnitTests: XCTestCase {
     func testRelayKeepsLocalRejectionsInRequestOrderAndFailsWhatIsLeft() throws {
         let output = Output()
         let relay = try makeRelay(output)
-        XCTAssertNotNil(relay.admit(request(1)))
-        XCTAssertNil(relay.admit(.oversized))
-        XCTAssertNotNil(relay.admit(request(3)))
+        XCTAssertNotNil(admit(relay, request(1)))
+        XCTAssertNil(admit(relay, .oversized))
+        XCTAssertNotNil(admit(relay, request(3)))
         XCTAssertEqual(output.lines.count, 1, "only hello until request 1 is answered")
 
         try relay.receive(response(1))
@@ -118,18 +127,54 @@ final class ServeUnitTests: XCTestCase {
         XCTAssertEqual(output.lines[3]["id"] as? Int, 3)
         XCTAssertEqual((output.lines[3]["error"] as? [String: Any])?["code"] as? String, "broker_disconnected")
         XCTAssertEqual(output.lines[4]["type"] as? String, "fatal")
-        XCTAssertNil(relay.admit(request(4)), "nothing is forwarded after the connection failed")
+        XCTAssertNil(admit(relay, request(4)), "nothing is forwarded after the connection failed")
+    }
+
+    func testHelloWakesAnIntakeBlockedBehindLocalRejections() throws {
+        let relay = ServeRelay(window: 1, output: { _ in true })
+        relay.offer([.oversized, request(2)])
+        let forwarded = expectation(description: "request 2 forwarded")
+        DispatchQueue.global().async {
+            if relay.nextForward() != nil { forwarded.fulfill() }
+        }
+        Thread.sleep(forTimeInterval: 0.1)
+        try relay.receive(jsonLineData(["type": "hello", "protocol": ServeProtocol.capability]))
+        wait(for: [forwarded], timeout: 2)
+    }
+
+    func testCloseAnswersOfferedLinesThatWereNeverForwardedAndDropsLateSuccesses() throws {
+        let output = Output()
+        let relay = try makeRelay(window: 1, output)
+        relay.offer([request(1), request(2), .oversized])
+        XCTAssertNotNil(relay.nextForward())
+        relay.close(code: "cancelled", message: "stopped", fatal: false)
+        try relay.receive(response(1))
+        XCTAssertNil(relay.nextForward())
+        XCTAssertEqual(output.lines.dropFirst().map { $0["id"] as? Int }, [1, 2, nil])
+        XCTAssertEqual(
+            output.lines.dropFirst().map { ($0["error"] as? [String: Any])?["code"] as? String },
+            ["cancelled", "cancelled", "request_too_large"]
+        )
+    }
+
+    func testOversizedErrorsAreReplacedByABoundedAnswer() throws {
+        let huge = String(repeating: "x", count: ServeProtocol.maxResponseBytes)
+        let line = serveFailureLine(id: .integer(1), error: ["code": "window_not_found", "message": huge])
+        XCTAssertLessThan(line.count, 1024)
+        let object = try XCTUnwrap(try JSONSerialization.jsonObject(with: line) as? [String: Any])
+        XCTAssertEqual(object["id"] as? Int, 1)
+        XCTAssertEqual((object["error"] as? [String: Any])?["code"] as? String, "response_too_large")
     }
 
     func testRelayWindowBlocksUntilAnAnswerArrives() throws {
         let relay = try makeRelay(window: 1, Output())
-        XCTAssertNotNil(relay.admit(request(1)))
+        XCTAssertNotNil(admit(relay, request(1)))
         let admitted = expectation(description: "second request admitted")
         let early = expectation(description: "admitted while the window was full")
         early.isInverted = true
         let next = request(2)
         DispatchQueue.global().async {
-            _ = relay.admit(next)
+            _ = self.admit(relay, next)
             early.fulfill()
             admitted.fulfill()
         }

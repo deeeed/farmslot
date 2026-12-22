@@ -103,7 +103,9 @@ func runServe(session: SessionIO) async -> Int32 {
         case .request(let request):
             let line: Data
             do {
-                line = serveSuccessLine(id: request.id, result: try await serveResult(request, session: session))
+                let result = try await serveResult(request, session: session)
+                if session.isCancelled { throw CancellationError() }
+                line = serveSuccessLine(id: request.id, result: result)
             } catch {
                 line = serveFailureLine(id: request.id, error: serveErrorObject(error))
             }

@@ -17,6 +17,7 @@ final class ServeRelay: @unchecked Sendable {
     private let condition = NSCondition()
     private let window: Int
     private let output: (Data) -> Bool
+    private var intake: [ServeLine] = []
     private var pending: [Pending] = []
     private var sawHello = false
     private var closed = false
@@ -27,47 +28,57 @@ final class ServeRelay: @unchecked Sendable {
         self.output = output
     }
 
-    var isDrained: Bool { condition.withLock { pending.isEmpty } }
+    var isDrained: Bool { condition.withLock { pending.isEmpty && intake.isEmpty } }
     var didOutputFail: Bool { condition.withLock { outputFailed } }
 
-    /// Registers one input line and returns the bytes to forward, or nil if it was answered here.
-    /// Blocks while the window is full, which stops the caller from reading more stdin.
-    func admit(_ line: ServeLine) -> Data? {
+    /// Takes ownership of lines read from stdin: each one is answered even if the connection fails
+    /// before it can be forwarded.
+    func offer(_ lines: [ServeLine]) {
         condition.withLock {
-            while pending.count >= window && !closed { condition.wait() }
-            guard !closed else { return nil }
-            guard case .line(var data) = line else {
-                pending.append(.answered(serveFailureLine(ServeLine.oversizedRejection)))
-                flushAnsweredLocked()
-                return nil
+            if !closed { intake.append(contentsOf: lines) }
+        }
+    }
+
+    /// Next offered line to forward; nil when none is left or the relay stopped. Blocks while the
+    /// window is full, which stops the caller from reading more stdin.
+    func nextForward() -> Data? {
+        condition.withLock {
+            while !closed && !outputFailed && !intake.isEmpty {
+                if pending.count >= window {
+                    condition.wait()
+                    continue
+                }
+                let line = intake.removeFirst()
+                guard case .line(var data) = line else {
+                    pending.append(.answered(serveFailureLine(ServeLine.oversizedRejection)))
+                    flushAnsweredLocked()
+                    continue
+                }
+                pending.append(.forwarded(Self.requestID(line)))
+                data.append(0x0A)
+                return data
             }
-            switch ServeRequest.parse(data) {
-            case .success(let request): pending.append(.forwarded(request.id))
-            case .failure(let rejection): pending.append(.forwarded(rejection.id))
-            }
-            data.append(0x0A)
-            return data
+            return nil
         }
     }
 
     func receive(_ line: Data) throws {
-        guard let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
-              line.last == 0x0A, line.firstIndex(of: 0x0A) == line.index(before: line.endIndex),
-              let type = object["type"] as? String else {
+        guard line.last == 0x0A, line.firstIndex(of: 0x0A) == line.index(before: line.endIndex),
+              let answer = try? JSONDecoder().decode(ServeBrokerLine.self, from: line) else {
             throw ProtocolViolation(message: "broker sent a malformed line")
         }
         try condition.withLock {
             guard !closed else { return }
-            switch type {
-            case "hello" where !sawHello && object["protocol"] as? String == ServeProtocol.capability:
+            switch answer {
+            case .hello(let name) where !sawHello && name == ServeProtocol.capability:
                 sawHello = true
                 writeLocked(line)
                 flushAnsweredLocked()
-            case "response" where sawHello:
+            case .response(let id) where sawHello:
                 guard case .forwarded(let expected)? = pending.first else {
                     throw ProtocolViolation(message: "broker answered a request that was not pending")
                 }
-                guard Self.matches(object["id"], expected) else {
+                guard id == expected else {
                     throw ProtocolViolation(message: "broker answered with an unexpected request id")
                 }
                 writeLocked(line)
@@ -75,7 +86,7 @@ final class ServeRelay: @unchecked Sendable {
                 flushAnsweredLocked()
                 condition.broadcast()
             default:
-                throw ProtocolViolation(message: "broker sent an unexpected \(type) line")
+                throw ProtocolViolation(message: "broker sent an unexpected line")
             }
         }
     }
@@ -93,7 +104,14 @@ final class ServeRelay: @unchecked Sendable {
                     writeLocked(line)
                 }
             }
+            for line in intake {
+                let isOversized = line == .oversized
+                writeLocked(isOversized
+                    ? serveFailureLine(ServeLine.oversizedRejection)
+                    : serveFailureLine(id: Self.requestID(line), error: ["code": code, "message": message]))
+            }
             pending = []
+            intake = []
             if fatal { writeLocked(serveFatalLine(code: code, message: message)) }
             condition.broadcast()
         }
@@ -104,18 +122,22 @@ final class ServeRelay: @unchecked Sendable {
         while case .answered(let line)? = pending.first {
             writeLocked(line)
             pending.removeFirst()
+            condition.broadcast()
         }
     }
 
     private func writeLocked(_ line: Data) {
-        if !outputFailed && !output(line) { outputFailed = true }
+        if !outputFailed && !output(line) {
+            outputFailed = true
+            condition.broadcast()
+        }
     }
 
-    private static func matches(_ value: Any?, _ expected: ServeID?) -> Bool {
-        switch expected {
-        case nil: return value is NSNull
-        case .string(let id): return value as? String == id
-        case .integer(let id): return (value as? NSNumber)?.int64Value == id
+    private static func requestID(_ line: ServeLine) -> ServeID? {
+        guard case .line(let data) = line else { return nil }
+        switch ServeRequest.parse(data) {
+        case .success(let request): return request.id
+        case .failure(let rejection): return rejection.id
         }
     }
 }
@@ -149,6 +171,11 @@ func runServeClient(_ config: Config) -> Never {
         failServeStartup(error)
     }
 
+    #if DEBUG
+    if let seconds = environment["CAPTURE_HELPER_TEST_SEND_TIMEOUT_SECONDS"].flatMap({ Int($0) }) {
+        BrokerWire.configureSocketFD(fd, sendTimeoutSeconds: seconds)
+    }
+    #endif
     do {
         let request = try encodeBrokerSessionRequest(config, environment: environment)
         guard BrokerWire.writeFrame(fd: fd, type: .request, payload: request) else {
@@ -250,7 +277,8 @@ private final class ServeClient: @unchecked Sendable {
         sendLock.withLock { BrokerWire.writeFrame(fd: fd, type: type, payload: payload) }
     }
 
-    /// Send failures are not reported here: the reader sees the same broken connection.
+    /// The run loop owns every exit: when the broker or stdout stops taking data, shutting the socket
+    /// down wakes it. A failed write alone would not, since a stalled broker keeps its end open.
     private func pumpStdin() {
         var splitter = ServeLineSplitter()
         var buffer = [UInt8](repeating: 0, count: 16 * 1024)
@@ -258,14 +286,15 @@ private final class ServeClient: @unchecked Sendable {
             let count = Darwin.read(STDIN_FILENO, &buffer, buffer.count)
             if count < 0 && errno == EINTR { continue }
             let lines = count > 0 ? splitter.feed(Data(buffer.prefix(count))) : [splitter.finish()].compactMap { $0 }
-            for line in lines {
-                if let data = relay.admit(line), !send(.stdin, data) { return }
-            }
-            if count <= 0 {
+            relay.offer(lines)
+            var sent = true
+            while sent, let data = relay.nextForward() { sent = send(.stdin, data) }
+            if sent && count <= 0 {
                 stateLock.withLock { inputEnded = true }
-                _ = send(.stdinEOF)
-                return
+                sent = send(.stdinEOF)
             }
+            if !sent || relay.didOutputFail { _ = Darwin.shutdown(fd, SHUT_RDWR) }
+            if !sent || count <= 0 { return }
         }
     }
 
@@ -291,6 +320,10 @@ private final class ServeClient: @unchecked Sendable {
     private func stop(_ sig: Int32) {
         stateLock.withLock { stopSignal = sig }
         // Off the signal queue: neither a full socket nor a full stdout may delay a forced exit.
+        // Closing the relay first means nothing that finishes from here on is reported as a success.
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
+            relay.close(code: "cancelled", message: "serve was stopped by a signal", fatal: false)
+        }
         DispatchQueue.global(qos: .userInitiated).async { [self] in
             _ = send(.signal, BrokerWire.encodeInt32Payload(sig))
         }

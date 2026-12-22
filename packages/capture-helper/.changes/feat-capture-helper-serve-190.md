@@ -1,2 +1,2 @@
 - Add `capture-helper serve` (macOS, capability `serve_ndjson_v1`): `list`, `resolve` and `snapshot` requests as JSON lines over one persistent broker connection, without a process start per call. A lost broker fails the unanswered requests and ends the process; it is never respawned mid-session.
-- A `snapshot` whose client disconnects or is cancelled now kills its `screencapture` child instead of leaving it running.
+- A broker-run `snapshot` whose client disconnects or is cancelled now kills its `screencapture` child instead of leaving it running.

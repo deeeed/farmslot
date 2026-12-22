@@ -392,6 +392,41 @@ final class ServeBrokerTests: XCTestCase {
         XCTAssertEqual(broker.connections, 1)
     }
 
+    func testStalledBrokerThatStopsReadingEndsTheProcess() throws {
+        let release = DispatchSemaphore(value: 0)
+        let broker = try FakeBroker(path: socketPath, hello: fakeHello(BuildInfo.capabilities)) { fd in
+            BrokerWire.writeFrame(fd: fd, type: .stdout, payload: jsonLineData(["type": "hello", "protocol": ServeProtocol.capability]))
+            _ = release.wait(timeout: .now() + 10)
+        }
+        defer {
+            release.signal()
+            broker.stop()
+        }
+        environment["CAPTURE_HELPER_TEST_SEND_TIMEOUT_SECONDS"] = "1"
+        let serve = try startServe()
+        _ = try serve.next()
+        // Larger than the socket buffer, so forwarding blocks until the send timeout.
+        serve.send(#"{"id":1,"op":"list","params":{"appName":"\#(String(repeating: "x", count: 60_000))"}}"#)
+        XCTAssertEqual(try serve.rest().map { code($0) }, ["broker_disconnected", "broker_disconnected"])
+        try assertExit(serve, 1)
+    }
+
+    func testClosedStdoutEndsAnIdleClientAfterALocalRejection() throws {
+        let serve = try startServe()
+        _ = try serve.next()
+        try serve.stdout.fileHandleForReading.close()
+        serve.send(String(repeating: "x", count: ServeProtocol.maxRequestBytes + 1))
+        try assertExit(serve, 1)
+    }
+
+    func testSnapshotSurvivesAChildThatFillsItsStderrPipe() throws {
+        try installScreencapture(#"head -c 1000000 /dev/zero | tr '\0' e >&2; printf ok > "$3""#)
+        let serve = try startServe()
+        _ = try serve.next()
+        serve.send(snapshot(1, "a.png"))
+        XCTAssertEqual(try serve.next()?["ok"] as? Bool, true)
+    }
+
     func testBrokerWithoutTheCapabilityIsRefusedBeforeHello() throws {
         let broker = try FakeBroker(path: socketPath, hello: fakeHello(nil)) { _ in }
         defer { broker.stop() }
@@ -525,7 +560,8 @@ final class ServeBrokerTests: XCTestCase {
             _ = try other.next()
             close(other.fd)
         }
-        try waitUntil("descriptors released") { openDescriptors(session.hello.brokerPid) <= before }
+        try waitUntil("descriptors released") { (1...before).contains(openDescriptors(session.hello.brokerPid)) }
+        try answer(11)
     }
 
     private func openDescriptors(_ pid: Int32) -> Int {

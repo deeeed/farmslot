@@ -14,9 +14,9 @@ Example shape:
 
 ```json
 {
-  "type": "version",
-  "name": "@siteed/capture-helper",
-  "version": "0.3.5",
+  "name": "@farmslot/capture-helper",
+  "binary": "capture-helper",
+  "version": "2.0.1",
   "capabilities": [
     "record_session_snapshot",
     "record_session_timing_v1",
@@ -280,7 +280,7 @@ Requests, and their answers:
 ```
 
 ```json
-{"type":"response","id":1,"ok":true,"result":{"type":"windows","count":1,"windows":[]}}
+{"type":"response","id":1,"ok":true,"result":{"type":"windows","count":0,"windows":[]}}
 {"type":"response","id":2,"ok":false,"error":{"code":"window_not_found","message":"…"}}
 {"type":"response","id":"shot-3","ok":true,"result":{"type":"snapshot","output":"/abs/screenshot.png","bytes":123456,"selector":"window-id","selected":{}}}
 ```
@@ -330,7 +330,11 @@ broker: the caller decides when to run `serve` again.
 
 stdin EOF finishes the requests already sent and exits 0. SIGINT or SIGTERM cancels them,
 including a running `screencapture`, answers them with `cancelled` and exits 0. If cancelling
-takes longer than 2 seconds the exit status is 128 plus the signal number.
+takes longer than 2 seconds the exit status is 128 plus the signal number. A `snapshot`
+answered with `cancelled` or `broker_disconnected` may still have replaced `output` just
+before; do not use that file. If the broker itself is killed with SIGKILL it cannot stop a
+running `screencapture`, which ends on its own and can leave a `capture-helper-*.partial`
+file beside `output`.
 
 Callers must keep reading stdout. `serve` stops reading stdin at 32 unanswered requests, and
 the broker drops a connection whose output has been blocked for 10 seconds. An open `serve`

@@ -128,7 +128,8 @@ private final class CaptureChild: @unchecked Sendable {
     }
 
     func run(timeoutSeconds: Double?) async throws -> (status: Int32, stderr: Data) {
-        defer { try? stderrPipe.fileHandleForReading.close() }
+        let stderr = try StderrDrain(stderrPipe.fileHandleForReading)
+        defer { stderr.close() }
         let timeout = DispatchWorkItem { [weak self] in self?.stop(timedOut: true) }
         if let timeoutSeconds {
             DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeoutSeconds, execute: timeout)
@@ -152,7 +153,7 @@ private final class CaptureChild: @unchecked Sendable {
         if lock.withLock({ timedOut }) {
             throw CaptureError.snapshotFailed("screencapture timed out after \(Int(timeoutSeconds ?? 0))s")
         }
-        return (status, stderrPipe.fileHandleForReading.readDataToEndOfFile())
+        return (status, stderr.close())
     }
 
     private func launch() throws {
@@ -168,6 +169,60 @@ private final class CaptureChild: @unchecked Sendable {
         lock.withLock {
             if byTimeout { timedOut = true } else { cancelled = true }
             if launched && process.isRunning { kill(process.processIdentifier, SIGKILL) }
+        }
+    }
+}
+
+/// Empties a child's stderr while it runs, so a chatty child cannot block on a full pipe. Keeps the
+/// first 64 KiB. Never waits for EOF, which a grandchild holding the pipe could withhold.
+private final class StderrDrain: @unchecked Sendable {
+    private static let maxKeptBytes = 64 * 1024
+    private let fd: Int32
+    private let source: DispatchSourceRead
+    private let lock = NSLock()
+    private var kept = Data()
+    private var closed = false
+
+    init(_ handle: FileHandle) throws {
+        let fd = fcntl(handle.fileDescriptor, F_DUPFD_CLOEXEC, 0)
+        guard fd >= 0 else {
+            throw CaptureError.snapshotFailed("cannot read screencapture stderr: \(String(cString: strerror(errno)))")
+        }
+        self.fd = fd
+        _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
+        try handle.close()
+        source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: .global(qos: .utility))
+        source.setEventHandler { [weak self] in self?.lock.withLock { self?.readLocked() } }
+        source.setCancelHandler { Darwin.close(fd) }
+        source.resume()
+    }
+
+    @discardableResult
+    func close() -> Data {
+        lock.withLock {
+            if !closed {
+                readLocked()
+                closed = true
+                source.cancel()
+            }
+            return kept
+        }
+    }
+
+    private func readLocked() {
+        var buffer = [UInt8](repeating: 0, count: 16 * 1024)
+        while !closed {
+            let count = Darwin.read(fd, &buffer, buffer.count)
+            if count < 0 && errno == EINTR { continue }
+            guard count > 0 else {
+                // EOF stays readable: stop the source instead of spinning on it.
+                if count == 0 {
+                    closed = true
+                    source.cancel()
+                }
+                return
+            }
+            kept.append(contentsOf: buffer.prefix(min(count, Self.maxKeptBytes - kept.count)))
         }
     }
 }

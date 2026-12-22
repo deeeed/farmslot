@@ -240,6 +240,39 @@ struct ServeLineSplitter {
     }
 }
 
+/// The parts of a broker line the client checks before passing it on.
+enum ServeBrokerLine: Decodable {
+    case hello(String)
+    case response(ServeID?)
+
+    private struct Failure: Decodable {
+        let code: String
+        let message: String
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: ServeKey.self)
+        switch try container.decode(String.self, forKey: ServeKey("type")) {
+        case "hello":
+            self = .hello(try container.decode(String.self, forKey: ServeKey("protocol")))
+        case "response":
+            // `id` must be present: null is an answer to a line without a usable id.
+            let isNull = try container.decodeNil(forKey: ServeKey("id"))
+            let id = isNull ? nil : try container.decode(ServeID.self, forKey: ServeKey("id"))
+            if try container.decode(Bool.self, forKey: ServeKey("ok")) {
+                _ = try container.nestedContainer(keyedBy: ServeKey.self, forKey: ServeKey("result"))
+            } else {
+                _ = try container.decode(Failure.self, forKey: ServeKey("error"))
+            }
+            self = .response(id)
+        case let type:
+            throw DecodingError.dataCorruptedError(
+                forKey: ServeKey("type"), in: container, debugDescription: "unexpected type \(type)"
+            )
+        }
+    }
+}
+
 // MARK: - Output lines
 
 func serveErrorObject(_ error: Error) -> [String: Any] {
@@ -252,7 +285,7 @@ func serveErrorObject(_ error: Error) -> [String: Any] {
 }
 
 func serveFailureLine(id: ServeID?, error: [String: Any]) -> Data {
-    jsonLineData(["type": "response", "id": id?.jsonValue ?? NSNull(), "ok": false, "error": error])
+    serveResponseLine(["type": "response", "id": id?.jsonValue ?? NSNull(), "ok": false, "error": error], id: id)
 }
 
 func serveFailureLine(_ rejection: ServeRejection) -> Data {
@@ -265,7 +298,10 @@ func serveFatalLine(code: String, message: String) -> Data {
 }
 
 func serveSuccessLine(id: ServeID, result: [String: Any]) -> Data {
-    let object: [String: Any] = ["type": "response", "id": id.jsonValue, "ok": true, "result": result]
+    serveResponseLine(["type": "response", "id": id.jsonValue, "ok": true, "result": result], id: id)
+}
+
+private func serveResponseLine(_ object: [String: Any], id: ServeID?) -> Data {
     guard JSONSerialization.isValidJSONObject(object),
           var line = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else {
         return serveFailureLine(id: id, error: ["code": "unexpected_error", "message": "result could not be encoded as JSON"])
