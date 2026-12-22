@@ -178,7 +178,10 @@ func windowObject(_ window: SCWindow, onScreenIds: Set<CGWindowID>) -> [String: 
     ]
 }
 
-func allWindowObjects() async throws -> [[String: Any]] {
+func allWindowObjects(session: SessionIO) async throws -> [[String: Any]] {
+    #if DEBUG
+    if let simulated = try simulatedWindowObjects(environment: session.environment) { return simulated }
+    #endif
     let onScreenWindows = try await loadWindows(onScreenOnly: true)
     let onScreenIds = Set(onScreenWindows.map(\.windowID))
     let allWindows = try await loadWindows(onScreenOnly: false)
@@ -186,7 +189,7 @@ func allWindowObjects() async throws -> [[String: Any]] {
 }
 
 func listAllWindows(config: Config, session: SessionIO) async throws {
-    let windows = filterWindowObjects(try await allWindowObjects(), config: config)
+    let windows = filterWindowObjects(try await allWindowObjects(session: session), config: config)
     if !config.json {
         printWindowTable(windows, config: config, session: session)
     } else if config.legacyJsonLines {
@@ -194,8 +197,16 @@ func listAllWindows(config: Config, session: SessionIO) async throws {
             session.emitJSONLine(window)
         }
     } else {
-        session.emitJSONObject(["type": "windows", "windows": windows, "count": windows.count])
+        session.emitJSONObject(windowListObject(windows))
     }
+}
+
+func windowListObject(_ config: Config, session: SessionIO) async throws -> [String: Any] {
+    windowListObject(filterWindowObjects(try await allWindowObjects(session: session), config: config))
+}
+
+private func windowListObject(_ windows: [[String: Any]]) -> [String: Any] {
+    ["type": "windows", "windows": windows, "count": windows.count]
 }
 
 func filterWindowObjects(_ windows: [[String: Any]], config: Config) -> [[String: Any]] {

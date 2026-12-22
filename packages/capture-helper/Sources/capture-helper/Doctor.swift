@@ -186,7 +186,7 @@ func windowEnumerationCheck(session: SessionIO, launcherEnv: [String: String]? =
                 environment: session.environment
             )
         }
-        let windows = try await allWindowObjects()
+        let windows = try await allWindowObjects(session: session)
         let capturable = windows.filter { window in
             let width = window["width"] as? Int ?? 0
             let height = window["height"] as? Int ?? 0

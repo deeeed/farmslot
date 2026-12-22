@@ -65,6 +65,8 @@ func executeCommand(_ config: Config, session: SessionIO) async -> Int32 {
         }
     case .capture:
         return await runCapture(config, session: session)
+    case .serve:
+        return await runServe(session: session)
     case .daemon:
         session.logErrorMessage(code: "setup_failed", message: "daemon cannot be invoked as a broker session")
         return 1
@@ -111,6 +113,8 @@ case .permissions:
     runPermissionsCommand(config)
 case .daemon:
     runBrokerDaemon(config)
+case .serve:
+    runServeClient(config)
 default:
     if BrokerConfig.brokerDisabled() {
         runDirect(config)

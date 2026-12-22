@@ -17,7 +17,12 @@ Example shape:
   "type": "version",
   "name": "@siteed/capture-helper",
   "version": "0.3.5",
-  "capabilities": ["record_session_snapshot", "record_session_timing_v1", "parallel_sessions_v1"]
+  "capabilities": [
+    "record_session_snapshot",
+    "record_session_timing_v1",
+    "parallel_sessions_v1",
+    "serve_ndjson_v1"
+  ]
 }
 ```
 
@@ -243,6 +248,94 @@ capture-helper daemon [--socket PATH] [--idle-timeout SECONDS]
   (default `0` when explicitly invoked as `daemon`, `10` when auto-spawned).
 - `CAPTURE_HELPER_NO_BROKER=1`: bypass the broker and run directly in a single
   exclusive process (useful for debugging or testing legacy lock behavior).
+
+### `serve` (`serve_ndjson_v1`)
+
+`capture-helper serve [--socket PATH]` answers `list`, `resolve` and `snapshot`
+requests over one persistent broker connection, so a caller pays for process start
+once. Check `version --json` for `serve_ndjson_v1` first. It is macOS only: on other
+platforms the command prints a `fatal` line with `unsupported_capability` and exits 1.
+
+stdin and stdout carry one JSON object per line. The first stdout line is `hello`:
+
+```json
+{
+  "type": "hello",
+  "protocol": "serve_ndjson_v1",
+  "ops": ["snapshot", "resolve", "list"],
+  "brokerVersion": "2.0.1",
+  "brokerPid": 4242,
+  "brokerStartedAtUnixSeconds": 1797904728,
+  "maxRequestBytes": 65536,
+  "maxResponseBytes": 8388608
+}
+```
+
+Requests, and their answers:
+
+```json
+{"id":1,"op":"list","params":{"onScreen":true,"capturable":true,"appName":"Simulator"}}
+{"id":2,"op":"resolve","params":{"appName":"Simulator","windowName":"mm-1"}}
+{"id":"shot-3","op":"snapshot","params":{"windowId":12345,"output":"/abs/screenshot.png"}}
+```
+
+```json
+{"type":"response","id":1,"ok":true,"result":{"type":"windows","count":1,"windows":[]}}
+{"type":"response","id":2,"ok":false,"error":{"code":"window_not_found","message":"…"}}
+{"type":"response","id":"shot-3","ok":true,"result":{"type":"snapshot","output":"/abs/screenshot.png","bytes":123456,"selector":"window-id","selected":{}}}
+```
+
+- `id` is an integer or a non-empty string of at most 128 bytes. It must not repeat an
+  `id` that is still unanswered.
+- `list` takes optional `onScreen`, `capturable`, `appName` and `windowName`.
+- `resolve` and `snapshot` take exactly one of `windowId`, `pid` or `windowName`;
+  `appName` only narrows `windowName`. `snapshot` also needs an absolute `output` path.
+- `result` is the object the one-shot command prints. Unknown or mistyped fields are rejected.
+- Requests run one at a time. Every non-blank line gets exactly one answer, in request
+  order. A line without a usable `id` is answered with `"id":null`.
+- Nothing is cached. Each request enumerates windows again. Each `snapshot` captures into a
+  new file and renames it over `output`, so an old image there is never reported as a new one.
+- A `snapshot` that has not finished capturing after 15 seconds is killed and fails.
+
+Request error codes, besides the ones in [Structured errors](#structured-errors):
+
+| Code                 | Meaning                                                                |
+| -------------------- | ---------------------------------------------------------------------- |
+| `invalid_json`       | The line is not JSON.                                                  |
+| `invalid_request`    | Not an object, bad `id` or `op`, or an unknown field.                  |
+| `unknown_op`         | `op` is not `list`, `resolve` or `snapshot`.                           |
+| `invalid_params`     | A param is missing, unknown, mistyped or conflicts with another.       |
+| `duplicate_id`       | `id` belongs to a request that is still unanswered.                    |
+| `request_too_large`  | The line exceeds `maxRequestBytes`. It is discarded up to its newline. |
+| `response_too_large` | The answer would exceed `maxResponseBytes`.                            |
+| `cancelled`          | The session was stopped before the request finished.                   |
+
+A connection-level failure answers every unanswered request with its error, then ends the
+stream with one line and exit status 1:
+
+```json
+{ "type": "fatal", "ok": false, "error": { "code": "broker_disconnected", "message": "…" } }
+```
+
+| Code                     | Meaning                                                                             |
+| ------------------------ | ----------------------------------------------------------------------------------- |
+| `broker_disconnected`    | The broker exited, crashed or dropped the connection.                               |
+| `broker_protocol_error`  | The broker answered out of order, with another `id`, or with a malformed line.      |
+| `too_many_requests`      | More than 64 unanswered requests on a raw broker connection.                        |
+| `unsupported_capability` | The running broker predates `serve_ndjson_v1`, or the platform does not support it. |
+
+`capture_busy`, `setup_failed` and `window_server_unavailable` can also end startup. A broker
+may be started only before `hello`. After it, `serve` never reconnects or starts another
+broker: the caller decides when to run `serve` again.
+
+stdin EOF finishes the requests already sent and exits 0. SIGINT or SIGTERM cancels them,
+including a running `screencapture`, answers them with `cancelled` and exits 0. If cancelling
+takes longer than 2 seconds the exit status is 128 plus the signal number.
+
+Callers must keep reading stdout. `serve` stops reading stdin at 32 unanswered requests, and
+the broker drops a connection whose output has been blocked for 10 seconds. An open `serve`
+keeps its broker alive, so `CAPTURE_HELPER_NO_BROKER=1` commands report `capture_busy`
+meanwhile. `serve` itself refuses `CAPTURE_HELPER_NO_BROKER=1`.
 
 ### Stream interruption
 
