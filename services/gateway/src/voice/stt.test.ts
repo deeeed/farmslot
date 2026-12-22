@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import fs, { existsSync, mkdtempSync, rmSync } from 'node:fs';
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import fsPromises from 'node:fs/promises';
+import { createServer, IncomingMessage, type Server, ServerResponse } from 'node:http';
+import { syncBuiltinESMExports } from 'node:module';
+import { type AddressInfo, Socket } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -218,8 +220,8 @@ test('POST /api/voice/transcribe enforces streaming maxBytes cap with 413', asyn
   );
 });
 
-test('an upload rejected before its temp file opens leaves no late error and no temp directory', async (t) => {
-  // The disk opens the file only after the oversized body was refused, and then 50 ms late.
+test('an upload rejected before its temp file opens is cleaned up only after that open', async (t) => {
+  // The disk opens the file only once the oversized body was refused.
   let refused!: () => void;
   const refusal = new Promise<void>((resolve) => (refused = resolve));
   const destroy = fs.WriteStream.prototype.destroy;
@@ -232,45 +234,43 @@ test('an upload rejected before its temp file opens leaves no late error and no 
     },
   );
   const open = fs.open.bind(fs);
+  const events: string[] = [];
   let staged = '';
-  let opened = false;
   t.mock.method(fs, 'open', (file: string, flags: string, mode: number, done: OpenCallback) => {
     staged = file;
     void refusal.then(() =>
-      setTimeout(() => {
-        open(file, flags, mode, (error, fd) => {
-          opened = error === null;
-          done(error, fd);
-        });
-      }, 50),
+      open(file, flags, mode, (error, fd) => {
+        events.push(error ? `open failed: ${error.code}` : 'opened');
+        done(error, fd);
+      }),
     );
   });
-  const deps: VoiceSttHandlerDeps = {
+  const remove = fsPromises.rm;
+  t.mock.method(fsPromises, 'rm', (...args: Parameters<typeof remove>) => {
+    events.push('removed');
+    return remove(...args);
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  // One chunk, not a socket: a body split at the stream's buffer size waits for the held open.
+  const req = new IncomingMessage(new Socket());
+  req.method = 'POST';
+  req.headers['content-type'] = 'audio/webm';
+  req.push(Buffer.alloc(VOICE_STT_MIN_BYTES + 1));
+  const res = new ServerResponse(req);
+  await handleVoiceTranscribeHttpRequest(req, res, {
     env: {
       FARMSLOT_VOICE_STT_ENABLED: '1',
       FARMSLOT_VOICE_STT_URL: 'http://127.0.0.1:9999',
       FARMSLOT_VOICE_STT_MAX_BYTES: String(VOICE_STT_MIN_BYTES),
     },
-  };
-  await withServer(
-    (req, res) => handleVoiceTranscribeHttpRequest(req, res, deps),
-    async (baseUrl) => {
-      const response = await fetch(`${baseUrl}/api/voice/transcribe`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'audio/webm' },
-        body: new ReadableStream<Uint8Array>({
-          start(controller) {
-            controller.enqueue(new Uint8Array(VOICE_STT_MIN_BYTES + 1));
-            controller.close();
-          },
-        }),
-        duplex: 'half',
-      } as RequestInit);
-      assert.equal(response.status, 413);
-      assert.equal(opened, true, 'the temp directory was removed under a pending open');
-      assert.equal(existsSync(path.dirname(staged)), false, 'temp directory must be cleaned up');
-    },
-  );
+  });
+  assert.equal(res.statusCode, 413);
+  assert.deepEqual(events, ['opened', 'removed']);
+  assert.equal(existsSync(path.dirname(staged)), false, 'temp directory must be cleaned up');
 });
 
 test('a write error reported while the temp file closes fails the upload', async (t) => {

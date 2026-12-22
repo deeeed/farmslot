@@ -463,11 +463,11 @@ export class NativeHostObservation {
   }
   private recover(): void {
     if (this.recovering || this.stopped) return;
-    this.recovering = this.retry()
-      .catch(() => undefined) // start() published this failure, unless it was superseded.
-      .finally(() => {
-        this.recovering = undefined;
-      });
+    const settled = () => {
+      this.recovering = undefined;
+    };
+    // start() has published a failure already, unless a later start or a stop retired it.
+    this.recovering = this.retry().then(settled, settled);
   }
   /**
    * Synchronously fence the observation owner to an unresolved/invalid executable configuration
