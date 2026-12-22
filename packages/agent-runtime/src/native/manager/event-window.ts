@@ -59,42 +59,25 @@ function indexEvent(index: JournalIndex, offset: number): void {
   index.offsets = index.offsets.filter((_, at) => at % 2 === 0);
 }
 
-/**
- * Visit each complete line from byte `start`, with its offset and the offset after it; `false`
- * stops. An incomplete last line is a write still in progress and is left alone.
- */
-function scanJournalLines(
+/** Small reads: a page usually needs a few KiB past where it starts, and a probe one line. */
+const READ_BYTES = 64 * 1024;
+const PROBE_BYTES = 16 * 1024;
+
+/** Read the file in chunks from byte `start`, for a probe only up to `end`; `false` stops. */
+function readChunks(
   path: string,
   start: number,
-  visit: (line: string, offset: number, next: number) => unknown,
+  end: number,
+  visit: (chunk: Buffer, offset: number) => unknown,
 ): void {
   const fd = openSync(path, 'r');
   try {
-    const size = fstatSync(fd).size;
-    // Small reads: a page usually needs a few KiB past where it starts.
-    const chunk = Buffer.allocUnsafe(64 * 1024);
-    let carry = Buffer.alloc(0);
-    let offset = start;
-    let lineStart = start;
-    while (offset < size) {
+    const size = Math.min(end, fstatSync(fd).size);
+    const chunk = Buffer.allocUnsafe(end === Infinity ? READ_BYTES : PROBE_BYTES);
+    for (let offset = start; offset < size; ) {
       const read = readSync(fd, chunk, 0, Math.min(chunk.length, size - offset), offset);
-      if (read <= 0) break;
-      const data = carry.length
-        ? Buffer.concat([carry, chunk.subarray(0, read)])
-        : chunk.subarray(0, read);
+      if (read <= 0 || visit(chunk.subarray(0, read), offset) === false) return;
       offset += read;
-      let from = 0;
-      for (let newline = data.indexOf(10, from); newline !== -1; newline = data.indexOf(10, from)) {
-        const next = lineStart + newline - from + 1;
-        if (
-          newline > from &&
-          visit(data.toString('utf8', from, newline), lineStart, next) === false
-        )
-          return;
-        lineStart = next;
-        from = newline + 1;
-      }
-      carry = Buffer.from(data.subarray(from));
     }
   } finally {
     closeSync(fd);
@@ -102,9 +85,87 @@ function scanJournalLines(
 }
 
 /**
+ * Visit each complete line from byte `start` that ends by `end`, with its offset and the offset
+ * after it; `false` stops. An incomplete last line is a write still in progress and is left alone.
+ */
+function scanJournalLines(
+  path: string,
+  start: number,
+  visit: (line: string, offset: number, next: number) => unknown,
+  end = Infinity,
+): void {
+  // The chunks of a line longer than one, joined once it is complete.
+  let parts: Buffer[] = [];
+  let lineStart = start;
+  readChunks(path, start, end, (chunk, offset) => {
+    let from = 0;
+    for (let newline = chunk.indexOf(10); newline !== -1; newline = chunk.indexOf(10, from)) {
+      const piece = chunk.subarray(from, newline);
+      const line = parts.length ? Buffer.concat([...parts, piece]) : piece;
+      const next = offset + newline + 1;
+      if (line.length && visit(line.toString('utf8'), lineStart, next) === false) return false;
+      parts = [];
+      lineStart = next;
+      from = newline + 1;
+    }
+    if (from < chunk.length) parts.push(Buffer.from(chunk.subarray(from)));
+    return true;
+  });
+}
+
+/** Where the first line after byte `from` starts, or `end` when none does before it. */
+function nextLineStart(path: string, from: number, end: number): number {
+  let next = end;
+  readChunks(path, from, end, (chunk, offset) => {
+    const newline = chunk.indexOf(10);
+    if (newline === -1) return true;
+    next = offset + newline + 1;
+    return false;
+  });
+  return next;
+}
+
+/** Bytes worth reading in order rather than halving further. */
+const SEEK_BYTES = 128 * 1024;
+
+/**
+ * A line start from which the events after `after` can be read, found by halving the journal from
+ * byte `start`, whose next event is at or before `after + 1`. Works because an event's sequence is
+ * its position. Costs about one small read per halving, however long the journal is. A probe reads
+ * on only past a huge line or lines without events, and never into what an earlier one ruled out,
+ * so all probes together read the journal at most about once.
+ */
+function seekEvent(
+  path: string,
+  start: { position: number; offset: number },
+  after: number,
+): { position: number; offset: number } {
+  let low = start;
+  let high = statSync(path).size;
+  while (high - low.offset > SEEK_BYTES) {
+    const middle = low.offset + Math.floor((high - low.offset) / 2);
+    let found: { position: number; offset: number } | undefined;
+    scanJournalLines(
+      path,
+      nextLineStart(path, middle, high),
+      (line, offset) => {
+        const { event } = JSON.parse(line) as JournalEntry;
+        if (event) found = { position: event.sequence - 1, offset };
+        return !found;
+      },
+      high,
+    );
+    if (found && found.position <= after) low = found;
+    else high = middle;
+  }
+  return low;
+}
+
+/**
  * Visit the journal's events at positions `(after, last]`, starting at the nearest known line at
- * or before `after`: a checkpoint, or the end of what is indexed. Lines passed beyond that end
- * extend the index, so following pages to the end reads a journal about once.
+ * or before `after`: a checkpoint, the end of what is indexed, or for events far past that end, a
+ * line found by `seekEvent`. Lines passed beyond that end extend the index, so following pages to
+ * the end reads a journal about once.
  */
 function forEachJournalEvent(
   path: string,
@@ -119,6 +180,9 @@ function forEachJournalEvent(
   if (after >= index.events) [position, offset] = [index.events, index.end];
   else if (checkpoint < index.offsets.length)
     [position, offset] = [checkpoint * index.stride, index.offsets[checkpoint]!];
+  // Within the index a checkpoint is close; past its end, events can be any distance apart.
+  if (after >= index.events && after > position)
+    ({ position, offset } = seekEvent(path, { position, offset }, after));
   let stopped = false;
   scanJournalLines(path, offset, (line, lineOffset, next) => {
     const { event } = JSON.parse(line) as JournalEntry;

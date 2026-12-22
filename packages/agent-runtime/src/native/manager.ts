@@ -22,6 +22,7 @@ import type {
 import { prepareIdleRunnerUpgrade, prepareUpgrade } from './manager/admission.js';
 import { closeSession } from './manager/close.js';
 import { openConversation } from './manager/conversation-view.js';
+import { openDormantConversation } from './manager/dormant-conversation.js';
 import { appendSessionEvent } from './manager/events.js';
 import { HostStoppedSessions, readGracefulRetireHostPid } from './manager/host-stop.js';
 import {
@@ -322,7 +323,12 @@ export class NativeSessionManager {
     leaseId?: string,
     generation?: string,
   ): NativeConversationJournal {
-    return openConversation(this.state, sessionRecord(this.state, owner, id), leaseId, generation);
+    const dormant =
+      leaseId || generation ? undefined : openDormantConversation(this.state, owner, id);
+    return (
+      dormant ??
+      openConversation(this.state, sessionRecord(this.state, owner, id), leaseId, generation)
+    );
   }
 
   uploadAttachment(

@@ -1,0 +1,2 @@
+- Open a closed session's conversation from the end of its journal instead of replaying the whole file, and find earlier history without reading up to it, so a 127 MB session opens and scrolls back in milliseconds without blocking the host.
+- Keep a resumed session's usage totals from before the resume.

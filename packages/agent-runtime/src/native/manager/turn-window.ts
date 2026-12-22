@@ -1,7 +1,9 @@
-import type {
-  NativeCommandReceipt,
-  NativeSessionAnalyticsAccumulator,
-  NativeSessionEvent,
+import {
+  buildOpeningPromptFromEvent,
+  type NativeCommandReceipt,
+  type NativeSessionAnalyticsAccumulator,
+  type NativeSessionEvent,
+  type NativeSessionOpeningPrompt,
 } from '@farmslot/protocol';
 
 import { toPassiveCommandReceipt, toPublicCommandReceipt } from './command-receipts.js';
@@ -30,6 +32,7 @@ function isTurnEvent(type: NativeSessionEvent['type']) {
 
 export class TurnIndex {
   length = 0;
+  openingPrompt?: NativeSessionOpeningPrompt;
   readonly starts: number[] = [];
   readonly pending = new Map<string, NativeSessionEvent>();
   private active = false;
@@ -55,6 +58,7 @@ export class TurnIndex {
 
   add(event: NativeSessionEvent, commands: SessionRecord['commands']) {
     this.length++;
+    this.openingPrompt ??= buildOpeningPromptFromEvent(event);
     const { type, commandId, sequence } = event;
     if (type === 'command.submitted' && commandId && this.isSteer(event, commandId, commands)) {
       // A prior submission can cross the window boundary without its active turn.
@@ -129,11 +133,16 @@ function windowReceipts(record: ReceiptSource) {
   return { commands, queuedCount: active.length };
 }
 
+/** 3 adds `openingPrompt`, and analytics that include the generations before a resume. */
+export const SAVED_WINDOW_VERSION = 3;
+
 export interface SavedWindow {
-  version: 2;
+  version: typeof SAVED_WINDOW_VERSION;
   starts: number[];
   length: number;
   first?: NativeSessionEvent;
+  /** The session's first prompt; absent when no event has one. */
+  openingPrompt?: NativeSessionOpeningPrompt;
   pending: NativeSessionEvent[];
   late: TurnIndex['late'];
   commands: NativeCommandReceipt[];
@@ -146,11 +155,12 @@ export function savedWindow(
   index = eventIndex(record),
 ): SavedWindow {
   return {
-    version: 2,
+    version: SAVED_WINDOW_VERSION,
     ...windowReceipts(record),
     starts: index.starts,
     length: index.length,
     first: record.eventWindow?.before ? eventsBetween(record, 0, 1)[0] : record.events[0],
+    openingPrompt: index.openingPrompt,
     pending: [...index.pending.values()],
     late: index.late,
     analytics: record.analytics,
@@ -202,7 +212,7 @@ export function turnPage(
 }
 
 /**
- * A page of at most `limit` events after a positive cursor `after` of a dormant session, read from
+ * A page of at most `limit` events after `after` of a dormant session, read from
  * its journal through the seek index without replaying the session.
  */
 export function dormantEventPage(
@@ -215,21 +225,18 @@ export function dormantEventPage(
   // `ensureWindow` installs it before any dormant read.
   if (!window) throw new Error('Native session journal changed since its summary');
   const { length, commands, queuedCount, analytics } = window;
-  if (!Number.isSafeInteger(after) || after < 1 || after > length)
+  if (!Number.isSafeInteger(after) || after < 0 || after > length)
     throw new Error('Invalid native event cursor');
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500)
     throw new Error('Invalid native event limit');
-  const events = eventPage(
-    { events: [], eventWindow: journalWindow(file, length) },
-    after,
-    length,
-    limit,
-  );
+  const eventWindow = journalWindow(file, length);
+  const events = eventPage({ events: [], eventWindow }, after, length, limit);
   return {
     events,
     commands,
     queuedCount,
     analytics,
+    eventWindow,
     cursor: after + events.length,
     hasMore: after + events.length < length,
   };

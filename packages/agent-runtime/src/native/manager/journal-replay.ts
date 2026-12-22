@@ -41,7 +41,10 @@ export function hydrateRecord(
     throw new Error('Native session journal changed since its summary');
   state.dormant.delete(record);
   dormantWindows.delete(record);
+  // Viewers of a conversation opened while dormant keep following that one.
+  const viewed = [...record.conversations].filter(([, journal]) => journal.listenerCount);
   Object.assign(record, replayed);
+  for (const [key, journal] of viewed) record.conversations.set(key, journal);
   state.persisted.set(record, state.persisted.get(replayed)!);
   return record;
 }

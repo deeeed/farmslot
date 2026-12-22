@@ -28,7 +28,13 @@ import { attachSessionLiveUsage, updateConversation } from './conversation-view.
 import { hydrateRecord, replayJournal, restoreJournalInfo } from './journal-replay.js';
 import { hydratedOf, keepHydrated } from './session-hydration.js';
 import { indexSessionWait } from './session-waits.js';
-import { dormantWindows, type SavedWindow, savedWindow, TurnIndex } from './turn-window.js';
+import {
+  dormantWindows,
+  SAVED_WINDOW_VERSION,
+  type SavedWindow,
+  savedWindow,
+  TurnIndex,
+} from './turn-window.js';
 import {
   isEndedState,
   isSettledState,
@@ -128,7 +134,7 @@ export function dormantRecord(state: ManagerState, journal: string): SessionReco
   if (info.executionNodeId !== state.executionNodeId)
     throw new Error('Native journal belongs to another execution node');
   const record = createDormantSessionRecord(state, journal, info, context);
-  if (summary.window?.version === 2) dormantWindows.set(record, summary.window);
+  if (summary.window?.version === SAVED_WINDOW_VERSION) dormantWindows.set(record, summary.window);
   return record;
 }
 
@@ -195,6 +201,11 @@ export function ensureWindow(state: ManagerState, record: SessionRecord, file: s
     dormantWindows.get(scan.record);
   if (!window) throw new Error('Native journal changed since its summary');
   dormantWindows.set(record, window);
+  // An older summary can hold the usage of the session's last generation only.
+  const info = attachSessionLiveUsage(record.info, window.analytics);
+  if (JSON.stringify(info.liveUsage) === JSON.stringify(record.info.liveUsage)) return;
+  record.info = info;
+  commitSessionsRevision(state);
 }
 
 /** The info to journal: its command catalog only when that changed (see `restoreJournalInfo`). */

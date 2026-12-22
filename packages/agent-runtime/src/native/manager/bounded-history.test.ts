@@ -9,7 +9,7 @@ import { NativeWorkerHistory } from '../worker-history.js';
 import { openConversation } from './conversation-view.js';
 import { eventCount, RETAINED_EVENT_BYTES, RETAINED_EVENTS } from './event-window.js';
 import { appendSessionEvent } from './events.js';
-import { loadPersistedSessions, persistRecord } from './journal.js';
+import { loadPersistedSessions, persistRecord, sessionRecord } from './journal.js';
 import { readSession } from './session-control.js';
 import { HYDRATED_SETTLED_SESSIONS, hydratedOf } from './session-hydration.js';
 import {
@@ -136,13 +136,14 @@ test('settled sessions read after startup go back to dormant once more recent on
     const records = ids.map((id) => state.sessions.get(id)!);
     assert.ok(records.every((record) => state.dormant.has(record)));
 
-    // An open conversation holds its session replayed. A read from the start replays a session;
-    // a later page of a dormant one reads its journal instead.
-    readSession(state, OWNER, 's1', 0, 10);
+    // An open conversation holds its session replayed. A page of a dormant session reads its
+    // journal instead, so replay them as control paths do.
+    sessionRecord(state, OWNER, 's1');
+    sessionRecord(state, OWNER, 's0');
     const unlisten = openConversation(state, records[1]!).listen(() => {});
     const expected = sequences(state, 's0', 0, 10);
     assert.deepEqual(expected, range(1, 10));
-    for (const id of ids.slice(2)) sequences(state, id, 0, 10);
+    for (const id of ids.slice(2)) sessionRecord(state, OWNER, id);
 
     const replayed = records.filter((record) => !state.dormant.has(record));
     assert.ok(
@@ -158,7 +159,7 @@ test('settled sessions read after startup go back to dormant once more recent on
     assert.equal(records[0]!.info.state, 'closed');
     // Once its viewer leaves, more reads return the watched session to dormant too.
     unlisten();
-    for (const id of ids.slice(2)) sequences(state, id, 0, 10);
+    for (const id of ids.slice(2)) sessionRecord(state, OWNER, id);
     assert.equal(state.dormant.has(records[1]!), true, 'an unwatched session is evicted');
   } finally {
     rmSync(state.root, { recursive: true, force: true });
@@ -264,8 +265,8 @@ test('a later page of a dormant session seeks its journal instead of replaying i
     restore();
 
     // The same slices after a full replay.
-    readSession(state, OWNER, info.id, 0, 500);
-    assert.equal(state.dormant.has(record), false, 'a read from the start replays it');
+    sessionRecord(state, OWNER, info.id);
+    assert.equal(state.dormant.has(record), false);
     for (const [after, dormant] of [
       [7_000, cold],
       [2_500, warm],
@@ -296,8 +297,7 @@ test('a session resumed after its history was trimmed continues its sequence', (
     const info = makeInfo('resumed', { state: 'closed', processStopped: true });
     writeJournal(state, info, TOTAL);
     loadPersistedSessions(state, () => {});
-    // A read from the start replays the dormant session.
-    const previous = readSession(state, OWNER, info.id, 0, 2) && state.sessions.get(info.id)!;
+    const previous = sessionRecord(state, OWNER, info.id);
     assert.ok(previous.eventWindow!.before > 0);
     const resumed = reserveSessionRecord(
       state,
