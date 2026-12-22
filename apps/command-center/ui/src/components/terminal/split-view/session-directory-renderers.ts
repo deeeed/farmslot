@@ -18,6 +18,7 @@ import {
 import { getResourceWorkspaceKey } from '../../../resource-cache.js';
 import { defaultNativeSessionPinLabel } from '../../../utils/pinned-slots.js';
 import { renderChatGlyph } from '../../shared/chat-icon.js';
+import { renderObservableWork } from '../../shared/observable-work-strip.js';
 import { renderTerminalGlyph } from '../../shared/terminal-icon.js';
 import {
   encodeNativePaneKey,
@@ -208,6 +209,7 @@ function renderChatRow(
     ${cue
       ? html`<span class="dir-row-cue" data-testid="session-match-cue" title=${cue}>${cue}</span>`
       : nothing}
+    ${live ? renderObservableWork(session.observableWork) : nothing}
   </div>`;
 }
 

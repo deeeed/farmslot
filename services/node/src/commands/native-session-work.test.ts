@@ -1,0 +1,106 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+
+import { NativeSessionClient } from '@farmslot/agent-runtime/native';
+import {
+  createWorkUnit,
+  putWorkUnit,
+  resolveWorkRoot,
+} from '@farmslot/agent-runtime/observable-work';
+import type { NativeSessionInfo, NativeSessionListResult } from '@farmslot/protocol';
+
+import { NativeNodeSessions } from './native-session.js';
+
+test('the node tells the gateway when a live chat moves its unit, and lists the new progress', async (t) => {
+  const base = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'node-session-work-')));
+  const previous = process.env.XDG_STATE_HOME;
+  process.env.XDG_STATE_HOME = path.join(base, 'state');
+  const cwd = path.join(base, 'repo');
+  mkdirSync(cwd);
+  execFileSync('git', ['init', '-q'], { cwd });
+  const session: NativeSessionInfo = {
+    id: '11111111-1111-4111-8111-111111111111',
+    generation: 'gen-1',
+    hostPid: 1,
+    runner: 'claude',
+    nativeSessionId: 'conversation',
+    ownerPrincipalId: 'owner',
+    executionNodeId: 'node-a',
+    accountContextId: 'ambient',
+    cwd,
+    executable: 'claude',
+    version: '1',
+    mode: 'default',
+    accountMode: 'native',
+    state: 'running',
+    capabilities: {
+      modes: ['default'],
+      streaming: true,
+      tools: true,
+      approvals: true,
+      questions: true,
+      interrupt: true,
+      resume: true,
+    },
+  };
+  // The detached host is not under test: its inventory is this one live chat.
+  t.mock.method(NativeSessionClient.prototype, 'list', async () => [session]);
+  const service = new NativeNodeSessions('node-a', 'owner', path.join(base, 'native'));
+  t.after(() => {
+    service.dispose();
+    if (previous === undefined) delete process.env.XDG_STATE_HOME;
+    else process.env.XDG_STATE_HOME = previous;
+    rmSync(base, { recursive: true, force: true });
+  });
+
+  const waiting: (() => void)[] = [];
+  let revision = 0;
+  await service.startObservation(({ event, payload }) => {
+    if (event !== 'node.native.observation' || !payload.changed?.includes('native-session')) return;
+    if (payload.ready && payload.revision > revision) {
+      revision = payload.revision;
+      waiting.splice(0).forEach((resolve) => resolve());
+    }
+  });
+  const changed = () => new Promise<void>((resolve) => waiting.push(resolve));
+  const listed = async () => {
+    const { sessions } = (await service.route({
+      owner: 'owner',
+      method: 'native.session.list',
+      params: {},
+    })) as NativeSessionListResult;
+    assert.equal(sessions.length, 1);
+    return sessions[0]?.observableWork;
+  };
+
+  assert.equal(await listed(), undefined);
+  const { path: root } = resolveWorkRoot({ cwd });
+  let moved = changed();
+  const unit = createWorkUnit(
+    {
+      producer: 'org.example.agent',
+      title: 'Lane task',
+      state: 'running',
+      plan: { total: 2, done: 0 },
+    },
+    { root },
+  );
+  await moved;
+  assert.equal((await listed())?.done, 0);
+
+  moved = changed();
+  putWorkUnit(unit.id, unit.seq, { plan: { total: 2, done: 1, current: 'Second' } }, { root });
+  await moved;
+  assert.equal((await listed())?.currentStep, 'Second');
+
+  // A broken unit costs its own summary, never the chat's row.
+  const file = path.join(root, unit.id, 'work.json');
+  moved = changed();
+  writeFileSync(file, readFileSync(file).subarray(0, 20));
+  await moved;
+  assert.equal(await listed(), undefined);
+});

@@ -13,6 +13,7 @@ import {
 
 import { mergeAdvertisedCommands } from '../commands.js';
 import { effectiveModelQuestions } from '../model-questions.js';
+import { observableWorkGuidance } from '../observable-work-rule.js';
 import { NativeWorkerHistory } from '../worker-history.js';
 import { type NativeWorkerLaunch, nativeWorkerProjectToolsFirst } from '../worker-launch.js';
 import { discoverWorkspaceInstructionSources } from '../workspace-files.js';
@@ -134,7 +135,7 @@ export function buildInitialSessionInfo(options: {
           workerLeaseId: workerLaunch.leaseId,
           workerModelQuestions: effectiveModelQuestions(workerLaunch.modelQuestions),
         }
-      : {}),
+      : observableWorkGuidance(params, previous?.info)),
     state: 'starting',
     // Until it has started: a resume that fails is tried again, also by a later host.
     ...(previous?.info.resumesOnInput ? { resumesOnInput: true as const } : {}),

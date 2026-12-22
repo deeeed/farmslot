@@ -27,6 +27,7 @@ import type {
   NativeSessionLinkProjection,
   NativeSessionWorkLinksInput,
 } from './native-session-links.js';
+import type { NativeSessionObservableWorkRequest } from './native-session-observable-work.js';
 import type { NativeSessionGrowth, NativeSessionSummary } from './native-session-summary.js';
 
 export type { NativeCommandReceipt, NativeCommandState } from './native-command-receipt.js';
@@ -139,7 +140,7 @@ export interface NativeSessionCapabilities {
   attachments?: NativeAttachmentKind[];
 }
 
-export interface NativeSessionCreateParams {
+export interface NativeSessionCreateParams extends NativeSessionObservableWorkRequest {
   /** Omitted or local selects the gateway host; otherwise an authenticated execution node. */
   executionNodeId?: string;
   /** Named native account profile on this execution node; omitted preserves ambient behavior. */

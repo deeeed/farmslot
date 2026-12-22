@@ -27,9 +27,7 @@ import {
   type NativeSessionSteerAllQueuedResult,
   type NativeSessionSubscribeResult,
   type NativeSessionTargetParams,
-  normalizeNativeSessionEnv,
   normalizeNativeSessionName,
-  parseNativeSessionEnvEntry,
 } from '@farmslot/protocol';
 import {
   createNativeConversationCache,
@@ -43,13 +41,19 @@ import type { GatewayClient, GatewayConnection } from '../gateway-client.js';
 import type { OutputContext } from '../output.js';
 
 import { registerChatContinue } from './chat-continue.js';
+import { collectEnvOption, parseChatEnvOptions } from './chat-env.js';
 import {
   type ChatReadResult,
   renderChatWait,
   renderReadTranscript,
   renderSessionTable,
 } from './chat-format.js';
-import { chatHierarchy, type ChatHierarchyOptions, hierarchyFlags } from './chat-hierarchy.js';
+import {
+  type ChatHierarchyOptions,
+  chatLineage,
+  createdChatNotes,
+  hierarchyFlags,
+} from './chat-hierarchy.js';
 import {
   buildChatSessionList,
   chatSessionScopeKey,
@@ -284,45 +288,6 @@ export async function listChatSessions(
   };
 }
 
-function collectEnvOption(value: string, previous: string[]): string[] {
-  return [...previous, value];
-}
-
-const CHAT_ENV_USER_ACTION =
-  'Pass environment overrides as --env KEY=VALUE with a valid POSIX variable name (repeatable).';
-
-export function parseChatEnvOptions(
-  input: readonly string[] | Record<string, string> | undefined,
-): Record<string, string> | undefined {
-  if (input === undefined) return undefined;
-  let candidate: Record<string, string>;
-  if (Array.isArray(input)) {
-    if (input.length === 0) return undefined;
-    const entries = new Map<string, string>();
-    for (const raw of input) {
-      const parsed = parseNativeSessionEnvEntry(raw);
-      if (!parsed.ok) {
-        throw Object.assign(new Error(parsed.error), {
-          code: 'INVALID_PARAMS',
-          userAction: CHAT_ENV_USER_ACTION,
-        });
-      }
-      entries.set(parsed.key, parsed.value);
-    }
-    candidate = Object.fromEntries(entries);
-  } else {
-    candidate = input as Record<string, string>;
-  }
-  const normalized = normalizeNativeSessionEnv(candidate);
-  if (!normalized.ok) {
-    throw Object.assign(new Error(normalized.error), {
-      code: 'INVALID_PARAMS',
-      userAction: CHAT_ENV_USER_ACTION,
-    });
-  }
-  return normalized.env;
-}
-
 export async function createChatSession(
   client: Pick<GatewayClient, 'call'>,
   options: ChatHierarchyOptions & {
@@ -403,7 +368,7 @@ export async function createChatSession(
     ...(options.approvalMode ? { approvalMode: options.approvalMode as NativeApprovalMode } : {}),
     ...(normalizedName ? { name: normalizedName } : {}),
     ...(normalizedEnv ? { env: normalizedEnv } : {}),
-    ...(await chatHierarchy(client, options)),
+    ...(await chatLineage(client, options)),
   };
 
   const created = await client.call<{ session: NativeSessionInfo }>(
@@ -1061,7 +1026,7 @@ function registerChatNewCommand(chat: Command): void {
             ctx.output,
             `${green('Created')} ${bold(summary.name ?? summary.id.slice(0, 8))} (${summary.id}) · ${summary.runner}${summary.model ? `/${summary.model}` : ''} @ ${summary.executionNodeId}`,
           );
-          writeLine(ctx.output, dim(`Attach with: farmslot chat ${summary.id}`));
+          for (const note of createdChatNotes(opts, session)) writeLine(ctx.output, dim(note));
         } catch (err) {
           emit.fail(err);
         }

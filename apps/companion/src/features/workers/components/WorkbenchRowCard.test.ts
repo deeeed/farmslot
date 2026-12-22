@@ -226,3 +226,32 @@ test('multi-repo sessions render an accessible +N repos badge and PR / Work view
   const foreignHtml = await markup({ ...multiChat, foreignRedacted: true }, { groupMode: 'work' });
   assert.doesNotMatch(foreignHtml, /sessions-multi-repo-|sessions-pr-stack-/);
 });
+
+test('a chat with an Observable Work unit shows its strip in both layouts, a plain chat none', async () => {
+  const observableWork = {
+    id: 'f'.repeat(32),
+    title: 'Lane task',
+    state: 'blocked' as const,
+    done: 3,
+    total: 7,
+    currentStep: 'Write tests',
+    ask: { text: 'Keep the old rows?' },
+    verifiedPass: false,
+    updatedAt: 1_797_900_000_000,
+  };
+  const withWork = (extra: Partial<typeof observableWork> = {}): WorkbenchRecord => ({
+    ...chat,
+    layers: { ...chat.layers, observableWork: { ...observableWork, ...extra } },
+  });
+  for (const compact of [false, true]) {
+    const shown = await markup(withWork(), { compact });
+    assert.match(shown, new RegExp(`data-testid="sessions-work-${observableWork.id}"`));
+    assert.match(shown, /3\/7.*Write tests.*Needs decision.*Blocked/);
+    assert.match(shown, new RegExp(`data-testid="sessions-work-bar-${observableWork.id}"`));
+    assert.doesNotMatch(shown, /Verified/);
+    assert.match(await markup(withWork({ verifiedPass: true }), { compact }), /<span>Verified</);
+    assert.doesNotMatch(await markup(chat, { compact }), /sessions-work-/);
+    const foreign = { ...withWork(), foreignRedacted: true };
+    assert.doesNotMatch(await markup(foreign, { compact }), /sessions-work-/);
+  }
+});

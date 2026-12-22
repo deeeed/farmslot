@@ -1,6 +1,6 @@
 import { html, nothing } from 'lit';
 
-import type { NativeSessionInfo } from '@farmslot/protocol';
+import { type NativeSessionInfo, nativeSessionObservableWorkView } from '@farmslot/protocol';
 
 import '../shared/sleek-select.js';
 
@@ -50,6 +50,22 @@ export function nativeSessionFilterPills(
   ];
 }
 
+/** The option's unit: a text line, a bar, and a badge for an open question or a verified pass. */
+function observableWorkOption({ observableWork, state }: NativeSessionInfo) {
+  if (!observableWork || !isLiveNativeSessionState(state)) return undefined;
+  const { counts, label, stateLabel, needsDecision, verified, progress } =
+    nativeSessionObservableWorkView(observableWork);
+  return {
+    line: `${[counts, label, stateLabel].filter(Boolean).join(' · ')} — `,
+    percent: progress?.percent,
+    badge: needsDecision
+      ? { text: 'Needs decision', tone: 'warn' }
+      : verified
+        ? { text: 'Verified', tone: 'ok' }
+        : undefined,
+  };
+}
+
 function renderSessionOption(item: NativeSessionInfo, selected: boolean) {
   const folder = item.cwd.split('/').filter(Boolean).at(-1) || item.id.slice(0, 8);
   const badgeTone =
@@ -62,13 +78,15 @@ function renderSessionOption(item: NativeSessionInfo, selected: boolean) {
           : 'accent';
   const alias = item.name?.trim();
   const profileLabel = item.profileId ?? 'node default';
+  const work = observableWorkOption(item);
   return html`<option
     value=${nativeSessionChoice(item)}
     data-filter=${isLiveNativeSessionState(item.state) || selected ? 'active' : 'closed'}
     data-keywords=${alias ?? ''}
-    data-subtitle=${`${item.cwd} · ${item.executionNodeId} · ${profileLabel}`}
-    data-badge=${item.state}
-    data-badge-tone=${badgeTone}
+    data-subtitle=${`${work?.line ?? ''}${item.cwd} · ${item.executionNodeId} · ${profileLabel}`}
+    data-progress=${work?.percent ?? nothing}
+    data-badge=${work?.badge?.text ?? item.state}
+    data-badge-tone=${work?.badge?.tone ?? badgeTone}
     .selected=${selected}
   >
     ${`${alias ? `${alias} · ` : ''}${item.runner} · ${item.model ?? 'default'} · ${folder} · ${item.executionNodeId} · ${profileLabel} · ${item.id.slice(0, 8)} · ${item.state}`}

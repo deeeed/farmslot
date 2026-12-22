@@ -283,6 +283,17 @@ test("a refused principal's own chats become rows with their parent, links and w
     chips: ['1 drop'],
   });
   assert.equal(ownChatRecord({ ...session, state: 'closing' }).current?.state, 'closed');
+  const observableWork = {
+    id: 'a'.repeat(32),
+    title: 'Lane task',
+    state: 'running' as const,
+    verifiedPass: false,
+    updatedAt: 1_797_900_000_000,
+  };
+  assert.deepEqual(
+    sessionRowView(ownChatRecord({ ...session, observableWork })).work,
+    observableWork,
+  );
   assert.equal(
     ownChatRecord({ ...session, state: 'running', pendingRequestSince: undefined }).attention
       .direct,

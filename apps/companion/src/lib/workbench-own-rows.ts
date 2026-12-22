@@ -76,7 +76,10 @@ export function ownChatRecord(session: NativeSessionInfo): WorkbenchRecord {
     },
     leases: [],
     leasesOverflow: false,
-    layers: { passive: { failingChecks: 0 } },
+    layers: {
+      passive: { failingChecks: 0 },
+      ...(session.observableWork ? { observableWork: session.observableWork } : {}),
+    },
     updatedAt: since,
     revision: '',
   };

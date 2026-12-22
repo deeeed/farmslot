@@ -1,0 +1,1 @@
+- Native sessions and workbench rows carry an optional, bounded `observableWork` summary (progress, current step, open question, verified pass), and session creation accepts `observableWork`.

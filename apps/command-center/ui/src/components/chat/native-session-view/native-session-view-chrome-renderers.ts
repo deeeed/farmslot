@@ -337,9 +337,21 @@ function buildHeaderNodeContext(
   return {
     cwdHomeDirectory: node?.homeDirectory,
     nodeDrift: sessionNodeDrift(session, nodes),
+    observableWork: currentObservableWork(host, session),
     cwdCopied: host.cwdCopied,
     onCopyCwd: session?.cwd ? () => void copySessionCwd(host) : undefined,
   };
+}
+
+/** The unit moves in the live list; an opened history page keeps the one it was read with. */
+function currentObservableWork(
+  { sessions }: Pick<NativeSessionViewState, 'sessions'>,
+  session: NativeSessionInfo | undefined,
+) {
+  const listed = sessions.find(
+    (row) => row.id === session?.id && row.executionNodeId === session.executionNodeId,
+  );
+  return (listed ?? session)?.observableWork;
 }
 
 export function buildHeaderContext(

@@ -56,16 +56,23 @@ export function resolveWorkRoot(options: WorkRootOptions = {}): WorkRoot {
   const gitEnv = Object.fromEntries(
     Object.entries(env).filter(([name]) => !name.startsWith('GIT_')),
   );
-  const key = createHash('sha256')
-    .update(gitPath('--show-toplevel', cwd, gitEnv))
-    .update('\0')
-    .update(gitPath('--absolute-git-dir', cwd, gitEnv))
-    .digest('hex');
+  const topLevel = gitPath('--show-toplevel', cwd, gitEnv);
+  const gitDir = gitPath('--absolute-git-dir', cwd, gitEnv);
+  return { path: worktreeWorkRoot(topLevel, gitDir, env), source: 'git' };
+}
+
+/** The root of one worktree, from its real top-level and Git directory paths as raw bytes. */
+export function worktreeWorkRoot(
+  topLevel: Uint8Array,
+  gitDir: Uint8Array,
+  env: NodeJS.ProcessEnv,
+): string {
+  const key = createHash('sha256').update(topLevel).update('\0').update(gitDir).digest('hex');
   const home = env.HOME && path.isAbsolute(env.HOME) ? env.HOME : homedir();
   // XDG: a relative value is invalid and ignored.
   const state =
     env.XDG_STATE_HOME && path.isAbsolute(env.XDG_STATE_HOME)
       ? env.XDG_STATE_HOME
       : path.join(home, '.local', 'state');
-  return { path: path.join(state, 'observable-work', 'v1', key), source: 'git' };
+  return path.join(state, 'observable-work', 'v1', key);
 }

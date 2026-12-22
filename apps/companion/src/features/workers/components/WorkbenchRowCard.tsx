@@ -13,6 +13,7 @@ import { colors, spacing } from '../../../lib/theme';
 import { type SessionRowView, sessionRowView } from '../../../lib/workbench-sessions';
 import { workerCardsStyles as styles } from '../styles/worker-cards.styles';
 
+import { ObservableWorkStrip } from './ObservableWorkStrip';
 import { SessionStatusBadge } from './SessionStatusBadge';
 import { TreeParentCollapseBar } from './WorkersListHeaders';
 
@@ -115,6 +116,7 @@ const CompactWorkbenchRow = React.memo(function CompactWorkbenchRow({
           </Pressable>
         ) : null}
       </View>
+      {view.work ? <ObservableWorkStrip work={view.work} /> : null}
     </Pressable>
   );
 });
@@ -177,6 +179,7 @@ const StandardWorkbenchCardBody = React.memo(function StandardWorkbenchCardBody(
           Needs you: {view.attention}
         </Text>
       ) : null}
+      {view.work ? <ObservableWorkStrip work={view.work} /> : null}
       {view.secondaryReposBadge || view.prStackBadge || view.chips.length ? (
         <View style={styles.chipRow}>
           {view.secondaryReposBadge ? (

@@ -1,0 +1,2 @@
+- Follow the Observable Work unit of each live chat's worktree read-only, and report its progress on the session as it changes.
+- Launch a chat with the short Observable Work rule when asked; a resumed chat keeps it.

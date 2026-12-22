@@ -4,6 +4,7 @@ import {
   foreignSearchMetadata,
   nativeSessionPrKey,
   type NativeSessionTaskProgress,
+  normalizeNativeSessionObservableWork,
   type SessionTmuxLink,
   type TmuxWorkerSummary,
   visibleSessionTmuxLinks,
@@ -184,6 +185,23 @@ function taskLayer({
   return progress;
 }
 
+/** A row draws one line of the unit; its texts are cut to keep the row inside its byte bound. */
+const WORK_ROW_TEXT_MAX = 72;
+
+function observableWorkLayer(
+  live: WorkbenchProjectionInputs['liveNativeSessions'][number] | undefined,
+): WorkbenchRecord['layers']['observableWork'] {
+  const work = normalizeNativeSessionObservableWork(live?.observableWork);
+  if (!work) return undefined;
+  const { title, currentStep, ask } = work;
+  return {
+    ...work,
+    title: clampWorkbenchText(title, WORK_ROW_TEXT_MAX),
+    ...(currentStep ? { currentStep: clampWorkbenchText(currentStep, WORK_ROW_TEXT_MAX) } : {}),
+    ...(ask ? { ask: { text: clampWorkbenchText(ask.text, WORK_ROW_TEXT_MAX) } } : {}),
+  };
+}
+
 function ownedLinkRecord(
   linkRecord: SessionLinksRecord | undefined,
   live: WorkbenchProjectionInputs['liveNativeSessions'][number] | undefined,
@@ -237,6 +255,7 @@ export function buildNativeItem(
   const workspace = buildNativeWorkspace(workLinks, secondaryRepos, secondaryRepoCount);
   const tmuxLinks = foreign ? [] : visibleSessionTmuxLinks(ownedRecord ?? {}, autoTmuxLinks);
   const task = ownedRecord?.task;
+  const observableWork = observableWorkLayer(live);
 
   const rawRecord: WorkbenchRecord = {
     key,
@@ -253,7 +272,11 @@ export function buildNativeItem(
     attention: { ...(directAttention ? { direct: directAttention } : {}), descendantCount: 0 },
     leases: [],
     leasesOverflow: false,
-    layers: { passive: { failingChecks }, ...(task ? { task: taskLayer(task) } : {}) },
+    layers: {
+      passive: { failingChecks },
+      ...(task ? { task: taskLayer(task) } : {}),
+      ...(observableWork ? { observableWork } : {}),
+    },
     updatedAt: ownedRecord?.updatedAt ?? live?.pendingRequestSince ?? new Date(0).toISOString(),
     revision,
   };

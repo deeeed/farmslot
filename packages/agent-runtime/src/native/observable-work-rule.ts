@@ -1,0 +1,32 @@
+import type { NativeSessionCreateParams, NativeSessionInfo } from '@farmslot/protocol';
+
+/**
+ * The drop-in rule of the observable-work skill, word for word (a test compares them). The full
+ * CLI contract stays in the skill, which the session reads when it needs it.
+ */
+export const OBSERVABLE_WORK_RULE = `## Observable work
+
+- Start each task with \`farmslot work init --title "<task>" --total <steps>\`.
+- After each step run the \`step\` command the last write printed.
+- For a decision, use \`work put --ask\` with \`--choice key=label\`, then \`work wait <id>\`.
+- Prove with \`work prove <id> --if-seq <seq> -- <test command>\` after you commit.
+- On exit 3, read the unit again before writing.
+- Finish with \`--state done\`, \`failed\` or \`cancelled\`. Say "verified" only when \`work verify\` does.`;
+
+/** A resumed chat keeps the rule it was launched with unless the request says otherwise. */
+export function observableWorkGuidance(
+  params: Pick<NativeSessionCreateParams, 'observableWork'>,
+  previous?: Pick<NativeSessionInfo, 'observableWorkGuidance'>,
+): Pick<NativeSessionInfo, 'observableWorkGuidance'> {
+  return (params.observableWork ?? previous?.observableWorkGuidance)
+    ? { observableWorkGuidance: true }
+    : {};
+}
+
+/** The skills hint, followed by the rule when this session has it. */
+export function sessionInstructions(
+  skills: string | undefined,
+  { observableWorkGuidance: guided }: Pick<NativeSessionInfo, 'observableWorkGuidance'>,
+): string | undefined {
+  return [skills, guided && OBSERVABLE_WORK_RULE].filter(Boolean).join('\n\n') || undefined;
+}

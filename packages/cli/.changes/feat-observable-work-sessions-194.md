@@ -1,0 +1,1 @@
+- `farmslot chat new` accepts `--observable-work` and `--no-observable-work`. Sessions with a parent get the progress rule by default.

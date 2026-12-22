@@ -1118,6 +1118,17 @@ test('A5.5 bounds: row serialization <= 2kB p99 / 4kB hard cap and 500 sessions 
       generation: sessionId,
       pendingRequestSince: BENCH_AT,
       pendingRequestId: 'r'.repeat(64),
+      observableWork: {
+        id: 'a'.repeat(32),
+        title: 't'.repeat(120),
+        state: 'blocked',
+        done: 9_999,
+        total: 10_000,
+        currentStep: 'c'.repeat(120),
+        ask: { text: 'a'.repeat(160) },
+        verifiedPass: false,
+        updatedAt: Date.parse(BENCH_AT),
+      },
       hostPid: 1,
       nativeSessionId: sessionId,
       accountContextId: 'ambient',
@@ -1235,6 +1246,7 @@ test('A5.5 bounds: row serialization <= 2kB p99 / 4kB hard cap and 500 sessions 
       assert.equal(chat?.attention.direct?.action?.kind, 'native-request');
       assert.equal(chat?.tmuxLinkCount, 20);
       assert.equal(chat?.layers.task?.totalSteps, 240);
+      assert.equal(chat?.layers.observableWork?.total, 10_000);
       assert.equal(recordOf('run:bench-run-0')?.attention.direct?.action?.kind, 'quarantine');
       payloadBytes = Buffer.byteLength(JSON.stringify(result), 'utf8');
       const sizes = snapshot.items

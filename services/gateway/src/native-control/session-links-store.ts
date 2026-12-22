@@ -22,12 +22,14 @@ import {
   type NativeSessionAutoOverflow,
   type NativeSessionCwdGit,
   type NativeSessionHierarchy,
+  type NativeSessionLinkProjection,
   nativeSessionPrKey,
   type NativeSessionSearchState,
   type NativeSessionTaskProgress,
   nativeSessionTicketKey,
   type NativeSessionWorkLinks,
   normalizeNativeSessionCwdGit,
+  normalizeNativeSessionObservableWork,
   sessionSearchTier,
   type SessionTmuxLink,
   withDetectedGitLinks,
@@ -104,6 +106,23 @@ export function withCheckedCwdGit<T extends { cwdGit?: NativeSessionCwdGit }>(se
   return session.cwdGit === undefined
     ? session
     : { ...session, cwdGit: normalizeNativeSessionCwdGit(session.cwdGit) };
+}
+
+/** The same boundary for every host-detected field of a row a client receives. */
+export function withCheckedHostFields<
+  T extends Pick<
+    NativeSessionLinkProjection,
+    'cwdGit' | 'observableWork' | 'observableWorkGuidance'
+  >,
+>(session: T): T {
+  const checked = withCheckedCwdGit(session);
+  if (checked.observableWork === undefined && checked.observableWorkGuidance === undefined)
+    return checked;
+  return {
+    ...checked,
+    observableWork: normalizeNativeSessionObservableWork(checked.observableWork),
+    observableWorkGuidance: checked.observableWorkGuidance === true ? true : undefined,
+  };
 }
 
 /** A list recorded the session before the launch that owns it returned: the launch links win. */

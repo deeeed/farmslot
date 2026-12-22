@@ -6,6 +6,8 @@ export interface SleekPickerOption {
   subtitle?: string;
   badge?: string;
   badgeTone?: SleekPickerBadgeTone;
+  /** Percent done, drawn as a thin bar under the text. */
+  progress?: number;
   group?: string;
   filterKey?: string;
   disabled?: boolean;
@@ -32,6 +34,39 @@ export interface SleekPickerKeyResult {
 
 export function normalizeOptionLabel(raw: string): string {
   return raw.trim().replace(/\s+/g, ' ');
+}
+
+const VALID_BADGE_TONES = new Set<SleekPickerBadgeTone>([
+  'default',
+  'accent',
+  'ok',
+  'warn',
+  'fail',
+]);
+
+function parseBadgeTone(raw: string | null | undefined): SleekPickerBadgeTone | undefined {
+  if (!raw) return undefined;
+  return VALID_BADGE_TONES.has(raw as SleekPickerBadgeTone)
+    ? (raw as SleekPickerBadgeTone)
+    : undefined;
+}
+
+/** Reads one light-DOM `<option>` strictly as data. */
+export function sleekPickerOptionFromElement(element: HTMLOptionElement): SleekPickerOption {
+  const { dataset } = element;
+  const progress = Number.parseInt(dataset.progress ?? '', 10);
+  return {
+    value: element.value,
+    label: normalizeOptionLabel(element.label || element.textContent || element.value),
+    subtitle: dataset.subtitle || undefined,
+    badge: dataset.badge || undefined,
+    badgeTone: parseBadgeTone(dataset.badgeTone),
+    ...(Number.isNaN(progress) ? {} : { progress: Math.min(100, Math.max(0, progress)) }),
+    group: dataset.group || undefined,
+    filterKey: dataset.filter || undefined,
+    keywords: dataset.keywords || undefined,
+    disabled: element.disabled,
+  };
 }
 
 export function filterSleekPickerOptions(

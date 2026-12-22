@@ -18,6 +18,7 @@ import { type NativeSessionClient, observeExistingNativeHost } from './client.js
 import { withCwdGit } from './cwd-git.js';
 import { preservedNativeHostCode } from './host-unavailable.js';
 import {
+  applyObservableWork,
   decodeQueuedEditText,
   decodeSteerAllCommandIds,
   decodeWorkerSource,
@@ -25,6 +26,7 @@ import {
 import { nativeParamString as string, NativeSessionMethodError } from './method-error.js';
 import { NATIVE_PROFILE_METHODS, routeNativeProfile } from './profile-service.js';
 import { attachSessionTask, readSessionTask } from './session-task.js';
+import { sessionWork } from './session-work.js';
 import { nativeSubagentRead } from './subagent-read.js';
 import { NATIVE_SESSION_LIST_WAITS } from './supervision.js';
 import { nativeWorkspaceMethod } from './workspace-method.js';
@@ -340,6 +342,7 @@ export async function routeNativeSession(
           params.name = parsedName.name ?? '';
         }
         applyRouteSessionEnv(params, p.env);
+        applyObservableWork(params, p.observableWork);
         const resolvedExecutable =
           options?.executable ?? (await options?.resolveExecutable?.(params.runner))?.trim();
         if (method === Methods.NATIVE_SESSION_ENSURE) {
@@ -392,13 +395,9 @@ export async function routeNativeSession(
         return client.listWaits(principal);
       case Methods.NATIVE_SESSION_LIST:
         // An older host still sends full rows; the RPC answers with summaries either way.
-        return {
-          sessions: await withCwdGit((await client.list(principal)).map(nativeSessionSummary)),
-        };
+        return { sessions: await listRows(client, principal) };
       case Methods.NATIVE_SESSION_READ:
-        return withSessionCwdGit(
-          await observeExistingNativeHost(() => readPage(client, principal, p)),
-        );
+        return await readRow(client, principal, p);
       case Methods.NATIVE_SESSION_ATTACHMENT_UPLOAD: {
         return await client.uploadAttachment(
           principal,
@@ -459,6 +458,22 @@ export async function routeNativeSession(
   } catch (error) {
     throw toNativeSessionMethodError(error);
   }
+}
+
+/** Whose lists follow a worktree's units; one process can serve several owners and hosts. */
+const workScope = (client: NativeSessionClient, principal: string) =>
+  JSON.stringify([client.root, principal]);
+
+async function listRows(client: NativeSessionClient, principal: string) {
+  const rows = await withCwdGit((await client.list(principal)).map(nativeSessionSummary));
+  return sessionWork.list(rows, workScope(client, principal));
+}
+
+async function readRow(client: NativeSessionClient, principal: string, p: Record<string, unknown>) {
+  const page = await withSessionCwdGit(
+    await observeExistingNativeHost(() => readPage(client, principal, p)),
+  );
+  return { ...page, session: await sessionWork.row(page.session, workScope(client, principal)) };
 }
 
 async function withSessionCwdGit<R extends { session: { cwd: string } }>(result: R): Promise<R> {

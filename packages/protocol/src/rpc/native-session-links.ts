@@ -1,4 +1,5 @@
 // ADR-079 session hierarchy and work links: bounded contracts, canonical identity, and caps.
+import type { NativeSessionObservableWork } from './native-session-observable-work.js';
 import { resolveNativeSessionRepos } from './native-session-repos.js';
 
 export * from './native-session-repos.js';
@@ -252,6 +253,10 @@ export interface NativeSessionLinkProjection {
   prCount?: number;
   /** Repo and branch of `cwd`, detected by the owning host; absent on older hosts or non-git dirs. */
   cwdGit?: NativeSessionCwdGit;
+  /** The worktree's current Observable Work unit, read by the owning host. Absent without one. */
+  observableWork?: NativeSessionObservableWork;
+  /** The session was launched with the Observable Work rule; a resume keeps it. */
+  observableWorkGuidance?: true;
   /** First prompt captured at send time, capped at 512 characters. */
   openingPromptSnippet?: string;
 }
