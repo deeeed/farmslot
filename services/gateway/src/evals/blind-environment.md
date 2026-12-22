@@ -107,6 +107,7 @@ inherited Git configuration cannot cross the boundary.
 | `GH_CONFIG_DIR`                            | Assigned by the boundary wrapper; prevents inherited transport or browser authority.                |
 | `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` | Assigned `1` by the boundary wrapper; stops background runner calls such as the PR badge's `gh`.    |
 | `CLAUDE_CODE_TMPDIR`                       | Assigned the trial temporary directory; Seatbelt denies Claude's default `/tmp/claude-<uid>`.       |
+| `TMPPREFIX`                                | Assigned `zsh` in the trial temporary directory; Seatbelt denies zsh's default `/tmp/zsh`.          |
 | `ZDOTDIR`                                  | Assigned by the boundary wrapper to the empty, read-only `boundary/shell`; zsh reads no home rc.    |
 | `GIT_TERMINAL_PROMPT`                      | Assigned by the boundary wrapper; prevents inherited transport or browser authority.                |
 | `FARMSLOT_CI_BASE_REF`                     | Assigned by the boundary wrapper; prevents inherited transport or browser authority.                |
@@ -561,7 +562,9 @@ wrapper.
 The boundary allocates a mode-0700 directory under `/private/tmp/fs-blind-*`,
 retains its protected `boundary/tmp` link across launches, and removes the
 directory during restoration. The wrapper assigns `TMPDIR`, `TMP`, `TEMP`,
-`CLAUDE_CODE_TMPDIR` and `MAC_CHROMIUM_TMPDIR` from that link, replacing ambient values. macOS `mktemp`
+`CLAUDE_CODE_TMPDIR` and `MAC_CHROMIUM_TMPDIR` from that link, replacing ambient values. zsh ignores
+`TMPDIR` and writes each heredoc and here-string to `$TMPPREFIX*`, by default `/tmp/zsh*`, so under
+Seatbelt the wrapper also assigns `TMPPREFIX="$TMPDIR/zsh"`. macOS `mktemp`
 still ignores that `TMPDIR` and writes under `/var/folders`, which the profile
 denies. `boundary/bin/mktemp` is first on `PATH` and places a default, `-t`,
 combined-flag, or `--directory` template in the trial directory. An explicit

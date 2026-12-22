@@ -1,0 +1,1 @@
+- Sandboxed blind native workers can use zsh heredocs: `TMPPREFIX` now points into the trial's private temp directory instead of the denied `/tmp/zsh`.

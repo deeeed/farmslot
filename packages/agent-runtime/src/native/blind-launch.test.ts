@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import {
   chmodSync,
   mkdirSync,
@@ -203,5 +205,43 @@ test(
       /earlier Farmslot/,
       'an allow-all profile is refused',
     );
+  },
+);
+
+test(
+  'a sandboxed worker writes zsh heredocs in its private temp directory',
+  { skip: process.platform !== 'darwin' },
+  async (t) => {
+    const capsule = realpathSync(mkdtempSync(join(tmpdir(), 'blind-heredoc-')));
+    const temporary = `/private/tmp/fs-blind-${randomUUID().replaceAll('-', '')}`;
+    mkdirSync(temporary, { mode: 0o700 });
+    t.after(() => {
+      rmSync(capsule, { recursive: true, force: true });
+      rmSync(temporary, { recursive: true, force: true });
+    });
+    const boundary = join(capsule, 'boundary');
+    mkdirSync(join(boundary, 'bin'), { recursive: true });
+    symlinkSync(temporary, join(boundary, 'tmp'));
+    // Shared temp as blind-git.py denies it, reopening only the trial directory.
+    writeFileSync(
+      join(boundary, 'sandbox.sb'),
+      `(version 1)(allow default)(deny file-read* file-write* (subpath "/private/tmp"))(allow file-read* file-write* (subpath "${temporary}"))`,
+    );
+    const { environment, processSandbox } = await prepareBlindBoundary({ ...blind, capsule });
+    assert.ok(processSandbox);
+    const env = environment({ PATH: '/usr/bin:/bin', TMPPREFIX: '/tmp/zsh' });
+    assert.equal(env.TMPPREFIX, join(temporary, 'zsh'));
+    const heredoc = (workerEnv: NodeJS.ProcessEnv) =>
+      spawnSync(
+        processSandbox.executable,
+        [...processSandbox.args, '/bin/zsh', '-fc', 'cat <<EOF\nhello\nEOF'],
+        { env: workerEnv, encoding: 'utf8', timeout: 4500 },
+      );
+    const written = heredoc(env);
+    assert.equal(written.status, 0, written.stderr);
+    assert.equal(written.stdout, 'hello\n');
+    const unassigned = heredoc({ ...env, TMPPREFIX: undefined });
+    assert.equal(unassigned.stdout, '');
+    assert.match(unassigned.stderr, /operation not permitted/i);
   },
 );
