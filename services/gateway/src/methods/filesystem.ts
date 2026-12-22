@@ -37,7 +37,7 @@ import { resolveRunBundleEntry } from '@farmslot/run-bundle';
 import { farmslotRoot } from '../core/index.js';
 import { lazyImport } from '../core/lazy-import.js';
 import { GatewayMethodError } from '../core/method-error.js';
-import { resolveRetainedRunEntryWithEvalFallback } from '../evals/package-artifacts.js';
+import { resolveRetainedRunEntryWithEvalFallback } from '../evals/eval-artifact-fallback.js';
 import { type ConnectedNode, getNode } from '../fleet/machine-registry.js';
 import { getSlotLocality, sendNodeRequest } from '../fleet/node-rpc.js';
 import { loadPoolConfigs } from '../fleet/state.js';

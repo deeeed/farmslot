@@ -1370,8 +1370,12 @@ test('proof trial pins the original proof bundle across a subsequent worker capt
 
   const taskDir = path.dirname(run.taskFile!);
   const proofVideoRel = 'artifacts/recipe-runs/proof-1/videos/recipe-run.mp4';
+  const origProviderExec = '{"recordedAt":"proof-original"}\n';
+  const origLearnings = '- workflow: proof original lesson\n';
   await mkdir(path.join(taskDir, 'artifacts/recipe-runs/proof-1/videos'), { recursive: true });
   await writeFile(path.join(taskDir, proofVideoRel), 'original-proof-video-bytes');
+  await writeFile(path.join(taskDir, 'artifacts/provider-execution.json'), origProviderExec);
+  await writeFile(path.join(taskDir, 'artifacts/learnings.md'), origLearnings);
 
   const { materializeRunBundle, openRunBundleStore, runBundleHousekeepingPaths, runBundleRefs } =
     await import('@farmslot/run-bundle');
@@ -1418,6 +1422,11 @@ test('proof trial pins the original proof bundle across a subsequent worker capt
     .digest('hex');
   await writeFile(path.join(taskDir, 'artifacts/late-note.txt'), 'post-proof note\n');
   await writeFile(path.join(taskDir, 'artifacts/report.md'), 'overwritten post-proof report\n');
+  await writeFile(
+    path.join(taskDir, 'artifacts/provider-execution.json'),
+    '{"recordedAt":"mutated-after-proof"}\n',
+  );
+  await writeFile(path.join(taskDir, 'artifacts/learnings.md'), '- mutated after proof\n');
   const secondArtifacts = await scanResultPackageArtifacts(taskDir, {
     id: run.id,
     familyId: run.familyId,
@@ -1482,6 +1491,17 @@ test('proof trial pins the original proof bundle across a subsequent worker capt
   const finalized = await finalizeEvalResultPackageForRun(run);
   assert.ok(finalized);
   assert.deepEqual(finalized.validationEvidence, frozen.validationEvidence);
+  assert.equal(
+    await readFile(
+      path.join(taskDir, 'artifacts/eval-worker-evidence/provider-execution.json'),
+      'utf8',
+    ),
+    origProviderExec,
+  );
+  assert.equal(
+    await readFile(path.join(taskDir, 'artifacts/eval-worker-evidence/learnings.md'), 'utf8'),
+    origLearnings,
+  );
 });
 
 test('imported eval runs remap frozen bundle refs via importProvenance and skip unexported source-store snapshots', async (t) => {
@@ -1570,6 +1590,20 @@ test('imported eval runs remap frozen bundle refs via importProvenance and skip 
   assert.equal(
     unexportedScan.some((entry) => entry.path === videoRel),
     false,
+  );
+
+  // Case C: Same-store mirror restoration without an import mapping still resolves localWorkerBundle.
+  run.engineState!.evalExperiment!.blind!.firstOutput!.artifactBundle = localWorkerBundle.ref;
+  run.importProvenance = {
+    importedFromRunId: run.id,
+    importedAt: new Date().toISOString(),
+    mode: 'mirror',
+    artifactBundleRefs: {},
+  };
+  const sameStoreMirrorScan = await scanResultPackageArtifacts(taskDir, run);
+  assert.equal(
+    sameStoreMirrorScan.some((entry) => entry.path === videoRel && Boolean(entry.sha256)),
+    true,
   );
 });
 

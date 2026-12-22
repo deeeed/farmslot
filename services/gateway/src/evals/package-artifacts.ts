@@ -10,22 +10,15 @@ import {
   type Run,
   type RunArtifactBundleRef,
 } from '@farmslot/protocol';
-import {
-  type ResolvedRunBundleEntry,
-  resolveRunBundleEntry,
-  type RetainedRunBundleSnapshot,
-} from '@farmslot/run-bundle';
+import { type ResolvedRunBundleEntry, type RetainedRunBundleSnapshot } from '@farmslot/run-bundle';
 
 import { writeAtomicText } from '../core/atomic-json.js';
 import { sha256File as streamSha256File } from '../core/file-hash.js';
 import { inferArtifactPurpose } from '../core/index.js';
-import {
-  readRetainedBundleFor,
-  retainedRunBundleRef,
-  runBundleStoreFor,
-} from '../run-completion/retained-artifacts.js';
+import { readRetainedBundleFor, runBundleStoreFor } from '../run-completion/retained-artifacts.js';
 import { getRun, persistRunNow, updateRun } from '../runs/store.js';
 
+import { isMissingRetainedEntryError } from './eval-artifact-fallback.js';
 import {
   isRunArtifactBundleRef,
   proofArtifactsFromProofJson,
@@ -145,19 +138,6 @@ function isSafeArtifactRelativePath(artifactPath: string): boolean {
   return artifactPath
     .split('/')
     .every((segment) => segment.length > 0 && segment !== '.' && segment !== '..');
-}
-
-function isMissingRetainedEntryError(error: unknown): boolean {
-  if (!(error instanceof Error)) return false;
-  if ('code' in error && error.code === 'ENOENT') return true;
-  return error.message.startsWith('Artifact was not retained:');
-}
-
-function digestMatchesExpected(actualSha256: string, expected: string | null | undefined): boolean {
-  if (!expected) return true;
-  const normalized = expected.replace(/^sha256:/u, '');
-  if (normalized.startsWith('s')) return true;
-  return actualSha256.startsWith(normalized);
 }
 
 async function resolveVerifiedRetainedArtifact(
@@ -283,6 +263,20 @@ function resolveImportedBundleRef(
   return mapped ? { ref: mapped, mapped: true } : { ref, mapped: false };
 }
 
+export async function resolveFrozenBundleSourcePath(
+  run: Pick<Run, 'id'>,
+  ref: RunArtifactBundleRef,
+  relativePath: string,
+): Promise<string | null> {
+  const bundle = await readRetainedBundleFor(ref, run.id);
+  try {
+    return (await bundle.resolveEntry(relativePath)).path;
+  } catch (error) {
+    if (isMissingRetainedEntryError(error)) return null;
+    throw error;
+  }
+}
+
 export async function scanResultPackageArtifacts(
   taskDir: string,
   run: ResultPackageArtifactRun,
@@ -303,20 +297,19 @@ export async function scanResultPackageArtifacts(
   }
   // When scanning default run artifacts (e.g., prior-run references), recover any
   // worker-only frozen media that a subsequent judge bundle omitted. Imported runs
-  // remap digests through importProvenance and skip unexported source-store snapshots.
+  // remap digests through importProvenance, keep same-store mirror restores, and skip
+  // unexported snapshots whose storeId belongs to another gateway store.
   if (options?.bundleRef === undefined) {
     const rawFrozen = run.engineState?.evalExperiment?.blind?.firstOutput?.artifactBundle;
     const resolvedFrozen = resolveImportedBundleRef(run, rawFrozen);
     const frozenRef = resolvedFrozen?.ref;
-    const unexportedForeignSnapshot = Boolean(
-      run.importProvenance && resolvedFrozen && !resolvedFrozen.mapped,
-    );
-    if (
-      frozenRef &&
-      !unexportedForeignSnapshot &&
-      frozenRef.bundleDigest !== primaryRef?.bundleDigest
-    ) {
-      await mergeRetainedBundleArtifacts(byPath, run, frozenRef, strict);
+    if (frozenRef && frozenRef.bundleDigest !== primaryRef?.bundleDigest) {
+      const skipForeign =
+        Boolean(run.importProvenance && resolvedFrozen && !resolvedFrozen.mapped) &&
+        frozenRef.storeId !== (await runBundleStoreFor(frozenRef)).id;
+      if (!skipForeign) {
+        await mergeRetainedBundleArtifacts(byPath, run, frozenRef, strict);
+      }
     }
   }
   return [...byPath.values()].sort((a, b) => a.path.localeCompare(b.path));
@@ -383,65 +376,6 @@ export async function resolveResultPackageArtifactsByPath(
     if (retained) resolved.push(retained);
   }
   return resolved;
-}
-
-/**
- * Serve a retained run artifact from `ref`, falling back to the frozen blind-eval
- * first-output bundle when a subsequent judge capture replaced the current run bundle
- * without carrying the worker's media forward.
- */
-export async function resolveRetainedRunEntryWithEvalFallback(input: {
-  run: Run;
-  ref: RunArtifactBundleRef;
-  artifactPath: string;
-  requested: string;
-  allowEvalFallback: boolean;
-  expectedDigest?: string | null;
-  metadataOnly: boolean;
-}): Promise<{ entry: ResolvedRunBundleEntry; ref: RunArtifactBundleRef; artifactPath: string }> {
-  const frozenRef = input.allowEvalFallback
-    ? input.run.engineState?.evalExperiment?.blind?.firstOutput?.artifactBundle
-    : undefined;
-  const canTryFrozen = Boolean(frozenRef && frozenRef.bundleDigest !== input.ref.bundleDigest);
-  const resolveFrozen = async () => {
-    const resolvedRef = retainedRunBundleRef(input.run, undefined, frozenRef!.bundleDigest);
-    const entry = await resolveRunBundleEntry({
-      store: await runBundleStoreFor(resolvedRef),
-      ref: resolvedRef,
-      runId: input.run.id,
-      path: input.requested,
-      metadataOnly: input.metadataOnly,
-    });
-    if (!digestMatchesExpected(entry.sha256, input.expectedDigest)) {
-      throw new Error('This artifact link refers to a different retained snapshot.');
-    }
-    return { entry, ref: resolvedRef, artifactPath: input.requested };
-  };
-
-  let primary: ResolvedRunBundleEntry;
-  try {
-    primary = await resolveRunBundleEntry({
-      store: await runBundleStoreFor(input.ref),
-      ref: input.ref,
-      runId: input.run.id,
-      path: input.artifactPath,
-      metadataOnly: input.metadataOnly,
-    });
-  } catch (error) {
-    if (!canTryFrozen || !isMissingRetainedEntryError(error)) throw error;
-    return resolveFrozen();
-  }
-  if (digestMatchesExpected(primary.sha256, input.expectedDigest)) {
-    return { entry: primary, ref: input.ref, artifactPath: input.artifactPath };
-  }
-  if (canTryFrozen) {
-    try {
-      return await resolveFrozen();
-    } catch (error) {
-      if (!isMissingRetainedEntryError(error)) throw error;
-    }
-  }
-  throw new Error('This artifact link refers to a different retained snapshot.');
 }
 
 function artifactStem(artifactPath: string): string {

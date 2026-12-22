@@ -16,13 +16,15 @@ const WORKER_COPY_DIR = `artifacts/${EVAL_WORKER_EVIDENCE_DIR}`;
 export async function pinJudgeSharedWorkerEvidence(
   taskDir: string,
   evidence: FamilyObservabilityArtifact[],
+  resolveSource?: (relativePath: string) => Promise<string | null>,
 ): Promise<FamilyObservabilityArtifact[]> {
   return Promise.all(
     evidence.map(async (entry) => {
       if (!JUDGE_SHARED.has(entry.path)) return entry;
       const copy = `${WORKER_COPY_DIR}/${path.posix.basename(entry.path)}`;
+      const source = (await resolveSource?.(entry.path)) ?? path.join(taskDir, entry.path);
       await mkdir(path.join(taskDir, WORKER_COPY_DIR), { recursive: true });
-      await copyFile(path.join(taskDir, entry.path), path.join(taskDir, copy));
+      await copyFile(source, path.join(taskDir, copy));
       return { ...entry, path: copy };
     }),
   );

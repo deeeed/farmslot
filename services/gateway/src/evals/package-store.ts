@@ -39,6 +39,7 @@ import {
   readFrozenFirstOutputBundleRef,
   REFERENCE_PACKAGE_FILENAME,
   resolveFirstOutputFreezeInputs,
+  resolveFrozenBundleSourcePath,
   resolveResultPackageArtifactsByPath,
   RESULT_PACKAGE_DIR,
   scanResultPackageArtifacts,
@@ -690,6 +691,9 @@ export async function freezeEvalFirstOutputPackage(
       snapshot.validationEvidence.filter(
         ({ path: file }) => !['artifacts/diff.txt', 'artifacts/diff-stat.json'].includes(file),
       ),
+      link.blind.proof && workerBundleRef
+        ? (relativePath) => resolveFrozenBundleSourcePath(run, workerBundleRef, relativePath)
+        : undefined,
     ),
   });
 }
