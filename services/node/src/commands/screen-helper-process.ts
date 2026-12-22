@@ -174,6 +174,34 @@ function handleNegotiationLine(mc: MachineCapture, line: string, handlers: Helpe
   console.log(`[screen] capture-helper: ${line}`);
 }
 
+function armHelloTimer(mc: MachineCapture, handlers: HelperProcessHandlers): void {
+  mc.helloTimer = setTimeout(
+    () => fallbackToV1(mc, 'no hello', handlers),
+    screenTiming.helloTimeoutMs(),
+  );
+  mc.helloTimer.unref?.();
+}
+
+/**
+ * Relaunches a helper that exited because another capture held the host, after a short backoff.
+ * Queued adds stay queued. Returns false once the retries are spent. The wait uses `helloTimer`,
+ * so disposing the owner cancels it.
+ */
+function retryBusyHost(mc: MachineCapture, handlers: HelperProcessHandlers): boolean {
+  const delay = screenTiming.busyRetryDelaysMs()[mc.busyRetries];
+  if (delay === undefined) return false;
+  mc.busyRetries += 1;
+  clearHelloTimer(mc);
+  log('capture-busy', `retry=${mc.busyRetries} delayMs=${delay}`);
+  mc.helloTimer = setTimeout(() => {
+    mc.negotiationError = null;
+    mc.proc = launch(2);
+    wireProc(mc, mc.proc, handlers);
+    armHelloTimer(mc, handlers);
+  }, delay);
+  return true;
+}
+
 /** An old helper rejected `--protocol-version`, exited, or never said `hello`. */
 function fallbackToV1(mc: MachineCapture, reason: string, handlers: HelperProcessHandlers): void {
   if (mc.protocol !== 'negotiating' || mc.disposed) return;
@@ -230,6 +258,7 @@ function wireProc(mc: MachineCapture, proc: CaptureChildProcess, handlers: Helpe
       fallbackToV1(mc, `exited code=${code} signal=${signal ?? 'none'}`, handlers);
       return;
     }
+    if (mc.negotiationError && !mc.disposed && retryBusyHost(mc, handlers)) return;
     markMachineCaptureExited(mc);
     handlers.onDead(
       mc,
@@ -266,6 +295,7 @@ export function spawnMachineCapture(handlers: HelperProcessHandlers): MachineCap
     protocol: 'negotiating',
     helloTimer: null,
     negotiationError: null,
+    busyRetries: 0,
     sessions: new Map(),
     sinkToTarget: new Map(),
     windowIndexToTarget: new Map(),
@@ -283,11 +313,7 @@ export function spawnMachineCapture(handlers: HelperProcessHandlers): MachineCap
     killTimer: null,
   };
   wireProc(mc, mc.proc, handlers);
-  mc.helloTimer = setTimeout(
-    () => fallbackToV1(mc, 'no hello', handlers),
-    screenTiming.helloTimeoutMs(),
-  );
-  mc.helloTimer.unref?.();
+  armHelloTimer(mc, handlers);
   return mc;
 }
 

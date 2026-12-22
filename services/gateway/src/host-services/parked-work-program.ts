@@ -84,11 +84,11 @@ function readObjects(names) {
 ${PARKED_IGNORED_PROGRAM}
 // Waits for a live index writer. A lock its killed writer left behind is removed once it is old
 // enough to be proven orphaned, which can happen while waiting.
-function waitForIndex(indexPath) {
+function waitForIndex(indexPath, limitMs = Infinity) {
   const lock = path.resolve(repo,indexPath)+'.lock';
   const found = exists(lock);
   if(!found) return;
-  const waitMs = typeof input.lockWaitMs === 'number' && input.lockWaitMs > 0 ? input.lockWaitMs : 60000;
+  const waitMs = Math.min(limitMs, typeof input.lockWaitMs === 'number' && input.lockWaitMs > 0 ? input.lockWaitMs : 60000);
   const until=Date.now()+waitMs, sleeper=new Int32Array(new SharedArrayBuffer(4));
   let unlockAt=found.mtimeMs+31000, announced=false;
   while(exists(lock)) {
@@ -271,16 +271,33 @@ function quickState() {
   const contents=[...new Set([...changedPaths(status),...ignoredTrackedPaths(trees),...exposed])].sort().map(file => file+'\0'+fileDigest(file));
   return hash(JSON.stringify({head,branch:branch(),status:hash(status),flags:hash(flags),refs:hash(refs),contents:hash(contents.join('\n'))}));
 }
-function runCommand() {
+// Another Git process can take the index after waitForIndex and before the command: the checks in
+// between take seconds. The command is run again only while the checkout is still as it was
+// before it, so a command that got part of the way is reported, never repeated. A lock that stays
+// ends in GIT_BUSY.
+const INDEX_LOCKED=/Unable to create '[^'\n]*index\.lock': File exists/;
+const LOCK_RETRY_DELAYS_MS=[100,200,400,800,1600];
+const LOCK_RETRY_WAIT_MS=15000;
+function runCommand(unchanged) {
   const commandEnv={...env,GIT_CONFIG_PARAMETERS:(env.GIT_CONFIG_PARAMETERS?env.GIT_CONFIG_PARAMETERS+' ':'')+"'core.hooksPath=/dev/null' 'submodule.recurse=false'"};
-  const r=cp.spawnSync('bash',['-c',input.command],{cwd:repo,env:commandEnv,encoding:'utf8',maxBuffer:64*1024*1024});
+  const run=() => cp.spawnSync('bash',['-c',input.command],{cwd:repo,env:commandEnv,encoding:'utf8',maxBuffer:64*1024*1024});
+  let r=run(), until=0;
+  for(const delay of LOCK_RETRY_DELAYS_MS) {
+    if(r.status===0 || !INDEX_LOCKED.test(r.stderr||'')) break;
+    until=until||Math.min(Date.now()+LOCK_RETRY_WAIT_MS,deadline);
+    process.stderr.write('Git index was locked by another process; retrying the command\n');
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,delay);
+    waitForIndex(text(['rev-parse','--git-path','index']),Math.max(1,until-Date.now()));
+    if(!unchanged()) break;
+    r=run();
+  }
   finishing();
   return {stdout:r.stdout||'',stderr:r.stderr||'',exitCode:r.status === null?1:r.status,state:quickState()};
 }
 function mutate() {
   waitForIndex(text(['rev-parse','--git-path','index']));
   verify();
-  return runCommand();
+  return runCommand(() => snapshot(false).fingerprint === input.expectedFingerprint);
 }
 // A later step under the same capture: the saved snapshots still exist, and the checkout is as the
 // previous step left it. Anything else wrote in between: the caller parks again.
@@ -294,7 +311,7 @@ function mutateSaved() {
     if(current !== tree) fail('WORK_CHANGED','Target '+name+' moved since the capture; capture it again');
   }
   if(quickState() !== input.expectedState) fail('WORK_CHANGED','Local work changed since the last step; capture it again');
-  return runCommand();
+  return runCommand(() => quickState() === input.expectedState);
 }
 function restore() {
   waitForIndex(text(['rev-parse','--git-path','index']));

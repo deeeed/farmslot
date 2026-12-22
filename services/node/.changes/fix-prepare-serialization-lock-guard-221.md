@@ -1,0 +1,1 @@
+- Starting a live macOS screen stream while another capture briefly holds the host now retries for a few seconds instead of failing at once with `capture_busy`.

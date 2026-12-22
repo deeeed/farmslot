@@ -201,6 +201,7 @@ mock.module('../../host-services/parked-work.js', {
     readParkedGitWork: fakeInventory,
     executeParkedGitMutation: fakeMutation,
     executeSavedGitMutation: fakeSavedMutation,
+    waitForSlotGitIndex: async () => undefined,
   },
 });
 

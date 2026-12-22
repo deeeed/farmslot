@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, beforeEach, mock, test } from 'node:test';
@@ -23,6 +31,9 @@ const SLOT_ID = 'macpro-mme-1';
 const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
 let repo = '';
 let slotRow: Record<string, unknown>;
+let recycleCmd = '';
+let lockedWhenReady = false;
+let indexStaysLocked = false;
 // va-mmcx-terminal-farm's task root; another layout's task root keeps release's parking.
 let layout = { artifact_dir: 'temp/tasks' };
 
@@ -40,6 +51,8 @@ const execForTest = async (_vars: unknown, cmd: string) => {
     return ok('--records--\n{"home":"/slot-runtime","records":[]}');
   if (/\btmux\b/.test(cmd)) return { stdout: '', stderr: 'no server running', exitCode: 1 };
   if (!cmd.includes(repo) || cmd.startsWith('identityfile=')) return ok();
+  if (indexStaysLocked && cmd.includes('"op":"waitIndex"'))
+    return { ...ok('{"ok":false,"code":"GIT_BUSY","message":"index.lock stayed"}'), exitCode: 1 };
   const result = spawnSync('bash', ['-c', cmd], {
     cwd: repo,
     env: gitEnv,
@@ -91,6 +104,7 @@ mock.module('../../core/index.js', {
       projectName: 'fixture',
       resourceVars: {},
       machineEnv: { FARMSLOT_HOME: parkHome },
+      recycleCmd,
     }),
     loadProjectVars: async () => ({
       runtimeDir: '.agent',
@@ -113,6 +127,7 @@ mock.module('../../core/index.js', {
     ) => applies(predicate, fields),
     resetSlotIf: async (_id: string, predicate: (row: Record<string, unknown>) => boolean) => {
       if (!predicate(slotRow)) return false;
+      lockedWhenReady = existsSync(path.join(repo, '.git/index.lock'));
       slotRow = { ...slotRow, current_run_id: null, lifecycle: 'ready', phase: null };
       return true;
     },
@@ -200,6 +215,7 @@ const tempEntries = () => {
 };
 
 beforeEach(() => {
+  recycleCmd = '';
   slotRow = { slot: SLOT_ID, lifecycle: 'ready', phase: null, slot_epoch: 9 };
 });
 
@@ -234,5 +250,33 @@ test('another layout keeps parking its scratch at release', async () => {
     assert.ok(tempEntries().includes('temp/scratch-tat4752/fix-notes.md'), 'temp/ is not scanned');
   } finally {
     layout = { artifact_dir: 'temp/tasks' };
+  }
+});
+
+test('a release reports ready only after a Git writer left by the recycle hook is done', async () => {
+  slotWithLeftovers('late-git-writer');
+  releasingRun();
+  const lock = path.join(repo, '.git/index.lock');
+  recycleCmd = `: > '${lock}'; (sleep 0.4; rm -f '${lock}') >/dev/null 2>&1 &`;
+
+  const result = await slotRelease({ slotId: SLOT_ID, forceReset: true }, () => {});
+
+  assert.deepEqual(result, { released: true });
+  assert.equal(slotRow.lifecycle, 'ready');
+  assert.equal(lockedWhenReady, false, 'the index was free when the slot became ready');
+});
+
+test('a release whose Git index never settles holds the slot instead of reporting it ready', async () => {
+  slotWithLeftovers('stuck-git-writer');
+  releasingRun();
+  indexStaysLocked = true;
+  try {
+    await assert.rejects(
+      slotRelease({ slotId: SLOT_ID, forceReset: true }, () => {}),
+      /Git did not settle: index\.lock stayed/,
+    );
+    assert.equal(slotRow.lifecycle, 'held');
+  } finally {
+    indexStaysLocked = false;
   }
 });

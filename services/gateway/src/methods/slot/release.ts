@@ -68,6 +68,7 @@ import {
   parkTaskScratch,
 } from '../../fleet/slot-storage-cleanup.js';
 import { deleteTempScratch, TEMP_TASK_ROOT } from '../../fleet/temp-scrub.js';
+import { waitForSlotGitIndex } from '../../host-services/parked-work.js';
 import { publicationStatusForRun } from '../../run-completion/publication-status.js';
 import {
   findActiveGateHeldRunForSlot,
@@ -510,6 +511,24 @@ export function assertReleaseRunGuards(params: SlotReleaseParams, boundOwner: st
       );
     }
   }
+}
+
+async function recycleApp(input: {
+  vars: SlotVars;
+  projectJson: RawProjectJson;
+  projectVars: ProjectVars | undefined;
+  step: (name: string, detail: string) => void;
+  beforeRun: () => Promise<void>;
+}): Promise<void> {
+  const { vars, projectJson, projectVars, step } = input;
+  step('recycle', 'Recycling app...');
+  const recycleCmd = vars.recycleCmd
+    ? expandRecycleCmd(vars)
+    : expandHook('recycle', projectJson, vars, projectVars);
+  if (!recycleCmd) return step('recycle', 'No recycle command configured');
+  await input.beforeRun();
+  await execOnSlot(vars, recycleCmd);
+  step('recycle', 'App recycled');
 }
 
 async function slotReleaseImpl(
@@ -1239,18 +1258,13 @@ async function slotReleaseImpl(
     if (options?.workspaceRecovery?.skipRecycle) {
       step('recycle', 'Workspace recovery keeps runtime stopped');
     } else {
-      // Recycle app
-      step('recycle', 'Recycling app...');
-      const recycleCmd = vars.recycleCmd
-        ? expandRecycleCmd(vars)
-        : expandHook('recycle', projectJson, vars, projectVars);
-      if (recycleCmd) {
-        await assertReleaseClaim();
-        await execOnSlot(vars, recycleCmd);
-        step('recycle', 'App recycled');
-      } else {
-        step('recycle', 'No recycle command configured');
-      }
+      await recycleApp({ vars, projectJson, projectVars, step, beforeRun: assertReleaseClaim });
+    }
+    // The next prepare may start as soon as the slot reads ready.
+    try {
+      await waitForSlotGitIndex(vars, execOnSlot);
+    } catch (error) {
+      return holdAfterCleanupFailure(`Git did not settle: ${(error as Error).message}`);
     }
   }
 
