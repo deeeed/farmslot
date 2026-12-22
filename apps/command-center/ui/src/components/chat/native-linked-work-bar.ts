@@ -91,6 +91,13 @@ export class NativeLinkedWorkBar extends LitElement {
     a[data-auto] {
       border-style: dashed;
     }
+    button {
+      cursor: pointer;
+    }
+    button[data-link-kind='drop']:hover {
+      border-color: ${unsafeCSS(colors.accentHover)};
+      color: ${unsafeCSS(colors.textPrimary)};
+    }
     button[aria-pressed='true'] {
       border-color: ${unsafeCSS(colors.accentHover)};
       color: ${unsafeCSS(colors.textPrimary)};
@@ -106,6 +113,7 @@ export class NativeLinkedWorkBar extends LitElement {
       box-sizing: border-box;
       width: min(440px, calc(100% - 24px));
       max-height: min(60vh, 480px);
+      color-scheme: dark;
       padding: 8px;
     }
     .link-popover button {
@@ -120,7 +128,6 @@ export class NativeLinkedWorkBar extends LitElement {
       border-radius: 6px;
       color: ${unsafeCSS(colors.textPrimary)};
       background: ${unsafeCSS(colors.bgInput)};
-      color-scheme: dark;
       font: inherit;
     }
     .link-popover input::placeholder {
@@ -141,6 +148,18 @@ export class NativeLinkedWorkBar extends LitElement {
       padding: 0 8px 0 0;
       overflow-y: auto;
       list-style: none;
+    }
+    .link-expired {
+      flex: none;
+    }
+    .link-expired .link-label {
+      color: ${unsafeCSS(colors.textMuted)};
+    }
+    .link-expired summary {
+      cursor: pointer;
+    }
+    .link-expired ul {
+      max-height: 140px;
     }
     .link-row,
     .link-popover li {
@@ -265,13 +284,14 @@ export class NativeLinkedWorkBar extends LitElement {
     );
   }
 
-  /** `+ Link` opens the popover on its form, the drops chip on the list; each closes it again. */
+  /** `+ Link` opens the popover on its form, the drops chip on the drops; each closes it again. */
   private async toggle(adding: boolean): Promise<void> {
     if (this.open && (!adding || this.view.adding)) {
       this.open = false;
       return;
     }
-    this.view = { ...(this.open ? this.view : NEW_VIEW), adding };
+    const opened: LinkPopoverView = { ...NEW_VIEW, filter: adding ? 'all' : 'drop' };
+    this.view = { ...(this.open ? this.view : opened), adding };
     this.open = true;
     this.error = '';
     this.opener = adding ? 'native-link-toggle' : 'native-link-drops';
@@ -300,11 +320,15 @@ export class NativeLinkedWorkBar extends LitElement {
   private async update_(change: {
     add?: NativeSessionWorkLinksInput;
     remove?: NativeSessionWorkLinksRemoval;
+    /** Deleted for the whole farm once its link is gone. */
+    deleteDropId?: string;
   }): Promise<void> {
     const session = this.session;
     if (!session || !this.popoverMod || this.busy) return;
     const key = this.key;
     const { draft } = this.view;
+    const { deleteDropId, ...links } = change;
+    let unlinked = '';
     this.busy = true;
     this.error = '';
     try {
@@ -312,14 +336,20 @@ export class NativeLinkedWorkBar extends LitElement {
       const result = await this.popoverMod.updateSessionLinks(gateway, {
         sessionId: session.id,
         executionNodeId: session.executionNodeId,
-        ...change,
+        ...links,
       });
       this.savedLinks = { key, links: result.workLinks };
+      if (deleteDropId) {
+        // Last, so a refused unlink deletes nothing and its row stays to try again.
+        unlinked = 'The link is removed, but the drop was not deleted. Delete it in Drops: ';
+        await this.popoverMod.deleteDrop(gateway, deleteDropId);
+      }
       // A form reopened meanwhile starts empty and stays open.
       if (change.add && this.view.draft === draft) void this.setView({ adding: false, draft: '' });
     } catch (error) {
       // The gateway rejects bad or over-cap links with a message the operator can act on.
-      if (key === this.key) this.error = error instanceof Error ? error.message : String(error);
+      if (key === this.key)
+        this.error = `${unlinked}${error instanceof Error ? error.message : String(error)}`;
     } finally {
       this.busy = false;
     }
@@ -351,11 +381,12 @@ export class NativeLinkedWorkBar extends LitElement {
             type="button"
             data-testid="native-link-drops"
             data-link-kind="drop"
+            aria-haspopup="dialog"
             aria-expanded=${this.open ? 'true' : 'false'}
-            title="Show linked drops"
+            title="Show linked drops, newest first"
             @click=${() => void this.toggle(false)}
           >
-            ${sessionDropCountLabel(drops)}
+            ${sessionDropCountLabel(drops)} <span aria-hidden="true">${this.open ? '▴' : '▾'}</span>
           </button>`
         : nothing}
       ${items.map(
@@ -388,6 +419,7 @@ export class NativeLinkedWorkBar extends LitElement {
             onView: (change) => void this.setView(change),
             onAdd: () => this.add(),
             onRemove: (remove) => void this.update_({ remove }),
+            onDeleteDrop: ({ id, remove }) => void this.update_({ remove, deleteDropId: id }),
             onClose: () => void this.close(),
           })
         : nothing}

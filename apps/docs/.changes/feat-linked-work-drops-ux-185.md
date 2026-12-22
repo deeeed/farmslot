@@ -1,0 +1,1 @@
+- Regenerate the gateway API reference with `drop.delete`.

@@ -16,6 +16,7 @@ import { resourceRevisions } from '../resources/revisions.js';
 
 import {
   clearClipsForTests,
+  dropDelete,
   dropList,
   dropPush,
   findDropByIdOrSlug,
@@ -319,4 +320,40 @@ test('new unslugged artifact drops never self-evict or starve when history is fu
   assert.equal(findDropByIdOrSlug('slug-0'), undefined, 'oldest slugged drop must age out');
   assert.equal(findDropByIdOrSlug('slug-1'), undefined, 'second oldest slugged drop must age out');
   assert.ok(findDropByIdOrSlug('slug-2'), 'newer slugged drops remain');
+});
+
+test('a slug never takes a drop id, and an id wins over one stored before that rule', (t) => {
+  t.after(clearClipsForTests);
+  const first = dropPush(lane, { text: 'first' }).drop;
+  assert.throws(() => dropPush(lane, { text: 'impostor', slug: first.id }), invalid);
+  const impostor = Object.assign(dropPush(lane, { text: 'older' }).drop, { slug: first.id });
+  assert.equal(dropDelete({ idOrSlug: first.id }).id, first.id);
+  assert.deepEqual(
+    dropList().drops.map((drop) => drop.id),
+    [impostor.id],
+  );
+});
+
+test('drop.delete removes one drop by id or slug, for good', (t) => {
+  t.after(clearClipsForTests);
+  const key = { family: 'clipboard', scope: 'farm' } as const;
+  const kept = dropPush(lane, { text: 'kept' }).drop;
+  const slugged = dropPush(lane, { text: 'board', slug: 'del-board' }).drop;
+  const plain = dropPush(lane, { text: 'plain' }).drop;
+  const before = resourceRevisions.revision(key);
+  assert.deepEqual(dropDelete({ idOrSlug: 'del-board' }), {
+    deleted: true,
+    id: slugged.id,
+    slug: 'del-board',
+  });
+  assert.deepEqual(dropDelete({ idOrSlug: plain.id }), { deleted: true, id: plain.id });
+  assert.deepEqual(dropDelete({ idOrSlug: plain.id }), { deleted: false });
+  assert.equal(resourceRevisions.revision(key), before + 2, 'a miss changes nothing');
+  for (const params of [undefined, {}, { idOrSlug: 7 }, { idOrSlug: '../index' }])
+    assert.throws(() => dropDelete(params), invalid);
+  reloadClipsForTests();
+  assert.deepEqual(
+    dropList().drops.map((drop) => drop.id),
+    [kept.id],
+  );
 });

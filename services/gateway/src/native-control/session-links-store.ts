@@ -33,7 +33,7 @@ import {
   withDetectedGitLinks,
 } from '@farmslot/protocol';
 
-import { recordSolePrRepoHints } from './session-links-projection.js';
+import { recordSolePrRepoHints, withVisibleDrops } from './session-links-projection.js';
 
 /** A native session id is minted per execution node, so only the pair names a session. */
 export interface SessionRef {
@@ -89,7 +89,7 @@ export function effectiveWorkLinks(
     live?.ownerPrincipalId === undefined || live.ownerPrincipalId === record?.ownerPrincipalId;
   const owned = sameOwner ? record : undefined;
   const stored = owned?.detectedGit;
-  const storedLinks = owned?.workLinks;
+  const storedLinks = owned && withVisibleDrops(owned);
   const prHints = recordSolePrRepoHints(owned);
   // Host rows and stored records are both re-checked: a malformed value never reaches a link.
   const detected =

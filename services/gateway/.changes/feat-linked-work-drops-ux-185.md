@@ -1,0 +1,3 @@
+- Show the newest stored drops in a session's 50 linked drops instead of the oldest evicted ones; every link stays searchable and dismissals still hold.
+- Add admin-only `drop.delete`, which removes a drop with its current and previous files.
+- Read a title from HTML, SVG and Markdown drops pushed without a label or slug.

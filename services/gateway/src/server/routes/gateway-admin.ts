@@ -32,7 +32,7 @@ import {
   packAutoUpdateDoctorChecks,
   packsAutoUpdateStatus,
 } from '../../host-services/pack-auto-update.js';
-import { dropCompare, dropList } from '../../methods/clip.js';
+import { dropCompare, dropDelete, dropList } from '../../methods/clip.js';
 import { gatewayDrain, nodeDrain } from '../../methods/drain.js';
 import { gatewayDoctor } from '../../methods/gateway-doctor.js';
 import { gatewayStatus } from '../../methods/gateway-status.js';
@@ -123,6 +123,10 @@ export const gatewayAdminRoutes: DomainRouteTable = {
   [Methods.DROP_PUSH]: (_p, { authRuntime, method, rawParams, state }) =>
     attributedDropPush(authorizeGatewayMethod(authRuntime, state, method), rawParams),
   [Methods.DROP_LIST]: () => dropList(),
+  [Methods.DROP_DELETE]: (p, { authRuntime, method, state }) => {
+    authorizeGatewayMethod(authRuntime, state, method);
+    return dropDelete(p);
+  },
   // Reads the drops `drop.list` names, so it needs that method's authorization as well as its own.
   [Methods.DROP_COMPARE]: (p, { authRuntime, state }) => {
     authorizeGatewayMethod(authRuntime, state, Methods.DROP_LIST);

@@ -13,11 +13,15 @@ import {
   SESSION_WORK_LINK_HINT,
   SESSION_WORK_LINK_SEARCH_MIN,
   type SessionWorkLinkFilter,
+  type SessionWorkLinkList,
   sessionWorkLinkList,
 } from '@farmslot/protocol';
 
+import { confirmDropDelete } from '../clipboard/drop-delete.js';
+
 import { type LinkedWorkItem, linkedWorkItems } from './native-linked-work-bar.js';
 
+export { deleteDrop } from '../clipboard/drop-delete.js';
 /** Loaded with the popover so the parser stays out of the session view's first paint. */
 export { parseSessionWorkLinkInput, SESSION_WORK_LINK_HINT } from '@farmslot/protocol';
 
@@ -50,6 +54,8 @@ export interface LinkPopoverContext {
   onView(change: Partial<LinkPopoverView>): void;
   onAdd(): void;
   onRemove(remove: NativeSessionWorkLinksRemoval): void;
+  /** Removes this link, then deletes the listed drop for the whole farm. */
+  onDeleteDrop(item: LinkedWorkItem): void;
   onClose(): void;
 }
 
@@ -88,7 +94,8 @@ function renderAddForm({ view, busy, onView, onAdd }: LinkPopoverContext) {
   </form>`;
 }
 
-function renderRow(item: LinkedWorkItem, { view, busy, onRemove }: LinkPopoverContext) {
+function renderRow(item: LinkedWorkItem, ctx: LinkPopoverContext) {
+  const { view, busy, onRemove, onDeleteDrop } = ctx;
   const web = item.href?.startsWith('https:');
   const action = item.auto ? 'Dismiss' : 'Remove';
   return html`<li data-link-kind=${item.kind} data-link-id=${item.id}>
@@ -118,13 +125,58 @@ function renderRow(item: LinkedWorkItem, { view, busy, onRemove }: LinkPopoverCo
           ${action}
         </button>`
       : nothing}
+    ${view.editing && item.badge
+      ? html`<button
+          type="button"
+          data-testid="native-link-delete-drop"
+          aria-label=${`Delete drop ${item.label}`}
+          title="Delete this drop and its files for everyone"
+          ?disabled=${busy}
+          @click=${() => {
+            if (confirmDropDelete(item.label)) onDeleteDrop(item);
+          }}
+        >
+          Delete
+        </button>`
+      : nothing}
   </li>`;
+}
+
+const renderRows = (rows: LinkedWorkItem[], ctx: LinkPopoverContext) =>
+  html`<ul>
+    ${repeat(
+      rows,
+      // Keyed, so a live reorder never points a focused Remove at another link.
+      (item) => `${item.kind}:${item.id}`,
+      (item) => renderRow(item, ctx),
+    )}
+  </ul>`;
+
+type FoldedDrops = NonNullable<SessionWorkLinkList<LinkedWorkItem>['folded']>;
+
+/** Drops with no title to show: closed until asked for, and nothing to open once expired. */
+function renderFolded({ label, expired, rows }: FoldedDrops, ctx: LinkPopoverContext) {
+  const dropIds = rows.map((item) => item.id);
+  return html`<details class="link-expired" data-testid="native-link-expired">
+    <summary>${label}</summary>
+    ${ctx.view.editing && expired
+      ? html`<button
+          type="button"
+          data-testid="native-link-remove-expired"
+          ?disabled=${ctx.busy}
+          @click=${() => ctx.onRemove({ dropIds })}
+        >
+          Remove all
+        </button>`
+      : nothing}
+    ${renderRows(expired ? rows.map(({ href: _gone, ...item }) => item) : rows, ctx)}
+  </details>`;
 }
 
 /** Filter chips and search stay above the scrolling rows. */
 function renderList(items: LinkedWorkItem[], ctx: LinkPopoverContext) {
   const { drops, view, onView } = ctx;
-  const { filters, filter, rows } = sessionWorkLinkList(items, {
+  const { filters, filter, rows, folded } = sessionWorkLinkList(items, {
     drops,
     filter: view.filter,
     query: view.query,
@@ -153,16 +205,8 @@ function renderList(items: LinkedWorkItem[], ctx: LinkPopoverContext) {
           @input=${(event: Event) => onView({ query: inputValue(event) })}
         />`
       : nothing}
-    ${rows.length
-      ? html`<ul>
-          ${repeat(
-            rows,
-            // Keyed, so a live reorder never points a focused Remove at another link.
-            (item) => `${item.kind}:${item.id}`,
-            (item) => renderRow(item, ctx),
-          )}
-        </ul>`
-      : html`<p>No linked work matches.</p>`}`;
+    ${rows.length ? renderRows(rows, ctx) : folded ? nothing : html`<p>No linked work matches.</p>`}
+    ${folded ? renderFolded(folded, ctx) : nothing}`;
 }
 
 export function renderLinkPopover(ctx: LinkPopoverContext) {

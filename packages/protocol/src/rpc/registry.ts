@@ -499,6 +499,7 @@ export const Methods = {
   DROP_PUSH: 'drop.push',
   DROP_LIST: 'drop.list',
   DROP_COMPARE: 'drop.compare',
+  DROP_DELETE: 'drop.delete',
   PACKS_AUTO_UPDATE_STATUS: 'packs.autoUpdate.status',
   WORKBENCH_LIST: 'workbench.list',
   WORKBENCH_GET: 'workbench.get',

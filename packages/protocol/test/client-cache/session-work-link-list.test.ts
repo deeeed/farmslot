@@ -47,8 +47,6 @@ const ids = (rows: readonly { id: string }[]) => rows.map((row) => row.id);
 test('each kind lists newest first, drops by the revision their age shows', () => {
   assert.deepEqual(ids(list().rows), [
     'live-board',
-    // Not in the drop list: stays second, its place in reverse attach order.
-    'd-gone',
     'd-late',
     'd-early',
     'github.com/acme/app#2',
@@ -57,19 +55,21 @@ test('each kind lists newest first, drops by the revision their age shows', () =
     'run-new',
     'run-old',
   ]);
-  // Before the drop list loads, reverse attach order stands in.
-  assert.deepEqual(ids(sessionWorkLinkList(items).rows).slice(0, 4), [
-    'd-early',
-    'd-gone',
-    'live-board',
-    'd-late',
-  ]);
+  // Not in the drop list: set apart from the rows, never above a live drop.
+  assert.deepEqual(ids(list().folded?.rows ?? []), ['d-gone']);
+  assert.equal(list().folded?.label, '1 expired drop');
+  // Before the drop list loads, drops have only ids: folded and counted, but not called expired.
+  const loading = sessionWorkLinkList(items);
+  assert.ok(loading.rows.every((row) => row.kind !== 'drop'));
+  assert.deepEqual([loading.folded?.expired, loading.filters[1]?.count], [false, 4]);
+  assert.equal(loading.folded?.label, '4 drops, titles not loaded');
+  assert.deepEqual(ids(loading.folded?.rows ?? []), ['d-early', 'd-gone', 'live-board', 'd-late']);
 });
 
 test('chips count the linked kinds and narrow the rows', () => {
   assert.deepEqual(
     list().filters.map(({ label, count }) => `${label} ${count}`),
-    ['All 9', 'Drops 4', 'PRs 2', 'Tickets 1', 'Runs 2'],
+    ['All 8', 'Drops 3', 'PRs 2', 'Tickets 1', 'Runs 2'],
   );
   assert.deepEqual(ids(list('run').rows), ['run-new', 'run-old']);
   const onlyRuns = items.filter((item) => item.kind === 'run');
@@ -94,7 +94,8 @@ test('search matches every word in label, id or badge, and updates the counts', 
     { ...items[0]!, kind: 'drop' as const, id: uuid, label: 'Report 1' },
     { ...items[0]!, kind: 'drop' as const, id: 'daily', label: 'Morning snapshot' },
   ];
-  const search = (query: string) => ids(sessionWorkLinkList(named, { query }).rows);
+  const stored = [drop(uuid, 1), drop('daily', 2)];
+  const search = (query: string) => ids(sessionWorkLinkList(named, { drops: stored, query }).rows);
   assert.deepEqual(search('7c9e6679'), [uuid]);
   assert.deepEqual(search('report 7'), []);
   assert.deepEqual(search('daily'), ['daily']);
@@ -105,4 +106,12 @@ test('search matches every word in label, id or badge, and updates the counts', 
     searched.filters.map(({ label, count }) => `${label} ${count}`),
     ['All 2', 'Drops 0', 'PRs 2', 'Tickets 0', 'Runs 0'],
   );
+});
+
+test('expired drops follow the filter and search, and an empty drop list expires them all', () => {
+  assert.deepEqual(ids(list('drop').folded?.rows ?? []), ['d-gone']);
+  assert.deepEqual(list('pr').folded, undefined);
+  assert.deepEqual(list('all', 'late').folded, undefined);
+  const none = sessionWorkLinkList(items, { drops: [], filter: 'drop' });
+  assert.deepEqual([none.rows.length, none.folded?.rows.length], [0, 4]);
 });

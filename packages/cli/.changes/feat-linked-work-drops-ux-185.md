@@ -1,0 +1,1 @@
+- Add `farmslot drop rm <id-or-slug>` (alias `delete`) to delete a drop and its stored files.

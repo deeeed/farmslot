@@ -10,6 +10,8 @@ import {
   dropArtifactContentTypeForFileName,
   dropArtifactShortBadge,
   dropContentPath,
+  dropDisplayTitle,
+  type DropItem,
   dropLinkTarget,
   dropLinkUrl,
   dropTextLinkParts,
@@ -128,6 +130,7 @@ test('drop.list is a live read of the farm clipboard key, and clip.* methods are
   assert.equal(Methods.DROP_PUSH, 'drop.push');
   assert.equal(Methods.DROP_LIST, 'drop.list');
   assert.equal(Methods.DROP_COMPARE, 'drop.compare');
+  assert.equal(Methods.DROP_DELETE, 'drop.delete');
   const pair = { id: 'd', baseSha256: 'a', headSha256: 'b' };
   assert.deepEqual(resourceQuery(Methods.DROP_COMPARE, pair).params, pair);
   assert.throws(() => resourceQuery(Methods.DROP_COMPARE, { id: 'd' }));
@@ -190,6 +193,8 @@ test('drop artifact helpers validate slugs, tags, source kinds, MIME types, badg
 
   assert.equal(dropViewerPath({ id: 'abc', slug: 'farm-board' }), '/drops/farm-board');
   assert.equal(dropViewerPath({ id: 'abc' }), '/drops/abc');
+  const idShaped = '0a1b2c3d-0a1b-4a1b-8a1b-0a1b2c3d4e5f';
+  assert.equal(dropViewerPath({ id: 'abc', slug: idShaped }), '/drops/abc');
   assert.equal(
     dropContentPath({
       id: 'abc',
@@ -203,4 +208,19 @@ test('drop artifact helpers validate slugs, tags, source kinds, MIME types, badg
     '/api/drops/abc/content',
   );
   assert.equal(dropContentPath({ id: 'abc' }), '/api/drops/abc/content');
+});
+
+test('a drop is called by its label, slug or file title, else by its link address or first line', () => {
+  const title = (drop: Partial<DropItem>) => dropDisplayTitle({ kind: 'text', text: '', ...drop });
+  const named = { title: 'From file', text: 'caption' };
+  assert.equal(title({ ...named, label: ' Board ', slug: 'board' }), 'Board');
+  assert.equal(title({ ...named, slug: 'board' }), 'board');
+  assert.equal(title(named), 'From file');
+  // A query can carry a token, so an address is shown without one.
+  const link = (text: string) => title({ kind: 'link', text });
+  assert.equal(link('https://github.com/a/b/pull/7?token=s3cret#top'), 'github.com/a/b/pull/7');
+  assert.equal(link('farmslot://view/#slot/mac-1?runId=r1'), 'view/#slot/mac-1');
+  assert.equal(title({ text: '\n   first line  \nsecond' }), 'first line');
+  assert.equal(title({ text: 'x'.repeat(500) }).length, 120);
+  assert.equal(title({}), 'TEXT drop');
 });

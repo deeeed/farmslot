@@ -1,4 +1,4 @@
-// drop.push / drop.list / drop.compare:
+// drop.push / drop.list / drop.compare / drop.delete:
 // shared hub for live sandboxed HTML reports/boards, markdown specs, links, and quick text snippets.
 
 import {
@@ -104,6 +104,8 @@ export interface DropItem {
   kind: DropKind;
   text: string;
   label?: string;
+  /** Title the gateway read from the file of an artifact pushed with neither label nor slug. */
+  title?: string;
   /** The principal that pushed it. */
   principalId: string;
   /** The session or lane that pushed it, e.g. a tmux session name. */
@@ -153,6 +155,18 @@ export interface DropPushResult {
 /** Newest first. */
 export interface DropListResult {
   drops: DropItem[];
+}
+
+export interface DropDeleteParams {
+  /** Drop UUID or slug. */
+  idOrSlug: string;
+}
+
+/** `deleted` is false when no stored drop has that id or slug. */
+export interface DropDeleteResult {
+  deleted: boolean;
+  id?: string;
+  slug?: string;
 }
 
 /** The exact pair the drop indexes now: `previous.sha256` and `artifact.sha256`. */
@@ -206,6 +220,8 @@ const DROP_ARTIFACT_CONTENT_TYPE_SET: ReadonlySet<string> = new Set(DROP_ARTIFAC
 const DROP_REVISION_CONTENT_TYPE_SET: ReadonlySet<string> = new Set(DROP_REVISION_CONTENT_TYPES);
 const DROP_SOURCE_KIND_SET: ReadonlySet<string> = new Set(DROP_SOURCE_KINDS);
 
+const DROP_ID_RE = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
 export function isValidDropSlug(value: string): boolean {
   return DROP_SLUG_RE.test(value);
 }
@@ -257,9 +273,13 @@ export function dropKindBadge(drop: Pick<DropItem, 'kind' | 'artifact'>): DropKi
   return drop.kind === 'link' ? 'LINK' : 'TEXT';
 }
 
-/** Gateway-relative browser viewer route for a drop artifact (`/drops/<slug-or-id>`). */
+/**
+ * Gateway-relative browser viewer route for a drop artifact (`/drops/<slug-or-id>`). A stored slug
+ * shaped like an id can be another drop's id, and ids are looked up first, so it is not used.
+ */
 export function dropViewerPath(drop: Pick<DropItem, 'id' | 'slug'>): string {
-  return `/drops/${encodeURIComponent(drop.slug ?? drop.id)}`;
+  const key = drop.slug && !DROP_ID_RE.test(drop.slug) ? drop.slug : drop.id;
+  return `/drops/${encodeURIComponent(key)}`;
 }
 
 /** Gateway-relative sandboxed raw content route for a drop artifact. */
@@ -316,6 +336,25 @@ export function dropLinkTarget(text: string): DropLinkTarget | undefined {
   };
 }
 
+/**
+ * What lists call a drop: its label, slug or file title, else a link's address without its query,
+ * else the first line of its text.
+ */
+export function dropDisplayTitle(
+  drop: Pick<DropItem, 'kind' | 'text' | 'label' | 'slug' | 'title' | 'artifact'>,
+): string {
+  const named = drop.label?.trim() || drop.slug || drop.title?.trim();
+  if (named) return named;
+  const link = drop.kind === 'link' ? dropLinkTarget(drop.text) : undefined;
+  if (link) {
+    const { host, pathname, hash } = link.url;
+    const view = link.kind === 'deeplink' ? hash.split('?')[0] : '';
+    return `${host}${pathname}${view}`.replace(/\/$/, '');
+  }
+  const line = /\S[^\r\n]*/.exec(drop.text)?.[0].trim();
+  return line?.slice(0, DROP_LABEL_MAX_LENGTH) || `${dropKindBadge(drop)} drop`;
+}
+
 /** Only the selected gateway may turn a web URL into an authenticated local lookup.
  * Omitting the gateway is for parsing keys only. Pass null if no gateway is connected. */
 export function extractDropKeyFromUrl(text: string, gateway?: string | null): string | undefined {
@@ -362,7 +401,7 @@ function decodedDropKey(raw?: string) {
 }
 
 function validDropKey(value: string): boolean {
-  return isValidDropSlug(value) || /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);
+  return isValidDropSlug(value) || DROP_ID_RE.test(value);
 }
 
 /** Match an unformatted CLI link at a prose boundary, excluding sentence punctuation. */

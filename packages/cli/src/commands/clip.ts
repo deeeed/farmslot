@@ -10,6 +10,7 @@ import {
   DROP_TAGS_MAX_COUNT,
   DROP_TEXT_MAX_BYTES,
   dropArtifactContentTypeForFileName,
+  type DropDeleteResult,
   type DropItem,
   dropLinkUrl,
   type DropPushParams,
@@ -332,7 +333,7 @@ export function dropCliResult(gateway: string, { drop, nativeSession }: DropPush
 }
 
 export function registerDropCommand(program: Command): void {
-  program
+  const drop = program
     .command('drop')
     .description(
       'Share live HTML boards, markdown, links, or copy-ready snippets to Farmslot Drops',
@@ -376,6 +377,35 @@ export function registerDropCommand(program: Command): void {
             `Dropped ${item.label ? `"${item.label}" ` : ''}(${Buffer.byteLength(item.text, 'utf8')} bytes)\n`,
           );
         }
+      } catch (error) {
+        emit.fail(error);
+      }
+    });
+  drop
+    .command('rm <id-or-slug>')
+    .alias('delete')
+    .description('Delete a drop and its stored files from Farmslot Drops')
+    .action(async (idOrSlug: string, _options: unknown, command: Command) => {
+      const { client, output } = resolveContext(command);
+      const emit = createEmitter(output, command);
+      try {
+        // `drop` itself reads these wherever they stand, so a mistyped push must not delete.
+        const pushOption = drop.options.find(
+          (option) => drop.getOptionValueSource(option.attributeName()) === 'cli',
+        );
+        if (pushOption)
+          throw dropError(
+            `${pushOption.long} does not go with drop rm`,
+            'Pass only the id or slug to delete, or quote the text to drop.',
+          );
+        const result = await client.call<DropDeleteResult>(Methods.DROP_DELETE, { idOrSlug });
+        if (!result.deleted)
+          throw Object.assign(new Error(`No drop named "${idOrSlug}"`), {
+            code: 'NOT_FOUND',
+            userAction: 'Pass the full id or slug that Farmslot Drops shows.',
+          });
+        if (emit.machine) emit.ok(result);
+        else output.write(`Deleted drop ${result.slug ?? result.id ?? idOrSlug}\n`);
       } catch (error) {
         emit.fail(error);
       }

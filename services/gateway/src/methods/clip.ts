@@ -1,4 +1,4 @@
-// clip.ts: drop.push, drop.list and drop.compare,
+// clip.ts: drop.push, drop.list, drop.compare and drop.delete,
 // shared hub for copy-ready snippets, links, and sandboxed artifacts for farm admins.
 import { createHash, randomUUID } from 'node:crypto';
 import { chmodSync, mkdirSync, rmSync } from 'node:fs';
@@ -15,6 +15,7 @@ import {
   type DropArtifact,
   type DropArtifactContentType,
   type DropCompareResult,
+  type DropDeleteResult,
   type DropItem,
   dropLinkUrl,
   type DropListResult,
@@ -44,6 +45,7 @@ import {
   readBlob,
   renameLegacyBlobs,
 } from './clip-revisions.js';
+import { titleFromFile } from './clip-title.js';
 
 const BASE64_MAX_LENGTH = Math.ceil(DROP_ARTIFACT_MAX_BYTES / 3) * 4;
 const FLAT_BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
@@ -125,6 +127,9 @@ function parseSlug(value: unknown): string | undefined {
       'INVALID_PARAMS',
       'slug must match lowercase [a-z0-9][a-z0-9-]{0,63}',
     );
+  }
+  if (CLIP_ID_RE.test(trimmed)) {
+    throw new GatewayMethodError('INVALID_PARAMS', 'slug must not look like a drop id');
   }
   return trimmed;
 }
@@ -265,6 +270,28 @@ function evictOverflow(list: DropItem[]): DropItem[] {
   return next;
 }
 
+const changeListeners = new Set<(changed: readonly DropItem[]) => void>();
+
+/** Called after a push or delete with the drops it stored, evicted or deleted. */
+export function onDropsChanged(listener: (changed: readonly DropItem[]) => void): void {
+  changeListeners.add(listener);
+}
+
+/** Persists the next drops, then removes the blobs only the previous ones named. */
+function replaceDrops(dir: string, next: DropItem[]): void {
+  const replaced = clips;
+  persistIndex(dir, next);
+  clips = next;
+  purgeReplacedBlobs(blobsDirPath(dir), replaced, next);
+  resourceRevisions.advance({ family: 'clipboard', scope: 'farm' });
+  const [before, after] = [new Set(replaced), new Set(next)];
+  const changed = [
+    ...next.filter((drop) => !before.has(drop)),
+    ...replaced.filter((drop) => !after.has(drop)),
+  ];
+  for (const listener of changeListeners) listener(changed);
+}
+
 function pushDropItem(principal: Principal, params: unknown): DropItem {
   const dir = ensureLoaded();
   const input = (params ?? {}) as Record<string, unknown>;
@@ -356,6 +383,7 @@ function pushDropItem(principal: Principal, params: unknown): DropItem {
     kind,
     text,
     ...(label ? { label: redactLogContent(label) } : {}),
+    ...titleFromFile(decodedArtifact, { label, slug }),
     principalId: principal.id,
     ...(source ? { source } : {}),
     ...(sourceKind ? { sourceKind } : {}),
@@ -377,12 +405,7 @@ function pushDropItem(principal: Principal, params: unknown): DropItem {
     atomicWriteFile(path.join(blobsDirPath(dir), blobName), decodedArtifact.bytes);
   }
   const withoutExisting = existing ? clips.filter((entry) => entry.id !== existing.id) : clips;
-  const replaced = clips;
-  const next = capPreviousRevisions(evictOverflow([drop, ...withoutExisting]));
-  persistIndex(dir, next);
-  clips = next;
-  purgeReplacedBlobs(blobsDirPath(dir), replaced, next);
-  resourceRevisions.advance({ family: 'clipboard', scope: 'farm' });
+  replaceDrops(dir, capPreviousRevisions(evictOverflow([drop, ...withoutExisting])));
   return drop;
 }
 
@@ -394,6 +417,33 @@ export function dropPush(principal: Principal, params: unknown): DropPushResult 
 export function dropList(): DropListResult {
   ensureLoaded();
   return { drops: [...clips] };
+}
+
+let ranked: { clips: DropItem[]; ranks: ReadonlyMap<string, number> } | undefined;
+
+/** Position of each stored drop in `drop.list`, newest first, by id and by slug. */
+export function dropRanks(): ReadonlyMap<string, number> {
+  ensureLoaded();
+  if (ranked?.clips !== clips) {
+    const bySlug = clips.flatMap((drop, rank) => (drop.slug ? [[drop.slug, rank] as const] : []));
+    const byId = clips.map((drop, rank) => [drop.id, rank] as const);
+    ranked = { clips, ranks: new Map([...bySlug, ...byId]) };
+  }
+  return ranked.ranks;
+}
+
+/** Deletes one drop with its current and previous files. */
+export function dropDelete(params: unknown): DropDeleteResult {
+  const { idOrSlug } = (params ?? {}) as Record<string, unknown>;
+  if (typeof idOrSlug !== 'string' || !isValidDropLookupKey(idOrSlug))
+    throw new GatewayMethodError('INVALID_PARAMS', 'idOrSlug must be a drop UUID or slug');
+  const drop = findDropByIdOrSlug(idOrSlug);
+  if (!drop) return { deleted: false };
+  replaceDrops(
+    ensureLoaded(),
+    clips.filter((entry) => entry !== drop),
+  );
+  return { deleted: true, id: drop.id, ...(drop.slug ? { slug: drop.slug } : {}) };
 }
 
 /** Line changes between a drop's previous and current revision, for the exact pair it indexes. */
@@ -411,7 +461,10 @@ export function isValidDropLookupKey(idOrSlug: string): boolean {
 export function findDropByIdOrSlug(idOrSlug: string): DropItem | undefined {
   if (!isValidDropLookupKey(idOrSlug)) return undefined;
   ensureLoaded();
-  return clips.find((entry) => entry.id === idOrSlug || entry.slug === idOrSlug);
+  // A slug stored before ids were refused as slugs can equal another drop's id: the id wins.
+  return (
+    clips.find((entry) => entry.id === idOrSlug) ?? clips.find((entry) => entry.slug === idOrSlug)
+  );
 }
 
 /** Read a drop artifact's bytes from disk with symlink/path-confinement guards. */

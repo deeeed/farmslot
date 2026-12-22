@@ -16,7 +16,8 @@ export function NativeLinkRow({
   row: SessionWorkLinkItem;
   editing: boolean;
   busy: boolean;
-  onOpen: (row: SessionWorkLinkItem) => void;
+  /** Omitted when there is nothing left to open. */
+  onOpen?: (row: SessionWorkLinkItem) => void;
   onRemove: (remove: NativeSessionWorkLinksRemoval) => void;
 }) {
   const action = row.auto ? 'Dismiss' : 'Remove';
@@ -26,9 +27,9 @@ export function NativeLinkRow({
       <Pressable
         testID={`companion-native-link-open-${row.kind}:${row.id}`}
         accessibilityRole="link"
-        disabled={!row.url && row.kind !== 'run' && row.kind !== 'drop'}
+        disabled={!onOpen || (!row.url && row.kind !== 'run' && row.kind !== 'drop')}
         style={rowStyles.rowLabel}
-        onPress={() => onOpen(row)}
+        onPress={() => onOpen?.(row)}
       >
         <Text style={rowStyles.label} numberOfLines={1}>
           {row.label}

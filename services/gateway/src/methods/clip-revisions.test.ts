@@ -25,6 +25,7 @@ import { GatewayMethodError } from '../core/method-error.js';
 
 import {
   dropCompare,
+  dropDelete,
   dropList,
   dropPush,
   findDropByIdOrSlug,
@@ -315,4 +316,14 @@ test('an index of another version or with bytes that are not UTF-8 is copied byt
     assert.equal(copies.length, round + 1);
     assert.ok(copies.some((name) => readFileSync(path.join(dir, name)).equals(bytes)));
   }
+});
+
+test('drop.delete removes the current and previous files of that drop only', (t) => {
+  const blobs = store(t);
+  push('A', 'gone');
+  push('B', 'gone');
+  const kept = push('C', 'kept');
+  assert.equal(readdirSync(blobs).length, 3);
+  dropDelete({ idOrSlug: 'gone' });
+  assert.deepEqual(readdirSync(blobs), [`${kept.id}.${kept.artifact!.sha256}.html`]);
 });

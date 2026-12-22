@@ -385,18 +385,10 @@
       "surface": "rpc-only",
       "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."
     },
-    "drop.compare": {
-      "surface": "na",
-      "note": "Command Center Drops revision changes."
-    },
-    "drop.list": {
-      "surface": "na",
-      "note": "Command Center and Companion Drops list."
-    },
-    "drop.push": {
-      "surface": "typed-command",
-      "command": "farmslot drop"
-    },
+    "drop.compare": { "surface": "na", "note": "Command Center Drops revision changes." },
+    "drop.delete": { "surface": "typed-command", "command": "farmslot drop rm" },
+    "drop.list": { "surface": "na", "note": "Command Center and Companion Drops list." },
+    "drop.push": { "surface": "typed-command", "command": "farmslot drop" },
     "eval.bench.comparison.get": {
       "surface": "rpc-only",
       "note": "Read-only comparison of selected benchmark trials and retained evidence via farmslot rpc eval.bench.comparison.get."
