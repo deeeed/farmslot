@@ -34,8 +34,11 @@ import { limiter } from './cwd-git.js';
 import { NativeStderrCapture } from './stderr.js';
 
 const GIT_TIMEOUT_MS = 2_000;
-/** Units read when a worktree is first followed, newest first; later ones are read as they come. */
-const MAX_FIRST_READ = 512;
+/** Unread units one pass takes, most recently touched first; the caller asks for the next pass. */
+const MAX_PASS = 512;
+/** Watched per worktree: open units, and directories still waiting for a readable snapshot. */
+const MAX_OPEN_WATCHES = 12;
+const MAX_AWAITED_WATCHES = 4;
 /** Unit files read before other work of this process gets a turn. */
 const READ_BATCH = 32;
 
@@ -184,6 +187,14 @@ function summarize(
   });
 }
 
+/** One finished check, and what it was made against. */
+interface ProofCheck {
+  digest: string;
+  target?: string;
+  evidence: string;
+  verifiedPass: boolean;
+}
+
 /**
  * The accepted units of one worktree. Only its newest open and its newest finished unit can be a
  * session's current one, so only their proofs are checked.
@@ -194,24 +205,27 @@ export class WorktreeUnits {
   /** Undefined while a unit has no readable bytes, or bytes that are no valid successor. */
   private readonly known = new Map<string, WorkSnapshot | undefined>();
   private readonly seen = new Set<string>();
-  private readonly proofs = new Map<string, { key: string; verifiedPass: boolean }>();
+  /** Listed but not read yet, oldest first. */
+  private unread: string[] = [];
+  private readonly proofs = new Map<string, ProofCheck>();
   private target?: ProofTarget;
 
   constructor(readonly identity: WorktreeIdentity) {}
 
-  /** Units that can still change: open ones newest first, then those not published or unreadable. */
-  openIds(): string[] {
+  /** Units worth a watch: open ones, the shown finished one, and those without a snapshot yet. */
+  watchedIds(): string[] {
     const open = this.accepted().filter(({ state }) => !isTerminalWorkState(state));
     const awaited = [...this.known.keys()].filter(
       (id) => !this.known.get(id) && !this.watermarks.get(id)?.terminal,
     );
-    return [...open.map(({ id }) => id), ...awaited.reverse()];
+    const ids = [...open.slice(0, MAX_OPEN_WATCHES), ...this.candidates()].map(({ id }) => id);
+    return [...new Set([...ids, ...awaited.reverse().slice(0, MAX_AWAITED_WATCHES)])];
   }
 
   /** Changes exactly when what a session can show does. */
   signature(): string {
     return JSON.stringify(
-      this.candidates().map(({ id, seq }) => [id, seq, this.proofs.get(id)?.verifiedPass]),
+      this.candidates().map(({ id, seq, proof }) => [id, seq, this.verified(id, proof)]),
     );
   }
 
@@ -222,8 +236,11 @@ export class WorktreeUnits {
     );
   }
 
-  /** Lists the root, and reads the units not seen before and the open ones. */
-  async discover(): Promise<void> {
+  /**
+   * Lists the root, and reads the units followed so far and one pass of those not read before.
+   * True when more of them are left.
+   */
+  async discover(): Promise<boolean> {
     let names: string[];
     try {
       names = await readdir(this.identity.root);
@@ -237,41 +254,38 @@ export class WorktreeUnits {
       this.seen.delete(id);
       this.known.delete(id);
     }
-    const open = this.openIds();
     const fresh = [...listed].filter((id) => !this.seen.has(id));
     for (const id of fresh) this.seen.add(id);
-    await this.read([...open, ...(await this.newest(fresh))]);
+    this.unread.push(...(await this.oldestFirst(fresh)));
+    const pass = this.unread.splice(-MAX_PASS);
+    await this.read([...this.known.keys(), ...pass]);
     const finished = this.accepted().filter(({ state }) => isTerminalWorkState(state));
     for (const { id } of finished.slice(1)) this.known.delete(id);
+    return this.unread.length > 0;
   }
 
-  private async newest(ids: string[]): Promise<string[]> {
-    if (ids.length <= MAX_FIRST_READ) return ids;
+  private async oldestFirst(ids: string[]): Promise<string[]> {
+    if (ids.length <= MAX_PASS) return ids;
     const dated = await Promise.all(
       ids.map((id) =>
         statsLimited(async () => {
           try {
             return { id, at: (await lstat(path.join(this.identity.root, id))).mtimeMs };
           } catch {
-            // Removed since the listing: it sorts last and reads as absent.
+            // Removed since the listing: it is read last, as absent.
             return { id, at: 0 };
           }
         }),
       ),
     );
-    return dated
-      .sort((a, b) => b.at - a.at)
-      .slice(0, MAX_FIRST_READ)
-      .map(({ id }) => id);
+    return dated.sort((a, b) => a.at - b.at).map(({ id }) => id);
   }
 
-  /** Reads these units again. A finished one is final (§2.4) and is not read twice. */
+  /** Reads these units again. */
   async read(ids: readonly string[]): Promise<void> {
     for (const [index, id] of ids.entries()) {
       if (index % READ_BATCH === READ_BATCH - 1) await setImmediate();
-      const known = this.known.get(id);
-      if (!this.seen.has(id) || (known && isTerminalWorkState(known.state))) continue;
-      this.known.set(id, this.accept(id));
+      if (this.seen.has(id)) this.known.set(id, this.accept(id));
     }
   }
 
@@ -291,23 +305,37 @@ export class WorktreeUnits {
     }
   }
 
-  /** Checks the shown proofs whose evidence or target changed since their last check. */
-  async verify(targetChanged: boolean): Promise<void> {
+  /** Checks the shown proofs again whose evidence or target may have changed, and new ones. */
+  async verify(changed: { target: boolean; evidence: boolean }): Promise<void> {
     const proven = this.proven();
     for (const id of this.proofs.keys())
       if (!proven.some((unit) => unit.id === id)) this.proofs.delete(id);
-    if (!proven.length) return;
-    if (targetChanged || !this.target) this.target = await currentTarget(this.identity);
+    if (!proven.length) {
+      // Nothing watches the target until the next proof, which has to read it again.
+      this.target = undefined;
+      return;
+    }
+    if (changed.target || !this.target) this.target = await currentTarget(this.identity);
     const { target } = this;
+    const current = JSON.stringify(target);
     for (const { id, proof } of proven) {
+      const last = this.proofs.get(id);
+      const same = last?.digest === proof.digest && last.target === current;
+      if (same && !changed.evidence) continue;
       const store = unitEvidenceStore(this.identity.root, id);
-      const key = JSON.stringify([target, proof.digest, await evidenceState(store, proof.digest)]);
-      if (this.proofs.get(id)?.key === key) continue;
+      const evidence = JSON.stringify(await evidenceState(store, proof.digest));
+      if (same && last.evidence === evidence) continue;
       const registry = new Map([[COMMAND_CAPTURE_FORMAT, commandCaptureResolver({ store })]]);
       const verifiedPass =
         target !== undefined && verifyWorkProof(proof, registry, target).verifiedPass;
-      this.proofs.set(id, { key, verifiedPass });
+      this.proofs.set(id, { digest: proof.digest, target: current, evidence, verifiedPass });
     }
+  }
+
+  /** Only of the very proof that was checked: a replaced one is unverified until its own check. */
+  private verified(id: string, proof: WorkSnapshot['proof']): boolean {
+    const check = this.proofs.get(id);
+    return check !== undefined && check.digest === proof?.digest && check.verifiedPass;
   }
 
   private accepted(): WorkSnapshot[] {
@@ -336,6 +364,6 @@ export class WorktreeUnits {
    */
   summary(since = 0): NativeSessionObservableWork | undefined {
     const unit = this.candidates().find(({ at }) => at >= since);
-    return unit && summarize(unit, this.proofs.get(unit.id)?.verifiedPass === true);
+    return unit && summarize(unit, this.verified(unit.id, unit.proof));
   }
 }

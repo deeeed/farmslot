@@ -79,10 +79,15 @@ function stateDirectory(env: NodeJS.ProcessEnv): string {
     : path.join(home, '.local', 'state');
 }
 
-/** Whether a process with `env` reports to the worktree root that `reader` resolves. */
-export function sharesWorktreeRoot(
-  env: NodeJS.ProcessEnv,
-  reader: NodeJS.ProcessEnv = process.env,
-): boolean {
-  return env.OBSERVABLE_WORK_ROOT === undefined && stateDirectory(env) === stateDirectory(reader);
+/**
+ * Names, without its path, the collection a process with `env` reports to from any worktree. A
+ * reader of worktree roots compares it with its own, which never has an explicit root.
+ */
+export function workStoreId(env: NodeJS.ProcessEnv): string {
+  const { OBSERVABLE_WORK_ROOT: explicit } = env;
+  const store = explicit === undefined ? `state\0${stateDirectory(env)}` : `root\0${explicit}`;
+  return createHash('sha256').update(store).digest('hex').slice(0, 16);
 }
+
+export const worktreeStoreId = (env: NodeJS.ProcessEnv = process.env): string =>
+  workStoreId({ ...env, OBSERVABLE_WORK_ROOT: undefined });

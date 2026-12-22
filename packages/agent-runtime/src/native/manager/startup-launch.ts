@@ -5,7 +5,7 @@ import type {
   NativeSessionInfo,
 } from '@farmslot/protocol';
 
-import { sharesWorktreeRoot } from '../../observable-work/root.js';
+import { workStoreId } from '../../observable-work/root.js';
 import { AcpRpcError } from '../acp-rpc.js';
 import {
   ACP_AUTH_REQUIRED_CODE,
@@ -212,8 +212,7 @@ function launchEnvironment(
   if (workerLaunch?.blind) return environment;
   const identified = nativeSessionIdentityEnvironment(environment, state.executionNodeId, info.id);
   if (workerLaunch) return identified;
-  // Its units are in a collection no reader can tie to this worktree, so none are shown for it.
-  if (!sharesWorktreeRoot(identified)) info.observableWorkElsewhere = true;
+  info.observableWorkStore = workStoreId(identified);
   const bound = bindSessionTask(identified, info);
   const taskDir = bound[SESSION_TASK_DIR_ENV];
   if (taskDir) watchSessionTask(state, record, taskDir);

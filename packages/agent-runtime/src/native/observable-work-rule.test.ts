@@ -6,6 +6,8 @@ import test from 'node:test';
 import type { NativeSessionInfo } from '@farmslot/protocol';
 import { Methods } from '@farmslot/protocol/rpc';
 
+import { workStoreId, worktreeStoreId } from '../observable-work/index.js';
+
 import type { NativeSessionClient } from './client.js';
 import { setup } from './durability.test-support.js';
 import { decodeRequest } from './ipc.js';
@@ -37,6 +39,9 @@ test('IPC carries the choice for standalone launches and refuses it for workers'
 });
 
 test('a session gets the rule only when asked, and a resume keeps it', async () => {
+  // The host inherits this; an explicit root would make every launch report elsewhere.
+  const { OBSERVABLE_WORK_ROOT: inherited } = process.env;
+  delete process.env.OBSERVABLE_WORK_ROOT;
   const fixture = setup();
   const manager = new NativeSessionManager(fixture.root);
   // The host's in-process manager behind the client surface the route uses; no IPC daemon.
@@ -76,14 +81,18 @@ test('a session gets the rule only when asked, and a resume keeps it', async () 
     assert.equal(dropped.ruled, false);
     assert.equal(dropped.session.observableWorkGuidance, undefined);
 
-    assert.equal(dropped.session.observableWorkElsewhere, undefined);
+    assert.equal(dropped.session.observableWorkStore, worktreeStoreId());
     await manager.close('owner', lane.session.id);
     const elsewhere = await create({ env: { XDG_STATE_HOME: '/own/state' } });
-    assert.equal(elsewhere.session.observableWorkElsewhere, true);
+    assert.equal(
+      elsewhere.session.observableWorkStore,
+      workStoreId({ XDG_STATE_HOME: '/own/state' }),
+    );
 
     await assert.rejects(create({ observableWork: 'yes' }), { code: 'INVALID_PARAMS' });
   } finally {
     for (const live of manager.list('owner')) await manager.close('owner', live.id);
     fixture.restore();
+    if (inherited !== undefined) process.env.OBSERVABLE_WORK_ROOT = inherited;
   }
 });
