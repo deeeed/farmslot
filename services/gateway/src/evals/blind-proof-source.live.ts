@@ -240,7 +240,7 @@ function worker(run: Pick<Run, 'engineState' | 'flowType'>, script: string) {
   // Pi's LiteLLM key is the runner's admitted model entry.
   const command = withBlindTrialBoundary(script, boundary, ['LITELLM_API_KEY']);
   const result = spawnSync('bash', ['-c', command], {
-    // Ambient credentials and wrapper-owned names the boundary must strip without Seatbelt.
+    // Ambient credentials and wrapper-owned names the boundary must strip.
     env: {
       ...env,
       GITHUB_TOKEN: 'ghp_fixture',
@@ -429,7 +429,7 @@ test('post-run verification catches a worker that moved HEAD, replaced its tree,
     ],
   ];
   for (const [tamper, refusal, undo] of cases) {
-    // Without Seatbelt nothing refuses the write; verification before first output does.
+    // Nothing refuses the write; verification before first output does.
     succeeds(worker(run, tamper).result);
     const refused = blindGit('verify', spec);
     assert.equal(refused.status, 1, tamper);
@@ -439,25 +439,16 @@ test('post-run verification catches a worker that moved HEAD, replaced its tree,
   }
 });
 
-test(
-  'legacy capsule trials keep their Seatbelt worker launch',
-  { skip: process.platform !== 'darwin' && 'macOS sandbox-exec only' },
-  (t) => {
-    const { root, spec, cleanups } = proofFixture(t);
-    delete spec.proof;
-    const sibling = path.join(root, 'sibling');
-    mkdirSync(sibling);
-    writeFileSync(path.join(sibling, 'answer.txt'), 'golden\n');
-    spec.siblingRepos = [sibling];
-    isolate(spec, cleanups);
-    succeeds(blindGit('boundary', spec));
-    assert.ok(existsSync(path.join(spec.capsule, 'boundary/sandbox.sb')));
-    const { command, result } = worker(
-      capsuleRun(spec),
-      `[ "$FARMSLOT_BLIND_SEATBELT" = 1 ] && [ "$FARMSLOT_BLIND_TRIAL" = 1 ] && cat '${sibling}/answer.txt'`,
-    );
-    assert.match(command, /\/usr\/bin\/sandbox-exec -f /);
-    assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /Operation not permitted/);
-  },
-);
+test('a dev trial launches as a proof trial does, without Seatbelt', (t) => {
+  const { spec, cleanups } = proofFixture(t);
+  delete spec.proof;
+  isolate(spec, cleanups);
+  succeeds(blindGit('boundary', spec));
+  assert.equal(existsSync(path.join(spec.capsule, 'boundary/sandbox.sb')), false);
+  const { command, result } = worker(
+    capsuleRun(spec),
+    '[ -z "${FARMSLOT_BLIND_SEATBELT+x}${GH_TOKEN+x}" ] && [ "$FARMSLOT_BLIND_TRIAL" = 1 ]',
+  );
+  assert.doesNotMatch(command, /sandbox-exec/);
+  succeeds(result);
+});

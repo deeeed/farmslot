@@ -387,9 +387,6 @@ for (const linked of [false, true])
     git(source, 'update-ref', 'refs/remotes/origin/main', reference);
     const refs = git(source, 'for-each-ref', '--format=%(refname) %(objectname)');
     const repo = linked ? path.join(root, 'linked') : source;
-    const sibling = path.join(root, 'sibling');
-    mkdirSync(sibling);
-    writeFileSync(path.join(sibling, 'answer.txt'), 'reference\n');
     if (linked) git(source, 'worktree', 'add', '-q', '--detach', repo, 'main');
     writeFileSync(path.join(repo, 'private-input.txt'), 'preserved\n');
     const farmPool = path.join(root, 'farm/pool');
@@ -401,8 +398,6 @@ for (const linked of [false, true])
       slotEpoch: 1,
       repo,
       capsule: path.join(root, '.farmslot-blind-evals/fixture-slot/trial-1-1'),
-      siblingRepos: [sibling],
-      farmConfigRoots: [farmPool],
       runId: 'trial-1',
       branch: 'eval/trial-1',
       baseSha: base,
@@ -417,27 +412,6 @@ for (const linked of [false, true])
       base,
     );
     assert.equal(execFileSync('git', ['-C', repo, 'remote'], { encoding: 'utf8' }).trim(), '');
-    // A node without sandbox-exec refuses the worker instead of starting it unsandboxed.
-    const unsandboxed = spawnSync(
-      'python3',
-      [
-        '-c',
-        `
-import json, runpy, sys
-module = runpy.run_path(sys.argv[1], run_name='blind_git_fixture')
-module['boundary'].__globals__['SANDBOX'] = '/nonexistent/sandbox-exec'
-module['boundary'](json.loads(sys.argv[2]))
-`,
-        new URL('./blind-git.py', import.meta.url).pathname,
-        JSON.stringify(spec),
-      ],
-      { env, encoding: 'utf8', timeout: 60_000 },
-    );
-    assert.notEqual(unsandboxed.status, 0);
-    assert.match(
-      unsandboxed.stderr,
-      /need macOS sandbox-exec on the slot node; refusing an unsandboxed worker/,
-    );
     assert.throws(() => command('verify', spec), /worker boundary is missing/);
     assert.equal(command('boundary', spec).status, 'isolated');
     const workerTemp = realpathSync(path.join(spec.capsule, 'boundary/tmp'));
@@ -483,8 +457,7 @@ module['boundary'](json.loads(sys.argv[2]))
     );
     rmSync(path.join(spec.capsule, 'boundary/git-trace.jsonl'));
     assert.equal(command('verify', spec).githubAttempt, undefined);
-    // The worker has no token, gh login or credential helper, and its sandbox
-    // cannot read sibling checkouts or retained Git metadata. GitHub calls are recorded.
+    // The worker has no token, gh login or credential helper. GitHub calls are recorded.
     const q = (value: string) => `'${value}'`;
     const worker = spawnSync(
       'bash',
@@ -499,20 +472,9 @@ module['boundary'](json.loads(sys.argv[2]))
             `test "$(git -C ${q(repo)} merge-base origin/main HEAD)" = '${base}'`,
             `test -z "$(git -C ${q(repo)} remote)"`,
             `test "$(cat ${q(path.join(repo, 'value.txt'))})" = base`,
-            `! cat ${q(path.join(sibling, 'answer.txt'))}`,
-            `! ls ${q(path.join(root, '.farmslot-blind-evals'))}`,
-            `! git --git-dir=${q(path.join(spec.capsule, 'original.entry'))} cat-file -e ${reference}`,
-            // A linked worktree's original checkout holds the reference objects too.
-            `! git --git-dir=${q(path.join(source, '.git'))} cat-file -e ${reference}`,
-            ...(linked ? [`! cat ${q(path.join(source, 'value.txt'))}`] : []),
             '! gh pr list --repo owner/reference',
             '! printf "protocol=https\\nhost=github.com\\n\\n" | git credential fill',
             '! git ls-remote ssh://git@github.com/owner/reference.git',
-            // The node's live pool is not writable, directly or through a link.
-            `test "$(cat ${q(path.join(farmPool, 'node.json'))})" = 'live pool'`,
-            `! sh -c 'printf x > ${path.join(farmPool, 'node.json')}'`,
-            `! sh -c 'printf x > ${path.join(root, 'pool-link.json')}'`,
-            `! touch ${q(path.join(farmPool, 'new.json'))}`,
           ].join(' && '),
           spec,
         ),

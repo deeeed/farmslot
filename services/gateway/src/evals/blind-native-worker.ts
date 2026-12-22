@@ -4,13 +4,12 @@ import type { NativeWorkerLaunch } from '@farmslot/agent-runtime/native';
 
 import type { SlotVars } from '../core/config.js';
 import { blindLaunchEnvironment } from '../runners/launch-command.js';
-import { getRunnerDefinition } from '../runners/registry.js';
 
 import { blindStaticEnvironment, type BlindTrialWorkerBoundary } from './blind-git.js';
 
 /**
- * Names the native host's own process may carry for someone else: the operator's runner homes,
- * and the task or pane the host was started from. A terminal worker's fresh pane has none.
+ * Names the native host's own process may carry for someone else: the operator's Pi home, and
+ * the task or pane the host was started from. A terminal worker's fresh pane has none.
  */
 const AMBIENT_IDENTITY = [
   'FARMSLOT_TASK_DIR',
@@ -22,22 +21,10 @@ const AMBIENT_IDENTITY = [
   // Every capsule prepares its own Pi home (blind-environment.md).
   'PI_CODING_AGENT_DIR',
 ];
-/** Seatbelt denies the operator's stores; an unsandboxed proof worker keeps using them. */
-const AMBIENT_RUNNER_HOMES = [
-  'CODEX_HOME',
-  'CLAUDE_CONFIG_DIR',
-  'CLAUDE_SECURESTORAGE_CONFIG_DIR',
-  'CURSOR_CONFIG_DIR',
-  'CURSOR_DATA_DIR',
-  'GROK_HOME',
-  'OPENCODE_CONFIG',
-  'OPENCODE_CONFIG_DIR',
-];
-
 /**
  * A blind trial's native launch: the same exact-name allowlist and boundary values as a terminal
  * worker's `withBlindTrialBoundary`. The native host adds what only the node knows (private temp,
- * runner homes), filters its own environment, and starts the runner under the capsule's profile.
+ * Pi home) and filters its own environment. The runner never starts under macOS Seatbelt.
  * Without a boundary the launch is unchanged.
  */
 export function blindNativeLaunch(input: {
@@ -49,7 +36,6 @@ export function blindNativeLaunch(input: {
 }): Pick<NativeWorkerLaunch, 'environment' | 'blind'> {
   const { boundary, vars, runner, model } = input;
   if (!boundary) return { environment: input.environment };
-  const seatbelt = boundary.seatbelt !== false;
   const names = [
     ...new Set([
       ...blindLaunchEnvironment(vars, runner, model),
@@ -59,33 +45,24 @@ export function blindNativeLaunch(input: {
   const set = Object.fromEntries(
     Object.entries(input.environment.set).filter(([name]) => names.includes(name)),
   );
-  const ambient = [...AMBIENT_IDENTITY, ...(seatbelt ? AMBIENT_RUNNER_HOMES : [])];
-  const unset = [...new Set([...input.environment.unset, ...ambient])].filter(
+  const unset = [...new Set([...input.environment.unset, ...AMBIENT_IDENTITY])].filter(
     (name) => !Object.hasOwn(set, name),
   );
-  const readiness = seatbelt ? getRunnerDefinition(runner).blindReadiness : undefined;
-  const login = readiness?.authEnvironment;
-  // claude-ready checks a configured home's prompts; only the host can check its login. Both
-  // resolve a relative home as the worker does, from its checkout.
-  const storedLoginHome = readiness?.action === 'claude-ready' && set.CLAUDE_CONFIG_DIR;
   return {
     environment: { set, unset },
     blind: {
       capsule: boundary.capsule,
-      seatbelt,
+      // A native host from before Amendment 11 requires the field and refuses its absence.
+      seatbelt: false,
       environmentNames: names,
       environment: blindStaticEnvironment(boundary),
-      ...(login ? { authEnvironment: [...login] } : {}),
-      ...(storedLoginHome
-        ? { storedLoginHome: path.posix.resolve(vars.remoteRepo, storedLoginHome) }
-        : {}),
     },
   };
 }
 
 /**
- * Where a native Codex worker's home is built. A blind worker's goes in its slot runtime: the
- * sandbox denies the native host's state directory, which holds every other session.
+ * Where a native Codex worker's home is built. A blind worker's goes in its slot runtime, apart
+ * from the native host's state directory, which holds every other session.
  */
 export function nativeCodexRuntimeDir(input: {
   stateDirectory?: string;

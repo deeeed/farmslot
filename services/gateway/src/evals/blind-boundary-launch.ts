@@ -6,8 +6,6 @@ import { reportedFarmPaths, resolveEffectiveDomain } from '@farmslot/slot-config
 
 import {
   getOrchestratorTaskRoot,
-  loadMachineSlots,
-  loadSlotVars,
   type ProjectVars,
   resolveProjectRuntimeDir,
   resolveProjectTaskDirName,
@@ -19,7 +17,7 @@ import { farmslotDirectoryForSlot } from '../tasks/agent-runtime-script.js';
 
 import { blindHostRoots } from './blind-git.js';
 
-/** The slot's configured resource ports, which the worker boundary leaves reachable. */
+/** The slot's configured resource ports, which the trial browser is never given. */
 export function slotResourcePorts(vars: SlotVars): Record<string, number> {
   return Object.fromEntries(
     Object.entries(vars.resourceVars)
@@ -29,7 +27,7 @@ export function slotResourcePorts(vars: SlotVars): Record<string, number> {
 }
 
 /**
- * Every boundary write (preparation and proof dispatch) resolves credential and Pi-home denials,
+ * Every boundary write (preparation and proof dispatch) checks where the trial's Pi home is,
  * so it runs under the environment the worker launches with: project and domain command_env
  * first, then the pool's.
  */
@@ -42,16 +40,7 @@ export function inWorkerLaunchEnvironment(
   return (command) => withProjectMachineEnv(command, vars, project.projectJson, project, domain);
 }
 
-/** The node's other slot checkouts, resolved as each slot's own launch resolves them. */
-export async function resolvedSiblingRepos(vars: SlotVars): Promise<string[]> {
-  return Promise.all(
-    (await loadMachineSlots(vars.machine))
-      .filter((slot) => slot.id !== vars.slotId)
-      .map(async (slot) => (await loadSlotVars(slot.id)).remoteRepo),
-  );
-}
-
-/** Farm config and state roots the worker boundary denies. */
+/** The node's farm config and state roots. */
 export async function blindFarmPaths(vars: SlotVars) {
   const report = reportedFarmPaths(vars.machine);
   return report?.layout === 2
@@ -63,7 +52,7 @@ export async function blindFarmPaths(vars: SlotVars) {
 
 /**
  * Boundary fields a proof dispatch adds: the host roots its Pi home must stay outside of, and the
- * proof task layout whose admitted inputs are frozen. Proof workers launch without Seatbelt.
+ * proof task layout whose admitted inputs are frozen.
  */
 export async function proofBoundarySpec(
   run: Run,

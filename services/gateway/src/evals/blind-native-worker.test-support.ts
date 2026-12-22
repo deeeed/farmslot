@@ -21,7 +21,7 @@ import { blindNativeLaunch } from './blind-native-worker.js';
 export const darwin = { skip: process.platform !== 'darwin' };
 export const realHome = os.homedir();
 export const originalEnvironment = { ...process.env };
-export const home = realpathSync(mkdtempSync(path.join(realHome, '.seatbelt-home-')));
+export const home = realpathSync(mkdtempSync(path.join(realHome, '.blind-native-home-')));
 export const temporaryRoots = new Set<string>();
 export const SECRETS = {
   GH_TOKEN: 'operator-gh-token',
@@ -95,7 +95,6 @@ export function blindGit(action: Parameters<typeof buildBlindGitCommand>[0], spe
 export function trial(t: TestContext) {
   const root = mkdtempSync(path.join(home, 'work-'));
   const repo = path.join(root, 'slot');
-  const sibling = path.join(root, 'sibling');
   const upstream = path.join(root, 'upstream.git');
   mkdirSync(repo);
   const git = (...args: string[]) =>
@@ -131,9 +130,7 @@ export function trial(t: TestContext) {
     branch: `eval/${runId}`,
     baseSha,
     referenceCommits: [reference],
-    siblingRepos: [sibling],
     hostDeniedRoots: [path.join(root, 'farm/.runs')],
-    hostReadableRoots: [],
   };
   blindGit('isolate', spec);
   const prepared = blindGit('boundary', spec);
@@ -219,7 +216,6 @@ export function trial(t: TestContext) {
   return {
     root,
     repo,
-    sibling,
     upstream,
     spec,
     temporary,

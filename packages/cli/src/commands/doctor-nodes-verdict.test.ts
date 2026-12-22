@@ -1,0 +1,101 @@
+// The closing line of the real `farmslot doctor --nodes`, against a stand-in gateway.
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { test, type TestContext } from 'node:test';
+
+import { Command } from 'commander';
+import { WebSocketServer } from 'ws';
+
+import type { GatewayDoctorCheck } from '@farmslot/protocol';
+
+// A terminal gets the text report and its colors; both are decided when these modules load.
+process.stdout.isTTY = true;
+const { green, red, yellow } = await import('../colors.js');
+const { OutputContext } = await import('../output.js');
+const { registerDoctorCommand } = await import('./doctor.js');
+
+async function gateway(t: TestContext, checks: GatewayDoctorCheck[]): Promise<string> {
+  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  const section = { id: 'node-parity', label: 'Node parity', machines: ['a', 'b'], checks };
+  server.on('connection', (socket) =>
+    socket.on('message', (data) => {
+      const { id, method } = JSON.parse(String(data)) as { id: string; method: string };
+      // Refused, so the CLI's own revision is not compared and cannot add a warning.
+      const answer =
+        method === 'nodes.list'
+          ? { ok: false, error: { code: 'INTERNAL', message: 'refused' } }
+          : { ok: true, payload: method === 'gateway.doctor' ? { sections: [section] } : {} };
+      socket.send(JSON.stringify({ type: 'res', id, ...answer }));
+    }),
+  );
+  t.after(() => server.close());
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  return `ws://127.0.0.1:${address.port}`;
+}
+
+/** What the command prints, and its exit code. */
+async function doctor(t: TestContext, checks: GatewayDoctorCheck[], ...flags: string[]) {
+  const url = await gateway(t, checks);
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'doctor-nodes-verdict-'));
+  const saved = { env: process.env, exitCode: process.exitCode };
+  process.env = { ...saved.env, FARMSLOT_HOME: home };
+  process.exitCode = undefined;
+  let text = '';
+  const write = t.mock.method(OutputContext.prototype, 'write', (chunk: string) => {
+    text += chunk;
+  });
+  try {
+    const program = new Command().option('--json').option('--url <url>');
+    registerDoctorCommand(program);
+    await program.parseAsync(['--url', url, 'doctor', '--nodes', ...flags], { from: 'user' });
+    return { text, exitCode: process.exitCode };
+  } finally {
+    write.mock.restore();
+    process.env = saved.env;
+    process.exitCode = saved.exitCode;
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+}
+
+const same: GatewayDoctorCheck = { id: 'node', label: 'Node', ok: true, detail: 'same' };
+const stale: GatewayDoctorCheck = {
+  id: 'native-host-skew:b',
+  label: 'Native host refresh pending',
+  ok: true,
+  warn: true,
+  detail: 'b: native/host.js still runs runtime 0.53.0',
+};
+const different: GatewayDoctorCheck = {
+  id: 'build-sha',
+  label: 'Node build',
+  ok: false,
+  detail: 'b: older',
+  fixes: [{ machine: 'b', detail: 'older', hint: 'deploy b', manualReason: 'by hand' }],
+};
+
+for (const flags of [[], ['--fix', '--dry-run']])
+  test(`${['doctor --nodes', ...flags].join(' ')} says when the nodes match only with warnings`, async (t) => {
+    const clean = await doctor(t, [same], ...flags);
+    assert.ok(clean.text.endsWith(`\n${green('nodes match')}\n`), clean.text);
+    assert.equal(clean.exitCode, undefined);
+
+    const warned = await doctor(t, [same, stale], ...flags);
+    assert.ok(warned.text.endsWith(`\n${yellow('nodes match (with warnings)')}\n`), warned.text);
+    assert.equal(warned.exitCode, undefined, 'a warning does not fail the command');
+
+    const other = await doctor(t, [same, stale], '--machine', 'a', ...flags);
+    assert.ok(other.text.endsWith(`\n${green('nodes match')}\n`), other.text);
+    assert.doesNotMatch(other.text, /0\.53\.0/u, 'the warning is about b');
+    const own = await doctor(t, [same, stale], '--machine', 'b', ...flags);
+    assert.ok(own.text.endsWith(`\n${yellow('nodes match (with warnings)')}\n`), own.text);
+
+    const failed = await doctor(t, [same, stale, different], ...flags);
+    const verdict = flags.length ? 'nodes differ; nothing was changed' : 'nodes differ';
+    assert.ok(failed.text.endsWith(`\n${red(verdict)}\n`), failed.text);
+    assert.equal(failed.exitCode, 1);
+  });

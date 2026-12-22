@@ -49,6 +49,21 @@ export function buildShaChecks(
   ];
 }
 
+/** One warning per node whose detached native/host.js outlived a deploy; it refreshes when idle. */
+export function nativeHostSkewChecks(reports: readonly NodeParityReport[]): GatewayDoctorCheck[] {
+  return reports
+    .filter(({ build }) => build?.nativeHostSkew === true)
+    .map(({ machine, build }) => ({
+      // The CLI reads the machine from the id, as for `probe:<machine>`.
+      id: `native-host-skew:${machine}`,
+      label: 'Native host refresh pending',
+      ok: true,
+      warn: true,
+      detail: `${machine}: native/host.js still runs runtime ${build?.nativeHostRuntimeVersion ?? 'of an older build'}`,
+      hint: `let the native sessions on ${machine} go idle; the node's host then refreshes, and until then native eval trials it would run are refused`,
+    }));
+}
+
 /** Why this node's provider is not an installed, versioned package, or undefined when it is. */
 function providerPinProblem(machine: string, probed: ProviderRootProbe): string | undefined {
   const { request, fact } = probed;

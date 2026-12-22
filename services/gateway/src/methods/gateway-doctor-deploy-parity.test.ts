@@ -94,6 +94,29 @@ test('a gateway without a build SHA warns instead of passing silently', async ()
   assert.equal(build.warn, true);
 });
 
+test('a node whose native host outlived its deploy warns, and never fails', async () => {
+  const ids = (checks: Map<string, unknown>) =>
+    [...checks.keys()].filter((id) => id.startsWith('native-host-skew'));
+  assert.deepEqual(ids(await section([node('a'), node('b')])), []);
+  const build = { buildSha: GATEWAY, nativeHostSkew: true };
+  const checks = await section([
+    node('a'),
+    node('b', { build: { ...build, nativeHostRuntimeVersion: '0.53.0' } }),
+    node('c', { build }),
+  ]);
+  assert.deepEqual(ids(checks), ['native-host-skew:b', 'native-host-skew:c']);
+  const skew = checks.get('native-host-skew:b')!;
+  assert.equal(skew.ok, true);
+  assert.equal(skew.warn, true);
+  assert.equal(skew.detail, 'b: native/host.js still runs runtime 0.53.0');
+  assert.match(skew.hint!, /sessions on b go idle/);
+  assert.equal(
+    checks.get('native-host-skew:c')!.detail,
+    'c: native/host.js still runs runtime of an older build',
+  );
+  assert.equal(checks.get('build-sha')?.ok, true, 'the node service itself is current');
+});
+
 test('a source checkout, an unresolved provider and a version drift each fail', async () => {
   const checks = await section([
     node('a'),

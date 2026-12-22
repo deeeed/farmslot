@@ -33,7 +33,6 @@ import {
   blindFarmPaths,
   inWorkerLaunchEnvironment,
   proofBoundarySpec,
-  resolvedSiblingRepos,
   slotResourcePorts,
 } from './blind-boundary-launch.js';
 import { type BlindGitSpec, blindHostRoots, buildBlindGitCommand, gitSpec } from './blind-git.js';
@@ -258,17 +257,12 @@ export async function prepareBlindTrialGit(runId: string, signal?: AbortSignal):
     await refreshRepoVerdict(vars);
     throw error;
   }
-  // The worker sandbox denies the node's other slot checkouts, resolved as each slot's own launch resolves them.
-  const siblingRepos = await resolvedSiblingRepos(vars);
   const paths = await blindFarmPaths(vars);
-  const farmConfigRoots = [paths.pool, paths.state.runs, paths.projects];
   const boundary = await executeGit(
     'boundary',
     vars,
     {
       ...spec,
-      siblingRepos,
-      farmConfigRoots,
       ...blindHostRoots(paths),
       ...(await nodeCaptureHelper(vars)),
       ...(blind.proof || isolation.verifiedAt ? {} : { probe: true }),

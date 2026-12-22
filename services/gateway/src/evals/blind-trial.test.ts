@@ -65,19 +65,13 @@ mock.module('../host-services/node-capture-helper.js', {
 });
 mock.module('../core/config.js', {
   namedExports: {
-    // A localhost pool may name a sibling checkout relative to the farm root.
-    loadSlotVars: async (slotId: string) =>
-      slotId === 'sibling' ? { ...vars, slotId, remoteRepo: '/farm/slots/sibling' } : vars,
+    loadSlotVars: async () => vars,
     loadProjectVars: async () => ({ projectJson }),
     resolveSlot: async () => ({ slot: {} }),
     resolveProjectRuntimeDir: async () => '.runtime',
     resolveProjectTaskDirName: () => 'tasks',
     getProjectFieldRaw: () => undefined,
     getOrchestratorTaskRoot: () => '/farm/tasks',
-    loadMachineSlots: async () => [
-      { id: 'owned', repo: '/owned', session: 'owned' },
-      { id: 'sibling', repo: './slots/sibling', session: 'sibling' },
-    ],
   },
 });
 mock.module('../core/state.js', {
@@ -410,7 +404,7 @@ test('the worker boundary resolves the Pi home from the project domain command_e
   assert.ok(boundary.includes("export FARMSLOT_HOME='/synthetic/selected-profile'"), boundary);
 });
 
-test('the worker boundary uses the pool-selected credential home and resolved sibling checkouts', async (t) => {
+test('the worker boundary uses the pool-selected credential home', async (t) => {
   await fixture(t);
   vars.machineEnv = { FARMSLOT_HOME: '/synthetic/selected-profile' };
   vars.resourceVars.cdp_port = '19222';
@@ -437,25 +431,19 @@ test('the worker boundary uses the pool-selected credential home and resolved si
       command.slice(command.indexOf("python3 - '") + "python3 - '".length, command.indexOf("' <<")),
     );
   };
-  assert.equal(spec('isolate').siblingRepos, undefined);
   assert.equal(spec('isolate').slotResourcePorts, undefined);
   // Without a project list, isolation keeps the default caches and nothing else.
   assert.deepEqual(spec('isolate').keepIgnored, DEFAULT_BLIND_KEEP_IGNORED);
-  assert.equal(run.engineState!.evalExperiment!.blind!.isolation!.browserCdpPort, 19444);
-  assert.equal(blindTrialWorkerBoundary(run)?.browserCdpPort, 19444);
+  // No browser resource, so no trial browser: the worker keeps the slot's own CDP port.
+  assert.equal(run.engineState!.evalExperiment!.blind!.isolation!.browserCdpPort, undefined);
+  assert.equal(blindTrialWorkerBoundary(run)?.browserCdpPort, undefined);
   assert.equal(blindTrialWorkerBoundary(run, 'reviewer'), undefined);
   assert.deepEqual(spec('boundary').slotResourcePorts, {
     cdp_port: 19222,
     metro_port: 8081,
     port: 5174,
   });
-  assert.deepEqual(spec('boundary').siblingRepos, ['/farm/slots/sibling']);
   assert.equal(spec('boundary').captureHelper, '/node/capture-helper');
-  assert.deepEqual(spec('boundary').farmConfigRoots, [
-    '/farm/pool',
-    '/farm/.runs',
-    '/farm/projects',
-  ]);
   assert.ok(
     slotCommands.some(
       (command) =>

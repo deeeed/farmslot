@@ -128,9 +128,7 @@ export async function recordBoundaryReceipt(
 ): Promise<Pick<EvalTrialIsolation, 'browserCdpPort' | 'providerRootEnv' | 'probe'>> {
   const allocated = browserCdpPort(receipt.browserCdpPort);
   const recorded = {
-    browserCdpPort: usesTrialCdpPort(blind, projectJson, await slotResources())
-      ? allocated
-      : undefined,
+    browserCdpPort: usesTrialCdpPort(projectJson, await slotResources()) ? allocated : undefined,
     providerRootEnv: providerRootEnv(projectJson),
   };
   if (receipt.probe === undefined) {

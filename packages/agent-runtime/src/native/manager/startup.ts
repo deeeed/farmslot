@@ -14,7 +14,7 @@ import {
   nativeProfileEnvironment,
   requireNativeProfile,
 } from '../account-profiles.js';
-import { assertBlindLogin, prepareBlindBoundary } from '../blind-boundary.js';
+import { prepareBlindBoundary } from '../blind-boundary.js';
 import { discoverAdapterSkills } from '../commands.js';
 import type { WorkerContinuation } from '../ipc-decoders.js';
 import type { NativeWorkerLaunch, NativeWorkerResumeParams } from '../worker-launch.js';
@@ -98,8 +98,6 @@ async function resolveLaunchRuntime(options: {
   const environment = profile
     ? nativeProfileEnvironment(profile, baseEnvironment)
     : (blind?.environment(baseEnvironment) ?? baseEnvironment);
-  if (workerLaunch?.blind)
-    await assertBlindLogin(workerLaunch.blind, environment, params.runner, state.executionNodeId);
   const resolved = await resolveNativeExecutable(
     workerLaunch?.executable ?? trustedExecutable ?? transport.binary,
     params.cwd,
@@ -147,7 +145,7 @@ async function resolveLaunchRuntime(options: {
   return {
     resolved,
     filesystemPolicy,
-    processSandbox: hostProtection?.sandbox ?? blind?.processSandbox,
+    processSandbox: hostProtection?.sandbox,
     runnerEnvironment,
   };
 }

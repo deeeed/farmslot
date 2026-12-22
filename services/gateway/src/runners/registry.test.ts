@@ -1652,7 +1652,7 @@ describe('buildLaunchCommand', () => {
     );
   });
 
-  it('starts a blind trial worker in its sandbox without GitHub credentials after every inherited environment', () => {
+  it('starts a blind trial worker without GitHub credentials after every inherited environment', () => {
     const vars = makeVars({ dispatchCmd: '', machineEnv: { GH_TOKEN: 'pool-token' } });
     for (const runner of ['claude', 'pi', 'codex']) {
       const launch = buildLaunchCommand(vars, runner, null, PROMPT, {
@@ -1664,12 +1664,11 @@ describe('buildLaunchCommand', () => {
       });
       assert.ok(launch.includes("export FARMSLOT_CI_BASE_REF='" + 'a'.repeat(40) + "'"), runner);
       const boundary = launch.indexOf('/usr/bin/env -i');
-      const sandbox = launch.indexOf(
-        "/usr/bin/sandbox-exec -f '/slots/.farmslot-blind-evals/s/run-1/boundary/sandbox.sb' /bin/sh -c ",
-      );
+      const worker = launch.indexOf(' /bin/sh -c ', boundary);
+      assert.doesNotMatch(launch, /sandbox-exec/u, runner);
       assert.ok(launch.indexOf("export GH_TOKEN='pool-token'") < boundary, runner);
-      assert.ok(boundary < sandbox, runner);
-      assert.ok(sandbox < launch.indexOf('cd '), runner);
+      assert.ok(boundary < worker, runner);
+      assert.ok(worker < launch.indexOf('cd '), runner);
       assert.match(
         launch,
         /export GH_CONFIG_DIR='\/slots\/.farmslot-blind-evals\/s\/run-1\/boundary\/gh-config'/u,
@@ -1695,7 +1694,7 @@ describe('buildLaunchCommand', () => {
       ]) {
         const admitted = command.slice(
           command.indexOf('/usr/bin/env -i'),
-          command.indexOf('/usr/bin/sandbox-exec'),
+          command.indexOf(' /bin/sh -c ', command.indexOf('/usr/bin/env -i')),
         );
         if (expected) assert.ok(admitted.includes(expected));
         assert.equal(admitted.includes('ANTHROPIC_API_KEY'), false);
@@ -1764,7 +1763,7 @@ describe('buildLaunchCommand', () => {
     );
   });
 
-  it('resumes a blind trial worker session inside the same sandbox', () => {
+  it('resumes a blind trial worker session inside the same boundary', () => {
     const vars = makeVars({ dispatchCmd: '', machineEnv: { GH_TOKEN: 'pool-token' } });
     for (const runner of ['claude', 'codex', 'grok']) {
       const reload = buildRunnerSessionReloadCommand(vars, runner, null, 'sess-1', {
@@ -1775,16 +1774,15 @@ describe('buildLaunchCommand', () => {
         },
       });
       assert.ok(reload.includes("export FARMSLOT_CI_BASE_REF='" + 'a'.repeat(40) + "'"), runner);
-      const sandbox = reload.indexOf(
-        "/usr/bin/sandbox-exec -f '/slots/.farmslot-blind-evals/s/run-1/",
-      );
+      assert.doesNotMatch(reload, /sandbox-exec/u, runner);
+      const worker = reload.indexOf(' /bin/sh -c ', reload.indexOf('/usr/bin/env -i'));
       assert.ok(reload.indexOf("export GH_TOKEN='pool-token'") < reload.indexOf('/usr/bin/env -i'));
-      assert.ok(reload.indexOf('/usr/bin/env -i') < sandbox, runner);
-      assert.ok(sandbox < reload.indexOf('sess-1'), runner);
+      assert.ok(reload.indexOf('/usr/bin/env -i') < worker, runner);
+      assert.ok(worker < reload.indexOf('sess-1'), runner);
     }
   });
 
-  it('knows which runner tiers apply their own sandbox and cannot run inside a blind trial sandbox', () => {
+  it('knows which runner tiers apply their own sandbox', () => {
     assert.equal(runnerAppliesOwnSandbox('codex', 'sandboxed'), true);
     assert.equal(runnerAppliesOwnSandbox('codex', 'full-auto'), true);
     assert.equal(runnerAppliesOwnSandbox('codex', 'dangerous'), false);

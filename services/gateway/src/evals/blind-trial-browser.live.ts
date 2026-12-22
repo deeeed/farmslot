@@ -1,4 +1,4 @@
-// Manual macOS proof: a real Chrome started inside a real trial seatbelt on the
+// Manual macOS proof: a real Chrome started inside a real trial capsule on the
 // capsule CDP port, kept on retained dispatch, and stopped by capsule restore.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -29,7 +29,7 @@ function blindGit(statement: string): void {
 }
 
 test(
-  'a real Chrome starts inside the trial seatbelt on the capsule port and restore stops it',
+  'a real Chrome starts inside the trial boundary on the capsule port and restore stops it',
   { skip: process.platform !== 'darwin' },
   async (t) => {
     const root = realpathSync(mkdtempSync(path.join(os.homedir(), '.blind-trial-browser-live-')));
@@ -52,7 +52,7 @@ test(
     mkdirSync(path.join(capsule, 'boundary'), { recursive: true });
     writeFileSync(path.join(capsule, 'state.json'), '{"originalIsDirectory":true}');
     blindGit(
-      `blind['prepare_boundary']({'repo': ${JSON.stringify(root)}, 'siblingRepos': []}, pathlib.Path(${JSON.stringify(capsule)}))`,
+      `blind['prepare_boundary']({'repo': ${JSON.stringify(root)}}, pathlib.Path(${JSON.stringify(capsule)}))`,
     );
     const port = JSON.parse(readFileSync(path.join(capsule, 'state.json'), 'utf8')).browserCdpPort;
     assert.ok(Number.isInteger(port));
@@ -74,18 +74,6 @@ test(
 
     const temp = realpathSync(path.join(capsule, 'boundary/tmp'));
     const pid = Number(readFileSync(path.join(temp, 'farmslot-trial-browser/pid'), 'utf8'));
-    // The browser runs inside the seatbelt, not handed off to LaunchServices.
-    const sandboxed = execFileSync(
-      'python3',
-      [
-        '-c',
-        'import ctypes, sys; print(ctypes.CDLL("/usr/lib/libsandbox.dylib").sandbox_check(int(sys.argv[1]), None, 0))',
-        String(pid),
-      ],
-      { encoding: 'utf8' },
-    ).trim();
-    assert.equal(sandboxed, '1');
-
     restore();
     restored = true;
     assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });

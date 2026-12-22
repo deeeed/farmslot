@@ -8,27 +8,19 @@ import { isAbsolute, normalize } from 'node:path';
 export interface NativeWorkerBlindBoundary {
   /** The trial's capsule on this node. `boundary/` inside it holds everything the launch uses. */
   capsule: string;
-  /** False only for proof trials, which keep the environment boundary without macOS Seatbelt. */
-  seatbelt: boolean;
+  /**
+   * Always false: no eval trial runs under macOS Seatbelt (ADR-030 Amendment 11). It stays on the
+   * wire because native hosts from before the amendment require it.
+   */
+  seatbelt: false;
   /** Every name the worker may receive. All other host and launch values are dropped. */
   environmentNames: string[];
   /** Boundary values that win over host and launch values. Never a credential. */
   environment: Record<string, string>;
-  /** Names of which one must carry the worker's model login, when the runner needs one. */
-  authEnvironment?: string[];
-  /** The Claude home this launch configures: a login stored there counts too. */
-  storedLoginHome?: string;
 }
 
 const NAME = /^[A-Z_][A-Z0-9_]*$/;
-const FIELDS = [
-  'capsule',
-  'seatbelt',
-  'environmentNames',
-  'environment',
-  'authEnvironment',
-  'storedLoginHome',
-];
+const FIELDS = ['capsule', 'seatbelt', 'environmentNames', 'environment'];
 
 const hostPath = (value: unknown): value is string =>
   typeof value === 'string' &&
@@ -45,19 +37,19 @@ const names = (value: unknown): value is string[] =>
 export function decodeNativeWorkerBlindBoundary(value: unknown): NativeWorkerBlindBoundary {
   if (!value || typeof value !== 'object' || Array.isArray(value))
     throw new Error('Invalid native worker blind boundary');
+  // First: a gateway from before Amendment 11 also sends fields that are gone now.
+  if ('seatbelt' in value && value.seatbelt === true)
+    throw new Error('Blind eval trials no longer run under macOS Seatbelt');
   if (Object.keys(value).some((key) => !FIELDS.includes(key)))
     throw new Error('Unsupported native worker blind boundary field');
-  const { capsule, seatbelt, environmentNames, environment, authEnvironment, storedLoginHome } =
-    value as Partial<Record<string, unknown>>;
+  const { capsule, seatbelt, environmentNames, environment } = value as Partial<
+    Record<string, unknown>
+  >;
   if (!hostPath(capsule))
     throw new Error('Native worker blind capsule must be a normalized absolute path');
-  if (typeof seatbelt !== 'boolean')
-    throw new Error('Native worker blind boundary must state its sandbox');
+  if (seatbelt !== undefined && seatbelt !== false)
+    throw new Error('Invalid native worker blind boundary seatbelt');
   if (!names(environmentNames)) throw new Error('Invalid native worker blind environment names');
-  if (authEnvironment !== undefined && !names(authEnvironment))
-    throw new Error('Invalid native worker blind login names');
-  if (storedLoginHome !== undefined && !hostPath(storedLoginHome))
-    throw new Error('Native worker blind login home must be a normalized absolute path');
   if (!environment || typeof environment !== 'object' || Array.isArray(environment))
     throw new Error('Invalid native worker blind environment');
   const values: Record<string, string> = {};
@@ -68,11 +60,9 @@ export function decodeNativeWorkerBlindBoundary(value: unknown): NativeWorkerBli
   }
   return {
     capsule,
-    seatbelt,
+    seatbelt: false,
     environmentNames,
     environment: values,
-    ...(authEnvironment ? { authEnvironment } : {}),
-    ...(storedLoginHome ? { storedLoginHome } : {}),
   };
 }
 
@@ -83,7 +73,5 @@ export function blindBoundaryIdentity(blind: NativeWorkerBlindBoundary) {
     seatbelt: blind.seatbelt,
     environmentNames: [...new Set(blind.environmentNames)].sort(),
     environment: Object.entries(blind.environment).sort(([a], [b]) => a.localeCompare(b)),
-    authEnvironment: [...new Set(blind.authEnvironment ?? [])].sort(),
-    storedLoginHome: blind.storedLoginHome ?? null,
   };
 }

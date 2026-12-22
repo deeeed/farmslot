@@ -5,7 +5,6 @@ import { withMachineEnv } from '../core/project-env.js';
 import { shellQuote } from '../core/tmux.js';
 import { execResourceCommand, type ResourceCommandExec } from '../fleet/resource-exec.js';
 import { withAllowedMachineEnv, wrapWorkerShellCommand } from '../runners/launch-command.js';
-import { runnerAppliesOwnSandbox } from '../runners/registry.js';
 
 import {
   blindEnvironmentNames,
@@ -14,9 +13,9 @@ import {
   withBlindTrialBoundary,
   withTrialBrowserLock,
 } from './blind-git.js';
-import { ensureBlindRunnerReady } from './blind-runner-ready.js';
 import { verifyBlindTrialForDispatch } from './blind-trial.js';
-import { usesBlindSeatbelt, usesBlindTrialBrowser } from './trial-policy.js';
+import { assertTrialWorkerHostCurrent } from './native-host-guard.js';
+import { usesBlindTrialBrowser } from './trial-policy.js';
 
 /** How long a started browser gets to answer as this trial's own. */
 const READY_ATTEMPTS = 60;
@@ -30,8 +29,7 @@ const LOCK_WAIT_MS = 180_000;
 // browser before restore removes that directory. `owned` holds only for the
 // browser this launcher started: its recorded pid runs with this profile, holds
 // the listening socket on 127.0.0.1, the address the probe and the worker use,
-// and answers the CDP version endpoint there. `ps` is the boundary's own copy
-// on PATH; the system one is denied in the seatbelt.
+// and answers the CDP version endpoint there.
 function trialBrowserShell(port: number): string {
   return [
     'set -u',
@@ -50,7 +48,7 @@ export function trialBrowserProbeCommand(port: number): string {
 
 /**
  * Starts this trial's browser and waits until it answers as its own. Chrome is
- * spawned directly, never through LaunchServices, so it stays in the seatbelt.
+ * spawned directly, never through LaunchServices, so its pid is the one recorded.
  * A browser that does not come up is stopped, and its log is the error.
  */
 export function trialBrowserStartCommand(
@@ -89,7 +87,7 @@ function tail(text: string): string {
 /**
  * Starts the trial browser on its capsule CDP port, or throws an infra reason.
  * `inBoundary` wraps a command as the worker's own commands run, so the probe
- * also proves the worker can reach the port from inside its sandbox. The start
+ * also proves the worker can reach the port from its own environment. The start
  * is `locked`: it runs holding the capsule lock restore takes, outside the
  * boundary, so a start and a restore never overlap (withTrialBrowserLock).
  */
@@ -134,12 +132,11 @@ const defaultDeps: BlindTrialBrowserDeps = {
 };
 
 /**
- * A capsule trial's worker uses only its own browser on FARMSLOT_BLIND_CDP_PORT.
- * Prepare starts the slot browser outside the sandbox on the slot port, which
- * the boundary refuses. For a slot with a browser resource the trial browser is
- * started here instead, inside the boundary, before the worker launches, on the
- * port the worker environment names (the same `blindTrialWorkerBoundary`). A
- * trial whose browser does not answer there fails at launch with that reason.
+ * For a slot whose browser resource the gateway starts for capsule trials, the
+ * trial browser starts here, in the worker's environment, before the worker
+ * launches, on the port that environment names (the same
+ * `blindTrialWorkerBoundary`). A trial whose browser does not answer there fails
+ * at launch with that reason. Other workers keep the slot browser.
  */
 export async function ensureBlindTrialBrowser(
   run: Pick<Run, 'domain'>,
@@ -170,7 +167,7 @@ export async function ensureBlindTrialBrowser(
   });
 }
 
-/** Dispatch's last blind check: isolation intact, the runner can start, the trial browser answers. */
+/** Dispatch's last eval check: native host current, isolation intact, the trial browser answers. */
 export async function verifyBlindTrialWorkerForDispatch(
   run: Run,
   retained: boolean,
@@ -181,18 +178,11 @@ export async function verifyBlindTrialWorkerForDispatch(
     safetyTier: SafetyTier;
   },
 ): Promise<void> {
-  const { runner, safetyTier } = launch;
-  if (
-    usesBlindSeatbelt(run.engineState?.evalExperiment?.blind) &&
-    runnerAppliesOwnSandbox(runner, safetyTier)
-  )
-    throw new Error(
-      `Blind eval trials run the worker inside a macOS sandbox, and ${runner} applies its own sandbox in the ${safetyTier} tier, which cannot nest. Choose a tier or runner without its own sandbox.`,
-    );
+  if (run.engineState?.evalExperiment && run.transport === 'native')
+    await assertTrialWorkerHostCurrent(run, launch.vars);
   await verifyBlindTrialForDispatch(run, retained, launch);
   if (!run.engineState?.evalExperiment) return;
   const boundary = blindTrialWorkerBoundary(run);
-  await ensureBlindRunnerReady(run, boundary, launch);
   const browser = await ensureBlindTrialBrowser(run, boundary, launch);
   if (browser !== 'not-applicable')
     console.log(`[dispatch] blind trial ${run.id} browser ${browser} on its capsule CDP port`);
