@@ -1,1 +1,2 @@
 - Rejecting a voice upload no longer raises an uncaught `ENOENT` when the temporary audio file is still being opened. The gateway waits for that file to close before it removes the directory.
+- A voice upload whose temporary audio file fails to close is reported as `TEMP_WRITE_ERROR` instead of being transcribed.

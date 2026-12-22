@@ -96,6 +96,8 @@ export class NativeHostObservation {
   private failedSource?: string;
   private recovering?: Promise<void>;
   private arming = false;
+  /** Armings in a row that a change interrupted; each doubles the wait before the next. */
+  private interrupted = 0;
   /** Set by arming so its first account sample's failure is logged. */
   private firstSamplePending = false;
   private retrying?: Promise<void>;
@@ -194,7 +196,7 @@ export class NativeHostObservation {
         error: undefined,
         changed: ['native-session'],
       };
-      this.sessionRevision = 0;
+      this.sessionRevision = this.interrupted = 0;
       this.publish(this.current());
       // Sessions never wait for accounts (ADR-057 Amendment 11): the first sample runs now,
       // fenced on its own; profile reads answer unavailable until its `profiles` publication.
@@ -204,13 +206,14 @@ export class NativeHostObservation {
       if (generation !== this.generation || this.stopped) return;
       this.fail(error instanceof NativeSourceUnavailable ? error.reason : 'arming-failed');
       // Events during arming were not handled and may be the last: a failed scan is compared
-      // once now, a changed source arms again. Any other failure waits for the next event.
+      // once now, a changed source arms again soon. Any other failure waits for the next event.
       this.failedSource = scanFailure;
       if (scanFailure) this.recoverWhenChanged();
       else if (error instanceof NativeSourceUnavailable && error.reason === 'arming-source-changed')
-        void Promise.allSettled([this.recovering, this.retrying]).then(() => {
-          if (generation === this.generation) this.recover();
-        });
+        setTimeout(
+          () => generation === this.generation && this.recover(),
+          Math.min(50 * 2 ** this.interrupted++, 5_000),
+        ).unref();
       if (error instanceof NativeSourceUnavailable) throw error;
       throw new NativeSourceUnavailable('arming-failed');
     } finally {
@@ -461,9 +464,7 @@ export class NativeHostObservation {
   private recover(): void {
     if (this.recovering || this.stopped) return;
     this.recovering = this.retry()
-      .catch(() => {
-        this.fail('rearm-failed'); // Published failure; no timer or request replay. A new source event/Retry may arm again.
-      })
+      .catch(() => undefined) // start() published this failure, unless it was superseded.
       .finally(() => {
         this.recovering = undefined;
       });

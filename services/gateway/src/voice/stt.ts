@@ -434,7 +434,7 @@ async function streamRequestBodyToFile(
       req.off('error', onReqError);
       req.off('aborted', onAborted);
       req.off('close', onReqClose);
-      out.off('finish', onOutFinish);
+      out.off('close', onOutClose);
       out.off('drain', onOutDrain);
     };
 
@@ -477,7 +477,7 @@ async function streamRequestBodyToFile(
       out.end();
     };
 
-    const onOutFinish = () => {
+    const onOutClose = () => {
       if (settled) return;
       settled = true;
       cleanupListeners();
@@ -520,7 +520,7 @@ async function streamRequestBodyToFile(
     req.on('aborted', onAborted);
     req.on('close', onReqClose);
     out.on('error', onOutError);
-    out.on('finish', onOutFinish);
+    out.on('close', onOutClose);
     out.on('drain', onOutDrain);
   });
 }

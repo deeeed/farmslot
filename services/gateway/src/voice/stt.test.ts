@@ -219,18 +219,31 @@ test('POST /api/voice/transcribe enforces streaming maxBytes cap with 413', asyn
 });
 
 test('an upload rejected before its temp file opens leaves no late error and no temp directory', async (t) => {
-  // The disk opens the file 50 ms late, long after the oversized body has arrived.
+  // The disk opens the file only after the oversized body was refused, and then 50 ms late.
+  let refused!: () => void;
+  const refusal = new Promise<void>((resolve) => (refused = resolve));
+  const destroy = fs.WriteStream.prototype.destroy;
+  t.mock.method(
+    fs.WriteStream.prototype,
+    'destroy',
+    function (this: fs.WriteStream, error?: Error) {
+      refused();
+      return destroy.call(this, error);
+    },
+  );
   const open = fs.open.bind(fs);
   let staged = '';
   let opened = false;
   t.mock.method(fs, 'open', (file: string, flags: string, mode: number, done: OpenCallback) => {
     staged = file;
-    setTimeout(() => {
-      open(file, flags, mode, (error, fd) => {
-        opened = error === null;
-        done(error, fd);
-      });
-    }, 50);
+    void refusal.then(() =>
+      setTimeout(() => {
+        open(file, flags, mode, (error, fd) => {
+          opened = error === null;
+          done(error, fd);
+        });
+      }, 50),
+    );
   });
   const deps: VoiceSttHandlerDeps = {
     env: {
@@ -256,6 +269,33 @@ test('an upload rejected before its temp file opens leaves no late error and no 
       assert.equal(response.status, 413);
       assert.equal(opened, true, 'the temp directory was removed under a pending open');
       assert.equal(existsSync(path.dirname(staged)), false, 'temp directory must be cleaned up');
+    },
+  );
+});
+
+test('a write error reported while the temp file closes fails the upload', async (t) => {
+  const close = fs.close.bind(fs);
+  t.mock.method(fs, 'close', (fd: number, done: (error: Error | null) => void) =>
+    close(fd, () => done(new Error('EIO: delayed write failed'))),
+  );
+  await withServer(
+    (req, res) =>
+      handleVoiceTranscribeHttpRequest(req, res, {
+        env: {
+          FARMSLOT_VOICE_STT_ENABLED: '1',
+          FARMSLOT_VOICE_STT_PROVIDER: 'whisper-cli',
+          FARMSLOT_VOICE_STT_COMMAND: 'whisper-cli {file}',
+        },
+        execFileImpl: async () => ({ stdout: 'transcribed a damaged file', stderr: '' }),
+      }),
+    async (baseUrl) => {
+      const response = await fetch(`${baseUrl}/api/voice/transcribe`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'audio/webm' },
+        body: Buffer.from('clip'),
+      });
+      assert.equal(response.status, 500);
+      assert.equal(((await response.json()) as { error: string }).error, 'TEMP_WRITE_ERROR');
     },
   );
 });

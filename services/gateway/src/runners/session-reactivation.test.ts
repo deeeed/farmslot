@@ -57,6 +57,8 @@ let runnerLivenessProbes = 0;
 let runnerProbeFails = false;
 let respawnFails = false;
 let namedWindowCount = 1;
+/** Sees every slot command before its mocked result. */
+let onSlotCommand: ((command: string) => void) | undefined;
 let replacementSignalOutput =
   '1000000000\n{"status":"complete","timestamp":"2026-08-01T00:00:00.000Z"}\n';
 let taskSignalOutput = '2000000000\n{"status":"running","timestamp":"2026-08-02T00:00:00.000Z"}\n';
@@ -79,6 +81,7 @@ mock.module('../core/exec.js', {
     execLocal: async () => ({ exitCode: 0, stdout: '', stderr: '' }),
     execOnSlot: async (_vars: SlotVars, command: string) => {
       commands.push(command);
+      onSlotCommand?.(command);
       if (command.includes('respawn-window') && respawnFails) {
         throw new Error('transport lost after respawn');
       }
@@ -1243,6 +1246,45 @@ test(
       commands.some((command) => command.includes('send-keys')),
       false,
     );
+  },
+);
+
+test(
+  'warm Cursor relaunch holds when the replacement leaves the task signal unchanged',
+  {
+    timeout: 5_000,
+  },
+  async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+    commands.length = 0;
+    paneCount = 1;
+    let respawned = false;
+    // The budget runs out only once the replacement's signal has been read.
+    onSlotCommand = (command) => {
+      respawned ||= command.includes('respawn-window');
+      if (respawned && command.includes('REVIEW-FIX-SIGNAL.json')) t.mock.timers.tick(10);
+    };
+    t.after(() => {
+      onSlotCommand = undefined;
+    });
+    const result = await deliverPromptWithRetainedFallback({
+      vars,
+      target: '%1',
+      runnerId: 'cursor',
+      prompt: 'Read and execute REVIEW-FIX.md',
+      replacementReadySignalPath: '/tmp/PRIOR-TASK-SIGNAL.json',
+      launchAckSignalPath: '/tmp/REVIEW-FIX-SIGNAL.json',
+      timeoutMs: 5,
+    });
+
+    assert.equal(respawned, true);
+    assert.deepEqual(result, {
+      delivered: false,
+      disposition: 'hold',
+      reason: 'cursor argv relaunch did not advance /tmp/REVIEW-FIX-SIGNAL.json',
+      retryable: false,
+      sendAttempted: true,
+    });
   },
 );
 

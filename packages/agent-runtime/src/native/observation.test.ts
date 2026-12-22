@@ -38,10 +38,12 @@ function heldWatchers(t: TestContext) {
   const watch = fs.watch;
   const silent = mkdtempSync(join(tmpdir(), 'native-silent-'));
   let listener: ((event: string, filename: string | null) => void) | undefined;
+  let armed = 0;
   t.mock.method(
     fs,
     'watch',
     (_path: unknown, options: { recursive?: boolean }, listen: NonNullable<typeof listener>) => {
+      armed++;
       listener = listen;
       return watch(silent, options, () => undefined);
     },
@@ -52,7 +54,7 @@ function heldWatchers(t: TestContext) {
     syncBuiltinESMExports();
     rmSync(silent, { recursive: true, force: true });
   });
-  return { emit: () => listener?.('change', 'metadata.json') };
+  return { armed: () => armed, emit: () => listener?.('change', 'metadata.json') };
 }
 
 /** Arms over real watchers, which can deliver the fixture's own writes while arming. */
@@ -642,9 +644,14 @@ test('an event that lands while arming is followed without another event', async
   });
   syncBuiltinESMExports();
   const ready = async (label: string) => {
+    // Wait for the account sample too: its scans must not count as the next arming's.
+    const sampled = () => {
+      const { ready, changed } = fixture.source.current();
+      return ready && Boolean(changed?.includes('profiles'));
+    };
     // The ceiling only reports a hang; arming is two scans.
-    for (let i = 0; i < 250 && !fixture.source.current().ready; i++) await delay(20);
-    assert.ok(fixture.source.current().ready, label);
+    for (let i = 0; i < 250 && !sampled(); i++) await delay(20);
+    assert.ok(sampled(), label);
   };
   try {
     landInSecondScan();
@@ -659,6 +666,53 @@ test('an event that lands while arming is followed without another event', async
     landInSecondScan();
     await ready('a failed recovery is armed again');
     assert.equal(scans, 0, 'the event landed in the recovery');
+  } finally {
+    fixture.close();
+  }
+});
+
+test('events that keep interrupting arming space the armings out; stopping ends them', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const watchers = heldWatchers(t);
+  const fixture = setup();
+  const open = fsPromises.open;
+  let interrupting = true;
+  t.mock.method(fsPromises, 'open', async (...args: Parameters<typeof open>) => {
+    const handle = await open(...args);
+    if (interrupting && String(args[0]).endsWith('metadata.json')) watchers.emit();
+    return handle;
+  });
+  syncBuiltinESMExports();
+  // No timer runs here unless ticked: turns of the event loop let the scans finish.
+  const settled = async (done: () => boolean) => {
+    const deadline = Date.now() + 5_000;
+    while (!done() && Date.now() < deadline) await new Promise((next) => setImmediate(next));
+    assert.ok(done());
+  };
+  const failures = () => fixture.notices.length;
+  try {
+    await assert.rejects(fixture.source.start(), { reason: 'arming-source-changed' });
+    for (const wait of [50, 100, 200, 400]) {
+      const armed = watchers.armed();
+      const failed = failures();
+      t.mock.timers.tick(wait - 1);
+      assert.equal(watchers.armed(), armed, `no arming within ${wait} ms`);
+      t.mock.timers.tick(1);
+      assert.ok(watchers.armed() > armed, `armed again after ${wait} ms`);
+      await settled(() => failures() > failed);
+    }
+    interrupting = false;
+    t.mock.timers.tick(800);
+    await settled(() => fixture.source.current().ready);
+    interrupting = true;
+    await assert.rejects(fixture.source.start(), { reason: 'arming-source-changed' });
+    fixture.source.stop();
+    const armed = watchers.armed();
+    const published = fixture.notices.length;
+    t.mock.timers.tick(5_000);
+    await new Promise((next) => setImmediate(next));
+    assert.equal(watchers.armed(), armed, 'a stopped source is not armed again');
+    assert.equal(fixture.notices.length, published, 'a stopped source publishes nothing');
   } finally {
     fixture.close();
   }
