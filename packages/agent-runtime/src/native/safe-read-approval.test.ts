@@ -947,8 +947,13 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
       await worker.send('ask-user', 'c-q');
       await until(() => workerEvents.some((e) => e.type === 'question.requested'));
       const q = workerEvents.find((e) => e.type === 'question.requested')!;
-      await worker.respond(q.nativeId!, { answers: { '0': ['Yes'] } });
+      await worker.respond(q.nativeId!, { answers: { 'Continue?': ['Yes'] } });
       await until(() => workerEvents.filter((e) => e.type === 'turn.completed').length === 2);
+      const qReply = JSON.parse(
+        readFileSync(join(f.cwd, `reply-req-q-${worker.nativeSessionId}.json`), 'utf8'),
+      );
+      assert.equal(qReply.response.behavior, 'allow');
+      assert.equal(qReply.response.updatedInput.answers['Continue?'], 'Yes');
     } finally {
       await worker.close();
     }
