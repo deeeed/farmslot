@@ -29,6 +29,7 @@ import {
   subscribe,
 } from '../../state.js';
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
+import { isClosingLayer } from '../../utils/closing-layer.js';
 import { buildHash, navigateHash, parseHashRoute } from '../../utils/url-state.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 import {
@@ -573,6 +574,7 @@ export class PRBoard extends LitElement {
     } else if (
       e.key === 'Escape' &&
       !e.defaultPrevented &&
+      !isClosingLayer() &&
       !this._automationEditing &&
       this._section !== 'automation' &&
       this._selectedPr

@@ -306,6 +306,30 @@ export function resolveShortcutBindings(
   return bindings;
 }
 
+/**
+ * The bindings to act on and to show. A default that came later than an operator's choice of the
+ * same chord gives way to it; Settings still reports the two as a conflict.
+ */
+export function effectiveShortcutBindings(
+  overrides: Readonly<Record<string, string>>,
+  mac: boolean,
+): ShortcutBindings {
+  const bindings = new Map(resolveShortcutBindings(overrides, mac));
+  const chosen = new Set(
+    [...bindings].flatMap(([id, chords]) =>
+      chords === ACTIONS_BY_ID.get(id)?.defaults ? [] : chords,
+    ),
+  );
+  for (const [id, chords] of bindings) {
+    if (chords === ACTIONS_BY_ID.get(id)?.defaults)
+      bindings.set(
+        id,
+        chords.filter((chord) => !chosen.has(normalizeChord(chord, mac) ?? chord)),
+      );
+  }
+  return bindings;
+}
+
 export const DEFAULT_SHORTCUT_BINDINGS: ShortcutBindings = resolveShortcutBindings({}, false);
 
 export interface ShortcutFocus {

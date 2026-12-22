@@ -1,21 +1,26 @@
 // Cmd+W and Option+W: one press closes the one layer on top, a dialog before a drawer before a pane.
+import { whileClosingLayer } from '../../utils/closing-layer.js';
 import { composedParent, deepQueryAll, isShown } from '../../utils/keyboard-focus.js';
 
 import { setCopilotOverlayOpen } from './copilot-controller.js';
-import { closeShellDialog, whileClosingLayer } from './shell-dialogs.js';
+import { closeShellDialog } from './shell-dialogs.js';
 import type { AppShellHost } from './types.js';
 
-const DIALOGS = '[aria-modal="true"], dialog[open]';
-/** Panels over the page that are not modal. Each one closes on Escape, or has the button below. */
+const DIALOGS = '[aria-modal="true"], dialog[open], [role="alertdialog"]';
+/** Panels that are not modal: over the page, or a list opened inside a dialog. */
 const POPOVERS = [
   '[role="dialog"]:not([aria-modal])',
+  '[role="listbox"]:not(#cc-command-palette-listbox)',
+  '.fa-account-menu[open]',
   '.compact-details-menu[open]',
-  '[data-testid="sleek-select-popover"]',
-  'farm-notification-tray-popover',
+  '.dispatch-guide--popover[open]',
+  '.base-dropdown-input',
+  '.panel[aria-label="Notifications"]',
   'preview-fullscreen-frame[fullscreen]',
   '.ml-backdrop',
 ].join(', ');
-const POPOVER_CLOSE = '.context-popover-close';
+/** The button that closes a layer which has no Escape of its own, or asks for a decision. */
+const LAYER_CLOSE = '[data-layer-close], .context-popover-close';
 const DRAWER_CLOSE = [
   '[data-testid="work-inspector-close"]',
   '[data-testid="native-live-plan-close"]',
@@ -24,10 +29,10 @@ const DRAWER_CLOSE = [
 /** An open drop tool, or the review notes with their Inspect copy and layout list. */
 const DROP_TOOLS = '[data-testid="drop-tool"], [data-testid="dn-annotate"][aria-pressed="true"]';
 
-/** Every layer already closes on Escape, so it is asked in the way its own code handles. */
-function sendEscape(layer: Element): void {
+/** Most layers close on Escape, so they are asked in the way their own code handles. */
+function sendEscape(target: Element): void {
   whileClosingLayer(() =>
-    layer.dispatchEvent(
+    target.dispatchEvent(
       new KeyboardEvent('keydown', {
         key: 'Escape',
         code: 'Escape',
@@ -39,31 +44,48 @@ function sendEscape(layer: Element): void {
   );
 }
 
+function closeLayer(layer: HTMLElement): void {
+  const button = layer.querySelector<HTMLElement>(LAYER_CLOSE);
+  if (button) button.click();
+  else if (layer instanceof HTMLDetailsElement) layer.open = false;
+  else if (layer instanceof HTMLDialogElement && layer.matches(':modal')) {
+    // As the browser does on Escape: a dialog may refuse, or close itself in its own way.
+    if (layer.dispatchEvent(new Event('cancel', { cancelable: true }))) layer.close();
+  } else {
+    // The message box answers the keys of its slash command list.
+    const box = layer.matches('.slash-menu') && layer.parentElement?.querySelector('textarea');
+    sendEscape(box || layer);
+  }
+}
+
+function isInside(element: Element, ancestor: Element): boolean {
+  for (let node = composedParent(element); node; node = composedParent(node)) {
+    if (node === ancestor) return true;
+  }
+  return false;
+}
+
 function lastShown(selector: string, root?: ParentNode): HTMLElement | undefined {
   return deepQueryAll(selector, root).filter(isShown).at(-1);
 }
 
 function closeOverlay(host: AppShellHost): boolean {
   const dialogs = deepQueryAll(DIALOGS).filter(isShown);
+  const popovers = deepQueryAll(POPOVERS).filter(isShown);
   // The browser's top layer covers everything else, the find bar included.
   const modal = dialogs.filter((dialog) => dialog.matches(':modal')).at(-1);
-  if (modal instanceof HTMLDialogElement) {
-    // As the browser does on Escape: a dialog may refuse, or close itself in its own way.
-    if (modal.dispatchEvent(new Event('cancel', { cancelable: true }))) modal.close();
-    return true;
-  }
   const find = document.querySelector('page-find-overlay');
-  if (find?.isOpen) {
+  if (!modal && find?.isOpen) {
     find.close();
     return true;
   }
-  if (closeShellDialog(host)) return true;
-  const layer = dialogs.at(-1) ?? lastShown(POPOVERS);
-  if (!layer) return false;
-  const button = layer.querySelector<HTMLElement>(POPOVER_CLOSE);
-  if (button) button.click();
-  else sendEscape(layer);
-  return true;
+  const dialog = modal ?? dialogs.at(-1);
+  // A list opened inside a dialog is over it.
+  const inner = dialog && popovers.filter((popover) => isInside(popover, dialog)).at(-1);
+  if (!modal && !inner && closeShellDialog(host)) return true;
+  const layer = inner ?? dialog ?? popovers.at(-1);
+  if (layer) closeLayer(layer);
+  return Boolean(layer);
 }
 
 /** Whether `element` sits in the split pane or chat the operator is working in. */

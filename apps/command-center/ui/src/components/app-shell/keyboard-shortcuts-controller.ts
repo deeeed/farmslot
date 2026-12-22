@@ -134,19 +134,17 @@ function isOverlayField(event: KeyboardEvent): boolean {
   );
 }
 
-/** Loaded on the first close. The key press is over by then, so its path is read before. */
-async function closeTopmost(host: AppShellHost, event: Event, navigate: Navigate): Promise<void> {
-  const path = event.composedPath();
-  const { closeTopmostClosable } = await import('./close-topmost.js');
-  closeTopmostClosable(host, path, navigate);
-}
-
 /** The shell's shortcut listener. It answers whether the key press was a shortcut of its own. */
 export function createShortcutHandler(
   host: AppShellHost,
   navigate: Navigate,
 ): (event: KeyboardEvent) => boolean {
   let chordStartedAt: number | null = null;
+  let closeTopmost: typeof import('./close-topmost.js').closeTopmostClosable | undefined;
+  const loadClose = async () => {
+    ({ closeTopmostClosable: closeTopmost } = await import('./close-topmost.js'));
+  };
+  void loadClose();
   return (event) => {
     const bindings = liveShortcutBindings();
     const focus = shortcutFocus(event);
@@ -160,7 +158,10 @@ export function createShortcutHandler(
       chordStartedAt = null;
       // Also with nothing left to close, and while held: the key must not go on to close the window.
       event.preventDefault();
-      if (!event.repeat) void closeTopmost(host, event, navigate);
+      if (event.repeat) return true;
+      // Before the code is there a press closes nothing: later, another layer could be on top.
+      if (closeTopmost) closeTopmost(host, event.composedPath(), navigate);
+      else void loadClose();
       return true;
     }
     const find = stepFindShortcut(event, focus, APPLE_PLATFORM, bindings);

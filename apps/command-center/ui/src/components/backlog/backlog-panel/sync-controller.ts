@@ -1,6 +1,7 @@
 import type { BacklogItem } from '@farmslot/protocol';
 
 import type { AppState } from '../../../state.js';
+import { isClosingLayer } from '../../../utils/closing-layer.js';
 import { focusWorkInventoryRow } from '../../shared/work-inventory-table.js';
 import { syncedBacklogDraftProject } from '../backlog-panel-model.js';
 
@@ -72,7 +73,7 @@ export function handleBacklogKeydown(host: BacklogPanelHost, event: KeyboardEven
     setRunnerPickerOpen(host, false);
     return;
   }
-  if (host._slotSelectorOpen || host._launchSlotSelector) return;
+  if (host._slotSelectorOpen || host._launchSlotSelector || isClosingLayer()) return;
   if (host._selectedItemMode === 'edit') {
     event.preventDefault();
     host._selectedItemMode = 'view';

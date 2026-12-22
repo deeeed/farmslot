@@ -6,6 +6,7 @@ import { type FileTransferProgress, Methods } from '@farmslot/protocol';
 
 import { gateway } from '../../gateway-client.js';
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
+import { closesAnotherLayer } from '../../utils/closing-layer.js';
 
 import {
   type FileTransferUiEntry,
@@ -41,7 +42,7 @@ export class FileTransferProgressBanner extends LitElement {
   private _visibilityTimer: ReturnType<typeof setTimeout> | null = null;
 
   private readonly _onWindowKeyDown = (event: KeyboardEvent): void => {
-    if (this._popoverOpen && event.key === 'Escape') {
+    if (this._popoverOpen && event.key === 'Escape' && !closesAnotherLayer(event, this)) {
       event.stopPropagation();
       this._closePopover(true);
     }

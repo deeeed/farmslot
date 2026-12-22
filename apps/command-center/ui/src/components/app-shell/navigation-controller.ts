@@ -6,6 +6,7 @@ import {
   resolveDefaultRouteForEmptyHash,
   resolveShellHashState,
 } from '../../utils/app-shell-routing.js';
+import { isClosingLayer } from '../../utils/closing-layer.js';
 import { APPLE_PLATFORM } from '../../utils/keyboard-chord.js';
 import { shortcutFocus } from '../../utils/keyboard-focus.js';
 import { liveShortcutBindings } from '../../utils/keyboard-shortcuts-live.js';
@@ -27,7 +28,7 @@ import {
 } from './keyboard-shortcuts-controller.js';
 import { preloadShellRoutePanel } from './lazy-panels.js';
 import { runHiddenToolbarPaletteItem } from './quick-actions-renderers.js';
-import { closeShellDialog, isClosingLayer } from './shell-dialogs.js';
+import { closeShellDialog } from './shell-dialogs.js';
 import type { AppShellHost } from './types.js';
 
 function sectionMemoryScope(): string {

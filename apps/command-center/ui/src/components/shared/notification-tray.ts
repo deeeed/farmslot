@@ -4,6 +4,7 @@ import { customElement, state } from 'lit/decorators.js';
 import { isNotificationSnoozed } from '@farmslot/protocol';
 
 import { colors, fonts } from '../../styles/theme-tokens.js';
+import { closesAnotherLayer } from '../../utils/closing-layer.js';
 import { createLazyViewRegistry } from '../../utils/lazy-views.js';
 import { notificationTray } from '../../utils/notification-tray.js';
 import type { ActivityItem, TrayItem } from '../../utils/notification-tray-model.js';
@@ -42,7 +43,7 @@ export class NotificationTray extends LitElement {
     this.requestUpdate();
   };
   private readonly onEscape = (event: KeyboardEvent) => {
-    if (this.open && event.key === 'Escape') this.close();
+    if (this.open && event.key === 'Escape' && !closesAnotherLayer(event, this)) this.close();
   };
   private readonly outside = (event: Event) => {
     if (!event.composedPath().includes(this)) this.close(false);

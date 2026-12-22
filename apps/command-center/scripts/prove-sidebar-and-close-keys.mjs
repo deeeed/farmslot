@@ -13,6 +13,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
+import { BLUR, closes, proveStacks } from './lib/close-key-stacks.mjs';
 import {
   env,
   log,
@@ -63,6 +64,10 @@ async function proveSidebar({ page, drive, keys }) {
     'Cmd+B collapses to centered icons',
   );
   await shot('3-collapsed');
+  // Timed in the page: this process may wait longer than the hold for its next turn.
+  await page.evaluate(`(()=>{let down=0;
+    window.addEventListener('keydown',()=>{down=performance.now();},true);
+    new MutationObserver(()=>{window.proofHoldMs=performance.now()-down;}).observe(document.querySelector('farm-app'),{attributeFilter:['data-jump-held']});})()`);
   for (const [appWindow, modifier, mark] of [
     [true, 'Meta', 'Mod'],
     [false, 'Alt', 'Alt'],
@@ -70,9 +75,9 @@ async function proveSidebar({ page, drive, keys }) {
     await setAppWindow(page, appWindow);
     const shown = (s) => s.held === mark && s.links.every((l, i) => l.key === `${i + 1}:1`);
     await keys.hold(modifier);
-    await delay(60);
-    assert.equal((await drive.state()).held, '', 'nothing before 150 ms');
     await reach(shown, `holding ${modifier} shows the digits`);
+    const waited = await page.evaluate('window.proofHoldMs');
+    assert.ok(waited >= 149 && waited < 1_000, `digits after ${waited} ms`);
     await shot(`4-hold-${modifier}`);
     await keys.release(modifier);
     await reach((s) => !s.held && s.links.every((l) => l.key.endsWith(':0')), 'keyup clears');
@@ -118,7 +123,10 @@ async function proveJumps({ page, drive, keys }) {
     for (const [index, route] of ROUTES.entries()) {
       await keys.press(`${modifier}+${index + 1}`);
       // The Runs list opens as a view of Sessions.
-      const at = { terminal: /^#(terminal|sessions)/, runs: /^#(runs|sessions|terminal)/ }[route];
+      const at = {
+        terminal: /^#(terminal|sessions)(?!.*kind=run)/,
+        runs: /^#sessions\?(.*&)?kind=run\b/,
+      }[route];
       await drive.reach(
         (s) => (at ?? new RegExp(`^#${route}`)).test(s.hash),
         `${modifier}+${index + 1}`,
@@ -126,15 +134,6 @@ async function proveJumps({ page, drive, keys }) {
     }
   }
   log('jumps');
-}
-
-/** One layer less per press, `keys` being the two ways to ask for it. */
-async function closes({ drive, keys }, chord, label, check) {
-  await keys.press(chord);
-  await drive.reach(check, `${chord} closes ${label}`);
-  // Nothing else may follow it a moment later.
-  await delay(120);
-  assert.ok(check(await drive.state()), `${chord} closed only ${label}`);
 }
 
 async function proveOverlays(ctx) {
@@ -165,9 +164,6 @@ async function proveOverlays(ctx) {
   await drive.shot('7-overlays-closed');
   log('overlays and Co-Pilot drawer');
 }
-
-const BLUR =
-  '(()=>{let a=document.activeElement;while(a?.shadowRoot?.activeElement)a=a.shadowRoot.activeElement;a?.blur();})()';
 
 async function proveGrid(ctx, [alpha, beta]) {
   const { page, drive, keys, client } = ctx;
@@ -434,6 +430,7 @@ async function prove({ client, create, page, drive, token }) {
   await proveJumps(ctx);
   await proveOverlays(ctx);
   await proveGrid(ctx, [alpha, beta]);
+  await proveStacks(ctx, [alpha, beta]);
   await proveTerminal(ctx);
   await proveSlotAndDrops(ctx);
   return { broken: await breakChecks(ctx, [alpha]) };

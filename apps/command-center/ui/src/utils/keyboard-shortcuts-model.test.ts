@@ -11,6 +11,7 @@ import { shortcutGroups } from '../components/shared/keyboard-shortcuts-referenc
 import { slotViewKeyboardAction } from '../components/slot-view/slot-view-keyboard-model.js';
 
 import { resolveHistoryShortcutDirection } from './history-shortcuts.js';
+import { chordKeyOf } from './keyboard-chord.js';
 import { chordFromEvent } from './keyboard-chord.js';
 import { shortcutConflicts } from './keyboard-shortcuts-conflicts.js';
 import {
@@ -26,6 +27,7 @@ import {
 import {
   CHORD_ROUTES,
   DEFAULT_SHORTCUT_BINDINGS,
+  effectiveShortcutBindings,
   NUMBERED_ROUTES,
   resolveShortcutBindings,
   shownChord,
@@ -490,4 +492,24 @@ test('AltGr text never runs a shortcut, even where it arrives as Ctrl+Alt', () =
     'new-session',
   );
   assert.equal(chordFromEvent(altGr('ń', 'KeyN'), false), null);
+});
+
+test('with Option, digits and W go by their place on the keyboard', () => {
+  const at = (code: string, key: string, more = {}) =>
+    chordKeyOf({ code, key, altKey: true, ...more });
+  assert.equal(at('KeyW', 'z'), 'W', 'AZERTY');
+  assert.equal(at('KeyZ', 'w'), 'Z', 'and not the key that says W there');
+  assert.equal(at('KeyA', 'q'), 'Q', 'other letters stay as typed');
+  assert.equal(at('KeyW', 'z', { shiftKey: true }), 'Z', 'so does Alt+Shift');
+  assert.equal(at('Digit1', '&'), '1');
+  assert.equal(at('Numpad1', '1'), null, 'Alt with the number pad types a character');
+  assert.equal(chordKeyOf({ code: 'Numpad1', key: '1', metaKey: true }), '1');
+});
+
+test('a new default gives way to a chord an operator chose before', () => {
+  const bindings = effectiveShortcutBindings({ 'nav.goto1': 'Alt+W', 'find.open': 'Alt+2' }, true);
+  assert.deepEqual(bindings.get('nav.goto1'), ['Alt+W']);
+  assert.deepEqual(bindings.get('global.closeTopmost'), ['Mod+W']);
+  assert.deepEqual(bindings.get('nav.goto2'), ['Mod+2']);
+  assert.deepEqual(effectiveShortcutBindings({}, true), resolveShortcutBindings({}, true));
 });

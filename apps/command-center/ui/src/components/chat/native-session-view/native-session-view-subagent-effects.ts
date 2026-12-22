@@ -6,6 +6,7 @@ import { isSubagentActiveInSession } from '@farmslot/protocol/native-session-mod
 import '../native-subagent-switcher.js';
 import '../native-subagent-timeline.js';
 
+import { isClosingLayer } from '../../../utils/closing-layer.js';
 import { isEditableShortcutTarget } from '../native-session-steer-model.js';
 import { orderSwitcherSubagents } from '../native-subagent-switcher.js';
 import { nativeWorkerViewPin } from '../native-worker-target.js';
@@ -69,6 +70,7 @@ export function handleSubagentSwitchKey(
   analytics: NativeSessionAnalytics | null | undefined,
 ): boolean {
   if (event.defaultPrevented || event.metaKey || event.ctrlKey || !host.session) return false;
+  if (isClosingLayer()) return false;
   if (!isActiveShortcutTarget(host, event)) return false;
   const editable = isEditableShortcutTarget(event);
   let handled = false;

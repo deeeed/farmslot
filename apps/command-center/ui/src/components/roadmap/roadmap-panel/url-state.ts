@@ -1,5 +1,6 @@
 import type { RoadmapRefineResult } from '@farmslot/protocol';
 
+import { isClosingLayer } from '../../../utils/closing-layer.js';
 import { buildHash, navigateHash, parseHashRoute } from '../../../utils/url-state.js';
 import {
   applyWorkInventorySort,
@@ -121,7 +122,7 @@ export function handleRoadmapKeydown(host: RoadmapPanelHost, event: KeyboardEven
     writeRoadmapUrlState(host);
     return;
   }
-  if (host._editorMode === 'edit') {
+  if (host._editorMode === 'edit' && !isClosingLayer()) {
     event.preventDefault();
     host._editorMode = 'view';
     writeRoadmapUrlState(host);

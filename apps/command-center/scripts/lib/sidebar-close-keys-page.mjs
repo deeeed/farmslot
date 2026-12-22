@@ -55,6 +55,8 @@ export function keyboard(page) {
     const modifiers = names.reduce((bits, each) => bits | MODIFIERS[each], 0);
     if (name === 'Escape' || name === 'Tab')
       return { key: name, code: name, modifiers, windowsVirtualKeyCode: name === 'Tab' ? 9 : 27 };
+    if (name === 'Enter')
+      return { key: name, code: name, modifiers, windowsVirtualKeyCode: 13, text: '\r' };
     const digit = /^\d$/.test(name);
     const code = name === '?' ? 'Slash' : `${digit ? 'Digit' : 'Key'}${name.toUpperCase()}`;
     const typed = modifiers & MODIFIERS.Alt ? OPTION_TEXT[name] : undefined;

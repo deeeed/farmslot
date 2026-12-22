@@ -194,7 +194,7 @@ export class FleetRefreshModal extends LitElement {
         ${model.confirmation
           ? html`<div class="confirm" role="alertdialog" aria-label="Discard local work">
               <p>${model.confirmation.warning}</p>
-              <button @click=${() => model.cancelConfirmation()}>Keep work</button>
+              <button data-layer-close @click=${() => model.cancelConfirmation()}>Keep work</button>
               <button @click=${() => void model.confirmDiscard()}>
                 Discard local work and update
               </button>
