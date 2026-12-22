@@ -1288,6 +1288,176 @@ test('eval candidate packages archive retained recipe media into validationEvide
   const served = await resolveRetainedRunArtifact(run, videoRel, new URLSearchParams());
   assert.equal(served.ref.bundleDigest, workerBundle.ref.bundleDigest);
   assert.equal(await readFile(served.entry.path, 'utf8'), 'fake-mp4-proof-video-bytes');
+
+  // Round 2 P2 regression: default scanning (used by prior-run references) also recovers
+  // worker-only frozen media after judgeBundle replaced run.artifactBundle.
+  const priorRunScan = await scanResultPackageArtifacts(taskDir, run);
+  assert.equal(
+    priorRunScan.some((entry) => entry.path === videoRel && Boolean(entry.sha256)),
+    true,
+  );
+
+  // Round 2 P2 regression: versioned link (?v=<workerSha>) resolves against the frozen worker
+  // bundle even when the judge bundle holds different bytes at the same path, and ENOENT
+  // (missing/pruned payload in the judge bundle) also falls back to the frozen worker bundle.
+  const samePathJudgeBytes = 'judge-replacement-video-bytes';
+  await writeFile(path.join(taskDir, videoRel), samePathJudgeBytes);
+  const replacedArtifacts = await scanResultPackageArtifacts(taskDir, {
+    id: run.id,
+    familyId: run.familyId,
+  });
+  const replacedDigest = createHash('sha256')
+    .update(JSON.stringify(replacedArtifacts))
+    .digest('hex');
+  const replacedBundle = await materializeRunBundle({
+    store,
+    farmslotRoot: root,
+    run,
+    taskDir,
+    artifacts: replacedArtifacts,
+    manifestDigest: replacedDigest,
+    captureKey: 'eval-visual-judge-replaced-same-path',
+    commit: async () => {},
+  });
+  await rm(path.join(taskDir, videoRel));
+  run.artifactBundle = replacedBundle.ref;
+  run.output = {
+    ...run.output,
+    artifactManifest: replacedArtifacts,
+    manifestDigest: replacedDigest,
+    artifactBundle: replacedBundle.ref,
+  };
+  const workerVideoSha = frozen.validationEvidence.find(
+    (entry) => entry.path === videoRel,
+  )!.sha256!;
+  const versionedServed = await resolveRetainedRunArtifact(
+    run,
+    videoRel,
+    new URLSearchParams({ v: `sha256:${workerVideoSha.slice(0, 12)}` }),
+  );
+  assert.equal(versionedServed.ref.bundleDigest, workerBundle.ref.bundleDigest);
+  assert.equal(await readFile(versionedServed.entry.path, 'utf8'), 'fake-mp4-proof-video-bytes');
+
+  // Remove the payload from replacedBundle (simulating pruned/deferred ENOENT) -> fallback serves workerBundle.
+  const { readRetainedRunBundle } = await import('@farmslot/run-bundle');
+  const replacedSnapshot = await readRetainedRunBundle(store, replacedBundle.ref, run.id);
+  await rm((await replacedSnapshot.resolveEntry(videoRel)).path);
+  const missingPayloadServed = await resolveRetainedRunArtifact(
+    run,
+    videoRel,
+    new URLSearchParams(),
+  );
+  assert.equal(missingPayloadServed.ref.bundleDigest, workerBundle.ref.bundleDigest);
+  assert.equal(
+    await readFile(missingPayloadServed.entry.path, 'utf8'),
+    'fake-mp4-proof-video-bytes',
+  );
+});
+
+test('proof trial pins the original proof bundle across a subsequent worker capture and housekeeping', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'eval-proof-bundle-pin-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { proofInputFixture } = await import('./first-output.test-support.js');
+  const { freezeProofOutput, readProofOutput } = await import('./proof-output.js');
+  const { proofBundleRefFromProofJson } = await import('./proof-bundle-ref.js');
+  const proof = proofInputFixture();
+  const run = await firstOutputFixture(root, makeRun(root, { flowType: 'qa' }));
+  run.id = path.basename(root);
+  run.engineState!.evalExperiment!.blind!.proof = proof;
+  const packagePath = run.engineState!.evalExperiment!.packagePath;
+  const draft = await readResultPackageManifest(packagePath);
+  await writeResultPackageManifest(packagePath, { ...draft, taskProfile: 'proof', proof });
+
+  const taskDir = path.dirname(run.taskFile!);
+  const proofVideoRel = 'artifacts/recipe-runs/proof-1/videos/recipe-run.mp4';
+  await mkdir(path.join(taskDir, 'artifacts/recipe-runs/proof-1/videos'), { recursive: true });
+  await writeFile(path.join(taskDir, proofVideoRel), 'original-proof-video-bytes');
+
+  const { materializeRunBundle, openRunBundleStore, runBundleHousekeepingPaths, runBundleRefs } =
+    await import('@farmslot/run-bundle');
+  const { runBundleHome, runBundleStore } = await import('../run-completion/retained-artifacts.js');
+  const { runsDirectory } = await import('../runs/store.js');
+  await openRunBundleStore({ runsDir: runsDirectory(), home: runBundleHome(), create: true });
+  const store = await runBundleStore();
+
+  const firstArtifacts = await scanResultPackageArtifacts(taskDir, run);
+  const firstDigest = createHash('sha256').update(JSON.stringify(firstArtifacts)).digest('hex');
+  const proofBundle = await materializeRunBundle({
+    store,
+    farmslotRoot: root,
+    run,
+    taskDir,
+    artifacts: firstArtifacts,
+    manifestDigest: firstDigest,
+    captureKey: 'eval-proof-capture-1',
+    commit: async () => {},
+  });
+  run.artifactBundle = proofBundle.ref;
+  run.output = {
+    workerFinished: true,
+    capturedAt: new Date().toISOString(),
+    artifactManifest: firstArtifacts,
+    manifestDigest: firstDigest,
+    artifactBundle: proofBundle.ref,
+  };
+  await rm(path.join(taskDir, proofVideoRel));
+
+  // Monitor freezes proof output against proofBundle (as captureFirstOutput does).
+  const firstOutput = run.engineState!.evalExperiment!.blind!.firstOutput!;
+  firstOutput.proofPackage = await freezeProofOutput(run);
+  const pinnedFromProof = proofBundleRefFromProofJson(
+    await readProofOutput(run, firstOutput.proofPackage),
+  );
+  assert.equal(pinnedFromProof?.bundleDigest, proofBundle.ref.bundleDigest);
+  firstOutput.artifactBundle = pinnedFromProof;
+
+  // Subsequent capture before freezeEvalFirstOutputPackage writes a different bundle.
+  await writeFile(path.join(taskDir, 'artifacts/late-note.txt'), 'post-proof note\n');
+  const secondArtifacts = await scanResultPackageArtifacts(taskDir, {
+    id: run.id,
+    familyId: run.familyId,
+  });
+  const secondDigest = createHash('sha256').update(JSON.stringify(secondArtifacts)).digest('hex');
+  const secondBundle = await materializeRunBundle({
+    store,
+    farmslotRoot: root,
+    run,
+    taskDir,
+    artifacts: secondArtifacts,
+    manifestDigest: secondDigest,
+    captureKey: 'eval-proof-capture-2',
+    commit: async () => {},
+  });
+  run.artifactBundle = secondBundle.ref;
+  run.output = {
+    ...run.output,
+    artifactManifest: secondArtifacts,
+    manifestDigest: secondDigest,
+    artifactBundle: secondBundle.ref,
+  };
+
+  // freezeEvalFirstOutputPackage must keep proofBundle pinned (not overwrite with secondBundle).
+  const frozen = await freezeEvalFirstOutputPackage(run, {});
+  assert.equal(
+    run.engineState!.evalExperiment!.blind!.firstOutput!.artifactBundle?.bundleDigest,
+    proofBundle.ref.bundleDigest,
+  );
+  assert.equal(
+    frozen.visualEvidence.some((entry) => entry.artifact.path === proofVideoRel),
+    true,
+  );
+  assert.equal(
+    runBundleRefs(run).some(({ ref }) => ref.bundleDigest === proofBundle.ref.bundleDigest),
+    true,
+  );
+  await writeFile(path.join(runsDirectory(), `${run.id}.json`), JSON.stringify(run));
+  t.after(() => rm(path.join(runsDirectory(), `${run.id}.json`), { force: true }));
+  const housekeeping = await runBundleHousekeepingPaths(store);
+  assert.equal(
+    housekeeping.some((entry) => entry.path.includes(proofBundle.ref.bundleDigest)),
+    false,
+  );
+  assert.ok(await readProofOutput(run));
 });
 
 test('judge artifacts cannot displace frozen worker media past the 2000-file scan cap during finalization', async (t) => {

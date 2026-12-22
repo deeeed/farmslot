@@ -910,23 +910,16 @@ export async function resolveRetainedRunArtifact(
         requested.slice('artifacts/'.length),
       );
   }
-  const resolved = await resolveRetainedRunEntryWithEvalFallback({
+  return resolveRetainedRunEntryWithEvalFallback({
     run,
     ref,
     artifactPath,
     requested,
     allowEvalFallback:
       !selectors.get('bundleDigest') && !selectors.get('decisionId') && !recipeRunId,
+    expectedDigest: selectors.get('v'),
     metadataOnly,
   });
-  const expected = selectors.get('v');
-  if (
-    expected &&
-    !expected.startsWith('s') &&
-    !resolved.entry.sha256.startsWith(expected.replace(/^sha256:/u, ''))
-  )
-    throw new Error('This artifact link refers to a different retained snapshot.');
-  return resolved;
 }
 
 /** Used only after grant verification. The manifest still proves run ownership and byte identity. */

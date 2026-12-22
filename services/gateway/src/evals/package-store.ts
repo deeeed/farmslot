@@ -45,6 +45,7 @@ import {
   visualEvidenceFromArtifacts,
   writeFrozenFirstOutputBundleRef,
 } from './package-artifacts.js';
+import { proofBundleRefFromProofJson } from './proof-bundle-ref.js';
 import { trialComparisonEligibility } from './trial-comparison-eligibility.js';
 
 export {
@@ -663,8 +664,19 @@ export async function freezeEvalFirstOutputPackage(
     )
   )
     throw new Error('The worker package was not frozen before judging started');
-  // Worker freezing explicitly captures the worker output snapshot rather than a later final bundle.
-  const workerBundleRef = run.output?.artifactBundle ?? run.artifactBundle;
+  // Worker freezing preserves any already-pinned proof/first-output bundle ahead of a later capture.
+  const proofBundleRef = link.blind.proof
+    ? proofBundleRefFromProofJson(
+        await (
+          await import('./proof-output.js')
+        ).readProofOutput(run, link.blind.firstOutput.proofPackage),
+      )
+    : undefined;
+  const workerBundleRef =
+    link.blind.firstOutput.artifactBundle ??
+    proofBundleRef ??
+    run.output?.artifactBundle ??
+    run.artifactBundle;
   const snapshot = await captureEvalPackage(run, current, metrics, {
     bundleRef: workerBundleRef ?? null,
   });
