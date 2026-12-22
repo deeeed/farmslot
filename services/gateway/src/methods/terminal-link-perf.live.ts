@@ -1,0 +1,269 @@
+/**
+ * Terminal and node-link performance on an isolated loopback gateway, node and tmux server:
+ * probe latency, cold subscribe on a new slot, the first keystroke, and burst output.
+ *   yarn workspace @farmslot/gateway test:terminal-link-perf-live [--out file.json] [--burst-only] [--delay-ms 20]
+ * `--delay-ms` puts that one-way delay on the node's connection, to show the effect of the window.
+ */
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { performance } from 'node:perf_hooks';
+import { parseArgs } from 'node:util';
+
+import { Methods } from '@farmslot/protocol';
+
+import {
+  type BenchCleanupState,
+  connectUiClient,
+  countFileSyncs,
+  createFramedEchoWaiter,
+  FRAMED_ECHO_SCRIPT,
+  instrumentNodeRpcs,
+  makeBenchRun,
+  runTmux,
+  startBenchRuntime,
+  stopBenchRuntime,
+  summarize,
+  writePoolFile,
+} from './terminal-input-latency-harness.test-support.js';
+
+const { values: args } = parseArgs({
+  options: {
+    out: { type: 'string' },
+    'delay-ms': { type: 'string', default: '0' },
+    'burst-only': { type: 'boolean' },
+  },
+});
+const machine = 'bench-node';
+const COLD_SLOTS = 8;
+const ECHO_SLOTS = 8;
+const range = (prefix: string, count: number) =>
+  Array.from({ length: count }, (_, index) => `${prefix}-${index + 1}`);
+const coldSlots = range('cold', COLD_SLOTS);
+const echoSlots = range('echo', ECHO_SLOTS);
+const log = console.log;
+console.log = () => undefined; // The gateway logs each attach; keep the report readable.
+
+async function measureProbes(slotId: string) {
+  const { inspectNodeLinkPrograms } = await import('../fleet/node-link.js');
+  const { probeLinkedTmuxSession } = await import('./terminal-linked.js');
+  const { loadSlotVars } = await import('../core/config.js');
+  const { execArgvOnSlot } = await import('../core/exec.js');
+  const vars = await loadSlotVars(slotId);
+  const tmux = (await inspectNodeLinkPrograms(machine, ['tmux'])).paths.tmux!;
+  const time = async (label: string, count: number, run: () => Promise<unknown>) => {
+    const samples: number[] = [];
+    for (let i = 0; i < count; i += 1) {
+      const t0 = performance.now();
+      await run();
+      samples.push(performance.now() - t0);
+    }
+    return summarize(label, samples);
+  };
+  return {
+    which: await time('system.which', 25, () => inspectNodeLinkPrograms(machine, ['tmux'])),
+    session: await time('tmux session probe', 25, async () => {
+      const found = await probeLinkedTmuxSession(slotId, vars, tmux, execArgvOnSlot);
+      assert.equal(found.session, slotId);
+    }),
+    mutating: await time('durable process.run true', 15, async () => {
+      const done = await execArgvOnSlot(vars, ['/usr/bin/true'], { cwd: '/', timeout: 10_000 });
+      assert.equal(done.exitCode, 0);
+    }),
+  };
+}
+
+/** `pty`: as a terminal streams, 1 KiB per PTY read. `pipe`: the link alone, 64 KiB per read. */
+async function measureBurst(root: string, source: 'pty' | 'pipe', kib: number, rounds: number) {
+  const { createNodeLinkCommandId, invokeNodeLink } = await import('../fleet/node-link.js');
+  const { getNode } = await import('../fleet/machine-registry.js');
+  const node = getNode(machine)!;
+  const file = path.join(root, `burst-${kib}.txt`);
+  // Colored lines, as a build log prints them. CSI E ends each one: a blocked macOS PTY can repeat
+  // the \r it adds to a \n, which would look like damaged output.
+  let text = '';
+  for (let line = 0; text.length < kib * 1024; line += 1)
+    text += `\x1b[32m${String(line).padStart(7, '0')}\x1b[0m ${'abcdefghij'.repeat(9)}\x1b[E`;
+  await writeFile(file, text);
+  const samples: number[] = [];
+  const streaming: number[] = [];
+  let frames = 0;
+  for (let round = 0; round < rounds; round += 1) {
+    const id = createNodeLinkCommandId(120_000);
+    let received = '';
+    let startedAt = 0;
+    let firstAt = 0;
+    let lastAt = 0;
+    const receipt = await invokeNodeLink(
+      {
+        operation: 'process.run',
+        input: {
+          argv: ['/bin/cat', file],
+          cwd: '/',
+          timeoutMs: 60_000,
+          maxOutputBytes: 32 * 1024 * 1024,
+          environment: 'login',
+          ...(source === 'pty' ? { terminal: { cols: 120, rows: 40 } } : {}),
+        },
+      },
+      {
+        commandId: id,
+        target: { nodeId: machine, resourceId: `terminal:burst-${source}-${kib}` },
+        authority: {
+          requester: { kind: 'system' },
+          executor: node.nodePrincipal!,
+          grantId: id,
+          approvalId: id,
+          approval: 'framework',
+        },
+        timeoutMs: 60_000,
+        assertCurrent: () => undefined,
+        // Only a terminal reports its start.
+        onDispatch: () => (startedAt = performance.now()),
+        onStarted: () => (startedAt = performance.now()),
+        onOutput: (_stream, chunk) => {
+          received += chunk;
+          frames += 1;
+          firstAt ||= performance.now();
+          lastAt = performance.now();
+        },
+      },
+    );
+    assert.equal(receipt.state, 'completed', JSON.stringify(receipt.error));
+    // The macOS line discipline echoes its own end-of-file mark for a process without input.
+    const output = received.replace('^D\b\b', '');
+    let at = 0;
+    while (at < text.length && output[at] === text[at]) at += 1;
+    assert.ok(
+      output === text,
+      `output differs at ${at} of ${text.length} (${output.length}): ${JSON.stringify(output.slice(at, at + 60))}`,
+    );
+    samples.push(lastAt - startedAt);
+    streaming.push(lastAt - firstAt);
+  }
+  const mib = Buffer.byteLength(text) / 1024 / 1024;
+  const rate = (ms: number) => Number((mib / (ms / 1000)).toFixed(2));
+  const fromStart = summarize(`${kib} KiB, attach to last byte`, samples);
+  const stream = summarize(`${kib} KiB, first to last byte`, streaming);
+  return {
+    ...{ fromStart, stream, framesPerRound: frames / rounds },
+    ...{ fromStartMiBs: rate(fromStart.p50Ms), streamMiBs: rate(stream.p50Ms) },
+  };
+}
+
+/** Subscribe, keystroke and probe timings. */
+async function measureInteractive(
+  ui: Awaited<ReturnType<typeof connectUiClient>>,
+  counter: ReturnType<typeof instrumentNodeRpcs>,
+  syncs: ReturnType<typeof countFileSyncs>,
+  report: Record<string, unknown>,
+) {
+  // Cold subscribe: the slot has no tmux session, so the gateway creates it, then attaches.
+  const cold: number[] = [];
+  let coldRpcs: Record<string, number> = {};
+  let coldSyncs = 0;
+  for (const [index, slotId] of coldSlots.entries()) {
+    counter.reset();
+    syncs.reset();
+    const t0 = performance.now();
+    await ui.rpc(Methods.TERMINAL_SUBSCRIBE, {
+      ...{ slotId, bareSession: true, interactive: true, cols: 120, rows: 40 },
+    });
+    cold.push(performance.now() - t0);
+    if (index === 0) [coldRpcs, coldSyncs] = [counter.snapshot(), syncs.count()];
+  }
+  report.coldSubscribe = {
+    ...summarize('cold new-slot subscribe', cold),
+    firstSlotNodeRpcs: coldRpcs,
+    firstSlotGatewayFsyncs: coldSyncs,
+  };
+
+  // The operator reads the screen before typing: the first key comes 400 ms after the attach.
+  const first: number[] = [];
+  const warm: number[] = [];
+  for (const slotId of echoSlots) {
+    const runId = `run-${slotId}`;
+    const waiter = createFramedEchoWaiter(ui.dataListeners, (p) => p.slotId === slotId);
+    await ui.rpc(Methods.TERMINAL_SUBSCRIBE, {
+      ...{ slotId, runId, interactive: true, cols: 120, rows: 40 },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    for (const [index, ch] of [...'abcdef'].entries()) {
+      const t0 = performance.now();
+      const seen = waiter.waitFor(`<<R:${index + 1}:${ch}>>`);
+      await ui.rpc(Methods.TERMINAL_INPUT, { slotId, runId, data: ch });
+      (index === 0 ? first : warm).push((await seen) - t0);
+    }
+    waiter.dispose();
+  }
+  report.firstKey = summarize('first keystroke echo', first);
+  report.warmKey = summarize('warm keystroke echo', warm);
+  report.probes = await measureProbes(echoSlots[0]!);
+}
+
+async function main() {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'fs-link-perf-')));
+  const tmuxDir = await realpath(await mkdtemp('/tmp/fs-link-tmux-'));
+  const uid = process.getuid?.() ?? 0;
+  await mkdir(path.join(tmuxDir, `tmux-${uid}`), { mode: 0o700, recursive: true });
+  const tmuxSock = path.join(tmuxDir, `tmux-${uid}`, 'default');
+  const tmuxEnv: NodeJS.ProcessEnv = { ...process.env, TMUX_TMPDIR: tmuxDir };
+  for (const name of ['TMUX', 'TMUX_PANE', 'FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID'])
+    delete tmuxEnv[name];
+  const state: BenchCleanupState = { tmuxSock, tmuxEnv, tmuxDir, root, cleaned: false };
+  for (const signal of ['SIGINT', 'SIGTERM'] as const)
+    process.once(signal, () => void stopBenchRuntime(state).finally(() => process.exit(1)));
+  try {
+    for (const dir of ['pool', 'projects', 'runs', 'home', 'native', 'repo'])
+      await mkdir(path.join(root, dir), { recursive: true });
+    const slots = [...coldSlots, ...echoSlots].map((id) => ({ id, session: id }));
+    await writePoolFile(root, machine, slots, { include: [{ nodeId: machine }] });
+    const statusPath = path.join(root, 'farm-status.json');
+    await writeFile(
+      statusPath,
+      JSON.stringify({
+        slots: slots.map(({ id }) => ({
+          slot: id,
+          slot_epoch: 1,
+          status: 'ready',
+          ...(id.startsWith('echo') ? { current_run_id: `run-${id}` } : {}),
+        })),
+      }),
+    );
+    const echo = `${process.execPath} -e '${FRAMED_ECHO_SCRIPT}'`;
+    const panes = echoSlots.map((id) =>
+      runTmux(tmuxSock, tmuxEnv, [
+        ...['new-session', '-d', '-P', '-F', '#{pane_id}', '-s', id],
+        echo,
+      ]),
+    );
+    const runtime = await startBenchRuntime(
+      state,
+      machine,
+      echoSlots.map((id, index) => makeBenchRun(`run-${id}`, id, id, panes[index]!)),
+      statusPath,
+      { nodeDelayMs: Number(args['delay-ms']) },
+    );
+    const counter = instrumentNodeRpcs(runtime.connectedNode.ws);
+    const syncs = countFileSyncs();
+    await syncs.ready;
+    const ui = await connectUiClient(runtime.gwUrl, runtime.uiToken);
+    state.ui = ui;
+    const report: Record<string, unknown> = { delayMs: Number(args['delay-ms']) };
+
+    if (!args['burst-only']) await measureInteractive(ui, counter, syncs, report);
+    report.burst256 = await measureBurst(root, 'pty', 256, 25);
+    report.burst2048 = await measureBurst(root, 'pty', 2048, 5);
+    report.burstPipe256 = await measureBurst(root, 'pipe', 256, 25);
+    report.burstPipe2048 = await measureBurst(root, 'pipe', 2048, 5);
+    const text = JSON.stringify(report, null, 2);
+    if (args.out) await writeFile(args.out, text);
+    log(text);
+  } finally {
+    await stopBenchRuntime(state);
+  }
+}
+
+await main();
+process.exit(0);

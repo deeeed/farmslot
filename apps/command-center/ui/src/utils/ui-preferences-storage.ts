@@ -238,6 +238,17 @@ export function writeUiToolbarControl(
   return writeUiDensity(current.preset, overrides, scopeKey);
 }
 
+// OSC 52: whether programs in a terminal may write this browser's clipboard. Off unless enabled.
+export const TERMINAL_CLIPBOARD_PREF_KEY = 'farmslot:terminal-clipboard';
+
+export function readTerminalClipboardAllowed(scopeKey?: string): boolean {
+  return safeLsGet(scopedStorageKey(TERMINAL_CLIPBOARD_PREF_KEY, scopeKey)) === 'true';
+}
+
+export function writeTerminalClipboardAllowed(allowed: boolean, scopeKey?: string): boolean {
+  return safeLsSet(scopedStorageKey(TERMINAL_CLIPBOARD_PREF_KEY, scopeKey), String(allowed));
+}
+
 // Native session Chat / Workspace split: the Chat pane's share of the row (Workspace gets the rest).
 export const CHAT_WORKSPACE_SPLIT_KEY = 'farmslot:chat-workspace-split';
 export const DEFAULT_CHAT_WORKSPACE_SPLIT = 0.5;

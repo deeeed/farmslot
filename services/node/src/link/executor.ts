@@ -30,7 +30,8 @@ import {
 } from '../commands/fs.js';
 import { executeTaskRuntime } from '../commands/task-runtime.js';
 
-import { NodeLinkCommands } from './commands.js';
+import { type NodeLinkCommandExecutor, NodeLinkCommands } from './commands.js';
+import { NodeLinkEphemeralCommands } from './ephemeral.js';
 import { parseNodeLinkGrant, parseNodeLinkOperation } from './operations.js';
 import {
   INLINE_PROCESS_RESULT_MAX_BYTES,
@@ -44,6 +45,7 @@ const equal = isDeepStrictEqual;
 /** Grants are socket-local and replaceable; durable command outcomes are not. */
 export class NodeLinkExecutor {
   readonly commands: NodeLinkCommands;
+  readonly ephemeral: NodeLinkEphemeralCommands;
   private readonly grants = new Map<string, NodeLinkGrant>();
   private readonly grantRevisions = new Map<string, number>();
   private nextGrantRevision = 0;
@@ -65,11 +67,16 @@ export class NodeLinkExecutor {
       signal: AbortSignal,
     ) => void | Promise<void>,
   ) {
-    this.commands = new NodeLinkCommands(root, {
+    const owner: Required<Omit<NodeLinkCommandExecutor, 'isReadOnly'>> = {
       authorize: (command) => {
         this.authorize(command);
       },
       authorizeCloseout: (command) => this.authorizeCloseout(command),
+      execute: (command, signal) => this.execute(command, signal),
+    };
+    this.ephemeral = new NodeLinkEphemeralCommands(owner);
+    this.commands = new NodeLinkCommands(root, {
+      ...owner,
       isReadOnly: (command) =>
         [
           'system.which',
@@ -79,8 +86,12 @@ export class NodeLinkExecutor {
           'file.read',
           'file.read-range',
         ].includes(command.operation),
-      execute: (command, signal) => this.execute(command, signal),
     });
+  }
+
+  /** The store that holds this command's receipt. */
+  receipts(commandId: string): NodeLinkCommands | NodeLinkEphemeralCommands {
+    return this.ephemeral.has(commandId) ? this.ephemeral : this.commands;
   }
 
   unsettled(resourceId: string): ReturnType<NodeLinkCommands['unsettled']> {
@@ -151,7 +162,7 @@ export class NodeLinkExecutor {
     this.grants.clear();
     this.grantRevisions.clear();
     this.resourceOwners.clear();
-    await this.commands.retire();
+    await Promise.all([this.commands.retire(), this.ephemeral.retire()]);
   }
 
   release(command: NodeLinkCommand, expectedRevision?: number): void {

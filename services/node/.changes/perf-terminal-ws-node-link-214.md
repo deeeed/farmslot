@@ -1,0 +1,2 @@
+- Terminals open faster and feel quicker on the first key: read-only tmux probes and terminal attachments keep their receipt in memory instead of on disk, and the tmux input channel opens before the first keystroke. Commands that change anything keep their durable receipt.
+- Terminal bursts travel in fewer, larger frames, and the amount in flight adapts to the link (64 KiB to 1 MiB).

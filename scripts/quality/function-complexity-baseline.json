@@ -678,8 +678,8 @@
       "complexity": 27
     },
     "apps/command-center/ui/src/components/terminal/terminal-view-renderers.ts::renderTerminalChrome": {
-      "lines": 195,
-      "complexity": 32
+      "lines": 154,
+      "complexity": 20
     },
     "apps/command-center/ui/src/components/terminal/terminal-view-renderers.ts::renderTmuxToolbar": {
       "lines": 146,
@@ -3194,23 +3194,19 @@
       "complexity": 30
     },
     "services/gateway/src/fleet/node-link-terminal.ts::openLinkedPty": {
-      "lines": 148,
-      "complexity": 16
+      "lines": 145,
+      "complexity": 14
     },
     "services/gateway/src/fleet/node-link.ts::acquireNodeLinkSlot": {
       "lines": 127,
       "complexity": 11
     },
-    "services/gateway/src/fleet/node-link.ts::applyNodeLinkStream": {
-      "lines": 141,
-      "complexity": 70
-    },
     "services/gateway/src/fleet/node-link.ts::invokeUnqueued": {
-      "lines": 398,
-      "complexity": 81
+      "lines": 293,
+      "complexity": 54
     },
     "services/gateway/src/fleet/node-link.ts::reconcileNodeLinkIntent": {
-      "lines": 170,
+      "lines": 165,
       "complexity": 54
     },
     "services/gateway/src/fleet/pairing.ts::pairingCandidates": {
@@ -3858,12 +3854,12 @@
       "complexity": 48
     },
     "services/gateway/src/methods/terminal.ts::terminalInputLanding": {
-      "lines": 201,
-      "complexity": 9
+      "lines": 199,
+      "complexity": 7
     },
     "services/gateway/src/methods/terminal.ts::terminalSubscribe": {
-      "lines": 150,
-      "complexity": 21
+      "lines": 148,
+      "complexity": 19
     },
     "services/gateway/src/methods/tmux-workers.ts::buildSessionCorrelation": {
       "lines": 76,
@@ -4754,20 +4750,20 @@
       "complexity": 40
     },
     "services/gateway/src/server.ts::createWebSocketServer": {
-      "lines": 348,
+      "lines": 344,
       "complexity": 2
     },
     "services/gateway/src/server.ts::createWebSocketServer.cb:wss.on(connection)": {
-      "lines": 322,
+      "lines": 318,
       "complexity": 7
     },
     "services/gateway/src/server.ts::createWebSocketServer.cb:wss.on(connection).cb:ws.on(message)": {
-      "lines": 165,
-      "complexity": 43
+      "lines": 159,
+      "complexity": 41
     },
     "services/gateway/src/server.ts::dispatchMessage": {
-      "lines": 453,
-      "complexity": 123
+      "lines": 442,
+      "complexity": 122
     },
     "services/gateway/src/server/clip-http.ts::serveDropHttpRequest": {
       "lines": 133,
@@ -4910,24 +4906,24 @@
       "complexity": 36
     },
     "services/node/src/index.ts::handleRequest": {
-      "lines": 715,
-      "complexity": 112
+      "lines": 629,
+      "complexity": 98
     },
     "services/node/src/index.ts::handshake": {
-      "lines": 130,
+      "lines": 127,
       "complexity": 25
     },
     "services/node/src/link/agent.ts::NodeLinkAgent.handle": {
-      "lines": 208,
-      "complexity": 78
+      "lines": 178,
+      "complexity": 66
     },
     "services/node/src/link/commands.ts::NodeLinkCommands.run": {
-      "lines": 158,
-      "complexity": 40
+      "lines": 146,
+      "complexity": 39
     },
     "services/node/src/link/executor.ts::NodeLinkExecutor.execute": {
-      "lines": 199,
-      "complexity": 54
+      "lines": 185,
+      "complexity": 52
     },
     "services/node/src/link/operations.ts::parseNodeLinkOperation": {
       "lines": 181,
@@ -4935,7 +4931,7 @@
     },
     "services/node/src/link/terminal.ts::openNodeLinkTerminal": {
       "lines": 121,
-      "complexity": 7
+      "complexity": 4
     }
   }
 }

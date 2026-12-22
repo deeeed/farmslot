@@ -1,0 +1,2 @@
+- Terminals show their screen as soon as it arrives. Output sent while a terminal attaches is no longer dropped, and opening one no longer attaches twice.
+- Programs in a terminal can no longer write to your clipboard (OSC 52) unless you allow it in Settings → Interface & Toolbar. A blocked write shows a notice. tmux copy mode needs the setting; selecting with the mouse does not.

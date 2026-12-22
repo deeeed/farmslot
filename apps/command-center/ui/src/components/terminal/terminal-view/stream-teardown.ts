@@ -84,6 +84,8 @@ export function teardownTerminalStreams(
   host._ptyInputBound = false;
   host._paneDirectedInput = false;
   host._outputFilter.reset();
+  host._earlyOutput = [];
+  host._attachment = undefined;
   host._wheelScrollController?.reset();
   host._unsubData?.();
   host._unsubSlot?.();

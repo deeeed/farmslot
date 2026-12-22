@@ -4,19 +4,15 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
-import type { WebSocket } from 'ws';
-
 import {
+  isEphemeralNodeLinkRequest,
   isNodeLinkReceipt,
   NODE_LINK_LIMITS,
-  type NodeLinkAuthority,
   type NodeLinkCommand,
   nodeLinkCommandDeadline,
-  type NodeLinkCursor,
   NodeLinkFailure,
   type NodeLinkOperationRequest,
   type NodeLinkReceipt,
-  type NodeLinkTarget,
 } from '@farmslot/protocol';
 import { farmslotHome } from '@farmslot/protocol/node/farmslot-home';
 
@@ -25,6 +21,16 @@ import { currentSessionOriginator } from '../security/work-originator.js';
 
 import { type ConnectedNode, getNode } from './machine-registry.js';
 import { authorizeNodeLinkIntentGrant } from './node-link-authorize-retry.js';
+import {
+  assertInvocationCurrent,
+  awaitNodeLinkReady,
+  materializeStreamedResult,
+  nodeLinkCommandParams,
+  type NodeLinkLane,
+  normalizeNodeLinkRpcError,
+  requireInvocationNode,
+} from './node-link-connection.js';
+import { invokeEphemeralNodeLink } from './node-link-ephemeral.js';
 import {
   assertIntentCapacityAvailable,
   ensureIntentCapacity,
@@ -38,7 +44,13 @@ import {
   pruneSettledIntents,
   writeIntent,
 } from './node-link-intent-store.js';
-import { usesNodeLink } from './node-link-policy.js';
+import {
+  type NodeLinkInvocation,
+  type PendingInvocation,
+  pendingInvocations,
+  registerActiveStream,
+  unregisterActiveStream,
+} from './node-link-stream.js';
 import {
   closeoutWaitMs,
   commandRpcTimeoutMs,
@@ -53,58 +65,12 @@ import {
 } from './node-rpc.js';
 
 export { getNodeLinkIntentIndexStatsForTests } from './node-link-intent-store.js';
-
-export interface NodeLinkInvocation {
-  /** Domain-owned stable key, including its existing workspace/operation generation. */
-  commandId: string;
-  target: NodeLinkTarget;
-  authority: NodeLinkAuthority;
-  root?: string;
-  timeoutMs?: number;
-  signal?: AbortSignal;
-  /** Opt interactive terminal setup probes into the reserved control lane. */
-  lane?: 'control' | 'normal';
-  assertCurrent(): void | Promise<void>;
-  onDispatch?(node: ConnectedNode): void;
-  onStarted?(command: NodeLinkCommand): void;
-  onOutput?(stream: 'stdout' | 'stderr', text: string): void;
-  onReset?(snapshot: unknown): void;
-}
+export { acceptNodeLinkStream, type NodeLinkInvocation } from './node-link-stream.js';
 
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
 
 export function createNodeLinkCommandId(timeoutMs = 60_000): string {
   return `nl1:${Date.now() + timeoutMs}:${randomUUID()}`;
-}
-
-function normalizeNodeLinkRpcError(error: unknown, defaultDetails?: { admitted: false }): unknown {
-  if (error instanceof NodeLinkFailure) {
-    return error.details?.admitted !== false && defaultDetails
-      ? new NodeLinkFailure(error.code, error.message, { ...error.details, ...defaultDetails })
-      : error;
-  }
-  if (error instanceof NodeExecUnconfirmedError || !(error instanceof Error)) {
-    return error;
-  }
-  if (error instanceof NodeTransportUnavailableError) {
-    return defaultDetails?.admitted === false && error.admitted !== false
-      ? new NodeTransportUnavailableError(error.machine, error.reason, error.message, {
-          cause: error,
-          admitted: false,
-        })
-      : error;
-  }
-  const code = 'code' in error && typeof error.code === 'string' ? error.code : undefined;
-  if (!code) return error;
-  const rawDetails = 'details' in error ? error.details : undefined;
-  const details =
-    rawDetails &&
-    typeof rawDetails === 'object' &&
-    'admitted' in rawDetails &&
-    rawDetails.admitted === false
-      ? ({ admitted: false } as const)
-      : defaultDetails;
-  return new NodeLinkFailure(code, error.message, details);
 }
 
 /** New mutation callers supply the key and domain fence; transport never invents a replay key. */
@@ -118,51 +84,10 @@ async function invokeUnqueued(
   if (Buffer.byteLength(JSON.stringify(request)) > NODE_LINK_LIMITS.frameBytes - 16 * 1024)
     throw new NodeLinkFailure('FRAME_TOO_LARGE', 'Operation requires bounded chunks.');
   assertCleanupCurrent();
-  if (!usesNodeLink(invocation.target.nodeId))
-    throw new NodeLinkFailure(
-      'NODE_LINK_DISABLED',
-      'Node-link pilot is disabled for this machine.',
-    );
   await invocation.assertCurrent();
   let intentSent = Boolean(preloadedIntent?.sent);
-  const node = getNode(invocation.target.nodeId);
-  if (!node || !node.observationAuthority?.())
-    throw new NodeTransportUnavailableError(
-      invocation.target.nodeId,
-      !node ? 'not-connected' : 'disconnected',
-      'Configured node link is offline.',
-      !intentSent ? { admitted: false } : undefined,
-    );
-  if (
-    node.nodeLink?.commands !== 1 ||
-    !node.nodeLink.operations?.includes(operation) ||
-    !node.nodePrincipal
-  )
-    throw new NodeLinkFailure(
-      'UNSUPPORTED_OPERATION',
-      'Configured node link lacks this operation.',
-    );
-  if (
-    node.nodePrincipal.principalId !== invocation.authority.executor.principalId ||
-    node.nodePrincipal.generation !== invocation.authority.executor.generation
-  )
-    throw new NodeLinkFailure(
-      'STALE_AUTHORITY',
-      'Invocation executor differs from its enrolled node.',
-      !intentSent ? { admitted: false } : undefined,
-    );
-  const assertCurrent = async () => {
-    assertCleanupCurrent();
-    await invocation.assertCurrent();
-    invocation.signal?.throwIfAborted();
-    if (getNode(node.machine) !== node || !node.observationAuthority?.())
-      throw new NodeTransportUnavailableError(
-        node.machine,
-        'connection-replaced',
-        'Node connection changed before admission.',
-        !intentSent ? { admitted: false } : undefined,
-      );
-  };
+  const node = requireInvocationNode(operation, invocation, !intentSent);
+  const assertCurrent = () => assertInvocationCurrent(node, invocation, !intentSent);
   const call = async (method: string, params: unknown): Promise<unknown> => {
     await assertCurrent();
     const preAdmission =
@@ -209,7 +134,7 @@ async function invokeUnqueued(
       throw normalizeNodeLinkRpcError(error, preAdmission ? { admitted: false } : undefined);
     }
   };
-  await ready(node, call, assertCurrent, !intentSent);
+  await awaitNodeLinkReady(node, call, assertCurrent, !intentSent);
   const file = path.join(
     farmslotHome(),
     'node-link-intents',
@@ -274,7 +199,7 @@ async function invokeUnqueued(
     // The invocation's admission deadline is fixed. Renewing query authority cannot extend it.
     await authorizeNodeLinkIntentGrant(intent, call, invocation.signal, assertCurrent);
   }
-  const heldInvocation = pendingInvocations.get(invocationKey(invocation));
+  const heldInvocation = pendingInvocations.get(nodeLinkInvocationKey(invocation));
   if (heldInvocation) {
     heldInvocation.command = intent.command;
     if (operation === 'process.run' || operation === 'task.runtime') {
@@ -339,11 +264,8 @@ async function invokeUnqueued(
       try {
         await assertCurrent();
         invocation.signal?.throwIfAborted();
-        const commandPayload =
-          lane === 'control' && node.nodeLink.priority === 1
-            ? { command: intent.command, priority: 'control' as const }
-            : intent.command;
-        response = sendNodeRequest(node, 'node.link.command', commandPayload, {
+        const params = nodeLinkCommandParams(node, intent.command, lane);
+        response = sendNodeRequest(node, 'node.link.command', params, {
           timeout: commandRpcTimeoutMs(invocation.timeoutMs, request),
           requireSameConnection: true,
           onRequestId: (id) => {
@@ -406,7 +328,7 @@ async function invokeUnqueued(
       'Node did not confirm the requested command identity.',
     );
   intent.receipt = receipt;
-  const pending = pendingInvocations.get(invocationKey(invocation));
+  const pending = pendingInvocations.get(nodeLinkInvocationKey(invocation));
   if (pending) {
     await pending.delivery;
     const acknowledged = await pending.acknowledgments;
@@ -443,51 +365,7 @@ async function invokeUnqueued(
   await writeIntent(file, intent);
   if (receipt.state === 'failed' && receipt.error?.code === 'OUTCOME_UNKNOWN') return receipt;
   if (pending?.deliveryError) throw pending.deliveryError;
-  const result = receipt.result;
-  if (
-    receipt.state === 'completed' &&
-    result &&
-    typeof result === 'object' &&
-    'kind' in result &&
-    result.kind === 'streamed-process-result'
-  ) {
-    if (
-      !pending ||
-      !('stdout' in result) ||
-      !('stderr' in result) ||
-      !('exitCode' in result) ||
-      typeof result.exitCode !== 'number'
-    )
-      throw new NodeLinkFailure(
-        'RESULT_EXPIRED',
-        'Retained execution outcome has no complete output projection.',
-      );
-    const materialize = (stream: 'stdout' | 'stderr', expected: unknown) => {
-      const text = pending.output[stream].join('');
-      if (
-        !expected ||
-        typeof expected !== 'object' ||
-        !('bytes' in expected) ||
-        !('sha256' in expected) ||
-        expected.bytes !== Buffer.byteLength(text) ||
-        expected.sha256 !== sha256(text)
-      )
-        throw new NodeLinkFailure(
-          'RESULT_EXPIRED',
-          'Output window is incomplete; reconcile the known outcome without replay.',
-        );
-      return text;
-    };
-    return {
-      ...receipt,
-      result: {
-        exitCode: result.exitCode,
-        stdout: materialize('stdout', result.stdout),
-        stderr: materialize('stderr', result.stderr),
-      },
-    };
-  }
-  return receipt;
+  return materializeStreamedResult(receipt, pending);
 }
 
 /** A deliberate new domain attempt must settle its predecessor before choosing another key. */
@@ -673,51 +551,6 @@ async function completeReconciledCloseout(
   await writeIntent(file, intent);
 }
 
-interface PendingInvocation {
-  request: NodeLinkOperationRequest;
-  target: NodeLinkTarget;
-  authority: NodeLinkAuthority;
-  result: Promise<NodeLinkReceipt>;
-  cursor?: NodeLinkCursor;
-  pendingAckCursor?: NodeLinkCursor;
-  ackDraining?: boolean;
-  acknowledgments: Promise<{ ok: true } | { ok: false; error: unknown }>;
-  command?: NodeLinkCommand;
-  streamSocket?: WebSocket;
-  deliveryError?: unknown;
-  controller: AbortController;
-  assertCurrent: NodeLinkInvocation['assertCurrent'];
-  delivery: Promise<void>;
-  queuedDeliveryBytes: number;
-  output: { stdout: string[]; stderr: string[]; bytes: number };
-  onStarted?: NodeLinkInvocation['onStarted'];
-  onOutput?: NodeLinkInvocation['onOutput'];
-  onReset?: NodeLinkInvocation['onReset'];
-}
-const pendingInvocations = new Map<string, PendingInvocation>();
-const activeStreamsBySocket = new WeakMap<WebSocket, Map<string, PendingInvocation>>();
-const invocationKey = nodeLinkInvocationKey;
-
-function registerActiveStream(socket: WebSocket, commandId: string, held: PendingInvocation): void {
-  let byCommand = activeStreamsBySocket.get(socket);
-  if (!byCommand) {
-    byCommand = new Map();
-    activeStreamsBySocket.set(socket, byCommand);
-  }
-  byCommand.set(commandId, held);
-  held.streamSocket = socket;
-}
-
-function unregisterActiveStream(held: PendingInvocation, commandId: string): void {
-  if (!held.streamSocket) return;
-  const byCommand = activeStreamsBySocket.get(held.streamSocket);
-  if (byCommand?.get(commandId) === held) {
-    byCommand.delete(commandId);
-    if (byCommand.size === 0) activeStreamsBySocket.delete(held.streamSocket);
-  }
-  held.streamSocket = undefined;
-}
-
 /**
  * Per-node gateway concurrency cap for normal `invokeNodeLink` operations.
  * Staying below `NODE_LINK_LIMITS.inFlight - NODE_LINK_LIMITS.reservedControl`
@@ -737,8 +570,6 @@ export const NODE_LINK_GATEWAY_CONCURRENCY = Math.max(
 export const NODE_LINK_NORMAL_QUEUED_BYTES = Math.floor(
   (NODE_LINK_LIMITS.queuedBytes * NODE_LINK_GATEWAY_CONCURRENCY) / NODE_LINK_LIMITS.inFlight,
 );
-
-type NodeLinkLane = 'normal' | 'control';
 
 interface NodeLinkWaiter {
   lane: NodeLinkLane;
@@ -903,7 +734,7 @@ export async function invokeNodeLink(
   request: NodeLinkOperationRequest,
   invocation: NodeLinkInvocation,
 ): Promise<NodeLinkReceipt> {
-  const key = invocationKey(invocation);
+  const key = nodeLinkInvocationKey(invocation);
   const prior = pendingInvocations.get(key);
   if (prior) {
     if (
@@ -928,6 +759,10 @@ export async function invokeNodeLink(
     (request.operation === 'process.run' && request.input.terminal !== undefined)
       ? 'control'
       : 'normal';
+  const ephemeral =
+    invocation.mode === 'ephemeral' &&
+    getNode(invocation.target.nodeId)?.nodeLink?.ephemeral === 1 &&
+    isEphemeralNodeLinkRequest(request);
   const intentFile = path.join(
     farmslotHome(),
     'node-link-intents',
@@ -953,7 +788,7 @@ export async function invokeNodeLink(
     delivery: Promise.resolve(),
     queuedDeliveryBytes: 0,
     result: Promise.resolve().then(async () => {
-      const retainedIntent = await loadRetainedIntent(intentFile);
+      const retainedIntent = ephemeral ? undefined : await loadRetainedIntent(intentFile);
       const receiptOnlyRetry = Boolean(
         retainedIntent && (retainedIntent.sent || retainedIntent.receipt?.closeoutConfirmed),
       );
@@ -972,17 +807,11 @@ export async function invokeNodeLink(
             admissionDeadline,
             signal,
           );
+      const bound = { ...invocation, target: held.target, authority: held.authority, signal };
       try {
-        return await invokeUnqueued(
-          held.request,
-          {
-            ...invocation,
-            target: held.target,
-            authority: held.authority,
-            signal,
-          },
-          lane,
-          retainedIntent,
+        return (
+          (ephemeral && (await invokeEphemeralNodeLink(held, bound, lane))) ||
+          (await invokeUnqueued(held.request, bound, lane, retainedIntent))
         );
       } finally {
         releaseSlot?.();
@@ -996,237 +825,6 @@ export async function invokeNodeLink(
     unregisterActiveStream(held, invocation.commandId);
     if (pendingInvocations.get(key) === held) pendingInvocations.delete(key);
   }
-}
-
-async function ready(
-  node: ConnectedNode,
-  call: (method: string, params: unknown) => Promise<unknown>,
-  assertCurrent: () => Promise<void>,
-  neverSent = true,
-): Promise<void> {
-  const deadline = Date.now() + 15_000;
-  while (Date.now() < deadline) {
-    await assertCurrent();
-    const value = await call('node.link.status', {});
-    if (value && typeof value === 'object' && 'ready' in value && value.ready === true) return;
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-  throw new NodeLinkFailure(
-    'NODE_LINK_NOT_READY',
-    `Node ${node.machine} did not finish feature registration.`,
-    neverSent ? { admitted: false } : undefined,
-  );
-}
-
-/** Serialize application after the domain owner rechecks its lease, not merely its socket. */
-export function acceptNodeLinkStream(socket: WebSocket, value: unknown): Promise<boolean> {
-  const candidate = streamCandidate(socket, value);
-  if (!candidate || candidate.deliveryError) return Promise.resolve(false);
-  const bytes = Buffer.byteLength(JSON.stringify(value));
-  if (candidate.queuedDeliveryBytes + bytes > NODE_LINK_LIMITS.streamBytes) {
-    candidate.deliveryError = new NodeLinkFailure(
-      'STREAM_BACKPRESSURE',
-      'Authorized stream application queue is full.',
-    );
-    candidate.controller.abort(candidate.deliveryError);
-    return Promise.resolve(false);
-  }
-  candidate.queuedDeliveryBytes += bytes;
-  const applied = candidate.delivery.then(async () => {
-    try {
-      if (candidate.deliveryError) return false;
-      await candidate.assertCurrent();
-      return applyNodeLinkStream(socket, value);
-    } finally {
-      candidate.queuedDeliveryBytes -= bytes;
-    }
-  });
-  const handled = applied.catch((error: unknown) => {
-    candidate.deliveryError ??= error;
-    candidate.controller.abort(candidate.deliveryError);
-    return false;
-  });
-  candidate.delivery = handled.then(() => undefined);
-  return handled;
-}
-
-function streamCandidate(socket: WebSocket, value: unknown): PendingInvocation | undefined {
-  if (!value || typeof value !== 'object') return undefined;
-  const payload = value as Record<string, unknown>;
-  const frame = payload.kind === 'frame' ? payload.frame : undefined;
-  const data = frame && typeof frame === 'object' && 'payload' in frame ? frame.payload : undefined;
-  const commandId =
-    data && typeof data === 'object' && 'commandId' in data ? data.commandId : payload.commandId;
-  if (typeof commandId !== 'string') return undefined;
-  const held = activeStreamsBySocket.get(socket)?.get(commandId);
-  if (!held) return undefined;
-  const node = getNode(held.target.nodeId);
-  return node?.ws === socket && node.observationAuthority?.() ? held : undefined;
-}
-
-/** Only the currently enrolled socket can publish into its pending authorized operation. */
-function applyNodeLinkStream(socket: WebSocket, value: unknown): boolean {
-  if (!value || typeof value !== 'object') return false;
-  const payload = value as Record<string, unknown>;
-  const frame = payload.kind === 'frame' ? payload.frame : undefined;
-  const data = frame && typeof frame === 'object' && 'payload' in frame ? frame.payload : undefined;
-  const commandId =
-    data && typeof data === 'object' && 'commandId' in data ? data.commandId : payload.commandId;
-  if (typeof commandId !== 'string') return false;
-  const candidate = streamCandidate(socket, value);
-  if (!candidate || candidate.deliveryError) return false;
-  let cursor: NodeLinkCursor;
-  if (payload.kind === 'frame') {
-    if (
-      !frame ||
-      typeof frame !== 'object' ||
-      !('target' in frame) ||
-      !('authority' in frame) ||
-      !isDeepStrictEqual(frame.target, candidate.target) ||
-      !isDeepStrictEqual(frame.authority, candidate.authority) ||
-      !('streamId' in frame) ||
-      typeof frame.streamId !== 'string' ||
-      !('incarnation' in frame) ||
-      typeof frame.incarnation !== 'string' ||
-      !('offset' in frame) ||
-      typeof frame.offset !== 'number' ||
-      !Number.isSafeInteger(frame.offset) ||
-      frame.offset < 1 ||
-      !data ||
-      typeof data !== 'object' ||
-      !('text' in data) ||
-      typeof data.text !== 'string' ||
-      !('stream' in data) ||
-      (data.stream !== 'stdout' && data.stream !== 'stderr')
-    )
-      return false;
-    cursor = { streamId: frame.streamId, incarnation: frame.incarnation, offset: frame.offset };
-    if (
-      candidate.cursor &&
-      (candidate.cursor.streamId !== cursor.streamId ||
-        candidate.cursor.incarnation !== cursor.incarnation)
-    )
-      candidate.deliveryError = new NodeLinkFailure(
-        'SOURCE_REPLACED',
-        'Output needs a bounded snapshot.',
-      );
-    if (candidate.cursor && cursor.offset <= candidate.cursor.offset) return true;
-    if (cursor.offset !== (candidate.cursor?.offset ?? 0) + 1)
-      candidate.deliveryError = new NodeLinkFailure(
-        'STREAM_GAP',
-        'Output is not contiguous; resynchronize before applying it.',
-      );
-    if (!candidate.deliveryError) {
-      const limit =
-        candidate.request.operation === 'process.run'
-          ? candidate.request.input.maxOutputBytes
-          : candidate.request.operation === 'task.runtime'
-            ? 8 * 1024 * 1024
-            : 0;
-      const terminal =
-        candidate.request.operation === 'process.run' &&
-        candidate.request.input.terminal !== undefined;
-      if (!terminal) candidate.output.bytes += Buffer.byteLength(data.text);
-      if (candidate.output.bytes > limit)
-        candidate.deliveryError = new NodeLinkFailure(
-          'RESULT_TOO_LARGE',
-          'Output exceeded its approved bound.',
-        );
-      else if (!terminal) candidate.output[data.stream].push(data.text);
-      try {
-        if ('kind' in data && data.kind === 'started') {
-          if (!candidate.command) return false;
-          candidate.onStarted?.(candidate.command);
-        } else candidate.onOutput?.(data.stream, data.text);
-      } catch (error) {
-        candidate.deliveryError = error;
-      }
-    }
-  } else if (payload.kind === 'reset') {
-    const next = payload.cursor;
-    if (
-      !next ||
-      typeof next !== 'object' ||
-      !('streamId' in next) ||
-      typeof next.streamId !== 'string' ||
-      !('incarnation' in next) ||
-      typeof next.incarnation !== 'string' ||
-      !('offset' in next) ||
-      typeof next.offset !== 'number' ||
-      !Number.isSafeInteger(next.offset) ||
-      next.offset < 0
-    )
-      return false;
-    cursor = { streamId: next.streamId, incarnation: next.incarnation, offset: next.offset };
-    if (candidate.onReset) {
-      try {
-        candidate.onReset(payload.snapshot);
-      } catch (error) {
-        candidate.deliveryError = error;
-      }
-    } else
-      candidate.deliveryError = new NodeLinkFailure(
-        'STREAM_RESET_REQUIRED',
-        'Output consumer must replace its projection from the snapshot.',
-      );
-  } else return false;
-  if (candidate.deliveryError) {
-    candidate.controller.abort(candidate.deliveryError);
-    return false;
-  }
-  candidate.cursor = cursor;
-  const node = getNode(candidate.target.nodeId);
-  if (!node || node.ws !== socket) return false;
-  const command = candidate.command;
-  if (!command) return false;
-  scheduleStreamAck(candidate, node, command, cursor);
-  return true;
-}
-
-/** `node.link.ack` is cumulative on the node, so coalescing queued cursors avoids one serial RTT per 8 KiB frame. */
-function scheduleStreamAck(
-  candidate: PendingInvocation,
-  node: ConnectedNode,
-  command: NodeLinkCommand,
-  cursor: NodeLinkCursor,
-): void {
-  candidate.pendingAckCursor = cursor;
-  if (candidate.ackDraining) return;
-  candidate.ackDraining = true;
-  candidate.acknowledgments = candidate.acknowledgments.then(async (previous) => {
-    if (!previous.ok) {
-      candidate.ackDraining = false;
-      return previous;
-    }
-    try {
-      while (candidate.pendingAckCursor) {
-        const ackCursor = candidate.pendingAckCursor;
-        candidate.pendingAckCursor = undefined;
-        await sendNodeRequest(
-          node,
-          'node.link.ack',
-          { command, cursor: ackCursor },
-          { requireSameConnection: true },
-        );
-      }
-      return { ok: true } as const;
-    } catch (error) {
-      const ackError =
-        error instanceof NodeTransportUnavailableError && error.admitted === false
-          ? new NodeTransportUnavailableError(
-              error.machine,
-              'disconnected',
-              `Stream acknowledgment failed after command admission: ${error.message}`,
-              { cause: error },
-            )
-          : error;
-      candidate.deliveryError = ackError;
-      candidate.controller.abort(ackError);
-      return { ok: false, error: ackError } as const;
-    } finally {
-      candidate.ackDraining = false;
-    }
-  });
 }
 
 /** Metadata has no mutation/replay ambiguity, but keeps the same authenticated node path. */
@@ -1257,6 +855,7 @@ export async function inspectNodeLinkPrograms(
         approvalId: id,
         approval: 'framework',
       },
+      mode: 'ephemeral',
       assertCurrent: () => {
         if (getNode(machine) !== node)
           throw new NodeLinkFailure('STALE_SOCKET', 'Inventory target changed.');

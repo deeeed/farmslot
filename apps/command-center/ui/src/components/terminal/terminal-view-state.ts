@@ -63,7 +63,7 @@ export abstract class TerminalViewState extends LitElement {
   @state() _selectMode = false;
   /** Select mode has a non-empty selection to offer a native conversation (renders only on change). */
   @state() _hasSelection = false;
-  @state() _copyToast = false;
+  @state() _copyToast = '';
   @state() _attachments: TerminalAttachment[] = [];
   @state() _dragActive = false;
 
@@ -89,7 +89,9 @@ export abstract class TerminalViewState extends LitElement {
   _tmuxPollTimer?: ReturnType<typeof setInterval>;
   _tmuxListInFlight = false;
   _tmuxListBackoffUntil = 0;
-  _ptyReady = false; // true after first resize settles
+  _ptyReady = false; // true once xterm has the size the PTY draws for
+  _earlyOutput: string[] = [];
+  _attachment?: { identity: TerminalTargetIdentity; cols?: number; rows?: number };
   _paneDirectedInput = false;
   _outputFilter: TerminalOutputFilter = createTerminalOutputFilter(() => this._paneDirectedInput);
   _wheelScrollController?: TerminalWheelScrollController;

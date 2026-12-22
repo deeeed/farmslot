@@ -438,6 +438,10 @@ export const terminalViewStyles = css`
     z-index: 20;
     animation: toast-fade 1.5s ease-out forwards;
   }
+  .copy-toast.notice {
+    color: ${unsafeCSS(colors.statusWarn)};
+    animation-duration: 4s;
+  }
 
   @keyframes toast-fade {
     0%,

@@ -13,11 +13,8 @@ import test from 'node:test';
 import { WebSocket } from 'ws';
 
 import { createGatewayAuthRuntime, initializeGatewayIdentity } from './security/auth.js';
-import {
-  createWebSocketServer,
-  DEFAULT_WS_MAX_PAYLOAD_BYTES,
-  resetServerGlobalsForTests,
-} from './server.js';
+import { DEFAULT_WS_MAX_PAYLOAD_BYTES } from './server/ws-limits.js';
+import { createWebSocketServer, resetServerGlobalsForTests } from './server.js';
 
 test('DEFAULT_WS_MAX_PAYLOAD_BYTES matches the ws library default (100 MiB)', () => {
   assert.equal(DEFAULT_WS_MAX_PAYLOAD_BYTES, 100 * 1024 * 1024);
@@ -112,6 +109,69 @@ test('credential-store refresh failure closes only the initializing websocket', 
     await new Promise<void>((resolve, reject) => {
       httpServer.close((err) => (err ? reject(err) : resolve()));
     });
+    resetServerGlobalsForTests();
+  }
+});
+
+test('a client may send only small frames until it has signed in', async () => {
+  resetServerGlobalsForTests();
+  const env = {
+    FARMSLOT_HOME: mkdtempSync(join(tmpdir(), 'farmslot-ws-pre-auth-')),
+    GATEWAY_HOST: '127.0.0.1',
+  };
+  const authRuntime = createGatewayAuthRuntime(env);
+  initializeGatewayIdentity(authRuntime, { host: '127.0.0.1' });
+  const token = testGatewayIdentity(env.FARMSLOT_HOME);
+  const httpServer = createServer();
+  const wss = createWebSocketServer(httpServer, authRuntime);
+  await new Promise<void>((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
+  const { port } = httpServer.address() as { port: number };
+  const connect = async () => {
+    const client = new WebSocket(`ws://127.0.0.1:${port}`);
+    const closed = new Promise<number>((resolve) => client.once('close', resolve));
+    client.on('error', () => undefined); // The close code is what counts.
+    await new Promise<void>((resolve) => client.once('open', () => resolve()));
+    const call = (method: string, params: unknown) => {
+      client.send(JSON.stringify({ type: 'req', id: method, method, params }));
+      return new Promise<{ ok: boolean }>((resolve) =>
+        client.on('message', (raw) => {
+          const frame = JSON.parse(raw.toString());
+          if (frame.id === method) resolve(frame);
+        }),
+      );
+    };
+    return { client, closed, call };
+  };
+  const padding = (bytes: number) => ({ padding: 'x'.repeat(bytes) });
+
+  try {
+    // A small frame is read and refused for what it asks; a large one is not read at all.
+    for (const [bytes, code] of [
+      [60 * 1024, 1008],
+      [64 * 1024, 1009],
+    ] as const) {
+      const stranger = await connect();
+      stranger.client.send(
+        JSON.stringify({ type: 'req', id: '1', method: 'gateway.ping', params: padding(bytes) }),
+      );
+      assert.equal(await stranger.closed, code);
+    }
+
+    // The same limit counts what a compressed or fragmented message adds up to.
+    const fragments = await connect();
+    fragments.client.send('x'.repeat(40 * 1024), { fin: false });
+    fragments.client.send('x'.repeat(40 * 1024), { fin: true });
+    assert.equal(await fragments.closed, 1009);
+
+    const member = await connect();
+    const signedIn = await member.call('auth.connect', { clientKind: 'ui', token });
+    assert.equal(signedIn.ok, true, JSON.stringify(signedIn));
+    await member.call('gateway.ping', padding(4 * 1024 * 1024));
+    assert.equal(member.client.readyState, WebSocket.OPEN);
+  } finally {
+    for (const client of wss.clients) client.terminate();
+    wss.close();
+    await new Promise<void>((resolve) => httpServer.close(() => resolve()));
     resetServerGlobalsForTests();
   }
 });

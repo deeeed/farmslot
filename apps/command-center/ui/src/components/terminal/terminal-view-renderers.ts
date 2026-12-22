@@ -268,7 +268,7 @@ export interface TerminalChromeContext {
   nativeContent?: unknown;
   reconnecting: boolean;
   recoveryMessage: string;
-  copyToast: boolean;
+  copyToast: string;
   exited: boolean;
   inputText: string;
   setInputText: (value: string) => void;
@@ -338,7 +338,12 @@ export function renderTerminalChrome(ctx: TerminalChromeContext) {
           : '';
       })()}
       <div class="terminal-container"></div>
-      ${ctx.copyToast ? html`<div class="copy-toast">Copied</div>` : ''} ${ctx.dropOverlay}
+      ${ctx.copyToast
+        ? html`<div class="copy-toast ${ctx.copyToast === 'Copied' ? '' : 'notice'}">
+            ${ctx.copyToast}
+          </div>`
+        : ''}
+      ${ctx.dropOverlay}
     </div>
     ${ctx.attachmentTray}
     ${ctx.exited

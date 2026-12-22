@@ -333,17 +333,23 @@ async function handshake(socket: WebSocket): Promise<void> {
           MACHINE_NAME,
           { principalId: principal.id, generation: principal.generation },
           () => ws === socket && socket.readyState === WebSocket.OPEN && !disposed,
-          (frame) => {
+          (frame, encoded = JSON.stringify(frame)) => {
             if (
               ws !== socket ||
               socket.readyState !== WebSocket.OPEN ||
               socket.bufferedAmount > NODE_LINK_LIMITS.queuedBytes
             )
               return false;
-            const encoded = JSON.stringify(frame);
             if (Buffer.byteLength(encoded) > NODE_LINK_LIMITS.frameBytes) return false;
             socket.send(encoded);
             return true;
+          },
+          // A ping waits behind everything queued, so its callback means the queue was written.
+          (retry) => {
+            if (socket.readyState !== WebSocket.OPEN) return; // The close retires this link.
+            socket.ping(undefined, undefined, (error) => {
+              if (!error) retry();
+            });
           },
         ),
       );

@@ -6,10 +6,9 @@ import {
   isNodeLinkCommand,
   NODE_LINK_LIMITS,
   type NodeLinkCommand,
-  type NodeLinkCursor,
   NodeLinkFailure,
+  type NodeLinkGrant,
   type NodeLinkPrincipal,
-  type NodeLinkPriority,
   type NodeLinkProcessUpdate,
   type NodeLinkReceipt,
 } from '@farmslot/protocol';
@@ -17,14 +16,22 @@ import {
 import { NodeLinkExecutor } from './executor.js';
 import {
   NODE_LINK_CAPABILITIES,
+  parseNodeLinkCommandRequest,
   parseNodeLinkCursor,
-  parseNodeLinkOperation,
   parseNodeLinkTerminalSize,
   parseNodeLinkTerminalWrite,
 } from './operations.js';
+import type { ProcessStream, ProcessUpdate } from './process-stream.js';
 import { NodeLinkQueue } from './queue.js';
 import { NodeLinkReplay } from './replay.js';
 import { parseNodeLinkSettle, settleNodeLinkResource } from './resource-settle.js';
+import { NodeLinkStreamWindow } from './stream-window.js';
+
+/** Every character escaped is still well inside a peer's 256 KiB stream window. */
+const MAX_FRAME_CHARACTERS = 32 * 1024;
+
+/** What `{"kind":"frame","frame":...}` adds: the gateway counts the whole payload. */
+const FRAME_PAYLOAD_OVERHEAD = 25;
 
 const CONTROL_METHODS = new Set([
   'node.link.terminal.resize',
@@ -32,35 +39,11 @@ const CONTROL_METHODS = new Set([
   'node.link.resource.settle',
 ]);
 
-interface ProcessUpdate {
-  kind: 'started' | 'output' | 'snapshot';
-  stream?: 'stdout' | 'stderr';
-  text: string;
-  omittedCharacters?: number;
-  commandId: string;
-  state?: NodeLinkReceipt['state'];
-}
 interface PendingCommand {
   command: NodeLinkCommand;
   cancelled: boolean;
   started: boolean;
   result: Promise<NodeLinkReceipt>;
-}
-
-interface ProcessStream {
-  command: NodeLinkCommand;
-  journal: NodeLinkReplay<ProcessUpdate>;
-  sent: NodeLinkCursor;
-  acknowledged: number;
-  credit: Map<number, number>;
-  tail: string;
-  omitted: number;
-  outputQueue: Promise<void>;
-  state?: NodeLinkReceipt['state'];
-  settledAt?: number;
-  grantRevision?: number;
-  grantReleased?: boolean;
-  waiters: Array<{ offset: number; resolve(): void; reject(error: unknown): void }>;
 }
 
 /** Connection-scoped adapter inside the existing daemon, not another service or socket. */
@@ -70,7 +53,9 @@ export class NodeLinkAgent {
   private readonly queue = new NodeLinkQueue();
   private readonly streams = new Map<string, ProcessStream>();
   private readonly pending = new Map<string, PendingCommand>();
-  private flush?: ReturnType<typeof setTimeout>;
+  /** Stream bytes the gateway accepts for a running command, when it said so. */
+  private readonly streamWindows = new Map<string, number>();
+  private flushing = false;
   private retired = false;
   private recovery?: Promise<void>;
 
@@ -79,7 +64,11 @@ export class NodeLinkAgent {
     nodeId: string,
     principal: NodeLinkPrincipal,
     current: () => boolean,
-    private readonly publish: (event: EventFrame) => boolean,
+    /** `encoded` is the event as JSON, when the caller already has it. False: try again later. */
+    private readonly publish: (event: EventFrame, encoded?: string) => boolean,
+    /** Calls back once a refused event may fit the socket's queue. */
+    private readonly whenWritable: (retry: () => void) => void = (retry) =>
+      void setTimeout(retry, 20).unref(),
   ) {
     this.executor = new NodeLinkExecutor(
       root,
@@ -134,30 +123,11 @@ export class NodeLinkAgent {
     )
       throw new NodeLinkFailure('INVALID_PARAMS', 'Invalid node link command.');
     if (method === 'node.link.command') {
-      let rawCommand: unknown = value;
-      let requestedPriority: NodeLinkPriority | undefined;
-      if (
-        value &&
-        typeof value === 'object' &&
-        !Array.isArray(value) &&
-        'command' in value &&
-        'priority' in value &&
-        Object.keys(value).every((key) => key === 'command' || key === 'priority')
-      ) {
-        const envelope = value as { command: unknown; priority: unknown };
-        if (
-          envelope.priority !== 'control' &&
-          envelope.priority !== 'interactive' &&
-          envelope.priority !== 'bulk'
-        )
-          throw new NodeLinkFailure('INVALID_PARAMS', 'Invalid command priority.');
-        rawCommand = envelope.command;
-        requestedPriority = envelope.priority;
-      }
-      if (!isNodeLinkCommand(rawCommand))
-        throw new NodeLinkFailure('INVALID_PARAMS', 'Invalid node link command.');
-      this.pruneStreams(false);
-      const command = parseNodeLinkOperation(rawCommand);
+      const request = parseNodeLinkCommandRequest(value);
+      const { command, grant } = request;
+      this.pruneStreams(grant !== undefined);
+      if (grant && !this.pending.has(command.commandId)) this.bindInline(grant);
+      const store = grant ? this.executor.ephemeral : this.executor.commands;
       try {
         this.executor.authorize(command);
       } catch (error) {
@@ -195,7 +165,7 @@ export class NodeLinkAgent {
       }
       const bytes = Buffer.byteLength(JSON.stringify(command));
       const priority =
-        requestedPriority ?? (command.operation.startsWith('file.write') ? 'bulk' : 'interactive');
+        request.priority ?? (command.operation.startsWith('file.write') ? 'bulk' : 'interactive');
       const pending: PendingCommand = {
         command,
         cancelled: false,
@@ -208,17 +178,18 @@ export class NodeLinkAgent {
             () => {
               pending.started = true;
               return pending.cancelled
-                ? this.executor.commands.cancelBeforeAdmission(command)
-                : this.executor.commands.execute(command);
+                ? store.cancelBeforeAdmission(command)
+                : store.execute(command);
             },
             {
               key: command.commandId,
-              result: () => this.executor.commands.cancelBeforeAdmission(command),
+              result: () => store.cancelBeforeAdmission(command),
             },
           ),
         ),
       };
       this.pending.set(command.commandId, pending);
+      if (request.streamWindow) this.streamWindows.set(command.commandId, request.streamWindow);
       let receipt: NodeLinkReceipt;
       try {
         receipt = await pending.result;
@@ -227,6 +198,9 @@ export class NodeLinkAgent {
           this.executor.release(command, boundGrantRevision);
         throw error;
       } finally {
+        this.streamWindows.delete(command.commandId);
+        // An inline grant authorizes its one command; no release request follows for it.
+        if (grant) this.executor.release(command, boundGrantRevision);
         if (this.pending.get(command.commandId) === pending) this.pending.delete(command.commandId);
       }
 
@@ -245,7 +219,7 @@ export class NodeLinkAgent {
     if (method === 'node.link.release' && isNodeLinkCommand(value)) {
       let receipt: NodeLinkReceipt;
       try {
-        receipt = await this.executor.commands.receipt(value);
+        receipt = await this.executor.receipts(value.commandId).receipt(value);
       } catch (error) {
         if (!(error instanceof NodeLinkFailure && error.code === 'RECEIPT_UNKNOWN')) throw error;
         this.executor.release(value);
@@ -257,11 +231,12 @@ export class NodeLinkAgent {
       )
         throw new NodeLinkFailure('OUTCOME_UNKNOWN', 'Cannot release an unsettled command.');
       this.streams.delete(value.commandId);
+      this.executor.ephemeral.release(value.commandId);
       this.executor.release(value);
       return { released: true };
     }
     if (method === 'node.link.receipt' && isNodeLinkCommand(value))
-      return this.executor.commands.receipt(value);
+      return this.executor.receipts(value.commandId).receipt(value);
     if (method === 'node.link.cancel' && isNodeLinkCommand(value)) {
       this.executor.authorizeCloseout(value);
       const pending = this.pending.get(value.commandId);
@@ -269,10 +244,11 @@ export class NodeLinkAgent {
         if (!isDeepStrictEqual(pending.command, value))
           throw new NodeLinkFailure('IDEMPOTENCY_CONFLICT', 'Cancellation arguments changed.');
         pending.cancelled = true;
-        if (await this.queue.cancel(value.commandId)) return this.executor.commands.receipt(value);
+        if (await this.queue.cancel(value.commandId))
+          return this.executor.receipts(value.commandId).receipt(value);
         if (!pending.started) return pending.result;
       }
-      return this.executor.commands.cancel(value);
+      return this.executor.receipts(value.commandId).cancel(value);
     }
     if (method === 'node.link.resume' || method === 'node.link.ack') {
       if (
@@ -289,9 +265,7 @@ export class NodeLinkAgent {
       if (value.command.operation !== 'process.run' && value.command.operation !== 'task.runtime')
         throw new NodeLinkFailure('UNSUPPORTED_OPERATION', 'Command has no process stream.');
       const cursor = parseNodeLinkCursor(value.cursor);
-      const receipt = await this.executor.commands.receipt(value.command);
-      const source = this.source(value.command);
-      source.state = receipt.state;
+      const source = await this.authorizedSource(value.command, method === 'node.link.ack');
       if (method === 'node.link.resume') return source.journal.resume(cursor);
       if (
         cursor.streamId !== source.sent.streamId ||
@@ -304,8 +278,7 @@ export class NodeLinkAgent {
           'Acknowledgment is not in the sent contiguous stream.',
         );
       source.acknowledged = cursor.offset;
-      for (const offset of source.credit.keys())
-        if (offset <= cursor.offset) source.credit.delete(offset);
+      source.window.acknowledged(cursor.offset);
       this.drain(source);
       return { acknowledged: source.acknowledged };
     }
@@ -318,10 +291,18 @@ export class NodeLinkAgent {
     for (const source of this.streams.values())
       for (const waiter of source.waiters.splice(0))
         waiter.reject(new NodeLinkFailure('STALE_SOCKET', 'Output source retired.'));
-    const closeout = this.executor.retire();
-    if (this.flush) clearTimeout(this.flush);
-    await closeout;
+    await this.executor.retire();
     this.streams.clear();
+  }
+
+  /** Capacity is a refusal before admission: the gateway retries on the durable path. */
+  private bindInline(grant: NodeLinkGrant): void {
+    try {
+      this.executor.bind(grant);
+    } catch (error) {
+      if (!(error instanceof NodeLinkFailure)) throw error;
+      throw new NodeLinkFailure(error.code, error.message, { admitted: false });
+    }
   }
 
   private pruneStreams(reclaimGrants: boolean): void {
@@ -341,6 +322,22 @@ export class NodeLinkAgent {
         this.streams.delete(id);
       }
     }
+  }
+
+  /** An acknowledgment comes with nearly every frame, so the open stream itself vouches for it. */
+  private async authorizedSource(
+    command: NodeLinkCommand,
+    acknowledges: boolean,
+  ): Promise<ProcessStream> {
+    const open = this.streams.get(command.commandId);
+    if (acknowledges && open && isDeepStrictEqual(open.command, command)) {
+      this.executor.authorizeCloseout(command);
+      return open;
+    }
+    const receipt = await this.executor.receipts(command.commandId).receipt(command);
+    const source = this.source(command);
+    source.state = receipt.state;
+    return source;
   }
 
   private source(command: NodeLinkCommand): ProcessStream {
@@ -369,7 +366,7 @@ export class NodeLinkAgent {
       journal,
       sent: journal.cursor,
       acknowledged: 0,
-      credit: new Map(),
+      window: new NodeLinkStreamWindow(this.streamWindows.get(command.commandId)),
       tail: '',
       omitted: 0,
       outputQueue: Promise.resolve(),
@@ -406,7 +403,7 @@ export class NodeLinkAgent {
     }
     const { stream, text: data } = update;
     for (let offset = 0; offset < data.length; ) {
-      let end = Math.min(data.length, offset + 8000);
+      let end = Math.min(data.length, offset + MAX_FRAME_CHARACTERS);
       if (end < data.length && /[\uD800-\uDBFF]/.test(data[end - 1])) end--;
       const text = data.slice(offset, end);
       const combined = source.tail + text;
@@ -452,34 +449,28 @@ export class NodeLinkAgent {
 
   private drain(source: ProcessStream): void {
     if (this.retired) return;
-    const next = source.journal.resume(source.sent);
-    if (next.kind === 'reset') {
+    const next = source.journal.after(source.sent);
+    if (!Array.isArray(next)) {
       const payload = { commandId: source.command.commandId, ...next };
       const bytes = Buffer.byteLength(JSON.stringify(payload));
       if (this.publish({ type: 'event', event: 'node.link.stream', payload })) {
         source.sent = next.cursor;
         this.delivered(source);
-        source.credit.clear();
-        source.credit.set(next.cursor.offset, bytes);
+        source.window.reset();
+        source.window.sent(next.cursor.offset, bytes);
       } else this.schedule();
       return;
     }
-    for (const frame of next.frames) {
+    for (const { frame, json, bytes: frameBytes } of next) {
+      const bytes = frameBytes + FRAME_PAYLOAD_OVERHEAD;
+      if (!source.window.admits(bytes)) return;
       const payload = { kind: 'frame', frame };
-      const bytes = Buffer.byteLength(JSON.stringify(payload));
-      const outstanding = [...source.credit.values()].reduce((sum, size) => sum + size, 0);
-      if (outstanding + bytes > NODE_LINK_LIMITS.streamBytes) return;
-      if (
-        !this.publish({
-          type: 'event',
-          event: 'node.link.stream',
-          payload,
-        })
-      ) {
+      const encoded = `{"type":"event","event":"node.link.stream","payload":{"kind":"frame","frame":${json}}}`;
+      if (!this.publish({ type: 'event', event: 'node.link.stream', payload }, encoded)) {
         this.schedule();
         return;
       }
-      source.credit.set(frame.offset, bytes);
+      source.window.sent(frame.offset, bytes);
       source.sent = {
         streamId: frame.streamId,
         incarnation: frame.incarnation,
@@ -490,11 +481,11 @@ export class NodeLinkAgent {
   }
 
   private schedule(): void {
-    if (this.flush || this.retired) return;
-    this.flush = setTimeout(() => {
-      this.flush = undefined;
+    if (this.flushing || this.retired) return;
+    this.flushing = true;
+    this.whenWritable(() => {
+      this.flushing = false;
       for (const source of this.streams.values()) this.drain(source);
-    }, 20);
-    this.flush.unref();
+    });
   }
 }

@@ -1072,7 +1072,7 @@ test('pruned gateway intents cannot renew an expired command key and repeat its 
     await rm(root, { recursive: true, force: true });
   });
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
-  const { createNodeLinkCommandId, inspectNodeLinkPrograms } = await import('./node-link.js');
+  const { createNodeLinkCommandId } = await import('./node-link.js');
   const { createHash } = await import('node:crypto');
   const commandId = createNodeLinkCommandId(1000);
   const request = {
@@ -1094,7 +1094,11 @@ test('pruned gateway intents cannot renew an expired command key and repeat its 
   };
   await invokeNodeLink(request, invocation);
   t.mock.timers.tick(10 * 60_000);
-  await inspectNodeLinkPrograms(machine, ['node']);
+  // Admitting another durable command prunes expired intents.
+  await invokeNodeLink(
+    { ...request, input: { ...request.input, relPath: 'other' } },
+    { ...invocation, commandId: createNodeLinkCommandId(1000) },
+  );
   const intent = path.join(
     root,
     'node-link-intents',
@@ -2257,11 +2261,17 @@ test('node-link RPC normalizes wire refusals into NodeLinkFailure and distinguis
 
   // 4. Pre-dispatch node.link.status refusal stamps details.admitted = false when the
   // intent was never sent, whereas an already-sent intent polling status does not.
-  const statusMock = t.mock.method(agent, 'handle', async (method: string, value: unknown) => {
+  // The answer is kept per connection, so this needs one that has not registered yet.
+  const freshMachine = 'node-link-unregistered-machine';
+  const freshRoot = path.join(root, 'fresh');
+  await mkdir(freshRoot);
+  const fresh = await linkedNode(t, freshRoot, freshMachine);
+  const freshHandle = fresh.agent.handle.bind(fresh.agent);
+  t.mock.method(fresh.agent, 'handle', async (method: string, value: unknown) => {
     if (method === 'node.link.status') {
       throw new NodeLinkFailure('CAPACITY', 'Node status overloaded.');
     }
-    return originalHandle(method, value);
+    return freshHandle(method, value);
   });
   await assert.rejects(
     invokeNodeLink(
@@ -2271,11 +2281,11 @@ test('node-link RPC normalizes wire refusals into NodeLinkFailure and distinguis
       },
       {
         commandId: createNodeLinkCommandId(),
-        target: { nodeId: machine, resourceId: 'workspace' },
+        target: { nodeId: freshMachine, resourceId: 'workspace' },
         root,
         authority: {
           requester: { principalId: 'operator', generation: 1 },
-          executor: principal,
+          executor: fresh.principal,
           grantId: 'status-refusal',
           approvalId: 'status-refusal',
           approval: 'framework',
@@ -2291,16 +2301,16 @@ test('node-link RPC normalizes wire refusals into NodeLinkFailure and distinguis
   const { createHash } = await import('node:crypto');
   const sentExpiresAt = Date.now() + 60_000;
   const sentCommandId = `nl1:${sentExpiresAt}:already-sent`;
-  const sentDir = path.join(root, 'node-link-intents', machine);
+  const sentDir = path.join(root, 'node-link-intents', freshMachine);
   await mkdir(sentDir, { recursive: true });
   const sentAuthority = {
     requester: { principalId: 'operator', generation: 1 },
-    executor: principal,
+    executor: fresh.principal,
     grantId: 'already-sent',
     approvalId: 'already-sent',
     approval: 'framework' as const,
   };
-  const sentTarget = { nodeId: machine, resourceId: 'workspace' };
+  const sentTarget = { nodeId: freshMachine, resourceId: 'workspace' };
   const sentInput = { root, relPath: 'already-sent.txt', content: 'yes', expectedHash: null };
   await writeFile(
     path.join(sentDir, `${createHash('sha256').update(sentCommandId).digest('hex')}.json`),
@@ -2339,7 +2349,6 @@ test('node-link RPC normalizes wire refusals into NodeLinkFailure and distinguis
   );
 
   // 5. Gateway-side pre-dispatch expiration also marks admitted: false.
-  statusMock.mock.restore();
   const expiredCommandId = `nl1:${Date.now() - 10_000}:pre-expired`;
   await assert.rejects(
     invokeNodeLink(
@@ -3624,4 +3633,72 @@ test('node-link process.run returns maxBuffer overflow cleanly and coalesces cum
     ackCount < expectedMinFrames,
     `expected coalesced cumulative ACKs (${ackCount}) to be fewer than stream frames (${expectedMinFrames})`,
   );
+});
+
+test('an ephemeral probe is one request without durable state, and only for exact reads', async (t) => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'node-link-ephemeral-')));
+  const previousHome = process.env.FARMSLOT_HOME;
+  process.env.FARMSLOT_HOME = root;
+  const machine = 'node-link-ephemeral';
+  const { principal, calls } = await linkedNode(t, root, machine);
+  t.after(async () => {
+    if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previousHome;
+    await rm(root, { recursive: true, force: true });
+  });
+  const { createNodeLinkCommandId, inspectNodeLinkPrograms } = await import('./node-link.js');
+  const { getNode } = await import('./machine-registry.js');
+  const tmux = path.join(root, 'bin', 'tmux');
+  await mkdir(path.dirname(tmux));
+  await writeFile(tmux, '#!/bin/sh\necho "$@"\n', { mode: 0o755 });
+  const run = (args: string[]) =>
+    invokeNodeLink(
+      {
+        operation: 'process.run',
+        input: { argv: [tmux, ...args], cwd: root, timeoutMs: 5000, maxOutputBytes: 1024 },
+      },
+      {
+        commandId: createNodeLinkCommandId(),
+        target: { nodeId: machine, resourceId: 'terminal' },
+        mode: 'ephemeral',
+        authority: {
+          requester: { principalId: 'operator', generation: 1 },
+          executor: principal,
+          grantId: 'probe',
+          approvalId: 'probe',
+          approval: 'framework',
+        },
+        assertCurrent: () => undefined,
+      },
+    );
+  const stored = async (directory: string) =>
+    (await readdir(path.join(root, directory), { recursive: true }).catch(() => [])).filter(
+      (entry) => /[a-f0-9]{64}\.json$/.test(entry),
+    ).length;
+  const methods = () => calls.splice(0).map(({ method }) => method);
+
+  await inspectNodeLinkPrograms(machine, ['node']);
+  assert.deepEqual(methods(), ['node.link.status', 'node.link.command']);
+  const probe = await run(['has-session', '-t', '=slot']);
+  assert.deepEqual(probe.result, { exitCode: 0, stdout: 'has-session -t =slot\n', stderr: '' });
+  assert.ok(!methods().some((method) => method.endsWith('.authorize')));
+  assert.equal(await stored('node-link-intents'), 0);
+  assert.equal(await stored('receipts'), 0);
+
+  // The same option on a mutation changes nothing: both sides keep their durable record.
+  await run(['kill-session', '-t', '=slot']);
+  assert.ok(methods().includes('node.link.authorize'));
+  assert.equal(await stored('node-link-intents'), 1);
+  assert.equal(await stored('receipts'), 1);
+
+  // A node that does not advertise the capability keeps getting the requests it knows.
+  const node = getNode(machine);
+  assert(node?.nodeLink);
+  delete node.nodeLink.ephemeral;
+  delete node.nodeLink.streamWindow;
+  await run(['has-session', '-t', '=slot']);
+  const command = calls.find(({ method }) => method === 'node.link.command')?.params;
+  assert(command && typeof command === 'object' && 'commandId' in command, 'a bare command');
+  assert.ok(methods().includes('node.link.authorize'));
+  assert.equal(await stored('receipts'), 2);
 });

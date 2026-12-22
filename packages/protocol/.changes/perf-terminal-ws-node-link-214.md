@@ -1,0 +1,1 @@
+- Nodes can advertise `ephemeral` and `streamWindow` in their node-link capabilities. A gateway then sends reads and terminal attachments as one request with an inline grant, and lets a stream have up to 1 MiB unacknowledged. Older peers keep the exchange they know.

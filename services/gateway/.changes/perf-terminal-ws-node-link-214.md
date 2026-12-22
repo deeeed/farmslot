@@ -1,0 +1,4 @@
+- Opening a terminal on a node needs fewer round trips and far fewer disk syncs: one tmux session probe, a tmux path remembered per connection, and no durable record for reads.
+- A terminal viewer that falls behind stays connected. It skips the output it missed and gets the current screen repainted, instead of being closed with code 1013.
+- A client may send at most 64 KiB per WebSocket message until it has signed in.
+- WebSocket messages over 1 KiB are compressed for clients on other machines.

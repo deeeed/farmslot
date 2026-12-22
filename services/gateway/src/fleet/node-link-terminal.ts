@@ -10,7 +10,8 @@ import { tmuxVerifiedWorkerAttachArgs } from '../core/tmux.js';
 import { currentSessionOriginator } from '../security/work-originator.js';
 
 import { getNode } from './machine-registry.js';
-import { createNodeLinkCommandId, inspectNodeLinkPrograms, invokeNodeLink } from './node-link.js';
+import { createNodeLinkCommandId, invokeNodeLink } from './node-link.js';
+import { forgetNodeLinkTmux, nodeLinkTmuxBinary } from './node-link-tmux.js';
 import { NodeTransportUnavailableError, sendNodeRequest } from './node-rpc.js';
 
 export interface LinkedPtyOptions {
@@ -148,10 +149,7 @@ export async function openLinkedPty(options: LinkedPtyOptions): Promise<LinkedPt
       'UNSUPPORTED_OPERATION',
       'Node must support numbered terminal input.',
     );
-  const binary =
-    options.tmuxBinary ?? (await inspectNodeLinkPrograms(options.nodeId, ['tmux'])).paths.tmux;
-  if (!binary)
-    throw new NodeLinkFailure('UNSUPPORTED_OPERATION', 'Tmux is unavailable on this node.');
+  const binary = options.tmuxBinary ?? (await nodeLinkTmuxBinary(options.nodeId));
   const argv = buildLinkedTmuxArgv(binary, options);
   const principal = currentSessionOriginator();
   const id = createNodeLinkCommandId(24 * 60 * 60_000);
@@ -196,6 +194,7 @@ export async function openLinkedPty(options: LinkedPtyOptions): Promise<LinkedPt
       },
       timeoutMs: 24 * 60 * 60 * 1000,
       signal: controller.signal,
+      mode: 'ephemeral',
       assertCurrent,
       onStarted: (value) => {
         command = value;
@@ -245,6 +244,7 @@ export async function openLinkedPty(options: LinkedPtyOptions): Promise<LinkedPt
     await ready;
   } catch (error) {
     controller.abort();
+    forgetNodeLinkTmux(options.nodeId);
     throw error;
   } finally {
     clearTimeout(timer);

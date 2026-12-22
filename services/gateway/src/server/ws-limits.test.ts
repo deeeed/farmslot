@@ -1,0 +1,59 @@
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import test from 'node:test';
+
+import { WebSocket, WebSocketServer } from 'ws';
+
+import { liftPreAuthPayloadLimit, webSocketLimits } from './ws-limits.js';
+
+test('only clients on another machine get compression, and it cannot hide a large frame', async (t) => {
+  const httpServer = createServer();
+  let from = '';
+  httpServer.on('connection', (socket) => {
+    if (from) Object.defineProperty(socket, 'remoteAddress', { value: from });
+  });
+  const wss = new WebSocketServer({
+    server: httpServer,
+    ...webSocketLimits(httpServer, 1024 ** 2),
+  });
+  await new Promise<void>((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    for (const client of wss.clients) client.terminate();
+    wss.close();
+    await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+  });
+  const address = httpServer.address();
+  assert(address && typeof address === 'object');
+  const connect = async (remoteAddress: string) => {
+    from = remoteAddress;
+    const accepted = new Promise<WebSocket>((resolve) => wss.once('connection', resolve));
+    const client = new WebSocket(`ws://127.0.0.1:${address.port}`);
+    const closed = new Promise<number>((resolve) => client.once('close', resolve));
+    const server = await accepted;
+    server.on('error', () => undefined); // An oversized frame; the close code is what counts.
+    if (client.readyState !== WebSocket.OPEN)
+      await new Promise<void>((resolve) => client.once('open', () => resolve()));
+    return { client, server, closed };
+  };
+  const text = 'x'.repeat(100 * 1024);
+
+  assert.equal((await connect('')).client.extensions, '');
+
+  const stranger = await connect('192.0.2.1');
+  assert.match(stranger.client.extensions, /permessage-deflate/);
+  stranger.client.send(text);
+  assert.equal(await stranger.closed, 1009, 'the limit applies to the inflated size');
+
+  const member = await connect('192.0.2.1');
+  liftPreAuthPayloadLimit({ ws: member.server, authenticated: true, maxPayload: 1024 ** 2 });
+  const received = new Promise<string>((resolve) =>
+    member.server.once('message', (raw) => resolve(raw.toString())),
+  );
+  member.client.send(text);
+  assert.equal(await received, text);
+  const echoed = new Promise<string>((resolve) =>
+    member.client.once('message', (raw) => resolve(raw.toString())),
+  );
+  member.server.send(text);
+  assert.equal(await echoed, text);
+});

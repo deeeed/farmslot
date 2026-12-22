@@ -1,24 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { WebSocket } from 'ws';
-
-import { type EventEmitter, eventFrameText } from '../server/event-frame.js';
+import { type EventEmitter, eventFrameText, SerializedPayload } from '../server/event-frame.js';
 
 import {
   TERMINAL_BUFFER_LIMIT,
-  TERMINAL_RESYNC_CLOSE,
+  TERMINAL_RESYNC_MARK,
   terminalDataPayload,
   withTerminalBackpressure,
 } from './terminal-frame.js';
-
-function socket(bufferedAmount: number): WebSocket {
-  // ws exposes its accepted-server constructor at runtime but omits it from ClientOptions.
-  const ws: WebSocket = Reflect.construct(WebSocket, [null, undefined, {}]);
-  Object.defineProperty(ws, 'readyState', { value: WebSocket.OPEN });
-  Object.defineProperty(ws, 'bufferedAmount', { value: bufferedAmount });
-  return ws;
-}
 
 test('terminal data frames match per-viewer serialization and escape each chunk once', (t) => {
   const chunk = 'line "1"\r\n\u001b[32mgreen\u001b[0m\t\\ done';
@@ -52,35 +42,51 @@ test('terminal data frames match per-viewer serialization and escape each chunk 
   );
 });
 
-test('a terminal viewer with too much output unsent is closed for a resync instead of losing output', (t) => {
-  const emitted: string[] = [];
-  const delivered: Array<() => void> = [];
-  const emit: EventEmitter = (event, _payload, sent) => {
-    emitted.push(event);
-    if (sent) delivered.push(sent);
+/** One viewer's emitter, with the socket's sending under the test's control. */
+function viewer(repaint: () => boolean) {
+  const sent: Array<{ event: string; payload: { data?: string; slotId?: string } }> = [];
+  const queued: Array<() => void> = [];
+  const emit: EventEmitter = (event, payload, done) => {
+    sent.push({
+      event,
+      payload: payload instanceof SerializedPayload ? JSON.parse(payload.json) : payload,
+    });
+    if (done) queued.push(done);
   };
-  const ws = socket(0);
-  const close = t.mock.method(ws, 'close', () => undefined);
-  const guarded = withTerminalBackpressure(ws, emit);
-  const output = { data: 'x'.repeat(TERMINAL_BUFFER_LIMIT) };
-  guarded('terminal.data', output);
-  delivered.pop()?.();
-  guarded('terminal.data', output);
-  assert.equal(close.mock.callCount(), 0, 'delivered output frees its share');
-  guarded('terminal.data', { data: 'lost?' });
-  assert.deepEqual(emitted, ['terminal.data', 'terminal.data'], 'nothing queues past the limit');
-  assert.deepEqual(close.mock.calls[0]?.arguments, [
-    TERMINAL_RESYNC_CLOSE.code,
-    TERMINAL_RESYNC_CLOSE.reason,
-  ]);
-  guarded('terminal.mode', {});
-  assert.equal(emitted.at(-1), 'terminal.mode', 'only output is held back');
+  return { sent, queued, output: withTerminalBackpressure(emit, repaint) };
+}
+
+test('a terminal viewer that falls behind skips to a repaint once it has caught up', () => {
+  let repaints = 0;
+  const { sent, queued, output } = viewer(() => {
+    repaints++;
+    return true;
+  });
+  const part = 'x'.repeat(TERMINAL_BUFFER_LIMIT * 0.4);
+  for (const data of [part, part, part]) output('terminal.data', { slotId: 's', data });
+  output('terminal.data', { slotId: 's', data: 'skipped' });
+  output('terminal.mode', {});
+  assert.equal(sent.at(-1)?.event, 'terminal.mode', 'only output is held back');
+  queued.shift()?.();
+  output('terminal.data', { slotId: 's', data: 'skipped too' });
+  queued.shift()?.();
+  assert.equal(repaints, 0, 'two fifths of the limit are still unsent');
+  queued.shift()?.();
+  assert.equal(repaints, 1);
+  assert.deepEqual(sent.at(-1)?.payload, { slotId: 's', data: TERMINAL_RESYNC_MARK });
+  output('terminal.data', { slotId: 's', data: 'the repaint' });
+  assert.equal(sent.at(-1)?.payload.data, 'the repaint');
+  assert.ok(!sent.some(({ payload }) => payload.data?.startsWith('skipped')));
 });
 
-test('other replies queued on the socket do not close a terminal', (t) => {
-  const emitted: string[] = [];
-  const busy = socket(TERMINAL_BUFFER_LIMIT * 4);
-  t.mock.method(busy, 'close', () => assert.fail('the terminal itself has nothing unsent'));
-  withTerminalBackpressure(busy, (event) => emitted.push(event))('terminal.data', { data: 'ok' });
-  assert.deepEqual(emitted, ['terminal.data']);
+test('a polled terminal that falls behind gets the last whole screen', () => {
+  const { sent, queued, output } = viewer(() => false);
+  output('terminal.data', { data: 'x'.repeat(TERMINAL_BUFFER_LIMIT) });
+  output('terminal.data', { data: 'screen 1' });
+  output('terminal.data', { data: 'screen 2' });
+  queued.shift()?.();
+  assert.deepEqual(
+    sent.slice(1).map(({ payload }) => payload.data),
+    [TERMINAL_RESYNC_MARK, 'screen 2'],
+  );
 });

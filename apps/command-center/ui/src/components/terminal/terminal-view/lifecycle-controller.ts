@@ -15,12 +15,26 @@ import { enterTerminalPostmortem, subscribeTerminal } from './subscribe-controll
 import { refreshTmuxList } from './tmux-controller.js';
 import { TARGET_CHANGE_DEBOUNCE_MS, type TerminalViewHost } from './types.js';
 
+function isAttachedToTarget(host: TerminalViewHost): boolean {
+  const attached = host._attachment?.identity;
+  return (
+    !host._postmortem &&
+    attached !== undefined &&
+    attached.slotId === host.slotId &&
+    attached.runId === host.runId &&
+    attached.role === host.role &&
+    attached.contextId === host.contextId &&
+    attached.workerRefJson === host.workerRefJson
+  );
+}
+
 export function applyTargetChange(
   host: TerminalViewHost,
   priorTarget: ReturnType<typeof terminalPriorTargetIdentity>,
   priorPostmortem: boolean,
 ): void {
-  if (!host._terminal) return;
+  // The first render reports every property as changed, after it attached to this target.
+  if (!host._terminal || isAttachedToTarget(host)) return;
   host._log(
     'updated → target changed',
     `target=${host._targetLabel()} run=${host.runId || '-'} role=${host.role || '-'} context=${host.contextId || '-'}`,

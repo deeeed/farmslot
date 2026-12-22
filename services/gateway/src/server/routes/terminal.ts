@@ -69,12 +69,17 @@ import {
 import type { DomainRouteContext, DomainRouteTable } from './types.js';
 
 /** Repaints for viewers that joined a running PTY (see createTerminalRedraws). */
-const terminalRedraws = createTerminalRedraws<ClientState>((key) => {
+const terminalRedraws = createTerminalRedraws<ClientState>(repaintPty);
+
+/** False when `key` has no PTY to repaint. */
+function repaintPty(key: string): boolean {
+  if (!hasPty(key)) return false;
   redrawPty(key).catch((error: unknown) => {
     // The live stream continues; this viewer's screen fills in with the next output.
-    console.warn(`[terminal] redraw for a joining viewer failed key=${key}: ${String(error)}`);
+    console.warn(`[terminal] redraw failed key=${key}: ${String(error)}`);
   });
-});
+  return true;
+}
 
 /** Drop pending repaints when a terminal ends or the client disconnects. */
 export function forgetTerminalRedraws(state: ClientState, key?: string): void {
@@ -105,7 +110,10 @@ async function handleTerminalSubscribe(p: unknown, ctx: DomainRouteContext): Pro
     ptyHandler,
     identity,
     joined,
-  } = await terminalSubscribe(sub, withTerminalBackpressure(state.ws, emit));
+  } = await terminalSubscribe(
+    sub,
+    withTerminalBackpressure(emit, () => repaintPty(key)),
+  );
   if (state.terminalSubscribeSeq.get(registration) !== mySeq || !isActiveClient(state)) {
     if (ptyHandler) unsubscribePty(subscribedKey, ptyHandler);
     unsubscribeTerminalPoll(subscribedKey, handler);
@@ -156,7 +164,10 @@ async function handleTerminalWorkerSubscribe(
     ptyHandler,
     joined,
     inputDelivery,
-  } = await terminalWorkerSubscribe(sub, withTerminalBackpressure(state.ws, emit));
+  } = await terminalWorkerSubscribe(
+    sub,
+    withTerminalBackpressure(emit, () => repaintPty(key)),
+  );
   if (!hasPty(ptyKey, ptyHandler)) throw new Error('Worker terminal closed during attachment');
   const subscribed = adoptWorkerTerminalSubscription(
     state,

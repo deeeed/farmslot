@@ -72,7 +72,7 @@ export interface TerminalViewHost {
   _renameValue: string;
   _selectMode: boolean;
   _hasSelection: boolean;
-  _copyToast: boolean;
+  _copyToast: string;
   _attachments: TerminalAttachment[];
   _dragActive: boolean;
 
@@ -99,6 +99,9 @@ export interface TerminalViewHost {
   _tmuxListInFlight: boolean;
   _tmuxListBackoffUntil: number;
   _ptyReady: boolean;
+  _earlyOutput: string[];
+  /** What the terminal is attached, or attaching, to and the size it asked for. */
+  _attachment?: { identity: TerminalTargetIdentity; cols?: number; rows?: number };
   _paneDirectedInput: boolean;
   _outputFilter: TerminalOutputFilter;
   _wheelScrollController?: TerminalWheelScrollController;

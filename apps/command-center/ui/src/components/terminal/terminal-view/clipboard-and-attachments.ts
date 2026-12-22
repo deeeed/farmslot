@@ -1,6 +1,8 @@
 import { Methods } from '@farmslot/protocol';
 
 import { gateway } from '../../../gateway-client.js';
+import { currentUiPreferenceScope } from '../../../utils/ui-density.js';
+import { readTerminalClipboardAllowed } from '../../../utils/ui-preferences-storage.js';
 import {
   dropCarriesFiles,
   type ImageCandidate,
@@ -16,6 +18,9 @@ import {
 } from '../terminal-view-queries.js';
 
 import type { TerminalViewHost } from './types.js';
+
+const OSC52_BLOCKED_MESSAGE =
+  'Clipboard write blocked. Allow it in Settings → Interface & Toolbar.';
 
 async function readBlobBase64(blob: Blob): Promise<string> {
   const buffer = new Uint8Array(await blob.arrayBuffer());
@@ -182,13 +187,17 @@ export function handleDrop(host: TerminalViewHost, event: DragEvent): void {
   void enqueueAttachments(host, candidates);
 }
 
-// Intercept OSC 52 clipboard sequences from remote tmux and copy to browser clipboard
+// Take OSC 52 clipboard sequences out of the output. Any program in the pane can send one, so
+// they reach the browser clipboard only when the operator allowed that in Settings.
 // Format: \x1b]52;<selections>;<base64>\x07  or  \x1b]52;<selections>;<base64>\x1b\\
 export function interceptOsc52(host: TerminalViewHost, data: string): string {
   const result = extractOsc52Clipboard(data, atob);
+  const allowed =
+    result.clipboardTexts.length > 0 && readTerminalClipboardAllowed(currentUiPreferenceScope());
   for (const text of result.clipboardTexts) {
-    copyToClipboard(host, text);
-    host._log('osc52', `${text.length} chars`);
+    host._log('osc52', `${text.length} chars ${allowed ? 'copied' : 'blocked'}`);
+    if (allowed) copyToClipboard(host, text);
+    else showCopyToast(host, OSC52_BLOCKED_MESSAGE, 4000);
   }
   for (const err of result.decodeErrors) {
     host._warn('osc52 clipboard decode', err);
@@ -196,14 +205,16 @@ export function interceptOsc52(host: TerminalViewHost, data: string): string {
   return result.data;
 }
 
+function showCopyToast(host: TerminalViewHost, message: string, durationMs: number): void {
+  host._copyToast = message;
+  clearTimeout(host._copyToastTimer);
+  host._copyToastTimer = setTimeout(() => {
+    host._copyToast = '';
+  }, durationMs);
+}
+
 export function copyToClipboard(host: TerminalViewHost, text: string): void {
-  const showToast = () => {
-    host._copyToast = true;
-    clearTimeout(host._copyToastTimer);
-    host._copyToastTimer = setTimeout(() => {
-      host._copyToast = false;
-    }, 1500);
-  };
+  const showToast = () => showCopyToast(host, 'Copied', 1500);
   // navigator.clipboard requires document focus — use textarea fallback if it fails
   navigator.clipboard.writeText(text).then(
     () => {

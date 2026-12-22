@@ -426,6 +426,8 @@ export interface ExecOnSlotOptions extends ExecOptions {
   /** Override the extra node-link admission/queueing headroom beyond `timeout`. */
   admissionGraceMs?: number;
   nodeLinkLane?: 'control' | 'normal';
+  /** `ephemeral`: a tmux read whose outcome needs no durable receipt (`NodeLinkInvocation.mode`). */
+  nodeLinkMode?: 'durable' | 'ephemeral';
   environment?: 'service' | 'login';
 }
 

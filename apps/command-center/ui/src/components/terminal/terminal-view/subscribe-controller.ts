@@ -22,8 +22,8 @@ import {
 } from '../terminal-view-model.js';
 import type { TerminalMode } from '../terminal-view-renderers.js';
 
-import { interceptOsc52 } from './clipboard-and-attachments.js';
 import { commitInitialPtySize, setPaneDirectedInput, setupPtyMode } from './pty-controller.js';
+import { flushEarlyOutput, receivePtyOutput } from './pty-output.js';
 import {
   markWorkerTerminalClosed,
   syncRunSummary,
@@ -57,6 +57,7 @@ function attachSlotModeSubscription(
       void commitInitialPtySize(host, subscribeSeq);
     } else if (host._mode === 'poll') {
       host._attachPhase = 'live';
+      flushEarlyOutput(host);
     }
   });
 }
@@ -125,12 +126,20 @@ export function formatBareSessionBanner(trigger: BareSessionTransitionTrigger): 
     : '[Opening current slot terminal]';
 }
 
+function forgetAttachment(host: TerminalViewHost): void {
+  host._unsubData?.();
+  host._unsubData = undefined;
+  host._earlyOutput = [];
+  host._attachment = undefined;
+}
+
 function handleSubscribeError(
   host: TerminalViewHost,
   worker: TmuxWorkerRef | null,
   err: unknown,
 ): void {
   if (worker) teardownTerminalStreams(host, false);
+  forgetAttachment(host);
   host._lastSubscribeError = err instanceof Error ? err.message : String(err);
   host._retiredTarget = isRetiredTerminalTargetError(err);
   host._log('subscribe FAILED', String(err));
@@ -165,28 +174,19 @@ function handleSubscribeError(
   }
 }
 
+/** Attached before the subscribe request: tmux draws the screen once, often before the reply. */
+function attachOutput(host: TerminalViewHost, isCurrent: () => boolean): void {
+  host._unsubData = gateway.subscribe<TerminalData>(Events.TERMINAL_DATA, (data) => {
+    if (isCurrent() && host._matchesTarget(data)) receivePtyOutput(host, data.data);
+  });
+}
+
 function attachStreamListeners(
   host: TerminalViewHost,
   worker: TmuxWorkerRef | null,
   subscribeSeq: number,
   isCurrent: () => boolean,
 ): void {
-  host._unsubData = gateway.subscribe(Events.TERMINAL_DATA, (payload: unknown) => {
-    if (!isCurrent()) return;
-    const data = payload as TerminalData;
-    if (host._matchesTarget(data)) {
-      // In PTY mode, drop data until first resize settles (prevents garbled initial render)
-      if (host._mode === 'pty' && !host._ptyReady) return;
-      host._dataCount++;
-      if (host._dataCount <= 3) {
-        const preview = data.data.substring(0, 80).replace(/\x1b/g, 'ESC');
-        host._log('data', `#${host._dataCount} len=${data.data.length} "${preview}"`);
-      }
-      const sanitized = host._outputFilter.filter(interceptOsc52(host, data.data));
-      if (sanitized) host._terminal?.write(sanitized);
-    }
-  });
-
   // Slot facts come from the shared fleet observation, never from event payloads.
   if (!worker) {
     host._unsubSlot = subscribe(() => {
@@ -325,6 +325,7 @@ export async function subscribeTerminal(host: TerminalViewHost): Promise<void> {
   } else {
     attachWorkerExitSubscription(host, worker, isCurrent, workerExitTracking);
   }
+  attachOutput(host, isCurrent);
 
   try {
     // gateway-client owns the request timeout (TERMINAL_SUBSCRIBE_TIMEOUT_MS,
@@ -350,6 +351,7 @@ export async function subscribeTerminal(host: TerminalViewHost): Promise<void> {
       cols: host._terminal?.cols,
       rows: host._terminal?.rows,
     };
+    host._attachment = { identity: subscribeIdentity, cols: params.cols, rows: params.rows };
     let result: TerminalWorkerSubscribeResult | undefined;
     if (worker) {
       result = await gateway.request<TerminalWorkerSubscribeResult>(
