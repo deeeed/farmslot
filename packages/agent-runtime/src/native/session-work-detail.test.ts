@@ -9,6 +9,7 @@ import {
   proveWorkUnit,
   putWorkUnit,
   replyToWorkUnit,
+  resolveWorkRoot,
 } from '../observable-work/index.js';
 
 import { git, settled, start, treeDigest, worktree } from './session-work.test-support.js';
@@ -214,6 +215,43 @@ test('a changed file is counted without the filter its repository configures', a
   assert.equal(found?.dirtyCount, 2);
   assert.deepEqual(found?.diffstat, { added: 2, deleted: 0, files: 2 });
   assert.equal(existsSync(marker), false);
+});
+
+test('a detail read right after a commit judges the proof against that commit', async (t) => {
+  const { cwd, root, observer, row, until } = worktree(t);
+  const { id } = start(root);
+  await proveWorkUnit(id, 1, { argv: ['true'], cwd, recorder: 'test' }, { root });
+  await until((unit) => unit?.verifiedPass === true);
+  await settled();
+  git(cwd, 'commit', '-q', '--allow-empty', '-m', 'second');
+  // No wait: the watch has not reported the commit yet.
+  const { work } = await observer.detail(row, 'me');
+  assert.deepEqual(
+    [work?.summary.freshness, work?.summary.verifiedPass, work?.proof?.targetMatch],
+    ['stale', false, 'mismatch'],
+  );
+  assert.equal(work?.git?.headSha.slice(0, 12), work?.summary.headSha);
+});
+
+test('looking at a partial clone downloads nothing', async (t) => {
+  const { base, cwd: source, observer, row } = worktree(t);
+  writeFileSync(path.join(source, 'a.txt'), 'one\n');
+  git(source, 'add', '.');
+  git(source, 'commit', '-q', '-m', 'old blob');
+  git(source, 'branch', '-f', 'base');
+  git(source, 'checkout', '-q', '-b', 'feat');
+  writeFileSync(path.join(source, 'a.txt'), 'one\ntwo\n');
+  git(source, 'commit', '-q', '-am', 'new blob');
+  git(source, 'config', 'uploadpack.allowFilter', 'true');
+  const cwd = path.join(base, 'partial');
+  git(base, 'clone', '-q', '--filter=blob:none', '-b', 'feat', `file://${source}`, cwd);
+  git(cwd, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/base');
+  start(resolveWorkRoot({ cwd }).path);
+  const before = treeDigest(path.join(cwd, '.git'));
+  const found = (await observer.detail({ ...row, cwd }, 'me')).work?.git;
+  assert.deepEqual([found?.branch, found?.ahead, found?.dirtyCount], ['feat', 1, 0]);
+  assert.equal(found?.diffstat, undefined, 'the base blob is not here');
+  assert.equal(treeDigest(path.join(cwd, '.git')), before);
 });
 
 test('Git output is read exactly', () => {

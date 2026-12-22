@@ -67,7 +67,14 @@ export function git(
         encoding: 'buffer',
         timeout,
         killSignal: 'SIGKILL',
-        env: { ...env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', ...extraEnv },
+        env: {
+          ...env,
+          GIT_OPTIONAL_LOCKS: '0',
+          GIT_TERMINAL_PROMPT: '0',
+          // A partial clone would download what it lacks, and store it, because someone looked.
+          GIT_NO_LAZY_FETCH: '1',
+          ...extraEnv,
+        },
       },
       (error, stdout) => resolve(error ? undefined : stdout),
     );

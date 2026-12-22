@@ -72,6 +72,14 @@ class WatchedWorktree {
     return this.units;
   }
 
+  /** Reads HEAD again, for a caller that saw another one than the proofs were checked against. */
+  async recheckTarget(): Promise<void> {
+    this.due.add(TARGET);
+    // A read under way took its list of what to read before this.
+    if (this.pending) await this.pending;
+    await this.refresh();
+  }
+
   close(): void {
     this.closed = true;
     clearTimeout(this.timer);
@@ -259,8 +267,10 @@ export class SessionWorkObserver {
     request: WorkReadRequest = {},
   ): Promise<NativeSessionWorkReadResult> {
     if (!isLive(row, worktreeStoreId())) return { work: null };
-    const units = await this.follow(row.cwd, scope).current();
-    return units ? readWorkDetail(units, startOf(row), request) : { work: null };
+    const worktree = this.follow(row.cwd, scope);
+    const units = await worktree.current();
+    if (!units) return { work: null };
+    return readWorkDetail(units, startOf(row), () => worktree.recheckTarget(), request);
   }
 
   private follow(cwd: string, scope: string): WatchedWorktree {

@@ -1,8 +1,12 @@
 import { type FSWatcher, watch } from 'node:fs';
 
-import { questionRevision } from './decisions.js';
 import { ObservableWorkError, refused } from './errors.js';
-import { isTerminalWorkState, type WorkSnapshot, type WorkState } from './schema.js';
+import {
+  isTerminalWorkState,
+  questionRevision,
+  type WorkSnapshot,
+  type WorkState,
+} from './schema.js';
 import { readWorkUnit, unitDirectory } from './store.js';
 
 // `wait`: block until a unit reaches a condition. A directory watch wakes it when work.json is

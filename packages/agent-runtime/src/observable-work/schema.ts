@@ -305,13 +305,24 @@ const OPTIONAL: Record<string, Rule> = {
 };
 const FIELD_ORDER = [...Object.keys(REQUIRED), ...Object.keys(OPTIONAL)];
 
+/** The revision that asked the open question: a pending reply is one commit after it. */
+export function questionRevision({
+  ask,
+  seq,
+}: Pick<WorkSnapshot, 'ask' | 'seq'>): number | undefined {
+  if (!ask) return undefined;
+  return ask.reply === undefined ? seq : seq - 1;
+}
+
 /** The logged open question and `ask` are the same one. An older writer opens `ask` alone. */
-function openAskIssues({ ask, asks = [] }: WorkSnapshot): string[] {
+function openAskIssues({ ask, asks = [], seq }: WorkSnapshot): string[] {
   const [open, ...others] = asks.filter(({ status }) => status === 'open');
   if (!open) return [];
   if (others.length) return ['asks can have one open entry'];
   if (!ask) return ['an open entry in asks requires ask'];
-  return open.prompt === ask.text && isDeepStrictEqual(open.options, ask.choices)
+  return open.id === `q${questionRevision({ ask, seq })}` &&
+    open.prompt === ask.text &&
+    isDeepStrictEqual(open.options, ask.choices)
     ? []
     : ['the open entry in asks must be the question in ask'];
 }

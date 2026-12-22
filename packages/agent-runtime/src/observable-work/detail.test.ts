@@ -23,7 +23,8 @@ const iso = (at: number) => new Date(at).toISOString();
 
 describe('observable work question log', () => {
   it('has one open entry at most, and it is the question the unit asks', (t) => {
-    const unit = createWorkUnit(initial(question), { root: temporaryDirectory(t) });
+    const options = { root: temporaryDirectory(t) };
+    const unit = createWorkUnit(initial(question), options);
     const parse = (asks: unknown) =>
       parseWorkSnapshot(Buffer.from(JSON.stringify({ ...unit, asks })));
     const [open] = unit.asks!;
@@ -31,6 +32,19 @@ describe('observable work question log', () => {
     // An older writer opens `ask` and leaves the log alone.
     assert.equal(parse([{ ...open, status: 'resolved' }]).ask?.text, question.ask.text);
     assert.throws(() => parse([{ ...open, id: 'q9' }, open]), /one open entry/);
+    assert.throws(() => parse([{ ...open, id: 'q2' }]), /must be the question in ask/);
+    // A pending reply is a commit of its own; the entry keeps the revision that asked.
+    const replied = replyToWorkUnit(unit.id, 1, 'keep', options);
+    assert.deepEqual([replied.seq, replied.asks?.[0]?.id], [2, 'q1']);
+    const renamed = { ...replied, asks: [{ ...open, id: 'q2' }] };
+    assert.throws(
+      () => parseWorkSnapshot(Buffer.from(JSON.stringify(renamed))),
+      /must be the question in ask/,
+    );
+    assert.equal(
+      resolveWorkUnit(unit.id, 2, 'accept', 'running', options).asks?.[0]?.chosen,
+      'keep',
+    );
     assert.throws(() => parse([{ ...open, prompt: 'Another?' }]), /must be the question in ask/);
     assert.throws(
       () => parse([{ ...open, options: { keep: 'Drop them', skip: 'Skip them' } }]),

@@ -7,6 +7,7 @@ import {
   type NativeSessionWorkArtifactRef,
   type NativeSessionWorkAsk,
   type NativeSessionWorkDetail,
+  type NativeSessionWorkGit,
   type NativeSessionWorkProof,
   type NativeSessionWorkReadParams,
   type NativeSessionWorkReadResult,
@@ -17,6 +18,7 @@ import {
 import {
   COMMAND_CAPTURE_FORMAT,
   type CommandCaptureManifest,
+  questionRevision,
   readCapturedBlob,
   readCommandCapture,
   unitEvidenceStore,
@@ -62,7 +64,7 @@ function askDetails({ ask, asks = [], at, seq }: WorkSnapshot): NativeSessionWor
     ? [
         ...asks,
         {
-          id: `q${ask.reply === undefined ? seq : seq - 1}`,
+          id: `q${questionRevision({ ask, seq })}`,
           status: 'open' as const,
           prompt: ask.text,
           options: ask.choices,
@@ -166,24 +168,40 @@ function preview(
   };
 }
 
+/** The worktree's HEAD is no longer the one the proof was checked against. */
+const movedSince = ({ summary }: ShownUnit, git: NativeSessionWorkGit | undefined): boolean =>
+  Boolean(git && summary.headSha && !git.headSha.startsWith(summary.headSha));
+
 export type WorkReadRequest = Pick<NativeSessionWorkReadParams, 'revision' | 'artifact'>;
 
 export async function readWorkDetail(
   units: WorktreeUnits,
   since: number,
+  recheckTarget: () => Promise<void>,
   { revision = '', artifact }: WorkReadRequest = {},
 ): Promise<NativeSessionWorkReadResult> {
-  const shown = units.shown(since);
-  if (!shown) return { work: null };
-  const { snapshot, summary } = shown;
   const { root, topLevel } = units.identity;
+  const probe = ({ summary }: ShownUnit) =>
+    gitCache.read(topLevel, summary.headSha ?? '', revision);
+  let shown = units.shown(since);
+  if (!shown) return { work: null };
+  let git = await probe(shown);
+  if (movedSince(shown, git)) {
+    // The branch is ahead of the check: judge the proof again before saying anything about it.
+    await recheckTarget();
+    shown = units.shown(since);
+    if (!shown) return { work: null };
+    git = await probe(shown);
+    // It moved once more. The row's next change brings a reading that agrees.
+    if (movedSince(shown, git)) git = undefined;
+  }
+  const { snapshot, summary } = shown;
   const store = unitEvidenceStore(root, snapshot.id);
   const capture =
     snapshot.proof?.format === COMMAND_CAPTURE_FORMAT
       ? readCommandCapture(store, snapshot.proof.digest)
       : undefined;
   const proof = proofDetail(snapshot, shown, capture);
-  const git = await gitCache.read(topLevel, summary.headSha ?? '', revision);
   const work: NativeSessionWorkDetail = {
     summary,
     ...(snapshot.note ? { note: displayText(snapshot.note, 512) } : {}),

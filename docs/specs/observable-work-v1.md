@@ -347,7 +347,7 @@ A responder calls a constrained operation of the **owner's writer**, under the s
 
 - The writer keeps it, as a by-product of the commits above. A caller can't set it: an edit that names `asks` is refused.
 - An entry has the `id` `q<seq>` of the revision that asked, `status` (`open` or `resolved`), the `prompt`, the `options`, and `at`, an ISO 8601 UTC time. `chosen` is the accepted key. A resolved entry without it was rejected or withdrawn.
-- At most one entry is `open`, and only while `ask` is there.
+- At most one entry is `open`, and only while `ask` is there. It is that question: the same text and choices, and the `id` of the revision that asked it, also once a reply is pending.
 - It holds the last 12. The oldest go first, also when the snapshot would outgrow §2.3.
 
 ## 5. Composition

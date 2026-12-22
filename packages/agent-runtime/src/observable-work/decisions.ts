@@ -1,7 +1,12 @@
 import { withAsk } from './asks.js';
 import { successor } from './edits.js';
 import { invalid, refused } from './errors.js';
-import { assertWorkSnapshot, type WorkSnapshot, type WorkState } from './schema.js';
+import {
+  assertWorkSnapshot,
+  questionRevision,
+  type WorkSnapshot,
+  type WorkState,
+} from './schema.js';
 import { detailFields, type WorkDetail } from './steps.js';
 
 // Observable Work Spec v1 §4: one recorded outcome per question, decided under the owner's lock.
@@ -10,12 +15,6 @@ export const WORK_RESOLUTIONS = ['accept', 'reject', 'withdraw'] as const;
 export type WorkResolution = (typeof WORK_RESOLUTIONS)[number];
 export const isWorkResolution = (value: unknown): value is WorkResolution =>
   WORK_RESOLUTIONS.some((resolution) => resolution === value);
-
-/** The revision a question is frozen at: a pending reply is the only write after it. */
-export function questionRevision(snapshot: WorkSnapshot): number | undefined {
-  if (!snapshot.ask) return undefined;
-  return snapshot.ask.reply === undefined ? snapshot.seq : snapshot.seq - 1;
-}
 
 /** A responder's proposal. The caller has already matched `seq` to the question's revision. */
 export function applyReply(current: WorkSnapshot, key: string, at: number): WorkSnapshot {
