@@ -188,9 +188,17 @@ private final class StderrDrain: @unchecked Sendable {
         guard fd >= 0 else {
             throw CaptureError.snapshotFailed("cannot read screencapture stderr: \(String(cString: strerror(errno)))")
         }
+        do {
+            let flags = fcntl(fd, F_GETFL)
+            guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else {
+                throw CaptureError.snapshotFailed("cannot read screencapture stderr: \(String(cString: strerror(errno)))")
+            }
+            try handle.close()
+        } catch {
+            Darwin.close(fd)
+            throw error
+        }
         self.fd = fd
-        _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
-        try handle.close()
         source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: .global(qos: .utility))
         source.setEventHandler { [weak self] in self?.lock.withLock { self?.readLocked() } }
         source.setCancelHandler { Darwin.close(fd) }

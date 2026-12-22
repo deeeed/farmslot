@@ -85,7 +85,7 @@ final class ServeUnitTests: XCTestCase {
     }
 
     private func admit(_ relay: ServeRelay, _ line: ServeLine) -> Data? {
-        relay.offer([line])
+        guard relay.offer({ [line] }) else { return nil }
         return relay.nextForward()
     }
 
@@ -132,12 +132,15 @@ final class ServeUnitTests: XCTestCase {
 
     func testHelloWakesAnIntakeBlockedBehindLocalRejections() throws {
         let relay = ServeRelay(window: 1, output: { _ in true })
-        relay.offer([.oversized, request(2)])
+        let lines = [ServeLine.oversized, request(2)]
+        XCTAssertTrue(relay.offer { lines })
         let forwarded = expectation(description: "request 2 forwarded")
         DispatchQueue.global().async {
             if relay.nextForward() != nil { forwarded.fulfill() }
         }
-        Thread.sleep(forTimeInterval: 0.1)
+        let deadline = Date().addingTimeInterval(2)
+        while !relay.isBlockedOnWindow && Date() < deadline { usleep(1000) }
+        XCTAssertTrue(relay.isBlockedOnWindow)
         try relay.receive(jsonLineData(["type": "hello", "protocol": ServeProtocol.capability]))
         wait(for: [forwarded], timeout: 2)
     }
@@ -145,7 +148,8 @@ final class ServeUnitTests: XCTestCase {
     func testCloseAnswersOfferedLinesThatWereNeverForwardedAndDropsLateSuccesses() throws {
         let output = Output()
         let relay = try makeRelay(window: 1, output)
-        relay.offer([request(1), request(2), .oversized])
+        let lines = [request(1), request(2), .oversized]
+        XCTAssertTrue(relay.offer { lines })
         XCTAssertNotNil(relay.nextForward())
         relay.close(code: "cancelled", message: "stopped", fatal: false)
         try relay.receive(response(1))
@@ -155,6 +159,35 @@ final class ServeUnitTests: XCTestCase {
             output.lines.dropFirst().map { ($0["error"] as? [String: Any])?["code"] as? String },
             ["cancelled", "cancelled", "request_too_large"]
         )
+    }
+
+    func testStopTakesEffectBeforeTheRelayCloses() throws {
+        let output = Output()
+        let relay = try makeRelay(output)
+        XCTAssertNotNil(admit(relay, request(1)))
+        relay.requestStop()
+        try relay.receive(response(1))
+        XCTAssertEqual(output.lines.count, 1, "an answer that arrives after the signal is not passed on")
+        XCTAssertFalse(relay.offer { XCTFail("stdin was read after the stop"); return [] })
+        relay.close(code: "cancelled", message: "stopped", fatal: false)
+        XCTAssertEqual(output.lines.last?["id"] as? Int, 1)
+        XCTAssertEqual((output.lines.last?["error"] as? [String: Any])?["code"] as? String, "cancelled")
+    }
+
+    func testStdinIsNotReadAfterTheConnectionFailed() throws {
+        let relay = try makeRelay(Output())
+        relay.close(code: "broker_disconnected", message: "gone", fatal: true)
+        XCTAssertFalse(relay.offer { XCTFail("stdin was read after the failure"); return [] })
+    }
+
+    func testStringIdsAreComparedByBytes() throws {
+        let composed = "\u{e9}", decomposed = "e\u{301}"
+        XCTAssertEqual(composed, decomposed, "Swift treats them as one string")
+        XCTAssertEqual(Set([ServeID.string(composed), .string(decomposed)]).count, 2)
+        let relay = try makeRelay(Output())
+        XCTAssertNotNil(admit(relay, .line(Data("{\"id\":\"\(composed)\",\"op\":\"list\"}".utf8))))
+        XCTAssertThrowsError(try relay.receive(response(decomposed)))
+        XCTAssertNoThrow(try relay.receive(response(composed)))
     }
 
     func testOversizedErrorsAreReplacedByABoundedAnswer() throws {

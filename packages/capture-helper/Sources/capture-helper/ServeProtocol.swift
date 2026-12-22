@@ -33,6 +33,22 @@ enum ServeID: Hashable, Decodable {
         self = .string(value)
     }
 
+    /// Byte equality: `String` would treat composed and decomposed forms as one id, callers do not.
+    static func == (lhs: ServeID, rhs: ServeID) -> Bool {
+        switch (lhs, rhs) {
+        case (.integer(let left), .integer(let right)): return left == right
+        case (.string(let left), .string(let right)): return left.utf8.elementsEqual(right.utf8)
+        default: return false
+        }
+    }
+
+    func hash(into hasher: inout Hasher) {
+        switch self {
+        case .integer(let value): hasher.combine(value)
+        case .string(let value): hasher.combine(Array(value.utf8))
+        }
+    }
+
     var jsonValue: Any {
         switch self {
         case .integer(let value): return value

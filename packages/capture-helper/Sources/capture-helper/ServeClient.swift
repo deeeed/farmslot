@@ -22,6 +22,10 @@ final class ServeRelay: @unchecked Sendable {
     private var sawHello = false
     private var closed = false
     private var outputFailed = false
+    private var blockedOnWindow = false
+    /// Its own lock: a signal must stop the relay even while a stdout write holds `condition`.
+    private let stopLock = NSLock()
+    private var stopRequested = false
 
     init(window: Int = ServeProtocol.clientWindow, output: @escaping (Data) -> Bool) {
         self.window = window
@@ -31,11 +35,21 @@ final class ServeRelay: @unchecked Sendable {
     var isDrained: Bool { condition.withLock { pending.isEmpty && intake.isEmpty } }
     var didOutputFail: Bool { condition.withLock { outputFailed } }
 
-    /// Takes ownership of lines read from stdin: each one is answered even if the connection fails
-    /// before it can be forwarded.
-    func offer(_ lines: [ServeLine]) {
+    var isBlockedOnWindow: Bool { condition.withLock { blockedOnWindow } }
+    private var isStopping: Bool { stopLock.withLock { stopRequested } }
+
+    /// From here on no request is taken in and no answer is passed on; `close` answers the rest.
+    func requestStop() {
+        stopLock.withLock { stopRequested = true }
+    }
+
+    /// Takes in the lines `read` returns. Reading happens under the relay's lock, and not at all once
+    /// it stopped, so every line taken from stdin is answered. `read` must not block.
+    func offer(_ read: () -> [ServeLine]) -> Bool {
         condition.withLock {
-            if !closed { intake.append(contentsOf: lines) }
+            guard !closed && !isStopping else { return false }
+            intake.append(contentsOf: read())
+            return true
         }
     }
 
@@ -43,9 +57,11 @@ final class ServeRelay: @unchecked Sendable {
     /// window is full, which stops the caller from reading more stdin.
     func nextForward() -> Data? {
         condition.withLock {
-            while !closed && !outputFailed && !intake.isEmpty {
+            while !closed && !isStopping && !outputFailed && !intake.isEmpty {
                 if pending.count >= window {
+                    blockedOnWindow = true
                     condition.wait()
+                    blockedOnWindow = false
                     continue
                 }
                 let line = intake.removeFirst()
@@ -68,7 +84,7 @@ final class ServeRelay: @unchecked Sendable {
             throw ProtocolViolation(message: "broker sent a malformed line")
         }
         try condition.withLock {
-            guard !closed else { return }
+            guard !closed && !isStopping else { return }
             switch answer {
             case .hello(let name) where !sawHello && name == ServeProtocol.capability:
                 sawHello = true
@@ -283,10 +299,16 @@ private final class ServeClient: @unchecked Sendable {
         var splitter = ServeLineSplitter()
         var buffer = [UInt8](repeating: 0, count: 16 * 1024)
         while true {
-            let count = Darwin.read(STDIN_FILENO, &buffer, buffer.count)
-            if count < 0 && errno == EINTR { continue }
-            let lines = count > 0 ? splitter.feed(Data(buffer.prefix(count))) : [splitter.finish()].compactMap { $0 }
-            relay.offer(lines)
+            var poller = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
+            if poll(&poller, 1, -1) < 0 && errno == EINTR { continue }
+            var count = 0
+            let accepted = relay.offer {
+                repeat {
+                    count = Darwin.read(STDIN_FILENO, &buffer, buffer.count)
+                } while count < 0 && errno == EINTR
+                return count > 0 ? splitter.feed(Data(buffer.prefix(count))) : [splitter.finish()].compactMap { $0 }
+            }
+            guard accepted else { return }
             var sent = true
             while sent, let data = relay.nextForward() { sent = send(.stdin, data) }
             if sent && count <= 0 {
@@ -318,9 +340,9 @@ private final class ServeClient: @unchecked Sendable {
     }
 
     private func stop(_ sig: Int32) {
+        relay.requestStop()
         stateLock.withLock { stopSignal = sig }
         // Off the signal queue: neither a full socket nor a full stdout may delay a forced exit.
-        // Closing the relay first means nothing that finishes from here on is reported as a success.
         DispatchQueue.global(qos: .userInitiated).async { [self] in
             relay.close(code: "cancelled", message: "serve was stopped by a signal", fatal: false)
         }

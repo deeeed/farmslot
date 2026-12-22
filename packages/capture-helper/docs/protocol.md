@@ -331,8 +331,8 @@ broker: the caller decides when to run `serve` again.
 stdin EOF finishes the requests already sent and exits 0. SIGINT or SIGTERM cancels them,
 including a running `screencapture`, answers them with `cancelled` and exits 0. If cancelling
 takes longer than 2 seconds the exit status is 128 plus the signal number. A `snapshot`
-answered with `cancelled` or `broker_disconnected` may still have replaced `output` just
-before; do not use that file. If the broker itself is killed with SIGKILL it cannot stop a
+answered with `cancelled` or `broker_disconnected` may still replace `output` until
+`serve` exits; do not use that file. If the broker itself is killed with SIGKILL it cannot stop a
 running `screencapture`, which ends on its own and can leave a `capture-helper-*.partial`
 file beside `output`.
 

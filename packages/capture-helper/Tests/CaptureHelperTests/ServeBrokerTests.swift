@@ -553,7 +553,7 @@ final class ServeBrokerTests: XCTestCase {
         }
         try answer(1)
         let before = openDescriptors(session.hello.brokerPid)
-        XCTAssertGreaterThan(before, 0)
+        guard before > 0 else { return XCTFail("cannot inspect the broker's descriptors") }
         for id in 2...10 { try answer(id) }
         for _ in 0..<5 {
             let other = try RawSession(socketPath: socketPath, environment: environment)
