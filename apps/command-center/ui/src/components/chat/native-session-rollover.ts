@@ -10,6 +10,7 @@ import {
   type NativeSessionRollover,
   planNativeSessionRollover,
   runNativeSessionRollover,
+  StaleNativeSessionRolloverError,
 } from '@farmslot/protocol/native-session-models';
 
 import type { NativeSessionViewState } from './native-session-view/native-session-view-state.js';
@@ -64,6 +65,7 @@ export type SessionRolloverHost = Pick<
   | 'copilotTarget'
   | 'connected'
   | 'historyCurrent'
+  | 'session'
   | 'sessions'
   | 'selectedId'
   | 'selectedNodeId'
@@ -145,6 +147,12 @@ const canRun = (
   (Boolean(state?.rollover) ||
     (host.historyCurrent && Boolean(listedNativeSession(session, host.sessions))));
 
+/** The session as this view has it now: the open conversation, else its inventory row. */
+function currentSession(host: SessionRolloverHost, session: NativeSessionInfo) {
+  const open = host.session && listedNativeSession(session, [host.session]);
+  return open ?? listedNativeSession(session, host.sessions);
+}
+
 async function runRollover(host: SessionRolloverHost, session: NativeSessionInfo): Promise<void> {
   const key = keyOf(host, session);
   const state = rollovers.get(key) ?? { running: false, error: '' };
@@ -159,11 +167,13 @@ async function runRollover(host: SessionRolloverHost, session: NativeSessionInfo
     const successor = await runNativeSessionRollover(state.rollover, {
       request: (method, params) => host.api.request(method, params),
       newId,
+      current: () => currentSession(host, session),
       wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     });
     rollovers.delete(key);
     showSuccessor(host, session, successor);
   } catch (error) {
+    if (error instanceof StaleNativeSessionRolloverError) state.rollover = undefined;
     state.error = error instanceof Error ? error.message : String(error);
   } finally {
     state.running = false;

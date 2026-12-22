@@ -9,6 +9,7 @@ import {
   type NativeSessionRolloverRequest,
   planNativeSessionRollover,
   runNativeSessionRollover,
+  StaleNativeSessionRolloverError,
 } from '../src/native-session-models/session-rollover.js';
 import type { NativeSessionInfo, NativeSessionSendResult } from '../src/rpc/native-session.js';
 
@@ -110,7 +111,8 @@ const run = (
   plan: NativeSessionRollover,
   request: NativeSessionRolloverRequest,
   newId: () => string = ids(),
-) => runNativeSessionRollover(plan, { request, newId, wait: async () => {} });
+  current: () => NativeSessionInfo | undefined = () => plan.source,
+) => runNativeSessionRollover(plan, { request, newId, current, wait: async () => {} });
 
 test('a rollover carries the launch settings, then briefs, closes the old session and moves the name', async () => {
   const inventory = [SOURCE, lane('a', 'running'), lane('b', 'closed'), lane('c', 'failed')];
@@ -166,10 +168,11 @@ test('each failed step leaves the old session as said, and a retry continues wit
     const successor = await run(plan, host.request);
     assert.equal(successor.id, 'id-2', method);
     // Every attempt first checks the successor is still there, under the same reserved ID.
-    const rest = ALL.slice(Math.max(index, 1));
+    // and until the old one closed, that the runner still has the handover.
+    const rest = ALL.slice(index === 3 ? 3 : 1);
     assert.deepEqual(host.methods().slice(failed), [ALL[0], ...rest], method);
     assert.deepEqual(host.calls[failed], host.calls[0], method);
-    assert.deepEqual(host.calls[failed + (index ? 1 : 0)], host.calls[failed - 1], method);
+    assert.deepEqual(host.calls.at(index - 4), host.calls[failed - 1], method);
   }
 });
 
@@ -190,14 +193,18 @@ test('the old session stays open until the runner took the handover', async () =
   const host = gateway();
   const pending = { state: 'unknown', submitted: true, accepted: false } as const;
   host.receipts.push(...Array.from({ length: 30 }, () => pending));
-  await assert.rejects(run(plan, host.request), /not confirmed: the runner has not taken it yet/);
+  await assert.rejects(
+    run(plan, host.request),
+    /This one stays open: the runner has not taken it yet/,
+  );
   assert.equal(host.methods().includes(ALL[2]!), false);
   // The same command reads its receipt again, so the runner never gets the handover twice.
   host.receipts.push(pending);
   await run(plan, host.request);
   const sent = host.calls.filter(([method]) => method === ALL[1]).map(([, params]) => params);
   assert.equal(new Set(sent.map((params) => JSON.stringify(params))).size, 1);
-  assert.deepEqual(host.methods().slice(-3), ALL.slice(1));
+  // It took a while, so the new session is checked once more before the old one closes.
+  assert.deepEqual(host.methods().slice(-3), [ALL[0], ...ALL.slice(2)]);
 });
 
 test('a handover the runner failed keeps the old session, and the next try sends a new command', async () => {
@@ -227,6 +234,60 @@ test('a successor that ended before a retry is replaced before the old session c
   const from = host.calls.length;
   assert.equal((await run(plan, host.request)).id, 'fresh');
   assert.deepEqual(host.methods().slice(from), ALL);
+});
+
+test('a new session that ended while its runner took the handover keeps the old one open', async () => {
+  const plan = planNativeSessionRollover(SOURCE, [], ids(), NOW);
+  const host = gateway();
+  host.receipts.push({ state: 'unknown', submitted: true, accepted: false });
+  await assert.rejects(
+    runNativeSessionRollover(plan, {
+      request: host.request,
+      newId: ids(),
+      current: () => SOURCE,
+      wait: async () => void (host.started.state = 'closed'),
+    }),
+    /could not start, and this one stays open/,
+  );
+  assert.equal(host.methods().includes(ALL[2]!), false);
+});
+
+test('a handover turn that failed after a failed close is sent again before the old session closes', async () => {
+  const plan = planNativeSessionRollover(SOURCE, [], ids(), NOW);
+  const host = gateway(new Map([[ALL[2]!, 'busy']]));
+  await assert.rejects(run(plan, host.request), /could not be closed/);
+  host.refuse.clear();
+  host.receipts.push({ state: 'failed', submitted: true, accepted: true });
+  const from = host.calls.length;
+  await assert.rejects(run(plan, host.request), /did not complete it/);
+  assert.deepEqual(host.methods().slice(from), ALL.slice(0, 2));
+});
+
+test('a source restarted or changed since the plan is never closed by it', async () => {
+  for (const change of [
+    { generation: 'gen-2' },
+    { approvalMode: 'bypass' },
+    { approvalModePending: 'ask' },
+  ] as const) {
+    let now: NativeSessionInfo = SOURCE;
+    const plan = planNativeSessionRollover(SOURCE, [], ids(), NOW);
+    const host = gateway();
+    const request: NativeSessionRolloverRequest = (method, params) => {
+      // It changes while the handover is on its way.
+      if (method === ALL[1]) now = { ...SOURCE, ...change };
+      return host.request(method, params);
+    };
+    await assert.rejects(
+      run(plan, request, ids(), () => now),
+      StaleNativeSessionRolloverError,
+    );
+    assert.deepEqual(host.methods(), ALL.slice(0, 2), JSON.stringify(change));
+    await assert.rejects(
+      run(plan, request, ids(), () => now),
+      StaleNativeSessionRolloverError,
+    );
+    assert.equal(host.calls.length, 2, 'a retry of it starts nothing');
+  }
 });
 
 test('an unconfirmed tool policy refuses the rollover', () => {
@@ -279,6 +340,12 @@ test('the confirmation names the old session, the target, the size and what stop
   const text = summary.consequences.join('\n');
   assert.match(text, /current turn and queued messages stop/);
   assert.match(text, /1 open child lane keeps running/);
+  assert.doesNotMatch(text, /environment/);
+  const custom = describeNativeSessionRollover({ ...SOURCE, customEnvironment: true }, []);
+  assert.match(
+    custom.consequences.join('\n'),
+    /own environment values, which the new session does not get/,
+  );
   const idle = describeNativeSessionRollover(session('12345678-x'), []);
   assert.equal(idle.title, 'Roll over "12345678"?');
   assert.doesNotMatch(idle.consequences.join('\n'), /turn|lane|name/);

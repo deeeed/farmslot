@@ -13,6 +13,12 @@ export interface NativeSessionGrowth {
   startedAt?: string;
 }
 
+/** What the host adds to a session when it reports it. */
+export interface NativeSessionHostReport extends NativeSessionGrowth {
+  /** Started with operator-given environment values, which the host never reports. */
+  customEnvironment?: true;
+}
+
 /**
  * A native.session.list row. The slash-command catalog and instruction metadata are detail-only:
  * the catalog alone averages ~15 KB a session, so list rows omit both, and read, inspect and

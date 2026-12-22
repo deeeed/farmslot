@@ -154,6 +154,8 @@ function lanesByStatus(lanes: readonly Lane[]): Record<SessionRollupStatus, Lane
 
 const ARCHIVED_AFTER_MS = 24 * 60 * 60 * 1000;
 
+const closedAt = ({ session }: Lane) => Date.parse(session.closedAt ?? session.startedAt ?? '');
+
 /**
  * Closed lanes split at 24 hours: the recent ones stay in the tree, older ones fold away. A session
  * an older host closed has no close time, so its start stands in; with neither it stays in view.
@@ -166,11 +168,42 @@ export function splitClosedLanes(
   const recent: Lane[] = [];
   const archived: Lane[] = [];
   for (const lane of closed) {
-    const at = Date.parse(lane.session.closedAt ?? lane.session.startedAt ?? '');
-    (now - at > ARCHIVED_AFTER_MS ? archived : recent).push(lane);
+    (now - closedAt(lane) > ARCHIVED_AFTER_MS ? archived : recent).push(lane);
   }
   return { recent, archived };
 }
+
+/** Redraws an unfolded pin when its next lane turns 24 hours old; gone from the page, it stops. */
+export class LaneArchiveWake extends AsyncDirective {
+  private due = 0;
+  private onDue: () => void = () => undefined;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+
+  render(recent: readonly Lane[], onDue: () => void): typeof nothing {
+    const times = recent.map(closedAt).filter(Number.isFinite);
+    // One past the mark, where the lane counts as older than 24 hours.
+    this.due = times.length ? Math.min(...times) + ARCHIVED_AFTER_MS + 1 : 0;
+    this.onDue = onDue;
+    if (this.isConnected) this.schedule();
+    return nothing;
+  }
+
+  private schedule(): void {
+    clearTimeout(this.timer);
+    this.timer = this.due
+      ? setTimeout(() => this.onDue(), Math.max(0, this.due - Date.now()))
+      : undefined;
+  }
+
+  protected override disconnected(): void {
+    clearTimeout(this.timer);
+  }
+
+  protected override reconnected(): void {
+    this.schedule();
+  }
+}
+const laneArchiveWake = directive(LaneArchiveWake);
 
 /** Folded lanes under an unfolded pin, so a memoized card re-renders when one turns 24 hours old. */
 export function pinnedArchivedCount(key: string, lanes: readonly Lane[]): number {
@@ -266,6 +299,7 @@ export function renderPinnedChildLanes(key: string, lanes: readonly Lane[], onTo
           style="display:grid;grid-template-columns:minmax(0,1fr);gap:2px;padding:2px 0 2px 8px;font-size:11px"
         >
           ${[...groups.attention, ...groups.running, ...groups.idle, ...recent].map(row)}
+          ${laneArchiveWake(recent, onToggle)}
           ${archived.length
             ? html`<button
                   type="button"

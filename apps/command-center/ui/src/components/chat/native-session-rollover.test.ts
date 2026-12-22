@@ -61,6 +61,7 @@ function makeHost(session: NativeSessionInfo, overrides: Partial<SessionRollover
     copilotTarget: undefined,
     connected: true,
     historyCurrent: true,
+    session,
     sessions: [session],
     selectedId: session.id,
     selectedNodeId: session.executionNodeId,
@@ -207,11 +208,10 @@ test('a failed close is shown with a retry and the new session, and the retry do
   assert.deepEqual(view.opened, []);
 
   view.click('native-session-rollover-confirm');
-  await view.answer();
-  await view.answer();
+  for (let step = 0; step < 3; step += 1) await view.answer();
   assert.deepEqual(
     view.calls.map((call) => call.method.split('.').at(-1)),
-    ['ensure', 'send', 'close', 'ensure', 'close'],
+    ['ensure', 'send', 'close', 'ensure', 'send', 'close'],
   );
   assert.equal(view.opened.length, 1);
 });
@@ -253,6 +253,18 @@ test('once the old session closed, closing the panel opens the new one', async (
   assert.match(view.text(), /could not take the name "lead": name is taken/);
   view.click('native-session-rollover-cancel');
   assert.equal(view.opened.length, 1);
+});
+
+test('a tool policy changed meanwhile stops the close, and the next try starts from the new one', async () => {
+  const session = makeSession('sess-policy', { approvalMode: 'bypass' });
+  const view = makeHost(session);
+  view.open();
+  view.click('native-session-rollover-confirm');
+  await view.answer();
+  Object.assign(view.host, { session: { ...session, approvalMode: 'ask' } });
+  await view.answer();
+  assert.match(view.text(), /Tool approvals changed since this rollover began/);
+  assert.equal(view.calls.length, 2);
 });
 
 test('a session resumed after a failed close starts a new rollover, not the old retry', async () => {

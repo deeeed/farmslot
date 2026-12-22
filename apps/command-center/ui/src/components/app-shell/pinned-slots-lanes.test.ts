@@ -26,6 +26,7 @@ const setConnection = (state: ConnectionState) => {
 mock.module('../../gateway-client.js', { namedExports: { gateway } });
 
 const {
+  LaneArchiveWake,
   LaneElapsed,
   laneElapsedText,
   pinnedArchivedCount,
@@ -314,4 +315,33 @@ test('closed lanes fold into a "+N archived" row only once closed more than 24 h
   t.mock.timers.setTime(NOW + 1);
   assert.equal(pinnedArchivedCount('fold-pin', lanes), 3);
   assert.equal(pinnedArchivedCount('never-opened', lanes), 0);
+});
+
+test('an unfolded pin redraws itself once when its next lane turns 24 hours old', (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: NOW });
+  const day = 24 * 60 * MIN;
+  const sessions = indexNativeSessions([
+    session('lead', 'running'),
+    lane('later', 'closed', { closedAt: iso(-60 * MIN) }),
+    lane('next', 'closed', { closedAt: iso(MIN - day) }),
+    lane('unknown', 'closed'),
+  ]);
+  const lanes = pinnedChildLanes(sessions, 'node-a', 'lead');
+  let redraws = 0;
+  const mount = () => {
+    const wake = new LaneArchiveWake({ type: PartType.CHILD });
+    Object.assign(wake, { isConnected: true });
+    wake.render(lanes, () => (redraws += 1));
+    return wake;
+  };
+  mount();
+  t.mock.timers.tick(MIN);
+  assert.equal(redraws, 0);
+  t.mock.timers.tick(1);
+  assert.equal(redraws, 1);
+  t.mock.timers.setTime(NOW);
+  const gone = mount();
+  Reflect.get(gone, 'disconnected').call(gone);
+  t.mock.timers.tick(day);
+  assert.equal(redraws, 1);
 });

@@ -82,7 +82,7 @@ await runProof(
     // A name is checked against the running host, which the first session starts.
     await start({ sessionId: lead });
     await call('native.session.rename', { ...target(lead), name: 'proof-lead' });
-    const live = await start(under('live-lane'));
+    const live = await start({ ...under('live-lane'), env: { PROOF_MODE: '1' } });
     const recent = await start(under('recent-lane'));
     await call('native.session.close', target(recent));
     const ids = (await sessions()).map((session) => session.id);
@@ -178,6 +178,8 @@ await runProof(
     await grow(live, 60 * MIB);
     await chat(live);
     await click("id('native-session-rollover-open')");
+    // The host keeps no environment values to pass on, so the reader is told before confirming.
+    await reach((s) => s.panel.includes('its own environment values'), 'environment warning');
     await click("id('native-session-rollover-confirm')");
     const lane = await reach((s) => s.selected && s.selected !== live && s.composer, 'new lane');
     const moved = await info(lane.selected);

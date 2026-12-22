@@ -9,6 +9,7 @@ import {
   type NativeSessionRollover as Rollover,
   planNativeSessionRollover,
   runNativeSessionRollover,
+  StaleNativeSessionRolloverError,
 } from '@farmslot/protocol/native-session-models';
 
 import {
@@ -57,6 +58,8 @@ function useRollover(
   const connected = useConnectionStore((state) => state.status === 'connected');
   const principalId = useConnectionStore((state) => state.principalId);
   const [, rerender] = useReducer((count: number) => count + 1, 0);
+  const latest = useRef(session);
+  latest.current = session;
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -84,11 +87,13 @@ function useRollover(
       const successor = await runNativeSessionRollover(attempt.rollover, {
         request: (method, params) => client.request(method, params, REQUEST_TIMEOUT_MS),
         newId: randomUUID,
+        current: () => latest.current,
         wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
       });
       rollovers.delete(key);
       if (alive.current) onDone(successor);
     } catch (cause) {
+      if (cause instanceof StaleNativeSessionRolloverError) attempt.rollover = undefined;
       attempt.error = cause instanceof Error ? cause.message : String(cause);
     } finally {
       attempt.running = false;
