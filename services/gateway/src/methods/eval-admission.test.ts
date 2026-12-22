@@ -457,6 +457,27 @@ test('a trial run takes its transport from the runner it executes, not from its 
   );
 });
 
+test('postFreezeDebrief is stored on the trial without changing its candidate identity', async (t) => {
+  const { experimentManifestPath } = await mergedPrExperiment(t);
+  const start = (trialId: string, extra: Partial<EvalTrialStartParams> = {}) =>
+    evalTrialStart({ ...trialParams(experimentManifestPath), trialId, ...extra }, () => {});
+  const plain = await start('plain');
+  assert.equal(requests.at(-1)?.engineState?.evalExperiment?.postFreezeDebrief, undefined);
+  await start('off', { postFreezeDebrief: false });
+  assert.equal(requests.at(-1)?.engineState?.evalExperiment?.postFreezeDebrief, undefined);
+  await assert.rejects(start('plain', { postFreezeDebrief: true }), /conflicts with retained/u);
+  const debriefed = await start('debriefed', { postFreezeDebrief: true });
+  assert.equal(requests.at(-1)?.engineState?.evalExperiment?.postFreezeDebrief, true);
+  assert.equal(debriefed.candidateStrategyFingerprint, plain.candidateStrategyFingerprint);
+  assert.equal((await start('debriefed', { postFreezeDebrief: true })).deduped, true);
+  const invalid = { ...trialParams(experimentManifestPath) };
+  Object.assign(invalid, { postFreezeDebrief: 'yes' });
+  await assert.rejects(
+    evalTrialStart(invalid, () => {}),
+    /postFreezeDebrief must be a boolean/u,
+  );
+});
+
 test('a start abandoned before its writes cannot overwrite the retry that finished first', async (t) => {
   const { experimentManifestPath } = await mergedPrExperiment(t);
   const params = { ...trialParams(experimentManifestPath), trialId: 'raced' };

@@ -40,18 +40,21 @@ import { selectAgentContext } from '../agents/contexts.js';
 import { isMissingProjectConfigError, loadProjectVars, type ProjectVars } from '../core/config.js';
 import { assertHeavyWriteRoom } from '../core/heavy-write-room.js';
 import { ownsRunSlotCleanup, readSlotRow } from '../core/index.js';
-import { resolveAuth } from '../llm/auth-resolve.js';
-import { callLLM, piModels } from '../llm/index.js';
 import { readRetainedDebriefConversation } from '../runners/debrief-context.js';
 import { commitRunTaskDebrief, getAllRuns, getRun } from '../runs/store.js';
 
+import {
+  askDebriefProvider,
+  DebriefDeadlineError,
+  resolveDebriefProvider,
+} from './debrief-provider.js';
+import { resumePostFreezeDebriefs } from './post-freeze-debrief.js';
 import { retentionPolicyFor, runBundleRootFor, runBundleStoreFor } from './retained-artifacts.js';
 
 type TaskDebriefPreparation = Extract<ManagedTaskDebrief, { status: 'preparing' }>;
 type PreparedTaskDebrief = Exclude<ManagedTaskDebrief, TaskDebriefPreparation>;
 type TaskDebriefAcceptancePatch = Pick<Run, 'taskDebrief' | 'priorTaskDebriefBundles'>;
 
-const TIMEOUT_MS = 60_000;
 const active = new Set<string>();
 const acceptedFiles = [
   layout.checklist.relativePath,
@@ -380,17 +383,16 @@ async function awaitAnswer(
       status: 'present',
       sha256: conversation.sha256,
     };
-  const route = conversation?.route;
   const excerpt = conversation && scrubDebriefText(conversation.lines.join('\n'), options);
-  if (!route || excerpt === undefined || !excerpt || run.metrics.providerAccountLabel) {
+  if (!excerpt || run.metrics.providerAccountLabel) {
     return settleTaskDebrief(
       request,
       'unsupported',
       'Matching conversation and provider authorization are required.',
     );
   }
-  const models = await piModels();
-  if (!models.getModel(route.provider, route.model) || !(await resolveAuth(route.provider)))
+  const provider = await resolveDebriefProvider(run, context, conversation?.route);
+  if (!provider)
     return settleTaskDebrief(
       request,
       'unsupported',
@@ -409,41 +411,25 @@ async function awaitAnswer(
   assertSubject(dispatch, journal);
   if (dispatch?.taskDebrief?.status !== 'submitted')
     throw new Error('Task debrief dispatch intent was superseded.');
-  const controller = new AbortController();
-  let timer: NodeJS.Timeout | undefined;
   try {
-    const deadline = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => {
-        controller.abort();
-        reject(new Error('Task debrief provider deadline exceeded.'));
-      }, TIMEOUT_MS);
-    });
-    const result = await Promise.race([
-      callLLM({
-        ...route,
-        userPrompt: `${request.prompt}\n\nQuoted retained conversation (JSON lines):\n${excerpt}`,
-        usageRole: 'task-debrief',
-        maxTokens: 2400,
-        allowCliFallback: false,
-        signal: controller.signal,
-      }),
-      deadline,
-    ]);
-    if (Buffer.byteLength(result.text) > 128 * 1024)
+    const text = await askDebriefProvider(
+      provider,
+      `${request.prompt}\n\nQuoted retained conversation (JSON lines):\n${excerpt}`,
+    );
+    if (Buffer.byteLength(text) > 128 * 1024)
       return settleTaskDebrief(request, 'failed', 'The worker answer exceeded the response limit.');
-    const value: unknown = JSON.parse(result.text);
+    const value: unknown = JSON.parse(text);
     return completeTaskDebrief(request, value, options);
   } catch (error) {
     // The accepted result stands even when the optional provider response fails.
-    return controller.signal.aborted
-      ? settleTaskDebrief(request, 'timeout', 'The provider exceeded the debrief deadline.')
-      : settleTaskDebrief(
-          request,
-          'failed',
-          `The provider response could not be used (${(error as Error).name}).`,
-        );
-  } finally {
-    if (timer) clearTimeout(timer);
+    if (error instanceof DebriefDeadlineError)
+      return settleTaskDebrief(request, 'timeout', 'The provider exceeded the debrief deadline.');
+    console.warn(`[debrief] provider answer failed for ${run.id}: ${(error as Error).message}`);
+    return settleTaskDebrief(
+      request,
+      'failed',
+      `The provider response could not be used (${(error as Error).name}).`,
+    );
   }
 }
 
@@ -560,6 +546,7 @@ function continueTaskDebrief(runId: string, recoverRelease: boolean): void {
 
 export function resumeAcceptedTaskDebriefs(): void {
   for (const run of getAllRuns()) if (run.taskDebrief) continueTaskDebrief(run.id, true);
+  resumePostFreezeDebriefs();
 }
 
 export async function currentTaskDebriefForCuration(run: Run): Promise<TaskDebrief | undefined> {

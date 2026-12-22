@@ -34,6 +34,9 @@ let currentProjectVars: ProjectVars | null = null;
 let storeRoot = path.join(tempRoot, 'bundles');
 let bundleStore: RunBundleStore;
 let llmCalls: Array<{ provider: string; model: string; userPrompt: string }> = [];
+let cliCalls: Array<{ model: string; prompt: string }> = [];
+let debriefRoute: { provider: string; model: string } | undefined;
+let apiAuthorized = true;
 let llmResponder: (prompt: string) => string = () => '{}';
 let broadcasts: Array<{ event: string; runId: string | undefined }> = [];
 
@@ -91,7 +94,7 @@ mock.module('../runners/debrief-context.js', {
     ...realDebriefContext,
     readRetainedDebriefConversation: async () => ({
       sha256: 'b'.repeat(64),
-      route: { provider: 'openai', model: 'gpt-5-codex' },
+      ...(debriefRoute ? { route: debriefRoute } : {}),
       lines: ['{"role":"assistant","text":"Completed clean task."}'],
     }),
   },
@@ -101,7 +104,7 @@ const realAuth = await import('../llm/auth-resolve.js');
 mock.module('../llm/auth-resolve.js', {
   namedExports: {
     ...realAuth,
-    resolveAuth: async () => ({ apiKey: 'test-key' }),
+    resolveAuth: async () => (apiAuthorized ? { apiKey: 'test-key' } : null),
   },
 });
 
@@ -120,6 +123,17 @@ mock.module('../llm/index.js', {
         userPrompt: params.userPrompt,
       });
       return { text: llmResponder(params.userPrompt) };
+    },
+  },
+});
+
+const realCli = await import('../host-services/claude-read-only.js');
+mock.module('../host-services/claude-read-only.js', {
+  namedExports: {
+    ...realCli,
+    callClaudeReadOnly: async ({ model, prompt }: { model: string; prompt: string }) => {
+      cliCalls.push({ model, prompt });
+      return { text: llmResponder(prompt), usage: { provider: 'cli:claude', model } };
     },
   },
 });
@@ -309,6 +323,9 @@ async function seedCleanRun(options: {
 
 beforeEach(() => {
   llmCalls = [];
+  cliCalls = [];
+  debriefRoute = { provider: 'openai', model: 'gpt-5-codex' };
+  apiAuthorized = true;
   broadcasts = [];
   llmResponder = () => '{}';
   currentProjectVars = null;
@@ -644,4 +661,56 @@ test('legacy journals without frozenPolicy replay with legacy defaults under cha
   const curated = await currentTaskDebriefForCuration(currentRun);
   assert.ok(curated);
   assert.equal(curated.prompt.sha256, TASK_DEBRIEF_PROMPT.sha256);
+});
+
+async function settleForRunner(id: string, runner: string, model: string) {
+  const projectDir = mkdtempSync(path.join(tempRoot, `${id}-`));
+  await seedCleanRun({ id, projectDir, debriefConfig: { askOnClean: true } });
+  currentRun = {
+    ...currentRun,
+    agentContexts: currentRun.agentContexts?.map((context) => ({ ...context, runner, model })),
+  };
+  llmResponder = (prompt) => {
+    const requestId = /"requestId":\s*"([^"]+)"/u.exec(prompt)?.[1];
+    return `\`\`\`json\n${JSON.stringify({ requestId, answers: [], workflowCandidates: [] })}\n\`\`\``;
+  };
+  await prepareDebriefForAcceptedResult(currentRun);
+  continueTaskDebriefAfterRelease(currentRun.id);
+  return waitForSettled();
+}
+
+test('a subscription Claude run is debriefed through the read-only CLI, not an API key', async () => {
+  debriefRoute = undefined;
+  const settled = await settleForRunner('run-claude-cli', 'claude', 'claude-opus-5-6');
+  assert.equal(settled.outcome, 'answered');
+  assert.deepEqual(
+    cliCalls.map(({ model }) => model),
+    ['claude-opus-5-6'],
+  );
+  assert.equal(llmCalls.length, 0);
+});
+
+test('an Anthropic route without an API key uses the CLI, and with one keeps the API', async () => {
+  debriefRoute = { provider: 'anthropic', model: 'claude-opus-5-6' };
+  apiAuthorized = false;
+  assert.equal(
+    (await settleForRunner('run-anthropic-cli', 'pi', 'claude-opus-5-6')).outcome,
+    'answered',
+  );
+  assert.equal(cliCalls.length, 1);
+  apiAuthorized = true;
+  broadcasts = [];
+  // The fixture registry knows no Anthropic model, so an authorized route settles unsupported.
+  assert.equal(
+    (await settleForRunner('run-anthropic-api', 'pi', 'claude-opus-5-6')).outcome,
+    'unsupported',
+  );
+  assert.equal(cliCalls.length, 1);
+});
+
+test('another provider without authorization stays unsupported', async () => {
+  apiAuthorized = false;
+  const settled = await settleForRunner('run-codex-unauthorized', 'codex', 'gpt-5-codex');
+  assert.equal(settled.outcome, 'unsupported');
+  assert.equal(cliCalls.length + llmCalls.length, 0);
 });

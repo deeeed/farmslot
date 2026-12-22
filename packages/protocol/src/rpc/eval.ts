@@ -119,6 +119,12 @@ export interface EvalTrialStartParams {
   isolation?: import('../contracts/eval-isolation.js').EvalTrialIsolationRequest;
   /** `skip` starts the trial without checking that its hosts can install its native build. */
   nativeCoverage?: 'skip';
+  /**
+   * Record a read-only debrief of the worker's transcript as a `debrief` run interview once the
+   * trial is frozen, graded and off its slot. Defaults to false; never part of the candidate's
+   * identity, grade or timing.
+   */
+  postFreezeDebrief?: boolean;
 }
 
 /** The gateway answers a direct `eval.trial.start` by this deadline and creates no run past it. */
