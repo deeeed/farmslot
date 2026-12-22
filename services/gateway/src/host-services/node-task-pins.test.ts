@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import {
+  chmod,
   mkdir,
   mkdtemp,
   readdir,
   readFile,
   rm,
+  stat,
   symlink,
   utimes,
   writeFile,
@@ -55,6 +57,25 @@ test('node-local sweep removes an old orphan missed by the gateway pin root', as
   assert.deepEqual(result.removed, ['orphan']);
   assert.equal(await readFile(path.join(f.root, '.retention-cursor'), 'utf8'), 'orphan');
   assert.deepEqual(await readTaskPins(f.root), []);
+});
+
+test('a retired pin holding read-only directories is removed without touching link targets', async (t) => {
+  const f = await fixture(t);
+  await f.pin('readonly');
+  const outside = path.join(f.home, 'outside');
+  await mkdir(outside);
+  const nested = path.join(f.root, 'readonly', 'bundle', 'dev');
+  await mkdir(nested, { recursive: true });
+  await writeFile(path.join(nested, 'SKILL.md'), 'read me', { mode: 0o400 });
+  await symlink(outside, path.join(nested, 'link'));
+  for (const directory of [outside, nested, path.dirname(nested)]) await chmod(directory, 0o500);
+  const result = await sweepTaskPins({ root: f.root, now, ageMs, protection });
+  assert.deepEqual(result.removed, ['readonly']);
+  assert.deepEqual(
+    (await readdir(f.root)).filter((name) => !name.startsWith('.retention-cursor')),
+    [],
+  );
+  assert.equal((await stat(outside)).mode & 0o777, 0o500);
 });
 
 test('existing task, active/parked missing-task pins, bad provenance and young pins survive', async (t) => {

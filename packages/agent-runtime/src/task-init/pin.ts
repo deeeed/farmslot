@@ -99,6 +99,28 @@ export function taskInstallationDigests(roots: readonly string[]): string[] {
 }
 
 /**
+ * Give the owner full access to every directory under `root`. A source can hold read-only
+ * directories (staged skills bundles are 0500), whose entries cannot be moved or removed.
+ * Files keep their modes and symlinks are never followed.
+ */
+function ensureOwnerWritableDirsSync(root: string): void {
+  const stat = fs.lstatSync(root);
+  if (!stat.isDirectory()) return;
+  if ((stat.mode & 0o700) !== 0o700) fs.chmodSync(root, stat.mode | 0o700);
+  for (const name of fs.readdirSync(root)) ensureOwnerWritableDirsSync(path.join(root, name));
+}
+
+/** Remove a pin tree, including read-only directories. A missing tree is already removed. */
+export function removeTaskPinTreeSync(root: string): void {
+  try {
+    ensureOwnerWritableDirsSync(root);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+  fs.rmSync(root, { recursive: true, force: true });
+}
+
+/**
  * Move a staged copy into place. The pin store often sits on another volume than the system temp
  * directory (an external disk), where rename fails with EXDEV: copy beside the destination there,
  * then rename on its own volume so the destination still appears whole or not at all.
@@ -113,12 +135,17 @@ function moveStagedInput(copy: string, destination: string): void {
   const sibling = fs.mkdtempSync(path.join(path.dirname(destination), '.farmslot-task-pin-'));
   try {
     const moved = path.join(sibling, 'input');
-    fs.cpSync(copy, moved, { recursive: true, verbatimSymlinks: true });
+    // Without a filter Node's native copy applies the umask, which can drop exec bits and so
+    // change the digest. The filtered copy keeps every mode.
+    fs.cpSync(copy, moved, { recursive: true, verbatimSymlinks: true, filter: () => true });
     fs.renameSync(moved, destination);
   } finally {
-    fs.rmSync(sibling, { recursive: true, force: true });
+    removeTaskPinTreeSync(sibling);
   }
 }
+
+const within = (root: string, file: string): boolean =>
+  file === root || file.startsWith(`${root}${path.sep}`);
 
 /** Generalized task-local pinning; never installs packages or changes a global pointer. */
 export function retainTaskInput(
@@ -136,8 +163,6 @@ export function retainTaskInput(
   try {
     const mappings = new Map<string, string>();
     const links: Array<{ original: string; retained: string }> = [];
-    const within = (root: string, file: string) =>
-      file === root || file.startsWith(`${root}${path.sep}`);
     const copySource = (original: string, retained: string): void => {
       let selectedFiles: string[] | undefined;
       if (
@@ -201,6 +226,7 @@ export function retainTaskInput(
           );
         },
       });
+      ensureOwnerWritableDirsSync(retained);
       const visit = (file: string): void => {
         const stat = fs.lstatSync(file);
         if (stat.isDirectory())
@@ -318,6 +344,6 @@ export function retainTaskInput(
     }
     return { source, path: destination, sha256 };
   } finally {
-    fs.rmSync(staging, { recursive: true, force: true });
+    removeTaskPinTreeSync(staging);
   }
 }

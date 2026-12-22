@@ -73,6 +73,36 @@ test('retained tooling copies content, modes and links without timestamp work', 
   });
 });
 
+test('a failed pin that already copied a read-only input leaves no staging behind', (t) => {
+  const { root, taskDir, provider, input } = fixture(t);
+  const nested = path.join(provider, 'dev');
+  fs.mkdirSync(nested);
+  fs.writeFileSync(path.join(nested, 'SKILL.md'), 'read me', { mode: 0o400 });
+  fs.chmodSync(nested, 0o500);
+  // A copy left read-only at any later point must not strand the staging directory.
+  const rename = fs.renameSync;
+  t.mock.method(fs, 'renameSync', (from: fs.PathLike, to: fs.PathLike) => {
+    rename(from, to);
+    const copied = path.join(String(to), 'dev');
+    if (fs.existsSync(copied)) fs.chmodSync(copied, 0o500);
+  });
+  fs.writeFileSync(
+    path.join(input.distributionRoot, 'package.json'),
+    JSON.stringify({ name: 'not-the-cli', version: '1.0.0' }),
+  );
+  try {
+    assert.throws(() => retainTaskExecution(taskDir, input), { code: 'TASK_INSTALL_UNSUPPORTED' });
+  } finally {
+    fs.chmodSync(nested, 0o700);
+  }
+  assert.deepEqual(
+    fs
+      .readdirSync(path.join(root, 'pins', 'task-pins'))
+      .filter((name) => name !== SPOTLIGHT_EXCLUDE_FILENAME),
+    [],
+  );
+});
+
 test('a tilde FARMSLOT_HOME retains tooling under the home directory, not the checkout', (t) => {
   const { root, taskDir, input } = fixture(t);
   const home = path.join(root, 'home');
