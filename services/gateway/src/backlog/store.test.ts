@@ -403,14 +403,16 @@ test('updating a candidate validates a submitted spec and leaves the item unchan
   await backlog.updateBacklogItem({ itemId: item.id, specPath: goodSpec });
   assert.equal(stored()?.specPath, goodSpec);
 
-  // The file can lose its criteria after it was attached. Companion resends the path on every
-  // save, so that save reports it; a priority-only update from a work graph still applies.
+  // The file can lose its criteria after it was attached. Every operator edit reports it, also from
+  // clients that send only changed fields; lane placement from a work graph still applies.
   await writeSpec('update-good.md', NO_CRITERIA_SPEC);
-  await assert.rejects(
-    () => backlog.updateBacklogItem({ itemId: item.id, title: 'Renamed', specPath: goodSpec }),
-    /## Acceptance Criteria/,
-  );
-  await backlog.updateBacklogItem({ itemId: item.id, priority: 3 });
+  for (const edit of [{ title: 'Renamed' }, { title: 'Renamed', specPath: goodSpec }]) {
+    await assert.rejects(
+      () => backlog.updateBacklogItem({ itemId: item.id, ...edit }),
+      /## Acceptance Criteria/,
+    );
+  }
+  await backlog.updateBacklogItem({ itemId: item.id, priority: 3, allowedSlots: null });
   assert.equal(stored()?.priority, 3);
   await backlog.updateBacklogItem({ itemId: item.id, specPath: null });
   assert.equal(stored()?.specPath, undefined);
@@ -440,6 +442,51 @@ test('a finished item validates a new spec path but not the one it already has',
     () => backlog.updateBacklogItem({ itemId: item.id, specPath: badSpec }),
     /## Acceptance Criteria/,
   );
+});
+
+test('a rejected update never shows on the live item while its spec is read', async () => {
+  const { backlog } = await freshStores();
+  const badSpec = await writeSpec('in-flight-bad.md', NO_CRITERIA_SPEC);
+  const { item } = await backlog.createBacklogItem(
+    { project: 'farmslot-farm', title: 'Draft', sourceKind: 'manual', flowType: 'dev' },
+    { kind: 'system' },
+  );
+  let settled = false;
+  const update = backlog
+    .updateBacklogItem({ itemId: item.id, title: 'Lost', specPath: badSpec })
+    .finally(() => {
+      settled = true;
+    });
+  const rejected = assert.rejects(update, /## Acceptance Criteria/);
+  const seen = new Set<string | undefined>();
+  while (!settled) {
+    seen.add(backlog.getBacklogItemSnapshot(item.id)?.title);
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  await rejected;
+  assert.deepEqual([...seen], ['Draft']);
+});
+
+test('a ready item rejects any update once its spec lost its criteria', async () => {
+  const { backlog } = await freshStores();
+  const specPath = await writeSpec('ready-drift.md', QUALIFIED_SPEC);
+  const { item } = await backlog.createBacklogItem(
+    {
+      project: 'farmslot-farm',
+      title: 'Ready',
+      sourceKind: 'manual',
+      flowType: 'dev',
+      specPath,
+      status: 'ready',
+    },
+    { kind: 'system' },
+  );
+  await writeSpec('ready-drift.md', NO_CRITERIA_SPEC);
+  await assert.rejects(
+    () => backlog.updateBacklogItem({ itemId: item.id, priority: 3 }),
+    /## Acceptance Criteria/,
+  );
+  assert.equal(backlog.getBacklogItemSnapshot(item.id)?.priority, item.priority);
 });
 
 test('marking ready rechecks a spec that lost its criteria after it was saved', async () => {

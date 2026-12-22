@@ -511,6 +511,30 @@ async function assertBacklogSpecReady(item: BacklogItem): Promise<void> {
   }
 }
 
+/** What a work graph writes when it places an item in a lane, on any candidate. */
+const PLACEMENT_UPDATE_KEYS = new Set(['itemId', 'priority', 'allowedSlots']);
+
+/**
+ * Runs before the update touches the live item: the check reads a file, and a
+ * persist already in flight would write a half-applied update to disk.
+ * Finished items keep accepting edits after their spec file is gone.
+ */
+async function assertUpdateKeepsSpecReady(
+  item: BacklogItem,
+  params: BacklogUpdateParams,
+): Promise<void> {
+  const specPath =
+    params.specPath === undefined ? item.specPath : normalizeOptionalSpecPath(params.specPath);
+  const placementOnly = Object.keys(params).every((key) => PLACEMENT_UPDATE_KEYS.has(key));
+  if (
+    item.status === 'ready' ||
+    (item.status === 'candidate' && !placementOnly) ||
+    specPath !== item.specPath
+  ) {
+    await assertBacklogSpecReady({ ...item, specPath });
+  }
+}
+
 function normalizeStoredItem(raw: unknown): BacklogRecord | null {
   assertCurrentReviewConfiguration(raw, 'backlog');
   if (!isRecord(raw)) return null;
@@ -1337,6 +1361,7 @@ async function normalizeSourceFields(
 export async function createBacklogItem(
   params: BacklogCreateParams,
   originator: WorkOriginator,
+  options: { allowUnreadySpec?: boolean } = {},
 ): Promise<{ item: BacklogItem }> {
   return withBacklogMutation(async () => {
     if (!params.project?.trim()) throw new Error('Backlog item project is required');
@@ -1417,7 +1442,7 @@ export async function createBacklogItem(
     setBacklogOriginator(item, originator);
     assertExecutionHintsCompatible(item);
     await assertAllowedSlotsBelongToProject(item);
-    await assertBacklogSpecReady(item);
+    if (!options.allowUnreadySpec) await assertBacklogSpecReady(item);
     items.push(item);
     itemsById.set(item.id, item);
     schedulePersist('create');
@@ -1543,6 +1568,7 @@ export async function updateBacklogItem(
     const itemIndex = items.findIndex((candidate) => candidate.id === params.itemId);
     if (itemIndex < 0) throw new Error(`Backlog item not found: ${params.itemId}`);
     const item = items[itemIndex]!;
+    await assertUpdateKeepsSpecReady(item, params);
     const snapshot = cloneBacklogRecord(item);
     const nextProject = params.project === undefined ? item.project : params.project.trim();
     const nextSourceKind = params.sourceKind ?? item.sourceKind;
@@ -1763,13 +1789,6 @@ export async function updateBacklogItem(
       ) {
         await assertAllowedSlotsBelongToProject(item);
       }
-      // Saving a spec path checks the spec now, not at mark-ready. Updates that leave the path out
-      // (slots, priority, tags) must still work on candidates saved before this check existed, and
-      // finished items keep accepting edits after their spec file is gone.
-      const specSubmitted =
-        params.specPath !== undefined &&
-        (item.status === 'candidate' || item.specPath !== snapshot.specPath);
-      if (item.status === 'ready' || specSubmitted) await assertBacklogSpecReady(item);
       item.updatedAt = new Date().toISOString();
       restampBacklogRecord(item, originator);
     } catch (err) {

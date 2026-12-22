@@ -118,16 +118,18 @@ async function cloneBacklogItem(
   const notice = (kind: WorkGraphCloneNotice['kind'], detail: string) =>
     context.notices.push({ nodeId: node.id, title: source.title, kind, detail });
   const input = copyBacklogInput(source);
+  // The source spec may be gone; `not-ready` below reports it instead of refusing the whole plan.
+  const copyOptions = { allowUnreadySpec: true };
   let unpinned = false;
   let created: BacklogItem;
   try {
-    created = (await createBacklogItem(input, context.originator)).item;
+    created = (await createBacklogItem(input, context.originator, copyOptions)).item;
   } catch (error) {
     if (!input.allowedSlots?.length) throw error;
     // An old plan can name a slot that left the pool. Copy the step without its slots and say so;
     // any other cause fails again here and refuses the clone.
     const { allowedSlots: _retired, ...withoutSlots } = input;
-    created = (await createBacklogItem(withoutSlots, context.originator)).item;
+    created = (await createBacklogItem(withoutSlots, context.originator, copyOptions)).item;
     unpinned = true;
     notice('unpinned', errorText(error));
   }

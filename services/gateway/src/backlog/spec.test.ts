@@ -48,6 +48,7 @@ test('qualified Acceptance Criteria headings are extracted and stripped like the
     '## Integration & Independent Review Acceptance Criteria',
     '## Phased Deliverables & Acceptance criteria  ',
     '## Backend Acceptance Criteria',
+    '## Phase A Acceptance Criteria',
   ]) {
     const markdown = SPEC.replace('## Acceptance Criteria', heading);
     assert.deepEqual(
@@ -107,7 +108,8 @@ test('prose and unrelated headings are not acceptance sections', () => {
     'See the Acceptance Criteria',
     '## Acceptance Criteria Rationale',
     '## Notes on the Acceptance Criteria',
-    '## How to write Acceptance Criteria guides',
+    '## How to write Acceptance Criteria',
+    '## What counts as Acceptance Criteria',
     '## Non-Acceptance Criteria',
     '## Work without Acceptance Criteria',
     '### Backend Acceptance Criteria',
@@ -119,9 +121,20 @@ test('prose and unrelated headings are not acceptance sections', () => {
   }
 });
 
+test('operator notes count only when the spec has no acceptance section', () => {
+  const notes = '## Backlog notes\n\n## Acceptance Criteria\n- From notes';
+  const spec = '## API Acceptance Criteria\n- From spec\n\n';
+  assert.deepEqual(extractBacklogAcceptanceCriteria(spec + notes), ['From spec']);
+  assert.equal(stripBacklogAcceptanceCriteriaSection(spec + notes), notes);
+  assert.deepEqual(extractBacklogAcceptanceCriteria(`# Spec\n\n${notes}`), ['From notes']);
+});
+
 test('headings inside fenced code neither open nor close an acceptance section', () => {
   const sample = '# Spec\n\n````md\n```\n## Backend Acceptance Criteria\n- sample\n````';
   assert.deepEqual(extractBacklogAcceptanceCriteria(sample), []);
+  // An info string never closes a fence.
+  const nested = '```md\n```js\n## Backend Acceptance Criteria\n- sample\n```';
+  assert.deepEqual(extractBacklogAcceptanceCriteria(nested), []);
   const markdown = '## Acceptance Criteria\n- One\n```sh\n# comment\n```\n- Two\n## Notes\nKept';
   assert.equal(extractBacklogAcceptanceCriteria(markdown).at(-1), 'Two');
   assert.equal(stripBacklogAcceptanceCriteriaSection(markdown), '## Notes\nKept');
