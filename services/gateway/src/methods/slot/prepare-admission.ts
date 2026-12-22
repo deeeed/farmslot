@@ -9,6 +9,7 @@ import {
 } from '../../run-engine/execution-readiness.js';
 import { getRun } from '../../runs/store.js';
 
+import { acquireBrowserPreparePermit } from './browser-prepare-gate.js';
 import { assertPrerequisitesPassed, checkProjectPrerequisites } from './prerequisites.js';
 import type { SlotPrepareInternalOptions } from './shared.js';
 
@@ -32,19 +33,43 @@ export function readinessTarget(
   return opts?.preserveBranch ? { localRef } : { remoteRef: localRef, localRef };
 }
 
-/**
- * Everything that can refuse a prepare from the slot's own state, before prepare changes it. The
- * readiness gate goes first: a project's prerequisites hook may itself install a toolchain. Only
- * the engine's own prepare is gated: binding a run to a slot, or preparing by hand, starts no worker.
- */
-export async function admitSlotPrepare(input: {
+interface SlotPrepareAdmission {
   params: SlotPrepareParams;
   opts?: SlotPrepareInternalOptions;
   vars: SlotVars;
   projectVars?: ProjectVars;
   signal: AbortSignal;
   stream: { step(name: string, detail: string): void };
-}): Promise<void> {
+}
+
+/**
+ * Everything that can refuse a prepare from the slot's own state, before prepare changes it. The
+ * readiness gate goes first: a project's prerequisites hook may itself install a toolchain. Only
+ * the engine's own prepare is gated: binding a run to a slot, or preparing by hand, starts no worker.
+ *
+ * A browser slot first queues for its host's prepare permit, so the checks describe the slot as
+ * prepare will find it. Returns the permit's release, which the caller runs when prepare ends.
+ */
+export async function admitSlotPrepare(input: SlotPrepareAdmission): Promise<() => void> {
+  const { params, vars, signal, stream } = input;
+  if (!vars.slotEnabled) return () => {};
+  const release = await acquireBrowserPreparePermit({
+    vars,
+    params,
+    signal,
+    onStep: (detail) => stream.step('browser-permit', detail),
+  });
+  try {
+    if (signal.aborted) throw new Error('Prepare cancelled');
+    await assertSlotAdmits(input);
+    return release;
+  } catch (error) {
+    release();
+    throw error;
+  }
+}
+
+async function assertSlotAdmits(input: SlotPrepareAdmission): Promise<void> {
   const { params, opts, vars, projectVars, signal, stream } = input;
   const projectJson = projectVars?.projectJson ?? {};
   const run = params.runId && opts?.requireRunOwnership ? getRun(params.runId) : undefined;

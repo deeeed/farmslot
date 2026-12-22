@@ -46,6 +46,10 @@ let claimDuringPaneProbe = false;
 let claimAfterTaskClean = false;
 let hasMirrorArtifacts = false;
 let retainFailure = false;
+/** The index wait, counted from 1, from which another Git process keeps the lock. */
+let indexLockedFrom = Infinity;
+let indexWaits = 0;
+let indexUnreadable = false;
 let claimAfterReap = false;
 let cdpPort: string | undefined;
 /** The browser session a cancelled run left on the slot's CDP port: pid -> survives SIGKILL. */
@@ -201,6 +205,12 @@ mock.module('../../host-services/parked-work.js', {
     readParkedGitWork: fakeInventory,
     executeParkedGitMutation: fakeMutation,
     executeSavedGitMutation: fakeSavedMutation,
+    waitForSlotGitIndex: async () => {
+      indexWaits += 1;
+      if (indexUnreadable) throw new parking.ParkedWorkError('GIT_FAILED', 'not a repository');
+      if (indexWaits >= indexLockedFrom)
+        throw new parking.ParkedWorkError('GIT_BUSY', 'index.lock stayed');
+    },
   },
 });
 
@@ -396,6 +406,9 @@ beforeEach(async () => {
   claimDuringPaneProbe = false;
   claimAfterTaskClean = false;
   hasMirrorArtifacts = false;
+  indexLockedFrom = Infinity;
+  indexWaits = 0;
+  indexUnreadable = false;
   retainFailure = false;
   claimAfterReap = false;
   cdpPort = undefined;
@@ -573,6 +586,40 @@ test('failed named-discard retention holds the source instead of deleting learni
   assert.equal(run.status, 'needs-decision');
   assert.equal(slotRow.lifecycle, 'held');
   assert.equal(events.includes('task-clean'), false);
+});
+
+for (const kind of ['cold', 'keep-work', 'keep-warm'] as const)
+  test(`a ${kind} release whose Git index never settles holds the slot instead of reporting it ready`, async () => {
+    const params = {
+      slotId: SLOT_ID,
+      forceReset: true,
+      keepWork: kind === 'keep-work',
+      keepWarm: kind === 'keep-warm',
+    };
+    // A warm release checks once more after its re-prepare, which runs Git work of its own.
+    indexLockedFrom = kind === 'keep-warm' ? 2 : 1;
+    await assert.rejects(slotRelease(params, emit), /Git did not settle: index\.lock stayed/);
+    assert.equal(slotRow.lifecycle, 'held');
+  });
+
+test('a warm release that ended its finished owner still names the busy Git index', async () => {
+  slotRow.current_run_id = 'finished';
+  indexLockedFrom = 2;
+  await assert.rejects(
+    slotRelease({ slotId: SLOT_ID, keepWarm: true, expectedRunId: 'finished' }, emit),
+    /Git did not settle: index\.lock stayed/,
+  );
+  assert.equal(slotRow.lifecycle, 'held');
+  assert.match(String(slotRow.held_reason), /Git did not settle/);
+});
+
+test('a checkout whose index cannot be read is left to the next prepare to refuse', async () => {
+  indexUnreadable = true;
+  const result = await slotRelease({ slotId: SLOT_ID, forceReset: true }, emit);
+  assert.equal(result.released, true);
+  assert.ok(
+    emitted.some(({ payload }) => JSON.stringify(payload).includes('Git index not checked')),
+  );
 });
 
 test('ordinary and unnamed force release refuse a non-terminal owner before teardown', async () => {

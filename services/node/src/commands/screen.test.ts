@@ -5,7 +5,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 
 import { decodeNodeFrame } from '@farmslot/capabilities/screen-frame';
 import { decodeNodeFrameV2 } from '@farmslot/protocol';
@@ -83,6 +83,7 @@ class FakeCaptureHelper extends EventEmitter implements CaptureChildProcess {
     this.exitCode = code;
     this.signalCode = signal;
     this.emit('exit', code, signal);
+    this.stderr.end();
   }
 
   emitStderrJson(payload: Record<string, unknown>): void {
@@ -2341,18 +2342,35 @@ test('parseHelperFrames splits 18 B v2 and 6 B v1 records across chunk boundarie
   });
 });
 
-test('capture_busy before hello fails the start instead of falling back to v1', async (t) => {
+/** Helpers that exit busy before `hello`, except the ones from `freeFrom` on, which negotiate v2. */
+function useBusyHost(
+  t: TestContext,
+  busyRetryDelaysMs: number[],
+  freeFrom = Infinity,
+  exitFirst = false,
+) {
   const spawned: FakeCaptureHelper[] = [];
   setScreenCaptureHooksForTests({
     captureHelperPath: () => '/fake/capture-helper',
     findBootedSimulatorUdid: async () => null,
     helloTimeoutMs: 200,
-    spawn: () => {
+    busyRetryDelaysMs,
+    spawn: (_command, args) => {
       const proc = new FakeCaptureHelper(52_000 + spawned.length);
-      spawned.push(proc);
+      proc.spawnArgs = [...args];
+      const free = spawned.push(proc) > freeFrom;
       setImmediate(() => {
-        proc.emitStderrJson({ type: 'error', code: 'capture_busy', message: 'host capture busy' });
-        setImmediate(() => proc.finish(1));
+        if (free) return proc.emitStderrJson({ type: 'hello', protocolVersion: 2 });
+        const busy = { type: 'error', code: 'capture_busy', message: 'host capture busy' };
+        if (!exitFirst) {
+          proc.emitStderrJson(busy);
+          setImmediate(() => proc.finish(1));
+          return;
+        }
+        // The process is gone before its last stderr line is read.
+        proc.exitCode = 1;
+        proc.emit('exit', 1, null);
+        setImmediate(() => proc.stderr.end(`${JSON.stringify(busy)}\n`));
       });
       return proc;
     },
@@ -2361,7 +2379,43 @@ test('capture_busy before hello fails the start instead of falling back to v1', 
     stopAllCaptures();
     setScreenCaptureHooksForTests();
   });
+  return spawned;
+}
+
+test('capture_busy before hello fails the start once its retries are spent, never on v1', async (t) => {
+  const spawned = useBusyHost(t, [1, 1]);
   await assert.rejects(startV2Stream([]), /host capture busy/);
-  assert.equal(spawned.length, 1);
+  assert.equal(spawned.length, 3);
+  for (const proc of spawned) assert.ok(proc.spawnArgs.includes('2'));
   assert.equal(getMacOsCaptureOwnerStatus().helperPid, null);
+});
+
+test('a start that met a briefly busy host streams once the host is free', async (t) => {
+  const spawned = useBusyHost(t, [1, 1], 1);
+  const started = startV2Stream([]);
+  const proc = await waitForProc(spawned, 1);
+  await ackAdd(proc, 0, 0);
+  assert.equal((await started).ok, true);
+  assert.equal(spawned.length, 2);
+  assert.equal(getMacOsCaptureOwnerStatus().helperPid, proc.pid);
+});
+
+test('capture_busy read after the helper exited is still a busy host, not an old helper', async (t) => {
+  const spawned = useBusyHost(t, [1], Infinity, true);
+  await assert.rejects(startV2Stream([]), /host capture busy/);
+  assert.equal(spawned.length, 2);
+  for (const proc of spawned) assert.ok(proc.spawnArgs.includes('2'));
+});
+
+test('stopping captures while a busy host is retried starts no further helper', async (t) => {
+  const spawned = useBusyHost(t, [40]);
+  let settled = false;
+  const started = assert.rejects(startV2Stream([])).finally(() => (settled = true));
+  await waitForProc(spawned, 0);
+  while (!spawned[0]!.stderr.readableEnded) await sleep(1);
+  assert.equal(settled, false, 'the start still waits for its retry');
+  stopAllCaptures();
+  await started;
+  await sleep(80);
+  assert.equal(spawned.length, 1);
 });

@@ -174,6 +174,34 @@ function handleNegotiationLine(mc: MachineCapture, line: string, handlers: Helpe
   console.log(`[screen] capture-helper: ${line}`);
 }
 
+function armHelloTimer(mc: MachineCapture, handlers: HelperProcessHandlers): void {
+  mc.helloTimer = setTimeout(
+    () => fallbackToV1(mc, 'no hello', handlers),
+    screenTiming.helloTimeoutMs(),
+  );
+  mc.helloTimer.unref?.();
+}
+
+/**
+ * Relaunches a helper that exited because another capture held the host, after a short backoff.
+ * Queued adds stay queued. Returns false once the retries are spent. The wait uses `helloTimer`,
+ * so disposing the owner cancels it.
+ */
+function retryBusyHost(mc: MachineCapture, handlers: HelperProcessHandlers): boolean {
+  const delay = screenTiming.busyRetryDelaysMs()[mc.busyRetries];
+  if (delay === undefined) return false;
+  mc.busyRetries += 1;
+  clearHelloTimer(mc);
+  log('capture-busy', `retry=${mc.busyRetries} delayMs=${delay}`);
+  mc.helloTimer = setTimeout(() => {
+    mc.negotiationError = null;
+    mc.proc = launch(2);
+    wireProc(mc, mc.proc, handlers);
+    armHelloTimer(mc, handlers);
+  }, delay);
+  return true;
+}
+
 /** An old helper rejected `--protocol-version`, exited, or never said `hello`. */
 function fallbackToV1(mc: MachineCapture, reason: string, handlers: HelperProcessHandlers): void {
   if (mc.protocol !== 'negotiating' || mc.disposed) return;
@@ -224,18 +252,30 @@ function wireProc(mc: MachineCapture, proc: CaptureChildProcess, handlers: Helpe
     }
   });
   wireStderr(mc, proc, handlers);
-  proc.on('exit', (code, signal) => {
+  const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
     if (mc.proc !== proc) return;
     if (mc.protocol === 'negotiating' && !mc.disposed && !mc.negotiationError) {
       fallbackToV1(mc, `exited code=${code} signal=${signal ?? 'none'}`, handlers);
       return;
     }
+    if (mc.negotiationError && !mc.disposed && retryBusyHost(mc, handlers)) return;
     markMachineCaptureExited(mc);
     handlers.onDead(
       mc,
       `exit code=${code} signal=${signal ?? 'none'} sessions=${mc.sessions.size}`,
       mc.negotiationError ?? undefined,
     );
+  };
+  proc.on('exit', (code, signal) => {
+    // `capture_busy` can still be in the pipe when the exit arrives, and it decides between a retry
+    // and v1. The hello timer bounds the wait.
+    if (mc.proc === proc && mc.protocol === 'negotiating' && !mc.disposed && proc.stderr) {
+      if (!proc.stderr.readableEnded) {
+        proc.stderr.once('end', () => onExit(code, signal));
+        return;
+      }
+    }
+    onExit(code, signal);
   });
   proc.on('error', (err) => {
     if (mc.proc !== proc) return;
@@ -266,6 +306,7 @@ export function spawnMachineCapture(handlers: HelperProcessHandlers): MachineCap
     protocol: 'negotiating',
     helloTimer: null,
     negotiationError: null,
+    busyRetries: 0,
     sessions: new Map(),
     sinkToTarget: new Map(),
     windowIndexToTarget: new Map(),
@@ -283,11 +324,7 @@ export function spawnMachineCapture(handlers: HelperProcessHandlers): MachineCap
     killTimer: null,
   };
   wireProc(mc, mc.proc, handlers);
-  mc.helloTimer = setTimeout(
-    () => fallbackToV1(mc, 'no hello', handlers),
-    screenTiming.helloTimeoutMs(),
-  );
-  mc.helloTimer.unref?.();
+  armHelloTimer(mc, handlers);
   return mc;
 }
 
