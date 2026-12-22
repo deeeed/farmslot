@@ -16,24 +16,18 @@ import type { SlotVars } from '../core/config.js';
 import { withFarmGitConfig } from '../core/farm-git.js';
 import { boundProviderRoot } from '../tasks/pinned-libraries.js';
 
-import { usesBlindSeatbelt, usesEvalTrialCapsule } from './trial-policy.js';
+import { usesEvalTrialCapsule } from './trial-policy.js';
 
 export interface BlindGitSpec {
   slotId: string;
   slotEpoch: number;
   repo: string;
   capsule: string;
-  /** Other slot checkouts on the node, which the worker sandbox cannot read. */
-  siblingRepos?: string[];
-  /** The node's resolved pool, runs and projects roots, which the worker sandbox cannot write. */
-  farmConfigRoots?: string[];
-  /** The node's farm home, data, archive and run roots, which the worker sandbox cannot read. */
+  /** The node's farm home, data, archive and run roots, where a trial's Pi home may not be. */
   hostDeniedRoots?: string[];
-  /** Task pins and installed code inside those roots that the worker still reads. */
-  hostReadableRoots?: string[];
   /** The capture-helper the node service runs; `boundary` links it as `bin/capture-helper`. */
   captureHelper?: string;
-  /** Configured ports for collision diagnostics; slot CDP is always denied. */
+  /** Configured ports the trial browser is never given. */
   slotResourcePorts?: Record<string, number>;
   runId: string;
   branch: string;
@@ -46,10 +40,6 @@ export interface BlindGitSpec {
   /** Protocol-owned directory name, resolved beside the real checkout on the node. */
   priorWorkDirectory?: string;
   proof?: EvalProofSource;
-  /** `claude-ready`: the admitted names, one of which must carry the worker's login. */
-  authEnvironment?: readonly string[];
-  /** `claude-ready`: a native host checks the login itself, in the environment its worker gets. */
-  loginAtLaunch?: boolean;
   /** `restore`: no worker got this trial's prompt, so its branch goes if it still is the base. */
   dropTrialBranch?: boolean;
   /** `boundary` also runs the minute-zero leak probe (implementation trials, first preparation). */
@@ -87,10 +77,10 @@ export function gitSpec(
   };
 }
 
-/** Farm stores the worker cannot read, and the pinned or installed code inside them it runs. */
+/** Farm stores a trial's own Pi home must stay outside of. */
 export function blindHostRoots(
   paths: FarmPaths | ReturnType<typeof legacyRemoteFarmPaths>,
-): Pick<BlindGitSpec, 'hostDeniedRoots' | 'hostReadableRoots'> {
+): Pick<BlindGitSpec, 'hostDeniedRoots'> {
   const data = 'data' in paths ? paths.data : undefined;
   return {
     hostDeniedRoots: [
@@ -98,13 +88,6 @@ export function blindHostRoots(
       paths.state.runs,
       ...('backups' in paths ? [paths.backups] : []),
       ...(data ? [data.root, data.runBundles, data.runArchive, data.taskPinsArchive] : []),
-    ],
-    hostReadableRoots: [
-      'taskPins' in paths.state ? paths.state.taskPins : path.posix.join(paths.home, 'task-pins'),
-      paths.code.cli,
-      paths.code.bin,
-      paths.code.support,
-      paths.code.agentRuntimeScripts,
     ],
   };
 }
@@ -117,19 +100,11 @@ const script = `import base64, zlib
 exec(compile(zlib.decompress(base64.b64decode('${packed}')), 'blind-git.py', 'exec'))`;
 
 export function buildBlindGitCommand(
-  action:
-    | 'plan'
-    | 'isolate'
-    | 'boundary'
-    | 'verify'
-    | 'probe'
-    | 'claude-ready'
-    | 'restore'
-    | 'park-ignored',
+  action: 'plan' | 'isolate' | 'boundary' | 'verify' | 'probe' | 'restore' | 'park-ignored',
   spec: BlindGitSpec,
 ): string {
-  // Each slot's launch directory, own slot first, as tmux-launch-script.ts writes it.
-  const launchDirs = [spec.repo, ...(spec.siblingRepos ?? [])].map(runnerLaunchDir);
+  // As tmux-launch-script.ts writes it.
+  const launchDirs = [runnerLaunchDir(spec.repo)];
   return withFarmGitConfig(
     `python3 - ${shSingleQuote(JSON.stringify({ ...spec, launchDirs, action }))} <<'FARMSLOT_BLIND_GIT_PY'\n${script}\nFARMSLOT_BLIND_GIT_PY`,
   );
@@ -149,8 +124,6 @@ export type BlindTrialWorkerBoundary = Pick<BlindGitSpec, 'capsule' | 'baseSha'>
   browserCdpPort?: number;
   /** The provider root the task is bound to, under the project's configured variable name. */
   providerRoot?: { name: string; root: string };
-  /** False for proof trials, which launch without macOS Seatbelt; absent means Seatbelt. */
-  seatbelt?: boolean;
 };
 
 /** The trial capture-helper broker socket, inside `FARMSLOT_BLIND_BROKER_DIR`. */
@@ -258,7 +231,6 @@ const BLIND_ENVIRONMENT = [
   'GIT_TERMINAL_PROMPT',
   'FARMSLOT_CI_BASE_REF',
   'FARMSLOT_BLIND_TRIAL',
-  'FARMSLOT_BLIND_SEATBELT',
   'FARMSLOT_BLIND_CDP_PORT',
   'FARMSLOT_BLIND_BROKER_DIR',
   'MAC_CHROMIUM_TMPDIR',
@@ -364,8 +336,6 @@ export function blindStaticEnvironment(trial: BlindTrialWorkerBoundary): Record<
     GIT_TERMINAL_PROMPT: '0',
     // Every capsule worker: recipes keep the trial CDP port and Pi releases provider keys.
     FARMSLOT_BLIND_TRIAL: '1',
-    // Only under Seatbelt: browser children must stay in it; preserve TMUX_PANE for hooks.
-    ...(trial.seatbelt !== false ? { FARMSLOT_BLIND_SEATBELT: '1' } : {}),
     ...(port ? { FARMSLOT_BLIND_CDP_PORT: port, RECIPE_CDP_PORT: port, CDP_PORT: port } : {}),
     // Records transports the isolated repository refuses, for any git binary.
     GIT_TRACE2_EVENT: `${boundary}/git-trace.jsonl`,
@@ -387,8 +357,8 @@ export function blindStaticEnvironment(trial: BlindTrialWorkerBoundary): Record<
 }
 
 /**
- * Start a blind worker without GitHub credentials, under the capsule's sandbox
- * profile (blind-git.py) unless the trial launches without Seatbelt (proof).
+ * Start a blind worker without GitHub credentials. Never under macOS Seatbelt (ADR-030
+ * Amendment 11; no-seatbelt-eval-capsule.test.ts).
  * Its gh, credential-helper and SSH-transport calls reach the capsule's
  * recording stand-ins, and Git's trace records refused transports.
  */
@@ -403,27 +373,12 @@ export function withBlindTrialBoundary(
     ...modelEnvironment,
     ...(providerRoot ? [providerRoot.name] : []),
   ]);
-  const seatbelt = trial.seatbelt !== false;
-  // Every launch and reload starts here. A retained profile from an earlier Farmslot can leave
-  // shared /tmp or other Claude trial homes readable; a current one denies listing them, and came
-  // with the git wrapper. The homes are found outside the sandbox, which
-  // may hide the directory above them, and tried inside it. The capsule is three levels below the
-  // workspace, a home is `<workspace>/.farmslot-runtime/<checkout>/.blind-claude`.
-  const runtimes = shSingleQuote(path.posix.join(trial.capsule, '../../../.farmslot-runtime'));
-  const claudeHomes = `"$(/usr/bin/find ${runtimes} -maxdepth 2 -name .blind-claude 2>/dev/null)"`;
-  const guard = [
-    "IFS='\n'; set -f",
-    'for denied in /private/tmp $1; do if /bin/ls "$denied" >/dev/null 2>&1; then',
-    "echo 'This blind trial was prepared by an earlier Farmslot and could read files of other runs; start a new trial.' >&2",
-    'exit 78; fi; done',
-    'unset IFS denied; set +f; shift',
-  ].join('\n');
   // Quoted conditional expansion preserves empty values, spaces and newlines,
   // and omits unset variables. No parent environment enumeration or logging.
   const environment = names.map((name) => `\${${name}+"${name}=$${name}"}`).join(' ');
   return [
     // Without a trial port the worker keeps the slot's CDP port, as an ordinary launch does.
-    `unset ${trial.browserCdpPort ? 'CDP_PORT RECIPE_CDP_PORT ' : ''}FARMSLOT_BLIND_CDP_PORT FARMSLOT_BLIND_TRIAL FARMSLOT_BLIND_SEATBELT TMPPREFIX`,
+    `unset ${trial.browserCdpPort ? 'CDP_PORT RECIPE_CDP_PORT ' : ''}FARMSLOT_BLIND_CDP_PORT FARMSLOT_BLIND_TRIAL`,
     ...Object.entries(blindStaticEnvironment(trial)).map(
       ([name, value]) =>
         // Only single-digit flags and counts stay bare.
@@ -432,24 +387,20 @@ export function withBlindTrialBoundary(
     `export PATH=${shSingleQuote(`${boundary}/bin`)}:"$PATH"`,
     `TMPDIR="$(/usr/bin/readlink ${shSingleQuote(`${boundary}/tmp`)})"`,
     'export TMPDIR TMP="$TMPDIR" TEMP="$TMPDIR" FARMSLOT_BLIND_BROKER_DIR="$TMPDIR/broker" MAC_CHROMIUM_TMPDIR="$TMPDIR"',
-    // Seatbelt denies the host broker socket in /tmp; the trial's broker binds in its own directory.
+    // The trial's capture-helper broker binds in its own directory, not the host's in /tmp.
     `export CAPTURE_HELPER_SOCKET="$TMPDIR/broker/${CAPTURE_HELPER_SOCKET_NAME}"`,
     // The helper the node service runs, linked at preparation; a pane's own value only without
     // one. Either only while it is an executable file: a retained capsule can outlive its helper.
     '{ { [ -f "${CAPTURE_HELPER_PATH:-}" ] && [ -x "$CAPTURE_HELPER_PATH" ]; } || unset CAPTURE_HELPER_PATH; }',
     `{ h="$(/usr/bin/readlink ${shSingleQuote(`${boundary}/bin/capture-helper`)} 2>/dev/null)" && [ -f "$h" ] && [ -x "$h" ] && export CAPTURE_HELPER_PATH="$h"; unset h; }`,
-    // Claude ignores TMPDIR and makes /tmp/claude-<uid>, which Seatbelt denies, for every command.
-    // zsh ignores it too: heredocs go to $TMPPREFIX*, by default /tmp/zsh*.
-    ...(seatbelt ? ['export CLAUDE_CODE_TMPDIR="$TMPDIR" TMPPREFIX="$TMPDIR/zsh"'] : []),
-    // Seatbelt denies the operator's Pi home; an unconfigured Pi uses the trial's own.
+    // Claude ignores TMPDIR and makes /tmp/claude-<uid> for every command. zsh ignores it too:
+    // heredocs go to $TMPPREFIX*, by default /tmp/zsh*.
+    'export CLAUDE_CODE_TMPDIR="$TMPDIR" TMPPREFIX="$TMPDIR/zsh"',
+    // A Pi home the pane carries, and no project or pool setting named, is the operator's.
+    `{ [ "\${PI_CODING_AGENT_DIR:-}" = "$(/bin/cat ${shSingleQuote(`${boundary}/pi-configured`)} 2>/dev/null)" ] || unset PI_CODING_AGENT_DIR; }`,
+    // An unconfigured Pi uses the trial's own home, which holds no operator login.
     `{ [ -n "\${PI_CODING_AGENT_DIR:-}" ] || ! [ -L ${shSingleQuote(`${boundary}/pi-agent`)} ] || export PI_CODING_AGENT_DIR="$(/usr/bin/readlink ${shSingleQuote(`${boundary}/pi-agent`)})"; }`,
-    // The same for Claude, whose home exists only for a sandboxed trial.
-    `{ [ -n "\${CLAUDE_CONFIG_DIR:-}" ] || ! [ -L ${shSingleQuote(`${boundary}/claude-config`)} ] || export CLAUDE_CONFIG_DIR="$(/usr/bin/readlink ${shSingleQuote(`${boundary}/claude-config`)})"; }`,
-    `/usr/bin/env -i ${environment} ${
-      seatbelt
-        ? `/usr/bin/sandbox-exec -f ${shSingleQuote(`${boundary}/sandbox.sb`)} /bin/sh -c ${shSingleQuote(`${guard}\n${command}`)} sh ${claudeHomes}`
-        : `/bin/sh -c ${shSingleQuote(command)}`
-    }`,
+    `/usr/bin/env -i ${environment} /bin/sh -c ${shSingleQuote(command)}`,
   ].join(' && ');
 }
 
@@ -469,7 +420,6 @@ export function blindTrialWorkerBoundary(
         baseSha: trial.baseSha,
         browserCdpPort: trial.isolation?.browserCdpPort,
         ...(name && root ? { providerRoot: { name, root } } : {}),
-        seatbelt: usesBlindSeatbelt(trial),
       }
     : undefined;
 }

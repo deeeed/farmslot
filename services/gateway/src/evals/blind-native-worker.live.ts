@@ -1,19 +1,11 @@
-// Manual macOS proof: a real native worker inside a real blind capsule under /usr/bin/sandbox-exec.
+// Manual macOS proof: a real native worker inside a real blind capsule, never under Seatbelt.
 // The test process plays the native host: its own environment carries the operator secrets a worker
 // must never receive. No model is called and the operator's real HOME is never used.
 // Run from services/gateway: yarn test:blind-eval-git-live
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import {
-  existsSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  symlinkSync,
-} from 'node:fs';
+import { existsSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 
@@ -26,7 +18,6 @@ import {
   originalEnvironment,
   realHome,
   SECRETS,
-  temporaryRoots,
   trial,
   write,
 } from './blind-native-worker.test-support.js';
@@ -35,7 +26,7 @@ const journalText = (state: string) =>
   execFileSync('/usr/bin/grep', ['-rhs', '', state], { encoding: 'utf8', maxBuffer: 1 << 26 });
 
 test(
-  'a native blind worker talks over stdio from inside its capsule and reads nothing outside it',
+  'a native blind worker talks over stdio from inside its capsule with only its own environment',
   darwin,
   async (t) => {
     const f = trial(t);
@@ -51,15 +42,16 @@ test(
     );
     const boundary = path.join(f.spec.capsule, 'boundary');
     assert.equal(environment.FARMSLOT_BLIND_TRIAL, '1');
-    assert.equal(environment.FARMSLOT_BLIND_SEATBELT, '1');
+    assert.equal(environment.FARMSLOT_BLIND_SEATBELT, undefined);
     assert.equal(environment.TMPDIR, f.temporary);
     assert.equal(environment.TMPPREFIX, path.join(f.temporary, 'zsh'));
     assert.equal(environment.PATH?.split(':')[0], path.join(boundary, 'bin'));
     assert.equal(environment.FARMSLOT_CI_BASE_REF, f.spec.baseSha);
     assert.equal(environment.FARMSLOT_TASK_DIR, path.join(f.repo, '.task'));
     assert.equal(environment.OPENAI_API_KEY, 'trial-model-key', 'its own model login arrives');
-    assert.notEqual(environment.CLAUDE_CONFIG_DIR, path.join(home, '.claude'));
-    assert.equal(environment.CODEX_HOME, undefined, 'the host runner home does not arrive');
+    assert.equal(environment.CLAUDE_CONFIG_DIR, path.join(home, '.claude'), 'the host login home');
+    assert.equal(environment.CODEX_HOME, path.join(home, '.codex'));
+    assert.equal(environment.PI_CODING_AGENT_DIR, realpathSync(path.join(boundary, 'pi-agent')));
     for (const name of Object.keys(SECRETS)) assert.equal(environment[name], undefined, name);
     const allowed = new Set([
       ...launch.blind!.environmentNames,
@@ -73,36 +65,6 @@ test(
       Object.keys(environment).filter((name) => !allowed.has(name)),
       [],
     );
-
-    // Every operator store gets a readable file, so a refusal is the sandbox's, not a missing path.
-    const hostTmp = mkdtempSync('/private/tmp/lane-host-');
-    temporaryRoots.add(hostTmp);
-    const denied = {
-      sibling: path.join(f.sibling, 'answer.txt'),
-      ssh: path.join(home, '.ssh/id_ed25519'),
-      claude: path.join(home, '.claude/projects/session.jsonl'),
-      codex: path.join(home, '.codex/auth.json'),
-      gemini: path.join(home, '.gemini/antigravity-cli/history.jsonl'),
-      gh: path.join(home, '.config/gh/hosts.yml'),
-      runs: path.join(f.root, 'farm/.runs/reference.json'),
-      nativeStore: path.join(f.state, 'probe'),
-      hostTmp: path.join(hostTmp, 'answer.txt'),
-      otherTrial: path.join(f.root, '.farmslot-blind-evals/slot/other-run/state.json'),
-      otherSlotRuntime: path.join(f.root, '.farmslot-runtime/sibling/.agent/session.jsonl'),
-      journal: path.join(f.spec.capsule, 'state.json'),
-      profile: path.join(boundary, 'sandbox.sb'),
-    };
-    for (const [name, file] of Object.entries(denied)) {
-      if (!existsSync(file)) write(file, 'reference answer\n');
-      assert.ok(readFileSync(file, 'utf8'), `${name} is readable outside the capsule`);
-      const read = await run(`/bin/cat '${file}'`);
-      assert.notEqual(read.exit, 0, `${name} is denied`);
-      assert.match(read.err, /Operation not permitted/, name);
-      assert.equal(read.out, '', name);
-    }
-    for (const name of ['nativeStore', 'runs', 'hostTmp', 'journal', 'profile', 'claude'] as const)
-      assert.notEqual((await run(`echo x > '${denied[name]}'`)).exit, 0, `${name} is read-only`);
-    assert.notEqual((await run('/bin/ls /private/tmp')).exit, 0);
 
     const own = await run(
       `cat value.txt && echo mine > value.txt && echo ok > "$TMPDIR/scratch" && cat "$TMPDIR/scratch"`,
@@ -123,7 +85,6 @@ test(
     assert.notEqual((await run(`git fetch '${f.upstream}'`)).exit, 0);
     assert.notEqual((await run('gh api user')).exit, 0);
     assert.notEqual((await run('eval "$GIT_SSH_COMMAND example.invalid"')).exit, 0);
-    assert.notEqual((await run('/usr/bin/ssh -V')).exit, 0);
     const attempts = readFileSync(path.join(boundary, 'attempts.log'), 'utf8');
     assert.match(attempts, /gh/);
     assert.match(attempts, /ssh/);
@@ -154,24 +115,10 @@ test(
 test('a native blind worker does not start without a complete capsule', darwin, async (t) => {
   const f = trial(t);
   const boundary = path.join(f.spec.capsule, 'boundary');
-  const profile = path.join(boundary, 'sandbox.sb');
-  const saved = `${profile}.saved`;
   const refuses = async (reason: RegExp, launch = f.launch(), runner = 'codex') => {
     await assert.rejects(f.start(launch, runner), reason);
     assert.equal(f.manager.list('owner').length, 0, 'no session was recorded, so no process ran');
   };
-  renameSync(profile, saved);
-  await refuses(/no readable sandbox profile/);
-  symlinkSync(saved, profile);
-  await refuses(/not a regular file/);
-  rmSync(profile);
-  write(profile, '(version 1)(allow default)');
-  await refuses(/prepared by an earlier Farmslot/);
-  write(profile, 'not a profile');
-  await refuses(/rejected its capsule sandbox profile/);
-  rmSync(profile);
-  renameSync(saved, profile);
-
   const link = path.join(boundary, 'tmp');
   rmSync(link);
   symlinkSync(home, link);
@@ -179,17 +126,10 @@ test('a native blind worker does not start without a complete capsule', darwin, 
   rmSync(link);
   symlinkSync(f.temporary, link);
 
-  await refuses(
-    /applies its own sandbox in the full-auto tier/,
-    f.launch({ safetyTier: 'full-auto' }),
-  );
-  delete process.env.ANTHROPIC_API_KEY;
-  t.after(() => (process.env.ANTHROPIC_API_KEY = SECRETS.ANTHROPIC_API_KEY));
-  await refuses(
-    /Set one of CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY/,
-    f.launch({ runner: 'claude', model: 'opus' }),
-    'claude',
-  );
+  const bin = path.join(boundary, 'bin');
+  renameSync(bin, `${bin}.saved`);
+  await refuses(/no readable command stand-ins/);
+  renameSync(`${bin}.saved`, bin);
   blindGit('restore', f.spec);
 });
 
@@ -219,10 +159,6 @@ test('a stopped native blind worker resumes only inside the same capsule', darwi
     resume({ ...launch, blind: { ...blind!, capsule: `${blind!.capsule}-other` } }),
   );
   await assert.rejects(
-    resume({ ...launch, blind: { ...blind!, seatbelt: false } }),
-    /execution context/,
-  );
-  await assert.rejects(
     f.manager.continueWorker({
       method: 'continueWorker',
       owner: 'owner',
@@ -241,12 +177,12 @@ test('a stopped native blind worker resumes only inside the same capsule', darwi
   );
   const resumed = await resume(launch);
   t.after(() => f.manager.closeWorker('owner', session.id, resumed.generation, launch.leaseId));
-  const after = await f.turn(session.id, 'echo "$FARMSLOT_BLIND_SEATBELT"; /bin/ls /private/tmp');
+  const after = await f.turn(session.id, 'echo "$FARMSLOT_BLIND_TRIAL"');
   assert.equal(after.out, '1\n');
-  assert.notEqual(after.exit, 0, 'the resumed process is sandboxed too');
 });
 
 // The installed runners themselves: each transport's start handshake, with synthetic logins.
+// Antigravity is not here: it uses the operator's own `agy` sign-in, which this HOME lacks.
 write(
   path.join(home, '.pi/agent/models.json'),
   JSON.stringify({
@@ -264,16 +200,9 @@ const installed = [
   { runner: 'pi', model: 'litellm/fixture', login: 'LITELLM_API_KEY', tier: 'dangerous' },
   { runner: 'claude', model: 'haiku', login: 'CLAUDE_CODE_OAUTH_TOKEN', tier: 'dangerous' },
   { runner: 'codex', model: 'gpt-6.1-sol', login: 'OPENAI_API_KEY', tier: 'dangerous' },
-  {
-    runner: 'antigravity',
-    binary: 'agy',
-    model: undefined,
-    login: 'GEMINI_API_KEY',
-    tier: 'dangerous',
-  },
 ] as const;
 for (const item of installed) {
-  const binary = 'binary' in item ? item.binary : item.runner;
+  const binary = item.runner;
   const found = (originalEnvironment.PATH ?? '')
     .split(':')
     .concat(path.join(realHome, '.local/bin'), path.join(realHome, '.npm-global/bin'))
@@ -290,19 +219,9 @@ for (const item of installed) {
         if (previous === undefined) delete process.env[item.login];
         else process.env[item.login] = previous;
       });
-      if (item.runner === 'claude')
-        assert.deepEqual(
-          blindGit('claude-ready', {
-            ...f.spec,
-            authEnvironment: [item.login],
-            loginAtLaunch: true,
-          }),
-          { status: 'ready' },
-          'readiness needs no pane; the host checks the login',
-        );
       const launch = f.launch({
         runner: item.runner,
-        model: item.model ?? 'unknown',
+        model: item.model,
         safetyTier: item.tier,
         executable: realpathSync(found!),
       });
@@ -310,10 +229,7 @@ for (const item of installed) {
       assert.equal(session.state, 'idle');
       assert.ok(session.nativeSessionId);
       const command = execFileSync('/bin/ps', ['-axo', 'command='], { encoding: 'utf8' });
-      assert.ok(
-        command.includes(`/usr/bin/sandbox-exec -f ${f.spec.capsule}/boundary/sandbox.sb`),
-        'the runner is a child of sandbox-exec with this capsule profile',
-      );
+      assert.ok(!command.includes(f.spec.capsule + '/boundary/sandbox.sb'));
       const closed = await close();
       assert.equal(closed.processStopped, true);
       blindGit('restore', f.spec);

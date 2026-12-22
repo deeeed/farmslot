@@ -96,6 +96,8 @@ export class NativeHostObservation {
   private failedSource?: string;
   private recovering?: Promise<void>;
   private arming = false;
+  /** Armings in a row that a change interrupted; each doubles the wait before the next. */
+  private interrupted = 0;
   /** Set by arming so its first account sample's failure is logged. */
   private firstSamplePending = false;
   private retrying?: Promise<void>;
@@ -180,9 +182,8 @@ export class NativeHostObservation {
       const change = this.changes;
       const after = await scan();
       if (generation !== this.generation || this.stopped) return;
-      // Evaluate watcher delivery after the final scan await so no await stands between the
-      // fence and publication. The account sample after arming carries its own config fence.
-      if (this.failed) throw new NativeSourceUnavailable('arming-source-changed');
+      // No await stands between this fence and publication; the account sample has its own.
+      if (this.failed) throw new NativeSourceUnavailable('watcher-error');
       if (change !== this.changes || before.digest !== after.digest)
         throw new NativeSourceUnavailable('arming-source-changed');
       this.setAccounts(undefined);
@@ -195,7 +196,7 @@ export class NativeHostObservation {
         error: undefined,
         changed: ['native-session'],
       };
-      this.sessionRevision = 0;
+      this.sessionRevision = this.interrupted = 0;
       this.publish(this.current());
       // Sessions never wait for accounts (ADR-057 Amendment 11): the first sample runs now,
       // fenced on its own; profile reads answer unavailable until its `profiles` publication.
@@ -204,10 +205,15 @@ export class NativeHostObservation {
     } catch (error) {
       if (generation !== this.generation || this.stopped) return;
       this.fail(error instanceof NativeSourceUnavailable ? error.reason : 'arming-failed');
-      // A failed scan waits until a scan differs from it. Any other failure is retried by the
-      // next event, as before. Events during arming were not handled, so compare once now.
+      // Events during arming were not handled and may be the last: a failed scan is compared
+      // once now, a changed source arms again soon. Any other failure waits for the next event.
       this.failedSource = scanFailure;
       if (scanFailure) this.recoverWhenChanged();
+      else if (error instanceof NativeSourceUnavailable && error.reason === 'arming-source-changed')
+        setTimeout(
+          () => generation === this.generation && this.recover(),
+          Math.min(50 * 2 ** this.interrupted++, 5_000),
+        ).unref();
       if (error instanceof NativeSourceUnavailable) throw error;
       throw new NativeSourceUnavailable('arming-failed');
     } finally {
@@ -439,10 +445,7 @@ export class NativeHostObservation {
    */
   private recoverWhenChanged(): void {
     const failedSource = this.failedSource;
-    if (failedSource === undefined) {
-      this.recover();
-      return;
-    }
+    if (failedSource === undefined) return this.recover();
     const generation = this.generation;
     void this.sourceState().then((current) => {
       if (generation !== this.generation || this.stopped || !this.failed) return;
@@ -460,13 +463,11 @@ export class NativeHostObservation {
   }
   private recover(): void {
     if (this.recovering || this.stopped) return;
-    this.recovering = this.retry()
-      .catch(() => {
-        this.fail('rearm-failed'); // Published failure; no timer or request replay. A new source event/Retry may arm again.
-      })
-      .finally(() => {
-        this.recovering = undefined;
-      });
+    const settled = () => {
+      this.recovering = undefined;
+    };
+    // start() has published a failure already, unless a later start or a stop retired it.
+    this.recovering = this.retry().then(settled, settled);
   }
   /**
    * Synchronously fence the observation owner to an unresolved/invalid executable configuration

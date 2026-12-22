@@ -38,7 +38,7 @@ test('threshold evaluation is ok below every warn line and absent readings never
   assert.deepEqual(evaluateNativeSessionHealth({ now: NOW }), { tone: 'ok', signals: [] });
   const below = evaluateNativeSessionHealth({
     fillPercent: 69,
-    journalBytes: 50 * MIB - 1,
+    journalBytes: 50 * MIB,
     costUsd: 49.99,
     startedAt: new Date(NOW - 23 * 3_600_000).toISOString(),
     now: NOW,
@@ -46,10 +46,10 @@ test('threshold evaluation is ok below every warn line and absent readings never
   assert.equal(below.tone, 'ok');
 });
 
-test('each signal reaches warn at its warn line and critical at its critical line', () => {
+test('each signal reaches warn at its warn line, a journal just above it, and critical at its critical line', () => {
   const warn = evaluateNativeSessionHealth({
     fillPercent: 70,
-    journalBytes: 50 * MIB,
+    journalBytes: 50 * MIB + 1,
     costUsd: 50,
     startedAt: new Date(NOW - 24 * 3_600_000).toISOString(),
     now: NOW,

@@ -1,5 +1,6 @@
 import type { NativeSessionInfo } from '@farmslot/protocol';
 import type { NativeContextFillMetrics } from '@farmslot/protocol/client-cache';
+import { formatBytes } from '@farmslot/protocol/format';
 import {
   describeNativeSessionHealth,
   evaluateNativeSessionInfoHealth,
@@ -38,6 +39,8 @@ export interface CompanionSessionHealthBannerModel {
   snoozeLabel: 'Snooze' | 'Collapse';
   sheetSnoozeLabel: 'Snooze until critical' | 'Collapse to pill';
   confirmLabel: 'Copy brief & start new session' | 'Copy brief';
+  /** Led by the journal size when the pill shows another reason first. */
+  rollOverLabel: string;
 }
 
 /** Pure view-model for Companion's session-health strip, collapsed pill and details sheet. */
@@ -50,6 +53,8 @@ export function resolveCompanionSessionHealthBannerModel(
   const displayState = resolveNativeSessionHealthBannerState(evaluation, session, dismissal);
   if (displayState === 'hidden' || evaluation.tone === 'ok') return null;
   const critical = evaluation.tone === 'critical';
+  const journal = evaluation.signals.find((entry) => entry.kind === 'journal');
+  const journalFirst = !journal || evaluation.signals[0] === journal;
   return {
     displayState,
     tone: evaluation.tone,
@@ -66,5 +71,6 @@ export function resolveCompanionSessionHealthBannerModel(
     snoozeLabel: critical ? 'Collapse' : 'Snooze',
     sheetSnoozeLabel: critical ? 'Collapse to pill' : 'Snooze until critical',
     confirmLabel: canStartHere ? 'Copy brief & start new session' : 'Copy brief',
+    rollOverLabel: journalFirst ? 'Roll over' : `${formatBytes(journal.value)} log · Roll over`,
   };
 }

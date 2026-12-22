@@ -457,7 +457,6 @@
     "services/gateway/src/core/tmux.ts": 763,
     "services/gateway/src/evals/blind-git.live.ts": 1221,
     "services/gateway/src/evals/blind-launch-env.live.ts": 606,
-    "services/gateway/src/evals/blind-seatbelt.live.ts": 2590,
     "services/gateway/src/evals/blind-submodules.live.ts": 567,
     "services/gateway/src/evals/blind-trial.ts": 627,
     "services/gateway/src/evals/package-store.ts": 849,

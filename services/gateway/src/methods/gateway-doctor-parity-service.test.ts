@@ -30,7 +30,8 @@ process.env.HOME = path.join(root, 'gateway-home');
 await mkdir(process.env.HOME);
 process.env.LITELLM_API_KEY = 'gateway-only-key';
 process.env.FARMSLOT_PROJECTS_DIR = path.join(root, 'projects');
-const { registerNode, unregisterByWs } = await import('../fleet/machine-registry.js');
+const { noteNativeHostState, registerNode, unregisterByWs } =
+  await import('../fleet/machine-registry.js');
 const { handleNodeResponse } = await import('../fleet/node-rpc.js');
 const { nodeParitySection } = await import('./gateway-doctor-parity.js');
 
@@ -144,9 +145,15 @@ test('the doctor reports the helper the node service on the gateway host runs', 
     });
   });
 
+  // The node reports its detached native host as older than its deploy.
+  noteNativeHostState(machine, { nativeHostSkew: true, nativeHostRuntimeVersion: '0.53.0' });
   const { checks } = await nodeParitySection();
   const detail = (id: string) => checks.find((check) => check.id === id)?.detail;
   assert.equal(detail('capture-helper'), '0.4.7 on 1 node(s)');
+  assert.equal(
+    detail(`native-host-skew:${machine}`),
+    `${machine}: native/host.js still runs runtime 0.53.0`,
+  );
   const key = createHash('sha256').update('gateway-only-key').digest('hex').slice(0, 8);
   assert.equal(detail('litellm-key'), `${key} on 1 node(s)`);
   const providerRoot = checks.find(({ id }) => id === 'provider-root:ACME_PACKAGE_ROOT');

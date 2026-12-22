@@ -1,0 +1,1 @@
+- `eval.trial.start` accepts an optional `postFreezeDebrief` boolean (default false), kept on the run as `engineState.evalExperiment.postFreezeDebrief`.

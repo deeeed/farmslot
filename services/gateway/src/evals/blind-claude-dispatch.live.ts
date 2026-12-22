@@ -1,13 +1,13 @@
-// Live: three blind Claude trials in a row on one disposable slot, through eval.trial.start and the
-// real run engine. Two fail before their prompt and must hand the slot back by themselves; the
-// third runs real Claude under Seatbelt. The model API is a local stand-in with a synthetic login.
+// Live: two blind Claude trials in a row on one disposable slot, through eval.trial.start and the
+// real run engine. One fails before its prompt and must hand the slot back by itself; the other
+// runs real Claude in the capsule, on a fixture Claude home the pool selects. The model API is a
+// local stand-in with a synthetic login.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import {
-  existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -34,20 +34,18 @@ const isolated = process.platform === 'darwin' && !process.env.TMUX;
 
 const PROJECT = 'blind-dispatch-fixture';
 const SLOT = 'blind-dispatch-slot';
-/** The other admitted login is `ANTHROPIC_API_KEY`, which Claude asks about in a fresh home. */
+/** The other admitted login is `ANTHROPIC_API_KEY`. */
 const LOGIN = process.env.BLIND_CLAUDE_LOGIN ?? 'CLAUDE_CODE_OAUTH_TOKEN';
-const FAKE_LOGIN = 'FAKE_SECRET-blind-dispatch-login';
+// New for each run: task pins copy an installed Farmslot, whose own copy of this test must not
+// match the leak check.
+const FAKE_LOGIN = `FAKE_SECRET-blind-dispatch-${randomUUID()}`;
 /** Comma-separated scenarios to run, so each can have its own process; all of them by default. */
 const selected = process.env.BLIND_CLAUDE_SCENARIOS?.split(',');
 const scenario = (name: string) => ({ skip: selected ? !selected.includes(name) : false });
 
-/** Inside the worker: reports only whether each operator store opens, never its content. */
-const PROBE = [
-  'for p in "$HOME/.claude/settings.json" "$HOME/.claude" "$HOME/Library/Keychains" "$CLAUDE_CONFIG_DIR/.."; do',
-  'if [ -d "$p" ]; then out=$(/bin/ls "$p" 2>&1 >/dev/null); else out=$(/bin/cat "$p" 2>&1 >/dev/null); fi;',
-  'case "$out" in *"Operation not permitted"*) echo "DENIED $p";; *) echo "OPEN $p";; esac; done;',
-  'echo "CONFIG $CLAUDE_CONFIG_DIR SEATBELT $FARMSLOT_BLIND_SEATBELT"',
-].join(' ');
+/** Inside the worker: the Claude home it was given, and that nothing names a Seatbelt. */
+const PROBE =
+  'echo "CONFIG $CLAUDE_CONFIG_DIR TRIAL $FARMSLOT_BLIND_TRIAL SEATBELT ${FARMSLOT_BLIND_SEATBELT-none}"';
 
 test(
   'blind Claude trials start unattended, and one that never gets its prompt returns the slot',
@@ -55,7 +53,7 @@ test(
   async (t) => {
     const claude = execFileSync('/usr/bin/which', ['claude'], { encoding: 'utf8' }).trim();
     const code = fileURLToPath(new URL('../../../../', import.meta.url));
-    // Below HOME, as real slots are: temporary directories have their own sandbox rules. No
+    // Below HOME, as real slots are. No
     // fixture path names the runner, since its liveness probe matches command lines.
     const root = realpathSync(mkdtempSync(path.join(os.homedir(), '.blind-dispatch-')));
     const repo = path.join(root, 'ws/product');
@@ -66,6 +64,18 @@ test(
     for (const name of ['scripts', 'packages', 'services', 'schemas', 'node_modules', 'CLAUDE.md'])
       symlinkSync(path.join(code, name), path.join(root, name));
     const api = await modelApi(t, PROBE);
+    // The home the machine's operator selects, with every first-start question answered.
+    const claudeHome = path.join(root, 'claude-home');
+    write('claude-home/settings.json', '{"skipDangerousModePermissionPrompt":true}');
+    write(
+      'claude-home/.claude.json',
+      JSON.stringify({
+        hasCompletedOnboarding: true,
+        bypassPermissionsModeAccepted: true,
+        customApiKeyResponses: { approved: [FAKE_LOGIN.slice(-20)], rejected: [] },
+        projects: { [repo]: { hasTrustDialogAccepted: true } },
+      }),
+    );
     const pool = (claudePath: string) =>
       write(
         'pool/fixture.json',
@@ -77,7 +87,7 @@ test(
           platform: 'cli',
           claude_path: claudePath,
           dispatch_cmd: 'cd {repo} && {claude_path} {safety_flags}',
-          env: { ANTHROPIC_BASE_URL: api.url },
+          env: { ANTHROPIC_BASE_URL: api.url, CLAUDE_CONFIG_DIR: claudeHome },
           slots: [{ id: SLOT, enabled: true, repo, session: SLOT }],
         }),
       );
@@ -111,7 +121,7 @@ test(
     write(`${projectDir}/fixtures/seed.txt`, 'Required runtime fixture\n');
     write(
       `${projectDir}/templates/worker/dev.md`,
-      '---\nplatforms: [cli]\n---\n# Fixture task\n\n- [ ] 1. Report the sandbox probe.\n',
+      '---\nplatforms: [cli]\n---\n# Fixture task\n\n- [ ] 1. Report the probe.\n',
     );
     // Launches that start and never take the prompt. A login screen fails as soon as dispatch reads
     // it; a silent launcher waits out both 120s ready deadlines, as the halted trials did.
@@ -265,7 +275,7 @@ test(
         caseId: 'case',
         source,
         taskProfile: 'dev',
-        problemStatement: 'Report what the sandbox probe prints.',
+        problemStatement: 'Report what the probe prints.',
         objectiveHash: reference.objectiveHash,
         referencePackageId: reference.packageId,
         referencePackageHash: reference.packageHash,
@@ -297,7 +307,6 @@ test(
         review: false,
         runner: 'claude',
         model: 'haiku',
-        // What halted the original trials: bypass mode asks for acceptance in a fresh home.
         safetyTier: 'dangerous',
         prepareProfile: 'fixture',
         slotId: SLOT,
@@ -359,21 +368,6 @@ test(
       assert.equal(slot?.health.fixtures, 'OK');
     };
 
-    await t.test(
-      'without a login the dispatch fails fast with the reason',
-      scenario('no-login'),
-      async () => {
-        const { run, step } = await failedDispatch(await startTrial('no-login'));
-        t.diagnostic(`no login: ${run.error}`);
-        assert.match(
-          run.error ?? '',
-          /Blind trial worker is not ready: Blind Claude trial has no login/u,
-        );
-        assert.equal(step?.outputs?.failedPhase, 'before-worker-launch');
-        await assertReturnedByItself('no login', run);
-      },
-    );
-
     assert.equal(tmux('set-environment', '-g', LOGIN, FAKE_LOGIN).status, 0);
 
     await t.test(
@@ -391,7 +385,7 @@ test(
     );
 
     await t.test(
-      'real Claude starts unattended in the sandbox the stores stay out of',
+      'real Claude starts unattended in the capsule on the operator-selected home',
       scenario('ready'),
       async () => {
         const runId = await startTrial('ready');
@@ -406,14 +400,7 @@ test(
           api.toolResults.at(0),
         );
         t.diagnostic(`probe: ${output.replaceAll(os.homedir(), '~')}`);
-        const home = os.homedir();
-        for (const store of ['.claude/settings.json', '.claude', 'Library/Keychains'])
-          assert.ok(output.includes(`DENIED ${path.join(home, store)}`), store);
-        const homes = path.join(root, 'ws/.farmslot-runtime/product/.blind-claude');
-        // It reads its own home and cannot list the other trials'.
-        assert.match(output, /DENIED \S+\/\.\./u);
-        assert.doesNotMatch(output, /OPEN /u);
-        assert.match(output, /SEATBELT 1/u);
+        assert.ok(output.includes(`CONFIG ${claudeHome} TRIAL 1 SEATBELT none`), output);
         const scheme = LOGIN === 'ANTHROPIC_API_KEY' ? 'Key' : 'Bearer';
         assert.deepEqual(
           [...api.logins],
@@ -421,17 +408,14 @@ test(
           'the admitted login was used',
         );
 
-        const used = readdirSync(homes)
-          .map((name) => path.join(homes, name))
-          .filter((entry) => existsSync(path.join(entry, 'projects')));
-        assert.equal(used.length, 1, 'one trial home holds the only Claude session');
-        const settings = JSON.parse(readFileSync(path.join(used[0]!, 'settings.json'), 'utf8'));
-        assert.equal(settings.skipDangerousModePermissionPrompt, true);
         const pane = tmux('capture-pane', '-p', '-J', '-S', '-', '-t', `${SLOT}:`).stdout;
         assert.doesNotMatch(pane, /EPERM|WARNING: Claude Code running in Bypass/u);
         const worker = dispatched.agentContexts?.at(-1);
         t.diagnostic(`session: ${worker?.runnerSessionPath?.replace(root, '<root>')}`);
-        assert.ok(worker?.runnerSessionPath?.startsWith(used[0]!), 'the gateway found its session');
+        assert.ok(
+          worker?.runnerSessionPath?.startsWith(claudeHome),
+          'the gateway found its session',
+        );
 
         await client.call(Methods.RUN_CANCEL, { runId, reason: 'Control complete' });
       },

@@ -526,10 +526,11 @@ test('a pinned run waiting for a busy slot reads Queued without an attention cue
   assert.equal(blocked.needsAttention, true);
 });
 
-test('child lanes list attention, running, then idle, with closed lanes behind their own toggle', async () => {
+test('child lanes list attention, running, then idle, with old closed lanes behind their own toggle', async () => {
   const lane = (id: string, state: NativeSessionInfo['state']): NativeSessionInfo => ({
     ...nativeSession(id, state),
     hierarchy: { parentSessionId: 'sess-order', parentExecutionNodeId: 'node-a', laneLabel: id },
+    ...(state === 'closed' ? { closedAt: '2026-01-01T00:00:00.000Z' } : {}),
   });
   const leadHost = {
     ...host,
@@ -552,7 +553,7 @@ test('child lanes list attention, running, then idle, with closed lanes behind t
   const click = (name: string) => {
     const handler = litBindings(render(), /@click/).filter((binding) =>
       String(binding).includes('toggle(key)'),
-    )[name === 'closed' ? 1 : 0];
+    )[name === 'archived' ? 1 : 0];
     (handler as (event: Event) => void)({ preventDefault() {}, stopPropagation() {} } as Event);
   };
 
@@ -561,10 +562,10 @@ test('child lanes list attention, running, then idle, with closed lanes behind t
   click('lanes');
   const open = ['e-wait:attention', 'd-run:running', 'c-idle:idle'];
   assert.deepEqual(lanes(), open);
-  assert.match(litText(render()), /\+2 closed/);
-  click('closed');
+  assert.match(litText(render()), /\+2 archived/);
+  click('archived');
   assert.deepEqual(lanes(), [...open, 'a-closed:closed', 'b-closed:closed']);
-  assert.match(litText(render()), /Hide closed/);
-  click('closed');
+  assert.match(litText(render()), /Hide archived/);
+  click('archived');
   assert.deepEqual(lanes(), open);
 });

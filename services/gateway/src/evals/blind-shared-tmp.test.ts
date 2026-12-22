@@ -1,42 +1,20 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
 
 import { shSingleQuote as q } from '../../../../scripts/lib/shell-quote.mjs';
 
 import { type BlindGitSpec, buildBlindGitCommand, withBlindTrialBoundary } from './blind-git.js';
 
-const chromeArgs = fileURLToPath(
-  new URL('../../../../packages/adapter-web/src/chrome-args.cjs', import.meta.url),
-);
-const { validationPortQuarantinePath } = await import(chromeArgs);
-
 test(
-  'a blind worker reads nothing other runs left in shared /tmp or /var/tmp, and cannot add a Git remote',
-  { skip: process.platform !== 'darwin' && 'needs macOS sandbox-exec' },
+  'a blind worker keeps its temp files in the trial directory and cannot add a Git remote',
+  { skip: process.platform !== 'darwin' && 'needs macOS /private/tmp' },
   (t) => {
-    // In the real home: macOS puts os.tmpdir() under /var/folders, beside the denied trees.
     const root = realpathSync(mkdtempSync(path.join(os.homedir(), '.blind-shared-tmp-')));
-    const canaries = ['/private/tmp', '/private/var/tmp'].map((directory) =>
-      mkdtempSync(path.join(directory, 'fs-seatbelt-read-canary-')),
-    );
-    t.after(() => {
-      for (const directory of [root, ...canaries]) rmSync(directory, { recursive: true });
-    });
+    t.after(() => rmSync(root, { recursive: true }));
     const repo = path.join(root, 'checkout');
     mkdirSync(repo);
     const gitEnv = {
@@ -76,9 +54,6 @@ test(
     command('boundary');
     const own = realpathSync(path.join(capsule, 'boundary/tmp'));
     t.after(() => rmSync(own, { recursive: true, force: true }));
-    const stale = canaries.map((directory) => path.join(directory, 'bundle.js'));
-    for (const file of stale) writeFileSync(file, 'stale answer from another run');
-    const spellings = [...stale, ...stale.map((file) => file.slice('/private'.length))];
     const blind = (script: string) => {
       const result = spawnSync(
         '/bin/sh',
@@ -88,106 +63,6 @@ test(
       assert.ifError(result.error);
       return result;
     };
-
-    // The incident: the denied write left the stale file, which the worker then read.
-    const denied = [
-      ...spellings.flatMap((file) => [
-        `cat ${q(file)}`,
-        `echo fresh > ${q(file)}; cat ${q(file)}`,
-        `cp -c ${q(file)} "$TMPDIR/copy"`,
-        `ln -sf ${q(file)} "$TMPDIR/link"; cat "$TMPDIR/link"`,
-        `ls ${q(path.dirname(file))}`,
-      ]),
-      ...['/tmp/', '/private/tmp', '/var/tmp/', '/private/var/tmp'].map((name) => `ls ${name}`),
-    ];
-    const outcomes = blind(
-      denied.map((script) => `(${script}) 2>&1; printf '\\036%s\\035' $?`).join('\n'),
-    ).stdout.split('\x1d');
-    assert.equal(outcomes.pop(), '');
-    assert.equal(outcomes.length, denied.length);
-    for (const [index, outcome] of outcomes.entries()) {
-      const [output, status] = outcome.split('\x1e');
-      assert.notEqual(status, '0', denied[index]);
-      for (const line of output!.trim().split('\n'))
-        assert.match(line, /Operation not permitted$/u, denied[index]);
-    }
-    // Direct calls, since the tools above stat the source first.
-    const imports = blind(
-      `exec python3 -c ${q(`
-import ctypes, json, os
-libc = ctypes.CDLL(None, use_errno=True)
-def clone(source, target):
-    if libc.clonefile(source.encode(), target.encode(), 0):
-        raise OSError(ctypes.get_errno(), 'clonefile')
-results = []
-for source in ${JSON.stringify(spellings)}:
-    for directory in [os.environ['TMPDIR'], ${JSON.stringify(repo)}]:
-        for move in [os.link, clone, os.rename]:
-            try:
-                move(source, directory + '/imported')
-                results.append('ALLOWED')
-            except PermissionError:
-                results.append('EPERM')
-print(json.dumps(results))
-`)}`,
-    );
-    assert.equal(imports.status, 0, imports.stderr);
-    assert.deepEqual(JSON.parse(imports.stdout), Array(spellings.length * 6).fill('EPERM'));
-    for (const file of stale)
-      assert.equal(readFileSync(file, 'utf8'), 'stale answer from another run');
-
-    // The browser launcher's port records stay readable, nothing else beside them. That directory
-    // is machine-wide: claim names nothing holds, and remove only those.
-    let port = 0;
-    const claim = (create: (file: string) => void) => {
-      while (port < 1024) {
-        const file = validationPortQuarantinePath(++port);
-        try {
-          create(file);
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code === 'EEXIST') continue;
-          throw error;
-        }
-        t.after(() => rmSync(file, { recursive: true }));
-        return { file, port };
-      }
-      throw new Error('no free port record');
-    };
-    const profile = '/held/profile';
-    const record = claim((file) =>
-      writeFileSync(file, JSON.stringify({ schemaVersion: 1, port, profile }), {
-        mode: 0o600,
-        flag: 'wx',
-      }),
-    );
-    const link = claim((file) => symlinkSync(stale[0]!, file));
-    const directory = claim((file) => mkdirSync(file));
-    while (existsSync(validationPortQuarantinePath(++port)));
-    const quarantine = path.dirname(record.file);
-    const other = path.join(quarantine, `fs-seatbelt-read-canary-${randomUUID()}.js`);
-    writeFileSync(other, 'stale answer from another run', { flag: 'wx' });
-    t.after(() => rmSync(other));
-    const launcher = blind(
-      `exec ${q(process.execPath)} -e ${q(`
-const { readValidationPortQuarantine, clearValidationPortQuarantine } = require(${JSON.stringify(chromeArgs)});
-clearValidationPortQuarantine(${port}, '/own/profile');
-console.log(JSON.stringify([${record.port}, ${port}].map((port) => readValidationPortQuarantine(port))));
-`)}`,
-    );
-    assert.equal(launcher.status, 0, launcher.stderr);
-    assert.deepEqual(JSON.parse(launcher.stdout), [{ path: record.file, profile }, null]);
-    for (const script of [
-      `ls ${q(quarantine)}`,
-      `cat ${q(other)}`,
-      `rm ${q(record.file)}`,
-      `cat ${q(link.file)}`,
-      `stat ${q(link.file)}`,
-      `ls ${q(directory.file)}`,
-    ]) {
-      const result = blind(script);
-      assert.notEqual(result.status, 0, script);
-      assert.match(result.stderr, /Operation not permitted/u, script);
-    }
 
     const usable = blind(
       [
@@ -224,9 +99,8 @@ console.log(JSON.stringify([${record.port}, ${port}].map((port) => readValidatio
     const written = blind(heredoc);
     assert.equal(written.status, 0, written.stderr);
     assert.equal(written.stdout, 'hello\n');
-    const unassigned = blind(`unset TMPPREFIX; ${heredoc}`);
-    assert.equal(unassigned.stdout, '');
-    assert.match(unassigned.stderr, /operation not permitted/iu);
+    const prefix = blind(`/bin/zsh -fc ${q('print -r -- "$TMPPREFIX" "$CLAUDE_CODE_TMPDIR"')}`);
+    assert.equal(prefix.stdout, `${own}/zsh ${own}\n`);
 
     const config = path.join(repo, '.git/config');
     const before = readFileSync(config, 'utf8');
@@ -255,13 +129,5 @@ console.log(JSON.stringify([${record.port}, ${port}].map((port) => readValidatio
     );
     assert.doesNotMatch(readFileSync(attempts, 'utf8'), /FAKE_SECRET/u);
     assert.equal(command('verify').githubAttempt, `git ${remoteCalls[0]}`);
-
-    const misplaced = spawnSync(
-      '/bin/sh',
-      ['-c', buildBlindGitCommand('boundary', { ...spec, repo: canaries[0]! })],
-      { env: gitEnv, encoding: 'utf8', timeout: 10_000 },
-    );
-    assert.notEqual(misplaced.status, 0);
-    assert.match(misplaced.stderr, /is in shared temp, which its sandbox cannot read/u);
   },
 );

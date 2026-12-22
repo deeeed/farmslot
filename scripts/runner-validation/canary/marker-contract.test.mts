@@ -105,16 +105,17 @@ async function markerContractForTemplateCall(t: TestContext, call: string) {
   const dir = await mkdtemp(path.join(tmpdir(), 'marker-form-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const changed = template.replace('DevLogger.log', call);
-  const cook = path.join(dir, 'cook');
+  const skills = path.join(dir, 'skills');
+  const cook = path.join(skills, 'domains/agentic/skills/recipe-cook');
   const direct = await createMarkerRepo(cook, markerTemplateStep(changed));
   const templates = path.join(cook, 'references/templates/fix-bug');
   await mkdir(templates, { recursive: true });
   await writeFile(path.join(templates, 'mobile.md'), changed);
-  const previous = process.env.CONSENSYS_RECIPE_COOK_ROOT;
-  process.env.CONSENSYS_RECIPE_COOK_ROOT = cook;
+  const previous = process.env.METAMASK_SKILLS_DIR;
+  process.env.METAMASK_SKILLS_DIR = skills;
   t.after(() => {
-    if (previous === undefined) delete process.env.CONSENSYS_RECIPE_COOK_ROOT;
-    else process.env.CONSENSYS_RECIPE_COOK_ROOT = previous;
+    if (previous === undefined) delete process.env.METAMASK_SKILLS_DIR;
+    else process.env.METAMASK_SKILLS_DIR = previous;
   });
   const check = await runMarkerContract(path.join(dir, 'evidence'));
   const fixture = JSON.parse(await readFile(path.join(check.evidence!, 'fixture.json'), 'utf8'));

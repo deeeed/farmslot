@@ -52,6 +52,7 @@ import {
   useNativeConversationController,
 } from './use-native-conversation-controller';
 import { useNativeStackOptions } from './use-native-stack-options';
+import { useNativeSuccessorActions } from './use-native-successor-actions';
 
 const copilotStatusQuery = resourceQuery<CopilotStatusResult>(Methods.COPILOT_STATUS, {});
 
@@ -258,20 +259,6 @@ export function NativeConversation({
   );
   const effectiveQuickAskContext: QuickAskContext =
     quickAskContext ?? (resolvedRunId ? 'run' : resolvedSlotId ? 'slot' : 'session');
-  const handleNewSessionHere = useMemo(() => {
-    if (params.runId || !selected || selected.workerManaged) return undefined;
-    const prefillModel = selected.observedModel ?? selected.model;
-    return () =>
-      router.push({
-        pathname: '/native',
-        params: {
-          executionNodeId: selected.executionNodeId,
-          prefillCwd: selected.cwd,
-          prefillRunner: selected.runner,
-          ...(prefillModel ? { prefillModel } : {}),
-        },
-      });
-  }, [params.runId, selected, router]);
   const handleOpenCopilot = useMemo(
     () =>
       access === 'farm'
@@ -382,6 +369,13 @@ export function NativeConversation({
     (isCopilotNativeSession(selected, cachedCopilotRuntime) ||
       selected.name?.trim().toLowerCase() === 'co-pilot'),
   );
+  const successorActions = useNativeSuccessorActions({
+    params,
+    selected,
+    embedded,
+    readOnly: forceReadOnly,
+    copilot: isSelectedCopilot,
+  });
   const canToggleWatch = Boolean(
     params.sessionId && selected && !hideWatchToggle && !isSelectedCopilot,
   );
@@ -455,7 +449,8 @@ export function NativeConversation({
           quickAskContext={effectiveQuickAskContext}
           hideQuickAsks={hideQuickAsks}
           onOpenQuickAsksSettings={handleOpenQuickAsksSettings}
-          onNewSessionHere={handleNewSessionHere}
+          {...successorActions}
+          sessionInventory={linkInventory}
           liveSlotCapture={effectiveLiveSlotCapture}
           recentRecipeFrames={recentRecipeFrames}
           onOpenSlotEvidence={effectiveOpenSlotEvidence}

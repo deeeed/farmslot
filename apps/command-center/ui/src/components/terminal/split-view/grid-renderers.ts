@@ -22,6 +22,7 @@ import {
 import { classifyPaneAttention, type SessionAttentionStatus } from './attention-model.js';
 import {
   closeNativePane,
+  closeUnmountedPane,
   handlePaneExpand,
   handleTerminalClose,
 } from './pane-actions-controller.js';
@@ -38,7 +39,6 @@ import {
   sortByKeys,
   stableMountOrder,
 } from './pane-order.js';
-import { saveSplitViewPreferences } from './persistence-controller.js';
 import {
   buildAttentionLookupContext,
   currentRunIdForSlot,
@@ -230,31 +230,69 @@ function renderContextTerminal(
   ></terminal-view>`;
 }
 
+function runHasActiveWorkspace(host: TerminalSplitViewHost, runId: string): boolean {
+  return host._runs.some(
+    (run) => run.id === runId && run.reviewWorkspace && !run.reviewWorkspace.cleanedAt,
+  );
+}
+
+function canRenderWorker(
+  host: TerminalSplitViewHost,
+  encodedRef: string,
+  mountedWorkers: Set<string> | undefined,
+): boolean {
+  return shouldRenderWorkerTerminal({
+    ready: host.workerQuery.ready,
+    status: host._workerObservation.status,
+    targetPresent: host._workerSessions.has(encodedRef),
+    mountedOnCurrentConnection: mountedWorkers?.has(encodedRef) ?? false,
+  });
+}
+
+/**
+ * The saved worker is gone, rather than not observed yet: its own node must have answered the
+ * current inventory. A disconnected or failing node says nothing about its sessions.
+ */
+function workerSessionEnded(
+  host: TerminalSplitViewHost,
+  nodeId: string,
+  encodedRef: string,
+): boolean {
+  const { status, data } = host._workerObservation;
+  return (
+    host.workerQuery.ready &&
+    status === 'ready' &&
+    !host._workerSessions.has(encodedRef) &&
+    Boolean(data?.nodes.some((node) => node.nodeId === nodeId && node.connected && node.ok))
+  );
+}
+
+/** Whether the pane shows a `<terminal-view>`, whose header has its own close button. */
+function mountsTerminalView(
+  host: TerminalSplitViewHost,
+  pane: Exclude<TerminalPane, { type: 'native' }>,
+  mountedWorkers: Set<string> | undefined,
+): boolean {
+  if (pane.type === 'run') return runHasActiveWorkspace(host, pane.runId);
+  if (pane.type === 'slot') return Boolean(pane.slotId);
+  return canRenderWorker(host, encodeWorkerTerminalRef(pane.ref), mountedWorkers);
+}
+
 function renderRunPaneContent(
   host: TerminalSplitViewHost,
-  runId: string,
+  pane: Extract<TerminalPane, { type: 'run' }>,
   focused: boolean,
   resolved?: ResolvedContextSelection,
 ) {
-  const hasActiveWorkspace = host._runs.some(
-    (run) => run.id === runId && run.reviewWorkspace && !run.reviewWorkspace.cleanedAt,
-  );
-  if (hasActiveWorkspace) {
+  const { runId } = pane;
+  if (runHasActiveWorkspace(host, runId)) {
     return renderContextTerminal(host, runId, focused, '', resolved);
   }
   const cleaned = host._runs.find((run) => run.id === runId)?.reviewWorkspace?.cleanedAt;
   return html`<div class="empty-slot">
     ${cleaned ? 'This worktree has been cleaned up.' : 'Worktree unavailable.'}
     <a href=${`#run/${encodeURIComponent(runId)}`}>Open run and saved review</a
-    ><button
-      @click=${() => {
-        host._selectedRuns = host._selectedRuns.filter((id) => id !== runId);
-        host._expandedPane = null;
-        saveSplitViewPreferences(host);
-      }}
-    >
-      Close
-    </button>
+    ><button @click=${() => closeUnmountedPane(host, pane)}>Close</button>
   </div>`;
 }
 
@@ -266,15 +304,24 @@ function renderWorkerPaneContent(
   focused: boolean,
 ) {
   const encodedRef = encodeWorkerTerminalRef(pane.ref);
-  const canRender = shouldRenderWorkerTerminal({
-    ready: host.workerQuery.ready,
-    status: host._workerObservation.status,
-    targetPresent: host._workerSessions.has(encodedRef),
-    mountedOnCurrentConnection: mountedWorkers?.has(encodedRef) ?? false,
-  });
-  if (!canRender) {
-    return html`<div class="empty-slot">
-      Saved terminal selection. Wait for current worker inventory before connecting.
+  if (!canRenderWorker(host, encodedRef, mountedWorkers)) {
+    const ended = workerSessionEnded(host, pane.ref.nodeId, encodedRef);
+    return html`<div
+      class="empty-slot"
+      style="gap:8px"
+      data-worker-pane-state=${ended ? 'ended' : 'waiting'}
+    >
+      ${ended
+        ? 'Terminal session ended.'
+        : 'Saved terminal selection. Waiting for current worker inventory…'}
+      <button
+        type="button"
+        class="worker-chip-btn"
+        data-testid="worker-pane-close"
+        @click=${() => closeUnmountedPane(host, pane)}
+      >
+        Close
+      </button>
     </div>`;
   }
   return keyed(
@@ -308,8 +355,7 @@ function renderPaneContent(
   if (pane.type === 'native') {
     return renderNativeGridPane(host, pane.ref, ctx.attention, ctx.paneKeys, focused);
   }
-  if (pane.type === 'run')
-    return renderRunPaneContent(host, pane.runId, focused, ctx.resolvedContext);
+  if (pane.type === 'run') return renderRunPaneContent(host, pane, focused, ctx.resolvedContext);
   if (pane.type === 'worker') {
     return renderWorkerPaneContent(host, pane, ctx.workerScope, ctx.mountedWorkers, focused);
   }
@@ -431,6 +477,9 @@ export function renderSplitViewGrid(
               tintKey,
               terminalPaneName(pane, host._runs),
               resolvedContext?.nativeWorker ? 'chat' : 'tmux',
+              mountsTerminalView(host, pane, mountedWorkers)
+                ? undefined
+                : () => closeUnmountedPane(host, pane),
             )}
         ${renderPaneContent(host, pane, {
           attention,

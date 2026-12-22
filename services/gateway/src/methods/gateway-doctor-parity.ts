@@ -29,7 +29,11 @@ import {
   providerRootRequests,
 } from '../host-services/provider-roots.js';
 
-import { buildShaChecks, providerRootChecks } from './gateway-doctor-deploy-parity.js';
+import {
+  buildShaChecks,
+  nativeHostSkewChecks,
+  providerRootChecks,
+} from './gateway-doctor-deploy-parity.js';
 
 const PROBE_TIMEOUT_MS = 30_000;
 const probeProgram = loadNodeProgram(
@@ -48,7 +52,13 @@ export interface NodeParityReport {
   /** The farm home the node reports, for its deploy command. */
   home?: string;
   /** The build the connected node reported, and how it relates to the gateway's. */
-  build?: { buildSha?: string; freshnessReason?: string };
+  build?: {
+    buildSha?: string;
+    freshnessReason?: string;
+    /** The detached native host still runs code from before the node's last deploy. */
+    nativeHostSkew?: boolean;
+    nativeHostRuntimeVersion?: string;
+  };
   /** The recipe provider roots its projects load from, as read on the node (doctor only). */
   providers?: ProviderRootProbe[];
   /** Why those roots could not be read. */
@@ -364,60 +374,60 @@ export async function probeConnectedNodes(
     .filter((node) => !machines || machines.includes(node.machine))
     .sort((left, right) => left.machine.localeCompare(right.machine));
   return Promise.all(
-    nodes.map(
-      async ({ machine, farmPaths, buildSha, freshnessReason }): Promise<NodeParityReport> => {
-        const slots = pools
-          .filter((pool) => pool.machine === machine)
-          .flatMap((pool) => pool.slots);
-        const deploy = nodeDeployTarget(machine, farmPaths?.home);
-        const known = { home: farmPaths?.home, build: { buildSha, freshnessReason } };
-        if (!slots[0])
-          return {
-            machine,
-            host: machine,
-            deploy,
-            ...known,
-            error: 'no pool slot names this machine',
-          };
-        let report: NodeParityReport = { machine, host: machine, deploy, ...known };
-        try {
-          const vars = await loadSlotVars(slots[0].id);
-          const env = vars.machineEnv ?? {};
-          const skillsDir = env.METAMASK_SKILLS_DIR;
-          report = { machine, host: vars.sshTarget || vars.host, skillsDir, deploy, ...known };
-          const request: NodeParityRequest = {
-            nodeBins: Object.fromEntries(
-              Object.entries(env).filter(([name]) => /(^|_)NODE\d*_BIN$/.test(name)),
-            ),
-            skillsDir,
-            nodeRoot: farmPaths?.code.node,
-          };
-          // The helper is the node service's own, read inside that service from its environment. The
-          // other facts keep the environment slot commands see (a login shell, or here the gateway's).
-          const timeout = PROBE_TIMEOUT_MS;
-          const helperRequest = { ...request, captureHelperOnly: true };
-          type HelperFact = Pick<NodeParityFacts, 'captureHelper'>;
-          const [facts, { captureHelper }, providerRoots] = await Promise.all([
-            runNodeProgram<Omit<NodeParityFacts, 'captureHelper'>>(vars, probeProgram, request, {
-              timeout,
-            }),
-            runNodeProgram<HelperFact>(vars, probeProgram, helperRequest, {
-              timeout,
-              inNodeService: true,
-            }),
-            options.providers ? readProviderRoots(vars, slots) : {},
-          ]);
-          return {
-            ...report,
-            facts: { ...facts, captureHelper },
-            ...providerRoots,
-          };
-        } catch (error) {
-          // One unreachable or misconfigured node must not hide the others; its failure is reported as a check.
-          return { ...report, error: error instanceof Error ? error.message : String(error) };
-        }
-      },
-    ),
+    nodes.map(async ({ machine, farmPaths, ...node }): Promise<NodeParityReport> => {
+      const slots = pools.filter((pool) => pool.machine === machine).flatMap((pool) => pool.slots);
+      const deploy = nodeDeployTarget(machine, farmPaths?.home);
+      const { buildSha, freshnessReason, nativeHostSkew, nativeHostRuntimeVersion } = node;
+      const known = {
+        home: farmPaths?.home,
+        build: { buildSha, freshnessReason, nativeHostSkew, nativeHostRuntimeVersion },
+      };
+      if (!slots[0])
+        return {
+          machine,
+          host: machine,
+          deploy,
+          ...known,
+          error: 'no pool slot names this machine',
+        };
+      let report: NodeParityReport = { machine, host: machine, deploy, ...known };
+      try {
+        const vars = await loadSlotVars(slots[0].id);
+        const env = vars.machineEnv ?? {};
+        const skillsDir = env.METAMASK_SKILLS_DIR;
+        report = { machine, host: vars.sshTarget || vars.host, skillsDir, deploy, ...known };
+        const request: NodeParityRequest = {
+          nodeBins: Object.fromEntries(
+            Object.entries(env).filter(([name]) => /(^|_)NODE\d*_BIN$/.test(name)),
+          ),
+          skillsDir,
+          nodeRoot: farmPaths?.code.node,
+        };
+        // The helper is the node service's own, read inside that service from its environment. The
+        // other facts keep the environment slot commands see (a login shell, or here the gateway's).
+        const timeout = PROBE_TIMEOUT_MS;
+        const helperRequest = { ...request, captureHelperOnly: true };
+        type HelperFact = Pick<NodeParityFacts, 'captureHelper'>;
+        const [facts, { captureHelper }, providerRoots] = await Promise.all([
+          runNodeProgram<Omit<NodeParityFacts, 'captureHelper'>>(vars, probeProgram, request, {
+            timeout,
+          }),
+          runNodeProgram<HelperFact>(vars, probeProgram, helperRequest, {
+            timeout,
+            inNodeService: true,
+          }),
+          options.providers ? readProviderRoots(vars, slots) : {},
+        ]);
+        return {
+          ...report,
+          facts: { ...facts, captureHelper },
+          ...providerRoots,
+        };
+      } catch (error) {
+        // One unreachable or misconfigured node must not hide the others; its failure is reported as a check.
+        return { ...report, error: error instanceof Error ? error.message : String(error) };
+      }
+    }),
   );
 }
 
@@ -436,6 +446,7 @@ export async function nodeParitySection(
           ...nodeParityChecks(reports),
           ...providerRootChecks(reports),
           ...buildShaChecks(reports, gateway),
+          ...nativeHostSkewChecks(reports),
         ]
       : [{ id: 'node-parity', label: 'Nodes', ok: true, warn: true, detail: 'no node connected' }],
   };

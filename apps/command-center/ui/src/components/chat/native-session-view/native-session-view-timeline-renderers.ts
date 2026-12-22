@@ -41,6 +41,10 @@ import {
 import { renderHostSessionHealthBanner } from '../native-session-health-banner.js';
 import { renderOpeningPromptCard } from '../native-session-origin-ui.js';
 import {
+  renderSessionRolloverButton,
+  renderSessionRolloverPanel,
+} from '../native-session-rollover.js';
+import {
   isThinkingRowStreaming,
   isToolRowLive,
   resolveTurnUsageByEntryKey,
@@ -476,10 +480,14 @@ export function renderNativeSessionView(host: NativeSessionViewState) {
       onNewSessionHere: () => {
         if (session) host.startNewSessionHere(session);
       },
+      rollover: session ? renderSessionRolloverButton(host, session) : nothing,
     })}
     ${renderSubagentsPopoverIfPresent(host, session, sessionAnalytics)}
     ${renderRunStripIfLinked(host)} ${renderStatusBanners(host)}
-    ${renderHostSessionHealthBanner(host, session, contextFill)}
+    ${renderHostSessionHealthBanner(host, session, contextFill, (evaluation) =>
+      session ? renderSessionRolloverButton(host, session, evaluation) : nothing,
+    )}
+    ${renderSessionRolloverPanel(host, session)}
     ${renderMainContent(host, session, rows, contextFill, sessionAnalytics, historyWindow)}
   `;
 }

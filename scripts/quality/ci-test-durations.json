@@ -112,7 +112,6 @@
   "services/gateway/src/evals/blind-git-maintenance.test.ts": 566,
   "services/gateway/src/evals/blind-inputs.test.ts": 610,
   "services/gateway/src/evals/blind-launch-shell.test.ts": 1790,
-  "services/gateway/src/evals/blind-seatbelt.test.ts": 1466,
   "services/gateway/src/evals/blind-trial.test.ts": 794,
   "services/gateway/src/evals/blocked-first-output.test.ts": 350,
   "services/gateway/src/evals/judge.test.ts": 1112,

@@ -15,7 +15,6 @@ const mac24 = {
   totalMemBytes: 24 * GIB,
   nodeVersion: 'v22.12.0',
   hasGit: true,
-  hasSandboxExec: true,
 };
 
 function run(args) {
@@ -48,10 +47,10 @@ test('a blocked host gets no pool advice instead of an invalid cap', () => {
   assert.deepEqual(report.warnings, []);
 });
 
-test('without sandbox-exec only proof trials stay available', () => {
-  const report = planLocalEval({ ...mac24, platform: 'linux', hasSandboxExec: false });
-  assert.deepEqual(report.profiles, { proof: true, devCapsule: false });
-  assert.match(report.warnings.join('\n'), /proof trials still run/);
+test('capsule trials need no macOS sandbox, on any platform', () => {
+  const report = planLocalEval({ ...mac24, platform: 'linux' });
+  assert.deepEqual(report.profiles, { proof: true, devCapsule: true });
+  assert.deepEqual(report.warnings, []);
 });
 
 test('node floor is 22.12 and missing git blocks', () => {

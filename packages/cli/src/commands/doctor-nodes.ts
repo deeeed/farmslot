@@ -43,8 +43,10 @@ export function writeDoctorVerdict(
   ok: boolean,
   passed: string,
   failed: string,
+  warned = false,
 ): void {
-  output.write(ok ? `\n${green(passed)}\n` : `\n${red(failed)}\n`);
+  const verdict = !ok ? red(failed) : warned ? yellow(`${passed} (with warnings)`) : green(passed);
+  output.write(`\n${verdict}\n`);
 }
 
 export function nodeParityOptions(command: Command): Command {
@@ -135,7 +137,8 @@ function writeFixReport(output: OutputContext, label: string, report: NodeFixRep
       : after?.summary.fail === 0
         ? 'nodes match, but the gateway deploy failed'
         : 'nodes differ';
-  writeDoctorVerdict(output, report.ok, 'nodes match', failure);
+  const warned = (after ?? before).checks.some(({ warn }) => warn);
+  writeDoctorVerdict(output, report.ok, 'nodes match', failure, warned);
 }
 
 async function runNodeFix(
@@ -167,7 +170,8 @@ async function runNodeFix(
       machine: flags.machine,
     },
     {
-      inspect: async () => parityView(await nodeParitySection(cmd, output), flags.machine),
+      inspect: async () =>
+        parityView(ownWarnings(await nodeParitySection(cmd, output), flags.machine), flags.machine),
       run: fixes.runProcess,
       deployNode: (params) => client.call<NodeDeployResult>('nodes.deploy', params),
       deployGateway: fixes.runGatewayDeploy,
@@ -201,9 +205,19 @@ async function nodeParitySection(
   return section;
 }
 
+/** A report about one machine leaves out the native host warnings of the others. */
+function ownWarnings(section: GatewayDoctorSection, machine?: string): GatewayDoctorSection {
+  const prefix = 'native-host-skew:';
+  if (machine === undefined) return section;
+  const checks = section.checks.filter(
+    ({ id }) => !id.startsWith(prefix) || id === `${prefix}${machine}`,
+  );
+  return { ...section, checks };
+}
+
 async function machineView(section: GatewayDoctorSection, machine: string) {
   const { assertMachineCovered, parityView } = await import('./doctor-nodes-plan.js');
-  const view = parityView(section, machine);
+  const view = parityView(ownWarnings(section, machine), machine);
   assertMachineCovered(view, machine);
   return view;
 }
@@ -223,7 +237,8 @@ async function renderNodeParity(
     output.writeJson(ok ? envelope : { ...envelope, exitCode: 1 });
   } else {
     writeDoctorSections(output, sections);
-    writeDoctorVerdict(output, ok, 'nodes match', 'nodes differ');
+    const warned = sections.some(({ checks }) => checks.some(({ warn }) => warn));
+    writeDoctorVerdict(output, ok, 'nodes match', 'nodes differ', warned);
   }
   if (!ok) process.exitCode = 1;
 }

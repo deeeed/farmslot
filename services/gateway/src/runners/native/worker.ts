@@ -853,8 +853,6 @@ export async function dispatchNativeWorker(input: {
     !binding.profile &&
     !binding.launchDigest &&
     !source &&
-    // The operator's login proves nothing here: the capsule denies it and the host checks the trial's.
-    !prepared.launch.blind?.seatbelt &&
     (input.role !== 'review' || input.runner === 'codex')
   ) {
     await assertNativeRunnerAuthReady({

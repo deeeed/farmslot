@@ -34,6 +34,9 @@ let currentProjectVars: ProjectVars | null = null;
 let storeRoot = path.join(tempRoot, 'bundles');
 let bundleStore: RunBundleStore;
 let llmCalls: Array<{ provider: string; model: string; userPrompt: string }> = [];
+let cliCalls: Array<{ model: string; prompt: string }> = [];
+let debriefRoute: { provider: string; model: string } | undefined;
+let apiAuthorized = true;
 let llmResponder: (prompt: string) => string = () => '{}';
 let broadcasts: Array<{ event: string; runId: string | undefined }> = [];
 
@@ -85,14 +88,16 @@ mock.module('./retained-artifacts.js', {
   },
 });
 
+let archivedTranscript = '';
 const realDebriefContext = await import('../runners/debrief-context.js');
 mock.module('../runners/debrief-context.js', {
   namedExports: {
     ...realDebriefContext,
     readRetainedDebriefConversation: async () => ({
       sha256: 'b'.repeat(64),
-      route: { provider: 'openai', model: 'gpt-5-codex' },
+      ...(debriefRoute ? { route: debriefRoute } : {}),
       lines: ['{"role":"assistant","text":"Completed clean task."}'],
+      transcript: archivedTranscript,
     }),
   },
 });
@@ -101,7 +106,7 @@ const realAuth = await import('../llm/auth-resolve.js');
 mock.module('../llm/auth-resolve.js', {
   namedExports: {
     ...realAuth,
-    resolveAuth: async () => ({ apiKey: 'test-key' }),
+    resolveAuth: async () => (apiAuthorized ? { apiKey: 'test-key' } : null),
   },
 });
 
@@ -120,6 +125,17 @@ mock.module('../llm/index.js', {
         userPrompt: params.userPrompt,
       });
       return { text: llmResponder(params.userPrompt) };
+    },
+  },
+});
+
+const realCli = await import('../host-services/claude-read-only.js');
+mock.module('../host-services/claude-read-only.js', {
+  namedExports: {
+    ...realCli,
+    callClaudeReadOnly: async ({ model, prompt }: { model: string; prompt: string }) => {
+      cliCalls.push({ model, prompt });
+      return { text: llmResponder(prompt), usage: { provider: 'cli:claude', model } };
     },
   },
 });
@@ -309,6 +325,9 @@ async function seedCleanRun(options: {
 
 beforeEach(() => {
   llmCalls = [];
+  cliCalls = [];
+  debriefRoute = { provider: 'openai', model: 'gpt-5-codex' };
+  apiAuthorized = true;
   broadcasts = [];
   llmResponder = () => '{}';
   currentProjectVars = null;
@@ -644,4 +663,55 @@ test('legacy journals without frozenPolicy replay with legacy defaults under cha
   const curated = await currentTaskDebriefForCuration(currentRun);
   assert.ok(curated);
   assert.equal(curated.prompt.sha256, TASK_DEBRIEF_PROMPT.sha256);
+});
+
+async function settleForRunner(id: string, runner: string, model: string, transcript = '') {
+  const projectDir = mkdtempSync(path.join(tempRoot, `${id}-`));
+  await seedCleanRun({ id, projectDir, debriefConfig: { askOnClean: true } });
+  archivedTranscript = transcript;
+  currentRun = {
+    ...currentRun,
+    agentContexts: currentRun.agentContexts?.map((context) => ({
+      ...context,
+      runner,
+      model,
+    })),
+  };
+  llmResponder = (prompt) => {
+    const requestId = /"requestId":\s*"([^"]+)"/u.exec(prompt)?.[1];
+    return `\`\`\`json\n${JSON.stringify({ requestId, answers: [], workflowCandidates: [] })}\n\`\`\``;
+  };
+  await prepareDebriefForAcceptedResult(currentRun);
+  continueTaskDebriefAfterRelease(currentRun.id);
+  return waitForSettled();
+}
+
+test('a subscription Claude run is debriefed from its whole transcript through the read-only CLI', async () => {
+  debriefRoute = undefined;
+  const output = `${'x'.repeat(20_000)}\nEPERM: denied in the middle\n${'y'.repeat(20_000)}\nexit status 7`;
+  const transcript = JSON.stringify({
+    type: 'user',
+    message: {
+      role: 'user',
+      content: [{ type: 'tool_result', tool_use_id: 'a', is_error: true, content: output }],
+    },
+  });
+  const settled = await settleForRunner('run-claude-cli', 'claude', 'claude-opus-5-6', transcript);
+  assert.equal(settled.outcome, 'answered');
+  assert.equal(llmCalls.length, 0);
+  assert.equal(cliCalls.length, 1);
+  assert.equal(cliCalls[0]!.model, 'claude-opus-5-6');
+  for (const kept of [/EPERM: denied in the middle/u, /exit status 7/u, /\[truncated \d+ chars\]/u])
+    assert.match(cliCalls[0]!.prompt, kept);
+});
+
+test('an API route without authorization stays unsupported and never switches account', async () => {
+  apiAuthorized = false;
+  const codex = await settleForRunner('run-codex-unauthorized', 'codex', 'gpt-5-codex');
+  assert.equal(codex.outcome, 'unsupported');
+  broadcasts = [];
+  debriefRoute = { provider: 'anthropic', model: 'claude-opus-5-6' };
+  const pi = await settleForRunner('run-pi-unauthorized', 'pi', 'claude-opus-5-6');
+  assert.equal(pi.outcome, 'unsupported');
+  assert.equal(cliCalls.length + llmCalls.length, 0);
 });

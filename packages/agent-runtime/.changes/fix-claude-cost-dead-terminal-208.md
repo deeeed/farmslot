@@ -1,0 +1,1 @@
+- Claude chats report their real cost. Claude counts cost and per-model usage over its whole process, and every turn added that running total again, so long chats showed many times what they spent and a false "Session too large" alert. Resumed chats count only what they add.

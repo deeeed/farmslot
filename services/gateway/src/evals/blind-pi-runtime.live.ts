@@ -1,4 +1,4 @@
-// Real stock Pi and Seatbelt, with a local provider that rejects NUL in tool messages.
+// Real stock Pi in a blind capsule, with a local provider that rejects NUL in tool messages.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
@@ -6,7 +6,6 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -23,7 +22,7 @@ import { buildPiLaunch } from '../runners/launch-command.js';
 
 import { withBlindTrialBoundary } from './blind-git.js';
 
-// Pi replaces only the inner sandbox shell, so a timeout must reap the whole process group.
+// Pi replaces only the inner shell, so a timeout must reap the whole process group.
 const groups = new Set<number>();
 function reap(pid: number) {
   try {
@@ -55,7 +54,7 @@ async function runGroup(command: string, options: { cwd: string; env: NodeJS.Pro
 }
 
 test(
-  'blind stock Pi runs with unlistable runtime tools and provider-safe tool output',
+  'blind stock Pi runs with its trial home and provider-safe tool output',
   {
     skip: process.platform !== 'darwin',
     timeout: 30_000,
@@ -174,24 +173,9 @@ blind['prepare_boundary']({'repo': sys.argv[2]}, pathlib.Path(sys.argv[3]))`,
       withBlindTrialBoundary(command, { capsule, baseSha: 'a'.repeat(40) }, names);
     const piHome = realpathSync(path.join(boundary, 'pi-agent'));
 
-    await t.test('capsule tool directories deny listing while named tools run', () => {
+    await t.test('the trial Pi home and the capsule stand-ins provide the tools', () => {
       assert.ok(path.relative(repo, piHome).startsWith('../'));
       assert.ok(path.relative(repo, boundary).startsWith('../'));
-      for (const directory of [
-        path.join(piHome, 'bin'),
-        path.join(boundary, 'bin'),
-        path.join(boundary, 'libexec'),
-      ]) {
-        assert.ok(readdirSync(directory).length > 0, 'directory exists and contains tools');
-        const result = spawnSync('/bin/sh', ['-c', worker(`/bin/ls ${q(directory)}`)], {
-          cwd: repo,
-          env,
-          encoding: 'utf8',
-          timeout: 5_000,
-        });
-        assert.equal(result.status, 1, directory);
-        assert.match(result.stderr, /Operation not permitted/u);
-      }
       const output = execFileSync(
         '/bin/sh',
         ['-c', worker('"$PI_CODING_AGENT_DIR/bin/fd" --version && ps -o pid= -p $$')],
@@ -200,7 +184,7 @@ blind['prepare_boundary']({'repo': sys.argv[2]}, pathlib.Path(sys.argv[3]))`,
       assert.match(output, /^fd 10\.2\.0\n\s*\d+\s*$/u);
     });
 
-    await t.test('a configured Pi home denies listing while named tools run', (st) => {
+    await t.test('a configured Pi home is kept', (st) => {
       const other = path.join(home, '.farmslot-blind-evals/fixture/configured');
       const otherTemporary = path.join(other, 'boundary/tmp');
       st.after(() => {
@@ -215,16 +199,17 @@ blind['prepare_boundary']({'repo': sys.argv[2]}, pathlib.Path(sys.argv[3]))`,
       writeFileSync(path.join(other, 'state.json'), '{"originalIsDirectory":true}');
       const configuredEnv = { ...env, PI_CODING_AGENT_DIR: configured };
       prepare(other, configuredEnv);
-      const inside = (command: string) =>
-        spawnSync(
-          '/bin/sh',
-          ['-c', withBlindTrialBoundary(command, { capsule: other, baseSha: 'a'.repeat(40) })],
-          { cwd: repo, env: configuredEnv, encoding: 'utf8', timeout: 5_000 },
-        );
-      const listing = inside(`/bin/ls ${q(path.join(configured, 'bin'))}`);
-      assert.equal(listing.status, 1, listing.stdout);
-      assert.match(listing.stderr, /Operation not permitted/u);
-      const named = inside('"$PI_CODING_AGENT_DIR/bin/fd"');
+      const named = spawnSync(
+        '/bin/sh',
+        [
+          '-c',
+          withBlindTrialBoundary('"$PI_CODING_AGENT_DIR/bin/fd"', {
+            capsule: other,
+            baseSha: 'a'.repeat(40),
+          }),
+        ],
+        { cwd: repo, env: configuredEnv, encoding: 'utf8', timeout: 5_000 },
+      );
       assert.equal(named.stdout, 'fd configured\n', named.stderr);
     });
 

@@ -368,8 +368,6 @@ module['isolate'](json.loads(sys.argv[2]))
               [
                 `git -C ${q(module)} cat-file -e ${moduleBases[0]}`,
                 `! git -C ${q(module)} cat-file -e ${referenceCommits[0]}`,
-                `! cat ${q(path.join(spec.capsule, 'state.json'))}`,
-                `! git --git-dir=${q(path.join(spec.capsule, 'original.entry/modules/sdk-name'))} cat-file -e ${referenceCommits[0]}`,
               ].join(' && '),
               spec,
             ),

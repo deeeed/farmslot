@@ -1,0 +1,271 @@
+import assert from 'node:assert/strict';
+import test, { mock } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
+
+import React, { act, type ReactNode, useLayoutEffect } from 'react';
+import { createRoot } from 'react-dom/client';
+
+import type { NativeSessionInfo } from '@farmslot/protocol';
+
+import { bottomSheetStub } from '../../../components/bottom-sheet.fixtures';
+import { installMinimalDom } from '../../../components/minimal-dom.fixtures';
+
+interface PrimitiveProps {
+  children?: ReactNode;
+  testID?: string;
+  disabled?: boolean;
+  onPress?: () => void;
+}
+
+/** Props of the elements on screen, by testID. */
+const shown = new Map<string, PrimitiveProps>();
+function Primitive({ children, ...rest }: PrimitiveProps) {
+  const { testID } = rest;
+  useLayoutEffect(() => {
+    if (!testID) return;
+    shown.set(testID, rest);
+    return () => void shown.delete(testID);
+  });
+  return React.createElement('div', {}, children);
+}
+const settle = () =>
+  act(async () => {
+    await setImmediate();
+  });
+const press = (testID: string, times = 1) =>
+  act(async () => {
+    const target = shown.get(testID);
+    assert.ok(target?.onPress, `${testID} is on screen`);
+    for (let i = 0; i < times; i += 1) if (!target.disabled) target.onPress();
+    await setImmediate();
+  });
+
+mock.module('react-native', {
+  namedExports: {
+    Pressable: Primitive,
+    StyleSheet: { create: (styles: unknown) => styles },
+    Text: Primitive,
+    View: Primitive,
+  },
+});
+let dismiss: (() => void) | undefined;
+let dismissible: boolean | undefined;
+mock.module('../../../components/BottomSheet', {
+  // The health sheet comes first; the rollover's is the last one drawn.
+  namedExports: bottomSheetStub(Primitive, (props) => {
+    dismiss = props.onDismiss;
+    dismissible = props.dismissible;
+  }),
+});
+
+interface Call {
+  method: string;
+  params: { sessionId: string };
+  answer: (error?: string) => void;
+}
+const calls: Call[] = [];
+const connection = {
+  status: 'connected',
+  principalId: 'owner-1',
+  client: {
+    request: (method: string, params: { sessionId: string }) =>
+      new Promise((resolve, reject) =>
+        calls.push({
+          method,
+          params,
+          answer: (error) =>
+            error
+              ? reject(new Error(error))
+              : resolve({
+                  session: makeSession(params.sessionId),
+                  state: 'accepted',
+                  accepted: true,
+                }),
+        }),
+      ),
+  },
+};
+mock.module('../../../store/connection', {
+  namedExports: {
+    useConnectionStore: (select: (state: typeof connection) => unknown) => select(connection),
+  },
+});
+
+const MIB = 1024 * 1024;
+const OPEN = 'companion-native-session-rollover-open';
+const CONFIRM = 'companion-native-session-rollover-confirm';
+const SHEET = 'companion-native-session-rollover-sheet';
+
+function makeSession(id: string, overrides: Partial<NativeSessionInfo> = {}): NativeSessionInfo {
+  return {
+    id,
+    generation: 'gen-1',
+    hostPid: 100,
+    runner: 'claude',
+    nativeSessionId: 'ns-1',
+    ownerPrincipalId: 'owner-1',
+    executionNodeId: 'local',
+    accountContextId: 'native-local:owner-1',
+    cwd: '/tmp/workspace',
+    executable: 'claude',
+    version: '1.0.0',
+    model: 'claude-opus-4',
+    mode: 'default',
+    accountMode: 'native',
+    state: 'idle',
+    capabilities: {
+      modes: ['default'],
+      streaming: true,
+      tools: true,
+      approvals: true,
+      questions: true,
+      interrupt: true,
+      resume: true,
+      contextCompaction: true,
+    },
+    ...overrides,
+  };
+}
+
+async function mount(session: NativeSessionInfo, offered = true, listed = true) {
+  calls.length = 0;
+  const opened: string[] = [];
+  const { NativeSessionRollover } = await import('./NativeSessionRollover');
+  const { container, restore } = installMinimalDom();
+  const root = createRoot(container);
+  const render = (next: NativeSessionInfo, bannerHidden = false) =>
+    act(async () =>
+      root.render(
+        React.createElement(NativeSessionRollover, {
+          session: next,
+          sessions: listed ? [next] : [],
+          contextFill: null,
+          bannerHidden,
+          ready: next.state !== 'closed',
+          onRolledOver: offered ? (successor) => void opened.push(successor.id) : undefined,
+        }),
+      ),
+    );
+  await render(session);
+  return {
+    opened,
+    render,
+    text: () => container.textContent ?? '',
+    close: async () => {
+      await act(async () => root.unmount());
+      restore();
+    },
+  };
+}
+const answer = async (error?: string) => {
+  calls.at(-1)?.answer(error);
+  await settle();
+};
+const steps = () => calls.map((call) => call.method.split('.').at(-1));
+
+test('the alert and its rollover show above 50 MB only', async () => {
+  const view = await mount(makeSession('limit', { journalBytes: 50 * MIB }));
+  assert.equal(shown.has('companion-native-session-health-pill'), false);
+  assert.equal(shown.has(OPEN), false);
+  await view.render(makeSession('limit', { journalBytes: 50 * MIB + 1 }));
+  assert.equal(shown.has('companion-native-session-health-pill'), true);
+  assert.equal(shown.has(OPEN), true);
+  await view.close();
+
+  const elsewhere = await mount(makeSession('limit', { journalBytes: 60 * MIB }), false);
+  assert.equal(shown.has(OPEN), false);
+  await elsewhere.close();
+});
+
+test('a double tap starts one successor, which opens after the old session closed and the sheet left', async () => {
+  const session = makeSession('double', { name: 'lead', journalBytes: 127 * MIB });
+  const view = await mount(session);
+  await press(OPEN);
+  assert.equal(calls.length, 0);
+  assert.match(view.text(), /Roll over "lead"\?/);
+  assert.match(view.text(), /127\.0 MB session log/);
+
+  await press(CONFIRM, 2);
+  assert.deepEqual(steps(), ['ensure']);
+  assert.match(
+    calls[0]!.params.sessionId,
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+  );
+  // The sheet stays until the new session can open from it.
+  assert.equal(dismissible, false);
+  await press('companion-native-session-rollover-close');
+  assert.equal(shown.has(SHEET), true);
+  await answer();
+  await answer();
+  // The old session closes under the sheet, which hides the banner but must not end the rollover.
+  await view.render({ ...session, state: 'closed' }, true);
+  assert.equal(shown.has(SHEET), true);
+  await answer();
+  await answer();
+  assert.deepEqual(steps(), ['ensure', 'send', 'close', 'rename']);
+  assert.equal(shown.has(SHEET), false);
+  assert.deepEqual(view.opened, []);
+  dismiss?.();
+  assert.deepEqual(view.opened, [calls[0]!.params.sessionId]);
+  await view.close();
+});
+
+test('an error stays on the sheet, and a retry reuses the reserved session', async () => {
+  const view = await mount(makeSession('retry', { journalBytes: 60 * MIB }));
+  await press(OPEN);
+  await press(CONFIRM);
+  await answer('timed out');
+  assert.match(view.text(), /was not confirmed.*: timed out/);
+  assert.match(view.text(), /Retry/);
+  await press(CONFIRM);
+  assert.deepEqual(steps(), ['ensure', 'ensure']);
+  assert.equal(calls[0]!.params.sessionId, calls[1]!.params.sessionId);
+  await answer();
+  await answer();
+  await answer('host is busy');
+  assert.match(view.text(), /could not be closed: host is busy/);
+  await press('companion-native-session-rollover-open-successor');
+  dismiss?.();
+  assert.deepEqual(view.opened, [calls[0]!.params.sessionId]);
+  await view.close();
+});
+
+test('once the old session closed, closing the sheet opens the new one', async () => {
+  const session = makeSession('renamed', { name: 'lead', journalBytes: 60 * MIB });
+  const view = await mount(session);
+  await press(OPEN);
+  await press(CONFIRM);
+  for (let step = 0; step < 3; step += 1) await answer();
+  await view.render({ ...session, state: 'closed' }, true);
+  await answer('name is taken');
+  assert.match(view.text(), /could not take the name "lead": name is taken/);
+  await press('companion-native-session-rollover-close');
+  dismiss?.();
+  assert.deepEqual(view.opened, [calls[0]!.params.sessionId]);
+  await view.close();
+});
+
+test('nothing starts before the inventory names the session, its parent and its lanes', async () => {
+  const view = await mount(makeSession('unlisted', { journalBytes: 60 * MIB }), true, false);
+  await press(OPEN);
+  assert.equal(shown.get(CONFIRM)?.disabled, true);
+  await view.close();
+});
+
+test('a close whose answer was lost continues once the session shows as closed', async () => {
+  const session = makeSession('lost', { name: 'lead', journalBytes: 60 * MIB });
+  const view = await mount(session);
+  await press(OPEN);
+  await press(CONFIRM);
+  await answer();
+  await answer();
+  await answer('timed out');
+  await view.render({ ...session, state: 'closed' }, true);
+  await press(CONFIRM);
+  await answer();
+  await answer();
+  assert.deepEqual(steps(), ['ensure', 'send', 'close', 'ensure', 'rename']);
+  dismiss?.();
+  assert.deepEqual(view.opened, [calls[0]!.params.sessionId]);
+  await view.close();
+});

@@ -24,6 +24,8 @@ export interface NativeSessionHealthBannerProps {
   onCompact?: () => void;
   /** Opens the launcher for a fresh session in the same workspace. */
   onNewSessionHere?: () => void;
+  /** Asks to continue in a fresh session and close this one. */
+  onRollOver?: () => void;
 }
 
 const TONE_BG = {
@@ -50,9 +52,25 @@ interface SurfaceProps {
   onOpenSheet: () => void;
   onCompact?: () => void;
   onSnooze: () => void;
+  onRollOver?: () => void;
 }
 
-function HealthPill({ model, onOpenSheet }: SurfaceProps) {
+function RollOverAction({ model, onRollOver }: Pick<SurfaceProps, 'model' | 'onRollOver'>) {
+  if (!onRollOver) return null;
+  return (
+    <Pressable
+      testID="companion-native-session-rollover-open"
+      accessibilityRole="button"
+      accessibilityHint="Asks before starting a fresh session and closing this one"
+      style={styles.action}
+      onPress={onRollOver}
+    >
+      <Text style={styles.actionText}>{model.rollOverLabel}</Text>
+    </Pressable>
+  );
+}
+
+function HealthPill({ model, onOpenSheet, onRollOver }: SurfaceProps) {
   const tint = TONE_TINT[model.tone];
   return (
     <View style={styles.pillRow}>
@@ -66,11 +84,12 @@ function HealthPill({ model, onOpenSheet }: SurfaceProps) {
         <View style={[styles.dot, { backgroundColor: tint }]} />
         <Text style={[styles.pillText, { color: tint }]}>{model.pillLabel}</Text>
       </Pressable>
+      <RollOverAction model={model} onRollOver={onRollOver} />
     </View>
   );
 }
 
-function HealthStrip({ model, onOpenSheet, onCompact, onSnooze }: SurfaceProps) {
+function HealthStrip({ model, onOpenSheet, onCompact, onSnooze, onRollOver }: SurfaceProps) {
   const critical = model.tone === 'critical';
   const tint = TONE_TINT[model.tone];
   return (
@@ -103,6 +122,7 @@ function HealthStrip({ model, onOpenSheet, onCompact, onSnooze }: SurfaceProps) 
             <Text style={styles.actionText}>Compact</Text>
           </Pressable>
         ) : null}
+        <RollOverAction model={model} onRollOver={onRollOver} />
         <Pressable
           testID="companion-native-session-health-handover"
           accessibilityRole="button"
@@ -209,6 +229,7 @@ function EligibleHealthBanner({
   snooze,
   onCompact,
   onNewSessionHere,
+  onRollOver,
 }: EligibleBannerProps) {
   const sheet = useHandoverSheet(onNewSessionHere);
   const snoozeHere = () => {
@@ -225,7 +246,13 @@ function EligibleHealthBanner({
   // The sheet stays a sibling of the strip or pill, so snoozing from it never remounts it mid-close.
   return (
     <>
-      <Surface model={model} onOpenSheet={sheet.open} onCompact={onCompact} onSnooze={snoozeHere} />
+      <Surface
+        model={model}
+        onOpenSheet={sheet.open}
+        onCompact={onCompact}
+        onSnooze={snoozeHere}
+        onRollOver={onRollOver}
+      />
       <NativeSessionHealthSheet
         visible={sheet.sheetOpen}
         model={model}
@@ -273,6 +300,7 @@ const styles = StyleSheet.create({
   pillRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 6,
     marginHorizontal: 12,
     marginVertical: 2,
   },

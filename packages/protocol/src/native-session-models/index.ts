@@ -10,5 +10,6 @@ export * from './session-health.js';
 export * from './session-health-explain.js';
 export * from './session-liveness.js';
 export * from './session-origin.js';
+export * from './session-rollover.js';
 export * from './slash-commands.js';
 export * from './streaming.js';
