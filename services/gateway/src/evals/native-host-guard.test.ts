@@ -34,6 +34,7 @@ const { getAllRuns, updateRun, deleteRun } = await import('../runs/store.js');
 const { writeResultPackageManifest } = await import('./package-store.js');
 const { makeEvalResultPackage, makeRun } = await import('../run-engine/test-fixtures.js');
 const { nativeSessionManager } = await import('../runners/native/manager.js');
+const { wrapRetainedNativeLaunchError } = await import('../runners/native/host-skew-launch.js');
 const { makeVars } = await import('../runners/test-fixtures.js');
 const { verifyBlindTrialWorkerForDispatch } = await import('./blind-trial-browser.js');
 
@@ -152,7 +153,7 @@ test('eval.trial.start refuses a native trial on a stale native host before any 
   local.mock.restore();
 });
 
-test('a host that went stale after admission is refused at dispatch, a reserved worker is not', async () => {
+test('a host that went stale after admission is refused at dispatch, a worker it already has is not', async (t) => {
   const run: Run = { ...makeRun(), transport: 'native' };
   run.engineState = {
     evalExperiment: {
@@ -164,9 +165,9 @@ test('a host that went stale after admission is refused at dispatch, a reserved 
       trialId: 'trial',
     },
   };
-  const dispatch = (retained: boolean, subject = run) =>
-    verifyBlindTrialWorkerForDispatch(subject, retained, {
-      vars: makeVars({ machine: 'beta', host: 'beta.invalid' }),
+  const dispatch = (subject: Run, slot: { machine: string; host: string }) =>
+    verifyBlindTrialWorkerForDispatch(subject, false, {
+      vars: makeVars(slot),
       project: {
         projectName: 'fixture',
         projectConfig: '/fixture/project.json',
@@ -179,12 +180,21 @@ test('a host that went stale after admission is refused at dispatch, a reserved 
       runner: 'claude',
       safetyTier: 'dangerous',
     });
+  const remote = { machine: 'beta', host: 'beta.invalid' };
   skew('beta', true);
-  await assert.rejects(dispatch(false), { code: 'EVAL_NATIVE_HOST_STALE' });
+  await assert.rejects(dispatch(run, remote), { code: 'EVAL_NATIVE_HOST_STALE' });
   // Past the guard, this fixture has no capsule to verify, which is the next refusal.
   const checked = /lacks blind-trial provenance/u;
-  // Its host reconciles it, and itself refuses a launch while stale; with or without a digest.
-  const reserved: Run = {
+  await assert.rejects(dispatch({ ...run, transport: 'tmux' }, remote), checked);
+  await dispatch({ ...run, engineState: {} }, remote);
+  skew('beta', false);
+  await assert.rejects(dispatch(run, remote), checked);
+
+  // A reservation saved by a gateway that stopped before, or while, it sent the launch.
+  process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID = 'operator';
+  t.after(() => delete process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID);
+  const local = { machine: 'alpha', host: 'localhost' };
+  const reserved = (saved: { launchDigest?: string; generation?: string }): Run => ({
     ...run,
     agentContexts: [
       {
@@ -192,23 +202,51 @@ test('a host that went stale after admission is refused at dispatch, a reserved 
         role: primaryRoleForFlow(run.flowType),
         label: 'Worker',
         status: 'working',
-        slotId: 'beta-1',
+        slotId: 'alpha-1',
         runId: run.id,
         target: null,
         nativeSession: {
           ownerPrincipalId: 'operator',
-          executionNodeId: 'beta',
+          executionNodeId: 'local',
           commandId: 'command',
           sessionId: 'session',
           leaseId: 'lease',
+          ...saved,
         },
       },
     ],
-  };
-  await assert.rejects(dispatch(true, reserved), checked);
-  await assert.rejects(dispatch(false, reserved), checked);
-  await assert.rejects(dispatch(false, { ...run, transport: 'tmux' }), checked);
-  await dispatch(false, { ...run, engineState: {} });
-  skew('beta', false);
-  await assert.rejects(dispatch(false), checked);
+  });
+  const current = nativeSessionManager.metadata();
+  await assert.rejects(dispatch(reserved({}), local), checked, 'the host is current');
+  t.mock.method(nativeSessionManager, 'metadata', () => ({
+    ...current,
+    hostUpdatePending: true,
+    hostRuntimeVersion: '0.52.0',
+  }));
+  for (const saved of [{}, { launchDigest: 'digest' }])
+    await assert.rejects(dispatch(reserved(saved), local), (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, /^Native eval trial refused: alpha still runs/u);
+      // Dispatch reports it as it is: nothing was launched, so nothing is uncertain.
+      assert.equal(wrapRetainedNativeLaunchError(error), error);
+      return true;
+    });
+  await assert.rejects(
+    dispatch(reserved({ launchDigest: 'digest', generation: 'one' }), local),
+    checked,
+    'the host confirmed this worker before',
+  );
+  t.mock.method(nativeSessionManager, 'list', async () => [
+    {
+      id: 'session',
+      executionNodeId: 'local',
+      runner: 'claude',
+      model: 'opus',
+      cwd: farm.repo('alpha-1'),
+      state: 'working',
+      createdAt: '2026-12-22T00:00:00.000Z',
+      updatedAt: '2026-12-22T00:00:00.000Z',
+    },
+  ]);
+  await assert.rejects(dispatch(reserved({ launchDigest: 'digest' }), local), checked);
 });

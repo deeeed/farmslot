@@ -1,6 +1,5 @@
-import { primaryRoleForFlow, type Run, type SafetyTier } from '@farmslot/protocol';
+import type { Run, SafetyTier } from '@farmslot/protocol';
 
-import { selectAgentContext } from '../agents/contexts.js';
 import { type ProjectVars, resolveSlot, type SlotVars } from '../core/config.js';
 import { withMachineEnv } from '../core/project-env.js';
 import { shellQuote } from '../core/tmux.js';
@@ -15,7 +14,7 @@ import {
   withTrialBrowserLock,
 } from './blind-git.js';
 import { verifyBlindTrialForDispatch } from './blind-trial.js';
-import { assertNativeHostsCurrent } from './native-host-guard.js';
+import { assertTrialWorkerHostCurrent } from './native-host-guard.js';
 import { usesBlindTrialBrowser } from './trial-policy.js';
 
 /** How long a started browser gets to answer as this trial's own. */
@@ -179,14 +178,8 @@ export async function verifyBlindTrialWorkerForDispatch(
     safetyTier: SafetyTier;
   },
 ): Promise<void> {
-  // A reserved worker reconciles with its host, which itself refuses a launch while it is stale.
-  // Refusing here would report that worker as uncertain.
-  if (
-    run.engineState?.evalExperiment &&
-    run.transport === 'native' &&
-    !selectAgentContext(run, { role: primaryRoleForFlow(run.flowType) })?.nativeSession
-  )
-    assertNativeHostsCurrent([launch.vars]);
+  if (run.engineState?.evalExperiment && run.transport === 'native')
+    await assertTrialWorkerHostCurrent(run, launch.vars);
   await verifyBlindTrialForDispatch(run, retained, launch);
   if (!run.engineState?.evalExperiment) return;
   const boundary = blindTrialWorkerBoundary(run);

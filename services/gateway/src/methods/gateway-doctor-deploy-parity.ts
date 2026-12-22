@@ -60,7 +60,7 @@ export function nativeHostSkewChecks(reports: readonly NodeParityReport[]): Gate
       ok: true,
       warn: true,
       detail: `${machine}: native/host.js still runs runtime ${build?.nativeHostRuntimeVersion ?? 'of an older build'}`,
-      hint: `let the native sessions on ${machine} go idle; the host then refreshes, and native eval trials start there again`,
+      hint: `let the native sessions on ${machine} go idle; the node's host then refreshes, and until then native eval trials it would run are refused`,
     }));
 }
 
