@@ -423,7 +423,7 @@ export function withBlindTrialBoundary(
   const environment = names.map((name) => `\${${name}+"${name}=$${name}"}`).join(' ');
   return [
     // Without a trial port the worker keeps the slot's CDP port, as an ordinary launch does.
-    `unset ${trial.browserCdpPort ? 'CDP_PORT RECIPE_CDP_PORT ' : ''}FARMSLOT_BLIND_CDP_PORT FARMSLOT_BLIND_TRIAL FARMSLOT_BLIND_SEATBELT`,
+    `unset ${trial.browserCdpPort ? 'CDP_PORT RECIPE_CDP_PORT ' : ''}FARMSLOT_BLIND_CDP_PORT FARMSLOT_BLIND_TRIAL FARMSLOT_BLIND_SEATBELT TMPPREFIX`,
     ...Object.entries(blindStaticEnvironment(trial)).map(
       ([name, value]) =>
         // Only single-digit flags and counts stay bare.

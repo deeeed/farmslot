@@ -21,6 +21,7 @@ const BOUNDARY_MARKERS = [
   'FARMSLOT_BLIND_BROKER_DIR',
   'CAPTURE_HELPER_PATH',
   'CAPTURE_HELPER_SOCKET',
+  'TMPPREFIX',
 ];
 
 export interface PreparedBlindBoundary {

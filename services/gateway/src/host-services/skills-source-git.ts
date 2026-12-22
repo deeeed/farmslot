@@ -8,6 +8,17 @@ import { execFileArgv } from '../core/exec.js';
 
 const GIT_TIMEOUT_MS = 30_000;
 const HYDRATE_TIMEOUT_MS = 120_000;
+/** Each of these outranks both the repository's configuration and the gateway's own environment. */
+const HYDRATE_ENV: Record<string, string> = {
+  ...ISOLATED_GIT_ENV,
+  // No `ext::` or other remote helper, whatever `protocol.*.allow` says.
+  GIT_ALLOW_PROTOCOL: 'https:ssh:file',
+  // The hardened arguments disable SSH, which the promisor remote usually needs. Never a prompt.
+  GIT_SSH_COMMAND: 'ssh -o BatchMode=yes',
+  GIT_ASKPASS: '/bin/false',
+  SSH_ASKPASS: '/bin/false',
+  SSH_ASKPASS_REQUIRE: 'never',
+};
 
 export class GitCommandError extends Error {
   constructor(
@@ -147,7 +158,9 @@ async function assertNoUploadPackCommand(cwd: string): Promise<void> {
     if (error instanceof GitCommandError && error.exitCode === 1) return;
     throw error;
   }
-  throw new Error('its configuration sets remote.<name>.uploadpack, which is not run');
+  throw new Error(
+    `The Skills repository ${cwd} is missing objects, and its configuration sets remote.<name>.uploadpack, a command that is never run to fetch them. Remove that setting, then retry.`,
+  );
 }
 
 /**
@@ -155,17 +168,12 @@ async function assertNoUploadPackCommand(cwd: string): Promise<void> {
  * objects only: HEAD, refs, index and working tree stay as they are.
  */
 async function hydrateCommitObjects(cwd: string, sha: string): Promise<void> {
-  await assertNoUploadPackCommand(cwd);
   const args = ['archive', '--format=tar', '--output=/dev/null', sha];
   const result = await execFileArgv(
     [
       'git',
       ...HARDENED_GIT_ARGS,
       ...(await neutralizeRepoGitArgs(cwd)),
-      // The hardened arguments disable SSH, which the promisor remote usually needs. Plain ssh,
-      // never the repository's own command, and never a prompt.
-      '-c',
-      'core.sshCommand=ssh -o BatchMode=yes',
       // The fetch must not start a repack under the clone that follows.
       '-c',
       'maintenance.auto=false',
@@ -178,8 +186,7 @@ async function hydrateCommitObjects(cwd: string, sha: string): Promise<void> {
     {
       timeout: HYDRATE_TIMEOUT_MS,
       maxBuffer: 4 * 1024 * 1024,
-      // Outranks any `protocol.*.allow` in the repository, so no `ext::` helper runs.
-      env: { ...ISOLATED_GIT_ENV, GIT_ALLOW_PROTOCOL: 'https:ssh:file' },
+      env: HYDRATE_ENV,
     },
   );
   if (result.exitCode !== 0) {
@@ -197,6 +204,7 @@ async function hydrateCommitObjects(cwd: string, sha: string): Promise<void> {
  */
 export async function ensureCommitObjectsPresent(cwd: string, sha: string): Promise<void> {
   if ((await missingCommitObjects(cwd, sha)).length === 0) return;
+  await assertNoUploadPackCommand(cwd);
   let cause: unknown;
   try {
     await hydrateCommitObjects(cwd, sha);

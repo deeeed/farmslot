@@ -154,7 +154,12 @@ test(
     mkdirSync(join(capsule, 'node'));
     writeFileSync(helper, '#!/bin/sh\n', { mode: 0o755 });
     symlinkSync(helper, join(boundary, 'bin', 'capture-helper'));
-    const names = [...blind.environmentNames, 'CAPTURE_HELPER_PATH', 'CAPTURE_HELPER_SOCKET'];
+    const names = [
+      ...blind.environmentNames,
+      'CAPTURE_HELPER_PATH',
+      'CAPTURE_HELPER_SOCKET',
+      'TMPPREFIX',
+    ];
     const proof = { ...blind, capsule, seatbelt: false, environmentNames: names };
     await assert.rejects(prepareBlindBoundary(proof), /no private temp directory/);
     const name = temporary.toLowerCase();
@@ -176,6 +181,7 @@ test(
       FARMSLOT_BLIND_SEATBELT: '1',
       CAPTURE_HELPER_PATH: '/stale/capture-helper',
       CAPTURE_HELPER_SOCKET: '/tmp/capture-helper-501.sock',
+      TMPPREFIX: '/operator/zsh',
     };
     const environment = prepared.environment(base);
     assert.deepEqual(environment, {

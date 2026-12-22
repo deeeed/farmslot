@@ -629,7 +629,14 @@ test('blind boundary strips gateway credentials, routing, tmux and SSH agent var
     baseSha: 'a'.repeat(40),
     seatbelt: false,
   });
-  assert.doesNotMatch(proof, /export CLAUDE_CODE_TMPDIR|TMPPREFIX="\$TMPDIR/u);
+  assert.doesNotMatch(proof, /export CLAUDE_CODE_TMPDIR/u);
+  const unsandboxed = spawnSync('/bin/sh', ['-c', proof], {
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH, TMPPREFIX: '/operator/zsh' },
+    timeout: 4500,
+  });
+  assert.equal(unsandboxed.status, 0, unsandboxed.stderr);
+  assert.doesNotMatch(unsandboxed.stdout, /^TMPPREFIX=/mu);
 });
 
 test(

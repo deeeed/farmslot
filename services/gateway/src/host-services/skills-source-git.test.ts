@@ -8,16 +8,34 @@ import {
   readFileSync,
   realpathSync,
   renameSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import test, { type TestContext } from 'node:test';
+import test, { after, type TestContext } from 'node:test';
 
-import {
-  removeProtectedSkillsSnapshot,
-  resolveSkillsSourceOverride,
-} from './skills-source-override.js';
+// A gateway started from an IDE can carry these; the gateway copies its environment on import.
+const inherited = mkdtempSync(path.join(os.tmpdir(), 'farmslot-skills-inherited-'));
+const inheritedRan = path.join(inherited, 'ran');
+const inheritedCommand = path.join(inherited, 'command');
+writeFileSync(inheritedCommand, `#!/bin/sh\necho "$0 $*" >> '${inheritedRan}'\nexit 1\n`, {
+  mode: 0o755,
+});
+const overrides = {
+  GIT_SSH_COMMAND: inheritedCommand,
+  GIT_ASKPASS: inheritedCommand,
+  SSH_ASKPASS: inheritedCommand,
+};
+const original = { ...process.env };
+Object.assign(process.env, overrides);
+const { removeProtectedSkillsSnapshot, resolveSkillsSourceOverride } =
+  await import('./skills-source-override.js');
+for (const name of Object.keys(overrides)) {
+  if (original[name] === undefined) delete process.env[name];
+  else process.env[name] = original[name];
+}
+after(() => rmSync(inherited, { recursive: true }));
 
 const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
 function git(cwd: string, ...args: string[]): string {
@@ -130,10 +148,30 @@ test('hydration runs no transport command the clone configures for itself', asyn
   const f = partialClone(t);
   const ran = path.join(f.root, 'ran');
   git(f.base, 'config', 'remote.origin.uploadpack', `touch ${ran}; git-upload-pack`);
-  await assert.rejects(f.resolve(), /sets remote\.<name>\.uploadpack/);
+  await assert.rejects(f.resolve(), (error: Error) => {
+    assert.match(error.message, /sets remote\.<name>\.uploadpack.* Remove that setting/);
+    assert.doesNotMatch(error.message, /archive/, 'it does not suggest the refused command');
+    return true;
+  });
   git(f.base, 'config', '--unset', 'remote.origin.uploadpack');
   git(f.base, 'config', 'protocol.ext.allow', 'always');
   git(f.base, 'config', 'remote.origin.url', `ext::touch ${ran}`);
   await assert.rejects(f.resolve(), /transport 'ext' not allowed/);
   assert.equal(existsSync(ran), false);
+});
+
+test('hydration uses no SSH or askpass command the gateway inherited', async (t) => {
+  const f = partialClone(t);
+  // Nothing listens on port 1, so the plain ssh client fails at once.
+  git(f.base, 'config', 'remote.origin.url', 'ssh://git@127.0.0.1:1/skills.git');
+  await assert.rejects(f.resolve(), /could not be fetched .*Connection refused/su);
+  assert.equal(existsSync(inheritedRan), false);
+});
+
+test('blobs an archive would leave out are fetched too', async (t) => {
+  const f = partialClone(t);
+  mkdirSync(path.join(f.base, '.git/info'), { recursive: true });
+  writeFileSync(path.join(f.base, '.git/info/attributes'), 'CHANGELOG.md export-ignore\n');
+  assert.equal((await f.resolve()).dirty, false);
+  assert.equal(missing(f.base, f.sha), 0);
 });

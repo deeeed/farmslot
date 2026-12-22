@@ -564,7 +564,7 @@ retains its protected `boundary/tmp` link across launches, and removes the
 directory during restoration. The wrapper assigns `TMPDIR`, `TMP`, `TEMP`,
 `CLAUDE_CODE_TMPDIR` and `MAC_CHROMIUM_TMPDIR` from that link, replacing ambient values. zsh ignores
 `TMPDIR` and writes each heredoc and here-string to `$TMPPREFIX*`, by default `/tmp/zsh*`, so under
-Seatbelt the wrapper also assigns `TMPPREFIX="$TMPDIR/zsh"`. macOS `mktemp`
+Seatbelt the wrapper also assigns `TMPPREFIX="$TMPDIR/zsh"`; an ambient value never arrives. macOS `mktemp`
 still ignores that `TMPDIR` and writes under `/var/folders`, which the profile
 denies. `boundary/bin/mktemp` is first on `PATH` and places a default, `-t`,
 combined-flag, or `--directory` template in the trial directory. An explicit
