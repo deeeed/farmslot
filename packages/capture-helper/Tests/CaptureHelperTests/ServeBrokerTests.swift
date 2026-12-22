@@ -115,13 +115,13 @@ final class ServeBrokerTests: XCTestCase {
         }
     }
 
-    private func startServe(_ arguments: [String] = []) throws -> Serve {
+    private func startServe(_ arguments: [String] = [], stdin: FileHandle? = nil) throws -> Serve {
         signal(SIGPIPE, SIG_IGN)
         let serve = Serve()
         serve.process.executableURL = helperURL()
         serve.process.arguments = ["serve"] + arguments
         serve.process.environment = environment
-        serve.process.standardInput = serve.stdin
+        serve.process.standardInput = stdin ?? serve.stdin
         serve.process.standardOutput = serve.stdout
         serve.process.standardError = FileHandle.nullDevice
         try serve.process.run()
@@ -409,6 +409,18 @@ final class ServeBrokerTests: XCTestCase {
         serve.send(#"{"id":1,"op":"list","params":{"appName":"\#(String(repeating: "x", count: 60_000))"}}"#)
         XCTAssertEqual(try serve.rest().map { code($0) }, ["broker_disconnected", "broker_disconnected"])
         try assertExit(serve, 1)
+    }
+
+    func testUnreadableStdinIsAFailureAndNotAnEOF() throws {
+        let directory = open(dir.path, O_RDONLY | O_CLOEXEC)
+        XCTAssertGreaterThanOrEqual(directory, 0)
+        let serve = try startServe(stdin: FileHandle(fileDescriptor: directory, closeOnDealloc: true))
+        XCTAssertEqual(code(try serve.rest().last), "input_failed")
+        try assertExit(serve, 1)
+
+        let empty = try startServe(stdin: .nullDevice)
+        XCTAssertEqual(try empty.rest().map { $0["type"] as? String }, ["hello"])
+        try assertExit(empty, 0)
     }
 
     func testClosedStdoutEndsAnIdleClientAfterALocalRejection() throws {

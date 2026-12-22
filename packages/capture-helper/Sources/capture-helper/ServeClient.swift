@@ -133,6 +133,22 @@ final class ServeRelay: @unchecked Sendable {
         }
     }
 
+    /// Answers what is left once the broker connection ended, and returns the exit status. Only a
+    /// signal, or an EOF whose requests were all answered, is a clean end.
+    func finish(inputEnded: Bool, brokerExit: Int32?, detail: String) -> Int32 {
+        if isStopping {
+            close(code: "cancelled", message: "serve was stopped by a signal", fatal: false)
+            return 0
+        }
+        if inputEnded && brokerExit == 0 && isDrained { return 0 }
+        close(
+            code: "broker_disconnected",
+            message: "capture-helper broker connection was lost (\(detail)); start a new serve process to reconnect",
+            fatal: true
+        )
+        return 1
+    }
+
     private func flushAnsweredLocked() {
         guard sawHello else { return }
         while case .answered(let line)? = pending.first {
@@ -219,7 +235,6 @@ private final class ServeClient: @unchecked Sendable {
     private let relay = ServeRelay(output: { writeAllFD(STDOUT_FILENO, data: $0) })
     private let stateLock = NSLock()
     private var inputEnded = false
-    private var stopSignal: Int32?
 
     init(fd: Int32) {
         self.fd = fd
@@ -266,22 +281,9 @@ private final class ServeClient: @unchecked Sendable {
         }
     }
 
-    /// Only an EOF whose requests were all answered, or a signal, is a clean end.
     private func finish(brokerExit: Int32?, detail: String) -> Never {
-        let (ended, stopping) = stateLock.withLock { (inputEnded, stopSignal != nil) }
-        if stopping {
-            relay.close(code: "cancelled", message: "serve was stopped by a signal", fatal: false)
-            leave(0)
-        }
-        if ended && brokerExit == 0 && relay.isDrained {
-            leave(0)
-        }
-        relay.close(
-            code: "broker_disconnected",
-            message: "capture-helper broker connection was lost (\(detail)); start a new serve process to reconnect",
-            fatal: true
-        )
-        leave(1)
+        let ended = stateLock.withLock { inputEnded }
+        leave(relay.finish(inputEnded: ended, brokerExit: brokerExit, detail: detail))
     }
 
     private func leave(_ code: Int32) -> Never {
@@ -300,15 +302,31 @@ private final class ServeClient: @unchecked Sendable {
         var buffer = [UInt8](repeating: 0, count: 16 * 1024)
         while true {
             var poller = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
-            if poll(&poller, 1, -1) < 0 && errno == EINTR { continue }
+            if poll(&poller, 1, -1) < 0 {
+                if errno == EINTR { continue }
+                if errno == EAGAIN {
+                    usleep(10_000)
+                    continue
+                }
+                return failInput(errno)
+            }
+            // The read runs under the relay's lock and must not block. It cannot: poll reported data, an
+            // end or an error, or POLLNVAL for a closed descriptor, a directory or /dev/null.
             var count = 0
+            var readError: Int32 = 0
             let accepted = relay.offer {
-                repeat {
-                    count = Darwin.read(STDIN_FILENO, &buffer, buffer.count)
-                } while count < 0 && errno == EINTR
+                count = Darwin.read(STDIN_FILENO, &buffer, buffer.count)
+                if count < 0 {
+                    readError = errno
+                    return []
+                }
                 return count > 0 ? splitter.feed(Data(buffer.prefix(count))) : [splitter.finish()].compactMap { $0 }
             }
             guard accepted else { return }
+            if count < 0 {
+                if readError == EINTR || readError == EAGAIN { continue }
+                return failInput(readError)
+            }
             var sent = true
             while sent, let data = relay.nextForward() { sent = send(.stdin, data) }
             if sent && count <= 0 {
@@ -318,6 +336,12 @@ private final class ServeClient: @unchecked Sendable {
             if !sent || relay.didOutputFail { _ = Darwin.shutdown(fd, SHUT_RDWR) }
             if !sent || count <= 0 { return }
         }
+    }
+
+    /// A failed read is not an EOF: a half-received line must not run as a request.
+    private func failInput(_ error: Int32) {
+        relay.close(code: "input_failed", message: "cannot read stdin: \(String(cString: strerror(error)))", fatal: true)
+        _ = Darwin.shutdown(fd, SHUT_RDWR)
     }
 
     private func installSignalHandlers() {
@@ -341,7 +365,6 @@ private final class ServeClient: @unchecked Sendable {
 
     private func stop(_ sig: Int32) {
         relay.requestStop()
-        stateLock.withLock { stopSignal = sig }
         // Off the signal queue: neither a full socket nor a full stdout may delay a forced exit.
         DispatchQueue.global(qos: .userInitiated).async { [self] in
             relay.close(code: "cancelled", message: "serve was stopped by a signal", fatal: false)

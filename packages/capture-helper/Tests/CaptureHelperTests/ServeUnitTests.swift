@@ -174,6 +174,45 @@ final class ServeUnitTests: XCTestCase {
         XCTAssertEqual((output.lines.last?["error"] as? [String: Any])?["code"] as? String, "cancelled")
     }
 
+    func testSignalDuringEOFCompletionIsACancelledCleanExit() throws {
+        let output = Output()
+        let relay = try makeRelay(output)
+        XCTAssertNotNil(admit(relay, request(1)))
+        relay.requestStop()
+        try relay.receive(response(1))
+        XCTAssertEqual(relay.finish(inputEnded: true, brokerExit: 0, detail: "session ended"), 0)
+        XCTAssertEqual(output.lines.count, 2)
+        XCTAssertEqual((output.lines.last?["error"] as? [String: Any])?["code"] as? String, "cancelled")
+    }
+
+    func testLinesBeingReadWhenTheConnectionFailsAreAnsweredBeforeTheFatalLine() throws {
+        let output = Output()
+        let relay = try makeRelay(output)
+        let reading = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+        let lines = [request(1), request(2)]
+        DispatchQueue.global().async {
+            _ = relay.offer {
+                reading.signal()
+                release.wait()
+                return lines
+            }
+        }
+        reading.wait()
+        let closed = expectation(description: "relay closed")
+        let early = expectation(description: "closed while stdin was being read")
+        early.isInverted = true
+        DispatchQueue.global().async {
+            relay.close(code: "broker_disconnected", message: "gone", fatal: true)
+            early.fulfill()
+            closed.fulfill()
+        }
+        wait(for: [early], timeout: 0.1)
+        release.signal()
+        wait(for: [closed], timeout: 2)
+        XCTAssertEqual(output.lines.dropFirst().map { $0["id"] as? Int }, [1, 2, nil])
+        XCTAssertEqual(output.lines.last?["type"] as? String, "fatal")
+    }
+
     func testStdinIsNotReadAfterTheConnectionFailed() throws {
         let relay = try makeRelay(Output())
         relay.close(code: "broker_disconnected", message: "gone", fatal: true)
