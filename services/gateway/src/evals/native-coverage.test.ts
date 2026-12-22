@@ -528,6 +528,20 @@ test('a directly created pinned run is checked like a trial', async () => {
   await assert.rejects(assertPinnedRunNativeCoverage({ ...pinned, startRef: 'no-such-branch' }), {
     code: 'NATIVE_COVERAGE_UNVERIFIED',
   });
+  // Hosts that see the branch at different commits could each prepare another base.
+  const lagging = path.join(farm.root, 'lagging-origin');
+  farm.git(farm.root, 'clone', '--quiet', '--bare', origin, lagging);
+  farm.git(lagging, 'branch', '-f', 'on-v1', commits.nativeV1);
+  farm.git(farm.repo('beta-1'), 'remote', 'set-url', 'origin', lagging);
+  await assert.rejects(
+    assertPinnedRunNativeCoverage({
+      ...pinned,
+      startRef: 'on-v1',
+      allowedSlots: ['alpha-1', 'beta-1'],
+    }),
+    { code: 'NATIVE_COVERAGE_UNVERIFIED', message: /does not name one commit/u },
+  );
+  farm.git(farm.repo('beta-1'), 'remote', 'set-url', 'origin', origin);
 });
 
 test('run creation checks every host the run could land on, once', async (t) => {
