@@ -1,0 +1,1 @@
+- Sessions report whether they were started with operator-given environment values (`customEnvironment`), never the values themselves.

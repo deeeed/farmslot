@@ -1,0 +1,1 @@
+- Sessions whose log passes 50 MB show its size in the chat alert with a **Roll over** button, which starts a fresh session with a short handover, closes the old one without deleting its log, and opens the new one.

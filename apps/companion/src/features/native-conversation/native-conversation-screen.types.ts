@@ -38,6 +38,10 @@ export type NativeConversationScreenProps = NativeConversationController & {
   hideQuickAsks?: boolean;
   onOpenQuickAsksSettings?: () => void;
   onNewSessionHere?: () => void;
+  /** The caller's sessions, which name this one's parent and child lanes; absent until read. */
+  sessionInventory?: readonly NativeSessionInfo[];
+  /** Opens the session a rollover started; absent where this one cannot be rolled over. */
+  onRolledOver?: (successor: NativeSessionInfo) => void;
   liveSlotCapture?: SlotLiveScreenshotBridge;
   recentRecipeFrames?: readonly RecentRecipeFrame[];
   onOpenSlotEvidence?: () => void;

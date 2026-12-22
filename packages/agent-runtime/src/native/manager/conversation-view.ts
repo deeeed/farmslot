@@ -52,6 +52,7 @@ export function snapshotSession(
   return {
     ...baseInfo,
     ...sessionGrowth(record),
+    ...(record.context?.sessionEnvDigest ? { customEnvironment: true } : {}),
     ...(!record.workerLeaseError &&
     !record.reservationError &&
     record.context?.workerLaunchDigest?.startsWith('reviewer-v1:')

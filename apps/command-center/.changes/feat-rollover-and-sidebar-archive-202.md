@@ -1,0 +1,2 @@
+- Sessions whose log passes 50 MB show its size in the chat alert with a **Roll over** button. One confirmation starts a fresh session with a short handover, closes the old one without deleting its log, and opens the new one.
+- Pinned chats fold child lanes closed more than 24 hours ago behind a `+N archived` row. Open, failed and recently closed lanes stay in view.

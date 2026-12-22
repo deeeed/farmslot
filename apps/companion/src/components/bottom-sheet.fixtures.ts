@@ -10,6 +10,7 @@ interface SheetPrimitiveProps {
 
 interface SheetStubProps {
   visible: boolean;
+  dismissible?: boolean;
   onCloseStart?: () => void;
   onClose?: () => void;
   onDismiss?: () => void;

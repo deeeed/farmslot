@@ -19,7 +19,7 @@ export type Lane = SessionTreeNode<NativeSessionInfo>;
 const treeCache = new WeakMap<ReadonlyMap<string, NativeSessionInfo>, Map<string, Lane>>();
 /** Sidebar-only disclosure state; a reload starts collapsed. */
 const expandedPins = new Set<string>();
-const closedLanesShown = new Set<string>();
+const archivedLanesShown = new Set<string>();
 
 /** Lane states that show a live elapsed time, as the session rollup counts them running. */
 const TIMED_STATES: ReadonlySet<NativeSessionInfo['state']> = new Set(['starting', 'running']);
@@ -64,15 +64,15 @@ export function pinnedChildLanes(
 /** What is unfolded under a pin, so a memoized card re-renders when either toggle moves. */
 export function pinnedLaneDisclosure(key: string): 'none' | 'open' | 'all' {
   if (!expandedPins.has(key)) return 'none';
-  return closedLanesShown.has(key) ? 'all' : 'open';
+  return archivedLanesShown.has(key) ? 'all' : 'open';
 }
 
 function togglePinnedLaneList(key: string): void {
   if (!expandedPins.delete(key)) expandedPins.add(key);
 }
 
-function toggleClosedLanes(key: string): void {
-  if (!closedLanesShown.delete(key)) closedLanesShown.add(key);
+function toggleArchivedLanes(key: string): void {
+  if (!archivedLanesShown.delete(key)) archivedLanesShown.add(key);
 }
 
 /**
@@ -152,6 +152,65 @@ function lanesByStatus(lanes: readonly Lane[]): Record<SessionRollupStatus, Lane
   return groups;
 }
 
+const ARCHIVED_AFTER_MS = 24 * 60 * 60 * 1000;
+
+const closedAt = ({ session }: Lane) => Date.parse(session.closedAt ?? session.startedAt ?? '');
+
+/**
+ * Closed lanes split at 24 hours: the recent ones stay in the tree, older ones fold away. A session
+ * an older host closed has no close time, so its start stands in; with neither it stays in view.
+ * A closed lane has no lanes of its own to hide: the tree lists those under the pin.
+ */
+export function splitClosedLanes(
+  closed: readonly Lane[],
+  now: number,
+): { recent: Lane[]; archived: Lane[] } {
+  const recent: Lane[] = [];
+  const archived: Lane[] = [];
+  for (const lane of closed) {
+    (now - closedAt(lane) > ARCHIVED_AFTER_MS ? archived : recent).push(lane);
+  }
+  return { recent, archived };
+}
+
+/** Redraws an unfolded pin when its next lane turns 24 hours old; gone from the page, it stops. */
+export class LaneArchiveWake extends AsyncDirective {
+  private due = 0;
+  private onDue: () => void = () => undefined;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+
+  render(recent: readonly Lane[], onDue: () => void): typeof nothing {
+    const times = recent.map(closedAt).filter(Number.isFinite);
+    // One past the mark, where the lane counts as older than 24 hours.
+    this.due = times.length ? Math.min(...times) + ARCHIVED_AFTER_MS + 1 : 0;
+    this.onDue = onDue;
+    if (this.isConnected) this.schedule();
+    return nothing;
+  }
+
+  private schedule(): void {
+    clearTimeout(this.timer);
+    this.timer = this.due
+      ? setTimeout(() => this.onDue(), Math.max(0, this.due - Date.now()))
+      : undefined;
+  }
+
+  protected override disconnected(): void {
+    clearTimeout(this.timer);
+  }
+
+  protected override reconnected(): void {
+    this.schedule();
+  }
+}
+const laneArchiveWake = directive(LaneArchiveWake);
+
+/** Folded lanes under an unfolded pin, so a memoized card re-renders when one turns 24 hours old. */
+export function pinnedArchivedCount(key: string, lanes: readonly Lane[]): number {
+  if (!expandedPins.has(key)) return 0;
+  return splitClosedLanes(lanesByStatus(lanes).closed, Date.now()).archived.length;
+}
+
 function laneHref(session: NativeSessionInfo): string {
   return `#native?sessionId=${encodeURIComponent(session.id)}&executionNodeId=${encodeURIComponent(session.executionNodeId)}`;
 }
@@ -213,6 +272,7 @@ export function renderPinnedChildLanes(key: string, lanes: readonly Lane[], onTo
   const active = groups.attention.length + groups.running.length;
   const attention = lanes.reduce((sum, lane) => sum + lane.rollup.attention, 0);
   const now = Date.now();
+  const { recent, archived } = splitClosedLanes(closed, now);
   const row = (lane: Lane) => renderLane(lane, now);
   const onClick = (toggle: (key: string) => void) => (event: Event) => {
     event.preventDefault();
@@ -238,18 +298,20 @@ export function renderPinnedChildLanes(key: string, lanes: readonly Lane[], onTo
           data-testid="pinned-child-lanes"
           style="display:grid;grid-template-columns:minmax(0,1fr);gap:2px;padding:2px 0 2px 8px;font-size:11px"
         >
-          ${[...groups.attention, ...groups.running, ...groups.idle].map(row)}
-          ${closed.length
+          ${[...groups.attention, ...groups.running, ...groups.idle, ...recent].map(row)}
+          ${laneArchiveWake(recent, onToggle)}
+          ${archived.length
             ? html`<button
                   type="button"
                   class="fa-pinned-lanes-more"
-                  data-testid="pinned-closed-lanes-toggle"
+                  data-testid="pinned-archived-lanes-toggle"
                   aria-expanded=${disclosure === 'all' ? 'true' : 'false'}
-                  @click=${onClick(toggleClosedLanes)}
+                  title="Lanes closed more than 24 hours ago"
+                  @click=${onClick(toggleArchivedLanes)}
                 >
-                  ${disclosure === 'all' ? 'Hide' : `+${closed.length}`} closed
+                  ${disclosure === 'all' ? 'Hide' : `+${archived.length}`} archived
                 </button>
-                ${disclosure === 'all' ? closed.map(row) : nothing}`
+                ${disclosure === 'all' ? archived.map(row) : nothing}`
             : nothing}
         </div>`
       : nothing}`;

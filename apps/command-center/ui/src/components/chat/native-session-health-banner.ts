@@ -107,6 +107,7 @@ const BANNER_STYLE = html`<style>
     flex-shrink: 0;
     display: flex;
     align-items: center;
+    gap: 6px;
     margin: 3px 10px;
   }
   button.session-health-pill {
@@ -202,6 +203,8 @@ function focusControlAfterUpdate(host: SessionHealthBannerHost, testIds: string 
 }
 
 export interface SessionHealthBannerModel extends SessionHealthDetailsModel {
+  /** The rollover action, beside the pill or in the strip. */
+  rollover?: TemplateResult | typeof nothing;
   evaluation: NativeSessionHealthEvaluation;
   displayState: Exclude<NativeSessionHealthBannerState, 'hidden'>;
   description: string;
@@ -234,6 +237,7 @@ function renderBannerSurface(
         <span class="session-health-dot" aria-hidden="true"></span>
         <span>${pillLabel}</span>
       </button>
+      <span class="session-health-actions">${model.rollover ?? nothing}</span>
     </div>`;
   }
   const critical = evaluation.tone === 'critical';
@@ -271,6 +275,7 @@ function renderBannerSurface(
             Compact
           </button>`
         : nothing}
+      ${model.rollover ?? nothing}
       <button
         type="button"
         class="primary"
@@ -389,6 +394,7 @@ export function renderHostSessionHealthBanner(
   host: SessionHealthBannerHost,
   session: NativeSessionInfo | undefined,
   contextFill: NativeContextFillMetrics | null,
+  renderRollover?: (evaluation: NativeSessionHealthEvaluation) => TemplateResult | typeof nothing,
 ): TemplateResult | typeof nothing {
   if (!session || host.worker) {
     detailsByHost.delete(host);
@@ -410,6 +416,7 @@ export function renderHostSessionHealthBanner(
   return renderSessionHealthBanner(
     {
       evaluation,
+      rollover: renderRollover?.(evaluation),
       tone: evaluation.tone,
       displayState,
       description: describeNativeSessionHealth(evaluation, session),

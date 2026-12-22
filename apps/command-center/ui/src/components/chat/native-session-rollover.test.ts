@@ -1,0 +1,308 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { nothing } from 'lit';
+
+import type { NativeSessionInfo } from '@farmslot/protocol';
+import { evaluateNativeSessionHealth } from '@farmslot/protocol/native-session-models';
+
+import { litBindings, litButtonClick, litText } from '../../testing/lit-text.js';
+
+import { renderHostSessionHealthBanner } from './native-session-health-banner.js';
+import {
+  renderSessionRolloverButton,
+  renderSessionRolloverPanel,
+  type SessionRolloverHost,
+} from './native-session-rollover.js';
+
+const MIB = 1024 * 1024;
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+function makeSession(id: string, overrides: Partial<NativeSessionInfo> = {}): NativeSessionInfo {
+  return {
+    id,
+    generation: 'gen-1',
+    hostPid: 100,
+    runner: 'claude',
+    nativeSessionId: 'ns-1',
+    ownerPrincipalId: 'owner-1',
+    executionNodeId: 'local',
+    accountContextId: 'native-local:owner-1',
+    cwd: '/tmp/repo',
+    executable: 'claude',
+    version: '1.0.0',
+    model: 'claude-opus-4',
+    mode: 'default',
+    accountMode: 'native',
+    state: 'idle',
+    capabilities: {
+      modes: ['default'],
+      streaming: true,
+      tools: true,
+      approvals: true,
+      questions: true,
+      interrupt: true,
+      resume: true,
+      contextCompaction: true,
+    },
+    ...overrides,
+  };
+}
+
+/** A view on `session` over a gateway whose answers wait for `settle`. */
+function makeHost(session: NativeSessionInfo, overrides: Partial<SessionRolloverHost> = {}) {
+  const calls: Array<{ method: string; settle: (error?: string) => void }> = [];
+  const opened: string[] = [];
+  const seen = { refreshes: 0 };
+  const host: SessionRolloverHost = {
+    worker: undefined,
+    fixedTarget: false,
+    compact: false,
+    copilotTarget: undefined,
+    connected: true,
+    historyCurrent: true,
+    inventoryCurrent: true,
+    session,
+    sessions: [session],
+    selectedId: session.id,
+    selectedNodeId: session.executionNodeId,
+    storageScope: 'scope',
+    isConnected: true,
+    selectRouted: (id: string) => void opened.push(id),
+    refreshSessions: async () => void (seen.refreshes += 1),
+    requestUpdate: () => {},
+    updateComplete: Promise.resolve(true),
+    renderRoot: { querySelector: () => null } as never,
+    api: {
+      request: <T>(method: string, params?: unknown) =>
+        new Promise<T>((resolve, reject) =>
+          calls.push({
+            method,
+            settle: (error) =>
+              error
+                ? reject(new Error(error))
+                : resolve({
+                    session: makeSession((params as { sessionId: string }).sessionId),
+                    state: 'accepted',
+                    accepted: true,
+                  } as T),
+          }),
+        ),
+    },
+    ...overrides,
+  };
+  const click = (testId: string) =>
+    litButtonClick(renderSessionRolloverPanel(host, session), testId)?.();
+  return {
+    host,
+    calls,
+    opened,
+    seen,
+    click,
+    text: () => litText(renderSessionRolloverPanel(host, session)),
+    open: () =>
+      litButtonClick(
+        renderSessionRolloverButton(host, session),
+        'native-session-rollover-open',
+      )?.(),
+    answer: async (error?: string) => {
+      calls.at(-1)?.settle(error);
+      await tick();
+    },
+  };
+}
+
+test('the alert offers a rollover above 50 MB and shows nothing at 50 MB', () => {
+  const render = (journalBytes: number) => {
+    const session = makeSession('sess-limit', { journalBytes });
+    const { host } = makeHost(session);
+    return renderHostSessionHealthBanner(
+      {
+        ...host,
+        canSend: true,
+        dispatchCompact: async () => {},
+        startNewSessionHere: () => {},
+        prepareUnsentDraft: () => {},
+        key: (name: string) => name,
+      },
+      session,
+      null,
+      (evaluation) => renderSessionRolloverButton(host, session, evaluation),
+    );
+  };
+  assert.equal(render(50 * MIB), nothing);
+  const alert = litText(render(50 * MIB + 1));
+  assert.match(alert, /data-testid="native-session-health-pill"/);
+  assert.match(alert, /50 MB/);
+  assert.match(alert, /data-testid="native-session-rollover-open"/);
+});
+
+test('the button leads with the journal size only when the alert shows another reason first', () => {
+  const session = makeSession('sess-label', { journalBytes: 126.4 * MIB });
+  const { host } = makeHost(session);
+  const label = (fillPercent: number) =>
+    litText(
+      renderSessionRolloverButton(
+        host,
+        session,
+        evaluateNativeSessionHealth({ fillPercent, journalBytes: 126.4 * MIB, now: 0 }),
+      ),
+    );
+  assert.match(label(10), />\s*Roll over/);
+  assert.match(label(90), /126\.4 MB log · Roll over/);
+});
+
+test('workers, the Co-Pilot, compact views and closed sessions offer no rollover', () => {
+  const session = makeSession('sess-none');
+  const cases: Array<Partial<SessionRolloverHost>> = [
+    { fixedTarget: true },
+    { compact: true },
+    { copilotTarget: { sessionId: session.id, executionNodeId: 'local' } },
+  ];
+  for (const overrides of cases)
+    assert.equal(renderSessionRolloverButton(makeHost(session, overrides).host, session), nothing);
+  assert.equal(
+    renderSessionRolloverButton(makeHost(session).host, { ...session, state: 'closed' }),
+    nothing,
+  );
+});
+
+test('nothing runs before the confirmation, and a double click starts one successor', async () => {
+  const session = makeSession('sess-double', { name: 'lead', journalBytes: 60 * MIB });
+  const view = makeHost(session);
+  view.open();
+  assert.equal(view.calls.length, 0);
+  assert.match(view.text(), /Roll over "lead"\?/);
+  assert.match(view.text(), /\/tmp\/repo on local · claude · claude-opus-4/);
+
+  const panel = renderSessionRolloverPanel(view.host, session);
+  const press = litButtonClick(panel, 'native-session-rollover-confirm');
+  press?.();
+  press?.();
+  assert.deepEqual(
+    view.calls.map((call) => call.method),
+    ['native.session.ensure'],
+  );
+  assert.match(view.text(), /Rolling over…/);
+  assert.deepEqual(litBindings(renderSessionRolloverPanel(view.host, session), '?disabled='), [
+    true,
+    true,
+  ]);
+  for (let step = 0; step < 4; step += 1) await view.answer();
+  assert.deepEqual(
+    view.calls.map((call) => call.method.split('.').at(-1)),
+    ['ensure', 'send', 'close', 'rename'],
+  );
+  assert.equal(view.opened.length, 1);
+  assert.equal(view.text(), litText(nothing));
+});
+
+test('a failed close is shown with a retry and the new session, and the retry does not start another', async () => {
+  const view = makeHost(makeSession('sess-retry'));
+  view.open();
+  view.click('native-session-rollover-confirm');
+  await view.answer();
+  await view.answer();
+  await view.answer('host is busy');
+  assert.match(view.text(), /could not be closed: host is busy/);
+  assert.match(view.text(), /Open new session/);
+  assert.deepEqual(view.opened, []);
+
+  view.click('native-session-rollover-confirm');
+  for (let step = 0; step < 3; step += 1) await view.answer();
+  assert.deepEqual(
+    view.calls.map((call) => call.method.split('.').at(-1)),
+    ['ensure', 'send', 'close', 'ensure', 'send', 'close'],
+  );
+  assert.equal(view.opened.length, 1);
+});
+
+test('a reader who moved to another conversation is not pulled back', async () => {
+  const view = makeHost(makeSession('sess-moved'));
+  view.open();
+  view.click('native-session-rollover-confirm');
+  view.host.selectedId = 'elsewhere';
+  for (let step = 0; step < 3; step += 1) await view.answer();
+  assert.equal(view.calls.length, 3);
+  assert.deepEqual(view.opened, []);
+});
+
+test('a held copy, or one the inventory does not list yet, cannot start a rollover', () => {
+  for (const overrides of [{ historyCurrent: false }, { sessions: [] }]) {
+    const view = makeHost(makeSession('sess-held'), overrides);
+    view.open();
+    view.click('native-session-rollover-confirm');
+    assert.equal(view.calls.length, 0);
+  }
+});
+
+test('leaving the page pauses the rollover before anything is sent or closed', async () => {
+  const view = makeHost(makeSession('sess-left'));
+  view.open();
+  view.click('native-session-rollover-confirm');
+  Object.assign(view.host, { isConnected: false });
+  await view.answer();
+  assert.equal(view.calls.length, 1);
+  assert.deepEqual([view.opened, view.seen.refreshes], [[], 0]);
+  // Back on the page, the same rollover is there to continue.
+  Object.assign(view.host, { isConnected: true });
+  assert.match(view.text(), /The rollover paused/);
+  view.click('native-session-rollover-confirm');
+  for (let step = 0; step < 3; step += 1) await view.answer();
+  assert.equal(view.opened.length, 1);
+});
+
+test('once the old session closed, closing the panel opens the new one', async () => {
+  const view = makeHost(makeSession('sess-name', { name: 'lead' }));
+  view.open();
+  view.click('native-session-rollover-confirm');
+  for (let step = 0; step < 3; step += 1) await view.answer();
+  await view.answer('name is taken');
+  assert.match(view.text(), /could not take the name "lead": name is taken/);
+  view.click('native-session-rollover-cancel');
+  assert.equal(view.opened.length, 1);
+});
+
+test('a tool policy changed meanwhile stops the close, and the next try starts from the new one', async () => {
+  const session = makeSession('sess-policy', { approvalMode: 'bypass' });
+  const view = makeHost(session);
+  view.open();
+  view.click('native-session-rollover-confirm');
+  await view.answer();
+  Object.assign(view.host, { session: { ...session, approvalMode: 'ask' } });
+  await view.answer();
+  assert.match(view.text(), /Tool approvals changed since this rollover began/);
+  assert.equal(view.calls.length, 2);
+});
+
+test('a reader elsewhere pauses the rollover once the session list is no longer live', async () => {
+  const view = makeHost(makeSession('sess-stale'));
+  view.open();
+  view.click('native-session-rollover-confirm');
+  Object.assign(view.host, {
+    selectedId: 'elsewhere',
+    session: undefined,
+    inventoryCurrent: false,
+  });
+  await view.answer();
+  assert.equal(view.calls.length, 1);
+  assert.match(view.text(), /The rollover paused/);
+});
+
+test('a session resumed after a failed close starts a new rollover, not the old retry', async () => {
+  const session = makeSession('sess-resumed');
+  const view = makeHost(session);
+  view.open();
+  view.click('native-session-rollover-confirm');
+  await view.answer();
+  await view.answer();
+  await view.answer('host is busy');
+  const resumed = makeHost({ ...session, generation: 'gen-2' });
+  resumed.open();
+  assert.doesNotMatch(resumed.text(), /host is busy|Retry/);
+  resumed.click('native-session-rollover-confirm');
+  assert.deepEqual(
+    resumed.calls.map((call) => call.method),
+    ['native.session.ensure'],
+  );
+});
