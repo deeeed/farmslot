@@ -207,15 +207,18 @@ test('the node probe tells an installed provider from a source checkout and a mi
     ['@acme/harness', '1.4.0', false],
   );
   // The named binary: the resolved copy's own (also through a link), an operator's wrapper, another
-  // copy, and one that is gone.
+  // copy, an unrelated installed package's, and one that is gone.
   for (const dir of [pinned, checkout]) await writeFile(path.join(dir, 'cli'), '');
   await symlink(path.join(pinned, 'cli'), path.join(root, 'linked-cli'));
   await writeFile(path.join(root, 'wrapper'), '');
+  const unrelated = path.join(root, 'global/node_modules/other-tool');
+  await write(unrelated, { name: 'other-tool', version: '3.0.0' }, { cli: '' });
   const bins = [
     `${pinned}/cli`,
     `${root}/linked-cli`,
     `${root}/wrapper`,
     `${checkout}/cli`,
+    `${unrelated}/cli`,
     '/gone',
   ];
   const { facts: binaries } = await probeProviderRoots({
@@ -227,7 +230,7 @@ test('the node probe tells an installed provider from a source checkout and a mi
   });
   assert.deepEqual(
     binaries.map(({ binMismatch }) => binMismatch?.replace(/ at .*/, '') ?? null),
-    [null, null, null, '@legacy/harness@0.100.0', 'missing'],
+    [null, null, null, '@legacy/harness@0.100.0', 'other-tool@3.0.0', 'missing'],
   );
   // A variable the pool leaves out is read from the node's environment; a blank one is not.
   const { root: _root, ...unset } = request(pinned);

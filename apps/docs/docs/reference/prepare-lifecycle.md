@@ -274,7 +274,9 @@ up to two more slots on that host, since one checkout may lack the commit.
 A queued cell whose hosts could not answer stays queued, lets other rows dispatch and is
 checked again after five minutes. A cell with a known missing build is cancelled. A case
 with no enabled slot, or no full base commit, is refused as unverified. Slots reserved by
-`slot_selection.physical_devices: on-request` count only when pinned.
+`slot_selection.physical_devices: on-request` count only when pinned or when the run asks
+for a capability, and then only slots that provide it. Each node is judged by its own
+project sources, and one that cannot answer in time is unverified.
 
 `run.create` of a pinned run (a comparison `dev` or `fix-bug` run with a `startRef`) is
 checked the same way before the run exists. Its start ref may be a branch, tag or short

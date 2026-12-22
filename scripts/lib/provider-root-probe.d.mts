@@ -28,8 +28,8 @@ export interface ProviderRootFact {
   /** The file the module resolves to from the root, or null when it does not resolve. */
   resolved: string | null;
   /**
-   * The named binary: `missing`, or the version of an allowed package it belongs to when that is
-   * another copy than the resolved one. Null when it is the resolved copy's, or no package's own.
+   * The named binary: `missing`, or the other package it belongs to (another copy of the provider,
+   * or any other installed package). Null when it is the resolved copy's, or an operator's wrapper.
    */
   binMismatch: string | null;
 }

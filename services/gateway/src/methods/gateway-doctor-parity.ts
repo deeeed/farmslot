@@ -328,21 +328,27 @@ async function readProviderRoots(
   vars: SlotVars,
   slots: PoolConfig['slots'],
 ): Promise<Pick<NodeParityReport, 'providers' | 'providerError'>> {
+  const projects = new Set(
+    slots
+      .filter(({ enabled, mode }) => enabled !== false && mode !== 'disabled')
+      .flatMap(({ project }) => project || []),
+  );
+  const loaded = await Promise.allSettled(
+    [...projects].sort().map(async (name) => (await loadProjectVars(name)).projectJson.recipe),
+  );
+  const declared = loaded.flatMap((result) =>
+    result.status === 'fulfilled' ? result.value?.provider : [],
+  );
+  // What cannot be read hides neither the other providers nor the node's other facts; it is its own check.
+  const errors = loaded.flatMap((result) => (result.status === 'rejected' ? [result.reason] : []));
+  let providers: ProviderRootProbe[] = [];
   try {
-    const projects = new Set(
-      slots
-        .filter(({ enabled, mode }) => enabled !== false && mode !== 'disabled')
-        .flatMap(({ project }) => project || []),
-    );
-    const loaded = await Promise.all([...projects].sort().map((name) => loadProjectVars(name)));
-    const declared = loaded.map(({ projectJson }) => projectJson.recipe?.provider);
-    return {
-      providers: await probeProviderRoots(vars, providerRootRequests(declared, vars.machineEnv)),
-    };
+    providers = await probeProviderRoots(vars, providerRootRequests(declared, vars.machineEnv));
   } catch (error) {
-    // A project this gateway cannot load must not hide the node's other facts; it is its own check.
-    return { providerError: error instanceof Error ? error.message : String(error) };
+    errors.push(error);
   }
+  const reasons = errors.map((error) => (error instanceof Error ? error.message : String(error)));
+  return { providers, ...(reasons.length ? { providerError: reasons.join(' | ') } : {}) };
 }
 
 /**

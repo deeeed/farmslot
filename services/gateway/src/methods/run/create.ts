@@ -201,7 +201,7 @@ async function runCreateWithSources(
   if (!options.nativeCoverageAdmitted && normalizeStartRefRequest(plan.params))
     await assertPinnedRunNativeCoverage(params, {
       callerRequest: options.sourceCallerRequest,
-      inMachine: machineSources(params.project, options),
+      machines: machineSources(params.project, options),
     });
   params = { ...plan.params, ...(preparedPlan ? { slotId: params.slotId } : {}) };
   // Read once, after the planner's local checks; the planner also runs per

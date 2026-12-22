@@ -585,8 +585,43 @@ test('run creation checks every host the run could land on, once', async (t) => 
   const refused = { code: 'NATIVE_BUILD_MISSING' };
   const named = { callerRequest: { slotId: 'beta-1' } };
   await assert.rejects(assertPinnedRunNativeCoverage(pinned, named), refused);
-  const device = { ...pinned, requiredCapabilities: ['android'] };
-  await assert.rejects(assertPinnedRunNativeCoverage(device, { callerRequest: {} }), refused);
+  // Asking for a capability opens reserved phones, but only those that provide it.
+  const file = path.join(farm.root, 'projects', COVERAGE_PROJECT, 'project.json');
+  const original = readFileSync(file, 'utf8');
+  t.after(() => writeFileSync(file, original));
+  const action = (action_id: string) => ({ kind: 'slot-action', action_id });
+  writeFileSync(
+    file,
+    JSON.stringify({
+      ...(JSON.parse(original) as object),
+      slot_actions: { boot: { label: 'boot', command: 'true' } },
+      runtime_capabilities: {
+        providers: {
+          phone: {
+            label: 'Phone',
+            version: '1',
+            share_policy: 'exclusive',
+            cost: { class: 'low', resources: [] },
+            actions: { acquire: action('boot'), health: action('boot'), release: action('boot') },
+            release_effects: [],
+          },
+        },
+      },
+    }),
+  );
+  const { invalidateProjectVarsCache } = await import('../core/config.js');
+  invalidateProjectVarsCache(COVERAGE_PROJECT);
+  const asking = (id: string) =>
+    assertPinnedRunNativeCoverage({ ...pinned, requiredCapabilities: [id] }, { callerRequest: {} });
+  await assert.rejects(asking('phone'), { ...refused, message: /beta \(android\)/u });
+  farm.hookCalls();
+  await assert.rejects(asking('camera'), {
+    code: 'NATIVE_COVERAGE_UNVERIFIED',
+    message: /no enabled slot of this project can take it/u,
+  });
+  assert.deepEqual(farm.hookCalls(), [], 'no host was asked for slots that lack the capability');
+  writeFileSync(file, original);
+  invalidateProjectVarsCache(COVERAGE_PROJECT);
   await setSlots();
 
   farm.hookCalls();
@@ -610,9 +645,9 @@ test('each machine is checked under the project configuration its own sources gi
     prebuilt: config,
   };
   let turn = Promise.resolve();
-  const under =
-    (byMachine: Record<string, keyof typeof packs>) =>
-    <T>(machine: string, read: () => Promise<T>): Promise<T> => {
+  const under = (byMachine: Record<string, keyof typeof packs>) => ({
+    execute: <T>(_machine: string, run: () => Promise<T>) => run(),
+    read: <T>(machine: string, read: () => Promise<T>): Promise<T> => {
       const next = turn.then(() => {
         writeFileSync(file, JSON.stringify(packs[byMachine[machine]!]));
         invalidateProjectVarsCache(COVERAGE_PROJECT);
@@ -623,7 +658,8 @@ test('each machine is checked under the project configuration its own sources gi
         () => undefined,
       );
       return next;
-    };
+    },
+  });
   const pinned = {
     project: COVERAGE_PROJECT,
     flowType: 'dev' as const,
@@ -631,21 +667,32 @@ test('each machine is checked under the project configuration its own sources gi
     startRef: commits.jsOnV2,
   };
   await assertPinnedRunNativeCoverage(pinned, {
-    inMachine: under({ alpha: 'source', beta: 'source' }),
+    machines: under({ alpha: 'source', beta: 'source' }),
   });
   await assert.rejects(
     assertPinnedRunNativeCoverage(pinned, {
-      inMachine: under({ alpha: 'source', beta: 'prebuilt' }),
+      machines: under({ alpha: 'source', beta: 'prebuilt' }),
     }),
     { code: 'NATIVE_BUILD_MISSING', message: /beta \(ios\) missing-native-build/u },
   );
   // A machine whose sources do not resolve is no evidence of a build.
+  const unresolved = async () => {
+    throw new Error('pack lock unavailable');
+  };
   await assert.rejects(
     assertPinnedRunNativeCoverage(pinned, {
-      inMachine: async () => {
-        throw new Error('pack lock unavailable');
-      },
+      machines: { read: unresolved, execute: unresolved },
     }),
     { code: 'NATIVE_COVERAGE_UNVERIFIED', message: /alpha: pack lock unavailable/u },
+  );
+  // Neither is one that takes longer than a trial start may.
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const stalled = <T>() => {
+    t.mock.timers.tick(41_000);
+    return new Promise<T>(() => {});
+  };
+  await assert.rejects(
+    assertPinnedRunNativeCoverage(pinned, { machines: { read: stalled, execute: stalled } }),
+    { code: 'NATIVE_COVERAGE_UNVERIFIED', message: /alpha: did not answer in time/u },
   );
 });

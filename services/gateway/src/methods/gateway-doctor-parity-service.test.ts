@@ -152,7 +152,7 @@ test('the doctor reports the helper the node service on the gateway host runs', 
   const providerRoot = checks.find(({ id }) => id === 'provider-root:ACME_PACKAGE_ROOT');
   assert.equal(providerRoot?.ok, false);
   assert.match(providerRoot!.detail, /is a source checkout \(@acme\/harness@0\.9\.0\)/);
-  // A slot whose project has no pack hides the provider roots, and nothing else about the node.
+  // A slot whose project has no pack fails its own check and hides nothing else about the node.
   pool.slots.push({ ...slot, id: 'parity-probe-5', session: 'parity-probe-5', project: 'gone' });
   await writeFile(path.join(privatePool, `${machine}.json`), JSON.stringify(pool));
   const { checks: partial } = await nodeParitySection();
@@ -161,5 +161,9 @@ test('the doctor reports the helper the node service on the gateway host runs', 
     /Project config not found/,
   );
   assert.equal(partial.find(({ id }) => id === 'capture-helper')?.detail, '0.4.7 on 1 node(s)');
+  assert.deepEqual(
+    partial.find(({ id }) => id === providerRoot!.id),
+    providerRoot,
+  );
   assert.equal(existsSync(ran), false, 'the gateway environment never runs a capture-helper');
 });

@@ -44,8 +44,10 @@ async function binMismatch({ bin, packages }, providerDir) {
   const file = await realpath(expandHome(bin)).catch(absent);
   if (!file) return 'missing';
   const owner = await owningPackage(file);
-  // A wrapper script of the operator's own belongs to no provider package: nothing to compare.
-  if (!owner || !packages.includes(owner.manifest.name) || owner.dir === providerDir) return null;
+  if (!owner || owner.dir === providerDir) return null;
+  // A wrapper script of the operator's own belongs to no installed package: nothing to compare.
+  const installed = owner.dir.split(path.sep).includes('node_modules');
+  if (!installed && !packages.includes(owner.manifest.name)) return null;
   return `${owner.manifest.name}@${owner.manifest.version} at ${owner.dir}`;
 }
 
