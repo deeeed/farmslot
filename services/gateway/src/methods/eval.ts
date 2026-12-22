@@ -914,7 +914,6 @@ async function startTrial(
   const evalEngineState = {
     evalExperiment: {
       ...reviewOverride,
-      ...(params.nativeCoverage ? { nativeCoverage: params.nativeCoverage } : {}),
       ...(params.candidateTemplatePath && templateResolution.executionTemplate
         ? {
             candidateTemplate: {

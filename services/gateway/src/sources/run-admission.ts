@@ -2,8 +2,6 @@ import type { Run, SourceLock, SourceMaterialization } from '@farmslot/protocol'
 import { type ProjectSourceContext, withProjectSources } from '@farmslot/slot-config';
 import { assertSourceAttestation, sourceInputsDigest } from '@farmslot/slot-config/sources';
 
-import { isPinnedPrepareRun } from '../projects/pinned-prepare-policy.js';
-
 import type { SourceAuthority } from './authority.js';
 import { captureRunSourceFence } from './run-fence.js';
 
@@ -31,7 +29,6 @@ interface PreparedRunSources {
   current: () => Run;
   lock: SourceLock;
   materialization: SourceMaterialization;
-  context: ProjectSourceContext;
 }
 
 async function preparePlannedRunSources(
@@ -76,7 +73,7 @@ async function preparePlannedRunSources(
       'Run source inputs changed; restart selection against the new plan',
     );
   }
-  return { plan: run.sourcePlan, current, lock, materialization, context };
+  return { plan: run.sourcePlan, current, lock, materialization };
 }
 
 /** Planning refresh has no node execution receipt and cannot freeze provenance. */
@@ -94,7 +91,7 @@ export async function admitPlannedRunSources(
   target: SourceAdmissionTarget,
   deps: RunSourceAdmissionDependencies,
 ): Promise<void> {
-  const { plan, current, lock, materialization, context } = await preparePlannedRunSources(
+  const { plan, current, lock, materialization } = await preparePlannedRunSources(
     runId,
     target,
     deps,
@@ -107,14 +104,6 @@ export async function admitPlannedRunSources(
     throw new Error('Retained worker source inputs changed');
   const execution = await deps.nodeMaterialization(target.nodeId, lock);
   assertSourceAttestation(lock, target.nodeId, execution);
-  const { slotId } = target;
-  // Creation checked the sources of its time; these, or a picked slot, may need another build.
-  if (slotId && isPinnedPrepareRun(current())) {
-    const { assertAdmittedNativeCoverage } = await import('../evals/native-coverage-guard.js');
-    await withProjectSources({ ...context, execution }, () =>
-      assertAdmittedNativeCoverage(current(), slotId),
-    );
-  }
   const workerExecution =
     workerLock.digest === lock.digest
       ? execution

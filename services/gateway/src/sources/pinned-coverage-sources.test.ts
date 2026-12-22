@@ -141,25 +141,6 @@ async function openAuthority(t: TestContext) {
   return locked;
 }
 
-/** A connected node that attests `pack` as its own copy of the pack. */
-function connectNode(t: TestContext, machine: string, pack: string) {
-  const socket = Object.assign(new EventEmitter(), {
-    readyState: WebSocket.OPEN,
-    send(raw: string, callback?: () => void) {
-      const { id, method, params } = JSON.parse(raw);
-      callback?.();
-      const result =
-        method === 'sources.materialize'
-          ? { ...sourceTestMaterialization(params.lock, machine), roots: { pack } }
-          : {};
-      handleNodeResponse(id, true, result, undefined, undefined, ws);
-    },
-  });
-  const ws = socket as WebSocket;
-  registerNode(machine, 1, ws);
-  t.after(() => unregisterByWs(ws));
-}
-
 test('a pinned run is refused when any node it could land on needs a build nobody can vouch for', async (t) => {
   const locked = await openAuthority(t);
   // Planning succeeds on node-a first, and the run could still be placed on node-b.
@@ -224,69 +205,25 @@ printf '{"cases":[{"baseSha":"%s","status":"covered","artifact":{"runId":"1","re
     runCreate(structuredClone(pinned), () => {}),
     { code: 'NATIVE_COVERAGE_UNVERIFIED', message: /node-b/u },
   );
-  connectNode(t, 'node-b', nodeCopy);
+  const socket = Object.assign(new EventEmitter(), {
+    readyState: WebSocket.OPEN,
+    send(raw: string, callback?: () => void) {
+      const { id, method, params } = JSON.parse(raw);
+      callback?.();
+      const result =
+        method === 'sources.materialize'
+          ? { ...sourceTestMaterialization(params.lock, 'node-b'), roots: { pack: nodeCopy } }
+          : {};
+      handleNodeResponse(id, true, result, undefined, undefined, ws);
+    },
+  });
+  const ws = socket as WebSocket;
+  registerNode('node-b', 1, ws);
+  t.after(() => unregisterByWs(ws));
   // A full commit, and a branch the node's own checkout has to resolve.
   for (const startRef of [request.startRef, 'main']) {
     const { run } = await runCreate({ ...pinned, startRef }, () => {});
     store.updateRun(run.id, { status: 'done' });
     await store.deleteRun(run.id);
   }
-});
-
-test('a pack update after creation cannot admit the run on a slot without the build', async (t) => {
-  await openAuthority(t);
-  const file = path.join(root, 'packs/node-b/project.json');
-  const original = await readFile(file, 'utf8');
-  t.after(() => writeFile(file, original));
-  const pack = (physical_devices: string, status: string) =>
-    put('packs/node-b/project.json', {
-      ...(JSON.parse(original) as object),
-      slot_selection: { physical_devices },
-      hooks: {
-        native_coverage: `printf '{"cases":[{"baseSha":"%s","status":"${status}","artifact":{"runId":"1","revision":"%s","match":"exact"}}]}' "$FARMSLOT_COVERAGE_BASE_SHAS" "$FARMSLOT_COVERAGE_BASE_SHAS"`,
-      },
-    });
-  for (const machine of ['node-a', 'node-b'])
-    connectNode(t, machine, path.join(root, 'packs', machine));
-  // Selection restarts once on the slot's own plan, then admits it or refuses.
-  const admitOn = async (machine: string, skip?: 'skip') => {
-    // node-b's phone is reserved when the run is created, so its missing build refuses nothing.
-    await pack('on-request', 'missing-native-build');
-    const variant = `admit-${machine}-${skip ?? 'checked'}`;
-    const { run } = await runCreate({ ...request, variant }, () => {});
-    t.after(async () => {
-      store.updateRun(run.id, { status: 'done' });
-      await store.deleteRun(run.id);
-    });
-    const evalExperiment = {
-      experimentId: 'e',
-      experimentKey: 'e',
-      experimentManifestPath: 'e',
-      packagePath: 'e',
-      candidateStrategyFingerprint: 'e',
-      trialId: 'e',
-      nativeCoverage: skip,
-    };
-    if (skip) store.updateRun(run.id, { engineState: { ...run.engineState, evalExperiment } });
-    return async (status: string) => {
-      await pack('any', status);
-      const admit = () =>
-        runtime.admitRunSources(run.id, { nodeId: machine, slotId: `${machine}-1` });
-      await admit().catch((error: unknown) => {
-        if (!(error instanceof runtime.SourcePlanRestart)) throw error;
-        return admit();
-      });
-      return Boolean(store.getRun(run.id)?.sourceProvenance);
-    };
-  };
-  const admit = await admitOn('node-b');
-  await assert.rejects(admit('missing-native-build'), {
-    name: 'Error',
-    message: /^slot admission refused: no native build for base a+: node-b \(android\)/u,
-  });
-  // The refused run stays unsealed and is admitted once the build exists.
-  assert.equal(await admit('covered'), true);
-  assert.equal(await (await admitOn('node-b', 'skip'))('missing-native-build'), true);
-  // node-a builds from source.
-  assert.equal(await (await admitOn('node-a'))('missing-native-build'), true);
 });

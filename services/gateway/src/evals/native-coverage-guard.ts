@@ -3,7 +3,6 @@ import type {
   EvalCaseCoverage,
   EvalHostCoverage,
   EvalTaskProfile,
-  Run,
   RunCreateParams,
   SlotStatus,
 } from '@farmslot/protocol';
@@ -60,12 +59,6 @@ const RUN_WORDING: RefusalWording = {
   final: 'run.create refused:',
   retried: 'run.create refused:',
   optOut: 'or choose a prepareProfile whose pinned_kind is "source"',
-};
-
-const ADMISSION_WORDING: RefusalWording = {
-  final: 'slot admission refused:',
-  retried: 'slot admission refused:',
-  optOut: RUN_WORDING.optOut,
 };
 
 /** Refusals of a queued run that no later attempt can pass. */
@@ -429,6 +422,9 @@ export async function assertTrialNativeCoverage(
  * same gate before it is created. Every slot it could land on is checked, not only the planned
  * one. A queued run's `params.slotId` is only where the queue put it; `callerRequest` holds what
  * was asked for.
+ *
+ * Checked once, at creation. A pack update before the run is placed can make another slot eligible;
+ * that run is left to prepare, which refuses a missing pinned build itself.
  */
 export async function assertPinnedRunNativeCoverage(
   params: PinnedRunRequest,
@@ -436,7 +432,6 @@ export async function assertPinnedRunNativeCoverage(
     callerRequest,
     machines,
   }: { callerRequest?: Pick<RunCreateParams, 'slotId'>; machines?: MachineSources } = {},
-  wording = RUN_WORDING,
 ): Promise<void> {
   const { flowType, project, allowedSlots, requiredCapabilities } = params;
   const requestedRef = params.startRef?.trim();
@@ -456,21 +451,6 @@ export async function assertPinnedRunNativeCoverage(
       requiredCapabilities: requiredCapabilities?.map((id) => id.trim()),
       machines,
     },
-    wording,
-  );
-}
-
-/**
- * The slot a source-backed run is about to be admitted on, under the sources in scope. Those can
- * be newer than the ones creation checked, and a pick can name a slot creation left out.
- */
-export async function assertAdmittedNativeCoverage(run: Run, slotId: string): Promise<void> {
-  const request = run.dispatchRequest;
-  if (!request || run.engineState?.evalExperiment?.nativeCoverage === 'skip') return;
-  const here = <T>(_machine: string, operation: () => Promise<T>) => operation();
-  await assertPinnedRunNativeCoverage(
-    { ...request, slotId, allowedSlots: undefined },
-    { machines: { read: here, execute: here } },
-    ADMISSION_WORDING,
+    RUN_WORDING,
   );
 }

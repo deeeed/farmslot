@@ -451,8 +451,7 @@ test('eval.trial.start refuses hosts without the build before any run exists', a
 
   assert.ok((await start(partly, { allowedSlots: ['alpha-1'] })).run);
   farm.hookCalls();
-  const { run: skipped } = await start(uncovered, { nativeCoverage: 'skip' });
-  assert.equal(skipped?.engineState?.evalExperiment?.nativeCoverage, 'skip');
+  assert.ok((await start(uncovered, { nativeCoverage: 'skip' })).run);
   // A source build needs no prebuilt artifact.
   assert.ok((await start(uncovered, { prepareProfile: 'full' })).run);
   assert.deepEqual(farm.hookCalls(), []);
