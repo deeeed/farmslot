@@ -26,6 +26,7 @@ import {
   selectWatchlistTerminalRefs,
   selectWorkspaceRuns,
   type SessionTransportFilter,
+  type TerminalPane,
   toggleNativeSessionPane,
   type WorkerPaneFilter,
 } from '../split-view-model.js';
@@ -38,6 +39,7 @@ import {
   syncNativeAndCopilotQueries,
 } from './persistence-controller.js';
 import { isOnSessionsRoute, maxSplitSlots, watchEntries } from './selectors.js';
+import { splitPaneKey } from './session-identity.js';
 import type { TerminalSplitViewHost } from './types.js';
 
 export function openRunPane(host: TerminalSplitViewHost, runId: string): void {
@@ -353,6 +355,19 @@ export function closeWorkerPane(host: TerminalSplitViewHost, ref: TmuxWorkerRef)
   host._selectedWorkers = host._selectedWorkers.filter(
     (candidate) => !tmuxWorkerRefsMatch(candidate, ref),
   );
+  if (host._expandedPane === splitPaneKey({ type: 'worker', ref })) host._expandedPane = null;
+  saveSplitViewPreferences(host);
+}
+
+/** Close a tile that has no live `<terminal-view>` of its own to close it. */
+export function closeUnmountedPane(
+  host: TerminalSplitViewHost,
+  pane: Exclude<TerminalPane, { type: 'native' }>,
+): void {
+  if (pane.type === 'worker') return closeWorkerPane(host, pane.ref);
+  if (host._expandedPane === splitPaneKey(pane)) host._expandedPane = null;
+  if (pane.type === 'slot') return removeSlot(host, pane.index);
+  host._selectedRuns = host._selectedRuns.filter((id) => id !== pane.runId);
   saveSplitViewPreferences(host);
 }
 

@@ -179,7 +179,7 @@ export const claudeNativeAdapter: NativeAdapter = {
     };
     const publish = (event: NativeEventInput) => emit({ commandId, turnId, ...event });
     const subagents = createClaudeSubagentTracker({ initialModel: options.model, publish });
-    const usageTracker = new ClaudeTurnUsageTracker();
+    const usageTracker = new ClaudeTurnUsageTracker(Boolean(options.resumeSessionId));
     let turnAssistantError: unknown;
     const finishTurn = (
       data: JsonRecord = {},
@@ -359,6 +359,7 @@ export const claudeNativeAdapter: NativeAdapter = {
           if (turn === turnSequence) interruptedTurn = turn;
         };
         if (interrupts.settle(response, acknowledged)) return;
+        if (usageTracker.observeResumeBaseline(response)) return;
         if (pendingApprovalMode && response.request_id === pendingApprovalMode.requestId) {
           const pending = pendingApprovalMode;
           pendingApprovalMode = undefined;
@@ -616,6 +617,7 @@ export const claudeNativeAdapter: NativeAdapter = {
       if (options.resumeSessionId && nativeSessionId !== options.resumeSessionId) {
         throw new Error('Claude resumed a different native session');
       }
+      if (options.resumeSessionId) process.write(ClaudeTurnUsageTracker.resumeBaselineRequest);
       if (!identityConfirmed)
         publish({
           type: 'session.started',

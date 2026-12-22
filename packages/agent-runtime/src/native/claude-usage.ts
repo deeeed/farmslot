@@ -68,13 +68,106 @@ function parseClaudeModelUsage(value: unknown): Record<string, SessionModelUsage
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
+/** One model's growth since `previous`. If any counter fell, all of them restarted. */
+function modelUsageDelta(
+  next: SessionModelUsage,
+  previous: SessionModelUsage | undefined,
+): SessionModelUsage | undefined {
+  const restarted =
+    previous !== undefined &&
+    (next.inputTokens < previous.inputTokens ||
+      next.outputTokens < previous.outputTokens ||
+      (next.cacheCreation ?? 0) < (previous.cacheCreation ?? 0) ||
+      (next.cacheRead ?? 0) < (previous.cacheRead ?? 0) ||
+      (next.costUsd ?? 0) < (previous.costUsd ?? 0));
+  if (!previous || restarted) return next;
+  const costUsd =
+    typeof next.costUsd === 'number' ? next.costUsd - (previous.costUsd ?? 0) : undefined;
+  const totalTokens = next.totalTokens - previous.totalTokens;
+  if (totalTokens === 0 && !costUsd) return undefined;
+  return {
+    inputTokens: next.inputTokens - previous.inputTokens,
+    outputTokens: next.outputTokens - previous.outputTokens,
+    ...(next.cacheCreation !== undefined
+      ? { cacheCreation: next.cacheCreation - (previous.cacheCreation ?? 0) }
+      : {}),
+    ...(next.cacheRead !== undefined
+      ? { cacheRead: next.cacheRead - (previous.cacheRead ?? 0) }
+      : {}),
+    totalTokens,
+    ...(costUsd !== undefined ? { costUsd, providerReportedCostUsd: costUsd } : {}),
+  };
+}
+
+const RESUME_BASELINE_REQUEST_ID = 'farmslot-resume-usage';
+
 /**
  * Tracks per-message Anthropic stream-json usage deltas within a Claude turn so
  * multi-block assistant messages never double-count while still streaming live usage.
+ *
+ * A `result` frame mixes scopes: `usage` covers the turn, while `total_cost_usd` and
+ * `modelUsage` accumulate over the Claude process. A clean exit saves those totals and
+ * `--resume` restores the last saved ones, which can be older than the last reported ones
+ * after a crash. So a resumed process is asked for its starting totals before its first turn.
  */
 export class ClaudeTurnUsageTracker {
   private readonly seenMessages = new Map<string, MessageTokenTotals>();
   private fallbackSequence = 0;
+  /** Process-lifetime totals, kept across turns. Cost stays undefined until it is known. */
+  private cumulativeCostUsd: number | undefined;
+  private cumulativeModelUsage: Record<string, SessionModelUsage> | undefined;
+
+  constructor(resumed = false) {
+    if (resumed) return;
+    this.cumulativeCostUsd = 0;
+    this.cumulativeModelUsage = {};
+  }
+
+  /** Asks a resumed process for its restored totals. Claude answers before it runs a prompt. */
+  static readonly resumeBaselineRequest = {
+    type: 'control_request',
+    request_id: RESUME_BASELINE_REQUEST_ID,
+    request: { subtype: 'get_usage', skip_behaviors: true },
+  } as const;
+
+  /** Adopt the restored totals. Returns true when `response` answers the baseline request. */
+  observeResumeBaseline(response: JsonRecord): boolean {
+    if (response.request_id !== RESUME_BASELINE_REQUEST_ID) return false;
+    const answer = isRecord(response.response) ? response.response : {};
+    const session = isRecord(answer.session) ? answer.session : {};
+    const costUsd = finiteNonNegative(session.total_cost_usd);
+    // An older CLI rejects the request; the first result then becomes the baseline.
+    if (response.subtype !== 'success' || costUsd === undefined) return true;
+    this.cumulativeCostUsd ??= costUsd;
+    this.cumulativeModelUsage ??= parseClaudeModelUsage(session.model_usage) ?? {};
+    return true;
+  }
+
+  /** Turn a cumulative cost reading into this turn's cost; undefined while the start is unknown. */
+  private takeCostDelta(next: number | undefined): number | undefined {
+    if (next === undefined) return undefined;
+    const previous = this.cumulativeCostUsd;
+    // An error frame can report zero without a restart; it must not drop the baseline.
+    if (next > 0 || previous === undefined) this.cumulativeCostUsd = next;
+    if (previous === undefined) return next === 0 ? 0 : undefined;
+    // A lower reading means the counter restarted, so all of it is new.
+    return next >= previous ? next - previous : next;
+  }
+
+  private takeModelUsageDelta(
+    next: Record<string, SessionModelUsage> | undefined,
+  ): Record<string, SessionModelUsage> | undefined {
+    if (!next) return undefined;
+    const previous = this.cumulativeModelUsage;
+    this.cumulativeModelUsage = { ...previous, ...next };
+    if (!previous) return undefined;
+    const deltas: Record<string, SessionModelUsage> = {};
+    for (const [model, usage] of Object.entries(next)) {
+      const delta = modelUsageDelta(usage, previous[model]);
+      if (delta) deltas[model] = delta;
+    }
+    return Object.keys(deltas).length > 0 ? deltas : undefined;
+  }
 
   /** Extract the incremental `NativeTurnUsage` delta from an `assistant` frame, if any. */
   observeAssistantMessage(
@@ -129,11 +222,11 @@ export class ClaudeTurnUsageTracker {
     });
   }
 
-  /** Extract turn-level usage and exact provider-reported USD cost from a Claude `result` frame. */
+  /** Extract this turn's usage and provider-reported USD cost from a Claude `result` frame. */
   observeResult(result: JsonRecord): NativeTurnUsage | undefined {
-    const costUsd = finiteNonNegative(result.total_cost_usd ?? result.cost_usd);
+    const costUsd = this.takeCostDelta(finiteNonNegative(result.total_cost_usd ?? result.cost_usd));
     const totals = parseAnthropicUsage(result.usage);
-    const modelUsage = parseClaudeModelUsage(result.modelUsage);
+    const modelUsage = this.takeModelUsageDelta(parseClaudeModelUsage(result.modelUsage));
     if (costUsd === undefined && !totals && !modelUsage) return undefined;
     const totalTokens = totals
       ? totals.input + totals.output + totals.cacheRead + totals.cacheWrite
@@ -159,6 +252,7 @@ export class ClaudeTurnUsageTracker {
     };
   }
 
+  /** Clears per-message state only: the cumulative totals span the whole process. */
   resetTurn(): void {
     this.seenMessages.clear();
     this.fallbackSequence = 0;
