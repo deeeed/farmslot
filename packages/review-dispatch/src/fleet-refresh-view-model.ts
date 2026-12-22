@@ -7,18 +7,15 @@ import {
   type FleetRefreshSummaryEvent,
   type FleetStatusResult,
   Methods,
-  parksSlotCommits,
   type ScriptOutput,
   slotParkedDetail,
-  type SlotRecoveryEligibility,
-  slotRecoveryEligibility,
   type SlotRefreshResult,
   type SlotStatus,
   type SlotWorkspaceIdentity,
   slotWorkspaceIdentity,
 } from '@farmslot/protocol';
 
-import { fleetBehindDefault, fleetSlotBranch } from './fleet-refresh.js';
+import { type FleetWorkspaceRow, fleetWorkspaceRow } from './fleet-refresh.js';
 
 const CHECKING_WORKSPACE = 'Checking workspace. Try release again when ready.';
 
@@ -40,59 +37,6 @@ export interface FleetRefreshClient {
   /** Release and cancel commands. */
   request<T>(method: string, params?: unknown, timeout?: number): Promise<T>;
   subscribe(event: string, callback: (payload: unknown) => void): () => void;
-}
-
-export interface FleetWorkspaceRow {
-  slotId: string;
-  branch: string;
-  owner: string;
-  publication: string;
-  behind: string;
-  referenceTime: string;
-  action: string;
-  warning: string;
-  eligibility: SlotRecoveryEligibility;
-}
-
-/** One row for the Command Center and Companion release reviews. */
-export function fleetWorkspaceRow(slot: SlotStatus): FleetWorkspaceRow {
-  const work = slot.workspace;
-  const defaultBranch = work?.defaultBranch ?? 'main';
-  const currentRun = work ? work.currentRunId : slot.currentRunId;
-  const eligibility = slotRecoveryEligibility(slot);
-  const owners = [
-    currentRun ? `Run ${currentRun.slice(0, 8)}` : null,
-    (work ? work.cleanupRunId : slot.cleanupRunId)
-      ? `Cleanup ${(work ? work.cleanupRunId : slot.cleanupRunId)!.slice(0, 8)}`
-      : null,
-    (work ? work.handoffRunId : slot.handoffRunId)
-      ? `Handoff ${(work ? work.handoffRunId : slot.handoffRunId)!.slice(0, 8)}`
-      : null,
-  ].filter((value): value is string => !!value);
-  return {
-    slotId: slot.slot,
-    branch: fleetSlotBranch(slot) ?? 'Unknown branch',
-    owner: owners.length ? owners.join(' / ') : 'Unowned',
-    publication: eligibility.reason === 'unknown' ? 'unknown' : (work?.publication ?? 'unknown'),
-    behind: fleetBehindDefault(slot, eligibility) ?? `Behind ${defaultBranch} unknown`,
-    referenceTime:
-      work?.defaultFetchedAt && Number.isFinite(Date.parse(work.defaultFetchedAt))
-        ? `Fetched ${new Date(work.defaultFetchedAt).toISOString().slice(0, 16).replace('T', ' ')}Z`
-        : 'Fetch time unknown',
-    action:
-      eligibility.reason === 'unknown' && (!work || work.publication === 'unknown')
-        ? 'Inspect workspace'
-        : work?.recovery
-          ? 'Retry release and update to main'
-          : 'Release and update to main',
-    warning:
-      eligibility.allowed && work?.dirtyCount
-        ? `${work.dirtyCount} changed files on ${work.branch} will be parked before the update`
-        : eligibility.allowed && work && parksSlotCommits(work)
-          ? `${work.unpublishedCount} unpushed commit${work.unpublishedCount === 1 ? '' : 's'} on ${work.branch} will be parked under refs/farmslot/parked before the update`
-          : (eligibility.detail ?? slot.workspaceError ?? ''),
-    eligibility,
-  };
 }
 
 export interface FleetRefreshRow extends FleetWorkspaceRow {
