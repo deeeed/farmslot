@@ -167,10 +167,14 @@ export function listSessions(
   return rows;
 }
 
-/** Opening a settled session with queued input replays it: only then does its row list the count. */
-function hasQueuedInput(state: ManagerState, record: SessionRecord, file: string): boolean {
+/**
+ * A dormant session's page comes from its journal, except the first one of a session with queued
+ * input: opening that replays it, and only then does its row list the count.
+ */
+function pagesFromJournal(state: ManagerState, record: SessionRecord, file: string, after: number) {
+  if (after) return true;
   ensureWindow(state, record, file);
-  return Boolean(dormantWindows.get(record)?.queuedCount);
+  return !dormantWindows.get(record)?.queuedCount;
 }
 
 export function readSession(
@@ -203,7 +207,7 @@ export function readSession(
     file &&
     candidate.info.ownerPrincipalId === owner &&
     !candidate.info.workerManaged &&
-    (after || !hasQueuedInput(state, candidate, file))
+    pagesFromJournal(state, candidate, file, after)
   ) {
     // A page of a dormant session reads its slice from the journal's seek index; replaying
     // the whole journal for it would block the host on a long session.
