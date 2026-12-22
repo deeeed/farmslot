@@ -160,6 +160,21 @@ test('live rows get a bounded summary, and reading leaves the work root untouche
   assert.deepEqual(await observer.list(others, 'me'), others);
 });
 
+test('named steps are carried in order, scrubbed, and never written by the observer', async (t) => {
+  const { root, read } = worktree(t);
+  const steps = [
+    { id: 'a', title: `Read ${homedir()}/notes`, status: 'done' },
+    { id: 'b', title: 'Write tests', status: 'in_progress' },
+    { id: 'c', title: 'Ship', status: 'pending' },
+  ];
+  start(root, { steps });
+  const before = treeDigest(root);
+  const shown = await read();
+  assert.deepEqual(shown?.steps, [{ ...steps[0], title: 'Read ~/notes' }, steps[1], steps[2]]);
+  assert.deepEqual([shown?.done, shown?.total, shown?.currentStep], [1, 3, 'Write tests']);
+  assert.equal(treeDigest(root), before);
+});
+
 test('the newest open unit wins over a newer finished one, and older leftovers are skipped', async (t) => {
   const { root, read } = worktree(t);
   let at = 1_000;

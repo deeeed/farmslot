@@ -1,0 +1,3 @@
+- Open a chat's progress strip to see its named steps and their live status.
+- New Chat has an "Observable work" option that asks the agent to report its steps.
+- The progress strip in a chat header no longer takes the space of an empty conversation.

@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import { MAX_SNAPSHOT_BYTES } from './json.js';
-import { parseWorkSnapshot, serializeWorkSnapshot, type WorkSnapshot } from './schema.js';
+import {
+  MAX_WORK_STEPS,
+  parseWorkSnapshot,
+  serializeWorkSnapshot,
+  type WorkSnapshot,
+} from './schema.js';
 
 const base: WorkSnapshot = {
   v: 1,
@@ -92,6 +97,41 @@ describe('observable work L0 snapshot', () => {
     assert.throws(() => parse(withFields({ title: '' })), /title must be/);
     assert.ok(parse(withFields({ note: 'é'.repeat(512) })));
     assert.throws(() => parse(withFields({ note: 'é'.repeat(513) })), /note must be/);
+  });
+
+  it('takes 1 to 20 distinct named steps whose plan is what they add up to', () => {
+    const steps = (count: number) =>
+      Array.from({ length: count }, (_, index) => ({
+        id: `s${index + 1}`,
+        title: `Step ${index + 1}`,
+        status: 'pending',
+      }));
+    const plan = (total: number) => ({ total, done: 0 });
+    const full = parse(withFields({ plan: plan(MAX_WORK_STEPS), steps: steps(MAX_WORK_STEPS) }));
+    assert.equal(full.steps?.length, 20);
+    assert.deepEqual(parse(serializeWorkSnapshot(full)), full);
+    const [first, second] = steps(2);
+    const cases: [object, RegExp][] = [
+      [{ plan: plan(21), steps: steps(21) }, /steps must be a list of 1 to 20 steps/],
+      [{ plan: plan(1), steps: [] }, /steps must be a list of 1 to 20 steps/],
+      [{ plan: plan(1), steps: first }, /steps must be a list of 1 to 20 steps/],
+      [{ plan: plan(2), steps: [first, { ...second, id: 's1' }] }, /distinct ids \("s1" is given/],
+      [
+        { plan: plan(2), steps: [first, { ...second, status: 'running' }] },
+        /step 2 is an object with status as one of pending, in_progress, done, skipped, failed/,
+      ],
+      [{ plan: plan(1), steps: [{ ...first, title: 'x'.repeat(121) }] }, /step 1 is .*title/],
+      [{ plan: plan(1), steps: [{ ...first, id: 'S 1' }] }, /step 1 is .*id/],
+      [{ plan: plan(1), steps: [{ ...first, note: 'x' }] }, /unknown field "note"/],
+      [{ steps: steps(1) }, /plan must be what steps add up to/],
+      [{ plan: plan(3), steps: steps(2) }, /plan must be what steps add up to/],
+      [{ plan: { ...plan(1), current: 'Other' }, steps: steps(1) }, /plan must be what steps/],
+    ];
+    for (const [fields, message] of cases)
+      assert.throws(() => parse(withFields(fields)), { exitCode: 2, message });
+    // Counts alone, as v1 wrote them, stay valid and gain nothing.
+    const scalar = parse(withFields({ plan: { total: 7, done: 3, current: 'Write tests' } }));
+    assert.equal('steps' in scalar, false);
   });
 
   it('refuses every field the format does not define or allow', () => {

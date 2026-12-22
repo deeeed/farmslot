@@ -101,6 +101,19 @@ test('the node tells the gateway when a live chat moves its unit, and lists the 
   await moved;
   assert.equal((await listed())?.currentStep, 'Second');
 
+  assert.equal((await listed())?.steps, undefined, 'a unit with counts alone has no steps');
+
+  moved = changed();
+  const steps = [
+    { id: 's1', title: 'First', status: 'done' },
+    { id: 's2', title: 'Second', status: 'in_progress' },
+  ];
+  putWorkUnit(unit.id, unit.seq + 1, { steps }, { root });
+  const written = readFileSync(path.join(root, unit.id, 'work.json'));
+  await moved;
+  assert.deepEqual((await listed())?.steps, steps);
+  assert.deepEqual(readFileSync(path.join(root, unit.id, 'work.json')), written, 'only read');
+
   // A broken unit costs its own summary, never the chat's row.
   const file = path.join(root, unit.id, 'work.json');
   moved = changed();

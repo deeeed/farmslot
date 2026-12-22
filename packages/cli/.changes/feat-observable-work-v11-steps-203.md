@@ -1,0 +1,1 @@
+- `farmslot work init --step "<title>"` names up to 20 plan steps, and `farmslot work step <id> --step <n> --status <status> [--next <n>]` reports them.

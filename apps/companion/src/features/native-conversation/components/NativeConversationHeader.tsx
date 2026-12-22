@@ -30,6 +30,7 @@ import { NativeSessionCostPill } from './NativeSessionCostPill';
 import { NativeSessionLivenessPill } from './NativeSessionLivenessPill';
 import { NativeSessionState } from './NativeSessionState';
 import { NativeSkillsButton } from './NativeSkillsButton';
+import { ObservableWorkChecklist } from './ObservableWorkChecklist';
 
 /** Skill chip wiring; the callbacks must be stable so typing never re-renders the header. */
 export interface NativeHeaderSkillProps {
@@ -296,6 +297,9 @@ function SelectedConversationHeader(props: SelectedConversationHeaderProps) {
             </Pressable>
           ) : null}
         </ScrollView>
+      ) : null}
+      {session?.observableWork && !session.workerManaged ? (
+        <ObservableWorkChecklist work={session.observableWork} />
       ) : null}
       {!connected ? (
         <Text testID="companion-native-offline" style={styles.muted}>

@@ -9,6 +9,7 @@ import { litBinding, litText } from '../../testing/lit-text.js';
 import { renderNativeSessionHeader } from '../chat/native-session-header.js';
 import { renderNativeSessionSwitcher } from '../chat/native-session-switcher.js';
 
+import { ObservableWorkChecklist } from './observable-work-checklist.js';
 import { ObservableWorkStrip, renderObservableWork } from './observable-work-strip.js';
 
 const work: NativeSessionObservableWork = {
@@ -83,6 +84,27 @@ test('a chat without a unit renders nothing at all', () => {
   assert.equal(new ObservableWorkStrip().render(), nothing);
 });
 
+test('the open chat lists each named step with its status, and only strips a unit without them', () => {
+  const checklist = new ObservableWorkChecklist();
+  checklist.work = work;
+  assert.match(litText(checklist.render()), /observable-work-strip/);
+  assert.doesNotMatch(litText(checklist.render()), /work-steps/);
+  checklist.work = {
+    ...work,
+    total: 3,
+    done: 1,
+    steps: [
+      { id: 'a', title: 'Plan', status: 'done' },
+      { id: 'b', title: 'Write tests', status: 'in_progress' },
+      { id: 'c', title: 'Ship', status: 'pending' },
+    ],
+  };
+  const text = litText(checklist.render()).replace(/\s+/g, ' ');
+  assert.match(text, /work-steps-toggle/);
+  assert.match(text, /✓.*Plan.*Done.*●.*Write tests.*In progress.*○.*Ship.*Pending/);
+  assert.equal(new ObservableWorkChecklist().render(), nothing);
+});
+
 const headerContext = {
   selectedId: session.id,
   selectedNodeId: 'node-a',
@@ -102,9 +124,9 @@ const headerContext = {
 
 test('the session header has the strip only for a unit, and never for a run worker', () => {
   const shown = renderNativeSessionHeader({ ...headerContext, observableWork: work });
-  assert.match(litText(shown), /observable-work-strip/);
+  assert.match(litText(shown), /observable-work-checklist/);
   assert.equal(litBinding(shown, '.work='), work);
-  assert.doesNotMatch(litText(renderNativeSessionHeader(headerContext)), /observable-work-strip/);
+  assert.doesNotMatch(litText(renderNativeSessionHeader(headerContext)), /observable-work/);
   const worker = {
     runId: 'run',
     contextId: 'context',
@@ -120,7 +142,7 @@ test('the session header has the strip only for a unit, and never for a run work
   };
   assert.doesNotMatch(
     litText(renderNativeSessionHeader({ ...headerContext, observableWork: work, worker })),
-    /observable-work-strip/,
+    /observable-work/,
   );
 });
 

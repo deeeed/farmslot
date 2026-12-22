@@ -84,6 +84,7 @@ import type {
   NativeSessionFixture,
   ParsedCardCacheEntry,
   PreservedLaunchModel,
+  QueuedEditState,
   RecoveredFirstPrompt,
   RunStripMemoEntry,
   SupersededCards,
@@ -147,6 +148,7 @@ export abstract class NativeSessionViewState extends LitElement {
   @state() cwd = '';
   @state() customCwd = false;
   @state() sessionName = '';
+  @state() observableWork = false;
   @state() prompt = '';
   @state() launchMode: UnifiedLauncherMode = 'chat';
   launchUrlRestored = false;
@@ -272,13 +274,7 @@ export abstract class NativeSessionViewState extends LitElement {
   /** Optional fleet slots override for isolated tests. */
   @property({ attribute: false }) fleetSlotsOverride?: readonly SlotStatus[];
   /** Active inline editor state for a queued follow-up item (scoped by view revision). */
-  @state() queuedEdit?: {
-    revision: number;
-    commandId: string;
-    draft: string;
-    saving: boolean;
-    error: string;
-  };
+  @state() queuedEdit?: QueuedEditState;
   /** View revision currently executing `steerAllQueued`, preventing stale state across session switches. */
   @state() steeringAllRevision?: number;
   /** Whether the pinned opening prompt card is expanded. */

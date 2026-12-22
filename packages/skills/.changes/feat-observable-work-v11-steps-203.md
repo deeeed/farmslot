@@ -1,0 +1,1 @@
+- The `observable-work` skill shows how to name plan steps and report each one.

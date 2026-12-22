@@ -38,7 +38,8 @@ All optional fields are neutral. None names a vendor, a product, a hosting servi
 | -------------- | ------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `note`         | string, ≤ 512                                                                                     | Current human-readable status line ("Running the recipe, step 14"). Plain text.                                                                                                                                                         |
 | `parent`       | `id`                                                                                              | One immutable upward edge to another attempt (§5).                                                                                                                                                                                      |
-| `plan`         | `{ total, done, current? }` with `current` a string ≤ 120                                         | Progress the producer reports. Readers draw a bar. Plan structure, row lists and skip reasons stay with the owner.                                                                                                                      |
+| `plan`         | `{ total, done, current? }` with `current` a string ≤ 120                                         | Progress the producer reports. Readers draw a bar. A producer that wants its steps shown by name adds `steps`; anything more, like skip reasons, stays with the owner.                                                                  |
+| `steps`        | 1 to 20 of `{ id, title, status }`                                                                | The plan's named steps, in order (§2.2.1). Added in v1.1.                                                                                                                                                                               |
 | `progressAt`   | integer, Unix ms                                                                                  | When `plan.done` or `plan.current` last changed. It is a producer report, not a liveness signal.                                                                                                                                        |
 | `change`       | `{ added, removed, files }` integers                                                              | Size of the working change, if the producer tracks one.                                                                                                                                                                                 |
 | `review`       | `{ ref, revision, checks }` with `checks` one of `pending` \| `passing` \| `failing` \| `unknown` | A pointer to an external review request (`ref` is an opaque string, like a URL or `repo#123`) and the revision it reviews. `checks` is the producer's last observation and MAY be stale. Readers SHOULD refresh it from its own source. |
@@ -46,6 +47,19 @@ All optional fields are neutral. None names a vendor, a product, a hosting servi
 | `ask` / `last` | §4                                                                                                | An open question and the record of the last closed one.                                                                                                                                                                                 |
 | `proof`        | §6                                                                                                | A pointer to immutable evidence.                                                                                                                                                                                                        |
 | `ext`          | object, ≤ 8 keys                                                                                  | Extensions (§2.5).                                                                                                                                                                                                                      |
+
+#### 2.2.1 Named steps (v1.1)
+
+`steps` lets a reader show a checklist instead of only a count. It is optional, and a snapshot with `plan` alone stays fully valid.
+
+- Each step has an `id` (`^[a-z][a-z0-9_-]{0,31}$`, distinct within the unit), a `title` of 1 to 120 code points and a `status`: `pending`, `in_progress`, `done`, `skipped` or `failed`.
+- With `steps`, `plan` is required and is derived, never set by hand: `total` is the number of steps, `done` counts those `done` or `skipped`, and `current` is the title of the first one `in_progress`, absent when there is none. A snapshot whose `plan` says anything else is invalid.
+- A writer refuses a change that names `plan` while the unit has `steps`. It MAY replace `steps` as a whole, or remove them and keep the plan.
+- Work with more than 20 steps uses `plan` alone.
+- The end of a unit does not settle its steps. A `failed` unit may show the step it stopped in.
+- Only the owner writes `steps`, like every other field. An observer MUST NOT infer a step's status (§7).
+
+`v` stays `1`. A reader older than v1.1 treats a snapshot with `steps` as unsupported (§2.3), so upgrade readers before writers use it.
 
 No prompts or prompt hashes by default. A producer that wants a prompt visible puts a scrubbed excerpt in an extension the user opted into.
 
@@ -93,6 +107,21 @@ No prompts or prompt hashes by default. A producer that wants a prompt visible p
         "total": { "type": "integer", "minimum": 1, "maximum": 10000 },
         "done": { "type": "integer", "minimum": 0, "maximum": 10000 },
         "current": { "type": "string", "minLength": 1, "maxLength": 120 }
+      }
+    },
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "title", "status"],
+        "properties": {
+          "id": { "$ref": "#/definitions/key" },
+          "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+          "status": { "enum": ["pending", "in_progress", "done", "skipped", "failed"] }
+        }
       }
     },
     "progressAt": { "$ref": "#/definitions/ms" },
@@ -166,7 +195,10 @@ No prompts or prompt hashes by default. A producer that wants a prompt visible p
       "additionalProperties": { "type": "object" }
     }
   },
-  "dependencies": { "ask": { "properties": { "state": { "const": "blocked" } } } },
+  "dependencies": {
+    "ask": { "properties": { "state": { "const": "blocked" } } },
+    "steps": ["plan"]
+  },
   "definitions": {
     "id": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
     "seq": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
@@ -181,6 +213,8 @@ No prompts or prompt hashes by default. A producer that wants a prompt visible p
   }
 }
 ```
+
+The schema can't express two rules of §2.2.1: distinct step ids, and a `plan` that matches its `steps`.
 
 `cost.usd` is the only non-integer number the format allows. Readers SHOULD compare it in cents.
 

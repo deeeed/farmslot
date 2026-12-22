@@ -62,6 +62,47 @@ test('an older host omits the field, and any malformed or oversized one reads as
   assert.equal(normalizeNativeSessionObservableWork({ ...work, title })?.title, title);
 });
 
+test('named steps survive within their bounds, and one bad step drops the summary', () => {
+  const steps = Array.from({ length: 7 }, (_, index) => ({
+    id: `s${index}`,
+    title: `Step ${index}`,
+    status: index < 3 ? 'done' : 'pending',
+  }));
+  const [first, ...rest] = steps;
+  const noisy = { ...work, steps: [{ ...first, note: 'private' }, ...rest] };
+  assert.deepEqual(normalizeNativeSessionObservableWork(noisy)?.steps, steps);
+  const many = (count: number) => ({
+    ...work,
+    total: count,
+    steps: Array.from({ length: count }, (_, index) => ({ ...first, id: `s${index}` })),
+  });
+  assert.equal(normalizeNativeSessionObservableWork(many(20))?.steps?.length, CAPS.namedSteps);
+  const malformed: [string, unknown][] = [
+    ['21 steps', many(21)],
+    ['no step', { ...work, steps: [] }],
+    ['a duplicate id', { ...work, steps: [first, first, ...rest.slice(1)] }],
+    ['an unknown status', { ...work, steps: [{ ...first, status: 'running' }, ...rest] }],
+    ['a long title', { ...work, steps: [{ ...first, title: 'x'.repeat(121) }, ...rest] }],
+    ['a foreign id', { ...work, steps: [{ ...first, id: '../x' }, ...rest] }],
+    ['a step that is no object', { ...work, steps: ['first', ...rest] }],
+    ['another total', { ...work, total: 8, steps }],
+    ['no total', { ...bare, steps }],
+  ];
+  for (const [name, value] of malformed)
+    assert.equal(normalizeNativeSessionObservableWork(value), undefined, name);
+});
+
+test('the view words each named step, and has no list for a unit that only counts', () => {
+  const steps = (['done', 'skipped', 'failed', 'in_progress', 'pending'] as const).map(
+    (status) => ({ id: status, title: status, status }),
+  );
+  assert.deepEqual(
+    nativeSessionObservableWorkView({ ...work, steps }).steps?.map((step) => step.statusLabel),
+    ['Done', 'Skipped', 'Failed', 'In progress', 'Pending'],
+  );
+  assert.equal('steps' in nativeSessionObservableWorkView(work), false);
+});
+
 test('the view words progress, decision and proof once for every client', () => {
   assert.deepEqual(nativeSessionObservableWorkView(work), {
     counts: '3/7',

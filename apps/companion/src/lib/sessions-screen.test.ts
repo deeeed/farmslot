@@ -416,6 +416,26 @@ test('saved links from the inventory survive closing and reopening a conversatio
   assert.equal(withInventoryWorkLinks(snapshot, []), snapshot);
 });
 
+test("an open conversation follows its unit in the inventory, and drops it when it's gone", () => {
+  const unit = (seq: number) => ({
+    id: 'a'.repeat(32),
+    title: 'Ship it',
+    state: 'running' as const,
+    verifiedPass: false,
+    updatedAt: seq,
+  });
+  const plain = makeNativeSession('lane-a', { name: 'lane-a' });
+  const read = { ...plain, observableWork: unit(1) };
+  assert.equal(
+    withInventoryWorkLinks(read, [{ ...plain, observableWork: unit(2) }])?.observableWork
+      ?.updatedAt,
+    2,
+  );
+  assert.equal(withInventoryWorkLinks(read, [plain])?.observableWork, undefined);
+  assert.equal(withInventoryWorkLinks(read, []), read);
+  assert.equal(withInventoryWorkLinks(plain, [plain]), plain);
+});
+
 test('requestNativeSessionLinksUpdate sends native.session.links.update for the session', async () => {
   // Stubbed RPC port: records the call and echoes the links.
   const calls: unknown[] = [];

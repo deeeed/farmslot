@@ -117,8 +117,8 @@ export const NativeSessionLauncher = memo(function NativeSessionLauncher({
   const [showUnavailable, setShowUnavailable] = useState(false);
 
   const handleCreate = useCallback(
-    (prompt: string) => {
-      void creationActions.create(prompt).then((session) => {
+    (prompt: string, observableWork: boolean) => {
+      void creationActions.create(prompt, observableWork).then((session) => {
         if (session) onSelect(session);
       });
     },

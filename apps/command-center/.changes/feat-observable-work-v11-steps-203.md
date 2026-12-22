@@ -1,0 +1,1 @@
+- The Observable Work browser proof covers named steps, the header checklist and the New Chat option.

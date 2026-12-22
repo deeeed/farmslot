@@ -169,7 +169,7 @@ export function displayText(value: string, max: number): string {
 }
 
 function summarize(
-  { id, title, state, at, plan, ask }: WorkSnapshot,
+  { id, title, state, at, plan, steps, ask }: WorkSnapshot,
   verifiedPass: boolean,
 ): NativeSessionObservableWork | undefined {
   const caps = NATIVE_SESSION_OBSERVABLE_WORK_CAPS;
@@ -181,6 +181,14 @@ function summarize(
     state,
     ...(plan ? { done: plan.done, total: plan.total } : {}),
     ...(current ? { currentStep: current } : {}),
+    ...(steps
+      ? {
+          steps: steps.map((step, index) => ({
+            ...step,
+            title: displayText(step.title, caps.stepTitle) || `Step ${index + 1}`,
+          })),
+        }
+      : {}),
     ...(open ? { ask: { text: open } } : {}),
     verifiedPass,
     updatedAt: at,

@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+
 import { invalid } from './errors.js';
 import {
   isJsonObject,
@@ -15,6 +17,22 @@ export const isTerminalWorkState = (state: WorkState): boolean => TERMINAL_STATE
 export const isWorkState = (value: unknown): value is WorkState =>
   WORK_STATES.some((state) => state === value);
 
+export const WORK_STEP_STATUSES = ['pending', 'in_progress', 'done', 'skipped', 'failed'] as const;
+export type WorkStepStatus = (typeof WORK_STEP_STATUSES)[number];
+export const isWorkStepStatus = (value: unknown): value is WorkStepStatus =>
+  WORK_STEP_STATUSES.some((status) => status === value);
+export const MAX_WORK_STEPS = 20;
+
+export interface WorkStep {
+  id: string;
+  title: string;
+  status: WorkStepStatus;
+}
+export interface WorkPlan {
+  total: number;
+  done: number;
+  current?: string;
+}
 export interface WorkAsk {
   text: string;
   choices: Record<string, string>;
@@ -34,7 +52,9 @@ export interface WorkSnapshot {
   at: number;
   note?: string;
   parent?: string;
-  plan?: { total: number; done: number; current?: string };
+  plan?: WorkPlan;
+  /** The plan's named steps. When present, `plan` is exactly what `planOfSteps` derives. */
+  steps?: WorkStep[];
   progressAt?: number;
   change?: { added: number; removed: number; files: number };
   review?: {
@@ -119,6 +139,40 @@ const extensions: Rule = (value) => {
     : 'dotted names like org.example.agent, each holding an object';
 };
 
+const step = record({
+  id: matching(KEY, 'a key like s1'),
+  title: text(120),
+  status: oneOf(...WORK_STEP_STATUSES),
+});
+const steps: Rule = (value) => {
+  if (!Array.isArray(value) || value.length < 1 || value.length > MAX_WORK_STEPS)
+    return `a list of 1 to ${MAX_WORK_STEPS} steps`;
+  const ids = new Set<unknown>();
+  for (const [index, entry] of value.entries()) {
+    const issue = step(entry);
+    if (issue) return `a list whose step ${index + 1} is ${issue}`;
+    if (ids.has(entry.id))
+      return `a list of distinct ids (${JSON.stringify(entry.id)} is given twice)`;
+    ids.add(entry.id);
+  }
+  return null;
+};
+
+export function assertWorkSteps(value: unknown): asserts value is WorkStep[] {
+  const issue = steps(value);
+  if (issue) throw invalid(`steps must be ${issue}`);
+}
+
+/** The progress named steps amount to. A skipped step needs no more work, a failed one does. */
+export function planOfSteps(steps: readonly WorkStep[]): WorkPlan {
+  const current = steps.find(({ status }) => status === 'in_progress')?.title;
+  return {
+    total: steps.length,
+    done: steps.filter(({ status }) => status === 'done' || status === 'skipped').length,
+    ...(current === undefined ? {} : { current }),
+  };
+}
+
 const workId = matching(WORK_ID, '32 lowercase hex characters');
 const sequence = integer(1, Number.MAX_SAFE_INTEGER);
 const milliseconds = integer(0, Number.MAX_SAFE_INTEGER);
@@ -138,6 +192,7 @@ const OPTIONAL: Record<string, Rule> = {
   note: text(512),
   parent: workId,
   plan: record({ total: integer(1, 10_000), done: integer(0, 10_000) }, { current: text(120) }),
+  steps,
   progressAt: milliseconds,
   change: record({ added: count, removed: count, files: count }),
   review: record(
@@ -164,6 +219,8 @@ function relationIssues(value: WorkSnapshot): string[] {
   if (value.ask && value.state !== 'blocked') issues.push('ask requires state blocked');
   if (value.ask?.reply !== undefined && !Object.hasOwn(value.ask.choices, value.ask.reply))
     issues.push('ask.reply must be one of its choices');
+  if (value.steps && !isDeepStrictEqual(value.plan, planOfSteps(value.steps)))
+    issues.push('plan must be what steps add up to');
   return issues;
 }
 

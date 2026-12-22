@@ -6,8 +6,46 @@ import { nativeStyles as styles } from '../styles/native-conversation.styles';
 import type { useNativeSessionSetup } from '../use-native-session-setup';
 
 import { NativeProfilePicker } from './NativeProfilePicker';
+import { ObservableWorkToggle } from './ObservableWorkToggle';
 
 type Setup = ReturnType<typeof useNativeSessionSetup>;
+type InteractionMode = Setup['viewModel']['mode'];
+
+/** Only a runner with more than one mode offers a choice. */
+function InteractionModePicker({
+  modes,
+  value,
+  disabled,
+  onChange,
+}: {
+  modes: readonly InteractionMode[];
+  value: InteractionMode;
+  disabled: boolean;
+  onChange: (mode: InteractionMode) => void;
+}) {
+  if (modes.length < 2) return null;
+  return (
+    <View style={styles.row}>
+      {modes.map((mode) => (
+        <Pressable
+          key={mode}
+          accessibilityRole="button"
+          accessibilityState={{ selected: mode === value }}
+          testID={`companion-native-mode-${mode}`}
+          style={styles.button}
+          disabled={disabled}
+          onPress={() => onChange(mode)}
+        >
+          <Text style={styles.buttonText}>
+            {mode === value ? '✓ ' : ''}
+            {mode === 'plan' ? 'Plan' : 'Default'}
+          </Text>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
 export function NativeSessionSetup({
   viewModel: vm,
   actions,
@@ -15,9 +53,10 @@ export function NativeSessionSetup({
 }: {
   viewModel: Setup['viewModel'];
   actions: Omit<Setup['actions'], 'create'>;
-  onCreate: (prompt: string) => void;
+  onCreate: (prompt: string, observableWork: boolean) => void;
 }) {
   const [prompt, setPrompt] = useState('');
+  const [observableWork, setObservableWork] = useState(false);
   const [choosingWorkspace, setChoosingWorkspace] = useState(false);
   const runner = vm.catalog?.runners.find((item) => item.runner === vm.runner);
   const selectedWorkspace = vm.choices.find((choice) => choice.key === vm.contextKey);
@@ -111,26 +150,17 @@ export function NativeSessionSetup({
         actions={actions.profiles}
         disabled={vm.controlsDisabled}
       />
-      {(runner?.modes.length ?? 0) > 1 ? (
-        <View style={styles.row}>
-          {runner?.modes.map((mode) => (
-            <Pressable
-              key={mode}
-              accessibilityRole="button"
-              accessibilityState={{ selected: mode === vm.mode }}
-              testID={`companion-native-mode-${mode}`}
-              style={styles.button}
-              disabled={vm.controlsDisabled}
-              onPress={() => actions.selectMode(mode)}
-            >
-              <Text style={styles.buttonText}>
-                {mode === vm.mode ? '✓ ' : ''}
-                {mode === 'plan' ? 'Plan' : 'Default'}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
-      ) : null}
+      <InteractionModePicker
+        modes={runner?.modes ?? []}
+        value={vm.mode}
+        disabled={vm.controlsDisabled}
+        onChange={actions.selectMode}
+      />
+      <ObservableWorkToggle
+        value={observableWork}
+        disabled={vm.controlsDisabled}
+        onChange={setObservableWork}
+      />
       {!vm.loading && !vm.choices.length ? (
         <Text style={styles.muted}>No workspaces are available for this account.</Text>
       ) : null}
@@ -141,7 +171,7 @@ export function NativeSessionSetup({
           accessibilityState={{ disabled: !vm.canCreate || !prompt.trim() }}
           style={styles.button}
           disabled={!vm.canCreate || !prompt.trim()}
-          onPress={() => onCreate(prompt.trim())}
+          onPress={() => onCreate(prompt.trim(), observableWork)}
         >
           <Text style={styles.buttonText}>{vm.creating ? 'Starting…' : 'Start conversation'}</Text>
         </Pressable>
