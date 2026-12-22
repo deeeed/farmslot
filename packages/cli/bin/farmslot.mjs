@@ -75,6 +75,11 @@ const entry =
         process.argv[2] === 'scripted-runner' ? 'scripted-runner-entry.ts' : 'entry.ts',
       );
 
+// The caller's own TSX settings, for commands this CLI runs on the caller's behalf (work prove).
+globalThis[Symbol.for('farmslot.callerTsxEnv')] = {
+  TSX_TSCONFIG_PATH: process.env.TSX_TSCONFIG_PATH,
+  TSX_DISABLE_CACHE: process.env.TSX_DISABLE_CACHE,
+};
 // Ignore a parent runner's relative tsconfig and use this checkout's source mappings.
 process.env.TSX_TSCONFIG_PATH = resolve(root, 'tsconfig.json');
 // Keep startup cost independent of the accumulated shared transform cache.

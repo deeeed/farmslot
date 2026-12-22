@@ -34,6 +34,8 @@ export interface NativeSessionAnalytics {
   totalTurns: number;
   totalUserMessages: number;
   totalAssistantMessages: number;
+  /** Absent for a session whose earlier calls were never counted. */
+  totalToolCalls?: number;
   inputTokens: number;
   outputTokens: number;
   cacheReadTokens: number;
@@ -425,6 +427,7 @@ export function deriveNativeSessionAnalytics(input: {
     turnsWithUsage: acc.turnsWithUsage,
     totalTurns,
     totalUserMessages,
+    ...(acc.totalToolCalls === undefined ? {} : { totalToolCalls: acc.totalToolCalls }),
     totalAssistantMessages,
     inputTokens,
     outputTokens,

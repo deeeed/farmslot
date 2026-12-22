@@ -1,6 +1,11 @@
 // ADR-080 Part A: Pure, bounded O(N) projection over authoritative gateway stores.
 // Never opens `.journal` files and enforces A5.5 row size bounds (<= 2 kB p99, <= 4 kB hard cap).
-import type { PRMonitor, WorkbenchPrPreview, WorkbenchRowKey } from '@farmslot/protocol';
+import {
+  monitoredPRCi,
+  type PRMonitor,
+  type WorkbenchPrPreview,
+  type WorkbenchRowKey,
+} from '@farmslot/protocol';
 
 import type { SessionLinksRecord } from '../native-control/session-links-store.js';
 import { autoTmuxLinksByChat } from '../native-control/session-tmux-links.js';
@@ -15,22 +20,12 @@ import type {
 
 export { redactForeignWorkbenchRecord } from './projection-runs.js';
 
-function derivePrCiStatus(monitor: PRMonitor): WorkbenchPrPreview['ci'] | undefined {
-  const checks = monitor.observation?.checks;
-  if (!checks || checks.length === 0) return undefined;
-  if (checks.some((check) => check.status === 'failed')) return 'fail';
-  if (checks.some((check) => check.status === 'pending' || check.status === 'unknown')) {
-    return 'pending';
-  }
-  return 'pass';
-}
-
 function buildPrCiIndex(monitors: readonly PRMonitor[]): Map<string, WorkbenchPrPreview['ci']> {
   const index = new Map<string, WorkbenchPrPreview['ci']>();
   for (const monitor of monitors) {
     const pr = monitor.config.pr;
     const key = `${pr.host.toLowerCase()}/${pr.repo.toLowerCase()}#${pr.number}`;
-    const ci = derivePrCiStatus(monitor);
+    const ci = monitoredPRCi(monitor);
     if (ci) index.set(key, ci);
   }
   return index;

@@ -55,12 +55,20 @@ import { routeRunMethod } from './run-route.js';
 export { forgetTerminalRedraws } from './routes/terminal.js';
 export type { RouteMethodContext } from './routes/types.js';
 
+function toNativeHost(
+  method: string,
+  p: unknown,
+  { authRuntime, emit, state }: RouteMethodContext,
+): RouteDispatchResult {
+  const access = authorizeGatewayMethod(authRuntime, state, method);
+  return { handled: true, value: nativeSessionLinksRoute(method, p, access, emit) };
+}
+
 function routeNativeSessionMethod(
   method: string,
   p: unknown,
   context: RouteMethodContext,
 ): RouteDispatchResult {
-  const { authRuntime, emit, state } = context;
   switch (method) {
     case Methods.NATIVE_SESSION_CONTINUE_WORKER:
     case Methods.NATIVE_SESSION_CREATE:
@@ -84,17 +92,23 @@ function routeNativeSessionMethod(
     case Methods.NATIVE_SESSION_WORKSPACE_DIFF:
     case Methods.NATIVE_SESSION_WORKSPACE_RESOLVE:
     case Methods.NATIVE_SESSION_TURN_DIFF:
-    case Methods.NATIVE_SESSION_SUBAGENT_READ:
     case Methods.NATIVE_SESSION_CLOSE:
-      return {
-        handled: true,
-        value: nativeSessionLinksRoute(
-          method,
-          p,
-          authorizeGatewayMethod(authRuntime, state, method),
-          emit,
-        ),
-      };
+      return toNativeHost(method, p, context);
+    default:
+      return routeNativeDetailRead(method, p, context);
+  }
+}
+
+/** Reads of one part of a session, by the node that owns it. */
+function routeNativeDetailRead(
+  method: string,
+  p: unknown,
+  context: RouteMethodContext,
+): RouteDispatchResult {
+  switch (method) {
+    case Methods.NATIVE_SESSION_SUBAGENT_READ:
+    case Methods.NATIVE_SESSION_WORK_READ:
+      return toNativeHost(method, p, context);
     default:
       return UNHANDLED_ROUTE;
   }

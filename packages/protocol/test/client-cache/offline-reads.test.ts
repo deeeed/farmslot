@@ -11,11 +11,15 @@ import {
 } from '../../src/client-cache/index.js';
 import { Methods } from '../../src/rpc/registry.js';
 
-/** Operator documents and private host paths stay out of browser offline storage. */
+/**
+ * Operator documents, private host paths and the output of an agent's commands stay out of browser
+ * offline storage.
+ */
 const MEMORY_ONLY_REGISTERED_READS = new Set<string>([
   Methods.CONFIG_EXTERNAL_FILES_GET,
   Methods.COPILOT_SOUL_GET,
   Methods.COPILOT_MEMORY_GET,
+  Methods.NATIVE_SESSION_WORK_READ,
 ]);
 
 test('every registered read is persisted and bounded (ADR-071 Amendment 2)', () => {

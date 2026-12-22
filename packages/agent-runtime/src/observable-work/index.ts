@@ -8,6 +8,8 @@ export {
   commandCaptureResolver,
   type CommandOutcomeSource,
   type CommandRunResult,
+  readCapturedBlob,
+  readCommandCapture,
   unitEvidenceStore,
 } from './command-proof.js';
 export * from './decisions.js';
@@ -22,6 +24,7 @@ export * from './prove.js';
 export * from './reader.js';
 export * from './root.js';
 export * from './schema.js';
+export { detailFields, type WorkDetail } from './steps.js';
 // mutateWorkUnit stays internal: it publishes any valid successor, without the §4 and §9 rules.
 export {
   createWorkUnit,

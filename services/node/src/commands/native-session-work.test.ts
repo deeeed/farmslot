@@ -11,7 +11,11 @@ import {
   putWorkUnit,
   resolveWorkRoot,
 } from '@farmslot/agent-runtime/observable-work';
-import type { NativeSessionInfo, NativeSessionListResult } from '@farmslot/protocol';
+import type {
+  NativeSessionInfo,
+  NativeSessionListResult,
+  NativeSessionWorkReadResult,
+} from '@farmslot/protocol';
 
 import { NativeNodeSessions } from './native-session.js';
 
@@ -51,6 +55,7 @@ test('the node tells the gateway when a live chat moves its unit, and lists the 
   };
   // The detached host is not under test: its inventory is this one live chat.
   t.mock.method(NativeSessionClient.prototype, 'list', async () => [session]);
+  t.mock.method(NativeSessionClient.prototype, 'read', async () => ({ session, events: [] }));
   const service = new NativeNodeSessions('node-a', 'owner', path.join(base, 'native'));
   t.after(() => {
     service.dispose();
@@ -112,6 +117,19 @@ test('the node tells the gateway when a live chat moves its unit, and lists the 
   const written = readFileSync(path.join(root, unit.id, 'work.json'));
   await moved;
   assert.deepEqual((await listed())?.steps, steps);
+  assert.deepEqual(readFileSync(path.join(root, unit.id, 'work.json')), written, 'only read');
+
+  // The detail of the same unit, read by the node that owns the worktree.
+  const { work } = (await service.route({
+    owner: 'owner',
+    method: 'native.session.work.read',
+    params: { sessionId: session.id, executionNodeId: 'node-a', revision: 'r1' },
+  })) as NativeSessionWorkReadResult;
+  assert.equal(work?.summary.id, unit.id);
+  assert.deepEqual(
+    work?.steps.map(({ title, status }) => `${title}:${status}`),
+    ['First:done', 'Second:in_progress'],
+  );
   assert.deepEqual(readFileSync(path.join(root, unit.id, 'work.json')), written, 'only read');
 
   // A broken unit costs its own summary, never the chat's row.

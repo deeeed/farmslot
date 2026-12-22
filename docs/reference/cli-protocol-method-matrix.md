@@ -33,7 +33,7 @@ CI fails when a registry method is missing from the matrix or this file is stale
 | `assessment.list`               | rpc-only |             |     | Owner-scoped assessment monitoring and evaluation; use farmslot rpc assessment.list.                                                                  |
 | `assessment.feedback`           | rpc-only |             |     | Owner-scoped assessment monitoring and evaluation; use farmslot rpc assessment.feedback.                                                              |
 | `assessment.summary`            | rpc-only |             |     | Owner-scoped assessment monitoring and evaluation; use farmslot rpc assessment.summary.                                                               |
-| `assessment.status`             | rpc-only |             |     | Interim provider status inspection; use `farmslot rpc assessment.status`.                                                                             |
+| `assessment.status`             | rpc-only |             |     | Interim provider status inspection.                                                                                                                   |
 | `assessment.test`               | rpc-only |             |     | Explicit provider smoke test; use `farmslot rpc assessment.test`.                                                                                     |
 | `assessment.suggestion.preview` | rpc-only |             |     | Read-only preview of an explicitly admitted checklist, Co-Pilot context or review-routing suggestion; use farmslot rpc assessment.suggestion.preview. |
 | `assessment.suggestion.analyze` | rpc-only |             |     | Confirmed opt-in assessment of the previewed packet; use farmslot rpc assessment.suggestion.analyze.                                                  |
@@ -357,6 +357,7 @@ CI fails when a registry method is missing from the matrix or this file is stale
 | `native.session.workspace.resolve` | rpc-only      |                                                |     | Find which file relative chat paths name on the session's node; available through farmslot rpc.          |
 | `native.session.turn.diff`         | rpc-only      |                                                |     | Owned agent workspace session; available in Copilot and farmslot rpc.                                    |
 | `native.session.subagent.read`     | rpc-only      |                                                |     | Subagent activity page.                                                                                  |
+| `native.session.work.read`         | rpc-only      |                                                |     | Work Inspector detail.                                                                                   |
 
 ## node.\*
 

@@ -94,7 +94,7 @@ const privilegedReasons = {
   'backlog.upcoming': 'reads project config and spec paths by pathname',
   'decision.list': 'scans task directories and reads decision artifacts',
   'analytics.query': 'lists and reads analytics by pathname',
-  'analytics.backfill': 'writes analytics records and updates runs',
+  'analytics.backfill': 'writes analytics and updates runs',
   'operator.snapshot': 'transitively invokes decision.list',
   'runner.modelCatalog':
     'queries a runner catalog capability using a local cache or bounded catalog command',

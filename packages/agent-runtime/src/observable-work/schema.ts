@@ -22,11 +22,24 @@ export type WorkStepStatus = (typeof WORK_STEP_STATUSES)[number];
 export const isWorkStepStatus = (value: unknown): value is WorkStepStatus =>
   WORK_STEP_STATUSES.some((status) => status === value);
 export const MAX_WORK_STEPS = 20;
+export const MAX_STEP_EVIDENCE = 8;
+export const MAX_STEP_FILES = 20;
+export const MAX_PROOF_CHECKS = 20;
+export const MAX_WORK_ASKS = 12;
 
 export interface WorkStep {
   id: string;
   title: string;
   status: WorkStepStatus;
+  /** What happened in this step, in the owner's words. */
+  note?: string;
+  /** ISO 8601 UTC. Stamped by the runtime when the status changes (steps.ts). */
+  startedAt?: string;
+  finishedAt?: string;
+  /** Short results or links that back this step up. */
+  evidence?: string[];
+  /** Repo-relative files this step touched. */
+  files?: string[];
 }
 export interface WorkPlan {
   total: number;
@@ -38,9 +51,39 @@ export interface WorkAsk {
   choices: Record<string, string>;
   reply?: string;
 }
+/** One question of this unit, kept after it closed. Written by the runtime, never by a caller. */
+export interface WorkAskRecord {
+  /** `q<seq>`: the revision that opened the question, as `last.q` names it. */
+  id: string;
+  status: 'open' | 'resolved';
+  prompt: string;
+  options: Record<string, string>;
+  /** The accepted choice. Absent when the owner rejected the reply or withdrew the question. */
+  chosen?: string;
+  /** ISO 8601 UTC: when it was asked, then when it was resolved. */
+  at: string;
+}
+export const PROOF_CHECK_STATUSES = ['pass', 'fail', 'warn', 'pending'] as const;
+/** A type, not an interface: it is written as plain JSON. */
+export type WorkProofCheck = {
+  name: string;
+  status: (typeof PROOF_CHECK_STATUSES)[number];
+  detail?: string;
+};
+export const REVIEW_VERDICTS = ['approved', 'changes_requested', 'commented'] as const;
+export type WorkReviewVerdict = (typeof REVIEW_VERDICTS)[number];
+export const isReviewVerdict = (value: unknown): value is WorkReviewVerdict =>
+  REVIEW_VERDICTS.some((verdict) => verdict === value);
+/** The pointer, and what its owner says about it. Only `verify` decides whether it holds. */
 export interface WorkProof {
   format: string;
   digest: string;
+  /** The commit the owner proved. A reader compares it with the live HEAD. */
+  headSha?: string;
+  checks?: WorkProofCheck[];
+  /** Deliberate breaks tried, and how many the checks caught. */
+  breakPaths?: { caught: number; total: number };
+  reviewVerdict?: WorkReviewVerdict;
 }
 export interface WorkSnapshot {
   v: 1;
@@ -64,6 +107,7 @@ export interface WorkSnapshot {
   };
   cost?: { usd: number; basis: 'metered' | 'estimate' };
   ask?: WorkAsk;
+  asks?: WorkAskRecord[];
   last?: { q: number; accepted?: string };
   proof?: WorkProof;
   ext?: Record<string, JsonObject>;
@@ -71,6 +115,7 @@ export interface WorkSnapshot {
 
 export const WORK_ID = /^[0-9a-f]{32}$/;
 const KEY = /^[a-z][a-z0-9_-]{0,31}$/;
+const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
 const NAME = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$/;
 
 /** Returns what the value must be, or null when it is right. */
@@ -139,11 +184,33 @@ const extensions: Rule = (value) => {
     : 'dotted names like org.example.agent, each holding an object';
 };
 
-const step = record({
-  id: matching(KEY, 'a key like s1'),
-  title: text(120),
-  status: oneOf(...WORK_STEP_STATUSES),
-});
+const instant: Rule = (value) =>
+  typeof value === 'string' && INSTANT.test(value) && !Number.isNaN(Date.parse(value))
+    ? null
+    : 'a UTC time like 2026-01-31T12:00:00.000Z';
+const listOf =
+  (max: number, item: Rule, what: string): Rule =>
+  (value) => {
+    if (!Array.isArray(value) || value.length < 1 || value.length > max)
+      return `a list of 1 to ${max} ${what}`;
+    const index = value.findIndex((entry) => item(entry));
+    return index < 0 ? null : `a list whose entry ${index + 1} is ${item(value[index])}`;
+  };
+
+const step = record(
+  {
+    id: matching(KEY, 'a key like s1'),
+    title: text(120),
+    status: oneOf(...WORK_STEP_STATUSES),
+  },
+  {
+    note: text(512),
+    startedAt: instant,
+    finishedAt: instant,
+    evidence: listOf(MAX_STEP_EVIDENCE, text(200), 'evidence lines'),
+    files: listOf(MAX_STEP_FILES, text(200), 'files'),
+  },
+);
 const steps: Rule = (value) => {
   if (!Array.isArray(value) || value.length < 1 || value.length > MAX_WORK_STEPS)
     return `a list of 1 to ${MAX_WORK_STEPS} steps`;
@@ -179,6 +246,27 @@ const milliseconds = integer(0, Number.MAX_SAFE_INTEGER);
 const count = integer(0, 100_000_000);
 const choiceKey = matching(KEY, 'a choice key');
 
+const proofDetail: Record<string, Rule> = {
+  headSha: matching(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, 'a full commit id'),
+  checks: listOf(
+    MAX_PROOF_CHECKS,
+    record({ name: text(120), status: oneOf(...PROOF_CHECK_STATUSES) }, { detail: text(200) }),
+    'checks',
+  ),
+  breakPaths: record({ caught: integer(0, 10_000), total: integer(1, 10_000) }),
+  reviewVerdict: oneOf(...REVIEW_VERDICTS),
+};
+const askRecord = record(
+  {
+    id: matching(/^q[1-9]\d{0,15}$/, 'q and a revision, like q7'),
+    status: oneOf('open', 'resolved'),
+    prompt: text(512),
+    options: choices,
+    at: instant,
+  },
+  { chosen: choiceKey },
+);
+
 const REQUIRED: Record<string, Rule> = {
   v: oneOf(1),
   id: workId,
@@ -207,11 +295,37 @@ const OPTIONAL: Record<string, Rule> = {
     basis: oneOf('metered', 'estimate'),
   }),
   ask: record({ text: text(512), choices }, { reply: choiceKey }),
+  asks: listOf(MAX_WORK_ASKS, askRecord, 'questions'),
   last: record({ q: sequence }, { accepted: choiceKey }),
-  proof: record({ format: name, digest: matching(/^sha256:[0-9a-f]{64}$/, 'sha256:<64 hex>') }),
+  proof: record(
+    { format: name, digest: matching(/^sha256:[0-9a-f]{64}$/, 'sha256:<64 hex>') },
+    proofDetail,
+  ),
   ext: extensions,
 };
 const FIELD_ORDER = [...Object.keys(REQUIRED), ...Object.keys(OPTIONAL)];
+
+/** The revision that asked the open question: a pending reply is one commit after it. */
+export function questionRevision({
+  ask,
+  seq,
+}: Pick<WorkSnapshot, 'ask' | 'seq'>): number | undefined {
+  if (!ask) return undefined;
+  return ask.reply === undefined ? seq : seq - 1;
+}
+
+/** The logged open question and `ask` are the same one. An older writer opens `ask` alone. */
+function openAskIssues({ ask, asks = [], seq }: WorkSnapshot): string[] {
+  const [open, ...others] = asks.filter(({ status }) => status === 'open');
+  if (!open) return [];
+  if (others.length) return ['asks can have one open entry'];
+  if (!ask) return ['an open entry in asks requires ask'];
+  return open.id === `q${questionRevision({ ask, seq })}` &&
+    open.prompt === ask.text &&
+    isDeepStrictEqual(open.options, ask.choices)
+    ? []
+    : ['the open entry in asks must be the question in ask'];
+}
 
 function relationIssues(value: WorkSnapshot): string[] {
   const issues: string[] = [];
@@ -221,6 +335,12 @@ function relationIssues(value: WorkSnapshot): string[] {
     issues.push('ask.reply must be one of its choices');
   if (value.steps && !isDeepStrictEqual(value.plan, planOfSteps(value.steps)))
     issues.push('plan must be what steps add up to');
+  const { breakPaths } = value.proof ?? {};
+  if (breakPaths && breakPaths.caught > breakPaths.total)
+    issues.push('proof.breakPaths cannot catch more than its total');
+  if (value.asks?.some(({ chosen, options }) => chosen && !Object.hasOwn(options, chosen)))
+    issues.push('asks.chosen must be one of its options');
+  issues.push(...openAskIssues(value));
   return issues;
 }
 
@@ -252,14 +372,21 @@ export function parseWorkSnapshot(bytes: Uint8Array): WorkSnapshot {
   return value;
 }
 
-/** The exact bytes to publish. They are read back, so nothing invalid can leave a writer. */
-export function serializeWorkSnapshot(snapshot: WorkSnapshot): Buffer {
+function snapshotBytes(snapshot: WorkSnapshot): Buffer {
   const ordered = Object.fromEntries(
     Object.entries(snapshot)
       .filter(([, value]) => value !== undefined)
       .sort(([a], [b]) => FIELD_ORDER.indexOf(a) - FIELD_ORDER.indexOf(b)),
   );
-  const bytes = Buffer.from(`${JSON.stringify(ordered)}\n`, 'utf8');
+  return Buffer.from(`${JSON.stringify(ordered)}\n`, 'utf8');
+}
+
+export const fitsSnapshot = (snapshot: WorkSnapshot): boolean =>
+  snapshotBytes(snapshot).byteLength <= MAX_SNAPSHOT_BYTES;
+
+/** The exact bytes to publish. They are read back, so nothing invalid can leave a writer. */
+export function serializeWorkSnapshot(snapshot: WorkSnapshot): Buffer {
+  const bytes = snapshotBytes(snapshot);
   if (bytes.byteLength > MAX_SNAPSHOT_BYTES)
     throw invalid(`The snapshot is ${bytes.byteLength} bytes; the limit is ${MAX_SNAPSHOT_BYTES}`);
   parseWorkSnapshot(bytes);

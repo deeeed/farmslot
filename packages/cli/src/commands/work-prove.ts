@@ -8,9 +8,13 @@ import {
   type WorkWaitCondition,
 } from '@farmslot/agent-runtime/observable-work';
 
+import { callerEnv } from '../caller-env.js';
+
 import {
   collect,
+  detailFlags,
   expectedSeq,
+  proofReportFlags,
   requireId,
   rootFlags,
   type RootOptions,
@@ -19,24 +23,32 @@ import {
   store,
   written,
 } from './work-common.js';
-import { usage, wholeNumber } from './work-input.js';
+import { type DetailOptions, proofReport, usage, wholeNumber } from './work-input.js';
 import { runWorkCommand, type WorkCallContext, workCommand } from './work-output.js';
+import { detailFromFlags } from './work-steps.js';
 
 // `prove` runs a command and keeps what it did as the unit's proof; `wait` blocks until a unit
 // changes the way its owner is waiting for.
 
 const RECORDER = 'farmslot work prove';
 
-interface ProveOptions extends SeqOptions {
+interface ProveOptions extends SeqOptions, DetailOptions {
   attach?: string[];
+  step?: string;
+  check?: string;
+  breakPaths?: string;
+  reviewVerdict?: string;
 }
 
 function registerProve(work: Command): void {
-  seqFlags(work.command('prove [id] [command...]'))
+  proofReportFlags(detailFlags(seqFlags(work.command('prove [id] [command...]'))))
     .description(
       'Run a command after --, keep its exit code, output and --attach files as evidence, and set the proof',
     )
     .option('--attach <path>', 'A file the command wrote, kept as evidence (repeatable)', collect)
+    .option('--check <name>', 'Name this run as one check of the proof, like unit tests')
+    .option('--step <n>', 'The named step it backs up (default: the one in progress)')
+    .option('--note <text>', 'One status line people read')
     .action(
       async (
         id: string | undefined,
@@ -58,6 +70,10 @@ function registerProve(work: Command): void {
               cwd: process.cwd(),
               attach: options.attach,
               recorder: RECORDER,
+              env: callerEnv(),
+              check: options.check,
+              report: proofReport(options),
+              detail: detailFromFlags(options, options.step),
               // Output goes to stderr as it arrives, so stdout stays one report.
               onOutput: (chunk) => process.stderr.write(chunk),
             },

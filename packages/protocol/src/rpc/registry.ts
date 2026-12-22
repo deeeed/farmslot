@@ -184,6 +184,7 @@ export const Methods = {
   NATIVE_SESSION_WORKSPACE_RESOLVE: 'native.session.workspace.resolve',
   NATIVE_SESSION_TURN_DIFF: 'native.session.turn.diff',
   NATIVE_SESSION_SUBAGENT_READ: 'native.session.subagent.read',
+  NATIVE_SESSION_WORK_READ: 'native.session.work.read',
   WORKER_SESSION_HISTORY_GET: 'worker.session.history.get', // read-only transcript projection
   WORKER_SESSION_HISTORY_SUBSCRIBE: 'worker.session.history.subscribe',
   WORKER_SESSION_HISTORY_UNSUBSCRIBE: 'worker.session.history.unsubscribe',
@@ -331,7 +332,6 @@ export const Methods = {
   DEVICE_TOOLS_HOST: 'device.tools.host',
   SLOT_ACTION_LIST: 'slot.action.list',
   SLOT_ACTION_RUN: 'slot.action.run',
-
   // Machine-scoped run parking & runtime capability leases
   MACHINE_PAUSE_PREVIEW: 'machine.pause.preview',
   MACHINE_PAUSE_EXECUTE: 'machine.pause.execute',

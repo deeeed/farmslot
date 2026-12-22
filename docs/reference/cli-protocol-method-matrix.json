@@ -31,10 +31,7 @@
       "surface": "rpc-only",
       "note": "Owner-scoped assessment monitoring and evaluation; use farmslot rpc assessment.report."
     },
-    "assessment.status": {
-      "surface": "rpc-only",
-      "note": "Interim provider status inspection; use `farmslot rpc assessment.status`."
-    },
+    "assessment.status": { "surface": "rpc-only", "note": "Interim provider status inspection." },
     "assessment.suggestion.analyze": {
       "surface": "rpc-only",
       "note": "Confirmed opt-in assessment of the previewed packet; use farmslot rpc assessment.suggestion.analyze."
@@ -757,6 +754,7 @@
       "note": "Change an idle standalone session tool policy through farmslot rpc native.session.setApprovalMode."
     },
     "native.session.subagent.read": { "surface": "rpc-only", "note": "Subagent activity page." },
+    "native.session.work.read": { "surface": "rpc-only", "note": "Work Inspector detail." },
     "native.session.subscribe": {
       "surface": "typed-command",
       "command": "farmslot chat wait <target>",

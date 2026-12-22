@@ -10,6 +10,7 @@ import { setImmediate } from 'node:timers/promises';
 import {
   NATIVE_SESSION_OBSERVABLE_WORK_CAPS,
   type NativeSessionObservableWork,
+  type NativeSessionWorkFreshness,
   normalizeNativeSessionObservableWork,
 } from '@farmslot/protocol';
 
@@ -20,11 +21,13 @@ import {
   findWorkUnit,
   isTerminalWorkState,
   ObservableWorkError,
+  type ProofReport,
   type ProofTarget,
   repoNameOfRemote,
   unitEvidenceStore,
   verifyWorkProof,
   WORK_ID,
+  type WorkProof,
   type WorkSnapshot,
   worktreeWorkRoot,
   type WorkWatermark,
@@ -46,7 +49,12 @@ const limited = limiter(4);
 const statsLimited = limiter(32);
 
 /** Raw stdout, or undefined when Git refuses: not a worktree, no commit, no origin, timed out. */
-function git(cwd: string, args: string[]): Promise<Buffer | undefined> {
+export function git(
+  cwd: string,
+  args: string[],
+  timeout = GIT_TIMEOUT_MS,
+  extraEnv: Readonly<Record<string, string>> = {},
+): Promise<Buffer | undefined> {
   // An inherited GIT_DIR or GIT_WORK_TREE would name another checkout.
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')),
@@ -57,9 +65,16 @@ function git(cwd: string, args: string[]): Promise<Buffer | undefined> {
       ['-C', cwd, ...args],
       {
         encoding: 'buffer',
-        timeout: GIT_TIMEOUT_MS,
+        timeout,
         killSignal: 'SIGKILL',
-        env: { ...env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' },
+        env: {
+          ...env,
+          GIT_OPTIONAL_LOCKS: '0',
+          GIT_TERMINAL_PROMPT: '0',
+          // A partial clone would download what it lacks, and store it, because someone looked.
+          GIT_NO_LAZY_FETCH: '1',
+          ...extraEnv,
+        },
       },
       (error, stdout) => resolve(error ? undefined : stdout),
     );
@@ -157,6 +172,16 @@ const redactor = new NativeStderrCapture(
   Object.fromEntries(Object.entries(process.env).filter(([, value]) => (value?.length ?? 0) >= 8)),
 );
 
+/** Many lines for reading, without a credential or the home path. */
+export function displayBlock(value: string): string {
+  const home = homedir();
+  const redacted = redactor.redact(value);
+  return (home.length > 1 ? redacted.replaceAll(home, '~') : redacted).replace(
+    /[^\P{Cc}\n\t]/gu,
+    '',
+  );
+}
+
 /** One display line: no credential, no home path, at most `max` characters. */
 export function displayText(value: string, max: number): string {
   const home = homedir();
@@ -169,14 +194,16 @@ export function displayText(value: string, max: number): string {
 }
 
 function summarize(
-  { id, title, state, at, plan, steps, ask }: WorkSnapshot,
-  verifiedPass: boolean,
+  { id, title, state, seq, at, plan, steps, ask, proof }: WorkSnapshot,
+  check: ProofCheck | undefined,
 ): NativeSessionObservableWork | undefined {
   const caps = NATIVE_SESSION_OBSERVABLE_WORK_CAPS;
   const open = ask && ask.reply === undefined ? displayText(ask.text, caps.ask) : '';
-  const named = steps?.map((step, index) => ({
-    ...step,
-    title: displayText(step.title, caps.stepTitle) || `Step ${index + 1}`,
+  const freshness = check?.freshness ?? 'unverified';
+  const named = steps?.map(({ id: stepId, title: stepTitle, status }, index) => ({
+    id: stepId,
+    status,
+    title: displayText(stepTitle, caps.stepTitle) || `Step ${index + 1}`,
   }));
   const current = named
     ? named.find(({ status }) => status === 'in_progress')?.title
@@ -189,17 +216,46 @@ function summarize(
     ...(current ? { currentStep: current } : {}),
     ...(named ? { steps: named } : {}),
     ...(open ? { ask: { text: open } } : {}),
-    verifiedPass,
+    verifiedPass: freshness === 'verified',
+    ...(proof ? { freshness } : {}),
+    ...(proof && check?.revision ? { headSha: check.revision.slice(0, 12) } : {}),
     updatedAt: at,
+    seq,
   });
 }
 
 /** One finished check, and what it was made against. */
 interface ProofCheck {
-  digest: string;
+  key: string;
   target?: string;
   evidence: string;
-  verifiedPass: boolean;
+  report: ProofReport;
+  freshness: NativeSessionWorkFreshness;
+  /** The worktree's HEAD at the check. */
+  revision?: string;
+}
+
+/** The same digest under another format, or for another commit, is another proof. */
+const proofKey = ({ format, digest, headSha }: WorkProof) =>
+  JSON.stringify([format, digest, headSha]);
+
+/** A pass counts only for the commit HEAD is on; a proof of another commit is stale. */
+function freshnessOf(
+  { headSha }: WorkProof,
+  { verifiedPass, targetMatch }: ProofReport,
+  target: ProofTarget | undefined,
+): NativeSessionWorkFreshness {
+  if (!target) return 'unverified';
+  const moved = headSha === undefined ? targetMatch === 'mismatch' : headSha !== target.revision;
+  if (moved) return 'stale';
+  return verifiedPass ? 'verified' : 'unverified';
+}
+
+/** The unit a session shows, with what was checked of its proof. */
+export interface ShownUnit {
+  snapshot: WorkSnapshot;
+  summary: NativeSessionObservableWork;
+  report?: ProofReport;
 }
 
 /**
@@ -232,7 +288,10 @@ export class WorktreeUnits {
   /** Changes exactly when what a session can show does. */
   signature(): string {
     return JSON.stringify(
-      this.candidates().map(({ id, seq, proof }) => [id, seq, this.verified(id, proof)]),
+      this.candidates().map(({ id, seq, proof }) => {
+        const check = this.checked(id, proof);
+        return [id, seq, check?.freshness, check?.revision];
+      }),
     );
   }
 
@@ -327,27 +386,29 @@ export class WorktreeUnits {
     const current = JSON.stringify(target);
     for (const { id, proof } of proven) {
       const last = this.proofs.get(id);
-      const same = last?.digest === proof.digest && last.target === current;
+      const key = proofKey(proof);
+      const same = last?.key === key && last.target === current;
       if (same && !changed.evidence) continue;
       const store = unitEvidenceStore(this.identity.root, id);
       const evidence = JSON.stringify(await evidenceState(store, proof.digest));
       if (same && last.evidence === evidence) continue;
       const registry = new Map([[COMMAND_CAPTURE_FORMAT, commandCaptureResolver({ store })]]);
-      const verifiedPass =
-        target !== undefined && verifyWorkProof(proof, registry, target).verifiedPass;
-      this.proofs.set(id, { digest: proof.digest, target: current, evidence, verifiedPass });
+      const report = verifyWorkProof(proof, registry, target);
+      this.proofs.set(id, {
+        key,
+        target: current,
+        evidence,
+        report,
+        freshness: freshnessOf(proof, report, target),
+        ...(target ? { revision: target.revision } : {}),
+      });
     }
   }
 
   /** Only of the very proof that was checked: a replaced one is unverified until its own check. */
-  private verified(id: string, proof: WorkSnapshot['proof']): boolean {
+  private checked(id: string, proof: WorkSnapshot['proof']): ProofCheck | undefined {
     const check = this.proofs.get(id);
-    return (
-      check !== undefined &&
-      proof?.format === COMMAND_CAPTURE_FORMAT &&
-      check.digest === proof.digest &&
-      check.verifiedPass
-    );
+    return proof && check?.key === proofKey(proof) ? check : undefined;
   }
 
   private accepted(): WorkSnapshot[] {
@@ -366,7 +427,8 @@ export class WorktreeUnits {
 
   private proven() {
     return this.candidates().flatMap(({ id, proof }) =>
-      proof?.format === COMMAND_CAPTURE_FORMAT ? [{ id, proof }] : [],
+      // Another format is never verified here, but the commit it names still tells a stale one.
+      proof && (proof.format === COMMAND_CAPTURE_FORMAT || proof.headSha) ? [{ id, proof }] : [],
     );
   }
 
@@ -374,8 +436,15 @@ export class WorktreeUnits {
    * The current unit, unless it was last touched before `since`: an earlier session's leftovers in
    * the same worktree are not this session's work.
    */
+  shown(since = 0): ShownUnit | undefined {
+    const snapshot = this.candidates().find(({ at }) => at >= since);
+    if (!snapshot) return undefined;
+    const check = this.checked(snapshot.id, snapshot.proof);
+    const summary = summarize(snapshot, check);
+    return summary && { snapshot, summary, ...(check ? { report: check.report } : {}) };
+  }
+
   summary(since = 0): NativeSessionObservableWork | undefined {
-    const unit = this.candidates().find(({ at }) => at >= since);
-    return unit && summarize(unit, this.verified(unit.id, unit.proof));
+    return this.shown(since)?.summary;
   }
 }

@@ -358,6 +358,21 @@ function storedRunResult(store: string, hex: string): unknown {
   }
 }
 
+/** The captured run behind a digest, or undefined when its manifest does not check out. */
+export function readCommandCapture(
+  store: string,
+  digest: string,
+): CommandCaptureManifest | undefined {
+  return loadManifest(store, digest.slice('sha256:'.length)).manifest;
+}
+
+/** One captured file whose bytes match their digest, or undefined. */
+export function readCapturedBlob(store: string, ref: CapturedBlob): Buffer | undefined {
+  const directory = path.join(store, 'blobs', 'sha256');
+  const bytes = readStored(directory, ref.sha256, ref.bytes, `blob ${ref.sha256}`);
+  return typeof bytes !== 'string' && sha256(bytes) === ref.sha256 ? bytes : undefined;
+}
+
 export interface CommandProofResolverOptions {
   /** Holds `bundles/<hex>/` and `blobs/sha256/<hex>`. */
   store: string;

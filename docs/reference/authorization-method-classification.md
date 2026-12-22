@@ -7,7 +7,7 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | --------------------------------------- | -------------------- | ---------------------------------------------------------------------------------- |
 | `acceptance.evidence.analyze`           | admin                |                                                                                    |
 | `acceptance.evidence.get`               | admin                |                                                                                    |
-| `analytics.backfill`                    | admin                | writes analytics records and updates runs                                          |
+| `analytics.backfill`                    | admin                | writes analytics and updates runs                                                  |
 | `analytics.query`                       | admin                | lists and reads analytics by pathname                                              |
 | `assessment.evaluate`                   | admin                |                                                                                    |
 | `assessment.feedback`                   | admin                |                                                                                    |
@@ -214,6 +214,7 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `native.session.watch.cancel`           | native-owner         |                                                                                    |
 | `native.session.watch.create`           | native-owner         |                                                                                    |
 | `native.session.watch.list`             | native-owner         |                                                                                    |
+| `native.session.work.read`              | native-owner         |                                                                                    |
 | `native.session.workspace.changes`      | native-owner         |                                                                                    |
 | `native.session.workspace.diff`         | native-owner         |                                                                                    |
 | `native.session.workspace.list`         | native-owner         |                                                                                    |

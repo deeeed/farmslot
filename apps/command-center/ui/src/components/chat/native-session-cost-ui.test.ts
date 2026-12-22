@@ -10,6 +10,8 @@ import {
 } from '@farmslot/protocol';
 import { buildContextFillMetrics } from '@farmslot/protocol/client-cache';
 
+import '../../testing/page-globals.js';
+
 import { litText } from '../../testing/lit-text.js';
 
 import { renderSessionCostDetail, renderSessionCostPill } from './native-session-cost-ui.js';

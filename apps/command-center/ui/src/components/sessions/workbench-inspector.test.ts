@@ -3,6 +3,8 @@ import { mock, test } from 'node:test';
 
 import type { WorkbenchRecord } from '@farmslot/protocol';
 
+import '../../testing/page-globals.js';
+
 import { litText } from '../../testing/lit-text.js';
 
 import { renderWorkbenchRail } from './workbench-rail.js';

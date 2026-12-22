@@ -1,0 +1,2 @@
+- Add `native.session.work.read`, the shared Work Inspector view model and the `workPanel` view parameter.
+- Observable Work summaries say whether their proof is verified or stale, and for which commit.

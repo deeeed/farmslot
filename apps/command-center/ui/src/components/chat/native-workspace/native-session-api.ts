@@ -18,6 +18,7 @@ export type NativeSessionCommand =
   | typeof Methods.NATIVE_SESSION_STEER_ALL_QUEUED
   | typeof Methods.NATIVE_SESSION_TURN_DIFF
   | typeof Methods.NATIVE_SESSION_SUBAGENT_READ
+  | typeof Methods.NATIVE_SESSION_WORK_READ
   | typeof Methods.NATIVE_SESSION_WORKSPACE_RESOLVE
   | typeof Methods.NATIVE_SESSION_CLOSE
   | typeof Methods.NATIVE_SESSION_OUTLINE_GET

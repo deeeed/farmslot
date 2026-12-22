@@ -1,4 +1,4 @@
-import React, { useEffect, useReducer, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text } from 'react-native';
 
 import type { NativeSessionInfo } from '@farmslot/protocol';
@@ -207,7 +207,32 @@ function RolloverSheet(props: RolloverSheetProps) {
   );
 }
 
+export interface RolloverPanel {
+  open: boolean;
+  setOpen: (open: boolean) => void;
+  /** Opens it. Absent where the session cannot be rolled over from. */
+  show?: () => void;
+}
+
+/** Whether the roll over sheet is open, for every control that opens it. Another session starts shut. */
+export function useRolloverPanel(
+  session: NativeSessionInfo | undefined,
+  onRolledOver: NativeSessionRolloverProps['onRolledOver'],
+): RolloverPanel {
+  const key = session ? `${session.executionNodeId}:${session.id}` : '';
+  const [openFor, setOpenFor] = useState('');
+  const setOpen = useCallback((open: boolean) => setOpenFor(open ? key : ''), [key]);
+  const show = useCallback(() => setOpen(true), [setOpen]);
+  const offered = Boolean(onRolledOver && session && canRollOverNativeSession(session));
+  return {
+    open: Boolean(key) && openFor === key,
+    setOpen,
+    ...(offered ? { show } : {}),
+  };
+}
+
 export interface NativeSessionRolloverProps extends NativeSessionHealthBannerProps {
+  panel: RolloverPanel;
   /** A stopped session shows its resume footer instead of the banner. */
   bannerHidden: boolean;
   /** The caller's sessions, to list the child lanes left open. */
@@ -221,21 +246,16 @@ export interface NativeSessionRolloverProps extends NativeSessionHealthBannerPro
 function SessionRollover({
   session,
   sessions,
+  panel: { open, setOpen, show },
   bannerHidden,
   ready,
   onRolledOver,
   ...banner
 }: NativeSessionRolloverProps & { session: NativeSessionInfo }): React.JSX.Element {
-  const [open, setOpen] = useState(false);
-  const offered = Boolean(onRolledOver) && canRollOverNativeSession(session);
   return (
     <>
       {bannerHidden ? null : (
-        <NativeSessionHealthBanner
-          {...banner}
-          session={session}
-          onRollOver={offered ? () => setOpen(true) : undefined}
-        />
+        <NativeSessionHealthBanner {...banner} session={session} onRollOver={show} />
       )}
       {/* Outside the banner: closing the old session hides that before the rollover is done. */}
       {onRolledOver ? (

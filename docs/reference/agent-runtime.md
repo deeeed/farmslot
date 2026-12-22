@@ -444,6 +444,12 @@ between them; a pinned worker reads the event within its lease. A session keeps 
 restart (a failed deletion is an `error` event; closing again retries); a diff whose
 checkpoints are no longer under the session's refs is refused as no longer retained.
 
+`native.session.work.read` returns everything about the Observable Work unit a session shows: step
+notes, times, files and evidence, the question log, the proof with its captured run, and the
+worktree's branch, commits ahead, diff size, changed files and HEAD signature. The node that owns
+the worktree reads it on demand and writes nothing. Pass a digest from the answer as `artifact` to
+preview that piece of evidence.
+
 `native.session.subagent.read` returns one bounded page of a subagent the session reported,
 found in the session's own journal by its `id`, `<generation>:<id>` or `childSessionId`. An
 Antigravity child's `transcript.jsonl` is read only inside the default transcript root and

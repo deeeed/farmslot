@@ -32,6 +32,7 @@ import {
 } from '../native-session-header.js';
 import { sessionNodeDrift } from '../native-session-node-drift.js';
 import { renderSessionInstructionsDisclosure } from '../native-session-origin-ui.js';
+import { sessionRolloverAction } from '../native-session-rollover.js';
 import { headerSessionSwitcher } from '../native-session-switcher.js';
 import { nativeWorkerViewPin } from '../native-worker-target.js';
 import { workspaceRefreshToken } from '../native-workspace/workspace-cache.js';
@@ -337,7 +338,7 @@ function buildHeaderNodeContext(
   return {
     cwdHomeDirectory: node?.homeDirectory,
     nodeDrift: sessionNodeDrift(session, nodes),
-    observableWork: currentObservableWork(host, session),
+    ...currentObservableWork(host, session),
     cwdCopied: host.cwdCopied,
     onCopyCwd: session?.cwd ? () => void copySessionCwd(host) : undefined,
   };
@@ -345,13 +346,18 @@ function buildHeaderNodeContext(
 
 /** The unit moves in the live list; an opened history page keeps the one it was read with. */
 function currentObservableWork(
-  { sessions }: Pick<NativeSessionViewState, 'sessions'>,
+  host: NativeSessionViewState,
   session: NativeSessionInfo | undefined,
 ) {
-  const listed = sessions.find(
+  const listed = host.sessions.find(
     (row) => row.id === session?.id && row.executionNodeId === session.executionNodeId,
   );
-  return (listed ?? session)?.observableWork;
+  const row = listed ?? session;
+  if (!row?.observableWork) return {};
+  return {
+    observableWork: row.observableWork,
+    workInspector: { session: row, rollOver: sessionRolloverAction(host, row) },
+  };
 }
 
 export function buildHeaderContext(

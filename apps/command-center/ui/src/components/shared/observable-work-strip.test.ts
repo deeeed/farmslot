@@ -5,11 +5,12 @@ import { nothing } from 'lit';
 
 import type { NativeSessionInfo, NativeSessionObservableWork } from '@farmslot/protocol';
 
+import '../../testing/page-globals.js';
+
 import { litBinding, litText } from '../../testing/lit-text.js';
 import { renderNativeSessionHeader } from '../chat/native-session-header.js';
 import { renderNativeSessionSwitcher } from '../chat/native-session-switcher.js';
 
-import { ObservableWorkChecklist } from './observable-work-checklist.js';
 import { ObservableWorkStrip, renderObservableWork } from './observable-work-strip.js';
 
 const work: NativeSessionObservableWork = {
@@ -60,7 +61,9 @@ test('the strip shows counts, the current step, the state and a bar of the same 
   assert.match(text, /Write tests/);
   assert.match(text, /Running/);
   assert.match(text, /role="?progressbar/);
-  assert.match(text, /width:43%/);
+  assert.equal(text.match(/data-status="?done/g)?.length, 3);
+  assert.equal(text.match(/data-status="?in_progress/g)?.length, 1);
+  assert.equal(text.match(/data-status="?pending/g)?.length, 3);
   assert.doesNotMatch(text, /Needs decision|Verified/);
   // Without a plan there is no share to draw.
   assert.doesNotMatch(
@@ -84,27 +87,6 @@ test('a chat without a unit renders nothing at all', () => {
   assert.equal(new ObservableWorkStrip().render(), nothing);
 });
 
-test('the open chat lists each named step with its status, and only strips a unit without them', () => {
-  const checklist = new ObservableWorkChecklist();
-  checklist.work = work;
-  assert.match(litText(checklist.render()), /observable-work-strip/);
-  assert.doesNotMatch(litText(checklist.render()), /work-steps/);
-  checklist.work = {
-    ...work,
-    total: 3,
-    done: 1,
-    steps: [
-      { id: 'a', title: 'Plan', status: 'done' },
-      { id: 'b', title: 'Write tests', status: 'in_progress' },
-      { id: 'c', title: 'Ship', status: 'pending' },
-    ],
-  };
-  const text = litText(checklist.render()).replace(/\s+/g, ' ');
-  assert.match(text, /work-steps-toggle/);
-  assert.match(text, /✓.*Plan.*Done.*●.*Write tests.*In progress.*○.*Ship.*Pending/);
-  assert.equal(new ObservableWorkChecklist().render(), nothing);
-});
-
 const headerContext = {
   selectedId: session.id,
   selectedNodeId: 'node-a',
@@ -124,9 +106,9 @@ const headerContext = {
 
 test('the session header has the strip only for a unit, and never for a run worker', () => {
   const shown = renderNativeSessionHeader({ ...headerContext, observableWork: work });
-  assert.match(litText(shown), /observable-work-checklist/);
+  assert.match(litText(shown), /native-work-bar/);
   assert.equal(litBinding(shown, '.work='), work);
-  assert.doesNotMatch(litText(renderNativeSessionHeader(headerContext)), /observable-work/);
+  assert.doesNotMatch(litText(renderNativeSessionHeader(headerContext)), /native-work-bar/);
   const worker = {
     runId: 'run',
     contextId: 'context',
@@ -142,7 +124,7 @@ test('the session header has the strip only for a unit, and never for a run work
   };
   assert.doesNotMatch(
     litText(renderNativeSessionHeader({ ...headerContext, observableWork: work, worker })),
-    /observable-work/,
+    /native-work-bar/,
   );
 });
 

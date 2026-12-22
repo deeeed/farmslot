@@ -27,7 +27,7 @@ import { nativeParamString as string, NativeSessionMethodError } from './method-
 import { NATIVE_PROFILE_METHODS, routeNativeProfile } from './profile-service.js';
 import { attachSessionTask, readSessionTask } from './session-task.js';
 import { sessionWork } from './session-work.js';
-import { nativeSubagentRead } from './subagent-read.js';
+import { NATIVE_DETAIL_READS, workScope } from './session-work-read.js';
 import { NATIVE_SESSION_LIST_WAITS } from './supervision.js';
 import { nativeWorkspaceMethod } from './workspace-method.js';
 
@@ -271,9 +271,9 @@ export async function routeNativeSession(
       });
     if (QUEUED_OR_LIFECYCLE_METHODS.has(method))
       return await routeQueuedOrLifecycleMethod(client, principal, method, p, requester);
+    const readDetail = NATIVE_DETAIL_READS.get(method);
+    if (readDetail) return await readDetail(client, principal, p);
     switch (method) {
-      case Methods.NATIVE_SESSION_SUBAGENT_READ:
-        return await nativeSubagentRead(client, principal, p);
       case Methods.NATIVE_SESSION_WORKSPACE_LIST:
       case Methods.NATIVE_SESSION_WORKSPACE_READ:
       case Methods.NATIVE_SESSION_WORKSPACE_CHANGES:
@@ -461,9 +461,6 @@ export async function routeNativeSession(
 }
 
 /** Whose lists follow a worktree's units; one process can serve several owners and hosts. */
-const workScope = (client: NativeSessionClient, principal: string) =>
-  JSON.stringify([client.root, principal]);
-
 async function listRows(client: NativeSessionClient, principal: string) {
   const rows = await withCwdGit((await client.list(principal)).map(nativeSessionSummary));
   return sessionWork.list(rows, workScope(client, principal));

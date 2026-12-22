@@ -122,7 +122,7 @@ describe('observable work L0 snapshot', () => {
       ],
       [{ plan: plan(1), steps: [{ ...first, title: 'x'.repeat(121) }] }, /step 1 is .*title/],
       [{ plan: plan(1), steps: [{ ...first, id: 'S 1' }] }, /step 1 is .*id/],
-      [{ plan: plan(1), steps: [{ ...first, note: 'x' }] }, /unknown field "note"/],
+      [{ plan: plan(1), steps: [{ ...first, owner: 'x' }] }, /unknown field "owner"/],
       [{ steps: steps(1) }, /plan must be what steps add up to/],
       [{ plan: plan(3), steps: steps(2) }, /plan must be what steps add up to/],
       [{ plan: { ...plan(1), current: 'Other' }, steps: steps(1) }, /plan must be what steps/],

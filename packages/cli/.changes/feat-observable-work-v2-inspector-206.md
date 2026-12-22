@@ -1,0 +1,2 @@
+- `farmslot work step`, `put` and `resolve` accept `--note`, `--evidence` and `--file`; `farmslot work prove` also accepts `--check`, `--break-paths` and `--review-verdict`.
+- `farmslot work prove` no longer passes the CLI's own `TSX_TSCONFIG_PATH` to the command it runs.

@@ -18,7 +18,9 @@ import {
 
 import {
   collect,
+  detailFlags,
   expectedSeq,
+  proofReportFlags,
   requireId,
   rootFlags,
   type RootOptions,
@@ -28,7 +30,13 @@ import {
   writeFlags,
   written,
 } from './work-common.js';
-import { fieldsFromFlags, readStdinFields, usage, type WorkFieldOptions } from './work-input.js';
+import {
+  type DetailOptions,
+  fieldsFromFlags,
+  readStdinFields,
+  usage,
+  type WorkFieldOptions,
+} from './work-input.js';
 import {
   describeUnit,
   runWorkCommand,
@@ -38,10 +46,12 @@ import {
 import { registerProveAndWait } from './work-prove.js';
 import {
   assertStepCount,
+  detailFromFlags,
   newSteps,
   refusePlanFlags,
   type StepOptions,
   stepsAfter,
+  withDetail,
 } from './work-steps.js';
 import { registerChecks } from './work-verify.js';
 
@@ -55,7 +65,7 @@ function planFlags(command: Command): Command {
     .option('--note <text>', 'One status line people read');
 }
 function fieldFlags(command: Command): Command {
-  return planFlags(command)
+  return proofReportFlags(planFlags(command))
     .option('--stdin', 'Read a JSON object of fields from standard input; flags win')
     .option('--title <text>', 'What a person calls the work')
     .option('--state <state>', WORK_STATES.join(' | '))
@@ -141,13 +151,13 @@ function registerOwnerVerbs(work: Command): void {
         });
       },
     );
-  fieldFlags(seqFlags(work.command('put [id]')))
+  detailFlags(fieldFlags(seqFlags(work.command('put [id]'))))
     .description('Change named fields of your unit and keep the rest; also opens a question')
     .option('--clear <field>', 'Remove an optional field', collect)
     .action(async (id: string | undefined, options: WorkFieldOptions & SeqOptions, cmd: Command) =>
       edit(id, options, cmd, true),
     );
-  planFlags(seqFlags(work.command('step [id]')))
+  detailFlags(planFlags(seqFlags(work.command('step [id]'))))
     .description('Report plan progress; also moves progressAt')
     .option('--step <n>', 'A named step, counted from 1; the plan follows from it')
     .option('--status <status>', WORK_STEP_STATUSES.join(' | '))
@@ -163,7 +173,7 @@ function registerOwnerVerbs(work: Command): void {
 
 async function edit(
   id: string | undefined,
-  options: WorkFieldOptions & SeqOptions & StepOptions,
+  options: WorkFieldOptions & SeqOptions & StepOptions & DetailOptions,
   cmd: Command,
   stdin: boolean,
 ): Promise<void> {
@@ -173,13 +183,17 @@ async function edit(
     const unit = requireId(id);
     const seq = expectedSeq(options, target, unit);
     const { root: _root, lockTimeout: _timeout, ifSeq: _seq, ...given } = options;
-    const { step, status, next, ...fields } = given;
-    const named = [step, status, next].some((value) => value !== undefined);
+    const { step, status, next, evidence, file, ...fields } = given;
+    const detail = detailFromFlags({ note: fields.note, evidence, file }, step);
+    const attached = Boolean(evidence ?? file);
+    // `--step 2 --note x` adds to a step; without anything to add it must move it.
+    const adds = attached || (step !== undefined && fields.note !== undefined);
+    const named = [adds ? undefined : step, status, next].some((value) => value !== undefined);
     const planned = [fields.done, fields.total, fields.current].some(
       (value) => value !== undefined,
     );
     if (named) refusePlanFlags(fields);
-    if (!stdin && !planned && !named) {
+    if (!stdin && !planned && !named && !adds) {
       const { plan, steps } = readWorkUnit(target.root, unit).snapshot;
       if (steps)
         throw usage('step needs --step and --status', { '--step': '<n>', '--status': '<status>' });
@@ -188,19 +202,26 @@ async function edit(
         ...(plan ? {} : { '--total': '<n>' }),
       });
     }
-    const input = stdin ? readStdinFields(fields, { '--note': '"<text>"' }) : {};
+    const input =
+      stdin && (fields.stdin || !attached) ? readStdinFields(fields, { '--note': '"<text>"' }) : {};
     // The plan is completed from the snapshot read under the lock, never from an earlier one.
     const snapshot = putWorkUnit(
       unit,
       seq,
-      (current) => ({
-        ...input,
-        ...fieldsFromFlags(fields, {
-          ...(current.plan ? { plan: { ...current.plan } } : {}),
-          ...input,
-        }),
-        ...(named ? stepsAfter(current, { step, status, next }) : {}),
-      }),
+      (current) =>
+        withDetail(
+          current,
+          {
+            ...input,
+            ...fieldsFromFlags(fields, {
+              ...(current.plan ? { plan: { ...current.plan } } : {}),
+              ...(current.proof ? { proof: { ...current.proof } } : {}),
+              ...input,
+            }),
+            ...(named ? stepsAfter(current, { step, status, next }) : {}),
+          },
+          detail,
+        ),
       target,
     );
     return written(snapshot, context);
@@ -227,14 +248,15 @@ function registerDecisionVerbs(work: Command): void {
         });
       },
     );
-  seqFlags(work.command('resolve [id] [resolution] [state]'))
+  detailFlags(seqFlags(work.command('resolve [id] [resolution] [state]')))
+    .option('--note <text>', 'One status line people read')
     .description('Close your question (accept, reject or withdraw) and name the next state')
     .action(
       async (
         id: string | undefined,
         resolution: string | undefined,
         state: string | undefined,
-        options: SeqOptions,
+        options: SeqOptions & DetailOptions,
         cmd: Command,
       ) => {
         const context: WorkCallContext = { id };
@@ -248,7 +270,10 @@ function registerDecisionVerbs(work: Command): void {
             throw usage(
               `name the next state (${WORK_STATES.join(', ')}); nothing resumes by itself`,
             );
-          return written(resolveWorkUnit(unit, seq, resolution, state, target), context);
+          return written(
+            resolveWorkUnit(unit, seq, resolution, state, target, detailFromFlags(options)),
+            context,
+          );
         });
       },
     );

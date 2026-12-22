@@ -150,6 +150,7 @@ import { nativeSessionStyles } from './native-session-styles.js';
 import { NATIVE_SKILLS_APPLY_EVENT } from './native-skills-picker-model.js';
 import type { NativeSlashCommandSpec } from './native-slash-commands.js';
 import { nativeSubagentsStyles } from './native-subagents-ui.js';
+import { nativeWorkInspectorHostStyles } from './native-work-bar.js';
 
 export type { NativeSessionFixture } from './native-session-view/native-session-view-types.js';
 
@@ -171,6 +172,7 @@ export class NativeSessionView extends NativeSessionViewState {
     manualSlotCloseStyles,
     unifiedLauncherModeTabStyles,
     nativeSessionCockpitHostStyles,
+    nativeWorkInspectorHostStyles,
   ];
 
   /** Re-render when Interface & Toolbar choices hide or reveal header controls. */

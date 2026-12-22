@@ -6,6 +6,8 @@ import { nothing } from 'lit';
 import type { NativeSessionInfo } from '@farmslot/protocol';
 import { evaluateNativeSessionHealth } from '@farmslot/protocol/native-session-models';
 
+import '../../testing/page-globals.js';
+
 import { litBindings, litButtonClick, litText } from '../../testing/lit-text.js';
 
 import { renderHostSessionHealthBanner } from './native-session-health-banner.js';
