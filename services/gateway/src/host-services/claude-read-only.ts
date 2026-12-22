@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { scrubDebriefText } from '@farmslot/handoff';
+import { resolveDebriefScrubOptions, scrubDebriefText } from '@farmslot/handoff';
 import { isRecord } from '@farmslot/protocol';
 
 import { EXEC_TIMEOUT_EXIT_CODE, execFileArgv } from '../core/exec.js';
@@ -44,8 +44,12 @@ export class ClaudeReadOnlyError extends Error {
 }
 
 function safeDiagnostic(text: string): string {
-  const excerpt = text.trim().slice(0, 300);
-  return scrubDebriefText(excerpt, { tokens: { home: homedir() } }) ?? 'diagnostic withheld';
+  // Redacted before it is cut, so a cut cannot hide half of a denied value.
+  const clean = scrubDebriefText(text.trim(), {
+    scrub: resolveDebriefScrubOptions(),
+    tokens: { home: homedir() },
+  });
+  return clean?.slice(0, 300) ?? 'diagnostic withheld';
 }
 
 export interface ClaudeReadOnlyCall {

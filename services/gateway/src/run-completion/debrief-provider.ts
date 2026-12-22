@@ -8,7 +8,6 @@ import type { DebriefModelRoute } from '../runners/debrief-context.js';
 import { getRunnerDefinition, isKnownRunner } from '../runners/registry.js';
 
 import { buildTranscriptDigest } from './transcript-digest.js';
-import { readCapturedTranscript } from './worker-transcript.js';
 
 const USAGE_ROLE = 'task-debrief';
 const API_TIMEOUT_MS = 60_000;
@@ -54,15 +53,13 @@ export async function resolveDebriefProvider(
  * The conversation a provider is sent. The API keeps its short excerpt; the CLI gets the bounded
  * digest of the whole transcript, which marks what it shortens and keeps failed results.
  */
-export async function debriefConversation(
+export function debriefConversation(
   provider: DebriefProvider,
-  run: Run,
-  context: AgentContext,
-  excerpt: readonly string[],
-): Promise<string> {
-  if (provider.kind === 'api' || !context.runnerSessionArchive) return excerpt.join('\n');
-  const archive = context.runnerSessionArchive;
-  return buildTranscriptDigest([await readCapturedTranscript(run.id, context.id, archive)]).text;
+  conversation: { lines: readonly string[]; transcript: string },
+): string {
+  return provider.kind === 'api'
+    ? conversation.lines.join('\n')
+    : buildTranscriptDigest([conversation.transcript]).text;
 }
 
 /** Interactive models fence a JSON reply; the fence is not part of the answer. */

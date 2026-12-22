@@ -392,10 +392,7 @@ async function awaitAnswer(
   const quoted =
     conversation &&
     provider &&
-    scrubDebriefText(
-      await debriefConversation(provider, run, context, conversation.lines),
-      options,
-    );
+    scrubDebriefText(debriefConversation(provider, conversation), options);
   if (!provider || !quoted)
     return settleTaskDebrief(
       request,

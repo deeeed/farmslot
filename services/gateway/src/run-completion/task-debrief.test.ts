@@ -25,7 +25,6 @@ import {
 } from '../../../../packages/run-bundle/src/retained.test-support.js';
 import type { ProjectVars } from '../core/config.js';
 import { makeRun } from '../run-engine/test-fixtures.js';
-import { runSessionArchiveDir } from '../runs/store/paths.js';
 
 const tempRoot = mkdtempSync(path.join(tmpdir(), 'gateway-task-debrief-test-'));
 after(() => rmSync(tempRoot, { recursive: true, force: true }));
@@ -89,6 +88,7 @@ mock.module('./retained-artifacts.js', {
   },
 });
 
+let archivedTranscript = '';
 const realDebriefContext = await import('../runners/debrief-context.js');
 mock.module('../runners/debrief-context.js', {
   namedExports: {
@@ -97,6 +97,7 @@ mock.module('../runners/debrief-context.js', {
       sha256: 'b'.repeat(64),
       ...(debriefRoute ? { route: debriefRoute } : {}),
       lines: ['{"role":"assistant","text":"Completed clean task."}'],
+      transcript: archivedTranscript,
     }),
   },
 });
@@ -667,22 +668,13 @@ test('legacy journals without frozenPolicy replay with legacy defaults under cha
 async function settleForRunner(id: string, runner: string, model: string, transcript = '') {
   const projectDir = mkdtempSync(path.join(tempRoot, `${id}-`));
   await seedCleanRun({ id, projectDir, debriefConfig: { askOnClean: true } });
-  const archiveRoot = runSessionArchiveDir(id);
-  after(() => rmSync(archiveRoot, { recursive: true, force: true }));
-  const contextId = currentRun.agentContexts![0]!.id;
-  mkdirSync(path.join(archiveRoot, contextId, 'session-1'), { recursive: true });
-  writeFileSync(path.join(archiveRoot, contextId, 'session-1/transcript.jsonl'), transcript);
+  archivedTranscript = transcript;
   currentRun = {
     ...currentRun,
     agentContexts: currentRun.agentContexts?.map((context) => ({
       ...context,
       runner,
       model,
-      runnerSessionArchive: {
-        status: 'captured',
-        sessionKey: 'session-1',
-        sha256: createHash('sha256').update(transcript).digest('hex'),
-      },
     })),
   };
   llmResponder = (prompt) => {

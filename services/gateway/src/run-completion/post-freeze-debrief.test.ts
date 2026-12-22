@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { mock, test, type TestContext } from 'node:test';
 
@@ -25,9 +25,10 @@ mock.module('../host-services/claude-read-only.js', {
   },
 });
 let slot: Record<string, unknown> | null = null;
+let readSlot = async () => slot;
 const core = await import('../core/index.js');
 mock.module('../core/index.js', {
-  namedExports: { ...core, readSlotRow: async () => slot },
+  namedExports: { ...core, readSlotRow: () => readSlot() },
 });
 
 let slotCommitted: () => void = () => assert.fail('nothing waits for a slot');
@@ -216,11 +217,70 @@ test('an answer for a trial reopened meanwhile is discarded, and the next end is
   assert.equal((await runPostFreezeDebrief(run.id)).status, 'recorded');
 });
 
-test('a long answer is cut to the store limit and an incomplete one is refused', async (t) => {
+test('a replay that ends during the call is debriefed after the stale answer is dropped', async (t) => {
+  const { run, interviews } = await endedTrial(t);
+  const { engineState } = getRun(run.id)!;
+  let calls = 0;
+  let replayed: Promise<void> | undefined;
+  answer = async () => {
+    calls += 1;
+    if (calls === 1) {
+      updateRun(run.id, { engineState: { ...engineState, generation: 9 } });
+      replayed = requestPostFreezeDebrief(run.id);
+    }
+    return `${ANSWER}\nCall ${calls}`;
+  };
+  await requestPostFreezeDebrief(run.id);
+  await replayed;
+  const records = await interviews();
+  assert.equal(records.length, 1);
+  assert.match(records[0], /Call 2/u);
+});
+
+test('a slot that cannot be read keeps its debrief waiting and the queue running', async (t) => {
+  answer = async () => ANSWER;
+  slot = { current_run_id: null, handoff_run_id: null, cleanup_run_id: 'pending' };
+  const held = await endedTrial(t, 'slot-1');
+  const next = await endedTrial(t);
+  slot = { ...slot, cleanup_run_id: held.run.id };
+  const errors = t.mock.method(console, 'error', () => {});
+  let reads = 0;
+  readSlot = async () => {
+    reads += 1;
+    if (reads === 2) throw new Error('status file unreadable');
+    return slot;
+  };
+  t.after(() => (readSlot = async () => slot));
+  await requestPostFreezeDebrief(held.run.id);
+  assert.match(String(errors.mock.calls[0]?.arguments[0]), /slot check failed/u);
+  await requestPostFreezeDebrief(next.run.id);
+  assert.equal((await next.interviews()).length, 1);
+  slot = { current_run_id: null, handoff_run_id: null };
+  slotCommitted();
+  await new Promise(setImmediate);
+  await requestPostFreezeDebrief('unknown-run');
+  assert.equal((await held.interviews()).length, 1);
+});
+
+test('worker learnings removed after the freeze are left out', async (t) => {
+  const { run } = await endedTrial(t);
+  await rm(path.join(path.dirname(run.taskFile!), 'artifacts/eval-worker-evidence/learnings.md'));
+  let prompt = '';
+  answer = async (sent) => {
+    prompt = sent;
+    return ANSWER;
+  };
+  assert.equal((await runPostFreezeDebrief(run.id)).status, 'recorded');
+  assert.match(prompt, /## Worker learnings\n\(none retained\)/u);
+});
+
+test('a long answer keeps all seven sections and an incomplete one is refused', async (t) => {
   const long = await endedTrial(t);
-  answer = async () => `${ANSWER}\n${'error line\n'.repeat(9_000)}`;
+  answer = async () => ANSWER.replace('## 7.', `${'error line\n'.repeat(9_000)}\n## 7.`);
   assert.equal((await runPostFreezeDebrief(long.run.id)).status, 'recorded');
-  assert.match((await long.interviews())[0], /\[DEBRIEF TRUNCATED: \d+ chars omitted\]/u);
+  const [stored] = await long.interviews();
+  assert.match(stored, /\[DEBRIEF TRUNCATED: \d+ chars omitted\]/u);
+  assert.match(stored, /^## 7\. Dimension\nNone observed\.$/mu);
   const partial = await endedTrial(t);
   answer = async () => ANSWER.replace('## 7.', 'Seven');
   await assert.rejects(runPostFreezeDebrief(partial.run.id), /lacks section\(s\) 7/u);

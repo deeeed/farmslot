@@ -1,7 +1,7 @@
 // Runs the real spawn path against a stand-in `claude` executable; no model is called.
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -99,4 +99,24 @@ test('an error result fails with a redacted reason, not an answer', async (t) =>
       /usage limit reached/u.test(error.message) &&
       !error.message.includes(homedir()),
   );
+});
+
+test("an error result that matches the operator's deny patterns is withheld", async (t) => {
+  const result = `${'x'.repeat(295)} orchid-742`;
+  const { dir, call } = await standIn(t, INIT, { is_error: true, result });
+  await mkdir(path.join(dir, 'handoff'));
+  await writeFile(
+    path.join(dir, 'handoff/learning.config.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      scrub: { extraDenyPatterns: [{ kind: 'codename', pattern: 'orchid-\\d+' }] },
+    }),
+  );
+  const farmslotHome = process.env.FARMSLOT_HOME;
+  process.env.FARMSLOT_HOME = dir;
+  t.after(() => {
+    if (farmslotHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = farmslotHome;
+  });
+  await assert.rejects(call(), /failed \(exit 0\): diagnostic withheld$/u);
 });

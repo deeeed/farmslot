@@ -3,7 +3,7 @@
 // the run, its package and its slot are never touched.
 import { AsyncResource } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { constants, existsSync } from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -23,12 +23,12 @@ import { onStatusCommit } from '../core/state.js';
 import { readEvalReviewContribution } from '../evals/judge.js';
 import { readResultPackageManifest } from '../evals/package-store.js';
 import { callClaudeReadOnly } from '../host-services/claude-read-only.js';
+import { readArchivedTranscript } from '../runners/debrief-context.js';
 import { archiveRefsOf } from '../runners/session-archive.js';
 import { getAllRuns, getRun } from '../runs/store.js';
 
 import { runEpisodeDir } from './run-episode.js';
 import { buildTranscriptDigest, clipBlock, type TranscriptDigest } from './transcript-digest.js';
-import { readCapturedTranscript } from './worker-transcript.js';
 
 /** The subscription alias; the interview records the model the CLI reports. */
 const DEBRIEF_MODEL = 'opus';
@@ -124,7 +124,7 @@ async function workerTranscripts(run: Run): Promise<string[]> {
   if (!context || !archives.length) throw new Error('No worker transcript was retained.');
   const transcripts: string[] = [];
   for (const archive of archives)
-    transcripts.push(await readCapturedTranscript(run.id, context.id, archive));
+    transcripts.push(await readArchivedTranscript(run.id, context.id, archive));
   return transcripts;
 }
 
@@ -134,7 +134,16 @@ async function readLearnings(run: Run, candidate: ResultPackageManifest): Promis
     ({ path: file }) => file === `artifacts/${EVAL_WORKER_EVIDENCE_DIR}/learnings.md`,
   );
   if (!entry || !run.taskFile) return '';
-  const bytes = await readFile(path.join(path.dirname(run.taskFile), entry.path));
+  let bytes: Buffer;
+  try {
+    bytes = await readFile(path.join(path.dirname(run.taskFile), entry.path), {
+      flag: constants.O_RDONLY | constants.O_NOFOLLOW,
+    });
+  } catch (error) {
+    // Learnings are optional evidence, and retention may already have removed the task directory.
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return '';
+    throw error;
+  }
   if (createHash('sha256').update(bytes).digest('hex') !== entry.sha256)
     throw new Error('The frozen worker learnings changed.');
   return bytes.toString('utf8');
@@ -199,17 +208,32 @@ ${digest.text}
 `;
 }
 
-/** The seven-part answer within the interview store's limit; anything less is not a debrief. */
+const SECTION_START = /^(?=(?:#{1,6}\s+\**|\*\*)\d[.)])/mu;
+
+/** An answer over the interview store's limit, with every section cut to an equal share of it. */
+function fitSections(answer: string): string {
+  if (answer.length <= MAX_ANSWER_CHARS) return answer;
+  const sections = answer.split(SECTION_START);
+  const share = Math.floor(MAX_ANSWER_CHARS / sections.length);
+  return sections
+    .map((section) => {
+      const omitted = section.length - share;
+      return omitted > 0
+        ? `${section.slice(0, share)}\n\n[DEBRIEF TRUNCATED: ${omitted} chars omitted]\n\n`
+        : section;
+    })
+    .join('');
+}
+
+/** The seven-part text as it will be stored; anything less is not a debrief. */
 function debriefBody(answer: string): string {
+  const body = fitSections(answer);
   const present = new Set(
-    [...answer.matchAll(/^(?:#{1,6}\s+\**|\*\*)(\d)[.)]/gmu)].map((match) => Number(match[1])),
+    [...body.matchAll(/^(?:#{1,6}\s+\**|\*\*)(\d)[.)]/gmu)].map((match) => Number(match[1])),
   );
   const missing = DIMENSIONS.map((_, index) => index + 1).filter((part) => !present.has(part));
   if (missing.length) throw new Error(`The answer lacks section(s) ${missing.join(', ')}.`);
-  const omitted = answer.length - MAX_ANSWER_CHARS;
-  return omitted > 0
-    ? `${answer.slice(0, MAX_ANSWER_CHARS)}\n\n[DEBRIEF TRUNCATED: ${omitted} chars omitted]`
-    : answer;
+  return body;
 }
 
 function scrub(text: string): string {
@@ -239,16 +263,17 @@ export async function runPostFreezeDebrief(
     const latest = await debriefSubject(runId);
     return !('status' in latest) && latest.identity === identity;
   };
-  const superseded = { status: 'skipped' as const, reason: 'the trial was reopened' };
-  if (!(await unchanged())) return superseded;
+  // The reopened trial is debriefed when it ends again, so it gets its attempt back.
+  const superseded = async () => {
+    await rm(attemptMarker(runId), { force: true });
+    return { status: 'skipped' as const, reason: 'the trial was reopened' };
+  };
+  const { runInterviewRecord } = await import('../methods/run/traces.js');
   if (!(await claimAttempt(runId)))
     return { status: 'skipped', reason: 'its debrief was already attempted' };
+  if (!(await unchanged())) return superseded();
   const answer = await ask(prompt);
-  if (!(await unchanged())) {
-    // The reopened trial is debriefed when it ends again.
-    await rm(attemptMarker(runId), { force: true });
-    return superseded;
-  }
+  if (!(await unchanged())) return superseded();
   const header = [
     '---',
     'schema: farmslot-post-freeze-debrief-v1',
@@ -259,7 +284,6 @@ export async function runPostFreezeDebrief(
     `unreadableLines: ${digest.unreadableLines}`,
     '---',
   ].join('\n');
-  const { runInterviewRecord } = await import('../methods/run/traces.js');
   const { file } = await runInterviewRecord({
     runId,
     kind: 'debrief',
@@ -279,10 +303,17 @@ let queue: Promise<void> = Promise.resolve();
  */
 const detached = new AsyncResource('PostFreezeDebrief');
 
+/** Never rejects: a trial whose slot cannot be read keeps waiting for the next status write. */
 async function requestReleased(): Promise<void> {
   for (const [runId, slotId] of waiting) {
-    if (!(await slotReleased(slotId, runId)) || !waiting.delete(runId)) continue;
-    void requestPostFreezeDebrief(runId);
+    try {
+      if (!(await slotReleased(slotId, runId)) || !waiting.delete(runId)) continue;
+      void requestPostFreezeDebrief(runId);
+    } catch (error) {
+      console.error(
+        `[post-freeze-debrief] ${runId} slot check failed: ${(error as Error).message}`,
+      );
+    }
   }
 }
 
@@ -291,10 +322,7 @@ function waitForRelease(runId: string, slotId: string): void {
   if (watchingSlots) return;
   watchingSlots = true;
   onStatusCommit(() => {
-    if (!waiting.size) return;
-    requestReleased().catch((error: unknown) =>
-      console.error(`[post-freeze-debrief] slot check failed: ${(error as Error).message}`),
-    );
+    if (waiting.size) void requestReleased();
   });
 }
 
@@ -305,6 +333,8 @@ function describe(result: PostFreezeDebriefResult): string {
 }
 
 async function settle(runId: string, ask: Ask | undefined): Promise<void> {
+  // From here a new request is for a later end of the trial and must queue its own pass.
+  requested.delete(runId);
   try {
     const result = await runPostFreezeDebrief(runId, ask);
     if (result.status === 'waiting') waitForRelease(runId, result.slotId);
@@ -312,8 +342,6 @@ async function settle(runId: string, ask: Ask | undefined): Promise<void> {
   } catch (error) {
     // The trial's grade and slot are already settled and stay as they are.
     console.error(`[post-freeze-debrief] ${runId} failed: ${(error as Error).message}`);
-  } finally {
-    requested.delete(runId);
   }
   // The release may have landed between the slot check and the wait.
   if (waiting.has(runId)) await requestReleased();

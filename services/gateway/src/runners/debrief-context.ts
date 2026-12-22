@@ -2,7 +2,13 @@ import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 
-import { type AgentContext, isRecord, type ManagedTaskDebrief, type Run } from '@farmslot/protocol';
+import {
+  type AgentContext,
+  isRecord,
+  type ManagedTaskDebrief,
+  type Run,
+  type RunnerSessionArchiveRef,
+} from '@farmslot/protocol';
 
 import { confinedArchiveTranscript, SESSION_ARCHIVE_MAX_BYTES } from './session-archive.js';
 import {
@@ -18,6 +24,8 @@ export interface DebriefModelRoute {
 interface DebriefConversation {
   sha256: string;
   lines: string[];
+  /** The whole archived session the excerpt lines come from. */
+  transcript: string;
   route?: DebriefModelRoute;
 }
 
@@ -82,30 +90,13 @@ export function projectPiDebriefText(lines: readonly string[]): { role: string; 
   });
 }
 
-export async function readRetainedDebriefConversation(
-  run: Run,
-  context: AgentContext,
-  journal: ManagedTaskDebrief,
-): Promise<DebriefConversation | undefined> {
-  const { getRunnerDefinition, isKnownRunner } = await import('./registry.js');
-  const archive = context.runnerSessionArchive;
-  if (
-    context.runId !== run.id ||
-    context.signalAttemptId !== journal.attemptId ||
-    !journal.sessionId ||
-    context.runnerSessionId !== journal.sessionId ||
-    !journal.runner ||
-    !isKnownRunner(journal.runner) ||
-    context.runner !== journal.runner ||
-    !archive?.sha256 ||
-    archive.status !== 'captured' ||
-    archive.runner !== journal.runner ||
-    archive.sessionKey !== journal.sessionId ||
-    !context.runnerSessionPath ||
-    archive.originalPath !== runnerHistorySessionFilePath(context.runnerSessionPath, journal.runner)
-  )
-    return undefined;
-  const file = await confinedArchiveTranscript(run.id, context.id, archive);
+/** A captured session's whole transcript, checked against the digest recorded at capture. */
+export async function readArchivedTranscript(
+  runId: string,
+  contextId: string,
+  archive: RunnerSessionArchiveRef,
+): Promise<string> {
+  const file = await confinedArchiveTranscript(runId, contextId, archive);
   if (!file) throw new Error('Retained runner transcript is missing.');
   const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   const bytes = await (async () => {
@@ -129,7 +120,34 @@ export async function readRetainedDebriefConversation(
   })();
   const sha256 = createHash('sha256').update(bytes).digest('hex');
   if (sha256 !== archive.sha256) throw new Error('Retained runner transcript digest changed.');
-  const lines = bytes.toString('utf8').split('\n');
+  return bytes.toString('utf8');
+}
+
+export async function readRetainedDebriefConversation(
+  run: Run,
+  context: AgentContext,
+  journal: ManagedTaskDebrief,
+): Promise<DebriefConversation | undefined> {
+  const { getRunnerDefinition, isKnownRunner } = await import('./registry.js');
+  const archive = context.runnerSessionArchive;
+  if (
+    context.runId !== run.id ||
+    context.signalAttemptId !== journal.attemptId ||
+    !journal.sessionId ||
+    context.runnerSessionId !== journal.sessionId ||
+    !journal.runner ||
+    !isKnownRunner(journal.runner) ||
+    context.runner !== journal.runner ||
+    !archive?.sha256 ||
+    archive.status !== 'captured' ||
+    archive.runner !== journal.runner ||
+    archive.sessionKey !== journal.sessionId ||
+    !context.runnerSessionPath ||
+    archive.originalPath !== runnerHistorySessionFilePath(context.runnerSessionPath, journal.runner)
+  )
+    return undefined;
+  const transcript = await readArchivedTranscript(run.id, context.id, archive);
+  const lines = transcript.split('\n');
   const provider = getRunnerSessionHistoryProvider(journal.runner);
   const definition = getRunnerDefinition(journal.runner);
   const route = definition.debriefModelRoute?.(lines);
@@ -139,5 +157,5 @@ export async function readRetainedDebriefConversation(
     .filter(({ text }) => text)
     .slice(-8)
     .map(({ role, text }) => JSON.stringify({ role, text: text.slice(-900) }));
-  return { sha256, lines: excerpts, ...(route && { route }) };
+  return { sha256: archive.sha256, lines: excerpts, transcript, ...(route && { route }) };
 }
