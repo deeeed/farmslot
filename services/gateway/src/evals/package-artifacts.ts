@@ -24,8 +24,13 @@ import {
   retainedRunBundleRef,
   runBundleStoreFor,
 } from '../run-completion/retained-artifacts.js';
+import { getRun, persistRunNow, updateRun } from '../runs/store.js';
 
-import { isRunArtifactBundleRef } from './proof-bundle-ref.js';
+import {
+  isRunArtifactBundleRef,
+  proofArtifactsFromProofJson,
+  proofBundleRefFromProofJson,
+} from './proof-bundle-ref.js';
 
 export const EXPERIMENT_MANIFEST_FILENAME = 'experiment-manifest.json';
 export const RESULT_PACKAGE_DIR = 'packages';
@@ -45,11 +50,13 @@ const GATEWAY_OWNED_ARTIFACTS = new Set([
 ]);
 
 export type ResultPackageArtifactRun = Pick<Run, 'id' | 'familyId'> &
-  Partial<Pick<Run, 'artifactBundle' | 'output' | 'engineState'>>;
+  Partial<Pick<Run, 'artifactBundle' | 'output' | 'engineState' | 'importProvenance'>>;
 
 export interface ScanResultPackageArtifactsOptions {
   /** Override which retained bundle supplies archived media; `null` disables bundle merge. */
   bundleRef?: RunArtifactBundleRef | null;
+  /** Prefer verified retained bundle entries ahead of mutable task-dir disk copies (proof trials). */
+  preferBundle?: boolean;
 }
 
 export function firstOutputBundlePath(packagePath: string): string {
@@ -79,6 +86,58 @@ export async function readFrozenFirstOutputBundleRef(
     throw new Error(`Invalid frozen first-output bundle reference: ${filePath}`);
   }
   return parsed;
+}
+
+export async function resolveFirstOutputFreezeInputs(run: Run): Promise<{
+  workerBundleRef: RunArtifactBundleRef | undefined;
+  frozenValidationEvidence: FamilyObservabilityArtifact[] | undefined;
+}> {
+  const blind = run.engineState?.evalExperiment?.blind;
+  const proofJson = blind?.proof
+    ? await (
+        await import('./proof-output.js')
+      ).readProofOutput(run, blind.firstOutput?.proofPackage)
+    : undefined;
+  const proofBundleRef = proofBundleRefFromProofJson(proofJson);
+  const proofArtifacts = proofArtifactsFromProofJson(proofJson, inferArtifactPurpose);
+  return {
+    workerBundleRef:
+      blind?.firstOutput?.artifactBundle ??
+      proofBundleRef ??
+      run.output?.artifactBundle ??
+      run.artifactBundle,
+    frozenValidationEvidence: proofArtifacts
+      ? filterGatewayOwnedResultArtifacts(proofArtifacts)
+      : undefined,
+  };
+}
+
+export async function pinFirstOutputBundleRef(
+  run: Run,
+  packagePath: string,
+  workerBundleRef: RunArtifactBundleRef,
+): Promise<void> {
+  await writeFrozenFirstOutputBundleRef(packagePath, workerBundleRef);
+  const first = run.engineState?.evalExperiment?.blind?.firstOutput;
+  if (first) first.artifactBundle = workerBundleRef;
+  const stored = getRun(run.id);
+  const storedLink = stored?.engineState?.evalExperiment;
+  if (!stored || !storedLink?.blind?.firstOutput) return;
+  await persistRunNow(
+    updateRun(run.id, {
+      engineState: {
+        ...stored.engineState,
+        evalExperiment: {
+          ...storedLink,
+          blind: {
+            ...storedLink.blind,
+            firstOutput: { ...storedLink.blind.firstOutput, artifactBundle: workerBundleRef },
+          },
+        },
+      },
+    }),
+    'eval first-output bundle pinned',
+  );
 }
 
 function isSafeArtifactRelativePath(artifactPath: string): boolean {
@@ -209,6 +268,21 @@ async function mergeRetainedBundleArtifacts(
   }
 }
 
+export function filterGatewayOwnedResultArtifacts(
+  artifacts: readonly FamilyObservabilityArtifact[],
+): FamilyObservabilityArtifact[] {
+  return artifacts.filter(({ path: file }) => !GATEWAY_OWNED_ARTIFACTS.has(file));
+}
+
+function resolveImportedBundleRef(
+  run: ResultPackageArtifactRun,
+  ref: RunArtifactBundleRef | undefined,
+): { ref: RunArtifactBundleRef; mapped: boolean } | undefined {
+  if (!ref) return undefined;
+  const mapped = run.importProvenance?.artifactBundleRefs?.[ref.bundleDigest];
+  return mapped ? { ref: mapped, mapped: true } : { ref, mapped: false };
+}
+
 export async function scanResultPackageArtifacts(
   taskDir: string,
   run: ResultPackageArtifactRun,
@@ -218,18 +292,30 @@ export async function scanResultPackageArtifacts(
   const byPath = await scanDiskArtifacts(taskDir, run, strict);
   // Canonical current bundle order matches retainedRunBundleRef(): final retention
   // updates run.artifactBundle while preserving the earlier run.output.artifactBundle.
-  const ref =
+  const rawPrimary =
     options?.bundleRef === undefined
       ? (run.artifactBundle ?? run.output?.artifactBundle)
-      : options.bundleRef;
-  if (ref) {
-    await mergeRetainedBundleArtifacts(byPath, run, ref, strict);
+      : (options.bundleRef ?? undefined);
+  const resolvedPrimary = resolveImportedBundleRef(run, rawPrimary);
+  const primaryRef = resolvedPrimary?.ref;
+  if (primaryRef) {
+    await mergeRetainedBundleArtifacts(byPath, run, primaryRef, strict);
   }
   // When scanning default run artifacts (e.g., prior-run references), recover any
-  // worker-only frozen media that a subsequent judge bundle omitted.
+  // worker-only frozen media that a subsequent judge bundle omitted. Imported runs
+  // remap digests through importProvenance and skip unexported source-store snapshots.
   if (options?.bundleRef === undefined) {
-    const frozenRef = run.engineState?.evalExperiment?.blind?.firstOutput?.artifactBundle;
-    if (frozenRef && frozenRef.bundleDigest !== ref?.bundleDigest) {
+    const rawFrozen = run.engineState?.evalExperiment?.blind?.firstOutput?.artifactBundle;
+    const resolvedFrozen = resolveImportedBundleRef(run, rawFrozen);
+    const frozenRef = resolvedFrozen?.ref;
+    const unexportedForeignSnapshot = Boolean(
+      run.importProvenance && resolvedFrozen && !resolvedFrozen.mapped,
+    );
+    if (
+      frozenRef &&
+      !unexportedForeignSnapshot &&
+      frozenRef.bundleDigest !== primaryRef?.bundleDigest
+    ) {
       await mergeRetainedBundleArtifacts(byPath, run, frozenRef, strict);
     }
   }
@@ -259,6 +345,16 @@ export async function resolveResultPackageArtifactsByPath(
     if (!isSafeArtifactRelativePath(relativePath) || GATEWAY_OWNED_ARTIFACTS.has(relativePath)) {
       continue;
     }
+    if (options?.preferBundle && ref) {
+      if (bundle === undefined) {
+        bundle = await readRetainedBundleFor(ref, run.id);
+      }
+      const retained = await resolveVerifiedRetainedArtifact(bundle, run, relativePath);
+      if (retained) {
+        resolved.push(retained);
+        continue;
+      }
+    }
     const full = path.join(taskDir, relativePath);
     let diskStat: Awaited<ReturnType<typeof stat>> | null = null;
     try {
@@ -279,7 +375,7 @@ export async function resolveResultPackageArtifactsByPath(
       });
       continue;
     }
-    if (!ref) continue;
+    if (!ref || options?.preferBundle) continue;
     if (bundle === undefined) {
       bundle = await readRetainedBundleFor(ref, run.id);
     }

@@ -1411,8 +1411,13 @@ test('proof trial pins the original proof bundle across a subsequent worker capt
   assert.equal(pinnedFromProof?.bundleDigest, proofBundle.ref.bundleDigest);
   firstOutput.artifactBundle = pinnedFromProof;
 
-  // Subsequent capture before freezeEvalFirstOutputPackage writes a different bundle.
+  // Subsequent capture before freezeEvalFirstOutputPackage adds a new file AND overwrites
+  // report.md on disk, then writes a different bundle.
+  const originalReportSha = createHash('sha256')
+    .update(await readFile(path.join(taskDir, 'artifacts/report.md')))
+    .digest('hex');
   await writeFile(path.join(taskDir, 'artifacts/late-note.txt'), 'post-proof note\n');
+  await writeFile(path.join(taskDir, 'artifacts/report.md'), 'overwritten post-proof report\n');
   const secondArtifacts = await scanResultPackageArtifacts(taskDir, {
     id: run.id,
     familyId: run.familyId,
@@ -1436,11 +1441,20 @@ test('proof trial pins the original proof bundle across a subsequent worker capt
     artifactBundle: secondBundle.ref,
   };
 
-  // freezeEvalFirstOutputPackage must keep proofBundle pinned (not overwrite with secondBundle).
+  // freezeEvalFirstOutputPackage must keep proofBundle pinned, exclude late-note.txt, and
+  // keep the original frozen report.md digest rather than the later overwritten disk bytes.
   const frozen = await freezeEvalFirstOutputPackage(run, {});
   assert.equal(
     run.engineState!.evalExperiment!.blind!.firstOutput!.artifactBundle?.bundleDigest,
     proofBundle.ref.bundleDigest,
+  );
+  assert.equal(
+    frozen.validationEvidence.some((entry) => entry.path === 'artifacts/late-note.txt'),
+    false,
+  );
+  assert.equal(
+    frozen.validationEvidence.find((entry) => entry.path === 'artifacts/report.md')?.sha256,
+    originalReportSha,
   );
   assert.equal(
     frozen.visualEvidence.some((entry) => entry.artifact.path === proofVideoRel),
@@ -1458,6 +1472,105 @@ test('proof trial pins the original proof bundle across a subsequent worker capt
     false,
   );
   assert.ok(await readProofOutput(run));
+  run.steps = [
+    {
+      name: 'review',
+      status: 'done',
+      outputs: { skipped: true, reason: 'disabled-for-project', retryCount: 0 },
+    },
+  ];
+  const finalized = await finalizeEvalResultPackageForRun(run);
+  assert.ok(finalized);
+  assert.deepEqual(finalized.validationEvidence, frozen.validationEvidence);
+});
+
+test('imported eval runs remap frozen bundle refs via importProvenance and skip unexported source-store snapshots', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'eval-imported-frozen-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const run = await firstOutputFixture(root, makeRun(root));
+  run.id = path.basename(root);
+
+  const taskDir = path.dirname(run.taskFile!);
+  const videoRel = 'artifacts/recipe-runs/run-1/videos/recipe-run.mp4';
+  await mkdir(path.join(taskDir, 'artifacts/recipe-runs/run-1/videos'), { recursive: true });
+  await writeFile(path.join(taskDir, videoRel), 'imported-video-bytes');
+
+  const { materializeRunBundle, openRunBundleStore } = await import('@farmslot/run-bundle');
+  const { runBundleHome, runBundleStore } = await import('../run-completion/retained-artifacts.js');
+  const { runsDirectory } = await import('../runs/store.js');
+  await openRunBundleStore({ runsDir: runsDirectory(), home: runBundleHome(), create: true });
+  const store = await runBundleStore();
+
+  const workerArtifacts = await scanResultPackageArtifacts(taskDir, run);
+  const workerDigest = createHash('sha256').update(JSON.stringify(workerArtifacts)).digest('hex');
+  const localWorkerBundle = await materializeRunBundle({
+    store,
+    farmslotRoot: root,
+    run,
+    taskDir,
+    artifacts: workerArtifacts,
+    manifestDigest: workerDigest,
+    captureKey: 'eval-import-local-worker',
+    commit: async () => {},
+  });
+  await rm(path.join(taskDir, videoRel));
+
+  const judgeArtifacts = await scanResultPackageArtifacts(taskDir, {
+    id: run.id,
+    familyId: run.familyId,
+  });
+  const judgeDigest = createHash('sha256').update(JSON.stringify(judgeArtifacts)).digest('hex');
+  const localJudgeBundle = await materializeRunBundle({
+    store,
+    farmslotRoot: root,
+    run,
+    taskDir,
+    artifacts: judgeArtifacts,
+    manifestDigest: judgeDigest,
+    captureKey: 'eval-import-local-judge',
+    commit: async () => {},
+  });
+
+  // Case A: Source gateway recorded a foreign storeId, mapped to localWorkerBundle in importProvenance.
+  const foreignWorkerRef = {
+    storeId: 'source-gateway-store-id',
+    bundleDigest: '1'.repeat(64),
+    taskKey: localWorkerBundle.ref.taskKey,
+    manifestDigest: workerDigest,
+  };
+  run.artifactBundle = localJudgeBundle.ref;
+  run.engineState!.evalExperiment!.blind!.firstOutput!.artifactBundle = foreignWorkerRef;
+  run.importProvenance = {
+    importedFromRunId: run.id,
+    importedAt: new Date().toISOString(),
+    mode: 'reference-only',
+    artifactBundleRefs: {
+      [foreignWorkerRef.bundleDigest]: localWorkerBundle.ref,
+    },
+  };
+  const mappedScan = await scanResultPackageArtifacts(taskDir, run);
+  assert.equal(
+    mappedScan.some((entry) => entry.path === videoRel && Boolean(entry.sha256)),
+    true,
+  );
+
+  // Case B: Unexported historical foreign ref (absent from importProvenance.artifactBundleRefs)
+  // is skipped cleanly instead of failing with a cross-store error.
+  run.importProvenance = {
+    importedFromRunId: run.id,
+    importedAt: new Date().toISOString(),
+    mode: 'reference-only',
+    artifactBundleRefs: {},
+  };
+  const unexportedScan = await scanResultPackageArtifacts(taskDir, run);
+  assert.equal(
+    unexportedScan.some((entry) => entry.path === 'artifacts/report.md'),
+    true,
+  );
+  assert.equal(
+    unexportedScan.some((entry) => entry.path === videoRel),
+    false,
+  );
 });
 
 test('judge artifacts cannot displace frozen worker media past the 2000-file scan cap during finalization', async (t) => {

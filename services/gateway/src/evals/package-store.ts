@@ -28,7 +28,6 @@ import {
 
 import { writeAtomicText } from '../core/atomic-json.js';
 import { resolveHarnessProfile } from '../runners/registry.js';
-import { getRun, persistRunNow, updateRun } from '../runs/store.js';
 
 import { pinJudgeSharedWorkerEvidence, verifyFrozenEvidence } from './judge-shared-evidence.js';
 import {
@@ -36,16 +35,16 @@ import {
   EXPERIMENT_MANIFEST_FILENAME,
   MAX_RESULT_PACKAGE_ARTIFACT_SCAN_DEPTH,
   MAX_RESULT_PACKAGE_ARTIFACT_SCAN_FILES,
+  pinFirstOutputBundleRef,
   readFrozenFirstOutputBundleRef,
   REFERENCE_PACKAGE_FILENAME,
+  resolveFirstOutputFreezeInputs,
   resolveResultPackageArtifactsByPath,
   RESULT_PACKAGE_DIR,
   scanResultPackageArtifacts,
   type ScanResultPackageArtifactsOptions,
   visualEvidenceFromArtifacts,
-  writeFrozenFirstOutputBundleRef,
 } from './package-artifacts.js';
-import { proofBundleRefFromProofJson } from './proof-bundle-ref.js';
 import { trialComparisonEligibility } from './trial-comparison-eligibility.js';
 
 export {
@@ -529,7 +528,9 @@ async function captureEvalPackage(
   run: Run,
   currentPackage: ResultPackageManifest,
   metrics = metricsForRun(run),
-  artifactOptions?: ScanResultPackageArtifactsOptions,
+  artifactOptions?: ScanResultPackageArtifactsOptions & {
+    frozenValidationEvidence?: FamilyObservabilityArtifact[];
+  },
 ): Promise<ResultPackageManifest> {
   const link = run.engineState?.evalExperiment;
   if (!link || !run.taskFile) throw new Error('Eval package task is missing');
@@ -537,7 +538,9 @@ async function captureEvalPackage(
   const diff =
     link.blind?.firstOutput?.diff ?? (await readTaskDiffProvenance(taskDir, 'eval-diff-missing'));
   const templateProvenance = await readTemplateProvenance(taskDir);
-  const validationEvidence = await scanResultPackageArtifacts(taskDir, run, false, artifactOptions);
+  const validationEvidence =
+    artifactOptions?.frozenValidationEvidence ??
+    (await scanResultPackageArtifacts(taskDir, run, false, artifactOptions));
   const visualEvidence = visualEvidenceFromArtifacts(validationEvidence, run);
   const missingData = computeCaptureMissingData(currentPackage.missingData, {
     diffAvailable: diff.available,
@@ -664,45 +667,16 @@ export async function freezeEvalFirstOutputPackage(
     )
   )
     throw new Error('The worker package was not frozen before judging started');
-  // Worker freezing preserves any already-pinned proof/first-output bundle ahead of a later capture.
-  const proofBundleRef = link.blind.proof
-    ? proofBundleRefFromProofJson(
-        await (
-          await import('./proof-output.js')
-        ).readProofOutput(run, link.blind.firstOutput.proofPackage),
-      )
-    : undefined;
-  const workerBundleRef =
-    link.blind.firstOutput.artifactBundle ??
-    proofBundleRef ??
-    run.output?.artifactBundle ??
-    run.artifactBundle;
+  // Worker freezing preserves any already-pinned proof/first-output bundle and verified proof
+  // inventory ahead of any subsequent capture so later disk edits cannot contaminate proof output.
+  const { workerBundleRef, frozenValidationEvidence } = await resolveFirstOutputFreezeInputs(run);
   const snapshot = await captureEvalPackage(run, current, metrics, {
     bundleRef: workerBundleRef ?? null,
+    ...(frozenValidationEvidence ? { frozenValidationEvidence } : {}),
   });
   const first = link.blind.firstOutput;
   if (workerBundleRef) {
-    await writeFrozenFirstOutputBundleRef(link.packagePath, workerBundleRef);
-    first.artifactBundle = workerBundleRef;
-    const stored = getRun(run.id);
-    const storedLink = stored?.engineState?.evalExperiment;
-    if (stored && storedLink?.blind?.firstOutput) {
-      await persistRunNow(
-        updateRun(run.id, {
-          engineState: {
-            ...stored.engineState,
-            evalExperiment: {
-              ...storedLink,
-              blind: {
-                ...storedLink.blind,
-                firstOutput: { ...storedLink.blind.firstOutput, artifactBundle: workerBundleRef },
-              },
-            },
-          },
-        }),
-        'eval first-output bundle pinned',
-      );
-    }
+    await pinFirstOutputBundleRef(run, link.packagePath, workerBundleRef);
   }
   return writeResultPackageManifest(firstOutputPackagePath(run), {
     ...snapshot,
@@ -733,12 +707,16 @@ async function finalizeFrozenFirstOutputSnapshot(
     run.artifactBundle;
   const currentBundleRef = run.artifactBundle ?? run.output?.artifactBundle;
   // Verify frozen worker paths directly against disk + frozen bundle so judge artifacts
-  // can never displace frozen evidence past the 2,000-file directory scan cap.
+  // can never displace frozen evidence past the 2,000-file directory scan cap. For proof
+  // trials, readProofOutput() already verified the frozen bundle, so prefer it over later disk edits.
   const frozenActual = await resolveResultPackageArtifactsByPath(
     taskDir,
     run,
     frozen.validationEvidence.map(({ path: file }) => file),
-    { bundleRef: workerBundleRef ?? null },
+    {
+      bundleRef: workerBundleRef ?? null,
+      preferBundle: Boolean(run.engineState?.evalExperiment?.blind?.proof && workerBundleRef),
+    },
   );
   const verified = verifyFrozenEvidence(frozen, frozenActual);
   const review = run.steps.find(({ name }) => name === 'review')?.outputs;
