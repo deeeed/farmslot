@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 
@@ -186,6 +186,33 @@ test('looking at a branch runs no program its repository configures', async (t) 
   git(cwd, '-c', 'core.fsmonitor=false', 'add', 'a.txt');
   start(root);
   assert.equal((await observer.detail(row, 'me')).work?.git?.dirtyCount, 1);
+  assert.equal(existsSync(marker), false);
+});
+
+test('a changed file is counted without the filter its repository configures', async (t) => {
+  const { base, cwd, root, observer, row } = worktree(t);
+  const marker = path.join(base, 'filtered');
+  const hook = path.join(base, 'filter.sh');
+  writeFileSync(hook, `#!/bin/sh\ntouch '${marker}'\ncat\n`);
+  chmodSync(hook, 0o755);
+  // A name with `=` cannot be overridden with `-c`, and `required` fails the read without a filter.
+  for (const name of ['big', 'a=b.c']) {
+    git(cwd, 'config', `filter.${name}.clean`, hook);
+    git(cwd, 'config', `filter.${name}.required`, 'true');
+  }
+  writeFileSync(path.join(cwd, '.gitattributes'), '*.bin filter=big\n*.dat filter=a=b.c\n');
+  for (const name of ['x.bin', 'x.dat']) writeFileSync(path.join(cwd, name), 'one\n');
+  git(cwd, 'add', '.');
+  git(cwd, 'commit', '-q', '-m', 'filtered');
+  assert.ok(existsSync(marker), 'the filter is a real one');
+  git(cwd, 'config', 'filter.big.process', hook);
+  git(cwd, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  rmSync(marker);
+  for (const name of ['x.bin', 'x.dat']) writeFileSync(path.join(cwd, name), 'one\ntwo\n');
+  start(root);
+  const found = (await observer.detail(row, 'me')).work?.git;
+  assert.equal(found?.dirtyCount, 2);
+  assert.deepEqual(found?.diffstat, { added: 2, deleted: 0, files: 2 });
   assert.equal(existsSync(marker), false);
 });
 

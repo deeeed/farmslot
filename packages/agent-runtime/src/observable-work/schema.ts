@@ -305,6 +305,17 @@ const OPTIONAL: Record<string, Rule> = {
 };
 const FIELD_ORDER = [...Object.keys(REQUIRED), ...Object.keys(OPTIONAL)];
 
+/** The logged open question and `ask` are the same one. An older writer opens `ask` alone. */
+function openAskIssues({ ask, asks = [] }: WorkSnapshot): string[] {
+  const [open, ...others] = asks.filter(({ status }) => status === 'open');
+  if (!open) return [];
+  if (others.length) return ['asks can have one open entry'];
+  if (!ask) return ['an open entry in asks requires ask'];
+  return open.prompt === ask.text && isDeepStrictEqual(open.options, ask.choices)
+    ? []
+    : ['the open entry in asks must be the question in ask'];
+}
+
 function relationIssues(value: WorkSnapshot): string[] {
   const issues: string[] = [];
   if (value.parent === value.id) issues.push('parent must be another unit');
@@ -318,8 +329,7 @@ function relationIssues(value: WorkSnapshot): string[] {
     issues.push('proof.breakPaths cannot catch more than its total');
   if (value.asks?.some(({ chosen, options }) => chosen && !Object.hasOwn(options, chosen)))
     issues.push('asks.chosen must be one of its options');
-  if (!value.ask && value.asks?.some(({ status }) => status === 'open'))
-    issues.push('an open entry in asks requires ask');
+  issues.push(...openAskIssues(value));
   return issues;
 }
 

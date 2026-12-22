@@ -7,6 +7,7 @@ import {
   type NativeSessionAnalytics,
   type NativeSessionInfo,
   type NativeSessionObservableWork,
+  nativeSessionPrKey,
   type NativeSessionWorkArtifactRef,
   type NativeSessionWorkAsk,
   type NativeSessionWorkDetail,
@@ -208,7 +209,7 @@ export function ProofsTab(props: WorkInspectorTabProps) {
         {work.freshness ? 'The evidence is not read yet.' : 'No proof yet.'}
       </Text>
     );
-  const { binding, nodeChecks, reported, reasons } = workProofView(work, proof);
+  const { binding, nodeChecks, reported, reasons } = workProofView(work, detail, proof);
   const { run } = proof;
   const renderArtifact = (ref: NativeSessionWorkArtifactRef) => {
     const expanded = open === ref.sha256;
@@ -241,9 +242,11 @@ export function ProofsTab(props: WorkInspectorTabProps) {
           </Text>
         ))}
       </View>
-      <Card title="Checked by this node">
-        <Facts rows={nodeChecks} />
-      </Card>
+      {nodeChecks.length ? (
+        <Card title="Checked by this node">
+          <Facts rows={nodeChecks} />
+        </Card>
+      ) : null}
       {reported.length ? (
         <Card title="Reported by the agent">
           <Facts rows={reported} />
@@ -304,7 +307,7 @@ export function GitTab(props: WorkInspectorTabProps) {
   const { session, links, onClose } = props;
   const [error, setError] = useState('');
   const items = sessionWorkLinkItems(links?.workLinks ?? session.workLinks);
-  const ci = new Map(links?.prs.map((pr) => [`${pr.repo}#${pr.number}`, pr.ci]));
+  const ci = new Map(links?.prs.map((pr) => [nativeSessionPrKey(pr), pr.ci]));
   const open = ({ id, url }: SessionWorkLinkItem) => {
     const opening = url
       ? Linking.openURL(url)
@@ -317,7 +320,7 @@ export function GitTab(props: WorkInspectorTabProps) {
     );
   };
   const renderRow = (item: SessionWorkLinkItem) => {
-    const state = item.kind === 'pr' ? ci.get(item.label) : undefined;
+    const state = item.kind === 'pr' ? ci.get(item.id) : undefined;
     return (
       <Pressable
         key={`${item.kind}:${item.id}`}

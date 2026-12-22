@@ -21,6 +21,24 @@ const step = (id: string, status: string, extra: JsonObject = {}): JsonObject =>
 });
 const iso = (at: number) => new Date(at).toISOString();
 
+describe('observable work question log', () => {
+  it('has one open entry at most, and it is the question the unit asks', (t) => {
+    const unit = createWorkUnit(initial(question), { root: temporaryDirectory(t) });
+    const parse = (asks: unknown) =>
+      parseWorkSnapshot(Buffer.from(JSON.stringify({ ...unit, asks })));
+    const [open] = unit.asks!;
+    assert.deepEqual(parse([open]), unit);
+    // An older writer opens `ask` and leaves the log alone.
+    assert.equal(parse([{ ...open, status: 'resolved' }]).ask?.text, question.ask.text);
+    assert.throws(() => parse([{ ...open, id: 'q9' }, open]), /one open entry/);
+    assert.throws(() => parse([{ ...open, prompt: 'Another?' }]), /must be the question in ask/);
+    assert.throws(
+      () => parse([{ ...open, options: { keep: 'Drop them', skip: 'Skip them' } }]),
+      /must be the question in ask/,
+    );
+  });
+});
+
 describe('observable work step detail', () => {
   it('stamps when each step started and finished, and keeps a time the caller names', (t) => {
     let at = 1_000;

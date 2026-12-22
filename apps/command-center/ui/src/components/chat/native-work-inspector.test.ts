@@ -43,6 +43,7 @@ const work: NativeSessionObservableWork = {
   freshness: 'verified',
   headSha: HEAD,
   updatedAt: 1,
+  seq: 2,
 };
 const session: NativeSessionInfo = {
   id: '11111111-1111-4111-8111-111111111111',
@@ -151,6 +152,18 @@ test('proofs keep the node checks apart from the report, and open one piece of e
   );
 });
 
+test('a proof read before the row moved is shown without a verdict', () => {
+  const moved = {
+    ...work,
+    verifiedPass: false,
+    freshness: 'stale' as const,
+    headSha: 'b'.repeat(12),
+  };
+  const text = flat(renderProofsTab({ ...data, work: moved }, { toggle: () => {} }));
+  assert.match(text, /Updating.*Reported by the agent.*yarn test/);
+  assert.doesNotMatch(text, /Verified|work-node-checks/);
+});
+
 test('git shows the branch, what is dirty beyond the list, and CI only for a monitored PR', () => {
   const pr = (number: number) => ({
     host: 'github.com',
@@ -165,6 +178,7 @@ test('git shows the branch, what is dirty beyond the list, and CI only for a mon
       prs: [
         { ...pr(7), ...attached },
         { ...pr(8), ...attached },
+        { ...pr(7), host: 'git.example.com', ...attached },
       ],
     },
     leases: [],
@@ -174,7 +188,11 @@ test('git shows the branch, what is dirty beyond the list, and CI only for a mon
   };
   const text = flat(renderGitTab({ ...data, links }));
   assert.match(text, /feat\/x @ a1b2c3d.*\+30.*−10.*src\/a\.ts.*modified.*and 2 more/);
-  assert.match(text, /acme\/app#7.*data-ci=pass.*acme\/app#8.*CI not monitored/);
+  assert.match(
+    text,
+    /acme\/app#7.*data-ci=pass.*acme\/app#8.*CI not monitored.*acme\/app#7.*CI not monitored/,
+  );
+  assert.equal(text.match(/data-ci=pass/g)?.length, 1, 'not lent to the same number elsewhere');
 });
 
 test('health offers Roll over only for a large log that may be rolled over', () => {

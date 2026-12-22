@@ -52,6 +52,7 @@ test('live rows get a bounded summary, and reading leaves the work root untouche
     currentStep: 'Write tests',
     verifiedPass: false,
     updatedAt: unit.at,
+    seq: unit.seq,
   });
   assert.equal(treeDigest(root), before);
   const others: Row[] = [

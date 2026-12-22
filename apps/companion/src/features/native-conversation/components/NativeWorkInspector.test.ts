@@ -209,6 +209,20 @@ test('the active step opens the sheet, which follows the unit and its tab', asyn
   press('companion-work-tab-git');
   assert.match(text(), /feat\/x @ a1b2c3d.*SSH signed · valid.*src\/a\.tsmodified.*and 2 more/);
 
+  // The next revision is still loading, then the node answers that it has no unit to show.
+  press('companion-work-tab-proofs');
+  assert.match(text(), /Checked by this node/);
+  const next = { ...work, steps, seq: 2 };
+  reads.set(Methods.NATIVE_SESSION_WORK_READ, {});
+  await show(next);
+  assert.match(text(), /Updating.*Reported by the agent/);
+  assert.doesNotMatch(text(), /Checked by this node/);
+  reads.set(Methods.NATIVE_SESSION_WORK_READ, { data: { work: null } });
+  await show({ ...next });
+  assert.doesNotMatch(text(), /Reported by the agent|feat\/x/);
+  reads.set(Methods.NATIVE_SESSION_WORK_READ, { data: { work: detail } });
+  await show({ ...work, steps });
+
   press('companion-work-tab-health');
   assert.match(text(), /60\.0 MB of 50 MB.*Keep rows\?.*Chose: Yes, keep/);
   press('companion-work-roll-over');

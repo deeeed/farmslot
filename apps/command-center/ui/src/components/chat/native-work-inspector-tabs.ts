@@ -4,6 +4,7 @@ import {
   type DropItem,
   type NativeSessionInfo,
   type NativeSessionObservableWork,
+  nativeSessionPrKey,
   type NativeSessionWorkArtifact,
   type NativeSessionWorkArtifactRef,
   type NativeSessionWorkAsk,
@@ -174,7 +175,7 @@ export function renderProofsTab(
         ? 'The evidence is not read yet.'
         : 'No proof yet. The agent adds one with farmslot work prove.'}
     </p>`;
-  const { binding, nodeChecks, reported, reasons } = workProofView(work, proof);
+  const { binding, nodeChecks, reported, reasons } = workProofView(work, detail, proof);
   const { run } = proof;
   return html`<section
       class="card"
@@ -185,7 +186,9 @@ export function renderProofsTab(
       <div>${binding.text}</div>
       ${reasons.map((reason) => html`<div class="muted">${reason}</div>`)}
     </section>
-    ${card('Checked by this node', facts(nodeChecks), 'work-node-checks')}
+    ${nodeChecks.length
+      ? card('Checked by this node', facts(nodeChecks), 'work-node-checks')
+      : nothing}
     ${reported.length
       ? card('Reported by the agent', facts(reported), 'work-reported-checks')
       : nothing}
@@ -253,13 +256,13 @@ export function renderGitTab(data: WorkInspectorData): TemplateResult {
     drops,
     data.now,
   );
-  const ci = new Map(links?.prs.map((pr) => [`${pr.repo}#${pr.number}`, pr.ci]));
+  const ci = new Map(links?.prs.map((pr) => [nativeSessionPrKey(pr), pr.ci]));
   const list = (kinds: readonly string[], empty: string) => {
     const rows = items.filter(({ kind }) => kinds.includes(kind));
     if (!rows.length) return html`<div class="muted">${empty}</div>`;
     return html`<ul>
-      ${rows.map(({ label, href, kind, age }) => {
-        const state = kind === 'pr' ? ci.get(label) : undefined;
+      ${rows.map(({ id, label, href, kind, age }) => {
+        const state = kind === 'pr' ? ci.get(id) : undefined;
         const out = href?.startsWith('http');
         return html`<li class="fact">
           <span

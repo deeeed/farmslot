@@ -62,6 +62,8 @@ export interface NativeSessionObservableWork {
   headSha?: string;
   /** Unix milliseconds of the snapshot. */
   updatedAt: number;
+  /** The snapshot's own revision number. Absent from a host that predates it. */
+  seq?: number;
 }
 
 export interface NativeSessionObservableWorkRequest {
@@ -175,6 +177,10 @@ export function normalizeNativeSessionObservableWork(
     const steps = namedSteps(input.steps);
     if (!steps || !countsMatch(steps, work)) return undefined;
     work.steps = steps;
+  }
+  if (input.seq !== undefined) {
+    if (!wholeNumber(input.seq, 1, Number.MAX_SAFE_INTEGER)) return undefined;
+    work.seq = input.seq;
   }
   const commit = proofCommit(input, verifiedPass);
   if (!commit) return undefined;

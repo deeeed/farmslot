@@ -2,10 +2,7 @@
 export const AUTHORIZATION_METHOD_CLASSIFICATION = {
   'acceptance.evidence.analyze': { classification: 'admin' },
   'acceptance.evidence.get': { classification: 'admin' },
-  'analytics.backfill': {
-    classification: 'admin',
-    reason: 'writes analytics records and updates runs',
-  },
+  'analytics.backfill': { classification: 'admin', reason: 'writes analytics and updates runs' },
   'analytics.query': { classification: 'admin', reason: 'lists and reads analytics by pathname' },
   'assessment.evaluate': { classification: 'admin' },
   'assessment.feedback': { classification: 'admin' },

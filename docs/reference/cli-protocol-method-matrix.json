@@ -31,10 +31,7 @@
       "surface": "rpc-only",
       "note": "Owner-scoped assessment monitoring and evaluation; use farmslot rpc assessment.report."
     },
-    "assessment.status": {
-      "surface": "rpc-only",
-      "note": "Interim provider status inspection; use `farmslot rpc assessment.status`."
-    },
+    "assessment.status": { "surface": "rpc-only", "note": "Interim provider status inspection." },
     "assessment.suggestion.analyze": {
       "surface": "rpc-only",
       "note": "Confirmed opt-in assessment of the previewed packet; use farmslot rpc assessment.suggestion.analyze."

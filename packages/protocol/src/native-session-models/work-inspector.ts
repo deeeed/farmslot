@@ -40,14 +40,16 @@ const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? '
  */
 export function workReadParams(
   session: Pick<NativeSessionInfo, 'id' | 'executionNodeId' | 'state' | 'turnCount'>,
-  { id, updatedAt, freshness, headSha }: NativeSessionObservableWork,
+  { id, updatedAt, seq, freshness, headSha }: NativeSessionObservableWork,
   artifact?: string,
 ): NativeSessionWorkReadParams {
   return {
     sessionId: session.id,
     executionNodeId: session.executionNodeId,
     revision: [
-      id.slice(0, 8),
+      id,
+      // The clock can repeat or go back; `seq` cannot.
+      seq ?? '',
       updatedAt,
       freshness ?? '',
       headSha ?? '',
@@ -56,6 +58,31 @@ export function workReadParams(
     ].join(':'),
     ...(artifact ? { artifact } : {}),
   };
+}
+
+/**
+ * Whether the detail was read at the very revision and commit the row shows. While it is not, the
+ * node's judgement in one says nothing about the other.
+ */
+export function workDetailIsCurrent(
+  work: NativeSessionObservableWork,
+  { summary }: NativeSessionWorkDetail,
+): boolean {
+  const keys = ['id', 'seq', 'updatedAt', 'freshness', 'headSha'] as const;
+  return keys.every((key) => summary[key] === work[key]);
+}
+
+/**
+ * What a held detail may still say beside a newer row: everything but its open question, which the
+ * row alone can vouch for. The proof is handled by `workProofView`.
+ */
+export function heldWorkDetail(
+  work: NativeSessionObservableWork,
+  detail: NativeSessionWorkDetail | null | undefined,
+): NativeSessionWorkDetail | undefined {
+  if (!detail || detail.summary.id !== work.id) return undefined;
+  if (workDetailIsCurrent(work, detail)) return detail;
+  return { ...detail, asks: detail.asks.filter(({ status }) => status !== 'open') };
 }
 
 export function workProofPill(
@@ -155,7 +182,14 @@ export function workStepCards(
   detail: NativeSessionWorkDetail | undefined,
   now: number,
 ): WorkStepCard[] {
-  const steps: readonly NativeSessionWorkStepDetail[] = detail?.steps ?? work.steps ?? [];
+  const details = new Map(detail?.steps.map((step) => [step.id, step]));
+  // The row says where each step is; a held detail only adds what was written about it.
+  const steps = (work.steps ?? []).map(
+    (step): NativeSessionWorkStepDetail => ({
+      ...details.get(step.id),
+      ...step,
+    }),
+  );
   return steps.map((step) => {
     const { mark, statusLabel } = NATIVE_SESSION_WORK_STEP_WORDS[step.status];
     const { note, startedAt, finishedAt, evidence = [], files = [] } = step;
@@ -215,7 +249,14 @@ const VERDICTS = {
 function bindingOf(
   work: NativeSessionObservableWork,
   proof: NativeSessionWorkProof,
+  current: boolean,
 ): WorkProofView['binding'] {
+  if (!current)
+    return {
+      title: 'Updating',
+      text: 'The unit or its branch moved after this proof was read.',
+      tone: 'muted',
+    };
   const proved = sha7(proof.headSha ?? proof.run?.headSha);
   const head = sha7(work.headSha);
   if (work.verifiedPass)
@@ -241,8 +282,10 @@ function bindingOf(
 
 export function workProofView(
   work: NativeSessionObservableWork,
+  detail: NativeSessionWorkDetail,
   proof: NativeSessionWorkProof,
 ): WorkProofView {
+  const current = workDetailIsCurrent(work, detail);
   const fact = (label: string, [value, tone]: readonly [string, WorkTone]): WorkFact => ({
     label,
     value,
@@ -250,12 +293,14 @@ export function workProofView(
   });
   const { breakPaths, reviewVerdict } = proof;
   return {
-    binding: bindingOf(work, proof),
-    nodeChecks: [
-      fact('Evidence files', BYTES[proof.byteIntegrity]),
-      fact('Proved commit', TARGET[proof.targetMatch]),
-      fact('Command', OUTCOME[proof.executionOutcome]),
-    ],
+    binding: bindingOf(work, proof, current),
+    nodeChecks: !current
+      ? []
+      : [
+          fact('Evidence files', BYTES[proof.byteIntegrity]),
+          fact('Proved commit', TARGET[proof.targetMatch]),
+          fact('Command', OUTCOME[proof.executionOutcome]),
+        ],
     reported: [
       ...(proof.checks ?? []).map(({ name, status, detail }) =>
         fact(name, [
@@ -273,7 +318,7 @@ export function workProofView(
         : []),
       ...(reviewVerdict ? [fact('Review', VERDICTS[reviewVerdict])] : []),
     ],
-    reasons: proof.reasons,
+    reasons: current ? proof.reasons : [],
   };
 }
 

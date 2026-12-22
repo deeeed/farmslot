@@ -115,6 +115,9 @@ export const workInspectorStyles = css`
     border: 1px solid ${unsafeCSS(colors.statusWarn)};
     border-radius: ${unsafeCSS(radii.md)};
     overflow-wrap: anywhere;
+    /* The longest question scrolls in place, so the tabs below it stay in reach. */
+    max-height: 32vh;
+    overflow-y: auto;
   }
   ul {
     margin: 0;

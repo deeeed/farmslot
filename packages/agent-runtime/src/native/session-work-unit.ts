@@ -53,6 +53,7 @@ export function git(
   cwd: string,
   args: string[],
   timeout = GIT_TIMEOUT_MS,
+  extraEnv: Readonly<Record<string, string>> = {},
 ): Promise<Buffer | undefined> {
   // An inherited GIT_DIR or GIT_WORK_TREE would name another checkout.
   const env = Object.fromEntries(
@@ -66,7 +67,7 @@ export function git(
         encoding: 'buffer',
         timeout,
         killSignal: 'SIGKILL',
-        env: { ...env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' },
+        env: { ...env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', ...extraEnv },
       },
       (error, stdout) => resolve(error ? undefined : stdout),
     );
@@ -186,7 +187,7 @@ export function displayText(value: string, max: number): string {
 }
 
 function summarize(
-  { id, title, state, at, plan, steps, ask, proof }: WorkSnapshot,
+  { id, title, state, seq, at, plan, steps, ask, proof }: WorkSnapshot,
   check: ProofCheck | undefined,
 ): NativeSessionObservableWork | undefined {
   const caps = NATIVE_SESSION_OBSERVABLE_WORK_CAPS;
@@ -212,6 +213,7 @@ function summarize(
     ...(proof ? { freshness } : {}),
     ...(proof && check?.revision ? { headSha: check.revision.slice(0, 12) } : {}),
     updatedAt: at,
+    seq,
   });
 }
 

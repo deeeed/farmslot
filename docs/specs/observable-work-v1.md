@@ -285,7 +285,7 @@ No prompts or prompt hashes by default. A producer that wants a prompt visible p
 }
 ```
 
-The schema can't express a few rules: distinct step ids and a `plan` that matches its `steps` (§2.2.1), an open entry in `asks` only beside `ask` and a `chosen` that is one of its `options` (§4.1), and `breakPaths` that catch no more than their total (§6.1).
+The schema can't express a few rules: distinct step ids and a `plan` that matches its `steps` (§2.2.1), at most one open entry in `asks`, which is the question in `ask`, and a `chosen` that is one of its `options` (§4.1), and `breakPaths` that catch no more than their total (§6.1).
 
 `cost.usd` is the only non-integer number the format allows. Readers SHOULD compare it in cents.
 

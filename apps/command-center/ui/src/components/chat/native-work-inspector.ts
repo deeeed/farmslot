@@ -16,6 +16,7 @@ import {
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 import {
+  heldWorkDetail,
   type NativeSessionAnalytics,
   WORK_STEP_TONES,
   workAskOutcome,
@@ -53,15 +54,15 @@ export class NativeWorkInspector extends LitElement {
   @property() tab: WorkPanelTab = 'steps';
 
   /** Kept while the next revision loads, so an update never blanks the drawer. */
-  @state() private detail?: { unit: string; value: NativeSessionWorkDetail };
+  @state() private detail?: { session: string; value: NativeSessionWorkDetail } | null;
   @state() private openSteps: ReadonlySet<string> = new Set();
   @state() private openArtifact?: string;
 
   private readonly detailQuery = new ResourceQueryController<NativeSessionWorkReadResult>(
     this,
     ({ data }) => {
-      const value = data?.work;
-      if (value) this.detail = { unit: this.unitKey(value.summary.id), value };
+      // Not loaded yet keeps the last one; a node that answers `null` has none to show.
+      if (data) this.detail = data.work && { session: this.sessionKey(), value: data.work };
     },
   );
   /** Named by its digest, so an open preview stays right while the next revision loads. */
@@ -77,8 +78,8 @@ export class NativeWorkInspector extends LitElement {
 
   static styles = workInspectorStyles;
 
-  private unitKey(id = this.work?.id): string {
-    return `${this.session?.executionNodeId}/${this.session?.id}/${id}`;
+  private sessionKey(): string {
+    return `${this.session?.executionNodeId}/${this.session?.id}`;
   }
 
   protected override willUpdate(changed: PropertyValues<this>): void {
@@ -170,7 +171,7 @@ export class NativeWorkInspector extends LitElement {
             </div>`
         : nothing}
       ${openAsk
-        ? html`<div class="ask" role="status" data-testid="work-inspector-ask">
+        ? html`<div class="ask" role="status" tabindex="0" data-testid="work-inspector-ask">
             <strong data-tone="warn">Needs decision</strong>
             <div>${openAsk.prompt}</div>
             ${renderAskOptions(openAsk)}
@@ -206,7 +207,8 @@ export class NativeWorkInspector extends LitElement {
   override render() {
     const { session, work } = this;
     if (!session || !work) return nothing;
-    const detail = this.detail?.unit === this.unitKey() ? this.detail.value : undefined;
+    const held = this.detail?.session === this.sessionKey() ? this.detail.value : undefined;
+    const detail = heldWorkDetail(work, held);
     const links = this.linksQuery.state.data?.detail;
     const data: WorkInspectorData = {
       session,

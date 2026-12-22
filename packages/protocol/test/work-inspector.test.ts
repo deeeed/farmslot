@@ -13,6 +13,7 @@ import {
 import {
   accumulateNativeSessionAnalytics,
   deriveNativeSessionAnalytics,
+  heldWorkDetail,
   largeJournalLabel,
   workAskOutcome,
   workDetailProblem,
@@ -45,6 +46,7 @@ const work: NativeSessionObservableWork = {
   freshness: 'verified',
   headSha: HEAD,
   updatedAt: 1,
+  seq: 4,
 };
 const detail: NativeSessionWorkDetail = {
   summary: work,
@@ -95,6 +97,8 @@ test('a row summary carries freshness, and refuses one that contradicts its pass
     { ...stale, freshness: 'verified' },
     { ...work, freshness: 'fresh' },
     { ...work, headSha: 'abc' },
+    { ...work, seq: 0 },
+    { ...work, seq: '4' },
   ])
     assert.equal(normalizeNativeSessionObservableWork(bad), undefined);
   // A summary from a node that knows neither field reads as before.
@@ -141,6 +145,41 @@ test('the header binds Verified to a commit and keeps the open question', () => 
   );
 });
 
+test('a detail read before the row moved lends it neither its judgement nor its question', () => {
+  const asked = {
+    ...detail,
+    asks: [{ id: 'q4', status: 'open' as const, prompt: 'Old?', options: [], at: '' }],
+  };
+  const proof = detail.proof!;
+  const verdict = (row: NativeSessionObservableWork, held: NativeSessionWorkDetail) => {
+    const { binding, nodeChecks, reported } = workProofView(row, held, proof);
+    return [binding.title, nodeChecks.length, reported.length];
+  };
+  assert.deepEqual(verdict(work, detail), ['Verified @ a1b2c3d', 3, 4]);
+  assert.equal(workInspectorHeader(work, heldWorkDetail(work, asked), 'n').openAsk?.prompt, 'Old?');
+  // The same clock reading, another commit, and the other way round: a row still behind its detail.
+  for (const [row, held] of [
+    [{ ...work, seq: 5 }, asked],
+    [{ ...work, headSha: 'b'.repeat(12) }, asked],
+    [{ ...work, verifiedPass: false, freshness: 'stale' as const }, asked],
+    [work, { ...asked, summary: { ...work, seq: 5 } }],
+  ] as const) {
+    assert.deepEqual(verdict(row, held), ['Updating', 0, 4]);
+    const shown = heldWorkDetail(row, held);
+    assert.equal(shown?.asks.length, 0);
+    assert.equal(workInspectorHeader(row, shown, 'n').openAsk, undefined);
+  }
+  assert.equal(heldWorkDetail({ ...work, id: '6'.repeat(32) }, detail), undefined);
+  assert.equal(heldWorkDetail(work, null), undefined);
+  // The step under way is the row's, with what is known of it.
+  const [first, second] = workStepCards(
+    { ...work, steps: [work.steps![0]!, { ...work.steps![1]!, status: 'done' }] },
+    detail,
+    now,
+  );
+  assert.deepEqual([first?.note, second?.status], ['Agreed', 'done']);
+});
+
 test('step cards show what each step kept, and an older node still lists the steps', () => {
   const cards = workStepCards(work, detail, now);
   assert.deepEqual(
@@ -162,7 +201,7 @@ test('step cards show what each step kept, and an older node still lists the ste
 });
 
 test('the proof tab keeps what the node checked apart from what the agent reported', () => {
-  const view = workProofView(work, detail.proof!);
+  const view = workProofView(work, detail, detail.proof!);
   assert.equal(view.binding.title, 'Verified @ a1b2c3d');
   assert.deepEqual(
     view.nodeChecks.map(({ tone }) => tone),
@@ -183,7 +222,11 @@ test('the proof tab keeps what the node checked apart from what the agent report
     freshness: 'stale' as const,
     headSha: 'f'.repeat(12),
   };
-  const stale = workProofView(moved, { ...detail.proof!, targetMatch: 'mismatch' });
+  const stale = workProofView(
+    moved,
+    { ...detail, summary: moved },
+    { ...detail.proof!, targetMatch: 'mismatch' },
+  );
   assert.equal(stale.binding.title, 'Stale');
   assert.match(stale.binding.text, /@ a1b2c3d, but HEAD is fffffff now/);
 });

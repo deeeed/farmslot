@@ -332,7 +332,6 @@ export const Methods = {
   DEVICE_TOOLS_HOST: 'device.tools.host',
   SLOT_ACTION_LIST: 'slot.action.list',
   SLOT_ACTION_RUN: 'slot.action.run',
-
   // Machine-scoped run parking & runtime capability leases
   MACHINE_PAUSE_PREVIEW: 'machine.pause.preview',
   MACHINE_PAUSE_EXECUTE: 'machine.pause.execute',

@@ -1,0 +1,2 @@
+- Open the Work Inspector from a chat to see its steps, proofs, Git state, pull requests, decisions and session health. A step opens in place, evidence can be previewed, and the open tab is part of the link.
+- Session rows show each step as a segment, and flag stale proofs, PR checks and session logs over 50 MB.

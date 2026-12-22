@@ -13,11 +13,34 @@ const BASES = ['origin/HEAD', 'origin/main', 'origin/master'];
 
 const limited = limiter(2);
 
-/** Repository settings must not run a program because someone looked at a chat. */
-const read = async (cwd: string, args: string[]): Promise<string | undefined> =>
-  (
-    await git(cwd, ['-c', 'core.fsmonitor=false', '-c', 'core.pager=cat', ...args], TIMEOUT_MS)
-  )?.toString();
+const FILTER_KEYS = '^(core\\.fsmonitor|filter\\..*\\.(clean|smudge|process|required))$';
+/** A submodule is another repository, with settings and filters of its own. */
+const OWN_FILES = '--ignore-submodules=dirty';
+
+type Read = (...args: string[]) => Promise<string | undefined>;
+
+/**
+ * Repository settings must not run a program because someone looked at a chat. `status` and `diff`
+ * pass a changed file through its configured filter (Git LFS is one), so every filter is turned
+ * off by name. A changed LFS file then counts its own lines against its pointer's. The names go in the environment, because `-c` cannot carry one with a `=` in it.
+ */
+async function reader(cwd: string): Promise<Read | undefined> {
+  const fixed = ['-c', 'core.fsmonitor=false', '-c', 'core.pager=cat'];
+  // `git config` exits 1 without a match, so ask for a key that is always there too.
+  const listed = await git(
+    cwd,
+    [...fixed, 'config', '-z', '--name-only', '--get-regexp', FILTER_KEYS],
+    TIMEOUT_MS,
+  );
+  if (!listed) return undefined;
+  const keys = [...new Set(listed.toString().split('\0'))].filter((key) => /^filter\./i.test(key));
+  const env: Record<string, string> = { LC_ALL: 'C', GIT_CONFIG_COUNT: String(keys.length) };
+  keys.forEach((key, index) => {
+    env[`GIT_CONFIG_KEY_${index}`] = key;
+    env[`GIT_CONFIG_VALUE_${index}`] = key.endsWith('.required') ? 'false' : '';
+  });
+  return async (...args) => (await git(cwd, [...fixed, ...args], TIMEOUT_MS, env))?.toString();
+}
 
 interface Status {
   branch?: string;
@@ -70,28 +93,28 @@ export function signatureKind(commit: string): NativeSessionWorkGit['signature']
   return armor.startsWith('PGP') ? 'gpg' : 'x509';
 }
 
-async function readSignature(cwd: string): Promise<NativeSessionWorkGit['signature']> {
-  const kind = signatureKind((await read(cwd, ['cat-file', 'commit', 'HEAD'])) ?? '');
+async function readSignature(read: Read): Promise<NativeSessionWorkGit['signature']> {
+  const kind = signatureKind((await read('cat-file', 'commit', 'HEAD')) ?? '');
   if (kind === 'none') return { kind, status: 'none' };
   if (kind !== 'ssh') return { kind, status: 'present' };
   // Checked with ssh-keygen itself, whatever program the repository configured for signing.
-  const verdict = await read(cwd, [
+  const verdict = await read(
     ...['-c', 'gpg.ssh.program=ssh-keygen', '-c', 'log.showSignature=false'],
     ...['log', '-1', '--format=%G?', 'HEAD'],
-  ]);
+  );
   const letter = verdict?.trim();
   // Without allowed signers Git cannot tell whose key it is: `N` or `U`, never an invalid one.
   return { kind, status: letter === 'G' ? 'valid' : letter === 'B' ? 'invalid' : 'present' };
 }
 
 async function compare(
-  cwd: string,
+  read: Read,
 ): Promise<Pick<NativeSessionWorkGit, 'base' | 'ahead' | 'diffstat'>> {
-  const listed = await read(cwd, [
+  const listed = await read(
     'for-each-ref',
     '--format=%(refname:lstrip=2) %(symref:lstrip=2)',
     ...BASES.map((name) => `refs/remotes/${name}`),
-  ]);
+  );
   const refs = new Map(
     (listed ?? '')
       .split('\n')
@@ -104,12 +127,12 @@ async function compare(
   const base = BASES.map((name) => refs.get(name)).find(Boolean);
   if (!base) return {};
   const [ahead, stat] = await Promise.all([
-    read(cwd, ['rev-list', '--count', `refs/remotes/${base}..HEAD`, '--']),
-    read(cwd, [
-      ...['diff', '--no-ext-diff', '--no-textconv', '--shortstat', '--merge-base'],
+    read('rev-list', '--count', `refs/remotes/${base}..HEAD`, '--'),
+    read(
+      ...['diff', '--no-ext-diff', '--no-textconv', OWN_FILES, '--shortstat', '--merge-base'],
       `refs/remotes/${base}`,
       '--',
-    ]),
+    ),
   ]);
   return {
     base: displayText(base, 120),
@@ -119,10 +142,12 @@ async function compare(
 }
 
 export async function probeWorktree(cwd: string): Promise<NativeSessionWorkGit | undefined> {
+  const read = await reader(cwd);
+  if (!read) return undefined;
   const [output, compared, signature] = await Promise.all([
-    read(cwd, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=normal']),
-    compare(cwd),
-    readSignature(cwd),
+    read('status', '--porcelain=v2', '--branch', '-z', '--untracked-files=normal', OWN_FILES),
+    compare(read),
+    readSignature(read),
   ]);
   if (output === undefined) return undefined;
   const { branch, headSha, files } = parseStatus(output);

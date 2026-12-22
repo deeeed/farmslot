@@ -65,7 +65,8 @@ const STATE = `const strips=ids('observable-work').map(e=>{const r=e.shadowRoot;
     whole:b.top>=0&&b.bottom<=innerHeight+1}:null;};
   const layout={strip:view(id('work-inspector-toggle')),composer:view(id('native-message')),
     timeline:view(all.find(e=>e.classList.contains('timeline')&&e.hasAttribute('data-parent-timeline')))};
-  return {strips,inspector,beside,toggleShown:Boolean(id('work-inspector-toggle')),layout,toggle:id('native-observable-work')?.checked??null,cards:ids('session-card-name').map(text),rows:text(id('workbench-row-list')),
+  const tabs=view(id('work-tab-health')),room=all.some(e=>e.hasAttribute?.('work-inspector-open'));
+  return {strips,inspector,tabs,room,beside,toggleShown:Boolean(id('work-inspector-toggle')),layout,toggle:id('native-observable-work')?.checked??null,cards:ids('session-card-name').map(text),rows:text(id('workbench-row-list')),
     options:[...(pick?.shadowRoot?.querySelectorAll('.option')??[])].map(e=>({text:text(e),
       width:e.querySelector('.option-track span')?.style.width??null}))};`;
 
@@ -92,16 +93,6 @@ async function proveLayout(drive, label) {
     `${label}: strip under 48px, conversation and message box on screen`,
   );
   log(`layout, ${label}`, JSON.stringify(layout));
-}
-
-async function pressEscape(page) {
-  for (const type of ['keyDown', 'keyUp'])
-    await page.session.call('Input.dispatchKeyEvent', {
-      type,
-      key: 'Escape',
-      code: 'Escape',
-      windowsVirtualKeyCode: 27,
-    });
 }
 
 /** The Work Inspector of a second unit, from its first step to a proof that HEAD left behind. */
@@ -173,8 +164,19 @@ async function proveInspector({ call, page, drive, farmslot, lane, repo }) {
   assert.match(asked.telemetry, /Elapsed/);
   assert.doesNotMatch(asked.telemetry, /Turns/, 'no tile for a number nobody has');
   await write('resolve', 'withdraw', 'running');
+  // The longest question the format allows scrolls in place: every tab stays in reach.
+  const choices = Array.from(
+    { length: 12 },
+    (_, index) => `k${index}=${index} ${'word '.repeat(23)}`,
+  );
+  await write('put', '--ask', 'Why? '.repeat(102), ...choices.flatMap((c) => ['--choice', c]));
+  await resize(page, 1280, 620, false);
+  await see('longest question', (i) => i.ask.includes('11 word') && i.asks.length === 2);
+  await drive.reach((s) => s.tabs?.whole, 'the tabs stay below the longest question');
+  await resize(page, 1280, 860, false);
+  await write('resolve', 'withdraw', 'running');
   await drive.reach(
-    (s) => s.inspector?.ask === '' && s.inspector.asks.length === 1,
+    (s) => s.inspector?.ask === '' && s.inspector.asks.length === 2,
     'the log stays',
   );
 
@@ -431,8 +433,24 @@ async function prove({ call, create, page, drive }) {
 
   log('switcher', option('Child lane').text);
 
+  // One view serves every chat here: a chat without a unit takes back the room of the drawer.
+  const choose = (name) =>
+    drive.click(
+      `[...id('native-session-select').shadowRoot.querySelectorAll('.option')].find(e=>text(e).includes('${name}'))`,
+    );
+  await choose('Child lane');
+  await drive.click(TOGGLE);
+  await drive.reach((s) => s.inspector && s.room, 'the drawer has its room');
+  await drive.click("id('native-session-select')?.shadowRoot.querySelector('.trigger')");
+  await choose('Plain parent');
+  await drive.reach(
+    (s) => s.layout.composer && !s.toggleShown && !s.inspector && !s.room,
+    'a plain chat keeps no room',
+  );
+  log('plain chat', 'the room of the drawer is given back');
+  await drive.click("id('native-new')");
+
   // Here one view serves every chat, so only the launch itself can have cleared the choice.
-  await pressEscape(page);
   await drive.reach((s) => s.toggle === false, 'New session: option is off');
   await drive.click("id('native-observable-work')");
   await drive.reach((s) => s.toggle === true, 'New session: option is on');

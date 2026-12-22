@@ -65,13 +65,18 @@ export class NativeWorkBar extends LitElement {
     return this;
   }
 
-  private get chatView(): Element | undefined {
+  /** Kept from connection on: once removed, this element no longer has the view as its root. */
+  private chatView?: Element;
+
+  override connectedCallback(): void {
+    super.connectedCallback();
     const root = this.getRootNode();
-    return root instanceof ShadowRoot ? root.host : undefined;
+    this.chatView = root instanceof ShadowRoot ? root.host : undefined;
   }
 
   override disconnectedCallback(): void {
     this.chatView?.removeAttribute(OPEN_ATTRIBUTE);
+    this.chatView = undefined;
     super.disconnectedCallback();
   }
 

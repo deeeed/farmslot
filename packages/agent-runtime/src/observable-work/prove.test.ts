@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, it, type TestContext } from 'node:test';
 
@@ -255,6 +255,25 @@ describe('observable work prove', () => {
       'acme/widgets',
     );
     assert.equal(repoNameOfRemote('https://user:SECRET@git.example.com/'), undefined);
+  });
+});
+
+describe('a proof too large for its unit', () => {
+  it('is refused before the command runs', async (t) => {
+    const { home, repo: cwd, options } = checkout(t);
+    // Valid on its own, and with room for less than a proof.
+    const filler = (size: number) => ({ ext: { 'test.filler': { text: 'x'.repeat(size) } } });
+    const { id } = createWorkUnit(initial(filler(15_900)), options);
+    const marker = path.join(home, 'ran');
+    const run = () =>
+      proveWorkUnit(
+        id,
+        1,
+        { argv: ['touch', marker], cwd, recorder: 'test', check: 'c'.repeat(100) },
+        options,
+      );
+    await assert.rejects(run, /the limit is 16384/);
+    assert.equal(existsSync(marker), false);
   });
 });
 

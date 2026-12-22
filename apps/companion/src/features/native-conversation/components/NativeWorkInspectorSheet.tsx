@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import {
   Methods,
@@ -12,6 +12,7 @@ import {
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 import {
+  heldWorkDetail,
   WORK_STEP_TONES,
   workAskOutcome,
   workDetailProblem,
@@ -28,7 +29,7 @@ import {
 } from '../../../components/BottomSheet';
 import { SegmentedControl } from '../../../components/ui/SegmentedControl';
 import { useResourceQuery } from '../../../hooks/useResourceQuery';
-import { spacing } from '../../../lib/theme';
+import { radii, spacing } from '../../../lib/theme';
 import { useWorkspaceRenderAccess } from '../../../lib/use-workspace-render-access';
 
 import type { NativeWorkInspectorButtonProps } from './NativeWorkInspectorButton';
@@ -69,9 +70,10 @@ function useWorkDetail({ session, work }: NativeWorkInspectorButtonProps, tab: W
   );
   const read = useResourceQuery(query);
   // Kept while the next revision loads, so an update never blanks the sheet.
-  const [held, setHeld] = useState<NativeSessionWorkDetail>();
+  const [held, setHeld] = useState<NativeSessionWorkDetail | null>();
+  // `null` is an answer too: the node has no unit to show any more.
   const fresh = read.data?.work;
-  if (fresh && fresh !== held) setHeld(fresh);
+  if (fresh !== undefined && fresh !== held) setHeld(fresh);
   const farm = useWorkspaceRenderAccess() === 'farm';
   const linksQuery = useMemo(
     () =>
@@ -83,9 +85,8 @@ function useWorkDetail({ session, work }: NativeWorkInspectorButtonProps, tab: W
     [executionNodeId, farm, sessionId, tab],
   );
   const links = useResourceQuery(linksQuery).data?.detail;
-  const detail = fresh ?? held;
   return {
-    detail: detail?.summary.id === work.id ? detail : undefined,
+    detail: heldWorkDetail(work, held),
     links,
     problem: workDetailProblem(read.error?.message, executionNodeId),
   };
@@ -128,7 +129,12 @@ function WorkInspectorBody(props: SheetProps & { onRollOverAfterClose?: () => vo
         </View>
       ) : null}
       {openAsk ? (
-        <View testID="companion-work-ask" style={[shared.card, styles.ask]}>
+        <ScrollView
+          testID="companion-work-ask"
+          nestedScrollEnabled
+          style={styles.ask}
+          contentContainerStyle={shared.card}
+        >
           <Text style={[shared.strong, { color: TONE_COLOR.warn }]}>Needs decision</Text>
           <Text style={shared.text}>{openAsk.prompt}</Text>
           <AskOptions ask={openAsk} />
@@ -137,7 +143,7 @@ function WorkInspectorBody(props: SheetProps & { onRollOverAfterClose?: () => vo
               ? workAskOutcome(openAsk)
               : 'Answer in the chat. Only the agent writes its unit.'}
           </Text>
-        </View>
+        </ScrollView>
       ) : null}
       <SegmentedControl
         size="sm"
@@ -213,5 +219,13 @@ const styles = StyleSheet.create({
   list: { gap: spacing.md, paddingBottom: spacing.md },
   segments: { flexDirection: 'row', gap: 3 },
   segment: { borderRadius: 3, flex: 1, height: 5 },
-  ask: { borderColor: TONE_COLOR.warn },
+  // The longest question scrolls in place, so the tabs below it stay in reach.
+  ask: {
+    borderColor: TONE_COLOR.warn,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    flexGrow: 0,
+    flexShrink: 0,
+    maxHeight: 200,
+  },
 });

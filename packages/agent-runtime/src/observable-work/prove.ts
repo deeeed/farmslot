@@ -18,6 +18,7 @@ import { type GitSubject, readGitSubject } from './git-subject.js';
 import type { JsonObject } from './json.js';
 import {
   MAX_PROOF_CHECKS,
+  serializeWorkSnapshot,
   type WorkProof,
   type WorkProofCheck,
   type WorkSnapshot,
@@ -211,10 +212,12 @@ export async function proveWorkUnit(
   const probe: WorkProofCheck | undefined = request.check
     ? { name: request.check, status: 'warn', detail: 'ran on uncommitted changes' }
     : undefined;
-  applyEdit(
-    current,
-    proofFields(current, PROBE, before.revision, request, probe),
-    (options.now ?? Date.now)(),
+  serializeWorkSnapshot(
+    applyEdit(
+      current,
+      proofFields(current, PROBE, before.revision, request, probe),
+      (options.now ?? Date.now)(),
+    ),
   );
   const ran = await runCaptured(request.argv, request.cwd, request.onOutput, request.env);
   const budget = MAX_CAPTURE_BYTES - ran.log.byteLength;
