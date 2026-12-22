@@ -116,6 +116,12 @@ test(
 
     await execFileAsync('git', ['init', '--initial-branch=main', slotRepo]);
     await execFileAsync('git', ['init', '--bare', '--initial-branch=main', originRepo]);
+    // Prepare runs its own Git here, without the helper's `-c` identity. `useConfigOnly` keeps a host
+    // from guessing one from its passwd entry, which works on macOS and fails on Linux CI.
+    await git(slotRepo, 'config', 'user.useConfigOnly', 'true');
+    await git(slotRepo, 'config', 'user.name', 'Fixture');
+    await git(slotRepo, 'config', 'user.email', 'fixture@example.invalid');
+    await git(slotRepo, 'config', 'commit.gpgsign', 'false');
     await mkdir(path.join(slotRepo, 'scripts/agentic'), { recursive: true });
     await writeFile(path.join(slotRepo, manifestPath), unsortedManifest);
     await writeFile(path.join(slotRepo, 'README.md'), 'fixture\n');
