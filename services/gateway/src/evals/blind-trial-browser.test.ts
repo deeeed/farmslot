@@ -407,7 +407,8 @@ test('dispatch starts the trial browser inside the worker boundary on the capsul
   assert.equal(await ensureBlindTrialBrowser(run, boundary, { vars, project }, deps), 'started');
   assert.equal(sent.length, 2);
   for (const command of sent) {
-    assert.match(command, /sandbox-exec -f \S*\/caps\/boundary\/sandbox\.sb'/);
+    assert.match(command, /\/caps\/boundary\/gh-config/);
+    assert.doesNotMatch(command, /sandbox-exec/);
     assert.match(command, /PORT=59745/);
     assert.doesNotMatch(command, /7664|launch-browser/);
     // The worker's machine environment, filtered to what a blind worker may receive.

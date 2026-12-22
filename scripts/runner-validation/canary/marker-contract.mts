@@ -40,12 +40,12 @@ export async function runMarkerContract(evidence: string): Promise<CheckResult> 
   };
   let fixture: string | undefined;
   try {
-    const cook = path.resolve(
+    const skills = path.resolve(
       (
-        process.env.CONSENSYS_RECIPE_COOK_ROOT ??
-        path.join(homedir(), 'dev/metamask/consensys-skills/domains/agentic/skills/recipe-cook')
+        process.env.METAMASK_SKILLS_DIR ?? path.join(homedir(), 'dev/metamask/metamask-skills')
       ).replace(/^~(?=\/|$)/, homedir()),
     );
+    const cook = path.join(skills, 'domains/agentic/skills/recipe-cook');
     const template = path.join(cook, 'references/templates/fix-bug/mobile.md');
     const text = await readFile(template, 'utf8');
     const revision = execFileSync('git', ['-C', cook, 'rev-parse', 'HEAD'], {

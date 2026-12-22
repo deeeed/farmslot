@@ -3,7 +3,7 @@
 // Zero dependencies. `planLocalEval` is pure so tests feed it explicit host facts.
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 
@@ -35,7 +35,6 @@ function nodeAtLeast(version, [major, minor]) {
  *   totalMemBytes: number,
  *   nodeVersion: string,
  *   hasGit: boolean,
- *   hasSandboxExec: boolean,
  *   localModelGb?: number,
  *   pool?: { max_concurrent_runs?: number } | null,
  * }} host
@@ -60,14 +59,8 @@ export function planLocalEval(host) {
 
   const profiles = {
     proof: maxConcurrentTrials >= 1,
-    // dev/fix-bug capsule trials need macOS Seatbelt; proof trials do not.
-    devCapsule: maxConcurrentTrials >= 1 && host.platform === 'darwin' && host.hasSandboxExec,
+    devCapsule: maxConcurrentTrials >= 1,
   };
-  if (profiles.proof && !profiles.devCapsule) {
-    warnings.push(
-      'sandbox-exec unavailable: dev/fix-bug capsule trials will refuse; proof trials still run',
-    );
-  }
 
   const poolRuns = host.pool?.max_concurrent_runs;
   if (host.pool && maxConcurrentTrials >= 1) {
@@ -124,7 +117,6 @@ function probeHost(args) {
     totalMemBytes: os.totalmem(),
     nodeVersion: process.version,
     hasGit: git.status === 0,
-    hasSandboxExec: existsSync('/usr/bin/sandbox-exec'),
     localModelGb: args.localModelGb,
     pool: args.pool ? JSON.parse(readFileSync(args.pool, 'utf8')) : null,
   };

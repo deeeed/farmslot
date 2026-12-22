@@ -1,0 +1,3 @@
+- Eval capsule trials (`dev`, `fix-bug` and proof, terminal or native) never run under macOS Seatbelt. The capsule keeps its Git isolation, filtered environment, GitHub stand-ins and restore. Claude workers use the node's own Claude login. Native `dev` and `fix-bug` trials started before this release cannot resume; start new ones.
+- Capsule trials on a slot whose project sets `blindTrialBrowser: false` keep the slot's CDP port in `TASK.md` and the worker environment.
+- `gateway.doctor` warns about nodes whose `native/host.js` still runs an older build, and native eval trials that could start there are refused with the machine and runtime version.

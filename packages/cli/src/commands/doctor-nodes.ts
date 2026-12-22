@@ -43,8 +43,10 @@ export function writeDoctorVerdict(
   ok: boolean,
   passed: string,
   failed: string,
+  warned = false,
 ): void {
-  output.write(ok ? `\n${green(passed)}\n` : `\n${red(failed)}\n`);
+  const verdict = !ok ? red(failed) : warned ? yellow(`${passed} (with warnings)`) : green(passed);
+  output.write(`\n${verdict}\n`);
 }
 
 export function nodeParityOptions(command: Command): Command {
@@ -135,7 +137,8 @@ function writeFixReport(output: OutputContext, label: string, report: NodeFixRep
       : after?.summary.fail === 0
         ? 'nodes match, but the gateway deploy failed'
         : 'nodes differ';
-  writeDoctorVerdict(output, report.ok, 'nodes match', failure);
+  const warned = (after ?? before).checks.some(({ warn }) => warn);
+  writeDoctorVerdict(output, report.ok, 'nodes match', failure, warned);
 }
 
 async function runNodeFix(
@@ -223,7 +226,8 @@ async function renderNodeParity(
     output.writeJson(ok ? envelope : { ...envelope, exitCode: 1 });
   } else {
     writeDoctorSections(output, sections);
-    writeDoctorVerdict(output, ok, 'nodes match', 'nodes differ');
+    const warned = sections.some(({ checks }) => checks.some(({ warn }) => warn));
+    writeDoctorVerdict(output, ok, 'nodes match', 'nodes differ', warned);
   }
   if (!ok) process.exitCode = 1;
 }

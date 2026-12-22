@@ -2,7 +2,6 @@
 // server, with every ancestor's environment read from outside via KERN_PROCARGS2.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import {
   copyFileSync,
@@ -116,14 +115,6 @@ test(
     mkdirSync(path.join(capsule, 'boundary'), { recursive: true });
     mkdirSync(root);
     execFileSync('git', ['init', '-q', root]);
-    // A sibling slot's non-blind launch script inlines pool credentials.
-    const sibling = path.join(home, 'sibling');
-    mkdirSync(sibling);
-    const siblingLaunch = path.join(runnerLaunchDir(sibling), 'synthetic.sh');
-    mkdirSync(path.dirname(siblingLaunch), { recursive: true });
-    writeFileSync(siblingLaunch, `export JIRA_API_TOKEN=${q('FAKE_SECRET-sibling-launch')}\n`, {
-      mode: 0o600,
-    });
     writeFileSync(path.join(capsule, 'state.json'), '{"originalIsDirectory":true}');
     symlinkSync(path.join(capsule, 'boundary'), path.join(root, 'boundary'));
     execFileSync(
@@ -133,14 +124,12 @@ test(
         '-c',
         `import pathlib, runpy, sys
 blind = runpy.run_path(sys.argv[1], run_name='fixture')
-blind['prepare_boundary']({'repo': sys.argv[2], 'siblingRepos': [sys.argv[4]], 'launchDirs': sys.argv[5:], 'slotResourcePorts': {}}, pathlib.Path(sys.argv[3]))`,
+blind['prepare_boundary']({'repo': sys.argv[2], 'launchDirs': sys.argv[4:], 'slotResourcePorts': {}}, pathlib.Path(sys.argv[3]))`,
         fileURLToPath(new URL('./blind-git.py', import.meta.url)),
         root,
         capsule,
-        sibling,
-        // As buildBlindGitCommand passes them: own slot first.
+        // As buildBlindGitCommand passes it.
         runnerLaunchDir(root),
-        runnerLaunchDir(sibling),
       ],
       { env: { PATH: process.env.PATH, HOME: home }, encoding: 'utf8', timeout: 20_000 },
     );
@@ -154,24 +143,16 @@ blind['prepare_boundary']({'repo': sys.argv[2], 'siblingRepos': [sys.argv[4]], '
       LOGIN_SECRETS.map((name) => `export ${name}=${q(`FAKE_SECRET-login-${name}`)}\n`).join(''),
     );
     const standIn = path.join(root, 'pi-stand-in.mjs');
-    const ownLaunch = path.join(
-      runnerLaunchDir(root),
-      `${createHash('sha256').update('blind:worker').digest('hex')}.sh`,
-    );
     writeFileSync(
       path.join(root, 'probe.test.mjs'),
       "import test from 'node:test';\ntest('ok', () => {});\n",
     );
-    // Inside the sandbox: launch scripts are unreadable; git, node --test and ps still work.
+    // Inside the boundary git, node --test and ps still work.
     writeFileSync(
       standIn,
       `import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-const read = (file) => { try { readFileSync(file); return 'readable'; } catch (error) { return error.code; } };
 const run = (command, args) => spawnSync(command, args, { cwd: ${JSON.stringify(root)}, stdio: 'ignore' }).status;
 console.log('BLIND-PROBES ' + JSON.stringify({
-  siblingLaunch: read(${JSON.stringify(siblingLaunch)}),
-  ownLaunch: read(${JSON.stringify(ownLaunch)}),
   git: run('git', ['status', '--short']),
   nodeTest: run(process.execPath, ['--test', 'probe.test.mjs']),
   ps: run('ps', ['-o', 'pid=', '-p', String(process.pid)]),
@@ -279,8 +260,6 @@ setInterval(() => {}, 1000);
         const probes = JSON.parse([...pane.matchAll(/BLIND-PROBES (\{.*\})/g)].at(-1)![1]!);
         t.diagnostic(`${stage} probes: ${JSON.stringify(probes)}`);
         assert.deepEqual(probes, {
-          siblingLaunch: 'EPERM',
-          ownLaunch: 'EPERM',
           git: 0,
           nodeTest: 0,
           ps: 0,
@@ -308,11 +287,11 @@ setInterval(() => {}, 1000);
           );
           for (const pid of chain) {
             const { argv, env } = processes[pid]!;
-            const sandboxed = env.FARMSLOT_BLIND_SEATBELT === '1';
+            const inBoundary = env.FARMSLOT_BLIND_TRIAL === '1';
             const held = Object.entries(env)
               .filter(([, value]) => value.includes('FAKE_SECRET'))
               .map(([name]) => name);
-            const illegal = held.filter((name) => !(sandboxed && name === 'LITELLM_API_KEY'));
+            const illegal = held.filter((name) => !(inBoundary && name === 'LITELLM_API_KEY'));
             if (illegal.length) failures.push(`${argv[0]}(${pid}) env: ${illegal.join(' ')}`);
             if (argv.some((part) => part.includes('FAKE_SECRET')))
               failures.push(`${argv[0]}(${pid}) argv carries a credential value`);
@@ -323,7 +302,7 @@ setInterval(() => {}, 1000);
         }
       });
     }
-    // Names only: what the launches and the sandboxed worker created in this slot's runtime.
+    // Names only: what the launches and the worker created in this slot's runtime.
     const own = path.dirname(path.dirname(runnerLaunchDir(root)));
     t.diagnostic(
       `own slot runtime: ${(readdirSync(own, { recursive: true }) as string[]).sort().join(' ')}`,
@@ -472,7 +451,7 @@ test(
         '-c',
         `import pathlib, runpy, sys
 blind = runpy.run_path(sys.argv[1], run_name='fixture')
-blind['prepare_boundary']({'repo': sys.argv[2], 'siblingRepos': [], 'launchDirs': [sys.argv[4]], 'slotResourcePorts': {}}, pathlib.Path(sys.argv[3]))`,
+blind['prepare_boundary']({'repo': sys.argv[2], 'launchDirs': [sys.argv[4]], 'slotResourcePorts': {}}, pathlib.Path(sys.argv[3]))`,
         fileURLToPath(new URL('./blind-git.py', import.meta.url)),
         root,
         capsule,
@@ -519,10 +498,9 @@ blind['prepare_boundary']({'repo': sys.argv[2], 'siblingRepos': [], 'launchDirs'
     t.after(() => {
       spawnSync('tmux', ['-S', socket, 'kill-server'], { env: serverEnv });
     });
-    // Pool pi launchers as operators write them: one keeps a given Pi home, one resets it.
+    // A pool pi launcher as operators write them, keeping a given Pi home.
     const launchers = {
       keeps: `#!/bin/zsh\nexport PI_CODING_AGENT_DIR="\${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"\nexec ${q(pi)} "$@"\n`,
-      resets: `#!/bin/zsh\nexport PI_CODING_AGENT_DIR="$HOME/.pi/agent"\nexec ${q(pi)} "$@"\n`,
     };
     const model = 'localsparks/GLM-fixture-s1234';
     for (const [name, body] of Object.entries(launchers)) {
@@ -568,17 +546,11 @@ blind['prepare_boundary']({'repo': sys.argv[2], 'siblingRepos': [], 'launchDirs'
             '',
           )
           .replaceAll(/FAKE_SECRET[\w-]*/gu, '[fake]');
-        if (name === 'keeps') {
-          assert.ok(
-            requested.slice(start).includes('GLM-fixture-s1234'),
-            `static model request missing (${requested.slice(start).join(', ')}; stopped on ${/Model "[^"]*" not found|Failed to load|launch command exited/u.exec(text)?.[0] ?? 'timeout'}):\n${output.slice(-3000)}`,
-          );
-          assert.doesNotMatch(output, /EPERM|Model "[^"]*" not found|Failed to load/u);
-        } else {
-          // Fails closed: the denied operator home stops Pi before any request.
-          assert.match(output, /EPERM: operation not permitted, mkdir '[^']*\/\.pi\/agent\//u);
-          assert.equal(requested.length, start, 'a reset Pi home must not reach the model');
-        }
+        assert.ok(
+          requested.slice(start).includes('GLM-fixture-s1234'),
+          `static model request missing (${requested.slice(start).join(', ')}; stopped on ${/Model "[^"]*" not found|Failed to load|launch command exited/u.exec(text)?.[0] ?? 'timeout'}):\n${output.slice(-3000)}`,
+        );
+        assert.doesNotMatch(output, /EPERM|Model "[^"]*" not found|Failed to load/u);
         tmux('respawn-window', '-k', '-t', target, '-c', root, '/bin/cat');
       });
     }

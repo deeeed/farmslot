@@ -8,8 +8,11 @@ import { isAbsolute, normalize } from 'node:path';
 export interface NativeWorkerBlindBoundary {
   /** The trial's capsule on this node. `boundary/` inside it holds everything the launch uses. */
   capsule: string;
-  /** False only for proof trials, which keep the environment boundary without macOS Seatbelt. */
-  seatbelt: boolean;
+  /**
+   * Always false: no eval trial runs under macOS Seatbelt (ADR-030 Amendment 11). It stays on the
+   * wire because native hosts from before the amendment require it.
+   */
+  seatbelt: false;
   /** Every name the worker may receive. All other host and launch values are dropped. */
   environmentNames: string[];
   /** Boundary values that win over host and launch values. Never a credential. */
@@ -51,8 +54,9 @@ export function decodeNativeWorkerBlindBoundary(value: unknown): NativeWorkerBli
     value as Partial<Record<string, unknown>>;
   if (!hostPath(capsule))
     throw new Error('Native worker blind capsule must be a normalized absolute path');
-  if (typeof seatbelt !== 'boolean')
-    throw new Error('Native worker blind boundary must state its sandbox');
+  if (seatbelt === true) throw new Error('Blind eval trials no longer run under macOS Seatbelt');
+  if (seatbelt !== undefined && seatbelt !== false)
+    throw new Error('Invalid native worker blind boundary seatbelt');
   if (!names(environmentNames)) throw new Error('Invalid native worker blind environment names');
   if (authEnvironment !== undefined && !names(authEnvironment))
     throw new Error('Invalid native worker blind login names');
@@ -68,7 +72,7 @@ export function decodeNativeWorkerBlindBoundary(value: unknown): NativeWorkerBli
   }
   return {
     capsule,
-    seatbelt,
+    seatbelt: false,
     environmentNames,
     environment: values,
     ...(authEnvironment ? { authEnvironment } : {}),

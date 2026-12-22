@@ -13,7 +13,7 @@ import { makeRun } from '../run-engine/test-fixtures.js';
 
 import { blindTrialWorkerBoundary, withBlindTrialBoundary } from './blind-git.js';
 import { recordBoundaryReceipt } from './isolation-probe.js';
-import { usesBlindSeatbelt, usesEvalTrialCapsule } from './trial-policy.js';
+import { usesEvalTrialCapsule } from './trial-policy.js';
 
 const capsule: EvalBlindTrial = {
   version: 1,
@@ -64,33 +64,23 @@ function launch(blind: EvalBlindTrial, flowType: 'qa' | 'fix-bug'): string {
   return withBlindTrialBoundary('true', boundary);
 }
 
-test('proof trials keep the capsule but launch without Seatbelt; legacy capsule trials keep it', () => {
-  const proofTrial = { ...capsule, proof };
-  assert.equal(usesEvalTrialCapsule(proofTrial), true);
-  assert.equal(usesBlindSeatbelt(proofTrial), false);
-  assert.equal(usesBlindSeatbelt(capsule), true);
-  assert.equal(usesBlindSeatbelt({ ...capsule, executionPolicy: 'normal-slot' }), false);
-  assert.equal(usesBlindSeatbelt(undefined), false);
-
-  const unsandboxed = launch(proofTrial, 'qa');
-  assert.doesNotMatch(unsandboxed, /sandbox-exec|export FARMSLOT_BLIND_SEATBELT/);
-  // An ambient value would make the web adapter demand a Seatbelt that is absent.
-  assert.match(unsandboxed, /^unset [^&]*\bFARMSLOT_BLIND_SEATBELT\b/);
-  // Recipes and Pi key their capsule behavior on the trial marker, set for every capsule worker.
-  assert.match(unsandboxed, /^unset [^&]*\bFARMSLOT_BLIND_TRIAL\b/);
-  assert.match(unsandboxed, /export FARMSLOT_BLIND_TRIAL=1/);
-  // The credential boundary stays: recording gh first on PATH, an empty gh config, env -i.
-  assert.match(unsandboxed, /export PATH='\/caps\/boundary\/bin':"\$PATH"/);
-  assert.match(unsandboxed, /export GH_CONFIG_DIR='\/caps\/boundary\/gh-config'/);
-  assert.match(unsandboxed, /\/usr\/bin\/env -i .* \/bin\/sh -c 'true'$/);
-
-  const sandboxed = launch(capsule, 'fix-bug');
-  assert.match(sandboxed, /export FARMSLOT_BLIND_SEATBELT=1/);
-  assert.match(sandboxed, /export FARMSLOT_BLIND_TRIAL=1/);
-  assert.match(
-    sandboxed,
-    /\/usr\/bin\/sandbox-exec -f '\/caps\/boundary\/sandbox\.sb' \/bin\/sh -c/,
-  );
+test('every capsule trial keeps the credential boundary, and a normal-slot trial has none', () => {
+  assert.equal(usesEvalTrialCapsule({ ...capsule, executionPolicy: 'normal-slot' }), false);
+  assert.equal(usesEvalTrialCapsule(undefined), false);
+  for (const [trial, flowType] of [
+    [{ ...capsule, proof }, 'qa'],
+    [capsule, 'fix-bug'],
+  ] as const) {
+    assert.equal(usesEvalTrialCapsule(trial), true);
+    const command = launch(trial, flowType);
+    // Recipes and Pi key their capsule behavior on the trial marker, set for every capsule worker.
+    assert.match(command, /^unset [^&]*\bFARMSLOT_BLIND_TRIAL\b/);
+    assert.match(command, /export FARMSLOT_BLIND_TRIAL=1/);
+    // Recording gh first on PATH, an empty gh config, env -i.
+    assert.match(command, /export PATH='\/caps\/boundary\/bin':"\$PATH"/);
+    assert.match(command, /export GH_CONFIG_DIR='\/caps\/boundary\/gh-config'/);
+    assert.match(command, /\/usr\/bin\/env -i .* \/bin\/sh -c 'true'$/);
+  }
 });
 
 test('blind workers get background runner traffic off, whatever the ambient value', (t) => {
@@ -101,7 +91,6 @@ test('blind workers get background runner traffic off, whatever the ambient valu
   const command = withBlindTrialBoundary('printf %s "$CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"', {
     capsule: root,
     baseSha: 'a'.repeat(40),
-    seatbelt: false,
   });
   const result = spawnSync('/bin/sh', ['-c', command], {
     encoding: 'utf8',
@@ -153,19 +142,10 @@ async function workerEnvironment(
   const launch = withMachineEnv(withBlindTrialBoundary('env', boundary), {
     machineEnv: { EXAMPLE_PACKAGE_ROOT: '/pool/provider', OTHER_PACKAGE_ROOT: '/pool/other' },
   });
-  // The sandbox itself is macOS only; every assertion is about the environment it would receive.
-  const result = spawnSync(
-    '/bin/sh',
-    [
-      '-c',
-      // Without the sandbox /private/tmp is listable, which the launch guard refuses.
-      launch.replace(/\/usr\/bin\/sandbox-exec -f \S+ /, '').replace('in /private/tmp $1', 'in $1'),
-    ],
-    {
-      encoding: 'utf8',
-      env: { PATH: '/usr/bin:/bin', CDP_PORT: '7662', RECIPE_CDP_PORT: '7662' },
-    },
-  );
+  const result = spawnSync('/bin/sh', ['-c', launch], {
+    encoding: 'utf8',
+    env: { PATH: '/usr/bin:/bin', CDP_PORT: '7662', RECIPE_CDP_PORT: '7662' },
+  });
   assert.equal(result.status, 0, result.stderr);
   return Object.fromEntries(
     result.stdout
@@ -184,23 +164,21 @@ const browserProject = (blindTrialBrowser?: false): RawProjectJson => ({
   },
 });
 
-test('a proof trial without a trial browser keeps the slot CDP port', async (t) => {
-  const proofTrial = { ...capsule, proof };
-  for (const [project, resources] of [
-    [browserProject(false), { browser: {} }],
-    [browserProject(), {}],
-  ] as const) {
-    const env = await workerEnvironment(t, proofTrial, project, resources);
-    assert.equal(env.CDP_PORT, '7662');
-    assert.equal(env.RECIPE_CDP_PORT, '7662');
-    assert.equal(env.FARMSLOT_BLIND_CDP_PORT, undefined);
-  }
-  const trialBrowser = await workerEnvironment(t, proofTrial, browserProject(), { browser: {} });
-  // Seatbelt denies the slot port, so a sandboxed worker keeps its capsule port either way.
-  const sandboxed = await workerEnvironment(t, capsule, browserProject(false), { browser: {} });
-  for (const env of [trialBrowser, sandboxed])
+test('a capsule trial without a trial browser keeps the slot CDP port', async (t) => {
+  for (const trial of [capsule, { ...capsule, proof }]) {
+    for (const [project, resources] of [
+      [browserProject(false), { browser: {} }],
+      [browserProject(), {}],
+    ] as const) {
+      const env = await workerEnvironment(t, trial, project, resources);
+      assert.equal(env.CDP_PORT, '7662');
+      assert.equal(env.RECIPE_CDP_PORT, '7662');
+      assert.equal(env.FARMSLOT_BLIND_CDP_PORT, undefined);
+    }
+    const env = await workerEnvironment(t, trial, browserProject(), { browser: {} });
     for (const name of ['CDP_PORT', 'RECIPE_CDP_PORT', 'FARMSLOT_BLIND_CDP_PORT'])
       assert.equal(env[name], '19444', name);
+  }
 });
 
 test('a capsule worker receives its task-bound provider root, never the pool value', async (t) => {

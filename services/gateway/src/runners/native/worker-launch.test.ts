@@ -457,7 +457,7 @@ test('antigravity native launch accepts unset effort against Claude project defa
   );
 });
 
-test('a blind trial launch carries its capsule, filters the pool and keeps Codex out of the host state', async () => {
+test('a blind trial launch carries its capsule, filters the pool and starts without Seatbelt', async () => {
   const prepare = (blind?: { capsule: string; baseSha: string }) =>
     prepareNativeWorkerLaunch({
       vars: { ...makeVars(), machineEnv: { GH_TOKEN: 'pool-token', OPENAI_API_KEY: 'model-key' } },
@@ -478,7 +478,7 @@ test('a blind trial launch carries its capsule, filters the pool and keeps Codex
   assert.equal(ordinary.environment.set.CODEX_HOME, '/state/worker/codex-home');
   const { launch } = await prepare({ capsule: '/capsule', baseSha: 'a'.repeat(40) });
   assert.equal(launch.blind?.capsule, '/capsule');
-  assert.equal(launch.blind?.seatbelt, true);
+  assert.equal(launch.blind?.seatbelt, false);
   assert.deepEqual(Object.keys(launch.environment.set).sort(), ['CODEX_HOME', 'OPENAI_API_KEY']);
   assert.match(
     launch.environment.set.CODEX_HOME!,

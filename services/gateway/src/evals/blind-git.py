@@ -60,7 +60,7 @@ def pack_into(repo, directory, arguments, source_file, git_dir=None):
                                    or 'Blind trial object transfer failed')
 
 
-# The worker starts without GitHub credentials, inside a sandbox (blind-git.ts).
+# The worker starts without GitHub credentials (blind-git.ts).
 # These stand-ins refuse its gh, credential-helper and SSH-transport calls and record them.
 BOUNDARY_SCRIPT = '''#!/bin/sh
 [ "${0##*/}" = gh ] && set -- gh "$@"
@@ -91,9 +91,9 @@ for arg in "$@"; do
     esac
   done
 done
-COMMAND_MODE=unix2003 exec REAL_PS "$@"
+COMMAND_MODE=unix2003 exec /bin/ps "$@"
 '''
-# macOS mktemp ignores TMPDIR and writes under /var/folders, which the trial denies.
+# macOS mktemp ignores TMPDIR and writes under /var/folders, which restore never cleans.
 # A missing template, -t, combined short flags, and --directory are created in the
 # trial directory. An explicit template is unchanged. -p and --tmpdir name a
 # directory, so those calls keep the original arguments.
@@ -261,9 +261,9 @@ exit 127
 '''
 # Facebook idb keeps companion sockets, state, pid and the stderr logs of idb_companion under a fixed
 # /tmp/idb (idb.common.constants), whatever TMPDIR says. Logs of other runs there name their
-# temporary paths, and Seatbelt denies the directory. boundary/bin/idb runs the idb of the node with
-# those constants moved into the trial directory before any idb module copies them. Its sockets
-# go in broker, the only directory where Seatbelt admits Unix connects and socket removal.
+# temporary paths. boundary/bin/idb runs the idb of the node with those constants moved into the
+# trial directory before any idb module copies them. Its sockets go in broker, where restore
+# finds the companions bound there.
 IDB_CONSTANTS = ['BASE_IDB_FILE_PATH', 'IDB_PID_PATH', 'IDB_LOGS_PATH', 'IDB_STATE_FILE_PATH']
 IDB_MAIN = '''import sys
 # -c puts the working directory first on sys.path, where a checkout could shadow idb.
@@ -289,116 +289,6 @@ exit 1
 # Where pip, pipx and Homebrew install the client, after PATH of the node (adapter-rn tool-paths.ts).
 IDB_LOCATIONS = ['/opt/homebrew/bin/idb', '/usr/local/bin/idb', '~/.local/bin/idb',
                  os.path.join('~/Library/Python', '*', 'bin', 'idb')]
-SANDBOX = '/usr/bin/sandbox-exec'
-SANDBOX_REQUIRED = 'Blind eval trials need macOS sandbox-exec on the slot node; refusing an unsandboxed worker'
-NODE_INSTALLATIONS = ['farmslot-node', 'farmslot-node-dev']
-
-
-def uses_seatbelt(spec):
-    # Proof trials launch without Seatbelt (blind-git.ts usesBlindSeatbelt); verify checks their output.
-    return not spec.get('proof')
-
-
-def require_sandbox():
-    if not os.access(SANDBOX, os.X_OK):
-        raise RuntimeError(SANDBOX_REQUIRED)
-
-
-def live_tmux_sockets():
-    # Read kernel metadata only; never connect to or issue commands to a server.
-    result = subprocess.run(['/usr/sbin/lsof', '-nP', '-a', '-U', '-u', str(os.getuid()),
-                             '-c', 'tmux', '-Fn'], capture_output=True, text=True, timeout=5)
-    if result.returncode not in (0, 1):
-        raise RuntimeError('Cannot discover tmux sockets for the blind boundary')
-    return [line[1:] for line in result.stdout.splitlines() if line.startswith('n/')]
-
-
-def path_aliases(value):
-    path = Path(value).absolute()
-    paths = {str(path), str(path.resolve())}
-    for item in list(paths):
-        for prefix in ['/tmp', '/var']:
-            if item == '/private' + prefix or item.startswith('/private' + prefix + '/'):
-                paths.add(item[len('/private'):])
-            elif item == prefix or item.startswith(prefix + '/'):
-                paths.add('/private' + item)
-    return sorted(paths)
-
-
-def tmux_socket_rules(sockets):
-    directories = ['/tmp', '/private/tmp']
-    if os.environ.get('TMUX_TMPDIR'):
-        directories.append(os.environ['TMUX_TMPDIR'])
-    roots = {alias for directory in directories
-             for alias in path_aliases(Path(directory) / ('tmux-' + str(os.getuid())))}
-    inherited = os.environ.get('TMUX', '').rsplit(',', 2)[0]
-    paths = {alias for value in sockets + ([inherited] if inherited else [])
-             for alias in path_aliases(value)}
-    quote = lambda value: json.dumps(value, ensure_ascii=False)
-    # Future servers can use arbitrary -S paths or fresh TMUX_TMPDIR roots.
-    # Only the root-owned macOS resolver endpoint is needed by worker IP DNS.
-    # Unnamed socketpairs remain available for Node and Chrome child processes.
-    filters = ['(remote unix-socket)']
-    filters += ['(remote unix-socket (subpath %s))' % quote(p) for p in sorted(roots)]
-    filters += ['(remote unix-socket (literal %s))' % quote(p) for p in sorted(paths)]
-    resolver = ['(remote unix-socket (literal %s))' % quote(p)
-                for p in path_aliases('/var/run/mDNSResponder')]
-    return ('(deny network-outbound ' + ' '.join(filters) + ')\n'
-            + '(allow network-outbound ' + ' '.join(resolver) + ')')
-
-
-def rename_guard_rules(values):
-    # A path-based read denial must survive moving any of its ancestor dirs.
-    parents = {str(parent) for value in values for alias in path_aliases(value)
-               for parent in Path(alias).parents if str(parent) != '/'}
-    return ['(deny file-write-unlink ' + ' '.join(
-        '(literal %s)' % json.dumps(p, ensure_ascii=False) for p in sorted(parents)) + ')']
-
-
-def worker_access_rules(repo):
-    quote = lambda value: json.dumps(str(value), ensure_ascii=False)
-    rules = []
-    # Recipe CDP/dev servers, Metro, databases, local model providers and the
-    # visual-review server (which can choose port 0) need TCP. Their complete
-    # endpoint set is not captured at boundary creation. Block remote-shell
-    # services on every address, including IPv6/mapped IPv4 and loopback aliases.
-    rules += ['(deny network-outbound ' + ' '.join(
-        '(remote tcp "*:%s")' % port for port in [22, 512, 513, 514]) + ')']
-    rules += ['(deny process-exec ' + ' '.join(
-        '(literal "/usr/bin/%s")' % name for name in ['ssh', 'scp', 'sftp']) + ')']
-    # System ps prints other processes' environments; boundary/bin/ps refuses that.
-    rules += ['(deny process-exec ' + ' '.join(
-        '(literal %s)' % quote(p) for p in path_aliases('/bin/ps')) + ')']
-    # Deployed task helpers and support bundles must remain executable.
-    # Hide the rest of both legacy node installations, including dev-stack and
-    # pool/project sources. Preserve a task checkout nested inside either root.
-    for name in NODE_INSTALLATIONS:
-        installation = Path.home() / name
-        rules += ['(deny %s (subpath %s))' % (operation, quote(p))
-                  for operation in ['file-read*', 'file-write*'] for p in path_aliases(installation)]
-        readable = [installation / p for p in ['support', 'node_modules', 'packages/agent-runtime']]
-        # Node realpath/module resolution stats ancestors of admitted scripts.
-        # Metadata alone does not permit listing directories or reading sources.
-        metadata = [installation, installation / 'packages']
-        if inside(repo, installation.resolve()):
-            readable += [repo]
-            metadata += [p for p in repo.parents if inside(p, installation.resolve())]
-            rules += ['(allow file-write* (subpath %s))' % quote(p) for p in path_aliases(repo)]
-        rules += ['(allow file-read-metadata (literal %s))' % quote(p)
-                  for value in metadata for p in path_aliases(value)]
-        rules += ['(allow file-read* (subpath %s))' % quote(p)
-                  for value in readable for p in path_aliases(value)]
-        rules += ['(allow file-read* (literal %s))' % quote(p)
-                  for p in path_aliases(installation / 'package.json')]
-        # Core setup resolves its slot from the node pool (farmslot internal resolve-slot):
-        # the directory and its *.json files are readable, never writable or linkable.
-        pool = installation / 'pool'
-        rules += ['(allow file-read* (literal %s))' % quote(p) for p in path_aliases(pool)]
-        rules += ['(allow file-read* (regex %s))' % quote('^' + re.escape(p) + '/[^/]+[.]json$')
-                  for p in path_aliases(pool)]
-        rules += ['(deny file-link (subpath %s))' % quote(p) for p in path_aliases(pool)]
-    rules += rename_guard_rules([Path.home() / name for name in NODE_INSTALLATIONS])
-    return rules
 
 
 def gateway_homes():
@@ -409,11 +299,9 @@ def gateway_homes():
     return homes
 
 
-def gateway_network_ports(spec):
-    # Read only URL fields before sandbox entry. Never return/log credential
-    # fields or parser exceptions, which can include the original secret bytes.
-    # Wildcard ports cover DNS aliases, LAN, IPv6 and mapped IPv4 without a
-    # resolution race. Shared HTTP(S) ports must remain usable by providers.
+def gateway_network_ports():
+    # Ports the trial browser must never be given. Read only URL fields. Never return/log
+    # credential fields or parser exceptions, which can include the original secret bytes.
     ports = {7777, 7778, 7801, 8808, 8809}  # CLI/server + TLS, desktop/worktree validation.
     urls = []
     homes = gateway_homes()
@@ -422,8 +310,7 @@ def gateway_network_ports(spec):
         file = root / 'gateways.json'
         try:
             profiles = json.loads(file.read_text())
-            urls += [('profile ' + json.dumps(name), profile['url'])
-                     for name, profile in profiles['gateways'].items()]
+            urls += [profile['url'] for profile in profiles['gateways'].values()]
         except FileNotFoundError:
             continue  # Absent homes/config layouts do not contribute endpoints.
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
@@ -432,51 +319,27 @@ def gateway_network_ports(spec):
         value = os.environ.get(name)
         # FARMSLOT_GATEWAY can also name a profile; every profile is read above.
         if value and (name != 'FARMSLOT_GATEWAY' or '://' in value):
-            urls.append((name, value))
-    def add_gateway_port(source, port):
-        if port in (80, 443):
-            print('Blind boundary: %s uses shared port %s; relying on credential hiding. '
-                  'Use a dedicated gateway port for transport isolation.' % (source, port),
-                  file=sys.stderr)
-        else:
-            ports.add(port)
-    for source, value in urls:
+            urls.append(value)
+    for value in urls:
         try:
             url = urlsplit(value)
             if url.scheme not in ['ws', 'wss', 'http', 'https'] or not url.hostname:
                 raise ValueError()
-            add_gateway_port(source, boundary_port(url.port if url.port is not None
-                             else (443 if url.scheme in ['wss', 'https'] else 80)))
+            if url.port is not None:
+                ports.add(boundary_port(url.port))
         except (ValueError, TypeError, AttributeError):
             raise RuntimeError('Invalid gateway endpoint for the blind boundary') from None
     for name in ['GATEWAY_PORT', 'GW_PORT', 'FARMSLOT_GATEWAY_TLS_PORT']:
         if os.environ.get(name):
-            add_gateway_port(name, boundary_port(os.environ[name]))
-    resources = spec.get('slotResourcePorts', {})
-    for name, port in resources.items():
-        if boundary_port(port) in ports:
-            print('Blind boundary: denied gateway port %s collides with slot resource %s; '
-                  'configure a distinct port.' % (port, json.dumps(name)), file=sys.stderr)
-    # Slot capability browsers can run outside the seatbelt via LaunchServices.
-    # Never exempt them. The blind harness spawns its own contained browser on
-    # a fresh port, independent of configured slot and operator CDP endpoints.
-    cdp_ports = {9323}
+            ports.add(boundary_port(os.environ[name]))
+    ports.add(9323)  # The operator's debug Chrome.
     for profile in Path.home().glob('.chrome-farmslot-*'):
         suffix = profile.name.removeprefix('.chrome-farmslot-')
         if suffix.isdigit():
-            cdp_ports.add(boundary_port(suffix))
+            ports.add(boundary_port(suffix))
     if os.environ.get('FARMSLOT_CDP_PORT'):
-        cdp_ports.add(boundary_port(os.environ['FARMSLOT_CDP_PORT']))
-    if resources.get('cdp_port'):
-        cdp_ports.add(boundary_port(resources['cdp_port']))
-    ports |= cdp_ports
-    ports -= {80, 443}
+        ports.add(boundary_port(os.environ['FARMSLOT_CDP_PORT']))
     return ports
-
-
-def gateway_network_rules(spec, ports=None):
-    return '(deny network-outbound ' + ' '.join(
-        '(remote tcp "*:%s")' % port for port in sorted(gateway_network_ports(spec) if ports is None else ports)) + ')'
 
 
 def boundary_port(value):
@@ -485,130 +348,12 @@ def boundary_port(value):
     return int(value)
 
 
-def operator_browser_paths():
-    # Paths/aliases only. Never open browser files, including DevToolsActivePort.
-    home = Path.home()
-    support = home / 'Library/Application Support'
-    protected = [support / name for name in ['Google/Chrome', 'Google/Chrome Beta',
-                 'Google/Chrome Canary', 'Google/Chrome Dev', 'Google/Chrome for Testing',
-                 'Chromium', 'Chrome for Testing']]
-    protected += [home / '.chrome-farmslot-9323', *home.glob('.chrome-farmslot-*')]
-    if os.environ.get('FARMSLOT_CDP_PROFILE'):
-        protected.append(Path(os.path.expanduser(os.environ['FARMSLOT_CDP_PROFILE'])))
-    # Worker profiles live in the slot runtime, outside these operator stores.
-    return protected
-
-
-def gateway_credential_paths():
-    # Discover paths/aliases only. Protect both legacy and layout-2 profiles,
-    # including inactive homes and pool overrides.
-    home = Path.home()
-    homes = gateway_homes()
-    configs = homes | {p / 'config' for p in homes}
-    names = ['gateways.json', 'credentials.json', 'provider-accounts.json',
-             'active-provider-accounts.json', 'node.secret', 'providers.env']
-    protected = [p / name for p in configs for name in names]
-    # Include existing atomic-write/backup files and individually symlinked secrets.
-    protected += [p for root in configs for name in names + ['*.secret']
-                  for p in root.glob(name + '*')]
-    protected += [p / relative for p in homes for relative in ['node-link', 'state/node-link']]
-    installations = {home / name for name in NODE_INSTALLATIONS}
-    installations.update(p / 'code/node' for p in homes)
-    installations.update(Path(os.path.expanduser(os.environ[name]))
-                         for name in ['FARMSLOT_ROOT', 'FARMSLOT_WORKSPACE'] if os.environ.get(name))
-    # Node reconnect reads .env at its install root and every ancestor. CLI/CDP
-    # also load checkout .env.ports. Product runtime files elsewhere stay usable.
-    control_roots = {Path(alias) for p in installations for alias in path_aliases(p)}
-    control_roots |= {parent for p in list(control_roots) for parent in p.parents}
-    protected += [p / name for p in control_roots for name in ['.env', '.env.ports']]
-    protected += [p for root in control_roots for p in root.glob('.env.*')]
-    # Deployed node-link authentication uses the node token in these declarations.
-    for directory, pattern in [('Library/LaunchAgents', '*farmslot*.plist*'),
-                               ('.config/systemd/user', '*farmslot*.service*')]:
-        protected += list((home / directory).glob(pattern))
-    return protected
-
-
-def operator_shell_secret_paths():
-    # Shell startup files export operator credentials; path_aliases adds each
-    # resolved dotfiles target. The worker's own ZDOTDIR is the empty boundary/shell.
-    home = Path.home()
-    homes = {home} | ({Path(os.path.expanduser(os.environ['ZDOTDIR']))} if os.environ.get('ZDOTDIR') else set())
-    startup = ['.zshenv', '.zshrc', '.zprofile', '.zlogin', '.zlogout', '.zsh_history', '.zsh_sessions']
-    protected = [root / name for root in homes for name in startup]
-    protected += [home / name for name in [
-        '.bashrc', '.bash_profile', '.bash_login', '.bash_logout', '.bash_history', '.profile',
-        '.config/secrets', '.netrc', '.npmrc', '.yarnrc', '.pypirc',
-        '.docker/config.json', '.git-credentials', '.aws', '.kube/config', '.gnupg']]
-    return protected
-
-
-def worker_private_rules(spec, capsule):
-    quote = lambda value: json.dumps(str(value), ensure_ascii=False)
-    rules = []
-    # These denials come after every read exception, including the boundary and
-    # node_modules. Resolve symlinks before entering the sandbox as well.
-    protected = [Path.home() / '.ssh', Path.home() / '.pi/agent/settings.json',
-                 capsule / 'boundary/sandbox.sb'] + gateway_credential_paths() + operator_browser_paths()
-    protected += operator_shell_secret_paths()
-    for value in protected:
-        rules += ['(deny %s (subpath %s))' % (operation, quote(p))
-                  for operation in ['file-read*', 'file-write*'] for p in path_aliases(value)]
-    # The basename remains protected even when a checkout's parent is renamed.
-    rules += ['(deny %s (regex #"/blind-git[.](py|ts|js)$"))' % operation
-              for operation in ['file-read*', 'file-write*']]
-    # A later-created profile or a custom CLI home must not bypass the boundary.
-    rules += ['(deny %s (regex #"/(gateways[.]json|credentials[.]json|provider-accounts[.]json|active-provider-accounts[.]json|node[.]secret|providers[.]env)([./]|$)"))' % operation
-              for operation in ['file-read*', 'file-write*']]
-    rules += rename_guard_rules(protected)
-    # Yarn reads ~/.yarnrc.yml in every project; an absent file must read as absent, not EPERM.
-    yarnrc = Path.home() / '.yarnrc.yml'
-    rules += ['(deny file-write* file-link (subpath %s))' % quote(p) for p in path_aliases(yarnrc)]
-    rules += rename_guard_rules([yarnrc])
-    # Hide directory listings while allowing Pi and the shell to look up tools by name.
-    # The launch keeps a configured PI_CODING_AGENT_DIR, so cover the home Pi actually uses.
-    pi_homes = [blind_pi_home(spec, capsule)[1]]
-    if os.environ.get('PI_CODING_AGENT_DIR'):
-        pi_homes.append(Path(os.path.expanduser(os.environ['PI_CODING_AGENT_DIR'])))
-    runtime_tools = [home / 'bin' for home in pi_homes]
-    runtime_tools += [capsule / 'boundary/bin', capsule / 'boundary/libexec']
-    rules += ['(deny file-read-data (literal %s))' % quote(p)
-              for directory in runtime_tools for p in path_aliases(directory)]
-    # Pi loads extensions inside this same seatbelt. File rules cannot distinguish
-    # Pi's loader from its tool children; denying extension sources breaks startup.
-    return rules
-
-
-def slot_launch_dirs(spec, repo, checkouts):
-    # Slot runtimes sit beside the checkouts (scripts/lib/runner-runtime.cjs) and
-    # hold every slot's tmux launch scripts. The gateway passes each slot's launch
-    # directory, own slot first; the fallback mirrors its default layout.
+def slot_launch_dirs(spec):
+    # The slot runtime sits beside the checkout (scripts/lib/runner-runtime.cjs). The gateway
+    # passes its launch directory; the fallback mirrors the default layout.
+    repo = Path(spec['repo']).resolve()
     return [Path(os.path.expanduser(p)) for p in spec.get('launchDirs', [])] or [
-        p.parent / '.farmslot-runtime' / p.name / '.agent/.launch' for p in [repo] + checkouts]
-
-
-def slot_runtime_rules(spec, repo, checkouts):
-    quote = lambda value: json.dumps(str(value), ensure_ascii=False)
-    launches = slot_launch_dirs(spec, repo, checkouts)
-    own = launches[0].parent.parent
-    trees = sorted({p.parent.parent.parent for p in launches
-                    if p.parent.parent.parent.name == '.farmslot-runtime'})
-    operations = ['file-read*', 'file-write*', 'file-link']
-    # Every slot runtime is denied except this slot's own, which holds the
-    # worker's runner homes and observability bundle.
-    keep = ' '.join('(subpath %s)' % quote(p) for p in path_aliases(own))
-    rules = ['(deny %s (require-all (subpath %s) (require-not (require-any %s))))'
-             % (operation, quote(p), keep)
-             for operation in operations for tree in trees for p in path_aliases(tree)]
-    # Node realpath stats the root on the way to the own runtime's extensions.
-    rules += ['(allow file-read-metadata (literal %s))' % quote(p)
-              for tree in trees for p in path_aliases(tree)]
-    rules += ['(deny %s (subpath %s))' % (operation, quote(p))
-              for operation in operations for launch in launches for p in path_aliases(launch)]
-    # Slots this node does not list keep the same layout.
-    rules += ['(deny %s (regex #"/[.]farmslot-runtime/[^/]+/[.]agent/[.]launch(/|$)"))' % operation
-              for operation in operations]
-    return rules + rename_guard_rules(trees + launches)
+        repo.parent / '.farmslot-runtime' / repo.name / '.agent/.launch']
 
 
 # Operator credential stores, runner sessions and transcripts under HOME;
@@ -620,21 +365,11 @@ HOME_SECRET_STORES = ['.claude', '.codex', '.pi', '.grok', '.gemini', '.config',
 VOLUME_SECRET_STORES = ['lanes', 'slot-retained', 'xreview', 'dev/xreview-personal', '*archive*']
 
 
-def blind_runner_home(spec, capsule, store):
-    runtime = slot_launch_dirs(spec, Path(spec['repo']).resolve(), [])[0].parent.parent
-    return runtime / store, runtime / store / capsule.name
-
-
 def blind_pi_home(spec, capsule):
-    # Pi's operator home holds its logins and every session, and Pi refuses an
-    # unreadable auth.json. A blind Pi without its own home gets one per trial.
-    return blind_runner_home(spec, capsule, '.blind-pi')
-
-
-def blind_claude_home(spec, capsule):
-    # Claude cannot read ~/.claude/settings.json in the sandbox, where the operator
-    # accepted bypass mode, and stops on that prompt. A sandboxed trial gets its own home.
-    return blind_runner_home(spec, capsule, '.blind-claude')
+    # Pi's operator home holds its logins and every session. A blind Pi without its own
+    # home gets one per trial.
+    homes = slot_launch_dirs(spec)[0].parent.parent / '.blind-pi'
+    return homes, homes / capsule.name
 
 
 # Providers the Farmslot Pi extension registers for a blind worker, and the
@@ -645,21 +380,15 @@ PI_STATIC_MODEL_FIELDS = ['id', 'name', 'api', 'reasoning', 'input', 'inputLimit
                           'contextWindow', 'maxTokens', 'thinkingLevelMap', 'compat']
 
 
-def check_runner_home(spec, capsule, name, owner):
-    # A configured home inside a denied store would reopen the operator's logins.
-    configured = os.environ.get(name)
-    if not configured:
-        return None
-    home = Path(os.path.expanduser(configured)).resolve()
-    repo = Path(spec['repo']).resolve()
-    if any(inside(home, Path(p).resolve()) for p in host_secret_paths(spec, repo, capsule, [])):
-        raise RuntimeError('Blind trial %s %s is inside a store the blind sandbox denies; '
-                           'unset it so the trial uses its own %s home' % (name, json.dumps(configured), owner))
-    return home
-
-
 def check_pi_agent_dir(spec, capsule):
-    check_runner_home(spec, capsule, 'PI_CODING_AGENT_DIR', 'Pi')
+    # A configured home inside an operator store would hand the trial the operator's logins.
+    configured = os.environ.get('PI_CODING_AGENT_DIR')
+    if not configured:
+        return
+    home = Path(os.path.expanduser(configured)).resolve()
+    if any(inside(home, Path(p).resolve()) for p in host_secret_paths(spec, capsule)):
+        raise RuntimeError('Blind trial PI_CODING_AGENT_DIR %s is inside an operator credential store; '
+                           'unset it so the trial uses its own Pi home' % json.dumps(configured))
 
 
 # Never copy a value under a credential-like key, at any depth: apiKey, headers,
@@ -704,16 +433,15 @@ def private_dir(path):
         raise RuntimeError('Blind trial Pi home is not a private directory')
 
 
-def open_private_dir(path, owner, parent=None):
+def open_private_dir(path):
     # Everything below goes through this descriptor, so replacing the path later redirects nothing.
     try:
-        directory = os.open(path if parent is None else path.name,
-                            os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+        directory = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     except OSError:
-        raise RuntimeError('Blind trial %s home is not a private directory' % owner) from None
+        raise RuntimeError('Blind trial Pi home is not a private directory') from None
     if os.fstat(directory).st_uid != os.getuid():
         os.close(directory)
-        raise RuntimeError('Blind trial %s home is not a private directory' % owner)
+        raise RuntimeError('Blind trial Pi home is not a private directory')
     return directory
 
 
@@ -725,106 +453,6 @@ def write_private_json(directory, target, value):
     with os.fdopen(handle, 'w') as file:
         file.write(json.dumps(value, indent=1) + '\n')
     os.replace(name, target, src_dir_fd=directory, dst_dir_fd=directory)
-
-
-def read_private_json(directory, name):
-    # The worker can replace this file too: a link, another file type or broken JSON reads as
-    # empty, so its content is never taken from outside the trial home.
-    try:
-        with os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)) as file:
-            value = json.load(file) if stat.S_ISREG(os.fstat(file.fileno()).st_mode) else {}
-    except (OSError, ValueError):
-        return {}
-    return value if isinstance(value, dict) else {}
-
-
-def prepare_blind_claude_home(spec, capsule, approved_key=''):
-    # Answers Claude's startup questions before it starts: onboarding, this checkout's trust,
-    # bypass mode and, for a worker that receives one, the API key. Holds no login.
-    homes, home = blind_claude_home(spec, capsule)
-    homes.mkdir(mode=0o700, parents=True, exist_ok=True)
-    parent = open_private_dir(homes, 'Claude')
-    try:
-        try:
-            os.mkdir(home.name, 0o700, dir_fd=parent)
-        except FileExistsError:
-            pass  # A retained trial's home, or whatever replaced it: opening it decides.
-        directory = open_private_dir(home, 'Claude', parent)
-    finally:
-        os.close(parent)
-    try:
-        seed_claude_home(spec, directory, approved_key)
-    finally:
-        os.close(directory)
-    link = capsule / 'boundary/claude-config'
-    if not link.is_symlink():
-        link.symlink_to(home)
-
-
-def seed_claude_home(spec, directory, approved_key):
-    settings = read_private_json(directory, 'settings.json')
-    if settings.get('skipDangerousModePermissionPrompt') is not True:
-        write_private_json(directory, 'settings.json', {**settings, 'skipDangerousModePermissionPrompt': True})
-    # A retained trial keeps what Claude recorded here; only missing answers are written.
-    config = read_private_json(directory, '.claude.json')
-    entry = lambda value: value if isinstance(value, dict) else {}
-    projects = entry(config.get('projects'))
-    seeded = {**config, 'hasCompletedOnboarding': True, 'bypassPermissionsModeAccepted': True,
-              'projects': {**projects, **{path: {**entry(projects.get(path)), 'hasTrustDialogAccepted': True}
-                                          for path in {spec['repo'], str(Path(spec['repo']).resolve())}}}}
-    if approved_key:
-        # Claude records an approved key by its last 20 characters.
-        responses = entry(config.get('customApiKeyResponses'))
-        approved = responses.get('approved')
-        approved = approved if isinstance(approved, list) else []
-        if approved_key[-20:] not in approved:
-            approved = approved + [approved_key[-20:]]
-        seeded['customApiKeyResponses'] = {'rejected': [], **responses, 'approved': approved}
-    if seeded != config:
-        write_private_json(directory, '.claude.json', seeded)
-
-
-def check_configured_claude_home(configured, profile):
-    # An operator-chosen home outside the denied stores: never written, so it must be complete.
-    # Read through the sandbox: what the worker cannot open does not count.
-    def field(name, *keys):
-        read = subprocess.run([SANDBOX, '-f', str(profile), '/bin/cat', str(configured / name)], capture_output=True)
-        try:
-            value = json.loads(read.stdout)
-        except ValueError:
-            return None
-        for key in keys:
-            value = value.get(key) if isinstance(value, dict) else None
-        return value
-    if (field('settings.json', 'skipDangerousModePermissionPrompt') is not True
-            and field('.claude.json', 'bypassPermissionsModeAccepted') is not True):
-        raise RuntimeError('Blind trial CLAUDE_CONFIG_DIR %s has not accepted bypass mode, so Claude would stop on '
-                           'that prompt; accept it there or unset it so the trial uses its own Claude home'
-                           % json.dumps(str(configured)))
-    token = field('.credentials.json', 'claudeAiOauth', 'accessToken')
-    return isinstance(token, str) and bool(token.strip())
-
-
-def claude_ready(spec):
-    # Runs in the worker's launch environment right before a sandboxed Claude starts. Without a
-    # login it would show a normal composer and fail every request. Reports names, never values.
-    capsule = Path(spec['capsule'])
-    configured = check_runner_home(spec, capsule, 'CLAUDE_CONFIG_DIR', 'Claude')
-    homes = json.dumps(str(blind_claude_home(spec, capsule)[0]), ensure_ascii=False)
-    profile = capsule / 'boundary/sandbox.sb'
-    if homes not in profile.read_text():
-        raise RuntimeError('Blind trial sandbox was prepared by an earlier Farmslot and does not deny other '
-                           "trials' Claude homes; start a new trial")
-    stored = configured is not None and check_configured_claude_home(configured, profile)
-    # Only a native host sees the environment its worker gets, so it checks the login at launch.
-    at_launch = spec.get('loginAtLaunch')
-    if not stored and not at_launch and not any(os.environ.get(name, '').strip() for name in spec['authEnvironment']):
-        raise RuntimeError('Blind Claude trial has no login: its sandbox denies ~/.claude and the macOS keychain. '
-                           'Export one of %s in the startup file of the shell or tmux server that launches '
-                           'workers on this machine, then retry' % ', '.join(spec['authEnvironment']))
-    if configured is None:
-        prepare_blind_claude_home(spec, capsule, os.environ.get('ANTHROPIC_API_KEY', '').strip())
-    return {'status': 'ready'}
 
 
 def write_blind_pi_models(target):
@@ -855,23 +483,23 @@ def write_blind_pi_models(target):
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         # Never report parser details: they can quote the operator's key bytes.
         raise RuntimeError('Cannot read the operator Pi static models for the blind trial') from None
-    directory = open_private_dir(target.parent, 'Pi')
+    directory = open_private_dir(target.parent)
     try:
         write_private_json(directory, target.name, {'providers': static})
     finally:
         os.close(directory)
 
 
-def host_secret_paths(spec, repo, capsule, checkouts):
+def host_secret_paths(spec, capsule):
     home = Path.home()
+    repo = Path(spec['repo']).resolve()
     denied = [home / name for name in HOME_SECRET_STORES] + sorted(gateway_homes())
-    # Other trials' runner homes in this slot runtime.
-    denied += [blind_pi_home(spec, capsule)[0], blind_claude_home(spec, capsule)[0]]
+    # Other trials' Pi homes in this slot runtime.
+    denied += [blind_pi_home(spec, capsule)[0]]
     # The gateway passes the node's farm home, data, archive and run roots.
     denied += [Path(os.path.expanduser(p)) for p in spec.get('hostDeniedRoots', [])]
-    volumes = {Path(*p.parts[:3]) for p in [repo] + checkouts
-               if len(p.parts) > 3 and p.parts[1] == 'Volumes'}
-    for volume in sorted(volumes):
+    if len(repo.parts) > 3 and repo.parts[1] == 'Volumes':
+        volume = Path(*repo.parts[:3])
         denied += [p for name in VOLUME_SECRET_STORES
                    for p in (volume.glob(name) if '*' in name else [volume / name])]
     # Node-local additions from the machine environment, colon separated.
@@ -880,90 +508,13 @@ def host_secret_paths(spec, repo, capsule, checkouts):
     return denied
 
 
-def host_secret_rules(spec, repo, capsule, checkouts):
-    quote = lambda value: json.dumps(str(value), ensure_ascii=False)
-    # The worker's own checkout, capsule, slot runtime and runner homes stay usable.
-    writable = [repo, capsule, slot_launch_dirs(spec, repo, checkouts)[0].parent.parent,
-                blind_pi_home(spec, capsule)[1], blind_claude_home(spec, capsule)[1]]
-    # Read-only: pinned task CLIs, installed node code and Pi's managed fd/rg.
-    readable = writable + [Path.home() / '.pi/agent/bin']
-    readable += [h / p for h in gateway_homes() for p in ['task-pins', 'state/task-pins', 'code']]
-    readable += [Path(os.path.expanduser(p)) for p in spec.get('hostReadableRoots', [])]
-    home = Path.home().resolve()
-    roots = sorted({Path(p) for value in host_secret_paths(spec, repo, capsule, checkouts)
-                    for p in [Path(value).resolve()] if not inside(home, p)})
-    rules, metadata = [], set()
-    for operations, kept in [(['file-read*'], readable), (['file-write*', 'file-link'], writable)]:
-        kept = [Path(p).resolve() for p in kept]
-        for root in roots:
-            inner = [p for p in kept if inside(p, root)]
-            if root in inner:
-                continue
-            keep = ' '.join('(subpath %s)' % quote(a) for p in inner for a in path_aliases(p))
-            # Node realpath stats each ancestor on the way to an admitted path.
-            metadata |= {a for p in inner for parent in [p, *p.parents]
-                         if inside(parent, root) and parent != p for a in path_aliases(parent)}
-            rules += [('(deny %s (require-all (subpath %s) (require-not (require-any %s))))'
-                       % (operation, quote(a), keep)) if keep
-                      else '(deny %s (subpath %s))' % (operation, quote(a))
-                      for operation in operations for a in path_aliases(root)]
-    rules += ['(allow file-read-metadata (literal %s))' % quote(p) for p in sorted(metadata)]
-    return rules + rename_guard_rules(roots)
-
-
-def private_records(directory):
-    try:
-        found = os.lstat(directory)
-    except FileNotFoundError:
-        return True  # A launch outside the trial may still create it at this path.
-    return stat.S_ISDIR(found.st_mode) and found.st_uid == os.getuid()
-
-
-def host_capture_locks():
-    # capture-helper keeps one ScreenCaptureKit owner per login user with a flock on this fixed
-    # host path (packages/capture-helper CaptureAccess.swift); a per-trial lock would let two
-    # owners stop each other's streams. Both spellings, never resolved through the filesystem.
-    name = 'capture-helper-%d.lock' % os.getuid()
-    return ['/private/tmp/' + name, '/tmp/' + name]
-
-
-def prepare_host_capture_lock():
-    # The worker may not create it, so preparation does.
-    try:
-        fd = os.open(host_capture_locks()[0], os.O_CREAT | os.O_RDONLY | os.O_NOFOLLOW
-                     | os.O_CLOEXEC | os.O_NONBLOCK, 0o600)
-    except OSError:
-        return  # A link or other entry there: capture_lock_rules then admits nothing.
-    os.close(fd)
-
-
-def capture_lock_rules():
-    # Reading only: flock needs no write access, so a worker can hold the host lock but cannot
-    # write it, replace it or pass bytes to another trial through it. Only the operator's own
-    # single-link regular file, as opened now; anything else there gets no allowance.
-    try:
-        fd = os.open(host_capture_locks()[0], os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
-    except OSError:
-        return []
-    try:
-        found = os.fstat(fd)
-    finally:
-        os.close(fd)
-    if not stat.S_ISREG(found.st_mode) or found.st_uid != os.getuid() or found.st_nlink != 1:
-        return []
-    quote = lambda value: json.dumps(value, ensure_ascii=False)
-    return ['(allow file-read-metadata file-read-data (require-all (vnode-type REGULAR-FILE) '
-            '(literal %s)))' % quote(p) for p in host_capture_locks()] + \
-        ['(deny file-write* file-link (literal %s))' % quote(p) for p in host_capture_locks()]
-
-
 def shared_temp_roots():
     return ['/tmp', '/var/tmp', '/var/folders', tempfile.gettempdir()]
 
 
 def capture_helper(spec):
     # The file the node service runs (host-services/node-capture-helper.ts), resolved. Never one
-    # in shared temp or a blind capsule: its read allowance would reopen what the profile denies.
+    # in shared temp or a blind capsule: another run can replace or remove those.
     value = spec.get('captureHelper')
     if not isinstance(value, str) or not os.path.isabs(value):
         return None
@@ -985,140 +536,17 @@ def capture_helper(spec):
     return real
 
 
-def capture_helper_rules(spec):
-    # A farm install hides its other packages (worker_access_rules): admit that one binary, which
-    # resolvers stat before they run it, and its ancestors' metadata for realpath.
-    helper = capture_helper(spec)
-    if not helper:
-        return []
-    quote = lambda value: json.dumps(value, ensure_ascii=False)
-    rules = ['(allow file-read* (literal %s))' % quote(p) for p in path_aliases(helper)]
-    rules += ['(allow file-read-metadata (literal %s))' % quote(p)
-              for parent in Path(helper).parents for p in path_aliases(parent)]
-    return rules
-
-
-def shared_temp_read_rules(temporary):
-    # Files other runs left in /tmp can hold the reference answer: a denied `> /tmp/x` must not
-    # be followed by reading an older x. /var/folders stays readable: dyld, CFPreferences and
-    # CoreSimulator keep per-user caches there.
-    quote = lambda value: json.dumps(value, ensure_ascii=False)
-    shared = [p for value in ['/tmp', '/var/tmp'] for p in path_aliases(value)]
-    rules = ['(deny file-read* (subpath %s))' % quote(p) for p in shared]
-    # realpath and stat pass through the directories themselves; their listing stays denied.
-    rules += ['(allow file-read-metadata (literal %s))' % quote(p) for p in shared]
-    # The browser launcher (packages/adapter-web/src/chrome-args.cjs) checks here that no earlier
-    # launch still holds its CDP port. Only those records (port, profile, lease) are readable.
-    # The paths are fixed: resolving a link planted there would reopen whatever it points to.
-    records = '/tmp/farmslot-browser-validation-%d' % os.getuid()
-    if private_records(records):
-        for p in [records, '/private' + records]:
-            rules += ['(allow file-read-metadata (literal %s))' % quote(p),
-                      '(allow file-read* (require-all (vnode-type REGULAR-FILE) (regex %s)))'
-                      % quote('^' + re.escape(p) + '/port-[0-9]+[.]json$')]
-    if temporary.exists():
-        rules += ['(allow file-read* (subpath %s))' % quote(p) for p in path_aliases(temporary)]
-    return rules
-
-
-def sandbox_profile(spec, capsule, tmux_sockets=None, network_ports=None):
-    # Deny reads of other slot checkouts, the original checkout a linked worktree
-    # shares objects with, every blind capsule except this boundary, and the
-    # GitHub CLI login. Later rules take precedence.
-    repo = Path(spec['repo']).resolve()
-    checkouts = [Path(os.path.expanduser(path)).resolve() for path in spec.get('siblingRepos', [])]
-    state = json.loads((capsule / 'state.json').read_text())
-    if not state['originalIsDirectory']:
-        common = Path(git(repo, 'rev-parse', '--path-format=absolute', '--git-common-dir',
-                          git_dir=state['originalDirectory']).stdout.decode().strip()).resolve()
-        checkouts += [common, common.parent] if common.name == '.git' else [common]
-    denied = [path for path in checkouts if path != repo and path not in repo.parents]
-    capsules = {path.parent / '.farmslot-blind-evals' for path in [repo] + checkouts}
-    denied += sorted(capsules) + [(Path.home() / '.config' / 'gh').resolve()]
-    quote = lambda path: json.dumps(str(path), ensure_ascii=False)
-    # Shared temp is never worker-owned. Reopen only this checkout's admitted
-    # writes below and the boundary-allocated temp directory, not ambient TMPDIR.
-    temporary = capsule / 'boundary/tmp'
-    shared_temp = shared_temp_roots()
-    rules = ['(version 1)', '(allow default)',
-                      *['(deny file-write* (subpath %s))' % quote(p)
-                        for value in shared_temp for p in path_aliases(value)],
-                      *shared_temp_read_rules(temporary),
-                      '(allow file-write* (subpath %s))' % quote(repo),
-                      *worker_access_rules(repo),
-                      '(deny file-read* ' + ' '.join('(subpath %s)' % quote(path) for path in denied) + ')',
-                      '(allow file-read* (subpath %s))' % quote((capsule / 'boundary').resolve())]
-    # Node realpath stats each ancestor of a boundary path, such as RECIPE_RN_IDB_PATH.
-    rules += ['(allow file-read-metadata (literal %s))' % quote(p)
-              for parent in (capsule / 'boundary').resolve().parents
-              if any(inside(parent, c.resolve()) for c in capsules) for p in path_aliases(parent)]
-    # Restore trusts the retained journal and stores. Protect this capsule and
-    # all sibling trees after checkout/runtime exceptions, including aliases.
-    protected_capsules = capsules | {capsule}
-    rules += ['(deny file-write* file-link (subpath %s))' % quote(p)
-              for value in sorted(protected_capsules) for p in path_aliases(value)]
-    rules += rename_guard_rules(protected_capsules)
-    rules += ['(allow file-write* (literal %s))' % quote(p)
-              for name in ['attempts.log', 'git-trace.jsonl']
-              for p in path_aliases(capsule / 'boundary' / name)]
-    # Instance pool, runs and projects stay read-only, even through worker-created links.
-    rules += ['(deny file-write* (subpath %s))' % quote(Path(os.path.expanduser(p)).resolve())
-              for p in spec.get('farmConfigRoots', [])]
-    rules += [tmux_socket_rules(tmux_sockets or []), gateway_network_rules(spec, network_ports)]
-    if temporary.exists():
-        rules += ['(allow file-write* (subpath %s))' % quote(p) for p in path_aliases(temporary)]
-        broker = worker_temp(capsule) / 'broker'
-        # Use only physical allocation aliases. Ordinary SBPL strings decode
-        # JSON escapes before regex compilation; #"..." retains backslashes.
-        rules += ['(allow network-outbound (remote unix-socket (regex %s)))'
-                  % quote('^' + re.escape(p) + '/[^/]+$') for p in path_aliases(broker)]
-        # Only bind sockets directly in this fixed directory. In particular a
-        # directory rename must never import a foreign socket into an allowance.
-        rules += ['(deny file-write* file-link (require-all (subpath %s) '
-                  '(require-not (vnode-type SOCKET))))' % quote(p)
-                  for p in path_aliases(broker)]
-        # Also block two-step imports: move a containing directory into general
-        # temp, then rename/link its socket into the broker. Chromium may bind
-        # its singleton in general temp, but cannot move it into the broker.
-        rules += ['(deny file-write-unlink file-link (require-all (vnode-type SOCKET) '
-                  '(require-not (require-any ' + ' '.join('(subpath %s)' % quote(p)
-                      for p in path_aliases(broker)) + '))))']
-        # Keep the allocated root and its routing link fixed across retained launches.
-        rules += ['(deny file-write* (literal %s))' % quote(p) for p in path_aliases(temporary)]
-        rules += rename_guard_rules([temporary.resolve() / 'owned-entry'])
-    rules += capture_lock_rules()
-    # Check the source vnode as well as the destination path: an external
-    # control socket must not acquire the trial directory's connect allowance.
-    rules += ['(deny file-write* file-link (require-all (vnode-type SOCKET) '
-              '(require-not (require-any ' + ' '.join('(subpath %s)' % quote(p)
-                  for p in path_aliases(temporary)) + '))))']
-    rules += ['(deny file-write* (subpath %s))' % quote((capsule / 'boundary/bin').resolve())]
-    # A worker holding the trial browser lock would stall restore.
-    rules += ['(deny file-read* file-write* (literal %s))' % quote(p)
-              for p in path_aliases(capsule / 'boundary/trial-browser.lock')]
-    # Tmux launch scripts inline the node's pool environment, credentials included.
-    rules += ['(deny %s (subpath %s))' % (operation, quote(p))
-              for operation in ['file-read*', 'file-write*', 'file-link'] for p in path_aliases(repo / '.agent/.launch')]
-    rules += slot_runtime_rules(spec, repo, checkouts)
-    rules += worker_private_rules(spec, capsule)
-    rules += capture_helper_rules(spec)
-    # Last: no later allowance reopens a credential store or shared idb state.
-    rules += host_secret_rules(spec, repo, capsule, checkouts)
-    rules += shared_idb_rules()
-    return '\n'.join(rules + [''])
-
-
 IDB_DISCOVERY_S = 30
 
 
 def idb_python(candidate, deadline):
     # The Python that runs one idb script, read from its shebang (pipx writes a #!/bin/sh line
-    # that execs the venv Python for paths with spaces), and its virtualenv, if it imports idb.
+    # that execs the venv Python for paths with spaces), if it imports idb.
     try:
         with open(candidate, 'rb') as script:
             lines = script.read(4096).decode(errors='replace').splitlines()[:2] + ['', '']
     except OSError:
-        return None, None  # Removed or unreadable since the listing: not a client to run.
+        return None  # Removed or unreadable since the listing: not a client to run.
     command = lines[0][2:].split() if lines[0].startswith('#!') else []
     if command == ['/bin/sh']:
         pipx = re.fullmatch("'''exec' '([^']+)' \"\\$0\" \"\\$@\"", lines[1])
@@ -1127,33 +555,26 @@ def idb_python(candidate, deadline):
         command = [shutil.which(command[1]) or '']
     python = command[0] if len(command) == 1 else ''
     if not os.path.isabs(python) or not os.path.isfile(python) or not os.access(python, os.X_OK):
-        return None, None
-    check = ('import importlib.util, json, sys\ndel sys.path[0]\n'
+        return None
+    check = ('import importlib.util, sys\ndel sys.path[0]\n'
              'import idb.common.constants as c\n'
              'missing = [n for n in %r if not isinstance(getattr(c, n, None), str)]\n'
-             'missing or importlib.util.find_spec("idb.cli.main") is None or print(json.dumps(\n'
-             '    {"idb": True, "venv": sys.prefix if sys.prefix != sys.base_prefix else None}))'
+             'missing or importlib.util.find_spec("idb.cli.main") is None or print("idb found")'
              % IDB_CONSTANTS)
     try:
         found = subprocess.run([python, '-E', '-B', '-c', check], cwd='/', capture_output=True,
                                text=True, timeout=max(deadline - time.monotonic(), 0.1))
     except (OSError, subprocess.TimeoutExpired):
         # An interpreter that cannot start, or not within the discovery bound, runs no client.
-        return None, None
-    try:
-        answer = json.loads(found.stdout) if found.returncode == 0 else None
-    except ValueError:
-        return None, None  # Not the probe answer: whatever ran is not a Python with idb.
-    if not isinstance(answer, dict) or answer.get('idb') is not True:
-        return None, None
-    return python, answer.get('venv')
+        return None
+    # Any other output: whatever ran is not a Python with idb.
+    return python if found.returncode == 0 and found.stdout == 'idb found\n' else None
 
 
 def write_idb_wrapper(capsule):
-    # Returns the virtualenv of the client, which Seatbelt must let it read (pipx keeps them in the
-    # denied Application Support). A node without idb gets no wrapper, and adapter-rn skips the
-    # missing RECIPE_RN_IDB_PATH file as it does an unset path. An idb this cannot redirect gets a
-    # refusing stand-in, so neither adapter-rn nor PATH falls back to the shared /tmp/idb client.
+    # A node without idb gets no wrapper, and adapter-rn skips the missing RECIPE_RN_IDB_PATH file
+    # as it does an unset path. An idb this cannot redirect gets a refusing stand-in, so neither
+    # adapter-rn nor PATH falls back to the shared /tmp/idb client.
     wrapper = capsule / 'boundary/bin/idb'
     wrapper.unlink(missing_ok=True)
     own = wrapper.resolve()
@@ -1163,31 +584,22 @@ def write_idb_wrapper(capsule):
     clients = {p.resolve(): None for p in found if p.is_file() and os.access(p, os.X_OK)}
     clients.pop(own, None)
     if not clients:
-        return None
+        return
     deadline = time.monotonic() + IDB_DISCOVERY_S
     for client in clients:
-        python, venv = idb_python(client, deadline) if time.monotonic() < deadline else (None, None)
+        python = idb_python(client, deadline) if time.monotonic() < deadline else None
         if python:
             break
     else:
         wrapper.write_text(IDB_REFUSAL)
         wrapper.chmod(0o700)
-        return None
+        return
     temporary = worker_temp(capsule)
     state, broker = str(temporary / 'idb'), str(temporary / 'broker')
     main = IDB_MAIN % {'broker': json.dumps(broker), 'state': json.dumps(state)}
     wrapper.write_text(IDB_WRAPPER % {'state': shlex.quote(state), 'python': shlex.quote(python),
                                       'main': shlex.quote(main)})
     wrapper.chmod(0o700)
-    return venv if isinstance(venv, str) and (Path(venv) / 'pyvenv.cfg').is_file() else None
-
-
-def shared_idb_rules():
-    # Last, after every temp allowance. file-test-existence too: without it mkdir answers EEXIST
-    # and access() succeeds for an existing denied path, so a probe still learns it is there.
-    quote = lambda value: json.dumps(value, ensure_ascii=False)
-    return ['(deny file-read* file-write* file-link file-test-existence (subpath %s))' % quote(p)
-            for p in path_aliases('/tmp/idb')]
 
 
 def worker_temp(capsule):
@@ -1219,8 +631,8 @@ TRIAL_BROWSER_LOCK_WAIT_S = 180
 def trial_browser_lock(capsule):
     # One advisory lock per capsule serializes the trial browser start
     # (blind-trial-browser.ts) with restore. It lives in the capsule boundary,
-    # which the worker can neither write nor read, and the kernel releases it
-    # when its holder exits, so an interrupted start leaves nothing to take over.
+    # outside the worker temp directory, and the kernel releases it when its
+    # holder exits, so an interrupted start leaves nothing to take over.
     fd = os.open(capsule / 'boundary/trial-browser.lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     deadline = time.monotonic() + TRIAL_BROWSER_LOCK_WAIT_S
     waiting = False
@@ -1240,7 +652,7 @@ def trial_browser_lock(capsule):
 
 
 def start_trial_browser(request):
-    # Runs the sandboxed start holding the capsule lock on fd 9 for its whole
+    # Runs the start holding the capsule lock on fd 9 for its whole
     # life. The temp allocation is checked under the lock: after restore removed
     # it, no start runs. The start closes fd 9 for the browser it spawns.
     capsule = Path(request['capsule'])
@@ -1599,20 +1011,11 @@ def checkout_stale_entries(repo, capsule):
 
 
 def prepare_boundary(spec, capsule):
-    if uses_seatbelt(spec):
-        require_sandbox()
-        repo = Path(spec['repo']).resolve()
-        if any(inside(repo, Path(p).resolve()) for p in ['/tmp', '/var/tmp']):
-            raise RuntimeError('Blind trial checkout %s is in shared temp, which its sandbox cannot read; '
-                               'move the slot checkout' % repo)
     root = capsule / 'boundary'
     (root / 'gh-config').mkdir(parents=True, exist_ok=True)
-    # Empty ZDOTDIR: worker zsh shells read no startup files. Seatbelt keeps it read-only.
+    # Empty ZDOTDIR: worker zsh shells read no startup files.
     (root / 'shell').mkdir(exist_ok=True)
     (root / 'bin').mkdir(exist_ok=True)
-    # The worker cannot create its slot runtime inside the denied runtime tree.
-    slot_launch_dirs(spec, Path(spec['repo']).resolve(), [])[0].parent.parent.mkdir(
-        parents=True, exist_ok=True)
     # The launch selects this trial's Pi home (blind-environment.md), reusing the
     # operator's managed fd/rg binaries read-only.
     homes, pi = blind_pi_home(spec, capsule)
@@ -1626,29 +1029,16 @@ def prepare_boundary(spec, capsule):
         (root / 'pi-agent').symlink_to(pi)
     check_pi_agent_dir(spec, capsule)
     write_blind_pi_models(pi / 'models.json')
-    # An unsandboxed proof worker keeps the operator's Claude home and keychain login.
-    if uses_seatbelt(spec):
-        prepare_blind_claude_home(spec, capsule)
     # Keep socket paths below sockaddr_un's macOS limit even for deep capsules.
     temporary = root / 'tmp'
     if not temporary.is_symlink():
         temporary.symlink_to(tempfile.mkdtemp(prefix='fs-blind-', dir='/private/tmp'))
     broker = worker_temp(capsule) / 'broker'
     broker.mkdir(mode=0o700, exist_ok=True)
-    prepare_host_capture_lock()
     if broker.is_symlink() or broker.stat().st_uid != os.getuid() or broker.stat().st_mode & 0o077:
         raise RuntimeError('Blind worker broker directory is not private')
-    # macOS refuses setuid exec under Seatbelt. A non-setuid, ad-hoc signed
-    # system ps retains its CLI and sandbox, without a privileged helper. The
-    # PATH entry is a wrapper that refuses environment output.
-    (root / 'libexec').mkdir(exist_ok=True)
-    ps = root / 'libexec/ps'
-    shutil.copyfile('/bin/ps', ps)
-    ps.chmod(0o700)
-    subprocess.run(['/usr/bin/codesign', '--force', '--sign', '-', str(ps)],
-                   check=True, capture_output=True)
-    (root / 'bin/ps').unlink(missing_ok=True)
-    (root / 'bin/ps').write_text(PS_WRAPPER.replace('REAL_PS', shlex.quote(str(ps))))
+    # PATH finds this ps first: it refuses the forms that print other processes' environments.
+    (root / 'bin/ps').write_text(PS_WRAPPER)
     (root / 'bin/ps').chmod(0o700)
     # Bare macOS mktemp ignores TMPDIR. Workers find this wrapper first on PATH.
     (root / 'bin/mktemp').write_text(MKTEMP_WRAPPER)
@@ -1657,7 +1047,7 @@ def prepare_boundary(spec, capsule):
     (root / 'bin/git').write_text(GIT_WRAPPER.replace('ATTEMPTS', attempts)
                                   .replace('GIT_WRAPPER_PATH', shlex.quote(str(root / 'bin/git'))))
     (root / 'bin/git').chmod(0o700)
-    idb_venv = write_idb_wrapper(capsule)
+    write_idb_wrapper(capsule)
     script = BOUNDARY_SCRIPT.replace('ATTEMPTS', attempts)
     for name in ['gh', 'deny']:
         (root / 'bin' / name).write_text(script)
@@ -1672,8 +1062,7 @@ def prepare_boundary(spec, capsule):
     # turn a configured slot/operator/gateway endpoint into an exemption.
     state_file = capsule / 'state.json'
     state = json.loads(state_file.read_text())
-    network_ports = gateway_network_ports(spec)
-    denied = network_ports | {22, 512, 513, 514}
+    denied = gateway_network_ports()
     denied |= {boundary_port(p) for p in spec.get('slotResourcePorts', {}).values()}
     port = state.get('browserCdpPort')
     if port is not None and boundary_port(port) in denied:
@@ -1689,13 +1078,6 @@ def prepare_boundary(spec, capsule):
             raise RuntimeError('Cannot allocate a separate blind browser CDP port')
         state['browserCdpPort'] = port
         save(state_file, state)
-    if uses_seatbelt(spec):
-        readable = spec.get('hostReadableRoots', []) + ([idb_venv] if idb_venv else [])
-        (root / 'sandbox.sb').write_text(sandbox_profile({**spec, 'hostReadableRoots': readable}, capsule,
-                                                         live_tmux_sockets(), network_ports))
-        checked = subprocess.run([SANDBOX, '-f', str(root / 'sandbox.sb'), '/usr/bin/true'], capture_output=True)
-        if checked.returncode:
-            raise RuntimeError(SANDBOX_REQUIRED + ': ' + checked.stderr.decode(errors='replace').strip())
     return port
 
 
@@ -1791,7 +1173,7 @@ def verify(spec, worker_boundary=True):
     for commit in spec['referenceCommits']:
         if git(repo, 'cat-file', '-e', commit + '^{commit}', check=False).returncode == 0:
             raise RuntimeError('Reference objects are available in the blind trial')
-    required = ['bin/gh', 'bin/deny'] + (['sandbox.sb'] if uses_seatbelt(spec) else [])
+    required = ['bin/gh', 'bin/deny']
     if worker_boundary and not all((root / name).is_file() for name in required):
         raise RuntimeError('Blind trial worker boundary is missing')
     attempts = root / 'attempts.log'
@@ -2844,6 +2226,6 @@ if __name__ == '__main__':
         repo_key = hashlib.sha256(os.path.abspath(repo / common).encode()).hexdigest()
         result = {'status': 'planned', 'capsule': str(capsule), 'repoKey': repo_key}
     else:
-        result = {'isolate': isolate, 'boundary': boundary, 'verify': verify, 'probe': probe, 'claude-ready': claude_ready, 'restore': restore, 'park-ignored': park_ignored,
+        result = {'isolate': isolate, 'boundary': boundary, 'verify': verify, 'probe': probe, 'restore': restore, 'park-ignored': park_ignored,
                   'trial-browser-start': start_trial_browser}[action](request)
     print(json.dumps(result))

@@ -22,7 +22,7 @@ import { type BlindGitSpec, buildBlindGitCommand, withBlindTrialBoundary } from 
 
 const toolPaths = new URL('../../../../packages/adapter-rn/src/tool-paths.ts', import.meta.url)
   .href;
-const macOnly = { skip: process.platform !== 'darwin' && 'needs macOS sandbox-exec' };
+const macOnly = { skip: process.platform !== 'darwin' && 'needs macOS /private/tmp' };
 const udid = '00000000-0000-0000-0000-00000000FA4E';
 
 // A stand-in for the fb-idb client: the same module layout, and the same `from ... import`
@@ -77,7 +77,6 @@ def main():
 };
 
 function capsuleFixture(t: TestContext, name: string) {
-  // In the real home: macOS puts os.tmpdir() under /var/folders, which the profile denies.
   const root = realpathSync(mkdtempSync(path.join(os.homedir(), `.blind-${name}-`)));
   const capsule = path.join(root, '.farmslot-blind-evals/slot/run-epoch');
   const allocation = path.join(capsule, 'boundary/tmp');
@@ -125,10 +124,10 @@ function capsuleFixture(t: TestContext, name: string) {
     action('boundary', boundaryEnv);
     return realpathSync(allocation);
   };
-  const blind = (script: string, seatbelt = true) => {
+  const blind = (script: string) => {
     const result = spawnSync(
       '/bin/sh',
-      ['-c', withBlindTrialBoundary(script, { capsule, baseSha: spec.baseSha, seatbelt })],
+      ['-c', withBlindTrialBoundary(script, { capsule, baseSha: spec.baseSha })],
       { cwd: repo, env, encoding: 'utf8', timeout: 20_000 },
     );
     assert.ifError(result.error);
@@ -138,7 +137,7 @@ function capsuleFixture(t: TestContext, name: string) {
 }
 
 test(
-  'blind idb keeps sockets, state and companion logs in the trial directory and never reaches /tmp/idb',
+  'blind idb keeps sockets, state and companion logs in the trial directory, not /tmp/idb',
   macOnly,
   (t) => {
     const f = capsuleFixture(t, 'idb');
@@ -188,7 +187,6 @@ test(
     assert.ok(existsSync(wrapper), 'the boundary installs an idb wrapper when the node has idb');
     assert.doesNotMatch(readFileSync(wrapper, 'utf8'), /\/tmp\/idb/u);
 
-    // Under Seatbelt (dev and fix-bug trials), then without it (proof trials).
     const companions: number[] = [];
     t.after(() => {
       for (const pid of companions) {
@@ -200,16 +198,15 @@ test(
         }
       }
     });
-    for (const seatbelt of [true, false]) {
+    for (const previous of ['', 'companion stderr\n']) {
       const result = f.blind(
         `test "$RECIPE_RN_IDB_PATH" = ${q(wrapper)} && "$RECIPE_RN_IDB_PATH" ${udid}`,
-        seatbelt,
       );
       assert.equal(result.status, 0, result.stderr);
       const used = JSON.parse(result.stdout) as Record<string, string>;
       companions.push(Number(used.companion));
       assert.equal(used.argv0, 'idb');
-      assert.equal(used.previous, seatbelt ? '' : 'companion stderr\n', 'only its own log');
+      assert.equal(used.previous, previous, 'only its own log');
       assert.deepEqual(used, {
         ...used,
         log: `${own}/idb/logs/${udid}`,
@@ -225,38 +222,6 @@ test(
     );
     assert.deepEqual(readdirSync(path.join(own, 'broker')), []);
 
-    // Shared /tmp/idb, both spellings: every probe is refused, existence included. Without
-    // file-test-existence, mkdir answered EEXIST and access() succeeded for an existing directory.
-    // The live directory gets only probes that cannot change it: mkdir runs only where it exists.
-    const live = ['/tmp/idb', '/private/tmp/idb'];
-    const existing = live.filter((directory) => existsSync(directory));
-    const targets = [...live, ...live.map((directory) => `${directory}/logs/${udid}`)];
-    const probe = f.blind(
-      `exec /usr/bin/python3 -c ${q(`
-import errno, json, os, sys
-targets, existing = json.loads(sys.argv[1]), json.loads(sys.argv[2])
-calls = {"stat": os.stat, "lstat": os.lstat, "list": os.listdir, "open": lambda p: open(p).close()}
-results = {}
-def attempt(label, call, target):
-    try:
-        call(target)
-        results[label] = "ALLOWED"
-    except OSError as error:
-        results[label] = errno.errorcode[error.errno]
-for target in targets:
-    for name, call in list(calls.items()) + ([("mkdir", os.mkdir)] if target in existing else []):
-        attempt(name + " " + target, call, target)
-    results["access " + target] = os.access(target, os.F_OK)
-for name in ["stat", "open"]:
-    attempt(name + " stale log", calls[name], sys.argv[3])
-print(json.dumps(results))
-`)} ${q(JSON.stringify(targets))} ${q(JSON.stringify(existing))} ${q(staleLog)}`,
-    );
-    assert.equal(probe.status, 0, probe.stderr);
-    const outcomes = JSON.parse(probe.stdout) as Record<string, string | boolean>;
-    assert.equal(Object.keys(outcomes).length, targets.length * 5 + existing.length + 2);
-    for (const [call, outcome] of Object.entries(outcomes))
-      assert.equal(outcome, call.startsWith('access ') ? false : 'EPERM', call);
     assert.equal(readFileSync(staleLog, 'utf8'), '/var/folders/eval-harness/holdout answer\n');
     assert.equal(statSync(staleLog).mtimeMs, staleTime);
     assert.deepEqual(readdirSync(shared).sort(), ['logs']);
@@ -296,20 +261,17 @@ test(
     // Only a client whose Python is gone: neither PATH nor adapter-rn may fall back to it.
     launcher(path.join(f.bin, 'idb'), path.join(f.root, 'removed/bin/python'));
     f.action('boundary', { PATH: `${f.bin}:/usr/bin:/bin`, HOME: f.root });
-    // adapter-rn, PATH and the override itself, under Seatbelt and in an unsandboxed proof trial.
+    // adapter-rn, PATH and the override itself.
     const resolve = `${q(process.execPath)} --import ${q(import.meta.resolve('tsx'))} --input-type=module -e ${q(
       `const { resolveMobileToolPath } = await import(${JSON.stringify(toolPaths)});
 console.log(resolveMobileToolPath('idb'));`,
     )}`;
-    for (const seatbelt of [true, false]) {
-      const result = f.blind(
-        `${resolve}; "$RECIPE_RN_IDB_PATH" list-targets; echo "status=$?"; idb list-targets`,
-        seatbelt,
-      );
-      assert.equal(result.status, 1);
-      assert.equal(result.stdout, `${realpathSync(wrapper)}\nstatus=1\n`, result.stderr);
-      assert.equal(result.stderr.split('cannot run in this blind eval trial').length, 3);
-    }
+    const result = f.blind(
+      `${resolve}; "$RECIPE_RN_IDB_PATH" list-targets; echo "status=$?"; idb list-targets`,
+    );
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, `${realpathSync(wrapper)}\nstatus=1\n`, result.stderr);
+    assert.equal(result.stderr.split('cannot run in this blind eval trial').length, 3);
   },
 );
 

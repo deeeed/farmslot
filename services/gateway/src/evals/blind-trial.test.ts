@@ -441,8 +441,9 @@ test('the worker boundary uses the pool-selected credential home and resolved si
   assert.equal(spec('isolate').slotResourcePorts, undefined);
   // Without a project list, isolation keeps the default caches and nothing else.
   assert.deepEqual(spec('isolate').keepIgnored, DEFAULT_BLIND_KEEP_IGNORED);
-  assert.equal(run.engineState!.evalExperiment!.blind!.isolation!.browserCdpPort, 19444);
-  assert.equal(blindTrialWorkerBoundary(run)?.browserCdpPort, 19444);
+  // No browser resource, so no trial browser: the worker keeps the slot's own CDP port.
+  assert.equal(run.engineState!.evalExperiment!.blind!.isolation!.browserCdpPort, undefined);
+  assert.equal(blindTrialWorkerBoundary(run)?.browserCdpPort, undefined);
   assert.equal(blindTrialWorkerBoundary(run, 'reviewer'), undefined);
   assert.deepEqual(spec('boundary').slotResourcePorts, {
     cdp_port: 19222,

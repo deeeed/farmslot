@@ -26,7 +26,7 @@ Not for benchmark publication: a local row is a signal for you, not a certified 
 node node_modules/@farmslot/skills/scripts/local-eval-preflight.mjs --pool <pool.json> [--local-model-gb <n>] [--json]
 ```
 
-Inside a Farmslot checkout use `packages/skills/scripts/local-eval-preflight.mjs`. The script has no dependencies and probes the real host: memory, Node, Git, `sandbox-exec`. Exit `0` is ready, `2` is blocked; fix every `BLOCKER` line before going on.
+Inside a Farmslot checkout use `packages/skills/scripts/local-eval-preflight.mjs`. The script has no dependencies and probes the real host: memory, Node, Git. Exit `0` is ready, `2` is blocked; fix every `BLOCKER` line before going on.
 
 Then confirm the gateway and the slot you will use:
 
@@ -53,11 +53,11 @@ Run A and B one after another when memory is tight. Two half-starved trials prod
 | Blind | Proof a fresh worker can reproduce from the diff, criteria and QA profile alone; A/B runs | Yes    | `eval.experiment.create` with `taskProfile: "proof"`, then `eval.trial.start`                        |
 | Warm  | Iterating on recipes or the QA profile; reusing retained drafts from a prior QA run       | No     | `farmslot run create --project <p> --ticket <ref> --flow-type qa --qa-mode warm --prior-qa-run <id>` |
 
-Pick blind when the answer must not lean on earlier proof. The worker's task inputs carry only the base and implementation snapshots, the criteria and the QA profile: no golden recipes, prior proof results or PR identity, a Git store without remotes or other history, no GitHub CLI and no credentials in its environment. Proof workers run without a filesystem sandbox, so other checkouts and operator files on the machine stay readable; recorded GitHub attempts and changed inputs invalidate the trial, but nothing prevents those reads. Treat the result as yours to act on, not as certified isolation.
+Pick blind when the answer must not lean on earlier proof. The worker's task inputs carry only the base and implementation snapshots, the criteria and the QA profile: no golden recipes, prior proof results or PR identity, a Git store without remotes or other history, no GitHub CLI and no credentials in its environment. Workers run without a filesystem sandbox, so other checkouts and operator files on the machine stay readable; recorded GitHub attempts and changed inputs invalidate the trial, but nothing prevents those reads. Treat the result as yours to act on, not as certified isolation.
 
 Pick warm while you are still fixing the recipe itself; switch to blind once it passes, so the final signal comes from a cold worker.
 
-Proof trials do not need `sandbox-exec`. `dev` and `fix-bug` capsule trials do; the preflight reports that as `profiles.devCapsule`.
+`dev` and `fix-bug` capsule trials run the same way, also without a filesystem sandbox; the preflight reports whether the machine has room for them as `profiles.devCapsule`.
 
 ## 4. Run a blind proof trial
 

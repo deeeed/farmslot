@@ -70,7 +70,7 @@ if [ -n "$_vite_override" ]; then export VITE_PORT="$_vite_override"; fi
 
 # Load the checkout's .env last, non-overriding (shell and the files above win) —
 # the same order the CLI's loadCheckoutEnv uses (.env.ports, then .env). The gateway
-# resolves execution-template source roots (CONSENSYS_RECIPE_COOK_ROOT,
+# resolves execution-template source roots (METAMASK_SKILLS_DIR,
 # PERPS_RECIPE_LIBRARY_ROOT, …) from its own process env, so the dev stack must see
 # the checkout .env exactly like `yarn farmslot` already does.
 CHECKOUT_ENV_FILE="$FARMSLOT_ROOT/.env"

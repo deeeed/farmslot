@@ -1,0 +1,1 @@
+- `farmslot doctor --nodes` ends with a yellow `nodes match (with warnings)` when a node check only warns, such as a stale native host.

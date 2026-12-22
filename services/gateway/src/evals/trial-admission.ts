@@ -16,6 +16,7 @@ import {
 import { GatewayMethodError } from '../core/method-error.js';
 import type { RunCreateInternalOptions } from '../methods/run/create-types.js';
 import { resolveProjectSourceDiffFilter } from '../run-engine/diff-artifacts.js';
+import { runnerRequiresNativeTransport } from '../runners/registry.js';
 import { getRunWithArchived } from '../runs/store.js';
 
 import {
@@ -26,6 +27,7 @@ import {
   stablePatchId,
 } from './blind-inputs.js';
 import { assertTrialNativeCoverage, boundSlotId } from './native-coverage-guard.js';
+import { assertTrialNativeHosts } from './native-host-guard.js';
 import { sha256Text } from './package-store.js';
 import { effectiveProofCommits } from './proof-scrubbed-commits.js';
 import { EVAL_TRIAL_START_VALIDATION_PREFIX } from './trial-validation.js';
@@ -182,7 +184,7 @@ export function trialExecutionPolicy(
   if (params.nativeProfile)
     throw new GatewayMethodError(
       'EVAL_CAPSULE_UNAVAILABLE',
-      `${EVAL_TRIAL_START_VALIDATION_PREFIX} blind capsule unavailable for this trial: a named native profile brings the operator's login and history, which the capsule denies. Omit nativeProfile.${proof ? '' : ` ${EXPOSED_HINT}`}`,
+      `${EVAL_TRIAL_START_VALIDATION_PREFIX} blind capsule unavailable for this trial: a named native profile brings the operator's login and history, which the capsule leaves out. Omit nativeProfile.${proof ? '' : ` ${EXPOSED_HINT}`}`,
     );
   return {};
 }
@@ -243,15 +245,25 @@ export async function admitBlindTrial(input: {
   );
   if (!referencePatchId || (!proof && commits.length === 0))
     throw new Error('A blind trial requires a nonempty reference patch and head identity.');
+  const slotId =
+    input.requestedSlotId === undefined
+      ? params.slotId
+      : boundSlotId(params.allowedSlots, input.requestedSlotId);
+  if (
+    params.transport === 'native' ||
+    (!params.transport && params.runner && runnerRequiresNativeTransport(params.runner))
+  )
+    await assertTrialNativeHosts({
+      project: params.project,
+      slotId,
+      allowedSlots: params.allowedSlots,
+    });
   await assertTrialNativeCoverage({
     project: params.project,
     baseSha: input.baseSha,
     taskProfile: evalCase.taskProfile,
     prepareProfile: params.prepareProfile?.trim() || undefined,
-    slotId:
-      input.requestedSlotId === undefined
-        ? params.slotId
-        : boundSlotId(params.allowedSlots, input.requestedSlotId),
+    slotId,
     namedSlotId: input.requestedSlotId ?? undefined,
     allowedSlots: params.allowedSlots,
     nativeCoverage: params.nativeCoverage,
