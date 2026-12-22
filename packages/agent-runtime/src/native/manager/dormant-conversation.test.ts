@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import fs, { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { appendFileSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -184,7 +184,7 @@ test('a page is found among lines of any size and past long stretches without ev
   }
 });
 
-test('looking for a page never reads a huge line twice', (t) => {
+test('looking for a page past a huge line reads less than the journal', (t) => {
   const state = makeState();
   t.after(() => rmSync(state.root, { recursive: true, force: true }));
   const info = makeInfo('huge', { state: 'closed', processStopped: true });
@@ -260,6 +260,24 @@ test('a resumed session keeps its totals once it is closed and opened again', (t
   // Compared as sent, without unset fields.
   const sent = (value: unknown) => JSON.parse(JSON.stringify(value));
   assert.deepEqual(sent(snapshot.analytics), sent(replayed.snapshot.analytics));
+});
+
+test('a closed session with queued input is replayed, so its row lists the count', (t) => {
+  const state = makeState();
+  t.after(() => rmSync(state.root, { recursive: true, force: true }));
+  for (const id of ['read', 'opened']) {
+    const info = makeInfo(id, { state: 'closed', processStopped: true });
+    const path = writeJournal(state, info, TURN);
+    const queued = { commandId: 'q', generation: info.generation, text: 'later', queued: true };
+    const command = { ...queued, state: 'pending', submitted: false, accepted: false };
+    appendFileSync(path, `${JSON.stringify({ commands: [command] })}\n`);
+  }
+  loadPersistedSessions(state, () => {});
+  const listedCount = (id: string) => listSessions(state, OWNER, id)[0]?.queuedCount;
+  assert.equal(listedCount('read'), undefined);
+  readSession(state, OWNER, 'read');
+  assert.equal(listedCount('read'), 1);
+  assert.equal(openDormantConversation(state, OWNER, 'opened'), undefined);
 });
 
 test('dormant conversations are bounded, belong to their owner and exclude workers', (t) => {

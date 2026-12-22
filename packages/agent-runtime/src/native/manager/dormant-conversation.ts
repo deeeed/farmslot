@@ -71,7 +71,9 @@ export function openDormantConversation(
   let journal = record.conversations.get('');
   if (!journal) {
     ensureWindow(state, record, file);
-    const { length, commands, analytics, openingPrompt } = dormantWindows.get(record)!;
+    const { length, commands, analytics, openingPrompt, queuedCount } = dormantWindows.get(record)!;
+    // Only a replayed session lists its queued input, which its viewer can still act on.
+    if (queuedCount) return undefined;
     const events = tailEvents(file);
     if ((events.at(-1)?.sequence ?? 0) !== length)
       throw new Error('Native session journal changed since its summary');

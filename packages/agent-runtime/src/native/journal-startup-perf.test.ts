@@ -225,6 +225,8 @@ test('large settled journal without summary loads dormant in <1s and hydrates ac
 
   // 3. Hydrating the 10,000+ entry journal completes cleanly in <2s with exact fidelity.
   const startHydrate = performance.now();
+  // A receipt lookup replays the session; reading a page or opening it alone would not.
+  const oldest = manager.commandStatus('owner', id, 'cmd-0');
   const page = manager.read('owner', id, 0, 5);
   const conversation = manager.conversation('owner', id);
   const hydrateMs = performance.now() - startHydrate;
@@ -237,7 +239,7 @@ test('large settled journal without summary loads dormant in <1s and hydrates ac
   assert.equal(page.commands.length, 100);
   assert.equal(page.commands[0]?.commandId, 'cmd-20');
   assert.equal(page.commands.at(-1)?.commandId, 'cmd-119');
-  assert.equal(manager.commandStatus('owner', id, 'cmd-0').receipt?.state, 'completed');
+  assert.equal(oldest.receipt?.state, 'completed');
 
   const hydratedRecord = sessionRecordOf(manager, id) as { processes?: unknown[] };
   assert.equal(hydratedRecord.processes?.length, built.totalProcesses);

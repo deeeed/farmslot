@@ -23,7 +23,7 @@ import { appendSessionEvent } from './events.js';
 import { ensureWindow, persistRecord, sessionRecord } from './journal.js';
 import { ownedRecord, reconcileMissingProcess } from './process-liveness.js';
 import { isActivelyQueuedForGeneration } from './queued-controls.js';
-import { dormantEventPage, turnPage } from './turn-window.js';
+import { dormantEventPage, dormantWindows, turnPage } from './turn-window.js';
 import { isSettledState, type ManagerState, type SessionRecord } from './types.js';
 import { waitingSince } from './waiting-since.js';
 import { assertUnmanagedSession, assertWorkerLease } from './worker-lifecycle.js';
@@ -167,6 +167,12 @@ export function listSessions(
   return rows;
 }
 
+/** Opening a settled session with queued input replays it: only then does its row list the count. */
+function hasQueuedInput(state: ManagerState, record: SessionRecord, file: string): boolean {
+  ensureWindow(state, record, file);
+  return Boolean(dormantWindows.get(record)?.queuedCount);
+}
+
 export function readSession(
   state: ManagerState,
   owner: string,
@@ -196,7 +202,8 @@ export function readSession(
     candidate &&
     file &&
     candidate.info.ownerPrincipalId === owner &&
-    !candidate.info.workerManaged
+    !candidate.info.workerManaged &&
+    (after || !hasQueuedInput(state, candidate, file))
   ) {
     // A page of a dormant session reads its slice from the journal's seek index; replaying
     // the whole journal for it would block the host on a long session.
