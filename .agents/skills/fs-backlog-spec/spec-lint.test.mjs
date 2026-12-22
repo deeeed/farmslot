@@ -82,6 +82,11 @@ test('AC parsing agrees with the gateway on qualified, repeated, prose and fence
     ['## Notes on the Acceptance Criteria\n- A', []],
     ['## Guidelines for Writing Acceptance Criteria\n- A', []],
     ['## Where to Find Acceptance Criteria\n- A', []],
+    [
+      '## SELECT Clause Acceptance Criteria\n- A\n## WHERE Clause Acceptance Criteria\n- B',
+      ['A', 'B'],
+    ],
+    ['## Copy on Write Acceptance Criteria\n- A', ['A']],
     ['## Cache Write Acceptance Criteria\n- A', ['A']],
     ['## Add-on Acceptance Criteria\n- A', ['A']],
     [

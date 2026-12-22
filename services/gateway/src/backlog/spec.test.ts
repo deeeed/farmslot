@@ -50,6 +50,8 @@ test('qualified Acceptance Criteria headings are extracted and stripped like the
     '## Backend Acceptance Criteria',
     '## Phase A Acceptance Criteria',
     '## Cache Write Acceptance Criteria',
+    '## Copy on Write Acceptance Criteria',
+    '## WHERE Clause Acceptance Criteria',
     '## Add-on Acceptance Criteria',
   ]) {
     const markdown = SPEC.replace('## Acceptance Criteria', heading);
@@ -114,6 +116,7 @@ test('prose and unrelated headings are not acceptance sections', () => {
     '## Guidelines for Writing Acceptance Criteria',
     '## Tips on how to write Acceptance Criteria',
     '## Writing Acceptance Criteria',
+    '## Notes on Writing Acceptance Criteria',
     '## Where to Find Acceptance Criteria',
     '## What counts as Acceptance Criteria',
     '## Non-Acceptance Criteria',

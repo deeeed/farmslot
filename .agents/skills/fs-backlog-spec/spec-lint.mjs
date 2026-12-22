@@ -12,7 +12,7 @@ const EXACT_AC_HEADING = /^##\s+Acceptance Criteria\s*$/i;
 const AC_HEADING = /^##\s+(?:\S.*\s)?Acceptance Criteria\s*$/i;
 // `## Notes on the Acceptance Criteria` talks about criteria; it does not list them.
 const AC_PROSE_HEADING =
-  /^##\s+(?:how|what|where|why|writing)\b|\s(?:about|an|for|from|no|not|of|on|our|the|these|this|to|with|without)(?:\s+(?:write|writing))?\s+Acceptance Criteria\s*$/i;
+  /^##\s+(?:how|what|why|writing|where\s+to)\b|\s(?:about|an|for|from|no|not|of|on|our|the|these|this|to|with|without|to\s+write|(?:about|for|on|to)\s+writing)\s+Acceptance Criteria\s*$/i;
 
 /**
  * Parse the acceptance-criteria sections with the SAME rules as the gateway's
