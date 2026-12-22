@@ -68,12 +68,7 @@ import { loadProjectVars } from '../core/config.js';
 import { isolatedTestPath } from '../core/isolated-test-path.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import type { InternalDispatchQueueAddParams } from '../core/queue-types.js';
-import {
-  farmslotRoot,
-  loadFleetStatus,
-  loadPoolConfigs,
-  loadProjectConfig,
-} from '../fleet/state.js';
+import { loadFleetStatus, loadPoolConfigs, loadProjectConfig } from '../fleet/state.js';
 import {
   assertTicketRefMatchesProjectRepo,
   JIRA_KEY_RE,
@@ -109,6 +104,13 @@ import {
   tryDispatchNext,
 } from './dispatch-queue.js';
 import { extractBacklogAcceptanceCriteria, stripBacklogAcceptanceCriteriaSection } from './spec.js';
+import {
+  assertBacklogSpecReady,
+  assertUpdateKeepsSpecReady,
+  normalizeOptionalSpecPath,
+  readBacklogSpecMarkdown,
+  resolveSpecPath,
+} from './spec-file.js';
 
 export { extractBacklogAcceptanceCriteria } from './spec.js';
 
@@ -227,9 +229,6 @@ function resolveBacklogFile(): string {
 
 function BACKLOG_FILE(): string {
   return resolveBacklogFile();
-}
-function BACKLOG_SPEC_ROOT(): string {
-  return currentFarmPaths('gateway').state.backlogSpecs;
 }
 
 export function initBacklogStore(broadcast: BroadcastFn): void {
@@ -471,43 +470,6 @@ function assertExecutionHintsCompatible(item: BacklogItem): void {
     if (runner && model && !runnerSupportsModel(runner, model)) {
       throw new Error(`model ${model} is not compatible with runner ${runner}`);
     }
-  }
-}
-
-function normalizeOptionalSpecPath(value: unknown): string | undefined {
-  const specPath = normalizeOptionalString(value);
-  if (!specPath) return undefined;
-  if (specPath.includes('\0')) throw new Error('specPath cannot contain null bytes');
-  return specPath;
-}
-
-function resolveSpecPath(specPath: string): string {
-  const resolved = path.resolve(farmslotRoot(), specPath);
-  const root = path.resolve(BACKLOG_SPEC_ROOT());
-  if (resolved !== root && !resolved.startsWith(`${root}${path.sep}`)) {
-    throw new Error('specPath must stay within the configured backlog spec directory');
-  }
-  return resolved;
-}
-
-async function readBacklogSpecMarkdown(item: BacklogItem): Promise<string | null> {
-  if (!item.specPath) return null;
-  return readFile(resolveSpecPath(item.specPath), 'utf-8');
-}
-
-async function assertBacklogSpecReady(item: BacklogItem): Promise<void> {
-  if (!item.specPath) return;
-  // Markdown specs are allowed on any sourceKind (manual, jira, github).
-  // Tracker identity (Jira key / GH issue) stays on sourceRef; the markdown
-  // file is additive AC/context and is injected into initialContext for all
-  // kinds. Structured ticketData remains manual-only so jira/github still
-  // fetch live ticket payloads at run time.
-  const markdown = await readBacklogSpecMarkdown(item);
-  const acceptanceCriteria = extractBacklogAcceptanceCriteria(markdown ?? '');
-  if (acceptanceCriteria.length === 0) {
-    throw new Error(
-      'Markdown-backed backlog specs require a non-empty ## Acceptance Criteria section',
-    );
   }
 }
 
@@ -1337,6 +1299,7 @@ async function normalizeSourceFields(
 export async function createBacklogItem(
   params: BacklogCreateParams,
   originator: WorkOriginator,
+  options: { allowUnreadySpec?: boolean } = {},
 ): Promise<{ item: BacklogItem }> {
   return withBacklogMutation(async () => {
     if (!params.project?.trim()) throw new Error('Backlog item project is required');
@@ -1417,7 +1380,7 @@ export async function createBacklogItem(
     setBacklogOriginator(item, originator);
     assertExecutionHintsCompatible(item);
     await assertAllowedSlotsBelongToProject(item);
-    if (item.status === 'ready') await assertBacklogSpecReady(item);
+    if (!options.allowUnreadySpec) await assertBacklogSpecReady(item);
     items.push(item);
     itemsById.set(item.id, item);
     schedulePersist('create');
@@ -1543,6 +1506,7 @@ export async function updateBacklogItem(
     const itemIndex = items.findIndex((candidate) => candidate.id === params.itemId);
     if (itemIndex < 0) throw new Error(`Backlog item not found: ${params.itemId}`);
     const item = items[itemIndex]!;
+    await assertUpdateKeepsSpecReady(item, params);
     const snapshot = cloneBacklogRecord(item);
     const nextProject = params.project === undefined ? item.project : params.project.trim();
     const nextSourceKind = params.sourceKind ?? item.sourceKind;
@@ -1763,7 +1727,6 @@ export async function updateBacklogItem(
       ) {
         await assertAllowedSlotsBelongToProject(item);
       }
-      if (item.status === 'ready') await assertBacklogSpecReady(item);
       item.updatedAt = new Date().toISOString();
       restampBacklogRecord(item, originator);
     } catch (err) {

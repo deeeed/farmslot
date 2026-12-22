@@ -1,0 +1,2 @@
+- Saving a backlog item with a markdown spec now fails at once when the spec has no acceptance criteria, also for candidates. Before, the item saved and only failed at `Mark ready`. Editing a candidate whose spec lost its criteria fails the same way. Candidates without a spec still save.
+- Accept qualified headings such as `## Integration & Independent Review Acceptance Criteria` in backlog specs. A plain `## Acceptance Criteria` section still wins when both exist, and headings inside fenced code are ignored.

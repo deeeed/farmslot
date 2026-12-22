@@ -340,23 +340,169 @@ test('backlog review selections preserve mode and effort through enqueue', async
   assert.deepEqual(queued.queueItem.reviewSequence, [selection]);
 });
 
-test('markdown-backed backlog specs require acceptance criteria before ready', async () => {
+const NO_CRITERIA_SPEC = '# Missing AC\n\n## Problem\n\nThis spec is not dispatchable yet.\n';
+const QUALIFIED_SPEC =
+  '# Qualified\n\n## Integration & Independent Review Acceptance Criteria\n\n- [ ] Rebased\n';
+
+test('creating a candidate rejects a spec without acceptance criteria', async () => {
   const { backlog } = await freshStores();
-  const specPath = await writeSpec(
-    'missing-ac.md',
-    '# Missing AC\n\n## Problem\n\nThis spec is not dispatchable yet.\n',
+  const specPath = await writeSpec('missing-ac.md', NO_CRITERIA_SPEC);
+  const request = {
+    project: 'farmslot-farm',
+    title: 'Missing AC spec',
+    sourceKind: 'manual' as const,
+    flowType: 'dev' as const,
+  };
+  await assert.rejects(
+    () => backlog.createBacklogItem({ ...request, specPath }, { kind: 'system' }),
+    /non-empty ## Acceptance Criteria section: .*missing-ac\.md/,
   );
+  assert.equal(backlog.listBacklogItems({ includeArchived: true }).items.length, 0);
+
+  // A draft with no spec attached is still a valid candidate.
+  const draft = await backlog.createBacklogItem(request, { kind: 'system' });
+  assert.equal(draft.item.status, 'candidate');
+});
+
+test('a spec with a qualified acceptance heading saves, readies and enqueues', async () => {
+  const { backlog } = await freshStores();
+  const specPath = await writeSpec('qualified.md', QUALIFIED_SPEC);
   const created = await backlog.createBacklogItem(
     {
       project: 'farmslot-farm',
-      title: 'Missing AC spec',
+      title: 'Qualified spec',
       sourceKind: 'manual',
       flowType: 'dev',
       specPath,
     },
     { kind: 'system' },
   );
+  assert.equal(created.item.status, 'candidate');
+  await backlog.markBacklogItemReady({ itemId: created.item.id });
+  const { queueItem } = await backlog.enqueueBacklogItem({ itemId: created.item.id });
+  assert.deepEqual(queueItem.ticketData?.acceptanceCriteria, ['Rebased']);
+});
 
+test('updating a candidate validates a submitted spec and leaves the item unchanged', async () => {
+  const { backlog } = await freshStores();
+  const goodSpec = await writeSpec('update-good.md', QUALIFIED_SPEC);
+  const badSpec = await writeSpec('update-bad.md', NO_CRITERIA_SPEC);
+  const { item } = await backlog.createBacklogItem(
+    { project: 'farmslot-farm', title: 'Draft', sourceKind: 'manual', flowType: 'dev' },
+    { kind: 'system' },
+  );
+  const stored = () => backlog.getBacklogItemSnapshot(item.id);
+
+  await assert.rejects(
+    () => backlog.updateBacklogItem({ itemId: item.id, title: 'Lost', specPath: badSpec }),
+    /## Acceptance Criteria/,
+  );
+  assert.equal(stored()?.specPath, undefined);
+  assert.equal(stored()?.title, 'Draft');
+
+  await backlog.updateBacklogItem({ itemId: item.id, specPath: goodSpec });
+  assert.equal(stored()?.specPath, goodSpec);
+
+  // The file can lose its criteria after it was attached. Every operator edit reports it, also from
+  // clients that send only changed fields; lane placement from a work graph still applies.
+  await writeSpec('update-good.md', NO_CRITERIA_SPEC);
+  for (const edit of [{ title: 'Renamed' }, { title: 'Renamed', specPath: goodSpec }]) {
+    await assert.rejects(
+      () => backlog.updateBacklogItem({ itemId: item.id, ...edit }),
+      /## Acceptance Criteria/,
+    );
+  }
+  await backlog.updateBacklogItem({ itemId: item.id, priority: 3, allowedSlots: null });
+  assert.equal(stored()?.priority, 3);
+  await backlog.updateBacklogItem({ itemId: item.id, specPath: null });
+  assert.equal(stored()?.specPath, undefined);
+});
+
+test('a finished item validates a new spec path but not the one it already has', async () => {
+  const { backlog } = await freshStores();
+  const goodSpec = await writeSpec('done-good.md', QUALIFIED_SPEC);
+  const badSpec = await writeSpec('done-bad.md', NO_CRITERIA_SPEC);
+  const { item } = await backlog.createBacklogItem(
+    {
+      project: 'farmslot-farm',
+      title: 'Done',
+      sourceKind: 'manual',
+      flowType: 'dev',
+      specPath: goodSpec,
+    },
+    { kind: 'system' },
+  );
+  backlog.mutateBacklogItemForTests(item.id, (stored) => {
+    stored.status = 'done';
+  });
+  await rm(path.resolve(farmslotRoot(), goodSpec));
+  await backlog.updateBacklogItem({ itemId: item.id, title: 'Done!', specPath: goodSpec });
+  assert.equal(backlog.getBacklogItemSnapshot(item.id)?.title, 'Done!');
+  await assert.rejects(
+    () => backlog.updateBacklogItem({ itemId: item.id, specPath: badSpec }),
+    /## Acceptance Criteria/,
+  );
+});
+
+test('a rejected update never shows on the live item while its spec is read', async () => {
+  const { backlog } = await freshStores();
+  const badSpec = await writeSpec('in-flight-bad.md', NO_CRITERIA_SPEC);
+  const { item } = await backlog.createBacklogItem(
+    { project: 'farmslot-farm', title: 'Draft', sourceKind: 'manual', flowType: 'dev' },
+    { kind: 'system' },
+  );
+  let settled = false;
+  const update = backlog
+    .updateBacklogItem({ itemId: item.id, title: 'Lost', specPath: badSpec })
+    .finally(() => {
+      settled = true;
+    });
+  const rejected = assert.rejects(update, /## Acceptance Criteria/);
+  const seen = new Set<string | undefined>();
+  while (!settled) {
+    seen.add(backlog.getBacklogItemSnapshot(item.id)?.title);
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  await rejected;
+  assert.deepEqual([...seen], ['Draft']);
+});
+
+test('a ready item rejects any update once its spec lost its criteria', async () => {
+  const { backlog } = await freshStores();
+  const specPath = await writeSpec('ready-drift.md', QUALIFIED_SPEC);
+  const { item } = await backlog.createBacklogItem(
+    {
+      project: 'farmslot-farm',
+      title: 'Ready',
+      sourceKind: 'manual',
+      flowType: 'dev',
+      specPath,
+      status: 'ready',
+    },
+    { kind: 'system' },
+  );
+  await writeSpec('ready-drift.md', NO_CRITERIA_SPEC);
+  await assert.rejects(
+    () => backlog.updateBacklogItem({ itemId: item.id, priority: 3 }),
+    /## Acceptance Criteria/,
+  );
+  assert.equal(backlog.getBacklogItemSnapshot(item.id)?.priority, item.priority);
+});
+
+test('marking ready rechecks a spec that lost its criteria after it was saved', async () => {
+  const { backlog } = await freshStores();
+  const specPath = await writeSpec('drifted.md', QUALIFIED_SPEC);
+  const created = await backlog.createBacklogItem(
+    {
+      project: 'farmslot-farm',
+      title: 'Drifted spec',
+      sourceKind: 'manual',
+      flowType: 'dev',
+      specPath,
+    },
+    { kind: 'system' },
+  );
+  await writeSpec('drifted.md', NO_CRITERIA_SPEC);
   await assert.rejects(
     () => backlog.markBacklogItemReady({ itemId: created.item.id }),
     /## Acceptance Criteria/,
@@ -411,23 +557,20 @@ test('markdown-backed backlog specs still reject jira items missing AC section',
     'jira-missing-ac.md',
     '# Jira ticket\n\n## Problem\n\nNo AC yet.\n',
   );
-  const created = await backlog.createBacklogItem(
-    {
-      project: 'farmslot-farm',
-      title: 'Jira ticket missing AC',
-      sourceKind: 'jira',
-      sourceRef: 'TAT-78002',
-      flowType: 'fix-bug',
-      specPath,
-    },
-    { kind: 'system' },
-  );
+  const create = () =>
+    backlog.createBacklogItem(
+      {
+        project: 'farmslot-farm',
+        title: 'Jira ticket missing AC',
+        sourceKind: 'jira',
+        sourceRef: 'TAT-78002',
+        flowType: 'fix-bug',
+        specPath,
+      },
+      { kind: 'system' },
+    );
 
-  await assert.rejects(
-    () => backlog.markBacklogItemReady({ itemId: created.item.id }),
-    /## Acceptance Criteria/,
-  );
-  assert.equal(backlog.listBacklogItems({ includeArchived: true }).items[0]?.status, 'candidate');
+  await assert.rejects(create, /## Acceptance Criteria/);
 });
 
 test('markdown-backed backlog specs must stay within configured spec root', async () => {
@@ -439,21 +582,19 @@ test('markdown-backed backlog specs must stay within configured spec root', asyn
     'utf-8',
   );
 
-  const created = await backlog.createBacklogItem(
-    {
-      project: 'farmslot-farm',
-      title: 'Outside spec',
-      sourceKind: 'manual',
-      flowType: 'dev',
-      specPath: path.relative(farmslotRoot(), outsidePath),
-    },
-    { kind: 'system' },
-  );
+  const create = () =>
+    backlog.createBacklogItem(
+      {
+        project: 'farmslot-farm',
+        title: 'Outside spec',
+        sourceKind: 'manual',
+        flowType: 'dev',
+        specPath: path.relative(farmslotRoot(), outsidePath),
+      },
+      { kind: 'system' },
+    );
 
-  await assert.rejects(
-    () => backlog.markBacklogItemReady({ itemId: created.item.id }),
-    /configured backlog spec directory/,
-  );
+  await assert.rejects(create, /configured backlog spec directory/);
 });
 
 test('markdown-backed backlog specs enqueue spec text, ACs, and normalized tags', async () => {

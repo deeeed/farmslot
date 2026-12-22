@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
-import { mkdir, rm } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -14,8 +14,10 @@ process.env.FARMSLOT_BACKLOG_FILE = path.join(testDir, 'backlog.json');
 process.env.FARMSLOT_DISPATCH_QUEUE_FILE = path.join(testDir, 'queue.json');
 process.env.FARMSLOT_WORK_GRAPH_DIR = path.join(testDir, 'graphs');
 process.env.FARMSLOT_RUNS_DIR = path.join(testDir, 'runs');
+process.env.FARMSLOT_BACKLOG_SPEC_DIR = path.join(testDir, 'specs');
 process.env.FARMSLOT_POOL_DIR = path.join(testDir, 'pool');
 await mkdir(process.env.FARMSLOT_POOL_DIR, { recursive: true });
+await mkdir(process.env.FARMSLOT_BACKLOG_SPEC_DIR, { recursive: true });
 
 // Stores persist asynchronously; retry while their last writes land in the temp tree.
 test.after(() => rm(testDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
@@ -440,6 +442,30 @@ test('clone reports steps it skips or unpins and refuses a live plan', async () 
   } finally {
     fleetState.setCachedFleetForTests(fleet);
   }
+});
+
+test('a clone keeps a step whose spec file is gone and reports it as not ready', async () => {
+  const graphId = await chainPlan();
+  const specPath = path.join(testDir, 'specs', 'gone.md');
+  await writeFile(specPath, '## Acceptance Criteria\n\n- Present\n');
+  for (const nodeId of ['a', 'b']) {
+    await backlog.updateBacklogItem({ itemId: nodeOf(graphId, nodeId)!.backlogItemId!, specPath });
+  }
+  backlog.mutateBacklogItemForTests(nodeOf(graphId, 'b')!.backlogItemId!, (item) => {
+    item.status = 'candidate';
+  });
+  await archiveWorkGraph({ graphId }, operator);
+  await rm(specPath);
+  const cloned = await cloneWorkGraph({ graphId }, operator);
+  assert.deepEqual(
+    cloned.notices.map((notice) => [notice.nodeId, notice.kind]),
+    [
+      ['a', 'not-ready'],
+      ['b', 'not-ready'],
+    ],
+  );
+  const copied = cloned.graph.nodes.find((node) => node.id === 'a')!.backlogItemId!;
+  assert.equal(backlog.getBacklogItemSnapshot(copied)?.status, 'candidate');
 });
 
 test('a clone that fails part way leaves no items or draft behind', async () => {
