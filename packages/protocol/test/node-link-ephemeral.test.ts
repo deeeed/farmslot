@@ -52,8 +52,8 @@ test('anything that could change state keeps its durable receipt', () => {
     [tmux, 'new-session', '-d', '-s', 'x'],
     [tmux, 'kill-session', '-t', 'x'],
     [tmux, '-S', '/tmp/s', 'has-session', '-t', 'x'],
-    [tmux, 'has-session', '-t', 'x;', 'kill-server'],
-    [tmux, 'has-session', '-t', 'x', ';', 'kill-server'],
+    [tmux, 'has-session', '-t', 'x;', 'kill-session'],
+    [tmux, 'has-session', '-t', 'x', ';', 'kill-session'],
     [tmux, 'display-message', '-t', 'x', 'shown to the client'],
     [tmux, 'display-message', '-p', '-I', '-t', 'x', 'pane input'],
     [tmux, 'display-message', '-p', '-t', 'x', '#(touch /tmp/pwned)'],
@@ -65,7 +65,7 @@ test('anything that could change state keeps its durable receipt', () => {
     ['/bin/cat', '/etc/hosts'],
     [tmux, 'has-session', '-t', 'x'],
     [tmux, 'new-session', '-A', '-s', 'x'],
-    [tmux, 'attach-session', '-t', '=x', ';', 'kill-server'],
+    [tmux, 'attach-session', '-t', '=x', ';', 'kill-session'],
     [tmux, 'attach-session', '-t', '=x', ';'],
     [tmux, 'select-window', '-t', 'x:1', ';'],
     [tmux, 'attach-session', '-t', '=x', ';', 'select-window', '-t', 'x:1'],
@@ -79,7 +79,7 @@ test('anything that could change state keeps its durable receipt', () => {
       "attach-session -t 'x' ; kill-server",
       "display-message -p 'x'",
     ],
-    [tmux, 'if-shell', '-F', '-t', 'x', '1', "attach-session -t 'x'", 'kill-server'],
+    [tmux, 'if-shell', '-F', '-t', 'x', '1', "attach-session -t 'x'", 'kill-session'],
     [tmux, 'if-shell', '-F', '-t', 'x', '#(id)', "attach-session -t 'x'", "display-message -p 'x'"],
   ])
     assert(!run(argv, size), argv.join(' '));

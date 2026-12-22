@@ -108,9 +108,9 @@ test('an inline grant authorizes only its own argv, principal and generation', a
 test('a mutating command is refused the memory-only path', async (t) => {
   const { root, envelope, run } = await fixture(t);
   for (const args of [
-    ['kill-server'],
+    ['kill-session'],
     ['new-session', '-d', '-s', 'slot'],
-    ['has-session', '-t', '=slot', ';', 'kill-server'],
+    ['has-session', '-t', '=slot', ';', 'kill-session'],
     ['display-message', '-p', '-t', '=slot', '#(touch /tmp/owned)'],
   ])
     await assert.rejects(run(envelope(args)), Error, args.join(' '));
