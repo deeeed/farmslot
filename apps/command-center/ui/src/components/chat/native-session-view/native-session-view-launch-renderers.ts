@@ -44,7 +44,12 @@ import {
   openQuickAsksSettings,
   startVoiceDictation,
 } from './native-session-view-composer-effects.js';
-import { chooseCustomLaunch, chooseLaunch } from './native-session-view-launch-effects.js';
+import {
+  chooseCustomLaunch,
+  chooseLaunch,
+  filledLaunches,
+} from './native-session-view-launch-effects.js';
+import { recentLaunchFolders, rememberFlowLaunch } from './native-session-view-launch-memory.js';
 import {
   currentMultimodalCapabilities,
   isCreateButtonDisabled,
@@ -317,6 +322,7 @@ function renderLaunchWorkspacePicker(host: NativeSessionViewState) {
       .catalogNodes=${host.catalog?.executionNodes ?? []}
       .unavailableNodes=${host.unavailableNodes}
       .sessions=${host.sessions}
+      .recentFolders=${recentLaunchFolders}
       .sessionsStatus=${sessionListStatus(host)}
       .slots=${host.fleetSlotsOverride ?? getState().fleet?.slots}
       .runs=${getState().runs}
@@ -352,6 +358,7 @@ function renderLaunchControls(host: NativeSessionViewState) {
               .value=${host.cwd}
               ?disabled=${host.busy}
               @input=${(event: Event) => {
+                filledLaunches.delete(host);
                 host.cwd = (event.target as HTMLInputElement).value;
                 host.error = '';
                 host.syncLaunchUrl();
@@ -405,7 +412,9 @@ export function renderNewSessionView(host: NativeSessionViewState) {
         .hideModeTabs=${true}
         .disabled=${host.busy || !host.connected}
         @unified-launcher-launched=${(event: CustomEvent<UnifiedLauncherLaunchResult>) => {
-          if (event.detail.kind === 'run') navigateHash(`run/${event.detail.runId}`);
+          if (event.detail.kind !== 'run') return;
+          rememberFlowLaunch(host, event.detail.slotId);
+          navigateHash(`run/${event.detail.runId}`);
         }}
       ></unified-session-launcher>
     </section>`;

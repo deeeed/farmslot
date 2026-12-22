@@ -25,6 +25,7 @@ import { nativeWorkerAttemptKey } from '../native-worker-target.js';
 
 import { revokeSentPreviews } from './native-session-view-card-attachment-effects.js';
 import { chooseLaunch } from './native-session-view-launch-effects.js';
+import { dropFilledLaunch, settleLaunch } from './native-session-view-launch-memory.js';
 import {
   parseStoredLocalCommand,
   resolveDefaultLaunchChoice,
@@ -36,6 +37,7 @@ import { disclosureFields, restoredFolds } from './native-session-view-types.js'
 import { subagentSelectionField } from './native-session-view-url-bindings.js';
 
 function resetStorageScope(host: NativeSessionViewState, scope: string): void {
+  dropFilledLaunch(host);
   host.storageScope = scope;
   host.creatingAttempt = undefined;
   host.recoveredFirstPrompt = undefined;
@@ -248,10 +250,7 @@ function observeLiveInventory(host: NativeSessionViewState): void {
             catalogForNativeRunners(host.catalog.runners, undefined, host.executionNodeId),
           );
         }
-        if (!host.cwd && !host.customCwd && host.catalog) {
-          const choice = resolveDefaultLaunchChoice(host);
-          if (choice) chooseLaunch(host, choice.key);
-        }
+        void settleLaunch(host);
       },
     ),
   );

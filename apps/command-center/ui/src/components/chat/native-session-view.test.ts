@@ -84,6 +84,8 @@ mock.module('../../resource-cache.js', {
 const { NativeSessionView } = await import('./native-session-view.js');
 
 test('native route renders stored catalog while disconnected and keeps creation unavailable', async () => {
+  const previousLocation = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  Object.defineProperty(globalThis, 'location', { configurable: true, value: { hash: '#fleet' } });
   const scope = {
     gatewayUrl: 'ws://offline-native.invalid',
     principalId: 'offline-native-owner',
@@ -132,6 +134,8 @@ test('native route renders stored catalog while disconnected and keeps creation 
     for (const stop of Reflect.get(view, 'inventoryStops')) stop();
     await offlineCache.dispose();
     offlineCache = undefined;
+    if (previousLocation) Object.defineProperty(globalThis, 'location', previousLocation);
+    else Reflect.deleteProperty(globalThis, 'location');
   }
 });
 

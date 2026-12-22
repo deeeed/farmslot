@@ -1,8 +1,4 @@
-import type {
-  NativeSessionCatalogResult,
-  NativeSessionInfo,
-  NativeSessionListResult,
-} from '@farmslot/protocol';
+import type { NativeSessionCatalogResult, NativeSessionListResult } from '@farmslot/protocol';
 import type { NativeLaunchChoice } from '@farmslot/review-dispatch';
 
 export type NativeCatalogNode = NonNullable<NativeSessionCatalogResult['executionNodes']>[number];
@@ -58,12 +54,6 @@ export interface NativeWorkspaceGroup {
   choices: NativeLaunchChoice[];
 }
 
-export interface CustomFolderRootSuggestion {
-  path: string;
-  label: string;
-  kind: 'home' | 'root' | 'recent';
-}
-
 export interface CustomFolderValidationResult {
   ok: boolean;
   executionNodeId: string;
@@ -80,7 +70,7 @@ export interface WorkspaceTriggerSummary {
   isPlaceholder: boolean;
 }
 
-function normalizePath(path: string): string {
+export function normalizePath(path: string): string {
   const trimmed = path.trim();
   if (trimmed.length > 1 && trimmed.endsWith('/')) {
     return trimmed.slice(0, -1);
@@ -88,14 +78,7 @@ function normalizePath(path: string): string {
   return trimmed;
 }
 
-function parentDirectory(path: string): string | null {
-  const normalized = normalizePath(path);
-  const slash = normalized.lastIndexOf('/');
-  if (slash <= 0) return null;
-  return normalized.slice(0, slash);
-}
-
-function pathBasename(path: string): string {
+export function pathBasename(path: string): string {
   const normalized = normalizePath(path);
   if (normalized === '/') return '/';
   const slash = normalized.lastIndexOf('/');
@@ -470,57 +453,6 @@ export function groupWorkspaceChoices(
     group.choices.push(choice);
   }
   return groups;
-}
-
-export function suggestCustomFolderRoots(
-  choices: readonly NativeLaunchChoice[],
-  nodes: readonly NativePickerNode[],
-  sessions: readonly Pick<NativeSessionInfo, 'cwd' | 'executionNodeId'>[],
-  targetNodeId: string,
-): CustomFolderRootSuggestion[] {
-  if (!targetNodeId) return [];
-  const seen = new Set<string>();
-  const suggestions: CustomFolderRootSuggestion[] = [];
-  const add = (rawPath: string, label: string, kind: CustomFolderRootSuggestion['kind']) => {
-    const path = normalizePath(rawPath);
-    if (!path || seen.has(path)) return;
-    seen.add(path);
-    suggestions.push({ path, label, kind });
-  };
-
-  const node = nodes.find((entry) => entry.id === targetNodeId);
-  if (node?.homeDirectory) {
-    add(node.homeDirectory, 'Home', 'home');
-  }
-
-  // Known project parent roots derived from workspace slots on this node.
-  const parentCounts = new Map<string, number>();
-  for (const choice of choices) {
-    if (choice.kind !== 'workspace' || choice.executionNodeId !== targetNodeId) continue;
-    const parent = parentDirectory(choice.cwd);
-    if (parent && parent !== node?.homeDirectory) {
-      parentCounts.set(parent, (parentCounts.get(parent) ?? 0) + 1);
-    }
-  }
-  const rankedParents = [...parentCounts.entries()]
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .slice(0, 3);
-  for (const [parent] of rankedParents) {
-    add(parent, pathBasename(parent), 'root');
-  }
-
-  // Recent session working directories on this node.
-  let recentCount = 0;
-  for (const session of sessions) {
-    if (recentCount >= 4) break;
-    if ((session.executionNodeId ?? 'local') !== targetNodeId || !session.cwd) continue;
-    const normalized = normalizePath(session.cwd);
-    if (seen.has(normalized)) continue;
-    add(normalized, pathBasename(normalized), 'recent');
-    recentCount += 1;
-  }
-
-  return suggestions;
 }
 
 export function validateCustomFolderSelection(

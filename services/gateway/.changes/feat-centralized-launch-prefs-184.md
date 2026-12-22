@@ -1,0 +1,1 @@
+- Keep the `launch.memory` operator preference per identity, so the last machine and recent folders sync across clients.

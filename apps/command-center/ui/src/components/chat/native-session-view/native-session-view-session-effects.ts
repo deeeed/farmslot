@@ -20,6 +20,7 @@ import {
   showRecoveredDraft,
 } from '../native-draft-attachments-store.js';
 
+import { rememberCreatedChat } from './native-session-view-launch-memory.js';
 import { applyMessageContextPrefix, isLaunchReady } from './native-session-view-model.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
 import type { LocalCommand } from './native-session-view-types.js';
@@ -305,6 +306,7 @@ export async function createNativeSession(
     ) {
       return;
     }
+    rememberCreatedChat(host, result.session, params.cwd, Boolean(resume));
     // The started session owns them from here: its first message, or its composer if that fails.
     releaseDraftAttachments(pendingKey, pendingNewAttachments);
     if (host.fixedTarget) host.select(result.session.id, result.session.executionNodeId);

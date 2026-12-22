@@ -18,10 +18,22 @@ import {
 import { getCachedArtifacts, resolveLaunchChoices } from './native-session-view-model.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
 
+/** A launch target the view filled in itself. Choosing one, even the same, ends that. */
+export interface FilledLaunch {
+  /** The target as filled in; once the view shows another, somebody typed it. */
+  key: string;
+  /** Machine the address asked for. Filling in rewrites the address, so it is kept from before. */
+  requested: string;
+  /** Current inventory and machine names confirmed it. */
+  settled: boolean;
+}
+export const filledLaunches = new WeakMap<NativeSessionViewState, FilledLaunch>();
+
 export function chooseLaunch(host: NativeSessionViewState, value: string): void {
   const previousNode = host.executionNodeId;
   const choice = resolveLaunchChoices(host).find((entry) => entry.key === value);
   if (!choice || choice.unavailableReason) return;
+  filledLaunches.delete(host);
   host.customCwd = choice.kind === 'custom';
   host.executionNodeId = choice.executionNodeId;
   host.cwd = choice.cwd;
@@ -45,6 +57,7 @@ export function chooseCustomLaunch(
     (entry) => entry.kind === 'custom' && entry.executionNodeId === executionNodeId,
   );
   if (!choice || choice.unavailableReason) return;
+  filledLaunches.delete(host);
   host.customCwd = true;
   host.executionNodeId = choice.executionNodeId;
   host.cwd = cwd.trim() || choice.cwd;
@@ -116,6 +129,7 @@ export function startNewSessionHere(
     if (customChoice) {
       chooseCustomLaunch(host, targetNode, targetCwd);
     } else {
+      filledLaunches.delete(host);
       host.executionNodeId = targetNode;
       host.cwd = targetCwd;
       host.customCwd = true;

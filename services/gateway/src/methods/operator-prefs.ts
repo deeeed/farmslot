@@ -1,5 +1,6 @@
 // Personal UI preferences, kept per exact principal generation (ADR-051).
 import {
+  applyOperatorPrefs,
   isOperatorPrefs,
   isRecord,
   OPERATOR_PREF_KEYS,
@@ -80,7 +81,7 @@ export async function setOperatorPrefs(
     const saved = await store.read(owner);
     const next: SavedPrefs = onlyIfUnset
       ? { ...preferences, ...saved }
-      : { ...saved, ...preferences };
+      : applyOperatorPrefs(saved, preferences);
     const record = toRecord(owner, next);
     if (OPERATOR_PREF_KEYS.every((key) => saved[key] === next[key])) return record;
     await store.write(owner, next);

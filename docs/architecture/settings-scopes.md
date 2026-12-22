@@ -3,11 +3,11 @@
 Every setting or saved view choice has exactly one of three owners. Pick the scope before adding a
 storage key.
 
-| Scope                           | Owner                          | Where it is kept                                                     | Examples                                                                                                                    |
-| ------------------------------- | ------------------------------ | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| **Per user, synced**            | One exact principal generation | Gateway, one file per identity; each device holds an offline copy    | Composer delivery and shortcut, account-profile visibility, pinned slots, runs and sessions, Co-Pilot placement, Quick Asks |
-| **Per session, on the gateway** | One native session             | The session's own record on the gateway                              | Session name, approval mode, links                                                                                          |
-| **Per window or device**        | One browser or one phone       | `localStorage`, `AsyncStorage` or the URL; never sent to the gateway | Sidebar width, split-view layout, density, filters, notification permission, feature flags, gateway profiles                |
+| Scope                           | Owner                          | Where it is kept                                                     | Examples                                                                                                                                                            |
+| ------------------------------- | ------------------------------ | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Per user, synced**            | One exact principal generation | Gateway, one file per identity; each device holds an offline copy    | Composer delivery and shortcut, account-profile visibility, last machine and recent launch folders, pinned slots, runs and sessions, Co-Pilot placement, Quick Asks |
+| **Per session, on the gateway** | One native session             | The session's own record on the gateway                              | Session name, approval mode, links                                                                                                                                  |
+| **Per window or device**        | One browser or one phone       | `localStorage`, `AsyncStorage` or the URL; never sent to the gateway | Sidebar width, split-view layout, density, filters, notification permission, feature flags, gateway profiles                                                        |
 
 Farm configuration, approval policy and safety policy are not personal settings. They belong to the
 gateway configuration and its admin methods.

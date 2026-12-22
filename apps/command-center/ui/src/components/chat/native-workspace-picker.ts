@@ -1,7 +1,7 @@
 import { css, html, LitElement, nothing, unsafeCSS } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 
-import type { RunListRow, SlotStatus } from '@farmslot/protocol';
+import type { RecentLaunchFolder, RunListRow, SlotStatus } from '@farmslot/protocol';
 import type { NativeLaunchChoice } from '@farmslot/review-dispatch';
 
 import { colors, fonts, radii, shadows, spacing } from '../../styles/theme-tokens.js';
@@ -12,6 +12,7 @@ import {
   trapModalTabKey,
 } from '../shared/sleek-picker-model.js';
 
+import { suggestCustomFolderRoots } from './native-launch-folders.js';
 import {
   type FolderBrowserApi,
   renderCustomFolderBrowserSection,
@@ -35,11 +36,11 @@ import {
   type NativeUnavailableNode,
   resolveNativeNodeSelectionState,
   resolveWorkspaceEmptyState,
-  suggestCustomFolderRoots,
   validateCustomFolderSelection,
 } from './native-workspace-picker-model.js';
 import {
   nativeWorkspaceFarmStyles,
+  renderCustomNodePills,
   renderFarmPills,
   renderNodePills,
   renderPickerBadge,
@@ -59,6 +60,9 @@ export class NativeWorkspacePicker extends LitElement {
   @property({ attribute: false }) catalogNodes: NativeCatalogNode[] = [];
   @property({ attribute: false }) unavailableNodes: NativeUnavailableNode[] = [];
   @property({ attribute: false }) sessions: PickerSession[] = [];
+  /** Folders of earlier launches to offer on a node, the ones used there first. */
+  @property({ attribute: false }) recentFolders: (nodeId: string) => RecentLaunchFolder[] =
+    () => [];
   /** Fleet slots, undefined until loaded: no slot is called idle before that. */
   @property({ attribute: false }) slots?: readonly SlotStatus[];
   @property() sessionsStatus: SessionListStatus = 'refreshing';
@@ -1117,6 +1121,7 @@ export class NativeWorkspacePicker extends LitElement {
             state.nodes,
             this.sessions,
             state.customTargetNodeId,
+            this.recentFolders(state.customTargetNodeId),
           )
         : [];
     const customUnavailableNotice =
@@ -1213,45 +1218,7 @@ export class NativeWorkspacePicker extends LitElement {
                 ? this.renderWorkspacesTab(state)
                 : html`
                     <div class="custom-body" data-testid="native-custom-folder-panel">
-                      ${state.showCustomNodePills
-                        ? html`<div class="field">
-                            <span class="field-label">Target node</span>
-                            <div
-                              class="pills"
-                              role="group"
-                              aria-label="Choose node for custom folder"
-                              data-testid="native-custom-node-pills"
-                            >
-                              ${state.nodes.map((node) => {
-                                const unavailable = !node.available;
-                                const tooltip =
-                                  node.customUnavailableReason ?? node.unavailableReason ?? '';
-                                return html`
-                                  <button
-                                    type="button"
-                                    class="pill ${unavailable ? 'pill--unavailable' : ''}"
-                                    data-custom-node-pill=${node.id}
-                                    data-node-available=${String(node.available)}
-                                    aria-pressed=${String(state.customTargetNodeId === node.id)}
-                                    title=${tooltip || nothing}
-                                    ?disabled=${!node.available || !node.customAllowed}
-                                    @click=${() => this.selectCustomNode(node.id)}
-                                  >
-                                    ${unavailable
-                                      ? html`<span class="pill-warn-dot" aria-hidden="true"></span>`
-                                      : nothing}
-                                    <span>${node.label}</span>
-                                    ${unavailable
-                                      ? html`<span class="pill-count pill-count--warn"
-                                          >unavailable</span
-                                        >`
-                                      : nothing}
-                                  </button>
-                                `;
-                              })}
-                            </div>
-                          </div>`
-                        : nothing}
+                      ${renderCustomNodePills(state, (nodeId) => this.selectCustomNode(nodeId))}
 
                       <div class="field">
                         <label class="field-label" for="native-modal-custom-cwd-input">

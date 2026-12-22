@@ -74,8 +74,8 @@
       "complexity": 33
     },
     "apps/command-center/ui/src/components/chat/native-workspace-picker.ts::NativeWorkspacePicker.render": {
-      "lines": 244,
-      "complexity": 25
+      "lines": 207,
+      "complexity": 24
     },
     "apps/command-center/ui/src/components/chat/native-workspace.ts::NativeWorkspace.render": {
       "lines": 128,

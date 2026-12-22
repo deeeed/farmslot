@@ -166,6 +166,7 @@ test('NativeWorkspacePicker Custom Folder tab renders the authorized folder brow
     catalogNodes: catalog.executionNodes ?? [],
     unavailableNodes: [],
     sessions: [],
+    recentFolders: () => [],
     value: '',
     executionNodeId: 'farm-node',
     cwd: '/Users/dev/repos',

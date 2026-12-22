@@ -15,6 +15,7 @@ import {
 import {
   groupWorkspaceChoices,
   type NativeNodeFilterPill,
+  type NativeNodeSelectionState,
 } from './native-workspace-picker-model.js';
 
 export type PickerBadgeTone = 'default' | 'accent' | 'ok' | 'warn' | 'fail';
@@ -140,6 +141,45 @@ export function renderNodePills(
         >
       </button>`;
     })}
+  </div>`;
+}
+
+/** The Custom folder tab's machine buttons; nothing when there is only one to use. */
+export function renderCustomNodePills(
+  state: NativeNodeSelectionState,
+  onSelect: (nodeId: string) => void,
+) {
+  if (!state.showCustomNodePills) return nothing;
+  return html`<div class="field">
+    <span class="field-label">Target node</span>
+    <div
+      class="pills"
+      role="group"
+      aria-label="Choose node for custom folder"
+      data-testid="native-custom-node-pills"
+    >
+      ${state.nodes.map(
+        (node) =>
+          html`<button
+            type="button"
+            class="pill ${node.available ? '' : 'pill--unavailable'}"
+            data-custom-node-pill=${node.id}
+            data-node-available=${String(node.available)}
+            aria-pressed=${String(state.customTargetNodeId === node.id)}
+            title=${(node.customUnavailableReason ?? node.unavailableReason) || nothing}
+            ?disabled=${!node.available || !node.customAllowed}
+            @click=${() => onSelect(node.id)}
+          >
+            ${node.available
+              ? nothing
+              : html`<span class="pill-warn-dot" aria-hidden="true"></span>`}
+            <span>${node.label}</span>
+            ${node.available
+              ? nothing
+              : html`<span class="pill-count pill-count--warn">unavailable</span>`}
+          </button>`,
+      )}
+    </div>
   </div>`;
 }
 
