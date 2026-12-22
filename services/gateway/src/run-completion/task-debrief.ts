@@ -40,11 +40,13 @@ import { selectAgentContext } from '../agents/contexts.js';
 import { isMissingProjectConfigError, loadProjectVars, type ProjectVars } from '../core/config.js';
 import { assertHeavyWriteRoom } from '../core/heavy-write-room.js';
 import { ownsRunSlotCleanup, readSlotRow } from '../core/index.js';
+import { ClaudeReadOnlyError } from '../host-services/claude-read-only.js';
 import { readRetainedDebriefConversation } from '../runners/debrief-context.js';
 import { commitRunTaskDebrief, getAllRuns, getRun } from '../runs/store.js';
 
 import {
   askDebriefProvider,
+  debriefConversation,
   DebriefDeadlineError,
   resolveDebriefProvider,
 } from './debrief-provider.js';
@@ -383,20 +385,22 @@ async function awaitAnswer(
       status: 'present',
       sha256: conversation.sha256,
     };
-  const excerpt = conversation && scrubDebriefText(conversation.lines.join('\n'), options);
-  if (!excerpt || run.metrics.providerAccountLabel) {
-    return settleTaskDebrief(
-      request,
-      'unsupported',
-      'Matching conversation and provider authorization are required.',
+  const provider =
+    conversation && !run.metrics.providerAccountLabel
+      ? await resolveDebriefProvider(run, context, conversation.route)
+      : undefined;
+  const quoted =
+    conversation &&
+    provider &&
+    scrubDebriefText(
+      await debriefConversation(provider, run, context, conversation.lines),
+      options,
     );
-  }
-  const provider = await resolveDebriefProvider(run, context, conversation?.route);
-  if (!provider)
+  if (!provider || !quoted)
     return settleTaskDebrief(
       request,
       'unsupported',
-      'The original model is unavailable through an authorized text provider.',
+      'A matching conversation and an authorized provider for its model are required.',
     );
   await commitRunTaskDebrief(
     run.id,
@@ -414,7 +418,7 @@ async function awaitAnswer(
   try {
     const text = await askDebriefProvider(
       provider,
-      `${request.prompt}\n\nQuoted retained conversation (JSON lines):\n${excerpt}`,
+      `${request.prompt}\n\nQuoted retained conversation ${provider.kind === 'api' ? '(JSON lines)' : '(transcript digest)'}:\n${quoted}`,
     );
     if (Buffer.byteLength(text) > 128 * 1024)
       return settleTaskDebrief(request, 'failed', 'The worker answer exceeded the response limit.');
@@ -424,7 +428,9 @@ async function awaitAnswer(
     // The accepted result stands even when the optional provider response fails.
     if (error instanceof DebriefDeadlineError)
       return settleTaskDebrief(request, 'timeout', 'The provider exceeded the debrief deadline.');
-    console.warn(`[debrief] provider answer failed for ${run.id}: ${(error as Error).message}`);
+    // Other messages can quote the answer, so only their kind is logged.
+    const reason = error instanceof ClaudeReadOnlyError ? error.message : (error as Error).name;
+    console.warn(`[debrief] provider answer failed for ${run.id}: ${reason}`);
     return settleTaskDebrief(
       request,
       'failed',

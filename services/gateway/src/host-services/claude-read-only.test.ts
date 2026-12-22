@@ -2,11 +2,16 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 
-import { callClaudeReadOnly, claudeReadOnlyArgv, readOnlyViolation } from './claude-read-only.js';
+import {
+  callClaudeReadOnly,
+  claudeReadOnlyArgv,
+  ClaudeReadOnlyError,
+  readOnlyViolation,
+} from './claude-read-only.js';
 
 const INIT = {
   type: 'system',
@@ -84,7 +89,14 @@ test('a session that starts with a tool, a server or an API key is stopped befor
   assert.match(readOnlyViolation(undefined) ?? '', /no session start/u);
 });
 
-test('an error result is a failure, not an answer', async (t) => {
-  const { call } = await standIn(t, INIT, { is_error: true, result: 'usage limit reached' });
-  await assert.rejects(call(), /usage limit reached/u);
+test('an error result fails with a redacted reason, not an answer', async (t) => {
+  const result = `usage limit reached in ${homedir()}/private`;
+  const { call } = await standIn(t, INIT, { is_error: true, result });
+  await assert.rejects(
+    call(),
+    (error: Error) =>
+      error instanceof ClaudeReadOnlyError &&
+      /usage limit reached/u.test(error.message) &&
+      !error.message.includes(homedir()),
+  );
 });

@@ -41,7 +41,12 @@ const TRANSCRIPT = [
 /** A frozen, ungraded trial at its last step, with a retained worker transcript. */
 export async function frozenTrial(
   t: TestContext,
-  options: { slotId?: string; postFreezeDebrief?: true } = {},
+  options: {
+    slotId?: string;
+    postFreezeDebrief?: true;
+    /** The review step's outputs; judging is disabled for the project by default. */
+    review?: Record<string, unknown>;
+  } = {},
 ): Promise<{ run: Run; interviews: () => Promise<string[]> }> {
   const root = await mkdtemp(path.join(tmpdir(), 'post-freeze-debrief-'));
   const created = createRun({
@@ -65,6 +70,10 @@ export async function frozenTrial(
   await mkdir(archiveDir, { recursive: true });
   await writeFile(path.join(archiveDir, 'transcript.jsonl'), bytes);
   const fixture = await firstOutputFixture(root, created);
+  await writeFile(
+    path.join(path.dirname(fixture.taskFile!), 'artifacts/learnings.md'),
+    'Worker learnings\n',
+  );
   const experiment = fixture.engineState!.evalExperiment!;
   updateRun(created.id, {
     taskFile: fixture.taskFile,
@@ -99,7 +108,13 @@ export async function frozenTrial(
       ...step,
       status: 'done',
       ...(step.name === 'review'
-        ? { outputs: { skipped: true, reason: 'disabled-for-project', retryCount: 0 } }
+        ? {
+            outputs: options.review ?? {
+              skipped: true,
+              reason: 'disabled-for-project',
+              retryCount: 0,
+            },
+          }
         : {}),
     })),
   });

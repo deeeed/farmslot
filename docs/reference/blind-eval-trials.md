@@ -80,10 +80,10 @@ Status: proposed contract for ADR-030 Amendment 4.
 
 ### Post-freeze debrief
 
-- `eval.trial.start` `postFreezeDebrief: true` (default false) records a seven-part debrief of the worker's transcript as a `debrief` run interview. It starts only when the run is terminal, its first output is frozen, its package is final and its slot is released. It never messages the worker and never writes to the run, package, patch or slot.
+- `eval.trial.start` `postFreezeDebrief: true` (default false) records a seven-part debrief of the worker's transcript as a `debrief` run interview. It starts only when the run is terminal, its first output is frozen, its package is final and its slot is released. A final package carries the judge's verdict, or records that judging was off, the worker was blocked or the output was invalid; grades recorded outside the gateway are not waited for. A slot released late starts the debrief then. It never messages the worker and never writes to the run, package, patch or slot.
 - The gateway asks Claude on the host's subscription login through `claude -p` with no built-in tools, MCP servers, hooks, skills or settings files, and stops the call if the CLI reports any tool, server or API key at start. API-key and gateway variables are removed from its environment.
 - The interview header records the model, the digest's size in bytes and whether it exceeded the digest cap. Shortened passages are marked in the digest and keep their failure lines.
-- A failed debrief is logged. The next gateway start retries it for runs that ended within a day. The option is not part of the candidate identity, so an idempotent start that adds it to a retained trial is refused.
+- Each trial gets one attempt. A failed call or an answer without all seven sections is logged and not repeated. A debrief that a gateway restart interrupted before its call is resumed for runs that ended within a day. A trial replayed during the call discards the answer and is debriefed when it ends again. The option is not part of the candidate identity, so an idempotent start that adds it to a retained trial is refused.
 
 ## Git isolation and cleanup
 

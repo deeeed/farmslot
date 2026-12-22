@@ -1,20 +1,27 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
-import { mock, test } from 'node:test';
+import { readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { mock, test, type TestContext } from 'node:test';
 
 const ANSWER = Array.from({ length: 7 }, (_, i) => `## ${i + 1}. Dimension\nNone observed.`).join(
   '\n\n',
 );
 // The provider call is replaced, so no test reaches a model.
 let answer: (prompt: string) => Promise<string> = async () => ANSWER;
+const { captureHelperAttempt } = await import('../runtime/agent-usage-context.js');
 const cli = await import('../host-services/claude-read-only.js');
 mock.module('../host-services/claude-read-only.js', {
   namedExports: {
     ...cli,
-    callClaudeReadOnly: async ({ prompt }: { prompt: string }) => ({
-      text: await answer(prompt),
-      usage: { provider: 'cli:claude', model: 'claude-opus-5-6' },
-    }),
+    // Usage is captured as in the real call, so a debrief that reaches the run's recorder shows.
+    callClaudeReadOnly: ({ prompt }: { prompt: string }) =>
+      captureHelperAttempt(
+        { runner: 'claude', model: 'opus', source: 'provider-response' },
+        async () => ({
+          text: await answer(prompt),
+          usage: { provider: 'cli:claude', model: 'claude-opus-5-6', durationMs: 1 },
+        }),
+      ),
   },
 });
 let slot: Record<string, unknown> | null = null;
@@ -23,9 +30,21 @@ mock.module('../core/index.js', {
   namedExports: { ...core, readSlotRow: async () => slot },
 });
 
+let slotCommitted: () => void = () => assert.fail('nothing waits for a slot');
+const state = await import('../core/state.js');
+mock.module('../core/state.js', {
+  namedExports: {
+    ...state,
+    onStatusCommit: (listener: () => void) => {
+      slotCommitted = listener;
+    },
+  },
+});
+
 const { finalizeEvalResultPackageForRun, readResultPackageManifest } =
   await import('../evals/package-store.js');
 const { startRun } = await import('../run-engine/orchestrator.js');
+const { withRunSessionUsageContext } = await import('../runtime/run-session-usage-context.js');
 const { getRun, updateRun } = await import('../runs/store.js');
 const { requestPostFreezeDebrief, resumePostFreezeDebriefs, runPostFreezeDebrief } =
   await import('./post-freeze-debrief.js');
@@ -71,10 +90,16 @@ test('a trial that did not opt in is never debriefed', async (t) => {
 });
 
 test('each unmet condition holds the debrief, then it records once and changes nothing else', async (t) => {
-  const { run, interviews } = await frozenTrial(t, { slotId: 'slot-1', postFreezeDebrief: true });
+  const { run, interviews } = await frozenTrial(t, {
+    slotId: 'slot-1',
+    postFreezeDebrief: true,
+    review: {},
+  });
   let calls = 0;
-  answer = async () => {
+  answer = async (prompt) => {
     calls += 1;
+    assert.match(prompt, /Worker learnings\n+## Frozen patch/u);
+    assert.doesNotMatch(prompt, /Judge learnings/u);
     return ANSWER;
   };
   const held = async (reason: RegExp) => {
@@ -97,13 +122,27 @@ test('each unmet condition holds the debrief, then it records once and changes n
   });
   await held(/no frozen first output/u);
   updateRun(run.id, { engineState });
-  slot = { current_run_id: run.id, handoff_run_id: null };
-  await held(/not released/u);
-  slot = { current_run_id: 'next', handoff_run_id: run.id };
-  await held(/not released/u);
-  slot = { current_run_id: 'next', handoff_run_id: null };
+  await assert.rejects(finalizeEvalResultPackageForRun(getRun(run.id)!), /no completed verdict/u);
   await held(/not graded/u);
+  updateRun(run.id, {
+    steps: getRun(run.id)!.steps.map((step) =>
+      step.name === 'review' ? { ...step, outputs: { verdict: 'pass', retryCount: 0 } } : step,
+    ),
+  });
   await finalizeEvalResultPackageForRun(getRun(run.id)!);
+  for (const row of [
+    { current_run_id: run.id, handoff_run_id: null },
+    { current_run_id: null, handoff_run_id: null, cleanup_run_id: run.id },
+    { current_run_id: 'next', handoff_run_id: run.id },
+  ]) {
+    slot = row;
+    assert.deepEqual(await runPostFreezeDebrief(run.id), { status: 'waiting', slotId: 'slot-1' });
+  }
+  assert.equal(calls, 0);
+  slot = { current_run_id: 'next', handoff_run_id: null };
+  // The judge rewrites this path after the freeze.
+  const learnings = path.join(path.dirname(run.taskFile!), 'artifacts/learnings.md');
+  await writeFile(learnings, 'Judge learnings\n');
 
   const files = [experiment.packagePath, experiment.blind!.firstOutput!.diffPath];
   const before = await Promise.all(files.map((file) => readFile(file, 'utf8')));
@@ -120,29 +159,95 @@ test('each unmet condition holds the debrief, then it records once and changes n
   assert.match(record, /^model: claude-opus-5-6$/mu);
   assert.match(record, /^sourceDigestBytes: [1-9]\d*$/mu);
   assert.match(record, /^truncated: false$/mu);
-  assert.match(record, /^missingDimensions: \[\]$/mu);
   assert.match(record, /## 7\. Dimension/u);
   assert.deepEqual(await runPostFreezeDebrief(run.id), {
     status: 'skipped',
-    reason: 'a debrief is already recorded',
+    reason: 'its debrief was already attempted',
   });
   assert.equal(calls, 1);
 });
 
-test('a failed debrief is logged, leaves the trial as it was and is retried at the next start', async (t) => {
-  const { run, interviews } = await frozenTrial(t, { postFreezeDebrief: true });
-  updateRun(run.id, { status: 'done', completedAt: new Date().toISOString() });
-  await finalizeEvalResultPackageForRun(getRun(run.id)!);
+async function endedTrial(t: TestContext, slotId?: string) {
+  const trial = await frozenTrial(t, { postFreezeDebrief: true, slotId });
+  updateRun(trial.run.id, { status: 'done', completedAt: new Date().toISOString() });
+  await finalizeEvalResultPackageForRun(getRun(trial.run.id)!);
+  return trial;
+}
+
+test('a debrief held by its slot starts when the slot is released, without a restart', async (t) => {
+  answer = async () => ANSWER;
+  slot = { current_run_id: null, handoff_run_id: null, cleanup_run_id: 'pending' };
+  const { run, interviews } = await endedTrial(t, 'slot-1');
+  slot = { ...slot, cleanup_run_id: run.id };
+  await requestPostFreezeDebrief(run.id);
+  slotCommitted();
+  await new Promise(setImmediate);
+  await requestPostFreezeDebrief('unknown-run');
+  assert.deepEqual(await interviews(), []);
+  slot = { current_run_id: null, handoff_run_id: null };
+  slotCommitted();
+  await new Promise(setImmediate);
+  await requestPostFreezeDebrief('unknown-run');
+  assert.equal((await interviews()).length, 1);
+});
+
+test('a debrief started by an operator request does not write its usage to the run', async (t) => {
+  answer = async () => ANSWER;
+  const { run, interviews } = await endedTrial(t);
+  const before = structuredClone(getRun(run.id));
+  await withRunSessionUsageContext(run.id, 'run.complete', () => requestPostFreezeDebrief(run.id));
+  assert.equal((await interviews()).length, 1);
+  assert.deepEqual(getRun(run.id), before);
+});
+
+test('an answer for a trial reopened meanwhile is discarded, and the next end is debriefed', async (t) => {
+  const { run, interviews } = await endedTrial(t);
+  const { engineState } = getRun(run.id)!;
+  answer = async () => {
+    updateRun(run.id, { engineState: { ...engineState, generation: 9 } });
+    return ANSWER;
+  };
+  assert.deepEqual(await runPostFreezeDebrief(run.id), {
+    status: 'skipped',
+    reason: 'the trial was reopened',
+  });
+  assert.deepEqual(await interviews(), []);
+  answer = async () => ANSWER;
+  assert.equal((await runPostFreezeDebrief(run.id)).status, 'recorded');
+});
+
+test('a long answer is cut to the store limit and an incomplete one is refused', async (t) => {
+  const long = await endedTrial(t);
+  answer = async () => `${ANSWER}\n${'error line\n'.repeat(9_000)}`;
+  assert.equal((await runPostFreezeDebrief(long.run.id)).status, 'recorded');
+  assert.match((await long.interviews())[0], /\[DEBRIEF TRUNCATED: \d+ chars omitted\]/u);
+  const partial = await endedTrial(t);
+  answer = async () => ANSWER.replace('## 7.', 'Seven');
+  await assert.rejects(runPostFreezeDebrief(partial.run.id), /lacks section\(s\) 7/u);
+  assert.deepEqual(await partial.interviews(), []);
+});
+
+test('a failed debrief is logged, leaves the trial as it was and is not paid for again', async (t) => {
+  const { run, interviews } = await endedTrial(t);
   const { packagePath } = experimentOf(run.id);
   const before = [structuredClone(getRun(run.id)), await readFile(packagePath, 'utf8')];
   const errors = t.mock.method(console, 'error', () => {});
+  let calls = 0;
   answer = async () => {
+    calls += 1;
     throw new Error('usage limit reached');
   };
   await requestPostFreezeDebrief(run.id);
   assert.match(String(errors.mock.calls[0]?.arguments[0]), /failed: usage limit reached/u);
   assert.deepEqual([getRun(run.id), await readFile(packagePath, 'utf8')], before);
+  resumePostFreezeDebriefs();
+  await requestPostFreezeDebrief('unknown-run');
+  assert.equal(calls, 1);
   assert.deepEqual(await interviews(), []);
+});
+
+test('a start resumes a recent debrief that never reached its provider call', async (t) => {
+  const { run, interviews } = await endedTrial(t);
   answer = async () => ANSWER;
   resumePostFreezeDebriefs(Date.now() + 25 * 60 * 60 * 1000);
   await requestPostFreezeDebrief('unknown-run');

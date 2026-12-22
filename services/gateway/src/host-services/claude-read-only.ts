@@ -1,8 +1,9 @@
 // One-shot `claude -p` on the host's own subscription login, with nothing the model can act with.
 import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 
+import { scrubDebriefText } from '@farmslot/handoff';
 import { isRecord } from '@farmslot/protocol';
 
 import { EXEC_TIMEOUT_EXIT_CODE, execFileArgv } from '../core/exec.js';
@@ -33,6 +34,19 @@ const READ_ONLY_ARGS = [
   '--disable-slash-commands',
   '--no-session-persistence',
 ];
+
+/** Its message is bounded and redacted, so callers may log it. */
+export class ClaudeReadOnlyError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ClaudeReadOnlyError';
+  }
+}
+
+function safeDiagnostic(text: string): string {
+  const excerpt = text.trim().slice(0, 300);
+  return scrubDebriefText(excerpt, { tokens: { home: homedir() } }) ?? 'diagnostic withheld';
+}
 
 export interface ClaudeReadOnlyCall {
   model: string;
@@ -140,20 +154,22 @@ async function run(call: ClaudeReadOnlyCall): Promise<LLMCallResult> {
         if (violation) controller.abort();
       },
     });
-    if (violation) throw new Error(`Read-only Claude call refused: ${violation}.`);
+    if (violation) throw new ClaudeReadOnlyError(`Read-only Claude call refused: ${violation}.`);
     if (result.exitCode === EXEC_TIMEOUT_EXIT_CODE)
-      throw new Error(`Read-only Claude call exceeded ${Math.round(call.timeoutMs / 1000)}s.`);
+      throw new ClaudeReadOnlyError(
+        `Read-only Claude call exceeded ${Math.round(call.timeoutMs / 1000)}s.`,
+      );
     const output = events(result.stdout);
     const answer = output.filter((event) => event.type === 'result').at(-1);
     if (result.exitCode !== 0 || answer?.is_error !== false || typeof answer.result !== 'string') {
       const reason = typeof answer?.result === 'string' ? answer.result : result.stderr;
-      throw new Error(
-        `Read-only Claude call failed (exit ${result.exitCode}): ${reason.trim().slice(0, 300)}`,
+      throw new ClaudeReadOnlyError(
+        `Read-only Claude call failed (exit ${result.exitCode}): ${safeDiagnostic(reason)}`,
       );
     }
     const init = output.find(isInit);
     violation = readOnlyViolation(init);
-    if (violation) throw new Error(`Read-only Claude call refused: ${violation}.`);
+    if (violation) throw new ClaudeReadOnlyError(`Read-only Claude call refused: ${violation}.`);
     const model = typeof init?.model === 'string' ? init.model : call.model;
     observeUsage(answer, model);
     return {

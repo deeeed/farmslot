@@ -25,6 +25,7 @@ import {
 } from '../../../../packages/run-bundle/src/retained.test-support.js';
 import type { ProjectVars } from '../core/config.js';
 import { makeRun } from '../run-engine/test-fixtures.js';
+import { runSessionArchiveDir } from '../runs/store/paths.js';
 
 const tempRoot = mkdtempSync(path.join(tmpdir(), 'gateway-task-debrief-test-'));
 after(() => rmSync(tempRoot, { recursive: true, force: true }));
@@ -663,12 +664,26 @@ test('legacy journals without frozenPolicy replay with legacy defaults under cha
   assert.equal(curated.prompt.sha256, TASK_DEBRIEF_PROMPT.sha256);
 });
 
-async function settleForRunner(id: string, runner: string, model: string) {
+async function settleForRunner(id: string, runner: string, model: string, transcript = '') {
   const projectDir = mkdtempSync(path.join(tempRoot, `${id}-`));
   await seedCleanRun({ id, projectDir, debriefConfig: { askOnClean: true } });
+  const archiveRoot = runSessionArchiveDir(id);
+  after(() => rmSync(archiveRoot, { recursive: true, force: true }));
+  const contextId = currentRun.agentContexts![0]!.id;
+  mkdirSync(path.join(archiveRoot, contextId, 'session-1'), { recursive: true });
+  writeFileSync(path.join(archiveRoot, contextId, 'session-1/transcript.jsonl'), transcript);
   currentRun = {
     ...currentRun,
-    agentContexts: currentRun.agentContexts?.map((context) => ({ ...context, runner, model })),
+    agentContexts: currentRun.agentContexts?.map((context) => ({
+      ...context,
+      runner,
+      model,
+      runnerSessionArchive: {
+        status: 'captured',
+        sessionKey: 'session-1',
+        sha256: createHash('sha256').update(transcript).digest('hex'),
+      },
+    })),
   };
   llmResponder = (prompt) => {
     const requestId = /"requestId":\s*"([^"]+)"/u.exec(prompt)?.[1];
@@ -679,38 +694,32 @@ async function settleForRunner(id: string, runner: string, model: string) {
   return waitForSettled();
 }
 
-test('a subscription Claude run is debriefed through the read-only CLI, not an API key', async () => {
+test('a subscription Claude run is debriefed from its whole transcript through the read-only CLI', async () => {
   debriefRoute = undefined;
-  const settled = await settleForRunner('run-claude-cli', 'claude', 'claude-opus-5-6');
+  const output = `${'x'.repeat(20_000)}\nEPERM: denied in the middle\n${'y'.repeat(20_000)}\nexit status 7`;
+  const transcript = JSON.stringify({
+    type: 'user',
+    message: {
+      role: 'user',
+      content: [{ type: 'tool_result', tool_use_id: 'a', is_error: true, content: output }],
+    },
+  });
+  const settled = await settleForRunner('run-claude-cli', 'claude', 'claude-opus-5-6', transcript);
   assert.equal(settled.outcome, 'answered');
-  assert.deepEqual(
-    cliCalls.map(({ model }) => model),
-    ['claude-opus-5-6'],
-  );
   assert.equal(llmCalls.length, 0);
+  assert.equal(cliCalls.length, 1);
+  assert.equal(cliCalls[0]!.model, 'claude-opus-5-6');
+  for (const kept of [/EPERM: denied in the middle/u, /exit status 7/u, /\[truncated \d+ chars\]/u])
+    assert.match(cliCalls[0]!.prompt, kept);
 });
 
-test('an Anthropic route without an API key uses the CLI, and with one keeps the API', async () => {
-  debriefRoute = { provider: 'anthropic', model: 'claude-opus-5-6' };
+test('an API route without authorization stays unsupported and never switches account', async () => {
   apiAuthorized = false;
-  assert.equal(
-    (await settleForRunner('run-anthropic-cli', 'pi', 'claude-opus-5-6')).outcome,
-    'answered',
-  );
-  assert.equal(cliCalls.length, 1);
-  apiAuthorized = true;
+  const codex = await settleForRunner('run-codex-unauthorized', 'codex', 'gpt-5-codex');
+  assert.equal(codex.outcome, 'unsupported');
   broadcasts = [];
-  // The fixture registry knows no Anthropic model, so an authorized route settles unsupported.
-  assert.equal(
-    (await settleForRunner('run-anthropic-api', 'pi', 'claude-opus-5-6')).outcome,
-    'unsupported',
-  );
-  assert.equal(cliCalls.length, 1);
-});
-
-test('another provider without authorization stays unsupported', async () => {
-  apiAuthorized = false;
-  const settled = await settleForRunner('run-codex-unauthorized', 'codex', 'gpt-5-codex');
-  assert.equal(settled.outcome, 'unsupported');
+  debriefRoute = { provider: 'anthropic', model: 'claude-opus-5-6' };
+  const pi = await settleForRunner('run-pi-unauthorized', 'pi', 'claude-opus-5-6');
+  assert.equal(pi.outcome, 'unsupported');
   assert.equal(cliCalls.length + llmCalls.length, 0);
 });

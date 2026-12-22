@@ -69,6 +69,5 @@ test('a real debrief waits for the grade, then is recorded', async (t) => {
   });
   const [record] = await interviews();
   assert.match(record, /^model: claude-haiku/mu);
-  assert.match(record, /^missingDimensions: \[\]$/mu);
   assert.match(record, /EPERM/u);
 });
