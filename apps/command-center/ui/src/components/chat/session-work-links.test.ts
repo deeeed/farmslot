@@ -67,6 +67,7 @@ const popover = (context: Partial<LinkPopoverContext>) => {
     onView() {},
     onAdd() {},
     onRemove() {},
+    onDeleteDrop() {},
     onClose() {},
     ...context,
   });
@@ -97,6 +98,7 @@ test('popover offers Dismiss for auto links and Remove for manual ones, passing 
 
 test('popover rows show resolved drop labels, kind and age, and open or remove the linked id', () => {
   const removed: unknown[] = [];
+  const deleted: string[] = [];
   const createdAt = new Date(Date.now() - 2 * 3_600_000).toISOString();
   const template = popover({
     view: { ...NEW_VIEW, editing: true },
@@ -112,26 +114,57 @@ test('popover rows show resolved drop labels, kind and age, and open or remove t
         artifact: { contentType: 'text/html', byteLength: 1, sha256: 'x', path: '/p' },
       },
     ],
+    onDeleteDrop: (item) => deleted.push(item.id),
     onRemove: (remove) => removed.push(remove),
   });
   const text = litText(template);
-  assert.match(text, /Release board[\s\S]*HTML[\s\S]*2h ago[\s\S]*Remove/);
-  // A drop missing from the list keeps its short id and its place, newest attached first.
-  assert.match(text, /drop gone0000[\s\S]*Remove/);
-  assert.deepEqual(litBindings(template, /href=$/), [
-    '#drops?drop=gone0000-9',
-    '#drops?drop=d1aaaaaa-1',
-  ]);
+  assert.match(text, /Drops 1[\s\S]*Release board[\s\S]*HTML[\s\S]*2h ago[\s\S]*Remove/);
+  // A drop missing from the list is folded away below the rows, with nothing to open.
+  assert.match(text, /Release board[\s\S]*<details[\s\S]*1 expired drop<[\s\S]*drop gone0000/);
+  assert.doesNotMatch(text, /<details[^>]*open/);
+  assert.deepEqual(litBindings(template, /href=$/), ['#drops?drop=d1aaaaaa-1']);
+  let question = '';
+  let answer = false;
+  // Stubbed browser dialog.
+  Reflect.set(globalThis, 'window', {
+    confirm: (text: string) => {
+      question = text;
+      return answer;
+    },
+  });
   const clicks = litBindings(template, /@click=$/).filter((value) => typeof value === 'function');
   for (const click of clicks) (click as () => void)();
-  assert.deepEqual(removed, [{ dropIds: ['gone0000-9'] }, { dropIds: ['d1aaaaaa-1'] }]);
+  assert.deepEqual(removed.splice(0), [
+    { dropIds: ['d1aaaaaa-1'] },
+    { dropIds: ['gone0000-9'] },
+    { dropIds: ['gone0000-9'] },
+  ]);
+  // Only a listed drop can be deleted, and only once confirmed.
+  assert.equal(testIds(template).filter((id) => id === 'native-link-delete-drop').length, 1);
+  assert.match(question, /Delete "Release board"/);
+  assert.deepEqual(deleted, []);
+  answer = true;
+  litButtonClick(template, 'native-link-delete-drop')?.();
+  assert.deepEqual(deleted, ['d1aaaaaa-1']);
+  Reflect.deleteProperty(globalThis, 'window');
 });
 
 test('popover filters and searches above the rows, and keeps the form behind + Add', () => {
   const changes: Partial<LinkPopoverView>[] = [];
   const many = { ...links, dropIds: Array.from({ length: 50 }, (_, i) => `drop-${i}`) };
   const onView = (change: Partial<LinkPopoverView>) => changes.push(change);
-  const browsing = popover({ links: many, onView });
+  const drops = many.dropIds.map((id, i) => ({
+    id,
+    kind: 'text' as const,
+    text: id,
+    principalId: 'p',
+    createdAt: new Date(i).toISOString(),
+  }));
+  const browsing = popover({ links: many, drops, onView });
+  // Drops wait folded away until their titles load, and still open.
+  const loading = popover({ links: many });
+  assert.match(litText(loading), /Drops 50[\s\S]*50 drops, titles not loaded/);
+  assert.equal(litBindings(loading, /href=$/).at(-1), '#drops?drop=drop-0');
   assert.deepEqual(testIds(browsing).slice(0, 10), [
     'native-link-popover',
     'native-link-edit',

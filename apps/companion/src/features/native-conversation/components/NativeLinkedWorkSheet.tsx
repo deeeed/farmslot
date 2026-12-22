@@ -140,11 +140,22 @@ function LinkedWorkList({ links, editing, busy, onOpen, onRemove }: LinkedWorkLi
   // Lives as long as the open sheet, so it is not URL state.
   const [chosen, setChosen] = useState<SessionWorkLinkFilter>('all');
   const [query, setQuery] = useState('');
+  const [showFolded, setShowFolded] = useState(false);
   const items = sessionWorkLinkItems(links);
   // Removing the last link of a kind drops its filter for good.
   if (chosen !== 'all' && !items.some((item) => item.kind === chosen)) setChosen('all');
+  const renderRow = (row: SessionWorkLinkItem, opens = true) => (
+    <NativeLinkRow
+      key={`${row.kind}:${row.id}`}
+      row={row}
+      editing={editing}
+      busy={busy}
+      onOpen={opens ? onOpen : undefined}
+      onRemove={onRemove}
+    />
+  );
   const render = (drops?: readonly DropItem[]) => {
-    const { filters, filter, rows } = sessionWorkLinkList(
+    const { filters, filter, rows, folded } = sessionWorkLinkList(
       resolveSessionWorkLinkDrops(items, drops),
       { drops, filter: chosen, query },
     );
@@ -183,17 +194,23 @@ function LinkedWorkList({ links, editing, busy, onOpen, onRemove }: LinkedWorkLi
           contentContainerStyle={sheetStyles.list}
           keyboardShouldPersistTaps="handled"
         >
-          {rows.map((row) => (
-            <NativeLinkRow
-              key={`${row.kind}:${row.id}`}
-              row={row}
-              editing={editing}
-              busy={busy}
-              onOpen={onOpen}
-              onRemove={onRemove}
-            />
-          ))}
-          {rows.length ? null : <Text style={sheetStyles.empty}>No linked work matches.</Text>}
+          {rows.map((row) => renderRow(row))}
+          {folded ? (
+            <Pressable
+              testID="companion-native-links-folded"
+              accessibilityRole="button"
+              accessibilityState={{ expanded: showFolded }}
+              hitSlop={spacing.sm}
+              onPress={() => setShowFolded(!showFolded)}
+            >
+              <Text style={sheetStyles.empty}>
+                {showFolded ? '▾' : '▸'} {folded.label}
+              </Text>
+            </Pressable>
+          ) : rows.length ? null : (
+            <Text style={sheetStyles.empty}>No linked work matches.</Text>
+          )}
+          {showFolded ? folded?.rows.map((row) => renderRow(row, !folded.expired)) : null}
         </BottomSheetScrollView>
       </>
     );

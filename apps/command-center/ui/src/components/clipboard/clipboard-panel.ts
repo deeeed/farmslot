@@ -45,6 +45,7 @@ import { DropAnnotationsController } from './drop-annotations-controller.js';
 import { dropAnnotationSubject } from './drop-annotations-model.js';
 import { renderMarkdownAnnotations, renderOverlayStage } from './drop-annotations-renderers.js';
 import { dropAnnotationsStyles } from './drop-annotations-styles.js';
+import { confirmDropDelete, deleteDrop } from './drop-delete.js';
 import { DropToolsController } from './drop-tools-controller.js';
 import { renderDropActions, renderDropBody } from './drop-tools-renderers.js';
 
@@ -76,6 +77,7 @@ export class ClipboardPanel extends LitElement {
   @state() private searchQuery = '';
   @state() private selectedId = '';
   @state() private copiedId = '';
+  @state() private deleteError = '';
   @state() private artifactGrant: DropArtifactGrant | null = null;
   @state() private artifactError = '';
   @state() private frameBlockedByCsp = false;
@@ -200,6 +202,19 @@ export class ClipboardPanel extends LitElement {
       }, 1500);
     } catch {
       // Clipboard API may be unavailable in restricted contexts.
+    }
+  }
+
+  private async deleteSelected(drop: DropItem): Promise<void> {
+    if (!confirmDropDelete(dropTitle(drop))) return;
+    this.deleteError = '';
+    try {
+      const { gateway } = await import('../../gateway-client.js');
+      await deleteDrop(gateway, drop.id);
+      if (this.resolveViewState().selected?.id === drop.id)
+        this.searchUrl.select('', this.searchQuery);
+    } catch (error) {
+      this.deleteError = error instanceof Error ? error.message : String(error);
     }
   }
 
@@ -345,9 +360,19 @@ export class ClipboardPanel extends LitElement {
                     `
                   : nothing}
               `}
+          <button
+            class="btn"
+            data-testid="drops-delete"
+            title="Delete this drop for everyone"
+            @click=${() => void this.deleteSelected(drop)}
+          >
+            Delete
+          </button>
         </div>
       </div>
-
+      ${this.deleteError
+        ? html`<div class="error" role="alert">${this.deleteError}</div>`
+        : nothing}
       ${drop.artifact
         ? renderDropBody(this.tools, this.notes, this.renderArtifactBody(drop, title))
         : html`<div class="text-preview">
@@ -437,10 +462,6 @@ export class ClipboardPanel extends LitElement {
                       : 'No drops match the current filter.'}
                   </div>`
                 : filtered.map((drop) => {
-                    const title =
-                      drop.label ??
-                      drop.artifact?.fileName ??
-                      (drop.kind === 'link' ? drop.text : 'Drop');
                     const meta = [
                       drop.source ?? drop.principalId,
                       drop.sourceKind,
@@ -458,7 +479,7 @@ export class ClipboardPanel extends LitElement {
                       >
                         <div class="item-top">
                           <span class="badge">${dropKindBadge(drop)}</span>
-                          <span class="item-title">${title}</span>
+                          <span class="item-title">${dropTitle(drop)}</span>
                         </div>
                         <div class="item-meta">${meta}</div>
                         ${drop.tags?.length

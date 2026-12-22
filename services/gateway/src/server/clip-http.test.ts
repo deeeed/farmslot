@@ -1,14 +1,25 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { DROP_GRANT_PARAM, parseDropReviewGrant, type Principal } from '@farmslot/protocol';
+import {
+  DROP_GRANT_PARAM,
+  dropViewerPath,
+  parseDropReviewGrant,
+  type Principal,
+} from '@farmslot/protocol';
 
-import { clearClipsForTests, dropPush, setClipsDirForTests } from '../methods/clip.js';
+import {
+  clearClipsForTests,
+  dropList,
+  dropPush,
+  reloadClipsForTests,
+  setClipsDirForTests,
+} from '../methods/clip.js';
 import { createGatewayAuthRuntime, initializeGatewayIdentity } from '../security/auth.js';
 
 import {
@@ -64,6 +75,7 @@ function setupAuthenticatedGateway(t: test.TestContext) {
 
   return {
     server,
+    clipsDir,
     adminToken,
     operatorToken,
     advanceMs(ms: number) {
@@ -327,6 +339,39 @@ test('canonical /drops/* and /api/drops/* routes serve artifacts and scoped gran
   // Expiry rejects granted URLs cleanly.
   advanceMs(16 * 60 * 1000);
   assert.equal((await fetch(`${baseUrl}${grant.contentUrl}`)).status, 401);
+});
+
+test('a stored slug equal to another drop id still opens its own drop, signed in or by grant', async (t) => {
+  const { server, clipsDir, adminToken } = setupAuthenticatedGateway(t);
+  const baseUrl = await listen(server);
+  const headers = { Authorization: `Bearer ${adminToken}` };
+  const push = (label: string, slug?: string) =>
+    dropPush(adminPrincipal, {
+      label,
+      slug,
+      artifact: {
+        contentBase64: Buffer.from(`<p>${label}</p>`).toString('base64'),
+        contentType: 'text/html',
+      },
+    }).drop;
+  const other = push('Other drop');
+  const own = push('Own drop', 'own-drop');
+  // A push refuses such a slug now, so it is written the way an older gateway stored it.
+  const index = path.join(clipsDir, 'index.json');
+  writeFileSync(index, readFileSync(index, 'utf8').replace('"own-drop"', `"${other.id}"`));
+  reloadClipsForTests();
+  const stored = dropList().drops.find(({ id }) => id === own.id);
+  assert.equal(stored?.slug, other.id);
+
+  const viewer = await fetch(`${baseUrl}${dropViewerPath(stored)}`, { headers });
+  assert.equal(viewer.status, 200);
+  assert.match(await viewer.text(), /Own drop/);
+
+  const granted = await fetch(`${baseUrl}/api/drops/${own.id}/grant`, { method: 'POST', headers });
+  const { viewerUrl } = (await granted.json()) as { viewerUrl: string };
+  const signed = await fetch(`${baseUrl}${viewerUrl}`);
+  assert.equal(signed.status, 200);
+  assert.match(await signed.text(), /Own drop/);
 });
 
 test('drop artifact content CSP allows framing from trusted Command Center origins (Desktop, Hosted CC, configured)', async (t) => {

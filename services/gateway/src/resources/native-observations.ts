@@ -1683,7 +1683,7 @@ export class GatewayNativeObservations {
       throw new NativeSourceUnavailable();
     return { ...source.receipt };
   }
-  private invalidateSource(
+  invalidateSource(
     nodeId: string,
     ownerId: string,
     families: readonly string[] = ['native-session', 'profiles'],

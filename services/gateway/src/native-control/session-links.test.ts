@@ -18,10 +18,12 @@ Object.assign(process.env, {
   FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID: '',
 });
 const { GatewayMethodError } = await import('../core/method-error.js');
-const { dropList, setClipsDirForTests } = await import('../methods/clip.js');
+const { dropDelete, dropList, dropPush, setClipsDirForTests } = await import('../methods/clip.js');
+const { onNativeSessionChange } = await import('../resources/native-session-changes.js');
 const { createGatewayAuthRuntime } = await import('../security/auth.js');
 const { runWithSessionOriginator } = await import('../security/work-originator.js');
 const links = await import('./session-links.js');
+await import('./session-drop-changes.js');
 const { SessionLinksIndex, SessionLinksStore } = await import('./session-links-store.js');
 const { searchSessionLinks } = await import('./session-links-search.js');
 
@@ -332,4 +334,62 @@ test('a cross-principal run claim is refused before the run exists', async () =>
     ),
     rejectsWith('AUTH_FORBIDDEN'),
   );
+});
+
+test('the visible drops are the newest stored ones; evicted ones only fill what is left', () => {
+  setClipsDirForTests(path.join(dir, 'clips'));
+  const visible = () =>
+    links.decorateNativeSession(session(PARENT, 'alice')).workLinks?.dropIds ?? [];
+  let stopListening = () => {};
+  const opened = links.sessionLinks().index;
+  try {
+    links.ensureSessionLinksRecord(session(PARENT, 'alice'));
+    // 60 evicted drops were attached first, so they hold every stored place.
+    const gone = Array.from({ length: 60 }, (_, i) => `gone-${i}`);
+    links.attachAutoLinks(local(PARENT), { dropIds: gone });
+    const stored = Array.from({ length: 5 }, (_, i) => dropPush(alice, { text: `d${i}` }).drop.id);
+    links.attachAutoLinks(local(PARENT), { dropIds: stored });
+    assert.deepEqual(visible(), [...gone.slice(-45), ...stored]);
+
+    // Both ids of the record stay searchable, and a dismissed drop never comes back.
+    const { store, index } = links.sessionLinks();
+    assert.ok(index);
+    for (const id of ['gone-0', stored[4]!])
+      assert.deepEqual(index.sessionsLinkedTo('session_drops', id), [local(PARENT)], id);
+    const record = store.get(local(PARENT));
+    assert.ok(record);
+    const applied = applyNativeSessionLinksUpdate(
+      record,
+      { remove: { dropIds: [stored[4]] } },
+      'now',
+    );
+    assert.ok(applied.ok);
+    links.saveSessionLinks({ ...record, ...applied.value });
+    links.attachAutoLinks(local(PARENT), { dropIds: [stored[4]!] });
+    assert.deepEqual(visible(), [...gone.slice(-46), ...stored.slice(0, 4)]);
+
+    const more = Array.from({ length: 51 }, (_, i) => dropPush(alice, { text: `m${i}` }).drop.id);
+    links.attachAutoLinks(local(PARENT), { dropIds: more });
+    assert.deepEqual(visible(), more.slice(1));
+
+    // The drop list changing is enough, and wakes this session's readers: the record is the same.
+    const same = store.get(local(PARENT));
+    let woken = 0;
+    stopListening = onNativeSessionChange('local', 'alice', () => woken++);
+    dropDelete({ idOrSlug: more[50] });
+    assert.equal(woken, 1);
+    assert.equal(store.get(local(PARENT)), same);
+    assert.deepEqual(visible(), more.slice(0, 50));
+    dropPush(alice, { text: 'linked to nothing' });
+    assert.equal(woken, 1);
+    // A gateway whose Node has no SQLite keeps no index.
+    Object.assign(links.sessionLinks(), { index: null });
+    dropDelete({ idOrSlug: more[49] });
+    dropPush(alice, { text: 'linked to nothing' });
+    assert.equal(woken, 2);
+  } finally {
+    Object.assign(links.sessionLinks(), { index: opened });
+    stopListening();
+    setClipsDirForTests(undefined);
+  }
 });

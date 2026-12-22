@@ -1,6 +1,7 @@
 // O(1) cached repo/PR projection helpers for immutable SessionLinksRecord objects.
 import {
   boundSecondaryRepos,
+  NATIVE_SESSION_LINK_CAPS,
   NATIVE_SESSION_SECONDARY_REPOS_PREVIEW_CAP,
   type NativeSessionLinksState,
   type NativeSessionPrLink,
@@ -8,9 +9,14 @@ import {
   resolveNativeSessionRepos,
 } from '@farmslot/protocol';
 
+import { dropRanks } from '../methods/clip.js';
+
 type RecordLike = {
   workLinks: NativeSessionWorkLinks;
-  autoOverflow?: { prs?: readonly Pick<NativeSessionPrLink, 'repo'>[] };
+  autoOverflow?: {
+    prs?: readonly Pick<NativeSessionPrLink, 'repo'>[];
+    dropIds?: readonly string[];
+  };
 };
 
 interface CachedRecordRepoSummary {
@@ -84,6 +90,47 @@ export function projectRecordRepos(
     ...(totalSecondary > preview.length ? { secondaryRepoCount: totalSecondary } : {}),
     prCount: summary.prCount,
   };
+}
+
+const visibleDropsCache = new WeakMap<
+  RecordLike,
+  { ranks: ReadonlyMap<string, number>; workLinks: NativeSessionWorkLinks }
+>();
+
+function currentDropRanks(): ReadonlyMap<string, number> | undefined {
+  try {
+    return dropRanks();
+  } catch (error) {
+    // An unreadable drop index fails drop calls on its own; sessions still list their stored links.
+    console.warn(`[session-links] drop index unavailable: ${String(error)}`);
+    return undefined;
+  }
+}
+
+/**
+ * Work links whose capped `dropIds` hold the newest drops the gateway still stores, then the latest
+ * attached of the evicted ones. The record keeps every link, listed and parked, so search and
+ * dismissal see them all. Oldest first, like the stored list. Computed once per record and drop list.
+ */
+export function withVisibleDrops(record: RecordLike): NativeSessionWorkLinks {
+  const { workLinks } = record;
+  const parked = record.autoOverflow?.dropIds;
+  const ranks = parked?.length ? currentDropRanks() : undefined;
+  if (!parked || !ranks) return workLinks;
+  const cached = visibleDropsCache.get(record);
+  if (cached?.ranks === ranks) return cached.workLinks;
+  const attached = [...workLinks.dropIds, ...parked];
+  const rank = (id: string) => ranks.get(id) ?? Infinity;
+  const live = attached
+    .filter((id) => ranks.has(id))
+    .sort((a, b) => rank(b) - rank(a))
+    .slice(-NATIVE_SESSION_LINK_CAPS.dropIds);
+  const evicted = attached.filter((id) => !ranks.has(id));
+  const room = NATIVE_SESSION_LINK_CAPS.dropIds - live.length;
+  const dropIds = [...evicted.slice(Math.max(0, evicted.length - room)), ...live];
+  const projected = { ...workLinks, dropIds };
+  visibleDropsCache.set(record, { ranks, workLinks: projected });
+  return projected;
 }
 
 const SCALAR_FIELDS = [

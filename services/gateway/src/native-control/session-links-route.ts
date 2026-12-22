@@ -12,6 +12,8 @@ import {
   type Principal,
 } from '@farmslot/protocol';
 
+import './session-drop-changes.js';
+
 import { GatewayMethodError } from '../core/method-error.js';
 import { authorizeNativeCaller, nativeSessionRoute } from '../methods/native-session.js';
 import { publishNativeSessionChange } from '../resources/native-session-changes.js';
@@ -31,6 +33,7 @@ import {
   takeClaim,
   verifySessionClaim,
 } from './session-links.js';
+import { withVisibleDrops } from './session-links-projection.js';
 import { notifyWaitingEscalationNode } from './waiting-escalation.js';
 
 type Emit = (event: string, payload: unknown) => void;
@@ -110,7 +113,7 @@ async function updateNativeSessionLinks(
     sessionId,
     executionNodeId: node,
     ...(record.hierarchy ? { hierarchy: record.hierarchy } : {}),
-    workLinks: applied.value.workLinks,
+    workLinks: withVisibleDrops(applied.value),
   };
 }
 

@@ -97,6 +97,7 @@ test('drop, run create, and chat search send the env claim and query over a real
   const drop = { id: 'd1', kind: 'text', text: 'hi', createdAt: 'now' };
   const payloads: Record<string, unknown> = {
     'drop.push': { drop, clip: drop },
+    'drop.delete': { deleted: true, id: 'd1', slug: 'board' },
     'run.create': { run: { id: 'run-1', status: 'queued' } },
     'native.session.search': { hits: [], truncated: false, engine: 'fts5', elapsedMs: 1 },
   };
@@ -133,12 +134,31 @@ test('drop, run create, and chat search send the env claim and query over a real
       [...base, 'run', 'create', '--project', 'p', '--flow-type', 'dev', '--ticket', 'T-1'],
       inside,
     );
+    await runCli([...base, 'drop', 'rm', 'board'], outside);
+    await runCli([...base, 'drop', 'delete', 'd1'], outside);
     await runCli([...base, 'chat', 'search', 'repo:o/r', 'state:active', '--limit', '7'], inside);
     const claim = { sessionId: SESSION, executionNodeId: 'mini' };
     const byLabel = (label: string) =>
       calls.find((call) => call.method === 'drop.push' && call.params.label === label)?.params;
     assert.deepEqual(byLabel('inside')?.nativeSession, claim);
     assert.equal(byLabel('outside')?.nativeSession, undefined, 'standalone CLI sends no claim');
+    assert.deepEqual(
+      calls.filter((call) => call.method === 'drop.delete').map((call) => call.params),
+      [{ idOrSlug: 'board' }, { idOrSlug: 'd1' }],
+    );
+    assert.equal(calls.filter((call) => call.method === 'drop.push').length, 2);
+    // Push options with `rm`, before or after it, never delete.
+    for (const mixed of [
+      ['drop', '--text', 'abc', 'rm', 'board'],
+      ['drop', 'rm', 'board', '--text', 'abc'],
+    ]) {
+      await assert.rejects(runCli([...base, ...mixed], outside), /drop/);
+      process.exitCode = undefined;
+    }
+    assert.equal(calls.filter((call) => call.method === 'drop.delete').length, 2);
+    payloads['drop.delete'] = { deleted: false };
+    await assert.rejects(runCli([...base, 'drop', 'rm', 'gone'], outside), /drop rm gone/);
+    process.exitCode = undefined;
     const create = calls.find((call) => call.method === 'run.create')?.params;
     assert.deepEqual(create?.nativeSession, claim);
     assert.deepEqual(calls.find((call) => call.method === 'native.session.search')?.params, {

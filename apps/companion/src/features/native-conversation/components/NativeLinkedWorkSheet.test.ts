@@ -18,6 +18,7 @@ import { installMinimalDom } from '../../../components/minimal-dom.fixtures';
 interface PrimitiveProps {
   children?: ReactNode;
   testID?: string;
+  disabled?: boolean;
   onPress?: () => void;
   onChangeText?: (text: string) => void;
 }
@@ -194,5 +195,15 @@ test('a session without links opens on the form', async () => {
   const sheet = await openSheet({ ...links, runIds: [], dropIds: [] });
   assert.match(sheet.text(), /Linked work \(0\)[\s\S]*Link work item[\s\S]*No linked work yet\.$/);
   assert.deepEqual(shownIds('links-edit'), []);
+  await sheet.close();
+});
+
+test('drops the farm no longer has fold away below the live ones', async () => {
+  const sheet = await openSheet({ ...links, dropIds: ['evicted-1', ...ids(2), 'evicted-2'] });
+  assert.match(sheet.text(), /All 3Drops 2Runs 1Report 1[\s\S]*run run-1▸ 2 expired drops$/);
+  await press('companion-native-links-folded');
+  assert.match(sheet.text(), /▾ 2 expired dropsdrop evicted-drop evicted-$/);
+  assert.equal(shown.get('companion-native-link-open-drop:evicted-1')?.disabled, true);
+  assert.equal(shown.get(`companion-native-link-open-drop:${ids(1)[0]}`)?.disabled, false);
   await sheet.close();
 });

@@ -1,0 +1,3 @@
+- Add `drop.delete` (`DropDeleteParams`, `DropDeleteResult`), `DropItem.title` and `dropDisplayTitle`, which names a drop by its label, slug, file title, link address or first line.
+- `sessionWorkLinkList` returns links to drops the farm no longer has as `expired`, apart from `rows` and the filter counts.
+- `dropViewerPath` uses the drop id when the stored slug looks like a drop id, so the link never opens another drop.

@@ -1,6 +1,6 @@
 // ADR-079 section 4: one pure, deterministic session tree and rollup model for every surface.
 import { formatRelativeLivenessAge } from '../native-session-models/session-liveness.js';
-import { type DropItem, type DropKindBadge, dropKindBadge } from '../rpc/clip.js';
+import { dropDisplayTitle, type DropItem, type DropKindBadge, dropKindBadge } from '../rpc/clip.js';
 import type { NativeSessionSummary } from '../rpc/native-session.js';
 import {
   nativeSessionPrKey,
@@ -451,7 +451,7 @@ export function sessionWorkLinkChipLabels(links: NativeSessionWorkLinks | undefi
 }
 
 /**
- * Gives drop rows the drop's label (else its slug), kind badge and age. A drop id that names no
+ * Gives drop rows the drop's display title, kind badge and age. A drop id that names no
  * listed drop, by id or slug, keeps its short-id label.
  */
 export function resolveSessionWorkLinkDrops<T extends SessionWorkLinkItem>(
@@ -469,7 +469,7 @@ export function resolveSessionWorkLinkDrops<T extends SessionWorkLinkItem>(
     const at = Date.parse(drop.updatedAt ?? drop.createdAt);
     return {
       ...item,
-      label: drop.label?.trim() || drop.slug || item.label,
+      label: dropDisplayTitle(drop),
       badge: dropKindBadge(drop),
       ...(Number.isFinite(at) ? { age: formatRelativeLivenessAge(nowMs - at) } : {}),
     };

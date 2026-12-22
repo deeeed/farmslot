@@ -1,0 +1,2 @@
+- Open Linked work on its Drops from the drops count, with readable titles newest first and expired drops folded away at the bottom.
+- Delete a drop for everyone from Drops or from Linked work while editing.

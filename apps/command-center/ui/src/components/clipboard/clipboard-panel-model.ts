@@ -1,4 +1,9 @@
-import { type DropItem, type DropListResult, dropViewerPath } from '@farmslot/protocol';
+import {
+  dropDisplayTitle,
+  type DropItem,
+  type DropListResult,
+  dropViewerPath,
+} from '@farmslot/protocol';
 import type { ResourceQueryState } from '@farmslot/protocol/client-cache';
 
 import { selectedDrop } from './clipboard-panel-url-state.js';
@@ -47,6 +52,7 @@ export function filterDropItems(drops: readonly DropItem[], filters: DropFilterS
       drop.source,
       drop.sourceKind,
       drop.slug,
+      drop.title,
       drop.principalId,
       drop.artifact?.fileName,
       drop.artifact?.contentType,
@@ -65,10 +71,8 @@ export function formatDropBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-/** A drop's display title: its label, file name, or kind. */
-export function dropTitle(drop: DropItem): string {
-  return drop.label ?? drop.artifact?.fileName ?? (drop.kind === 'link' ? 'Link' : 'Drop');
-}
+/** A drop's display title, as every list of drops shows it. */
+export const dropTitle = (drop: DropItem): string => dropDisplayTitle(drop);
 
 /** One version of a drop's file: another key is another file to read, or to read differently. */
 export function dropArtifactKey(drop: DropItem | undefined): string {

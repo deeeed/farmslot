@@ -25,32 +25,42 @@ export interface SessionWorkLinkList<T extends SessionWorkLinkItem> {
   /** The applied filter: `all` once the chosen kind has no links left. */
   filter: SessionWorkLinkFilter;
   rows: T[];
+  /** Matching drop links without a listed drop, shown folded away from `rows`. */
+  folded?: {
+    label: string;
+    /** The drop list is loaded and lacks them; otherwise it has not loaded and they still count. */
+    expired: boolean;
+    rows: T[];
+  };
 }
 
 /**
- * Links are stored in the order they were attached, so each kind is reversed. Drops found in the
- * drop list then sort by the revision their row shows the age of; the rest keep their place.
+ * Links are stored in the order they were attached, so each kind is reversed. Listed drops then
+ * sort by the revision their row shows the age of.
  */
 function newestFirst<T extends SessionWorkLinkItem>(
   items: readonly T[],
-  drops: readonly DropItem[] | undefined,
+  listed: ReadonlyMap<string, DropItem> | undefined,
 ): T[] {
-  const revisedAt = new Map<string, number>();
-  const note = (ref: string | undefined, drop: DropItem) => {
-    const at = Date.parse(drop.updatedAt ?? drop.createdAt);
-    if (ref && !revisedAt.has(ref) && Number.isFinite(at)) revisedAt.set(ref, at);
+  const revisedAt = (item: T) => {
+    const drop = listed?.get(item.id);
+    return (drop && Date.parse(drop.updatedAt ?? drop.createdAt)) || 0;
   };
-  for (const drop of drops ?? []) note(drop.id, drop);
-  for (const drop of drops ?? []) note(drop.slug, drop);
-  const at = (item: T) => (item.kind === 'drop' ? revisedAt.get(item.id) : undefined);
-  const ordered = KIND_LABELS.flatMap(([kind]) =>
-    items.filter((item) => item.kind === kind).reverse(),
-  );
-  const dated = ordered
-    .filter((item) => at(item) !== undefined)
-    .sort((a, b) => (at(b) ?? 0) - (at(a) ?? 0));
-  let next = 0;
-  return ordered.map((item) => (at(item) === undefined ? item : (dated[next++] ?? item)));
+  return KIND_LABELS.flatMap(([kind]) => {
+    const rows = items.filter((item) => item.kind === kind).reverse();
+    return kind === 'drop' ? rows.sort((a, b) => revisedAt(b) - revisedAt(a)) : rows;
+  });
+}
+
+/** Drops by id and slug; an id wins over another drop's slug. */
+function dropsByRef(drops: readonly DropItem[]): Map<string, DropItem> {
+  const bySlug = drops.flatMap((drop) => (drop.slug ? [[drop.slug, drop] as const] : []));
+  return new Map([...bySlug, ...drops.map((drop) => [drop.id, drop] as const)]);
+}
+
+function foldedDrops<T>(rows: T[], expired: boolean) {
+  const drops = `${expired ? 'expired ' : ''}${rows.length === 1 ? 'drop' : 'drops'}`;
+  return { label: `${rows.length} ${drops}${expired ? '' : ', titles not loaded'}`, expired, rows };
 }
 
 /** Rows for a linked-work list. Every search word must match the label, kind badge or id. */
@@ -59,7 +69,9 @@ export function sessionWorkLinkList<T extends SessionWorkLinkItem>(
   options: { drops?: readonly DropItem[]; filter?: SessionWorkLinkFilter; query?: string } = {},
 ): SessionWorkLinkList<T> {
   const words = (options.query ?? '').toLowerCase().split(/\s+/).filter(Boolean);
-  const found = newestFirst(items, options.drops).filter((item) => {
+  const listed = options.drops && dropsByRef(options.drops);
+  const isListed = (item: T) => item.kind !== 'drop' || Boolean(listed?.has(item.id));
+  const matching = newestFirst(items, listed).filter((item) => {
     const text = `${item.label} ${item.badge ?? ''}`.toLowerCase();
     const id = item.id.toLowerCase();
     return words.every(
@@ -67,18 +79,23 @@ export function sessionWorkLinkList<T extends SessionWorkLinkItem>(
         text.includes(word) || id === word || (word.length >= SHORT_ID && id.includes(word)),
     );
   });
+  const found = matching.filter(isListed);
+  const counted = listed ? found : matching;
   const kinds = KIND_LABELS.filter(([kind]) => items.some((item) => item.kind === kind));
   const filter = kinds.find(([kind]) => kind === options.filter)?.[0] ?? 'all';
+  const unlisted =
+    filter === 'all' || filter === 'drop' ? matching.filter((item) => !isListed(item)) : [];
   return {
     filters: [
-      { value: 'all', label: 'All', count: found.length },
+      { value: 'all', label: 'All', count: counted.length },
       ...kinds.map(([value, label]) => ({
         value,
         label,
-        count: found.filter((item) => item.kind === value).length,
+        count: counted.filter((item) => item.kind === value).length,
       })),
     ],
     filter,
     rows: filter === 'all' ? found : found.filter((item) => item.kind === filter),
+    ...(unlisted.length ? { folded: foldedDrops(unlisted, Boolean(listed)) } : {}),
   };
 }

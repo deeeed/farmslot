@@ -123,7 +123,7 @@ in the protocol registry before implementation; each row needs writer coverage.
 | `assessment`, authorized scope and optional assessment ID    | Assessment/advice/triage progress, saved result, feedback, audit or incident                   | Assessment history, advice, incidents and training exports                |
 | `analytics`, authorized query scope                          | New persisted metrics/audit data or backfill completion                                        | Analytics and derived exports                                             |
 | `copilot`, owner/session scope                               | Runtime, conversation context, usage observation or saved memory change                        | Copilot status and chat context                                           |
-| `clipboard`, farm scope                                      | `drop.push` adds or updates a drop (the last 50 are kept)                                      | Command Center and Companion Drops (`drop.list`)                          |
+| `clipboard`, farm scope                                      | `drop.push` adds or updates a drop (the last 200 are kept), or `drop.delete` removes one       | Command Center and Companion Drops (`drop.list`)                          |
 | `gateway-update`, gateway scope                              | Observed remote ref, installed version or update-operation phase                               | Version details and update progress/banner                                |
 | `upstream`, registered integration/query scope               | GitHub PR/check/comment/catalog or provider account observation                                | Cached remote lists, review status, checks and account chips              |
 
