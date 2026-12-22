@@ -46,6 +46,9 @@ function git(cwd: string, ...args: string[]): void {
   );
 }
 
+/** Far above a notice's normal 0.2 s, for a loaded machine. */
+const NOTICE_MS = 10_000;
+
 /** A real worktree whose state directory is this test's own. */
 function worktree(t: TestContext) {
   const base = realpathSync(mkdtempSync(path.join(tmpdir(), 'session-work-')));
@@ -54,12 +57,26 @@ function worktree(t: TestContext) {
   process.env.XDG_STATE_HOME = path.join(base, 'state');
   delete process.env.OBSERVABLE_WORK_ROOT;
   const observer = new SessionWorkObserver();
-  const waiting: (() => void)[] = [];
-  observer.onChange(() => waiting.splice(0).forEach((resolve) => resolve()));
-  /** Resolves with the next change notice; the file watch is what delivers it. */
-  const nextChange = () => new Promise<void>((resolve) => waiting.push(resolve));
+  const waiting = new Map<() => void, NodeJS.Timeout>();
+  const release = () => {
+    for (const deadline of waiting.values()) clearTimeout(deadline);
+    const resolves = [...waiting.keys()];
+    waiting.clear();
+    return resolves;
+  };
+  observer.onChange(() => release().forEach((resolve) => resolve()));
+  /**
+   * Resolves with the next change notice; the file watch is what delivers it. The observer never
+   * keeps a process alive, so the deadline is also what holds the event loop open meanwhile.
+   */
+  const nextChange = () =>
+    new Promise<void>((resolve, reject) => {
+      const expire = () => reject(new Error(`No change notice within ${NOTICE_MS} ms`));
+      waiting.set(resolve, setTimeout(expire, NOTICE_MS));
+    });
   t.after(() => {
     observer.close();
+    release();
     if (XDG_STATE_HOME === undefined) delete process.env.XDG_STATE_HOME;
     else process.env.XDG_STATE_HOME = XDG_STATE_HOME;
     if (OBSERVABLE_WORK_ROOT === undefined) delete process.env.OBSERVABLE_WORK_ROOT;
