@@ -25,6 +25,7 @@ import { nativeWorkerAttemptKey } from '../native-worker-target.js';
 
 import { revokeSentPreviews } from './native-session-view-card-attachment-effects.js';
 import { chooseLaunch } from './native-session-view-launch-effects.js';
+import { adoptAddressedFolder, applyDefaultLaunch } from './native-session-view-launch-memory.js';
 import {
   parseStoredLocalCommand,
   resolveDefaultLaunchChoice,
@@ -240,6 +241,7 @@ function observeLiveInventory(host: NativeSessionViewState): void {
         host.catalogUnsupported = state.status === 'unsupported';
         host.catalogError = state.error?.message ?? '';
         host.catalogErrorCode = state.error?.code;
+        const firstCatalog = !host.catalog;
         host.catalog = state.data;
         host.catalogCurrent = state.status === 'ready';
         if (host.catalog && !host.selectedId) host.creating = true;
@@ -248,10 +250,8 @@ function observeLiveInventory(host: NativeSessionViewState): void {
             catalogForNativeRunners(host.catalog.runners, undefined, host.executionNodeId),
           );
         }
-        if (!host.cwd && !host.customCwd && host.catalog) {
-          const choice = resolveDefaultLaunchChoice(host);
-          if (choice) chooseLaunch(host, choice.key);
-        }
+        if (firstCatalog && host.catalog) adoptAddressedFolder(host);
+        void applyDefaultLaunch(host);
       },
     ),
   );

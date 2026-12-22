@@ -41,16 +41,26 @@ export class OperatorPrefsClient {
   private readonly undoByCard = new Map<string, { owner: string; previous: OperatorPrefChange }>();
 
   private syncedKey = '';
+  private syncing: Promise<void> = Promise.resolve();
   /** Why the last sync failed; the client then shows its own copy. */
   syncError = '';
 
   constructor(private readonly host: OperatorPrefsClientHost) {}
 
-  /** Hydrates once per connection and identity, however often a surface asks. */
-  async sync(): Promise<void> {
+  /**
+   * Hydrates once per connection and identity, however often a surface asks. Every caller waits
+   * for that one read, so afterwards the shown preferences are the gateway's, or `syncError` is set.
+   */
+  sync(): Promise<void> {
     const key = this.host.connection()?.key;
-    if (key === undefined || key === this.syncedKey) return;
-    this.syncedKey = key;
+    if (key !== undefined && key !== this.syncedKey) {
+      this.syncedKey = key;
+      this.syncing = this.syncAs(key);
+    }
+    return this.syncing;
+  }
+
+  private async syncAs(key: string): Promise<void> {
     let error = '';
     try {
       await this.hydrate();

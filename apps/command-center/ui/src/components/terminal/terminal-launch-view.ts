@@ -2,6 +2,7 @@ import { css, html, LitElement, unsafeCSS } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 
 import {
+  launchFoldersFor,
   Methods,
   type NodesListResult,
   type TmuxWorkerCreateSessionResult,
@@ -9,20 +10,24 @@ import {
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 
 import '../chat/native-session-view.js';
-import '../shared/choice-picker.js';
 
 import { gateway } from '../../gateway-client.js';
 import { getResourceWorkspaceKey } from '../../resource-cache.js';
 import { getState, subscribe } from '../../state.js';
 import { colors, fonts } from '../../styles/theme-tokens.js';
+import { launchNodeId, readLaunchMemory, rememberLaunch } from '../../utils/launch-memory.js';
+import { subscribeOperatorPrefs } from '../../utils/operator-prefs.js';
 import { buildHash, hashParams, navigateHash } from '../../utils/url-state.js';
 import { renderChatGlyph } from '../shared/chat-icon.js';
-import type { ChoicePicker } from '../shared/choice-picker.js';
 import { renderChoiceButtons } from '../shared/planning-choice-buttons.js';
 import { planningChoiceStyles } from '../shared/planning-controls.js';
+import { recentFolderStyles, renderRecentFolders } from '../shared/recent-folders.js';
 import { canActOn, ResourceQueryController } from '../shared/resource-query-controller.js';
 
 import { encodeWorkerRouteParam } from './split-view-model.js';
+
+/** The home folder of whichever machine the terminal starts on. */
+const HOME = '~';
 
 /** One entry point; native creation/conversation stays in the shipped shared launcher. */
 @customElement('terminal-launch-view')
@@ -32,19 +37,26 @@ export class TerminalLaunchView extends LitElement {
   @state() private error = '';
   /** The folder being typed; the address holds it once the field is left. */
   @state() private cwdDraft?: string;
-  private stopFilters?: () => void;
+  @state() private memory = readLaunchMemory();
+  private stops: Array<() => void> = [];
   connectedCallback() {
     super.connectedCallback();
-    this.stopFilters = subscribe(() => this.requestUpdate());
+    const update = () => {
+      this.memory = readLaunchMemory();
+      this.requestUpdate();
+    };
+    update();
+    this.stops = [subscribe(update), subscribeOperatorPrefs(update)];
   }
   disconnectedCallback() {
     super.disconnectedCallback();
-    this.stopFilters?.();
+    this.stops.forEach((stop) => stop());
   }
   private readonly nodes = new ResourceQueryController<NodesListResult>(this);
 
   static styles = [
     planningChoiceStyles,
+    recentFolderStyles,
     css`
       :host {
         display: flex;
@@ -75,11 +87,20 @@ export class TerminalLaunchView extends LitElement {
         padding: 24px;
         max-width: 520px;
       }
-      label {
+      .field {
         display: grid;
         gap: 8px;
         margin-bottom: 16px;
         font-size: 12px;
+      }
+      .terminal-form .choice-button {
+        max-width: 100%;
+        padding: 6px 12px;
+        overflow-wrap: anywhere;
+      }
+      .folder-entry {
+        display: flex;
+        gap: 6px;
       }
       .machine-meta {
         margin-bottom: 12px;
@@ -90,6 +111,8 @@ export class TerminalLaunchView extends LitElement {
         color: ${unsafeCSS(colors.textPrimary)};
       }
       input {
+        flex: 1;
+        min-width: 0;
         font: inherit;
         color: inherit;
         padding: 8px;
@@ -108,6 +131,10 @@ export class TerminalLaunchView extends LitElement {
         border-radius: 5px;
         background: ${unsafeCSS(colors.bgSurface)};
         cursor: pointer;
+      }
+      button:focus-visible {
+        outline: 2px solid ${unsafeCSS(colors.accent)};
+        outline-offset: 1px;
       }
       button:disabled {
         opacity: 0.5;
@@ -134,11 +161,21 @@ export class TerminalLaunchView extends LitElement {
     );
   }
   private get machine() {
-    return this.params.get('executionNodeId') ?? this.machines[0]?.machine ?? '';
+    const requested = this.params.get('executionNodeId');
+    if (requested) return launchNodeId(requested);
+    const last = this.machines.find((node) => node.machine === this.memory.lastNodeId);
+    return (last ?? this.machines[0])?.machine ?? '';
+  }
+  private get recentFolders() {
+    return launchFoldersFor(this.memory, this.machine);
+  }
+  /** What the field shows: the text being typed, else the address, else the last folder used. */
+  private get shownCwd() {
+    return this.cwdDraft ?? this.params.get('cwd') ?? this.recentFolders[0]?.path ?? '';
   }
 
   private get cwd() {
-    return (this.cwdDraft ?? this.params.get('cwd') ?? '').trim();
+    return this.shownCwd.trim();
   }
 
   private get unavailableReason() {
@@ -162,10 +199,18 @@ export class TerminalLaunchView extends LitElement {
   private navigate(transport: string, machine?: string) {
     // The native launcher updates the address without remounting this wrapper.
     const params = hashParams();
+    // Chat takes a folder typed or picked here as a custom one; it knows only its own workspaces.
+    if (
+      transport === 'native' &&
+      params.get('transport') === 'tmux' &&
+      params.get('cwd') &&
+      !params.has('custom')
+    )
+      params.set('custom', 'true');
     params.set('view', 'new');
     params.set('transport', transport);
     params.delete('sessionId');
-    if (machine && machine !== params.get('executionNodeId')) {
+    if (machine && machine !== (params.get('executionNodeId') ?? this.machine)) {
       params.set('executionNodeId', machine);
       params.delete('cwd');
       params.delete('custom');
@@ -175,11 +220,17 @@ export class TerminalLaunchView extends LitElement {
   }
   private recordCwd() {
     const params = hashParams();
-    if (this.cwd === (params.get('cwd') ?? '')) return;
-    if (this.cwd) params.set('cwd', this.cwd);
-    else params.delete('cwd');
+    // An emptied field means the home folder, not the remembered one.
+    const cwd = this.cwd || HOME;
+    if (cwd === params.get('cwd')) return;
+    params.set('cwd', cwd);
     params.delete('custom');
     navigateHash(buildHash('terminal', params));
+  }
+  private pickFolder(path: string) {
+    this.cwdDraft = path;
+    this.error = '';
+    this.recordCwd();
   }
   private async createTerminal() {
     if (
@@ -192,12 +243,13 @@ export class TerminalLaunchView extends LitElement {
     const selection = location.hash;
     const workspace = getResourceWorkspaceKey();
     const connection = gateway.resourceConnectionId;
+    const { machine, cwd } = this;
     this.busy = true;
     this.error = '';
     try {
       const { worker } = await gateway.request<TmuxWorkerCreateSessionResult>(
         Methods.TMUX_WORKER_CREATE_SESSION,
-        { nodeId: this.machine, ...(this.cwd ? { cwd: this.cwd } : {}) },
+        { nodeId: machine, ...(cwd ? { cwd } : {}) },
       );
       if (
         !this.isConnected ||
@@ -206,6 +258,7 @@ export class TerminalLaunchView extends LitElement {
         connection !== gateway.resourceConnectionId
       )
         return;
+      void rememberLaunch(machine, cwd || HOME);
       navigateHash(
         buildHash('terminal', new URLSearchParams({ worker: encodeWorkerRouteParam(worker) })),
       );
@@ -220,10 +273,62 @@ export class TerminalLaunchView extends LitElement {
       this.busy = false;
     }
   }
+  private renderMachine(disabled: boolean) {
+    const names = this.machines.map((node) => node.machine);
+    if (names.length === 1 && names[0] === this.machine)
+      return html`<div class="machine-meta" data-testid="terminal-launch-machine-meta">
+        Machine: <span>${this.machine}</span>
+      </div>`;
+    return html`<div class="field" role="group" aria-label="Machine">
+      <span>Machine</span>
+      ${renderChoiceButtons({
+        options: names,
+        value: this.machine,
+        testId: 'terminal-launch-machine',
+        disabled,
+        onSelect: (machine) => this.navigate('tmux', machine),
+      })}
+    </div>`;
+  }
+  private renderFolder() {
+    return html`<div class="field">
+      <label for="terminal-launch-cwd">Working directory</label>
+      <div class="folder-entry">
+        <button
+          type="button"
+          data-testid="terminal-launch-home"
+          title="Home folder"
+          aria-label="Use the home folder"
+          aria-pressed=${String(this.cwd === HOME)}
+          ?disabled=${this.busy}
+          @click=${() => this.pickFolder(HOME)}
+        >
+          ~
+        </button>
+        <input
+          id="terminal-launch-cwd"
+          data-testid="terminal-launch-cwd"
+          spellcheck="false"
+          autocapitalize="off"
+          placeholder="~ (home folder)"
+          .value=${this.shownCwd}
+          ?disabled=${this.busy}
+          @input=${(event: Event) => (this.cwdDraft = (event.target as HTMLInputElement).value)}
+          @change=${() => this.recordCwd()}
+        />
+      </div>
+      ${renderRecentFolders({
+        folders: this.recentFolders.filter((folder) => folder.path !== HOME),
+        nodeId: this.machine,
+        selected: this.cwd,
+        disabled: this.busy,
+        testId: 'terminal-launch-recent',
+        onPick: (path) => this.pickFolder(path),
+      })}
+    </div>`;
+  }
   render() {
     const params = this.params;
-    const singleMachine =
-      this.machines.length === 1 && (!this.machine || this.machine === this.machines[0]!.machine);
     return html`
       <div class="toolbar">
         <a href="#terminal">← Sessions</a>
@@ -243,35 +348,7 @@ export class TerminalLaunchView extends LitElement {
             .initialExecutionNodeId=${params.get('executionNodeId') ?? ''}
           ></native-session-view>`
         : html` <div class="terminal-form">
-            ${singleMachine
-              ? html`<div class="machine-meta" data-testid="terminal-launch-machine-meta">
-                  Machine: <span>${this.machines[0]!.machine}</span>
-                </div>`
-              : html`<label
-                  >Machine<choice-picker
-                    data-testid="terminal-launch-machine"
-                    .value=${this.machine}
-                    .disabled=${this.busy || !canActOn(this.nodes.state)}
-                    @change=${(event: Event) =>
-                      this.navigate('tmux', (event.target as ChoicePicker).value)}
-                  >
-                    ${this.machines.map(
-                      (node) => html`<option value=${node.machine}>${node.machine}</option>`,
-                    )}
-                  </choice-picker></label
-                >`}
-            <label
-              >Working directory (optional)<input
-                data-testid="terminal-launch-cwd"
-                spellcheck="false"
-                autocapitalize="off"
-                placeholder="~ (home folder)"
-                .value=${this.cwdDraft ?? params.get('cwd') ?? ''}
-                ?disabled=${this.busy}
-                @input=${(event: Event) =>
-                  (this.cwdDraft = (event.target as HTMLInputElement).value)}
-                @change=${() => this.recordCwd()}
-            /></label>
+            ${this.renderMachine(this.busy || !canActOn(this.nodes.state))} ${this.renderFolder()}
             <div class="notice" role="status" aria-live="polite">
               ${this.error || this.nodes.state.error?.message || this.unavailableReason}
             </div>

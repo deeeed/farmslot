@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
 
-import { Methods, type NodesListResult, type TmuxWorkerRef } from '@farmslot/protocol';
+import {
+  EMPTY_LAUNCH_MEMORY,
+  type LaunchMemory,
+  Methods,
+  type NodesListResult,
+  type TmuxWorkerRef,
+} from '@farmslot/protocol';
 import type { ResourceQueryState } from '@farmslot/protocol/client-cache';
 
 import { litBindings, litText } from '../../testing/lit-text.js';
@@ -40,7 +46,18 @@ mock.module('../shared/resource-query-controller.js', {
   },
 });
 mock.module('../chat/native-session-view.js', { namedExports: {} });
-mock.module('../shared/choice-picker.js', { namedExports: {} });
+let memory: LaunchMemory = EMPTY_LAUNCH_MEMORY;
+const remembered: Array<[string, string]> = [];
+mock.module('../../utils/operator-prefs.js', {
+  namedExports: { subscribeOperatorPrefs: () => () => {} },
+});
+mock.module('../../utils/launch-memory.js', {
+  namedExports: {
+    launchNodeId: (id: string) => (id === 'local' ? 'macpro' : id),
+    readLaunchMemory: () => memory,
+    rememberLaunch: async (nodeId: string, path: string) => remembered.push([nodeId, path]),
+  },
+});
 mock.module('../../state.js', {
   namedExports: { getState: () => ({ globalFilters: filters }), subscribe: () => () => {} },
 });
@@ -159,7 +176,7 @@ test('single-machine tmux launch hides the redundant machine picker while keepin
     Object.defineProperty(view, 'isConnected', { configurable: true, value: true });
     view.selection = 'view=new&transport=tmux';
     const rendered = litText(Reflect.get(view, 'render').call(view));
-    assert.doesNotMatch(rendered, /terminal-launch-machine"/);
+    assert.doesNotMatch(rendered, /aria-label="Machine"/);
     assert.match(rendered, /terminal-launch-machine-meta/);
     assert.match(rendered, /mini/);
 
@@ -171,7 +188,7 @@ test('single-machine tmux launch hides the redundant machine picker while keepin
     // When the URL targets an unavailable machine, keep the picker visible to allow recovery.
     view.selection = 'view=new&transport=tmux&executionNodeId=offline-node';
     const offlineRendered = litText(Reflect.get(view, 'render').call(view));
-    assert.match(offlineRendered, /terminal-launch-machine"/);
+    assert.match(offlineRendered, /aria-label="Machine"/);
     assert.doesNotMatch(offlineRendered, /terminal-launch-machine-meta/);
   } finally {
     fixtureNodes = originalNodes;
@@ -183,7 +200,7 @@ test('multi-machine tmux launch shows the machine picker', () => {
   const view = new TerminalLaunchView();
   view.selection = 'view=new&transport=tmux';
   const rendered = litText(Reflect.get(view, 'render').call(view));
-  assert.match(rendered, /terminal-launch-machine"/);
+  assert.match(rendered, /aria-label="Machine"/);
   assert.doesNotMatch(rendered, /terminal-launch-machine-meta/);
 });
 
@@ -232,4 +249,81 @@ test('a refused folder is explained without suggesting a terminal may exist', as
   }
   assert.equal(shown[0], 'Working directory does not exist: /gone');
   assert.match(shown[1]!, /timed out\. Check the session list/);
+});
+
+/** What the form would launch: the pressed machine and the folder in the field. */
+function shown(selection: string) {
+  const view = new TerminalLaunchView();
+  view.selection = selection;
+  const rendered = Reflect.get(view, 'render').call(view);
+  return {
+    view,
+    text: litText(rendered),
+    machine: Reflect.get(view, 'machine'),
+    cwd: Reflect.get(view, 'shownCwd'),
+  };
+}
+const folder = (nodeId: string, path: string) => ({ nodeId, path });
+
+test('the form starts on the last machine and folder, and never on a machine that is gone', () => {
+  filters.machines = [];
+  memory = {
+    lastNodeId: 'macpro',
+    recentFolders: [folder('macpro', '/pro/app'), folder('mini', '~'), folder('mini', '/mini/app')],
+  };
+  try {
+    const last = shown('view=new&transport=tmux');
+    assert.deepEqual([last.machine, last.cwd], ['macpro', '/pro/app']);
+    assert.match(last.text, /terminal-launch-recent[\s\S]*\/pro\/app[\s\S]*\/mini\/app/);
+
+    const other = shown('view=new&transport=tmux&executionNodeId=mini');
+    assert.deepEqual([other.machine, other.cwd], ['mini', '~']);
+    const local = shown('view=new&transport=tmux&executionNodeId=local');
+    assert.equal(local.machine, 'macpro');
+    const addressed = shown('view=new&transport=tmux&cwd=%2Fsrv');
+    assert.equal(addressed.cwd, '/srv');
+
+    memory = { ...memory, lastNodeId: 'retired' };
+    assert.equal(shown('view=new&transport=tmux').machine, 'mini');
+    memory = { ...memory, lastNodeId: 'macpro' };
+    filters.machines = ['mini'];
+    assert.equal(shown('view=new&transport=tmux').machine, 'mini');
+  } finally {
+    memory = EMPTY_LAUNCH_MEMORY;
+    filters.machines = [];
+  }
+});
+
+test('picking the machine already shown keeps the folder; emptying the field means home', () => {
+  memory = { lastNodeId: 'mini', recentFolders: [folder('mini', '/mini/app')] };
+  try {
+    location.hash = '#terminal?view=new&transport=tmux&cwd=%2Fsrv';
+    const { view } = shown('view=new&transport=tmux&cwd=%2Fsrv');
+    Reflect.get(view, 'navigate').call(view, 'tmux', 'mini');
+    assert.equal(new URLSearchParams(location.hash.split('?')[1]).get('cwd'), '/srv');
+    Reflect.set(view, 'cwdDraft', '');
+    Reflect.get(view, 'recordCwd').call(view);
+    assert.equal(new URLSearchParams(location.hash.split('?')[1]).get('cwd'), '~');
+    Reflect.get(view, 'navigate').call(view, 'native');
+    assert.equal(new URLSearchParams(location.hash.split('?')[1]).get('custom'), 'true');
+  } finally {
+    memory = EMPTY_LAUNCH_MEMORY;
+  }
+});
+
+test('only a terminal that started is remembered', async () => {
+  remembered.length = 0;
+  const { view } = shown('view=new&transport=tmux&executionNodeId=mini&cwd=%2Fsrv%2Fapp');
+  Object.defineProperty(view, 'isConnected', { configurable: true, value: true });
+  respond = () => Promise.reject(new Error('no'));
+  await Reflect.get(view, 'createTerminal').call(view);
+  assert.deepEqual(remembered, []);
+  respond = async () => ({ worker, pid: 123 });
+  await Reflect.get(view, 'createTerminal').call(view);
+  Reflect.set(view, 'cwdDraft', '');
+  await Reflect.get(view, 'createTerminal').call(view);
+  assert.deepEqual(remembered, [
+    ['mini', '/srv/app'],
+    ['mini', '~'],
+  ]);
 });

@@ -1,0 +1,3 @@
+- New CLI Terminal: pick the machine with buttons, start on the last machine and folder you used, and choose from a list of recent folders or `~`.
+- New Chat and New CLI Terminal share the last machine and recent folders, on every browser you sign in from.
+- Switching a new CLI Terminal to Chat keeps the folder you typed.

@@ -6,6 +6,7 @@ import { nativeLaunchChoices } from '@farmslot/review-dispatch';
 
 import { litText } from '../../testing/lit-text.js';
 
+import { suggestCustomFolderRoots } from './native-launch-folders.js';
 import {
   type NativeWorkspacePickDetail,
   NativeWorkspacePicker,
@@ -19,7 +20,6 @@ import {
   looksLikeDirectoryPath,
   resolveNativeNodeSelectionState,
   resolveWorkspaceEmptyState,
-  suggestCustomFolderRoots,
   validateCustomFolderSelection,
 } from './native-workspace-picker-model.js';
 
@@ -309,6 +309,7 @@ function createPickerHarness(catalog: NativeSessionCatalogResult) {
     catalogNodes: catalog.executionNodes ?? [],
     unavailableNodes: [],
     sessions: [],
+    recentFolders: () => [],
     value: choices[0]?.key ?? '',
     executionNodeId: choices[0]?.executionNodeId ?? 'local',
     cwd: choices[0]?.cwd ?? '',

@@ -1,4 +1,5 @@
 import type { SettingKey } from './surfaces/settings-view-state.js';
+import { EMPTY_LAUNCH_MEMORY, isLaunchMemory, type LaunchMemory } from './launch-memory.js';
 
 /**
  * Personal UI preferences with a closed list of values, which a `client-setting` card may also
@@ -34,10 +35,16 @@ export interface KeyboardShortcutPreferences {
   'ui.keyboardShortcuts': Readonly<Record<string, string>>;
 }
 
+/** Launching a terminal or chat updates it; it has no settings row and no card may propose it. */
+export interface LaunchPreferences {
+  'launch.memory': LaunchMemory;
+}
+
 export type OperatorUiPreferences = {
   [K in OperatorPrefChoiceKey]: (typeof OPERATOR_PREF_VALUES)[K][number];
 } & SessionChapterPreferences &
-  KeyboardShortcutPreferences;
+  KeyboardShortcutPreferences &
+  LaunchPreferences;
 
 /** Every preference the gateway keeps per identity. */
 export type OperatorPrefKey = keyof OperatorUiPreferences;
@@ -54,6 +61,7 @@ export const DEFAULT_OPERATOR_UI_PREFERENCES: Readonly<OperatorUiPreferences> = 
   'chat.chapters.enabled': false,
   'chat.chapters.model': '',
   'ui.keyboardShortcuts': {},
+  'launch.memory': EMPTY_LAUNCH_MEMORY,
 };
 
 /** The caller's own preferences, named by the exact identity generation they belong to. */
@@ -135,6 +143,7 @@ function isOperatorPrefValue<K extends OperatorPrefKey>(
   if (key === 'chat.chapters.enabled') return typeof value === 'boolean';
   if (key === 'chat.chapters.model') return value === '' || isChapterModel(value);
   if (key === 'ui.keyboardShortcuts') return isKeyboardShortcutOverrides(value);
+  if (key === 'launch.memory') return isLaunchMemory(value);
   if (!isOperatorPrefChoiceKey(key)) return false;
   const accepted: readonly unknown[] = OPERATOR_PREF_VALUES[key];
   return accepted.includes(value);
@@ -188,6 +197,7 @@ export function resolveOperatorPrefs(saved: unknown): OperatorUiPreferences {
     'chat.chapters.enabled': savedOrDefault(source, 'chat.chapters.enabled'),
     'chat.chapters.model': savedOrDefault(source, 'chat.chapters.model'),
     'ui.keyboardShortcuts': savedOrDefault(source, 'ui.keyboardShortcuts'),
+    'launch.memory': savedOrDefault(source, 'launch.memory'),
   };
 }
 
@@ -216,6 +226,7 @@ const OPERATOR_PREF_LABELS: Readonly<Record<OperatorPrefKey, string>> = {
   'chat.chapters.enabled': 'Model-written chapter titles',
   'chat.chapters.model': 'Chapter model',
   'ui.keyboardShortcuts': 'Keyboard shortcuts',
+  'launch.memory': 'Last machine and recent folders',
 };
 
 export function operatorPrefLabel(key: OperatorPrefKey): string {

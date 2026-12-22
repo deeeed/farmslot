@@ -35,11 +35,11 @@ test('only personal preferences validate', () => {
     'chat.chapters.enabled',
     'chat.chapters.model',
     'ui.keyboardShortcuts',
+    'launch.memory',
   ]);
-  // Keyboard shortcuts have their own Settings tab rather than a deep-linkable row.
-  assert.ok(
-    OPERATOR_PREF_KEYS.every((key) => key === 'ui.keyboardShortcuts' || SETTING_KEYS.includes(key)),
-  );
+  // Shortcuts have their own Settings tab and launching updates the launch memory: no row to link.
+  const rowless: string[] = ['ui.keyboardShortcuts', 'launch.memory'];
+  assert.ok(OPERATOR_PREF_KEYS.every((key) => rowless.includes(key) || SETTING_KEYS.includes(key)));
   assert.ok(isOperatorPrefs({ 'chat.composer.delivery': 'steer', 'ui.showAccountProfiles': true }));
   for (const key of PRIVILEGED) {
     assert.equal(isOperatorPrefKey(key), false, key);
@@ -226,6 +226,22 @@ test('a failed sync is reported until the gateway answers again', async () => {
   offline = false;
   await device.prefs.save({ 'chat.composer.delivery': 'steer' });
   assert.equal(device.prefs.syncError, '');
+});
+
+test('every caller of sync waits for the one read in flight', async () => {
+  const remote = gateway();
+  remote.saved['chat.composer.delivery'] = 'steer';
+  let answer!: () => void;
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  const device = client(() => ({
+    ...remote.connection,
+    get: () => held.then(() => remote.connection.get()),
+  }));
+  void device.prefs.sync();
+  const second = device.prefs.sync().then(() => device.shown()['chat.composer.delivery']);
+  answer();
+  assert.equal(await second, 'steer');
+  assert.deepEqual(remote.calls, ['get']);
 });
 
 test('records of another identity or generation are ignored', async () => {

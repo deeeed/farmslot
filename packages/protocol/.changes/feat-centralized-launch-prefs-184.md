@@ -1,0 +1,2 @@
+- Add the `launch.memory` operator preference: the last machine and up to 10 recent folders one identity launched in, with `recordLaunch` and `launchFoldersFor` to update and order it.
+- `OperatorPrefsClient.sync()` now makes every caller wait for the one read in flight.
