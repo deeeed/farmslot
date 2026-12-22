@@ -37,7 +37,7 @@ const GIT_TIMEOUT_MS = 2_000;
 /** Unread units one pass takes, most recently touched first; the caller asks for the next pass. */
 const MAX_PASS = 512;
 /** Watched per worktree: open units, and directories still waiting for a readable snapshot. */
-const MAX_OPEN_WATCHES = 12;
+const MAX_OPEN_WATCHES = 16;
 const MAX_AWAITED_WATCHES = 4;
 /** Unit files read before other work of this process gets a turn. */
 const READ_BATCH = 32;
@@ -335,7 +335,12 @@ export class WorktreeUnits {
   /** Only of the very proof that was checked: a replaced one is unverified until its own check. */
   private verified(id: string, proof: WorkSnapshot['proof']): boolean {
     const check = this.proofs.get(id);
-    return check !== undefined && check.digest === proof?.digest && check.verifiedPass;
+    return (
+      check !== undefined &&
+      proof?.format === COMMAND_CAPTURE_FORMAT &&
+      check.digest === proof.digest &&
+      check.verifiedPass
+    );
   }
 
   private accepted(): WorkSnapshot[] {

@@ -62,7 +62,8 @@ function worktree(t: TestContext) {
     observer.close();
     if (XDG_STATE_HOME === undefined) delete process.env.XDG_STATE_HOME;
     else process.env.XDG_STATE_HOME = XDG_STATE_HOME;
-    if (OBSERVABLE_WORK_ROOT !== undefined) process.env.OBSERVABLE_WORK_ROOT = OBSERVABLE_WORK_ROOT;
+    if (OBSERVABLE_WORK_ROOT === undefined) delete process.env.OBSERVABLE_WORK_ROOT;
+    else process.env.OBSERVABLE_WORK_ROOT = OBSERVABLE_WORK_ROOT;
     rmSync(base, { recursive: true, force: true });
   });
   const cwd = path.join(base, 'repo');
@@ -312,7 +313,6 @@ test('a chat that reports to another collection shows no unit of its worktree', 
   // An explicit root wins for the writer, even one the reader inherited as well.
   assert.equal(await shown({ ...process.env, OBSERVABLE_WORK_ROOT: '/units' }), false);
   process.env.OBSERVABLE_WORK_ROOT = '/units';
-  t.after(() => delete process.env.OBSERVABLE_WORK_ROOT);
   assert.equal(await shown(process.env), false);
   // The reader restarted with another state directory than the host that launched the chat.
   const launched = workStoreId({ ...process.env, OBSERVABLE_WORK_ROOT: undefined });
@@ -348,12 +348,12 @@ test('a replaced proof is unverified until its own check, and a lost snapshot is
   assert.equal(units.summary(), undefined);
 });
 
-test('an old open unit behind a long history is found, and a step does not list it', async (t) => {
-  const { cwd, root } = worktree(t);
+test('an old open unit behind a long history is found, and then followed', async (t) => {
+  const { cwd, root, until } = worktree(t);
   const open = start(root, { title: 'Old but open' });
   const done = start(root, { state: 'done' });
   const bytes = readFileSync(path.join(root, done.id, 'work.json'), 'utf8');
-  for (let index = 0; index < 520; index++) {
+  for (let index = 0; index < 1_030; index++) {
     const id = index.toString(16).padStart(32, '0');
     mkdirSync(path.join(root, id));
     writeFileSync(path.join(root, id, 'work.json'), bytes.replaceAll(done.id, id));
@@ -362,16 +362,26 @@ test('an old open unit behind a long history is found, and a step does not list 
   utimesSync(path.join(root, open.id), old, old);
   const units = new WorktreeUnits((await worktreeIdentity(cwd))!);
   assert.equal(await units.discover(), true);
+  assert.equal(await units.discover(), true);
   assert.equal(units.summary()?.state, 'done');
   assert.equal(await units.discover(), false);
   assert.equal(units.summary()?.title, 'Old but open');
+
+  // The observer takes every pass by itself, and watches what it found.
+  await until((unit) => unit?.id === open.id);
+  await settled();
+  putWorkUnit(open.id, open.seq, { title: 'Advanced' }, { root });
+  await until((unit) => unit?.title === 'Advanced');
 });
 
-test('a late first snapshot is noticed next to many open units', async (t) => {
-  const { base, root, read, nextChange } = worktree(t);
+test('sixteen open units are all watched, and so is a late first snapshot next to them', async (t) => {
+  const { base, root, read, until, nextChange } = worktree(t);
   const { id, older } = revisions(base, 'running');
-  for (let index = 0; index < 18; index++) start(root);
+  const [oldest] = Array.from({ length: 16 }, () => start(root));
   await read();
+  await settled();
+  putWorkUnit(oldest!.id, oldest!.seq, { title: 'Oldest moved' }, { root });
+  await until((unit) => unit?.title === 'Oldest moved');
   mkdirSync(path.join(root, id));
   await settled();
   const bytes = JSON.stringify({ ...JSON.parse(older.toString()), at: Date.now() });

@@ -29,10 +29,10 @@ type WorkRow = Pick<
 >;
 
 /** A run worker already reports its own checklist, and an ended session has no current work. */
-const isLive = ({ cwd, state, workerManaged, observableWorkStore }: WorkRow) =>
+const isLive = ({ cwd, state, workerManaged, observableWorkStore }: WorkRow, ownStore: string) =>
   !workerManaged &&
   // Launched with a root or state directory of its own: no unit read here is known to be its.
-  (observableWorkStore === undefined || observableWorkStore === worktreeStoreId()) &&
+  (observableWorkStore === undefined || observableWorkStore === ownStore) &&
   state !== 'closed' &&
   state !== 'failed' &&
   path.isAbsolute(cwd);
@@ -224,20 +224,22 @@ export class SessionWorkObserver {
     rows: readonly T[],
     scope: string,
   ): Promise<(T & { observableWork?: NativeSessionObservableWork })[]> {
-    const live = new Set(rows.filter(isLive).map(({ cwd }) => cwd));
+    const ownStore = worktreeStoreId();
+    const live = new Set(rows.filter((row) => isLive(row, ownStore)).map(({ cwd }) => cwd));
     for (const [cwd, worktree] of this.worktrees) {
       if (live.has(cwd) || !worktree.scopes.delete(scope) || worktree.scopes.size) continue;
       this.release(cwd, worktree);
     }
-    return Promise.all(rows.map((row) => this.row(row, scope)));
+    return Promise.all(rows.map((row) => this.row(row, scope, ownStore)));
   }
 
   /** One session's row, as `list` gives it. */
   async row<T extends WorkRow>(
     row: T,
     scope: string,
+    ownStore = worktreeStoreId(),
   ): Promise<T & { observableWork?: NativeSessionObservableWork }> {
-    if (!isLive(row)) return row;
+    if (!isLive(row, ownStore)) return row;
     const units = await this.follow(row.cwd, scope).current();
     const observableWork = units?.summary(Date.parse(row.startedAt ?? '') || 0);
     return observableWork ? { ...row, observableWork } : row;

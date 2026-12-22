@@ -79,15 +79,15 @@ function stateDirectory(env: NodeJS.ProcessEnv): string {
     : path.join(home, '.local', 'state');
 }
 
-/**
- * Names, without its path, the collection a process with `env` reports to from any worktree. A
- * reader of worktree roots compares it with its own, which never has an explicit root.
- */
+const storeName = (kind: 'state' | 'root', location: string) =>
+  createHash('sha256').update(`${kind}\0${location}`).digest('hex').slice(0, 16);
+
+/** Names, without its path, the collection a process with `env` reports to from any worktree. */
 export function workStoreId(env: NodeJS.ProcessEnv): string {
   const { OBSERVABLE_WORK_ROOT: explicit } = env;
-  const store = explicit === undefined ? `state\0${stateDirectory(env)}` : `root\0${explicit}`;
-  return createHash('sha256').update(store).digest('hex').slice(0, 16);
+  return explicit === undefined ? worktreeStoreId(env) : storeName('root', explicit);
 }
 
+/** The same name for a reader of worktree roots, whatever explicit root it inherited. */
 export const worktreeStoreId = (env: NodeJS.ProcessEnv = process.env): string =>
-  workStoreId({ ...env, OBSERVABLE_WORK_ROOT: undefined });
+  storeName('state', stateDirectory(env));
