@@ -50,7 +50,7 @@ test('Doctor index check reports the indexes its time limit left unread', async 
   assert.equal(typeof cut.version, 'string', 'the slot itself is still reported');
   assert.deepEqual(cut.indexErrors, []);
   assert.deepEqual(cut.indexWarnings, [
-    '1 of 1 Git index(es) not inspected: this host reached its 0 s limit',
+    'slot Git index not inspected: this host reached its 0 s limit',
   ]);
 
   // Time can also run out mid-lookup: the index is then unread, not reported as broken. The clock
@@ -68,7 +68,7 @@ results=[]
 for limit in (1,2,3):
  ticks=iter(range(99));time.monotonic=lambda: next(ticks)
  index_deadline=limit;object_results.clear();index_results.clear()
- results.append([index_health(gitdir,gitdir),len(object_results)])
+ results.append([live_index_health(gitdir,gitdir),len(object_results)])
 print(json.dumps(results))
 `;
   const late = await execLocal(`python3 - <<'EOF'\n${program}\nEOF`, { cwd: repo, timeout: 5000 });
@@ -76,14 +76,86 @@ print(json.dumps(results))
   const unread = [
     {
       indexErrors: [],
-      indexWarnings: ['1 of 1 Git index(es) not inspected: this host reached its 8 s limit'],
+      indexWarnings: ['slot Git index not inspected: this host reached its 8 s limit'],
+      indexNotes: [],
     },
     0,
   ];
   assert.deepEqual(JSON.parse(late.stdout), [
     unread,
     unread,
-    [{ indexErrors: [], indexWarnings: [] }, 1],
+    [{ indexErrors: [], indexWarnings: [], indexNotes: [] }, 1],
+  ]);
+});
+
+test('every slot index is read before any scratch worktree index of a shared store', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'index-order-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const repo = path.join(root, 'main');
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-c', 'core.hooksPath=/dev/null', '-C', repo, ...args], {
+      stdio: 'pipe',
+    });
+  execFileSync('git', ['init', '-q', '-b', 'main', repo]);
+  await writeFile(path.join(repo, 'one'), 'one\n');
+  git('add', '.');
+  git(
+    ...['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid'],
+    ...['-c', 'commit.gpgsign=false', 'commit', '-qm', 'test: fixture'],
+  );
+  // The names sort scratch first, and the first slot's store holds every scratch worktree.
+  const scratch = ['a-scratch-1', 'a-scratch-2', 'a-scratch-3'];
+  const slots = ['slot-1', 'slot-2'];
+  for (const name of [...scratch, ...slots])
+    git('worktree', 'add', '-q', '--detach', path.join(root, name));
+  const roots = slots.map((slotId) => ({
+    slotId,
+    machine: 'fixture',
+    repo: path.join(root, slotId),
+    defaultBranch: 'main',
+  }));
+  // The clock moves only when an index has been read: `reads` indexes fit in the budget.
+  const inspect = async (reads: number) => {
+    const command = workspaceMetadataCommand(roots, true, reads).replace(
+      '\nvalues=[]\n',
+      `
+clock=[0];time.monotonic=lambda: clock[0]
+index_deadline=index_budget
+lookup=missing_objects
+def missing_objects(objects,oids,seen=None):
+ found=lookup(objects,oids,seen)
+ if seen is None: clock[0]+=1
+ return found
+values=[]
+`,
+    );
+    const result = await execLocal(command, { timeout: 5000 });
+    assert.equal(result.exitCode, 0, result.stderr);
+    const rows: unknown = JSON.parse(result.stdout);
+    assert.ok(Array.isArray(rows));
+    return rows.map((row: unknown) => {
+      assert.ok(isRecord(row));
+      return [row.slotId, row.indexErrors, row.indexWarnings, row.indexNotes];
+    });
+  };
+  const note = (unread: number, limit: number) =>
+    `${unread} of 4 scratch worktree index(es) not inspected: this host reached its ${limit} s limit`;
+  assert.deepEqual(await inspect(2), [
+    ['slot-1', [], [], [note(4, 2)]],
+    ['slot-2', [], [], []],
+  ]);
+  assert.deepEqual(await inspect(3), [
+    ['slot-1', [], [], [note(3, 3)]],
+    ['slot-2', [], [], []],
+  ]);
+  assert.deepEqual(await inspect(9), [
+    ['slot-1', [], [], []],
+    ['slot-2', [], [], []],
+  ]);
+  // A slot index the budget does not reach is still a warning on that slot alone.
+  assert.deepEqual(await inspect(1), [
+    ['slot-1', [], [], [note(4, 1)]],
+    ['slot-2', [], ['slot Git index not inspected: this host reached its 1 s limit'], []],
   ]);
 });
 

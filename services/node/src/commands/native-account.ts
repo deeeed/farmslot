@@ -1,3 +1,4 @@
+import { withoutSecrets } from '@farmslot/agent-runtime/native/manager/environment';
 import { nativeRunnerDefinitions } from '@farmslot/agent-runtime/native/registry';
 import type { NativeAccountObservation } from '@farmslot/protocol';
 
@@ -47,6 +48,7 @@ export async function observeNodeNativeAccount(
     cwd,
     ...(executable ? { executable } : {}),
     ...(params.quota === true ? { quota: true } : {}),
-    env,
+    // The probe starts the runner's own CLI: this node's gateway credential stays out of it.
+    env: withoutSecrets(env),
   });
 }

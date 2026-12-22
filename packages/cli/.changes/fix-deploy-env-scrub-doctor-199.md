@@ -1,0 +1,1 @@
+- Warn in `farmslot doctor` and `farmslot doctor --nodes` when the `farmslot` CLI is older than the gateway, with the command that updates it.

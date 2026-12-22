@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -32,4 +32,32 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
   assert.equal(plain.login, 'authenticated');
   assert.equal(plain.quota, undefined);
   assert.equal(quota.quota?.windows[0]?.remainingPercent, 60);
+});
+
+test("an account probe starts the runner without this node's secrets", async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'node-account-secrets-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  // Listed independently of secret-env.cjs, so dropping any key fails here.
+  const secrets = [
+    'FARMSLOT_NODE_TOKEN',
+    'FARMSLOT_GATEWAY_TOKEN',
+    'FARMSLOT_GATEWAY_PASSWORD',
+    'METAMASK_FARM_SRP',
+    'METAMASK_FARM_INFURA_PROJECT_ID',
+  ];
+  const seen = path.join(root, 'leaked.json');
+  const executable = path.join(root, 'codex');
+  writeFileSync(
+    executable,
+    `#!${process.execPath}
+require('node:fs').writeFileSync(${JSON.stringify(seen)}, JSON.stringify(${JSON.stringify(secrets)}.filter((key) => key in process.env)));
+console.log('1.0.0');
+`,
+    { mode: 0o700 },
+  );
+  await observeNodeNativeAccount({ runner: 'codex', executable }, async () => ({
+    PATH: process.env.PATH,
+    ...Object.fromEntries(secrets.map((key) => [key, 'synthetic'])),
+  }));
+  assert.deepEqual(JSON.parse(readFileSync(seen, 'utf8')), []);
 });

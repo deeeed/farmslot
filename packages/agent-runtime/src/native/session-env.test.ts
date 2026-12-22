@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { chmodSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 
 import { Methods } from '@farmslot/protocol/rpc';
 
@@ -11,13 +11,40 @@ import {
   applyStandaloneSessionEnv,
   executionContext,
   mergeNativeSessionPath,
+  nativeEnvironment,
   nativeSessionEnvDigest,
+  resolveBaseEnvironment,
 } from './manager/environment.js';
 import { NativeSessionClient } from './client.js';
 import { missingNativeHostCapability } from './host-capabilities.js';
 import { decodeRequest, type HostIdentity } from './ipc.js';
 import { NativeSessionManager } from './manager.js';
 import { routeNativeSession } from './service.js';
+
+// Listed independently of secret-env.cjs, so dropping any key fails these launch boundaries.
+const SECRET_KEYS = [
+  'FARMSLOT_NODE_TOKEN',
+  'FARMSLOT_GATEWAY_TOKEN',
+  'FARMSLOT_GATEWAY_PASSWORD',
+  'METAMASK_FARM_SRP',
+  'METAMASK_FARM_INFURA_PROJECT_ID',
+];
+const SECRETS = Object.fromEntries(SECRET_KEYS.map((key) => [key, `synthetic-${key}`]));
+
+/** Names of the secrets still in `env`: a failure prints names, never values. */
+const leaked = (env: NodeJS.ProcessEnv) => SECRET_KEYS.filter((key) => key in env);
+
+/** Puts the synthetic secrets in this process's environment, as a node service has its own. */
+function inheritSecrets(t: TestContext): void {
+  const saved = SECRET_KEYS.map((key) => [key, process.env[key]] as const);
+  Object.assign(process.env, SECRETS);
+  t.after(() => {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+}
 
 test('mergeNativeSessionPath prepends override dirs ahead of runner/host PATH and deduplicates cleanly', () => {
   const base = ['/runner/bin', '/usr/local/bin', '/usr/bin'].join(delimiter);
@@ -52,6 +79,23 @@ test('applyStandaloneSessionEnv merges overrides, preserves runner/host PATH, an
   assert.equal(merged.FEATURE_FLAG, 'on');
   assert.equal(merged.CLAUDECODE, undefined);
   assert.equal(merged.PATH, ['/candidate/bin', '/runner/bin', '/usr/bin'].join(delimiter));
+});
+
+test('every standalone environment step drops Farmslot secrets and leaves its input intact', (t) => {
+  inheritSecrets(t);
+  const base = { PATH: '/usr/bin', OPENAI_API_KEY: 'synthetic-provider-key', ...SECRETS };
+  const launched = nativeEnvironment('/runner/bin/codex', base);
+  assert.deepEqual(leaked(launched), []);
+  assert.equal(launched.OPENAI_API_KEY, 'synthetic-provider-key', 'provider credentials stay');
+  assert.deepEqual(leaked(applyStandaloneSessionEnv(base, undefined)), [], 'without overrides');
+  assert.deepEqual(leaked(applyStandaloneSessionEnv(base, { FLAG: 'on' })), [], 'with overrides');
+  assert.deepEqual(leaked(resolveBaseEnvironment()), []);
+  assert.deepEqual(
+    leaked(resolveBaseEnvironment(undefined, { FARMSLOT_URL: 'ws://127.0.0.1:1' })),
+    [],
+  );
+  assert.deepEqual(leaked(base), SECRET_KEYS);
+  assert.deepEqual(leaked(process.env), SECRET_KEYS, 'the host keeps its own credentials');
 });
 
 test('executionContext records only a deterministic SHA-256 digest and never raw env values', () => {
@@ -178,7 +222,8 @@ test('routeNativeSession validates and forwards env on native.session.create', a
   );
 });
 
-test('NativeSessionManager spawns runner with merged standalone env and redacts raw values from journal', async () => {
+test('NativeSessionManager spawns runner with merged standalone env and redacts raw values from journal', async (t) => {
+  inheritSecrets(t);
   const root = mkdtempSync(join(tmpdir(), 'farmslot-native-env-'));
   const cwd = join(root, 'work');
   const binDir = join(root, 'runner-bin');
@@ -203,6 +248,7 @@ fs.writeFileSync(${JSON.stringify(envCapture)}, JSON.stringify({
   EMPTY_VAR: process.env.EMPTY_VAR,
   PATH: process.env.PATH,
   CLAUDECODE: process.env.CLAUDECODE ?? null,
+  leaked: ${JSON.stringify(SECRET_KEYS)}.filter((key) => key in process.env),
 }));
 const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\\n');
 require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
@@ -243,7 +289,9 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
         EMPTY_VAR: string;
         PATH: string;
         CLAUDECODE: string | null;
+        leaked: string[];
       };
+      assert.deepEqual(captured.leaked, [], 'the spawned runner inherits no Farmslot secret');
       assert.equal(captured.FEATURE_FLAG, 'enabled-xyz');
       assert.equal(captured.LIBRARY_ALLOWLIST, 'alpha,beta');
       assert.equal(captured.EMPTY_VAR, '');

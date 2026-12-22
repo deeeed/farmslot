@@ -271,7 +271,7 @@ const sharedRenderCheckout = (nativeOwnerDefault) => {
 for (const platform of ['Darwin', 'Linux']) {
   for (const native of [false, true]) {
     for (const captureMode of platform === 'Darwin'
-      ? ['bundled', 'retained', 'legacy-bundled', 'override', 'missing-key', 'corrupt']
+      ? ['bundled', 'retained', 'legacy-bundled', 'override', 'ambient', 'missing-key', 'corrupt']
       : ['bundled']) {
       test(`deploy-node renders ${platform} service with native=${native}, capture=${captureMode}`, (t) => {
         const root = sharedRenderCheckout();
@@ -283,7 +283,10 @@ for (const platform of ['Darwin', 'Linux']) {
           RENDER_ROOT: output,
           RENDER_OS: platform,
           RENDER_CAPTURE_MODE: captureMode,
-          CAPTURE_HELPER_PATH: captureMode === 'override' ? '/opt/qa & helpers/capture-helper' : '',
+          // A path on the deploying machine: no remote service definition may carry it.
+          CAPTURE_HELPER_PATH: ['override', 'ambient', 'retained'].includes(captureMode)
+            ? '/stale/local/capture-helper'
+            : '',
           FARMSLOT_NODE_PATH: platform === 'Darwin' ? '/opt/homebrew/bin/node' : '/usr/bin/node',
           FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID: native ? 'fixture-owner' : '',
           FARMSLOT_NODE_INSTANCE: 'prod',
@@ -297,6 +300,9 @@ for (const platform of ['Darwin', 'Linux']) {
               '127.0.0.1',
               '--node-token-file',
               path.join(root, 'node-token'),
+              ...(captureMode === 'override'
+                ? ['--capture-helper-path', '/opt/qa & helpers/capture-helper']
+                : []),
             ],
             {
               env,
@@ -1173,6 +1179,43 @@ test('deploy-node relinks a bin directory that holds only a dangling farmslot-ag
 // On a local deploy the CLI on PATH is the operator's own. MACHINE matching
 // `hostname -s` selects local mode.
 const localMachine = () => execFileSync('hostname', ['-s'], { encoding: 'utf8' }).trim();
+
+test('CAPTURE_HELPER_PATH in the shell reaches a local deploy only, and the flag wins on both', () => {
+  const dryRun = (machine, ...args) => {
+    const result = spawnSync(
+      'bash',
+      [path.join(repo, 'scripts/deploy-node.sh'), machine, '127.0.0.1', '--dry-run', ...args],
+      {
+        encoding: 'utf8',
+        env: { ...process.env, CAPTURE_HELPER_PATH: '/stale/local/capture-helper' },
+      },
+    );
+    return { status: result.status, stderr: result.stderr };
+  };
+  const using = /using CAPTURE_HELPER_PATH from this shell: \/stale\/local\/capture-helper/;
+  const ignoring = /ignoring CAPTURE_HELPER_PATH from this shell for remote fixture-remote/;
+  const local = dryRun(localMachine());
+  assert.equal(local.status, 0, local.stderr);
+  assert.match(local.stderr, using);
+  const remote = dryRun('fixture-remote');
+  assert.equal(remote.status, 0, remote.stderr);
+  assert.match(remote.stderr, ignoring);
+  assert.doesNotMatch(remote.stderr, using);
+  for (const machine of [localMachine(), 'fixture-remote']) {
+    const flagged = dryRun(machine, '--capture-helper-path=/opt/helper');
+    assert.equal(flagged.status, 0, flagged.stderr);
+    assert.doesNotMatch(flagged.stderr, /CAPTURE_HELPER_PATH from this shell/);
+  }
+  for (const [args, message] of [
+    [['--capture-helper-path', 'relative/helper'], /must be an absolute path/],
+    [['--capture-helper-path='], /requires a path/],
+    [['--capture-helper-path', '/opt/helper', '--cli-only'], /applies to the node service/],
+  ]) {
+    const refused = dryRun('fixture-remote', ...args);
+    assert.notEqual(refused.status, 0);
+    assert.match(refused.stderr, message);
+  }
+});
 
 test('deploy-node leaves the CLI as is on a local deploy by default', (t) => {
   const fixture = cliFixture(t);

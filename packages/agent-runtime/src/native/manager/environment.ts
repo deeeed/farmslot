@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { access, realpath } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
@@ -18,6 +19,15 @@ import {
 } from '../worker-launch.js';
 
 const exec = promisify(execFile);
+
+const secretEnv = createRequire(import.meta.url)('../../../scripts/secret-env.cjs') as {
+  stripSecrets(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv;
+};
+
+/** A copy of `env` without the gateway, node and farm secrets no runner process receives. */
+export function withoutSecrets(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return secretEnv.stripSecrets({ ...env });
+}
 
 async function resolveAsdfShim(
   binary: string,
@@ -175,7 +185,7 @@ export function applyStandaloneSessionEnv(
   overrides: Readonly<Record<string, string>> | undefined,
   profile?: NativeProfileInfo,
 ): NodeJS.ProcessEnv {
-  if (!overrides || Object.keys(overrides).length === 0) return base;
+  if (!overrides || Object.keys(overrides).length === 0) return withoutSecrets(base);
   const mergedEntries: Array<[string, string | undefined]> = Object.entries(base);
   let pathOverride: string | undefined;
   for (const [key, value] of Object.entries(overrides)) {
@@ -189,22 +199,20 @@ export function applyStandaloneSessionEnv(
   if (pathOverride !== undefined) {
     env.PATH = mergeNativeSessionPath(pathOverride, base.PATH);
   }
-  delete env.CLAUDECODE;
-  return profile ? nativeProfileEnvironment(profile, env) : env;
+  const stripped = withoutSecrets(env);
+  return profile ? nativeProfileEnvironment(profile, stripped) : stripped;
 }
 
 export function nativeEnvironment(
   executable: string,
   base: NodeJS.ProcessEnv = process.env,
 ): NodeJS.ProcessEnv {
-  // Native configuration may reference environment credentials. Inherit it in-process only;
-  // never persist or send it over IPC. Remove parent Claude invocation context.
-  const env: NodeJS.ProcessEnv = {
+  // Native configuration may reference provider credentials. Inherit them in-process only; never
+  // persist or send them over IPC. Farmslot's own secrets and the parent Claude context are removed.
+  return withoutSecrets({
     ...base,
     PATH: `${dirname(executable)}${delimiter}${base.PATH ?? ''}`,
-  };
-  delete env.CLAUDECODE;
-  return env;
+  });
 }
 
 export function resolveBaseEnvironment(
@@ -215,7 +223,7 @@ export function resolveBaseEnvironment(
   if (sessionEnvironmentOverrides) {
     const baseEnvironment: NodeJS.ProcessEnv = { ...process.env, ...sessionEnvironmentOverrides };
     if (sessionEnvironmentOverrides.FARMSLOT_URL) delete baseEnvironment.GW_URL;
-    return baseEnvironment;
+    return withoutSecrets(baseEnvironment);
   }
-  return process.env;
+  return withoutSecrets(process.env);
 }

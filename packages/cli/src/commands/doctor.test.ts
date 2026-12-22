@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
+import type { AddressInfo } from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 
 import { Command } from 'commander';
+import { WebSocketServer } from 'ws';
 
 import { fileFingerprint, recipeOutputRoots, sourceSnapshot } from '@farmslot/recipe-cli/harness';
 
@@ -18,6 +22,54 @@ import {
 import { OutputContext } from '../output.js';
 
 import { registerDoctorCommand } from './doctor.js';
+
+test('doctor adds the CLI revision warning to its JSON without failing on it', async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'doctor-cli-revision-'));
+  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  server.on('connection', (socket) =>
+    socket.on('message', (data) => {
+      const { id, method } = JSON.parse(String(data)) as { id: string; method: string };
+      const payload =
+        method === 'nodes.list'
+          ? { nodes: [], gatewayProtocolVersion: '999.0.0', gatewayRuntimeVersion: '999.0.0' }
+          : method === 'gateway.doctor'
+            ? { sections: [{ id: 'node-parity', label: 'Node parity', checks: [] }] }
+            : {};
+      socket.send(JSON.stringify({ type: 'res', id, ok: true, payload }));
+    }),
+  );
+  await once(server, 'listening');
+  const saved = { ...process.env };
+  const exitCode = process.exitCode;
+  Object.assign(process.env, { FARMSLOT_HOME: home, FARMSLOT_WORKSPACE: '' });
+  delete process.env.FARMSLOT_MINIMAL;
+  t.after(() => {
+    process.env = saved;
+    process.exitCode = exitCode;
+    server.close();
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+  const url = `ws://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  let written = '';
+  t.mock.method(OutputContext.prototype, 'writeJson', (data: unknown) => {
+    written = JSON.stringify(data);
+  });
+  for (const flags of [['--nodes'], []]) {
+    const program = new Command().option('--json').option('--url <url>').option('--timeout <ms>');
+    registerDoctorCommand(program);
+    await program.parseAsync(['--json', '--url', url, 'doctor', ...flags], { from: 'user' });
+    const { data } = JSON.parse(written);
+    const last = data.sections.at(-1);
+    assert.equal(last.title, 'Farmslot CLI');
+    assert.equal(last.checks[0].ok, true);
+    assert.equal(last.checks[0].warn, true);
+    assert.match(last.checks[0].detail, /^behind the gateway/);
+    if (flags.length) {
+      assert.equal(data.ok, true, 'the warning does not fail the comparison of the nodes');
+      assert.equal(data.sections[0].title, 'Node parity');
+    }
+  }
+});
 
 test('public doctor refuses discovered code before import', async (t) => {
   const { root } = fixture(t);

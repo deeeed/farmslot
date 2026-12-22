@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # deploy-node.sh — Deploy/update farmslot node to any fleet machine
-# Usage: bash scripts/deploy-node.sh <machine> [gateway-ip] [--home dir | --instance dev|prod] [--dry-run] [--node-token-file path | --no-node-token] [--refresh-cli|--cli-only|--packs-only] [--sync-packs] [--allow-stale-packs] [--drain [--drain-timeout sec]]
+# Usage: bash scripts/deploy-node.sh <machine> [gateway-ip] [--home dir | --instance dev|prod] [--dry-run] [--node-token-file path | --no-node-token] [--refresh-cli|--cli-only|--packs-only] [--sync-packs] [--allow-stale-packs] [--drain [--drain-timeout sec]] [--capture-helper-path path]
 #
 # Supports:
 #   macOS local  (runner-local) — launchd LaunchAgent
@@ -39,8 +39,10 @@
 # Select the other with --instance dev or FARMSLOT_NODE_INSTANCE=dev.
 # --home selects a target instance marker; layout 2 installs under <home>/code/node.
 # --dry-run renders a local temporary target without building, syncing or starting services.
-# Set CAPTURE_HELPER_PATH to select an existing helper executable on the target.
-# An existing launchd capture-helper override is retained when this is unset.
+# --capture-helper-path selects an existing helper executable on the target (macOS).
+# CAPTURE_HELPER_PATH in this shell does the same for a local deploy only: it names a path
+# on this machine, so a remote deploy ignores it.
+# An existing launchd capture-helper override is retained when neither is given.
 # Set FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID to opt this node into native sessions
 # for that gateway principal. Runner installation and login remain node-owned.
 # An explicit caller value (including empty) controls enrollment;
@@ -73,6 +75,7 @@ SYNC_PACKS=false
 ALLOW_STALE_PACKS=false
 DRAIN=false
 DRAIN_TIMEOUT=300
+CAPTURE_HELPER_OVERRIDE=""
 ARGS=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -131,6 +134,15 @@ while [[ $# -gt 0 ]]; do
       DRAIN_TIMEOUT="${1#*=}"
       shift
       ;;
+    --capture-helper-path)
+      CAPTURE_HELPER_OVERRIDE="${2:?--capture-helper-path requires a path}"
+      shift 2
+      ;;
+    --capture-helper-path=*)
+      CAPTURE_HELPER_OVERRIDE="${1#*=}"
+      [[ -n "$CAPTURE_HELPER_OVERRIDE" ]] || { echo '[deploy] ERROR: --capture-helper-path requires a path' >&2; exit 1; }
+      shift
+      ;;
     --node-token-file)
       NODE_TOKEN_FILE="${2:?--node-token-file requires a path}"
       shift 2
@@ -171,12 +183,20 @@ if [[ ! "$DRAIN_TIMEOUT" =~ ^[1-9][0-9]*$ ]]; then
   echo "[deploy] ERROR: --drain-timeout must be a positive whole number of seconds (got '$DRAIN_TIMEOUT')" >&2
   exit 1
 fi
+if [[ -n "$CAPTURE_HELPER_OVERRIDE" && "$CAPTURE_HELPER_OVERRIDE" != /* ]]; then
+  echo '[deploy] ERROR: --capture-helper-path must be an absolute path on the target' >&2
+  exit 1
+fi
+if [[ -n "$CAPTURE_HELPER_OVERRIDE" && ( "$PACKS_ONLY" == true || "$CLI_ONLY" == true ) ]]; then
+  echo '[deploy] ERROR: --capture-helper-path applies to the node service; --packs-only and --cli-only do not install it' >&2
+  exit 1
+fi
 if [[ "$PACKS_ONLY" == true && -n "$NODE_TOKEN_FILE" ]]; then
   echo '[deploy] ERROR: --packs-only needs no node token; drop --node-token-file' >&2
   exit 1
 fi
 
-MACHINE="${1:?Usage: deploy-node.sh <machine> [gateway-ip] [--home dir | --instance dev|prod] [--dry-run] [--node-token-file path | --no-node-token] [--refresh-cli|--cli-only|--packs-only] [--sync-packs] [--allow-stale-packs] [--drain [--drain-timeout sec]]}"
+MACHINE="${1:?Usage: deploy-node.sh <machine> [gateway-ip] [--home dir | --instance dev|prod] [--dry-run] [--node-token-file path | --no-node-token] [--refresh-cli|--cli-only|--packs-only] [--sync-packs] [--allow-stale-packs] [--drain [--drain-timeout sec]] [--capture-helper-path path]}"
 GATEWAY_IP="${2:-}"
 
 # --instance is the legacy deployment alias. An explicit --home selects the target marker.
@@ -455,11 +475,25 @@ if [[ "$IS_LOCAL" != true && "$NODE_TOKEN_FROM_FILE" != true && -n "${FARMSLOT_N
 fi
 if [[ "$IS_LOCAL" != true && "$NODE_TOKEN_FROM_FILE" != true ]]; then unset FARMSLOT_NODE_TOKEN; fi
 
+# A helper path from this shell's environment names a file on this machine. Written into a
+# remote service it would replace that machine's own helper without anyone asking for it.
+if [[ -z "$CAPTURE_HELPER_OVERRIDE" && -n "${CAPTURE_HELPER_PATH:-}" ]]; then
+  if [[ "$TARGET_IS_LOCAL" == true ]]; then
+    CAPTURE_HELPER_OVERRIDE="$CAPTURE_HELPER_PATH"
+    echo "[deploy] using CAPTURE_HELPER_PATH from this shell: $CAPTURE_HELPER_OVERRIDE" >&2
+  else
+    echo "[deploy] ignoring CAPTURE_HELPER_PATH from this shell for remote $MACHINE; pass --capture-helper-path to set its helper" >&2
+  fi
+fi
+
 # --- Detect OS ---
 # Never print the failing command or its arguments. They can contain credentials.
 trap 'echo "[deploy] ERROR: target=${MACHINE:-unset} line=$LINENO status=$?" >&2' ERR
 echo "[deploy] probing target=$MACHINE instance=$INSTANCE local=$IS_LOCAL" >&2
 REMOTE_OS=$(run uname -s)
+if [[ -n "$CAPTURE_HELPER_OVERRIDE" && "$REMOTE_OS" != Darwin ]]; then
+  echo "[deploy] WARNING: capture-helper runs on macOS only; ignoring its path for $MACHINE ($REMOTE_OS)" >&2
+fi
 
 # --- Resolve paths ---
 REMOTE_HOME=$(run 'echo $HOME')
@@ -830,7 +864,7 @@ sync_pack_files
 # corrupt plist fails before mutating node_modules, and any retained symlink
 # pointing into the legacy bundled @siteed/capture-helper package can be
 # resolved before yarn/npm prunes it.
-CAPTURE_HELPER_REMOTE="${CAPTURE_HELPER_PATH:-}"
+CAPTURE_HELPER_REMOTE="$CAPTURE_HELPER_OVERRIDE"
 if [[ "$REMOTE_OS" == "Darwin" && -z "$CAPTURE_HELPER_REMOTE" && -z "$LOCAL_CAPTURE_HELPER" ]]; then
   existing_plist="$REMOTE_HOME/Library/LaunchAgents/${PLIST_NAME}.plist"
   if run "test -f $(printf '%q' "$existing_plist")"; then

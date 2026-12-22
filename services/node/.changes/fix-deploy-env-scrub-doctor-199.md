@@ -1,0 +1,2 @@
+- Keep gateway and node credentials and farm secrets out of the runner CLIs started by account checks.
+- Ignore the shell's `CAPTURE_HELPER_PATH` on remote `deploy-node.sh` runs; pass `--capture-helper-path <path>` to set a node's helper.

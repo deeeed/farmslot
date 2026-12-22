@@ -1,0 +1,1 @@
+- Stop passing Farmslot gateway and node credentials and farm secrets to runners started by standalone Chat sessions, as managed runs already do.

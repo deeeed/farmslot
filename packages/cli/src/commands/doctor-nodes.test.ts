@@ -1,22 +1,30 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 
 import { Command } from 'commander';
 
-import type {
-  GatewayDoctorCheck,
-  GatewayDoctorSection,
-  NodeParityFixAction,
+import { RUNTIME_VERSION } from '@farmslot/agent-runtime/version';
+import {
+  type GatewayDoctorCheck,
+  type GatewayDoctorSection,
+  type NodeParityFixAction,
+  type NodesListResult,
+  PROTOCOL_VERSION,
 } from '@farmslot/protocol';
 
 import { GatewayConnectionError } from '../gateway-client.js';
 import { OutputContext } from '../output.js';
 
-import { handledNodeParity, nodeParityOptions } from './doctor-nodes.js';
+import {
+  cliRevisionCheck,
+  handledNodeParity,
+  localCliBuild,
+  nodeParityOptions,
+} from './doctor-nodes.js';
 import {
   fixNodes,
   gatewayInstanceOn,
@@ -413,4 +421,88 @@ test('flags that do not belong together are refused before the gateway is called
   const message = (await refusal(...remote, '--deploy-gateway'))?.message ?? '';
   assert.match(message, /gateway\.example:1 is not one/);
   assert.doesNotMatch(message, /pw|tk/);
+});
+
+test('the CLI revision check warns only when this CLI is not known to be current or newer', (t) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'cli-revision-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const repo = path.join(root, 'repo');
+  const git = (...args: string[]) =>
+    execFileSync(
+      'git',
+      [
+        ...['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid'],
+        ...['-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', '-C', repo, ...args],
+      ],
+      { encoding: 'utf8', stdio: 'pipe' },
+    ).trim();
+  execFileSync('git', ['init', '-q', '-b', 'main', repo]);
+  const commit = () => {
+    git('commit', '-q', '--allow-empty', '-m', 'test: fixture');
+    return git('rev-parse', 'HEAD');
+  };
+  const [older, newer] = [commit(), commit()];
+  const gatewayBuiltAt = '2026-12-20T00:00:00.000Z';
+  const listing = (gatewayBuildSha?: string): NodesListResult => ({
+    nodes: [],
+    gatewayProtocolVersion: PROTOCOL_VERSION,
+    gatewayRuntimeVersion: RUNTIME_VERSION,
+    gatewayBuildSha,
+    gatewayBuiltAt,
+  });
+  /** A snapshot as deploy-node.sh installs it: its revision, and when it was installed. */
+  const snapshot = (sha: string, installed: string) => {
+    const file = path.join(root, 'DEPLOYED-REVISION.json');
+    writeFileSync(file, JSON.stringify({ sha }));
+    utimesSync(file, new Date(installed), new Date(installed));
+    return localCliBuild(root);
+  };
+  const before = '2026-12-19T00:00:00.000Z';
+  const after = '2026-12-21T00:00:00.000Z';
+  const hint = 'run: bash scripts/deploy-node.sh box --cli-only';
+
+  const behind = cliRevisionCheck(listing(newer), snapshot(older, after), 'box', [repo]);
+  assert.deepEqual([behind.ok, behind.warn, behind.hint], [true, true, hint]);
+  assert.match(behind.detail ?? '', /^behind the gateway \(CLI /);
+  const current = cliRevisionCheck(listing(newer), snapshot(newer, before), 'box', [repo]);
+  assert.deepEqual([current.ok, current.warn, current.hint], [true, undefined, undefined]);
+  const ahead = cliRevisionCheck(listing(older), snapshot(newer, before), 'box', [repo]);
+  assert.equal(ahead.warn, undefined, 'a newer CLI does not lag');
+
+  // No history here holds both commits, as on a machine without a checkout.
+  const stale = cliRevisionCheck(listing(newer), snapshot(older, before), 'box', [root]);
+  assert.match(stale.detail ?? '', /^behind the gateway/, 'installed before the gateway build');
+  const unordered = cliRevisionCheck(listing(newer), snapshot(older, after), 'box', [root]);
+  assert.deepEqual([unordered.warn, unordered.hint], [true, hint]);
+  assert.match(unordered.detail ?? '', /which is newer is unknown/);
+  assert.equal(
+    cliRevisionCheck(listing(), snapshot(older, before), 'box', [repo]).warn,
+    undefined,
+    'a gateway without a build gives nothing to compare',
+  );
+
+  // Then this machine's own node stands in for the gateway.
+  const node = {
+    machine: 'box',
+    pid: 1,
+    connectedAt: after,
+    protocolVersion: PROTOCOL_VERSION,
+    runtimeVersion: RUNTIME_VERSION,
+    buildSha: newer,
+  };
+  assert.match(
+    cliRevisionCheck({ ...listing(), nodes: [node] }, snapshot(older, before), 'box', [repo])
+      .detail ?? '',
+    /^behind the node box/,
+  );
+
+  // An older release lags whatever the builds say, and a CLI deploy does not update a checkout.
+  const release = cliRevisionCheck(
+    listing(newer),
+    { ...snapshot(newer, after), protocolVersion: '0.1.0', checkout: '/src/farmslot' },
+    'box',
+    [repo],
+  );
+  assert.equal(release.warn, true);
+  assert.equal(release.hint, 'update the checkout this CLI runs from: /src/farmslot');
 });

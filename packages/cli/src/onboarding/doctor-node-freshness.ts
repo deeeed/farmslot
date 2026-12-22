@@ -51,16 +51,10 @@ export function nodeFreshnessChecks(result: NodesListResult, now = Date.now()): 
  * included: gateway events cannot keep a stalled step open. The renewal request runs on its own
  * unauthenticated socket, which gets no broadcasts, so its inactivity timeout ends it.
  */
-async function listNodesWithin(
-  env: NodeJS.ProcessEnv,
-  timeoutMs: number,
+export async function listNodesWithin(
+  client: GatewayClient,
+  timeoutMs = NODE_FRESHNESS_TIMEOUT_MS,
 ): Promise<NodesListResult> {
-  const target = resolveGatewayTarget({}, env);
-  const client = new GatewayClient({
-    url: target.url,
-    timeout: timeoutMs,
-    credential: target.credential,
-  });
   const deadline = new AbortController();
   let timer: NodeJS.Timeout | undefined;
   const expired = new Promise<never>((_, reject) => {
@@ -94,7 +88,11 @@ export async function nodeFreshnessSections(
   if (env.FARMSLOT_MINIMAL) return [];
   let result: NodesListResult;
   try {
-    result = await listNodesWithin(env, timeoutMs);
+    const { url, credential } = resolveGatewayTarget({}, env);
+    result = await listNodesWithin(
+      new GatewayClient({ url, timeout: timeoutMs, credential }),
+      timeoutMs,
+    );
   } catch {
     // Offline, unauthenticated or misconfigured: the Gateways section already reports why.
     return [];

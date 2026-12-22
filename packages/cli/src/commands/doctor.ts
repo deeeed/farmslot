@@ -29,6 +29,7 @@ import { resolveWorkspace } from '../onboarding/workspace.js';
 import { OutputContext } from '../output.js';
 
 import {
+  cliRevisionSections,
   handledNodeParity,
   nodeParityOptions,
   writeDoctorSections,
@@ -148,6 +149,7 @@ export function registerDoctorCommand(program: Command): void {
       let report;
       try {
         report = await runDoctor(resolveWorkspace());
+        report.sections.push(...(await cliRevisionSections(cmd)));
       } catch (err) {
         if (isMachineMode(output)) {
           const envelope = errorEnvelope('doctor', err);

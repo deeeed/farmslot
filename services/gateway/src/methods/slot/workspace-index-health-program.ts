@@ -1,4 +1,7 @@
-/** Inspection time for one host. Indexes it does not reach are reported, never passed as healthy. */
+/**
+ * Inspection time for one host, spent on every slot's own index before any scratch worktree's.
+ * An unread slot index is a warning; unread scratch indexes are only counted in a note.
+ */
 export const WORKSPACE_INDEX_BUDGET_SECONDS = 8;
 
 /**
@@ -9,6 +12,8 @@ export const WORKSPACE_INDEX_HEALTH_PROGRAM = String.raw`
 import hashlib,mmap,struct,time
 object_results={}
 index_results={}
+live_indexes=set()
+index_stores={}
 index_deadline=time.monotonic()+index_budget
 class OutOfTime(Exception): pass
 
@@ -97,32 +102,48 @@ def cache_tree_oids(data):
  if offset!=len(data)-20: raise ValueError('invalid index extension boundary')
  return trees
 
-def index_health(gitdir,common):
- errors=[];warnings=[];unreached=0
+def inspect_index(index,common):
+ # Errors and warnings of one index, or None when the time limit left it unread.
+ if index in index_results: return index_results[index]
+ if time.monotonic()>=index_deadline: return None if index.exists() else ([],[])
+ errors=[];warnings=[]
+ try:
+  for oid in sorted(missing_objects(common/'objects',set(cache_tree_oids(index.read_bytes())))):
+   errors.append(str(index)+': missing cache-tree object '+oid.hex())
+ except OutOfTime: return None
+ except FileNotFoundError as error:
+  # An absent index is healthy; any other missing file is a store that changed under the read.
+  if error.filename!=str(index): warnings.append(str(index)+': '+str(error))
+ except (ValueError,IndexError,struct.error,OSError) as error:
+  warnings.append(str(index)+': '+str(error))
+ index_results[index]=(errors,warnings)
+ return index_results[index]
+
+def live_index_health(gitdir,common):
+ # Pass 1: a slot's own index. The caller runs it for every slot before scratch_index_health.
+ index=gitdir.resolve()/'index';common=common.resolve()
+ live_indexes.add(index)
+ found=inspect_index(index,common)
+ value=dict(indexErrors=list(found[0]) if found else [],indexWarnings=list(found[1]) if found else [],indexNotes=[])
+ if found is None: value['indexWarnings'].append('slot Git index not inspected: this host reached its %g s limit'%index_budget)
+ index_stores.setdefault(common,value)
+ return value
+
+def scratch_index_health():
+ # Pass 2: every other index of each store, reported once, on the first slot that uses the store.
  # Include registered scratch/prunable worktrees. Git fsck checks their indexes too.
- gitdir=gitdir.resolve();common=common.resolve()
- indexes={gitdir/'index',common/'index'}
- worktrees=common/'worktrees'
- if worktrees.exists(): indexes.update(entry/'index' for entry in worktrees.iterdir() if entry.is_dir())
- for index in sorted(indexes):
-  if index in index_results:
-   prior_errors,prior_warnings=index_results[index]
-   errors.extend(prior_errors);warnings.extend(prior_warnings);continue
-  if time.monotonic()>=index_deadline: unreached+=index.exists();continue
-  first_error,first_warning=len(errors),len(warnings)
+ for common,value in index_stores.items():
   try:
-   data=index.read_bytes()
-  except FileNotFoundError:
-   continue
+   worktrees=common/'worktrees'
+   indexes={common/'index'}
+   if worktrees.exists(): indexes.update(entry/'index' for entry in worktrees.iterdir() if entry.is_dir())
+   indexes=sorted(index for index in indexes-live_indexes if index.exists())
   except OSError as error:
-   warnings.append(str(index)+': '+str(error));continue
-  try:
-   for oid in sorted(missing_objects(common/'objects',set(cache_tree_oids(data)))):
-    errors.append(str(index)+': missing cache-tree object '+oid.hex())
-  except OutOfTime: unreached+=1;continue
-  except (ValueError,IndexError,struct.error,OSError) as error:
-   warnings.append(str(index)+': '+str(error))
-  index_results[index]=(errors[first_error:],warnings[first_warning:])
- if unreached: warnings.append('%d of %d Git index(es) not inspected: this host reached its %g s limit'%(unreached,len(indexes),index_budget))
- return dict(indexErrors=errors,indexWarnings=warnings)
+   value['indexWarnings'].append(str(common)+': '+str(error));continue
+  unread=0
+  for index in indexes:
+   found=inspect_index(index,common)
+   if found is None: unread+=1;continue
+   value['indexErrors'].extend(found[0]);value['indexWarnings'].extend(found[1])
+  if unread: value['indexNotes'].append('%d of %d scratch worktree index(es) not inspected: this host reached its %g s limit'%(unread,len(indexes),index_budget))
 `;
