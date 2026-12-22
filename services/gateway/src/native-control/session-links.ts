@@ -42,6 +42,7 @@ import {
   type SessionRef,
   withCheckedHostFields,
 } from './session-links-store.js';
+import { boundListedSessions } from './session-list-bounds.js';
 
 interface SessionLinksRuntime {
   dir: string;
@@ -255,7 +256,7 @@ export function decorateNativeResult(result: unknown): unknown {
   if ('sessions' in result && Array.isArray(result.sessions)) {
     const sessions = (result.sessions as SessionRow[]).map(withCheckedHostFields);
     for (const session of sessions) noteSessionState(session);
-    return { ...result, sessions: sessions.map(decorateNativeSession) };
+    return { ...result, sessions: boundListedSessions(sessions.map(decorateNativeSession)) };
   }
   return result;
 }

@@ -9,6 +9,7 @@ export * from './client-cache/live-plan-field.js';
 export * from './client-cache/live-plan-panel.js';
 export * from './client-cache/native-session-skills.js';
 export * from './client-cache/session-control-plane-view.js';
+export * from './client-cache/session-full-links.js';
 export * from './client-cache/session-search-view.js';
 export * from './client-cache/session-work-link-list.js';
 export * from './client-cache/work-graph-dismiss.js';

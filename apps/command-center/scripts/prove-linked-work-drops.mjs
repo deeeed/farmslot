@@ -3,7 +3,8 @@
 // has, then pushes titled ones, so the new drops land past the cap. Proves they are listed all the
 // same, newest first under the Drops filter with their titles, that the 50 stay folded away, that
 // Search still finds the chat by a parked id, and that a drop deleted from Linked work, from the
-// Drops page or by the CLI leaves the open page and stays gone after a reload.
+// Drops page or by the CLI leaves the open page and stays gone after a reload. Last, a closed chat
+// whose list row holds only its newest links still opens with all of them.
 // Run: yarn --cwd apps/command-center/ui build
 //      FARMSLOT_CDP_PORT=<port> node --import tsx apps/command-center/scripts/prove-linked-work-drops.mjs
 // WORKBENCH_PROOF_OUTPUT keeps screenshots and results.
@@ -165,6 +166,33 @@ async function prove({ call, create, page, drive }) {
     'the waiting drop moved in without a reload',
   );
   log('visible window', 'refilled in the open popover after a delete elsewhere');
+
+  // The list keeps only the newest links of older closed chats; opening one shows them all.
+  await resize(page, 1280, 860, false);
+  const ended = [];
+  for (let n = 0; n < 4; n++) {
+    const chat = (await create({ name: `Ended ${n}` })).session;
+    const at = { sessionId: chat.id, executionNodeId: 'local' };
+    await call('native.session.links.update', {
+      ...at,
+      add: {
+        prs: Array.from({ length: 20 }, (_, index) => ({ repo: 'acme/app', number: index + 1 })),
+        dropIds: Array.from({ length: 50 }, () => randomUUID()),
+      },
+    });
+    await call('native.session.close', at);
+    ended.push(at);
+  }
+  const rows = (await call('native.session.list', {})).sessions;
+  const row = (at) => rows.find((item) => item.id === at.sessionId);
+  assert.equal(row(target).workLinkTotals, undefined, 'a live chat keeps its row');
+  assert.equal(row(ended[3]).workLinks.dropIds.length, 50, 'the last closed chat keeps its links');
+  assert.equal(row(ended[0]).workLinks.dropIds.length, 1);
+  assert.deepEqual(row(ended[0]).workLinkTotals, { prs: 20, tickets: 0, runIds: 0, dropIds: 50 });
+  await open({ page }, `#native?sessionId=${ended[0].sessionId}&executionNodeId=local`);
+  await drive.reach((s) => /^50 drops/.test(s.pill), 'every link of an older closed chat');
+  await drive.shot('closed-chat-links');
+  log('closed chat', 'lists a preview, opens with every link');
   return { asked };
 }
 

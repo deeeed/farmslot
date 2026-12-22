@@ -1,0 +1,1 @@
+- Add `workLinkTotals` to `native.session.list` rows, set when an ended session's row keeps only its newest work links, and `readFullWorkLinks` to read all of them.

@@ -10,9 +10,11 @@ import {
   type NativeSessionWorkLinks,
   type NativeSessionWorkLinksInput,
   type NativeSessionWorkLinksRemoval,
+  readFullWorkLinks,
   sessionDropCountLabel,
   type SessionWorkLinkItem,
   sessionWorkLinkItems,
+  truncatedWorkLinksKey,
 } from '@farmslot/protocol';
 
 import { colors } from '../../styles/theme-tokens.js';
@@ -55,6 +57,8 @@ export class NativeLinkedWorkBar extends LitElement {
   /** The update result, kept until the next session list read carries the same links. */
   @state() private savedLinks?: { key: string; links: NativeSessionWorkLinks };
   @state() private listed?: { key: string; links: NativeSessionWorkLinks };
+  /** The preview row whose full links are being, or have been, read. */
+  private fullLinksKey?: string;
   private listQuery?: ResourceQueryController<NativeSessionListResult>;
   /** The drop list, observed from the first open so linked drops show their real labels. */
   @state() private dropsQuery?: ResourceQueryController<DropListResult>;
@@ -240,6 +244,11 @@ export class NativeLinkedWorkBar extends LitElement {
         )
       : undefined;
     const links = entry?.workLinks;
+    if (entry?.workLinkTotals) {
+      void this.loadFullLinks(entry);
+      return;
+    }
+    this.fullLinksKey = undefined;
     if (
       this.listed?.key === this.key &&
       JSON.stringify(links) === JSON.stringify(this.listed.links)
@@ -250,10 +259,31 @@ export class NativeLinkedWorkBar extends LitElement {
     this.savedLinks = undefined;
   }
 
+  /** An ended session's row can hold only its newest links; the bar shows and edits all of them. */
+  private async loadFullLinks(entry: NativeSessionListResult['sessions'][number]): Promise<void> {
+    const { key } = this;
+    const wanted = truncatedWorkLinksKey(entry);
+    if (wanted === this.fullLinksKey) return;
+    this.fullLinksKey = wanted;
+    let links = entry.workLinks;
+    try {
+      const { gateway } = await import('../../gateway-client.js');
+      links = await readFullWorkLinks(gateway, entry);
+    } catch (error) {
+      // The newest links still show; the next change of the row, or reopening, reads again.
+      if (this.fullLinksKey !== wanted) return;
+      this.error = error instanceof Error ? error.message : String(error);
+    }
+    if (key !== this.key || wanted !== this.fullLinksKey) return;
+    this.listed = links ? { key, links } : undefined;
+    this.savedLinks = undefined;
+  }
+
   protected override willUpdate(changed: PropertyValues<this>): void {
     const previous = changed.get('session');
     if (changed.has('session') && previous?.id !== this.session?.id) {
       this.savedLinks = undefined;
+      this.fullLinksKey = undefined;
       this.open = false;
       this.syncListed();
     }

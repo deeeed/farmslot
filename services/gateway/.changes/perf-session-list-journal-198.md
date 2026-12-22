@@ -1,0 +1,1 @@
+- Shrink `native.session.list`: closed and failed sessions stay listed but leave out process details, and older ones keep only their newest work links. `native.session.read` still returns everything.
