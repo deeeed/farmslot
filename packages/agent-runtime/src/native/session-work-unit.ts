@@ -1,9 +1,11 @@
 // Reads one worktree's Observable Work units for display (docs/specs/observable-work-v1.md §3.3,
 // §6, §7). Strictly read-only: nothing here creates, locks or writes anything under the work root.
 import { execFile } from 'node:child_process';
-import { lstat, readdir, realpath } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { lstat, readdir, readFile, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 
 import {
   NATIVE_SESSION_OBSERVABLE_WORK_CAPS,
@@ -20,7 +22,6 @@ import {
   ObservableWorkError,
   type ProofTarget,
   repoNameOfRemote,
-  SNAPSHOT_FILE,
   unitEvidenceStore,
   verifyWorkProof,
   WORK_ID,
@@ -33,12 +34,13 @@ import { limiter } from './cwd-git.js';
 import { NativeStderrCapture } from './stderr.js';
 
 const GIT_TIMEOUT_MS = 2_000;
-/** Newest units considered per worktree; older ones are never the current one. */
-const MAX_UNITS = 64;
-/** Evidence is hashed again this often, so a file changed later stops reading as verified. */
-const PROOF_CHECK_MS = 60_000;
+/** Units read when a worktree is first followed, newest first; later ones are read as they come. */
+const MAX_FIRST_READ = 512;
+/** Unit files read before other work of this process gets a turn. */
+const READ_BATCH = 32;
 
 const limited = limiter(4);
+const statsLimited = limiter(32);
 
 /** Raw stdout, or undefined when Git refuses: not a worktree, no commit, no origin, timed out. */
 function git(cwd: string, args: string[]): Promise<Buffer | undefined> {
@@ -66,6 +68,8 @@ export interface WorktreeIdentity {
   root: string;
   topLevel: string;
   gitDir: string;
+  /** Holds the repository's `config`; a linked worktree shares it. */
+  commonDir: string;
 }
 
 /** Which work root a directory's worktree has, or undefined outside a worktree. */
@@ -86,11 +90,49 @@ export async function worktreeIdentity(cwd: string): Promise<WorktreeIdentity | 
     ),
   );
   if (!topLevel || !gitDir) return undefined;
+  const ownDir = gitDir.toString();
+  // Only a linked worktree has this file; the main one's Git directory is the common one.
+  const link = path.join(ownDir, 'commondir');
+  const commonDir = existsSync(link)
+    ? path.resolve(ownDir, (await readFile(link, 'utf8')).trim())
+    : ownDir;
   return {
     root: worktreeWorkRoot(topLevel, gitDir, process.env),
     topLevel: topLevel.toString(),
-    gitDir: gitDir.toString(),
+    gitDir: ownDir,
+    commonDir,
   };
+}
+
+/** Where one capture lives: the blobs it names, and its manifest with the run result. */
+function evidenceDirectories(store: string, digest: string): string[] {
+  return [
+    path.join(store, 'blobs', 'sha256'),
+    path.join(store, 'bundles', digest.replace(/^sha256:/, '')),
+  ];
+}
+
+/** Identity of every evidence file; a write, replacement or removal changes it. */
+async function evidenceState(store: string, digest: string): Promise<string[]> {
+  const files = await Promise.all(
+    evidenceDirectories(store, digest).map(async (directory) => {
+      try {
+        const names = await readdir(directory);
+        return await Promise.all(
+          names.sort().map((name) =>
+            statsLimited(async () => {
+              const { ino, size, mtimeMs, ctimeMs } = await lstat(path.join(directory, name));
+              return [name, ino, size, mtimeMs, ctimeMs].join(':');
+            }),
+          ),
+        );
+      } catch {
+        // Missing or changing evidence: the check itself then says it does not hold.
+        return ['unreadable'];
+      }
+    }),
+  );
+  return files.flat();
 }
 
 /** The checkout's own repository and commit: what a proof has to match. */
@@ -142,128 +184,158 @@ function summarize(
   });
 }
 
-interface KnownUnit {
-  /** File identity of the snapshot last read: every publication is a new file. */
-  file: string;
-  watermark?: WorkWatermark;
-  /** Absent while the published bytes are unreadable, or no valid successor (§3.3). */
-  snapshot?: WorkSnapshot;
-}
-
-/** The accepted units of one worktree and the proof results already established for them. */
+/**
+ * The accepted units of one worktree. Only its newest open and its newest finished unit can be a
+ * session's current one, so only their proofs are checked.
+ */
 export class WorktreeUnits {
-  private readonly known = new Map<string, KnownUnit>();
-  private readonly proofs = new Map<string, { at: number; verifiedPass: boolean }>();
+  /** What was accepted of each unit, kept while its file is away: a rollback stays one (§3.3). */
+  private readonly watermarks = new Map<string, WorkWatermark>();
+  /** Undefined while a unit has no readable bytes, or bytes that are no valid successor. */
+  private readonly known = new Map<string, WorkSnapshot | undefined>();
+  private readonly seen = new Set<string>();
+  private readonly proofs = new Map<string, { key: string; verifiedPass: boolean }>();
   private target?: ProofTarget;
 
-  constructor(
-    readonly identity: WorktreeIdentity,
-    private readonly now: () => number = Date.now,
-  ) {}
+  constructor(readonly identity: WorktreeIdentity) {}
 
-  /** Units that can still change: open ones newest first, then unreadable ones, as repairable. */
+  /** Units that can still change: open ones newest first, then those not published or unreadable. */
   openIds(): string[] {
     const open = this.accepted().filter(({ state }) => !isTerminalWorkState(state));
-    const unreadable = [...this.known].filter(
-      ([, { snapshot, watermark }]) => !snapshot && !watermark?.terminal,
+    const awaited = [...this.known.keys()].filter(
+      (id) => !this.known.get(id) && !this.watermarks.get(id)?.terminal,
     );
-    return [...open.map(({ id }) => id), ...unreadable.map(([id]) => id)];
+    return [...open.map(({ id }) => id), ...awaited.reverse()];
   }
 
-  hasProof(): boolean {
-    return this.accepted().some(({ proof }) => proof?.format === COMMAND_CAPTURE_FORMAT);
-  }
-
-  /** Changes exactly when something a summary is made from does. */
+  /** Changes exactly when what a session can show does. */
   signature(): string {
-    const units = this.accepted().map(({ id, seq }) => `${id}:${seq}`);
-    return JSON.stringify([units, this.hasProof() ? this.target : null]);
+    return JSON.stringify(
+      this.candidates().map(({ id, seq }) => [id, seq, this.proofs.get(id)?.verifiedPass]),
+    );
   }
 
-  private accepted(): WorkSnapshot[] {
-    return [...this.known.values()]
-      .flatMap(({ snapshot }) => (snapshot ? [snapshot] : []))
-      .sort((a, b) => b.at - a.at || (a.id < b.id ? -1 : 1));
+  /** Where the evidence of the shown proofs is, for the caller to watch before `verify`. */
+  evidenceDirectories(): string[] {
+    return this.proven().flatMap(({ id, proof }) =>
+      evidenceDirectories(unitEvidenceStore(this.identity.root, id), proof.digest),
+    );
   }
 
-  /** Reads what changed on disk. `watchUnit` runs before a unit is read, so no write is missed. */
-  async refresh(watchUnit: (id: string) => void): Promise<void> {
-    const files = await this.newestFiles();
-    const current = new Set(files.map(({ id }) => id));
-    for (const id of this.known.keys()) if (!current.has(id)) this.known.delete(id);
-    for (const { id, file } of files) {
-      const known = this.known.get(id);
-      if (known?.file === file) continue;
-      if (!known?.watermark?.terminal) watchUnit(id);
-      this.known.set(id, this.read(id, file, known?.watermark));
-    }
-    this.target = this.hasProof() ? await currentTarget(this.identity) : undefined;
-  }
-
-  private async newestFiles(): Promise<{ id: string; file: string }[]> {
-    const { root } = this.identity;
+  /** Lists the root, and reads the units not seen before and the open ones. */
+  async discover(): Promise<void> {
     let names: string[];
     try {
-      names = await readdir(root);
+      names = await readdir(this.identity.root);
     } catch {
       // No unit was created here yet, or the root is unreadable: there is nothing to show.
-      return [];
+      names = [];
     }
-    const files = await Promise.all(
-      names
-        .filter((name) => WORK_ID.test(name))
-        .map(async (id) => {
-          try {
-            const stats = await lstat(path.join(root, id, SNAPSHOT_FILE));
-            return [{ id, at: stats.mtimeMs, file: `${stats.ino}:${stats.mtimeMs}:${stats.size}` }];
-          } catch {
-            // Its creation never finished, or it was removed meanwhile.
-            return [];
-          }
-        }),
-    );
-    return files
-      .flat()
-      .sort((a, b) => b.at - a.at)
-      .slice(0, MAX_UNITS);
+    const listed = new Set(names.filter((name) => WORK_ID.test(name)));
+    for (const id of this.seen) {
+      if (listed.has(id)) continue;
+      this.seen.delete(id);
+      this.known.delete(id);
+    }
+    const open = this.openIds();
+    const fresh = [...listed].filter((id) => !this.seen.has(id));
+    for (const id of fresh) this.seen.add(id);
+    await this.read([...open, ...(await this.newest(fresh))]);
+    const finished = this.accepted().filter(({ state }) => isTerminalWorkState(state));
+    for (const { id } of finished.slice(1)) this.known.delete(id);
   }
 
-  private read(id: string, file: string, watermark?: WorkWatermark): KnownUnit {
-    const kept = { file, ...(watermark ? { watermark } : {}) };
+  private async newest(ids: string[]): Promise<string[]> {
+    if (ids.length <= MAX_FIRST_READ) return ids;
+    const dated = await Promise.all(
+      ids.map((id) =>
+        statsLimited(async () => {
+          try {
+            return { id, at: (await lstat(path.join(this.identity.root, id))).mtimeMs };
+          } catch {
+            // Removed since the listing: it sorts last and reads as absent.
+            return { id, at: 0 };
+          }
+        }),
+      ),
+    );
+    return dated
+      .sort((a, b) => b.at - a.at)
+      .slice(0, MAX_FIRST_READ)
+      .map(({ id }) => id);
+  }
+
+  /** Reads these units again. A finished one is final (§2.4) and is not read twice. */
+  async read(ids: readonly string[]): Promise<void> {
+    for (const [index, id] of ids.entries()) {
+      if (index % READ_BATCH === READ_BATCH - 1) await setImmediate();
+      const known = this.known.get(id);
+      if (!this.seen.has(id) || (known && isTerminalWorkState(known.state))) continue;
+      this.known.set(id, this.accept(id));
+    }
+  }
+
+  private accept(id: string): WorkSnapshot | undefined {
     try {
       const unit = findWorkUnit(this.identity.root, id);
-      if (!unit) return kept;
-      const seen = classifyWorkSnapshot(watermark, unit.bytes);
-      return ['new', 'advanced', 'duplicate'].includes(seen.kind)
-        ? { file, watermark: seen.watermark, snapshot: seen.snapshot }
-        : kept;
+      if (!unit) return undefined;
+      const observed = classifyWorkSnapshot(this.watermarks.get(id), unit.bytes);
+      this.watermarks.set(id, observed.watermark);
+      return ['new', 'advanced', 'duplicate'].includes(observed.kind)
+        ? observed.snapshot
+        : undefined;
     } catch (error) {
       // A corrupt or unreadable unit is not shown. The session and its other units are unaffected.
-      if (error instanceof ObservableWorkError) return kept;
+      if (error instanceof ObservableWorkError) return undefined;
       throw error;
     }
   }
 
-  /**
-   * The newest open unit, else the newest finished one, among those touched since `since`: an
-   * earlier session's leftovers in the same worktree are not this session's work.
-   */
-  summary(since = 0): NativeSessionObservableWork | undefined {
-    const units = this.accepted().filter(({ at }) => at >= since);
-    const unit = units.find(({ state }) => !isTerminalWorkState(state)) ?? units[0];
-    return unit && summarize(unit, this.verify(unit));
+  /** Checks the shown proofs whose evidence or target changed since their last check. */
+  async verify(targetChanged: boolean): Promise<void> {
+    const proven = this.proven();
+    for (const id of this.proofs.keys())
+      if (!proven.some((unit) => unit.id === id)) this.proofs.delete(id);
+    if (!proven.length) return;
+    if (targetChanged || !this.target) this.target = await currentTarget(this.identity);
+    const { target } = this;
+    for (const { id, proof } of proven) {
+      const store = unitEvidenceStore(this.identity.root, id);
+      const key = JSON.stringify([target, proof.digest, await evidenceState(store, proof.digest)]);
+      if (this.proofs.get(id)?.key === key) continue;
+      const registry = new Map([[COMMAND_CAPTURE_FORMAT, commandCaptureResolver({ store })]]);
+      const verifiedPass =
+        target !== undefined && verifyWorkProof(proof, registry, target).verifiedPass;
+      this.proofs.set(id, { key, verifiedPass });
+    }
   }
 
-  private verify({ id, proof }: WorkSnapshot): boolean {
-    if (proof?.format !== COMMAND_CAPTURE_FORMAT || !this.target) return false;
-    const key = JSON.stringify([id, proof.digest, this.target]);
-    const checked = this.proofs.get(key);
-    if (checked && this.now() - checked.at < PROOF_CHECK_MS) return checked.verifiedPass;
-    const store = unitEvidenceStore(this.identity.root, id);
-    const registry = new Map([[COMMAND_CAPTURE_FORMAT, commandCaptureResolver({ store })]]);
-    const { verifiedPass } = verifyWorkProof(proof, registry, this.target);
-    if (this.proofs.size >= MAX_UNITS) this.proofs.clear();
-    this.proofs.set(key, { at: this.now(), verifiedPass });
-    return verifiedPass;
+  private accepted(): WorkSnapshot[] {
+    return [...this.known.values()]
+      .flatMap((snapshot) => (snapshot ? [snapshot] : []))
+      .sort((a, b) => b.at - a.at || (a.id < b.id ? -1 : 1));
+  }
+
+  /** The newest open unit, then the newest finished one. */
+  private candidates(): WorkSnapshot[] {
+    const units = this.accepted();
+    const open = units.find(({ state }) => !isTerminalWorkState(state));
+    const finished = units.find(({ state }) => isTerminalWorkState(state));
+    return [open, finished].flatMap((unit) => (unit ? [unit] : []));
+  }
+
+  private proven() {
+    return this.candidates().flatMap(({ id, proof }) =>
+      proof?.format === COMMAND_CAPTURE_FORMAT ? [{ id, proof }] : [],
+    );
+  }
+
+  /**
+   * The current unit, unless it was last touched before `since`: an earlier session's leftovers in
+   * the same worktree are not this session's work.
+   */
+  summary(since = 0): NativeSessionObservableWork | undefined {
+    const unit = this.candidates().find(({ at }) => at >= since);
+    return unit && summarize(unit, this.proofs.get(unit.id)?.verifiedPass === true);
   }
 }

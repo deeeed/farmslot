@@ -653,6 +653,13 @@ export class SleekSelect extends LitElement {
     this.activeIndex = resolveInitialActiveIndex(this.visibleOptions, this.value);
   }
 
+  private renderBadges({ extraBadges = [], badge, badgeTone }: SleekPickerOption) {
+    return [
+      ...extraBadges.map(({ text, tone }) => this.renderBadge(text, tone)),
+      this.renderBadge(badge, badgeTone),
+    ];
+  }
+
   private renderBadge(badge?: string, tone?: SleekPickerBadgeTone) {
     if (!badge) return nothing;
     const toneClass = tone && tone !== 'default' ? `badge--${tone}` : '';
@@ -783,7 +790,7 @@ export class SleekSelect extends LitElement {
                           : nothing}${renderOptionProgress(option.progress)}
                       </span>
                       <span class="option-meta">
-                        ${this.renderBadge(option.badge, option.badgeTone)}
+                        ${this.renderBadges(option)}
                         <span class="check" aria-hidden="true">${isSelected ? '✓' : ''}</span>
                       </span>
                     </button>

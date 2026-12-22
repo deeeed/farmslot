@@ -28,6 +28,7 @@ import {
 
 // The gateway and every `farmslot work` call share this state root, never the operator's.
 env.XDG_STATE_HOME = path.join(temporary, 'state');
+delete env.OBSERVABLE_WORK_ROOT;
 
 const STATE = `const strips=ids('observable-work').map(e=>{const r=e.shadowRoot;
     const q=n=>r.querySelector('[data-testid='+n+']');
@@ -173,7 +174,7 @@ async function prove({ call, create, page, drive }) {
   const picker = await drive.reach((s) => s.options.length >= 2, 'switcher');
   await drive.shot('switcher');
   const option = (name) => picker.options.find((entry) => entry.text.includes(name));
-  assert.match(option('Child lane').text, /4\/4 · Ship the strip · Done/);
+  assert.match(option('Child lane').text, /4\/4 · Ship the strip —.*Done idle/);
   assert.equal(option('Child lane').width, '100%');
   assert.doesNotMatch(option('Plain parent').text, /Ship the strip/);
   assert.equal(option('Plain parent').width, null);

@@ -24,13 +24,17 @@ import {
   putWorkUnit,
   replyToWorkUnit,
   resolveWorkRoot,
+  sharesWorktreeRoot,
   unitEvidenceStore,
 } from '../observable-work/index.js';
 
 import { SessionWorkObserver } from './session-work.js';
 import { displayText } from './session-work-unit.js';
 
-type Row = Pick<NativeSessionInfo, 'cwd' | 'state' | 'startedAt' | 'workerManaged'>;
+type Row = Pick<
+  NativeSessionInfo,
+  'cwd' | 'state' | 'startedAt' | 'workerManaged' | 'observableWorkElsewhere'
+>;
 
 function git(cwd: string, ...args: string[]): void {
   execFileSync(
@@ -43,8 +47,10 @@ function git(cwd: string, ...args: string[]): void {
 /** A real worktree whose state directory is this test's own. */
 function worktree(t: TestContext) {
   const base = realpathSync(mkdtempSync(path.join(tmpdir(), 'session-work-')));
-  const previous = process.env.XDG_STATE_HOME;
+  // An inherited explicit root would win over the state directory and receive these units.
+  const { XDG_STATE_HOME, OBSERVABLE_WORK_ROOT } = process.env;
   process.env.XDG_STATE_HOME = path.join(base, 'state');
+  delete process.env.OBSERVABLE_WORK_ROOT;
   const observer = new SessionWorkObserver();
   const waiting: (() => void)[] = [];
   observer.onChange(() => waiting.splice(0).forEach((resolve) => resolve()));
@@ -52,8 +58,9 @@ function worktree(t: TestContext) {
   const nextChange = () => new Promise<void>((resolve) => waiting.push(resolve));
   t.after(() => {
     observer.close();
-    if (previous === undefined) delete process.env.XDG_STATE_HOME;
-    else process.env.XDG_STATE_HOME = previous;
+    if (XDG_STATE_HOME === undefined) delete process.env.XDG_STATE_HOME;
+    else process.env.XDG_STATE_HOME = XDG_STATE_HOME;
+    if (OBSERVABLE_WORK_ROOT !== undefined) process.env.OBSERVABLE_WORK_ROOT = OBSERVABLE_WORK_ROOT;
     rmSync(base, { recursive: true, force: true });
   });
   const cwd = path.join(base, 'repo');
@@ -61,6 +68,7 @@ function worktree(t: TestContext) {
   git(cwd, 'init', '-q');
   git(cwd, 'commit', '-q', '--allow-empty', '-m', 'first');
   const { path: root } = resolveWorkRoot({ cwd });
+  assert.ok(root.startsWith(path.join(base, 'state')));
   const row: Row = { cwd, state: 'idle' };
   const read = async (extra: Partial<Row> = {}) =>
     (await observer.list([{ ...row, ...extra }], 'me'))[0]?.observableWork;
@@ -214,7 +222,96 @@ test('changed evidence bytes are never verified', async (t) => {
   assert.equal((await read())?.verifiedPass, false);
 });
 
-test('a corrupt, conflicting or reopened unit disappears and its neighbours stay', async (t) => {
+test('Verified ends when the evidence or the repository changes, without a new commit', async (t) => {
+  const { cwd, root, read, nextChange } = worktree(t);
+  git(cwd, 'remote', 'add', 'origin', 'https://github.com/acme/app.git');
+  const prove = async () => {
+    const unit = start(root);
+    const argv = [process.execPath, '-e', 'console.log("ok")'];
+    await proveWorkUnit(unit.id, unit.seq, { argv, cwd, recorder: 'test' }, { root });
+    return unitEvidenceStore(root, unit.id);
+  };
+  const store = await prove();
+  assert.equal((await read())?.verifiedPass, true);
+  let changed = nextChange();
+  git(cwd, 'remote', 'set-url', 'origin', 'https://github.com/acme/other.git');
+  await changed;
+  assert.equal((await read())?.verifiedPass, false);
+  changed = nextChange();
+  git(cwd, 'remote', 'set-url', 'origin', 'https://github.com/acme/app.git');
+  await changed;
+  assert.equal((await read())?.verifiedPass, true);
+
+  changed = nextChange();
+  const blobs = path.join(store, 'blobs', 'sha256');
+  for (const name of readdirSync(blobs)) writeFileSync(path.join(blobs, name), 'no');
+  await changed;
+  assert.equal((await read())?.verifiedPass, false);
+});
+
+/** The bytes of a unit's revisions, written elsewhere: what a slow or misbehaving writer has. */
+function revisions(base: string, last: string) {
+  const root = path.join(base, 'elsewhere');
+  const { id, seq } = start(root);
+  const file = path.join(root, id, 'work.json');
+  const older = readFileSync(file);
+  putWorkUnit(id, seq, { title: 'Second', state: last }, { root });
+  return { id, older, newer: readFileSync(file) };
+}
+
+test('a first snapshot that comes long after its directory is still noticed', async (t) => {
+  const { base, root, read, nextChange } = worktree(t);
+  const { id, older } = revisions(base, 'running');
+  start(root, { state: 'done', title: 'Before' });
+  assert.equal((await read())?.title, 'Before');
+  const changed = nextChange();
+  mkdirSync(path.join(root, id));
+  // Past the settle time: the directory was seen empty.
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  writeFileSync(path.join(root, id, 'work.json'), older);
+  await changed;
+  assert.equal((await read())?.id, id);
+});
+
+test('a unit that went away does not come back older or reopened', async (t) => {
+  for (const last of ['running', 'done']) {
+    const { base, root, read, nextChange } = worktree(t);
+    const { id, older, newer } = revisions(base, last);
+    const directory = path.join(root, id);
+    const publish = async (bytes: Uint8Array) => {
+      mkdirSync(directory, { recursive: true });
+      writeFileSync(path.join(directory, 'work.json'), bytes);
+    };
+    await publish(newer);
+    assert.equal((await read())?.title, 'Second', last);
+    let changed = nextChange();
+    rmSync(directory, { recursive: true });
+    await changed;
+    assert.equal(await read(), undefined, last);
+    await publish(older);
+    // A second unit's notice shows that the restored one was read as well.
+    changed = nextChange();
+    const marker = start(root, { state: 'done', title: 'Marker' });
+    await changed;
+    assert.equal((await read())?.id, marker.id, last);
+  }
+});
+
+test('a chat with its own Observable Work root shows no unit of its worktree', async (t) => {
+  const { root, observer, row } = worktree(t);
+  start(root);
+  const other: Row = { ...row, observableWorkElsewhere: true };
+  assert.deepEqual(await observer.list([other], 'me'), [other]);
+  const env = { HOME: '/home/a' };
+  assert.equal(sharesWorktreeRoot(env, env), true);
+  assert.equal(sharesWorktreeRoot({ ...env, OBSERVABLE_WORK_ROOT: '/units' }, env), false);
+  assert.equal(sharesWorktreeRoot({ ...env, XDG_STATE_HOME: '/state' }, env), false);
+  assert.equal(sharesWorktreeRoot({ HOME: '/home/b' }, env), false);
+  // Another spelling of the same directory is the same collection.
+  assert.equal(sharesWorktreeRoot({ ...env, XDG_STATE_HOME: '/home/a/.local/state' }, env), true);
+});
+
+test('a corrupt or conflicting unit disappears and its neighbours stay', async (t) => {
   const { root, observer, row, read, nextChange } = worktree(t);
   const unit = start(root, { title: 'Good' });
   const bad = start(root, { title: 'Bad' });

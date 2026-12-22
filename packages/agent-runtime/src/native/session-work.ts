@@ -5,7 +5,7 @@ import path from 'node:path';
 
 import type { NativeSessionInfo, NativeSessionObservableWork } from '@farmslot/protocol';
 
-import { SNAPSHOT_FILE } from '../observable-work/index.js';
+import { SNAPSHOT_FILE, WORK_ID } from '../observable-work/index.js';
 
 import { worktreeIdentity, WorktreeUnits } from './session-work-unit.js';
 
@@ -18,22 +18,32 @@ const MAX_WORKTREES = 256;
 const MAX_UNIT_WATCHES = 16;
 
 const ROOT = 'root';
+const TARGET = 'target';
 const COMMITS = 'commits';
+const CONFIG = 'config';
 
-type WorkRow = Pick<NativeSessionInfo, 'cwd' | 'state' | 'startedAt' | 'workerManaged'>;
+type WorkRow = Pick<
+  NativeSessionInfo,
+  'cwd' | 'state' | 'startedAt' | 'workerManaged' | 'observableWorkElsewhere'
+>;
 
 /** A run worker already reports its own checklist, and an ended session has no current work. */
-const isLive = ({ cwd, state, workerManaged }: WorkRow) =>
-  !workerManaged && state !== 'closed' && state !== 'failed' && path.isAbsolute(cwd);
+const isLive = ({ cwd, state, workerManaged, observableWorkElsewhere }: WorkRow) =>
+  !workerManaged &&
+  !observableWorkElsewhere &&
+  state !== 'closed' &&
+  state !== 'failed' &&
+  path.isAbsolute(cwd);
 
 /** One directory's units, their watches, and the owners whose lists show it. */
 class WatchedWorktree {
   readonly scopes = new Set<string>();
   units?: WorktreeUnits;
   private readonly watchers = new Map<string, { target: string; watcher: FSWatcher }>();
+  /** What to read next: `ROOT`, `TARGET`, or the unit ids whose files changed. */
+  private due = new Set<string>([ROOT, TARGET]);
   private timer?: NodeJS.Timeout;
   private pending?: Promise<void>;
-  private again = false;
   private checkedAt = -Infinity;
   private closed = false;
 
@@ -45,22 +55,21 @@ class WatchedWorktree {
   /** Waits only for the first read; later ones answer at once and refresh behind. */
   async current(): Promise<WorktreeUnits | undefined> {
     if (this.checkedAt === -Infinity) await this.refresh();
-    else if (Date.now() - this.checkedAt > TTL_MS) void this.refresh();
+    else if (Date.now() - this.checkedAt > TTL_MS) {
+      this.due.add(ROOT).add(TARGET);
+      void this.refresh();
+    }
     return this.units;
   }
 
   close(): void {
     this.closed = true;
     clearTimeout(this.timer);
-    for (const key of [...this.watchers.keys()]) this.unwatch(key);
+    this.keepWatches(() => false);
   }
 
   private refresh(): Promise<void> {
-    if (this.pending) {
-      this.again = true;
-      return this.pending;
-    }
-    this.pending = this.read()
+    this.pending ??= this.read()
       .catch((error: unknown) => {
         // The chat's row must not depend on its units. The next event or list reads them again.
         console.warn(`[session-work] units not read: ${String(error)}`);
@@ -68,14 +77,14 @@ class WatchedWorktree {
       .finally(() => {
         this.checkedAt = Date.now();
         this.pending = undefined;
-        if (!this.again) return;
-        this.again = false;
-        this.schedule();
+        if (this.due.size) this.schedule();
       });
     return this.pending;
   }
 
   private async read(): Promise<void> {
+    const { due } = this;
+    this.due = new Set();
     const first = this.checkedAt === -Infinity;
     const before = this.units?.signature();
     if (!this.units) {
@@ -84,19 +93,40 @@ class WatchedWorktree {
       this.units = new WorktreeUnits(identity);
     }
     const { units } = this;
-    const { root, gitDir } = units.identity;
-    this.watchRoot(root);
-    await units.refresh((id) => this.watchUnit(root, id));
-    if (this.closed) return;
-    // A finished unit is final (§2.4): only open ones are worth a watch.
-    const open = new Set(units.openIds().slice(0, MAX_UNIT_WATCHES));
-    for (const key of [...this.watchers.keys()])
-      if (key !== ROOT && key !== COMMITS && !open.has(key)) this.unwatch(key);
-    for (const id of open) this.watchUnit(root, id);
-    // A new commit moves the target a proof has to match.
-    if (units.hasProof()) this.watch(COMMITS, path.join(gitDir, 'logs'), 'HEAD');
-    else this.unwatch(COMMITS);
-    if (!first && units.signature() !== before) this.changed();
+    this.watchRoot(units.identity.root);
+    if (due.has(ROOT)) await units.discover();
+    await units.read([...due].filter((key) => WORK_ID.test(key)));
+    await this.watchUnits(units);
+    await units.verify(this.watchProofs(units) || due.has(TARGET));
+    if (this.closed) this.keepWatches(() => false);
+    else if (!first && units.signature() !== before) this.changed();
+  }
+
+  /**
+   * Watches the units that can still change, then reads those just watched: a unit's directory
+   * exists before its first snapshot, whose arrival the root's watch does not report.
+   */
+  private async watchUnits(units: WorktreeUnits): Promise<void> {
+    const { root } = units.identity;
+    const wanted = () => units.openIds().slice(0, MAX_UNIT_WATCHES);
+    await units.read(wanted().filter((id) => this.watch(id, path.join(root, id), SNAPSHOT_FILE)));
+    const open = new Set(wanted());
+    this.keepWatches((key) => !WORK_ID.test(key) || open.has(key));
+  }
+
+  /** Watches what a shown proof has to match. True when a watch on its target is new. */
+  private watchProofs(units: WorktreeUnits): boolean {
+    const { gitDir, commonDir } = units.identity;
+    const evidence = units.evidenceDirectories();
+    this.keepWatches((key) =>
+      key === COMMITS || key === CONFIG
+        ? evidence.length > 0
+        : !path.isAbsolute(key) || evidence.includes(key),
+    );
+    if (!evidence.length) return false;
+    for (const directory of evidence) this.watch(directory, directory);
+    const commits = this.watch(COMMITS, path.join(gitDir, 'logs'), 'HEAD');
+    return this.watch(CONFIG, commonDir, 'config') || commits;
   }
 
   /** The root appears with the first unit; until then its closest existing parent is watched. */
@@ -114,25 +144,26 @@ class WatchedWorktree {
     }
   }
 
-  private watchUnit(root: string, id: string): void {
-    this.watch(id, path.join(root, id), SNAPSHOT_FILE);
-  }
-
-  /** Watches one directory, for one entry's name when given. An equal watch is kept. */
-  private watch(key: string, target: string, name?: string): void {
-    if (this.closed || this.watchers.get(key)?.target === target) return;
+  /**
+   * Watches one directory, for one entry's name when given. True when the watch is new; an equal
+   * one is kept.
+   */
+  private watch(key: string, target: string, name?: string): boolean {
+    if (this.closed || this.watchers.get(key)?.target === target) return false;
     this.unwatch(key);
-    if (key !== ROOT && key !== COMMITS && this.watchers.size >= MAX_UNIT_WATCHES + 2) return;
+    const subject = key === COMMITS || key === CONFIG ? TARGET : key;
     try {
       const watcher = watch(target, { persistent: false }, (_event, file) => {
-        if (!name || !file || file === name) this.schedule();
+        if (!name || !file || file === name) this.schedule(subject);
       });
       watcher.on('error', () => this.unwatch(key));
       this.watchers.set(key, { target, watcher });
+      return true;
     } catch (error) {
       if (!(error instanceof Error)) throw error;
       // The directory is gone or cannot be watched: the next list past the TTL reads it instead.
       this.unwatch(key);
+      return false;
     }
   }
 
@@ -141,7 +172,12 @@ class WatchedWorktree {
     this.watchers.delete(key);
   }
 
-  private schedule(): void {
+  private keepWatches(keep: (key: string) => boolean): void {
+    for (const key of [...this.watchers.keys()]) if (!keep(key)) this.unwatch(key);
+  }
+
+  private schedule(key?: string): void {
+    if (key) this.due.add(key);
     if (this.closed || this.timer) return;
     this.timer = setTimeout(() => {
       this.timer = undefined;

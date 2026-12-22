@@ -50,19 +50,21 @@ export function nativeSessionFilterPills(
   ];
 }
 
-/** The option's unit: a text line, a bar, and a badge for an open question or a verified pass. */
+/** The option's unit: a text line, a bar, and the badges of the header strip. */
 function observableWorkOption({ observableWork, state }: NativeSessionInfo) {
   if (!observableWork || !isLiveNativeSessionState(state)) return undefined;
   const { counts, label, stateLabel, needsDecision, verified, progress } =
     nativeSessionObservableWorkView(observableWork);
   return {
-    line: `${[counts, label, stateLabel].filter(Boolean).join(' · ')} — `,
+    line: `${[counts, label].filter(Boolean).join(' · ')} — `,
     percent: progress?.percent,
-    badge: needsDecision
-      ? { text: 'Needs decision', tone: 'warn' }
-      : verified
-        ? { text: 'Verified', tone: 'ok' }
-        : undefined,
+    badges: [
+      needsDecision ? 'warn:Needs decision' : '',
+      verified ? 'ok:Verified' : '',
+      `default:${stateLabel}`,
+    ]
+      .filter(Boolean)
+      .join('|'),
   };
 }
 
@@ -85,8 +87,9 @@ function renderSessionOption(item: NativeSessionInfo, selected: boolean) {
     data-keywords=${alias ?? ''}
     data-subtitle=${`${work?.line ?? ''}${item.cwd} · ${item.executionNodeId} · ${profileLabel}`}
     data-progress=${work?.percent ?? nothing}
-    data-badge=${work?.badge?.text ?? item.state}
-    data-badge-tone=${work?.badge?.tone ?? badgeTone}
+    data-extra-badges=${work?.badges ?? nothing}
+    data-badge=${item.state}
+    data-badge-tone=${badgeTone}
     .selected=${selected}
   >
     ${`${alias ? `${alias} · ` : ''}${item.runner} · ${item.model ?? 'default'} · ${folder} · ${item.executionNodeId} · ${profileLabel} · ${item.id.slice(0, 8)} · ${item.state}`}

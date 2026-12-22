@@ -68,11 +68,21 @@ export function worktreeWorkRoot(
   env: NodeJS.ProcessEnv,
 ): string {
   const key = createHash('sha256').update(topLevel).update('\0').update(gitDir).digest('hex');
+  return path.join(stateDirectory(env), 'observable-work', 'v1', key);
+}
+
+function stateDirectory(env: NodeJS.ProcessEnv): string {
   const home = env.HOME && path.isAbsolute(env.HOME) ? env.HOME : homedir();
   // XDG: a relative value is invalid and ignored.
-  const state =
-    env.XDG_STATE_HOME && path.isAbsolute(env.XDG_STATE_HOME)
-      ? env.XDG_STATE_HOME
-      : path.join(home, '.local', 'state');
-  return path.join(state, 'observable-work', 'v1', key);
+  return env.XDG_STATE_HOME && path.isAbsolute(env.XDG_STATE_HOME)
+    ? env.XDG_STATE_HOME
+    : path.join(home, '.local', 'state');
+}
+
+/** Whether a process with `env` reports to the worktree root that `reader` resolves. */
+export function sharesWorktreeRoot(
+  env: NodeJS.ProcessEnv,
+  reader: NodeJS.ProcessEnv = process.env,
+): boolean {
+  return env.OBSERVABLE_WORK_ROOT === undefined && stateDirectory(env) === stateDirectory(reader);
 }

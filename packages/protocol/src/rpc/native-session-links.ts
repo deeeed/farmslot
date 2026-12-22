@@ -257,6 +257,8 @@ export interface NativeSessionLinkProjection {
   observableWork?: NativeSessionObservableWork;
   /** The session was launched with the Observable Work rule; a resume keeps it. */
   observableWorkGuidance?: true;
+  /** Launched with its own Observable Work root or state directory, so no unit is shown for it. */
+  observableWorkElsewhere?: true;
   /** First prompt captured at send time, capped at 512 characters. */
   openingPromptSnippet?: string;
 }

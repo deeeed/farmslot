@@ -17,8 +17,10 @@ import { NativeNodeSessions } from './native-session.js';
 
 test('the node tells the gateway when a live chat moves its unit, and lists the new progress', async (t) => {
   const base = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'node-session-work-')));
-  const previous = process.env.XDG_STATE_HOME;
+  // An inherited explicit root would win over the state directory and receive these units.
+  const { XDG_STATE_HOME, OBSERVABLE_WORK_ROOT } = process.env;
   process.env.XDG_STATE_HOME = path.join(base, 'state');
+  delete process.env.OBSERVABLE_WORK_ROOT;
   const cwd = path.join(base, 'repo');
   mkdirSync(cwd);
   execFileSync('git', ['init', '-q'], { cwd });
@@ -52,8 +54,9 @@ test('the node tells the gateway when a live chat moves its unit, and lists the 
   const service = new NativeNodeSessions('node-a', 'owner', path.join(base, 'native'));
   t.after(() => {
     service.dispose();
-    if (previous === undefined) delete process.env.XDG_STATE_HOME;
-    else process.env.XDG_STATE_HOME = previous;
+    if (XDG_STATE_HOME === undefined) delete process.env.XDG_STATE_HOME;
+    else process.env.XDG_STATE_HOME = XDG_STATE_HOME;
+    if (OBSERVABLE_WORK_ROOT !== undefined) process.env.OBSERVABLE_WORK_ROOT = OBSERVABLE_WORK_ROOT;
     rmSync(base, { recursive: true, force: true });
   });
 
@@ -79,6 +82,7 @@ test('the node tells the gateway when a live chat moves its unit, and lists the 
 
   assert.equal(await listed(), undefined);
   const { path: root } = resolveWorkRoot({ cwd });
+  assert.ok(root.startsWith(path.join(base, 'state')));
   let moved = changed();
   const unit = createWorkUnit(
     {

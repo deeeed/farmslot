@@ -6,6 +6,8 @@ export interface SleekPickerOption {
   subtitle?: string;
   badge?: string;
   badgeTone?: SleekPickerBadgeTone;
+  /** Shown before `badge`. */
+  extraBadges?: { text: string; tone?: SleekPickerBadgeTone }[];
   /** Percent done, drawn as a thin bar under the text. */
   progress?: number;
   group?: string;
@@ -51,6 +53,14 @@ function parseBadgeTone(raw: string | null | undefined): SleekPickerBadgeTone | 
     : undefined;
 }
 
+/** `tone:text` entries separated by `|`. */
+function parseExtraBadges(raw: string) {
+  return raw.split('|').map((entry) => {
+    const [tone, ...text] = entry.split(':');
+    return { text: text.join(':'), tone: parseBadgeTone(tone) };
+  });
+}
+
 /** Reads one light-DOM `<option>` strictly as data. */
 export function sleekPickerOptionFromElement(element: HTMLOptionElement): SleekPickerOption {
   const { dataset } = element;
@@ -61,6 +71,7 @@ export function sleekPickerOptionFromElement(element: HTMLOptionElement): SleekP
     subtitle: dataset.subtitle || undefined,
     badge: dataset.badge || undefined,
     badgeTone: parseBadgeTone(dataset.badgeTone),
+    ...(dataset.extraBadges ? { extraBadges: parseExtraBadges(dataset.extraBadges) } : {}),
     ...(Number.isNaN(progress) ? {} : { progress: Math.min(100, Math.max(0, progress)) }),
     group: dataset.group || undefined,
     filterKey: dataset.filter || undefined,

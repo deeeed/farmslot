@@ -76,6 +76,11 @@ test('a session gets the rule only when asked, and a resume keeps it', async () 
     assert.equal(dropped.ruled, false);
     assert.equal(dropped.session.observableWorkGuidance, undefined);
 
+    assert.equal(dropped.session.observableWorkElsewhere, undefined);
+    await manager.close('owner', lane.session.id);
+    const elsewhere = await create({ env: { XDG_STATE_HOME: '/own/state' } });
+    assert.equal(elsewhere.session.observableWorkElsewhere, true);
+
     await assert.rejects(create({ observableWork: 'yes' }), { code: 'INVALID_PARAMS' });
   } finally {
     for (const live of manager.list('owner')) await manager.close('owner', live.id);

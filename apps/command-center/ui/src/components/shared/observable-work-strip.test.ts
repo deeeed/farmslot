@@ -135,10 +135,13 @@ test('the switcher option names the unit, draws its share and flags what needs t
         busy: false,
       }),
     );
-  assert.match(option(work), /3\/7 · Write tests · Running — \/dev\/app/);
+  assert.match(option(work), /3\/7 · Write tests — \/dev\/app/);
   assert.match(option(work), /data-progress=43/);
-  assert.match(option({ ...work, state: 'blocked', ask: { text: 'Keep?' } }), /Needs decision/);
-  assert.match(option({ ...work, verifiedPass: true }), /data-badge=Verified/);
+  assert.match(option(work), /data-extra-badges=default:Running/);
+  // A proof can stay valid while a new question is open: both show, next to the chat's own state.
+  const both = option({ ...work, state: 'blocked', ask: { text: 'Keep?' }, verifiedPass: true });
+  assert.match(both, /data-extra-badges=warn:Needs decision\|ok:Verified\|default:Blocked/);
+  assert.match(both, /data-badge=running/);
   assert.doesNotMatch(option(work), /Verified/);
   for (const plain of [option(undefined), option(work, 'closed')])
     assert.doesNotMatch(plain, /3\/7|data-progress=\d/);
