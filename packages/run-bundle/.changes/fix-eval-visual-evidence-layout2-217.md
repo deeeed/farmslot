@@ -1,0 +1,1 @@
+- Include `engineState.evalExperiment.blind.firstOutput.artifactBundle` in `runBundleRefs()` so housekeeping and bundle lookup retain frozen eval worker media after judge captures.

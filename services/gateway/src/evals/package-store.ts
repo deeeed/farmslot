@@ -28,6 +28,7 @@ import {
 
 import { writeAtomicText } from '../core/atomic-json.js';
 import { resolveHarnessProfile } from '../runners/registry.js';
+import { getRun, persistRunNow, updateRun } from '../runs/store.js';
 
 import { pinJudgeSharedWorkerEvidence, verifyFrozenEvidence } from './judge-shared-evidence.js';
 import {
@@ -37,8 +38,10 @@ import {
   MAX_RESULT_PACKAGE_ARTIFACT_SCAN_FILES,
   readFrozenFirstOutputBundleRef,
   REFERENCE_PACKAGE_FILENAME,
+  resolveResultPackageArtifactsByPath,
   RESULT_PACKAGE_DIR,
   scanResultPackageArtifacts,
+  type ScanResultPackageArtifactsOptions,
   visualEvidenceFromArtifacts,
   writeFrozenFirstOutputBundleRef,
 } from './package-artifacts.js';
@@ -497,10 +500,35 @@ async function readTemplateProvenance(taskDir: string): Promise<TemplateProvenan
   return parsed;
 }
 
+function computeCaptureMissingData(
+  currentMissingData: string[],
+  input: {
+    diffAvailable: boolean;
+    hasValidationEvidence: boolean;
+    hasVisualEvidence: boolean;
+    hasTemplateProvenance: boolean;
+  },
+): string[] {
+  const missingData = removeMissingData(currentMissingData, [
+    'candidate-run-pending',
+    ...(input.diffAvailable ? ['eval-diff-pending', 'eval-diff-missing'] : []),
+    ...(input.hasValidationEvidence ? ['validation-evidence-missing'] : []),
+    ...(input.hasVisualEvidence ? ['visual-evidence-missing'] : []),
+  ]);
+  if (!input.diffAvailable && !missingData.includes('eval-diff-missing'))
+    missingData.push('eval-diff-missing');
+  if (!input.hasValidationEvidence && !missingData.includes('validation-evidence-missing'))
+    missingData.push('validation-evidence-missing');
+  if (!input.hasTemplateProvenance && !missingData.includes('template-provenance-missing'))
+    missingData.push('template-provenance-missing');
+  return [...new Set(missingData)];
+}
+
 async function captureEvalPackage(
   run: Run,
   currentPackage: ResultPackageManifest,
   metrics = metricsForRun(run),
+  artifactOptions?: ScanResultPackageArtifactsOptions,
 ): Promise<ResultPackageManifest> {
   const link = run.engineState?.evalExperiment;
   if (!link || !run.taskFile) throw new Error('Eval package task is missing');
@@ -508,20 +536,14 @@ async function captureEvalPackage(
   const diff =
     link.blind?.firstOutput?.diff ?? (await readTaskDiffProvenance(taskDir, 'eval-diff-missing'));
   const templateProvenance = await readTemplateProvenance(taskDir);
-  const validationEvidence = await scanResultPackageArtifacts(taskDir, run);
+  const validationEvidence = await scanResultPackageArtifacts(taskDir, run, false, artifactOptions);
   const visualEvidence = visualEvidenceFromArtifacts(validationEvidence, run);
-  const missingData = removeMissingData(currentPackage.missingData, [
-    'candidate-run-pending',
-    ...(diff.available ? ['eval-diff-pending', 'eval-diff-missing'] : []),
-    ...(validationEvidence.length > 0 ? ['validation-evidence-missing'] : []),
-    ...(visualEvidence.length > 0 ? ['visual-evidence-missing'] : []),
-  ]);
-  if (!diff.available && !missingData.includes('eval-diff-missing'))
-    missingData.push('eval-diff-missing');
-  if (validationEvidence.length === 0 && !missingData.includes('validation-evidence-missing'))
-    missingData.push('validation-evidence-missing');
-  if (!templateProvenance && !missingData.includes('template-provenance-missing'))
-    missingData.push('template-provenance-missing');
+  const missingData = computeCaptureMissingData(currentPackage.missingData, {
+    diffAvailable: diff.available,
+    hasValidationEvidence: validationEvidence.length > 0,
+    hasVisualEvidence: visualEvidence.length > 0,
+    hasTemplateProvenance: Boolean(templateProvenance),
+  });
 
   const portableProvenance = templateProvenance
     ? portableTemplateProvenance(templateProvenance)
@@ -641,11 +663,34 @@ export async function freezeEvalFirstOutputPackage(
     )
   )
     throw new Error('The worker package was not frozen before judging started');
-  const snapshot = await captureEvalPackage(run, current, metrics);
+  // Worker freezing explicitly captures the worker output snapshot rather than a later final bundle.
+  const workerBundleRef = run.output?.artifactBundle ?? run.artifactBundle;
+  const snapshot = await captureEvalPackage(run, current, metrics, {
+    bundleRef: workerBundleRef ?? null,
+  });
   const first = link.blind.firstOutput;
-  const bundleRef = run.output?.artifactBundle ?? run.artifactBundle;
-  if (bundleRef) {
-    await writeFrozenFirstOutputBundleRef(link.packagePath, bundleRef);
+  if (workerBundleRef) {
+    await writeFrozenFirstOutputBundleRef(link.packagePath, workerBundleRef);
+    first.artifactBundle = workerBundleRef;
+    const stored = getRun(run.id);
+    const storedLink = stored?.engineState?.evalExperiment;
+    if (stored && storedLink?.blind?.firstOutput) {
+      await persistRunNow(
+        updateRun(run.id, {
+          engineState: {
+            ...stored.engineState,
+            evalExperiment: {
+              ...storedLink,
+              blind: {
+                ...storedLink.blind,
+                firstOutput: { ...storedLink.blind.firstOutput, artifactBundle: workerBundleRef },
+              },
+            },
+          },
+        }),
+        'eval first-output bundle pinned',
+      );
+    }
   }
   return writeResultPackageManifest(firstOutputPackagePath(run), {
     ...snapshot,
@@ -669,20 +714,21 @@ async function finalizeFrozenFirstOutputSnapshot(
   frozen: ResultPackageManifest,
 ): Promise<ResultPackageManifest> {
   const taskDir = path.dirname(run.taskFile!);
-  const frozenBundleRef = await readFrozenFirstOutputBundleRef(packagePath);
-  const currentBundleRef = run.output?.artifactBundle ?? run.artifactBundle;
-  const workerBundleRef = frozenBundleRef ?? currentBundleRef;
-  const artifacts = await scanResultPackageArtifacts(taskDir, run, false, {
-    bundleRef: workerBundleRef ?? null,
-  });
-  const verified = verifyFrozenEvidence(frozen, artifacts);
-  const reviewArtifacts =
-    currentBundleRef &&
-    (!workerBundleRef || currentBundleRef.bundleDigest !== workerBundleRef.bundleDigest)
-      ? await scanResultPackageArtifacts(taskDir, run, false, {
-          bundleRef: currentBundleRef,
-        })
-      : artifacts;
+  const workerBundleRef =
+    run.engineState?.evalExperiment?.blind?.firstOutput?.artifactBundle ??
+    (await readFrozenFirstOutputBundleRef(packagePath)) ??
+    run.output?.artifactBundle ??
+    run.artifactBundle;
+  const currentBundleRef = run.artifactBundle ?? run.output?.artifactBundle;
+  // Verify frozen worker paths directly against disk + frozen bundle so judge artifacts
+  // can never displace frozen evidence past the 2,000-file directory scan cap.
+  const frozenActual = await resolveResultPackageArtifactsByPath(
+    taskDir,
+    run,
+    frozen.validationEvidence.map(({ path: file }) => file),
+    { bundleRef: workerBundleRef ?? null },
+  );
+  const verified = verifyFrozenEvidence(frozen, frozenActual);
   const review = run.steps.find(({ name }) => name === 'review')?.outputs;
   const invalidSkipped =
     frozen.comparisonEligibility?.status === 'invalid' &&
@@ -702,21 +748,24 @@ async function finalizeFrozenFirstOutputSnapshot(
     review?.verdict !== 'issues'
   )
     throw new Error('The eval first-output judge has no completed verdict');
-  const paths = new Set(
-    Array.isArray(review.attempts)
-      ? review.attempts.flatMap((attempt: unknown) =>
-          isRecord(attempt) && Array.isArray(attempt.artifactPaths)
-            ? attempt.artifactPaths.filter(
-                (file: unknown): file is string => typeof file === 'string',
-              )
-            : [],
-        )
-      : [],
-  );
+  const reviewPaths = Array.isArray(review.attempts)
+    ? review.attempts.flatMap((attempt: unknown) =>
+        isRecord(attempt) && Array.isArray(attempt.artifactPaths)
+          ? attempt.artifactPaths.filter(
+              (file: unknown): file is string => typeof file === 'string',
+            )
+          : [],
+      )
+    : [];
+  const reviewEvidence = reviewPaths.length
+    ? await resolveResultPackageArtifactsByPath(taskDir, run, reviewPaths, {
+        bundleRef: currentBundleRef ?? null,
+      })
+    : [];
   return {
     ...frozen,
     ...verified,
-    reviewEvidence: reviewArtifacts.filter(({ path: file }) => paths.has(file)),
+    reviewEvidence,
   };
 }
 

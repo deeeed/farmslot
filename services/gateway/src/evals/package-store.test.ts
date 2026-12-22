@@ -1268,6 +1268,179 @@ test('eval candidate packages archive retained recipe media into validationEvide
     finalized.reviewEvidence.map((entry) => entry.path),
     [judgePath],
   );
+
+  // Finding 1 regression: the frozen worker bundle stays referenced on the run, survives
+  // housekeeping after the run settles, and remains readable through normal artifact serving
+  // even though both run.artifactBundle and run.output.artifactBundle now point to judgeBundle.
+  const { runBundleHousekeepingPaths, runBundleRefs } = await import('@farmslot/run-bundle');
+  const { resolveRetainedRunArtifact } = await import('../methods/filesystem.js');
+  assert.equal(
+    runBundleRefs(run).some(({ ref }) => ref.bundleDigest === workerBundle.ref.bundleDigest),
+    true,
+  );
+  await writeFile(path.join(runsDirectory(), `${run.id}.json`), JSON.stringify(run));
+  t.after(() => rm(path.join(runsDirectory(), `${run.id}.json`), { force: true }));
+  const housekeeping = await runBundleHousekeepingPaths(store);
+  assert.equal(
+    housekeeping.some((entry) => entry.path.includes(workerBundle.ref.bundleDigest)),
+    false,
+  );
+  const served = await resolveRetainedRunArtifact(run, videoRel, new URLSearchParams());
+  assert.equal(served.ref.bundleDigest, workerBundle.ref.bundleDigest);
+  assert.equal(await readFile(served.entry.path, 'utf8'), 'fake-mp4-proof-video-bytes');
+});
+
+test('judge artifacts cannot displace frozen worker media past the 2000-file scan cap during finalization', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'eval-cap-displacement-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const run = await firstOutputFixture(root, makeRun(root));
+  run.id = path.basename(root);
+
+  const taskDir = path.dirname(run.taskFile!);
+  // Fill disk artifacts to MAX - 1 (including report.md from firstOutputFixture), then retain 1
+  // video that sorts last ('z-video.mp4'), hitting the exact 2,000-file cap at freeze time.
+  const fillerCount = MAX_RESULT_PACKAGE_ARTIFACT_SCAN_FILES - 2;
+  await Promise.all(
+    Array.from({ length: fillerCount }, (_, index) =>
+      writeFile(
+        path.join(taskDir, 'artifacts', `m-${String(index).padStart(4, '0')}.txt`),
+        `${index}\n`,
+      ),
+    ),
+  );
+  const videoRel = 'artifacts/z-video.mp4';
+  // Only retain the video payload in the bundle (the 1,999 text files stay on disk),
+  // avoiding 2,000 per-file fsyncs while exercising the exact 2,000-file scan cap.
+  const videoBytes = 'capped-video-bytes';
+  await writeFile(path.join(taskDir, videoRel), videoBytes);
+  const videoArtifact = {
+    path: videoRel,
+    purpose: 'video',
+    sizeBytes: Buffer.byteLength(videoBytes),
+    sha256: createHash('sha256').update(videoBytes).digest('hex'),
+  };
+  const manifestDigest = createHash('sha256')
+    .update(JSON.stringify([videoArtifact]))
+    .digest('hex');
+  const { materializeRunBundle, openRunBundleStore } = await import('@farmslot/run-bundle');
+  const { runBundleHome, runBundleStore } = await import('../run-completion/retained-artifacts.js');
+  const { runsDirectory } = await import('../runs/store.js');
+  await openRunBundleStore({ runsDir: runsDirectory(), home: runBundleHome(), create: true });
+  const store = await runBundleStore();
+  const captured = await materializeRunBundle({
+    store,
+    farmslotRoot: root,
+    run,
+    taskDir,
+    artifacts: [videoArtifact],
+    manifestDigest,
+    captureKey: 'eval-cap-worker-freeze',
+    commit: async () => {},
+  });
+  run.artifactBundle = captured.ref;
+  run.output = {
+    workerFinished: true,
+    capturedAt: new Date().toISOString(),
+    artifactManifest: [videoArtifact],
+    manifestDigest,
+    artifactBundle: captured.ref,
+  };
+  await rm(path.join(taskDir, videoRel));
+
+  const frozen = await freezeEvalFirstOutputPackage(run, {});
+  assert.equal(
+    frozen.validationEvidence.some((entry) => entry.path === videoRel),
+    true,
+  );
+  assert.equal(
+    frozen.visualEvidence.some((entry) => entry.artifact.path === videoRel),
+    true,
+  );
+
+  // Judge writes files sorting alphabetically before existing worker files, pushing total disk
+  // count past MAX_RESULT_PACKAGE_ARTIFACT_SCAN_FILES. Finalization must still verify z-video.mp4.
+  await writeFile(path.join(taskDir, 'artifacts', 'a-judge-note.txt'), 'judge extra\n');
+  const judgePath = 'artifacts/eval-first-output/review-loop-1/review-result.json';
+  await mkdir(path.join(taskDir, 'artifacts/eval-first-output/review-loop-1'), { recursive: true });
+  await writeFile(path.join(taskDir, judgePath), JSON.stringify({ verdict: 'pass', issues: [] }));
+  run.steps = [
+    {
+      name: 'review',
+      status: 'done',
+      outputs: { verdict: 'pass', retryCount: 0, attempts: [{ artifactPaths: [judgePath] }] },
+    },
+  ];
+
+  const finalized = await finalizeEvalResultPackageForRun(run);
+  assert.ok(finalized);
+  assert.deepEqual(finalized.validationEvidence, frozen.validationEvidence);
+  assert.deepEqual(finalized.visualEvidence, frozen.visualEvidence);
+  assert.deepEqual(
+    finalized.reviewEvidence.map((entry) => entry.path),
+    [judgePath],
+  );
+});
+
+test('scanResultPackageArtifacts defaults to canonical run.artifactBundle over older run.output.artifactBundle', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'eval-canonical-bundle-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const run = await firstOutputFixture(root, makeRun(root));
+  run.id = path.basename(root);
+
+  const taskDir = path.dirname(run.taskFile!);
+  const { materializeRunBundle, openRunBundleStore } = await import('@farmslot/run-bundle');
+  const { runBundleHome, runBundleStore } = await import('../run-completion/retained-artifacts.js');
+  const { runsDirectory } = await import('../runs/store.js');
+  await openRunBundleStore({ runsDir: runsDirectory(), home: runBundleHome(), create: true });
+  const store = await runBundleStore();
+
+  const earlierArtifacts = await scanResultPackageArtifacts(taskDir, run);
+  const earlierDigest = createHash('sha256').update(JSON.stringify(earlierArtifacts)).digest('hex');
+  const earlierBundle = await materializeRunBundle({
+    store,
+    farmslotRoot: root,
+    run,
+    taskDir,
+    artifacts: earlierArtifacts,
+    manifestDigest: earlierDigest,
+    captureKey: 'eval-earlier-output-bundle',
+    commit: async () => {},
+  });
+
+  const finalVideoRel = 'artifacts/recipe-runs/final/videos/recipe-run.mp4';
+  await mkdir(path.join(taskDir, 'artifacts/recipe-runs/final/videos'), { recursive: true });
+  await writeFile(path.join(taskDir, finalVideoRel), 'final-retained-video-bytes');
+  const finalArtifacts = await scanResultPackageArtifacts(taskDir, {
+    id: run.id,
+    familyId: run.familyId,
+  });
+  const finalDigest = createHash('sha256').update(JSON.stringify(finalArtifacts)).digest('hex');
+  const finalBundle = await materializeRunBundle({
+    store,
+    farmslotRoot: root,
+    run,
+    taskDir,
+    artifacts: finalArtifacts,
+    manifestDigest: finalDigest,
+    captureKey: 'eval-final-retained-bundle',
+    commit: async () => {},
+  });
+  await rm(path.join(taskDir, finalVideoRel));
+
+  run.output = {
+    workerFinished: true,
+    capturedAt: new Date().toISOString(),
+    artifactManifest: earlierArtifacts,
+    manifestDigest: earlierDigest,
+    artifactBundle: earlierBundle.ref,
+  };
+  run.artifactBundle = finalBundle.ref;
+
+  const scanned = await scanResultPackageArtifacts(taskDir, run);
+  assert.equal(
+    scanned.some((entry) => entry.path === finalVideoRel && Boolean(entry.sha256)),
+    true,
+  );
 });
 
 test('retained bundle artifact scanning skips missing payloads and rejects tampered bytes', async (t) => {

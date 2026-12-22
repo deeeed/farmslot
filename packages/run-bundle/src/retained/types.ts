@@ -369,6 +369,9 @@ export function runBundleRefs(run: Run): RunBundleReference[] {
   const refs: RunBundleReference[] = [];
   if (run.artifactBundle) refs.push({ ref: run.artifactBundle });
   if (run.output?.artifactBundle) refs.push({ ref: run.output.artifactBundle });
+  if (run.engineState?.evalExperiment?.blind?.firstOutput?.artifactBundle) {
+    refs.push({ ref: run.engineState.evalExperiment.blind.firstOutput.artifactBundle });
+  }
   if (run.taskDebrief) refs.push({ ref: run.taskDebrief.bundle });
   for (const ref of Object.values(run.priorTaskDebriefBundles ?? {})) refs.push({ ref });
 

@@ -11,12 +11,20 @@ import {
   type Run,
   type RunArtifactBundleRef,
 } from '@farmslot/protocol';
-import type { ResolvedRunBundleEntry } from '@farmslot/run-bundle';
+import {
+  type ResolvedRunBundleEntry,
+  resolveRunBundleEntry,
+  type RetainedRunBundleSnapshot,
+} from '@farmslot/run-bundle';
 
 import { writeAtomicText } from '../core/atomic-json.js';
 import { sha256File as streamSha256File } from '../core/file-hash.js';
 import { inferArtifactPurpose } from '../core/index.js';
-import { readRetainedBundleFor } from '../run-completion/retained-artifacts.js';
+import {
+  readRetainedBundleFor,
+  retainedRunBundleRef,
+  runBundleStoreFor,
+} from '../run-completion/retained-artifacts.js';
 
 export const EXPERIMENT_MANIFEST_FILENAME = 'experiment-manifest.json';
 export const RESULT_PACKAGE_DIR = 'packages';
@@ -80,6 +88,45 @@ export async function readFrozenFirstOutputBundleRef(
     throw new Error(`Invalid frozen first-output bundle reference: ${filePath}`);
   }
   return parsed;
+}
+
+function isSafeArtifactRelativePath(artifactPath: string): boolean {
+  if (!artifactPath.startsWith('artifacts/') || artifactPath.includes('\\')) return false;
+  return artifactPath
+    .split('/')
+    .every((segment) => segment.length > 0 && segment !== '.' && segment !== '..');
+}
+
+async function resolveVerifiedRetainedArtifact(
+  bundle: RetainedRunBundleSnapshot,
+  run: Pick<Run, 'id' | 'familyId'>,
+  relativePath: string,
+): Promise<FamilyObservabilityArtifact | null> {
+  let resolved: ResolvedRunBundleEntry;
+  try {
+    resolved = await bundle.resolveEntry(relativePath);
+  } catch (error) {
+    // Pruned, capacity-deferred, or absent bundle payloads are skipped rather than
+    // advertised with broken hashes; verifyFrozenEvidence still catches missing frozen files.
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null;
+    if (error instanceof Error && error.message.startsWith('Artifact was not retained:')) {
+      return null;
+    }
+    throw error;
+  }
+  const actualSha = await streamSha256File(resolved.path);
+  if (actualSha !== resolved.sha256) {
+    throw new Error(`Retained artifact bytes changed: ${relativePath}`);
+  }
+  return {
+    runId: run.id,
+    familyId: run.familyId,
+    path: relativePath,
+    purpose: inferArtifactPurpose(relativePath.slice('artifacts/'.length)),
+    source: 'task-artifact',
+    sizeBytes: resolved.bytes,
+    sha256: resolved.sha256,
+  };
 }
 
 async function scanDiskArtifacts(
@@ -156,28 +203,8 @@ async function mergeRetainedBundleArtifacts(
       if (strict) throw new Error('Proof artifact inventory exceeds its bounded manifest');
       break;
     }
-    let resolved: ResolvedRunBundleEntry;
-    try {
-      resolved = await bundle.resolveEntry(relativePath);
-    } catch (error) {
-      // Pruned, capacity-deferred, or absent bundle payloads are skipped rather than
-      // advertised with broken hashes; verifyFrozenEvidence still catches missing frozen files.
-      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') continue;
-      throw error;
-    }
-    const actualSha = await streamSha256File(resolved.path);
-    if (actualSha !== resolved.sha256) {
-      throw new Error(`Retained artifact bytes changed: ${relativePath}`);
-    }
-    byPath.set(relativePath, {
-      runId: run.id,
-      familyId: run.familyId,
-      path: relativePath,
-      purpose: inferArtifactPurpose(relativePath.slice('artifacts/'.length)),
-      source: 'task-artifact',
-      sizeBytes: resolved.bytes,
-      sha256: resolved.sha256,
-    });
+    const artifact = await resolveVerifiedRetainedArtifact(bundle, run, relativePath);
+    if (artifact) byPath.set(relativePath, artifact);
   }
 }
 
@@ -188,14 +215,115 @@ export async function scanResultPackageArtifacts(
   options?: ScanResultPackageArtifactsOptions,
 ): Promise<FamilyObservabilityArtifact[]> {
   const byPath = await scanDiskArtifacts(taskDir, run, strict);
+  // Canonical current bundle order matches retainedRunBundleRef(): final retention
+  // updates run.artifactBundle while preserving the earlier run.output.artifactBundle.
   const ref =
     options?.bundleRef === undefined
-      ? (run.output?.artifactBundle ?? run.artifactBundle)
+      ? (run.artifactBundle ?? run.output?.artifactBundle)
       : options.bundleRef;
   if (ref) {
     await mergeRetainedBundleArtifacts(byPath, run, ref, strict);
   }
   return [...byPath.values()].sort((a, b) => a.path.localeCompare(b.path));
+}
+
+/**
+ * Resolve specific artifact paths directly (disk first so local mutations are detected,
+ * then the specified retained bundle when staging media was released) without being
+ * displaced by the 2,000-file directory scan cap.
+ */
+export async function resolveResultPackageArtifactsByPath(
+  taskDir: string,
+  run: ResultPackageArtifactRun,
+  artifactPaths: readonly string[],
+  options?: ScanResultPackageArtifactsOptions,
+): Promise<FamilyObservabilityArtifact[]> {
+  const uniquePaths = [...new Set(artifactPaths)].sort((a, b) => a.localeCompare(b));
+  const ref =
+    options?.bundleRef === undefined
+      ? (run.artifactBundle ?? run.output?.artifactBundle)
+      : options.bundleRef;
+  let bundle: RetainedRunBundleSnapshot | undefined;
+  const resolved: FamilyObservabilityArtifact[] = [];
+
+  for (const relativePath of uniquePaths) {
+    if (!isSafeArtifactRelativePath(relativePath) || GATEWAY_OWNED_ARTIFACTS.has(relativePath)) {
+      continue;
+    }
+    const full = path.join(taskDir, relativePath);
+    let diskStat: Awaited<ReturnType<typeof stat>> | null = null;
+    try {
+      diskStat = await stat(full);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error;
+    }
+    if (diskStat?.isFile()) {
+      resolved.push({
+        runId: run.id,
+        familyId: run.familyId,
+        path: relativePath,
+        purpose: inferArtifactPurpose(relativePath.slice('artifacts/'.length)),
+        source: 'task-artifact',
+        sizeBytes: diskStat.size,
+        sha256: await streamSha256File(full),
+      });
+      continue;
+    }
+    if (!ref) continue;
+    if (bundle === undefined) {
+      bundle = await readRetainedBundleFor(ref, run.id);
+    }
+    const retained = await resolveVerifiedRetainedArtifact(bundle, run, relativePath);
+    if (retained) resolved.push(retained);
+  }
+  return resolved;
+}
+
+/**
+ * Serve a retained run artifact from `ref`, falling back to the frozen blind-eval
+ * first-output bundle when a subsequent judge capture replaced the current run bundle
+ * without carrying the worker's media forward.
+ */
+export async function resolveRetainedRunEntryWithEvalFallback(input: {
+  run: Run;
+  ref: RunArtifactBundleRef;
+  artifactPath: string;
+  requested: string;
+  allowEvalFallback: boolean;
+  metadataOnly: boolean;
+}): Promise<{ entry: ResolvedRunBundleEntry; ref: RunArtifactBundleRef; artifactPath: string }> {
+  try {
+    const entry = await resolveRunBundleEntry({
+      store: await runBundleStoreFor(input.ref),
+      ref: input.ref,
+      runId: input.run.id,
+      path: input.artifactPath,
+      metadataOnly: input.metadataOnly,
+    });
+    return { entry, ref: input.ref, artifactPath: input.artifactPath };
+  } catch (error) {
+    const frozenRef = input.allowEvalFallback
+      ? input.run.engineState?.evalExperiment?.blind?.firstOutput?.artifactBundle
+      : undefined;
+    if (
+      !frozenRef ||
+      frozenRef.bundleDigest === input.ref.bundleDigest ||
+      !(error instanceof Error) ||
+      !error.message.startsWith('Artifact was not retained:')
+    ) {
+      throw error;
+    }
+    const resolvedRef = retainedRunBundleRef(input.run, undefined, frozenRef.bundleDigest);
+    const entry = await resolveRunBundleEntry({
+      store: await runBundleStoreFor(resolvedRef),
+      ref: resolvedRef,
+      runId: input.run.id,
+      path: input.requested,
+      metadataOnly: input.metadataOnly,
+    });
+    return { entry, ref: resolvedRef, artifactPath: input.requested };
+  }
 }
 
 function artifactStem(artifactPath: string): string {

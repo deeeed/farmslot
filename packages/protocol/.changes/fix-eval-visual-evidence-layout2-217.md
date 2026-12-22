@@ -1,0 +1,1 @@
+- Add optional `artifactBundle` to `EvalBlindTrial['firstOutput']` so frozen eval worker bundles stay linked on the run across subsequent judge captures.
