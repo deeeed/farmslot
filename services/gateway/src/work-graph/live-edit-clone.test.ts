@@ -448,16 +448,21 @@ test('a clone keeps a step whose spec file is gone and reports it as not ready',
   const graphId = await chainPlan();
   const specPath = path.join(testDir, 'specs', 'gone.md');
   await writeFile(specPath, '## Acceptance Criteria\n\n- Present\n');
-  await backlog.updateBacklogItem({
-    itemId: nodeOf(graphId, 'a')!.backlogItemId!,
-    specPath,
+  for (const nodeId of ['a', 'b']) {
+    await backlog.updateBacklogItem({ itemId: nodeOf(graphId, nodeId)!.backlogItemId!, specPath });
+  }
+  backlog.mutateBacklogItemForTests(nodeOf(graphId, 'b')!.backlogItemId!, (item) => {
+    item.status = 'candidate';
   });
   await archiveWorkGraph({ graphId }, operator);
   await rm(specPath);
   const cloned = await cloneWorkGraph({ graphId }, operator);
   assert.deepEqual(
     cloned.notices.map((notice) => [notice.nodeId, notice.kind]),
-    [['a', 'not-ready']],
+    [
+      ['a', 'not-ready'],
+      ['b', 'not-ready'],
+    ],
   );
   const copied = cloned.graph.nodes.find((node) => node.id === 'a')!.backlogItemId!;
   assert.equal(backlog.getBacklogItemSnapshot(copied)?.status, 'candidate');

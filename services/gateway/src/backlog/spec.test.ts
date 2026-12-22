@@ -49,6 +49,8 @@ test('qualified Acceptance Criteria headings are extracted and stripped like the
     '## Phased Deliverables & Acceptance criteria  ',
     '## Backend Acceptance Criteria',
     '## Phase A Acceptance Criteria',
+    '## Cache Write Acceptance Criteria',
+    '## Add-on Acceptance Criteria',
   ]) {
     const markdown = SPEC.replace('## Acceptance Criteria', heading);
     assert.deepEqual(
@@ -127,6 +129,9 @@ test('operator notes count only when the spec has no acceptance section', () => 
   assert.deepEqual(extractBacklogAcceptanceCriteria(spec + notes), ['From spec']);
   assert.equal(stripBacklogAcceptanceCriteriaSection(spec + notes), notes);
   assert.deepEqual(extractBacklogAcceptanceCriteria(`# Spec\n\n${notes}`), ['From notes']);
+  // A spec's own heading that merely starts with the same words is not the boundary.
+  const own = '## Backlog source mapping\nText\n## Acceptance Criteria\n- Exact';
+  assert.deepEqual(extractBacklogAcceptanceCriteria(spec + own), ['Exact']);
 });
 
 test('headings inside fenced code neither open nor close an acceptance section', () => {

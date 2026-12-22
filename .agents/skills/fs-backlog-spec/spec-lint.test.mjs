@@ -80,6 +80,12 @@ test('AC parsing agrees with the gateway on qualified, repeated, prose and fence
     ['## Old Acceptance Criteria\n- A\n## Acceptance Criteria\n- B', ['B']],
     ['## Acceptance Criteria\n- A\n## Acceptance Criteria\n- B', ['A']],
     ['## Notes on the Acceptance Criteria\n- A', []],
+    ['## Cache Write Acceptance Criteria\n- A', ['A']],
+    ['## Add-on Acceptance Criteria\n- A', ['A']],
+    [
+      '## API Acceptance Criteria\n- A\n## Backlog source mapping\n## Acceptance Criteria\n- B',
+      ['B'],
+    ],
     ['## Phase A Acceptance Criteria\n- A', ['A']],
     ['## API Acceptance Criteria\n- A\n## Backlog notes\n## Acceptance Criteria\n- B', ['A']],
     ['```md\n```js\n## Backend Acceptance Criteria\n- A\n```', []],

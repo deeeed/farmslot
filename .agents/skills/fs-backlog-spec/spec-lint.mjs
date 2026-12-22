@@ -12,7 +12,7 @@ const EXACT_AC_HEADING = /^##\s+Acceptance Criteria\s*$/i;
 const AC_HEADING = /^##\s+(?:\S.*\s)?Acceptance Criteria\s*$/i;
 // `## Notes on the Acceptance Criteria` talks about criteria; it does not list them.
 const AC_PROSE_HEADING =
-  /^##\s+(?:how|what|when|where|which|why)\b|\b(?:about|an|for|from|no|not|of|on|our|the|these|this|to|with|without|write|writing)\s+Acceptance Criteria\s*$/i;
+  /^##\s+(?:how|what|why)\b|\s(?:about|an|for|from|no|not|of|on|our|the|these|this|to|with|without)\s+Acceptance Criteria\s*$/i;
 
 /**
  * Parse the acceptance-criteria sections with the SAME rules as the gateway's
@@ -36,7 +36,11 @@ export function parseAcceptanceCriteria(markdown) {
       fence = marker[1];
     } else if (/^#{1,2}\s+\S/.test(line) || /^Backlog (?:notes|source):/i.test(line)) {
       open = null;
-      if (sections.length > 0 && /^(?:##\s+)?Backlog (?:notes|source)\b/i.test(line)) break;
+      if (
+        sections.length > 0 &&
+        /^(?:## Backlog notes\s*$|## Backlog source: |Backlog (?:notes|source):)/i.test(line)
+      )
+        break;
       if (AC_HEADING.test(line) && !AC_PROSE_HEADING.test(line)) {
         open = { headingLine: i + 1, exact: EXACT_AC_HEADING.test(line), criteria: [] };
         sections.push(open);

@@ -68,12 +68,7 @@ import { loadProjectVars } from '../core/config.js';
 import { isolatedTestPath } from '../core/isolated-test-path.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import type { InternalDispatchQueueAddParams } from '../core/queue-types.js';
-import {
-  farmslotRoot,
-  loadFleetStatus,
-  loadPoolConfigs,
-  loadProjectConfig,
-} from '../fleet/state.js';
+import { loadFleetStatus, loadPoolConfigs, loadProjectConfig } from '../fleet/state.js';
 import {
   assertTicketRefMatchesProjectRepo,
   JIRA_KEY_RE,
@@ -109,6 +104,13 @@ import {
   tryDispatchNext,
 } from './dispatch-queue.js';
 import { extractBacklogAcceptanceCriteria, stripBacklogAcceptanceCriteriaSection } from './spec.js';
+import {
+  assertBacklogSpecReady,
+  assertUpdateKeepsSpecReady,
+  normalizeOptionalSpecPath,
+  readBacklogSpecMarkdown,
+  resolveSpecPath,
+} from './spec-file.js';
 
 export { extractBacklogAcceptanceCriteria } from './spec.js';
 
@@ -227,9 +229,6 @@ function resolveBacklogFile(): string {
 
 function BACKLOG_FILE(): string {
   return resolveBacklogFile();
-}
-function BACKLOG_SPEC_ROOT(): string {
-  return currentFarmPaths('gateway').state.backlogSpecs;
 }
 
 export function initBacklogStore(broadcast: BroadcastFn): void {
@@ -471,67 +470,6 @@ function assertExecutionHintsCompatible(item: BacklogItem): void {
     if (runner && model && !runnerSupportsModel(runner, model)) {
       throw new Error(`model ${model} is not compatible with runner ${runner}`);
     }
-  }
-}
-
-function normalizeOptionalSpecPath(value: unknown): string | undefined {
-  const specPath = normalizeOptionalString(value);
-  if (!specPath) return undefined;
-  if (specPath.includes('\0')) throw new Error('specPath cannot contain null bytes');
-  return specPath;
-}
-
-function resolveSpecPath(specPath: string): string {
-  const resolved = path.resolve(farmslotRoot(), specPath);
-  const root = path.resolve(BACKLOG_SPEC_ROOT());
-  if (resolved !== root && !resolved.startsWith(`${root}${path.sep}`)) {
-    throw new Error('specPath must stay within the configured backlog spec directory');
-  }
-  return resolved;
-}
-
-async function readBacklogSpecMarkdown(item: BacklogItem): Promise<string | null> {
-  if (!item.specPath) return null;
-  return readFile(resolveSpecPath(item.specPath), 'utf-8');
-}
-
-async function assertBacklogSpecReady(item: BacklogItem): Promise<void> {
-  if (!item.specPath) return;
-  // Markdown specs are allowed on any sourceKind (manual, jira, github).
-  // Tracker identity (Jira key / GH issue) stays on sourceRef; the markdown
-  // file is additive AC/context and is injected into initialContext for all
-  // kinds. Structured ticketData remains manual-only so jira/github still
-  // fetch live ticket payloads at run time.
-  const markdown = await readBacklogSpecMarkdown(item);
-  const acceptanceCriteria = extractBacklogAcceptanceCriteria(markdown ?? '');
-  if (acceptanceCriteria.length === 0) {
-    throw new Error(
-      `Markdown-backed backlog specs require a non-empty ## Acceptance Criteria section: ${item.specPath}`,
-    );
-  }
-}
-
-/** What a work graph writes when it places an item in a lane, on any candidate. */
-const PLACEMENT_UPDATE_KEYS = new Set(['itemId', 'priority', 'allowedSlots']);
-
-/**
- * Runs before the update touches the live item: the check reads a file, and a
- * persist already in flight would write a half-applied update to disk.
- * Finished items keep accepting edits after their spec file is gone.
- */
-async function assertUpdateKeepsSpecReady(
-  item: BacklogItem,
-  params: BacklogUpdateParams,
-): Promise<void> {
-  const specPath =
-    params.specPath === undefined ? item.specPath : normalizeOptionalSpecPath(params.specPath);
-  const placementOnly = Object.keys(params).every((key) => PLACEMENT_UPDATE_KEYS.has(key));
-  if (
-    item.status === 'ready' ||
-    (item.status === 'candidate' && !placementOnly) ||
-    specPath !== item.specPath
-  ) {
-    await assertBacklogSpecReady({ ...item, specPath });
   }
 }
 

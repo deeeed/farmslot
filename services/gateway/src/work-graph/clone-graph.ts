@@ -11,6 +11,7 @@ import {
   type WorkNode,
 } from '@farmslot/protocol';
 
+import { assertBacklogSpecReady } from '../backlog/spec-file.js';
 import {
   attachBacklogItemToWorkNode,
   createBacklogItem,
@@ -134,13 +135,12 @@ async function cloneBacklogItem(
     notice('unpinned', errorText(error));
   }
   context.createdBacklogIds.push(created.id);
-  if (source.status !== 'candidate') {
-    try {
-      created = (await markBacklogItemReady({ itemId: created.id }, context.originator)).item;
-    } catch (error) {
-      // The source spec may be gone; the step stays a candidate the operator can finish.
-      notice('not-ready', errorText(error));
-    }
+  try {
+    if (source.status === 'candidate') await assertBacklogSpecReady(created);
+    else created = (await markBacklogItemReady({ itemId: created.id }, context.originator)).item;
+  } catch (error) {
+    // The source spec may be gone; the step stays a candidate the operator can finish.
+    notice('not-ready', errorText(error));
   }
   return { item: created, unpinned };
 }

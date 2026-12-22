@@ -3,7 +3,7 @@ const EXACT_AC_HEADING = /^##\s+Acceptance Criteria\s*$/i;
 const AC_HEADING = /^##\s+(?:\S.*\s)?Acceptance Criteria\s*$/i;
 // `## Notes on the Acceptance Criteria` talks about criteria; it does not list them.
 const AC_PROSE_HEADING =
-  /^##\s+(?:how|what|when|where|which|why)\b|\b(?:about|an|for|from|no|not|of|on|our|the|these|this|to|with|without|write|writing)\s+Acceptance Criteria\s*$/i;
+  /^##\s+(?:how|what|why)\b|\s(?:about|an|for|from|no|not|of|on|our|the|these|this|to|with|without)\s+Acceptance Criteria\s*$/i;
 
 /**
  * The first exact section when there is one: roadmap items keep older drafts
@@ -30,7 +30,11 @@ function acceptanceCriteriaSections(lines: string[]): { start: number; end: numb
     if (!/^#{1,2}\s+\S/.test(line) && !/^Backlog (?:notes|source):/i.test(line)) continue;
     if (open) open.end = i;
     open = null;
-    if (sections.length > 0 && /^(?:##\s+)?Backlog (?:notes|source)\b/i.test(line)) break;
+    if (
+      sections.length > 0 &&
+      /^(?:## Backlog notes\s*$|## Backlog source: |Backlog (?:notes|source):)/i.test(line)
+    )
+      break;
     if (AC_HEADING.test(line) && !AC_PROSE_HEADING.test(line)) {
       open = { start: i, end: lines.length };
       sections.push(open);
