@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { mock, test, type TestContext } from 'node:test';
 
@@ -49,9 +49,6 @@ const { withRunSessionUsageContext } = await import('../runtime/run-session-usag
 const { getRun, updateRun } = await import('../runs/store.js');
 const { requestPostFreezeDebrief, resumePostFreezeDebriefs, runPostFreezeDebrief } =
   await import('./post-freeze-debrief.js');
-const { runGrade } = await import('../methods/run/grade.js');
-const { runGradeExternalRecord } = await import('../methods/run/traces.js');
-const { externalGradesFile } = await import('./external-grades.js');
 const { frozenTrial } = await import('./post-freeze-debrief.test-support.js');
 
 const experimentOf = (runId: string) => getRun(runId)!.engineState!.evalExperiment!;
@@ -127,7 +124,7 @@ test('each unmet condition holds the debrief, then it records once and changes n
   await held(/no frozen first output/u);
   updateRun(run.id, { engineState });
   await assert.rejects(finalizeEvalResultPackageForRun(getRun(run.id)!), /no completed verdict/u);
-  await held(/not graded/u);
+  await held(/not final/u);
   updateRun(run.id, {
     steps: getRun(run.id)!.steps.map((step) =>
       step.name === 'review' ? { ...step, outputs: { verdict: 'pass', retryCount: 0 } } : step,
@@ -283,59 +280,31 @@ test('a read failure before the call does not use up the attempt', async (t) => 
   assert.equal((await interviews()).length, 1);
 });
 
-for (const by of ['person', 'external grader'])
-  test(`a trial without a judge is debriefed once a ${by} grades it`, async (t) => {
-    const { run, interviews } = await endedTrial(t, undefined, {
-      skipped: true,
-      reason: 'disabled-for-project',
-      retryCount: 0,
-    });
-    let answered!: () => void;
-    const asked = new Promise<void>((resolve) => (answered = resolve));
-    let calls = 0;
-    answer = async () => {
-      calls += 1;
-      answered();
-      return ANSWER;
-    };
-    const grades = externalGradesFile(run.id);
-    await mkdir(path.dirname(grades), { recursive: true });
-    const stamp = { gradedAt: 'now', recordedAt: 'now' };
-    const offScale = {
-      source: 'wave',
-      grader: 'lead',
-      scale: ['match'],
-      verdict: 'other',
-      ...stamp,
-    };
-    for (const partial of [
-      '',
-      '{"verdict":"match"}\n',
-      `${JSON.stringify(offScale)}\n`,
-      '{"verdict":"mat',
-    ]) {
-      await writeFile(grades, partial);
-      await requestPostFreezeDebrief(run.id);
-      assert.equal(calls, 0);
-    }
-    if (by === 'person')
-      runGrade(
-        {
-          runId: run.id,
-          grade: { recipe_semantic: 'good', reasoning: 'ok', graded_by: 'lead', graded_at: 'now' },
-        },
-        () => {},
-      );
-    else
-      await runGradeExternalRecord(
-        { runId: run.id, source: 'wave', grader: 'lead', scale: ['match'], verdict: 'match' },
-        { id: 'test' },
-      );
-    await asked;
-    await requestPostFreezeDebrief('unknown-run');
-    assert.equal(calls, 1);
-    assert.equal((await interviews()).length, 1);
+test('a review:false trial is debriefed from its final package, which the debrief cannot change', async (t) => {
+  // Graded outside the gateway: no verdict or grade exists here first, and none is waited for.
+  const { run, interviews } = await frozenTrial(t, {
+    postFreezeDebrief: true,
+    review: { skipped: true, reason: 'disabled-for-project', retryCount: 0 },
   });
+  let calls = 0;
+  answer = async () => {
+    calls += 1;
+    return ANSWER;
+  };
+  updateRun(run.id, { status: 'done', completedAt: new Date().toISOString() });
+  assert.deepEqual(await runPostFreezeDebrief(run.id), {
+    status: 'skipped',
+    reason: 'its package is not final',
+  });
+  assert.equal(calls, 0);
+  await finalizeEvalResultPackageForRun(getRun(run.id)!);
+  const { packagePath } = experimentOf(run.id);
+  const before = [structuredClone(getRun(run.id)), await readFile(packagePath, 'utf8')];
+  assert.equal(getRun(run.id)!.humanGrade, undefined);
+  assert.equal((await runPostFreezeDebrief(run.id)).status, 'recorded');
+  assert.deepEqual([getRun(run.id), await readFile(packagePath, 'utf8')], before);
+  assert.equal((await interviews()).length, 1);
+});
 
 test('worker learnings removed after the freeze are left out', async (t) => {
   const { run } = await endedTrial(t);

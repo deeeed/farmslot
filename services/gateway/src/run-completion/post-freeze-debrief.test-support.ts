@@ -12,7 +12,6 @@ import { deleteTestRunIfPresent } from '../run-engine/test-fixtures.js';
 import { createRun, getRun, updateRun } from '../runs/store.js';
 import { runSessionArchiveDir } from '../runs/store/paths.js';
 
-import { externalGradesFile } from './external-grades.js';
 import { runEpisodeDir } from './run-episode.js';
 
 const TRANSCRIPT = [
@@ -62,12 +61,7 @@ export async function frozenTrial(
   const interviewDir = path.join(runEpisodeDir(), 'interviews', created.id);
   t.after(async () => {
     deleteTestRunIfPresent(created.id);
-    for (const target of [
-      root,
-      interviewDir,
-      runSessionArchiveDir(created.id),
-      externalGradesFile(created.id),
-    ])
+    for (const target of [root, interviewDir, runSessionArchiveDir(created.id)])
       await rm(target, { recursive: true, force: true });
   });
   const bytes = TRANSCRIPT.map((record) => JSON.stringify(record)).join('\n');

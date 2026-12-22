@@ -19,10 +19,10 @@ function requestSpoolArchival(): void {
 }
 
 /**
- * Asks for an opted-in trial's debrief, at run end and when a grade is recorded; the debrief
- * itself checks that both have happened. Runs behind: it never delays or fails the caller.
+ * Asks for an opted-in trial's debrief. Both captures follow the slot release and the final
+ * package. Runs behind: it never delays or fails the transition.
  */
-export function requestTrialDebrief(run: Run): void {
+function requestDebrief(run: Run): void {
   if (!run.engineState?.evalExperiment?.postFreezeDebrief) return;
   void import('../run-completion/post-freeze-debrief.js').then(({ requestPostFreezeDebrief }) =>
     requestPostFreezeDebrief(run.id),
@@ -54,7 +54,7 @@ export function episodeCaptureEffect(deferred?: string): RunTransitionEffect {
         requestSpoolArchival();
         return captured ? 'ok' : 'skipped';
       } finally {
-        requestTrialDebrief(run);
+        requestDebrief(run);
       }
     },
   };
@@ -81,6 +81,6 @@ export async function captureEpisodeAfterRelease(
     console.warn(`[run-episode] ${runId}: capture after release failed: ${detail}`);
     return { name: 'episode-capture', status: 'failed', detail };
   } finally {
-    requestTrialDebrief(run);
+    requestDebrief(run);
   }
 }

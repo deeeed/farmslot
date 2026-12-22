@@ -1,5 +1,5 @@
 // Opt-in debrief of an eval trial (`eval.trial.start` `postFreezeDebrief`). It starts only once the
-// trial is frozen, graded and off its slot, reads retained records, and writes one run interview:
+// trial is frozen, its package final and its slot released, reads retained records, and writes one run interview:
 // the run, its package and its slot are never touched.
 import { AsyncResource } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
@@ -27,7 +27,6 @@ import { readArchivedTranscript, readBoundedFile } from '../runners/debrief-cont
 import { archiveRefsOf } from '../runners/session-archive.js';
 import { getAllRuns, getRun } from '../runs/store.js';
 
-import { hasExternalGrade } from './external-grades.js';
 import { runEpisodeDir } from './run-episode.js';
 import { buildTranscriptDigest, clipBlock, type TranscriptDigest } from './transcript-digest.js';
 
@@ -89,14 +88,12 @@ async function debriefSubject(
   if (!isTerminalRunStatus(run.status)) return skipped(`the run is still ${run.status}`);
   const first = experiment.blind?.firstOutput;
   if (!first) return skipped('the trial has no frozen first output');
-  // A package becomes final with the judge's verdict, or without one for a blocked worker, an
-  // invalid output or a trial that disabled judging. The last is graded by a person or another tool.
+  // A judged trial's package becomes final only with the judge's verdict. With `review:false` the
+  // final package itself is the trigger, on purpose: such trials are graded outside the gateway,
+  // which never sees a verdict first. The debrief reads the package and writes only an interview,
+  // so it cannot change the package or a grade recorded later.
   const candidate = await readResultPackageManifest(experiment.packagePath);
-  if (candidate.status !== 'final') return skipped('the trial is not graded');
-  const review = run.steps.find(({ name }) => name === 'review')?.outputs;
-  const unjudged = review?.reason === 'disabled-for-project';
-  if (unjudged && !run.humanGrade && !(await hasExternalGrade(run.id)))
-    return skipped('the trial has no judge and no grade is recorded for it yet');
+  if (candidate.status !== 'final') return skipped('its package is not final');
   if (run.slotId && !(await slotReleased(run.slotId, run.id)))
     return { status: 'waiting', slotId: run.slotId };
   const generation = run.engineState?.generation ?? 0;
@@ -190,7 +187,7 @@ function buildPrompt(input: {
       completedAt,
     })),
   };
-  return `You are writing a forensic engineering debrief of a finished coding eval trial. The trial is frozen and graded; nothing you write changes it.
+  return `You are writing a forensic engineering debrief of a finished coding eval trial. The trial is frozen and its package final; nothing you write changes it.
 
 Rules:
 - Cite evidence for every claim: turn (T#), transcript line (L#), exact command, exact error text and time delta (+Xs). No filler, no general advice, no invented facts.

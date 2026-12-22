@@ -1,6 +1,6 @@
 // ADR-039 Amendment 10: grade, interview and episode-recapture records for run traces.
 import { existsSync } from 'node:fs';
-import { mkdir, open, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, open, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import {
@@ -17,10 +17,8 @@ import {
 } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../../core/method-error.js';
-import { appendExternalGrade } from '../../run-completion/external-grades.js';
 import { captureRunEpisode, runEpisodeDir } from '../../run-completion/run-episode.js';
-import { requestTrialDebrief } from '../../run-lifecycle/episode-capture-effect.js';
-import { getRun, getRunWithArchived } from '../../runs/store.js';
+import { getRunWithArchived } from '../../runs/store.js';
 
 const INTERVIEW_KINDS: readonly RunInterviewKind[] = ['why', 'debrief', 'note'];
 const MAX_TEXT = 64 * 1024;
@@ -81,9 +79,10 @@ export async function runGradeExternalRecord(
     recordedBy: principal.id,
     recordedAt,
   };
-  await appendExternalGrade(runId, grade);
-  const run = getRun(runId);
-  if (run) requestTrialDebrief(run);
+  const dir = path.join(runEpisodeDir(), 'grades');
+  await mkdir(dir, { recursive: true });
+  // One write call per line: concurrent appends never interleave inside a line.
+  await appendFile(path.join(dir, `${runId}.jsonl`), `${JSON.stringify(grade)}\n`, 'utf8');
   return { grade };
 }
 

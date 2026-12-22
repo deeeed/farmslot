@@ -121,8 +121,9 @@ export interface EvalTrialStartParams {
   nativeCoverage?: 'skip';
   /**
    * Record a read-only debrief of the worker's transcript as a `debrief` run interview once the
-   * trial is frozen, graded and off its slot. Defaults to false; never part of the candidate's
-   * identity, grade or timing.
+   * trial's package is final and its slot released. A judged trial's package waits for the
+   * verdict; a `review:false` trial is graded elsewhere and is not waited for. Defaults to
+   * false; never part of the candidate's identity, grade or timing.
    */
   postFreezeDebrief?: boolean;
 }
