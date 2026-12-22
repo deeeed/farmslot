@@ -6,6 +6,7 @@ import { COMMAND_CENTER_APP_VERSION } from '../../build-info.js';
 import { colors, layout } from '../../styles/theme-tokens.js';
 import { isLocalhostOrigin } from '../../utils/app-shell-routing.js';
 import { shortcutHint, shortcutKeyName } from '../../utils/keyboard-shortcuts-live.js';
+import { NUMBERED_ROUTES, numberedRouteActionId } from '../../utils/keyboard-shortcuts-registry.js';
 import { readCurrentUiDensity } from '../../utils/ui-density.js';
 import {
   navItemTitle,
@@ -16,6 +17,7 @@ import { renderFarmslotBrandLockup, renderFarmslotMarkSvg } from '../shared/bran
 
 import { renderAccountControl, renderDraftNotice } from './account-renderers.js';
 import { openVersionDetails } from './modals-controller.js';
+import { renderNavIcon } from './nav-icons.js';
 import { renderPinnedSlotsNav } from './pinned-slots-renderers.js';
 import { ALPHA_COPY, type AppShellHost } from './types.js';
 
@@ -80,7 +82,29 @@ function renderNavItemBadge(
   return '';
 }
 
-function renderSidebarNavItem(host: AppShellHost, item: ShellNavItem, counts: SidebarCounts) {
+/** Action id of the shortcut that opens a route, for the seven numbered ones. */
+function jumpActionId(route: ShellNavItem['route']): string | undefined {
+  const index = NUMBERED_ROUTES.findIndex((numbered) => numbered.route === route);
+  return index < 0 ? undefined : numberedRouteActionId(index);
+}
+
+type CollapsedNavMod = typeof import('./collapsed-nav.js');
+let collapsedMod: CollapsedNavMod | undefined;
+let collapsedLoad: Promise<void> | undefined;
+
+/** Tooltips and jump digits of the collapsed sidebar, loaded the first time it is shown. */
+function collapsedNav(host: Pick<AppShellHost, 'requestUpdate'>): CollapsedNavMod | undefined {
+  collapsedLoad ??= import('./collapsed-nav.js').then((mod) => {
+    collapsedMod = mod;
+    host.requestUpdate();
+  });
+  return collapsedMod;
+}
+
+function renderSidebarNavItem(host: AppShellHost, nav: ShellNavItem, counts: SidebarCounts) {
+  const jump = jumpActionId(nav.route);
+  const item = jump ? { ...nav, shortcut: shortcutHint(jump) } : nav;
+  const expanded = host._sidebarExpanded;
   return html`
     <a
       class="fa-nav-btn ${host.route === item.route ? 'active' : ''} ${item.maturity === 'alpha'
@@ -89,28 +113,49 @@ function renderSidebarNavItem(host: AppShellHost, item: ShellNavItem, counts: Si
       href="#${item.route}"
       data-sidebar-section=${item.route}
       data-sidebar-group=${item.section}
-      title="${navItemTitle(item)}"
+      title=${expanded ? navItemTitle(item) : nothing}
+      aria-label=${expanded ? nothing : item.label}
     >
-      <span class="fa-nav-icon">${item.icon}</span>${host._sidebarExpanded
+      ${renderNavIcon(item.route)}${host._sidebarExpanded
         ? html`<span class="fa-nav-label"
             >${item.route === 'copilot'
               ? copilotDisplayName(host.pinnedCopilotSession)
               : item.label}</span
           >`
         : ''}
-      ${item.shortcut && host._sidebarExpanded
-        ? html`<span class="fa-nav-shortcut">${item.shortcut}</span>`
-        : nothing}
       ${item.maturity === 'alpha' && host._sidebarExpanded
         ? html`<span class="fa-alpha-badge" title=${ALPHA_COPY}>ALPHA</span>`
         : nothing}
       ${renderNavItemBadge(host, item.route, counts)}
+      ${item.shortcut && expanded
+        ? html`<kbd class="fa-nav-shortcut">${item.shortcut}</kbd>`
+        : nothing}
+      ${expanded ? nothing : collapsedNav(host)?.renderCollapsedNav(item, jump)}
     </a>
   `;
 }
 
 function renderSidebarSectionStyles(sidebarExpanded: boolean) {
   return html`<style>
+    farm-app .fa-nav-icon svg {
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.5;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    farm-app .fa-nav-btn:focus-visible {
+      outline: 1.5px solid ${colors.accent};
+      outline-offset: -1px;
+    }
+    /* Expanded: label, then the count, then the key at the right edge. */
+    farm-app .fa-nav-label + .fa-badge-count {
+      position: static;
+      margin-left: auto;
+    }
+    farm-app .fa-badge-count + .fa-nav-shortcut {
+      margin-left: 0;
+    }
     farm-app .fa-sidebar-scroll {
       flex: 1;
       min-height: 0;
@@ -206,12 +251,12 @@ function renderSettingsFooterButton(host: AppShellHost) {
     href="#settings"
     data-testid="sidebar-settings"
     data-sidebar-section="config"
-    title="Settings"
+    title=${host._sidebarExpanded ? 'Settings' : nothing}
     aria-label="Settings"
   >
-    <span class="fa-nav-icon">~</span>${host._sidebarExpanded
+    ${renderNavIcon('config')}${host._sidebarExpanded
       ? html`<span class="fa-nav-label">Settings</span>`
-      : nothing}
+      : collapsedNav(host)?.renderCollapsedNav({ label: 'Settings' })}
   </a>`;
 }
 
@@ -230,7 +275,7 @@ function renderSecondaryShortcuts(host: AppShellHost, secondary: readonly ShellN
           data-sidebar-group="secondary"
           title=${navItemTitle(item)}
           aria-label=${item.label}
-          ><span class="fa-nav-icon">${item.icon}</span></a
+          >${renderNavIcon(item.route)}</a
         >`,
     )}
   </div>`;
@@ -242,6 +287,7 @@ export function renderShellSidebar(host: AppShellHost, activeRuns: number) {
   const { primary, secondary } = visibleShellNavSections(host.connection, host.featureFlags);
   return html`
     ${renderSidebarSectionStyles(host._sidebarExpanded)}
+    ${host._sidebarExpanded ? nothing : collapsedNav(host)?.collapsedNavStyles}
     <nav>
       <div
         style="display:flex;flex-direction:${host._sidebarExpanded
@@ -313,9 +359,9 @@ export function renderShellSidebar(host: AppShellHost, activeRuns: number) {
               class="fa-nav-btn ${host.route === 'dev' ? 'active' : ''}"
               href="#dev"
               title="Dev Harness"
+              aria-label="Dev Harness"
+              >${renderNavIcon('dev')}</a
             >
-              ~
-            </a>
           `
         : ''}
     </nav>

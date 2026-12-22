@@ -116,6 +116,23 @@ export function stepFindShortcut(
   return find === 'open' && event.repeat ? null : find;
 }
 
+/**
+ * Whether a press asks to close the top layer. Option+W is text in a field, so it closes only from
+ * the page or from `overlayField`, the one-line box of a dialog, which goes with it as on Escape.
+ * A terminal gives up Cmd+W on a Mac and nothing else.
+ */
+export function isCloseLayerKey(
+  event: ShortcutKeyEvent,
+  focus: ShortcutFocus & { overlayField: boolean },
+  mac = APPLE_PLATFORM,
+  bindings: ShortcutBindings = DEFAULT_SHORTCUT_BINDINGS,
+): boolean {
+  if (event.defaultPrevented || event.isComposing) return false;
+  const editable = focus.editable && !focus.overlayField;
+  const where = { editable, terminal: focus.terminal };
+  return matchesShortcut(event, 'global.closeTopmost', bindings, where, mac);
+}
+
 function chordRoute(key: string): ChordRoute | undefined {
   return Object.entries(CHORD_ROUTES).find(([chordKey]) => chordKey === key)?.[1];
 }

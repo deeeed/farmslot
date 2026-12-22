@@ -15,6 +15,7 @@ import { liveShortcutBindings } from '../../utils/keyboard-shortcuts-live.js';
 import {
   type FindShortcut,
   type GlobalShortcutAction,
+  isCloseLayerKey,
   stepFindShortcut,
   stepGlobalShortcut,
 } from '../../utils/keyboard-shortcuts-model.js';
@@ -123,6 +124,23 @@ function runShortcut(
   }
 }
 
+/** Whether the keyboard is in a one-line box of a dialog or the find bar, such as the palette's. */
+function isOverlayField(event: KeyboardEvent): boolean {
+  const path = event.composedPath();
+  const overlay = '[aria-modal="true"], dialog[open], page-find-overlay';
+  return (
+    path[0] instanceof HTMLInputElement &&
+    path.some((node) => node instanceof Element && node.matches(overlay))
+  );
+}
+
+/** Loaded on the first close. The key press is over by then, so its path is read before. */
+async function closeTopmost(host: AppShellHost, event: Event, navigate: Navigate): Promise<void> {
+  const path = event.composedPath();
+  const { closeTopmostClosable } = await import('./close-topmost.js');
+  closeTopmostClosable(host, path, navigate);
+}
+
 /** The shell's shortcut listener. It answers whether the key press was a shortcut of its own. */
 export function createShortcutHandler(
   host: AppShellHost,
@@ -132,6 +150,19 @@ export function createShortcutHandler(
   return (event) => {
     const bindings = liveShortcutBindings();
     const focus = shortcutFocus(event);
+    const closes = isCloseLayerKey(
+      event,
+      { ...focus, overlayField: focus.editable && event.altKey && isOverlayField(event) },
+      APPLE_PLATFORM,
+      bindings,
+    );
+    if (closes && host.shownWorkspaceAccess !== 'none') {
+      chordStartedAt = null;
+      // Also with nothing left to close, and while held: the key must not go on to close the window.
+      event.preventDefault();
+      if (!event.repeat) void closeTopmost(host, event, navigate);
+      return true;
+    }
     const find = stepFindShortcut(event, focus, APPLE_PLATFORM, bindings);
     if (find) {
       chordStartedAt = null;

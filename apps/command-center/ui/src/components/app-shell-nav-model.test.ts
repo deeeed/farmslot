@@ -151,7 +151,7 @@ test('nav renames Terminals to Sessions, aliases #sessions to #terminal, and rem
   assert.equal(copilotItem.label, 'Co-Pilot');
   assert.equal(copilotItem.shortcut, undefined);
   assert.equal(navItemTitle(copilotItem), 'Co-Pilot');
-  assert.equal(navItemTitle({ label: 'Search', shortcut: '⌘K' }), 'Search (⌘K)');
+  assert.equal(navItemTitle({ label: 'Search', shortcut: '⌘K' }), 'Search · ⌘K');
 
   assert.equal(normalizeShellHashPath('sessions'), 'terminal');
   assert.equal(normalizeShellHashPath('sessions/macwork-mm-1'), 'terminal/macwork-mm-1');

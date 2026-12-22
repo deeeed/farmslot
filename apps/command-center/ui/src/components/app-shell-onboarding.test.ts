@@ -263,6 +263,10 @@ test('connected sidebar renders six primary routes, full-height Pinned Workspace
     'drops',
     'config',
   ]);
+  // Every link draws an outline icon, and the seven numbered ones show the key a browser tab gets.
+  assert.doesNotMatch(rendered, /fa-nav-icon"[^>]*>\s*[#?>≡@&~[]/);
+  assert.equal(rendered.match(/class="fa-nav-shortcut"/g)?.length, 7);
+  assert.match(rendered, /Fleet · Alt\+1/);
   assert.match(rendered, /data-sidebar-section="?runs[\s\S]*?fa-badge-count">3</);
   // The sidebar badges the shell's Needs You count, the same one every other badge shows.
   assert.match(rendered, /data-testid="sidebar-needs-you-badge"[^>]*>2</);

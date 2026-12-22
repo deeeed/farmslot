@@ -71,6 +71,9 @@ const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'F
  */
 export function chordKeyOf(event: ChordKeyEvent): string | null {
   if (MODIFIER_KEYS.has(event.key)) return null;
+  // Option+1 types `¡` or, on some layouts, another letter: with Option the digit row goes by code.
+  const digit = event.altKey ? /^Digit([0-9])$/.exec(event.code ?? '') : null;
+  if (digit) return digit[1];
   if (/^[a-z0-9]$/i.test(event.key)) return event.key.toUpperCase();
   const code = event.code ?? '';
   const letter = /^Key([A-Z])$/.exec(code) ?? /^Digit([0-9])$/.exec(code);
@@ -163,6 +166,11 @@ export function matchesChord(event: ChordKeyEvent, chord: Chord, mac: boolean): 
 /** A chord uses Cmd or Ctrl, the keys that never type text. */
 export function isCommandChord(chord: Chord): boolean {
   return chord.mod || chord.ctrl;
+}
+
+/** Cmd+1…9, Cmd+W, Cmd+T, Cmd+N and Cmd+Q (Ctrl off a Mac): a browser tab never sees them. */
+export function isBrowserTabChord(chord: Chord): boolean {
+  return chord.mod && !chord.ctrl && !chord.alt && !chord.shift && /^[1-9WTNQ]$/.test(chord.key);
 }
 
 const KEY_LABELS: Readonly<Record<string, string>> = { Escape: 'Esc' };
