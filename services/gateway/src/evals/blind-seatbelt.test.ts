@@ -593,12 +593,14 @@ test('blind boundary strips gateway credentials, routing, tmux and SSH agent var
       ZDOTDIR: '/synthetic/operator-zdotdir',
       BASH_ENV: '/synthetic/operator-bashrc',
       ENV: '/synthetic/operator-profile',
+      TMPPREFIX: '/tmp/zsh',
     },
     timeout: 4500,
   });
   assert.equal(worker.status, 0, worker.stderr);
   for (const name of ['TMPDIR', 'TMP', 'TEMP', 'MAC_CHROMIUM_TMPDIR', 'CLAUDE_CODE_TMPDIR'])
     assert.ok(worker.stdout.includes(`${name}=${temporary}\n`));
+  assert.ok(worker.stdout.includes(`TMPPREFIX=${temporary}/zsh\n`));
   assert.ok(worker.stdout.includes(`FARMSLOT_BLIND_BROKER_DIR=${temporary}/broker\n`));
   assert.doesNotMatch(worker.stdout, /^TMUX(?:_TMPDIR)?=/mu);
   assert.doesNotMatch(worker.stdout, /^SSH_(?:AUTH_SOCK|AGENT_PID)=/mu);
@@ -628,6 +630,13 @@ test('blind boundary strips gateway credentials, routing, tmux and SSH agent var
     seatbelt: false,
   });
   assert.doesNotMatch(proof, /export CLAUDE_CODE_TMPDIR/u);
+  const unsandboxed = spawnSync('/bin/sh', ['-c', proof], {
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH, TMPPREFIX: '/operator/zsh' },
+    timeout: 4500,
+  });
+  assert.equal(unsandboxed.status, 0, unsandboxed.stderr);
+  assert.doesNotMatch(unsandboxed.stdout, /^TMPPREFIX=/mu);
 });
 
 test(

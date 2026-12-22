@@ -21,6 +21,7 @@ const BOUNDARY_MARKERS = [
   'FARMSLOT_BLIND_BROKER_DIR',
   'CAPTURE_HELPER_PATH',
   'CAPTURE_HELPER_SOCKET',
+  'TMPPREFIX',
 ];
 
 export interface PreparedBlindBoundary {
@@ -191,8 +192,11 @@ export async function prepareBlindBoundary(
         CAPTURE_HELPER_SOCKET: join(temporary, 'broker', 'capture-helper.sock'),
         ...(captureHelper ? { CAPTURE_HELPER_PATH: captureHelper } : {}),
         MAC_CHROMIUM_TMPDIR: temporary,
-        // Claude ignores TMPDIR and makes /tmp/claude-<uid>, which Seatbelt denies.
-        ...(blind.seatbelt ? { CLAUDE_CODE_TMPDIR: temporary } : {}),
+        // Claude ignores TMPDIR and makes /tmp/claude-<uid>, which Seatbelt denies. So does zsh,
+        // whose heredocs go to $TMPPREFIX*, by default /tmp/zsh*.
+        ...(blind.seatbelt
+          ? { CLAUDE_CODE_TMPDIR: temporary, TMPPREFIX: join(temporary, 'zsh') }
+          : {}),
         ...blind.environment,
       };
     },

@@ -253,6 +253,7 @@ const BLIND_ENVIRONMENT = [
   'GH_CONFIG_DIR',
   'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC',
   'CLAUDE_CODE_TMPDIR',
+  'TMPPREFIX',
   'ZDOTDIR',
   'GIT_TERMINAL_PROMPT',
   'FARMSLOT_CI_BASE_REF',
@@ -422,7 +423,7 @@ export function withBlindTrialBoundary(
   const environment = names.map((name) => `\${${name}+"${name}=$${name}"}`).join(' ');
   return [
     // Without a trial port the worker keeps the slot's CDP port, as an ordinary launch does.
-    `unset ${trial.browserCdpPort ? 'CDP_PORT RECIPE_CDP_PORT ' : ''}FARMSLOT_BLIND_CDP_PORT FARMSLOT_BLIND_TRIAL FARMSLOT_BLIND_SEATBELT`,
+    `unset ${trial.browserCdpPort ? 'CDP_PORT RECIPE_CDP_PORT ' : ''}FARMSLOT_BLIND_CDP_PORT FARMSLOT_BLIND_TRIAL FARMSLOT_BLIND_SEATBELT TMPPREFIX`,
     ...Object.entries(blindStaticEnvironment(trial)).map(
       ([name, value]) =>
         // Only single-digit flags and counts stay bare.
@@ -438,7 +439,8 @@ export function withBlindTrialBoundary(
     '{ { [ -f "${CAPTURE_HELPER_PATH:-}" ] && [ -x "$CAPTURE_HELPER_PATH" ]; } || unset CAPTURE_HELPER_PATH; }',
     `{ h="$(/usr/bin/readlink ${shSingleQuote(`${boundary}/bin/capture-helper`)} 2>/dev/null)" && [ -f "$h" ] && [ -x "$h" ] && export CAPTURE_HELPER_PATH="$h"; unset h; }`,
     // Claude ignores TMPDIR and makes /tmp/claude-<uid>, which Seatbelt denies, for every command.
-    ...(seatbelt ? ['export CLAUDE_CODE_TMPDIR="$TMPDIR"'] : []),
+    // zsh ignores it too: heredocs go to $TMPPREFIX*, by default /tmp/zsh*.
+    ...(seatbelt ? ['export CLAUDE_CODE_TMPDIR="$TMPDIR" TMPPREFIX="$TMPDIR/zsh"'] : []),
     // Seatbelt denies the operator's Pi home; an unconfigured Pi uses the trial's own.
     `{ [ -n "\${PI_CODING_AGENT_DIR:-}" ] || ! [ -L ${shSingleQuote(`${boundary}/pi-agent`)} ] || export PI_CODING_AGENT_DIR="$(/usr/bin/readlink ${shSingleQuote(`${boundary}/pi-agent`)})"; }`,
     // The same for Claude, whose home exists only for a sandboxed trial.

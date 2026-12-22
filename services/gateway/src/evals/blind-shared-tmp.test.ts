@@ -219,6 +219,15 @@ console.log(JSON.stringify([${record.port}, ${port}].map((port) => readValidatio
     assert.equal(git('log', '-1', '--format=%s'), 'candidate');
     assert.equal(command('verify').githubAttempt, undefined);
 
+    // zsh writes a heredoc to $TMPPREFIX*, whatever TMPDIR says.
+    const heredoc = `/bin/zsh -fc ${q('cat <<EOF\nhello\nEOF')}`;
+    const written = blind(heredoc);
+    assert.equal(written.status, 0, written.stderr);
+    assert.equal(written.stdout, 'hello\n');
+    const unassigned = blind(`unset TMPPREFIX; ${heredoc}`);
+    assert.equal(unassigned.stdout, '');
+    assert.match(unassigned.stderr, /operation not permitted/iu);
+
     const config = path.join(repo, '.git/config');
     const before = readFileSync(config, 'utf8');
     const url = 'https://github.com/owner/reference.git';

@@ -15,11 +15,6 @@ import {
 import path from 'node:path';
 
 import {
-  HARDENED_GIT_ARGS,
-  ISOLATED_GIT_ENV,
-  parseNeutralizingConfigArgs,
-} from '@farmslot/agent-runtime';
-import {
   isValidSkillsOverridePath,
   normalizeSkillsSourceOverrideInput,
   type RunSkillsSourceOverride,
@@ -28,11 +23,17 @@ import {
   toPortableSkillsSourceOverride,
 } from '@farmslot/protocol';
 
-import { execFileArgv } from '../core/exec.js';
 import { registerHostOperations, withHostOperation } from '../observability/performance.js';
 import { farmslotRoot } from '../projects/repo-root.js';
 
 import { assertSkillsSourceBoundary } from './skills-source-boundary.js';
+import {
+  ensureCommitObjectsPresent,
+  GitCommandError,
+  runGit,
+  runGitRaw,
+  runGitStatusPorcelain,
+} from './skills-source-git.js';
 import {
   type CapturedTreeEntry,
   hashPlannedTree,
@@ -52,7 +53,6 @@ registerHostOperations([resolveOperation, verifyOperation]);
 
 const HEX_SHA1_RE = /^[0-9a-f]{40}$/i;
 const HEX_SHA256_RE = /^[0-9a-f]{64}$/i;
-const GIT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_TREE_ENTRIES = 10_000;
 const DEFAULT_TREE_WALK_TIMEOUT_MS = 60_000;
 const DIGEST_CACHE_MAX_PATHS = 64;
@@ -81,123 +81,6 @@ interface SnapshotReceipt {
   treeDigest: string;
   digest: string;
   materializedAt: string;
-}
-
-class GitCommandError extends Error {
-  constructor(
-    message: string,
-    readonly exitCode: number,
-    readonly stderr: string,
-  ) {
-    super(message);
-    this.name = 'GitCommandError';
-  }
-}
-
-async function runGit(cwd: string, args: readonly string[]): Promise<{ stdout: string }> {
-  const result = await execFileArgv(['git', ...HARDENED_GIT_ARGS, '-C', cwd, ...args], {
-    timeout: GIT_TIMEOUT_MS,
-    maxBuffer: 4 * 1024 * 1024,
-    env: ISOLATED_GIT_ENV,
-  });
-  if (result.exitCode !== 0) {
-    throw new GitCommandError(
-      `git ${args.join(' ')} failed (exit ${result.exitCode}): ${result.stderr.trim() || result.stdout.trim()}`,
-      result.exitCode,
-      result.stderr,
-    );
-  }
-  return { stdout: result.stdout };
-}
-
-async function runGitRaw(args: readonly string[]): Promise<{ stdout: string }> {
-  const result = await execFileArgv(['git', ...HARDENED_GIT_ARGS, ...args], {
-    timeout: GIT_TIMEOUT_MS,
-    maxBuffer: 4 * 1024 * 1024,
-    env: ISOLATED_GIT_ENV,
-  });
-  if (result.exitCode !== 0) {
-    throw new GitCommandError(
-      `git ${args.join(' ')} failed (exit ${result.exitCode}): ${result.stderr.trim() || result.stdout.trim()}`,
-      result.exitCode,
-      result.stderr,
-    );
-  }
-  return { stdout: result.stdout };
-}
-
-/**
- * Enumerate repository-configured filter/diff/merge command keys using Git's pure config reader
- * (which never spawns external commands) and build `-c` overrides neutralizing every driver
- * before running `git status`. Refuses fail-closed if a subsection name contains `=`.
- */
-async function neutralizeRepoGitArgs(cwd: string): Promise<string[]> {
-  const result = await execFileArgv(
-    [
-      'git',
-      ...HARDENED_GIT_ARGS,
-      '-C',
-      cwd,
-      'config',
-      '--includes',
-      '--null',
-      '--name-only',
-      '--get-regexp',
-      '^(filter|diff|merge)\\.',
-    ],
-    {
-      timeout: GIT_TIMEOUT_MS,
-      maxBuffer: 1024 * 1024,
-      env: ISOLATED_GIT_ENV,
-    },
-  );
-  if (result.exitCode === 1) return [];
-  if (result.exitCode !== 0) {
-    throw new GitCommandError(
-      `git config inspection failed (exit ${result.exitCode}): ${result.stderr.trim() || result.stdout.trim()}`,
-      result.exitCode,
-      result.stderr,
-    );
-  }
-  const args = parseNeutralizingConfigArgs(result.stdout);
-  if (!args) {
-    throw new Error(`Unexpected git config key while hardening "${cwd}".`);
-  }
-  return args;
-}
-
-async function runGitStatusPorcelain(
-  cwd: string,
-  format: readonly string[] = ['--porcelain=v1'],
-): Promise<string> {
-  const neutralArgs = await neutralizeRepoGitArgs(cwd);
-  const result = await execFileArgv(
-    [
-      'git',
-      ...HARDENED_GIT_ARGS,
-      ...neutralArgs,
-      '-C',
-      cwd,
-      'status',
-      ...format,
-      '-z',
-      '--ignore-submodules=all',
-      '--untracked-files=all',
-    ],
-    {
-      timeout: GIT_TIMEOUT_MS,
-      maxBuffer: 4 * 1024 * 1024,
-      env: ISOLATED_GIT_ENV,
-    },
-  );
-  if (result.exitCode !== 0) {
-    throw new GitCommandError(
-      `git status failed (exit ${result.exitCode}): ${result.stderr.trim() || result.stdout.trim()}`,
-      result.exitCode,
-      result.stderr,
-    );
-  }
-  return result.stdout;
 }
 
 function isProvenCorruptRepoRevParseError(error: unknown): boolean {
@@ -812,6 +695,7 @@ async function materializeReadOnlyRefSnapshot(
     );
   }
 
+  await ensureCommitObjectsPresent(baseSkillsDir, resolvedSha);
   const stagingBundleDir = path.join(snapshotsRoot, `.tmp-ref-${resolvedSha}-${randomUUID()}`);
   const stagingCheckoutDir = path.join(stagingBundleDir, 'checkout');
   try {
@@ -843,6 +727,12 @@ async function materializeReadOnlyRefSnapshot(
       bounds,
     });
     const digest = computeBindingDigest(false, treeDigest);
+    // `git checkout` exits 0 after dropping unreadable blobs; never seal such a tree as clean.
+    if ((await runGitStatusPorcelain(canonicalStaging)).length > 0) {
+      throw new Error(
+        `Skills snapshot of ${resolvedSha} from ${baseSkillsDir} is incomplete or dirty after checkout; refusing to publish it.`,
+      );
+    }
     const receipt: SnapshotReceipt = {
       schemaVersion: 2,
       mode: 'ref',

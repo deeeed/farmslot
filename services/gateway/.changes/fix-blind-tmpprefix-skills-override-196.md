@@ -1,0 +1,3 @@
+- Sandboxed blind tmux workers can use zsh heredocs: `TMPPREFIX` now points into the trial's private temp directory instead of the denied `/tmp/zsh`.
+- A Skills `ref` override taken from a partial clone fetches the commit's missing files first, without prompting, and stops with what to do when it cannot.
+- A Skills `ref` snapshot whose checkout is incomplete or dirty is refused instead of being cached as clean.

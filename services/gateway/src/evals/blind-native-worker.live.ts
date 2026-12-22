@@ -53,6 +53,7 @@ test(
     assert.equal(environment.FARMSLOT_BLIND_TRIAL, '1');
     assert.equal(environment.FARMSLOT_BLIND_SEATBELT, '1');
     assert.equal(environment.TMPDIR, f.temporary);
+    assert.equal(environment.TMPPREFIX, path.join(f.temporary, 'zsh'));
     assert.equal(environment.PATH?.split(':')[0], path.join(boundary, 'bin'));
     assert.equal(environment.FARMSLOT_CI_BASE_REF, f.spec.baseSha);
     assert.equal(environment.FARMSLOT_TASK_DIR, path.join(f.repo, '.task'));
@@ -108,6 +109,9 @@ test(
     );
     assert.equal(own.exit, 0, own.err);
     assert.equal(own.out, 'base\nok\n');
+    const heredoc = await run("/bin/zsh -fc 'cat <<EOF\nhello\nEOF'");
+    assert.equal(heredoc.exit, 0, heredoc.err);
+    assert.equal(heredoc.out, 'hello\n');
 
     assert.notEqual(
       (await run(`git cat-file -e ${f.reference}`)).exit,
