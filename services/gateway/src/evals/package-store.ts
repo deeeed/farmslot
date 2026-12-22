@@ -31,8 +31,8 @@ import { writeAtomicText } from '../core/atomic-json.js';
 import { inferArtifactPurpose } from '../core/index.js';
 import { resolveHarnessProfile } from '../runners/registry.js';
 
-import { blindTrialEligibility } from './blind-inputs.js';
 import { pinJudgeSharedWorkerEvidence, verifyFrozenEvidence } from './judge-shared-evidence.js';
+import { trialComparisonEligibility } from './trial-comparison-eligibility.js';
 
 export const EXPERIMENT_MANIFEST_FILENAME = 'experiment-manifest.json';
 export const RESULT_PACKAGE_DIR = 'packages';
@@ -653,7 +653,7 @@ async function captureEvalPackage(
   };
   return {
     ...currentPackage,
-    comparisonEligibility: blindTrialEligibility(link.blind),
+    comparisonEligibility: trialComparisonEligibility(run, link.blind),
     ...(link.blind?.firstOutput?.proofPackage
       ? { proofOutputSha256: link.blind.firstOutput.proofPackage.sha256 }
       : {}),

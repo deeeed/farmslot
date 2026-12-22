@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-import { NATIVE_WORKER_CONFIRM_STOPPED, NATIVE_WORKER_SEND } from '@farmslot/agent-runtime/native';
+import { NATIVE_WORKER_CONFIRM_STOPPED } from '@farmslot/agent-runtime/native';
 import {
   type AgentContext,
   type AgentRole,
@@ -9,7 +9,6 @@ import {
   type NativeSessionInfo,
   type NativeSessionReadParams,
   type NativeSessionReadResult,
-  type NativeSessionSendResult,
   nativeWorkerBindingIsHeld,
   type NativeWorkerSessionBinding,
   type Run,
@@ -23,6 +22,7 @@ import { recordNativeSnapshotLiveUsage } from '../../runtime/live-session-usage.
 import { assertNativeRunOwner } from '../../security/native-worker-owner.js';
 import { ensureWorkerContinuationReady } from '../continuation-ready.js';
 
+import { sendInstructionCommand } from './instruction-command.js';
 import { routeNativeExecution } from './node.js';
 import { nativeWorkerProfileMatches } from './worker-profile.js';
 
@@ -435,6 +435,8 @@ export async function sendNativeWorkerInstruction(input: {
   /** Explicit operator messages may enter the host's supported command queue. */
   allowBusyQueue?: boolean;
   assertCurrent?: () => void;
+  /** Called right before the host receives the command: a later throw may follow a delivery. */
+  onSend?: (binding: NativeWorkerSessionBinding, commandId: string) => void;
 }): Promise<'confirmed' | 'attempted' | 'queued' | 'not-attempted'> {
   input.assertCurrent?.();
   const { run, context, binding } = workerBinding(input.runId, input.role, input.contextId);
@@ -485,15 +487,6 @@ export async function sendNativeWorkerInstruction(input: {
     (!allowOperatorWait && ['paused', 'blocked'].includes(latest.run.status))
   )
     return 'not-attempted';
-  const result = (await routeNativeExecution(binding.ownerPrincipalId, NATIVE_WORKER_SEND, {
-    sessionId: binding.sessionId,
-    executionNodeId: binding.executionNodeId,
-    generation: binding.generation,
-    leaseId: binding.leaseId,
-    commandId,
-    text: input.text,
-  })) as NativeSessionSendResult;
-  if (result.commandId !== commandId)
-    throw new Error('Native instruction returned another command receipt');
-  return result.queued ? 'queued' : result.accepted ? 'confirmed' : 'attempted';
+  input.onSend?.(binding, commandId);
+  return sendInstructionCommand(binding, commandId, input.text);
 }
