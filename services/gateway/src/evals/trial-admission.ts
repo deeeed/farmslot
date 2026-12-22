@@ -25,7 +25,7 @@ import {
   sourceComparisonDiff,
   stablePatchId,
 } from './blind-inputs.js';
-import { assertTrialNativeCoverage } from './native-coverage-guard.js';
+import { assertTrialNativeCoverage, boundSlotId } from './native-coverage-guard.js';
 import { sha256Text } from './package-store.js';
 import { effectiveProofCommits } from './proof-scrubbed-commits.js';
 import { EVAL_TRIAL_START_VALIDATION_PREFIX } from './trial-validation.js';
@@ -209,18 +209,6 @@ export async function assertRetainedTrialIsolation(
   if (!blind || blind.executionPolicy === 'normal-slot') throw conflict();
 }
 
-/**
- * The slot a start is bound to. A queued run that loses its claim selects again within a wider
- * allowlist, even one that named a slot, so only a direct start or a lone choice stays put.
- */
-function boundSlotId(
-  { slotId, allowedSlots }: EvalTrialStartParams,
-  requestedSlotId: string | null | undefined,
-): string | undefined {
-  if (requestedSlotId === undefined) return slotId;
-  return allowedSlots && allowedSlots.length > 1 ? undefined : (requestedSlotId ?? undefined);
-}
-
 export async function admitBlindTrial(input: {
   params: EvalTrialStartParams;
   evalCase: EvalCase;
@@ -260,7 +248,10 @@ export async function admitBlindTrial(input: {
     baseSha: input.baseSha,
     taskProfile: evalCase.taskProfile,
     prepareProfile: params.prepareProfile?.trim() || undefined,
-    slotId: boundSlotId(params, input.requestedSlotId),
+    slotId:
+      input.requestedSlotId === undefined
+        ? params.slotId
+        : boundSlotId(params.allowedSlots, input.requestedSlotId),
     allowedSlots: params.allowedSlots,
     nativeCoverage: params.nativeCoverage,
   });

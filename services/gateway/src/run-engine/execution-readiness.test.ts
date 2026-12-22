@@ -421,6 +421,15 @@ test('a pool provider root the recipe provider does not resolve from is refused 
   slot.vars.machineEnv = { ACME_PACKAGE_ROOT: installed };
   await slot.admit();
   assert.match(slot.steps.at(-1)!, /recipe provider and programs are ready/);
+  // No root at all is refused like the recipe CLI refuses it, not skipped.
+  const rootless: Record<string, string>[] = [{}, { ACME_PACKAGE_ROOT: '' }];
+  for (const machineEnv of rootless) {
+    slot.vars.machineEnv = machineEnv;
+    await assert.rejects(
+      slot.admit(),
+      refusal(/SOURCE_ROOT_MISSING: ACME_PACKAGE_ROOT names no provider root/),
+    );
+  }
   // A project without a package provider root is not asked about one.
   slot.projectVars.projectJson = { command_env: slot.projectVars.projectJson.command_env };
   slot.vars.machineEnv = { ACME_PACKAGE_ROOT: source };

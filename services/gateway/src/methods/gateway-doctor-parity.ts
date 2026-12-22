@@ -16,16 +16,15 @@ import type {
   NodeParityFacts,
   NodeParityRequest,
 } from '../../../../scripts/lib/node-parity-probe.mjs';
-import { loadSlotVars } from '../core/config.js';
+import { loadProjectVars, loadSlotVars } from '../core/config.js';
 import { shellQuote } from '../core/tmux.js';
 import { getAllNodes } from '../fleet/machine-registry.js';
 import { gatewayBuild } from '../fleet/peer-versions.js';
-import { loadPoolConfigs, loadProjectConfigs } from '../fleet/state.js';
+import { loadPoolConfigs } from '../fleet/state.js';
 import { loadNodeProgram, runNodeProgram } from '../host-services/node-program.js';
 import {
   probeProviderRoots,
-  type ProviderRootFact,
-  type ProviderRootRequest,
+  type ProviderRootProbe,
   providerRootRequests,
 } from '../host-services/provider-roots.js';
 
@@ -49,8 +48,10 @@ export interface NodeParityReport {
   home?: string;
   /** The build the connected node reported, and how it relates to the gateway's. */
   build?: { buildSha?: string; freshnessReason?: string };
-  /** The recipe provider roots its pool env names, as read on the node (doctor only). */
-  providers?: { request: ProviderRootRequest; fact: ProviderRootFact | undefined }[];
+  /** The recipe provider roots its projects load from, as read on the node (doctor only). */
+  providers?: ProviderRootProbe[];
+  /** The pool env, for the provider binaries it names beside those roots (doctor only). */
+  poolEnv?: Record<string, string>;
 }
 
 interface ParityItem {
@@ -321,18 +322,22 @@ export function nodeDeployTarget(
   return { refusal: 'the node does not run from the default dev or prod farm home' };
 }
 
+/** The recipe providers of the projects a machine's slots run. */
+async function slotProviders(slots: readonly { project: string }[]) {
+  const projects = [...new Set(slots.map((slot) => slot.project))].sort();
+  const vars = await Promise.all(projects.map((project) => loadProjectVars(project)));
+  return vars.map(({ projectJson }) => projectJson.recipe?.provider);
+}
+
 /**
  * Probe every connected node, or only these `machines`. `providers` also reads the recipe provider
- * roots each node's pool env names; only the doctor asks for them.
+ * roots of each node's projects; only the doctor asks for them.
  */
 export async function probeConnectedNodes(
   machines?: readonly string[],
   options: { providers?: boolean } = {},
 ): Promise<NodeParityReport[]> {
   const pools = await loadPoolConfigs();
-  const declared = options.providers
-    ? (await loadProjectConfigs()).map((project) => project.recipe?.provider)
-    : [];
   const nodes = getAllNodes()
     .filter((node) => !machines || machines.includes(node.machine))
     .sort((left, right) => left.machine.localeCompare(right.machine));
@@ -358,7 +363,12 @@ export async function probeConnectedNodes(
           const env = vars.machineEnv ?? {};
           const skillsDir = env.METAMASK_SKILLS_DIR;
           report = { machine, host: vars.sshTarget || vars.host, skillsDir, deploy, ...known };
-          const providerRequests = providerRootRequests(declared, env);
+          const providerRequests = options.providers
+            ? providerRootRequests(
+                await slotProviders(slots.filter(({ enabled }) => enabled !== false)),
+                env,
+              )
+            : [];
           const request: NodeParityRequest = {
             nodeBins: Object.fromEntries(
               Object.entries(env).filter(([name]) => /(^|_)NODE\d*_BIN$/.test(name)),
@@ -371,7 +381,7 @@ export async function probeConnectedNodes(
           const timeout = PROBE_TIMEOUT_MS;
           const helperRequest = { ...request, captureHelperOnly: true };
           type HelperFact = Pick<NodeParityFacts, 'captureHelper'>;
-          const [facts, { captureHelper }, providerFacts] = await Promise.all([
+          const [facts, { captureHelper }, providers] = await Promise.all([
             runNodeProgram<Omit<NodeParityFacts, 'captureHelper'>>(vars, probeProgram, request, {
               timeout,
             }),
@@ -381,14 +391,10 @@ export async function probeConnectedNodes(
             }),
             probeProviderRoots(vars, providerRequests),
           ]);
-          const providers = providerRequests.map((request) => ({
-            request,
-            fact: providerFacts[request.env],
-          }));
           return {
             ...report,
             facts: { ...facts, captureHelper },
-            ...(options.providers ? { providers } : {}),
+            ...(options.providers ? { providers, poolEnv: env } : {}),
           };
         } catch (error) {
           // One unreachable or misconfigured node must not hide the others; its failure is reported as a check.

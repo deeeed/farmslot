@@ -19,28 +19,42 @@ function specifiers({ module, packages }, ownName) {
   return [...new Set(names.map((name) => `${name}${subpath}`))];
 }
 
+const absent = (error) => {
+  if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null;
+  throw error;
+};
+
+async function readManifest(dir) {
+  const text = await readFile(path.join(dir, 'package.json'), 'utf8').catch(absent);
+  return text ? JSON.parse(text) : null;
+}
+
+/** The nearest package.json above a file, as the recipe CLI finds the package that owns it. */
+async function owningPackage(file) {
+  for (let dir = path.dirname(file); ; dir = path.dirname(dir)) {
+    const manifest = await readManifest(dir);
+    if (manifest) return { dir, manifest };
+    if (dir === path.dirname(dir)) return null;
+  }
+}
+
+/** A pool value wins, even a blank one; without one the node's own environment names the root. */
 async function providerFact(provider) {
-  const root = expandHome(provider.root);
-  const realRoot = await realpath(root).catch((error) => {
-    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null;
-    throw error;
-  });
-  if (!realRoot)
-    return {
-      root: provider.root,
-      name: null,
-      version: null,
-      sourceCheckout: false,
-      resolved: null,
-    };
-  const manifest = await readFile(path.join(realRoot, 'package.json'), 'utf8').catch((error) => {
-    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null;
-    throw error;
-  });
-  const { name = null, version = null } = manifest ? JSON.parse(manifest) : {};
-  const require = createRequire(path.join(realRoot, 'package.json'));
+  const configured = provider.root ?? process.env[provider.env] ?? '';
+  const missing = {
+    root: configured,
+    name: null,
+    version: null,
+    sourceCheckout: false,
+    resolved: null,
+  };
+  if (!configured.trim()) return missing;
+  const root = await realpath(expandHome(configured)).catch(absent);
+  if (!root) return missing;
+  const own = await readManifest(root);
+  const require = createRequire(path.join(root, 'package.json'));
   let resolved = null;
-  for (const specifier of specifiers(provider, name)) {
+  for (const specifier of specifiers(provider, own?.name)) {
     try {
       resolved = require.resolve(specifier);
       break;
@@ -50,17 +64,21 @@ async function providerFact(provider) {
         throw error;
     }
   }
+  // What loads is the resolved file's package, which the root may only depend on.
+  const { dir, manifest } = (resolved && (await owningPackage(resolved))) || {
+    dir: root,
+    manifest: own,
+  };
   return {
-    root: provider.root,
-    name: typeof name === 'string' ? name : null,
-    version: typeof version === 'string' ? version : null,
+    root: configured,
+    name: typeof manifest?.name === 'string' ? manifest.name : null,
+    version: typeof manifest?.version === 'string' ? manifest.version : null,
     // An installed package lives under node_modules; anything else is a checkout of its source.
-    sourceCheckout: !realRoot.split(path.sep).includes('node_modules'),
+    sourceCheckout: !dir.split(path.sep).includes('node_modules'),
     resolved,
   };
 }
 
 export async function main(request) {
-  const facts = await Promise.all(request.providers.map(providerFact));
-  return Object.fromEntries(request.providers.map(({ env }, index) => [env, facts[index]]));
+  return { facts: await Promise.all(request.providers.map(providerFact)) };
 }

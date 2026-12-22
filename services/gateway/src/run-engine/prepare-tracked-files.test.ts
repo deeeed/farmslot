@@ -191,6 +191,33 @@ test(
       assert.equal(await git(slotRepo, 'status', '--porcelain', '--untracked-files=no'), '');
     });
 
+    await t.test('a main merge that fails without a conflict fails prepare', async () => {
+      await git(slotRepo, 'checkout', '-q', '-b', 'integrate-work', 'main');
+      await writeFile(path.join(slotRepo, 'work.txt'), 'work\n');
+      await git(slotRepo, 'add', '.');
+      await git(slotRepo, 'commit', '-qm', 'work');
+      await git(slotRepo, 'push', '-q', '--set-upstream', 'origin', 'integrate-work');
+      await git(slotRepo, 'checkout', '-q', 'main');
+      await writeFile(path.join(slotRepo, 'main.txt'), 'main\n');
+      await git(slotRepo, 'add', '.');
+      await git(slotRepo, 'commit', '-qm', 'main moves');
+      await git(slotRepo, 'push', '-q', 'origin', 'main');
+      // Nothing conflicts; the merge cannot be written.
+      const hook = path.join(slotRepo, '.git/hooks/pre-merge-commit');
+      await mkdir(path.dirname(hook), { recursive: true });
+      await writeFile(hook, '#!/bin/sh\necho refused by fixture >&2\nexit 1\n', { mode: 0o755 });
+      await reset();
+      await assert.rejects(
+        slotPrepare(
+          { slotId, branch: 'integrate-work', prepareProfile: 'core', mergeMain: true },
+          () => {},
+        ),
+        /git merge origin\/main failed on \S+ .*refused by fixture/s,
+      );
+      await rm(hook);
+      await git(slotRepo, 'checkout', '-q', 'sorted-work');
+    });
+
     await t.test('uncommitted work a replay preserves is the baseline, not a change', async () => {
       await writeFile(path.join(slotRepo, 'README.md'), 'uncommitted work\n');
       await reset();

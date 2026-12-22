@@ -514,4 +514,56 @@ test('a directly created pinned run is checked like a trial', async () => {
     startRef: commits.jsOnV1,
     allowedSlots: ['alpha-1'],
   });
+  // A branch, a tag and an abbreviated commit name their base like a full SHA does.
+  const origin = path.join(farm.root, 'origin');
+  farm.git(origin, 'branch', 'on-v1', commits.jsOnV1);
+  farm.git(origin, 'tag', '-a', 'v1-tag', '-m', 'v1', commits.jsOnV1);
+  for (const startRef of ['on-v1', 'origin/on-v1', 'v1-tag', commits.jsOnV1.slice(0, 12)])
+    await assertPinnedRunNativeCoverage({ ...pinned, startRef, allowedSlots: ['alpha-1'] });
+  await assert.rejects(assertPinnedRunNativeCoverage({ ...pinned, startRef: 'main' }), {
+    code: 'NATIVE_BUILD_MISSING',
+    message: new RegExp(commits.jsOnV2, 'u'),
+    userAction: /pinned_kind is "source"\.$/u,
+  });
+  await assert.rejects(assertPinnedRunNativeCoverage({ ...pinned, startRef: 'no-such-branch' }), {
+    code: 'NATIVE_COVERAGE_UNVERIFIED',
+  });
+});
+
+test('run creation checks every host the run could land on, once', async (t) => {
+  t.after(deleteRuns);
+  const { runCreate } = await import('../methods/run.js');
+  const request = {
+    project: COVERAGE_PROJECT,
+    flowType: 'fix-bug' as const,
+    lane: 'comparison' as const,
+    variant: 'v1',
+    completionPolicy: 'artifact-only' as const,
+    startRef: commits.jsOnV1,
+    ticketOrPr: 'PROJ-4343',
+    familyId: 'family-hosts',
+  };
+  // Only alpha has the build. The queue put the row on alpha, and it may move to beta later.
+  const both = { ...request, allowedSlots: ['alpha-1', 'beta-1'] };
+  for (const [params, sourceCallerRequest] of [
+    [both, undefined],
+    [{ ...both, slotId: 'alpha-1' }, both],
+    [
+      { ...both, slotId: 'alpha-1' },
+      { ...both, slotId: 'alpha-1' },
+    ],
+    [{ ...request, slotId: 'alpha-1' }, request],
+  ] as const)
+    await assert.rejects(
+      runCreate(structuredClone(params), () => {}, { sourceCallerRequest }),
+      { code: 'NATIVE_BUILD_MISSING', userAction: /Limit slotId or allowedSlots to alpha/u },
+    );
+  assert.deepEqual(getAllRuns(), [], 'no refused create left a run');
+  farm.hookCalls();
+  const { run } = await runCreate({ ...request, slotId: 'alpha-1' }, () => {});
+  assert.equal(run?.slotId, 'alpha-1');
+  assert.deepEqual(
+    farm.hookCalls().map(({ machine }) => machine),
+    ['alpha'],
+  );
 });

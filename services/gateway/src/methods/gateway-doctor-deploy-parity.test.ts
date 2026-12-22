@@ -27,14 +27,14 @@ const installed = (version: string): ProviderRootFact => ({
 const node = (
   machine: string,
   changes: Partial<NodeParityReport> = {},
-  fact: ProviderRootFact | undefined = installed('1.2.3'),
+  fact: ProviderRootFact = installed('1.2.3'),
 ): NodeParityReport => ({
   machine,
   host: `${machine}.local`,
   deploy: { instance: 'prod' },
   home: '/Users/me/.farmslot',
   build: { buildSha: GATEWAY },
-  providers: [{ request: request(fact?.root ?? '/missing'), fact }],
+  providers: [{ request: request(fact.root), fact }],
   ...changes,
 });
 const section = async (reports: NodeParityReport[], gateway = { buildSha: GATEWAY }) =>
@@ -56,6 +56,10 @@ test('nodes on the gateway build with one installed provider version pass', asyn
     assert.equal(checks.get(id)?.warn, undefined, id);
   }
   assert.match(checks.get('provider-version:ACME_PACKAGE_ROOT')!.detail, /@acme\/harness@1\.2\.3/);
+  // A passing check still shows each node's root.
+  const { detail } = checks.get('provider-root:ACME_PACKAGE_ROOT')!;
+  for (const machine of ['a', 'b'])
+    assert.ok(detail.includes(`${machine}: @acme/harness@1.2.3 at ${installed('1.2.3').root}`));
 });
 
 test('a node on another build fails with a drained deploy command for its instance', async () => {
@@ -106,6 +110,33 @@ test('a source checkout, an unresolved provider and a version drift each fail', 
   const version = checks.get('provider-version:ACME_PACKAGE_ROOT')!;
   assert.equal(version.ok, false);
   assert.match(version.detail, /@acme\/harness@1\.2\.3 on a; @acme\/harness@0\.100\.0 on b/);
+  // The CLI's --machine and --fix read the failures per node, so each one names its nodes.
+  assert.deepEqual(
+    version.fixes?.map(({ machine, detail }) => [machine, detail]),
+    [
+      ['a', 'a: @acme/harness@1.2.3'],
+      ['b', 'b: @acme/harness@0.100.0'],
+    ],
+  );
+  for (const check of checks.values()) assert.ok(check.ok || check.fixes?.length, check.id);
+});
+
+test('a root nothing names, another package behind the root and a stray binary each fail', async () => {
+  const fact = installed('1.2.3');
+  const checks = await section([
+    node('a', { poolEnv: { ACME_BIN: `${fact.root}/bin/acme` } }),
+    node('b', {}, { ...fact, root: '', name: null, version: null, resolved: null }),
+    node('c', {}, { ...fact, name: 'other', version: '9.9.9' }),
+    node('d', { poolEnv: { ACME_BIN: '/src/harness/bin/acme' } }),
+  ]);
+  const pin = checks.get('provider-root:ACME_PACKAGE_ROOT')!;
+  assert.deepEqual(
+    pin.fixes?.map(({ machine }) => machine),
+    ['b', 'c', 'd'],
+  );
+  assert.match(pin.detail, /SOURCE_ROOT_MISSING: ACME_PACKAGE_ROOT names no provider root on b/);
+  assert.match(pin.detail, /PROVIDER_SOURCE_MISMATCH: .* on c to other@9\.9\.9/);
+  assert.match(pin.detail, /d: ACME_BIN=\/src\/harness\/bin\/acme is outside ACME_PACKAGE_ROOT=/);
 });
 
 test('a farm home outside the default instances keeps its --home', () => {
@@ -142,7 +173,7 @@ test('the node probe tells an installed provider from a source checkout and a mi
   await write(stale, { name: '@acme/harness', version: '0.9.0', exports: { '.': './x.js' } });
   const facts = await Promise.all(
     [pinned, checkout, stale, path.join(root, 'absent')].map(
-      async (dir) => Object.values(await probeProviderRoots({ providers: [request(dir)] }))[0],
+      async (dir) => (await probeProviderRoots({ providers: [request(dir)] })).facts[0],
     ),
   );
   assert.deepEqual(
@@ -155,4 +186,26 @@ test('the node probe tells an installed provider from a source checkout and a mi
     ],
   );
   assert.match(facts[1]!.resolved!, /checkout\/provider\.mjs$/);
+  // A root that only depends on the provider reports the package that loads, not itself.
+  const host = path.join(root, 'host');
+  await write(host, { name: 'host-app', version: '5.0.0' });
+  await write(
+    path.join(host, 'node_modules/@acme/harness'),
+    { name: '@acme/harness', version: '1.4.0', ...exportsProvider },
+    { 'provider.mjs': '' },
+  );
+  const { facts: hosted } = await probeProviderRoots({ providers: [request(host)] });
+  assert.deepEqual(
+    [hosted[0]?.name, hosted[0]?.version, hosted[0]?.sourceCheckout],
+    ['@acme/harness', '1.4.0', false],
+  );
+  // A variable the pool leaves out is read from the node's environment; a blank one is not.
+  const { root: _root, ...unset } = request(pinned);
+  process.env.ACME_PACKAGE_ROOT = pinned;
+  t.after(() => delete process.env.ACME_PACKAGE_ROOT);
+  const { facts: ambient } = await probeProviderRoots({ providers: [unset, request(' ')] });
+  assert.deepEqual(
+    ambient.map((fact) => Boolean(fact.resolved)),
+    [true, false],
+  );
 });

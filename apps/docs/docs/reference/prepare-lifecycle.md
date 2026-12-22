@@ -276,8 +276,9 @@ checked again after five minutes. A cell with a known missing build is cancelled
 with no enabled slot, or no full base commit, is refused as unverified. Slots reserved by
 `slot_selection.physical_devices: on-request` count only when pinned.
 
-- `run.create` of a pinned run (a comparison `dev` or `fix-bug` run with a start commit)
-  is checked the same way before the run exists.
+`run.create` of a pinned run (a comparison `dev` or `fix-bug` run with a `startRef`) is
+checked the same way before the run exists. Its start ref may be a branch, tag or short
+commit. A queued run refused for a missing build or a missing hook is cancelled.
 
 The guards look only at platforms whose pinned profile installs a prebuilt artifact. A
 trial whose `prepareProfile` has `pinned_kind: "source"` and a proof trial are not

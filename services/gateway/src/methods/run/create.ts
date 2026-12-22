@@ -3,7 +3,9 @@ import { Events, type Run, type RunCreateParams, type RunCreateResult } from '@f
 
 import { linkDirectRunToMatchingBacklog } from '../../backlog/store.js';
 import { assertGatewayStorageAvailable } from '../../core/storage-volume.js';
+import { assertPinnedRunNativeCoverage } from '../../evals/native-coverage-guard.js';
 import { assertPackAutoUpdateAdmissionOpen } from '../../host-services/pack-auto-update.js';
+import { normalizeStartRefRequest } from '../../projects/start-ref-policy.js';
 import { captureRunResources, publishRunResources } from '../../resources/run-changes.js';
 import { assertReviewWorkspaceAdmitted } from '../../review-workspaces/admission.js';
 import {
@@ -193,6 +195,10 @@ async function runCreateWithSources(
   const dispatchRequest = captureRunCreationRequest(options.sourceCallerRequest ?? params);
   const expectedQa = options.expectedQa ? structuredClone(options.expectedQa) : undefined;
   const plan = preparedPlan ?? (await planRunCreation(params, options));
+  // Checked once, on what the caller asked for: planning covers one slot, and the run may move
+  // later. A start ref the policy refuses asks no host; eval.trial.start checked its own run.
+  if (!options.nativeCoverageAdmitted && normalizeStartRefRequest(plan.params))
+    await assertPinnedRunNativeCoverage(params, options.sourceCallerRequest);
   params = { ...plan.params, ...(preparedPlan ? { slotId: params.slotId } : {}) };
   // Read once, after the planner's local checks; the planner also runs per
   // candidate slot and on source replans.

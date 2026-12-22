@@ -17,10 +17,16 @@ const probeProgram = loadNodeProgram(
   new URL('../../../../scripts/lib/provider-root-probe.mjs', import.meta.url),
 );
 
+/** A provider root as a node answered for it. */
+export interface ProviderRootProbe {
+  request: ProviderRootRequest;
+  fact: ProviderRootFact;
+}
+
 /**
- * One request per provider root variable the pool env sets, for package providers only: a
- * project-path provider lives in the checkout and has no pool root. The first declaration of a
- * variable wins.
+ * One request per distinct package provider with a root variable. A project-path provider lives in
+ * the checkout and has no such root. A variable the pool does not set is still asked about: the
+ * recipe CLI then reads the node's own environment, and refuses the project without a value there.
  */
 export function providerRootRequests(
   providers: readonly (ProjectRecipeProvider | undefined)[],
@@ -29,24 +35,31 @@ export function providerRootRequests(
   const requests = new Map<string, ProviderRootRequest>();
   for (const provider of providers) {
     const env = provider?.root?.env;
-    const root = env ? machineEnv?.[env]?.trim() : undefined;
-    if (!provider?.package || !env || !root || requests.has(env)) continue;
-    requests.set(env, {
+    if (!provider?.package || !env) continue;
+    const root = machineEnv?.[env];
+    const request = {
       env,
-      root,
+      ...(root === undefined ? {} : { root }),
       module: provider.module,
       packages: [provider.package, ...(provider.packageAliases ?? [])],
-    });
+    };
+    requests.set(JSON.stringify(request), request);
   }
   return [...requests.values()];
 }
 
 export async function probeProviderRoots(
   vars: SlotVars,
-  providers: ProviderRootRequest[],
-): Promise<Record<string, ProviderRootFact>> {
-  if (!providers.length) return {};
-  return runNodeProgram(vars, probeProgram, { providers }, { timeout: PROBE_TIMEOUT_MS });
+  requests: ProviderRootRequest[],
+): Promise<ProviderRootProbe[]> {
+  if (!requests.length) return [];
+  const { facts } = await runNodeProgram<{ facts: ProviderRootFact[] }>(
+    vars,
+    probeProgram,
+    { providers: requests },
+    { timeout: PROBE_TIMEOUT_MS },
+  );
+  return requests.map((request, index) => ({ request, fact: facts[index]! }));
 }
 
 /** `name@version`, or what is missing from the root. */
@@ -55,13 +68,21 @@ export function describeProviderRoot(fact: ProviderRootFact): string {
   return `${fact.name}@${fact.version ?? 'unversioned'}`;
 }
 
-/** Why a slot cannot load the provider, or undefined when the module resolves. */
-export function providerMissingReason(
-  request: ProviderRootRequest,
-  fact: ProviderRootFact | undefined,
+/**
+ * Why a slot cannot load the provider, with the recipe CLI's code for it, or undefined when the
+ * module resolves to an allowed package.
+ */
+export function providerRootBlocker(
+  { request, fact }: ProviderRootProbe,
   machine: string,
 ): string | undefined {
-  if (fact?.resolved) return undefined;
-  const found = fact ? describeProviderRoot(fact) : 'nothing reported';
-  return `PROVIDER_MISSING: ${request.module} does not resolve from ${request.env}=${request.root} on ${machine} (${found}). Point ${request.env} in pool/${machine}.json at an installed ${request.packages[0]} version, then start the run again.`;
+  const { env, module, packages } = request;
+  const next = `Point ${env} in pool/${machine}.json at an installed ${packages[0]} version, then start the run again.`;
+  if (!fact.root.trim())
+    return `SOURCE_ROOT_MISSING: ${env} names no provider root on ${machine}. ${next}`;
+  if (!fact.resolved)
+    return `PROVIDER_MISSING: ${module} does not resolve from ${env}=${fact.root} on ${machine} (${describeProviderRoot(fact)}). ${next}`;
+  if (!fact.name || !packages.includes(fact.name))
+    return `PROVIDER_SOURCE_MISMATCH: ${module} resolves from ${env}=${fact.root} on ${machine} to ${describeProviderRoot(fact)}, not ${packages.join(' or ')}. ${next}`;
+  return undefined;
 }

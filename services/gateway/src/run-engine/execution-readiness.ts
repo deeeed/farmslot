@@ -7,7 +7,7 @@ import { withMachineEnv } from '../core/project-env.js';
 import { shellQuote } from '../core/tmux.js';
 import {
   probeProviderRoots,
-  providerMissingReason,
+  providerRootBlocker,
   providerRootRequests,
 } from '../host-services/provider-roots.js';
 import {
@@ -238,7 +238,7 @@ function resolveTargetCommand(repo: string, defaultBranch: string, target?: Read
 /**
  * Refuses a run whose slot cannot execute it, before prepare changes anything and before a worker
  * or model starts: an index lock left behind, a Node, package manager or program the worker shell
- * cannot run, a recipe provider the pool's provider root does not resolve (PROVIDER_MISSING), or a
+ * cannot run, a recipe provider its root does not load (PROVIDER_MISSING), or a
  * browser or device the run requires and the slot does not offer. Apart from an
  * index lock whose Git command is provably gone, it repairs and retries nothing. Prepare may be
  * what starts a browser or app, so live health is not read here:
@@ -275,7 +275,7 @@ export async function assertExecutionReadiness(input: ExecutionReadinessInput): 
     packPins: packPins ?? '',
     lockWaitSeconds: input.lockWaitSeconds,
   });
-  const [result, providerFacts] = await Promise.all([
+  const [result, providerRoots] = await Promise.all([
     runReadinessProbe(
       vars,
       wrapWorkerShellCommand(withMachineEnv(`/bin/sh -c ${shellQuote(probe)}`, vars), {
@@ -291,9 +291,9 @@ export async function assertExecutionReadiness(input: ExecutionReadinessInput): 
   if (signal?.aborted) throw new Error('Prepare cancelled');
   if ('failure' in result) throw new ExecutionReadinessRefusal(vars.slotId, [result.failure]);
   const { blockers, notes } = readReadinessReport(result.stdout, vars);
-  for (const request of providers) {
-    const missing = providerMissingReason(request, providerFacts[request.env], vars.machine);
-    if (missing) blockers.push(missing);
+  for (const probed of providerRoots) {
+    const blocker = providerRootBlocker(probed, vars.machine);
+    if (blocker) blockers.push(blocker);
   }
   const capabilityIds = await declaredRunCapabilityIds(run, vars, projectVars);
   if (capabilityIds.length) {

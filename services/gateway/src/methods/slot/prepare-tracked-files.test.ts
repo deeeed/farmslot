@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -310,4 +319,17 @@ test('an invalid .git directory nested in another repository fails instead of re
     () => sh(buildTrackedFilesSnapshotCommand(nested)),
     /not the root of its own git work tree/,
   );
+});
+
+test('the snapshot clears an orphaned index lock and leaves a recent one alone', (t) => {
+  const { repo, snap } = fixture(t);
+  const lock = path.join(repo, '.git/index.lock');
+  writeFileSync(lock, '');
+  const old = new Date(Date.now() - 3_600_000);
+  utimesSync(lock, old, old);
+  const before = snap();
+  assert.equal(existsSync(lock), false);
+  writeFileSync(lock, '');
+  assert.ok(snapshotsEqual(before, snap()));
+  assert.equal(existsSync(lock), true);
 });

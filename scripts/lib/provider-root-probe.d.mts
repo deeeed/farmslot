@@ -1,8 +1,11 @@
 export interface ProviderRootRequest {
   /** The pool variable that names the root. */
   env: string;
-  /** The root as the pool names it; a leading `~/` is the node user's home. */
-  root: string;
+  /**
+   * The root as the pool names it; a leading `~/` is the node user's home. Absent when the pool
+   * does not set the variable: the node then reads it from its own environment.
+   */
+  root?: string;
   /** The provider module, e.g. `<package>/provider`. */
   module: string;
   /** The declared package, then its aliases. */
@@ -10,17 +13,21 @@ export interface ProviderRootRequest {
 }
 
 export interface ProviderRootFact {
+  /** The root in effect on the node; empty when nothing names one. */
   root: string;
-  /** From the root's package.json; null when it has none or the root is missing. */
+  /**
+   * The package that owns the resolved module, or the root's own package when the module does not
+   * resolve; null when there is none.
+   */
   name: string | null;
   version: string | null;
-  /** The root is not an installed package (it is outside every node_modules directory). */
+  /** That package is not an installed one (it is outside every node_modules directory). */
   sourceCheckout: boolean;
   /** The file the module resolves to from the root, or null when it does not resolve. */
   resolved: string | null;
 }
 
-/** Facts for each provider, keyed by its pool variable. */
+/** One fact per requested provider, in order. */
 export function main(request: {
   providers: ProviderRootRequest[];
-}): Promise<Record<string, ProviderRootFact>>;
+}): Promise<{ facts: ProviderRootFact[] }>;
