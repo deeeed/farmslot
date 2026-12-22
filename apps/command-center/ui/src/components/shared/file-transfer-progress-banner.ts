@@ -48,13 +48,7 @@ export class FileTransferProgressBanner extends LitElement {
     }
   };
 
-  private readonly _onDocumentPointerDown = (event: Event): void => {
-    if (this._popoverOpen && !event.composedPath().includes(this)) {
-      this._closePopover(false);
-    }
-  };
-
-  private readonly _onDocumentFocusIn = (event: FocusEvent): void => {
+  private readonly _onOutside = (event: Event): void => {
     if (this._popoverOpen && !event.composedPath().includes(this)) {
       this._closePopover(false);
     }
@@ -338,8 +332,8 @@ export class FileTransferProgressBanner extends LitElement {
       window.addEventListener('keydown', this._onWindowKeyDown);
     }
     if (typeof document !== 'undefined') {
-      document.addEventListener('pointerdown', this._onDocumentPointerDown);
-      document.addEventListener('focusin', this._onDocumentFocusIn);
+      document.addEventListener('pointerdown', this._onOutside);
+      document.addEventListener('focusin', this._onOutside);
     }
     this._syncFromStore();
   }
@@ -350,8 +344,8 @@ export class FileTransferProgressBanner extends LitElement {
       window.removeEventListener('keydown', this._onWindowKeyDown);
     }
     if (typeof document !== 'undefined') {
-      document.removeEventListener('pointerdown', this._onDocumentPointerDown);
-      document.removeEventListener('focusin', this._onDocumentFocusIn);
+      document.removeEventListener('pointerdown', this._onOutside);
+      document.removeEventListener('focusin', this._onOutside);
     }
     this._unsubStore?.();
     this._unsubStore = null;

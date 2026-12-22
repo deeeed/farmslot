@@ -20,7 +20,7 @@ const POPOVERS = [
   '.ml-backdrop',
 ].join(', ');
 /** The button that closes a layer which has no Escape of its own, or asks for a decision. */
-const LAYER_CLOSE = '[data-layer-close], .context-popover-close';
+const LAYER_CLOSE = '[data-layer-close], .context-popover-close, .ftp-close';
 const DRAWER_CLOSE = [
   '[data-testid="work-inspector-close"]',
   '[data-testid="native-live-plan-close"]',
@@ -53,7 +53,9 @@ function closeLayer(layer: HTMLElement): void {
     if (layer.dispatchEvent(new Event('cancel', { cancelable: true }))) layer.close();
   } else {
     // The message box answers the keys of its slash command list.
-    const box = layer.matches('.slash-menu') && layer.parentElement?.querySelector('textarea');
+    const box =
+      layer.matches('.slash-menu') &&
+      layer.parentElement?.querySelector('[data-testid="native-message"]');
     sendEscape(box || layer);
   }
 }
@@ -69,9 +71,34 @@ function lastShown(selector: string, root?: ParentNode): HTMLElement | undefined
   return deepQueryAll(selector, root).filter(isShown).at(-1);
 }
 
-function closeOverlay(host: AppShellHost): boolean {
+/** Whether `lower` is drawn under `upper` where they overlap. */
+function covers(upper: Element, lower: Element): boolean {
+  const [a, b] = [upper.getBoundingClientRect(), lower.getBoundingClientRect()];
+  const [left, right] = [Math.max(a.left, b.left), Math.min(a.right, b.right)];
+  const [top, bottom] = [Math.max(a.top, b.top), Math.min(a.bottom, b.bottom)];
+  if (left >= right || top >= bottom) return false;
+  const [x, y] = [(left + right) / 2, (top + bottom) / 2];
+  let hit = document.elementFromPoint(x, y);
+  while (hit?.shadowRoot) {
+    const inner = hit.shadowRoot.elementFromPoint(x, y);
+    if (!inner || inner === hit) break;
+    hit = inner;
+  }
+  return hit !== null && (hit === upper || isInside(hit, upper));
+}
+
+/** The popover to close first: one of the pane in use before another pane's, then the one on top. */
+function topPopover(from: readonly EventTarget[]): HTMLElement | undefined {
+  const shown = deepQueryAll(POPOVERS).filter(isShown);
+  const near = shown.filter((each) => !isInPane(each) || isInActivePane(each, from));
+  return (near.length ? near : shown).reduce<HTMLElement | undefined>(
+    (top, each) => (top && covers(top, each) ? top : each),
+    undefined,
+  );
+}
+
+function closeOverlay(host: AppShellHost, from: readonly EventTarget[]): boolean {
   const dialogs = deepQueryAll(DIALOGS).filter(isShown);
-  const popovers = deepQueryAll(POPOVERS).filter(isShown);
   // The browser's top layer covers everything else, the find bar included.
   const modal = dialogs.filter((dialog) => dialog.matches(':modal')).at(-1);
   const find = document.querySelector('page-find-overlay');
@@ -81,11 +108,22 @@ function closeOverlay(host: AppShellHost): boolean {
   }
   const dialog = modal ?? dialogs.at(-1);
   // A list opened inside a dialog is over it.
-  const inner = dialog && popovers.filter((popover) => isInside(popover, dialog)).at(-1);
+  const inner =
+    dialog &&
+    deepQueryAll(POPOVERS)
+      .filter((each) => isShown(each) && isInside(each, dialog))
+      .at(-1);
   if (!modal && !inner && closeShellDialog(host)) return true;
-  const layer = inner ?? dialog ?? popovers.at(-1);
+  const layer = inner ?? dialog ?? topPopover(from);
   if (layer) closeLayer(layer);
   return Boolean(layer);
+}
+
+function isInPane(element: Element): boolean {
+  for (let node = composedParent(element); node; node = composedParent(node)) {
+    if (node.matches('[data-pane-focused], native-session-view')) return true;
+  }
+  return false;
 }
 
 /** Whether `element` sits in the split pane or chat the operator is working in. */
@@ -142,5 +180,5 @@ export function closeTopmostClosable(
   from: readonly EventTarget[],
   navigate: (path: string) => void,
 ): boolean {
-  return closeOverlay(host) || closeDrawer(host, from) || closePane(host, navigate);
+  return closeOverlay(host, from) || closeDrawer(host, from) || closePane(host, navigate);
 }

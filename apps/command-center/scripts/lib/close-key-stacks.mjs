@@ -47,13 +47,10 @@ export async function proveStacks(ctx, [alpha, beta]) {
     await count(NOTIFICATIONS),
     await count('[data-testid="connection-details-popover"]'),
   ];
-  await until(async () => (await open2()).join('') !== '11', 'one popover closes');
+  // Notifications are drawn over the connection details, though they come first in the page.
+  await until(async () => (await open2()).join('') === '01', 'the notifications close');
   await delay(120);
-  assert.equal(
-    (await open2()).reduce((sum, each) => sum + each),
-    1,
-    'and one stays',
-  );
+  assert.deepEqual(await open2(), [0, 1], 'and only they do');
   await keys.press('Alt+w');
   await until(async () => (await open2()).join('') === '00', 'then the other');
   assert.equal((await drive.state()).panes.length, 2);
@@ -61,10 +58,25 @@ export async function proveStacks(ctx, [alpha, beta]) {
   await drive.click("id('account-menu')");
   await until(() => count('.fa-account-menu[open]'), 'account menu');
   await closesOne('Alt+w', '.fa-account-menu[open]', 'the account menu', 2);
-  await drive.click("ids('native-message')[1]");
-  await page.session.call('Input.insertText', { text: '/' });
-  await until(() => count('.slash-menu'), 'slash commands');
-  await closesOne('Meta+w', '.slash-menu', 'the slash command list', 2);
+  // Both chats show their slash commands: the one in use loses its own, and then the other.
+  for (const box of [1, 0]) {
+    await drive.click(`ids('native-message')[${box}]`);
+    await page.session.call('Input.insertText', { text: '/' });
+    await until(async () => (await count('.slash-menu')) === 2 - box, 'slash commands');
+  }
+  const menus = () =>
+    drive.read(
+      "return ids('native-message').map(e=>Boolean(e.getRootNode().querySelector('.slash-menu')))",
+    );
+  await keys.press('Meta+w');
+  await until(async () => (await count('.slash-menu')) === 1, 'one slash command list closes');
+  assert.deepEqual(await menus(), [false, true], 'the list of the chat in use closed');
+  await closesOne('Meta+w', '.slash-menu', 'the other slash command list', 2);
+  for (const box of [0, 1]) {
+    await drive.click(`ids('native-message')[${box}]`);
+    await keys.press('Backspace');
+    await reach((s) => s.focus === 'native-message' && !s.draft, 'draft cleared');
+  }
 
   // A close asked before its code is there must not take whatever is on top once it is.
   const held = [];
