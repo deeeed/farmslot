@@ -11,6 +11,7 @@ import {
 
 import { resolveAgentTarget, selectAgentContext } from '../../agents/contexts.js';
 import { loadSlotVars } from '../../core/config.js';
+import { isMaxNudgesDecision } from '../../evals/trial-comparison-eligibility.js';
 import {
   readNativeWorkerSnapshot,
   sendNativeWorkerInstruction,
@@ -142,6 +143,37 @@ export function artifactContractNoticeText(
   }
 }
 
+/** Sends the nudge; false only when the host certainly does not hold it. */
+async function deliverNativeMonitorNudge(
+  input: Parameters<typeof sendNativeWorkerInstruction>[0],
+): Promise<boolean> {
+  let commandId: string | undefined;
+  try {
+    const result = await sendNativeWorkerInstruction({
+      ...input,
+      onSend: (id) => {
+        commandId = id;
+      },
+    });
+    // Every other result means the host holds the text and delivers it without another send, so
+    // waiting for a later `confirmed` would lose the count once the worker moves on.
+    return result !== 'not-attempted';
+  } catch (error) {
+    if (!commandId) throw error;
+    const reason = error instanceof Error ? error.message : String(error);
+    console.warn(
+      `[run-monitor] run ${input.runId.slice(0, 8)} — nudge send reply lost, checking the host: ${reason}`,
+    );
+    // The reply was lost or the host refused. Only its receipt list tells them apart; when that
+    // cannot be read either, count the nudge: the worker may have it.
+    const commands = await readNativeWorkerSnapshot(input.runId, input.role, input.contextId).then(
+      (snapshot) => snapshot.commands,
+      () => undefined,
+    );
+    return commands?.some((command) => command.commandId === commandId) ?? true;
+  }
+}
+
 async function sendNativeMonitorNudge(
   runId: string,
   slotId: string,
@@ -153,17 +185,18 @@ async function sendNativeMonitorNudge(
 ): Promise<boolean> {
   const snapshot = await readNativeWorkerSnapshot(runId, role, contextId);
   if (detectNativeSnapshotContextTooLarge(snapshot)) return false;
-  const result = await sendNativeWorkerInstruction({
+  // Continuing after `max_nudges` restarts the count; without the round, the next key would match
+  // an old receipt and count a nudge that was never sent.
+  const round = getRun(runId)?.decisions.filter(isMaxNudgesDecision).length ?? 0;
+  const delivered = await deliverNativeMonitorNudge({
     runId,
     slotId,
     role,
     contextId,
-    key: `monitor:${violation.type}:${currentNudgeCount}`,
+    key: `monitor:${violation.type}:${round}:${currentNudgeCount}`,
     text: nudgeMsg,
   });
-  // The host holds the text for every other result and delivers it without another send, so
-  // waiting for a later `confirmed` would lose the count once the worker moves on.
-  if (result === 'not-attempted') return false;
+  if (!delivered) return false;
   const latest = getRun(runId);
   if (!latest) return false;
   updateRun(runId, {

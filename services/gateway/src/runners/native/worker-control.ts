@@ -435,6 +435,8 @@ export async function sendNativeWorkerInstruction(input: {
   /** Explicit operator messages may enter the host's supported command queue. */
   allowBusyQueue?: boolean;
   assertCurrent?: () => void;
+  /** Called right before the host receives the command: a later throw may follow a delivery. */
+  onSend?: (commandId: string) => void;
 }): Promise<'confirmed' | 'attempted' | 'queued' | 'not-attempted'> {
   input.assertCurrent?.();
   const { run, context, binding } = workerBinding(input.runId, input.role, input.contextId);
@@ -485,6 +487,7 @@ export async function sendNativeWorkerInstruction(input: {
     (!allowOperatorWait && ['paused', 'blocked'].includes(latest.run.status))
   )
     return 'not-attempted';
+  input.onSend?.(commandId);
   const result = (await routeNativeExecution(binding.ownerPrincipalId, NATIVE_WORKER_SEND, {
     sessionId: binding.sessionId,
     executionNodeId: binding.executionNodeId,

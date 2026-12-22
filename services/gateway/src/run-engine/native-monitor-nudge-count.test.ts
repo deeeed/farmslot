@@ -6,10 +6,12 @@ import path from 'node:path';
 import test, { after, mock } from 'node:test';
 
 import { NATIVE_WORKER_SEND } from '@farmslot/agent-runtime/native';
-import type {
-  MonitorViolation,
-  NativeSessionReadResult,
-  NativeSessionSendResult,
+import {
+  Events,
+  type MonitorViolation,
+  type NativeCommandReceipt,
+  type NativeSessionReadResult,
+  type NativeSessionSendResult,
 } from '@farmslot/protocol';
 
 const SLOT = 'nudge-count-slot';
@@ -27,15 +29,19 @@ await import('../core/private-pool.test-support.js');
 let snapshot: NativeSessionReadResult;
 let reply: Omit<NativeSessionSendResult, 'commandId'>;
 let sent: string[] = [];
-let loseReply = false;
+let failSend = false;
+let failRead = false;
 const node = await import('../runners/native/node.js');
 mock.module('../runners/native/node.js', {
   namedExports: {
     ...node,
     routeNativeExecution: async (_owner: string, method: string, params: { commandId: string }) => {
-      if (method !== NATIVE_WORKER_SEND) return snapshot;
+      if (method !== NATIVE_WORKER_SEND) {
+        if (failRead && sent.length) throw new Error('execution node disconnected');
+        return snapshot;
+      }
       sent.push(params.commandId);
-      if (loseReply) throw new Error('execution node disconnected');
+      if (failSend) throw new Error('send failed');
       return { commandId: params.commandId, ...reply };
     },
   },
@@ -46,7 +52,13 @@ const { freezeEvalFirstOutputPackage, finalizeEvalResultPackageForRun } =
 const { firstOutputFixture } = await import('../evals/first-output.test-support.js');
 const { createRun, getRun, runsDirectory, updateRun } = await import('../runs/store.js');
 const { sendNudge } = await import('./run-monitor/nudges.js');
+const { initRunMonitor } = await import('./run-monitor/runtime.js');
 const { deleteTestRunIfPresent } = await import('./test-fixtures.js');
+
+let broadcasts: unknown[] = [];
+initRunMonitor((event, payload) => {
+  if (event === Events.RUN_UPDATED) broadcasts.push(payload);
+});
 
 const binding = {
   sessionId: 'session-1',
@@ -96,6 +108,8 @@ function workerSnapshot(state: 'idle' | 'running'): NativeSessionReadResult {
 
 function monitoredRun(t: test.TestContext) {
   sent = [];
+  broadcasts = [];
+  failSend = failRead = false;
   const run = createRun(
     {
       project: 'nudge-count',
@@ -180,6 +194,7 @@ for (const [outcome, hostReply] of [
     assert.equal(getRun(runId)?.metrics.nudgeCount, 1);
     assert.equal(await persistedNudgeCount(runId), 1);
     assert.ok(violation.nudgeSent);
+    assert.deepEqual(broadcasts, [{ run: getRun(runId) }]);
     const result = await eligibility(runId);
     assert.equal(result?.status, 'invalid');
     assert.match(result?.reason ?? '', /nudged the worker/);
@@ -191,17 +206,64 @@ for (const [outcome, hostReply] of [
     assert.equal(getRun(runId)?.metrics.nudgeCount, 1);
   });
 
-test('a nudge whose send reply was lost is retried under the same command and counted once', async (t) => {
+/** The host's own record of a command it took before the reply failed. */
+const receipt = (commandId: string): NativeCommandReceipt => ({
+  commandId,
+  generation: binding.generation,
+  state: 'unknown',
+  submitted: true,
+  accepted: false,
+});
+
+for (const [name, hostHas, readable, counted] of [
+  ['the host took is counted without waiting for a retry', true, true, 1],
+  ['the host cannot be asked about is counted', false, false, 1],
+  ['the host refused is not counted', false, true, 0],
+] as const)
+  test(`a nudge with a failed send that ${name}`, async (t) => {
+    const runId = monitoredRun(t);
+    snapshot = workerSnapshot('idle');
+    failSend = true;
+    failRead = !readable;
+    if (hostHas)
+      // The receipt exists only once the send reaches the host.
+      Object.defineProperty(snapshot, 'commands', { get: () => sent.map(receipt) });
+    assert.equal(await nudge(runId, stuck()), counted === 1);
+    assert.equal(sent.length, 1);
+    assert.equal(getRun(runId)?.metrics.nudgeCount, counted);
+    assert.equal((await eligibility(runId))?.status, counted ? 'invalid' : 'eligible');
+  });
+
+test('continuing after max_nudges sends a new command and keeps the trial disqualified', async (t) => {
   const runId = monitoredRun(t);
   snapshot = workerSnapshot('idle');
-  reply = { state: 'unknown', submitted: true, accepted: false };
-  loseReply = true;
-  assert.equal(await nudge(runId, stuck()), false);
-  loseReply = false;
+  reply = { state: 'accepted', submitted: true, accepted: true };
   assert.equal(await nudge(runId, stuck()), true);
-  assert.equal(sent.length, 2);
-  assert.equal(sent[0], sent[1]);
-  assert.equal(await persistedNudgeCount(runId), 1);
+  // What the monitor records when the operator continues: the card, then the count reset to 0.
+  const at = new Date().toISOString();
+  updateRun(runId, {
+    metrics: { ...getRun(runId)!.metrics, nudgeCount: 0 },
+    decisions: [
+      {
+        id: 'max-nudges',
+        type: 'monitor_max_nudges',
+        title: 'Max nudges',
+        description: 'Worker exceeded nudges',
+        actions: [],
+        createdAt: at,
+        resolvedAt: at,
+        resolvedAction: 'continue',
+      },
+    ],
+  });
+  assert.equal((await eligibility(runId))?.status, 'invalid');
+  snapshot = {
+    ...workerSnapshot('idle'),
+    commands: [{ ...receipt(sent[0]!), state: 'completed', accepted: true }],
+  };
+  assert.equal(await nudge(runId, stuck()), true);
+  assert.equal(new Set(sent).size, 2);
+  assert.equal(getRun(runId)?.metrics.nudgeCount, 1);
 });
 
 test('a native nudge that was not attempted is not counted and leaves the trial eligible', async (t) => {
@@ -212,5 +274,6 @@ test('a native nudge that was not attempted is not counted and leaves the trial 
   assert.equal(sent.length, 0);
   assert.equal(getRun(runId)?.metrics.nudgeCount, 0);
   assert.equal(violation.nudgeSent, null);
+  assert.deepEqual(broadcasts, []);
   assert.equal((await eligibility(runId))?.status, 'eligible');
 });
