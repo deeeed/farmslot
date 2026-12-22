@@ -10,6 +10,8 @@ export interface ProviderRootRequest {
   module: string;
   /** The declared package, then its aliases. */
   packages: string[];
+  /** The provider's binary, when the pool names one beside the root. */
+  bin?: string;
 }
 
 export interface ProviderRootFact {
@@ -25,6 +27,11 @@ export interface ProviderRootFact {
   sourceCheckout: boolean;
   /** The file the module resolves to from the root, or null when it does not resolve. */
   resolved: string | null;
+  /**
+   * The named binary: `missing`, or the version of an allowed package it belongs to when that is
+   * another copy than the resolved one. Null when it is the resolved copy's, or no package's own.
+   */
+  binMismatch: string | null;
 }
 
 /** One fact per requested provider, in order. */

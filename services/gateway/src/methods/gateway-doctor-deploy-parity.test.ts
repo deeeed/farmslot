@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -23,6 +23,7 @@ const installed = (version: string): ProviderRootFact => ({
   version,
   sourceCheckout: false,
   resolved: `/p/${version}/lib/node_modules/@acme/harness/provider.mjs`,
+  binMismatch: null,
 });
 const node = (
   machine: string,
@@ -124,10 +125,11 @@ test('a source checkout, an unresolved provider and a version drift each fail', 
 test('a root nothing names, another package behind the root and a stray binary each fail', async () => {
   const fact = installed('1.2.3');
   const checks = await section([
-    node('a', { poolEnv: { ACME_BIN: `${fact.root}/bin/acme` } }),
+    node('a'),
     node('b', {}, { ...fact, root: '', name: null, version: null, resolved: null }),
     node('c', {}, { ...fact, name: 'other', version: '9.9.9' }),
-    node('d', { poolEnv: { ACME_BIN: '/src/harness/bin/acme' } }),
+    node('d', {}, { ...fact, binMismatch: '@acme/harness@0.9.0 at /src/harness' }),
+    node('e', { providers: undefined, providerError: 'Project config not found: gone' }),
   ]);
   const pin = checks.get('provider-root:ACME_PACKAGE_ROOT')!;
   assert.deepEqual(
@@ -136,7 +138,12 @@ test('a root nothing names, another package behind the root and a stray binary e
   );
   assert.match(pin.detail, /SOURCE_ROOT_MISSING: ACME_PACKAGE_ROOT names no provider root on b/);
   assert.match(pin.detail, /PROVIDER_SOURCE_MISMATCH: .* on c to other@9\.9\.9/);
-  assert.match(pin.detail, /d: ACME_BIN=\/src\/harness\/bin\/acme is outside ACME_PACKAGE_ROOT=/);
+  assert.match(pin.detail, /d: the provider binary .* is @acme\/harness@0\.9\.0 at \/src\/harness/);
+  // The healthy node's root stays in view beside the failures.
+  assert.ok(pin.detail.includes(`a: @acme/harness@1.2.3 at ${fact.root}`));
+  const unread = checks.get('provider-probe:e')!;
+  assert.equal(unread.ok, false);
+  assert.match(unread.detail, /e: Project config not found: gone/);
 });
 
 test('a farm home outside the default instances keeps its --home', () => {
@@ -198,6 +205,29 @@ test('the node probe tells an installed provider from a source checkout and a mi
   assert.deepEqual(
     [hosted[0]?.name, hosted[0]?.version, hosted[0]?.sourceCheckout],
     ['@acme/harness', '1.4.0', false],
+  );
+  // The named binary: the resolved copy's own (also through a link), an operator's wrapper, another
+  // copy, and one that is gone.
+  for (const dir of [pinned, checkout]) await writeFile(path.join(dir, 'cli'), '');
+  await symlink(path.join(pinned, 'cli'), path.join(root, 'linked-cli'));
+  await writeFile(path.join(root, 'wrapper'), '');
+  const bins = [
+    `${pinned}/cli`,
+    `${root}/linked-cli`,
+    `${root}/wrapper`,
+    `${checkout}/cli`,
+    '/gone',
+  ];
+  const { facts: binaries } = await probeProviderRoots({
+    providers: bins.map((bin) => ({
+      ...request(pinned),
+      packages: ['@acme/harness', '@legacy/harness'],
+      bin,
+    })),
+  });
+  assert.deepEqual(
+    binaries.map(({ binMismatch }) => binMismatch?.replace(/ at .*/, '') ?? null),
+    [null, null, null, '@legacy/harness@0.100.0', 'missing'],
   );
   // A variable the pool leaves out is read from the node's environment; a blank one is not.
   const { root: _root, ...unset } = request(pinned);

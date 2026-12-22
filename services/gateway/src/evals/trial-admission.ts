@@ -252,6 +252,7 @@ export async function admitBlindTrial(input: {
       input.requestedSlotId === undefined
         ? params.slotId
         : boundSlotId(params.allowedSlots, input.requestedSlotId),
+    namedSlotId: input.requestedSlotId ?? undefined,
     allowedSlots: params.allowedSlots,
     nativeCoverage: params.nativeCoverage,
   });

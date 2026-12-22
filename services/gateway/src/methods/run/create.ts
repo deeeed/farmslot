@@ -27,6 +27,7 @@ import {
 import type { WorkerTransportDefault } from '../../runs/worker-transport.js';
 import { runTransportDefault } from '../../runs/worker-transport-default.js';
 import { captureRunCreationRequest } from '../../sources/creation-request.js';
+import { machineSources } from '../../sources/machine-sources.js';
 import { withSourceCreationPlan } from '../../sources/runtime.js';
 
 import { runArchive } from './admin.js';
@@ -198,7 +199,10 @@ async function runCreateWithSources(
   // Checked once, on what the caller asked for: planning covers one slot, and the run may move
   // later. A start ref the policy refuses asks no host; eval.trial.start checked its own run.
   if (!options.nativeCoverageAdmitted && normalizeStartRefRequest(plan.params))
-    await assertPinnedRunNativeCoverage(params, options.sourceCallerRequest);
+    await assertPinnedRunNativeCoverage(params, {
+      callerRequest: options.sourceCallerRequest,
+      inMachine: machineSources(params.project, options),
+    });
   params = { ...plan.params, ...(preparedPlan ? { slotId: params.slotId } : {}) };
   // Read once, after the planner's local checks; the planner also runs per
   // candidate slot and on source replans.
@@ -270,11 +274,16 @@ export async function runCreate(
   return useReviewWorkspaceStorage(
     () =>
       withTaskAdmission(params.taskFile, () =>
-        withSourceCreationPlan(params, options, (plan, seal, runId) =>
+        withSourceCreationPlan(params, options, (plan, seal, runId, planning) =>
           runCreateWithSources(
             params,
             emit,
-            { ...options, sourceCreationSeal: seal, sourceCreationRunId: runId },
+            {
+              ...options,
+              sourceCreationSeal: seal,
+              sourceCreationRunId: runId,
+              sourceCreationPins: planning?.sourceCreationPins,
+            },
             plan,
           ),
         ),

@@ -13,6 +13,7 @@ import { loadNodeProgram, runNodeProgram } from './node-program.js';
 export type { ProviderRootFact, ProviderRootRequest };
 
 const PROBE_TIMEOUT_MS = 30_000;
+const PACKAGE_ROOT = /_PACKAGE_ROOT$/;
 const probeProgram = loadNodeProgram(
   new URL('../../../../scripts/lib/provider-root-probe.mjs', import.meta.url),
 );
@@ -37,9 +38,12 @@ export function providerRootRequests(
     const env = provider?.root?.env;
     if (!provider?.package || !env) continue;
     const root = machineEnv?.[env];
+    // The pool names the provider's binary beside its root: `<X>_BIN` for `<X>_PACKAGE_ROOT`.
+    const bin = PACKAGE_ROOT.test(env) && machineEnv?.[env.replace(PACKAGE_ROOT, '_BIN')]?.trim();
     const request = {
       env,
       ...(root === undefined ? {} : { root }),
+      ...(bin ? { bin } : {}),
       module: provider.module,
       packages: [provider.package, ...(provider.packageAliases ?? [])],
     };

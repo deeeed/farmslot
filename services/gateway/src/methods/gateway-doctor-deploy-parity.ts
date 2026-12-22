@@ -52,24 +52,15 @@ export function buildShaChecks(
   ];
 }
 
-const PACKAGE_ROOT = /_PACKAGE_ROOT$/;
-
-interface ProviderRow {
-  machine: string;
-  probed: ProviderRootProbe;
-  /** The binary the pool names beside the root: `<X>_BIN` for `<X>_PACKAGE_ROOT`. */
-  bin?: { env: string; file: string };
-}
-
 /** Why this node's provider is not an installed, versioned package, or undefined when it is. */
-function providerPinProblem({ machine, probed, bin }: ProviderRow): string | undefined {
+function providerPinProblem(machine: string, probed: ProviderRootProbe): string | undefined {
   const { request, fact } = probed;
   const blocker = providerRootBlocker(probed, machine);
   if (blocker) return blocker;
   if (fact.sourceCheckout)
     return `${machine}: ${request.env}=${fact.root} is a source checkout (${describeProviderRoot(fact)}), not an installed versioned ${request.packages[0]}`;
-  if (bin && !bin.file.startsWith(`${fact.root.replace(/\/+$/, '')}/`))
-    return `${machine}: ${bin.env}=${bin.file} is outside ${request.env}=${fact.root}`;
+  if (fact.binMismatch)
+    return `${machine}: the provider binary ${request.bin} is ${fact.binMismatch}, not the one of ${request.env}=${fact.root}`;
   return undefined;
 }
 
@@ -89,53 +80,62 @@ function providerFailure(
   };
 }
 
+/** Nodes whose provider roots could not be read at all: that hides no other fact about them. */
+function providerErrorChecks(reports: readonly NodeParityReport[]): GatewayDoctorCheck[] {
+  return reports.flatMap(({ machine, providerError }) => {
+    if (providerError === undefined) return [];
+    const detail = `${machine}: ${providerError}`;
+    const hint = `correct the project or provider configuration of ${machine}, then run the doctor again`;
+    return [
+      providerFailure(
+        { id: `provider-probe:${machine}`, label: `${machine} provider roots`, detail },
+        [{ machine, detail, hint }],
+      ),
+    ];
+  });
+}
+
 /**
  * Per provider root variable: the module loads on every node from an installed (versioned)
  * package, and every node loads the same `name@version`. A source checkout, a root the module does
- * not load from, a binary outside the root, or a version drift fails.
+ * not load from, a binary of another copy, or a version drift fails.
  */
 export function providerRootChecks(reports: readonly NodeParityReport[]): GatewayDoctorCheck[] {
-  const rows = reports.flatMap(({ machine, providers, poolEnv }) =>
-    (providers ?? []).map((probed): ProviderRow => {
-      const { env } = probed.request;
-      const binEnv = PACKAGE_ROOT.test(env) ? env.replace(PACKAGE_ROOT, '_BIN') : undefined;
-      const file = binEnv && poolEnv?.[binEnv]?.trim();
-      return { machine, probed, ...(binEnv && file ? { bin: { env: binEnv, file } } : {}) };
-    }),
+  const rows = reports.flatMap(({ machine, providers }) =>
+    (providers ?? []).map((probed) => ({ machine, probed })),
   );
   const envs = [...new Set(rows.map(({ probed }) => probed.request.env))].sort();
-  return envs.flatMap((env) => {
-    const own = rows.filter(({ probed }) => probed.request.env === env);
+  const checks = envs.flatMap((env) => {
     const problems = new Map<string, { machine: string; detail: string; hint: string }>();
-    const roots = new Set<string>();
+    const healthy = new Set<string>();
     const versions = new Map<string, Set<string>>();
-    for (const row of own) {
-      const { machine, probed, bin } = row;
-      const version = describeProviderRoot(probed.fact);
-      roots.add(
-        `${machine}: ${version} at ${probed.fact.root}${bin ? `, ${bin.env}=${bin.file}` : ''}`,
-      );
-      const detail = providerPinProblem(row);
+    for (const { machine, probed } of rows.filter((row) => row.probed.request.env === env)) {
+      const { request, fact } = probed;
+      const version = describeProviderRoot(fact);
+      const detail = providerPinProblem(machine, probed);
       if (detail)
         problems.set(detail, {
           machine,
           detail,
           hint: `point ${env} in pool/${machine}.json at an installed versioned provider root`,
         });
-      if (probed.fact.resolved)
-        versions.set(version, (versions.get(version) ?? new Set()).add(machine));
+      else
+        healthy.add(
+          `${machine}: ${version} at ${fact.root}${request.bin ? `, binary ${request.bin}` : ''}`,
+        );
+      if (fact.resolved) versions.set(version, (versions.get(version) ?? new Set()).add(machine));
     }
-    const pin = { id: `provider-root:${env}`, label: `${env} provider root` };
+    const pin = {
+      id: `provider-root:${env}`,
+      label: `${env} provider root`,
+      detail: [...problems.keys(), ...healthy].join(' | '),
+    };
     const parity = { id: `provider-version:${env}`, label: `${env} provider version` };
     const listed = [...versions].map(
       ([version, machines]) => `${version} on ${[...machines].join(', ')}`,
     );
     return [
-      problems.size
-        ? providerFailure({ ...pin, detail: [...problems.keys()].join(' | ') }, [
-            ...problems.values(),
-          ])
-        : { ...pin, ok: true, detail: [...roots].join('; ') },
+      problems.size ? providerFailure(pin, [...problems.values()]) : { ...pin, ok: true },
       versions.size > 1
         ? providerFailure(
             { ...parity, detail: `nodes differ: ${listed.join('; ')}` },
@@ -150,4 +150,5 @@ export function providerRootChecks(reports: readonly NodeParityReport[]): Gatewa
         : { ...parity, ok: true, detail: listed[0] ?? 'no node resolves it' },
     ];
   });
+  return [...providerErrorChecks(reports), ...checks];
 }

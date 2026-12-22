@@ -559,11 +559,79 @@ test('run creation checks every host the run could land on, once', async (t) => 
       { code: 'NATIVE_BUILD_MISSING', userAction: /Limit slotId or allowedSlots to alpha/u },
     );
   assert.deepEqual(getAllRuns(), [], 'no refused create left a run');
+
+  const pinned = { ...both, slotId: 'alpha-1' };
+  // A manual slot takes no automatic placement, so its missing build refuses nothing. A phone the
+  // caller named is tried first, whatever else the run may fall back to.
+  await setSlots({ 'beta-1': { lifecycle: 'custom' } });
+  await assertPinnedRunNativeCoverage(pinned, { callerRequest: {} });
+  const phone = { platform: 'android', resources: { 'android-device': { adb_serial: 'P1' } } };
+  await setSlots({ 'beta-1': phone });
+  await assertPinnedRunNativeCoverage(pinned, { callerRequest: {} });
+  const refused = { code: 'NATIVE_BUILD_MISSING' };
+  const named = { callerRequest: { slotId: 'beta-1' } };
+  await assert.rejects(assertPinnedRunNativeCoverage(pinned, named), refused);
+  const device = { ...pinned, requiredCapabilities: ['android'] };
+  await assert.rejects(assertPinnedRunNativeCoverage(device, { callerRequest: {} }), refused);
+  await setSlots();
+
   farm.hookCalls();
   const { run } = await runCreate({ ...request, slotId: 'alpha-1' }, () => {});
   assert.equal(run?.slotId, 'alpha-1');
   assert.deepEqual(
     farm.hookCalls().map(({ machine }) => machine),
     ['alpha'],
+  );
+});
+
+test('each machine is checked under the project configuration its own sources give it', async (t) => {
+  const file = path.join(farm.root, 'projects', COVERAGE_PROJECT, 'project.json');
+  const original = readFileSync(file, 'utf8');
+  const { invalidateProjectVarsCache } = await import('../core/config.js');
+  t.after(() => writeFileSync(file, original));
+  const config = JSON.parse(original) as { prepare: { pinned_profiles: object } };
+  // One machine's pack builds from source by default; the other's installs a prebuilt artifact.
+  const packs = {
+    source: { ...config, prepare: { ...config.prepare, pinned_profiles: { ios: ['full'] } } },
+    prebuilt: config,
+  };
+  let turn = Promise.resolve();
+  const under =
+    (byMachine: Record<string, keyof typeof packs>) =>
+    <T>(machine: string, read: () => Promise<T>): Promise<T> => {
+      const next = turn.then(() => {
+        writeFileSync(file, JSON.stringify(packs[byMachine[machine]!]));
+        invalidateProjectVarsCache(COVERAGE_PROJECT);
+        return read();
+      });
+      turn = next.then(
+        () => undefined,
+        () => undefined,
+      );
+      return next;
+    };
+  const pinned = {
+    project: COVERAGE_PROJECT,
+    flowType: 'dev' as const,
+    lane: 'comparison' as const,
+    startRef: commits.jsOnV2,
+  };
+  await assertPinnedRunNativeCoverage(pinned, {
+    inMachine: under({ alpha: 'source', beta: 'source' }),
+  });
+  await assert.rejects(
+    assertPinnedRunNativeCoverage(pinned, {
+      inMachine: under({ alpha: 'source', beta: 'prebuilt' }),
+    }),
+    { code: 'NATIVE_BUILD_MISSING', message: /beta \(ios\) missing-native-build/u },
+  );
+  // A machine whose sources do not resolve is no evidence of a build.
+  await assert.rejects(
+    assertPinnedRunNativeCoverage(pinned, {
+      inMachine: async () => {
+        throw new Error('pack lock unavailable');
+      },
+    }),
+    { code: 'NATIVE_COVERAGE_UNVERIFIED', message: /alpha: pack lock unavailable/u },
   );
 });

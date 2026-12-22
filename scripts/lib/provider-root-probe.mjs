@@ -38,6 +38,17 @@ async function owningPackage(file) {
   }
 }
 
+/** Whether the named binary runs another copy of the provider; see `binMismatch` in the types. */
+async function binMismatch({ bin, packages }, providerDir) {
+  if (!bin) return null;
+  const file = await realpath(expandHome(bin)).catch(absent);
+  if (!file) return 'missing';
+  const owner = await owningPackage(file);
+  // A wrapper script of the operator's own belongs to no provider package: nothing to compare.
+  if (!owner || !packages.includes(owner.manifest.name) || owner.dir === providerDir) return null;
+  return `${owner.manifest.name}@${owner.manifest.version} at ${owner.dir}`;
+}
+
 /** A pool value wins, even a blank one; without one the node's own environment names the root. */
 async function providerFact(provider) {
   const configured = provider.root ?? process.env[provider.env] ?? '';
@@ -47,6 +58,7 @@ async function providerFact(provider) {
     version: null,
     sourceCheckout: false,
     resolved: null,
+    binMismatch: null,
   };
   if (!configured.trim()) return missing;
   const root = await realpath(expandHome(configured)).catch(absent);
@@ -76,6 +88,7 @@ async function providerFact(provider) {
     // An installed package lives under node_modules; anything else is a checkout of its source.
     sourceCheckout: !dir.split(path.sep).includes('node_modules'),
     resolved,
+    binMismatch: await binMismatch(provider, dir),
   };
 }
 

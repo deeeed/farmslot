@@ -9,6 +9,7 @@ import {
   nodeParityActionRefusal,
   type NodeParityFix,
   type NodeParityFixAction,
+  type PoolConfig,
 } from '@farmslot/protocol';
 import { isLoopbackHost } from '@farmslot/protocol/node/loopback-host';
 
@@ -16,7 +17,7 @@ import type {
   NodeParityFacts,
   NodeParityRequest,
 } from '../../../../scripts/lib/node-parity-probe.mjs';
-import { loadProjectVars, loadSlotVars } from '../core/config.js';
+import { loadProjectVars, loadSlotVars, type SlotVars } from '../core/config.js';
 import { shellQuote } from '../core/tmux.js';
 import { getAllNodes } from '../fleet/machine-registry.js';
 import { gatewayBuild } from '../fleet/peer-versions.js';
@@ -50,8 +51,8 @@ export interface NodeParityReport {
   build?: { buildSha?: string; freshnessReason?: string };
   /** The recipe provider roots its projects load from, as read on the node (doctor only). */
   providers?: ProviderRootProbe[];
-  /** The pool env, for the provider binaries it names beside those roots (doctor only). */
-  poolEnv?: Record<string, string>;
+  /** Why those roots could not be read. */
+  providerError?: string;
 }
 
 interface ParityItem {
@@ -322,11 +323,26 @@ export function nodeDeployTarget(
   return { refusal: 'the node does not run from the default dev or prod farm home' };
 }
 
-/** The recipe providers of the projects a machine's slots run. */
-async function slotProviders(slots: readonly { project: string }[]) {
-  const projects = [...new Set(slots.map((slot) => slot.project))].sort();
-  const vars = await Promise.all(projects.map((project) => loadProjectVars(project)));
-  return vars.map(({ projectJson }) => projectJson.recipe?.provider);
+/** The recipe provider roots of the projects a machine's dispatchable slots run. */
+async function readProviderRoots(
+  vars: SlotVars,
+  slots: PoolConfig['slots'],
+): Promise<Pick<NodeParityReport, 'providers' | 'providerError'>> {
+  try {
+    const projects = new Set(
+      slots
+        .filter(({ enabled, mode }) => enabled !== false && mode !== 'disabled')
+        .flatMap(({ project }) => project || []),
+    );
+    const loaded = await Promise.all([...projects].sort().map((name) => loadProjectVars(name)));
+    const declared = loaded.map(({ projectJson }) => projectJson.recipe?.provider);
+    return {
+      providers: await probeProviderRoots(vars, providerRootRequests(declared, vars.machineEnv)),
+    };
+  } catch (error) {
+    // A project this gateway cannot load must not hide the node's other facts; it is its own check.
+    return { providerError: error instanceof Error ? error.message : String(error) };
+  }
 }
 
 /**
@@ -363,12 +379,6 @@ export async function probeConnectedNodes(
           const env = vars.machineEnv ?? {};
           const skillsDir = env.METAMASK_SKILLS_DIR;
           report = { machine, host: vars.sshTarget || vars.host, skillsDir, deploy, ...known };
-          const providerRequests = options.providers
-            ? providerRootRequests(
-                await slotProviders(slots.filter(({ enabled }) => enabled !== false)),
-                env,
-              )
-            : [];
           const request: NodeParityRequest = {
             nodeBins: Object.fromEntries(
               Object.entries(env).filter(([name]) => /(^|_)NODE\d*_BIN$/.test(name)),
@@ -381,7 +391,7 @@ export async function probeConnectedNodes(
           const timeout = PROBE_TIMEOUT_MS;
           const helperRequest = { ...request, captureHelperOnly: true };
           type HelperFact = Pick<NodeParityFacts, 'captureHelper'>;
-          const [facts, { captureHelper }, providers] = await Promise.all([
+          const [facts, { captureHelper }, providerRoots] = await Promise.all([
             runNodeProgram<Omit<NodeParityFacts, 'captureHelper'>>(vars, probeProgram, request, {
               timeout,
             }),
@@ -389,12 +399,12 @@ export async function probeConnectedNodes(
               timeout,
               inNodeService: true,
             }),
-            probeProviderRoots(vars, providerRequests),
+            options.providers ? readProviderRoots(vars, slots) : {},
           ]);
           return {
             ...report,
             facts: { ...facts, captureHelper },
-            ...(options.providers ? { providers, poolEnv: env } : {}),
+            ...providerRoots,
           };
         } catch (error) {
           // One unreachable or misconfigured node must not hide the others; its failure is reported as a check.

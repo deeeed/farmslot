@@ -49,10 +49,12 @@ test('the doctor reports the helper the node service on the gateway host runs', 
   // `localhost` makes this machine the gateway's own host: its slot commands run in this process.
   const slot = { repo: root, enabled: true };
   const slots = [
-    { ...slot, id: 'parity-probe-1', session: 'parity-probe-1', project: 'plain-app' },
+    { ...slot, id: 'parity-probe-1', session: 'parity-probe-1' },
+    { ...slot, id: 'parity-probe-3', session: 'parity-probe-3', project: 'plain-app' },
+    { ...slot, id: 'parity-probe-4', session: 'parity-probe-4', project: 'gone', mode: 'disabled' },
     { ...slot, id: 'parity-probe-2', session: 'parity-probe-2', project: 'acme-app' },
   ];
-  // Only the second slot's project declares a recipe provider; the pool points it at a checkout.
+  // Only one slot's project declares a recipe provider; the pool points it at a checkout.
   const checkout = path.join(root, 'checkouts/harness');
   const provider = {
     module: '@acme/harness/provider',
@@ -150,5 +152,14 @@ test('the doctor reports the helper the node service on the gateway host runs', 
   const providerRoot = checks.find(({ id }) => id === 'provider-root:ACME_PACKAGE_ROOT');
   assert.equal(providerRoot?.ok, false);
   assert.match(providerRoot!.detail, /is a source checkout \(@acme\/harness@0\.9\.0\)/);
+  // A slot whose project has no pack hides the provider roots, and nothing else about the node.
+  pool.slots.push({ ...slot, id: 'parity-probe-5', session: 'parity-probe-5', project: 'gone' });
+  await writeFile(path.join(privatePool, `${machine}.json`), JSON.stringify(pool));
+  const { checks: partial } = await nodeParitySection();
+  assert.match(
+    partial.find(({ id }) => id === `provider-probe:${machine}`)?.detail ?? '',
+    /Project config not found/,
+  );
+  assert.equal(partial.find(({ id }) => id === 'capture-helper')?.detail, '0.4.7 on 1 node(s)');
   assert.equal(existsSync(ran), false, 'the gateway environment never runs a capture-helper');
 });
