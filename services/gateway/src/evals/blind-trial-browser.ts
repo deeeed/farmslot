@@ -1,5 +1,6 @@
-import type { Run, SafetyTier } from '@farmslot/protocol';
+import { primaryRoleForFlow, type Run, type SafetyTier } from '@farmslot/protocol';
 
+import { selectAgentContext } from '../agents/contexts.js';
 import { type ProjectVars, resolveSlot, type SlotVars } from '../core/config.js';
 import { withMachineEnv } from '../core/project-env.js';
 import { shellQuote } from '../core/tmux.js';
@@ -178,9 +179,14 @@ export async function verifyBlindTrialWorkerForDispatch(
     safetyTier: SafetyTier;
   },
 ): Promise<void> {
-  // A retained worker already runs on, or resumes from, the host that started it.
-  if (run.engineState?.evalExperiment && run.transport === 'native' && !retained)
-    assertNativeHostsCurrent([launch.vars.machine]);
+  // A reserved worker reconciles with its host, which itself refuses a launch while it is stale.
+  // Refusing here would report that worker as uncertain.
+  if (
+    run.engineState?.evalExperiment &&
+    run.transport === 'native' &&
+    !selectAgentContext(run, { role: primaryRoleForFlow(run.flowType) })?.nativeSession
+  )
+    assertNativeHostsCurrent([launch.vars]);
   await verifyBlindTrialForDispatch(run, retained, launch);
   if (!run.engineState?.evalExperiment) return;
   const boundary = blindTrialWorkerBoundary(run);

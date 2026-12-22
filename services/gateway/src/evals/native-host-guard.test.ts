@@ -1,7 +1,7 @@
 // A native eval trial is refused through the real eval.trial.start while a machine it could land on
 // still runs a native host from before its last deploy.
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { after, test } from 'node:test';
 
@@ -12,6 +12,7 @@ import {
   type EvalTrialStartParams,
   type EvalTrialStartResult,
   Methods,
+  primaryRoleForFlow,
   type Run,
 } from '@farmslot/protocol';
 
@@ -20,12 +21,19 @@ import '../runtime/mock-pty.test-support.js';
 import { COVERAGE_PROJECT, createCoverageFarm } from './native-coverage.test-support.js';
 
 const farm = createCoverageFarm();
+// alpha is the gateway's own machine, beta a remote node: each has its own native host.
+const beta = path.join(farm.root, 'pool/beta.json');
+writeFileSync(
+  beta,
+  JSON.stringify({ ...JSON.parse(readFileSync(beta, 'utf8')), host: 'beta.invalid' }),
+);
 const { routeRunMethod } = await import('../server/run-route.js');
 const { noteNativeHostState, registerNode, unregisterByWs } =
   await import('../fleet/machine-registry.js');
 const { getAllRuns, updateRun, deleteRun } = await import('../runs/store.js');
 const { writeResultPackageManifest } = await import('./package-store.js');
 const { makeEvalResultPackage, makeRun } = await import('../run-engine/test-fixtures.js');
+const { nativeSessionManager } = await import('../runners/native/manager.js');
 const { makeVars } = await import('../runners/test-fixtures.js');
 const { verifyBlindTrialWorkerForDispatch } = await import('./blind-trial-browser.js');
 
@@ -58,7 +66,8 @@ async function call<T>(method: string, params: unknown): Promise<T> {
 const skew = (machine: string, nativeHostSkew: boolean) =>
   noteNativeHostState(machine, { nativeHostSkew, nativeHostRuntimeVersion: '0.53.0' });
 
-test('eval.trial.start refuses a native trial on a stale native host before any run exists', async () => {
+test('eval.trial.start refuses a native trial on a stale native host before any run exists', async (t) => {
+  const current = nativeSessionManager.metadata();
   const baseSha = farm.commits.jsOnV1;
   const headSha = 'c'.repeat(40);
   const packagePath = path.join(farm.root, 'source/artifacts/result-packages/reference.json');
@@ -125,9 +134,25 @@ test('eval.trial.start refuses a native trial on a stale native host before any 
   assert.ok((await start({ trialId: 'terminal', slotId: 'beta-1', transport: 'tmux' })).run);
   skew('beta', false);
   await assert.rejects(start({ trialId: 'refreshed', slotId: 'beta-1' }), admitted);
+
+  // A local slot launches on the gateway's own host, whatever the node service there reports.
+  skew('alpha', true);
+  await assert.rejects(start({ trialId: 'local', slotId: 'alpha-1' }), admitted);
+  skew('alpha', false);
+  const local = t.mock.method(nativeSessionManager, 'metadata', () => ({
+    ...current,
+    hostUpdatePending: true,
+    hostRuntimeVersion: '0.52.0',
+  }));
+  await assert.rejects(start({ slotId: 'alpha-1' }), {
+    code: 'EVAL_NATIVE_HOST_STALE',
+    message: /: alpha still runs native\/host\.js runtime 0\.52\.0/u,
+  });
+  await assert.rejects(start({ trialId: 'remote', slotId: 'beta-1' }), admitted);
+  local.mock.restore();
 });
 
-test('a host that went stale after admission is refused at dispatch, a retained worker is not', async () => {
+test('a host that went stale after admission is refused at dispatch, a reserved worker is not', async () => {
   const run: Run = { ...makeRun(), transport: 'native' };
   run.engineState = {
     evalExperiment: {
@@ -141,7 +166,7 @@ test('a host that went stale after admission is refused at dispatch, a retained 
   };
   const dispatch = (retained: boolean, subject = run) =>
     verifyBlindTrialWorkerForDispatch(subject, retained, {
-      vars: makeVars({ machine: 'alpha' }),
+      vars: makeVars({ machine: 'beta', host: 'beta.invalid' }),
       project: {
         projectName: 'fixture',
         projectConfig: '/fixture/project.json',
@@ -154,13 +179,36 @@ test('a host that went stale after admission is refused at dispatch, a retained 
       runner: 'claude',
       safetyTier: 'dangerous',
     });
-  skew('alpha', true);
+  skew('beta', true);
   await assert.rejects(dispatch(false), { code: 'EVAL_NATIVE_HOST_STALE' });
   // Past the guard, this fixture has no capsule to verify, which is the next refusal.
   const checked = /lacks blind-trial provenance/u;
-  await assert.rejects(dispatch(true), checked);
+  // Its host reconciles it, and itself refuses a launch while stale; with or without a digest.
+  const reserved: Run = {
+    ...run,
+    agentContexts: [
+      {
+        id: 'worker',
+        role: primaryRoleForFlow(run.flowType),
+        label: 'Worker',
+        status: 'working',
+        slotId: 'beta-1',
+        runId: run.id,
+        target: null,
+        nativeSession: {
+          ownerPrincipalId: 'operator',
+          executionNodeId: 'beta',
+          commandId: 'command',
+          sessionId: 'session',
+          leaseId: 'lease',
+        },
+      },
+    ],
+  };
+  await assert.rejects(dispatch(true, reserved), checked);
+  await assert.rejects(dispatch(false, reserved), checked);
   await assert.rejects(dispatch(false, { ...run, transport: 'tmux' }), checked);
   await dispatch(false, { ...run, engineState: {} });
-  skew('alpha', false);
+  skew('beta', false);
   await assert.rejects(dispatch(false), checked);
 });

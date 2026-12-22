@@ -150,7 +150,10 @@ test('the doctor reports the helper the node service on the gateway host runs', 
   const { checks } = await nodeParitySection();
   const detail = (id: string) => checks.find((check) => check.id === id)?.detail;
   assert.equal(detail('capture-helper'), '0.4.7 on 1 node(s)');
-  assert.equal(detail('native-host-skew'), `${machine}: native/host.js still runs runtime 0.53.0`);
+  assert.equal(
+    detail(`native-host-skew:${machine}`),
+    `${machine}: native/host.js still runs runtime 0.53.0`,
+  );
   const key = createHash('sha256').update('gateway-only-key').digest('hex').slice(0, 8);
   assert.equal(detail('litellm-key'), `${key} on 1 node(s)`);
   const providerRoot = checks.find(({ id }) => id === 'provider-root:ACME_PACKAGE_ROOT');

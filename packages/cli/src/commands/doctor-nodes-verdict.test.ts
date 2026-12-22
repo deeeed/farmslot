@@ -64,7 +64,7 @@ async function doctor(t: TestContext, checks: GatewayDoctorCheck[], ...flags: st
 
 const same: GatewayDoctorCheck = { id: 'node', label: 'Node', ok: true, detail: 'same' };
 const stale: GatewayDoctorCheck = {
-  id: 'native-host-skew',
+  id: 'native-host-skew:b',
   label: 'Native host refresh pending',
   ok: true,
   warn: true,
@@ -87,6 +87,12 @@ for (const flags of [[], ['--fix', '--dry-run']])
     const warned = await doctor(t, [same, stale], ...flags);
     assert.ok(warned.text.endsWith(`\n${yellow('nodes match (with warnings)')}\n`), warned.text);
     assert.equal(warned.exitCode, undefined, 'a warning does not fail the command');
+
+    const other = await doctor(t, [same, stale], '--machine', 'a', ...flags);
+    assert.ok(other.text.endsWith(`\n${green('nodes match')}\n`), other.text);
+    assert.doesNotMatch(other.text, /0\.53\.0/u, 'the warning is about b');
+    const own = await doctor(t, [same, stale], '--machine', 'b', ...flags);
+    assert.ok(own.text.endsWith(`\n${yellow('nodes match (with warnings)')}\n`), own.text);
 
     const failed = await doctor(t, [same, stale, different], ...flags);
     const verdict = flags.length ? 'nodes differ; nothing was changed' : 'nodes differ';

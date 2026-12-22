@@ -1028,6 +1028,8 @@ def prepare_boundary(spec, capsule):
     if not (root / 'pi-agent').is_symlink():
         (root / 'pi-agent').symlink_to(pi)
     check_pi_agent_dir(spec, capsule)
+    # This runs in the worker's launch environment; the launch drops any other inherited value.
+    (root / 'pi-configured').write_text(os.environ.get('PI_CODING_AGENT_DIR', ''))
     write_blind_pi_models(pi / 'models.json')
     # Keep socket paths below sockaddr_un's macOS limit even for deep capsules.
     temporary = root / 'tmp'

@@ -9,6 +9,7 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import os from 'node:os';
@@ -17,6 +18,8 @@ import test, { type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { redactCommandCredentials } from '@farmslot/protocol';
+
+import { withBlindTrialBoundary } from './blind-git.js';
 
 test('blind Pi static models keep only extension providers, with env key references and no credential', (t) => {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'blind-pi-models-')));
@@ -136,6 +139,33 @@ with patch.dict(os.environ, env, clear=True):
   }
   for (const allowed of [undefined, path.join(root, 'pool-pi-home')])
     assert.equal(check(allowed).status, 0, String(allowed));
+});
+
+test('a terminal worker keeps only the Pi home its settings named, not one its pane inherited', (t) => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'blind-pi-inherited-')));
+  t.after(() => rmSync(root, { recursive: true }));
+  const boundary = path.join(root, 'boundary');
+  for (const name of ['boundary', 'temporary', 'trial-pi']) mkdirSync(path.join(root, name));
+  symlinkSync(path.join(root, 'temporary'), path.join(boundary, 'tmp'));
+  symlinkSync(path.join(root, 'trial-pi'), path.join(boundary, 'pi-agent'));
+  const command = withBlindTrialBoundary('printf %s "$PI_CODING_AGENT_DIR"', {
+    capsule: root,
+    baseSha: 'a'.repeat(40),
+  });
+  const home = (configured: string, pane?: string) => {
+    writeFileSync(path.join(boundary, 'pi-configured'), configured);
+    const result = spawnSync('/bin/sh', ['-c', command], {
+      encoding: 'utf8',
+      timeout: 4500,
+      env: { PATH: process.env.PATH, ...(pane ? { PI_CODING_AGENT_DIR: pane } : {}) },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  };
+  const trial = path.join(root, 'trial-pi');
+  assert.equal(home(''), trial);
+  assert.equal(home('', '/operator/.pi/agent'), trial, 'only the pane carried it');
+  assert.equal(home('/pool/pi', '/pool/pi'), '/pool/pi');
 });
 
 test('a non-blind pi launch keeps the pool launcher and operator Pi home, with no blind boundary', async () => {

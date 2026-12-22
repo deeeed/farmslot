@@ -170,7 +170,8 @@ async function runNodeFix(
       machine: flags.machine,
     },
     {
-      inspect: async () => parityView(await nodeParitySection(cmd, output), flags.machine),
+      inspect: async () =>
+        parityView(ownWarnings(await nodeParitySection(cmd, output), flags.machine), flags.machine),
       run: fixes.runProcess,
       deployNode: (params) => client.call<NodeDeployResult>('nodes.deploy', params),
       deployGateway: fixes.runGatewayDeploy,
@@ -204,9 +205,19 @@ async function nodeParitySection(
   return section;
 }
 
+/** A report about one machine leaves out the native host warnings of the others. */
+function ownWarnings(section: GatewayDoctorSection, machine?: string): GatewayDoctorSection {
+  const prefix = 'native-host-skew:';
+  if (machine === undefined) return section;
+  const checks = section.checks.filter(
+    ({ id }) => !id.startsWith(prefix) || id === `${prefix}${machine}`,
+  );
+  return { ...section, checks };
+}
+
 async function machineView(section: GatewayDoctorSection, machine: string) {
   const { assertMachineCovered, parityView } = await import('./doctor-nodes-plan.js');
-  const view = parityView(section, machine);
+  const view = parityView(ownWarnings(section, machine), machine);
   assertMachineCovered(view, machine);
   return view;
 }

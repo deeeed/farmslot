@@ -266,8 +266,9 @@ its exposure check for that.
 
 A worker uses the login its runner has on that node: the runner homes the pool,
 project or host sets, or the runner's default home, and the keychain. Its model
-variables (table above) still win where the runner prefers them. Nothing checks the
-login before launch, as for any other run. Only Pi gets a home of its own.
+variables (table above) still win where the runner prefers them. A native worker's
+launch is refused while the host sees its runner signed out, as for any other native
+run; nothing checks a terminal worker's login. Only Pi gets a home of its own.
 
 ### Pi home
 
@@ -299,7 +300,8 @@ An explicitly configured `PI_CODING_AGENT_DIR` is kept only outside the operator
 credential stores: `~/.pi` and the other runner homes, `~/.config`, `~/.farmslot*`,
 the application stores in `~/Library`, the gateway's farm roots and
 `FARMSLOT_BLIND_DENIED_PATHS` (colon separated, from the machine environment).
-Boundary preparation refuses one inside them. A pool `pi_path` launcher that assigns
+Boundary preparation refuses one inside them and records the configured value in
+`boundary/pi-configured`; the launch drops a value that only the pane inherited. A pool `pi_path` launcher that assigns
 `PI_CODING_AGENT_DIR` unconditionally points Pi back at the operator home. Such a
 launcher must keep an existing value:
 `export PI_CODING_AGENT_DIR="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"`.

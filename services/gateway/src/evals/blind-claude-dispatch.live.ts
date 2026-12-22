@@ -4,6 +4,7 @@
 // local stand-in with a synthetic login.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import {
   mkdirSync,
   mkdtempSync,
@@ -35,8 +36,9 @@ const PROJECT = 'blind-dispatch-fixture';
 const SLOT = 'blind-dispatch-slot';
 /** The other admitted login is `ANTHROPIC_API_KEY`. */
 const LOGIN = process.env.BLIND_CLAUDE_LOGIN ?? 'CLAUDE_CODE_OAUTH_TOKEN';
-// Joined here, so that a task pin's copy of this file is not taken for a leaked login.
-const FAKE_LOGIN = ['FAKE_SECRET', 'blind-dispatch-login'].join('-');
+// New for each run: task pins copy an installed Farmslot, whose own copy of this test must not
+// match the leak check.
+const FAKE_LOGIN = `FAKE_SECRET-blind-dispatch-${randomUUID()}`;
 /** Comma-separated scenarios to run, so each can have its own process; all of them by default. */
 const selected = process.env.BLIND_CLAUDE_SCENARIOS?.split(',');
 const scenario = (name: string) => ({ skip: selected ? !selected.includes(name) : false });

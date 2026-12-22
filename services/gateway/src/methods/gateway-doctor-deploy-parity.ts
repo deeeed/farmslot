@@ -49,24 +49,19 @@ export function buildShaChecks(
   ];
 }
 
-/** Nodes whose detached native/host.js outlived a deploy: a warning, as it refreshes when idle. */
+/** One warning per node whose detached native/host.js outlived a deploy; it refreshes when idle. */
 export function nativeHostSkewChecks(reports: readonly NodeParityReport[]): GatewayDoctorCheck[] {
-  const stale = reports.filter(({ build }) => build?.nativeHostSkew === true);
-  if (!stale.length) return [];
-  const detail = stale.map(
-    ({ machine, build }) =>
-      `${machine}: native/host.js still runs runtime ${build?.nativeHostRuntimeVersion ?? 'of an older build'}`,
-  );
-  return [
-    {
-      id: 'native-host-skew',
+  return reports
+    .filter(({ build }) => build?.nativeHostSkew === true)
+    .map(({ machine, build }) => ({
+      // The CLI reads the machine from the id, as for `probe:<machine>`.
+      id: `native-host-skew:${machine}`,
       label: 'Native host refresh pending',
       ok: true,
       warn: true,
-      detail: detail.join(', '),
-      hint: 'let the native sessions on these nodes go idle; the host then refreshes, and native eval trials start there again',
-    },
-  ];
+      detail: `${machine}: native/host.js still runs runtime ${build?.nativeHostRuntimeVersion ?? 'of an older build'}`,
+      hint: `let the native sessions on ${machine} go idle; the host then refreshes, and native eval trials start there again`,
+    }));
 }
 
 /** Why this node's provider is not an installed, versioned package, or undefined when it is. */

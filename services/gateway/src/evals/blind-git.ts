@@ -399,6 +399,8 @@ export function withBlindTrialBoundary(
     // Claude ignores TMPDIR and makes /tmp/claude-<uid> for every command. zsh ignores it too:
     // heredocs go to $TMPPREFIX*, by default /tmp/zsh*.
     'export CLAUDE_CODE_TMPDIR="$TMPDIR" TMPPREFIX="$TMPDIR/zsh"',
+    // A Pi home the pane carries, and no project or pool setting named, is the operator's.
+    `{ [ "\${PI_CODING_AGENT_DIR:-}" = "$(/bin/cat ${shSingleQuote(`${boundary}/pi-configured`)} 2>/dev/null)" ] || unset PI_CODING_AGENT_DIR; }`,
     // An unconfigured Pi uses the trial's own home, which holds no operator login.
     `{ [ -n "\${PI_CODING_AGENT_DIR:-}" ] || ! [ -L ${shSingleQuote(`${boundary}/pi-agent`)} ] || export PI_CODING_AGENT_DIR="$(/usr/bin/readlink ${shSingleQuote(`${boundary}/pi-agent`)})"; }`,
     `/usr/bin/env -i ${environment} /bin/sh -c ${shSingleQuote(command)}`,
