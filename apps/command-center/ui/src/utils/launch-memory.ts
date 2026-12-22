@@ -1,6 +1,6 @@
 // Where this person last launched a terminal or chat, shared by CLI Terminal and New Chat through
 // the gateway's per-identity preferences.
-import { type LaunchMemory, launchRecord, type RecentLaunchFolder } from '@farmslot/protocol';
+import { type LaunchMemory, launchRecord, renameLaunchNode } from '@farmslot/protocol';
 
 import { getState } from '../state.js';
 
@@ -14,15 +14,7 @@ export function launchNodeId(nodeId: string): string {
 }
 
 export function readLaunchMemory(): LaunchMemory {
-  const { lastNodeId, recentFolders } = readOperatorPrefs()['launch.memory'];
-  // A launch made before the fleet had loaded is kept under `local`.
-  const folders = new Map<string, RecentLaunchFolder>();
-  for (const { nodeId, path } of recentFolders) {
-    const folder = { nodeId: launchNodeId(nodeId), path };
-    const key = `${folder.nodeId}\0${path}`;
-    if (!folders.has(key)) folders.set(key, folder);
-  }
-  return { lastNodeId: launchNodeId(lastNodeId), recentFolders: [...folders.values()] };
+  return renameLaunchNode(readOperatorPrefs()['launch.memory'], 'local', launchNodeId('local'));
 }
 
 /** Remembers a launch that succeeded, for the person signed in now. */

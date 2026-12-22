@@ -11,7 +11,11 @@ import { operatorPrefs } from '../../../utils/operator-prefs.js';
 import { matchCatalogNode, rememberedLaunch } from '../native-launch-folders.js';
 import { expandCustomFolderPath } from '../native-workspace-picker-model.js';
 
-import { chooseCustomLaunch, chooseLaunch } from './native-session-view-launch-effects.js';
+import {
+  chooseCustomLaunch,
+  chooseLaunch,
+  filledLaunches,
+} from './native-session-view-launch-effects.js';
 import { resolveLaunchChoices } from './native-session-view-model.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
 
@@ -22,16 +26,6 @@ const homeOf = (host: NativeSessionViewState, nodeId: string): string =>
 const launchKey = (host: NativeSessionViewState): string =>
   `${host.executionNodeId}\0${host.cwd}\0${host.customCwd}`;
 
-/** A launch target this view filled in. A target anyone chose is never changed here. */
-interface FilledLaunch {
-  /** The target as filled in; once the view shows another, somebody chose it. */
-  key: string;
-  /** Machine the address asked for. Filling in rewrites the address, so it is kept from before. */
-  requested: string;
-  /** Current inventory and machine names confirmed it. */
-  settled: boolean;
-}
-const filled = new WeakMap<NativeSessionViewState, FilledLaunch>();
 /** The folder an address named, until its machine is found; empty once nothing is left to do. */
 const addressed = new WeakMap<NativeSessionViewState, string>();
 /** Views whose machine may be this gateway's own, which only the loaded fleet can name. */
@@ -56,7 +50,7 @@ function adoptAddressedFolder(host: NativeSessionViewState): void {
 /** Whether the launch target is still this view's to fill in. */
 function fillable(host: NativeSessionViewState): boolean {
   if (!host.isConnected || !host.catalog || host.busy) return false;
-  const last = filled.get(host);
+  const last = filledLaunches.get(host);
   if (last && last.key === launchKey(host)) return !last.settled;
   return !host.cwd && !host.customCwd;
 }
@@ -70,20 +64,21 @@ async function fillDefaultLaunch(host: NativeSessionViewState): Promise<void> {
   const memory = readLaunchMemory();
   // With a conversation open, the address names that conversation's machine, not a wanted one.
   const requested =
-    filled.get(host)?.requested ?? (host.selectedId ? '' : host.initialExecutionNodeId);
+    filledLaunches.get(host)?.requested ?? (host.selectedId ? '' : host.initialExecutionNodeId);
   const choices = resolveLaunchChoices(host);
   const nodes = host.catalog.executionNodes ?? [];
   const target = rememberedLaunch(memory, choices, nodes, requested, launchNodeId);
   const choice =
     target?.choice ??
     (requested ? undefined : choices.find((candidate) => !candidate.unavailableReason));
+  // Choosing ends the last fill, so it is kept again below.
   if (choice?.kind === 'custom')
     chooseCustomLaunch(host, choice.executionNodeId, target?.cwd ?? choice.cwd);
   else if (choice) chooseLaunch(host, choice.key);
 
   const unnamed = !target && Boolean(requested || memory.lastNodeId) && !getState().fleet;
   if (unnamed) awaitingFleet.add(host);
-  filled.set(host, {
+  filledLaunches.set(host, {
     key: launchKey(host),
     requested,
     settled: Boolean(choice) && host.catalogCurrent && !unnamed,
@@ -106,13 +101,13 @@ export function retryUnnamedLaunch(host: NativeSessionViewState): void {
 
 /** Someone else signed in: a target filled in for the last person is not theirs. */
 export function dropFilledLaunch(host: NativeSessionViewState): void {
-  const last = filled.get(host);
-  filled.delete(host);
+  const last = filledLaunches.get(host);
+  filledLaunches.delete(host);
   if (!last || last.key !== launchKey(host)) return;
   host.cwd = '';
   host.customCwd = false;
   host.executionNodeId = 'local';
-  filled.set(host, { key: launchKey(host), requested: '', settled: false });
+  filledLaunches.set(host, { key: launchKey(host), requested: '', settled: false });
   host.syncLaunchUrl();
 }
 

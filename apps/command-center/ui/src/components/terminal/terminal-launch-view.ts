@@ -199,10 +199,11 @@ export class TerminalLaunchView extends LitElement {
   private navigate(transport: string, machine?: string) {
     // The native launcher updates the address without remounting this wrapper.
     const params = hashParams();
-    if (transport === 'native' && params.get('transport') === 'tmux') {
-      if (this.machine) params.set('executionNodeId', this.machine);
+    // A folder goes along with its machine. Without one, Chat picks from the machines it can use.
+    if (transport === 'native' && params.get('transport') === 'tmux' && params.get('cwd')) {
+      this.nameMachine(params);
       // Chat takes a folder typed or picked here as a custom one: it knows only its workspaces.
-      if (params.get('cwd') && !params.has('custom')) params.set('custom', 'true');
+      if (!params.has('custom')) params.set('custom', 'true');
     }
     params.set('view', 'new');
     params.set('transport', transport);
@@ -215,14 +216,17 @@ export class TerminalLaunchView extends LitElement {
     this.error = '';
     navigateHash(buildHash('terminal', params));
   }
+  /** Puts the machine shown next to its folder, unless the address already names it. */
+  private nameMachine(params: URLSearchParams) {
+    if (this.machine && !params.get('executionNodeId')) params.set('executionNodeId', this.machine);
+  }
   private recordCwd() {
     const params = hashParams();
     // An emptied field means the home folder, not the remembered one.
     const cwd = this.cwd || HOME;
     if (cwd === params.get('cwd')) return;
     params.set('cwd', cwd);
-    // The folder belongs to the machine shown, which a later default must not change.
-    if (this.machine) params.set('executionNodeId', this.machine);
+    this.nameMachine(params);
     params.delete('custom');
     navigateHash(buildHash('terminal', params));
   }

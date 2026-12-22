@@ -6,6 +6,7 @@ import {
   type LaunchMemory,
   type NativeSessionCatalogResult,
 } from '@farmslot/protocol';
+import { nativeLaunchContextKey } from '@farmslot/review-dispatch';
 
 import type { NativeSessionViewState } from './native-session-view-state.js';
 
@@ -30,6 +31,7 @@ mock.module('../../../utils/launch-memory.js', {
 });
 const { dropFilledLaunch, rememberFlowLaunch, retryUnnamedLaunch, settleLaunch } =
   await import('./native-session-view-launch-memory.js');
+const { chooseLaunch } = await import('./native-session-view-launch-effects.js');
 
 const FLEET = { slots: [] };
 const node = (executionNodeId: string) => ({
@@ -91,6 +93,15 @@ test('a chosen target stays, and a filled one follows the inventory only until i
   Object.assign(saved, { catalog: catalogOf('local'), catalogCurrent: true });
   await settleLaunch(saved);
   assert.deepEqual(target(saved), ['local', '/repo/local', false], 'mini is gone');
+
+  const picked = hostOf({ catalogCurrent: false });
+  memory = EMPTY_LAUNCH_MEMORY;
+  await settleLaunch(picked);
+  chooseLaunch(picked, nativeLaunchContextKey({ executionNodeId: 'local', cwd: '/repo/local' }));
+  memory = usedIn('mini', '/work');
+  picked.catalogCurrent = true;
+  await settleLaunch(picked);
+  assert.deepEqual(target(picked), ['local', '/repo/local', false], 'picking it makes it chosen');
 
   memory = usedIn('macwork', '/later');
   await settleLaunch(saved);

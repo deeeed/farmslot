@@ -224,6 +224,17 @@ async function steps({ call, page, drive }) {
     'New Chat',
   );
   await shot('3-new-chat');
+  const chatTarget = (state) => {
+    const params = new URLSearchParams(state.hash.split('?')[1]);
+    return ['executionNodeId', 'cwd', 'custom'].map((key) => params.get(key)).join(' ');
+  };
+  const before = chatTarget(await reach((s) => s.hash.includes('cwd='), 'the chat address'));
+  await click("id('terminal-launch-transport-tmux')");
+  await reach((s) => pressed(HERE, s) && s.cwd === fixture.cwd, 'the same folder in a terminal');
+  await click("id('terminal-launch-transport-native')");
+  const after = await reach((s) => s.chat?.includes(name), 'back in New Chat');
+  assert.equal(chatTarget(after), before, 'a look at CLI Terminal changes nothing');
+  log(`Chat to Terminal and back keeps ${before.split(' ')[0]}`);
   await click("id('native-workspace-trigger')");
   await click("id('native-tab-custom')");
   await reach((s) => s.chips.includes(fixture.cwd) && s.chips.includes(alpha), 'the same folders');

@@ -11,6 +11,7 @@ import {
   MAX_RECENT_LAUNCH_FOLDERS,
   mergeLaunchMemory,
   normalizeLaunchFolder,
+  renameLaunchNode,
   resolveOperatorPrefs,
   validateInteractiveCard,
 } from '../src/index.js';
@@ -136,4 +137,15 @@ test('only a bounded, exact launch memory validates, and a damaged one reads as 
     }),
     null,
   );
+});
+
+test('a renamed machine keeps each folder once, in its latest place', () => {
+  const memory = {
+    lastNodeId: 'local',
+    recentFolders: [entry('local', '/a'), entry('mini', '/a'), entry('macwork', '/a')],
+  };
+  assert.deepEqual(renameLaunchNode(memory, 'local', 'macwork'), {
+    lastNodeId: 'macwork',
+    recentFolders: [entry('macwork', '/a'), entry('mini', '/a')],
+  });
 });

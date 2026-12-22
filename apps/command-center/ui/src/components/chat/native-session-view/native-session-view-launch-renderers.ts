@@ -44,7 +44,11 @@ import {
   openQuickAsksSettings,
   startVoiceDictation,
 } from './native-session-view-composer-effects.js';
-import { chooseCustomLaunch, chooseLaunch } from './native-session-view-launch-effects.js';
+import {
+  chooseCustomLaunch,
+  chooseLaunch,
+  filledLaunches,
+} from './native-session-view-launch-effects.js';
 import { recentLaunchFolders, rememberFlowLaunch } from './native-session-view-launch-memory.js';
 import {
   currentMultimodalCapabilities,
@@ -354,6 +358,7 @@ function renderLaunchControls(host: NativeSessionViewState) {
               .value=${host.cwd}
               ?disabled=${host.busy}
               @input=${(event: Event) => {
+                filledLaunches.delete(host);
                 host.cwd = (event.target as HTMLInputElement).value;
                 host.error = '';
                 host.syncLaunchUrl();

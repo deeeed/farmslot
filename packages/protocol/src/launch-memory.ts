@@ -102,6 +102,18 @@ export function mergeLaunchMemory(saved: LaunchMemory, added: LaunchMemory): Lau
   return unchanged ? saved : merged;
 }
 
+/** `memory` with launches kept under `from` moved to `to`, each folder still once per machine. */
+export function renameLaunchNode(memory: LaunchMemory, from: string, to: string): LaunchMemory {
+  const rename = (nodeId: string) => (nodeId === from ? to : nodeId);
+  const folders = new Map<string, RecentLaunchFolder>();
+  for (const { nodeId, path } of memory.recentFolders) {
+    const folder = { nodeId: rename(nodeId), path };
+    // Setting a key again keeps its first, most recent place.
+    folders.set(folderKey(folder), folder);
+  }
+  return { lastNodeId: rename(memory.lastNodeId), recentFolders: [...folders.values()] };
+}
+
 /** Folders to offer on `nodeId`: its own first, then those of other machines, each path once. */
 export function launchFoldersFor(memory: LaunchMemory, nodeId: string): RecentLaunchFolder[] {
   const own = memory.recentFolders.filter((entry) => entry.nodeId === nodeId);

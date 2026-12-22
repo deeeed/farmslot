@@ -311,7 +311,19 @@ test('picking the machine already shown keeps the folder; emptying the field mea
     location.hash = '#terminal?view=new&transport=tmux';
     Reflect.get(view, 'navigate').call(view, 'native');
     const bare = new URLSearchParams(location.hash.split('?')[1]);
-    assert.deepEqual([bare.get('executionNodeId'), bare.has('custom')], ['mini', false]);
+    assert.deepEqual([bare.has('executionNodeId'), bare.has('custom')], [false, false]);
+
+    // A Chat workspace that comes back from CLI Terminal untouched is still that workspace.
+    const workspaceChat = 'executionNodeId=local&cwd=%2Frepo&custom=false';
+    location.hash = `#terminal?view=new&transport=native&${workspaceChat}`;
+    Reflect.get(view, 'navigate').call(view, 'tmux');
+    Reflect.get(view, 'navigate').call(view, 'native');
+    assert.match(location.hash, new RegExp(workspaceChat));
+
+    location.hash = '#terminal?view=new&transport=tmux&cwd=%2Fsrv';
+    Reflect.get(view, 'navigate').call(view, 'native');
+    const withFolder = new URLSearchParams(location.hash.split('?')[1]);
+    assert.equal(withFolder.get('executionNodeId'), 'mini');
 
     // `local` in the address is the machine shown as macpro.
     location.hash = '#terminal?view=new&transport=tmux&executionNodeId=local&cwd=%2Fsrv';
