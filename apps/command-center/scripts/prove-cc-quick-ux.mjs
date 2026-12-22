@@ -333,7 +333,7 @@ async function proveViews({ page, errors }, token, lead) {
     );
     await click('sessions-chip-idle');
 
-    // (b) The pinned lead lists lanes by state, closed ones behind their own toggle.
+    // (b) The pinned lead lists lanes by state. Lanes closed today stay in view, with no archive row.
     await page.navigate(chat);
     await until(() => read("return q('native-message').length===1;"), `${name} chat`);
     await dismissTips();
@@ -347,22 +347,18 @@ async function proveViews({ page, errors }, token, lead) {
       read(`return all.filter(e=>e.dataset?.pinnedLane).map(e=>text(e)+'|'+e.dataset.laneStatus
         +'|'+getComputedStyle(e.firstElementChild).backgroundColor);`);
     if ((await lanes()).length === 0) await click('pinned-child-lanes-toggle');
-    const open = await until(async () => (await lanes()).length === 3 && lanes(), `${name} open`);
+    const every = await until(async () => (await lanes()).length === 5 && lanes(), `${name} open`);
     result.badge = await read("return text(q('pinned-child-lanes-toggle')[0]);");
-    result.closedToggle = await read("return text(q('pinned-closed-lanes-toggle')[0]);");
+    result.archivedToggles = await read("return q('pinned-archived-lanes-toggle').length;");
     await capture('lanes');
-    await click('pinned-closed-lanes-toggle');
-    const every = await until(async () => (await lanes()).length === 5 && lanes(), `${name} all`);
-    await click('pinned-closed-lanes-toggle');
     result.lanes = every;
     assert.deepEqual(
       every.map((lane) => lane.split('|')[1]),
       ['attention', 'running', 'idle', 'closed', 'closed'],
     );
-    assert.deepEqual(every.slice(0, 3), open);
     assert.equal(new Set(every.map((lane) => lane.split('|')[2])).size, 4, 'one colour per state');
     assert.equal(result.badge, '▾ 2/5 · 1!');
-    assert.equal(result.closedToggle, '+2 closed');
+    assert.equal(result.archivedToggles, 0);
 
     // (c) Text and an image survive leaving for #sessions and coming back.
     const draft = () =>

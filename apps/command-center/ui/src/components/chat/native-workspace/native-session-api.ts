@@ -6,6 +6,7 @@ import type { Methods } from '@farmslot/protocol';
  */
 export type NativeSessionCommand =
   | typeof Methods.NATIVE_SESSION_CREATE
+  | typeof Methods.NATIVE_SESSION_ENSURE
   | typeof Methods.NATIVE_SESSION_SET_APPROVAL_MODE
   | typeof Methods.NATIVE_SESSION_RENAME
   | typeof Methods.NATIVE_SESSION_ATTACHMENT_UPLOAD

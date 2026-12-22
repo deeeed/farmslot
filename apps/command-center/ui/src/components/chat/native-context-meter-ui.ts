@@ -226,6 +226,7 @@ export function renderContextFillPopover(options: {
   onClose: () => void;
   onCompact: () => void;
   onNewSessionHere: () => void;
+  rollover?: TemplateResult | typeof nothing;
 }): TemplateResult | typeof nothing {
   const {
     open,
@@ -320,6 +321,7 @@ export function renderContextFillPopover(options: {
             New session here
           </button>`
         : nothing}
+      ${options.rollover ?? nothing}
     </div>
   </aside>`;
 }

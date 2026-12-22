@@ -12,6 +12,7 @@ export type NativeSessionHealthSignalKind = 'context' | 'journal' | 'cost' | 'ag
 export interface NativeSessionHealthPolicy {
   contextWarnPercent: number;
   contextCriticalPercent: number;
+  /** Unlike the other lines, a journal warns only above this size, not at it. */
   journalWarnBytes: number;
   journalCriticalBytes: number;
   costWarnUsd: number;
@@ -104,6 +105,7 @@ function signal(
   label: (value: number) => string,
 ): NativeSessionHealthSignal | undefined {
   if (value === undefined || !Number.isFinite(value)) return undefined;
+  if (kind === 'journal' && value === warn) return undefined;
   if (value >= critical)
     return { kind, tone: 'critical', value, threshold: critical, label: label(value) };
   if (value >= warn) return { kind, tone: 'warn', value, threshold: warn, label: label(value) };
@@ -339,20 +341,54 @@ type HandoverSession = Pick<
   | 'executionNodeId'
   | 'turnCount'
   | 'openingPromptSnippet'
+  | 'nativeSessionPath'
 >;
 
-/** A bounded, structured brief that opens the replacement session. */
+export interface NativeSessionHandoverLane {
+  id: string;
+  executionNodeId: string;
+  label: string;
+  state: NativeSessionInfo['state'];
+}
+
+const HANDOVER_LANES_MAX = 12;
+
+function handoverLaneLines(lanes: readonly NativeSessionHandoverLane[]): string[] {
+  if (!lanes.length) return [];
+  const more = lanes.length - HANDOVER_LANES_MAX;
+  return [
+    '',
+    '## Open child lanes',
+    ...lanes
+      .slice(0, HANDOVER_LANES_MAX)
+      .map(
+        (lane) =>
+          `- ${truncateUtf8Text(lane.label, 80).text}: \`${lane.id}\` on \`${lane.executionNodeId}\` (${lane.state})`,
+      ),
+    ...(more > 0 ? [`- and ${more} more: \`farmslot chat list\``] : []),
+  ];
+}
+
+/**
+ * A bounded, structured brief that opens the replacement session. `rollover` is for a session that
+ * closes once the brief is delivered, and names the child lanes it leaves behind.
+ */
 export function buildNativeSessionHandoverBrief(
   session: HandoverSession,
   evaluation: NativeSessionHealthEvaluation,
+  rollover?: { lanes: readonly NativeSessionHandoverLane[] },
 ): string {
   const model = session.observedModel ?? session.model;
+  const lanes = rollover?.lanes ?? [];
   const lines = [
     '# Session handover',
     '',
     `Continue the work of native session \`${session.id}\`${session.name ? ` ("${session.name}")` : ''}.`,
-    'It is being handed over because it grew too large:',
+    ...(evaluation.signals.length || !rollover
+      ? ['It is being handed over because it grew too large:']
+      : []),
     ...evaluation.signals.map((entry) => `- ${entry.label} (${entry.tone})`),
+    ...(rollover ? ['It closes after this message; its history stays readable.'] : []),
     '',
     '## Previous session',
     `- Workspace: \`${session.cwd}\` on \`${session.executionNodeId}\``,
@@ -364,11 +400,18 @@ export function buildNativeSessionHandoverBrief(
           `  > ${truncateUtf8Text(session.openingPromptSnippet.replace(/\s+/g, ' ').trim(), 1024).text}`,
         ]
       : []),
+    ...(rollover && session.nativeSessionPath
+      ? [`- Transcript: \`${session.nativeSessionPath}\``]
+      : []),
+    ...handoverLaneLines(lanes),
     '',
     '## First steps',
     `1. Read the recent history: \`farmslot chat read ${session.id}\`.`,
     '2. Summarize open threads, pending decisions and follow-ups before acting.',
-    '3. Keep this session lean: hand over again before it grows this large.',
+    ...(lanes.length
+      ? ['3. Tell each open child lane to report to this session; they still know the old ID.']
+      : []),
+    `${lanes.length ? 4 : 3}. Keep this session lean: hand over again before it grows this large.`,
   ];
   return truncateUtf8Text(lines.join('\n'), NATIVE_SESSION_HANDOVER_MAX_BYTES).text;
 }

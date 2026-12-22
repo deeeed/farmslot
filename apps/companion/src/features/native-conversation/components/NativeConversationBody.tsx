@@ -25,8 +25,8 @@ import { NativeConversationResumeFooter } from './NativeConversationResumeFooter
 import { NativeConversationTranscript } from './NativeConversationTranscript';
 import { NativeRunProgressStrip } from './NativeRunProgressStrip';
 import { NativeSessionActivitySheet } from './NativeSessionActivitySheet';
-import { NativeSessionHealthBanner } from './NativeSessionHealthBanner';
 import { NativeSessionLauncher } from './NativeSessionLauncher';
+import { NativeSessionRollover } from './NativeSessionRollover';
 
 export interface NativeConversationBodyProps {
   screenProps: NativeConversationScreenProps;
@@ -46,9 +46,13 @@ export interface NativeConversationBodyProps {
 
 function renderHealthBanner({ screenProps, meta }: NativeConversationBodyProps) {
   const vm = screenProps.viewModel;
-  if (!screenProps.selected || vm.resume.available) return null;
+  if (!screenProps.selected) return null;
   return (
-    <NativeSessionHealthBanner
+    <NativeSessionRollover
+      bannerHidden={vm.resume.available}
+      sessions={vm.sessions}
+      ready={vm.writable}
+      onRolledOver={screenProps.onRolledOver}
       session={vm.session}
       contextFill={meta.contextFill}
       onCompact={vm.writable ? meta.handleCompactContext : undefined}
