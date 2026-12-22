@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 
@@ -110,33 +110,6 @@ test('two devices launching at once both stay in the recent folders', async (t) 
   await desktop.set(launch(memory.lastNodeId, memory.recentFolders[0]!.path));
   await desktop.get();
   assert.equal(desktop.updates.length, heard, 'repeating the last launch sends nothing');
-});
-
-test('a launch on `local` is kept under the machine name, once', async (t) => {
-  const gateway = await startGateway(t);
-  const pool = join(gateway.home, 'pool');
-  mkdirSync(pool);
-  const previousPool = process.env.FARMSLOT_POOL_DIR;
-  process.env.FARMSLOT_POOL_DIR = pool;
-  t.after(() => {
-    if (previousPool === undefined) delete process.env.FARMSLOT_POOL_DIR;
-    else process.env.FARMSLOT_POOL_DIR = previousPool;
-  });
-  writeFileSync(
-    join(pool, 'macwork.json'),
-    JSON.stringify({ machine: 'macwork', host: 'localhost', slots: [] }),
-  );
-  const desktop = await signIn(gateway);
-  for (const nodeId of ['macwork', 'local'])
-    await desktop.set({
-      'launch.memory': { lastNodeId: nodeId, recentFolders: [{ nodeId, path: '/repo' }] },
-    });
-  const record = await desktop.get();
-  assert.ok(isRecord(record) && isRecord(record.preferences));
-  assert.deepEqual(record.preferences['launch.memory'], {
-    lastNodeId: 'macwork',
-    recentFolders: [{ nodeId: 'macwork', path: '/repo' }],
-  });
 });
 
 test('a reissued principal id starts clean and hears nothing of its predecessor', async (t) => {

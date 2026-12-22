@@ -313,6 +313,13 @@ test('picking the machine already shown keeps the folder; emptying the field mea
     const bare = new URLSearchParams(location.hash.split('?')[1]);
     assert.deepEqual([bare.has('executionNodeId'), bare.has('custom')], [false, false]);
 
+    // Clicking the machine already shown is a choice too, and Chat gets it.
+    location.hash = '#terminal?view=new&transport=tmux';
+    Reflect.get(view, 'navigate').call(view, 'tmux', 'mini');
+    Reflect.get(view, 'navigate').call(view, 'native');
+    const clicked = new URLSearchParams(location.hash.split('?')[1]);
+    assert.deepEqual([clicked.get('executionNodeId'), clicked.has('cwd')], ['mini', false]);
+
     // A Chat workspace that comes back from CLI Terminal untouched is still that workspace.
     const workspaceChat = 'executionNodeId=local&cwd=%2Frepo&custom=false';
     location.hash = `#terminal?view=new&transport=native&${workspaceChat}`;

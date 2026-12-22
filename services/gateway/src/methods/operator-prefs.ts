@@ -8,12 +8,10 @@ import {
   type OperatorPrefsSetParams,
   type OperatorUiPreferences,
   type Principal,
-  renameLaunchNode,
   resolveOperatorPrefs,
 } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
-import { readMachinePoolSnapshot } from '../fleet/machine-pool-snapshot.js';
 
 import { OwnerRecordStore, type RecordOwner, recordOwnerOf } from './owner-record-store.js';
 
@@ -52,15 +50,6 @@ function parseSetParams(params: unknown): OperatorPrefsSetParams {
   return { preferences: params.preferences, onlyIfUnset: params.onlyIfUnset };
 }
 
-/** Chat calls this gateway's machine `local`, terminals use its name: launches keep the name. */
-function nameLocalMachine(preferences: SavedPrefs): SavedPrefs {
-  const launches = preferences['launch.memory'];
-  const machine = launches && readMachinePoolSnapshot().localMachines[0];
-  return machine
-    ? { ...preferences, 'launch.memory': renameLaunchNode(launches, 'local', machine) }
-    : preferences;
-}
-
 function toRecord(owner: RecordOwner, saved: SavedPrefs): OperatorPrefsRecord {
   return {
     ...owner,
@@ -86,8 +75,7 @@ export async function setOperatorPrefs(
   params: unknown,
   publish: (record: OperatorPrefsRecord) => void,
 ): Promise<OperatorPrefsRecord> {
-  const { onlyIfUnset, ...accepted } = parseSetParams(params);
-  const preferences = nameLocalMachine(accepted.preferences);
+  const { preferences, onlyIfUnset } = parseSetParams(params);
   const owner = recordOwnerOf(principal);
   return store.inOrder(async () => {
     const saved = await store.read(owner);

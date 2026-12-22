@@ -212,11 +212,14 @@ export class TerminalLaunchView extends LitElement {
       params.set('executionNodeId', machine);
       params.delete('cwd');
       params.delete('custom');
+    } else if (machine) {
+      // Clicking the machine already shown makes it chosen, so Chat keeps it too.
+      this.nameMachine(params);
     }
     this.error = '';
     navigateHash(buildHash('terminal', params));
   }
-  /** Puts the machine shown next to its folder, unless the address already names it. */
+  /** Puts the machine shown in the address, unless one is already named there. */
   private nameMachine(params: URLSearchParams) {
     if (this.machine && !params.get('executionNodeId')) params.set('executionNodeId', this.machine);
   }

@@ -163,6 +163,21 @@ async function steps({ call, page, drive }) {
   await shot('1-empty');
   log('empty form');
 
+  // Clicking the machine already selected chooses it, so New Chat starts there too.
+  const shown = first.machines.find((m) => m.endsWith('*')).slice(0, -1);
+  await click(MACHINE(shown));
+  await reach((s) => s.hash.includes(`executionNodeId=${shown}`), 'the click is in the address');
+  await click("id('terminal-launch-transport-native')");
+  const chatNode = shown === HERE ? 'local' : shown;
+  await reach(
+    (s) => s.chat && s.hash.includes(`executionNodeId=${chatNode}`) && s.hash.includes('cwd='),
+    'New Chat starts on the clicked machine',
+  );
+  assert.deepEqual((await memory()).recentFolders, [], 'a click alone is not a launch');
+  await open({ page }, FORM);
+  await reach((s) => s.startable && s.machines.length === 2, 'the empty form again');
+  log(`clicking the selected machine keeps ${shown === HERE ? 'this machine' : shown} in Chat`);
+
   // Machine button by keyboard, a typed folder, and both survive a new document.
   await click(MACHINE(HERE));
   const step = sorted.indexOf(OTHER) > 0 && first.machines[0].startsWith(OTHER) ? 'back' : 'next';
