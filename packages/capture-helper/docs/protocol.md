@@ -16,7 +16,7 @@ Example shape:
 {
   "name": "@farmslot/capture-helper",
   "binary": "capture-helper",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "capabilities": [
     "record_session_snapshot",
     "record_session_timing_v1",
@@ -263,7 +263,7 @@ stdin and stdout carry one JSON object per line. The first stdout line is `hello
   "type": "hello",
   "protocol": "serve_ndjson_v1",
   "ops": ["snapshot", "resolve", "list"],
-  "brokerVersion": "2.0.1",
+  "brokerVersion": "2.1.0",
   "brokerPid": 4242,
   "brokerStartedAtUnixSeconds": 1797904728,
   "maxRequestBytes": 65536,

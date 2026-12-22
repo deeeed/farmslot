@@ -16,7 +16,7 @@ final class CaptureHelperTests: XCTestCase {
         let object = try parseJSONObject(result.stdout)
         XCTAssertEqual(object["name"] as? String, "@farmslot/capture-helper")
         XCTAssertEqual(object["binary"] as? String, "capture-helper")
-        XCTAssertEqual(object["version"] as? String, "2.0.1")
+        XCTAssertEqual(object["version"] as? String, "2.1.0")
         XCTAssertNotNil(object["architecture"])
         XCTAssertNotNil(object["osVersion"])
         XCTAssertTrue((object["capabilities"] as? [String])?.contains("record_session_timing_v1") == true)
@@ -133,14 +133,14 @@ final class CaptureHelperTests: XCTestCase {
         let result = try runHelper(["version", "--human"])
 
         XCTAssertEqual(result.status, 0, result.stderr)
-        XCTAssertEqual(result.stdout, "capture-helper 2.0.1\n")
+        XCTAssertEqual(result.stdout, "capture-helper 2.1.0\n")
     }
 
     func testVersionSupportsShortHumanOutput() throws {
         let result = try runHelper(["version", "-h"])
 
         XCTAssertEqual(result.status, 0, result.stderr)
-        XCTAssertEqual(result.stdout, "capture-helper 2.0.1\n")
+        XCTAssertEqual(result.stdout, "capture-helper 2.1.0\n")
     }
 
     func testHelpCommandShowsUsage() throws {
