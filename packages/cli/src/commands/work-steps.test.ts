@@ -111,6 +111,8 @@ describe('farmslot work with named steps', () => {
     assert.equal(over.code, 2);
     assert.match(over.error.message, /at most 20 steps can be named, got 21/);
     assert.equal(over.error.userAction, 'farmslot work init --total 21 --title Many');
+    const counted = await work(['init', '--title', 'Many', '--total', '9', ...named(...titles)]);
+    assert.equal(counted.error.userAction, over.error.userAction);
     const full = await work(['init', '--title', 'Many', ...named(...titles.slice(1))]);
     assert.equal(full.data.snapshot.steps?.length, 20);
     for (const counts of [

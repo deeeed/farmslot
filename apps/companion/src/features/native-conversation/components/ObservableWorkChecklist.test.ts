@@ -32,6 +32,7 @@ const press = (testID: string) => act(() => controls.get(testID)?.onPress?.());
 mock.module('react-native', {
   namedExports: {
     Pressable: control('button'),
+    ScrollView: primitive('div'),
     StyleSheet: { create: (styles: unknown) => styles },
     Switch: control('i'),
     Text: primitive('span'),
@@ -123,7 +124,7 @@ test('New Chat asks for Observable Work only when it is switched on', () => {
 });
 
 test('the New Chat switch reaches the start request', async (t) => {
-  const { NativeSessionSetup } = await import('./NativeSessionSetup');
+  const { NativeSessionLauncher } = await import('./NativeSessionLauncher');
   const dom = installMinimalDom();
   const root = createRoot(dom.container);
   t.after(() => {
@@ -134,8 +135,8 @@ test('the New Chat switch reaches the start request', async (t) => {
   const nothing = () => undefined;
   act(() =>
     root.render(
-      React.createElement(NativeSessionSetup, {
-        viewModel: {
+      React.createElement(NativeSessionLauncher, {
+        creationViewModel: {
           catalog: undefined,
           choices: [],
           contextKey: '',
@@ -165,7 +166,11 @@ test('the New Chat switch reaches the start request', async (t) => {
           error: '',
           canCreate: true,
         },
-        actions: {
+        creationActions: {
+          create: async (...args) => {
+            created.push(args);
+            return undefined;
+          },
           profiles: { choose: nothing, refresh: nothing, validate: async () => undefined },
           selectChoice: nothing,
           selectCustomCwd: nothing,
@@ -176,7 +181,11 @@ test('the New Chat switch reaches the start request', async (t) => {
           selectMode: nothing,
           refresh: nothing,
         },
-        onCreate: (...args) => created.push(args),
+        sessions: [],
+        unavailable: [],
+        ready: false,
+        copilotIdentityPending: false,
+        onSelect: nothing,
       }),
     ),
   );

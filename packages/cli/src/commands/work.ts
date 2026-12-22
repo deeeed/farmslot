@@ -117,8 +117,9 @@ function registerOwnerVerbs(work: Command): void {
           const target = store(options, context);
           const { root: _root, lockTimeout: _timeout, producer, parent, step, ...fields } = options;
           if (step) {
-            refusePlanFlags(fields);
+            // First: past the cap only counts are left, so they must stay in the corrected command.
             assertStepCount(step);
+            refusePlanFlags(fields);
           }
           const input = readStdinFields({ ...fields }, { '--title': '"<title>"' });
           const report: JsonObject = {
