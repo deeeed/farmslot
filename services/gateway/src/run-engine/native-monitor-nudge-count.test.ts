@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -19,6 +19,13 @@ const SLOT = 'nudge-count-slot';
 const OWNER = 'fixture-service';
 const root = mkdtempSync(path.join(os.tmpdir(), 'native-nudge-count-'));
 const statusFile = path.join(root, 'farm-status.json');
+// The root markers a FARMSLOT_ROOT must carry; nothing here reads them.
+for (const directory of ['scripts', 'services/gateway', 'runs'])
+  mkdirSync(path.join(root, directory), { recursive: true });
+writeFileSync(path.join(root, 'CLAUDE.md'), '# Private nudge count fixture\n');
+writeFileSync(path.join(root, 'scripts/dev.sh'), 'exit 1\n');
+writeFileSync(path.join(root, 'services/gateway/package.json'), '{}');
+process.env.FARMSLOT_ROOT = root;
 process.env.FARMSLOT_TEST_STATUS_FILE = statusFile;
 process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID = OWNER;
 after(() => rmSync(root, { recursive: true, force: true }));
