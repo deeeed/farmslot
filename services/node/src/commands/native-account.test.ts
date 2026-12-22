@@ -45,13 +45,14 @@ test("an account probe starts the runner without this node's secrets", async (t)
     'METAMASK_FARM_SRP',
     'METAMASK_FARM_INFURA_PROJECT_ID',
   ];
-  const seen = path.join(root, 'leaked.json');
+  const seen = path.join(root, 'runs.jsonl');
   const executable = path.join(root, 'codex');
   writeFileSync(
     executable,
     `#!${process.execPath}
-require('node:fs').writeFileSync(${JSON.stringify(seen)}, JSON.stringify(${JSON.stringify(secrets)}.filter((key) => key in process.env)));
-console.log('1.0.0');
+const probe = process.argv.includes('--version') ? 'version' : 'account';
+require('node:fs').appendFileSync(${JSON.stringify(seen)}, JSON.stringify([probe, ${JSON.stringify(secrets)}.filter((key) => key in process.env)]) + '\\n');
+if (probe === 'version') console.log('1.0.0');
 `,
     { mode: 0o700 },
   );
@@ -59,5 +60,12 @@ console.log('1.0.0');
     PATH: process.env.PATH,
     ...Object.fromEntries(secrets.map((key) => [key, 'synthetic'])),
   }));
-  assert.deepEqual(JSON.parse(readFileSync(seen, 'utf8')), []);
+  const runs = readFileSync(seen, 'utf8').trim().split('\n');
+  assert.deepEqual(
+    runs.map((line) => JSON.parse(line)),
+    [
+      ['version', []],
+      ['account', []],
+    ],
+  );
 });

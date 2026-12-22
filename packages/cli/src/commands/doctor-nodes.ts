@@ -1,34 +1,18 @@
-import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-
 import type { Command } from 'commander';
 
-import { readBuildProvenance } from '@farmslot/agent-runtime/build-provenance';
-import { RUNTIME_VERSION } from '@farmslot/agent-runtime/version';
-import {
-  type BuildAncestry,
-  classifyNodeFreshness,
-  describeBuild,
-  type GatewayBuildFacts,
-  type GatewayDoctorParams,
-  type GatewayDoctorResult,
-  type GatewayDoctorSection,
-  nodeDeployCommand,
-  type NodeDeployResult,
-  nodesListGateway,
-  type NodesListResult,
-  PROTOCOL_VERSION,
+import type {
+  GatewayDoctorParams,
+  GatewayDoctorResult,
+  GatewayDoctorSection,
+  NodeDeployResult,
 } from '@farmslot/protocol';
 import { isLoopbackHost } from '@farmslot/protocol/node/loopback-host';
 
 import { bold, dim, green, red, yellow } from '../colors.js';
 import { resolveContext } from '../context.js';
 import { createEmitter, isMachineMode, okEnvelope } from '../envelope.js';
-import type { DoctorCheck, DoctorSection } from '../onboarding/doctor.js';
-import { listNodesWithin, NODE_FRESHNESS_TIMEOUT_MS } from '../onboarding/doctor-node-freshness.js';
-import { localDeployMachine } from '../onboarding/init.js';
+import type { DoctorSection } from '../onboarding/doctor.js';
+import { cliRevisionSection, listNodesWithin } from '../onboarding/doctor-node-freshness.js';
 import type { OutputContext } from '../output.js';
 import { withProgress } from '../progress.js';
 
@@ -38,120 +22,6 @@ const NODE_PARITY_TIMEOUT_MS = 60_000;
 /** Longer than the gateway's own limit on a deploy, so its answer arrives. */
 const NODE_DEPLOY_TIMEOUT_MS = 150_000;
 const RECONNECT_TIMEOUT_MS = 90_000;
-
-/** The install root of this CLI: a source checkout, or the snapshot deploy-node.sh installed. */
-const CLI_ROOT = fileURLToPath(new URL('../../../../', import.meta.url));
-
-export interface LocalCliBuild extends GatewayBuildFacts {
-  /** Set when the CLI runs from a git checkout, which a CLI deploy does not update. */
-  checkout?: string;
-}
-
-/** The build of the CLI installed at `root`. A snapshot's `builtAt` is when it was installed. */
-export function localCliBuild(root = CLI_ROOT): LocalCliBuild {
-  const releases = { protocolVersion: PROTOCOL_VERSION, runtimeVersion: RUNTIME_VERSION };
-  const deployed = join(root, 'DEPLOYED-REVISION.json');
-  if (existsSync(deployed)) {
-    const { sha } = JSON.parse(readFileSync(deployed, 'utf8')) as { sha?: string };
-    return { ...releases, buildSha: sha, builtAt: statSync(deployed).mtime.toISOString() };
-  }
-  if (!existsSync(join(root, '.git'))) return releases;
-  return {
-    ...releases,
-    ...readBuildProvenance(new URL('../../package.json', import.meta.url).href),
-    checkout: root,
-  };
-}
-
-/**
- * How the CLI's build relates to the gateway's, from the first of `repos` whose history has both.
- * Without one, a snapshot installed before the gateway's commit or build existed is older.
- */
-export function cliBuildAncestry(
-  cli: LocalCliBuild,
-  gateway: GatewayBuildFacts,
-  repos: readonly string[],
-): BuildAncestry {
-  const { buildSha: cliSha, builtAt: installedAt = '' } = cli;
-  const { buildSha: gatewaySha, builtAt: gatewayBuiltAt = '' } = gateway;
-  if (!cliSha || !gatewaySha) return 'unknown';
-  for (const repo of repos) {
-    const [older, newer] = [
-      [cliSha, gatewaySha],
-      [gatewaySha, cliSha],
-    ].map(
-      (pair) =>
-        spawnSync('git', ['-C', repo, 'merge-base', '--is-ancestor', ...pair], {
-          stdio: 'ignore',
-          timeout: 5_000,
-        }).status,
-    );
-    if (older === 0) return 'ancestor';
-    if (newer === 0) return 'descendant';
-    if (older === 1 && newer === 1) return 'diverged';
-  }
-  if (cli.checkout) return 'unknown';
-  return Date.parse(installedAt) < Date.parse(gatewayBuiltAt) ? 'ancestor' : 'unknown';
-}
-
-/** WARN when this CLI is older than the gateway, or differs from it in an order nobody can tell. */
-export function cliRevisionCheck(
-  result: NodesListResult,
-  cli: LocalCliBuild,
-  machine: string,
-  repos: readonly string[],
-  now = Date.now(),
-): DoctorCheck {
-  const name = 'farmslot CLI revision';
-  // A gateway that reports no build is compared through this machine's node.
-  const node = result.nodes.find((entry) => entry.machine === machine);
-  const throughNode = !result.gatewayBuildSha && node?.buildSha !== undefined;
-  const peer: GatewayBuildFacts = throughNode ? node : nodesListGateway(result);
-  const { freshness } = classifyNodeFreshness({
-    node: cli,
-    gateway: peer,
-    ancestry: () => cliBuildAncestry(cli, peer, repos),
-  });
-  const side = (facts: GatewayBuildFacts) =>
-    `${describeBuild(facts, now) ?? 'unknown build'}, protocol ${facts.protocolVersion ?? '?'}, runtime ${facts.runtimeVersion ?? '?'}`;
-  const peerName = throughNode ? `node ${machine}` : 'gateway';
-  const builds = `CLI ${side(cli)}; ${peerName} ${side(peer)}`;
-  const unordered =
-    freshness === 'unknown' &&
-    cli.buildSha !== undefined &&
-    peer.buildSha !== undefined &&
-    cli.buildSha !== peer.buildSha;
-  if (freshness !== 'behind' && !unordered)
-    return { name, ok: true, detail: `${freshness} · ${builds}` };
-  return {
-    name,
-    ok: true,
-    warn: true,
-    detail: unordered
-      ? `differs from the ${peerName}, and which is newer is unknown (${builds})`
-      : `behind the ${peerName} (${builds})`,
-    hint: cli.checkout
-      ? `update the checkout this CLI runs from: ${cli.checkout}`
-      : `run: ${nodeDeployCommand(machine)} --cli-only`,
-  };
-}
-
-/** This CLI against the gateway the command targets. Advisory: it never fails the doctor. */
-export async function cliRevisionSections(cmd: Command): Promise<DoctorSection[]> {
-  if (process.env.FARMSLOT_MINIMAL) return [];
-  let result: NodesListResult;
-  try {
-    result = await listNodesWithin(
-      resolveContext(cmd, { timeout: NODE_FRESHNESS_TIMEOUT_MS }).client,
-    );
-  } catch {
-    // Offline, unauthenticated or misconfigured: the Gateways section already reports why.
-    return [];
-  }
-  const repos = [CLI_ROOT, process.cwd()];
-  const check = cliRevisionCheck(result, localCliBuild(), localDeployMachine(), repos);
-  return [{ title: 'Farmslot CLI', checks: [check] }];
-}
 
 export function writeDoctorSections(output: OutputContext, sections: DoctorSection[]): void {
   for (const section of sections) {
@@ -342,7 +212,9 @@ async function renderNodeParity(
 ): Promise<void> {
   const section = await nodeParitySection(cmd, output);
   const shown = machine ? await machineView(section, machine) : section;
-  const sections = [...reportSections(shown), ...(await cliRevisionSections(cmd))];
+  const { client } = resolveContext(cmd, { timeout: NODE_PARITY_TIMEOUT_MS });
+  const nodes = await listNodesWithin(client, NODE_PARITY_TIMEOUT_MS);
+  const sections = [...reportSections(shown), cliRevisionSection(nodes)];
   const ok = shown.checks.every((check) => check.ok);
   if (isMachineMode(output)) {
     const envelope = okEnvelope('doctor', { ok, sections });

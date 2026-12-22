@@ -2,13 +2,13 @@ import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { access, realpath } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 
 import type { NativeProfileInfo } from '@farmslot/protocol';
 
+import { withoutSecrets } from '../account-common.js';
 import { nativeProfileEnvironment } from '../account-profiles.js';
 import { blindRunnerHomes } from '../blind-boundary.js';
 import { resolveRunnerLaunchCommand, versionProbeOptions } from '../node-entrypoint.js';
@@ -19,15 +19,6 @@ import {
 } from '../worker-launch.js';
 
 const exec = promisify(execFile);
-
-const secretEnv = createRequire(import.meta.url)('../../../scripts/secret-env.cjs') as {
-  stripSecrets(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv;
-};
-
-/** A copy of `env` without the gateway, node and farm secrets no runner process receives. */
-export function withoutSecrets(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  return secretEnv.stripSecrets({ ...env });
-}
 
 async function resolveAsdfShim(
   binary: string,

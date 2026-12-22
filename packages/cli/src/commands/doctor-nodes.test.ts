@@ -17,14 +17,14 @@ import {
 } from '@farmslot/protocol';
 
 import { GatewayConnectionError } from '../gateway-client.js';
+import {
+  cliRevisionChecks,
+  type LocalCliBuild,
+  localCliBuild,
+} from '../onboarding/doctor-node-freshness.js';
 import { OutputContext } from '../output.js';
 
-import {
-  cliRevisionCheck,
-  handledNodeParity,
-  localCliBuild,
-  nodeParityOptions,
-} from './doctor-nodes.js';
+import { handledNodeParity, nodeParityOptions } from './doctor-nodes.js';
 import {
   fixNodes,
   gatewayInstanceOn,
@@ -423,7 +423,7 @@ test('flags that do not belong together are refused before the gateway is called
   assert.doesNotMatch(message, /pw|tk/);
 });
 
-test('the CLI revision check warns only when this CLI is not known to be current or newer', (t) => {
+test('the CLI revision check warns only on evidence that this CLI is older', (t) => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'cli-revision-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const repo = path.join(root, 'repo');
@@ -461,48 +461,58 @@ test('the CLI revision check warns only when this CLI is not known to be current
   const after = '2026-12-21T00:00:00.000Z';
   const hint = 'run: bash scripts/deploy-node.sh box --cli-only';
 
-  const behind = cliRevisionCheck(listing(newer), snapshot(older, after), 'box', [repo]);
-  assert.deepEqual([behind.ok, behind.warn, behind.hint], [true, true, hint]);
-  assert.match(behind.detail ?? '', /^behind the gateway \(CLI /);
-  const current = cliRevisionCheck(listing(newer), snapshot(newer, before), 'box', [repo]);
-  assert.deepEqual([current.ok, current.warn, current.hint], [true, undefined, undefined]);
-  const ahead = cliRevisionCheck(listing(older), snapshot(newer, before), 'box', [repo]);
-  assert.equal(ahead.warn, undefined, 'a newer CLI does not lag');
+  /** [warn, detail before the builds] per peer. */
+  const checks = (list: NodesListResult, cli: LocalCliBuild, history = repo) =>
+    cliRevisionChecks(list, cli, 'box', [history]).map(({ ok, warn, detail, hint: fix }) => {
+      assert.equal(ok, true, 'never fails the doctor');
+      assert.equal(fix, warn ? hint : undefined);
+      return [warn === true, detail?.split(/ \(| · /)[0]];
+    });
+  const behind = [true, 'the CLI is behind the gateway'];
+  assert.deepEqual(checks(listing(newer), snapshot(older, after)), [behind]);
+  assert.deepEqual(checks(listing(newer), snapshot(newer, before)), [[false, 'CLI current']]);
+  assert.deepEqual(checks(listing(older), snapshot(newer, before)), [[false, 'CLI ahead']]);
 
-  // No history here holds both commits, as on a machine without a checkout.
-  const stale = cliRevisionCheck(listing(newer), snapshot(older, before), 'box', [root]);
-  assert.match(stale.detail ?? '', /^behind the gateway/, 'installed before the gateway build');
-  const unordered = cliRevisionCheck(listing(newer), snapshot(older, after), 'box', [root]);
-  assert.deepEqual([unordered.warn, unordered.hint], [true, hint]);
-  assert.match(unordered.detail ?? '', /which is newer is unknown/);
-  assert.equal(
-    cliRevisionCheck(listing(), snapshot(older, before), 'box', [repo]).warn,
-    undefined,
-    'a gateway without a build gives nothing to compare',
-  );
+  // No history here holds both commits, as on a machine without a checkout: say what is known.
+  assert.deepEqual(checks(listing(newer), snapshot(older, before), root), [
+    [true, 'the CLI is another build, installed before the gateway was built'],
+  ]);
+  assert.deepEqual(checks(listing(newer), snapshot(older, after), root), [[false, 'CLI unknown']]);
+  assert.deepEqual(checks(listing(), snapshot(older, before)), [[false, 'CLI unknown']]);
 
-  // Then this machine's own node stands in for the gateway.
-  const node = {
-    machine: 'box',
-    pid: 1,
-    connectedAt: after,
-    protocolVersion: PROTOCOL_VERSION,
-    runtimeVersion: RUNTIME_VERSION,
-    buildSha: newer,
-  };
-  assert.match(
-    cliRevisionCheck({ ...listing(), nodes: [node] }, snapshot(older, before), 'box', [repo])
-      .detail ?? '',
-    /^behind the node box/,
+  // This machine's node is compared on its own: neither peer hides the other.
+  const withNode = (gatewaySha: string | undefined, buildSha: string): NodesListResult => ({
+    ...listing(gatewaySha),
+    nodes: [
+      {
+        machine: 'box',
+        pid: 1,
+        connectedAt: after,
+        protocolVersion: PROTOCOL_VERSION,
+        runtimeVersion: RUNTIME_VERSION,
+        buildSha,
+      },
+    ],
+  });
+  assert.deepEqual(checks(withNode(older, newer), snapshot(older, before)), [
+    [false, 'CLI current'],
+    [true, 'the CLI is behind the node box'],
+  ]);
+  assert.deepEqual(
+    checks(
+      { ...withNode(undefined, older), gatewayRuntimeVersion: '999.0.0' },
+      snapshot(older, before),
+    ),
+    [behind, [false, 'CLI current']],
   );
 
   // An older release lags whatever the builds say, and a CLI deploy does not update a checkout.
-  const release = cliRevisionCheck(
+  const [release] = cliRevisionChecks(
     listing(newer),
     { ...snapshot(newer, after), protocolVersion: '0.1.0', checkout: '/src/farmslot' },
     'box',
     [repo],
   );
-  assert.equal(release.warn, true);
-  assert.equal(release.hint, 'update the checkout this CLI runs from: /src/farmslot');
+  assert.equal(release?.warn, true);
+  assert.equal(release?.hint, 'update the checkout this CLI runs from: /src/farmslot');
 });

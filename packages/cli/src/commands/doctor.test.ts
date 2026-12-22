@@ -19,6 +19,7 @@ import {
   runProcess,
   uiRecordingFixture,
 } from '../../test/helpers/project-doctor.js';
+import { nodeFreshnessSections } from '../onboarding/doctor-node-freshness.js';
 import { OutputContext } from '../output.js';
 
 import { registerDoctorCommand } from './doctor.js';
@@ -41,7 +42,8 @@ test('doctor adds the CLI revision warning to its JSON without failing on it', a
   await once(server, 'listening');
   const saved = { ...process.env };
   const exitCode = process.exitCode;
-  Object.assign(process.env, { FARMSLOT_HOME: home, FARMSLOT_WORKSPACE: '' });
+  const url = `ws://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  Object.assign(process.env, { FARMSLOT_HOME: home });
   delete process.env.FARMSLOT_MINIMAL;
   t.after(() => {
     process.env = saved;
@@ -49,25 +51,25 @@ test('doctor adds the CLI revision warning to its JSON without failing on it', a
     server.close();
     fs.rmSync(home, { recursive: true, force: true });
   });
-  const url = `ws://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  let written = '';
+  const written: string[] = [];
   t.mock.method(OutputContext.prototype, 'writeJson', (data: unknown) => {
-    written = JSON.stringify(data);
+    written.push(JSON.stringify(data));
   });
-  for (const flags of [['--nodes'], []]) {
-    const program = new Command().option('--json').option('--url <url>').option('--timeout <ms>');
-    registerDoctorCommand(program);
-    await program.parseAsync(['--json', '--url', url, 'doctor', ...flags], { from: 'user' });
-    const { data } = JSON.parse(written);
-    const last = data.sections.at(-1);
-    assert.equal(last.title, 'Farmslot CLI');
-    assert.equal(last.checks[0].ok, true);
-    assert.equal(last.checks[0].warn, true);
-    assert.match(last.checks[0].detail, /^behind the gateway/);
-    if (flags.length) {
-      assert.equal(data.ok, true, 'the warning does not fail the comparison of the nodes');
-      assert.equal(data.sections[0].title, 'Node parity');
-    }
+  const program = new Command().option('--json').option('--url <url>');
+  registerDoctorCommand(program);
+  await program.parseAsync(['--json', '--url', url, 'doctor', '--nodes'], { from: 'user' });
+  assert.equal(written.length, 1);
+  const { data } = JSON.parse(written[0] ?? '');
+  assert.equal(data.ok, true, 'the warning does not fail the comparison of the nodes');
+  // Plain doctor reads the same section through runDoctor.
+  const plain = await nodeFreshnessSections({ FARMSLOT_HOME: home, FARMSLOT_URL: url });
+  assert.deepEqual(
+    [...data.sections, ...plain].map(({ title }) => title),
+    ['Node parity', 'Farmslot CLI', 'Farmslot CLI'],
+  );
+  for (const { checks } of [data.sections[1], plain[0]]) {
+    assert.deepEqual([checks[0].ok, checks[0].warn], [true, true]);
+    assert.match(checks[0].detail, /^the CLI is behind the gateway/);
   }
 });
 
