@@ -89,8 +89,6 @@ import {
   runBulkDelete,
   runCleanup,
   runDelete,
-  runGetGrade,
-  runGrade,
   runListTags,
   runSetLinkedTickets,
   runSetTags,
@@ -117,6 +115,7 @@ import {
   runRefreshReviewGate,
 } from '../methods/run/engine-ops.js';
 import { runExtendReviewBudget } from '../methods/run/extend-review-budget.js';
+import { runGetGrade, runGrade } from '../methods/run/grade.js';
 import {
   runCancel,
   runForceComplete,

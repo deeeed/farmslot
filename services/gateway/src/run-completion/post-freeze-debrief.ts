@@ -3,8 +3,8 @@
 // the run, its package and its slot are never touched.
 import { AsyncResource } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
-import { constants, existsSync } from 'node:fs';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
@@ -27,6 +27,7 @@ import { readArchivedTranscript } from '../runners/debrief-context.js';
 import { archiveRefsOf } from '../runners/session-archive.js';
 import { getAllRuns, getRun } from '../runs/store.js';
 
+import { externalGradesFile } from './external-grades.js';
 import { runEpisodeDir } from './run-episode.js';
 import { buildTranscriptDigest, clipBlock, type TranscriptDigest } from './transcript-digest.js';
 
@@ -87,23 +88,28 @@ async function debriefSubject(
   if (!isTerminalRunStatus(run.status)) return skipped(`the run is still ${run.status}`);
   const first = experiment.blind?.firstOutput;
   if (!first) return skipped('the trial has no frozen first output');
-  // A package becomes final only with the judge's verdict, or when the trial has no judging to wait
-  // for: judging disabled, a blocked worker or an invalid output.
+  // A package becomes final with the judge's verdict, or without one for a blocked worker, an
+  // invalid output or a trial that disabled judging. The last is graded by a person or another tool.
   const candidate = await readResultPackageManifest(experiment.packagePath);
   if (candidate.status !== 'final') return skipped('the trial is not graded');
+  const review = run.steps.find(({ name }) => name === 'review')?.outputs;
+  const graded = !!run.humanGrade || existsSync(externalGradesFile(run.id));
+  if (review?.reason === 'disabled-for-project' && !graded)
+    return skipped('the trial has no judge and no grade is recorded for it yet');
   if (run.slotId && !(await slotReleased(run.slotId, run.id)))
     return { status: 'waiting', slotId: run.slotId };
   const generation = run.engineState?.generation ?? 0;
-  const identity = [generation, first.diffSha256, candidate.packageHash].join(':');
+  const identity = createHash('sha256')
+    .update([generation, first.diffSha256, candidate.packageHash].join(':'))
+    .digest('hex');
   return { run, candidate, identity };
 }
 
-const attemptMarker = (runId: string) =>
-  path.join(runEpisodeDir(), 'interviews', runId, '.post-freeze-debrief');
+const attemptMarker = (runId: string, identity: string) =>
+  path.join(runEpisodeDir(), 'interviews', runId, `.post-freeze-debrief-${identity.slice(0, 16)}`);
 
-/** Claims the trial's single provider call; false when an earlier attempt already made it. */
-async function claimAttempt(runId: string): Promise<boolean> {
-  const marker = attemptMarker(runId);
+/** Claims the single provider call of one end of the trial; false when it was already made. */
+async function claimAttempt(marker: string): Promise<boolean> {
   await mkdir(path.dirname(marker), { recursive: true });
   try {
     await writeFile(marker, `${new Date().toISOString()}\n`, { flag: 'wx' });
@@ -136,9 +142,10 @@ async function readLearnings(run: Run, candidate: ResultPackageManifest): Promis
   if (!entry || !run.taskFile) return '';
   let bytes: Buffer;
   try {
-    bytes = await readFile(path.join(path.dirname(run.taskFile), entry.path), {
-      flag: constants.O_RDONLY | constants.O_NOFOLLOW,
-    });
+    const taskDir = await realpath(path.dirname(run.taskFile));
+    const file = path.join(taskDir, entry.path);
+    if ((await realpath(file)) !== file) throw new Error('The frozen worker learnings moved.');
+    bytes = await readFile(file);
   } catch (error) {
     // Learnings are optional evidence, and retention may already have removed the task directory.
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return '';
@@ -208,12 +215,26 @@ ${digest.text}
 `;
 }
 
-const SECTION_START = /^(?=(?:#{1,6}\s+\**|\*\*)\d[.)])/mu;
+const HEADING = /^(?=#{1,6}\s+\**\d+[.)])/mu;
 
-/** An answer over the interview store's limit, with every section cut to an equal share of it. */
-function fitSections(answer: string): string {
+/** The answer's text before section 1, then its seven sections; anything less is not a debrief. */
+function sectionsOf(answer: string): string[] {
+  const sections = [''];
+  for (const block of answer.split(HEADING)) {
+    const number = Number(/^#+\s+\**(\d+)/u.exec(block)?.[1]);
+    // Only the next expected number starts a section; other numbered headings belong to this one.
+    if (number === sections.length && number <= DIMENSIONS.length) sections.push(block);
+    else sections[sections.length - 1] += block;
+  }
+  if (sections.length <= DIMENSIONS.length)
+    throw new Error(`The answer has no section ${sections.length} in its place.`);
+  return sections;
+}
+
+/** The text to store. Over the interview store's limit, each section is cut to an equal share. */
+function debriefBody(answer: string): string {
+  const sections = sectionsOf(answer);
   if (answer.length <= MAX_ANSWER_CHARS) return answer;
-  const sections = answer.split(SECTION_START);
   const share = Math.floor(MAX_ANSWER_CHARS / sections.length);
   return sections
     .map((section) => {
@@ -223,17 +244,6 @@ function fitSections(answer: string): string {
         : section;
     })
     .join('');
-}
-
-/** The seven-part text as it will be stored; anything less is not a debrief. */
-function debriefBody(answer: string): string {
-  const body = fitSections(answer);
-  const present = new Set(
-    [...body.matchAll(/^(?:#{1,6}\s+\**|\*\*)(\d)[.)]/gmu)].map((match) => Number(match[1])),
-  );
-  const missing = DIMENSIONS.map((_, index) => index + 1).filter((part) => !present.has(part));
-  if (missing.length) throw new Error(`The answer lacks section(s) ${missing.join(', ')}.`);
-  return body;
 }
 
 function scrub(text: string): string {
@@ -253,6 +263,9 @@ export async function runPostFreezeDebrief(
   const subject = await debriefSubject(runId);
   if ('status' in subject) return subject;
   const { run, candidate, identity } = subject;
+  const marker = attemptMarker(runId, identity);
+  const attempted = { status: 'skipped' as const, reason: 'its debrief was already attempted' };
+  if (existsSync(marker)) return attempted;
   const digest = buildTranscriptDigest(await workerTranscripts(run));
   if (!digest.text) throw new Error('The worker transcript has no readable conversation.');
   const { diffText } = await readEvalReviewContribution(run);
@@ -263,21 +276,29 @@ export async function runPostFreezeDebrief(
     const latest = await debriefSubject(runId);
     return !('status' in latest) && latest.identity === identity;
   };
-  // The reopened trial is debriefed when it ends again, so it gets its attempt back.
+  // The trial is debriefed when it ends again; an end with the same output gets its attempt back.
   const superseded = async () => {
-    await rm(attemptMarker(runId), { force: true });
+    await rm(marker, { force: true });
     return { status: 'skipped' as const, reason: 'the trial was reopened' };
   };
   const { runInterviewRecord } = await import('../methods/run/traces.js');
-  if (!(await claimAttempt(runId)))
-    return { status: 'skipped', reason: 'its debrief was already attempted' };
-  if (!(await unchanged())) return superseded();
+  if (!(await claimAttempt(marker))) return attempted;
+  try {
+    if (!(await unchanged())) return await superseded();
+  } catch (error) {
+    // Nothing was asked yet, so a later request may still try.
+    await rm(marker, { force: true });
+    throw error;
+  }
   const answer = await ask(prompt);
   if (!(await unchanged())) return superseded();
   const header = [
     '---',
     'schema: farmslot-post-freeze-debrief-v1',
     `model: ${answer.model}`,
+    // Names the end of the trial it describes, should a replay start while it is stored.
+    `generation: ${run.engineState?.generation ?? 0}`,
+    `packageHash: ${candidate.packageHash}`,
     `sourceDigestBytes: ${digest.sourceBytes}`,
     `truncated: ${digest.truncated}`,
     `clippedBlocks: ${digest.clippedBlocks}`,
@@ -363,8 +384,7 @@ export function resumePostFreezeDebriefs(now = Date.now()): void {
     if (
       run.engineState?.evalExperiment?.postFreezeDebrief &&
       isTerminalRunStatus(run.status) &&
-      now - Date.parse(run.completedAt ?? run.updatedAt) < RESUME_WINDOW_MS &&
-      !existsSync(attemptMarker(run.id))
+      now - Date.parse(run.completedAt ?? run.updatedAt) < RESUME_WINDOW_MS
     )
       void requestPostFreezeDebrief(run.id);
 }

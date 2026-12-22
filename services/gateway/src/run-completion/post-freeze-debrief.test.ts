@@ -49,6 +49,8 @@ const { withRunSessionUsageContext } = await import('../runtime/run-session-usag
 const { getRun, updateRun } = await import('../runs/store.js');
 const { requestPostFreezeDebrief, resumePostFreezeDebriefs, runPostFreezeDebrief } =
   await import('./post-freeze-debrief.js');
+const { runGrade } = await import('../methods/run/grade.js');
+const { runGradeExternalRecord } = await import('../methods/run/traces.js');
 const { frozenTrial } = await import('./post-freeze-debrief.test-support.js');
 
 const experimentOf = (runId: string) => getRun(runId)!.engineState!.evalExperiment!;
@@ -168,8 +170,8 @@ test('each unmet condition holds the debrief, then it records once and changes n
   assert.equal(calls, 1);
 });
 
-async function endedTrial(t: TestContext, slotId?: string) {
-  const trial = await frozenTrial(t, { postFreezeDebrief: true, slotId });
+async function endedTrial(t: TestContext, slotId?: string, review?: Record<string, unknown>) {
+  const trial = await frozenTrial(t, { postFreezeDebrief: true, slotId, review });
   updateRun(trial.run.id, { status: 'done', completedAt: new Date().toISOString() });
   await finalizeEvalResultPackageForRun(getRun(trial.run.id)!);
   return trial;
@@ -217,25 +219,27 @@ test('an answer for a trial reopened meanwhile is discarded, and the next end is
   assert.equal((await runPostFreezeDebrief(run.id)).status, 'recorded');
 });
 
-test('a replay that ends during the call is debriefed after the stale answer is dropped', async (t) => {
-  const { run, interviews } = await endedTrial(t);
-  const { engineState } = getRun(run.id)!;
-  let calls = 0;
-  let replayed: Promise<void> | undefined;
-  answer = async () => {
-    calls += 1;
-    if (calls === 1) {
-      updateRun(run.id, { engineState: { ...engineState, generation: 9 } });
-      replayed = requestPostFreezeDebrief(run.id);
-    }
-    return `${ANSWER}\nCall ${calls}`;
-  };
-  await requestPostFreezeDebrief(run.id);
-  await replayed;
-  const records = await interviews();
-  assert.equal(records.length, 1);
-  assert.match(records[0], /Call 2/u);
-});
+for (const fails of [false, true])
+  test(`a replay that ends during a call that ${fails ? 'fails' : 'answers'} gets its own debrief`, async (t) => {
+    const { run, interviews } = await endedTrial(t);
+    const { engineState } = getRun(run.id)!;
+    let calls = 0;
+    let replayed: Promise<void> | undefined;
+    answer = async () => {
+      calls += 1;
+      if (calls === 1) {
+        updateRun(run.id, { engineState: { ...engineState, generation: 9 } });
+        replayed = requestPostFreezeDebrief(run.id);
+        if (fails) throw new Error('timed out');
+      }
+      return `${ANSWER}\nCall ${calls}`;
+    };
+    await requestPostFreezeDebrief(run.id);
+    await replayed;
+    const records = await interviews();
+    assert.equal(records.length, 1);
+    assert.match(records[0], /Call 2/u);
+  });
 
 test('a slot that cannot be read keeps its debrief waiting and the queue running', async (t) => {
   answer = async () => ANSWER;
@@ -262,6 +266,58 @@ test('a slot that cannot be read keeps its debrief waiting and the queue running
   assert.equal((await held.interviews()).length, 1);
 });
 
+test('a read failure before the call does not use up the attempt', async (t) => {
+  slot = { current_run_id: null, handoff_run_id: null };
+  const { run, interviews } = await endedTrial(t, 'slot-1');
+  answer = async () => ANSWER;
+  let reads = 0;
+  readSlot = async () => {
+    reads += 1;
+    if (reads === 2) throw new Error('status file unreadable');
+    return slot;
+  };
+  t.after(() => (readSlot = async () => slot));
+  await assert.rejects(runPostFreezeDebrief(run.id), /status file unreadable/u);
+  assert.equal((await runPostFreezeDebrief(run.id)).status, 'recorded');
+  assert.equal((await interviews()).length, 1);
+});
+
+for (const by of ['person', 'external grader'])
+  test(`a trial without a judge is debriefed once a ${by} grades it`, async (t) => {
+    const { run, interviews } = await endedTrial(t, undefined, {
+      skipped: true,
+      reason: 'disabled-for-project',
+      retryCount: 0,
+    });
+    let answered!: () => void;
+    const asked = new Promise<void>((resolve) => (answered = resolve));
+    let calls = 0;
+    answer = async () => {
+      calls += 1;
+      answered();
+      return ANSWER;
+    };
+    await requestPostFreezeDebrief(run.id);
+    assert.equal(calls, 0);
+    if (by === 'person')
+      runGrade(
+        {
+          runId: run.id,
+          grade: { recipe_semantic: 'good', reasoning: 'ok', graded_by: 'lead', graded_at: 'now' },
+        },
+        () => {},
+      );
+    else
+      await runGradeExternalRecord(
+        { runId: run.id, source: 'wave', grader: 'lead', scale: ['match'], verdict: 'match' },
+        { id: 'test' },
+      );
+    await asked;
+    await requestPostFreezeDebrief('unknown-run');
+    assert.equal(calls, 1);
+    assert.equal((await interviews()).length, 1);
+  });
+
 test('worker learnings removed after the freeze are left out', async (t) => {
   const { run } = await endedTrial(t);
   await rm(path.join(path.dirname(run.taskFile!), 'artifacts/eval-worker-evidence/learnings.md'));
@@ -283,7 +339,7 @@ test('a long answer keeps all seven sections and an incomplete one is refused', 
   assert.match(stored, /^## 7\. Dimension\nNone observed\.$/mu);
   const partial = await endedTrial(t);
   answer = async () => ANSWER.replace('## 7.', 'Seven');
-  await assert.rejects(runPostFreezeDebrief(partial.run.id), /lacks section\(s\) 7/u);
+  await assert.rejects(runPostFreezeDebrief(partial.run.id), /no section 7 in its place/u);
   assert.deepEqual(await partial.interviews(), []);
 });
 
