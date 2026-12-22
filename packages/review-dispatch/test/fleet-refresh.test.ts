@@ -18,12 +18,11 @@ import {
 import {
   fleetBehindDefault,
   fleetBehindDefaultIfBehind,
-  type FleetRefreshClient,
-  FleetRefreshViewModel,
   fleetSlotBranch,
   fleetSlotParkedWork,
   fleetWorkspaceRow,
 } from '../src/fleet-refresh.js';
+import { type FleetRefreshClient, FleetRefreshViewModel } from '../src/fleet-refresh-view-model.js';
 
 const workspace: SlotWorkspace = {
   epoch: 2,

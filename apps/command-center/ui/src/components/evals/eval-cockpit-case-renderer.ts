@@ -191,9 +191,8 @@ export function renderEvalCockpitCaseBrowser(options: EvalCockpitCaseBrowserRend
                 </div>
                 <button
                   class="eval-button"
-                  @click=${() => {
-                    options.closeReferencePicker();
-                  }}
+                  data-layer-close
+                  @click=${() => options.closeReferencePicker()}
                 >
                   Close
                 </button>

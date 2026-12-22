@@ -274,7 +274,11 @@ export class ResourceCleanupPreview extends LitElement {
             : ''}${selectedRss > 0 ? ` · ${pressureBytes(selectedRss)} known hot RSS` : ''}</span
         >
         <div class="actions">
-          <button ?disabled=${this.busy} @click=${() => this.emit('cleanup-preview-close')}>
+          <button
+            data-layer-close
+            ?disabled=${this.busy}
+            @click=${() => this.emit('cleanup-preview-close')}
+          >
             Cancel
           </button>
           <button

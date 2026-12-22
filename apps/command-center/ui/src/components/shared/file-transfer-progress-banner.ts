@@ -6,6 +6,7 @@ import { type FileTransferProgress, Methods } from '@farmslot/protocol';
 
 import { gateway } from '../../gateway-client.js';
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
+import { closesAnotherLayer } from '../../utils/closing-layer.js';
 
 import {
   type FileTransferUiEntry,
@@ -41,19 +42,13 @@ export class FileTransferProgressBanner extends LitElement {
   private _visibilityTimer: ReturnType<typeof setTimeout> | null = null;
 
   private readonly _onWindowKeyDown = (event: KeyboardEvent): void => {
-    if (this._popoverOpen && event.key === 'Escape') {
+    if (this._popoverOpen && event.key === 'Escape' && !closesAnotherLayer(event, this)) {
       event.stopPropagation();
       this._closePopover(true);
     }
   };
 
-  private readonly _onDocumentPointerDown = (event: Event): void => {
-    if (this._popoverOpen && !event.composedPath().includes(this)) {
-      this._closePopover(false);
-    }
-  };
-
-  private readonly _onDocumentFocusIn = (event: FocusEvent): void => {
+  private readonly _onOutside = (event: Event): void => {
     if (this._popoverOpen && !event.composedPath().includes(this)) {
       this._closePopover(false);
     }
@@ -337,8 +332,8 @@ export class FileTransferProgressBanner extends LitElement {
       window.addEventListener('keydown', this._onWindowKeyDown);
     }
     if (typeof document !== 'undefined') {
-      document.addEventListener('pointerdown', this._onDocumentPointerDown);
-      document.addEventListener('focusin', this._onDocumentFocusIn);
+      document.addEventListener('pointerdown', this._onOutside);
+      document.addEventListener('focusin', this._onOutside);
     }
     this._syncFromStore();
   }
@@ -349,8 +344,8 @@ export class FileTransferProgressBanner extends LitElement {
       window.removeEventListener('keydown', this._onWindowKeyDown);
     }
     if (typeof document !== 'undefined') {
-      document.removeEventListener('pointerdown', this._onDocumentPointerDown);
-      document.removeEventListener('focusin', this._onDocumentFocusIn);
+      document.removeEventListener('pointerdown', this._onOutside);
+      document.removeEventListener('focusin', this._onOutside);
     }
     this._unsubStore?.();
     this._unsubStore = null;

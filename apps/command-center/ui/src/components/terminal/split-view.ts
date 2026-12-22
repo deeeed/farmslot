@@ -34,6 +34,7 @@ import { ViewStateBindings } from '../../utils/view-state.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 
 import type { SessionAttentionFilter } from './split-view/attention-model.js';
+import { closeActivePane } from './split-view/close-active-pane.js';
 import { buildSplitViewPanes, renderSplitViewGrid } from './split-view/grid-renderers.js';
 import { handleSplitViewKeyDown } from './split-view/pane-actions-controller.js';
 import { splitViewArrangeStyles } from './split-view/pane-arrange-styles.js';
@@ -140,6 +141,10 @@ export class TerminalSplitView extends LitElement implements TerminalSplitViewHo
   private readonly _onWindowKeyDown = (event: KeyboardEvent) => {
     if (!this._showWorkbench()) handleSplitViewKeyDown(this, event);
   };
+  /** Closes the grid's active pane, for the shell's close shortcut. The workbench has none. */
+  closeActivePane(): boolean {
+    return !this._showWorkbench() && closeActivePane(this);
+  }
   private readonly _onWorkbenchPrefChanged = () => this._syncWorkbenchSetting();
 
   private _hasTargetedTerminalLink(): boolean {

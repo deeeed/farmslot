@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { heldJumpModifier } from '../components/app-shell/jump-hold.js';
 import { normalizeShellHashPath, SHELL_NAV_ITEMS } from '../components/app-shell-nav-model.js';
 import {
   isCommandPaletteShortcutKey,
@@ -10,11 +11,13 @@ import { shortcutGroups } from '../components/shared/keyboard-shortcuts-referenc
 import { slotViewKeyboardAction } from '../components/slot-view/slot-view-keyboard-model.js';
 
 import { resolveHistoryShortcutDirection } from './history-shortcuts.js';
+import { chordKeyOf } from './keyboard-chord.js';
 import { chordFromEvent } from './keyboard-chord.js';
 import { shortcutConflicts } from './keyboard-shortcuts-conflicts.js';
 import {
   CHORD_TIMEOUT_MS,
   findShortcutKey,
+  isCloseLayerKey,
   isTerminalReleaseKey,
   type ShortcutKeyEvent,
   stepFindShortcut,
@@ -24,8 +27,10 @@ import {
 import {
   CHORD_ROUTES,
   DEFAULT_SHORTCUT_BINDINGS,
+  effectiveShortcutBindings,
   NUMBERED_ROUTES,
   resolveShortcutBindings,
+  shownChord,
 } from './keyboard-shortcuts-registry.js';
 
 const PAGE = { editable: false, terminal: false };
@@ -316,6 +321,66 @@ test('Cmd+1 to Cmd+7 open the top sidebar routes, from a text field too', () => 
   );
 });
 
+test('Option+1 to Option+7 open them from the page, whatever the layout types; a field keeps them', () => {
+  ['¡', '™', '£', '¢', '∞', '§', '¶'].forEach((typed, index) => {
+    const event = press(typed, { altKey: true, code: `Digit${index + 1}` });
+    for (const mac of [true, false])
+      assert.deepEqual(stepGlobalShortcut(null, event, PAGE, 0, mac).action, {
+        kind: 'navigate',
+        route: NUMBERED_ROUTES[index]!.route,
+      });
+    // A layout where Option+digit types a letter still jumps by the key's place.
+    assert.equal(global({ ...event, key: 'l' }), 'navigate');
+    for (const focus of [FIELD, XTERM]) assert.equal(global(event, focus), 'none');
+    assert.equal(global({ ...event, shiftKey: true }), 'none');
+  });
+});
+
+test('the shown key is the one this window receives; an operator’s own choice always shows', () => {
+  const shown = (overrides: Record<string, string>, id: string, appWindow: boolean) =>
+    shownChord(resolveShortcutBindings(overrides, true).get(id) ?? [], appWindow);
+  assert.equal(shown({}, 'nav.goto1', true), 'Mod+1');
+  assert.equal(shown({}, 'nav.goto1', false), 'Alt+1');
+  assert.equal(shown({}, 'global.closeTopmost', false), 'Alt+W');
+  assert.equal(shown({}, 'global.commandPalette', false), 'Mod+K');
+  assert.equal(shown({ 'nav.goto1': 'Mod+9' }, 'nav.goto1', false), 'Mod+9');
+  assert.equal(shown({ 'nav.goto1': 'Mod+Shift+1' }, 'nav.goto1', true), 'Mod+Shift+1');
+});
+
+test('Cmd+W and Option+W close a layer; Ctrl+W stays the shell’s and Option+W a field’s', () => {
+  const at = (focus: typeof PAGE, overlayField = false) => ({ ...focus, overlayField });
+  const cmdW = press('w', { metaKey: true, code: 'KeyW' });
+  const ctrlW = press('w', { ctrlKey: true, code: 'KeyW' });
+  const optionW = press('∑', { altKey: true, code: 'KeyW' });
+  for (const focus of [PAGE, FIELD, XTERM]) {
+    assert.equal(isCloseLayerKey(cmdW, at(focus), true), true);
+    assert.equal(isCloseLayerKey(ctrlW, at(focus), true), false, 'Ctrl+W on a Mac');
+  }
+  assert.equal(isTerminalReleaseKey(cmdW, true), true);
+  assert.equal(isCloseLayerKey(optionW, at(PAGE), true), true);
+  assert.equal(isCloseLayerKey(optionW, at(FIELD), true), false);
+  assert.equal(isCloseLayerKey(optionW, at(FIELD, true), true), true, 'the palette’s own box');
+  assert.equal(isCloseLayerKey(optionW, at(XTERM), true), false);
+  // Clear grid keeps its own chord.
+  assert.equal(isCloseLayerKey({ ...optionW, shiftKey: true }, at(PAGE), true), false);
+  // Off a Mac Ctrl+W is the page's close key, but never a terminal's, even when bound on purpose.
+  assert.equal(isCloseLayerKey(ctrlW, at(PAGE), false), true);
+  const bound = resolveShortcutBindings({ 'find.open': 'Mod+W' }, false);
+  for (const bindings of [DEFAULT_SHORTCUT_BINDINGS, bound]) {
+    assert.equal(isCloseLayerKey(ctrlW, at(XTERM), false, bindings), false);
+    assert.equal(isTerminalReleaseKey(ctrlW, false, bindings), false);
+  }
+});
+
+test('only a lone Cmd (Ctrl off a Mac) or Option starts a jump hold', () => {
+  assert.equal(heldJumpModifier(press('Meta', { metaKey: true }), true), 'Mod');
+  assert.equal(heldJumpModifier(press('Meta', { metaKey: true }), false), null);
+  assert.equal(heldJumpModifier(press('Control', { ctrlKey: true }), false), 'Mod');
+  assert.equal(heldJumpModifier(press('Alt', { altKey: true }), true), 'Alt');
+  assert.equal(heldJumpModifier(press('Alt', { altKey: true, metaKey: true }), true), null);
+  assert.equal(heldJumpModifier(press('1', { altKey: true }), true), null);
+});
+
 test('a rebound shortcut replaces its default everywhere it is read', () => {
   const bindings = resolveShortcutBindings(
     { 'global.toggleSidebar': 'Mod+Alt+S', 'find.open': 'Mod+Shift+F', 'nav.back': 'Mod+Alt+Left' },
@@ -427,4 +492,24 @@ test('AltGr text never runs a shortcut, even where it arrives as Ctrl+Alt', () =
     'new-session',
   );
   assert.equal(chordFromEvent(altGr('ń', 'KeyN'), false), null);
+});
+
+test('with Option, digits and W go by their place on the keyboard', () => {
+  const at = (code: string, key: string, more = {}) =>
+    chordKeyOf({ code, key, altKey: true, ...more });
+  assert.equal(at('KeyW', 'z'), 'W', 'AZERTY');
+  assert.equal(at('KeyZ', 'w'), 'Z', 'and not the key that says W there');
+  assert.equal(at('KeyA', 'q'), 'Q', 'other letters stay as typed');
+  assert.equal(at('KeyW', 'z', { shiftKey: true }), 'Z', 'so does Alt+Shift');
+  assert.equal(at('Digit1', '&'), '1');
+  assert.equal(at('Numpad1', '1'), null, 'Alt with the number pad types a character');
+  assert.equal(chordKeyOf({ code: 'Numpad1', key: '1', metaKey: true }), '1');
+});
+
+test('a new default gives way to a chord an operator chose before', () => {
+  const bindings = effectiveShortcutBindings({ 'nav.goto1': 'Alt+W', 'find.open': 'Alt+2' }, true);
+  assert.deepEqual(bindings.get('nav.goto1'), ['Alt+W']);
+  assert.deepEqual(bindings.get('global.closeTopmost'), ['Mod+W']);
+  assert.deepEqual(bindings.get('nav.goto2'), ['Mod+2']);
+  assert.deepEqual(effectiveShortcutBindings({}, true), resolveShortcutBindings({}, true));
 });

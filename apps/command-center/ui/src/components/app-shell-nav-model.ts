@@ -60,6 +60,7 @@ export type ShellNavSection = 'primary' | 'secondary';
 
 export interface ShellNavItem {
   route: ShellRoute;
+  /** Text glyph for the Command Palette and Quick Actions; the sidebar draws `renderNavIcon`. */
   icon: string;
   label: string;
   section: ShellNavSection;
@@ -131,7 +132,7 @@ export function isShellRouteEnabled(route: string, flags: Readonly<FeatureFlagsM
 }
 
 export function navItemTitle(item: Pick<ShellNavItem, 'label' | 'shortcut'>): string {
-  return item.shortcut ? `${item.label} (${item.shortcut})` : item.label;
+  return item.shortcut ? `${item.label} · ${item.shortcut}` : item.label;
 }
 
 /**

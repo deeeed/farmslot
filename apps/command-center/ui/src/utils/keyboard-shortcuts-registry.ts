@@ -5,6 +5,7 @@ import { SHELL_NAV_ITEMS, type ShellRoute } from '../components/app-shell-nav-mo
 import {
   type Chord,
   type ChordKeyEvent,
+  isBrowserTabChord,
   isCommandChord,
   matchesChord,
   normalizeChord,
@@ -75,7 +76,7 @@ const CHORD_ROUTE_LABELS: Readonly<Record<ChordRoute, string>> = {
   settings: 'Settings',
 };
 
-/** The top sidebar routes `Mod+1` … `Mod+7` open, in sidebar order. */
+/** The top sidebar routes `Mod+1` … `Mod+7` and `Alt+1` … `Alt+7` open, in sidebar order. */
 export const NUMBERED_ROUTES: readonly { route: ShellRoute; label: string }[] =
   SHELL_NAV_ITEMS.filter((item) => item.section === 'primary' && item.route !== 'onboarding')
     .slice(0, 7)
@@ -130,13 +131,23 @@ export const SHORTCUT_ACTIONS: readonly ShortcutAction[] = [
     editable: true,
     terminal: 'mac',
   },
+  {
+    id: 'global.closeTopmost',
+    group: 'global',
+    label: 'Close the top dialog, drawer or Sessions pane',
+    defaults: ['Mod+W', 'Alt+W'],
+    customizable: true,
+    editable: true,
+    terminal: 'mac',
+  },
   fixed('global.showShortcuts', 'global', 'This list', ['?']),
   ...NUMBERED_ROUTES.map(
     ({ label }, index): ShortcutAction => ({
       id: numberedRouteActionId(index),
       group: 'navigation',
       label: `Go to ${label}`,
-      defaults: [`Mod+${index + 1}`],
+      // A browser keeps Cmd+digit for its tabs, so a tab answers to Option+digit.
+      defaults: [`Mod+${index + 1}`, `Alt+${index + 1}`],
       customizable: true,
       editable: true,
       terminal: 'mac',
@@ -295,6 +306,30 @@ export function resolveShortcutBindings(
   return bindings;
 }
 
+/**
+ * The bindings to act on and to show. A default that came later than an operator's choice of the
+ * same chord gives way to it; Settings still reports the two as a conflict.
+ */
+export function effectiveShortcutBindings(
+  overrides: Readonly<Record<string, string>>,
+  mac: boolean,
+): ShortcutBindings {
+  const bindings = new Map(resolveShortcutBindings(overrides, mac));
+  const chosen = new Set(
+    [...bindings].flatMap(([id, chords]) =>
+      chords === ACTIONS_BY_ID.get(id)?.defaults ? [] : chords,
+    ),
+  );
+  for (const [id, chords] of bindings) {
+    if (chords === ACTIONS_BY_ID.get(id)?.defaults)
+      bindings.set(
+        id,
+        chords.filter((chord) => !chosen.has(normalizeChord(chord, mac) ?? chord)),
+      );
+  }
+  return bindings;
+}
+
 export const DEFAULT_SHORTCUT_BINDINGS: ShortcutBindings = resolveShortcutBindings({}, false);
 
 export interface ShortcutFocus {
@@ -304,18 +339,31 @@ export interface ShortcutFocus {
   terminal: boolean;
 }
 
+/**
+ * The chord to show for an action: its first one, or in a browser tab the first the browser hands
+ * over. An operator's own choice is the only chord, so it always shows.
+ */
+export function shownChord(chords: readonly string[], appWindow: boolean): string | undefined {
+  if (appWindow) return chords[0];
+  const reaches = (text: string) => {
+    const chord = parseChord(text);
+    return chord !== null && !isBrowserTabChord(chord);
+  };
+  return chords.find(reaches) ?? chords[0];
+}
+
 /** Whether an action exists on this platform. */
 export function onPlatform(action: ShortcutAction, mac: boolean): boolean {
   return action.platform !== 'mac' || mac;
 }
 
 /**
- * Control+C interrupts and Control+B is the tmux prefix: a terminal keeps them whatever an
- * operator binds to them. Off a Mac, Control is `Mod`.
+ * Control+C interrupts, Control+W erases a word and Control+B is the tmux prefix: a terminal keeps
+ * them whatever an operator binds to them. Off a Mac, Control is `Mod`.
  */
 export function isTerminalReservedChord(chord: Chord, mac: boolean): boolean {
   const control = mac ? chord.ctrl && !chord.mod : chord.mod || chord.ctrl;
-  return control && !chord.alt && !chord.shift && (chord.key === 'B' || chord.key === 'C');
+  return control && !chord.alt && !chord.shift && ['B', 'C', 'W'].includes(chord.key);
 }
 
 /** Whether `chord` may run `action` where focus is. */

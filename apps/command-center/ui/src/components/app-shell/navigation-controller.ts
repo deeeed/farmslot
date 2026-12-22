@@ -6,6 +6,7 @@ import {
   resolveDefaultRouteForEmptyHash,
   resolveShellHashState,
 } from '../../utils/app-shell-routing.js';
+import { isClosingLayer } from '../../utils/closing-layer.js';
 import { APPLE_PLATFORM } from '../../utils/keyboard-chord.js';
 import { shortcutFocus } from '../../utils/keyboard-focus.js';
 import { liveShortcutBindings } from '../../utils/keyboard-shortcuts-live.js';
@@ -26,8 +27,8 @@ import {
   runKeyboardPaletteAction,
 } from './keyboard-shortcuts-controller.js';
 import { preloadShellRoutePanel } from './lazy-panels.js';
-import { dismissWhatsNew } from './modals-controller.js';
-import { runHiddenToolbarPaletteItem, setQuickActionsOpen } from './quick-actions-renderers.js';
+import { runHiddenToolbarPaletteItem } from './quick-actions-renderers.js';
+import { closeShellDialog } from './shell-dialogs.js';
 import type { AppShellHost } from './types.js';
 
 function sectionMemoryScope(): string {
@@ -49,6 +50,7 @@ export function navigateShellRoute(route: ShellRoute): void {
 export function createShellKeyHandler(host: AppShellHost): (event: KeyboardEvent) => void {
   const handleShortcut = createShortcutHandler(host, navigateShellPath);
   return (event) => {
+    if (isClosingLayer()) return;
     if (!handleShortcut(event)) handleGlobalShellKeyDown(host, event);
   };
 }
@@ -135,31 +137,8 @@ export function handleWorkspaceAnchorNavigation(host: AppShellHost, event: Mouse
 
 export function handleGlobalShellKeyDown(host: AppShellHost, e: KeyboardEvent): void {
   if (gateway.workspaceAccess !== 'farm') return;
-  if (e.key === 'Escape' && host.commandPaletteOpen) {
+  if (e.key === 'Escape' && closeShellDialog(host)) {
     e.preventDefault();
-    host.commandPaletteOpen = false;
-    return;
-  }
-  if (e.key === 'Escape' && host.shortcutsOpen) {
-    // The open dialog takes its own Escape; this one came while it was still loading.
-    host.shortcutsOpen = false;
-    return;
-  }
-  if (e.key === 'Escape' && host.quickActionsOpen) {
-    e.preventDefault();
-    setQuickActionsOpen(host, false);
-    return;
-  }
-  if (e.key === 'Escape' && host.versionDetailsOpen) {
-    host.versionDetailsOpen = false;
-    return;
-  }
-  if (e.key === 'Escape' && host.pairingOpen) {
-    host.pairingOpen = false;
-    return;
-  }
-  if (e.key === 'Escape' && host.whatsNewOpen) {
-    dismissWhatsNew(host);
     return;
   }
   if (e.key === 'Escape' && host.copilotOverlayOpen) {

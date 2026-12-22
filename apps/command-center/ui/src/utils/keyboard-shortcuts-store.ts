@@ -3,7 +3,7 @@
 import { APPLE_PLATFORM } from './keyboard-chord.js';
 import { overrideConflict } from './keyboard-shortcuts-conflicts.js';
 import { setLiveShortcutBindings } from './keyboard-shortcuts-live.js';
-import { resolveShortcutBindings, shortcutAction } from './keyboard-shortcuts-registry.js';
+import { effectiveShortcutBindings, shortcutAction } from './keyboard-shortcuts-registry.js';
 import { readOperatorPrefs, saveOperatorPrefs, subscribeOperatorPrefs } from './operator-prefs.js';
 
 /** The operator's saved overrides: action id → chord. */
@@ -22,7 +22,7 @@ export function connectShortcutPreferences(): () => void {
     const next = JSON.stringify(overrides);
     if (next === raw) return;
     raw = next;
-    setLiveShortcutBindings(resolveShortcutBindings(overrides, APPLE_PLATFORM));
+    setLiveShortcutBindings(effectiveShortcutBindings(overrides, APPLE_PLATFORM));
   };
   const stop = subscribeOperatorPrefs(apply);
   apply();

@@ -22,6 +22,9 @@ test('an override that takes another action’s chord is refused, naming the hol
     overrideConflict('nav.goto1', { 'nav.goto1': 'Alt+Shift+W' }, true) ?? '',
     /Sessions grid/,
   );
+  // The browser-tab alternates are taken as well.
+  assert.match(overrideConflict('nav.back', { 'nav.back': 'Alt+3' }, true) ?? '', /Sessions/);
+  assert.match(overrideConflict('nav.back', { 'nav.back': 'Alt+W' }, true) ?? '', /Close the top/);
   // Resetting a default another action took meanwhile is refused as well.
   assert.match(
     overrideConflict('global.commandPalette', { 'global.toggleSidebar': 'Mod+K' }, true) ?? '',

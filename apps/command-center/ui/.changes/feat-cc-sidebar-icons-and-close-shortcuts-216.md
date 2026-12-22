@@ -1,0 +1,3 @@
+- Replace the sidebar's text glyphs with line icons. The first seven routes show their jump key: `⌘1`–`⌘7` in the installed app, `⌥1`–`⌥7` in a browser tab. In the collapsed sidebar, hold the modifier to see the digits, or hover or focus an icon for its name and key.
+- Add `Option+1`–`Option+7` next to `Cmd+1`–`Cmd+7` for jumping to the first seven routes.
+- Add `Option+W` and `Cmd+W` to close the top layer: first a dialog, palette or the find bar, then a drawer, then the active Sessions pane. Sessions keep running, and `Ctrl+W` in a terminal still goes to the shell.

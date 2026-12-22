@@ -7,6 +7,7 @@ import './copy-view-link.js';
 
 import type { ConnectionState } from '../../gateway-client.js';
 import { colors, fonts, layout, spacing } from '../../styles/theme-tokens.js';
+import { closesAnotherLayer } from '../../utils/closing-layer.js';
 
 import {
   gatewayHostLabel,
@@ -38,7 +39,7 @@ export class FleetSummaryBar extends LitElement {
   };
 
   private readonly onDocumentKeyDown = (event: KeyboardEvent) => {
-    if (event.key === 'Escape' && this.detailsOpen) this.detailsOpen = false;
+    if (event.key === 'Escape' && !closesAnotherLayer(event, this)) this.detailsOpen = false;
   };
 
   connectedCallback() {

@@ -288,6 +288,7 @@ export class FarmApp extends LitElement implements AppShellHost {
   @state() onboardingError = '';
   private disconnectShell?: () => void;
   private stopDesktopMenu?: () => void;
+  private jumpHold?: Promise<() => void>;
   private stopShortcutHints?: () => void;
   private stopShortcutPreferences?: () => void;
   private sidebarResizeStartX = 0;
@@ -328,6 +329,7 @@ export class FarmApp extends LitElement implements AppShellHost {
     super.connectedCallback();
     this.disconnectShell = connectShellSubscriptions(this);
     this.stopDesktopMenu = connectDesktopMenu(this);
+    this.jumpHold = import('./app-shell/jump-hold.js').then((mod) => mod.connectJumpHold(this));
     this.stopShortcutPreferences = connectShortcutPreferences();
     // Tooltips and the palette trigger show the keys in force.
     this.stopShortcutHints = subscribeShortcutBindings(() => this.requestUpdate());
@@ -340,6 +342,7 @@ export class FarmApp extends LitElement implements AppShellHost {
     this.disconnectShell?.();
     this.disconnectShell = undefined;
     this.stopDesktopMenu?.();
+    void this.jumpHold?.then((stop) => stop());
     this.stopShortcutHints?.();
     this.stopShortcutPreferences?.();
     this.stopDecisions?.();

@@ -66,11 +66,24 @@ const PUNCTUATION = new Set(Object.values(CODE_KEYS));
 const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Fn', 'OS']);
 
 /**
+ * With Option or Alt, the digit row and Alt+W go by their place on the keyboard: Option+1 types `¡`
+ * or, on some layouts, a letter. Alt with the number pad types a character by its code on Windows.
+ */
+function altKeyByPlace(event: ChordKeyEvent): string | undefined {
+  const [, kind, key] = /^(Digit|Numpad|Key)([A-Z0-9])$/.exec(event.code ?? '') ?? [];
+  if (kind !== 'Key') return kind === 'Numpad' ? kind : key;
+  const alone = !event.shiftKey && !event.ctrlKey && !event.metaKey;
+  return alone && (key === 'W' || event.key.toUpperCase() === 'W') ? key : undefined;
+}
+
+/**
  * The key a press names, whatever Shift or Option made of it: a letter or digit as typed, so other
  * layouts keep their letters, and punctuation by its physical key, since Shift and Option change it.
  */
 export function chordKeyOf(event: ChordKeyEvent): string | null {
   if (MODIFIER_KEYS.has(event.key)) return null;
+  const physical = event.altKey && altKeyByPlace(event);
+  if (physical) return physical === 'Numpad' ? null : physical;
   if (/^[a-z0-9]$/i.test(event.key)) return event.key.toUpperCase();
   const code = event.code ?? '';
   const letter = /^Key([A-Z])$/.exec(code) ?? /^Digit([0-9])$/.exec(code);
@@ -163,6 +176,11 @@ export function matchesChord(event: ChordKeyEvent, chord: Chord, mac: boolean): 
 /** A chord uses Cmd or Ctrl, the keys that never type text. */
 export function isCommandChord(chord: Chord): boolean {
   return chord.mod || chord.ctrl;
+}
+
+/** Cmd+1…9, Cmd+W, Cmd+T, Cmd+N and Cmd+Q (Ctrl off a Mac): a browser tab never sees them. */
+export function isBrowserTabChord(chord: Chord): boolean {
+  return chord.mod && !chord.ctrl && !chord.alt && !chord.shift && /^[1-9WTNQ]$/.test(chord.key);
 }
 
 const KEY_LABELS: Readonly<Record<string, string>> = { Escape: 'Esc' };

@@ -8,6 +8,7 @@ export * from './criterion-drafts.js';
 export * from './dispatch-card-picker.js';
 export * from './execution.js';
 export * from './fleet-refresh.js';
+export * from './fleet-refresh-view-model.js';
 export * from './native-launch.js';
 export * from './native-run-progress.js';
 export * from './native-worker-target.js';
