@@ -141,6 +141,8 @@ export class NativeConversationJournal {
   private historyBefore = 0;
   private openingPrompt?: NativeSessionOpeningPrompt;
   private analytics?: NativeSessionAnalyticsAccumulator;
+  /** Called when the last listener leaves. */
+  onUnviewed?: () => void;
   private readonly listeners = new Set<(page: NativeSessionReadResult) => void>();
 
   private initHistoryBefore(page: NativeSessionReadResult, scopeStart: number): void {
@@ -209,7 +211,9 @@ export class NativeConversationJournal {
 
   listen(listener: (page: NativeSessionReadResult) => void): () => void {
     this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    return () => {
+      if (this.listeners.delete(listener) && !this.listeners.size) this.onUnviewed?.();
+    };
   }
 
   private appendRecent(event: NativeSessionEvent, bytes: number): void {

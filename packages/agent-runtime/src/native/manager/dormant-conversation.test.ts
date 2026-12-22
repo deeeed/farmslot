@@ -11,7 +11,7 @@ import type { NativeConversationJournal } from '../conversation.js';
 import { openConversation } from './conversation-view.js';
 import { openDormantConversation } from './dormant-conversation.js';
 import { appendSessionEvent } from './events.js';
-import { loadPersistedSessions, sessionRecord } from './journal.js';
+import { loadPersistedSessions, persistRecord, sessionRecord } from './journal.js';
 import { readSession } from './session-control.js';
 import {
   makeInfo,
@@ -20,6 +20,7 @@ import {
   textEvent,
   writeJournal,
 } from './session-state.test-support.js';
+import { reserveSessionRecord } from './startup-record.js';
 
 const TURN = 50;
 const TOTAL = 6_000;
@@ -90,13 +91,16 @@ test('a dormant conversation matches a replayed one and reads only the journal t
     syncBuiltinESMExports();
   });
   const dormant = snapshotOf(openDormantConversation(state, OWNER, 'long'));
-  assert.ok(bytesRead <= journalBytes / 3, `read ${bytesRead} bytes of ${journalBytes}`);
+  // The tail is up to 1,000 events; nothing before it is read, not even for the opening prompt.
+  assert.ok(bytesRead <= journalBytes / 4, `read ${bytesRead} bytes of ${journalBytes}`);
   assert.equal(state.dormant.has(record), true, 'opening it never replays the session');
 
   const before = dormant.snapshot.historyBefore;
   assert.ok(before > 0 && dormant.snapshot.truncated);
   assert.equal(dormant.snapshot.openingPrompt?.text, 'prompt of cmd-0');
+  bytesRead = 0;
   const page = readSession(state, OWNER, 'long', before - 100, 100);
+  assert.ok(bytesRead <= journalBytes / 4, `paging read ${bytesRead} bytes of ${journalBytes}`);
   assert.deepEqual(
     page.events.map((event) => event.sequence),
     Array.from({ length: 100 }, (_, index) => before - 99 + index),
@@ -140,6 +144,49 @@ test('a viewer of a dormant conversation gets the events written after it is rep
   assert.deepEqual(seen, [TURN * 2 + 1]);
 });
 
+test('a conversation that starts without text opens from the tail alone', (t) => {
+  const state = makeState();
+  t.after(() => rmSync(state.root, { recursive: true, force: true }));
+  writeJournal(
+    state,
+    makeInfo('files', { state: 'closed', processStopped: true }),
+    TOTAL,
+    (seq) => {
+      const event = turnEvent('files', seq);
+      return event.type === 'command.submitted' && seq < TOTAL - TURN
+        ? { ...event, text: undefined }
+        : event;
+    },
+  );
+  loadPersistedSessions(state, () => {});
+  const { snapshot } = snapshotOf(openDormantConversation(state, OWNER, 'files'));
+  const replayed = snapshotOf(openConversation(state, sessionRecord(state, OWNER, 'files')));
+  assert.equal(snapshot.openingPrompt?.text, `prompt of cmd-${TOTAL / TURN - 1}`);
+  assert.deepEqual(snapshot.openingPrompt, replayed.snapshot.openingPrompt);
+});
+
+test('a resumed session keeps its totals once it is closed and opened again', (t) => {
+  const state = dormantState(t, ['again'], TURN * 2);
+  const previous = sessionRecord(state, OWNER, 'again');
+  const generation = 'second';
+  const info = { ...previous.info, generation, state: 'idle' as const, processStopped: false };
+  const record = reserveSessionRecord(state, info, previous.context, [], previous);
+  const usage = { inputTokens: 5, outputTokens: 5, costUsd: 0.01 };
+  appendSessionEvent(state, record, { type: 'turn.usage', usage });
+  record.info = { ...record.info, state: 'closed', processStopped: true };
+  persistRecord(state, record);
+
+  const restarted = makeState(state.root);
+  loadPersistedSessions(restarted, () => {});
+  const { snapshot } = snapshotOf(openDormantConversation(restarted, OWNER, 'again'));
+  const replayed = snapshotOf(
+    openConversation(restarted, sessionRecord(restarted, OWNER, 'again')),
+  );
+  assert.ok(snapshot.analytics);
+  // Compared as sent: the summary leaves out unset fields.
+  assert.deepEqual(snapshot.analytics, JSON.parse(JSON.stringify(replayed.snapshot.analytics)));
+});
+
 test('dormant conversations are bounded, belong to their owner and exclude workers', (t) => {
   const ids = Array.from({ length: 12 }, (_, index) => `s${index}`);
   const state = dormantState(t, ids, TURN);
@@ -149,6 +196,12 @@ test('dormant conversations are bounded, belong to their owner and exclude worke
   const kept = ids.filter((id) => state.sessions.get(id)!.conversations.size);
   assert.deepEqual(kept, ['s0', ...ids.slice(-7)]);
   assert.equal(openDormantConversation(state, OWNER, 's0'), viewed);
+  // Conversations past the bound go as soon as their viewers leave.
+  const leave = ids.map((id) => openDormantConversation(state, OWNER, id)!.listen(() => {}));
+  const keptCount = () => ids.filter((id) => state.sessions.get(id)!.conversations.size).length;
+  assert.equal(keptCount(), 12);
+  for (const stop of leave) stop();
+  assert.equal(keptCount(), 8);
   assert.equal(openDormantConversation(state, 'someone-else', 's1'), undefined);
   state.sessions.get('s1')!.info.workerManaged = true;
   assert.equal(openDormantConversation(state, OWNER, 's1'), undefined);

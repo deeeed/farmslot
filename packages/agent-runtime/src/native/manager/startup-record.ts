@@ -202,6 +202,8 @@ export function reserveSessionRecord(
     events: previous?.events ?? [],
     // The window continues the previous generation's sequences.
     ...(previous?.eventWindow ? { eventWindow: previous.eventWindow } : {}),
+    // So do its totals: a saved summary stands for every generation in the journal.
+    ...(previous?.analytics ? { analytics: previous.analytics } : {}),
     commands: previous?.commands ?? new NativeCommandReceipts(),
     pendingRequests: new Map(),
     context,

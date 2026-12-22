@@ -1,21 +1,14 @@
 // A settled session's conversation, opened from the end of its journal instead of a full replay.
 import {
-  buildOpeningPromptFromEvent,
   hasNativeSessionAnalyticsAccumulatorData,
   type NativeSessionEvent,
-  type NativeSessionOpeningPrompt,
 } from '@farmslot/protocol';
 
 import { NativeConversationJournal } from '../conversation.js';
 import { forEachJournalLineReverseSync } from '../journal-tail.js';
 
 import { snapshotSession } from './conversation-view.js';
-import {
-  forEachEvent,
-  journalWindow,
-  RETAINED_EVENT_BYTES,
-  RETAINED_EVENTS,
-} from './event-window.js';
+import { journalWindow, RETAINED_EVENT_BYTES, RETAINED_EVENTS } from './event-window.js';
 import { ensureWindow } from './journal.js';
 import { dormantWindows } from './turn-window.js';
 import type { JournalEntry, ManagerState, SessionRecord } from './types.js';
@@ -41,28 +34,18 @@ function tailEvents(journal: string): NativeSessionEvent[] {
   return reversed.reverse();
 }
 
-/** The session's first prompt, usually among its first events. */
-function openingPromptBefore(
-  journal: string,
-  length: number,
-  end: number,
-): NativeSessionOpeningPrompt | undefined {
-  let prompt: NativeSessionOpeningPrompt | undefined;
-  forEachEvent({ events: [], eventWindow: journalWindow(journal, length) }, 0, end, (event) => {
-    prompt = buildOpeningPromptFromEvent(event);
-    return prompt === undefined;
-  });
-  return prompt;
-}
-
 function keepOpened(state: ManagerState, record: SessionRecord): void {
   let records = opened.get(state);
   if (!records) opened.set(state, (records = new Set()));
   records.delete(record);
   records.add(record);
+  trimOpened(state, records, record);
+}
+
+function trimOpened(state: ManagerState, records: Set<SessionRecord>, latest?: SessionRecord) {
   for (const candidate of [...records]) {
     if (records.size <= KEPT_CONVERSATIONS) break;
-    if (candidate === record) continue;
+    if (candidate === latest) continue;
     // A session replayed meanwhile owns its conversations; `session-hydration` bounds those.
     if (state.dormant.has(candidate)) {
       if ([...candidate.conversations.values()].some((journal) => journal.listenerCount)) continue;
@@ -88,16 +71,12 @@ export function openDormantConversation(
   let journal = record.conversations.get('');
   if (!journal) {
     ensureWindow(state, record, file);
-    const { length, commands, analytics } = dormantWindows.get(record)!;
+    const { length, commands, analytics, openingPrompt } = dormantWindows.get(record)!;
     const events = tailEvents(file);
     if ((events.at(-1)?.sequence ?? 0) !== length)
       throw new Error('Native session journal changed since its summary');
-    const before = (events[0]?.sequence ?? 1) - 1;
     // A first pass merges streamed text and applies the size limits, as live commits do.
-    const tail = new NativeConversationJournal(
-      state.conversationGeneration,
-      openingPromptBefore(file, length, before),
-    );
+    const tail = new NativeConversationJournal(state.conversationGeneration, openingPrompt);
     tail.commit({
       session: snapshotSession({
         ...record,
@@ -119,6 +98,10 @@ export function openDormantConversation(
       ...snapshot,
       ...(hasNativeSessionAnalyticsAccumulatorData(analytics) ? { analytics } : {}),
     });
+    journal.onUnviewed = () => {
+      const records = opened.get(state);
+      if (records) trimOpened(state, records);
+    };
     record.conversations.set('', journal);
   }
   keepOpened(state, record);

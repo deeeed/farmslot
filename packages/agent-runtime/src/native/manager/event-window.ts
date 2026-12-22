@@ -101,10 +101,46 @@ function scanJournalLines(
   }
 }
 
+/** Bytes worth reading in order rather than halving further. */
+const SEEK_BYTES = 128 * 1024;
+
+/**
+ * A line start from which the events after `after` can be read, found by halving the journal from
+ * byte `start`, whose next event is at or before `after + 1`. Works because an event's sequence is
+ * its position. Costs about one small read per halving, however long the journal is.
+ */
+function seekEvent(
+  path: string,
+  start: { position: number; offset: number },
+  after: number,
+): { position: number; offset: number } {
+  let low = start;
+  let high = statSync(path).size;
+  while (high - low.offset > SEEK_BYTES) {
+    const middle = low.offset + Math.floor((high - low.offset) / 2);
+    let found: { position: number; offset: number } | undefined;
+    // The first line read from the middle of the file is usually only the end of one.
+    let partial = true;
+    scanJournalLines(path, middle, (line, offset) => {
+      if (offset >= high) return false;
+      if (!partial) {
+        const { event } = JSON.parse(line) as JournalEntry;
+        if (event) found = { position: event.sequence - 1, offset };
+      }
+      partial = false;
+      return !found;
+    });
+    if (found && found.position <= after) low = found;
+    else high = middle;
+  }
+  return low;
+}
+
 /**
  * Visit the journal's events at positions `(after, last]`, starting at the nearest known line at
- * or before `after`: a checkpoint, or the end of what is indexed. Lines passed beyond that end
- * extend the index, so following pages to the end reads a journal about once.
+ * or before `after`: a checkpoint, the end of what is indexed, or for events far past that end, a
+ * line found by `seekEvent`. Lines passed beyond that end extend the index, so following pages to
+ * the end reads a journal about once.
  */
 function forEachJournalEvent(
   path: string,
@@ -119,6 +155,8 @@ function forEachJournalEvent(
   if (after >= index.events) [position, offset] = [index.events, index.end];
   else if (checkpoint < index.offsets.length)
     [position, offset] = [checkpoint * index.stride, index.offsets[checkpoint]!];
+  if (after - position > index.stride)
+    ({ position, offset } = seekEvent(path, { position, offset }, after));
   let stopped = false;
   scanJournalLines(path, offset, (line, lineOffset, next) => {
     const { event } = JSON.parse(line) as JournalEntry;
