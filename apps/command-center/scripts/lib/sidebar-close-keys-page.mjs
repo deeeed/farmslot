@@ -13,7 +13,9 @@ export const STATE = `const deep=r=>{const a=r.activeElement;return a?.shadowRoo
   const css=(e,p)=>e?getComputedStyle(e)[p]:'';
   const grid=all.find(e=>e.tagName==='TERMINAL-SPLIT-VIEW');
   const slot=all.find(e=>e.tagName==='SLOT-VIEW');
+  const loaded=n=>performance.getEntriesByType('resource').some(e=>e.name.includes('/'+n+'-')&&e.responseEnd>0);
   return {
+    keysReady:loaded('jump-hold')&&loaded('close-topmost'),
     focus:!at||at===document.body?'page':at.closest?.('.xterm')?'terminal':at.dataset?.testid??at.tagName.toLowerCase(),
     draft:at?.value??'',held:app.getAttribute('data-jump-held')??'',expanded:app._sidebarExpanded,
     links:links.map(a=>{const s=a.querySelector('svg'),b=s?.getBoundingClientRect(),l=a.getBoundingClientRect(),k=a.querySelector('.fa-jump-key');

@@ -240,6 +240,12 @@ async function proveTerminal(ctx) {
   const worker = JSON.stringify({ nodeId: ref.nodeId, session: ref.session, target: ref.target });
   await open({ page }, `#sessions?${new URLSearchParams({ worker })}`);
   const opened = await reach((s) => s.live && s.focus === 'terminal', 'terminal', 60_000);
+  // A terminal shows its screen before it takes keys: type until one arrives, then Ctrl+W once.
+  await until(async () => {
+    await keys.press('x');
+    await delay(100);
+    return shell().includes('x');
+  }, 'the shell takes keys');
   await keys.press('Control+w');
   await until(() => shell().includes('^W'), 'Ctrl+W reaches the shell');
   assert.deepEqual((await drive.state()).panes, opened.panes, 'and closes nothing');
@@ -358,7 +364,9 @@ async function breakChecks({ page, drive, keys }, [alpha]) {
   for (const [name, route, ready, damage, act, check] of breaks) {
     for (const damaged of [true, false]) {
       await open({ page }, route);
-      await drive.reach(ready, `${name} page`);
+      // The hold and close code load on their own; a key pressed before them does nothing.
+      await drive.reach((s) => s.keysReady && ready(s), `${name} page`);
+      await delay(50);
       await page.evaluate('document.activeElement?.blur()');
       if (damaged) await drive.read(`${damage}return true;`);
       await act();
