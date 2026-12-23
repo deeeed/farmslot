@@ -10,7 +10,9 @@ import {
 } from '@farmslot/recipe-runner/evidence';
 
 /** The proof nodes of a saved package, planned under the rule its run was recorded with. */
-export function recordedProofNodes(pkg: RecordedEvidencePackageInput) {
+export function recordedProofNodes(
+  pkg: RecordedEvidencePackageInput,
+): ReturnType<typeof planRecipeEvidence>['nodes'] {
   return planRecipeEvidence(
     proofDocument(pkg.recipe),
     new Map(
