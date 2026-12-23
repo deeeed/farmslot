@@ -1,0 +1,3 @@
+- Eval packages now check every image and video before counting it as visual proof. Clips under one second, unreadable files, lock-screen-only captures, timeout or error frames, and baselines that crash in code added by the candidate patch move to `rejectedVisualEvidence` with reason codes.
+- When every visual is rejected, the `visuals` evidence requirement is `failed` instead of `present`.
+- Stills from `recipe-baseline-run` folders are tagged `eval-before` instead of `eval-after`; the recipe folder decides the phase for all recipe media.

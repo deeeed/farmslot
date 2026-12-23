@@ -3,10 +3,7 @@ import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 import {
-  type EvalMedia,
   type FamilyObservabilityArtifact,
-  isRunArtifactImagePath,
-  isRunEvidenceVideoArtifact,
   type Run,
   type RunArtifactBundleRef,
 } from '@farmslot/protocol';
@@ -24,6 +21,7 @@ import {
   proofArtifactsFromProofJson,
   proofBundleRefFromProofJson,
 } from './proof-bundle-ref.js';
+import type { ArtifactFileResolver } from './visual-integrity.js';
 
 export const EXPERIMENT_MANIFEST_FILENAME = 'experiment-manifest.json';
 export const RESULT_PACKAGE_DIR = 'packages';
@@ -284,6 +282,16 @@ export async function scanResultPackageArtifacts(
   options?: ScanResultPackageArtifactsOptions,
 ): Promise<FamilyObservabilityArtifact[]> {
   const byPath = await scanDiskArtifacts(taskDir, run, strict);
+  for (const ref of resultPackageBundleRefs(run, options))
+    await mergeRetainedBundleArtifacts(byPath, run, ref, strict);
+  return [...byPath.values()].sort((a, b) => a.path.localeCompare(b.path));
+}
+
+/** Retained bundles that may supply a package's media, most authoritative first. */
+function resultPackageBundleRefs(
+  run: ResultPackageArtifactRun,
+  options?: ScanResultPackageArtifactsOptions,
+): RunArtifactBundleRef[] {
   // Canonical current bundle order matches retainedRunBundleRef(): final retention
   // updates run.artifactBundle while preserving the earlier run.output.artifactBundle.
   const rawPrimary =
@@ -292,9 +300,7 @@ export async function scanResultPackageArtifacts(
       : (options.bundleRef ?? undefined);
   const resolvedPrimary = resolveImportedBundleRef(run, rawPrimary);
   const primaryRef = resolvedPrimary?.ref;
-  if (primaryRef) {
-    await mergeRetainedBundleArtifacts(byPath, run, primaryRef, strict);
-  }
+  const refs = primaryRef ? [primaryRef] : [];
   // When scanning default run artifacts (e.g., prior-run references), recover any
   // worker-only frozen media that a subsequent judge bundle omitted. Imported runs
   // remap digests through importProvenance, keep same-store mirror restores, and skip
@@ -308,7 +314,7 @@ export async function scanResultPackageArtifacts(
         run.importProvenance && resolvedFrozen && !resolvedFrozen.mapped,
       );
       if (!unmappedImport) {
-        await mergeRetainedBundleArtifacts(byPath, run, frozenRef, strict);
+        refs.push(frozenRef);
       } else if (
         primaryRef &&
         frozenRef.storeId === primaryRef.storeId &&
@@ -317,11 +323,11 @@ export async function scanResultPackageArtifacts(
         // Same-store unmapped frozen refs owned by this run (mirror restores or locally
         // captured seed runs) merge with full manifest ownership validation; inherited
         // source-run refs (taskKey !== run.id) are skipped before touching storage/archive.
-        await mergeRetainedBundleArtifacts(byPath, run, frozenRef, strict);
+        refs.push(frozenRef);
       }
     }
   }
-  return [...byPath.values()].sort((a, b) => a.path.localeCompare(b.path));
+  return refs;
 }
 
 /**
@@ -387,45 +393,24 @@ export async function resolveResultPackageArtifactsByPath(
   return resolved;
 }
 
-function artifactStem(artifactPath: string): string {
-  return path
-    .basename(artifactPath)
-    .replace(/\.[^.]+$/, '')
-    .toLowerCase();
-}
-
-function mediaRoleForArtifact(artifact: FamilyObservabilityArtifact): EvalMedia['role'] | null {
-  const purpose = artifact.purpose.toLowerCase();
-  if (isRunEvidenceVideoArtifact({ path: artifact.path }) || purpose.includes('video'))
-    return 'eval-video';
-  if (!isRunArtifactImagePath(artifact.path) && !purpose.includes('screenshot')) return null;
-  const stem = artifactStem(artifact.path);
-  if (
-    purpose === 'screenshot-before' ||
-    stem === 'before' ||
-    stem.startsWith('before-') ||
-    stem.startsWith('before_') ||
-    stem.startsWith('eval-before') ||
-    stem.startsWith('baseline')
-  )
-    return 'eval-before';
-  return 'eval-after';
-}
-
-export function visualEvidenceFromArtifacts(
-  artifacts: FamilyObservabilityArtifact[],
-  run: Pick<Run, 'id'>,
-): EvalMedia[] {
-  return artifacts.flatMap((artifact) => {
-    const role = mediaRoleForArtifact(artifact);
-    if (!role) return [];
-    return [
-      {
-        role,
-        artifact,
-        source: 'eval-run',
-        sourceRunId: run.id,
-      } satisfies EvalMedia,
-    ];
-  });
+/** Finds the exact bytes an inventory entry names, on disk or in a retained bundle. */
+export function artifactFileResolver(
+  taskDir: string,
+  run: ResultPackageArtifactRun,
+  options?: ScanResultPackageArtifactsOptions,
+): ArtifactFileResolver {
+  const bundles = new Map<RunArtifactBundleRef, Promise<RetainedRunBundleSnapshot>>();
+  return async ({ path: relativePath, sha256 }) => {
+    if (!isSafeArtifactRelativePath(relativePath)) return null;
+    const full = path.join(taskDir, relativePath);
+    if (existsSync(full) && (await streamSha256File(full)) === sha256) return full;
+    for (const ref of resultPackageBundleRefs(run, options)) {
+      const bundle = bundles.get(ref) ?? readRetainedBundleFor(ref, run.id);
+      bundles.set(ref, bundle);
+      const retained = await resolveVerifiedRetainedArtifact(await bundle, run, relativePath);
+      if (retained?.sha256 === sha256)
+        return (await (await bundle).resolveEntry(relativePath)).path;
+    }
+    return null;
+  };
 }

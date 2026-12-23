@@ -36,6 +36,12 @@ import {
   writeEvalExperimentManifest,
   writeResultPackageManifest,
 } from './package-store.js';
+import {
+  distinctMp4,
+  distinctPng,
+  SHORT_MP4,
+  VALID_WEBP,
+} from './visual-integrity.test-support.js';
 
 function makeRun(root: string, overrides: Partial<Run> = {}): Run {
   return {
@@ -414,8 +420,8 @@ test('finalizeEvalResultPackageForRun hashes artifacts and updates experiment tr
     await mkdir(path.join(root, 'artifacts', 'packages'), { recursive: true });
     await writeFile(path.join(root, 'TASK.md'), '# Task\n');
     await writeFile(path.join(root, 'artifacts', 'report.md'), 'candidate report\n');
-    await writeFile(path.join(root, 'artifacts', 'after.png'), 'png-bytes');
-    await writeFile(path.join(root, 'artifacts', 'notes-before-fix.png'), 'notes-png-bytes');
+    await writeFile(path.join(root, 'artifacts', 'after.png'), distinctPng('after'));
+    await writeFile(path.join(root, 'artifacts', 'notes-before-fix.png'), distinctPng('notes'));
     await writeFile(
       path.join(root, 'artifacts', 'diff-stat.json'),
       JSON.stringify({
@@ -837,6 +843,56 @@ test('a package frozen at the shared paths before the worker copies still finali
   assert.deepEqual(kept.validationEvidence, legacyEvidence);
 });
 
+test('rejected visuals never satisfy the visuals requirement or the visual count', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'eval-rejected-visuals-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const run = await firstOutputFixture(root, makeRun(root));
+  const link = run.engineState!.evalExperiment!;
+  const draft = await readResultPackageManifest(link.packagePath);
+  await writeResultPackageManifest(link.packagePath, {
+    ...draft,
+    evidenceRequirements: [{ id: 'visuals', label: 'Visual evidence', state: 'missing' }],
+  });
+  const artifactsDir = path.join(root, 'task/artifacts');
+  await mkdir(path.join(artifactsDir, 'recipe-baseline-run'), { recursive: true });
+  await mkdir(path.join(artifactsDir, 'recipe-fixed-proof'), { recursive: true });
+  await writeFile(path.join(artifactsDir, 'recipe-fixed-proof/run.mp4'), SHORT_MP4);
+  await writeFile(path.join(artifactsDir, 'recipe-baseline-run/still.png'), distinctPng('base'));
+  await writeFile(
+    path.join(artifactsDir, 'recipe-baseline-run/result.json'),
+    JSON.stringify({
+      status: 'fail',
+      error: 'TypeError: bad value\n    at addedByPatch (a.js:1:1)',
+    }),
+  );
+  // The gateway-frozen patch decides, not the copy in the worker's own artifacts.
+  await writeFile(path.join(artifactsDir, 'diff.txt'), '');
+  await writeFile(
+    link.blind!.firstOutput!.diffPath,
+    'diff --git a/a.js b/a.js\n@@ -0,0 +1 @@\n+function addedByPatch() {}\n',
+  );
+  const frozen = await freezeEvalFirstOutputPackage(run, {});
+  assert.deepEqual(frozen.visualEvidence, []);
+  assert.deepEqual(
+    frozen.rejectedVisualEvidence?.map((entry) => entry.visualIntegrity?.reasons),
+    [['dirty_baseline'], ['sub_1s_clip']],
+  );
+  assert.deepEqual(frozen.evidenceRequirements, [
+    {
+      id: 'visuals',
+      label: 'Visual evidence',
+      state: 'failed',
+      note: 'Every visual was rejected: dirty_baseline, sub_1s_clip',
+    },
+  ]);
+  assert.ok(frozen.missingData.includes('visual-evidence-rejected'));
+  assert.ok(frozen.missingData.includes('visual-evidence-missing'));
+  // Rejected bytes stay in the archive for inspection.
+  assert.ok(
+    frozen.validationEvidence.some(({ path: file }) => file.endsWith('recipe-fixed-proof/run.mp4')),
+  );
+});
+
 test('unavailable first-output measurements stay unknown instead of inheriting later run metrics', async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), 'eval-worker-unknown-'));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -1143,11 +1199,11 @@ test('eval candidate packages archive retained recipe media into validationEvide
   const afterShotRel = 'artifacts/recipe-runs/run-1/screenshots/after-home.webp';
   await mkdir(path.join(taskDir, 'artifacts/recipe-runs/run-1/videos'), { recursive: true });
   await mkdir(path.join(taskDir, 'artifacts/recipe-runs/run-1/screenshots'), { recursive: true });
-  await writeFile(path.join(taskDir, videoRel), 'fake-mp4-proof-video-bytes');
+  await writeFile(path.join(taskDir, videoRel), distinctMp4('proof'));
   await writeFile(path.join(taskDir, captureRel), '{"ok":true}\n');
   await writeFile(path.join(taskDir, timelineRel), '[{"t":0}]\n');
-  await writeFile(path.join(taskDir, beforeShotRel), 'fake-png-before-bytes');
-  await writeFile(path.join(taskDir, afterShotRel), 'fake-webp-after-bytes');
+  await writeFile(path.join(taskDir, beforeShotRel), distinctPng('before'));
+  await writeFile(path.join(taskDir, afterShotRel), VALID_WEBP);
 
   const { materializeRunBundle, openRunBundleStore } = await import('@farmslot/run-bundle');
   const { runBundleHome, runBundleStore } = await import('../run-completion/retained-artifacts.js');
@@ -1287,7 +1343,7 @@ test('eval candidate packages archive retained recipe media into validationEvide
   );
   const served = await resolveRetainedRunArtifact(run, videoRel, new URLSearchParams());
   assert.equal(served.ref.bundleDigest, workerBundle.ref.bundleDigest);
-  assert.equal(await readFile(served.entry.path, 'utf8'), 'fake-mp4-proof-video-bytes');
+  assert.deepEqual(await readFile(served.entry.path), distinctMp4('proof'));
 
   // Round 2 P2 regression: default scanning (used by prior-run references) also recovers
   // worker-only frozen media after judgeBundle replaced run.artifactBundle.
@@ -1336,7 +1392,7 @@ test('eval candidate packages archive retained recipe media into validationEvide
     new URLSearchParams({ v: `sha256:${workerVideoSha.slice(0, 12)}` }),
   );
   assert.equal(versionedServed.ref.bundleDigest, workerBundle.ref.bundleDigest);
-  assert.equal(await readFile(versionedServed.entry.path, 'utf8'), 'fake-mp4-proof-video-bytes');
+  assert.deepEqual(await readFile(versionedServed.entry.path), distinctMp4('proof'));
 
   // Remove the payload from replacedBundle (simulating pruned/deferred ENOENT) -> fallback serves workerBundle.
   const { readRetainedRunBundle } = await import('@farmslot/run-bundle');
@@ -1348,10 +1404,7 @@ test('eval candidate packages archive retained recipe media into validationEvide
     new URLSearchParams(),
   );
   assert.equal(missingPayloadServed.ref.bundleDigest, workerBundle.ref.bundleDigest);
-  assert.equal(
-    await readFile(missingPayloadServed.entry.path, 'utf8'),
-    'fake-mp4-proof-video-bytes',
-  );
+  assert.deepEqual(await readFile(missingPayloadServed.entry.path), distinctMp4('proof'));
 });
 
 test('proof trial pins the original proof bundle across a subsequent worker capture and housekeeping', async (t) => {
@@ -1373,7 +1426,7 @@ test('proof trial pins the original proof bundle across a subsequent worker capt
   const origProviderExec = '{"recordedAt":"proof-original"}\n';
   const origLearnings = '- workflow: proof original lesson\n';
   await mkdir(path.join(taskDir, 'artifacts/recipe-runs/proof-1/videos'), { recursive: true });
-  await writeFile(path.join(taskDir, proofVideoRel), 'original-proof-video-bytes');
+  await writeFile(path.join(taskDir, proofVideoRel), distinctMp4('original'));
   await writeFile(path.join(taskDir, 'artifacts/provider-execution.json'), origProviderExec);
   await writeFile(path.join(taskDir, 'artifacts/learnings.md'), origLearnings);
 
@@ -1749,12 +1802,12 @@ test('judge artifacts cannot displace frozen worker media past the 2000-file sca
   const videoRel = 'artifacts/z-video.mp4';
   // Only retain the video payload in the bundle (the 1,999 text files stay on disk),
   // avoiding 2,000 per-file fsyncs while exercising the exact 2,000-file scan cap.
-  const videoBytes = 'capped-video-bytes';
+  const videoBytes = distinctMp4('capped');
   await writeFile(path.join(taskDir, videoRel), videoBytes);
   const videoArtifact = {
     path: videoRel,
     purpose: 'video',
-    sizeBytes: Buffer.byteLength(videoBytes),
+    sizeBytes: videoBytes.length,
     sha256: createHash('sha256').update(videoBytes).digest('hex'),
   };
   const manifestDigest = createHash('sha256')

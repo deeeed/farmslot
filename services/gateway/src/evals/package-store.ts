@@ -7,7 +7,6 @@ import { readTaskProvenance } from '@farmslot/agent-runtime';
 import {
   type EvalEvidenceRequirement,
   type EvalExperimentManifest,
-  type EvalMedia,
   type EvalPackageAxes,
   type EvalPackageSource,
   type EvalProofInput,
@@ -44,9 +43,13 @@ import {
   RESULT_PACKAGE_DIR,
   scanResultPackageArtifacts,
   type ScanResultPackageArtifactsOptions,
-  visualEvidenceFromArtifacts,
 } from './package-artifacts.js';
 import { trialComparisonEligibility } from './trial-comparison-eligibility.js';
+import {
+  captureVisualEvidence,
+  type VisualEvidence,
+  visualEvidenceFromArtifacts,
+} from './visual-evidence.js';
 
 export {
   CANDIDATE_PACKAGE_FILENAME,
@@ -429,10 +432,9 @@ function removeMissingData(items: string[], resolved: string[]): string[] {
 
 function finalizeEvidenceRequirements(
   requirements: EvalEvidenceRequirement[] | undefined,
-  input: {
+  input: VisualEvidence & {
     diff: FamilyDiffProvenance;
     validationEvidence: FamilyObservabilityArtifact[];
-    visualEvidence: EvalMedia[];
   },
 ): EvalEvidenceRequirement[] | undefined {
   if (!requirements) return undefined;
@@ -455,6 +457,14 @@ function finalizeEvidenceRequirements(
         ...requirement,
         state: 'present',
         artifactPaths: input.visualEvidence.map((entry) => entry.artifact.path),
+      };
+    }
+    if (requirement.id === 'visuals' && input.rejectedVisualEvidence) {
+      const reasons = input.rejectedVisualEvidence.flatMap((m) => m.visualIntegrity?.reasons ?? []);
+      return {
+        ...requirement,
+        state: 'failed',
+        note: `Every visual was rejected: ${[...new Set(reasons)].join(', ')}`,
       };
     }
     return requirement;
@@ -506,7 +516,7 @@ function computeCaptureMissingData(
   input: {
     diffAvailable: boolean;
     hasValidationEvidence: boolean;
-    hasVisualEvidence: boolean;
+    visuals: VisualEvidence;
     hasTemplateProvenance: boolean;
   },
 ): string[] {
@@ -514,8 +524,12 @@ function computeCaptureMissingData(
     'candidate-run-pending',
     ...(input.diffAvailable ? ['eval-diff-pending', 'eval-diff-missing'] : []),
     ...(input.hasValidationEvidence ? ['validation-evidence-missing'] : []),
-    ...(input.hasVisualEvidence ? ['visual-evidence-missing'] : []),
+    ...(input.visuals.visualEvidence.length > 0 ? ['visual-evidence-missing'] : []),
   ]);
+  if (input.visuals.rejectedVisualEvidence) {
+    missingData.push('visual-evidence-rejected');
+    if (input.visuals.visualEvidence.length === 0) missingData.push('visual-evidence-missing');
+  }
   if (!input.diffAvailable && !missingData.includes('eval-diff-missing'))
     missingData.push('eval-diff-missing');
   if (!input.hasValidationEvidence && !missingData.includes('validation-evidence-missing'))
@@ -542,11 +556,11 @@ async function captureEvalPackage(
   const validationEvidence =
     artifactOptions?.frozenValidationEvidence ??
     (await scanResultPackageArtifacts(taskDir, run, false, artifactOptions));
-  const visualEvidence = visualEvidenceFromArtifacts(validationEvidence, run);
+  const visuals = await captureVisualEvidence(taskDir, run, validationEvidence, artifactOptions);
   const missingData = computeCaptureMissingData(currentPackage.missingData, {
     diffAvailable: diff.available,
     hasValidationEvidence: validationEvidence.length > 0,
-    hasVisualEvidence: visualEvidence.length > 0,
+    visuals,
     hasTemplateProvenance: Boolean(templateProvenance),
   });
 
@@ -604,12 +618,12 @@ async function captureEvalPackage(
     axes: finalizedAxes,
     templateProvenance: portableProvenance,
     ...(harnessProfile ? { harnessProfile } : {}),
-    visualEvidence,
+    ...visuals,
     validationEvidence,
     evidenceRequirements: finalizeEvidenceRequirements(currentPackage.evidenceRequirements, {
       diff,
       validationEvidence,
-      visualEvidence,
+      ...visuals,
     }),
     metrics,
     missingData: [...new Set(missingData)],

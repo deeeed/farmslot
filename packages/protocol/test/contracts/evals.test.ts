@@ -590,3 +590,25 @@ test('isResultPackageManifest accepts template provenance version fields from ta
     true,
   );
 });
+
+test('a result package keeps rejected visuals apart from valid ones', () => {
+  const resultPackage = validResultPackage();
+  const [media] = resultPackage.visualEvidence;
+  const rejected = {
+    ...media,
+    phase: 'baseline',
+    visualIntegrity: { status: 'rejected', reasons: ['dirty_baseline'] },
+  };
+  const valid = { ...media, visualIntegrity: { status: 'valid', durationMs: 1600 } };
+  const accepts = (fields: object) => isResultPackageManifest({ ...resultPackage, ...fields });
+  assert.equal(accepts({ visualEvidence: [valid], rejectedVisualEvidence: [rejected] }), true);
+  assert.equal(accepts({ visualEvidence: [rejected] }), false);
+  assert.equal(accepts({ rejectedVisualEvidence: [valid] }), false);
+  assert.equal(accepts({ visualEvidence: [{ ...media, phase: 'later' }] }), false);
+  for (const visualIntegrity of [
+    { status: 'rejected' },
+    { status: 'rejected', reasons: ['blurry'] },
+    { status: 'valid', reasons: ['sub_1s_clip'] },
+  ])
+    assert.equal(accepts({ visualEvidence: [{ ...media, visualIntegrity }] }), false);
+});

@@ -2,6 +2,11 @@ import type { WorkerTransport } from './agents.js';
 import type { EvalTrialIsolation } from './eval-isolation.js';
 import { type EvalProofSource, isEvalProofSource } from './eval-proof.js';
 import {
+  type EvalMediaIntegrityFields,
+  hasEvalMediaIntegrityFields,
+  hasSeparatedVisualEvidence,
+} from './eval-visual-integrity.js';
+import {
   type ExecutionTemplateReference,
   isSkillsSourceOverrideProvenance,
   type SkillsSourceOverrideProvenance,
@@ -17,6 +22,7 @@ import {
   isFamilyDiffProvenance,
 } from './runs.js';
 
+export * from './eval-visual-integrity.js';
 export type EvalMediaRole =
   | 'reference-before'
   | 'reference-after'
@@ -26,7 +32,7 @@ export type EvalMediaRole =
   | 'eval-video'
   | 'eval-diff';
 
-export interface EvalMedia {
+export interface EvalMedia extends EvalMediaIntegrityFields {
   role: EvalMediaRole;
   artifact: FamilyObservabilityArtifact;
   label?: string;
@@ -403,6 +409,7 @@ export interface ResultPackageManifest {
   diff: FamilyDiffProvenance;
   axes: EvalPackageAxes;
   visualEvidence: EvalMedia[];
+  rejectedVisualEvidence?: EvalMedia[];
   validationEvidence: FamilyObservabilityArtifact[];
   reviewEvidence: FamilyObservabilityArtifact[];
   outcomeClaims: string[];
@@ -547,6 +554,7 @@ function isEvalMedia(value: unknown): value is EvalMedia {
   const rec = value as Record<string, unknown>;
   return (
     isEvalMediaRole(rec.role) &&
+    hasEvalMediaIntegrityFields(rec) &&
     typeof rec.source === 'string' &&
     (rec.source === 'reference-pr' || rec.source === 'eval-run') &&
     isFamilyObservabilityArtifactShallow(rec.artifact) &&
@@ -983,8 +991,7 @@ export function isResultPackageManifest(value: unknown): value is ResultPackageM
   if (value.role != null && !isEvalPackageRole(value.role)) return false;
   if (value.baseline != null && !isPlainRecord(value.baseline)) return false;
   if (value.head != null && !isPlainRecord(value.head)) return false;
-  if (!Array.isArray(value.visualEvidence) || !value.visualEvidence.every(isEvalMedia))
-    return false;
+  if (!hasSeparatedVisualEvidence(value, isEvalMedia)) return false;
   if (
     !Array.isArray(value.validationEvidence) ||
     !value.validationEvidence.every(isFamilyObservabilityArtifactShallow)
