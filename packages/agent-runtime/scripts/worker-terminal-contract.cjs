@@ -567,16 +567,17 @@ function recordedDeterministicSteps(taskDir, checklist) {
   return steps;
 }
 
+/** Node-link stages task transfers here inside the checkout; untracked, it is never source. */
+const NODE_LINK_STAGING = '.node-link-staging/';
+
 function deterministicInputHash(checkout, taskDir) {
-  const result = spawnSync(
-    'git',
-    ['ls-files', '-z', '--cached', '--others', '--exclude-standard'],
-    {
-      cwd: checkout,
-      encoding: 'utf8',
-      maxBuffer: 16 * 1024 * 1024,
-    },
-  );
+  // `--exclude` applies to untracked files only: a tracked file under that path still counts.
+  const exclude = ['--exclude-standard', `--exclude=/${NODE_LINK_STAGING}`];
+  const result = spawnSync('git', ['ls-files', '-z', '--cached', '--others', ...exclude], {
+    cwd: checkout,
+    encoding: 'utf8',
+    maxBuffer: 16 * 1024 * 1024,
+  });
   if (result.status !== 0)
     throw new Error('Cannot enumerate publishable inputs for deterministic checks');
   const indexed = spawnSync('git', ['ls-files', '--stage', '-z'], {
@@ -854,7 +855,10 @@ function assertNoChangeCheckout(taskDir, base) {
     ],
     { cwd: checkout, encoding: 'utf8' },
   );
-  if (status.status !== 0 || status.stdout)
+  const changes = (status.stdout ?? '')
+    .split('\n')
+    .filter((line) => line && !line.startsWith(`?? ${NODE_LINK_STAGING}`));
+  if (status.status !== 0 || changes.length)
     throw new Error('No-change CI waiver requires a checkout without uncommitted source changes');
 }
 

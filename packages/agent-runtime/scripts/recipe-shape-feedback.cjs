@@ -5,6 +5,8 @@ const shape = require('@farmslot/protocol/recipe-shape.mjs');
 const {
   workerAcceptanceCriteria,
   requireHandoffAcceptanceCriteria,
+  readAcceptanceLedger,
+  validateAcceptanceStatusLedger,
 } = require('./acceptance-ledger.cjs');
 const { atomicWrite } = require('./mark-io.cjs');
 const CATALOG_FILE = 'recipe-shape-catalog.json';
@@ -164,4 +166,50 @@ function feedbackForTask(taskDir, { buildArtifact, isArtifact }) {
   writeIfChanged(outputPath, JSON.stringify(artifact, null, 2) + '\n');
   return feedback;
 }
-module.exports = { catalogForSources, collectShapeCatalog, feedbackForTask, CATALOG_FILE };
+const UNPROVEN_VERDICTS = new Set(['missing', 'failed', 'weak']);
+
+/** One warning per registered worker AC the engine has not accepted, or [] when none is left. */
+function acceptanceGaps(taskDir, { expected, covered, reviewOnly }) {
+  if (!expected.length) return [];
+  const ledger = readAcceptanceLedger(taskDir);
+  const current = ledger?.schemaVersion === 2 && !validateAcceptanceStatusLedger(ledger).length;
+  const verdicts = new Map(current ? ledger.criteria.map((row) => [row.id, row.verdict]) : []);
+  return expected.flatMap((id) => {
+    const verdict = verdicts.get(id);
+    if (verdict && !UNPROVEN_VERDICTS.has(verdict)) return [];
+    // Static binding only explains the gap. The engine also accepts what it cannot see: `ac1` for
+    // AC-1, a child claim's proof, another QA case's proof.
+    const reason = reviewOnly.includes(id)
+      ? 'it is a review claim, which takes no proves node of its own'
+      : covered.includes(id)
+        ? 'a bound node alone is not proof'
+        : 'no reachable node proves it';
+    return [
+      `- MISSING AC: ${id} has ${verdict ? `verdict ${verdict}` : 'no engine verdict'}; ${reason}.`,
+    ];
+  });
+}
+
+/**
+ * Human stdout. Shape scores are advisory, so rewrite hints stay in the artifact and `--json`:
+ * printed here, they send workers back to rewrite recipes that already pass. AC gaps stay loud and
+ * come from the engine's ledger, the only authority on what was proven.
+ */
+function formatFeedback(taskDir, feedback) {
+  const gaps = acceptanceGaps(taskDir, feedback.acCoverage);
+  const total = feedback.acCoverage.expected.length;
+  return [
+    `Recipe shape (advisory): short ${feedback.short}, composed ${feedback.composed ?? 'unavailable'}, parameterized ${feedback.parameterized}; ACs ${total - gaps.length}/${total}`,
+    ...gaps,
+    ...(gaps.length
+      ? ['Fix the ACs above and rerun proof, or record why an AC cannot be proven.']
+      : []),
+  ].join('\n');
+}
+module.exports = {
+  catalogForSources,
+  collectShapeCatalog,
+  feedbackForTask,
+  formatFeedback,
+  CATALOG_FILE,
+};

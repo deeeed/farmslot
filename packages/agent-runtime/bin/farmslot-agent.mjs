@@ -450,21 +450,17 @@ async function main() {
       throw new Error('usage: farmslot-agent recipe-quality feedback --task <task-dir> [--json]');
     const runtime = await import(pathToFileURL(path.join(packageRoot, 'dist/index.js')).href);
     const protocol = await import('@farmslot/protocol');
-    const { feedbackForTask } = require('./../scripts/recipe-shape-feedback.cjs');
-    const feedback = feedbackForTask(path.resolve(rest[taskIndex + 1]), {
+    const { feedbackForTask, formatFeedback } = require('./../scripts/recipe-shape-feedback.cjs');
+    const taskDir = path.resolve(rest[taskIndex + 1]);
+    const feedback = feedbackForTask(taskDir, {
       buildArtifact: runtime.buildRecipeQualityArtifact,
       isArtifact: protocol.isRecipeQualityArtifact,
     });
-    if (rest.includes('--json')) console.log(JSON.stringify(feedback, null, 2));
-    else {
-      console.log(
-        `Recipe shape (${feedback.status}): short ${feedback.short}, composed ${feedback.composed ?? 'unavailable'}, parameterized ${feedback.parameterized}; ACs ${feedback.acCoverage.covered.length}/${feedback.acCoverage.expected.length}`,
-      );
-      for (const hint of feedback.hints) console.log(`- ${hint.message}`);
-      console.log(
-        'Advisory only; the catalog is self-consistent, not certified complete. Improve and rerun proof, or record the remaining limitation before completion.',
-      );
-    }
+    console.log(
+      rest.includes('--json')
+        ? JSON.stringify(feedback, null, 2)
+        : formatFeedback(taskDir, feedback),
+    );
   } else if (command === 'recipe-quality' && subcommand === 'build') {
     await buildRecipeQuality(rest);
   } else if (command === 'execution-template') {

@@ -130,10 +130,11 @@ for the task's registered ACs.
 
 After the task recipe passes, Farm-generated TASK.md guidance requests
 `RECIPE_QUALITY_FEEDBACK_CMD` resolved to the installed task-local
-`farmslot-agent recipe-quality feedback --task <task>` helper. Read the scores and AC hints
-before completing. Improve and rerun the recipe until the targets are reached, or
-record the specific remaining limitation and why. A graph change requires fresh
-proof; editing a quality artifact is not a rerun.
+`farmslot-agent recipe-quality feedback --task <task>` helper. Shape scores are
+recorded, not acted on: a worker MUST NOT rewrite or rerun a passing recipe to raise
+them. Rerun only for a missing or unproven registered worker AC or a failing proof, or
+record why that AC cannot be proven. A graph change requires fresh proof; editing a
+quality artifact is not a rerun.
 
 The Farm generator adds the advisory instruction in TASK.md's existing proof
 section only. It does not edit library-owned CHECKLIST.md, and standalone/org
@@ -157,7 +158,13 @@ Unavailable source identity is explicit and never certified.
 A changed recipe, criterion registration, policy or catalog invalidates that contribution;
 show stale/unavailable and request feedback again, never reuse an old passing
 shape. No remote checkout reads or full-library scans happen on gateway reads. Existing version-1 artifacts remain
-readable. The command prints the same feedback it writes. It reads only the bound
+readable. With `--json` the command prints the same feedback it writes. Its text output is one
+summary line plus any registered worker AC the engine has not accepted; rewrite hints
+stay in the artifact and `--json`. The text reads verdicts from
+`artifacts/acceptance-status.json`, not from static coverage: a bound node can be refused
+as proof, and an alias, a child claim or another QA case can prove an AC that static
+coverage lists as missing. Without a valid schema-2 ledger, every AC is listed. Otherwise
+the command reads only the bound
 recipe, registration and declared libraries; it MUST NOT run validation, contact
 model providers or scan unrelated repositories.
 
