@@ -45,6 +45,7 @@ const { createRun, deleteRun, updateRun } = await import('../runs/store.js');
 const { beginTerminalTeardown, endTerminalTeardown } =
   await import('../run-engine/terminal-teardown-registry.js');
 const queue = await import('./dispatch-queue.js');
+const { assertQueuedSlotFree } = await import('./queue-slot-hold.js');
 
 const readyRow = {
   machine: 'local',
@@ -106,7 +107,7 @@ async function handoff(
   const dispatched: Array<string | undefined> = [];
   let created: () => void = () => {};
   const firstDispatch = new Promise<void>((resolve) => (created = resolve));
-  const creating: { hold?: Promise<void> } = {};
+  const creating: { hold?: Promise<void>; planning?: () => Promise<void> } = {};
   const shown: Array<string | undefined> = [];
   queue.initDispatchQueue(
     (_event, payload) => {
@@ -114,6 +115,8 @@ async function handoff(
       shown.push(items.find(({ ticketOrPr }) => ticketOrPr === 'PROJ-2')?.waitingReason);
     },
     async (item) => {
+      await creating.planning?.();
+      assertQueuedSlotFree(item);
       dispatched.push(item.slotId);
       if (item.slotId === OTHER) await creating.hold;
       else created();
@@ -238,6 +241,28 @@ test('a slot refused while selection was awaiting is not dispatched from the old
   await queue.tryDispatchNext();
   assert.deepEqual(h.dispatched, []);
   assert.equal(h.waitingReason(), `Slot ${SLOT} is still occupied: ${REFUSED}`);
+});
+
+test('a release refused while the run is being planned sends the item back to wait', async (t) => {
+  const h = await handoff(t, 'completing', refusedRelease);
+  await updateSlotStatus(SLOT, { ...readyRow });
+  await loadFleetStatus(true);
+  let planned = false;
+  h.creating.planning = async () => {
+    planned = true;
+    await updateSlotStatus(SLOT, refusedRelease);
+  };
+  await queue.tryDispatchNext();
+  assert.ok(planned, 'the slot was free at selection');
+  assert.deepEqual(h.dispatched, [], 'no run is created on the held slot');
+  assert.equal(h.waitingReason(), `Slot ${SLOT} is still occupied: ${REFUSED}`);
+
+  h.creating.planning = undefined;
+  beginTerminalTeardown(SLOT);
+  await updateSlotStatus(SLOT, { ...readyRow });
+  endTerminalTeardown(SLOT);
+  await h.firstDispatch;
+  assert.deepEqual(h.dispatched, [SLOT]);
 });
 
 test('an item with another allowed slot takes it instead of the one being released', async (t) => {

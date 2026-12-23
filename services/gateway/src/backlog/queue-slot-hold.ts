@@ -2,6 +2,7 @@
 import { type QueueItem, SLOT_LIFECYCLE, type SlotStatus } from '@farmslot/protocol';
 
 import { tearingDownSlots } from '../core/native-worker-exclusion.js';
+import { slotEntityBase } from '../fleet/state.js';
 import { slotClaimBlockedByRelease } from '../methods/dispatch/slot-scoring.js';
 import { getRun } from '../runs/store.js';
 
@@ -17,6 +18,17 @@ export function queueSlotHold(slot: SlotStatus): string | null {
   if (slotClaimBlockedByRelease({ lifecycle, phase }) !== 'occupied') return null;
   if (slot.currentRunId && getRun(slot.currentRunId)?.status === 'cancelled') return null;
   return `Slot ${slot.slot} is still occupied: ${slot.heldReason ?? 'no reason recorded'}`;
+}
+
+/**
+ * The last check before the run is durable: source and creation planning await after selection,
+ * and a release refused meanwhile leaves the slot held. Reads the committed rows, which need no
+ * await. The refused item goes back to the queue with the hold as its reason.
+ */
+export function assertQueuedSlotFree({ slotId }: Pick<QueueItem, 'slotId'>): void {
+  const slot = slotEntityBase()?.slots.find((row) => row.slot === slotId);
+  const hold = slot ? queueSlotHold(slot) : null;
+  if (hold) throw new Error(hold);
 }
 
 export function canDispatchQueuedItemToSlot(slot: SlotStatus): boolean {

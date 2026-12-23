@@ -139,11 +139,11 @@ export function supersedeAbandonedSlotPickers(run: Run): Run {
 }
 
 /** What find-slot's choice depends on in a free slot; a change to any of it retries selection. */
-export function slotAvailabilityFacts(slot: SlotStatus) {
+export function slotAvailabilityFacts(slot: SlotStatus, guarded = slotGuarded(slot.slot)) {
   return {
     slot: slot.slot,
     // A free slot under a prepare guard is skipped; its guard clearing is a change.
-    preparing: slotGuarded(slot.slot),
+    preparing: guarded,
     machine: slot.machine,
     enabled: slot.enabled,
     dispatchable: slot.dispatchable,

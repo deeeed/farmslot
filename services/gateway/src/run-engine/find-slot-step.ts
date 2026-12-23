@@ -2373,7 +2373,7 @@ async function findSlotAttempt(
     };
 
     let currentSelectionPolicy = projectConfigs[run.project];
-    const availability = (snapshot: FleetStatus) =>
+    const availability = (snapshot: FleetStatus, guarded = slotGuarded) =>
       canonicalResourceJson({
         policy: currentSelectionPolicy,
         queue: queueIn(snapshot),
@@ -2384,7 +2384,7 @@ async function findSlotAttempt(
               (!allowSet || allowSet.has(slot.slot)) &&
               isFreeSlot(slot),
           )
-          .map(slotAvailabilityFacts)
+          .map((slot) => slotAvailabilityFacts(slot, guarded(slot.slot)))
           .sort((a, b) => a.slot.localeCompare(b.slot)),
       });
     // A resource change retries the existing selector; it never turns an automatic choice
@@ -2394,7 +2394,8 @@ async function findSlotAttempt(
         runId,
         generation,
         new Set(projectSlots.map((slot) => slot.slot)),
-        availability(fleet),
+        // The guards selection skipped: one that cleared since then is a change to retry on.
+        availability(fleet, (slotId) => guardedFreeSlots.includes(slotId)),
         async (reloadSelectionPolicy) => {
           const [snapshot, policies] = await Promise.all([
             readSlotPickerFleet(),
@@ -2511,6 +2512,13 @@ async function findSlotAttempt(
     };
   }
 
+  // The preview scores every slot it is allowed, so an unpinned run names the ones selection kept:
+  // a guarded slot that still ranks first would lose its claim and be picked again.
+  const previewSlots = reusableSlotId
+    ? [reusableSlotId]
+    : !run.slotId && guardedFreeSlots.length > 0
+      ? projectSlots.map(({ slot }) => slot).filter((slotId) => !guardedFreeSlots.includes(slotId))
+      : undefined;
   let result: DispatchPreviewResult;
   try {
     result = await previewWhenSlotClaimable(
@@ -2524,7 +2532,7 @@ async function findSlotAttempt(
             // The preview's node check needs the model the run names.
             ...runExplicitRunnerModel(run),
             // A lower-load unsafe candidate must not win again after another was recovered.
-            ...(reusableSlotId ? { allowedSlots: [reusableSlotId] } : {}),
+            ...(previewSlots ? { allowedSlots: previewSlots } : {}),
             targetBranch,
             ...(skipPrepare ? { skipPrepare } : {}),
           },

@@ -40,6 +40,7 @@ import {
   recordPRQueueRun,
   refreshPRQueueAdmission,
 } from './backlog/pr-admission.js';
+import { assertQueuedSlotFree } from './backlog/queue-slot-hold.js';
 import {
   queuedCreatorSourcePlanning,
   setQueuedCreatorAuthorizer,
@@ -618,6 +619,7 @@ async function main(): Promise<void> {
       // before createRun in the store — after those awaits, not before them.
       const beforeCreate = () => {
         assertQueueClaimHeld(claim, 'pre-durable-createRun');
+        assertQueuedSlotFree(item);
         const currentPrincipal = authorizeOriginator();
         if (currentPrincipal.id !== creatingPrincipal.id)
           throw new Error('Queued worker originator changed before creation');

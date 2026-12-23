@@ -1,2 +1,3 @@
 - A queued item no longer takes a slot that a finishing run still holds. It used to be dispatched onto the slot between the run's refused release at COMPLETE and its real teardown, and failed with `Slot … cannot be claimed: slot remains occupied … without verified slot ownership`. The item now stays queued and shows what holds the slot, or takes another allowed slot.
 - The dispatch queue runs as soon as a slot's teardown ends, so the waiting item starts without a replay or another fleet event.
+- A run choosing its own slot now skips one whose previous run is still being torn down, and picks it up as soon as that teardown ends.

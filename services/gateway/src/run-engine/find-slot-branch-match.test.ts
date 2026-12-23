@@ -22,6 +22,8 @@ await import('../runtime/mock-pty.test-support.js');
 const { makeRun } = await import('./test-fixtures.js');
 const store = await import('../runs/store.js');
 const { activePrepareSlots } = await import('../core/native-worker-exclusion.js');
+const { beginTerminalTeardown, endTerminalTeardown } =
+  await import('./terminal-teardown-registry.js');
 const fleet = await import('../fleet/state.js');
 const core = await import('../core/index.js');
 const branches = await import('../dispatch/branch-checkout.js');
@@ -485,6 +487,7 @@ mock.module('../methods/run/lifecycle-control.js', {
 const { resolveDispatchPreviewFromFleet } = await import('../methods/dispatch/preview.js');
 const { nodeModelCatalogs } = await import('../runners/model-catalog.js');
 const { executeFindSlotStep } = await import('./find-slot-step.js');
+const { createEngineDecision } = await import('./engine-decisions.js');
 const orchestrator = await import('./orchestrator.js');
 mock.module('./orchestrator.js', {
   namedExports: {
@@ -1988,6 +1991,56 @@ test('an automatic pick skips a free slot still under a prepare guard', async (t
   assert.equal(result.outputs?.selectedSlot, free.slot);
   assert.ok(!reuseCalls.includes(guarded.slot), 'the guarded slot is never considered');
 });
+
+test('a skip-prepare pick passes a guarded slot that ranks first, without a lost claim', async (t) => {
+  reset('dev', 'PROOF-9001');
+  expectedTarget = undefined;
+  run.engineState = { generation: 0, flags: { skipPrepare: true } };
+  const guarded = candidate('guarded-main', 'first', 'main');
+  const free = candidate('free-main', 'first', 'main');
+  slots.splice(0, slots.length, guarded, free);
+  beginTerminalTeardown(guarded.slot);
+  t.after(() => endTerminalTeardown('guarded-main'));
+  expectedSlot = free.slot;
+  const result = await executeFindSlotStep(run.id, run, 0, context);
+  assert.equal(result.outputs?.selectedSlot, free.slot);
+  assert.deepEqual(loadWaits, [], 'no claim was lost on the way');
+});
+
+test(
+  'a teardown that ends before the picker listens still retries selection',
+  { timeout: 5_000 },
+  async (t) => {
+    reset('dev', 'PROOF-9001');
+    expectedTarget = undefined;
+    const only = candidate('guarded-main', 'first', 'main');
+    slots.splice(0, slots.length, only);
+    expectedSlot = only.slot;
+    beginTerminalTeardown(only.slot);
+    let ended = false;
+    const end = () => {
+      if (!ended) endTerminalTeardown('guarded-main');
+      ended = true;
+    };
+    t.after(end);
+    // The picker reads each free slot's row after selection skipped the slot.
+    const readRow = liveRows.get.bind(liveRows);
+    t.mock.method(liveRows, 'get', (slotId: string) => {
+      end();
+      return readRow(slotId);
+    });
+    let cards = 0;
+    const result = await executeFindSlotStep(run.id, run, 0, {
+      ...context,
+      createEngineDecision: (...args) => {
+        cards++;
+        return createEngineDecision(...args);
+      },
+    });
+    assert.equal(cards, 1, 'the slot was still guarded when selection read it');
+    assert.equal(result.outputs?.selectedSlot, only.slot);
+  },
+);
 
 test('a slot guarded while its claim is admitted is refused as a conflict and another is picked', async (t) => {
   reset('dev', 'PROOF-9001');
