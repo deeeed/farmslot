@@ -30,8 +30,10 @@ export function workspaceProbeCommand(
   return withFarmGitConfig(`GIT_OPTIONAL_LOCKS=0 python3 - ${shellQuote(vars.remoteRepo)} ${shellQuote(defaultBranch)} ${shellQuote(JSON.stringify(slotScaffoldingPaths(project).owned))} <<'FARMSLOT_WORKSPACE_PROBE'
 import datetime,hashlib,json,os,pathlib,stat,subprocess,sys
 repo,default,excluded=sys.argv[1],sys.argv[2],json.loads(sys.argv[3])
+# A worktree diff rewrites the index even with GIT_OPTIONAL_LOCKS=0 unless diff.autoRefreshIndex is
+# off; -c also reaches the diffs git runs inside submodules.
 def git(*args,optional=False):
- p=subprocess.run(['git','-C',repo,*args],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+ p=subprocess.run(['git','-c','diff.autoRefreshIndex=false','-C',repo,*args],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
  if p.returncode and not optional: raise RuntimeError('git '+args[0]+' failed')
  return p.stdout if p.returncode==0 else b''
 branch=git('symbolic-ref','--quiet','--short','HEAD',optional=True).decode().strip() or 'HEAD'

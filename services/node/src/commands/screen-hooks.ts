@@ -23,6 +23,7 @@ export interface ScreenCaptureTestHooks {
   postKillGraceMs?: number;
   waitTimeoutMs?: number;
   helloTimeoutMs?: number;
+  busyRetryDelaysMs?: readonly number[];
   idrClock?: IdrClock;
 }
 
@@ -30,6 +31,8 @@ const MACOS_CAPTURE_WAIT_TIMEOUT_MS = 60_000;
 const CAPTURE_HELPER_KILL_GRACE_MS = 2_000;
 const POST_SIGKILL_EXIT_GRACE_MS = 250;
 const SIMULATOR_GUI_WAIT_MS = 2_500;
+/** A finishing screenshot or doctor frees the host's capture slot in seconds; a recording does not. */
+const CAPTURE_BUSY_RETRY_DELAYS_MS: readonly number[] = [250, 500, 1_000, 2_000];
 
 let testHooks: ScreenCaptureTestHooks = {};
 let cachedCaptureHelperPath: string | null = null;
@@ -63,6 +66,7 @@ export const screenTiming = {
   waitTimeoutMs: () => testHooks.waitTimeoutMs ?? MACOS_CAPTURE_WAIT_TIMEOUT_MS,
   simulatorGuiWaitMs: () => testHooks.simulatorGuiWaitMs ?? SIMULATOR_GUI_WAIT_MS,
   helloTimeoutMs: () => testHooks.helloTimeoutMs ?? HELPER_HELLO_TIMEOUT_MS,
+  busyRetryDelaysMs: () => testHooks.busyRetryDelaysMs ?? CAPTURE_BUSY_RETRY_DELAYS_MS,
 };
 
 export function execFileAsync(

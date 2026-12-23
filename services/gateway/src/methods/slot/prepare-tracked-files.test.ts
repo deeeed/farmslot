@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   unlinkSync,
@@ -227,6 +228,49 @@ test('an edit inside a submodule is reported without a commit move; reverting it
   assert.deepEqual(files(before, edited), ['vendor/sub']);
   inSub('checkout', '--', '.');
   assert.deepEqual(files(edited, snap()), []);
+});
+
+test('the submodule probe leaves a stat-dirty submodule index untouched', (t) => {
+  const { repo, snap, inSub } = withSubmodule(t, 'vendor/sub');
+  const before = snap();
+  const index = path.join(inSub('rev-parse', '--absolute-git-dir'), 'index');
+  utimesSync(path.join(repo, 'vendor/sub/s.txt'), new Date(0), new Date(0));
+  const bytes = readFileSync(index);
+  const after = snap();
+  assert.deepEqual(readFileSync(index), bytes, 'the probe must not rewrite the index');
+  assert.ok(snapshotsEqual(before, after), 'a touched but identical file is still clean');
+});
+
+test('the submodule probe hashes nested submodule edits without touching their index', (t) => {
+  const { repo, snap, inSub } = withSubmodule(t, 'vendor/sub');
+  const nested = path.join(repo, 'vendor/sub/nested');
+  const source = path.join(repo, 'vendor/sub');
+  inSub('-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', source, 'nested');
+  inSub('commit', '-qm', 'nest');
+  inSub('config', 'diff.submodule', 'diff');
+  writeFileSync(path.join(nested, 'edited.txt'), 'one\n');
+  inSub('-C', 'nested', 'add', 'edited.txt');
+  writeFileSync(path.join(nested, 'edited.txt'), 'two\n');
+  utimesSync(path.join(nested, 's.txt'), new Date(0), new Date(0));
+  const index = path.join(inSub('-C', 'nested', 'rev-parse', '--absolute-git-dir'), 'index');
+  const bytes = readFileSync(index);
+  const before = snap();
+  writeFileSync(path.join(nested, 'edited.txt'), 'three\n');
+  assert.equal(snapshotsEqual(before, snap()), false, 'a further nested edit is a change');
+  assert.deepEqual(readFileSync(index), bytes);
+});
+
+test('tree comparisons opt out of optional locks', (t) => {
+  const { repo, snap } = fixture(t);
+  const before = snap();
+  writeFileSync(path.join(repo, 'a.txt'), 'dirty\n');
+  const after = snap();
+  for (const command of [
+    buildChangedPathsCommand(repo, before, after),
+    buildDirtyPathsCommand(repo, after),
+  ]) {
+    assert.match(command, /git --no-optional-locks diff /);
+  }
 });
 
 test('a submodule path that git quotes is still tracked', (t) => {

@@ -661,6 +661,7 @@ test('checkWorkspaceBaselineClean rejects feature branches and unpushed ahead co
     seenCommands[0]?.includes(`'/tmp/slot with $quote'\\''s'`),
     `expected POSIX single-quoted repo path, got: ${seenCommands[0]}`,
   );
+  assert.match(seenCommands[0] ?? '', /^git --no-optional-locks -C .* status --porcelain$/);
 
   // 2. Clean on main but ahead of origin/main refused
   const aheadOnMain = await checkWorkspaceBaselineClean(

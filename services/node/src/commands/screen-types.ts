@@ -199,6 +199,8 @@ export interface MachineCapture {
   helloTimer: ReturnType<typeof setTimeout> | null;
   /** A pre-`hello` failure that is not "old helper" (e.g. capture_busy): no v1 fallback. */
   negotiationError: Error | null;
+  /** Relaunches spent on a host whose capture slot was busy before `hello`. */
+  busyRetries: number;
   sessions: Map<string, MacWindowSession>;
   sinkToTarget: Map<string, string>;
   windowIndexToTarget: Map<number, string>;

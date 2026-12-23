@@ -337,7 +337,10 @@ async function captureBranchAffinityCandidateMeta(
 
   const provider = getRunnerStatusProvider(slot.runner);
   const [statusOutcome, ctxOutcome] = await Promise.allSettled([
-    execOnSlot(vars, `git -C ${shellQuote(vars.remoteRepo)} status --porcelain 2>/dev/null`),
+    execOnSlot(
+      vars,
+      `git --no-optional-locks -C ${shellQuote(vars.remoteRepo)} status --porcelain 2>/dev/null`,
+    ),
     (async (): Promise<number | null> => {
       if (!provider) return null;
       // First window of the slot's session is the worker pane in the dominant single-pane

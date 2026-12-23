@@ -134,7 +134,7 @@ export async function checkWorkspaceBaselineClean(
   const runCmd = deps.execOnSlot ?? execOnSlot;
   const readProject = deps.loadProjectConfig ?? loadProjectConfig;
   const quotedRepo = shellQuote(vars.repo);
-  const result = await runCmd(vars, `git -C ${quotedRepo} status --porcelain`, {
+  const result = await runCmd(vars, `git --no-optional-locks -C ${quotedRepo} status --porcelain`, {
     timeout: 15_000,
   });
   if (result.exitCode !== 0) {

@@ -123,6 +123,7 @@ import { terminalAttachmentCleanup } from '../terminal-attachment.js';
 import { slotPrepare } from './prepare.js';
 import { prepareIdentityPath, reapSlotPrepareScope } from './prepare-command.js';
 import { closeDevServerLogTailWindow } from './prepare-devserver-log.js';
+import { gitIndexBusy } from './release-git-index.js';
 import { releaseOwnerRefusal } from './release-owner-refusal.js';
 import {
   detachRunsForReleasedSlot,
@@ -512,6 +513,24 @@ export function assertReleaseRunGuards(params: SlotReleaseParams, boundOwner: st
   }
 }
 
+async function recycleApp(input: {
+  vars: SlotVars;
+  projectJson: RawProjectJson;
+  projectVars: ProjectVars | undefined;
+  step: (name: string, detail: string) => void;
+  beforeRun: () => Promise<void>;
+}): Promise<void> {
+  const { vars, projectJson, projectVars, step } = input;
+  step('recycle', 'Recycling app...');
+  const recycleCmd = vars.recycleCmd
+    ? expandRecycleCmd(vars)
+    : expandHook('recycle', projectJson, vars, projectVars);
+  if (!recycleCmd) return step('recycle', 'No recycle command configured');
+  await input.beforeRun();
+  await execOnSlot(vars, recycleCmd);
+  step('recycle', 'App recycled');
+}
+
 async function slotReleaseImpl(
   params: SlotReleaseParams,
   emit: EventEmitter,
@@ -815,10 +834,14 @@ async function slotReleaseImpl(
   /**
    * Hold the slot with `reason` after a cleanup step failed, and throw it. Returns a result only
    * when another claim already owns the slot. Checkouts may have moved before the failure, so the
-   * held status still shows what the slot retains (F310).
+   * held status still shows what the slot retains (F310). Once this release cleared the owner
+   * itself, only the epoch and fence that every teardown write checks still name its claim.
    */
-  const holdAfterCleanupFailure = async (reason: string): Promise<SlotReleaseResult> => {
-    await assertReleaseClaim();
+  const holdAfterCleanupFailure = async (
+    reason: string,
+    ownerCleared = false,
+  ): Promise<SlotReleaseResult> => {
+    if (!ownerCleared) await assertReleaseClaim();
     const retained = await measureSlotRetention(vars).catch(() => undefined);
     const held = await guardedTeardownWrite({
       lifecycle: 'held',
@@ -1239,18 +1262,7 @@ async function slotReleaseImpl(
     if (options?.workspaceRecovery?.skipRecycle) {
       step('recycle', 'Workspace recovery keeps runtime stopped');
     } else {
-      // Recycle app
-      step('recycle', 'Recycling app...');
-      const recycleCmd = vars.recycleCmd
-        ? expandRecycleCmd(vars)
-        : expandHook('recycle', projectJson, vars, projectVars);
-      if (recycleCmd) {
-        await assertReleaseClaim();
-        await execOnSlot(vars, recycleCmd);
-        step('recycle', 'App recycled');
-      } else {
-        step('recycle', 'No recycle command configured');
-      }
+      await recycleApp({ vars, projectJson, projectVars, step, beforeRun: assertReleaseClaim });
     }
   }
 
@@ -1270,6 +1282,9 @@ async function slotReleaseImpl(
     await assertReleaseClaim();
     killSlotScreenSessions(params.slotId);
   }
+
+  const indexBusy = await gitIndexBusy(vars, step);
+  if (indexBusy) return holdAfterCleanupFailure(indexBusy);
 
   // 6. Update status fields — epoch-guarded: a rival claim landing after the
   // release marker (only possible through a writer not yet on the claim
@@ -1324,11 +1339,12 @@ async function slotReleaseImpl(
     step('reprepare', 'Re-preparing slot...');
     try {
       await slotPrepare({ slotId: params.slotId }, emit, undefined, { duringRelease: true });
-      if (!(await resetSlotIf(params.slotId, epochStillOurs, true))) return abortReset();
     } catch (err) {
       step('reprepare', `Re-prepare had issues: ${(err as Error).message}`);
-      if (!(await resetSlotIf(params.slotId, epochStillOurs, true))) return abortReset();
     }
+    const stillBusy = await gitIndexBusy(vars, step);
+    if (stillBusy) return holdAfterCleanupFailure(stillBusy, !keepWork);
+    if (!(await resetSlotIf(params.slotId, epochStillOurs, true))) return abortReset();
   } else {
     if (!(await resetSlotIf(params.slotId, epochStillOurs))) return abortReset();
   }

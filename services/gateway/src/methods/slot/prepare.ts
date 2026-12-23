@@ -265,6 +265,7 @@ async function slotPrepareWithSources(
   });
   let prepareError: unknown;
   let sentinel: PrepareSentinelLock | null = null;
+  let releasePermit = () => {};
   try {
     const stop = new AbortController();
     activePrepareAborts.set(params.slotId, {
@@ -371,8 +372,8 @@ async function slotPrepareWithSources(
         }
       }
     }
-    if (vars.slotEnabled)
-      await admitSlotPrepare({ params, opts, vars, projectVars, signal: prepareSignal, stream });
+    const admission = { params, opts, vars, projectVars, signal: prepareSignal, stream };
+    releasePermit = await admitSlotPrepare(admission);
     sentinel = await acquirePrepareSentinel(vars, params);
     if (sentinel) startPrepareSentinelHeartbeat(sentinel);
     // Before the old worker stops, so a refusal replaces nothing.
@@ -403,12 +404,11 @@ async function slotPrepareWithSources(
     try {
       if (sentinel) await releasePrepareSentinel(sentinel, prepareError);
     } finally {
+      releasePermit();
       activePrepareSlots.delete(params.slotId);
       activePrepareAborts.delete(params.slotId);
       settle();
-      // Belt-and-suspenders: stream.complete() already clears this, but guard
-      // against any path that throws before complete() runs so the reattach
-      // buffer can't go stale.
+      // complete() clears this too; a throw before it must not leave a stale reattach buffer.
       activePrepareSessions.delete(params.slotId);
     }
   }
