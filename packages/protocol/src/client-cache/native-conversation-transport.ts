@@ -7,7 +7,7 @@ import { Methods } from '../rpc/registry.js';
 import { Events } from '../transport/events.js';
 
 import type { NativeConversationTransport } from './native-conversation.js';
-import { NATIVE_CONVERSATION_TIMEOUT_MS } from './native-history-query.js';
+import { NATIVE_CONVERSATION_TIMEOUT_MS } from './native-history-params.js';
 import type { ResourceReadResult } from './types.js';
 
 /** What a gateway client needs for its conversations; its own reads apply the same deadline. */
