@@ -1566,8 +1566,8 @@
       "complexity": 27
     },
     "packages/adapter-sdk/src/evidence-review-model.ts::createEvidenceReviewModel": {
-      "lines": 1375,
-      "complexity": 131
+      "lines": 1309,
+      "complexity": 117
     },
     "packages/adapter-sdk/src/evidence-review-status.ts::evidenceReviewPackageStatus": {
       "lines": 76,
@@ -2702,7 +2702,7 @@
       "complexity": 7
     },
     "packages/recipe-runner/src/evidence/assertions.ts::executedProofIndices": {
-      "lines": 43,
+      "lines": 39,
       "complexity": 26
     },
     "packages/recipe-runner/src/evidence/capture-comparisons.ts::groupRecipeCaptureComparisons.visit": {
@@ -2710,11 +2710,11 @@
       "complexity": 34
     },
     "packages/recipe-runner/src/evidence/claims.ts::deriveRecipeClaims": {
-      "lines": 178,
+      "lines": 173,
       "complexity": 2
     },
     "packages/recipe-runner/src/evidence/claims.ts::deriveRecipeClaims.cb:input.declarations.map": {
-      "lines": 132,
+      "lines": 127,
       "complexity": 32
     },
     "packages/recipe-runner/src/evidence/package.ts::validatePackage": {

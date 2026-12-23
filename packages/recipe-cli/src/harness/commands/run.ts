@@ -1242,7 +1242,7 @@ async function handleRunPlan<TMutation, TAllowlist extends ConsoleAllowlist>(
                 ? ('planned' as const)
                 : ('ok' as const),
             detail:
-              'checks possible behavioral assertion bindings only; runtime order, branches, results and proof artifact indexing remain unverified',
+              'checks possible behavioral assertion bindings and that each proving ui.wait_for can follow its anchor; branches taken, results and proof artifact indexing remain unverified',
           },
         ]
       : []),

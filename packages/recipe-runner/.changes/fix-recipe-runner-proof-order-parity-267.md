@@ -1,0 +1,4 @@
+- Count a proving `ui.wait_for` after a passing `ui.navigate`, and an absence check (a literal `expected: "absent"`, not a parameter) also after a passing `ui.wait_for` that checks presence. A bare absence check still proves nothing.
+- Refuse a proving `ui.wait_for` at plan time when no path reaches it after its navigation, input or presence check, including across `call` recipes, branches and teardown.
+- Record `proofInferenceVersion: 3` in new runs, and replay version 2 and unversioned packages under the input-only `ui.wait_for` rule they ran under. An unknown version is refused.
+- Infer an undeclared `proofMode` from the qualifying assertions and the observations they read, as metamask-harness has since version 2. A call that only asserts state is no longer visual because it also touched the UI, and an `assert_output` over a UI query is now visual, so it needs a recording. Unversioned packages keep their original mode.

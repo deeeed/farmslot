@@ -16,6 +16,8 @@ import {
   potentiallyEligibleProof,
   type ProofDocument,
   type ProofNode,
+  recordedProofRule,
+  WAIT_PROOF_RULE,
 } from '@farmslot/recipe-runner';
 
 /** Validate executed behavioral proof, independently of any task host or control plane. */
@@ -27,7 +29,7 @@ export function validateRuntimeProof(
 ): string[] {
   const checked = validateRecipeArtifactPackage(bundle);
   assert.equal(checked.status, 'valid', JSON.stringify(checked.findings));
-  const { recipe, summary, trace, manifest, recipeResolution, resolvedRecipes } =
+  const { recipe, summary, trace, manifest, recipeResolution, resolvedRecipes, invocation } =
     bundle as unknown as {
       recipe: { proofTargets?: { id: string }[]; workflow: { nodes: Record<string, ProofNode> } };
       summary: { status: string };
@@ -35,6 +37,7 @@ export function validateRuntimeProof(
       manifest: { artifacts: RecipeArtifactManifestEntry[] };
       recipeResolution: { dependencies: { ref: string; digest: string }[] };
       resolvedRecipes: Record<string, { workflow: { nodes: Record<string, ProofNode> } }>;
+      invocation?: unknown;
     };
   assert.equal(summary.status, 'pass', 'Runtime recipe did not pass');
   const entries = Array.isArray(trace) ? trace : trace.entries;
@@ -57,7 +60,7 @@ export function validateRuntimeProof(
       resolvedRecipes[dependency.digest],
     ]),
   );
-  const nodes = collectProofNodes(recipe, documents);
+  const nodes = collectProofNodes(recipe, documents, recordedProofRule(invocation));
   const executed = new Map(
     entries.map((entry, index) => [entry.nodeId ?? entry.id, { entry, index }]),
   );
@@ -129,8 +132,9 @@ function teardownProofNodes(
 
 /**
  * Check possible proof bindings after protocol/dependency validation, without executing a graph.
- * A clean result is conditional: order, branches, successful observations and indexed artifacts
- * still require validateRuntimeProof on the executed package.
+ * A clean result is conditional: a ui.wait_for must follow its anchor on some path through the
+ * graph and its calls, but the branch taken, successful observations and indexed artifacts still
+ * require validateRuntimeProof on the executed package.
  */
 export function validateRuntimeProofPlan(
   recipe: ProofDocument,
@@ -162,7 +166,7 @@ export function validateRuntimeProofPlan(
           finding(
             'proof.no_runtime_assertion',
             `proofTargets[${index}]`,
-            `Proof target ${target.id} has no potentially eligible runtime assertion. Bind proves to assert_output over an observation, ui.wait_for with an input action, assert_json over a proof artifact, or a call containing one. Runtime order, outcomes and artifact indexing remain unverified.`,
+            `Proof target ${target.id} has no potentially eligible runtime assertion. Bind proves to assert_output over an observation, ui.wait_for, assert_json over a proof artifact, or a call containing one. ${WAIT_PROOF_RULE} Outcomes and artifact indexing remain unverified.`,
           ),
         ];
   });

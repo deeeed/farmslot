@@ -19,7 +19,6 @@ import {
   normalizeRecipeClaimId,
   type OutputReviewPayload,
   projectClaimUntestableOverride,
-  type RecipeClaimDeclaration,
   type RecipeClaimKind,
   type RecipeRecordingMarker,
   type RecipeRecordingTimelineBinding,
@@ -50,8 +49,6 @@ import {
   indexRecordingTimelines,
   type OccurrenceRecordingCoverage,
   occurrenceRecordingCoverage,
-  planRecipeEvidence,
-  proofDocument,
   recordedClaimSources,
   recordedSourceAuthority,
   selectedRecipeClaims,
@@ -66,6 +63,7 @@ import {
   normalizedComparisonTransform,
   projectEvidenceComparisons,
 } from './evidence-review-comparisons.js';
+import { recordedProofNodes } from './evidence-review-proof-nodes.js';
 export type {
   EvidenceReviewComparisonFilter,
   EvidenceReviewComparisonMedia,
@@ -709,25 +707,7 @@ export function createEvidenceReviewModel(input: EvidenceReviewInput): EvidenceR
     clips: [],
     occurrences: [],
   }));
-  const proofNodes =
-    pkg?.recipe && !errors.length
-      ? planRecipeEvidence(
-          proofDocument(pkg.recipe),
-          new Map(
-            isRecord(pkg.recipeResolution) && Array.isArray(pkg.recipeResolution.dependencies)
-              ? pkg.recipeResolution.dependencies
-                  .filter(isRecord)
-                  .map((dependency) => [
-                    String(dependency.ref),
-                    proofDocument(pkg.resolvedRecipes?.[String(dependency.digest)]),
-                  ])
-              : [],
-          ),
-          pkg.invocation && isRecord(pkg.invocation)
-            ? (pkg.invocation.claims as RecipeClaimDeclaration[] | undefined)
-            : undefined,
-        ).nodes
-      : new Map();
+  const proofNodes = pkg?.recipe && !errors.length ? recordedProofNodes(pkg) : new Map();
   const nodeCounts = new Map<string, number>();
   for (const entry of trace) {
     if (isRecord(entry) && typeof entry.nodeId === 'string')

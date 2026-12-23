@@ -1,0 +1,2 @@
+- `run --plan --proof` refuses a proving `ui.wait_for` that cannot follow a `ui.navigate`, UI input or, for an absence check, a presence check, and names the rule in the finding.
+- Live proof checks replay the `proofInferenceVersion` the package was recorded under.

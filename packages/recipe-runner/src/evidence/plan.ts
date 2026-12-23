@@ -13,6 +13,7 @@ import {
   proofAssertionSource,
   type ProofDocument,
   type ProofNode,
+  WAIT_PROOF_RULE,
 } from './assertions.js';
 
 export interface RecipeEvidencePlan {
@@ -32,13 +33,18 @@ export function recipeClaimDeclarationsConflict(
   );
 }
 
-/** The resolved call path is the identity, even when the same library is called twice. */
+/**
+ * The resolved call path is the identity, even when the same library is called twice.
+ * A saved package passes its recordedProofRule, so a recording is never refused for a rule it
+ * predates.
+ */
 export function planRecipeEvidence(
   root: ProofDocument,
   documents: ReadonlyMap<string, ProofDocument>,
   registered?: readonly RecipeClaimDeclaration[],
+  proofRule?: unknown,
 ): RecipeEvidencePlan {
-  const nodes = collectProofNodes(root, documents);
+  const nodes = collectProofNodes(root, documents, proofRule);
   const declarations = new Map<string, RecipeClaimDeclaration>();
   const register = (claim: RecipeClaimDeclaration, taskProjection = false) => {
     const previous = declarations.get(claim.id);
@@ -130,7 +136,11 @@ export function planRecipeEvidence(
         throw new Error(`Node ${id} proves review claim ${claim}; only the code review checks it.`);
   for (const [id, node] of nodes)
     if (node.proves?.length && !isEvidenceAttachment(node) && !potentiallyEligibleProof(id, nodes))
-      throw new Error(`Node ${id} declares proof without an observation-bound expectation.`);
+      throw new Error(
+        `Node ${id} declares proof without an observation-bound expectation.${
+          node.action === 'ui.wait_for' || node.action === 'call' ? ` ${WAIT_PROOF_RULE}` : ''
+        }`,
+      );
   assertAttachmentsAreBacked(nodes, [...declarations.values()]);
   return { declarations: [...declarations.values()], nodes };
 }
