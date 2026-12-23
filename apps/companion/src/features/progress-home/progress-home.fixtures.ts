@@ -27,6 +27,7 @@ import {
   collapsibleHeaderStub,
 } from '../../components/collapsible-header.fixtures';
 import { installMinimalDom } from '../../components/minimal-dom.fixtures';
+import { settle, waitFor } from '../../components/wait-for.fixtures';
 import { testFeedback } from '../../lib/feedback.fixtures';
 
 import { AT, OWNER_ID, WALLET } from './home-data.fixtures';
@@ -88,7 +89,22 @@ mock.module('../../components/HeaderFilterButton', {
   namedExports: { HeaderFilterButton: Nothing },
 });
 mock.module('../../components/ResourceReadStatus', {
-  namedExports: { ResourceReadStatus: Nothing },
+  namedExports: {
+    // Names each read that failed; a press retries them all.
+    ResourceReadStatus: (props: {
+      observations: { observation: ResourceQueryState; label: string }[];
+      onRetry: () => void;
+    }) => {
+      const failed = props.observations.filter(({ observation }) => observation.error);
+      return failed.length
+        ? React.createElement(
+            Box,
+            { testID: 'read-status', onPress: props.onRetry },
+            `Failed: ${failed.map(({ label }) => label).join(', ')}`,
+          )
+        : null;
+    },
+  },
 });
 mock.module('../../components/BottomSheet', { namedExports: bottomSheetStub(Box) });
 mock.module('../../hooks/useShownMarker', { namedExports: { useShownMarker: () => {} } });
@@ -147,6 +163,8 @@ mock.module('../native-conversation/components/NativeSessionSetup', {
 });
 
 let focused = true;
+/** Whether Home is the tab on screen, to the hooks that pause a hidden one. */
+let shown = true;
 const visited: unknown[] = [];
 mock.module('expo-router', {
   namedExports: {
@@ -155,7 +173,7 @@ mock.module('expo-router', {
   },
 });
 mock.module('../../lib/safe-navigation-focus', {
-  namedExports: { useSafeIsFocused: () => true, useSafeFocusEffect: () => {} },
+  namedExports: { useSafeIsFocused: () => shown, useSafeFocusEffect: () => {} },
 });
 
 let params = new URLSearchParams();
@@ -324,19 +342,7 @@ export async function seed({
   });
 }
 
-/** Lets every promise already under way settle, and React with it. */
-const settle = () => act(async () => new Promise((resolve) => setImmediate(resolve)));
-
-const WAIT_LIMIT_MS = 4_000;
-/** Settles until `ready` holds, for what one turn may not finish, such as a `React.lazy` import. */
-export async function waitFor(ready: () => boolean, label: string): Promise<void> {
-  const deadline = performance.now() + WAIT_LIMIT_MS;
-  while (!ready()) {
-    assert.ok(performance.now() < deadline, `${label} within ${WAIT_LIMIT_MS} ms`);
-    await settle();
-  }
-}
-
+let render = () => {};
 /** Mounts Home on a farm with one ticket project and answers for every list it reads. */
 export async function mountHome(setUp?: () => void) {
   controls.clear();
@@ -348,6 +354,7 @@ export async function mountHome(setUp?: () => void) {
   copied.length = 0;
   params = new URLSearchParams();
   focused = true;
+  shown = true;
   chatOwner = OWNER_ID;
   creating = false;
   created = undefined;
@@ -376,7 +383,8 @@ export async function mountHome(setUp?: () => void) {
   useFeatureFlagsStore.setState(({ flags }) => ({ flags: { ...flags, copilot: true } }));
   const dom = installMinimalDom();
   const root = createRoot(dom.container);
-  await act(async () => root.render(React.createElement(ProgressHomeScreen)));
+  render = () => root.render(React.createElement(ProgressHomeScreen));
+  await act(async () => render());
   await settle();
   return {
     text: () => dom.container.textContent ?? '',
@@ -415,11 +423,18 @@ export async function type(text: string): Promise<void> {
   await act(async () => onChangeText(text));
 }
 export const barText = () => control('home-bar-input').value;
-export { copied, settle, storage, visited };
+export { copied, settle, storage, visited, waitFor };
 export const viewParams = () => params.toString();
 /** An account that may not own chats. */
 export const ownNoChats = () => void (chatOwner = undefined);
 export const leaveHome = () => void (focused = false);
+/** Another tab covers Home, and Home renders once more as it does on blur. */
+export async function coverHome(): Promise<void> {
+  shown = false;
+  await act(async () => render());
+}
+/** How many readers a query still has. */
+export const readers = (query: ResourceQuery<unknown>) => observers.get(query.id)?.size ?? 0;
 export const nextChat = (session: NativeSessionInfo | undefined) => void (created = session);
 export const holdCreation = (held: boolean) => void (creating = held);
 export async function switchFarm(name: string): Promise<string> {

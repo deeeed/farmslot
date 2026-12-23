@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import test, { mock, type TestContext } from 'node:test';
 
+import { act } from 'react';
+
 import {
   type FleetHealthSnapshot,
   type FleetNodeHealth,
   Methods,
   type NativeSessionObservableWork,
+  type QueueItem,
   type RoadmapItem,
   type RunStep,
 } from '@farmslot/protocol';
@@ -15,11 +18,13 @@ import {
   answer,
   control,
   copied,
+  coverHome,
   has,
   leaveHome,
   mountHome,
   ownNoChats,
   press,
+  readers,
   seed,
   sent,
   settle,
@@ -116,6 +121,75 @@ test('active work opens the Work Inspector in place, and its tab is part of the 
   assert.equal(viewParams(), '', 'a closed inspector leaves nothing in the link');
   await press('home-work-run:run-1');
   assert.deepEqual(visited, [{ pathname: '/run/[id]', params: { id: 'run-1' } }]);
+});
+
+const queued = (id: string, extra: Partial<QueueItem> = {}): QueueItem => ({
+  id,
+  project: 'wallet',
+  ticketOrPr: id,
+  flowType: 'fix-bug',
+  status: 'queued',
+  priority: 10,
+  createdAt: AT,
+  ...extra,
+});
+
+test('dispatches waiting for a slot show above active work and open the queue', async (t) => {
+  const { text } = await home(t, () =>
+    answer(Methods.DISPATCH_QUEUE_LIST, () => ({
+      items: [
+        queued('TEAM-7', { waitingReason: 'No free slot' }),
+        queued('TEAM-8', { priority: 1 }),
+        queued('OTHER-1', { project: 'other' }),
+        queued('TEAM-9', { status: 'cancelled' }),
+      ],
+    })),
+  );
+  assert.match(text(), /Dispatch queue \(3\).*TEAM-8 · queued.*TEAM-7 · No free slot.*Active work/);
+  assert.doesNotMatch(text(), /TEAM-9/);
+  const { useFilterStore } = await import('../../store/filters');
+  const { filters } = useFilterStore.getState();
+  const filterProjects = (projects: string[]) =>
+    act(async () => useFilterStore.setState({ filters: { ...filters, projects } }));
+  t.after(() => useFilterStore.setState({ filters }));
+  await filterProjects(['other']);
+  assert.match(text(), /Dispatch queue \(1\).*OTHER-1 · queued/);
+  assert.doesNotMatch(text(), /TEAM-7/);
+  await press('companion-pending-dispatches');
+  assert.deepEqual(visited, ['/dispatch-queue']);
+  await filterProjects(['wallet']);
+  assert.match(text(), /Dispatch queue \(2\)/);
+});
+
+test('an empty queue takes no room on Home', async (t) => {
+  await home(t, () => answer(Methods.DISPATCH_QUEUE_LIST, () => ({ items: [] })));
+  assert.ok(sent(Methods.DISPATCH_QUEUE_LIST).length, 'Home read the queue');
+  assert.equal(has('companion-pending-dispatches'), false);
+});
+
+test('a refused queue read is named on Home, and its retry brings the banner', async (t) => {
+  const { text } = await home(t, () =>
+    answer(Methods.DISPATCH_QUEUE_LIST, () => {
+      throw new Error('The gateway is busy');
+    }),
+  );
+  assert.match(text(), /Failed: dispatch queue/);
+  assert.equal(has('companion-pending-dispatches'), false);
+  answer(Methods.DISPATCH_QUEUE_LIST, () => ({ items: [queued('TEAM-7')] }));
+  await press('read-status');
+  assert.match(text(), /Dispatch queue \(1\)/);
+  assert.equal(has('read-status'), false);
+});
+
+test('Home behind another tab stops reading the queue and keeps its banner', async (t) => {
+  const { text } = await home(t, () =>
+    answer(Methods.DISPATCH_QUEUE_LIST, () => ({ items: [queued('TEAM-7')] })),
+  );
+  const { dispatchQueuePlanningQuery } = await import('../planning/planning-resources');
+  assert.ok(readers(dispatchQueuePlanningQuery) > 0);
+  await coverHome();
+  assert.equal(readers(dispatchQueuePlanningQuery), 0);
+  assert.match(text(), /Dispatch queue \(1\)/);
 });
 
 test('a failed preparation that a retry replaced is not active work', async (t) => {

@@ -12,6 +12,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 import { BLUR, closes } from './lib/close-key-stacks.mjs';
 import { CONFIRM, FRONT_DOOR_STATE, unconfirm } from './lib/front-door-page.mjs';
+import { enqueue, proveQueue } from './lib/front-door-queue.mjs';
 import { FOLDERS, proveShell, seedLaunches, START } from './lib/front-door-shell.mjs';
 import { at, visit, workChat } from './lib/front-door-stack.mjs';
 import { addSecondPool, withSecondNode } from './lib/second-node.mjs';
@@ -415,6 +416,13 @@ async function breakChecks(ctx) {
       '#home',
     ],
     [
+      'queue banner',
+      noop('progress-home', 'renderPendingDispatches'),
+      (damaged) => enqueue(ctx, damaged ? 'CONF-41' : 'CONF-42'),
+      (s) => /CONF-4[12]/.test(s.queued),
+      '#home',
+    ],
+    [
       'lead saved',
       "document.querySelector('front-door-controls').mode.save=async()=>{};",
       async () => {
@@ -457,6 +465,7 @@ async function prove({ client, call, create, page, drive, runs }) {
   const ctx = { client, page, drive, runs, keys: keyboard(page) };
   const parts = {
     home: async () => proveHome(ctx, { copilot: null, chats: 2 }),
+    queue: () => proveQueue(ctx),
     ideas: () => proveIdeas(ctx),
     fleet: () => proveFleet(ctx),
     lead: () => proveLeadMode(ctx, alpha),

@@ -7,6 +7,7 @@ import { HeaderFilterButton } from '../../components/HeaderFilterButton';
 import { ResourceReadStatus } from '../../components/ResourceReadStatus';
 import { useCollapsibleHeaderScroll } from '../../components/use-collapsible-header-scroll';
 import { useShownMarker } from '../../hooks/useShownMarker';
+import { PendingDispatchBanner } from '../planning/PendingDispatchBanner';
 import { useQuickActionComposerInset } from '../quick-actions/use-quick-action-composer-inset';
 
 import { ActiveWorkSection } from './components/ActiveWorkSection';
@@ -125,6 +126,7 @@ export function ProgressHomeScreen() {
           { observation: reads.runs, label: 'runs' },
           { observation: reads.sessions, label: 'chats' },
           { observation: reads.ideas, label: 'ideas' },
+          { observation: reads.queue, label: 'dispatch queue' },
         ]}
         onRetry={() => void reads.retry()}
       />
@@ -164,6 +166,7 @@ export function ProgressHomeScreen() {
           onOpen={actions.openCall}
           onOpenAll={actions.openInbox}
         />
+        <PendingDispatchBanner />
         <ActiveWorkSection rows={state.work} loaded={state.workLoaded} onOpen={actions.openWork} />
         <IdeasSection
           list={state.ideas}

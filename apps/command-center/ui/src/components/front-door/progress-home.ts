@@ -3,6 +3,8 @@ import { customElement, property, query, state } from 'lit/decorators.js';
 
 import {
   type DecisionListResult,
+  type DispatchQueueListResult,
+  filterPlanMultiplexerInputs,
   runDisplayTitle,
   type RunListRow,
   type SlotStatus,
@@ -10,12 +12,13 @@ import {
   WORKBENCH_SEL_FIELD,
   type WorkPanelTab,
 } from '@farmslot/protocol';
+import { pendingDispatches } from '@farmslot/protocol/client-cache';
 
 import './command-bar.js';
 import './idea-board.js';
 import './needs-call-list.js';
 
-import { decisionsQuery, type GlobalFilters } from '../../state.js';
+import { decisionsQuery, type GlobalFilters, queueQuery } from '../../state.js';
 import { colors, fonts, radii } from '../../styles/theme-tokens.js';
 import { viewBinding, ViewStateBindings } from '../../utils/view-state.js';
 import type { AppShellHost } from '../app-shell/types.js';
@@ -32,6 +35,7 @@ import { frontDoorStyles } from './front-door-styles.js';
 import { leadSessionLabel, type LeadSessions } from './lead-mode-model.js';
 
 const ROWS_SHOWN = 12;
+const QUEUED_SHOWN = 3;
 
 /**
  * Progress Home: the Command Bar, what waits on a person, the work in progress and the Ideas
@@ -52,6 +56,7 @@ export class ProgressHome extends LitElement {
   @state() private allRows = false;
   @query('command-bar') private bar!: HTMLElementTagNameMap['command-bar'];
   private readonly decisions = new ResourceQueryController<DecisionListResult>(this);
+  private readonly queue = new ResourceQueryController<DispatchQueueListResult>(this);
   private readonly viewState = new ViewStateBindings(this, [
     viewBinding(
       WORKBENCH_SEL_FIELD,
@@ -139,6 +144,23 @@ export class ProgressHome extends LitElement {
         text-overflow: ellipsis;
         white-space: nowrap;
       }
+      .queued {
+        min-width: 0;
+        border-color: ${unsafeCSS(colors.accent)};
+      }
+      /* Neither a long name nor a long reason takes the whole row. */
+      .queued .name {
+        flex: 0 1 auto;
+        min-width: 50%;
+      }
+      .queued .muted {
+        flex: 1;
+        min-width: 30%;
+        overflow: hidden;
+        text-align: right;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
       .more {
         margin-top: 8px;
       }
@@ -148,6 +170,7 @@ export class ProgressHome extends LitElement {
   override connectedCallback(): void {
     super.connectedCallback();
     this.decisions.setQuery(decisionsQuery);
+    this.queue.setQuery(queueQuery);
   }
 
   protected override willUpdate(): void {
@@ -276,6 +299,28 @@ export class ProgressHome extends LitElement {
     </section>`;
   }
 
+  /** Dispatches still waiting for a slot. Nothing is shown while none are. */
+  private renderPendingDispatches() {
+    const { queueItems } = filterPlanMultiplexerInputs({
+      runs: [],
+      slots: this.slots,
+      queueItems: this.queue.state.data?.items ?? [],
+      ...this.filters,
+    });
+    const pending = pendingDispatches(queueItems);
+    if (!pending.length) return nothing;
+    return html`<a class="row queued" href="#plan?tab=queue" data-testid="home-pending-dispatches">
+      <span>Dispatch queue (${pending.length}) ›</span>
+      ${pending.slice(0, QUEUED_SHOWN).map(
+        (item) =>
+          html`<span class="head">
+            <span class="name">${item.label || item.ticketOrPr}</span>
+            <span class="muted">${item.waitingReason || item.status}</span>
+          </span>`,
+      )}
+    </a>`;
+  }
+
   /** The selected chat keeps its drawer after its unit finishes, until the operator closes it. */
   private get inspected() {
     if (this.panel === 'closed') return undefined;
@@ -289,7 +334,7 @@ export class ProgressHome extends LitElement {
     return html`<div class="page ${beside ? 'beside' : ''}" data-testid="progress-home">
         <div class="inner">
           <command-bar .shell=${this.shell} .sessions=${this.sessions}></command-bar>
-          ${this.renderNeedsCall()} ${this.renderActiveWork()}
+          ${this.renderNeedsCall()} ${this.renderPendingDispatches()} ${this.renderActiveWork()}
           ${this.inspectorError
             ? html`<p class="error" role="alert">${this.inspectorError}</p>`
             : nothing}

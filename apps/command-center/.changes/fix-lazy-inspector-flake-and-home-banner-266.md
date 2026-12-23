@@ -1,0 +1,1 @@
+- The front door proof covers the dispatch queue banner on Progress Home at desktop and phone sizes.
