@@ -304,7 +304,13 @@ test('an undeclared proof mode follows the qualifying assertion from version 2 o
       { action: 'assert_output', source: 'log', contains: 'ready' },
     ]),
   };
-  const uiCall = { 'proof.child': childOf(press, ['shown', wait('visible')]) };
+  // The assertion is not a ui.* action itself, so only following its source finds the UI.
+  const uiCall = {
+    'proof.child': childOf(
+      ['query', { action: 'ui.locators', test_ids: ['row'] }],
+      ['read', { action: 'assert_output', source: 'query', contains: 'row' }],
+    ),
+  };
   const query = recipe(
     chain(
       ['query', { action: 'ui.locators', test_ids: ['row'] }],
