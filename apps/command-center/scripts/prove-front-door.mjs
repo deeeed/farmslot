@@ -184,6 +184,10 @@ async function proveLeadMode(ctx, alpha) {
   await reach((s) => s.lead === 'off', 'off');
   await visit(ctx, '#home');
   await reach((s) => s.launcher && s.submit === 'New Chat', 'the inline New Chat launcher');
+  const runners = await drive.read(
+    "return all.filter(e=>e.dataset?.testid?.startsWith('review-dispatch-runner-')).map(e=>e.dataset.choiceValue);",
+  );
+  assert.ok(runners.includes('codex') && !runners.includes('claude-acp'), `runners: ${runners}`);
   await drive.shot('7-lead-off');
   await click("id('review-dispatch-runner-codex')");
   await reach((s) => s.runner === 'codex', 'the fixture runner');

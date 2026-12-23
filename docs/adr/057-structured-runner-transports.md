@@ -665,7 +665,7 @@ failures remain errors.
 
 ## Amendment 16: shared ACP client and registered agents, 2026-11-07
 
-**Status:** Proposed. Arthur approved implementation of the ACP client and its full session controls.
+**Status:** Proposed. Arthur approved implementation of the ACP client and its full session controls. [Amendment 18](#amendment-18-claude-code-acp-binding-removed-2026-12-23) removes its first binding.
 
 Reuse the common ACP transport for registered native agents, with Claude Code's ACP adapter as the first new binding. Existing native session APIs, launch/model picker, ownership and worker policies remain authoritative. Do not replace the Claude SDK path or add a second conversation client.
 
@@ -690,3 +690,7 @@ The Claude adapter now declares `steer`. It writes the message to stdin and emit
 A second live probe on Claude Code 2.1.346 (12 Dec 2026) pinned the replay contract. Claude echoes the `uuid` the client wrote, which is how the adapter matches a replay to its command. Two messages sent during one tool call came back as two replays, each with its own `uuid`; the adapter still accepts one merged replay. An interrupt does not drop a steered message: its control response lists the message under `still_queued`, and Claude runs it as the next turn right after the interrupted result. If no replay follows the turn's end within 10 s, the steered command fails with "Delivery is unknown" and queued input resumes.
 
 A host that stops before the replay also leaves delivery unknown. The journal keeps the message, and `farmslot chat read` and the chat TUI show it after the turns as unconfirmed until a replay accepts it. It is not resent, because Claude may already have run it.
+
+## Amendment 18: Claude Code ACP binding removed, 2026-12-23
+
+The `claude-acp` runner from Amendment 16 is removed, with its pinned `@agentclientprotocol/claude-agent-acp` adapter and `FARMSLOT_CLAUDE_ACP_EXECUTABLE`. Claude Code runs only through its SDK transport as `claude`. The shared ACP client stays, for Antigravity, Cursor, Grok and OpenCode, and live validation uses Antigravity. There is no alias. A saved `claude-acp` conversation stays readable and cannot be resumed.

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import type { BacklogItem } from '../../src/index.js';
+import type { BacklogCreateParams, BacklogItem, BacklogUpdateParams } from '../../src/index.js';
 import {
   assertBacklogLaunchPlan,
   BACKLOG_SOURCE_KINDS,
@@ -36,6 +36,23 @@ test('backlog protocol exports method constants and statuses', () => {
     'archived',
   ]);
   assert.deepEqual(BACKLOG_SOURCE_KINDS, ['jira', 'github', 'manual']);
+});
+
+test('backlog items carry a domain that update can clear with null', () => {
+  const create = {
+    project: 'farmslot-farm',
+    title: 'Other domain',
+    sourceKind: 'manual',
+    flowType: 'dev',
+    domain: 'trading',
+  } satisfies BacklogCreateParams;
+  const clear = { itemId: 'backlog-1', domain: null } satisfies BacklogUpdateParams;
+  const domain: BacklogItem['domain'] = create.domain;
+  assert.equal(domain, 'trading');
+  assert.equal(clear.domain, null);
+  // @ts-expect-error only update clears with null; create leaves the domain out.
+  const badCreate: BacklogCreateParams = { ...create, domain: null };
+  assert.equal(badCreate.domain, null);
 });
 
 test('backlog refinement contracts carry runner/model overrides and session identity', () => {

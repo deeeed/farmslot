@@ -2,7 +2,7 @@
 // Live proof that a standing manual backlog item dispatches exactly the run shape it declares,
 // across a gateway restart. On an isolated gateway (own pool, projects, runs, backlog, home and
 // private tmux server) the proof creates a nightly-shaped item (multiPr, scripted command,
-// artifact-only, pipelineReview none, skipPrepare, one pinned slot), restarts the gateway, then
+// artifact-only, pipelineReview none, skipPrepare, a domain, one pinned slot), restarts the gateway, then
 // marks it ready and enqueues it the way a nightly trigger does. The dispatched run must carry
 // that shape, skip REVIEW for pipeline-review-off, finish, and return the item to ready. Then two
 // more nights: the second fails; the third's handoff archives it and names it on the new run.
@@ -91,6 +91,7 @@ const shape = {
   completionPolicy: 'artifact-only',
   pipelineReview: 'none',
   skipPrepare: true,
+  domain: 'trading',
 } as const;
 
 let failure: unknown;
@@ -274,6 +275,7 @@ try {
   await json(path.join(evidence, 'run-created.json'), run);
   assert.equal(run.completionPolicy, 'artifact-only');
   assert.equal(run.pipelineReview, 'none');
+  assert.equal(run.domain, shape.domain);
   assert.deepEqual(run.scripted, shape.scripted);
   assert.equal(run.slotId ?? run.requestedSlotId ?? slotId, slotId);
   await poll(
@@ -423,6 +425,7 @@ try {
       status: finished.status,
       completionPolicy: finished.completionPolicy,
       pipelineReview: finished.pipelineReview,
+      domain: finished.domain,
       skipPrepare: finished.engineState?.flags?.skipPrepare,
       scripted: finished.scripted,
       prepare: prepare && { status: prepare.status, outputs: prepare.outputs },

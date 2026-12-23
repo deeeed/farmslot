@@ -1,0 +1,2 @@
+- Native sessions record the exact text Farmslot appended at launch (skills hint and Observable Work rule) in `instructions.systemPrompt`, and nothing when it appended none.
+- Native sessions record which workspace file a symlinked instruction file such as `AGENTS.md` leads to.

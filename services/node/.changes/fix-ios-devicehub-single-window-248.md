@@ -1,0 +1,1 @@
+- Stream iOS simulators from Device Hub on Xcode 27 hosts, and open a missing simulator window there instead of starting a second one in an older Simulator.app. `MM_HARNESS_SIMULATOR_APP` overrides the choice.

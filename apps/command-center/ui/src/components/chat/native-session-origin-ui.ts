@@ -25,7 +25,10 @@ export interface OpeningPromptCardOptions {
 export interface SessionInstructionsDisclosureOptions {
   instructions?: NativeSessionInstructions;
   expanded: boolean;
+  /** False where this view may not read the session's files. */
+  canOpen: boolean;
   onToggle: () => void;
+  onOpen: (source: string) => void;
 }
 
 /** Quiet collapsible banner shown at the top of a long native timeline when the opening prompt was evicted. */
@@ -81,11 +84,11 @@ export function renderOpeningPromptCard(
   </section>`;
 }
 
-/** Optional compact disclosure pill in the session identity bar for workspace instruction files and system prompt. */
+/** Optional compact disclosure pill in the session identity bar for workspace instruction files and the text Farmslot appended at launch. */
 export function renderSessionInstructionsDisclosure(
   options: SessionInstructionsDisclosureOptions,
 ): TemplateResult | typeof nothing {
-  const { instructions, expanded, onToggle } = options;
+  const { instructions, expanded, canOpen, onToggle, onOpen } = options;
   if (!hasNativeSessionInstructions(instructions) || !instructions) return nothing;
   const sources = instructions.sources ?? [];
   const label = sources.length > 0 ? `Instructions (${sources.length})` : 'Instructions';
@@ -114,14 +117,24 @@ export function renderSessionInstructionsDisclosure(
                 <span class="session-instructions-heading">Instruction files</span>
                 <div class="session-instructions-chips">
                   ${sources.map(
-                    (source) => html`<span class="session-instructions-chip">${source}</span>`,
+                    (source) =>
+                      html`<button
+                        type="button"
+                        class="session-instructions-chip"
+                        data-testid="native-session-instruction-file"
+                        title=${canOpen ? `Preview ${source}` : 'Files are not available here'}
+                        ?disabled=${!canOpen}
+                        @click=${() => onOpen(source)}
+                      >
+                        ${source}
+                      </button>`,
                   )}
                 </div>
               </div>`
             : nothing}
           ${instructions.systemPrompt
             ? html`<div class="session-instructions-prompt-block">
-                <span class="session-instructions-heading">System prompt</span>
+                <span class="session-instructions-heading">Appended by Farmslot</span>
                 <pre class="session-instructions-prompt">${instructions.systemPrompt}</pre>
               </div>`
             : nothing}
@@ -272,5 +285,17 @@ export const nativeSessionOriginStyles = css`
     color: ${unsafeCSS(colors.textPrimary)};
     font-size: ${unsafeCSS(fonts.sizeXs)};
     font-family: ${unsafeCSS(fonts.mono)};
+    cursor: pointer;
+  }
+  .session-instructions-chip:hover:not(:disabled) {
+    background: ${unsafeCSS(colors.bgCardHover)};
+  }
+  .session-instructions-chip:focus-visible {
+    outline: 2px solid ${unsafeCSS(colors.accent)};
+    outline-offset: 1px;
+  }
+  .session-instructions-chip:disabled {
+    color: ${unsafeCSS(colors.textMuted)};
+    cursor: default;
   }
 `;

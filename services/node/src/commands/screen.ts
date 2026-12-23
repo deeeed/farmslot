@@ -28,9 +28,11 @@ import { attachToOwner, type PendingStartToken } from './screen-macos-attach.js'
 import {
   type BootedSimulatorLookupResult,
   checkHeadlessBrowserProcess,
+  isSimulatorViewerName,
   isSimulatorWindowMissingError,
   lookupBootedSimulator,
   openSimulatorGui,
+  resolveSimulatorViewer,
 } from './screen-simulator.js';
 import {
   buildStreamSink,
@@ -53,6 +55,7 @@ import type {
   ProbeSink,
   RecordingSink,
   ScreenCaptureConfig,
+  SimulatorViewer,
   StartProbeParams,
   StartRecordingParams,
   StreamSink,
@@ -151,6 +154,7 @@ function waitForSimulatorGui(generation: number, token: PendingStartToken, sinkK
 interface ResolvedTarget {
   selector: TargetSelector;
   lookup: BootedSimulatorLookupResult | null;
+  viewer: SimulatorViewer | null;
 }
 
 function isBrowserPlatform(platform: string): boolean {
@@ -171,35 +175,54 @@ async function resolveBrowserPid(config: ScreenCaptureConfig, guard: () => void)
   return pid;
 }
 
-/** Canonical target: `pid:<pid>`, `ios:<udid>` for a booted simulator, else `ios-window:<name>`. */
+/** Canonical target: `pid:<pid>`, `ios:<udid>` for a booted simulator, else `ios-window:<app>:<name>`. */
 async function resolveTarget(
   config: ScreenCaptureConfig,
+  sinkType: CaptureSink['sinkType'],
   guard: () => void,
 ): Promise<ResolvedTarget> {
   if (isBrowserPlatform(config.platform)) {
     const pid = await resolveBrowserPid(config, guard);
-    return { selector: { targetId: `pid:${pid}`, pid }, lookup: null };
+    return { selector: { targetId: `pid:${pid}`, pid }, lookup: null, viewer: null };
   }
   if (config.targetPid) {
     return {
       selector: { targetId: `pid:${config.targetPid}`, pid: config.targetPid },
       lookup: null,
+      viewer: null,
     };
   }
   const windowName = config.iosWindowName ?? config.slotId;
-  const appName = config.windowAppName;
-  const named = { windowName, ...(appName ? { appName } : {}) };
-  const simulator = config.platform === 'ios' && (!appName || appName === 'Simulator');
-  const lookup = simulator ? await lookupBootedSimulator(windowName, config.slotId) : null;
+  const requested = config.windowAppName;
+  const simulator = config.platform === 'ios' && (!requested || isSimulatorViewerName(requested));
+  const [lookup, viewer] = simulator
+    ? await Promise.all([
+        lookupBootedSimulator(windowName, config.slotId),
+        resolveSimulatorViewer(),
+      ])
+    : [null, null];
   guard();
+  // A recording or probe that names no app may target any window, unless a simulator has its name.
+  // A stream never may: without a viewer it still asks for Simulator.
+  const anyApp = !requested && sinkType !== 'stream' && lookup?.status !== 'found';
+  const appName = anyApp ? undefined : (viewer?.appName ?? requested ?? 'Simulator');
+  const named = { windowName, ...(appName ? { appName } : {}) };
   if (lookup?.status === 'found') {
     const { udid, name } = lookup;
-    return { selector: { targetId: `ios:${udid}`, ...named, windowName: name, udid }, lookup };
+    return {
+      selector: { targetId: `ios:${udid}`, ...named, windowName: name, udid },
+      lookup,
+      viewer,
+    };
   }
-  return { selector: { targetId: `ios-window:${windowName}`, ...named }, lookup };
+  return {
+    selector: { targetId: `ios-window:${appName ?? '*'}:${windowName}`, ...named },
+    lookup,
+    viewer,
+  };
 }
 
-/** A headless booted simulator has no window: open Simulator.app once, then retry. */
+/** A headless booted simulator has no window: open the node's viewer once, then retry. */
 async function openMissingSimulatorWindow(
   config: ScreenCaptureConfig,
   target: ResolvedTarget,
@@ -217,15 +240,21 @@ async function openMissingSimulatorWindow(
     });
   }
   if (lookup.status !== 'found') throw err;
+  if (!target.viewer) {
+    const baseMessage = err instanceof Error ? err.message : String(err);
+    throw new Error(`${baseMessage} (no DeviceHub.app or Simulator.app in the selected Xcode)`, {
+      cause: err,
+    });
+  }
   assertStartActive(generation, token, sinkKey);
   log(
     'simulator-gui-open',
     config.slotId,
-    `name=${target.selector.windowName} udid=${lookup.udid}`,
+    `app=${target.viewer.appPath} name=${target.selector.windowName} udid=${lookup.udid}`,
   );
   const isCancelled = () => token.cancelled || generation !== captureGeneration;
   try {
-    await openSimulatorGui(lookup.udid, isCancelled);
+    await openSimulatorGui(target.viewer, lookup.udid, isCancelled);
   } catch (openErr) {
     log(
       'simulator-gui-open-failed',
@@ -248,7 +277,7 @@ async function addMacOsSink(
   const guard = () => assertStartActive(generation, token, sink.key);
   const owner: { mc: MachineCapture | null } = { mc: null };
   try {
-    const target = await resolveTarget(config, guard);
+    const target = await resolveTarget(config, sink.sinkType, guard);
     let session: MacWindowSession;
     try {
       session = await attachToOwner(target.selector, sink, guard, token, owner);

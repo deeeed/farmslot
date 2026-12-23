@@ -13,11 +13,14 @@ export interface NativeSessionOpeningPrompt {
   truncated?: boolean;
 }
 
-/** Bounded optional instruction metadata (explicit system prompt and/or detected workspace files). */
+/** Bounded optional instruction metadata (launch instructions and/or detected workspace files). */
 export interface NativeSessionInstructions {
+  /** Text Farmslot itself added at launch, never the runner's own base prompt. */
   systemPrompt?: string;
   /** Relative instruction filenames detected at the session cwd root (e.g. `AGENTS.md`, `CLAUDE.md`). */
   sources?: string[];
+  /** Workspace file behind each source that is a symlink: workspace reads refuse links. */
+  sourceTargets?: Record<string, string>;
   truncated?: boolean;
 }
 

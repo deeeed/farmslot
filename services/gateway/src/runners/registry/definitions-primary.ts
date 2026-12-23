@@ -1,6 +1,6 @@
-import { CLAUDE_ACP_EFFORTS } from '@farmslot/agent-runtime/native/claude-acp';
 import { claudeCompactionArgs } from '@farmslot/agent-runtime/scripts/context-compaction.cjs';
 import {
+  CLAUDE_CLI_EFFORTS,
   codexReasoningEfforts,
   DEFAULT_CLAUDE_MODEL,
   DEFAULT_CODEX_MODEL,
@@ -72,7 +72,7 @@ export const CLAUDE_RUNNER_DEFINITION: RunnerDefinition = {
   nativeChoices: {
     models: [...RUNNER_PICKER_MODELS.claude],
     modes: ['default'],
-    efforts: [...CLAUDE_ACP_EFFORTS],
+    efforts: [...CLAUDE_CLI_EFFORTS],
     // Chat submits no effort. The label stays on that omission, not the review default.
     defaultEffort: null,
   },
@@ -108,7 +108,7 @@ export const CLAUDE_RUNNER_DEFINITION: RunnerDefinition = {
   },
   defaultSafetyTier: 'sandboxed',
   defaultModel: DEFAULT_CLAUDE_MODEL,
-  acceptsEffort: (_model, effort) => CLAUDE_ACP_EFFORTS.includes(effort),
+  acceptsEffort: (_model, effort) => CLAUDE_CLI_EFFORTS.includes(effort),
   acceptsModel: (model) => model === 'unknown' || CLAUDE_MODEL_PREFIXES.test(model),
   observabilityScope: 'event-driven',
   observabilityHeartbeatMs: 5000,

@@ -252,7 +252,6 @@ const LAUNCH_DECLARED_ATTACHMENT_KINDS: Readonly<Record<string, readonly NativeA
   {
     claude: ['image', 'document'],
     codex: ['image', 'document'],
-    'claude-acp': ['document'],
     antigravity: ['document'],
     cursor: ['document'],
     pi: ['document'],

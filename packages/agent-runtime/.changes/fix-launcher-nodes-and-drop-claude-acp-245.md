@@ -1,0 +1,2 @@
+- Remove the `claude-acp` native runner. Use `claude`, which keeps its own transport.
+- A saved session whose runner this version no longer has says so and does not offer Resume. Its conversation stays readable.

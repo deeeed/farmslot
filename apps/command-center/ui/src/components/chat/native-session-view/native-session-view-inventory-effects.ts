@@ -73,6 +73,7 @@ function resetStorageScope(host: NativeSessionViewState, scope: string): void {
   host.sessionName = '';
   host.openingPromptOpen = false;
   host.instructionsOpen = false;
+  host.instructionFile = '';
   host.retainedContextFill = undefined;
   host.slashNotice = '';
   host.slashDismissedDraft = '';
@@ -392,6 +393,7 @@ export function selectSession(
   host.sessionName = '';
   host.openingPromptOpen = false;
   host.instructionsOpen = false;
+  host.instructionFile = '';
   host.retainedContextFill = undefined;
   host.slashNotice = '';
   host.slashDismissedDraft = '';

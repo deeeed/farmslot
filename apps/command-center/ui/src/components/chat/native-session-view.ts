@@ -79,6 +79,7 @@ import {
   selectRoutedSession,
   selectSession,
 } from './native-session-view/native-session-view-inventory-effects.js';
+import { renderApprovalModeControl } from './native-session-view/native-session-view-launch-choices.js';
 import {
   focusComposer,
   handleOpenFile,
@@ -86,7 +87,6 @@ import {
   startNewSessionHere,
   syncLaunchUrl,
 } from './native-session-view/native-session-view-launch-effects.js';
-import { renderApprovalModeControl } from './native-session-view/native-session-view-launch-renderers.js';
 import {
   connectNativeSessionView,
   disconnectNativeSessionView,
@@ -143,6 +143,7 @@ import { nativeArtifactsDrawerStyles } from './native-artifacts-drawer.js';
 import type { DraftNativeAttachment } from './native-attachments.js';
 import { nativeComposerExtrasStyles } from './native-composer-extras-styles.js';
 import type { NativeInteractiveCardSubmitDetail } from './native-interactive-card.js';
+import { nativeLaunchChoiceStyles } from './native-launch-choice-styles.js';
 import { COMPOSER_PASTE_OPEN } from './native-pasted-text.js';
 import { nativeSessionCockpitHostStyles } from './native-session-cockpit-chips.js';
 import { nativeSessionCompactStyles } from './native-session-compact-styles.js';
@@ -178,6 +179,7 @@ export class NativeSessionView extends NativeSessionViewState {
     nativeSubagentsStyles,
     manualSlotCloseStyles,
     unifiedLauncherModeTabStyles,
+    nativeLaunchChoiceStyles,
     nativeSessionCockpitHostStyles,
     nativeWorkInspectorHostStyles,
   ];

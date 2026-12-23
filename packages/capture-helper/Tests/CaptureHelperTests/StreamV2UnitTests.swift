@@ -241,6 +241,47 @@ final class StreamV2UnitTests: XCTestCase {
         XCTAssertFalse(isContentRectTrusted(contentPoints: CGRect(x: 0, y: 0, width: 30, height: 60), windowSize: window, expectedAspect: nil))
     }
 
+    /// Frames read from a live Device Hub window (Xcode 27.2, iPhone 17, 438x946 pt).
+    func testDeviceHubContentIsTheScreenGroupOnly() {
+        let window = CGSize(width: 438, height: 946)
+        let iphone17 = 2622.0 / 1206.0
+        let screen = CGRect(x: 33, y: 69, width: 372.5, height: 808.5)
+        // Larger than the screen and phone shaped, as a bezel group would be.
+        let bezel = ContentCandidate(rect: CGRect(x: 17, y: 53, width: 404, height: 878), subrole: "AXHostingView")
+        let labelled = ContentCandidate(rect: CGRect(x: 100, y: 200, width: 100, height: 217), named: true)
+        let content = ContentCandidate(rect: screen, subrole: "iOSContentGroup")
+        XCTAssertEqual(selectContentRect([bezel, labelled, content], viewer: .deviceHub, windowSize: window, expectedAspect: iphone17), screen)
+        // A stopped or connecting device has no screen group: fail closed.
+        XCTAssertNil(selectContentRect([bezel, labelled], viewer: .deviceHub, windowSize: window, expectedAspect: iphone17))
+        // The screen group of another device type is not trusted.
+        XCTAssertNil(selectContentRect([content], viewer: .deviceHub, windowSize: window, expectedAspect: 4.0 / 3.0))
+    }
+
+    func testSimulatorContentPrefersTheLabelledDisplayThenTheLargest() {
+        let window = CGSize(width: 450, height: 950)
+        let large = ContentCandidate(rect: CGRect(x: 20, y: 60, width: 393, height: 852))
+        let labelled = ContentCandidate(rect: CGRect(x: 30, y: 70, width: 369, height: 800), named: true)
+        let aspect = 2556.0 / 1179.0
+        XCTAssertEqual(selectContentRect([labelled, large], viewer: .simulator, windowSize: window, expectedAspect: aspect), labelled.rect)
+        XCTAssertEqual(selectContentRect([large], viewer: .simulator, windowSize: window, expectedAspect: aspect), large.rect)
+    }
+
+    func testWindowTitleBelongsToExactlyOneDevice() {
+        XCTAssertTrue(isWindowTitle("mm-1 – iOS 27.2", ofDevice: "mm-1"))
+        XCTAssertTrue(isWindowTitle("mm-1", ofDevice: "mm-1"))
+        XCTAssertFalse(isWindowTitle("mm-10 – iOS 27.2", ofDevice: "mm-1"))
+        XCTAssertFalse(isWindowTitle("iPhone 17 Pro – iOS 27.2", ofDevice: "iPhone 17"))
+        XCTAssertFalse(isWindowTitle("mm-1 - Clone – iOS 27.2", ofDevice: "mm-1"))
+        XCTAssertTrue(isWindowTitle("mm-1 - Clone – iOS 27.2", ofDevice: "mm-1 - Clone"))
+        XCTAssertFalse(isWindowTitle("old mm-1 – iOS 27.2", ofDevice: "mm-1"))
+    }
+
+    func testSimulatorViewerBundleIdentifiers() {
+        XCTAssertEqual(SimulatorViewer(rawValue: "com.apple.dt.Devices"), .deviceHub)
+        XCTAssertEqual(SimulatorViewer(rawValue: "com.apple.iphonesimulator"), .simulator)
+        XCTAssertNil(SimulatorViewer(rawValue: "com.apple.Terminal"))
+    }
+
     // MARK: - Bounded frame queue (Hop 1 backpressure)
 
     private func frame(_ size: Int, key: Bool, window: UInt8 = 0) -> Data {

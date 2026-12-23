@@ -110,6 +110,7 @@ test('backlogEnqueue fails fast on native-only runner when caller does not own t
     else process.env.FARMSLOT_NATIVE_OWNER_POSTURE = prevPosture;
   });
 
+  const { makeNativeOnly } = await import('../../runners/native-only-runner.test-support.js');
   const { item } = await backlog.createBacklogItem(
     {
       project: 'farmslot-farm',
@@ -117,7 +118,7 @@ test('backlogEnqueue fails fast on native-only runner when caller does not own t
       mode: 'autonomous',
       sourceKind: 'manual',
       title: 'Native-only runner backlog task',
-      runner: 'claude-acp',
+      runner: makeNativeOnly(t, 'codex'),
       status: 'ready',
     },
     { kind: 'principal', principalId: 'arthur' },

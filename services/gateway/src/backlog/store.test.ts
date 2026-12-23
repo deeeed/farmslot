@@ -298,6 +298,57 @@ test('backlog run shape is validated on create and update, and clearable', async
   assert.equal(cleared.item.skipPrepare, undefined);
 });
 
+test('domain survives create, reload and update, reaches the queued run, and null clears it', async () => {
+  const { backlog, queue, runStore } = await freshStores();
+  const base = {
+    project: 'farmslot-farm',
+    title: 'Other domain',
+    sourceKind: 'manual' as const,
+    flowType: 'dev' as const,
+  };
+  await assert.rejects(
+    backlog.createBacklogItem({ ...base, domain: '../evil' }, { kind: 'system' }),
+    /Invalid domain: \.\.\/evil/,
+  );
+  const { item } = await backlog.createBacklogItem(
+    { ...base, domain: ' trading ', app: 'extension' },
+    { kind: 'system' },
+  );
+  assert.equal(item.domain, 'trading');
+  await backlog.flushBacklogForTests();
+  await backlog.loadBacklog();
+  assert.equal(backlog.getBacklogItemSnapshot(item.id)?.domain, 'trading');
+
+  await assert.rejects(
+    backlog.updateBacklogItem({ itemId: item.id, domain: 'Earn' }),
+    /Invalid domain: Earn/,
+  );
+  await backlog.updateBacklogItem({ itemId: item.id, title: 'Renamed' });
+  assert.equal(backlog.getBacklogItemSnapshot(item.id)?.domain, 'trading');
+  const updated = await backlog.updateBacklogItem({ itemId: item.id, domain: 'earn' });
+  assert.equal(updated.item.domain, 'earn');
+  assert.equal(updated.item.app, 'extension');
+
+  const queuedRun = async () => {
+    await backlog.markBacklogItemReady({ itemId: item.id });
+    const { queueItem } = await backlog.enqueueBacklogItem({ itemId: item.id });
+    await queue.persistQueueNow();
+    await queue.loadQueue();
+    const row = queue.getQueueSnapshot().find((entry) => entry.id === queueItem.id);
+    assert.ok(row);
+    const run = runStore.createRun(queue.queuedRunCreateParams(row, 'sandboxed'));
+    runStore.updateRun(run.id, { status: 'cancelled' });
+    await runStore.deleteRun(run.id);
+    return run;
+  };
+  assert.equal((await queuedRun()).domain, 'earn');
+
+  await backlog.dequeueBacklogItem({ itemId: item.id });
+  const cleared = await backlog.updateBacklogItem({ itemId: item.id, domain: null });
+  assert.equal('domain' in cleared.item, false);
+  assert.equal((await queuedRun()).domain, undefined);
+});
+
 test('an explicit skipPrepare false reaches the queued run.create', async () => {
   const { backlog, queue } = await freshStores();
   const created = await backlog.createBacklogItem(
@@ -1111,6 +1162,7 @@ test('backlog.update changes the owning project and clears project-owned dispatc
       flowType: 'dev',
       allowedSlots: ['macwork-ff-1'],
       taskTemplate: { fileName: 'dev-interactive.md', variant: 'interactive' },
+      domain: 'trading',
       app: 'command-center',
       prepareProfile: 'sandbox',
       scripted: { mode: 'command', commandRef: 'project-command' },
@@ -1138,6 +1190,7 @@ test('backlog.update changes the owning project and clears project-owned dispatc
     assert.equal(updated.item.project, targetProject);
     assert.equal(updated.item.allowedSlots, undefined);
     assert.equal(updated.item.taskTemplate, undefined);
+    assert.equal(updated.item.domain, undefined);
     assert.equal(updated.item.app, undefined);
     assert.equal(updated.item.prepareProfile, undefined);
     assert.equal(updated.item.scripted, undefined);

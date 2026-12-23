@@ -88,7 +88,7 @@ sha256, sizeBytes, capturedAt, answersRound?, reason?}`. A source whose size and
 - **Limits.** The 32 MiB per-transcript limit stays. A larger transcript is
   recorded `missing` with its size, so the dataset shows what was dropped.
 - **Runners.** Claude Code, Codex, Grok and Pi archive JSONL. Cursor, OpenCode,
-  scripted, none and `claude-acp` record `unsupported`.
+  scripted and none record `unsupported`.
 
 ## Labels
 
@@ -265,11 +265,11 @@ count.
 
 ### Formats
 
-| Runner                                         | Written as                                                            |
-| ---------------------------------------------- | --------------------------------------------------------------------- |
-| Claude Code, Codex, Pi                         | native JSONL, unchanged except redaction (the Hub viewer reads these) |
-| Grok                                           | Session Trace Simple Format, converted from `chat_history.jsonl`      |
-| Cursor, OpenCode, scripted, none, `claude-acp` | no transcript; `labels.json` records `unsupported`                    |
+| Runner                           | Written as                                                            |
+| -------------------------------- | --------------------------------------------------------------------- |
+| Claude Code, Codex, Pi           | native JSONL, unchanged except redaction (the Hub viewer reads these) |
+| Grok                             | Session Trace Simple Format, converted from `chat_history.jsonl`      |
+| Cursor, OpenCode, scripted, none | no transcript; `labels.json` records `unsupported`                    |
 
 Session Trace Simple Format: a header line
 `{"type":"session","harness":"farmslot-<runner>","id":<runnerSessionId>,"name":<run id>}`,

@@ -4,6 +4,7 @@ import {
   type NativeSessionInfo,
   type RecentLaunchFolder,
 } from '@farmslot/protocol';
+import type { NativeLaunchChoice } from '@farmslot/review-dispatch';
 
 import { getState } from '../../../state.js';
 import { launchNodeId, readLaunchMemory, rememberLaunch } from '../../../utils/launch-memory.js';
@@ -55,6 +56,11 @@ function fillable(host: NativeSessionViewState): boolean {
   return !host.cwd && !host.customCwd;
 }
 
+function applyLaunch(host: NativeSessionViewState, choice: NativeLaunchChoice, cwd: string): void {
+  if (choice.kind === 'custom') chooseCustomLaunch(host, choice.executionNodeId, cwd);
+  else chooseLaunch(host, choice.key);
+}
+
 async function fillDefaultLaunch(host: NativeSessionViewState): Promise<void> {
   if (!fillable(host)) return;
   const scope = host.storageScope;
@@ -72,9 +78,7 @@ async function fillDefaultLaunch(host: NativeSessionViewState): Promise<void> {
     target?.choice ??
     (requested ? undefined : choices.find((candidate) => !candidate.unavailableReason));
   // Choosing ends the last fill, so it is kept again below.
-  if (choice?.kind === 'custom')
-    chooseCustomLaunch(host, choice.executionNodeId, target?.cwd ?? choice.cwd);
-  else if (choice) chooseLaunch(host, choice.key);
+  if (choice) applyLaunch(host, choice, target?.cwd ?? choice.cwd);
 
   const unnamed = !target && Boolean(requested || memory.lastNodeId) && !getState().fleet;
   if (unnamed) awaitingFleet.add(host);
@@ -97,6 +101,24 @@ export function retryUnnamedLaunch(host: NativeSessionViewState): void {
   if (!awaitingFleet.has(host) || !getState().fleet) return;
   awaitingFleet.delete(host);
   void settleLaunch(host);
+}
+
+/** A node button: starts there in the folder last used on it, else in the node's first choice. */
+export function chooseLaunchNode(host: NativeSessionViewState, nodeId: string): void {
+  if (nodeId === host.executionNodeId && host.cwd) {
+    // Already there: the folder stays, and is now this person's choice.
+    filledLaunches.delete(host);
+    host.syncLaunchUrl();
+    return;
+  }
+  const target = rememberedLaunch(
+    readLaunchMemory(),
+    resolveLaunchChoices(host),
+    host.catalog?.executionNodes ?? [],
+    nodeId,
+    launchNodeId,
+  );
+  if (target) applyLaunch(host, target.choice, target.cwd);
 }
 
 /** Someone else signed in: a target filled in for the last person is not theirs. */

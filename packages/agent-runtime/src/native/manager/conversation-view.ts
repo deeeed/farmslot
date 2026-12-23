@@ -45,9 +45,10 @@ export function snapshotSession(
       >
     >,
 ): NativeSessionInfo {
-  const unavailable = adapters[record.info.runner]?.adapter.resumeUnavailableReason?.(
-    record.info.version,
-  );
+  const transport = adapters[record.info.runner];
+  const unavailable = transport
+    ? transport.adapter.resumeUnavailableReason?.(record.info.version)
+    : `This Farmslot version cannot run ${record.info.runner}. The conversation stays readable.`;
   const baseInfo = attachSessionLiveUsage(record.info, record.analytics);
   return {
     ...baseInfo,

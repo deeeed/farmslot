@@ -25,7 +25,6 @@ export const OPEN_PROVIDER_BILLING: RunnerBillingProfile = {
  */
 export const RUNNER_BILLING: Readonly<Record<string, RunnerBillingProfile | null>> = {
   claude: SUBSCRIPTION_BILLING,
-  'claude-acp': SUBSCRIPTION_BILLING,
   codex: SUBSCRIPTION_BILLING,
   cursor: SUBSCRIPTION_BILLING,
   grok: SUBSCRIPTION_BILLING,

@@ -661,7 +661,7 @@ const nativeCurrent = {
 } as Run;
 
 test('native-transport WARM continuation admits matching retained native reviewers across runners', () => {
-  for (const runner of ['codex', 'claude', 'pi', 'cursor', 'grok', 'opencode', 'claude-acp']) {
+  for (const runner of ['codex', 'claude', 'pi', 'cursor', 'grok', 'opencode']) {
     const source = {
       ...nativePrior,
       metrics: { runner, model: 'model' },

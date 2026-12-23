@@ -282,7 +282,7 @@ test('custom directory does not redirect an unavailable selected machine or crea
     },
   });
   assert.match(litText(Reflect.get(view, 'render').call(view)), /macwork.*Unavailable/s);
-  const change = litBindings(Reflect.get(view, 'render').call(view), '@change=')[1];
+  const change = litBinding(Reflect.get(view, 'render').call(view), '@change=');
   assert(typeof change === 'function');
   const event = new Event('change');
   Object.defineProperty(event, 'target', { value: { value: 'custom:macwork' } });
@@ -291,6 +291,59 @@ test('custom directory does not redirect an unavailable selected machine or crea
   await Reflect.get(view, 'create').call(view);
   assert.equal(Reflect.get(view, 'cwd'), '', 'disabled target is not selected');
   assert.equal(requests, 0);
+});
+
+test('the address has the model of the node switched to, not the one it replaced', async (t) => {
+  const { chooseLaunchNode } =
+    await import('./native-session-view/native-session-view-launch-memory.js');
+  const original = new Map(
+    ['location', 'history'].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]),
+  );
+  const location = { hash: '#native?executionNodeId=macpro&model=xai%2Fgrok-4.7' };
+  const write = (_data: unknown, _title: string, url: string) => {
+    location.hash = url;
+  };
+  Object.defineProperty(globalThis, 'location', { configurable: true, value: location });
+  Object.defineProperty(globalThis, 'history', {
+    configurable: true,
+    value: { pushState: write, replaceState: write },
+  });
+  t.after(() => {
+    for (const [key, descriptor] of original) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  });
+  const catalog: NativeSessionCatalogResult = {
+    runners: [
+      {
+        runner: 'pi',
+        models: ['xai/grok-4.7'],
+        nodeModels: { macpro: ['xai/grok-4.7'], mini: ['litellm/glm-5p3'] },
+        defaultModel: 'xai/grok-4.7',
+        modes: ['default'],
+      },
+    ],
+    contexts: [],
+    executionNodes: ['macpro', 'mini'].map((id) => ({
+      executionNodeId: id,
+      label: id,
+      homeDirectory: '/fixture',
+    })),
+  };
+  const picker = new ReviewDispatchViewModel({
+    context: { allowedActions: ['chat'] },
+    catalog: catalogForNativeRunners(catalog.runners, undefined, 'macpro'),
+    sequence: [{ runner: 'pi', model: 'xai/grok-4.7', effort: null, mode: 'cold' }],
+  });
+  const view = new NativeSessionView();
+  Object.assign(view, { catalog, executionPicker: picker, executionNodeId: 'macpro' });
+  chooseLaunchNode(view, 'mini');
+  Reflect.get(view, 'updated').call(view, new Map([['executionNodeId', 'macpro']]));
+  const params = new URLSearchParams(location.hash.split('?')[1]);
+  assert.equal(params.get('executionNodeId'), 'mini');
+  assert.equal(picker.selection?.model, 'litellm/glm-5p3');
+  assert.equal(params.get('model'), 'litellm/glm-5p3');
 });
 
 test('native Default sends the selected node model after switching execution nodes', async () => {
@@ -1088,8 +1141,11 @@ test('an unavailable node is quiet beside its choices, without a page-level raw 
   });
   const output = litText(Reflect.get(view, 'render').call(view));
   assert.match(output, /mini.*Unavailable/s);
+  // The raw reason is only the tooltip of that node's own button.
+  const tooltip = 'title=Native observation source unavailable: socket disconnected';
+  assert.equal(output.split(tooltip).length, 2);
   assert.doesNotMatch(
-    output,
+    output.replace(tooltip, ''),
     /Session inventory is incomplete|socket disconnected|native-target-unavailable/,
   );
 });
@@ -1170,6 +1226,41 @@ test('approval choice is independent of planning and hidden for managed workers'
   assert.equal(litText(Reflect.get(view, 'renderApprovalMode').call(view)), '');
 });
 
+test('one press picks an approval mode: in the form, and in an idle session', async () => {
+  const press = (view: object, session: unknown, index: number) => {
+    const control = Reflect.get(view, 'renderApprovalMode').call(view, session);
+    const click = litBindings(control, '@click=')[index];
+    assert(typeof click === 'function');
+    Reflect.apply(click, undefined, []);
+  };
+  const synced = mock.fn();
+  const form = new NativeSessionView();
+  Object.assign(form, { approvalMode: 'bypass', syncLaunchUrl: synced });
+  press(form, undefined, 1);
+  assert.equal(synced.mock.callCount(), 0, 'pressing the chosen mode changes nothing');
+  press(form, undefined, 0);
+  assert.equal(Reflect.get(form, 'approvalMode'), 'ask');
+  assert.equal(synced.mock.callCount(), 1);
+
+  const proof = approvalComposer('bypass');
+  try {
+    const { session } = proof.snapshot;
+    press(proof.view, session, 1);
+    assert.equal(proof.requestedMode(), undefined, 'the chosen mode sends no request');
+    press(proof.view, session, 0);
+    assert.equal(proof.requestedMode(), 'ask');
+    proof.acknowledge({ ...session, approvalMode: 'ask' });
+    const fixed = {
+      ...session,
+      capabilities: { ...session.capabilities, approvalModes: undefined },
+    };
+    const control = Reflect.get(proof.view, 'renderApprovalMode').call(proof.view, fixed);
+    assert.deepEqual(litBindings(control, '?disabled='), [true, true], 'a runner without modes');
+  } finally {
+    proof.disconnect();
+  }
+});
+
 test('a session saved before approval modes resumes and displays as ask', async () => {
   const legacy = page(receipt(false)).session;
   assert.equal(legacy.approvalMode, undefined);
@@ -1189,8 +1280,7 @@ test('a session saved before approval modes resumes and displays as ask', async 
     },
   });
   const control = Reflect.get(view, 'renderApprovalMode').call(view, legacy);
-  // `.value=${live(selected)}`: the live directive carries the selected mode.
-  assert.deepEqual((litBinding(control, '.value=') as { values: unknown[] }).values, ['ask']);
+  assert.deepEqual(litBindings(control, 'aria-pressed='), ['true', 'false']);
   await view.create(legacy);
   assert.equal((created[0] as { approvalMode?: string }).approvalMode, 'ask');
 });
@@ -1229,9 +1319,10 @@ test('an unconfirmed approval mode has an explicit retry for that same selection
   const rendered = Reflect.get(view, 'renderApprovalMode').call(view, snapshot.session);
   assert.match(litText(rendered), /Retry approval change/);
   assert.equal(Reflect.get(view, 'inputAllowed'), false);
-  const click = litBinding(rendered, '@click=');
-  assert(typeof click === 'function');
-  Reflect.apply(click, undefined, []);
+  assert.deepEqual(litBindings(rendered, 'aria-pressed='), ['false', 'true']);
+  const click = litButtonClick(rendered, 'native-approval-retry');
+  assert(click);
+  click();
   await new Promise<void>((resolve) => setImmediate(resolve));
   assert.deepEqual(calls, [
     {
@@ -2954,6 +3045,7 @@ test('NativeSessionView renders pinned opening prompt, triggers legacy fallback,
     accountMode: 'native' as const,
     instructions: {
       sources: ['AGENTS.md', 'CLAUDE.md'],
+      sourceTargets: { 'AGENTS.md': 'docs/agents.md' },
       systemPrompt: 'Follow repository guidelines.',
     },
     capabilities: {
@@ -3062,6 +3154,20 @@ test('NativeSessionView renders pinned opening prompt, triggers legacy fallback,
   assert.match(rendered, /data-testid="native-session-instructions"/);
   assert.match(rendered, /Instructions \(2\)/);
   assert.equal(fallbackCalls, 1, 'must not trigger fallback once openingPrompt is present');
+
+  // A chip opens the file behind it, a symlink its target; another session closes the preview.
+  const preview = () => litBinding(view.render(), /<native-instruction-preview\s+\.file=$/);
+  view.instructionsOpen = true;
+  assert.equal(preview(), undefined);
+  litButtonClick(view.render(), 'native-session-instruction-file')?.();
+  assert.equal(preview(), 'AGENTS.md');
+  assert.equal(litBinding(view.render(), /\s\.path=$/), 'docs/agents.md');
+  Object.defineProperty(view, 'workspaceAllowed', { value: false, configurable: true });
+  assert.equal(preview(), undefined, 'no file access, no preview');
+  Object.defineProperty(view, 'workspaceAllowed', { value: true });
+  assert.equal(preview(), 'AGENTS.md');
+  view.select('another-session');
+  assert.equal(view.instructionFile, '');
 });
 
 test('compact embedded worker layout hides duplicate run/identity bars, keeps Saved journal and Session details in compact bar, and slims composer', async () => {

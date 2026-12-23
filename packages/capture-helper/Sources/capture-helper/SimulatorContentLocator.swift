@@ -18,7 +18,44 @@ enum ContentLocateResult: Equatable {
     case untrusted(String)
 }
 
-private let simulatorBundleIdentifier = "com.apple.iphonesimulator"
+/// The Xcode app that owns a simulator window.
+enum SimulatorViewer: String {
+    case simulator = "com.apple.iphonesimulator"
+    /// Xcode 27+ replaces Simulator.app with DeviceHub.app.
+    case deviceHub = "com.apple.dt.Devices"
+}
+
+/// One Accessibility element below a simulator window, with its frame relative to the window.
+struct ContentCandidate: Equatable {
+    var rect: CGRect
+    var subrole: String = ""
+    /// Labelled as the simulator display.
+    var named = false
+}
+
+/// Device Hub marks the device screen, without bezel or toolbars, with this AX subrole.
+/// Everything below it belongs to the running iOS app.
+private let deviceHubScreenSubrole = "iOSContentGroup"
+
+/// Picks the device screen among a window's Accessibility elements, or nil when none is trusted.
+func selectContentRect(
+    _ candidates: [ContentCandidate],
+    viewer: SimulatorViewer,
+    windowSize: CGSize,
+    expectedAspect: Double?
+) -> CGRect? {
+    candidates
+        .filter { viewer == .simulator || $0.subrole == deviceHubScreenSubrole }
+        .filter { $0.rect.width < windowSize.width || $0.rect.height < windowSize.height }
+        .filter { isContentRectTrusted(contentPoints: $0.rect, windowSize: windowSize, expectedAspect: expectedAspect) }
+        // Prefer elements that identify as the simulator display, then the largest plausible one.
+        .sorted { a, b in
+            if a.named != b.named { return a.named }
+            return a.rect.width * a.rect.height > b.rect.width * b.rect.height
+        }
+        .first?.rect
+}
+
 private let axTimeoutSeconds: Float = 0.5
 
 /// Reads the device name and screen aspect for a simulator UDID via `xcrun simctl` (off the hot path),
@@ -64,7 +101,15 @@ private func runJSONCommand(_ argv: [String], developerDir: String?) -> [String:
     return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
 }
 
-/// Locates the Simulator device screen inside a captured Simulator.app window through the
+/// Whether a viewer window title is this device's: "<name>" or "<name> – iOS 26.5". Any other
+/// text after the name belongs to another device ("mm-10" or "mm-1 – Clone" for "mm-1").
+func isWindowTitle(_ title: String, ofDevice name: String) -> Bool {
+    guard title.hasPrefix(name) else { return false }
+    let suffix = title.dropFirst(name.count)
+    return suffix.isEmpty || suffix.range(of: "^ [–—-] (iOS|iPadOS|tvOS|watchOS|visionOS) [0-9.]+$", options: .regularExpression) != nil
+}
+
+/// Locates the Simulator device screen inside a captured Simulator.app or DeviceHub.app window through the
 /// Accessibility hierarchy. Every ambiguity returns `.untrusted` (fail closed).
 func locateSimulatorContent(
     windowID: CGWindowID,
@@ -73,7 +118,7 @@ func locateSimulatorContent(
     windowFrame: CGRect,
     device: SimulatorDeviceInfo?
 ) -> ContentLocateResult {
-    guard bundleIdentifier == simulatorBundleIdentifier else { return .untrusted("not_simulator_window") }
+    guard let viewer = bundleIdentifier.flatMap(SimulatorViewer.init(rawValue:)) else { return .untrusted("not_simulator_window") }
     guard AXIsProcessTrusted() else { return .untrusted("accessibility_not_trusted") }
 
     let app = AXUIElementCreateApplication(pid)
@@ -88,8 +133,8 @@ func locateSimulatorContent(
 
     if let device {
         let title: String = axAttribute(axWindow, kAXTitleAttribute) ?? ""
-        guard title.contains(device.name) else { return .untrusted("udid_window_mismatch") }
-        let sameName = windows.filter { (axAttribute($0, kAXTitleAttribute) as String?)?.contains(device.name) == true }
+        guard isWindowTitle(title, ofDevice: device.name) else { return .untrusted("udid_window_mismatch") }
+        let sameName = windows.filter { isWindowTitle(axAttribute($0, kAXTitleAttribute) ?? "", ofDevice: device.name) }
         guard sameName.count == 1 else { return .untrusted("ambiguous_simulator_window") }
     }
 
@@ -99,17 +144,11 @@ func locateSimulatorContent(
         return .untrusted("ax_frame_mismatch")
     }
 
-    let candidates = axDescendantFrames(axWindow, maxDepth: 8, maxNodes: 300)
-        .map { (rect: $0.frame.offsetBy(dx: -axFrame.minX, dy: -axFrame.minY), named: $0.named) }
-        .filter { $0.rect.width < axFrame.width || $0.rect.height < axFrame.height }
-        .filter { isContentRectTrusted(contentPoints: $0.rect, windowSize: axFrame.size, expectedAspect: device?.screenAspect) }
-    // Prefer elements that identify as the simulator display, then the largest plausible one.
-    let best = candidates.sorted { a, b in
-        if a.named != b.named { return a.named }
-        return a.rect.width * a.rect.height > b.rect.width * b.rect.height
-    }.first
-    guard let best else { return .untrusted("content_aspect_mismatch") }
-    return .located(best.rect)
+    let candidates = axDescendants(axWindow, windowOrigin: axFrame.origin, maxDepth: 8, maxNodes: 300)
+    guard let content = selectContentRect(candidates, viewer: viewer, windowSize: axFrame.size, expectedAspect: device?.screenAspect) else {
+        return .untrusted("content_aspect_mismatch")
+    }
+    return .located(content)
 }
 
 private func axAttribute<T>(_ element: AXUIElement, _ name: String) -> T? {
@@ -131,8 +170,8 @@ private let chromeRoles: Set<String> = [
     kAXToolbarRole, kAXButtonRole, kAXMenuBarRole, kAXMenuRole, kAXMenuItemRole, kAXStaticTextRole, kAXScrollBarRole
 ]
 
-private func axDescendantFrames(_ root: AXUIElement, maxDepth: Int, maxNodes: Int) -> [(frame: CGRect, named: Bool)] {
-    var result: [(CGRect, Bool)] = []
+private func axDescendants(_ root: AXUIElement, windowOrigin: CGPoint, maxDepth: Int, maxNodes: Int) -> [ContentCandidate] {
+    var result: [ContentCandidate] = []
     var queue: [(AXUIElement, Int)] = [(root, 0)]
     var visited = 0
     while !queue.isEmpty, visited < maxNodes {
@@ -141,14 +180,16 @@ private func axDescendantFrames(_ root: AXUIElement, maxDepth: Int, maxNodes: In
         if depth > 0 {
             let role: String = axAttribute(element, kAXRoleAttribute) ?? ""
             if chromeRoles.contains(role) { continue }
+            let subrole: String = axAttribute(element, kAXSubroleAttribute) ?? ""
             if let frame = axFrame(element) {
                 let labels = [kAXIdentifierAttribute, kAXDescriptionAttribute, kAXRoleDescriptionAttribute, kAXTitleAttribute]
                     .compactMap { axAttribute(element, $0) as String? }
                     .joined(separator: " ")
                     .lowercased()
                 let named = labels.contains("simulatorview") || labels.contains("simulator display") || labels.contains("device screen")
-                result.append((frame, named))
+                result.append(ContentCandidate(rect: frame.offsetBy(dx: -windowOrigin.x, dy: -windowOrigin.y), subrole: subrole, named: named))
             }
+            if subrole == deviceHubScreenSubrole { continue }
         }
         if depth < maxDepth, let children: [AXUIElement] = axAttribute(element, kAXChildrenAttribute) {
             queue.append(contentsOf: children.map { ($0, depth + 1) })

@@ -13,10 +13,10 @@ import {
 
 import { mergeAdvertisedCommands } from '../commands.js';
 import { effectiveModelQuestions } from '../model-questions.js';
-import { observableWorkGuidance } from '../observable-work-rule.js';
+import { observableWorkGuidance, sessionInstructions } from '../observable-work-rule.js';
 import { NativeWorkerHistory } from '../worker-history.js';
 import { type NativeWorkerLaunch, nativeWorkerProjectToolsFirst } from '../worker-launch.js';
-import { discoverWorkspaceInstructionSources } from '../workspace-files.js';
+import { discoverWorkspaceInstructions } from '../workspace-files.js';
 
 import { applyStandaloneSessionEnv, nativeEnvironment } from './environment.js';
 import { persistRecord } from './journal.js';
@@ -86,13 +86,11 @@ export function buildInitialSessionInfo(options: {
     workerLaunch,
     requester,
   } = options;
-  const inheritedSystemPrompt =
-    previous?.info.nativeSessionId === params.resumeSessionId
-      ? previous?.info.instructions?.systemPrompt
-      : undefined;
+  const guidance = workerLaunch ? {} : observableWorkGuidance(params, previous?.info);
   const instructions = normalizeNativeSessionInstructions({
-    systemPrompt: inheritedSystemPrompt,
-    sources: discoverWorkspaceInstructionSources(params.cwd),
+    // Every launch appends its own text, a resume included, so an earlier one is never kept.
+    systemPrompt: sessionInstructions(discoveredSkills, guidance),
+    ...discoverWorkspaceInstructions(params.cwd),
   });
   return {
     ...(previous?.info.contextCompactions &&
@@ -138,7 +136,7 @@ export function buildInitialSessionInfo(options: {
           workerLeaseId: workerLaunch.leaseId,
           workerModelQuestions: effectiveModelQuestions(workerLaunch.modelQuestions),
         }
-      : observableWorkGuidance(params, previous?.info)),
+      : guidance),
     state: 'starting',
     // Until it has started: a resume that fails is tried again, also by a later host.
     ...(previous?.info.resumesOnInput ? { resumesOnInput: true as const } : {}),

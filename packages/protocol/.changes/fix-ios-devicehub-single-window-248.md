@@ -1,0 +1,1 @@
+- Nodes declare `resolvesSimulatorViewer` when they pick the simulator viewer app themselves.

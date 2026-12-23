@@ -13,7 +13,7 @@ import type { NativeEventInput } from './types.js';
 const fixture = `#!/usr/bin/env node
 if(process.argv.includes('--version')) { console.log('fixture 1'); process.exit(0); }
 const fs=require('node:fs');
-fs.writeFileSync('claude-background',process.env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS??'unset');
+fs.writeFileSync('argv',JSON.stringify(process.argv.slice(2)));
 if(process.env.OPENCODE_PERMISSION!==undefined)fs.writeFileSync('opencode-permission',process.env.OPENCODE_PERMISSION);
 let session='fixture-session',prompt,authenticated=process.env.ACP_FIXTURE_EXISTING_LOGIN==='1';
 const configOptions=process.env.ACP_FIXTURE_CONFIG?JSON.parse(process.env.ACP_FIXTURE_CONFIG):[{id:'model',currentValue:'specific-model',options:[{value:'specific-model'}]}];

@@ -136,7 +136,7 @@ async function sendNodeSubscribe(ss: ScreenSession, tier: ScreenStreamTier): Pro
   const result = await sendNodeRequest(
     node,
     Methods.SCREEN_SUBSCRIBE,
-    nodeScreenSubscribeParams(ss.nodeParams, tier),
+    nodeScreenSubscribeParams(node, ss.nodeParams, tier),
     { timeout: NODE_SCREEN_SUBSCRIBE_TIMEOUT_MS },
   );
   applyNodeResult(ss, tier, result);

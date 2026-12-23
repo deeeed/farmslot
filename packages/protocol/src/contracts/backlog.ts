@@ -232,6 +232,8 @@ export interface BacklogItem {
   scripted?: ScriptedRunnerConfig;
   effort?: string;
   taskTemplate?: TaskTemplateSelection;
+  /** Named project domain, same rules as on run.create. Unset = the slot or pool domain applies. */
+  domain?: string;
   app?: string;
   prepareProfile?: string;
   mode?: 'interactive' | 'autonomous';
@@ -288,6 +290,8 @@ export interface BacklogCreateInput {
   scripted?: ScriptedRunnerConfig;
   effort?: string;
   taskTemplate?: TaskTemplateSelection;
+  /** Named project domain, same rules as on run.create. Unset = the slot or pool domain applies. */
+  domain?: string;
   app?: string;
   prepareProfile?: string;
   mode?: 'interactive' | 'autonomous';
@@ -325,6 +329,8 @@ export interface BacklogUpdateInput {
   scripted?: ScriptedRunnerConfig | null;
   effort?: string | null;
   taskTemplate?: TaskTemplateSelection | null;
+  /** `null` clears the domain, so the slot or pool domain applies again. */
+  domain?: string | null;
   app?: string | null;
   prepareProfile?: string | null;
   mode?: 'interactive' | 'autonomous' | null;

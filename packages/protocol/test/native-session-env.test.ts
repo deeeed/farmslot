@@ -69,7 +69,6 @@ test('blocked sensitive, transport, executable, and loader variables are rejecte
     'GW_URL',
     'FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID',
     'FARMSLOT_NATIVE_EXECUTION_NODE_ID',
-    'FARMSLOT_CLAUDE_ACP_EXECUTABLE',
     'FARMSLOT_AGY_EXECUTABLE',
     'CLAUDE_CODE_EXECUTABLE',
     'CLAUDECODE',

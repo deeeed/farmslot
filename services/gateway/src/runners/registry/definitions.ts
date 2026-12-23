@@ -17,7 +17,6 @@ import type { RunnerSessionUsageProvider } from '../session-usage-provider.js';
 
 import {
   ANTIGRAVITY_RUNNER_DEFINITION,
-  buildClaudeAcpDefinition,
   NONE_RUNNER_DEFINITION,
   OPENCODE_RUNNER_DEFINITION,
   PI_RUNNER_DEFINITION,
@@ -41,7 +40,6 @@ export const KNOWN_RUNNERS: Record<string, RunnerDefinition> = {
   opencode: OPENCODE_RUNNER_DEFINITION,
   none: NONE_RUNNER_DEFINITION,
   scripted: SCRIPTED_RUNNER_DEFINITION,
-  'claude-acp': buildClaudeAcpDefinition(CLAUDE_RUNNER_DEFINITION),
   antigravity: ANTIGRAVITY_RUNNER_DEFINITION,
 };
 

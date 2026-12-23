@@ -175,7 +175,7 @@ test('changing execution nodes drops unlisted models while current-node custom i
 test('native catalog carries registered agent effort choices to the shared model picker', () => {
   const result = catalogForNativeRunners([
     {
-      runner: 'claude-acp',
+      runner: 'claude',
       models: ['haiku'],
       defaultModel: 'haiku',
       modes: ['default', 'plan'],
