@@ -100,6 +100,11 @@ export const tmuxStyles = css`
     transition: all 0.1s;
   }
 
+  .tmux-win-btn:disabled {
+    opacity: 0.6;
+    cursor: wait;
+  }
+
   .tmux-win-btn:hover {
     background: rgba(99, 102, 241, 0.12);
     color: ${unsafeCSS(colors.textPrimary)};

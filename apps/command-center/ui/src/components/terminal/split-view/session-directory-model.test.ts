@@ -5,8 +5,12 @@ import { createTmuxWorkerWatchItem, type TmuxWorkerSummary } from '@farmslot/pro
 
 import { reconcileTerminalWatchlist } from '../split-view-model.js';
 
-import { buildSessionDirectory, groupTmuxSessions } from './session-directory-model.js';
-import { workerWindowTabs } from './worker-window-tabs.js';
+import {
+  buildSessionDirectory,
+  groupTmuxSessions,
+  watchlistTargets,
+} from './session-directory-model.js';
+import { switchWorkerWindow, workerWindowTabs } from './worker-window-tabs.js';
 
 function pane(
   window: string,
@@ -68,4 +72,23 @@ test('worker tabs resolve the attached stream, sort numeric windows and target t
     ],
   );
   assert.equal(workerWindowTabs([stalled, working], stalled.ref)[0]?.ref, stalled.ref);
+});
+
+test('a tab replaces the visible tile even if its destination is selected beyond the layout cap', () => {
+  const selected = [idle.ref, working.ref, other.ref];
+  const switched = switchWorkerWindow(selected, idle.ref, working.ref);
+  assert.deepEqual(switched.slice(0, 1), [working.ref]);
+  assert.deepEqual(switched, [working.ref, idle.ref, other.ref]);
+  assert.deepEqual(switchWorkerWindow(selected, idle.ref, waiting.ref), [
+    waiting.ref,
+    working.ref,
+    other.ref,
+  ]);
+});
+
+test('a closed watched pane opens a surviving window on the same node without rewriting the star', () => {
+  const watches = reconcileTerminalWatchlist([createTmuxWorkerWatchItem(idle)], [other, waiting]);
+  assert.equal(watchlistTargets(watches, [other, waiting])[0]?.ref, waiting.ref);
+  assert.equal(watchlistTargets(watches, [other])[0]?.ref, idle.ref);
+  assert.equal(watches[0]?.ref, idle.ref);
 });

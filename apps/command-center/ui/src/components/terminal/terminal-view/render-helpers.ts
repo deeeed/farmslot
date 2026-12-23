@@ -55,12 +55,14 @@ export function renderProgressStatus(host: TerminalViewHost) {
 }
 
 export function renderTerminalTmuxToolbar(host: TerminalViewHost) {
-  if (!host.slotId && host.runId && !host._workerRef()) return null;
+  const worker = host._workerRef();
+  if (!host.slotId && host.runId && !worker) return null;
   return renderTmuxToolbar({
-    isWorkerTarget: Boolean(host._workerRef()),
+    isWorkerTarget: Boolean(worker),
+    workerWindowsDisabled: Boolean(worker && !host.canAttachWorker?.(worker)),
     mode: host._mode,
     selectMode: host._selectMode,
-    windows: host._workerRef() ? (host.workerWindows ?? []) : host._tmuxWindows,
+    windows: worker ? (host.workerWindows ?? []) : host._tmuxWindows,
     nativeWorkers: host.nativeWorkers,
     selectedNativeKey: host.nativeWorker ? nativeWorkerAttemptKey(host.nativeWorker) : '',
     selectNative: (contextId) => selectNative(host, contextId),

@@ -1,7 +1,7 @@
 import { html } from 'lit';
 import { keyed } from 'lit/directives/keyed.js';
 
-import { type TmuxWorkerRef, tmuxWorkerRefsMatch } from '@farmslot/protocol';
+import type { TmuxWorkerRef } from '@farmslot/protocol';
 
 import {
   encodeWorkerTerminalRef,
@@ -13,7 +13,7 @@ import { closeUnmountedPane, handleTerminalClose } from './pane-actions-controll
 import { saveSplitViewPreferences } from './persistence-controller.js';
 import { splitPaneKey } from './session-identity.js';
 import { type TerminalSplitViewHost, waitForCurrentWorkerInventory } from './types.js';
-import { workerWindowTabs } from './worker-window-tabs.js';
+import { switchWorkerWindow, workerWindowTabs } from './worker-window-tabs.js';
 
 export function canRenderWorker(
   host: TerminalSplitViewHost,
@@ -53,12 +53,8 @@ function selectWorkerWindow(
 ): void {
   const key = splitPaneKey({ type: 'worker', ref: next });
   const previous = splitPaneKey({ type: 'worker', ref: current });
-  if (!host._selectedWorkers.some((ref) => tmuxWorkerRefsMatch(ref, next))) {
-    host._selectedWorkers = host._selectedWorkers.map((ref) =>
-      tmuxWorkerRefsMatch(ref, current) ? next : ref,
-    );
-    saveSplitViewPreferences(host);
-  }
+  host._selectedWorkers = switchWorkerWindow(host._selectedWorkers, current, next);
+  saveSplitViewPreferences(host);
   host._focusedPane = key;
   if (host._expandedPane === previous) host._expandedPane = key;
 }

@@ -1,4 +1,8 @@
-import type { TmuxWorkerRef, TmuxWorkerSummary } from '@farmslot/protocol';
+import {
+  type TmuxWorkerRef,
+  tmuxWorkerRefsMatch,
+  type TmuxWorkerSummary,
+} from '@farmslot/protocol';
 
 import type { WorkerWindowTab } from '../terminal-view-renderers.js';
 
@@ -19,4 +23,17 @@ export function workerWindowTabs(
     }
   }
   return [...windows.values()].sort((a, b) => a.index - b.index);
+}
+
+/** Swap rather than just focusing a selected target: a smaller layout can hide its tile. */
+export function switchWorkerWindow(
+  selected: readonly TmuxWorkerRef[],
+  current: TmuxWorkerRef,
+  next: TmuxWorkerRef,
+): TmuxWorkerRef[] {
+  return selected.map((ref) => {
+    if (tmuxWorkerRefsMatch(ref, current)) return next;
+    if (tmuxWorkerRefsMatch(ref, next)) return current;
+    return ref;
+  });
 }

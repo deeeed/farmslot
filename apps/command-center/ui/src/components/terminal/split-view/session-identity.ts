@@ -88,8 +88,8 @@ export function runTintKey(runId: string): string {
 }
 
 /** Linked tmux sessions can share one pane; each session keeps its own tint. */
-export function tmuxTintKey(ref: Pick<TmuxWorkerRef, 'nodeId' | 'session' | 'target'>): string {
-  return `tmux:${ref.nodeId}:${ref.session}:${ref.target}`;
+export function tmuxTintKey(ref: Pick<TmuxWorkerRef, 'nodeId' | 'session'>): string {
+  return `tmux:${ref.nodeId}:${ref.session}`;
 }
 
 export type SlotTintSource = Pick<SlotStatus, 'slot' | 'machine' | 'session' | 'currentRunId'>;

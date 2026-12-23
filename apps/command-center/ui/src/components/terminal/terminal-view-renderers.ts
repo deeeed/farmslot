@@ -27,6 +27,7 @@ export type WorkerWindowTab = Omit<TmuxWindowSummary, 'panes'> & { ref: TmuxWork
 
 export interface TmuxToolbarContext {
   isWorkerTarget: boolean;
+  workerWindowsDisabled?: boolean;
   mode: TerminalMode;
   selectMode: boolean;
   windows: readonly Omit<TmuxWindowSummary, 'panes'>[];
@@ -80,6 +81,7 @@ function renderTerminalWindowTabs(ctx: TmuxToolbarContext) {
           class="tmux-win-btn ${!ctx.selectedNativeKey && window.active ? 'active' : ''}"
           role="tab"
           aria-selected=${!ctx.selectedNativeKey && window.active}
+          ?disabled=${ctx.workerWindowsDisabled}
           title=${`Window ${window.index}: ${window.name}`}
           @click=${() => {
             if (!ctx.isWorkerTarget) ctx.selectNative?.(null);

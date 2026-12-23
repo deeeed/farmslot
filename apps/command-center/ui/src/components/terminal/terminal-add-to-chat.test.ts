@@ -91,6 +91,13 @@ test('worker terminals show window tabs without slot actions and select the clic
   assert.match(litText(result), /class="tmux-windows"/);
   assert.doesNotMatch(litText(result), /Split horizontally|Kill pane/);
   assert.deepEqual(litBindings(result, 'aria-selected='), [true, false]);
+  const stale = toolbar(false, false, [], {
+    isWorkerTarget: true,
+    windows,
+    nativeWorkers: [],
+    workerWindowsDisabled: true,
+  });
+  assert.deepEqual(litBindings(stale, '?disabled='), [true, true]);
   const select = litBindings(result, '@click=')[1];
   assert.ok(typeof select === 'function');
   select();

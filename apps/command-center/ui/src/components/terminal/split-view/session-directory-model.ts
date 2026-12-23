@@ -148,6 +148,21 @@ export function groupTmuxSessions(
   return [...groups.values()];
 }
 
+/** Keep the saved star intact when its exact pane has closed but another window survives. */
+export function watchlistTargets(
+  watches: TmuxWorkerWatchEntry[],
+  workers: readonly TmuxWorkerSummary[],
+): TmuxWorkerWatchEntry[] {
+  if (watches.every((entry) => entry.live)) return watches;
+  const sessions = new Map(
+    groupTmuxSessions(workers, []).map(({ ref }) => [tmuxSessionKey(ref), ref]),
+  );
+  return watches.map((entry) => {
+    const fallback = !entry.live && sessions.get(tmuxSessionKey(entry.ref));
+    return fallback ? { ...entry, ref: fallback } : entry;
+  });
+}
+
 function tmuxEntry(
   { ref, worker, workers, watchEntry, attention }: TmuxDirectorySession,
   runsById: ReadonlyMap<string, RunListRow>,

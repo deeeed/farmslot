@@ -32,7 +32,9 @@ export function parseSessionTints(raw: string | null): Record<string, SessionTin
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return {};
   const out: Record<string, SessionTintId> = {};
   for (const [key, value] of Object.entries(parsed)) {
-    if (key && isSessionTintId(value)) out[key] = value;
+    // Older tmux tints ended with the pane ID. A session now owns one tint across windows.
+    const sessionKey = key.startsWith('tmux:') ? key.replace(/:%\d+$/, '') : key;
+    if (sessionKey && isSessionTintId(value)) out[sessionKey] = value;
   }
   return out;
 }
