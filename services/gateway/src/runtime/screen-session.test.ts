@@ -49,6 +49,7 @@ let mockSlotVars: {
 };
 let mockRuntimeDir = '.farmslot-runtime';
 let mockStreamInfoByCall: Array<{ slotId: string; resourceId?: string }> = [];
+let onResolveStream: (() => void) | undefined;
 let mockStreamInfoResult = {
   iosWindowName: 'audiolab-1',
   androidSerial: '49011FDKD0012X',
@@ -141,6 +142,7 @@ mock.module('../methods/stream-resolve.js', {
     resolveBrowserPid: async () => null,
     resolveSlotStreamAsync: async (slotId: string, resourceId?: string) => {
       mockStreamInfoByCall.push({ slotId, resourceId });
+      onResolveStream?.();
       return mockStreamInfoResult;
     },
   },
@@ -261,6 +263,25 @@ test('an iOS subscribe leaves the viewer app to a node that resolves it', async 
   });
   t.after(() => unsubscribeScreen(sub.handler));
   assert.equal(requests('screen.subscribe')[0]?.windowAppName, undefined);
+});
+
+test('a node replaced by an older one during resolution is still told the app', async (t) => {
+  resetMocks([{ slot: 'macpro-audiolab-1', platform: 'ios' }]);
+  mockNode = { machine: 'macpro', ws: nodeSocket, resolvesSimulatorViewer: true };
+  onResolveStream = () => {
+    mockNode = { machine: 'macpro', ws: nodeSocket };
+  };
+  t.after(() => {
+    onResolveStream = undefined;
+  });
+  const sub = await subscribeScreen({
+    slotId: 'macpro-audiolab-1',
+    resourceId: 'ios-sim',
+    ws: new FakeSocket(),
+    resourceIndex: 0,
+  });
+  t.after(() => unsubscribeScreen(sub.handler));
+  assert.equal(requests('screen.subscribe')[0]?.windowAppName, 'Simulator');
 });
 
 test('ios-sim keeps the Simulator capture target on an older node; android-device passes the resolved serial', async (t) => {

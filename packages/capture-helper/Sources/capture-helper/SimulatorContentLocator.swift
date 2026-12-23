@@ -101,10 +101,12 @@ private func runJSONCommand(_ argv: [String], developerDir: String?) -> [String:
     return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
 }
 
-/// Whether a viewer window title ("<name>" or "<name> – iOS 26.5") is this device's, and not
-/// another device's whose name only starts with or contains it ("mm-1" and "mm-10").
+/// Whether a viewer window title is this device's: "<name>" or "<name> – iOS 26.5". Any other
+/// text after the name belongs to another device ("mm-10" or "mm-1 – Clone" for "mm-1").
 func isWindowTitle(_ title: String, ofDevice name: String) -> Bool {
-    title == name || [" – ", " — ", " - "].contains { title.hasPrefix(name + $0) }
+    guard title.hasPrefix(name) else { return false }
+    let suffix = title.dropFirst(name.count)
+    return suffix.isEmpty || suffix.range(of: "^ [–—-] (iOS|iPadOS|tvOS|watchOS|visionOS) [0-9.]+$", options: .regularExpression) != nil
 }
 
 /// Locates the Simulator device screen inside a captured Simulator.app or DeviceHub.app window through the

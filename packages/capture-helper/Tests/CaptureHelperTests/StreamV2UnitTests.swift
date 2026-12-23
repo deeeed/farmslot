@@ -271,6 +271,8 @@ final class StreamV2UnitTests: XCTestCase {
         XCTAssertTrue(isWindowTitle("mm-1", ofDevice: "mm-1"))
         XCTAssertFalse(isWindowTitle("mm-10 – iOS 27.2", ofDevice: "mm-1"))
         XCTAssertFalse(isWindowTitle("iPhone 17 Pro – iOS 27.2", ofDevice: "iPhone 17"))
+        XCTAssertFalse(isWindowTitle("mm-1 - Clone – iOS 27.2", ofDevice: "mm-1"))
+        XCTAssertTrue(isWindowTitle("mm-1 - Clone – iOS 27.2", ofDevice: "mm-1 - Clone"))
         XCTAssertFalse(isWindowTitle("old mm-1 – iOS 27.2", ofDevice: "mm-1"))
     }
 

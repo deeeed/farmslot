@@ -189,9 +189,6 @@ export async function buildNodeScreenParams(
     resourceId,
     frameKey,
     platform,
-    // The node picks its Xcode's viewer. One that cannot needs the app name to open a missing
-    // window and to ignore other apps' windows.
-    windowAppName: platform === 'ios' && !node.resolvesSimulatorViewer ? 'Simulator' : undefined,
     iosWindowName: platform === 'ios' ? devInfo.iosWindowName : undefined,
     androidSerial: platform === 'android' ? devInfo.androidSerial : undefined,
     browserPid,
@@ -204,12 +201,17 @@ export async function buildNodeScreenParams(
 /** Full v2 `screen.subscribe` request: one consumer per gateway session (consumerId = frameKey),
  *  tier profile as maxFps/maxSize so a v1 node still captures at the right rate. */
 export function nodeScreenSubscribeParams(
+  node: ConnectedNode,
   base: NodeScreenSubscribeRequest,
   tier: ScreenStreamTier,
 ): NodeScreenSubscribeRequest {
   const profile = SCREEN_STREAM_TIER_PROFILES[tier];
   return {
     ...base,
+    // The node picks its Xcode's viewer. One that cannot needs the app name to open a missing
+    // window and to ignore other apps' windows. Decided per send: the node may be replaced.
+    windowAppName:
+      base.platform === 'ios' && !node.resolvesSimulatorViewer ? 'Simulator' : undefined,
     maxFps: profile.maxFps,
     maxSize: profile.maxSize,
     protocolVersion: SCREEN_STREAM_PROTOCOL_VERSION,
