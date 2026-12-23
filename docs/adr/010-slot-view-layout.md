@@ -149,7 +149,7 @@ The activity bar and sidebar of B are gone with them: Files, Search, Changes, In
 **Storage** replaces the single key of E:
 
 - `farmslot:workbench:v1:<scope>:slot:<slotId>`, `…:run:<runId>` and `…:native:<nodeId>:<sessionId>`: open state and tabs.
-- `farmslot:workbench-prefs:v1:<scope>`: position and sizes per route. Sizes of the former layout move here once.
+- `farmslot:workbench-prefs:v1:<scope>`: position and sizes per route. Sizes of the former layout move here once: those of the drawer, the pinned folder and the terminal. The widths of the file sidebar and the terminal column have no counterpart and are dropped.
 
 The single `slot-view` component, its one route and light DOM (A, F) stand.
 

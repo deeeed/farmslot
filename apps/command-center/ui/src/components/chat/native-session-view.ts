@@ -135,10 +135,16 @@ import { renderNativeSessionView } from './native-session-view/native-session-vi
 import type { LocalCommand } from './native-session-view/native-session-view-types.js';
 import {
   createSessionWorkbench,
+  openDropAlone,
   syncWorkspaceWithUrl,
 } from './native-session-view/native-workspace-open.js';
 import { timelineFrameStyles } from './session-outline/outline-styles.js';
-import { type ChatOpenDropDetail, handleOpenDrop, restoreDropDrawer } from './chat-drop-link.js';
+import {
+  canPreviewDrop,
+  type ChatOpenDropDetail,
+  handleOpenDrop,
+  restoreDropDrawer,
+} from './chat-drop-link.js';
 import type { ChatOpenFileDetail } from './chat-open-events.js';
 import {
   type ChatOpenSessionDetail,
@@ -210,7 +216,9 @@ export class NativeSessionView extends NativeSessionViewState {
   };
   private readonly openDrop = (event: CustomEvent<ChatOpenDropDetail>) => {
     if (!isOwnSessionEvent(this, event)) return;
-    handleOpenDrop(this, event);
+    const { key, otherPane = false } = event.detail;
+    if (canPreviewDrop(this) && openDropAlone(this, key, otherPane)) event.preventDefault();
+    else handleOpenDrop(this, event);
     if (event.defaultPrevented) closeSessionPeek(this);
   };
   private readonly openSession = (event: CustomEvent<ChatOpenSessionDetail>) => {

@@ -275,12 +275,15 @@ async function proveSlotAndDrops(ctx) {
   const { page, drive, keys, client } = ctx;
   const { reach } = drive;
   await open({ page }, '#slot/proof-1');
-  await reach((s) => s.slot === false, 'the slot with its workbench closed');
+  // Option+W is not for terminals, and the slot's terminal takes the focus when it connects.
+  await reach(
+    (s) => s.slot === false && s.live && s.focus === 'terminal',
+    'the slot with its workbench closed',
+  );
   await page.evaluate(BLUR);
   await keys.press('Meta+Shift+b');
   await reach((s) => s.slot === true, 'the slot files');
   await closes(ctx, 'Alt+w', 'the slot workbench', (s) => s.slot === false);
-  // Its own key is not for terminals, and the slot's terminal takes the focus when it connects.
   await page.evaluate(BLUR);
   await keys.press('Meta+Shift+b');
   await reach((s) => s.slot === true, 'files back');

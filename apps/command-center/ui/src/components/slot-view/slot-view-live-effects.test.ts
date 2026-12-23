@@ -239,6 +239,7 @@ function editableView() {
     _slotDrafts: [],
     _draftRefresh: 0,
     _autosaveArmed: new Map(),
+    _autosaveTimers: new Map(),
     _userSaves: new Map(),
     _saveFeedback: '',
     _editNotice: '',
@@ -286,6 +287,24 @@ test('selecting a file whose text is cached opens its own read when none is open
   assert.ok(opened.has('src/cached.ts'));
   assert.equal(view._liveFileHashes.get('src/cached.ts'), sha256('cached\n'));
   assert.equal(view._activeFile, 'src/cached.ts');
+});
+
+test('a slow file never opens a workbench the operator closed meanwhile', async (t) => {
+  gateway.connectionState = 'connected';
+  const { view } = editableView();
+  let answer!: () => void;
+  const slow = new Promise<void>((resolve) => (answer = resolve));
+  const { read } = view._workspaceReads;
+  t.mock.method(view._workspaceReads, 'read', async (...args: unknown[]) => {
+    await slow;
+    return Reflect.apply(read, view._workspaceReads, args);
+  });
+  const selected = handleSlotViewFileSelect(view, 'src/slow.ts');
+  assert.equal(view._activeFile, 'src/slow.ts', 'it opens at once');
+  view._workbench.setPosition('closed');
+  answer();
+  await selected;
+  assert.equal(view._workbench.isOpen, false);
 });
 
 test('a URL-opened branch diff does not paint a retired read cancellation', async (t) => {

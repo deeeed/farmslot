@@ -30,7 +30,7 @@ export function renderSlotViewPanelStyles(recoveryPhase: RecoveryPhase): string 
       }
       slot-view .sv-tool[aria-pressed='true'] {
         color: ${colors.accent};
-        background: ${colors.accent}1a;
+        background-image: linear-gradient(${colors.accent}1a, ${colors.accent}1a);
       }
       slot-view .sv-tool:hover {
         color: ${colors.textPrimary};

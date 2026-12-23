@@ -88,8 +88,8 @@ export function focusTab(state: WorkbenchState, id: string): WorkbenchState {
 }
 
 /**
- * Shows what an address names. The first item takes the focused pane, and a second one the other
- * pane while split. Items on screen already leave the state alone.
+ * Shows what an address names. The first item takes the focused pane, or the one it is open in, and
+ * while split a second one is shown in the other pane. Items on screen already leave the state alone.
  */
 export function showNamedTabs(
   state: WorkbenchState,
@@ -98,10 +98,16 @@ export function showNamedTabs(
 ): WorkbenchState {
   const shown = (tab: WorkbenchTab) => state.panes.some((pane) => pane.active === tabId(tab));
   if (tabs.every(shown)) return tabs.length && !state.open ? { ...state, open: true } : state;
-  const main = state.focused;
+  const main = (tabs[0] && paneOf(state, tabId(tabs[0]))) ?? state.focused;
   return tabs.reduceRight<WorkbenchState>((next, tab, index) => {
-    if (paneOf(next, tabId(tab)) !== undefined) return focusTab(next, tabId(tab));
-    return openTab(next, tab, split && index > 0 ? otherPane(main) : main);
+    const pane = split && index > 0 ? otherPane(main) : main;
+    const id = tabId(tab);
+    const held = paneOf(next, id);
+    if (held === undefined) return openTab(next, tab, pane);
+    if (held === pane || !split) return focusTab(next, id);
+    // Both items were in one pane, which shows only one of them.
+    const open = next.panes[held].tabs.find((each) => tabId(each) === id) ?? tab;
+    return openTab(closeTab(next, id), withoutPreview(open), pane);
   }, state);
 }
 
@@ -143,14 +149,20 @@ export function closeTab(state: WorkbenchState, id: string): WorkbenchState {
   return rest.length === 0 && state.focused === pane ? { ...next, focused: otherPane(pane) } : next;
 }
 
-/** One pane with every tab of both, showing what the focused pane showed. */
+/**
+ * One pane with every tab of both, showing what the focused pane showed. Only that one can still be
+ * a preview: a pane has one, and the next preview would replace the other.
+ */
 export function mergePanes(state: WorkbenchState): WorkbenchState {
   const [first, second] = state.panes;
   if (second.tabs.length === 0) return state.focused === 0 ? state : { ...state, focused: 0 };
   const active = state.panes[state.focused].active || first.active || second.active;
+  const tabs = [...first.tabs, ...second.tabs].map((tab) =>
+    tab.preview && tabId(tab) !== active ? withoutPreview(tab) : tab,
+  );
   return {
     ...state,
-    panes: [{ tabs: [...first.tabs, ...second.tabs], active }, EMPTY_PANE],
+    panes: [{ tabs, active }, EMPTY_PANE],
     focused: 0,
   };
 }

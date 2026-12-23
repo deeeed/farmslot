@@ -25,6 +25,8 @@ const ROUTE = 'native';
 const WORKSPACE: WorkbenchTab = { kind: 'workspace', ref: '' };
 /** A file of the session opened on its own, to read beside another item. */
 const fileTab = (path: string): WorkbenchTab => ({ kind: 'file', ref: path, preview: true });
+/** Kinds with a tab of their own beside Workspace. */
+const ALONE: ReadonlySet<string> = new Set(['file', 'drop']);
 
 export type WorkspaceOpenHost = Pick<
   NativeSessionViewState,
@@ -98,8 +100,9 @@ export function createSessionWorkbench(
       position: namedWorkbenchPosition(hashParams()),
     }),
     nameable: ({ kind }) => kind === WORKSPACE.kind,
-    known: ({ kind }) => kind === WORKSPACE.kind || kind === 'file',
-    label: ({ kind, ref }) => (kind === WORKSPACE.kind ? 'Workspace' : basename(ref)),
+    known: ({ kind }) => kind === WORKSPACE.kind || ALONE.has(kind),
+    label: ({ kind, ref }) =>
+      kind === WORKSPACE.kind ? 'Workspace' : kind === 'drop' ? `Drop ${ref}` : basename(ref),
     title: ({ kind, ref }) => (kind === WORKSPACE.kind ? 'Files, changes and Drops' : ref),
     // Behind another tab it keeps its open files. A closed workbench reads nothing.
     keep: ({ kind }) => kind === WORKSPACE.kind && workbench.isOpen,
@@ -175,19 +178,49 @@ export function visitWorkspace(host: Pick<WorkspaceOpenHost, 'workbench'>, open:
   else host.workbench.endVisit();
 }
 
-/** Opens a workspace-relative path in Workspace, or alone in the other pane. */
+/**
+ * Opens an item in a tab of its own: in the other pane, or in this one when it shows such a tab.
+ * False when Workspace shows it instead, because it has it open or is what the pane shows.
+ */
+function openAlone(
+  host: Pick<WorkspaceOpenHost, 'workbench' | 'compact'>,
+  tab: WorkbenchTab,
+  other: boolean,
+  inWorkspace: boolean,
+): boolean {
+  const { workbench } = host;
+  // A compact view has no room for panes.
+  if (host.compact) return false;
+  if (!workbench.has(tab)) {
+    if (inWorkspace) return false;
+    const here = workbench.isOpen && ALONE.has(workbench.current?.kind ?? '');
+    if (!other && !here) return false;
+  }
+  workbench.open(tab, other);
+  return true;
+}
+
+/** Opens a linked Drop in a tab of its own, where a tab like it belongs. */
+export function openDropAlone(
+  host: Pick<WorkspaceOpenHost, 'workbench' | 'compact'>,
+  key: string,
+  other: boolean,
+): boolean {
+  const inWorkspace = isWorkspaceShown(host) && browserViewState.get(workspaceFields.drop) === key;
+  return openAlone(host, { kind: 'drop', ref: key }, other, inWorkspace);
+}
+
+/** Opens a workspace-relative path in Workspace, or alone where a file alone belongs. */
 export function openInSessionWorkspace(
   host: NativeSessionViewState,
   path: string,
   line: number,
   other = false,
 ): void {
-  // A compact view has no room for panes.
-  if (other && !host.compact) {
-    host.fileLines.set(path, line);
-    host.workbench.open(fileTab(path), true);
-    return;
-  }
+  const inWorkspace =
+    isWorkspaceShown(host) && host.renderRoot.querySelector('native-workspace')?.selected === path;
+  host.fileLines.set(path, line);
+  if (openAlone(host, fileTab(path), other, inWorkspace)) return;
   setWorkspaceOpen(host, true);
   void host.updateComplete.then(() =>
     host.renderRoot.querySelector('native-workspace')?.openPath(path, line),

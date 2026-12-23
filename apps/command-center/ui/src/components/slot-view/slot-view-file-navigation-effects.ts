@@ -51,11 +51,11 @@ export async function openSlotViewIndexedFile(
 ): Promise<void> {
   const resolvedPath = resolveSlotViewOpenFilePath(view._workspaceFiles.index.paths, path);
   view._revealLine = 0;
-  // Another slot or read took over meanwhile.
-  if (!(await view._handleFileSelect(resolvedPath, other))) return;
   // A tab that shows the file's changes shows the file instead.
   const tab = view._openFiles.find((file) => file.path === resolvedPath);
   if (tab?.type === 'diff') view._workbench.open(slotItem('file', resolvedPath, !tab.pinned));
+  // Another slot or read took over meanwhile.
+  if (!(await view._handleFileSelect(resolvedPath, other))) return;
   revealSlotViewPosition(view, resolvedPath, line, column);
 }
 

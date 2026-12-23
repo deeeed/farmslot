@@ -306,7 +306,7 @@ export class SlotView extends SlotViewRecipePresenter {
 
   disconnectedCallback() {
     this._recoveryNotice.clear();
-    clearTimeout(this._autosaveTimer);
+    for (const pause of this._autosaveTimers.values()) clearTimeout(pause);
     this._unsubDrafts?.();
     super.disconnectedCallback();
     disconnectSlotView(this);

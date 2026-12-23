@@ -94,6 +94,14 @@ export function renderSessionTab(host: NativeSessionViewState, tab: WorkbenchTab
       .file=${{ path: tab.ref, line: host.fileLines.get(tab.ref) ?? 0, column: 0 }}
     ></workspace-file-pane>`;
   }
+  if (tab.kind === 'drop') {
+    void import('../native-workspace/workspace-drop-preview.js');
+    return html`<workspace-drop-preview
+      .dropKey=${tab.ref}
+      .sessionTarget=${{ sessionId: session.id, executionNodeId: session.executionNodeId }}
+      @drop-preview-close=${() => host.workbench.close(tab)}
+    ></workspace-drop-preview>`;
+  }
   return renderWorkspace(host, session);
 }
 

@@ -1,5 +1,6 @@
 import { viewRouteFromLink } from '@farmslot/protocol/surfaces/view-links';
 
+import { withoutShellViewState } from '../../utils/sidebar-view-state.js';
 import { samePageHash } from '../chat/chat-drop-link.js';
 import {
   isRunDetailHashForRun,
@@ -20,7 +21,8 @@ export function slotLinkTabs(
 ): WorkbenchTab[] {
   const hash = viewRouteFromLink(href) ?? samePageHash(href, pageUrl);
   const [route = '', query = ''] = hash.replace(/^#/, '').split('?');
-  const params = new URLSearchParams(query);
+  // The shell added its own state to the link before the click got here.
+  const params = withoutShellViewState(new URLSearchParams(query));
   if (slot.runId && isRunDetailHashForRun(slot.runId, hash)) {
     const step = selectedStepNameFromRunDetailHash(hash);
     return step && params.size === 1 ? [slotItem('run-step', step)] : [];

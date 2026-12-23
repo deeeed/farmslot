@@ -98,7 +98,12 @@ try {
       "return Boolean(document.querySelector('slot-view')?.renderRoot.querySelector('file-tree'))",
     ))
   )
-    await cdp('click', route, 'slot-view [data-testid="slot-tool-files"]');
+    // Files in the other pane: the file stays on screen.
+    await cdp(
+      'eval',
+      route,
+      `document.querySelector('slot-view [data-testid="slot-tool-files"]').dispatchEvent(new MouseEvent('click', { bubbles: true, altKey: true }))`,
+    );
   const warm = await until(
     (value) => value.ready && value.content === original && value.renderedEditor,
     'The real workspace must open the owned file through shared queries',

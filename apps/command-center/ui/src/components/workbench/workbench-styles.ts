@@ -47,9 +47,8 @@ export const workbenchStyles = `
     display: none;
   }
   .wb-layout[data-position='split'] > .wb-dock {
-    grid-template-rows:
-      auto minmax(0, calc(var(--wb-split) * 1fr))
-      auto auto minmax(0, calc((1 - var(--wb-split)) * 1fr));
+    /* fr is no unit calc() can multiply, so the host writes both. */
+    grid-template-rows: auto minmax(0, var(--wb-first)) auto auto minmax(0, var(--wb-second));
   }
   .wb-bar {
     display: flex;

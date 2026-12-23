@@ -349,6 +349,24 @@ export function renderSlotViewWorkspaceStyles(): string {
         color: ${colors.textMuted};
         font-size: ${fonts.sizeSm};
       }
+      /* No room beside the main column, so it covers it, as the workbench does. */
+      @media (max-width: 1000px) {
+        slot-view .sv-review-col {
+          position: absolute;
+          inset: 0;
+          z-index: 3;
+          width: auto !important;
+        }
+      }
+      /* Most files are read before this would be seen. */
+      slot-view .sv-empty-editor[role='status'] {
+        animation: sv-late 0s 200ms both;
+      }
+      @keyframes sv-late {
+        from {
+          visibility: hidden;
+        }
+      }
 
       /* --- Resource chips in header --- */
       slot-view .sv-resource-chips {

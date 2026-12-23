@@ -58,6 +58,7 @@ test('what cannot be stored holds until the page reloads, and is stored when it 
   blocked = true;
   assert.equal(saveWorkbenchPrefs('runs', { side: 0.6 }, 'me'), false);
   assert.equal(readWorkbenchPrefs('runs', 'me').side, 0.6);
+  assert.equal(readWorkbenchPrefs('runs', 'someone-else').side, 0.5, 'and only for its owner');
   blocked = false;
   assert.equal(saveWorkbenchPrefs('runs', { dock: 'split' }, 'me'), true);
   const saved = JSON.parse(stored.get(workbenchPrefsKey('me')) ?? '');

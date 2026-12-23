@@ -99,13 +99,24 @@ export interface ChatDropPreviewHost {
   error: string;
 }
 
+/** Whether the chat has somewhere to preview a drop. */
+export function canPreviewDrop(
+  host: Pick<
+    ChatDropPreviewHost,
+    'session' | 'compact' | 'workspaceAllowed' | 'hasFarmWorkspaceAccess'
+  >,
+): boolean {
+  return Boolean(
+    host.session && !host.compact && host.workspaceAllowed && host.hasFarmWorkspaceAccess,
+  );
+}
+
 /** Previews a linked drop beside the chat; a view with no room for it lets the link navigate. */
 export function handleOpenDrop(
   host: ChatDropPreviewHost,
   event: CustomEvent<ChatOpenDropDetail>,
 ): void {
-  if (!host.session || host.compact || !host.workspaceAllowed || !host.hasFarmWorkspaceAccess)
-    return;
+  if (!canPreviewDrop(host)) return;
   event.preventDefault();
   const opensDrawer = !host.workspace;
   host.error = '';

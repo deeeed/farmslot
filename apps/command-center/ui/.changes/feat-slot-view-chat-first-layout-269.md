@@ -1,6 +1,7 @@
 - Slot View opens on its chat. Files, diffs, Drops, run steps, the simulator, the gates and the host terminal open as tabs in a workbench beside the chat, above it, or in two stacked panes. A slot without structured chat still opens on its terminal.
-- Links in a slot's chat open in the workbench: file paths at their line, changed files as a diff, Drops, run steps with a link to their evidence, and the live simulator. `Alt`+click opens the other pane, and an item that is already open gets the focus instead of a second tab.
+- Links in a slot's chat open in the workbench: file paths at their line, changed files as a diff, Drops, run steps with a link to their evidence, and the live simulator. File paths in a slot's terminal open there too. `Alt`+click opens the other pane, and an item that is already open gets the focus instead of a second tab.
 - A ready or review gate shows a card in the chat and a badge, and opens nothing by itself. You decide it in the workbench's Gate tab.
 - Each slot and session keeps its own open tabs, and each screen its workbench position and size. A shared link opens its item for that visit only.
 - Session Detail uses the same workbench: `Alt`+click a file to read it beside Workspace. The position and size of the former split carry over.
+- Two files edited side by side each save on their own.
 - Quick Open puts a file in the other pane with `Cmd`/`Ctrl`+`Enter` in both screens.

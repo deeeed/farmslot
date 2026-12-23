@@ -1,4 +1,5 @@
 import { html, nothing } from 'lit';
+import { keyed } from 'lit/directives/keyed.js';
 
 import { checklistProgressView } from '@farmslot/review-dispatch';
 
@@ -120,16 +121,20 @@ function renderTool(view: SlotView, tool: SlotTool): unknown {
         @diagnostics-refresh=${() => view._runDiagnostics()}
       ></problems-panel>`;
     case 'comments':
-      return html`<pr-comments-panel
-        class="sv-tab-fill"
-        .threads=${view._prThreads}
-        .pr=${view._prNumber ?? 0}
-        .repo=${view._prRepo ?? ''}
-        .currentUser=${view._prCurrentUser}
-        .loading=${view._prCommentsLoading}
-        @comment-navigate=${(e: CustomEvent) => view._handleCommentNavigate(e.detail)}
-        @thread-resolved=${() => view._loadPRComments()}
-      ></pr-comments-panel>`;
+      // Text typed for one pull request must not be sent to another.
+      return keyed(
+        `${view._prRepo}#${view._prNumber}`,
+        html`<pr-comments-panel
+          class="sv-tab-fill"
+          .threads=${view._prThreads}
+          .pr=${view._prNumber ?? 0}
+          .repo=${view._prRepo ?? ''}
+          .currentUser=${view._prCurrentUser}
+          .loading=${view._prCommentsLoading}
+          @comment-navigate=${(e: CustomEvent) => view._handleCommentNavigate(e.detail)}
+          @thread-resolved=${() => view._loadPRComments()}
+        ></pr-comments-panel>`,
+      );
     case 'gate':
       return renderGateTab(view);
     case 'host-terminal':
@@ -175,6 +180,7 @@ function renderHostTerminalTab(view: SlotView) {
     .slotId=${view.slotId}
     .runId=${slotViewSessionRunId(view)}
     .bareSession=${true}
+    .fileLinks=${true}
   ></terminal-view>`;
 }
 

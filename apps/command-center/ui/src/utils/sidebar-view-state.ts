@@ -24,6 +24,16 @@ export function clampSidebarWidth(width: number): number {
   return Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, Math.round(width)));
 }
 
+/** The parameters without the shell's own, which its links inherit from the page. */
+export function withoutShellViewState(params: URLSearchParams): URLSearchParams {
+  return viewStateParams(params, (values) => {
+    values.set(SIDEBAR_PANEL_FIELD, false);
+    values.set(SIDEBAR_WIDTH_FIELD, DEFAULT_SIDEBAR_WIDTH);
+    values.set(GLOBAL_PROJECTS_FIELD, []);
+    values.set(GLOBAL_MACHINES_FIELD, []);
+  });
+}
+
 /** Shell choices belong to every workspace route. Destination choices remain authoritative. */
 export function inheritSidebarViewState(
   params: URLSearchParams,

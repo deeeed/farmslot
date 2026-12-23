@@ -11,11 +11,14 @@ import {
   keepMineSlotViewConflict,
   keepTheirsSlotViewConflict,
   slotViewEditable,
-  slotViewFileChangedPath,
   slotViewReadOnly,
-  slotViewSaveState,
 } from './slot-view-edit-effects.js';
 import { slotViewGateWarning } from './slot-view-edit-model.js';
+import {
+  slotViewFileChangedPath,
+  slotViewSaveFeedback,
+  slotViewSaveState,
+} from './slot-view-save-state.js';
 
 const SAVE_STATE_LABELS = {
   saved: '',
@@ -49,21 +52,18 @@ export function renderSlotViewSaveControl(view: SlotView, path: string) {
     >`;
   }
   const state = slotViewSaveState(view, path);
+  const feedback = slotViewSaveFeedback(view, path);
   return html`<span class="sv-save-state" data-testid="file-save-state" data-state=${state}
       >${SAVE_STATE_LABELS[state]}</span
     >
     <button
-      class="sv-save-btn ${view._saveFeedback}"
+      class="sv-save-btn ${feedback}"
       data-testid="file-save"
       ?disabled=${refreshing || view._saveFeedback === 'saving'}
       @click=${() => void view._saveFile(path)}
       title=${refreshing ? AVAILABLE_AFTER_REFRESH : 'Save (writes to disk)'}
     >
-      ${view._saveFeedback === 'saving'
-        ? 'Saving...'
-        : view._saveFeedback === 'saved'
-          ? 'Saved'
-          : 'Save'}
+      ${feedback === 'saving' ? 'Saving...' : feedback === 'saved' ? 'Saved' : 'Save'}
     </button>`;
 }
 

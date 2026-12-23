@@ -129,6 +129,26 @@ test('Alt+click opens the other pane, and leaving split closes no tab', () => {
   );
 });
 
+test('Alt+click with nothing open still opens the other pane', () => {
+  const { workbench } = new Screen('a');
+  workbench.open(item('x'), true);
+  assert.deepEqual(
+    [workbench.position, ...workbench.shown.map(({ ref }) => ref)],
+    ['split', 'x', 'home'],
+  );
+});
+
+test("a position in one owner's link never merges the panes of the next", () => {
+  const { workbench } = new Screen('b');
+  workbench.open(item('x'));
+  workbench.open(item('y'), true);
+  const screen = new Screen('a', 'file=z&workbench=top');
+  screen.owner = { kind: 'slot', slotId: 'b' };
+  screen.address = '';
+  screen.workbench.hostUpdate();
+  assert.equal(screen.seen, 'split y x');
+});
+
 test('a visit the screen starts ends without a trace', () => {
   const screen = new Screen('a');
   screen.workbench.visit(item('drop'));

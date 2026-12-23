@@ -52,6 +52,10 @@ test('a chat link opens a tab only for this slot and the run it shows', () => {
   assert.deepEqual(tabs('#slot/s1?resource=ios-sim'), [slotItem('device', 'ios-sim')]);
   assert.deepEqual(tabs('#slot/s1?runId=r1&file=a.ts'), [slotItem('file', 'a.ts')]);
   assert.deepEqual(tabs('http://localhost:5174/#slot/s1?tab=gate'), [slotTool('gate')]);
+  // With filters or a resized sidebar, the shell adds them to every link that is clicked.
+  const shell = 'projects=p&machines=m&sidebarWidth=300&panels=sidebar';
+  assert.deepEqual(tabs(`#run/r1?step=monitor&${shell}`), [slotItem('run-step', 'monitor')]);
+  assert.deepEqual(tabs(`#slot/s1?file=a.ts&${shell}`), [slotItem('file', 'a.ts')]);
   for (const elsewhere of [
     '#run/r2?step=monitor',
     '#run/r1',

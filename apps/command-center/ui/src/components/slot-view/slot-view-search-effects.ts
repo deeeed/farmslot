@@ -16,10 +16,10 @@ import { slotTool } from './slot-view-tabs.js';
 export async function runSlotViewDiagnostics(view: SlotView) {
   if (!view._isLive || view._diagnosticsLoading) return;
   view._diagnosticsLoading = true;
+  const { slotId } = view;
   try {
-    const result = await gateway.request<DiagnosticsRunResult>(Methods.DIAGNOSTICS_RUN, {
-      slotId: view.slotId,
-    });
+    const result = await gateway.request<DiagnosticsRunResult>(Methods.DIAGNOSTICS_RUN, { slotId });
+    if (view.slotId !== slotId) return;
     view._diagnostics = result.diagnostics;
     view._diagnosticsTruncated = result.truncated;
   } catch (err) {
@@ -27,10 +27,24 @@ export async function runSlotViewDiagnostics(view: SlotView) {
       '[slot-view] diagnostics run failed:',
       err instanceof Error ? err.message : String(err),
     );
-    view._diagnostics = [];
+    if (view.slotId === slotId) view._diagnostics = [];
   } finally {
-    view._diagnosticsLoading = false;
+    if (view.slotId === slotId) view._diagnosticsLoading = false;
   }
+}
+
+/** The latest search of each view: an earlier one's answer is not shown. */
+const searches = new WeakMap<SlotView, symbol>();
+
+/** Results belong to the slot they were asked for. */
+export function clearSlotViewSearch(view: SlotView): void {
+  searches.delete(view);
+  view._searchResults = [];
+  view._searchTruncated = false;
+  view._searchLoading = false;
+  view._diagnostics = [];
+  view._diagnosticsTruncated = false;
+  view._diagnosticsLoading = false;
 }
 
 export async function handleSlotViewDiagnosticNavigate(
@@ -47,19 +61,23 @@ export async function executeSlotViewSearch(view: SlotView) {
   view._searchLoading = true;
   view._searchResults = [];
   view._searchTruncated = false;
+  const search = Symbol('search');
+  searches.set(view, search);
+  const latest = () => searches.get(view) === search;
   try {
     const result = await gateway.request<SearchQueryResult>(Methods.SEARCH_QUERY, {
       slotId: view.slotId,
       pattern: view._searchQuery,
       maxResults: 200,
     });
+    if (!latest()) return;
     view._searchResults = result.matches;
     view._searchTruncated = result.truncated;
   } catch (err) {
     console.warn('[slot-view] search failed:', err instanceof Error ? err.message : String(err));
-    view._searchResults = [];
+    if (latest()) view._searchResults = [];
   } finally {
-    view._searchLoading = false;
+    if (latest()) view._searchLoading = false;
   }
 }
 

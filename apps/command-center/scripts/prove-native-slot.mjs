@@ -82,7 +82,7 @@ const inspect = () =>
   const {gateway}=await import('/src/gateway-client.ts');
   ${walk}
   const v=all.find(e=>e.localName==='native-session-view');
-  const terminals=all.filter(e=>e.localName==='terminal-view'),t=terminals.find(e=>e.bareSession)??terminals[0];
+  const terminals=all.filter(e=>e.localName==='terminal-view'&&e.checkVisibility()),t=terminals.find(e=>e.bareSession)??terminals[0];
   const slot=document.querySelector('slot-view');
   return {url:location.hash,timeOrigin:performance.timeOrigin,ready:document.readyState,hydrated:isFullyHydrated(getState().hydrated),gateway:gateway.connectionState,runId:slot?._linkedRun?.id,runCurrent:!!slot?._linkedRunCurrent,recovery:slot?._recoveryPhase,native:!!v,session:v?.session?.id,composer:!!v?.shadowRoot.querySelector('[data-testid=native-message]'),host:!!document.querySelector('[data-testid=slot-tool-host-terminal]'),bare:!!t?.bareSession,connected:!!t?._connected,terminalMode:t?._mode,terminalPhase:t?._attachPhase,viewport:{width:innerWidth,height:innerHeight,dpr:devicePixelRatio}};
 })()`);

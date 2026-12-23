@@ -134,6 +134,8 @@ export abstract class SlotViewState extends LitElement {
   @state() _searchLoading = false;
   @state() _searchTruncated = false;
   @state() _saveFeedback: '' | 'saving' | 'saved' = '';
+  /** The draft it is about: one save runs at a time, and two files can be on screen. */
+  _saveFeedbackFor = '';
 
   // --- Editing (ADR-009 Amendment 1) ---
   _draftStore?: DraftStore;
@@ -144,7 +146,7 @@ export abstract class SlotViewState extends LitElement {
   _draftRefresh = 0;
   /** The connection a draft may autosave on; restored and reconnected drafts are absent. */
   _autosaveArmed = new Map<string, number>();
-  _autosaveTimer?: ReturnType<typeof setTimeout>;
+  readonly _autosaveTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /** What the user last saved per draft identity, to tell a worker's later write apart. */
   _userSaves = new Map<string, { hash: string; content: string }>();
   @state() _saveConflict?: {

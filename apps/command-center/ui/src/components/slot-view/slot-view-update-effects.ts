@@ -5,6 +5,7 @@ import type { SlotView } from './slot-view.js';
 import { refreshSlotViewDrafts } from './slot-view-edit-effects.js';
 import { restoreSlotViewPanels } from './slot-view-panel-state.js';
 import { refreshSlotViewRecipeRunnerOptions } from './slot-view-recipe-runner-effects.js';
+import { clearSlotViewSearch } from './slot-view-search-effects.js';
 import { loadShownSlotViewTabs } from './slot-view-tab-content.js';
 import { forgetSlotViewTabReads } from './slot-view-tab-reads.js';
 import { enterSlotViewWorkbench } from './slot-view-url-effects.js';
@@ -34,6 +35,10 @@ export function prepareSlotViewSlotChange(view: SlotView): void {
   view._unavailableContextKeys = new Set();
   view._revealLine = 0;
   view._showInlineComments = false;
+  view._prNumber = null;
+  view._prRepo = null;
+  view._prThreads = [];
+  clearSlotViewSearch(view);
   restoreSlotViewPanels(view);
   if (view._isLive) {
     if (gateway.connectionState === 'connected') {

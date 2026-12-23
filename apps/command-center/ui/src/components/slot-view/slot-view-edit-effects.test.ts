@@ -59,6 +59,7 @@ mock.module('../../state.js', {
 
 const { withSlotWorkbench } = await import('../../testing/slot-workbench.js');
 const effects = await import('./slot-view-edit-effects.js');
+const saveState = await import('./slot-view-save-state.js');
 const commands = await import('./slot-view-file-command-effects.js');
 const { retireDraftScope } = await import('../../draft-scopes.js');
 type View = Parameters<typeof effects.refreshSlotViewDrafts>[0];
@@ -94,6 +95,7 @@ function makeView(store: DraftStore, fields: Record<string, unknown> = {}): View
     _slotDrafts: [],
     _draftStore: store,
     _autosaveArmed: new Map(),
+    _autosaveTimers: new Map(),
     _userSaves: new Map(),
     _editNotice: '',
     _saveRefused: '',
@@ -354,10 +356,10 @@ test("a worker's write over the user's save shows a notice and keeps the user's 
 
   // The workspace read reports the user's own save first: nothing to say.
   await effects.noteSlotViewFileRead(view, 'src/value.ts', mine, sha256(mine));
-  assert.equal(effects.slotViewFileChangedPath(view), '');
+  assert.equal(saveState.slotViewFileChangedPath(view), '');
   const worker = 'export const value = 11; // worker\n';
   await effects.noteSlotViewFileRead(view, 'src/value.ts', worker, sha256(worker));
-  assert.equal(effects.slotViewFileChangedPath(view), 'src/value.ts');
+  assert.equal(saveState.slotViewFileChangedPath(view), 'src/value.ts');
   const [kept] = await store.list('scope-a');
   assert.deepEqual(
     { base: kept.baseContent, baseHash: kept.baseHash, edited: kept.editedContent },
@@ -393,7 +395,7 @@ test('typing while a save is pending stays a draft over the saved text', async (
   );
   assert.equal(view._fileDrafts.get('src/value.ts')?.editedContent, newer);
   assert.equal(view._liveFileContents.get('src/value.ts'), sent);
-  assert.equal(effects.slotViewSaveState(view, 'src/value.ts'), 'draft');
+  assert.equal(saveState.slotViewSaveState(view, 'src/value.ts'), 'draft');
 });
 
 test('a save that fails without a refusal keeps the newest draft and its autosave as they were', async (t) => {
@@ -418,7 +420,7 @@ test('a save that fails without a refusal keeps the newest draft and its autosav
     { base, edited: newer, state: 'current' },
   );
   assert.deepEqual([...view._autosaveArmed], armed);
-  assert.equal(effects.slotViewSaveState(view, 'src/value.ts'), 'refused');
+  assert.equal(saveState.slotViewSaveState(view, 'src/value.ts'), 'refused');
 });
 
 test("a restored draft on another slot never inherits the first slot's autosave", async (t) => {
@@ -576,7 +578,7 @@ test('a conflict read back after the view moved to another slot is never shown t
   reread();
   assert.equal(await saving, false);
   assert.equal(view._saveConflict, undefined);
-  assert.equal(effects.slotViewSaveState(view, 'src/value.ts'), 'draft');
+  assert.equal(saveState.slotViewSaveState(view, 'src/value.ts'), 'draft');
   await effects.keepTheirsSlotViewConflict(view);
   assert.equal(view._fileDrafts.get('src/value.ts')?.editedContent, restored.editedContent);
   assert.equal(view._liveFileContents.get('src/value.ts'), base);
@@ -631,6 +633,25 @@ test("a draft typed while another file's save is pending autosaves once that sav
     );
     t.mock.timers.reset();
   }
+});
+
+test('two files on screen each save after their own pause', async (t) => {
+  const store = reset(t);
+  const paths = ['src/value.ts', 'src/other.ts'];
+  const view = makeView(store, {
+    _liveFileContents: new Map(paths.map((path) => [path, base])),
+    _liveFileHashes: new Map(paths.map((path) => [path, sha256(base)])),
+  });
+  reply = async (write) => ({ ok: true, hash: sha256(String(write.params.content)) });
+  view._workbench.open(slotFileTab('src/other.ts'), true);
+  for (const path of paths) await effects.editSlotViewFile(view, path, `// ${path}\n`);
+  for (let pause = 0; pause < 2; pause++) {
+    t.mock.timers.tick(effects.SLOT_VIEW_AUTOSAVE_PAUSE_MS);
+    await flush();
+  }
+  assert.deepEqual(writes.map(({ params }) => params.path).sort(), [...paths].sort());
+  const told = paths.map((path) => saveState.slotViewSaveFeedback(view, path));
+  assert.deepEqual(told.sort(), ['', 'saved'], 'only the file that was saved says so');
 });
 
 test("keeping the current file after the view moved on leaves the other slot's draft alone", async (t) => {
@@ -865,9 +886,15 @@ test('Save pressed on slot A never saves the draft slot B shows by the time A is
     _isRecoveryBlocked: false,
     _pinFile: () => {},
     _diagnostics: [],
-    querySelectorAll: () => [
-      { filePath: 'src/value.ts', _editor: { getValue: () => 'export const value = 170;\n' } },
-    ],
+    // The file as it was committed is open beside it, and comes first.
+    querySelectorAll: () =>
+      [
+        ['file:branch:a..b:src/value.ts', 'committed\n'],
+        ['file:src/value.ts', 'export const value = 170;\n'],
+      ].map(([tab, text]) => ({
+        dataset: { tab },
+        querySelector: () => ({ _editor: { getValue: () => text } }),
+      })),
   });
   hold();
   const saving = commands.saveSlotViewFile(view);
@@ -921,24 +948,24 @@ test("slot A's save, refusal and worker notice never carry over to slot B's file
   const other = 'export const value = 191; // slot b\n';
   await effects.noteSlotViewFileRead(view, 'src/value.ts', other, sha256(other));
   assert.deepEqual(await store.list('scope-a', 'slot-b'), []);
-  assert.equal(effects.slotViewFileChangedPath(view), '');
+  assert.equal(saveState.slotViewFileChangedPath(view), '');
 
   // A worker's notice and a refusal on A stay on A.
   Object.assign(view, { slotId: 'slot-a', _slot: fleetSlots[0] });
   const worker = 'export const value = 192; // worker\n';
   await effects.noteSlotViewFileRead(view, 'src/value.ts', worker, sha256(worker));
-  assert.equal(effects.slotViewFileChangedPath(view), 'src/value.ts');
+  assert.equal(saveState.slotViewFileChangedPath(view), 'src/value.ts');
   Object.assign(view, { slotId: 'slot-b', _slot: slotB });
-  assert.equal(effects.slotViewFileChangedPath(view), '');
+  assert.equal(saveState.slotViewFileChangedPath(view), '');
   Object.assign(view, { slotId: 'slot-a', _slot: fleetSlots[0] });
   reply = async () => {
     throw new Error('Gateway request timed out');
   };
   await effects.saveSlotViewDraft(view, 'src/value.ts');
-  assert.equal(effects.slotViewSaveState(view, 'src/value.ts'), 'refused');
+  assert.equal(saveState.slotViewSaveState(view, 'src/value.ts'), 'refused');
   Object.assign(view, { slotId: 'slot-b', _slot: slotB, _fileDrafts: new Map() });
-  assert.equal(effects.slotViewSaveState(view, 'src/value.ts'), 'saved');
-  assert.equal(effects.slotViewFileChangedPath(view), '');
+  assert.equal(saveState.slotViewSaveState(view, 'src/value.ts'), 'saved');
+  assert.equal(saveState.slotViewFileChangedPath(view), '');
 });
 
 test("discarding a draft after the scope changed leaves the new scope's draft shown", async (t) => {

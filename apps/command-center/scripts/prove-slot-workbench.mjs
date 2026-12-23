@@ -21,9 +21,20 @@ import {
   tmux,
   until,
 } from './lib/sessions-proof-stack.mjs';
+import {
+  changedFile,
+  chatText,
+  clickTerminalText,
+  closeButton,
+  drag,
+  inChat,
+  STATE,
+  tabButton,
+  testid,
+} from './lib/slot-workbench-page.mjs';
 import { pushDrops } from './drop-preview-proof-fixture.mjs';
 
-const SLOTS = ['wb-chat', 'wb-ready', 'wb-review', 'wb-tmux'];
+const SLOTS = ['wb-chat', 'wb-ready', 'wb-review', 'wb-ready-phone', 'wb-review-phone', 'wb-tmux'];
 const farm = path.join(temporary, 'farm');
 env.FARMSLOT_ROOT = farm;
 env.FARMSLOT_PROJECTS_DIR = path.join(farm, 'projects');
@@ -77,42 +88,6 @@ assert.notEqual(answering, plain);
 writeFileSync(worker, answering, { mode: 0o700 });
 env.WORKBENCH_PROOF_RUNNER = worker;
 
-const STATE = `const view=all.find(e=>e.tagName==='SLOT-VIEW');
-  const layout=id('workbench-layout');
-  const tabs=ids('workbench-tab').map(e=>({kind:e.dataset.kind,ref:e.dataset.ref,active:e.getAttribute('aria-selected')==='true',pane:Number(e.closest('[data-pane]').dataset.pane)}));
-  const name=t=>t.kind+(t.ref?':'+t.ref:'');
-  const bodies=ids('workbench-body');
-  // The text on screen, through the components inside.
-  const deep=b=>walk(b).filter(e=>!e.children.length&&!/^(STYLE|SCRIPT)$/.test(e.tagName)&&shown(e)).map(text).filter(Boolean).join(' ');
-  const chat=all.find(e=>e.tagName==='NATIVE-SESSION-VIEW'&&shown(e));
-  const dock=id('workbench')?.getBoundingClientRect();
-  const viewer=bodies.map(b=>b.querySelector('code-viewer')).find(Boolean);
-  return {slot:view?.slotId??'',run:view?._linkedRun?.id??'',live:Boolean(view?._isLive),
-    position:layout?.dataset.position??'',tabs:tabs.map(name).join(' '),
-    pane0:tabs.filter(t=>t.pane===0).map(t=>name(t)+(t.active?'*':'')).join(' '),
-    pane1:tabs.filter(t=>t.pane===1).map(t=>name(t)+(t.active?'*':'')).join(' '),
-    shows:tabs.filter(t=>t.active).map(name).join(' '),
-    bodies:bodies.map(b=>deep(b).slice(0,600)).join('|'),
-    caret:viewer?._editor?.getPosition()?.lineNumber??0,
-    chat:chat?.session?.id??'',composer:ids('native-message').length===1,
-    links:chat?[...chat.shadowRoot.querySelectorAll('a')].length:0,
-    terminal:all.some(e=>e.tagName==='TERMINAL-VIEW'&&shown(e)&&!e.nativeWorker),
-    gateCard:Boolean(id('slot-gate-card')),badge:text(id('slot-gate-badge')),
-    gate:bodies.some(b=>b.querySelector('ready-workspace'))?'ready':bodies.some(b=>b.querySelector('review-workspace'))?'review':'',
-    resolved:view?._linkedRun?.decisions?.map(d=>d.resolvedAction??'').join()??'',
-    device:all.find(e=>e.tagName==='RESOURCE-GRID'&&shown(e))?.streams?.map(s=>s.resourceId).join()??'',
-    readError:view?._workspaceReads?.error??'',
-    drawer:Boolean(view?.querySelector('.sv-review-col')&&shown(view.querySelector('.sv-review-col'))),
-    width:dock?Math.round(dock.width):0,height:dock?Math.round(dock.height):0};`;
-
-const testid = (name) => `id(${JSON.stringify(name)})`;
-const chatText = (label) =>
-  `(all.find(e=>e.tagName==='NATIVE-SESSION-VIEW'&&shown(e))?.shadowRoot&&[...walk(all.find(e=>e.tagName==='NATIVE-SESSION-VIEW'&&shown(e)).shadowRoot)].filter(e=>/^(A|BUTTON|CODE)$/.test(e.tagName)&&e.textContent.trim()===${JSON.stringify(label)}&&shown(e)).at(-1))`;
-const tabButton = (kind, ref = '') =>
-  `ids('workbench-tab').find(e=>e.dataset.kind===${JSON.stringify(kind)}&&e.dataset.ref===${JSON.stringify(ref)})`;
-const closeButton = (kind, ref = '') =>
-  `${tabButton(kind, ref)}?.parentElement.querySelector('.wb-tab-close')`;
-
 let ctx;
 const goTo = (hash) => ctx.page.evaluate(`location.hash=${JSON.stringify(hash)}`);
 
@@ -152,7 +127,7 @@ async function firstLook() {
     const chat = slot !== 'wb-tmux';
     assert.equal(Boolean(s.chat), chat, `${slot} chat`);
     assert.equal(s.terminal, !chat, `${slot} terminal`);
-    const gate = slot === 'wb-ready' || slot === 'wb-review';
+    const gate = slot.startsWith('wb-re');
     assert.deepEqual([s.gateCard, s.badge], [gate, gate ? '1' : ''], `${slot} gate card`);
     await ctx.drive.shot(`1-${slot}`);
   }
@@ -179,7 +154,8 @@ async function askForLinks() {
       `[another run](#run/${runs['wb-ready']}?step=monitor)`,
     ].join('\n'),
   );
-  await visit('wb-chat');
+  // Shell state that every link inherits: a resized sidebar and a project filter.
+  await visit('wb-chat', '?sidebarWidth=300&projects=workbench-proof');
   await drive.reach((s) => s.composer, 'the composer');
   await drive.click(testid('native-message'));
   await keys.type('links please');
@@ -244,6 +220,9 @@ async function links() {
   assert.equal(split.pane1, `drop:${ctx.drops['proof-text']}*`);
   assert.equal(split.pane0.replace('*', ''), before.tabs);
   await drive.shot('8-split');
+  assert.ok(split.heights.length === 2 && split.heights.every((height) => height > 200), 'both');
+  await drag(ctx, `id('workbench').querySelector('[role=separator]')`, 0, 150);
+  await drive.reach((s) => s.heights[0] > split.heights[0] + 100, 'the inner divider moves');
   await drive.click(testid('workbench-position-side'));
   const merged = await drive.reach((s) => s.position === 'side', 'split ends');
   assert.deepEqual(
@@ -258,11 +237,6 @@ async function links() {
   assert.equal((await settled('wb-chat')).tabs, merged.tabs, 'and the workbench stays');
   log('links');
 }
-const inChat = (test) =>
-  `[...walk(all.find(e=>e.tagName==='NATIVE-SESSION-VIEW'&&shown(e)).shadowRoot)].filter(e=>shown(e)&&${test}).at(-1)`;
-const changedFile = (name) =>
-  inChat(`e.tagName==='BUTTON'&&e.textContent.includes(${JSON.stringify(name)})`);
-
 /** Every position is kept through reloads and other pages, per screen; tabs are per slot. */
 async function positions() {
   const { drive } = ctx;
@@ -287,7 +261,7 @@ async function positions() {
 
   await visit('wb-chat');
   const wide = (await drive.state()).width;
-  await drag(`id('workbench-layout').querySelector('[role=separator]')`, -160, 0);
+  await drag(ctx, `id('workbench-layout').querySelector('[role=separator]')`, -160, 0);
   const wider = await drive.reach((s) => s.width > wide + 100, 'the divider widens it');
   assert.ok(
     Math.abs((await reloaded('wb-chat')).width - wider.width) <= 2,
@@ -300,19 +274,6 @@ async function positions() {
   await drive.click(testid('slot-workbench-toggle'));
   assert.equal((await drive.reach((s) => s.position === 'side', 'opens again')).tabs, tabs);
   log('positions');
-}
-
-async function drag(find, dx, dy) {
-  const { page, drive } = ctx;
-  const { x, y } = await drive.read(
-    `const b=${find}.getBoundingClientRect();return {x:b.left+b.width/2,y:b.top+b.height/2}`,
-  );
-  const send = (type, px, py, extra = {}) =>
-    page.session.call('Input.dispatchMouseEvent', { type, x: px, y: py, button: 'left', ...extra });
-  await send('mousePressed', x, y, { clickCount: 1 });
-  for (const part of [0.3, 0.6, 1])
-    await send('mouseMoved', x + dx * part, y + dy * part, { buttons: 1 });
-  await send('mouseReleased', x + dx, y + dy, { clickCount: 1 });
 }
 
 /** A shared address opens its item for one visit; the operator's own tabs come back. */
@@ -349,17 +310,29 @@ async function addresses() {
   log('addresses');
 }
 
-/** Quick Open and a run step use the same tabs. */
-async function otherWays() {
+async function quickOpen(text) {
   const { drive, keys } = ctx;
-  await visit('wb-tmux');
   await keys.press('p', META);
   await until(() => drive.read(`return Boolean(id('file-quick-open'))`), 'Quick Open');
-  await keys.type('committed');
+  await keys.type(text);
   await until(
     () => drive.read(`return Boolean(id('file-quick-open')?.querySelector('.row'))`),
     'a match',
   );
+}
+
+/** Paths in a plain terminal, Quick Open and a run step use the same tabs. */
+async function otherWays() {
+  const { drive, keys } = ctx;
+  await visit('wb-tmux');
+  await clickTerminalText(ctx, 'src/app.ts:42', ALT);
+  const beside = await drive.reach((s) => s.pane1 === 'file:src/app.ts*', 'a terminal path');
+  assert.deepEqual([beside.position, beside.pane0], ['split', 'files*'], 'in the other pane');
+  await drive.reach((s) => s.caret === 42, 'at its line');
+  await drive.shot('14-terminal-link');
+  await drive.click(testid('workbench-position-side'));
+  await drive.reach((s) => s.position === 'side' && s.shows === 'file:src/app.ts', 'one pane');
+  await quickOpen('committed');
   await keys.press('Enter');
   await shows('file:src/committed.ts', 'Quick Open opens a tab');
   await drive.click("document.querySelector('.sv-run-bar')");
@@ -372,20 +345,54 @@ async function otherWays() {
   log('other ways');
 }
 
+/** The working copy beside its committed version: a save writes what was typed, over the disk. */
+async function editing() {
+  const { drive, keys, page } = ctx;
+  const file = path.join(temporary, 'wb-tmux', 'src/committed.ts');
+  const disk = readFileSync(file, 'utf8').replace('// committed on the branch', '// on the disk');
+  writeFileSync(file, disk);
+  await visit('wb-tmux');
+  await drive.click(testid('slot-tool-branch'));
+  await drive.click(
+    `[...walk(all.find(e=>e.tagName==='BRANCH-CHANGED-FILES').shadowRoot)].filter(e=>shown(e)&&!e.children.length&&e.textContent.trim()==='committed.ts').at(-1)`,
+  );
+  await drive.reach((s) => DIFF_COMMITTED.test(s.shows), 'the committed change');
+  await drive.click("document.querySelector('.sv-mode-toggle')");
+  await drive.reach((s) => /committed on the branch/.test(s.bodies), 'the committed file');
+  await quickOpen('committed');
+  await keys.press('Enter', META);
+  await drive.reach((s) => s.pane1 === 'file:src/committed.ts*', 'the working copy beside it');
+  await drive.reach((s) => /on the disk/.test(s.bodies), 'its own text');
+  await drive.shot('15-two-versions');
+  await drive.click(
+    `ids('workbench-body').find(e=>e.dataset.tab==='file:src/committed.ts').querySelector('code-viewer')`,
+  );
+  await page.session.call('Input.insertText', { text: '/*typed*/' });
+  await keys.press('s', META);
+  const saved = await until(() => {
+    const now = readFileSync(file, 'utf8');
+    return now === disk ? '' : now;
+  }, 'the save');
+  assert.ok(saved.includes('/*typed*/'), 'what was typed');
+  assert.equal(saved.replace('/*typed*/', ''), disk, 'over the file on the disk');
+  log('editing');
+}
+
 /** A waiting gate shows a card and a count, and is decided in its tab. */
-async function gates() {
+async function gates(slots = '', shot = '10') {
   const { call, drive, runs } = ctx;
-  for (const [slot, kind, action, label] of [
-    ['wb-ready', 'ready', 'hold', 'Hold'],
-    ['wb-review', 'review', 'dismiss', 'Dismiss'],
+  for (const [kind, action, label] of [
+    ['ready', 'hold', 'Hold'],
+    ['review', 'dismiss', 'Dismiss'],
   ]) {
+    const slot = `wb-${kind}${slots}`;
     const waiting = await visit(slot);
     assert.deepEqual([waiting.position, waiting.gateCard, waiting.badge], ['closed', true, '1']);
     await drive.click(testid('slot-gate-open'));
     const opened = await drive.reach((s) => s.gate === kind, `the ${kind} gate opens`);
     assert.equal(opened.shows, 'gate');
     assert.equal((await reloaded(slot)).gate, kind, 'and survives a reload');
-    await drive.shot(`10-${kind}-gate`);
+    await drive.shot(`${shot}-${kind}-gate`);
     if (kind === 'ready') await drive.click("document.querySelector('ready-workspace summary')");
     const button = `(()=>{const b=all.find(e=>e.tagName==='${kind.toUpperCase()}-WORKSPACE');return [...walk(b.shadowRoot??b)].filter(e=>e.tagName==='BUTTON'&&shown(e)&&(e.textContent.trim().startsWith('${label}')||/confirm/i.test(e.textContent))).at(0)})()`;
     const decided = async () =>
@@ -395,8 +402,8 @@ async function gates() {
     assert.equal(await until(decided, `the ${kind} gate is decided`), action);
     const after = await drive.reach((s) => !s.gateCard && !s.badge, 'the card goes');
     assert.equal(after.shows, 'gate', 'the tab stays until the operator closes it');
-    await drive.shot(`11-${kind}-decided`);
-    log(`${kind} gate decided`);
+    await drive.shot(`${shot}-${kind}-decided`);
+    log(`${slot} decided`);
   }
 }
 
@@ -414,11 +421,46 @@ async function phone() {
   await drive.shot('13-phone-file');
   await drive.click(testid('workbench-close'));
   await drive.reach((s) => s.position === 'closed' && s.composer, 'and gives the chat back');
-  await resize(page, 1600, 1000, false);
+
+  // The Recipe drawer covers the page too, and can be closed again.
+  await visit('wb-chat', '?reviewDrawer=recipe');
+  await drive.reach((s) => s.drawer && s.composer, 'the recipe drawer');
+  const recipe = await drive.read(
+    `const b=document.querySelector('.sv-review-col').getBoundingClientRect();return {left:b.left,right:b.right}`,
+  );
+  assert.ok(recipe.left >= 0 && recipe.right <= 390, `within the page: ${JSON.stringify(recipe)}`);
+  await drive.shot('13-phone-recipe');
+  await drive.click("[...document.querySelectorAll('.sv-review-header button')].at(-1)");
+  await drive.reach((s) => !s.drawer && s.composer, 'closes');
   log('phone');
+  await linkKinds();
+  await gates('-phone', '16-phone');
+  await resize(page, 1600, 1000, false);
 }
 
-const PARTS = { firstLook, links, positions, addresses, otherWays, gates, phone };
+/** On a phone each kind of link covers the chat with its item. */
+async function linkKinds() {
+  const { drive } = ctx;
+  await askForLinks();
+  const changed = "e.tagName==='SUMMARY'&&e.parentElement.querySelector('.turn-files')";
+  for (const [find, shown] of [
+    [chatText('src/app.ts:42'), /^file:src\/app\.ts$/],
+    [chatText('proof notes'), /^drop:proof-notes$/],
+    [chatText('step output'), /^run-step:monitor$/],
+    [chatText('live device'), /^device:ios-sim$/],
+    [changedFile('app.ts'), /^diff:src\/app\.ts$/],
+  ]) {
+    if (shown.source.includes('diff')) await drive.click(inChat(changed));
+    await drive.click(find);
+    const item = await drive.reach((s) => shown.test(s.shows), `${shown} on a phone`);
+    assert.ok(!item.composer && item.width >= 310, `it covers the chat: ${item.width}`);
+    await drive.click(testid('workbench-close'));
+    await drive.reach((s) => s.position === 'closed' && s.composer, 'the chat is back');
+  }
+  log('phone links');
+}
+
+const PARTS = { firstLook, links, positions, addresses, otherWays, editing, gates, phone };
 
 async function prove({ client, call, page, drive, runs }) {
   const sent = [];
@@ -427,7 +469,8 @@ async function prove({ client, call, page, drive, runs }) {
     const frame = event.response.payloadData;
     if (frame.startsWith('{')) sent.push(JSON.parse(frame));
   });
-  for (const slot of SLOTS) tmux('new-session', '-d', '-s', slot, 'sleep 600');
+  for (const slot of SLOTS)
+    tmux('new-session', '-d', '-s', slot, "printf 'Edited src/app.ts:42\\n'; exec sleep 600");
   await resize(page, 1600, 1000, false);
   const drops = await pushDrops(client);
   ctx = { call, page, drive, runs, sent, drops, keys: keyboard(page) };

@@ -151,6 +151,7 @@ function renderSession(view: SlotView) {
     .role=${chat ? '' : session.role}
     .nativeWorker=${chat}
     .nativeWorkers=${session.chats}
+    .fileLinks=${true}
     @native-context-selected=${(event: CustomEvent<{ contextId: string | null }>) => {
       if (event.detail.contextId === null) {
         view._workbench.open(slotTool('host-terminal'));

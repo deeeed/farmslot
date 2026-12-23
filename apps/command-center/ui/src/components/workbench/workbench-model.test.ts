@@ -53,6 +53,9 @@ test('leaving split keeps every tab, and shows the one that was looked at', () =
   assert.deepEqual(refs(merged), [['a', 'b', 'c'], []]);
   assert.deepEqual([active(merged)[0], merged.focused, merged.open], ['file:c', 0, true]);
   assert.equal(mergePanes(merged), merged);
+  const previews = openTab(openTab(EMPTY_WORKBENCH, file('p', true), 0), file('q', true), 1);
+  const next = openTab(mergePanes(previews), file('r', true));
+  assert.deepEqual(refs(next)[0], ['p', 'r'], 'only the preview on screen gives way');
 });
 
 test('closing a tab shows its neighbour; the last one closes the workbench', () => {
@@ -79,6 +82,10 @@ test('an address shows its items, and leaves alone what is on screen already', (
     ['y', 'x'],
     [],
   ]);
+  const both = showNamedTabs(twoPanes, [file('b'), file('a')], true);
+  assert.deepEqual(active(both), ['file:b', 'file:a'], 'two items of one pane are both shown');
+  const moved = showNamedTabs(openTab(EMPTY_WORKBENCH, file('y')), [file('x'), file('y')], true);
+  assert.deepEqual(active(moved), ['file:x', 'file:y']);
   const closed = { ...twoPanes, open: false };
   assert.equal(showNamedTabs(closed, [], true), closed);
   assert.equal(showNamedTabs(closed, [file('b')], true).open, true);

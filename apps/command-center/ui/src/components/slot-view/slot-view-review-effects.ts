@@ -23,6 +23,7 @@ import {
 } from './slot-view-branch-model.js';
 import { loadSlotViewDiffContent, loadSlotViewGitFileContent } from './slot-view-live-effects.js';
 import { branchDiffKey, slotViewPendingReviewSnapshot } from './slot-view-model.js';
+import { slotViewTabReads } from './slot-view-tab-reads.js';
 import { slotItem } from './slot-view-tabs.js';
 
 function isCurrentReviewResult(view: SlotView, epoch: number) {
@@ -321,10 +322,11 @@ export async function handleSlotViewBranchDiffSelect(
   const head = snapshot?.headSha ?? 'HEAD';
   const cacheKey = branchDiffKey(base, head, path);
 
+  // Shown before it is read, so a late answer never opens what was closed meanwhile.
+  slotViewTabReads(view).add(`${useCodeView ? 'file' : 'diff'}\0${cacheKey}`);
   if (useCodeView) {
-    const loaded = await loadSlotViewGitFileContent(view, cacheKey, path, head);
-    if (!loaded) return;
     view._openFile(cacheKey, 'file', false, other);
+    await loadSlotViewGitFileContent(view, cacheKey, path, head);
     return;
   }
 
@@ -334,7 +336,8 @@ export async function handleSlotViewBranchDiffSelect(
     next.delete(cacheKey);
     view._liveDiffContents = next;
   }
-  const loaded = await loadSlotViewDiffContent(view, cacheKey, {
+  view._openBranchDiffFile(path, cacheKey, other);
+  await loadSlotViewDiffContent(view, cacheKey, {
     diffBase: base,
     diffHead: head,
     diffTarget: 'head',
@@ -342,8 +345,6 @@ export async function handleSlotViewBranchDiffSelect(
     requestPath: path,
     requestOldPath: oldPath,
   });
-  if (!loaded) return;
-  view._openBranchDiffFile(path, cacheKey, other);
 }
 
 export function openSlotViewBranchDiffFile(

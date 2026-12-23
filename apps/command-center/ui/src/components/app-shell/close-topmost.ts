@@ -155,9 +155,14 @@ function closeDrawer(host: AppShellHost, from: readonly EventTarget[]): boolean 
     sendEscape(dropTool);
     return true;
   }
-  const slot = deepQueryAll('slot-view').find(isShown);
-  if (!slot?._workbench.isOpen) return false;
-  slot._workbench.setPosition('closed');
+  const workbench =
+    deepQueryAll('slot-view').find(isShown)?._workbench ??
+    // In the Sessions grid the key closes the pane instead.
+    (host.route === 'native'
+      ? deepQueryAll('native-session-view').find(isShown)?.workbench
+      : undefined);
+  if (!workbench?.isOpen) return false;
+  workbench.setPosition('closed');
   return true;
 }
 

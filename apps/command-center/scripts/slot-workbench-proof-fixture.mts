@@ -1,6 +1,6 @@
-// Seeds the private gateway of prove-slot-workbench.mjs before it boots: three slots whose worker is
-// a structured chat (one at work, one at a ready gate, one at a review gate) and one plain tmux
-// slot. Run in the gateway's environment.
+// Seeds the private gateway of prove-slot-workbench.mjs before it boots: slots whose worker is a
+// structured chat (one at work, two at a ready gate, two at a review gate) and one plain tmux slot.
+// Run in the gateway's environment.
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -139,9 +139,8 @@ const steps: Run['steps'] = [
   { name: 'monitor', status: 'running', detail: 'Proof step output', startedAt: createdAt },
 ];
 const decision = (id: string, title: string) => ({ id, title, description: '', createdAt });
-const seeded = [
-  await seed('wb-chat', true, () => ({ status: 'monitoring', steps })),
-  await seed('wb-ready', true, () => ({
+const readyGate = (slot: string) =>
+  seed(slot, true, () => ({
     status: 'human-gating',
     steps,
     decisions: [
@@ -159,8 +158,9 @@ const seeded = [
         },
       },
     ],
-  })),
-  await seed('wb-review', true, () => ({
+  }));
+const reviewGate = (slot: string) =>
+  seed(slot, true, () => ({
     status: 'human-gating',
     flowType: 'review-pr',
     steps,
@@ -179,7 +179,13 @@ const seeded = [
         },
       },
     ],
-  })),
+  }));
+const seeded = [
+  await seed('wb-chat', true, () => ({ status: 'monitoring', steps })),
+  await readyGate('wb-ready'),
+  await readyGate('wb-ready-phone'),
+  await reviewGate('wb-review'),
+  await reviewGate('wb-review-phone'),
   await seed('wb-tmux', false, () => ({ status: 'monitoring', steps })),
 ];
 writeFileSync(
@@ -196,7 +202,7 @@ writeFileSync(
       current_run_id: runId,
       task_file: taskFile,
       current_flow_type: 'dev',
-      ...(slot === 'wb-ready' || slot === 'wb-review'
+      ...(/^wb-re/.test(slot)
         ? { lifecycle: 'held' }
         : { lifecycle: 'busy', phase: 'working', agent: 'working' }),
     })),

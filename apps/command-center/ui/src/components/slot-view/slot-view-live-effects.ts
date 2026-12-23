@@ -34,6 +34,7 @@ import {
   realPath,
 } from './slot-view-model.js';
 import { forgetSlotViewTabReads } from './slot-view-tab-reads.js';
+import { slotViewTabReads } from './slot-view-tab-reads.js';
 import { slotItem } from './slot-view-tabs.js';
 import { updateSlotViewTreeChildren } from './slot-view-tree-model.js';
 
@@ -446,31 +447,22 @@ export async function toggleSlotViewEditorMode(view: SlotView, path = view._acti
   const isBranchDiff = tab.path.startsWith('branch:');
   const filePath = realPath(tab.path);
 
-  // Fetch data if not cached
-  if (newType === 'file' && view._isLive) {
+  // Shown before it is read, so a late answer never opens what was closed meanwhile.
+  slotViewTabReads(view).add(`${newType}\0${tab.path}`);
+  showSlotViewFileAs(view, tab.path, newType);
+  if (!view._isLive) return;
+  const parsed = parseBranchDiffKey(tab.path);
+  if (newType === 'file') {
     // A committed-review tab stays keyed to its frozen snapshot. Reading the
     // live worktree here would silently change the code under review.
-    if (isBranchDiff) {
-      const parsed = parseBranchDiffKey(tab.path);
-      if (!parsed) return;
-      const loaded = await loadSlotViewGitFileContent(
-        view,
-        tab.path,
-        filePath,
-        parsed.head ?? 'HEAD',
-      );
-      if (!loaded) return;
-      showSlotViewFileAs(view, tab.path, 'file');
-      return;
-    }
-    await loadSlotViewFileContent(view, tab.path, {
-      errorFallback: null,
-      skipMedia: true,
-      warnLabel: 'failed to load file tab',
-    });
-  }
-  if (newType === 'diff' && view._isLive && !view._liveDiffContents.has(tab.path)) {
-    const parsed = parseBranchDiffKey(tab.path);
+    if (parsed) await loadSlotViewGitFileContent(view, tab.path, filePath, parsed.head ?? 'HEAD');
+    else if (!isBranchDiff)
+      await loadSlotViewFileContent(view, tab.path, {
+        errorFallback: null,
+        skipMedia: true,
+        warnLabel: 'failed to load file tab',
+      });
+  } else if (!view._liveDiffContents.has(tab.path)) {
     await loadSlotViewDiffContent(view, tab.path, {
       ...(parsed
         ? {
@@ -480,12 +472,10 @@ export async function toggleSlotViewEditorMode(view: SlotView, path = view._acti
             requestPath: parsed.path,
           }
         : {}),
-      errorFallback: null,
+      errorFallback: parsed ? 'Failed to load diff' : null,
       warnLabel: 'failed to load diff tab',
     });
   }
-
-  showSlotViewFileAs(view, tab.path, newType);
 }
 
 /** The operator switches an open file between its text and its changes. */
@@ -499,12 +489,11 @@ export async function handleSlotViewFileSelect(
   path: string,
   other = false,
 ): Promise<boolean> {
-  const loaded = await loadSlotViewFileContent(view, path, {
+  selectSlotViewFile(view, path, 'file', other);
+  return await loadSlotViewFileContent(view, path, {
     errorFallback: 'Failed to read file',
     skipMedia: true,
   });
-  if (loaded) selectSlotViewFile(view, path, 'file', other);
-  return loaded;
 }
 
 export async function handleSlotViewChangeSelect(
@@ -517,24 +506,19 @@ export async function handleSlotViewChangeSelect(
   const useFileView = status === 'A' || status === '?' || isSlotNonTextFile(path);
 
   if (useFileView) {
-    const loaded = await loadSlotViewFileContent(view, path, {
-      errorFallback: 'Failed to read file',
-      skipMedia: true,
-    });
-    if (!loaded) return;
-    selectSlotViewFile(view, path, 'file', other);
+    await handleSlotViewFileSelect(view, path, other);
     return;
   }
-
-  const loaded = await loadSlotViewDiffContent(view, path, {
-    errorFallback: 'Failed to load diff',
-  });
-  if (!loaded) return;
   selectSlotViewFile(view, path, 'diff', other);
+  await loadSlotViewDiffContent(view, path, { errorFallback: 'Failed to load diff' });
 }
 
-/** The file the operator chose. A change shows as one; a file open as its changes stays so. */
+/**
+ * The file the operator chose, shown before its content is read. A change shows as one; a file open
+ * as its changes stays so.
+ */
 function selectSlotViewFile(view: SlotView, path: string, type: 'file' | 'diff', other: boolean) {
+  slotViewTabReads(view).add(`${type}\0${path}`);
   const open = view._openFiles.find((file) => file.path === path);
   openSlotViewFile(view, path, type === 'file' && open ? open.type : type, false, other);
 }

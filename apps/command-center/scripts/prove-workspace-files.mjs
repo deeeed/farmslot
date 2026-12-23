@@ -34,6 +34,7 @@ import {
   ui,
   until,
 } from './lib/sessions-proof-stack.mjs';
+import { STATE } from './lib/workspace-files-page.mjs';
 
 env.FARMSLOT_ROOT = path.join(temporary, 'farm');
 // What the gateway looks for to accept FARMSLOT_ROOT.
@@ -65,34 +66,6 @@ const listTimes = () =>
     .filter((line) => line.includes('--others'))
     .map((line) => parseFloat(line) * 1_000);
 const lists = () => listTimes().length;
-
-const STATE = `const view=all.find(e=>e.tagName==='SLOT-VIEW');
-  const dialog=id('file-quick-open');
-  const menu=id('file-mention-list');
-  const rowsOf=e=>e?[...e.querySelectorAll('.row')].map(r=>r.dataset.path):[];
-  // What each pane of the workbench shows: its tab, its editor and its message.
-  const at=(pane)=>{
-    const tab=ids('workbench-tab').find(e=>e.closest('[data-pane]').dataset.pane===pane&&e.getAttribute('aria-selected')==='true');
-    const body=ids('workbench-body').find(e=>e.dataset.pane===pane&&shown(e));
-    const inside=body?walk(body):[];
-    return {path:/^(file|diff)$/.test(tab?.dataset.kind)?tab.dataset.ref:'',viewer:inside.find(e=>e.tagName==='CODE-VIEWER'),
-      message:text(inside.find(e=>e.matches('.message')))};};
-  const main=at('0'),beside=at('1'),lines=beside.viewer?[...beside.viewer.querySelectorAll('.view-line')]:[];
-  const caret=v=>v?._editor?.getPosition()?.toJSON?.()??v?._editor?.getPosition()??null;
-  return {slot:view?.slotId??'',ready:Boolean(view?._isLive),
-    chatId:all.find(e=>e.tagName==='NATIVE-SESSION-VIEW'&&!e.compact)?.session?.id??'',
-    composer:ids('native-message').length===1,
-    open:Boolean(dialog),query:dialog?.querySelector('input').value??'',rows:rowsOf(dialog),
-    marks:dialog?[...(dialog.querySelector('.row')?.querySelectorAll('b')??[])].map(e=>e.textContent).join(''):'',
-    notes:dialog?[...dialog.querySelectorAll('.row .note')].map(e=>e.textContent):[],
-    status:text(dialog?.querySelector('.status')),
-    mentions:rowsOf(menu),draft:id('native-message')?.value??'',
-    main:main.path,mainCaret:caret(main.viewer),
-    workspace:text(all.find(e=>e.tagName==='NATIVE-WORKSPACE'&&shown(e))).slice(0,4000),
-    beside:beside.path,besideText:lines.map(e=>e.textContent).join('|').slice(0,200),
-    besideLine:lines[0]?.getBoundingClientRect().height??0,
-    besideCaret:caret(beside.viewer),paneMessage:beside.message,
-    tabs:(view?._openFiles??[]).map(f=>f.type+':'+f.path)};`;
 
 /** Every socket frame about a file list, both ways. */
 function countIndexFrames(page) {
@@ -398,7 +371,8 @@ async function session(chat) {
   const { page, drive, keys } = context;
   const root = fixture.cwd;
   mkdirSync(path.join(root, 'guide'), { recursive: true });
-  writeFileSync(path.join(root, 'guide', 'session-note.md'), 'noted\n'.repeat(60));
+  for (const name of ['session-note', 'second-text'])
+    writeFileSync(path.join(root, `guide/${name}.md`), 'noted\n'.repeat(60));
   await open({ page }, `#native?sessionId=${chat.id}&executionNodeId=local`);
   await drive.reach((s) => s.chatId === chat.id && s.composer, 'Session Detail');
   await followsWorker('session', root, 'guide/session-note.md');
@@ -423,8 +397,13 @@ async function session(chat) {
   await drive.reach((s) => !s.open && s.workspace.includes('session-note.md'), 'Workspace opens');
   await quickOpen('session-note');
   await keys.press('Enter', META);
-  await drive.reach((s) => s.beside === 'guide/session-note.md' && s.besideLine > 10, 'beside');
+  await drive.reach((s) => !s.open && !s.beside, 'open already, so not twice');
+  await quickOpen('second-text');
+  await keys.press('Enter', META);
+  await drive.reach((s) => s.beside === 'guide/second-text.md' && s.besideLine > 10, 'beside');
   await drive.shot('4-session-panes');
+  await keys.press('w', META);
+  await drive.reach((s) => !s.workspace && !s.beside && s.composer, 'Cmd+W closes the workbench');
   log('session');
 }
 

@@ -39,8 +39,19 @@ export function workbenchPrefsKey(scope: string): string {
   return `farmslot:workbench-prefs:v1:${scope}`;
 }
 
-/** Changes made before the owner was known, or that this browser refused to store, by route. */
+/** Changes made before the owner was known, or that this browser refused to store, by owner. */
 const unstored = new Map<string, Partial<WorkbenchPrefs>>();
+
+/** What is not stored for this owner. Changes made before one was known go to the first to appear. */
+function pendingPrefs(route: string, scope: string | undefined): Partial<WorkbenchPrefs> {
+  const own = unstored.get(`${scope ?? ''} ${route}`);
+  const early = scope ? unstored.get(` ${route}`) : undefined;
+  if (!early) return own ?? {};
+  unstored.delete(` ${route}`);
+  const pending = { ...own, ...early };
+  unstored.set(`${scope} ${route}`, pending);
+  return pending;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -95,7 +106,7 @@ export function readWorkbenchPrefs(route: string, scope: string | undefined): Wo
   return {
     ...DEFAULT_WORKBENCH_PREFS,
     ...(scope ? readPrefs(readRoutes(scope)[route]) : {}),
-    ...unstored.get(route),
+    ...pendingPrefs(route, scope),
   };
 }
 
@@ -105,15 +116,15 @@ export function saveWorkbenchPrefs(
   changes: Partial<WorkbenchPrefs>,
   scope: string | undefined,
 ): boolean {
-  const pending = { ...unstored.get(route), ...changes };
+  const pending = { ...pendingPrefs(route, scope), ...changes };
   if (scope) {
     const routes = readRoutes(scope);
     const next = { ...readPrefs(routes[route]), ...pending };
     if (safeLsSet(workbenchPrefsKey(scope), JSON.stringify({ ...routes, [route]: next }))) {
-      unstored.delete(route);
+      unstored.delete(`${scope} ${route}`);
       return true;
     }
   }
-  unstored.set(route, pending);
+  unstored.set(`${scope ?? ''} ${route}`, pending);
   return false;
 }

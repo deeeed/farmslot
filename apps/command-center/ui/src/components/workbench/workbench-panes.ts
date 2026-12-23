@@ -6,6 +6,7 @@ import {
   type TemplateResult,
 } from 'lit';
 import { classMap } from 'lit/directives/class-map.js';
+import { ifDefined } from 'lit/directives/if-defined.js';
 import { repeat } from 'lit/directives/repeat.js';
 
 import { WORKBENCH_POSITION_VIEW, type WorkbenchPosition } from '@farmslot/protocol';
@@ -25,6 +26,7 @@ import {
   type WorkbenchPrefs,
 } from '../../utils/workbench-prefs-storage.js';
 
+import { renderWorkbenchControls } from './workbench-controls.js';
 import { type DividerKind, renderWorkbenchDivider } from './workbench-divider.js';
 import {
   activeTab,
@@ -46,12 +48,7 @@ import {
   type WorkbenchTab,
 } from './workbench-model.js';
 import type { WorkbenchOptions } from './workbench-options.js';
-
-const DOCKS: readonly { dock: WorkbenchDock; label: string; title: string }[] = [
-  { dock: 'side', label: 'Side', title: 'One pane beside the main column' },
-  { dock: 'top', label: 'Top', title: 'One pane above the main column' },
-  { dock: 'split', label: 'Split', title: 'Two stacked panes beside the main column' },
-];
+import { tabKeyAction } from './workbench-tab-keys.js';
 
 /**
  * The tabs, panes, position and sizes of one screen's workbench. It renders inside its host, so
@@ -68,6 +65,8 @@ export class WorkbenchPanes implements ReactiveController {
   private owner?: { value: PanelOwner; id: string; scope?: string };
   /** Tabs shown since the owner arrived: only those stay mounted while hidden. */
   private readonly seen = new Set<string>();
+  /** Whose tab bodies are mounted: another owner's never take over what was typed in one. */
+  private bodiesOf = '';
   private dragging?: DividerKind;
   private dragShare?: number;
   /** The workbench covers the main column until the operator gives it back. */
@@ -142,12 +141,14 @@ export class WorkbenchPanes implements ReactiveController {
 
   /** Shows a tab in the focused pane, or with `other` in the other one. */
   open(tab: WorkbenchTab, other = false): void {
-    if (!other || this.has(tab) || this.tabs.length === 0) {
+    if (!other || this.has(tab)) {
       this.choose(openTab(this.state, tab));
       return;
     }
     if (this.dock !== 'split') this.saveDock('split');
-    this.choose(openTab(this.state, tab, otherPane(this.state.focused)));
+    // Beside nothing there is no other pane, so the first one shows where to start.
+    const state = this.tabs.length ? this.state : openTab(this.state, this.options.home());
+    this.choose(openTab(state, tab, otherPane(state.focused)));
   }
 
   /** A toolbar button: shows the tab, or closes the workbench when it is what the pane shows. */
@@ -254,6 +255,9 @@ export class WorkbenchPanes implements ReactiveController {
     // Reconnecting can briefly leave no storage owner; the operator still sees the same tabs.
     if (this.owner?.id === id && (!scope || this.owner.scope === scope)) return;
     this.owner = { value, id, scope };
+    this.bodiesOf = id;
+    // The last address named a position for the owner it was for.
+    this.visitDock = undefined;
     this.expanded = false;
     this.seen.clear();
     this.restore();
@@ -300,27 +304,29 @@ export class WorkbenchPanes implements ReactiveController {
     const cover = this.options.cover?.();
     const position = cover && !this.state.open ? this.dock : this.position;
     const { prefs } = this;
+    const covered = Boolean(cover);
     const area = position === 'top' ? 'top' : 'side';
     const share = this.shareOf(area, prefs);
+    const first = this.shareOf('split', prefs);
     return html`<div
       class="wb-layout ${this.expanded && position !== 'closed' ? 'expanded' : ''}"
       data-testid="workbench-layout"
       data-position=${position}
-      style="--wb-share:${share};--wb-split:${this.shareOf('split', prefs)}"
+      style="--wb-share:${share};--wb-first:${first}fr;--wb-second:${1 - first}fr"
     >
       <div class="wb-main">${main}</div>
       ${position === 'closed' || this.expanded ? nothing : this.renderDivider(area, prefs)}
       <section
-        class="wb-dock ${cover ? 'covered' : ''}"
+        class="wb-dock ${covered ? 'covered' : ''}"
         aria-label="Workbench"
         data-testid="workbench"
         ?hidden=${position === 'closed'}
       >
-        ${this.renderBar(0, position)}
+        ${this.renderBar(0, position, covered)}
         ${position === 'split'
-          ? html`${this.renderDivider('split', prefs)}${this.renderBar(1, position)}`
+          ? html`${this.renderDivider('split', prefs)}${this.renderBar(1, position, covered)}`
           : nothing}
-        ${this.renderBodies(position)}
+        ${this.renderBodies(position, covered)}
         ${cover ? html`<div class="wb-cover">${cover}</div>` : nothing}
       </section>
     </div>`;
@@ -356,18 +362,24 @@ export class WorkbenchPanes implements ReactiveController {
     });
   }
 
-  private renderBar(pane: PaneIndex, position: WorkbenchPosition) {
+  private renderBar(pane: PaneIndex, position: WorkbenchPosition, covered: boolean) {
     const { tabs, active } = this.state.panes[pane];
     const split = position === 'split';
     return html`<div
       class="wb-bar ${split && this.state.focused === pane ? 'focused' : ''}"
       data-pane=${pane}
-      @pointerdown=${() => this.focusPane(pane)}
+      ?inert=${covered}
     >
-      <div class="wb-tabs" role="tablist" aria-label=${split ? `Pane ${pane + 1}` : 'Open items'}>
+      <div
+        class="wb-tabs"
+        role="tablist"
+        aria-label=${split ? `Pane ${pane + 1}` : 'Open items'}
+        @pointerdown=${() => this.focusPane(pane)}
+        @keydown=${(event: KeyboardEvent) => this.moveInTabs(event, pane)}
+      >
         ${repeat(tabs, tabId, (tab) => this.renderTab(tab, tabId(tab) === active))}
       </div>
-      ${pane === 0 ? this.renderControls(position) : nothing}
+      ${pane === 0 ? renderWorkbenchControls(position, (next) => this.setPosition(next)) : nothing}
     </div>`;
   }
 
@@ -382,6 +394,8 @@ export class WorkbenchPanes implements ReactiveController {
         data-kind=${tab.kind}
         data-ref=${tab.ref}
         aria-selected=${active}
+        aria-controls=${ifDefined(active ? bodyId(tabId(tab)) : undefined)}
+        tabindex=${active ? 0 : -1}
         title=${this.options.title?.(tab) ?? label}
         @click=${() => this.choose(focusTab(this.state, tabId(tab)))}
         @dblclick=${() => this.pin(tab)}
@@ -393,6 +407,7 @@ export class WorkbenchPanes implements ReactiveController {
       ><button
         type="button"
         class="wb-tab-close"
+        tabindex=${active ? 0 : -1}
         aria-label="Close ${label}"
         @click=${() => this.close(tab)}
       >
@@ -401,38 +416,29 @@ export class WorkbenchPanes implements ReactiveController {
     >`;
   }
 
-  private renderControls(position: WorkbenchPosition) {
-    return html`<div class="wb-controls" role="group" aria-label="Workbench position">
-      ${DOCKS.map(
-        ({ dock, label, title }) =>
-          html`<button
-            type="button"
-            class="wb-control wb-dock-choice"
-            data-testid="workbench-position-${dock}"
-            aria-pressed=${position === dock}
-            title=${title}
-            @click=${() => this.setPosition(dock)}
-          >
-            ${label}
-          </button>`,
-      )}
-      <button
-        type="button"
-        class="wb-control"
-        data-testid="workbench-close"
-        title="Close the workbench; its tabs stay"
-        @click=${() => this.setPosition('closed')}
-      >
-        Close
-      </button>
-    </div>`;
+  /** Arrows, Home and End move between the tabs of a pane, and Delete closes one. */
+  private moveInTabs(event: KeyboardEvent, pane: PaneIndex): void {
+    const action = tabKeyAction(event, this.state.panes[pane]);
+    if (!action) return;
+    event.preventDefault();
+    if ('close' in action) this.close(action.close);
+    else this.choose(focusTab(this.state, tabId(action.focus)));
+    this.focusActiveTab(event.currentTarget);
+  }
+
+  /** The key press went to a tab that is not the active one any more, or is gone. */
+  private focusActiveTab(list: EventTarget | null): void {
+    if (!(list instanceof HTMLElement)) return;
+    void this.host.updateComplete.then(() =>
+      list.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus(),
+    );
   }
 
   /**
    * Every mounted tab is a sibling in one grid, in a fixed order, and only its row says which pane
    * it is in. Moving a tab between panes therefore never mounts it again.
    */
-  private renderBodies(position: WorkbenchPosition) {
+  private renderBodies(position: WorkbenchPosition, covered: boolean) {
     for (const tab of this.shown) this.seen.add(tabId(tab));
     const mounted = allTabs(this.state)
       .map((tab) => ({ tab, id: tabId(tab), pane: paneOf(this.state, tabId(tab)) ?? 0 }))
@@ -444,16 +450,18 @@ export class WorkbenchPanes implements ReactiveController {
       .sort((left, right) => (left.id < right.id ? -1 : 1));
     return html`${repeat(
       mounted,
-      ({ id }) => id,
+      ({ id }) => `${this.bodiesOf} ${id}`,
       ({ tab, id, pane, shown }) =>
         html`<div
           class="wb-body"
+          id=${bodyId(id)}
           role="tabpanel"
           data-testid="workbench-body"
           data-tab=${id}
           data-pane=${pane}
           aria-label=${this.options.label(tab)}
           ?hidden=${!shown}
+          ?inert=${covered}
           @pointerdown=${() => this.focusPane(pane)}
           @focusin=${() => this.focusPane(pane)}
         >
@@ -464,6 +472,9 @@ export class WorkbenchPanes implements ReactiveController {
       : nothing}`;
   }
 }
+
+/** An element id: a path in it may hold spaces, which would name several elements. */
+const bodyId = (id: string) => `wb-body-${encodeURIComponent(id)}`;
 
 function sameWorkbench(left: WorkbenchState, right: WorkbenchState): boolean {
   return left === right || JSON.stringify(left) === JSON.stringify(right);

@@ -3315,7 +3315,13 @@ test('handleOpenFile routes out-of-workspace links to native-workspace.openExter
     session: { cwd: '/Users/dev/project-a' },
     workspaceAllowed: true,
     workspace: false,
-    workbench: { open: () => (host.workspace = true) },
+    workbench: {
+      open: () => (host.workspace = true),
+      has: () => false,
+      isShown: () => host.workspace,
+      isOpen: false,
+    },
+    fileLines: new Map(),
     error: '',
     updateComplete: Promise.resolve(true),
     renderRoot: {
