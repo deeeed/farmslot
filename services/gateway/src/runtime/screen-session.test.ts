@@ -278,7 +278,8 @@ test('ios-sim keeps the Simulator capture target; android-device passes the reso
   const [iosParams, androidParams] = requests('screen.subscribe');
   assert.equal(iosParams?.platform, 'ios');
   assert.equal(iosParams?.frameKey, 'macpro-audiolab-1:ios-sim');
-  assert.equal(iosParams?.windowAppName, 'Simulator');
+  // The owning node picks its Xcode's simulator viewer (Device Hub or Simulator.app).
+  assert.equal(iosParams?.windowAppName, undefined);
   assert.equal(iosParams?.iosWindowName, 'audiolab-1');
   assert.equal(iosParams?.androidSerial, undefined);
   assert.equal(androidParams?.platform, 'android');

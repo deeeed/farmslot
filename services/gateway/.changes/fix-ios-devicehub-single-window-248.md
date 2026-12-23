@@ -1,0 +1,1 @@
+- iOS simulator streams let the node pick its Xcode's viewer, so Xcode 27 hosts capture the Device Hub window instead of looking for Simulator.app.

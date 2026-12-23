@@ -1,0 +1,1 @@
+- `cropMode:"content"` crops Device Hub (Xcode 27+) simulator windows to the device screen, like Simulator.app windows.

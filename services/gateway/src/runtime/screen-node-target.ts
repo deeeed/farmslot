@@ -114,7 +114,6 @@ export interface NodeScreenSubscribeRequest extends ScreenSubscribeV2Fields, Bro
   frameKey: string;
   maxFps?: number;
   maxSize?: number;
-  windowAppName?: string;
   iosWindowName?: string;
   androidSerial?: string;
 }
@@ -189,7 +188,6 @@ export async function buildNodeScreenParams(
     resourceId,
     frameKey,
     platform,
-    windowAppName: platform === 'ios' ? 'Simulator' : undefined,
     iosWindowName: platform === 'ios' ? devInfo.iosWindowName : undefined,
     androidSerial: platform === 'android' ? devInfo.androidSerial : undefined,
     browserPid,

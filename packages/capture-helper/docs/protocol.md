@@ -506,7 +506,7 @@ stderr events:
 
 Pipeline: each window has its own ScreenCaptureKit config (NV12, `minimumFrameInterval = 1/fps`, `queueDepth = 2`, complete frames only) and its own H.264 session (hardware + low-latency rate control when available, profile High then Main then Baseline, keyframes at most every 4 s). Every encoder property status is checked.
 
-`cropMode:"content"` (Simulator.app) locates the device screen through the Accessibility tree and crops on the GPU before encoding. If Accessibility is not granted, the window cannot be matched to `udid` unambiguously, or the aspect ratio differs from the device type by more than 2%, the window streams uncropped with `geometryTrusted:false`. Geometry is re-checked every second; changes emit `geometry` and force an IDR. `cropMode:"none"` streams the whole window with `geometryTrusted:true`.
+`cropMode:"content"` (Simulator.app, or DeviceHub.app on Xcode 27+, whose window owner is named `Device Hub`) locates the device screen through the Accessibility tree and crops on the GPU before encoding. If Accessibility is not granted, the window cannot be matched to `udid` unambiguously, or the aspect ratio differs from the device type by more than 2%, the window streams uncropped with `geometryTrusted:false`. Geometry is re-checked every second; changes emit `geometry` and force an IDR. `cropMode:"none"` streams the whole window with `geometryTrusted:true`.
 
 Backpressure: pending stdout video is capped at 2 MiB per consumer (broker connection or direct stdout). On overflow stale non-key frames are dropped, later deltas for affected windows are dropped until their forced IDR, and that IDR carries the discontinuity flag. Recording and JSON output are not subject to this cap.
 
