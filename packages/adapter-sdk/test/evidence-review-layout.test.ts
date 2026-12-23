@@ -131,16 +131,20 @@ test('a capture that names its criterion but no role is proof there, never a sid
     );
 });
 
-test('an After keeps its own criterion and is proof for the others its manifest covers', () => {
-  const bound = (role: 'before' | 'after') => {
+test('links add criteria to an After from the reviewed revision, never to a Before', () => {
+  const HEAD = '2'.repeat(40);
+  const linkedCapture = (
+    role: 'before' | 'after' | 'review',
+    { ac, head = HEAD, dirty = false }: { ac?: string; head?: string; dirty?: boolean },
+  ) => {
     const pkg = withScreenshot(visualPackage(), 'screenshots/result.png');
     assert.ok(pkg.claims && isRecord(pkg.manifest) && Array.isArray(pkg.manifest.artifacts));
     Object.assign(pkg.manifest.artifacts.at(-1), {
       capture: {
-        ac: 'check-1',
+        ...(ac ? { ac } : {}),
         role,
-        sourceCommit: '2'.repeat(40),
-        sourceDirty: false,
+        sourceCommit: HEAD,
+        sourceDirty: dirty,
         recipeRunId: pkg.claims.recipeRunId,
         nodeId: 'assert-1',
         traceIndex: 1,
@@ -148,28 +152,30 @@ test('an After keeps its own criterion and is proof for the others its manifest 
     });
     const model = createEvidenceReviewModel({
       package: pkg,
+      comparisonSnapshot: { baseSha: '1'.repeat(40), headSha: head },
       captureLinks: ['check-1', 'case-1'].map((id) => ({
         id,
         evidence: ['screenshots/result.png'],
       })),
     });
-    assert.deepEqual(model.errors, []);
-    return ['check-1', 'case-1'].map((id) => {
-      const row = model.comparisons.find((entry) => entry.claim.id === id)!;
-      const holds = (items: readonly EvidenceReviewComparisonMedia[]) =>
-        items.some((entry) => entry.path === 'screenshots/result.png');
-      return { side: holds(row[role]), proof: holds(row.proof) };
-    });
+    const isResult = (entry: EvidenceReviewComparisonMedia) =>
+      entry.path === 'screenshots/result.png';
+    return {
+      sides: model.comparisons.filter((row) => row[role].some(isResult)).map((row) => row.claim.id),
+      proof: model.comparisons.filter((row) => row.proof.some(isResult)).map((row) => row.claim.id),
+    };
   };
-  assert.deepEqual(bound('after'), [
-    { side: true, proof: false },
-    { side: false, proof: true },
-  ]);
-  // A Before shows the bug, so it never stands for another criterion's result.
-  assert.deepEqual(bound('before'), [
-    { side: true, proof: false },
-    { side: false, proof: false },
-  ]);
+  const both = linkedCapture('after', {}).proof;
+  assert.deepEqual([...both].sort(), ['case-1', 'check-1'], 'no recorded criterion, both linked');
+  const ac = 'check-1';
+  assert.deepEqual(linkedCapture('after', { ac }), { sides: [ac], proof: ['case-1'] });
+  assert.deepEqual(linkedCapture('before', { ac }), { sides: [ac], proof: [] });
+  assert.deepEqual(linkedCapture('before', {}).proof, []);
+  // An After from another or a changed revision is no result of this one.
+  for (const refused of [{ head: '3'.repeat(40) }, { dirty: true }]) {
+    assert.deepEqual(linkedCapture('after', refused).proof, []);
+    assert.deepEqual(linkedCapture('after', { ...refused, ac }), { sides: [ac], proof: [] });
+  }
 });
 
 test('a linked image the recipe manifest does not list is proof too', () => {

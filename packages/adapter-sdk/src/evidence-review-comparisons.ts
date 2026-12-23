@@ -194,18 +194,17 @@ export function projectEvidenceComparisons(
     const { capture } = candidate;
     const row = capture?.ac ? byClaim.get(capture.ac) : undefined;
     const owners = new Set(
-      invalid
-        ? []
-        : [
+      !invalid && canBeLinkedProof(candidate, snapshot?.headSha)
+        ? [
             ...(stillRows.get(candidate.artifactPath) ?? []),
             ...(linkedRows.get(candidate.artifactPath) ?? []),
-          ],
+          ]
+        : [],
     );
     if (capture?.role && row && !invalid) {
       row[capture.role] = [...row[capture.role], candidate];
-      // `covers` may add criteria to the recorded one, but never moves a Before or a refused After.
       owners.delete(row);
-      if (capture.role === 'after' && showsResult(candidate)) addProof(owners, candidate);
+      addProof(owners, candidate);
     } else {
       // A role-less capture of this package names its own criterion; a baseline's never does.
       if (row && !original.root && !invalid) owners.add(row);
@@ -261,9 +260,20 @@ function addProof(
   for (const owner of owners) owner.proof = [...owner.proof, media];
 }
 
-/** Whether an After stands for the result: comparable, or with no frozen revision to contradict. */
-export function showsResult(media: EvidenceReviewComparisonMedia): boolean {
-  return media.eligible || media.limitationCode === 'comparison-source-unavailable';
+/**
+ * Whether a link may show this capture as a criterion's result: never a Before, nor an After from
+ * another revision. The runner checks sources only for captures that record a criterion.
+ */
+function canBeLinkedProof(media: EvidenceReviewComparisonMedia, headSha?: string | null): boolean {
+  const { capture } = media;
+  if (capture?.role === 'before') return false;
+  if (capture?.role !== 'after' || media.eligible) return true;
+  const { sourceCommit } = capture;
+  return (
+    media.limitationCode !== 'comparison-source-mismatch' &&
+    !capture.sourceDirty &&
+    !(sourceCommit && headSha && sourceCommit !== headSha)
+  );
 }
 
 type RowsByPath = ReadonlyMap<string, ReadonlySet<EvidenceReviewComparisonRow>>;
