@@ -2,6 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 import {
   type ArtifactRef,
+  completesWithoutPublication,
   type DeterministicChecklistCheck,
   type DiffStat,
   Events,
@@ -80,7 +81,6 @@ import {
 import { evidenceKeyVariants } from '../run-completion/evidence-paths.js';
 import {
   extractAndPersistSessionCost,
-  isArtifactOnlyRun,
   prepareCompletionPackage,
   runCompletionPipeline,
 } from '../run-completion/orchestrator.js';
@@ -124,6 +124,7 @@ import {
 import { assertRunGateReady, RunGateNotReadyError } from './gate-prerequisites.js';
 import { retainLostWorkerOutput, retainMonitorOutput } from './monitor-output.js';
 import { loadProjectVarsOrNull } from './project-vars.js';
+import { freezeHeldCandidate } from './promotion-hold.js';
 import { shouldResumePublicationGate } from './publication-finalization.js';
 import {
   publicationReviewPolicyForRun,
@@ -1331,7 +1332,7 @@ export async function executeHumanGateStep(
   const gateType = current.flowType === 'review-pr' ? 'review' : 'ready';
   const noChangeGate = shouldForceNoChangeHumanGate(current);
   const publicationApprovalGate = requiresPublicationApproval(current);
-  const artifactOnly = isArtifactOnlyRun(current);
+  const artifactOnly = completesWithoutPublication(current);
   if (isLightweightInteractiveDevRun(current)) {
     // Kept skipped. In the dev flow HUMAN_GATE runs AFTER COMPLETE
     // (MONITOR -> REVIEW -> COMPLETE -> HUMAN_GATE), so it is a publication
@@ -1356,11 +1357,11 @@ export async function executeHumanGateStep(
   if (artifactOnly) {
     if (current.flowType === 'review-pr') await recordArtifactOnlyReviewResult(runId);
     console.log(
-      `[run-engine] run ${runId.slice(0, 8)} — human-gate skipped for artifact-only completion policy`,
+      `[run-engine] run ${runId.slice(0, 8)} — human-gate skipped for ${current.completionPolicy} completion policy`,
     );
     return {
       inputs: { gateType, completionPolicy: current.completionPolicy },
-      outputs: { skipped: true, reason: 'artifact-only-policy' },
+      outputs: { skipped: true, reason: `${current.completionPolicy}-policy` },
     };
   }
 
@@ -1970,7 +1971,7 @@ async function executeCompleteStepUnmeasured(
   else if (current.flowType === 'qa') await assertQaCompletion(current);
   if (runSupersededSince(getRun(runId), generation))
     throw new Error('Completion was superseded during gate validation');
-  const artifactOnly = isArtifactOnlyRun(current);
+  const artifactOnly = completesWithoutPublication(current);
   // Artifact-only workers deliberately leave a local diff. Snapshot it before
   // the completion pipeline retains the artifact manifest, without committing it.
   const artifactOnlyDiff = artifactOnly
@@ -1978,6 +1979,7 @@ async function executeCompleteStepUnmeasured(
         getDiffStat(current, { fresh: true, required: true }),
       )
     : undefined;
+  const heldCandidate = await timeCompletePhase('holdCandidate', () => freezeHeldCandidate(runId));
   const inputs: Record<string, unknown> = {
     slotId: current.slotId,
     flowType: current.flowType,
@@ -2082,6 +2084,7 @@ async function executeCompleteStepUnmeasured(
     artifacts: completion.artifacts,
     cliCommand,
     diffStat,
+    heldCandidate,
     resultPackage: finalizedEvalPackage
       ? {
           packageId: finalizedEvalPackage.packageId,

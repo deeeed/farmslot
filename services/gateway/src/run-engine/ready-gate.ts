@@ -4,6 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import {
+  completesWithoutPublication,
   effectiveRequiredReviewCount,
   type EvidenceManifestEntry,
   type EvidenceRefreshOverrideRecord,
@@ -92,7 +93,6 @@ import {
 } from '../review/terminal-result.js';
 import { assertEvidenceAttestationReceipt } from '../run-completion/evidence-attestation.js';
 import {
-  isArtifactOnlyRun,
   publicationStatusForRun,
   renderCurrentDescription,
   scanArtifacts,
@@ -1004,7 +1004,7 @@ export async function executeReadyGate(
   const generation = dependencies.generation ?? current.engineState?.generation ?? 0;
   const adoptedAtEntry = await adoptedPublicationGateEnd(current);
   if (adoptedAtEntry) return adoptedAtEntry;
-  const artifactOnly = isArtifactOnlyRun(current);
+  const artifactOnly = completesWithoutPublication(current);
 
   // Find PR + CI repo
   const pv = await loadProjectVarsOrNull(current.project, 'run step', current.id);

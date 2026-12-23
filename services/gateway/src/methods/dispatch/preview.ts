@@ -7,11 +7,11 @@ import {
   type FlowType,
   isPressureAdmissionRejected,
   pipelineReviewOffReason,
-  pipelineReviewPolicyError,
   PR_BOUND_FLOW_TYPES,
   type PressureAdmissionDecision,
   primaryRoleForFlow,
   type Run,
+  runCompletionRequestError,
   type SlotStatus,
   type WorkerTransport,
 } from '@farmslot/protocol';
@@ -939,8 +939,8 @@ export async function dispatchPreview(
   internalOptions: DispatchPreviewInternalOptions = {},
 ): Promise<DispatchPreviewResult> {
   assertQaAdmission(params);
-  const pipelineReviewError = pipelineReviewPolicyError(params);
-  if (pipelineReviewError) throw new Error(pipelineReviewError);
+  const completionError = runCompletionRequestError(params);
+  if (completionError) throw new Error(completionError);
   const result = await previewDispatch(params, internalOptions);
   const reason = pipelineReviewOffReason(params);
   return reason

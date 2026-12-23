@@ -1,0 +1,3 @@
+- Added `hold-for-promotion` runs: completion freezes the candidate branch and result package and never creates or changes a PR.
+- Added a stored eval dataset library whose cases can be shared by several datasets.
+- Added `eval.archive.purge`, which lists archived eval runs that did not finish and deletes them only with `execute: true`.

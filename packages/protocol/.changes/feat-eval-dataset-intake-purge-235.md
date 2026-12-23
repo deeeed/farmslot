@@ -1,0 +1,2 @@
+- Added the `hold-for-promotion` completion policy, which keeps a run's commits local until a person promotes them.
+- Added eval dataset contracts, the `eval.dataset.*` and `eval.archive.purge` methods, and optional rerun fields on eval trials and bench rows.

@@ -1,8 +1,13 @@
 // run-route.ts — Gateway RPC dispatch boundary for run/eval/family method families
 
 import {
+  type EvalArchivePurgeParams,
   type EvalBenchComparisonGetParams,
   type EvalCoveragePreflightParams,
+  type EvalDatasetCaseUpsertParams,
+  type EvalDatasetCreateParams,
+  type EvalDatasetGetParams,
+  type EvalDatasetListParams,
   type EvalExperimentCreateParams,
   type EvalSuiteCapGetParams,
   type EvalSuiteCapUpdateParams,
@@ -72,6 +77,13 @@ import {
   evalTrialResultGet,
   evalTrialStart,
 } from '../methods/eval.js';
+import { evalArchivePurge } from '../methods/eval-archive.js';
+import {
+  evalDatasetCaseUpsert,
+  evalDatasetCreate,
+  evalDatasetGet,
+  evalDatasetList,
+} from '../methods/eval-datasets.js';
 import { familyObservabilityGet, familyReportGenerate } from '../methods/family-observability.js';
 import { intelligenceActionsSummary } from '../methods/intelligence.js';
 import { operatorSnapshot, runContextBundle, runRecoveryProposal } from '../methods/operator.js';
@@ -186,6 +198,16 @@ async function routeEvalMethod(
       return handled(evalSuiteCapGet(p as EvalSuiteCapGetParams));
     case Methods.EVAL_SUITE_CAP_UPDATE:
       return handled(evalSuiteCapUpdate(p as EvalSuiteCapUpdateParams));
+    case Methods.EVAL_DATASET_CREATE:
+      return handled(evalDatasetCreate(p as EvalDatasetCreateParams));
+    case Methods.EVAL_DATASET_GET:
+      return handled(evalDatasetGet(p as EvalDatasetGetParams));
+    case Methods.EVAL_DATASET_LIST:
+      return handled(evalDatasetList(p as EvalDatasetListParams | undefined));
+    case Methods.EVAL_DATASET_CASE_UPSERT:
+      return handled(evalDatasetCaseUpsert(p as EvalDatasetCaseUpsertParams));
+    case Methods.EVAL_ARCHIVE_PURGE:
+      return handled(evalArchivePurge(p as EvalArchivePurgeParams | undefined));
     default:
       return { handled: false };
   }

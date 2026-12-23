@@ -82,6 +82,7 @@ export interface GatewayFarmStatePaths extends FarmStatePaths {
   dispatchQueue: string;
   statusFile: string;
   evalCaps: string;
+  evalDatasets: string;
   observabilityAgreement: string;
   backlogRefinementPrompts: string;
   resourceWatchState: string;
@@ -339,6 +340,7 @@ export function resolveFarmPaths(options: ResolveFarmPathsOptions): FarmPaths {
             dispatchQueue: atHome('state', 'dispatch-queue.json'),
             statusFile: atHome('state', 'status.json'),
             evalCaps: atHome('state', 'eval-suite-caps.json'),
+            evalDatasets: atHome('state', 'evals', 'datasets'),
             observabilityAgreement: atHome('state', 'observability-agreement'),
             backlogRefinementPrompts: atHome('state', 'backlog', 'refinement-prompts'),
             resourceWatchState: atHome('state', 'cache', 'resource-watch-state.json'),
@@ -481,6 +483,10 @@ export function resolveFarmPaths(options: ResolveFarmPathsOptions): FarmPaths {
           evalCaps: override(
             'FARMSLOT_EVAL_SUITE_CAP_FILE',
             path.join(root, '.eval-suite-caps.json'),
+          ),
+          evalDatasets: override(
+            'FARMSLOT_EVAL_DATASET_STORE_DIR',
+            path.join(root, '.evals', 'datasets'),
           ),
           observabilityAgreement: override(
             'FARMSLOT_OBSERVABILITY_AGREEMENT_DIR',

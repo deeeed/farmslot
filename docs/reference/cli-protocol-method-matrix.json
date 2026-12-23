@@ -386,6 +386,10 @@
     "drop.delete": { "surface": "typed-command", "command": "farmslot drop rm" },
     "drop.list": { "surface": "na", "note": "Command Center and Companion Drops list." },
     "drop.push": { "surface": "typed-command", "command": "farmslot drop" },
+    "eval.archive.purge": {
+      "surface": "rpc-only",
+      "note": "Lists archived failed, cancelled and blocked eval runs; deletes them only with execute true. Use farmslot rpc eval.archive.purge."
+    },
     "eval.bench.comparison.get": {
       "surface": "rpc-only",
       "note": "Read-only comparison of selected benchmark trials and retained evidence via farmslot rpc eval.bench.comparison.get."
@@ -393,6 +397,22 @@
     "eval.bench.get": {
       "surface": "rpc-only",
       "note": "Read-only operator-configured benchmark results and rollups via farmslot rpc eval.bench.get."
+    },
+    "eval.dataset.case.upsert": {
+      "surface": "rpc-only",
+      "note": "Stores a reusable eval case and adds it to a dataset via farmslot rpc eval.dataset.case.upsert."
+    },
+    "eval.dataset.create": {
+      "surface": "rpc-only",
+      "note": "Creates an eval dataset, optionally from stored cases, via farmslot rpc eval.dataset.create."
+    },
+    "eval.dataset.get": {
+      "surface": "rpc-only",
+      "note": "Read-only dataset with its cases via farmslot rpc eval.dataset.get."
+    },
+    "eval.dataset.list": {
+      "surface": "rpc-only",
+      "note": "Read-only dataset summaries via farmslot rpc eval.dataset.list."
     },
     "eval.coverage.preflight": { "surface": "typed-command", "command": "farmslot eval coverage" },
     "eval.experiment.create": {

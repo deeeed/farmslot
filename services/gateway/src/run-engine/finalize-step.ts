@@ -4,6 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 import {
   adoptedPublicationTarget,
+  completesWithoutPublication,
   Events,
   PipelineSteps,
   type PublicationTarget,
@@ -29,7 +30,6 @@ import { assertEvidenceAttestationReceipt } from '../run-completion/evidence-att
 import {
   assertReadyGatePackageInputsCurrent,
   extractAndPersistSessionCost,
-  isArtifactOnlyRun,
   publicationStatusForRun,
   publishCompletionPackage,
 } from '../run-completion/orchestrator.js';
@@ -187,7 +187,7 @@ export async function executeFinalizeStep(
   const generation = current.engineState?.generation ?? 0;
   if (!current.slotId) throw new Error('No slot assigned');
   const noCodeDisposition = isNoCodeTerminalDisposition(current.metrics.disposition);
-  const artifactOnly = isArtifactOnlyRun(current);
+  const artifactOnly = completesWithoutPublication(current);
   const publicationApprovalGate = requiresPublicationApproval(current);
   // A continuation is not publication approval. Refuse before metrics, slot
   // lifecycle or any other finalization effect, retaining the active worker.
@@ -316,7 +316,7 @@ export async function executeFinalizeStep(
     detail: noCodeDisposition
       ? 'Releasing slot (no-code)'
       : artifactOnly
-        ? 'Leaving slot to its release (artifact-only)'
+        ? 'Leaving slot to its release (nothing to publish)'
         : 'Holding slot for ci-watch',
   });
   try {
@@ -324,7 +324,7 @@ export async function executeFinalizeStep(
       const { releaseCompletedRunSlot } = await import('./method-ports.js');
       await releaseCompletedRunSlot(current);
     } else if (!artifactOnly) {
-      // ci-watch never watches an artifact-only run (no PR); its skip defers the release.
+      // ci-watch never watches a run that does not publish (no PR); its skip defers the release.
       await markRunSlotHeld(current.slotId, current.id, 'ci-watch');
     }
     broadcastFn(Events.FLEET_UPDATED, {

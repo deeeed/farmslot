@@ -16,6 +16,7 @@ export * from './drain.js';
 export * from './drop-review.js';
 export * from './drop-review-layout.js';
 export * from './eval.js';
+export * from './eval-datasets.js';
 export * from './file-transfer.js';
 export * from './fleet.js';
 export * from './fleet-health.js';

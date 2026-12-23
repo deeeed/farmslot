@@ -1,3 +1,4 @@
+import type { EvalRerunDimensions } from './eval-rerun.js';
 import type { HarnessProfile } from './harness-profile.js';
 
 /** Read-only imported benchmark data. Scores remain the source judge's verdicts. */
@@ -25,7 +26,7 @@ export interface EvalBenchOriginal {
   usage: EvalBenchUsage;
 }
 
-export interface EvalBenchTrial {
+export interface EvalBenchTrial extends EvalRerunDimensions {
   runId: string;
   sourceSha256: string;
   dataset: string;

@@ -133,6 +133,7 @@ test('legacy file overrides retain raw handling and layout 2 ignores them', (t) 
     FARMSLOT_ROOT: root,
     FARMSLOT_DISPATCH_QUEUE_FILE: '~/queue.json',
     FARMSLOT_EVAL_SUITE_CAP_FILE: 'relative/caps.json',
+    FARMSLOT_EVAL_DATASET_STORE_DIR: 'relative/datasets',
     FARMSLOT_BACKLOG_SPEC_DIR: '',
     FARMSLOT_FEEDBACK_LEDGER: '  relative/feedback.json  ',
     FARMSLOT_SOURCES_CONFIG: 'relative/sources.json',
@@ -143,6 +144,7 @@ test('legacy file overrides retain raw handling and layout 2 ignores them', (t) 
   const paths = currentFarmPaths('gateway', env);
   assert.equal(paths.state.dispatchQueue, '~/queue.json');
   assert.equal(paths.state.evalCaps, 'relative/caps.json');
+  assert.equal(paths.state.evalDatasets, 'relative/datasets');
   assert.equal(paths.state.backlogSpecs, '');
   assert.equal(paths.state.feedbackLedger, 'relative/feedback.json');
   assert.equal(paths.state.intelligenceAudit, '');
@@ -161,6 +163,7 @@ test('legacy file overrides retain raw handling and layout 2 ignores them', (t) 
     migrated.state.dispatchQueue,
     path.join(env.FARMSLOT_HOME, 'state/dispatch-queue.json'),
   );
+  assert.equal(migrated.state.evalDatasets, path.join(env.FARMSLOT_HOME, 'state/evals/datasets'));
 });
 
 test('legacy remote fallback keeps helper and template selection distinct without gateway roots', () => {

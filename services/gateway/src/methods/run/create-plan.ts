@@ -2,8 +2,8 @@
 import path from 'node:path';
 
 import {
-  pipelineReviewPolicyError,
   PR_BOUND_FLOW_TYPES,
+  runCompletionRequestError,
   type RunCreateParams,
 } from '@farmslot/protocol';
 import { currentProjectSources } from '@farmslot/slot-config';
@@ -80,8 +80,8 @@ export async function planRunCreation(
     workflow.workflowDefaults,
     workflow.reviewOwner,
   );
-  const pipelineReviewError = pipelineReviewPolicyError(params);
-  if (pipelineReviewError) throw new Error(pipelineReviewError);
+  const completionError = runCompletionRequestError(params);
+  if (completionError) throw new Error(completionError);
   const devInteractiveProfile = interactiveDevProfileFor(params);
   if (devInteractiveProfile) params.devInteractiveProfile = devInteractiveProfile;
   // Safety-tier resolution (ADR-023 §3): explicit dispatch param > project

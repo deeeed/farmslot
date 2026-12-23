@@ -1,0 +1,1 @@
+- Added `farmslot eval intake`, which reads a Jira ticket as it stood before its PR, removes ticket and GitHub links, and rejects a rewrite that names new files or code.

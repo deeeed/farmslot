@@ -72,6 +72,7 @@ projects/*/scores/
 .env.local-auth
 **/.chrome-farmslot/
 .runs/
+/.evals/
 .task/
 .backups/
 

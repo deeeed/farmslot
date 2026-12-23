@@ -188,16 +188,21 @@ CI fails when a registry method is missing from the matrix or this file is stale
 
 ## eval.\*
 
-| Method                      | Surface       | CLI command              | TUI | Note                                                                                                                |
-| --------------------------- | ------------- | ------------------------ | --- | ------------------------------------------------------------------------------------------------------------------- |
-| `eval.experiment.create`    | rpc-only      |                          |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted.                      |
-| `eval.trial.start`          | rpc-only      |                          |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted.                      |
-| `eval.trial.result.get`     | rpc-only      |                          |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted.                      |
-| `eval.coverage.preflight`   | typed-command | `farmslot eval coverage` |     |                                                                                                                     |
-| `eval.bench.get`            | rpc-only      |                          |     | Read-only operator-configured benchmark results and rollups via farmslot rpc eval.bench.get.                        |
-| `eval.bench.comparison.get` | rpc-only      |                          |     | Read-only comparison of selected benchmark trials and retained evidence via farmslot rpc eval.bench.comparison.get. |
-| `eval.suite.cap.get`        | rpc-only      |                          |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted.                      |
-| `eval.suite.cap.update`     | rpc-only      |                          |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted.                      |
+| Method                      | Surface       | CLI command              | TUI | Note                                                                                                                              |
+| --------------------------- | ------------- | ------------------------ | --- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `eval.experiment.create`    | rpc-only      |                          |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted.                                    |
+| `eval.trial.start`          | rpc-only      |                          |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted.                                    |
+| `eval.trial.result.get`     | rpc-only      |                          |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted.                                    |
+| `eval.coverage.preflight`   | typed-command | `farmslot eval coverage` |     |                                                                                                                                   |
+| `eval.bench.get`            | rpc-only      |                          |     | Read-only operator-configured benchmark results and rollups via farmslot rpc eval.bench.get.                                      |
+| `eval.bench.comparison.get` | rpc-only      |                          |     | Read-only comparison of selected benchmark trials and retained evidence via farmslot rpc eval.bench.comparison.get.               |
+| `eval.suite.cap.get`        | rpc-only      |                          |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted.                                    |
+| `eval.suite.cap.update`     | rpc-only      |                          |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted.                                    |
+| `eval.dataset.create`       | rpc-only      |                          |     | Creates an eval dataset, optionally from stored cases, via farmslot rpc eval.dataset.create.                                      |
+| `eval.dataset.get`          | rpc-only      |                          |     | Read-only dataset with its cases via farmslot rpc eval.dataset.get.                                                               |
+| `eval.dataset.list`         | rpc-only      |                          |     | Read-only dataset summaries via farmslot rpc eval.dataset.list.                                                                   |
+| `eval.dataset.case.upsert`  | rpc-only      |                          |     | Stores a reusable eval case and adds it to a dataset via farmslot rpc eval.dataset.case.upsert.                                   |
+| `eval.archive.purge`        | rpc-only      |                          |     | Lists archived failed, cancelled and blocked eval runs; deletes them only with execute true. Use farmslot rpc eval.archive.purge. |
 
 ## family.\*
 

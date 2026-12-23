@@ -1,0 +1,270 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { after, describe, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import { evalIntake, type EvalIntakeResult } from './eval-intake.js';
+import { checkAntiSteering, scrubTicketText } from './eval-intake-text.js';
+
+const cli = fileURLToPath(new URL('../../bin/farmslot.mjs', import.meta.url));
+const root = mkdtempSync(path.join(os.tmpdir(), 'eval-intake-'));
+after(() => rmSync(root, { recursive: true, force: true }));
+const write = (name: string, text: string) => {
+  const file = path.join(root, name);
+  writeFileSync(file, text);
+  return file;
+};
+
+const at = (day: number) => `2026-01-0${day}T10:00:00.000+0000`;
+const text = (value: string, href?: string) => ({
+  type: 'text',
+  text: value,
+  ...(href ? { marks: [{ type: 'link', attrs: { href } }] } : {}),
+});
+const comment = (created: number, body: string, updated = created) => ({
+  created: at(created),
+  updated: at(updated),
+  body,
+});
+const comments = [
+  comment(2, 'Also on Android, see https://example.com/spec.'),
+  comment(3, 'Edited later: the fix is in usePriceFeed', 6),
+  comment(5, 'Fixed by usePriceFeed in app/hooks/usePriceFeed.ts'),
+  // An export may carry only the creation date.
+  { created: at(5), body: 'Verified with usePriceFeed' },
+];
+const histories = [
+  {
+    created: at(6),
+    items: [{ field: 'summary', fromString: 'PERP-42 Price flickers', toString: 'Fix the feed' }],
+  },
+];
+const issue = {
+  key: 'PERP-42',
+  self: 'https://example.atlassian.net/rest/api/3/issue/1',
+  fields: {
+    summary: 'Fix the feed',
+    created: at(1),
+    updated: at(6),
+    description: {
+      type: 'doc',
+      content: [
+        {
+          type: 'paragraph',
+          content: [
+            text('PerpsView.tsx flickers. Related: '),
+            { type: 'inlineCard', attrs: { url: 'https://example.atlassian.net/browse/PERP-41' } },
+            text(', '),
+            text('an earlier try', 'https://github.com/example/app/pull/7'),
+            text(' (PR #7, example/app#7).'),
+          ],
+        },
+      ],
+    },
+    comment: { comments, total: comments.length },
+  },
+  changelog: { histories, total: histories.length },
+};
+const issueFile = write('issue.json', JSON.stringify(issue));
+
+interface CliReply {
+  exitCode: number;
+  argv: string;
+  data?: EvalIntakeResult;
+  error?: { code: string; message: string; details?: EvalIntakeResult };
+}
+/** The real CLI in its own process, with a home that has no gateway. */
+function intake(args: string[], env: NodeJS.ProcessEnv = {}): Promise<CliReply> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      process.execPath,
+      [cli, 'eval', 'intake', ...args, '--json'],
+      { env: { ...process.env, FARMSLOT_HOME: path.join(root, 'home'), ...env } },
+      (_error, stdout, stderr) => {
+        try {
+          resolve(JSON.parse(stdout) as CliReply);
+        } catch {
+          reject(new Error(`No JSON from the CLI: ${stdout}${stderr}`));
+        }
+      },
+    );
+  });
+}
+const offline = (...args: string[]) =>
+  intake(['--jira-json', issueFile, '--before', '2026-01-04', ...args]);
+
+describe('farmslot eval intake', { concurrency: 2 }, () => {
+  test('verbatim-scrubbed returns the pre-PR ticket without a ticket or GitHub link', async () => {
+    const { data, exitCode } = await offline();
+    assert.equal(exitCode, 0);
+    assert.ok(data);
+    assert.equal(data.mode, 'verbatim-scrubbed');
+    assert.match(data.originalText, /^# PERP-42 Price flickers\n/, 'the title before its edit');
+    assert.match(data.originalText, /github\.com\/example\/app\/pull\/7/);
+    assert.doesNotMatch(data.originalText, /usePriceFeed|Fix the feed/);
+    assert.deepEqual([data.commentsIncluded, data.commentsExcluded], [1, 3]);
+    assert.match(data.cleanedText, /PerpsView\.tsx flickers/);
+    assert.match(data.cleanedText, /an earlier try/, 'a link keeps its label');
+    assert.match(data.cleanedText, /https:\/\/example\.com\/spec/, 'other links stay');
+    assert.doesNotMatch(data.cleanedText, /PERP-|atlassian|github|#7/i);
+    assert.deepEqual([...new Set(data.removedTokens.map(({ kind }) => kind))].sort(), [
+      'github-ref',
+      'github-url',
+      'jira-key',
+      'jira-url',
+    ]);
+    assert.match(data.beforeAfterDiff, /^-# PERP-42 Price flickers\n\+# Price flickers$/m);
+    assert.equal(data.antiSteeringCheck.status, 'not-applicable');
+    assert.equal(data.objectiveHash, createHash('sha256').update(data.cleanedText).digest('hex'));
+    assert.deepEqual(data.warnings, []);
+  });
+
+  test('minimal-sanitized accepts a rewrite that names only what the ticket named', async () => {
+    const rewrite = write(
+      'ok.md',
+      '# Price flickers\n\nPerpsView.tsx flickers, also on Android.\n',
+    );
+    const { data } = await offline('--mode', 'minimal-sanitized', '--sanitized-file', rewrite);
+    assert.equal(data?.antiSteeringCheck.status, 'passed');
+    assert.equal(data?.cleanedText, readFileSync(rewrite, 'utf8').trim());
+  });
+
+  test('minimal-sanitized rejects a rewrite with a new file path or code symbol', async () => {
+    const file = write('steering.md', 'The flicker starts in app/hooks/price.ts, in usePriceFeed.');
+    const { error, exitCode } = await offline(
+      ...['--mode', 'minimal-sanitized', '--sanitized-file', file],
+    );
+    assert.equal(exitCode, 1);
+    assert.equal(error?.code, 'EVAL_INTAKE_STEERING');
+    assert.deepEqual(error?.details?.antiSteeringCheck, {
+      status: 'rejected',
+      introducedPaths: ['app/hooks/price.ts'],
+      introducedSymbols: ['usePriceFeed'],
+    });
+  });
+
+  test('a live read pages through keys-jira and takes the cutoff from the PR', async () => {
+    const bin = path.join(root, 'bin');
+    mkdirSync(bin);
+    const calls = path.join(root, 'calls.log');
+    const { comment: _comment, ...fields } = issue.fields;
+    // One row per page, so a reader that stops after the first page loses the rest.
+    const replies: Record<string, unknown> = { '*/PERP-42\\?*': { ...issue, fields } };
+    comments.forEach((row, start) => {
+      replies[`*/comment\\?startAt=${start}\\&*`] = { comments: [row], total: comments.length };
+    });
+    replies['*/changelog\\?startAt=0\\&*'] = { values: histories, total: histories.length };
+    const cases = Object.entries(replies).map(
+      ([pattern, reply], index) =>
+        `${pattern}) cat '${write(`reply-${index}.json`, JSON.stringify(reply))}' ;;`,
+    );
+    const shim = (name: string, body: string) =>
+      writeFileSync(path.join(bin, name), `#!/bin/sh\necho "${name} $*" >> '${calls}'\n${body}\n`, {
+        mode: 0o755,
+      });
+    shim('keys-jira', `case "$1" in\n${cases.join('\n')}\n*) exit 9 ;;\nesac`);
+    shim('gh', `printf '2026-01-05T00:00:00Z\\n2026-01-04T00:00:00Z\\n'`);
+    const env = { PATH: `${bin}:${process.env.PATH}`, FARMSLOT_NODE22_BIN: '' };
+    const live = await intake(
+      ['--jira', 'PERP-42', '--pr', 'example/app#9', '--before', '2026-01-08'],
+      env,
+    );
+    const saved = await evalIntake({ jiraJson: issueFile, before: '2026-01-04' });
+    assert.deepEqual(live.data, saved, 'the earlier cutoff and every page are used');
+    const recorded = readFileSync(calls, 'utf8').trim().split('\n');
+    assert.ok(recorded.some((line) => line.startsWith('gh api ')));
+    for (const line of recorded.filter((call) => call.startsWith('keys-jira')))
+      assert.match(
+        line,
+        /^keys-jira \/rest\/api\/3\/issue\/PERP-42(?:\/comment|\/changelog)?\?\S+$/,
+        'keys-jira gets only a REST path',
+      );
+  });
+});
+
+test('a request that cannot be placed before the PR is refused', async () => {
+  const jiraJson = issueFile;
+  for (const [options, code] of [
+    [{ jiraJson }, 'EVAL_INTAKE_USAGE'],
+    // Without an offset the cutoff would differ between machines.
+    [{ jiraJson, before: '2026-01-04T10:00' }, 'EVAL_INTAKE_USAGE'],
+    [{ jiraJson, before: '2025-12-31' }, 'EVAL_INTAKE_TICKET_TOO_NEW'],
+    [{ jiraJson, before: '2026-01-04', mode: 'minimal-sanitized' }, 'EVAL_INTAKE_USAGE'],
+    [{ jiraJson, jira: 'PERP-42', before: '2026-01-04' }, 'EVAL_INTAKE_USAGE'],
+  ] as const)
+    await assert.rejects(evalIntake(options), { code });
+  // Created exactly at the cutoff is not before it.
+  const edge = await evalIntake({ jiraJson, before: '2026-01-02T10:00:00Z' });
+  assert.equal(edge.commentsIncluded, 0);
+});
+
+test('a ticket edited after the cutoff without its changelog is reported', async () => {
+  const jiraJson = write('no-changelog.json', JSON.stringify({ ...issue, changelog: undefined }));
+  const { warnings } = await evalIntake({ jiraJson, before: '2026-01-04' });
+  assert.match(warnings.join(), /full changelog is missing/);
+});
+
+const scrub = (source: string) => scrubTicketText(source, { key: 'PERP-42' }).text;
+
+test('no form of a ticket or GitHub link survives scrubbing', () => {
+  for (const source of [
+    'x https://github.com/example/app/pull/7/files#diff-1 y',
+    'x github.com/example/app/commit/0123abc y',
+    'x git@github.com:example/app.git y',
+    'x [label|https://github.com/example/app/pull/7] y',
+    'x <https://api.github.com/repos/example/app> y',
+    'x https://redirect.example/?to=https%3A%2F%2Fgithub.com%2Fexample%2Fapp y',
+    'x https://redirect.example/?to=https%253A%252F%252Fgithub.com%252Fexample y',
+    'x https://git\u200Bhub.com/example/app y',
+    'x https://example.atlassian.net/browse/OTHER-1 y',
+    'x https://jira.internal.example/browse/PERP-9 y',
+    'x perp-42 PERP-41 y',
+    // Removing the first link joins its neighbours into a second one.
+    'x git<https://github.com/example/app>hub.com/example/app y',
+    'x pull request 7 and PRs #8, #9 y',
+    'x commit 0123abcd y',
+    `x ${'a1'.repeat(20)} y`,
+  ]) {
+    const cleaned = scrub(source);
+    assert.doesNotMatch(
+      cleaned,
+      /github|git@|atlassian|\/browse\/|perp-?\d|#\d|pull request|[0-9a-f]{7}/i,
+      `${source} -> ${cleaned}`,
+    );
+  }
+});
+
+test('scrubbing leaves ordinary ticket text alone', () => {
+  for (const source of [
+    'Use SHA-256 and ISO-8601 dates; see https://example.com/spec#7.',
+    'Step 3: open Perps, set 10x. Expected 100%, got 98.5%.',
+    '- item\n  - nested\n\n```\nconst a = b[0](c);\n```',
+  ])
+    assert.equal(scrub(source), source);
+});
+
+test('the gate judges names of code, not wording', () => {
+  const original =
+    'In `PerpsView` the call price.format() fails. See src/ui/Price.tsx and log_level.';
+  for (const allowed of [
+    'The price shown in PerpsView is wrong and/or late (e.g. on Android).',
+    'Price.tsx calls price.format() with log_level.',
+  ])
+    assert.equal(checkAntiSteering(original, allowed).status, 'passed', allowed);
+  for (const steering of [
+    'Fix src/ui/Other.tsx',
+    'Fix Other.tsx',
+    'Fix src/ui',
+    'Use formatPrice',
+    'Use format_price',
+    'Use `memoize`',
+    'Use memoize()',
+    'Use price.memo',
+    'Use <Trans>',
+  ])
+    assert.equal(checkAntiSteering(original, steering).status, 'rejected', steering);
+});

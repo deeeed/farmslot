@@ -62,6 +62,11 @@ export function recordArchivedRunWrite(id: string, raw: string | null): void {
   // With neither a cache nor a scan, the next scan reads the file itself.
 }
 
+/** One archive file was deleted: drop only that run, so no reader rescans the archive. */
+export function evictArchivedRun(id: string): void {
+  recordArchivedRunWrite(id, null);
+}
+
 /**
  * Forget the cached archive so the next read scans the directory again. The store updates its
  * cache on its own writes; this is for an archive directory changed by something else.

@@ -22,7 +22,7 @@ import {
 import { withRunTransition } from '../../run-lifecycle/transition-coordinator.js';
 import { emitAnalyticsForTerminalRun } from '../analytics.js';
 
-import { getArchivedRuns, recordArchivedRunWrite } from './archive-cache.js';
+import { evictArchivedRun, getArchivedRuns, recordArchivedRunWrite } from './archive-cache.js';
 import { archivedRunsDirectory, runsDirectory, runSessionArchiveDir } from './paths.js';
 import { enqueueRunWrite } from './persistence.js';
 import { getRun, removeLiveRun, runs } from './state.js';
@@ -264,7 +264,7 @@ export async function deleteArchivedRun(id: string): Promise<boolean> {
     throw err;
   }
   await rm(decisionHistoryFile(path.join(archivedRunsDirectory(), `${id}.json`)), { force: true });
-  recordArchivedRunWrite(id, null);
+  evictArchivedRun(id);
   const current = getRun(id);
   publishRunResources(
     captureRunResources(current ?? previous ?? { id, familyId: id, decisions: [] }),

@@ -9,6 +9,7 @@ import {
   acceptReviewFindingsAvailable,
   APPROVE_PUBLISH_EVIDENCE_ATTESTED_ACTION,
   COMBINED_FINDINGS_EVIDENCE_APPROVAL_ACTION,
+  completesWithoutPublication,
   type DecisionAction,
   type DeterministicChecklistCheck,
   digestRecipeDocument,
@@ -59,7 +60,6 @@ import {
 } from '../review/terminal-result.js';
 import { relocateReviewArtifactComments } from '../review-publication/validate-comments.js';
 import type { InheritedAcceptanceCandidate } from '../run-completion/inherited-acceptance.js';
-import { isArtifactOnlyRun } from '../run-completion/orchestrator.js';
 import { verifyRunOutputReview } from '../run-completion/output.js';
 import {
   assertPublicationTextSafe,
@@ -314,9 +314,9 @@ export async function readGateRecordedEvidence(
     }
     return sources.map(({ input }) => input);
   }
-  if (preparedPackage || !isArtifactOnlyRun(run))
+  if (preparedPackage || !completesWithoutPublication(run))
     return (await readGateRecordedEvidenceSources(run, preparedPackage)).map(({ input }) => input);
-  if (isArtifactOnlyRun(run) && !runOutputReviewEnabled(run)) {
+  if (completesWithoutPublication(run) && !runOutputReviewEnabled(run)) {
     const output = run.output;
     if (!output || output.captureError)
       throw new Error(
@@ -651,7 +651,7 @@ export async function collectRunGateAssessment(
   const acceptanceRevision = run.acceptanceRegistration?.revision ?? 0;
   const acceptanceContractRevision = run.acceptanceExecutionContract?.revision ?? 0;
   const ticketRefreshRevision = run.ticketRefreshes?.length ?? 0;
-  const outputDigest = isArtifactOnlyRun(run) ? run.output?.manifestDigest : undefined;
+  const outputDigest = completesWithoutPublication(run) ? run.output?.manifestDigest : undefined;
   const outputDecision = outputDigest ? capturedOutputReviewDecision(run) : undefined;
   const source = { ...readers, ...overrides };
   const reasons: RunGatePrerequisiteReason[] = [];
@@ -787,7 +787,7 @@ export async function collectRunGateAssessment(
   }
 
   const hasSelectedMedia = preparedPackage?.selectedEvidenceKeys?.length;
-  const qaOutput = run.flowType === 'qa' && isArtifactOnlyRun(run) && !preparedPackage;
+  const qaOutput = run.flowType === 'qa' && completesWithoutPublication(run) && !preparedPackage;
   if (
     !publicationFulfilled &&
     run.flowType !== 'pr-complete' &&
@@ -1095,7 +1095,7 @@ const BLOCKED_OUTPUT_UNPROVEN = new Set(['acceptance-incomplete', 'evidence-poli
 function isSelfBlockedEvalOutput(run: Run): boolean {
   return (
     Boolean(run.engineState?.evalExperiment) &&
-    isArtifactOnlyRun(run) &&
+    completesWithoutPublication(run) &&
     evalWorkerBlockedReason(run) !== undefined
   );
 }
@@ -1115,7 +1115,7 @@ export async function assertRunGateReady(
     ((actionId === 'complete' && run.flowType === 'qa') ||
       ((actionId === 'complete' || actionId === 'finalize') &&
         (Boolean(run.engineState?.evalExperiment) || run.lane === 'comparison'))) &&
-    isArtifactOnlyRun(run) &&
+    completesWithoutPublication(run) &&
     !preparedPackage &&
     !readiness.identity.packageHash;
   // Its missing verdicts and proof, under every evidence policy, are the measured

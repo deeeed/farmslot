@@ -11,6 +11,7 @@ import {
   type HarnessProfile,
   isHarnessProfile,
   isRecord,
+  parseEvalRerunDimensions,
 } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
@@ -171,7 +172,10 @@ export function parseBenchTrial(
   if (matches.length > 1) throw new Error('Ambiguous original usage receipt');
   const runner = optionalString(arm.runner);
   const harnessProfile = parseBenchHarnessProfile(v, arm);
+  const rerun = parseEvalRerunDimensions(v);
+  if (!rerun) throw new Error('Invalid benchmark rerun dimensions');
   return {
+    ...rerun,
     runId: string(v.runId, 'run ID'),
     sourceSha256: sha256,
     dataset: string(v.dataset, 'dataset'),

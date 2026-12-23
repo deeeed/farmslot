@@ -7,6 +7,7 @@ import path from 'node:path';
 import { createEvidenceReviewModel } from '@farmslot/adapter-sdk/evidence';
 import {
   type ArtifactRef,
+  completesWithoutPublication,
   DEFAULT_BRANCH,
   type DiffStat,
   effectiveRequiredReviewCount,
@@ -638,7 +639,7 @@ export function shouldMarkReadyAfterCompletion(
   run: Pick<Run, 'prWork' | 'completionPolicy'>,
 ): boolean {
   // Monitoring grants repair authority, not permission to promote a draft PR.
-  return run.prWork?.kind !== 'repair' && !isArtifactOnlyRun(run);
+  return run.prWork?.kind !== 'repair' && !completesWithoutPublication(run);
 }
 
 function gatePolicyForRun(run: Run): GatePolicy {
@@ -829,7 +830,7 @@ async function prepareCompletionPackageWithStorageBudget(
   const completion = await runCompletionPipeline(runId, {
     skipRetrospective: true,
     suppressPrMutation: true,
-    forPublication: !isArtifactOnlyRun(before),
+    forPublication: !completesWithoutPublication(before),
     requireArtifactMirror: options?.requireArtifactMirror,
     publicationComparison: reviewSnapshot,
   });
@@ -1311,7 +1312,7 @@ export async function runCompletionPipeline(
   const suppressPrMutation =
     options?.suppressPrMutation ||
     isNoCodeTerminalDisposition(updatedRun.metrics.disposition) ||
-    isArtifactOnlyRun(updatedRun);
+    completesWithoutPublication(updatedRun);
   if (!suppressPrMutation)
     await timeCompletePhase('deterministicChecks', () => currentDeterministicChecks(updatedRun));
 

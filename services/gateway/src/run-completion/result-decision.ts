@@ -5,6 +5,7 @@
 import { randomUUID } from 'node:crypto';
 
 import {
+  completesWithoutPublication,
   type DecisionAction,
   Events,
   hasDeliveredResult,
@@ -143,7 +144,7 @@ function acceptState(run: Run, stoppedAt: ResultDecisionStop): ResultDecisionAct
   const unavailableReason =
     stoppedAt !== 'review'
       ? 'A refused completion prerequisite cannot be accepted. Send it back once it is fixed, or close it.'
-      : run.completionPolicy !== 'artifact-only' && !reviewBudgetStopReason(run)
+      : !completesWithoutPublication(run) && !reviewBudgetStopReason(run)
         ? 'Accept settles without publishing; a publishing run publishes only at its gate. Send it back or close it.'
         : run.output?.captureError
           ? 'The report could not be captured. Refresh it before accepting.'
