@@ -1089,11 +1089,8 @@ if (terminalCommand) {
   // time too: without it, proof the row declares could be rewritten before the retry unnoticed.
   process.on('exit', () => {
     if (!refusalIsRecoverable || target.stepNumber == null || recordedEvent !== -1) return;
-    if (signal.status === 'blocked' || signal.status === 'complete') return;
-    writeSignal(
-      signalPath,
-      buildSignalUpdate(signal, null, target, timing, events, now, taskPath, taskDir, outOfOrder),
-    );
+    const claim = events.find((event) => event?.stepNumber === target.stepNumber);
+    proofArtifacts.recordRefusedClaim(signalPath, claim, timing.source, signal.attemptId);
   });
   assertTerminalPackagedEvidence(taskPath, taskDir, terminalCommand);
 }

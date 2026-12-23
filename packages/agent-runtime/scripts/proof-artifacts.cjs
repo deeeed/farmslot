@@ -226,6 +226,28 @@ function restateRecordedClaim(signalPath, stepNumber, now = new Date().toISOStri
 }
 
 /**
+ * Keep the claim of a row that a refused completion ticked. The checker ran in between, so this
+ * reads the signal again and adds only the claim: a verdict written meanwhile, or the `blocked` a
+ * completion started from, stays as it is, and a newer attempt's signal is not touched.
+ */
+function recordRefusedClaim(signalPath, claim, source, attemptId) {
+  const signal = readJson(signalPath);
+  if (signal.attemptId !== attemptId) return;
+  const events = signal.checklistTiming?.events ?? [];
+  if (events.some((event) => event?.stepNumber === claim.stepNumber)) return;
+  writeSignal(signalPath, {
+    ...(signal.status ? {} : { status: 'running', step: claim.label, timestamp: claim.checkedAt }),
+    ...signal,
+    checklistTiming: {
+      schemaVersion: 1,
+      source,
+      ...signal.checklistTiming,
+      events: [...events, claim],
+    },
+  });
+}
+
+/**
  * The refusal while an unsettled child owns `checklist` step `stepNumber`, or null. A
  * blocked child keeps ownership; ticking its own rows (`./mark sub <id> <rows>`) resumes
  * it, not a parent mark.
@@ -367,6 +389,7 @@ module.exports = {
   issues: proofArtifactIssues,
   claimOlderThanEvidence,
   restateRecordedClaim,
+  recordRefusedClaim,
   remarkTerminalStep,
   subtaskOwnerRefusal,
   outOfOrderMarks,

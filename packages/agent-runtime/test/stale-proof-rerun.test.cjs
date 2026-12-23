@@ -13,6 +13,7 @@ const {
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { after, describe, test } = require('node:test');
+const { setImmediate } = require('node:timers/promises');
 
 const proofArtifacts = require('../scripts/proof-artifacts.cjs');
 const { CHECKLIST_TARGET_MANIFEST } = require('../scripts/checklist-target.cjs');
@@ -196,33 +197,60 @@ describe('proof rerun after its mark on an unattended run', { concurrency: 4 }, 
     assert.match(signal(unreadable).reason, /Proof declarations cannot be validated: ELOOP/);
   });
 
-  test('a refused final tick keeps its claim time', async () => {
-    // The final row's tick is a claim even when the completion that ticked it was refused: proof it
-    // declares and is rewritten before the retry is stale too, not unclaimed.
-    const FINAL = 'artifacts/final-capture.json';
-    const twoProofs = rerunTask('rerun-two-proofs', [
+  // The final row's tick is a claim even when the completion that ticked it was refused: proof it
+  // declares and is rewritten before the retry is stale too, not unclaimed.
+  const FINAL = 'artifacts/final-capture.json';
+  const twoProofTask = async (name) => {
+    const dir = rerunTask(name, [
       ROWS[0],
       `- [ ] 2. Capture, then \`<task>/mark complete --mark-last\` [PROOF: ${FINAL}]`,
     ]);
-    attempt(twoProofs, 'first');
-    assert.equal((await mark(twoProofs, 'start')).status, 0);
-    assert.equal((await mark(twoProofs, '1')).status, 0);
-    attempt(twoProofs, 'repeat');
-    rewindClaim(twoProofs, 1);
-    writeFileSync(path.join(twoProofs, FINAL), '{}\n');
-    assert.equal((await mark(twoProofs, 'complete', '--mark-last')).status, 1);
-    assert.equal(signal(twoProofs).status, 'running');
-    assert.deepEqual(
-      signal(twoProofs).checklistTiming.events.map((event) => event.stepNumber),
-      [1, 2],
-    );
-    const later = new Date(Date.now() + 60_000);
-    writeFileSync(path.join(twoProofs, FINAL), '{"rewritten":true}\n');
-    utimesSync(path.join(twoProofs, FINAL), later, later);
-    assert.equal((await mark(twoProofs, '1')).status, 0);
-    const unclaimed = await mark(twoProofs, 'complete');
-    assert.equal(unclaimed.status, 1, unclaimed.stdout + unclaimed.stderr);
-    assert.match(unclaimed.stderr, /step 2: its declared proof .* mark the step again/);
-    assert.equal(signal(twoProofs).status, 'running');
+    attempt(dir, 'first');
+    assert.equal((await mark(dir, 'start')).status, 0);
+    assert.equal((await mark(dir, '1')).status, 0);
+    attempt(dir, 'repeat');
+    rewindClaim(dir, 1);
+    writeFileSync(path.join(dir, FINAL), '{}\n');
+    return dir;
+  };
+
+  for (const from of ['running', 'blocked']) {
+    test(`a final tick refused from a ${from} signal keeps its claim time`, async () => {
+      const dir = await twoProofTask(`two-proofs-${from}`);
+      if (from === 'blocked')
+        assert.equal((await mark(dir, 'blocked', '--reason', 'device offline')).status, 0);
+      const before = signal(dir);
+      assert.equal((await mark(dir, 'complete', '--mark-last')).status, 1);
+      const { checklistTiming, ...verdict } = signal(dir);
+      const { checklistTiming: _timing, ...unchanged } = before;
+      assert.deepEqual(verdict, unchanged);
+      assert.deepEqual(
+        checklistTiming.events.map((event) => event.stepNumber),
+        [1, 2],
+      );
+      if (from === 'blocked') assert.equal((await mark(dir, 'start')).status, 0);
+      const later = new Date(Date.now() + 60_000);
+      writeFileSync(path.join(dir, FINAL), '{"rewritten":true}\n');
+      utimesSync(path.join(dir, FINAL), later, later);
+      assert.equal((await mark(dir, '1')).status, 0);
+      const unclaimed = await mark(dir, 'complete');
+      assert.equal(unclaimed.status, 1, unclaimed.stdout + unclaimed.stderr);
+      assert.match(unclaimed.stderr, /step 2: its declared proof .* mark the step again/);
+      assert.equal(signal(dir).status, 'running');
+    });
+  }
+
+  test('a verdict written while completion validates survives its refusal', async () => {
+    const dir = await twoProofTask('two-proofs-concurrent');
+    const verdict = { ...signal(dir), status: 'blocked', reason: 'device offline' };
+    let refused = false;
+    const completion = mark(dir, 'complete', '--mark-last').finally(() => (refused = true));
+    // The row is ticked before the artifact checker starts, which is when the verdict lands.
+    while (!refused && !readFileSync(path.join(dir, 'CHECKLIST.md'), 'utf8').includes('[x] 2.'))
+      await setImmediate();
+    writeFileSync(path.join(dir, 'SIGNAL.json'), JSON.stringify(verdict));
+    assert.equal((await completion).status, 1);
+    assert.equal(signal(dir).status, 'blocked');
+    assert.equal(signal(dir).reason, 'device offline');
   });
 });
