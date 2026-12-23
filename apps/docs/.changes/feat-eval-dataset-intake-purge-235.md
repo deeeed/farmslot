@@ -1,0 +1,1 @@
+- Added the eval dataset and archive purge methods to the gateway API reference.
