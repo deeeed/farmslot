@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import type { NativeSessionInfo } from '@farmslot/protocol';
-
 import { litBinding, litBindings, litButtonClick, litText } from '../../testing/lit-text.js';
 
 import type { NativeSessionViewState } from './native-session-view/native-session-view-state.js';
@@ -63,7 +61,8 @@ const WALL = Array.from({ length: 6 }, (_, index) => `log ${index + 1}`).join('\
 function view(sessionId: string, overrides: Partial<NativeSessionViewState> = {}) {
   const delivered: { command: LocalCommand; delivery?: 'steer' }[] = [];
   const textarea = new FakeTextarea();
-  const host = {
+  const host: NativeSessionViewState = Object.create(null);
+  Object.assign(host, {
     selectedId: sessionId,
     selectedNodeId: 'local',
     session: {
@@ -72,8 +71,8 @@ function view(sessionId: string, overrides: Partial<NativeSessionViewState> = {}
       runner: 'claude',
       generation: 'gen-1',
       state: 'idle',
-      capabilities: { attachments: ['image'] } as NativeSessionInfo['capabilities'],
-    } as NativeSessionInfo,
+      capabilities: { attachments: ['image'] },
+    },
     sessions: [],
     draft: '',
     prompt: '',
@@ -91,13 +90,13 @@ function view(sessionId: string, overrides: Partial<NativeSessionViewState> = {}
     sessionKey: (suffix: string) => `extras:${suffix}`,
     schedule: () => undefined,
     updateComplete: Promise.resolve(true),
-    renderRoot: { querySelector: () => textarea } as unknown,
+    renderRoot: { querySelector: () => textarea },
     deliver: async (command: LocalCommand, delivery?: 'steer') => {
       delivered.push({ command, delivery });
       return undefined;
     },
     ...overrides,
-  } as Partial<NativeSessionViewState> as NativeSessionViewState;
+  });
   bindDraftAttachments(host);
   textarea.addEventListener('input', () => {
     if (host.selectedId) host.draft = textarea.value;

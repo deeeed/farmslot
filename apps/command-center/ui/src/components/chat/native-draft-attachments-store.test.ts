@@ -411,3 +411,68 @@ test('pasted texts stay stored until the first message has its uploads', async (
     assert.equal(host.draftAttachments.length, outcome === 'finish' ? 0 : 1);
   }
 });
+
+test('a resume keeps its whole message stored until the pending command holds it', async () => {
+  const target = view('stopped');
+  const { host } = target;
+  addDraftFiles(host, [png('shot.png')], false);
+  await settle();
+  target.uploads[0]!.finish();
+  await settle();
+  putDraftAttachments(draftAttachmentsKey(host, false), [pastedDraftItem('a wall of logs')]);
+  host.draft = 'typed';
+  host.replyTarget = { author: 'user', label: 'You', preview: 'Earlier', quote: 'Earlier' };
+  Object.assign(host, {
+    canSend: false,
+    historyCurrent: true,
+    create: (session: NativeSessionInfo, draft: Parameters<typeof createNativeSession>[2]) =>
+      createNativeSession(host, session, draft),
+    session: {
+      ...host.session,
+      state: 'closed',
+      nativeSessionId: 'provider-1',
+      capabilities: { ...host.session!.capabilities, resume: true },
+    },
+    fixedTarget: true,
+    fixture: {},
+    storageScope: 'farm',
+    ensureSession: async () => ({
+      id: 'resumed',
+      executionNodeId: 'local',
+      generation: 'gen-2',
+    }),
+    select: (id: string) => open(host, id),
+    refreshSessions: async () => undefined,
+  });
+  const send = sendNativeMessage(host);
+  await settle();
+  const message = '> Replying to my earlier message:\n> Earlier\n\na wall of logs\n\ntyped';
+  assert.equal(target.uploads.length, 2, 'the resumed session needs its own upload');
+  assert.equal(stored.get('farm:draft:resumed'), message, 'a reload here still has it');
+  target.uploads[1]!.finish();
+  await send;
+  assert.equal(stored.has('farm:draft:resumed'), false);
+  assert.equal(JSON.parse(stored.get('farm:command:resumed')!).text, message);
+});
+
+test('a first message storage cannot take waits as a chip in the chat it started', async (t) => {
+  const target = view('');
+  const { host } = target;
+  addDraftFiles(host, [png('shot.png')], true);
+  putDraftAttachments('farm:new-attachments', [pastedDraftItem('a wall of logs')]);
+  const created = { id: 'full-storage', executionNodeId: 'local', generation: 'gen-1' };
+  const create = createNativeSessionWith(target, created, 'typed');
+  await settle();
+  open(host, 'moved-on');
+  t.mock.method(globalThis.localStorage, 'setItem', () => {
+    throw new Error('QuotaExceededError');
+  });
+  target.uploads[0]!.finish();
+  await create;
+  assert.equal(host.draftAttachments.length, 0);
+  open(host, 'full-storage');
+  assert.deepEqual(
+    host.draftAttachments.map((item) => item.pastedText ?? item.filename),
+    ['shot.png', 'a wall of logs\n\ntyped'],
+  );
+});

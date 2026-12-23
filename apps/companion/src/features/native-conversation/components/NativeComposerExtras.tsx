@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
@@ -23,7 +23,11 @@ export function NativeReplyBanner({
   onCancel: () => void;
 }) {
   return (
-    <View testID="companion-native-reply-banner" style={styles.reply}>
+    <View
+      testID="companion-native-reply-banner"
+      style={styles.reply}
+      onAccessibilityEscape={onCancel}
+    >
       <View style={styles.replyText}>
         <Text style={styles.replyAuthor}>Replying to {reply.label}</Text>
         <Text numberOfLines={1} style={styles.replyPreview}>
@@ -59,11 +63,13 @@ export function NativePasteChips({
   const [openId, setOpenId] = useState('');
   const open = pastes.find((paste) => paste.id === openId);
   const close = () => setOpenId('');
+  // The composer renders on every key; measuring a large text once is enough.
+  const labels = useMemo(() => pastes.map((paste) => pasteChipLabel(paste.text)), [pastes]);
   return (
     <>
       <View testID="companion-native-paste-chips" style={styles.chips}>
-        {pastes.map((paste) => {
-          const label = pasteChipLabel(paste.text);
+        {pastes.map((paste, index) => {
+          const label = labels[index];
           return (
             <View key={paste.id} style={styles.chip}>
               <Pressable
