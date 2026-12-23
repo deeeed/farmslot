@@ -42,6 +42,7 @@ const { addDraftFiles, removeDraftAttachment } =
   await import('./native-session-view/native-session-view-card-attachment-effects.js');
 const { deliverLocalCommand, sendNativeMessage } =
   await import('./native-session-view/native-session-view-composer-effects.js');
+const { loadPastes, pastedDraftItem } = await import('./native-pasted-text.js');
 const { createNativeSession } =
   await import('./native-session-view/native-session-view-session-effects.js');
 const { loadLocalSessionState } =
@@ -386,4 +387,27 @@ test('closing a held session from its dialog drops its draft even after switchin
   open(target.host, 'held');
   assert.deepEqual(target.host.draftAttachments, []);
   assert.equal(live(attached), false);
+});
+
+test('pasted texts stay stored until the first message has its uploads', async () => {
+  for (const outcome of ['finish', 'reject'] as const) {
+    const target = view('');
+    const { host } = target;
+    addDraftFiles(host, [png('shot.png')], true);
+    putDraftAttachments('farm:new-attachments', [pastedDraftItem('a wall of logs')]);
+    const created = { id: `pasted-${outcome}`, executionNodeId: 'local', generation: 'gen-1' };
+    const create = createNativeSessionWith(target, created, 'typed');
+    await settle();
+    assert.equal(target.uploads.length, 1);
+    assert.equal(loadPastes('farm:new-attachments').length, 1, 'a reload here still has them');
+    assert.equal(host.draftAttachments.length, 0);
+    if (outcome === 'finish') target.uploads[0]!.finish();
+    else target.uploads[0]!.reject(new Error('connection lost'));
+    await create;
+    assert.equal(loadPastes('farm:new-attachments').length, 0);
+    assert.deepEqual(host.newSessionAttachments, []);
+    // A failed upload leaves the whole message, pastes included, in the started chat's composer.
+    assert.equal(host.draft, outcome === 'finish' ? '' : 'a wall of logs\n\ntyped');
+    assert.equal(host.draftAttachments.length, outcome === 'finish' ? 0 : 1);
+  }
 });

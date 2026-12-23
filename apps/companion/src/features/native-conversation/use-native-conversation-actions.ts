@@ -449,7 +449,7 @@ export function useNativeConversationActions(input: UseNativeConversationActions
     conn,
     creation,
     resume,
-    draftRef: drafts.draftRef,
+    drafts,
     refs,
     setError,
   });

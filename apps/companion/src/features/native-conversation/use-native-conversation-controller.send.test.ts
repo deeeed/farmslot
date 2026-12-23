@@ -22,6 +22,7 @@ let hasClient = true;
 const sentRequests: Array<{ method: string; params: Record<string, unknown> }> = [];
 let failAttachmentUpload = false;
 const createRequests: unknown[] = [];
+let resumedSession: NativeSessionReadResult['session'] | undefined;
 
 const mockClient = {
   connectionGeneration: 1,
@@ -189,7 +190,11 @@ mock.module('./use-native-session-resume', {
   namedExports: {
     useNativeSessionResume: () => ({
       viewModel: { available: false, busy: false, ready: false, error: '', profiles: {} },
-      actions: { profiles: {}, resume: async () => undefined, implement: async () => undefined },
+      actions: {
+        profiles: {},
+        resume: async () => resumedSession,
+        implement: async () => undefined,
+      },
     }),
   },
 });
@@ -365,4 +370,24 @@ test('Paste inline puts the text back after what was typed', async () => {
   await actions.saveDraft();
   const saved = JSON.parse(storageMap.get(STORAGE_KEY)!) as Record<string, unknown>;
   assert.deepEqual([saved.draft, saved.pastes], ['typed\npasted', undefined]);
+});
+
+test('Resume carries the pasted texts to the resumed conversation with the draft', async () => {
+  storageMap.clear();
+  connectionStatus = 'connected';
+  hasClient = true;
+  const { actions } = await renderController(true);
+  actions.collapsePaste('a wall of logs', 'typed');
+  resumedSession = { ...session, id: 'resumed' };
+  await actions.resume.resume();
+  resumedSession = undefined;
+  const saved = JSON.parse(storageMap.get(STORAGE_KEY.replace('copilot-session', 'resumed'))!) as {
+    draft: string;
+    pastes: { text: string }[];
+  };
+  assert.equal(saved.draft, 'typed');
+  assert.deepEqual(
+    saved.pastes.map((paste) => paste.text),
+    ['a wall of logs'],
+  );
 });
