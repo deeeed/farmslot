@@ -4,6 +4,7 @@ export * from './context-too-large.js';
 export * from './display-mode.js';
 export * from './interactive-card-summaries.js';
 export * from './jump-target.js';
+export * from './lane-title.js';
 export * from './ops-dock.js';
 export * from './queued-followups.js';
 export * from './session-analytics.js';

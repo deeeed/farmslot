@@ -24,6 +24,7 @@ import { type DecisionPresentation } from '../../lib/decision-presentation';
 import {
   decisionResolveRequest,
   gateActionReasons,
+  roadmapRequestTarget,
   sendDecisionResolveRequest,
 } from '../../lib/decision-resolve';
 import { showConfirm, toast } from '../../lib/feedback';
@@ -73,6 +74,21 @@ export interface UseDecisionActionsInput {
   gateKey: string;
   runPostureState: DecisionPostureResult['runPostureState'];
   pollPostureTransition: DecisionPostureResult['pollPostureTransition'];
+}
+
+/** Whether both are still what the gateway holds; says so when they are not. */
+function decisionStillCurrent(decision: DecisionDetail, sourceRun: Run | null): boolean {
+  try {
+    assertNativeDecisionReady(decision.id);
+    if (sourceRun) assertNativeRunReady(sourceRun.id, sourceRun);
+    return true;
+  } catch (failure) {
+    toast.error(
+      'Decision is not current',
+      failure instanceof Error ? failure.message : String(failure),
+    );
+    return false;
+  }
 }
 
 export function useDecisionActions({
@@ -194,16 +210,13 @@ export function useDecisionActions({
   const resolveAction = useCallback(
     (actionId: string, selectionData?: Record<string, unknown>, reason?: string) => {
       if (!client || !decision) return;
-      try {
-        assertNativeDecisionReady(decision.id);
-        if (sourceRun) assertNativeRunReady(sourceRun.id, sourceRun);
-      } catch (failure) {
-        toast.error(
-          'Decision is not current',
-          failure instanceof Error ? failure.message : String(failure),
-        );
+      const roadmap = roadmapRequestTarget(decision, actionId);
+      if (roadmap) {
+        router.push(roadmap.path);
+        if (roadmap.notice) toast.info('Roadmap item opened', roadmap.notice);
         return;
       }
+      if (!decisionStillCurrent(decision, sourceRun)) return;
       const gateReasons = gateActionReasons(
         actionId,
         draftState.attestationReason,
@@ -279,16 +292,7 @@ export function useDecisionActions({
         {
           text: 'Send',
           onPress: () => {
-            try {
-              assertNativeDecisionReady(decision.id);
-              if (sourceRun) assertNativeRunReady(sourceRun.id, sourceRun);
-            } catch (failure) {
-              toast.error(
-                'Decision is not current',
-                failure instanceof Error ? failure.message : String(failure),
-              );
-              return;
-            }
+            if (!decisionStillCurrent(decision, sourceRun)) return;
             if (reviewStillCurrent && !reviewStillCurrent()) {
               toast.warn('Review changed', 'Inspect the current review before posting.');
               return;

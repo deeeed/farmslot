@@ -151,6 +151,37 @@ test('active child lanes show compact elapsed time; every lane row explains itse
   });
 });
 
+test('open and closed lanes with a bare numbered label also show the session name', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  const named = (id: string, state: NativeSessionInfo['state'], laneLabel: string, name: string) =>
+    lane(id, state, {
+      name,
+      hierarchy: { parentSessionId: 'lead', parentExecutionNodeId: 'node-a', laneLabel },
+    });
+  const titles = (name: string) => {
+    const sessions = indexNativeSessions([
+      session('lead', 'running'),
+      named('open', 'idle', 'Lane 248', name),
+      named('shut', 'closed', 'Lane 216', 'sidebar-icons-216'),
+      named('told', 'idle', 'Lane 244: Reply to message', 'fix-chat-reply-244'),
+    ]);
+    const lanes = pinnedChildLanes(sessions, 'node-a', 'lead');
+    return () => renderPinnedChildLanes('named-pin', lanes, () => undefined);
+  };
+  const render = titles('fix-ios-window-248');
+  const toggle: ((event: Event) => unknown) | undefined = litButtonClick(
+    render(),
+    'pinned-child-lanes-toggle',
+  );
+  toggle?.(new Event('click'));
+  assert.match(litText(render()), />\s*Lane 248: fix-ios-window-248\s*</);
+  const rows = laneRows(render());
+  assert.equal(rows.open?.title, 'Lane 248: fix-ios-window-248\nidle');
+  assert.equal(rows.shut?.title, 'Lane 216: sidebar-icons-216\nclosed');
+  assert.equal(rows.told?.title, 'Lane 244: Reply to message\nidle');
+  assert.equal(laneRows(titles('renamed')()).open?.title, 'Lane 248: renamed\nidle');
+});
+
 /** An elapsed label outside a DOM: records repaints, and mounts or unmounts like Lit does. */
 class Label extends LaneElapsed {
   painted: unknown[] = [];

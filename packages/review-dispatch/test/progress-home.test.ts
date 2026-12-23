@@ -11,7 +11,7 @@ import type {
 import {
   CONFIRM_AFTER_MS,
   createLeadMessageSender,
-  decisionAnswersInPlace,
+  decisionScreen,
   fleetPillLabel,
   leadCandidates,
   leadEnded,
@@ -19,6 +19,7 @@ import {
   needsCallItems,
   nodeSkew,
   pinnedLead,
+  roadmapRequestRoute,
   waitAgeLabel,
 } from '../src/index.js';
 
@@ -215,14 +216,51 @@ test('what waits on a person comes longest wait first, without background work',
   assert.equal(items[0]?.place, 'wallet · alpha');
 });
 
-test('only a decision whose buttons are all it needs is answered in place', () => {
-  assert.equal(decisionAnswersInPlace(decision('plain')), true);
-  assert.equal(decisionAnswersInPlace(decision('none', { actions: [] })), false);
-  assert.equal(
-    decisionAnswersInPlace(decision('idea', { context: { kind: 'roadmap-promotion' } })),
-    false,
+test('every decision names the screen that answers it, and none is answered in a list', () => {
+  const runMeta = { runId: 'r1', familyId: 'f1', flowType: 'dev', ticketOrPr: 'X-1' } as const;
+  const payload = (kind: string) => ({ kind }) as PendingDecision['payload'];
+  const review = { screen: 'run', runId: 'r1', label: 'Open run to review' };
+  for (const kind of ['review', 'ready', 'output-review', 'result-decision'])
+    assert.deepEqual(decisionScreen(decision(kind, { runMeta, payload: payload(kind) })), review);
+  const run = { screen: 'run', runId: 'r1', label: 'Open run' };
+  for (const kind of ['slot_picker', 'collision', 'branch_affinity_nudge', 'review_continuation'])
+    assert.deepEqual(decisionScreen(decision(kind, { runMeta, payload: payload(kind) })), run);
+  assert.deepEqual(decisionScreen(decision('plain gate', { runMeta })), run);
+  assert.deepEqual(decisionScreen(decision('retro', { runMeta, type: 'retrospective' })), {
+    screen: 'family',
+    familyId: 'f1',
+    runId: 'r1',
+    label: 'Open review',
+  });
+  const alone = { screen: 'decision', label: 'Open decision' };
+  assert.deepEqual(decisionScreen(decision('no run')), alone);
+  // The run's screen does not show what these propose.
+  for (const type of ['improvement', 'engine_learnings_draft'] as const)
+    assert.deepEqual(decisionScreen(decision(type, { runMeta, type })), alone);
+  const route = '#roadmap?item=ri_1';
+  assert.deepEqual(
+    decisionScreen(decision('idea', { context: { kind: 'roadmap-promotion', route } })),
+    { screen: 'roadmap', route, label: 'Open roadmap item' },
   );
-  assert.equal(decisionAnswersInPlace(decision('learn', { type: 'improvement' })), false);
+});
+
+test('a roadmap request leaves the list only when an action answers it', () => {
+  const context = { kind: 'roadmap-promotion', route: '#roadmap?item=ri_1' };
+  const idea = decision('idea', { context });
+  assert.equal(roadmapRequestRoute(idea, 'review-promotion'), '#roadmap?item=ri_1&promote=1');
+  assert.equal(roadmapRequestRoute(idea, 'open-roadmap'), '#roadmap?item=ri_1');
+  assert.equal(roadmapRequestRoute(idea, 'revise-runner'), '#roadmap?item=ri_1&runnerPicker=1');
+  assert.equal(roadmapRequestRoute(idea, 'dismiss'), undefined);
+  // Even without its route, opening the roadmap never answers the request.
+  const lost = decision('lost', { context: { kind: 'roadmap-promotion' } });
+  assert.equal(roadmapRequestRoute(lost, 'review-promotion'), '#roadmap?promote=1');
+  assert.equal(roadmapRequestRoute(decision('other'), 'open-roadmap'), undefined);
+  // The payload alone names a request too, and its own promotion route wins.
+  const payload = { ...context, promotionRoute: '#roadmap?item=ri_1&promote=1&from=payload' };
+  const byPayload = { ...decision('payload'), payload: payload as never };
+  assert.equal(roadmapRequestRoute(byPayload, 'review-promotion'), payload.promotionRoute);
+  assert.equal(roadmapRequestRoute(byPayload, 'open-roadmap'), context.route);
+  assert.equal(decisionScreen(byPayload).screen, 'roadmap');
 });
 
 test('a wait reads as minutes, hours, then days', () => {

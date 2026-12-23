@@ -216,7 +216,6 @@ export function useProgressHomeController() {
       ideas: reads.ideas.data,
       callsLoaded: reads.decisions.data !== undefined,
       workLoaded: reads.runs.data !== undefined && reads.sessionsLoaded,
-      canAnswer: canActOn(reads.decisions, connected),
       canEditIdeas: canActOn(reads.ideas, connected),
     },
     actions: { openSheet: setSheet, closeSheet, openCall, openWork, openInbox, arrive },

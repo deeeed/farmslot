@@ -1,5 +1,8 @@
 import { html, nothing } from 'lit';
 
+import type { PendingDecision } from '@farmslot/protocol';
+import { decisionScreen } from '@farmslot/review-dispatch';
+
 import '../shared/hydrating-placeholder.js';
 
 import { nativeSessionHref } from '../terminal/split-view-model.js';
@@ -128,8 +131,50 @@ export function renderNeedsYouBadges(item: NeedsYouItem, nowMs: number) {
   </div>`;
 }
 
-export function needsYouRowHref(item: Exclude<NeedsYouItem, { kind: 'decision' }>): string {
-  return item.kind === 'session' ? nativeSessionHref(item.session) : `#run/${item.run.id}`;
+export interface NeedsYouLink {
+  href: string;
+  label: string;
+}
+
+/** The first is where the item itself opens. */
+export type NeedsYouLinks = readonly [NeedsYouLink, ...NeedsYouLink[]];
+
+/** The decision on its own, with its full context and its answers. */
+export function decisionGateHref(decision: Pick<PendingDecision, 'id'>): string {
+  return `#decisions?gate=${encodeURIComponent(decision.id)}`;
+}
+
+function decisionLinks(decision: PendingDecision): NeedsYouLinks {
+  const target = decisionScreen(decision);
+  const { label } = target;
+  switch (target.screen) {
+    case 'run':
+      return [{ href: `#run/${target.runId}`, label }];
+    case 'family':
+      return [
+        { href: `#family/${target.familyId}?run=${encodeURIComponent(target.runId)}`, label },
+      ];
+    case 'roadmap':
+      // The roadmap cannot dismiss the request, so its decision stays one click away.
+      return [
+        { href: target.route, label },
+        { href: decisionGateHref(decision), label: 'Open decision' },
+      ];
+    case 'decision':
+      return [{ href: decisionGateHref(decision), label }];
+  }
+}
+
+/** Where an item is answered: every list of what waits links there and answers nothing itself. */
+export function needsYouLinks(item: NeedsYouItem): NeedsYouLinks {
+  switch (item.kind) {
+    case 'session':
+      return [{ href: nativeSessionHref(item.session), label: 'Open chat' }];
+    case 'run':
+      return [{ href: `#run/${item.run.id}`, label: 'Open run' }];
+    case 'decision':
+      return decisionLinks(item.decision);
+  }
 }
 
 /** A waiting chat, or a run at a gate that has no decision of its own in the inbox. */
@@ -137,6 +182,7 @@ export function renderNeedsYouRow(
   item: Exclude<NeedsYouItem, { kind: 'decision' }>,
   options: { active: boolean; nowMs: number },
 ) {
+  const [link] = needsYouLinks(item);
   return html`<div
     class="ny-row"
     role="group"
@@ -154,8 +200,6 @@ export function renderNeedsYouRow(
       </div>
       ${renderNeedsYouBadges(item, options.nowMs)}
     </div>
-    <a class="ny-open" href=${needsYouRowHref(item)} data-testid="needs-you-open"
-      >${item.kind === 'session' ? 'Open chat' : 'Open run'}</a
-    >
+    <a class="ny-open" href=${link.href} data-testid="needs-you-open">${link.label} →</a>
   </div>`;
 }

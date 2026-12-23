@@ -8,7 +8,6 @@ import type {
   PendingDecision,
   RunMeta,
 } from '@farmslot/protocol';
-import { isResultDecision } from '@farmslot/review-dispatch';
 
 import { colors } from '../../styles/theme-tokens.js';
 import { renderFeedbackCandidates } from '../runs/family-observability-retrospective-renderers.js';
@@ -103,31 +102,6 @@ export function renderLearningsDraftCard(d: PendingDecision) {
         </div>`
       : nothing}
   `;
-}
-
-/** The screen that owns this decision, when it has one beyond the inbox. */
-export function decisionWorkspaceLink(d: PendingDecision): { href: string; label: string } | null {
-  const kind = (d.payload as { kind?: string } | undefined)?.kind;
-  const context = d.context as { kind?: string; route?: string } | undefined;
-  if (context?.kind === 'roadmap-promotion' && context.route) {
-    return { href: context.route, label: 'Open roadmap item' };
-  }
-  if (isResultDecision(d) && d.runMeta?.runId) {
-    return { href: `#run/${d.runMeta.runId}`, label: 'Open decision' };
-  }
-  if ((kind === 'review' || kind === 'ready') && d.runMeta?.runId) {
-    return {
-      href: `#run/${d.runMeta.runId}`,
-      label: kind === 'review' ? 'Open review screen' : 'Open ready screen',
-    };
-  }
-  if (kind === 'retrospective' && d.runMeta?.familyId && d.runMeta?.runId) {
-    return {
-      href: `#family/${d.runMeta.familyId}?run=${encodeURIComponent(d.runMeta.runId)}`,
-      label: 'Open retrospective',
-    };
-  }
-  return null;
 }
 
 function prUrl(meta: RunMeta): string | null {

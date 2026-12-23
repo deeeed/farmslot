@@ -269,10 +269,7 @@ export class ProgressHome extends LitElement {
       <h2 id="needs-call">Needs your call <span class="muted">${urgent.length}</span></h2>
       ${error ? html`<p class="error" role="alert">${error.message}</p>` : nothing}
       ${data || urgent.length
-        ? html`<needs-call-list
-            .items=${urgent}
-            ?actable=${this.decisions.actable}
-          ></needs-call-list>`
+        ? html`<needs-call-list .items=${urgent}></needs-call-list>`
         : error
           ? nothing
           : html`<p class="muted">Reading decisions…</p>`}

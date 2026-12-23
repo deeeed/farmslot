@@ -11,6 +11,8 @@ import type { DiffTestFilterController } from '../shared/diff-test-filter-contro
 
 export interface ImprovementCardContext {
   payload: ImprovementDiffPayload | undefined;
+  /** In a list: why, without the diffs and the chat that revises them. */
+  summary: boolean;
   testFilter: DiffTestFilterController;
   canAct: boolean;
   chatInput: string;
@@ -55,6 +57,11 @@ export function renderImprovementCard(card: ImprovementCardContext) {
     </div>`;
   }
 
+  const rationale = raw.rationale
+    ? html`<div class="improvement-rationale">${raw.rationale}</div>`
+    : nothing;
+  if (card.summary) return rationale;
+
   const { chatInput, chatResponse, toast, sending: isSending } = card;
   // Proposals carry before/after text, not line counts; the split only needs paths.
   const changeSplit = card.testFilter.split(
@@ -67,7 +74,7 @@ export function renderImprovementCard(card: ImprovementCardContext) {
   );
 
   return html`
-    ${raw.rationale ? html` <div class="improvement-rationale">${raw.rationale}</div> ` : nothing}
+    ${rationale}
 
     <div class="improvement-chat">
       <div class="chat-row">

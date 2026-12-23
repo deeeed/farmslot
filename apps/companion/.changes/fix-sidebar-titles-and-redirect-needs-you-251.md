@@ -1,0 +1,2 @@
+- Home cards open each decision instead of answering it, and Home and Inbox name what opens, such as "Open run to review".
+- Review promotion, Open roadmap and Revise with runner on a roadmap request now open the roadmap item and say where to promote it or choose a runner; before, they removed the request.

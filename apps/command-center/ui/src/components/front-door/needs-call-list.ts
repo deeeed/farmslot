@@ -1,37 +1,18 @@
 import { css, html, LitElement, nothing, unsafeCSS } from 'lit';
-import { customElement, property, state } from 'lit/decorators.js';
-
-import type { PendingDecision } from '@farmslot/protocol';
-import { isResultDecision } from '@farmslot/review-dispatch';
+import { customElement, property } from 'lit/decorators.js';
 
 import { colors, radii } from '../../styles/theme-tokens.js';
-import { decisionWorkspaceLink } from '../decisions/decision-card-renderers.js';
-import { resolveInboxDecision } from '../decisions/decision-inbox-actions.js';
 import { type NeedsYouItem, waitAgeLabel } from '../decisions/needs-you-model.js';
-import { needsYouRowHref } from '../decisions/needs-you-renderers.js';
+import { needsYouLinks } from '../decisions/needs-you-renderers.js';
 
 import { frontDoorStyles } from './front-door-styles.js';
 
 const SHOWN = 6;
 
-/** Decisions whose answer needs more than this card shows: they open their own screen. */
-function answersHere(decision: PendingDecision): boolean {
-  return (
-    !isResultDecision(decision) &&
-    decision.type !== 'improvement' &&
-    decisionWorkspaceLink(decision) === null &&
-    decision.actions.length > 0
-  );
-}
-
-/** What waits on a person now, longest wait first, with the plain decisions answered in place. */
+/** What waits on a person now, longest wait first, each linked to the screen that answers it. */
 @customElement('needs-call-list')
 export class NeedsCallList extends LitElement {
   @property({ attribute: false }) items: readonly NeedsYouItem[] = [];
-  /** False while the inbox is not current, so an answer never lands on a stale card. */
-  @property({ type: Boolean }) actable = false;
-  @state() private resolving: ReadonlySet<string> = new Set();
-  @state() private errors: ReadonlyMap<string, string> = new Map();
 
   static styles = [
     frontDoorStyles,
@@ -89,57 +70,9 @@ export class NeedsCallList extends LitElement {
     `,
   ];
 
-  private async answer(decision: PendingDecision, actionId: string): Promise<void> {
-    const { id } = decision;
-    if (this.resolving.has(id)) return;
-    this.resolving = new Set([...this.resolving, id]);
-    this.errors = new Map([...this.errors].filter(([key]) => key !== id));
-    try {
-      await resolveInboxDecision(id, actionId, decision);
-    } catch (error) {
-      this.errors = new Map([
-        ...this.errors,
-        [id, error instanceof Error ? error.message : String(error)],
-      ]);
-    } finally {
-      this.resolving = new Set([...this.resolving].filter((key) => key !== id));
-    }
-  }
-
-  private renderActions(item: NeedsYouItem) {
-    if (item.kind !== 'decision')
-      return html`<a class="btn primary" href=${needsYouRowHref(item)}
-        >${item.kind === 'session' ? 'Open chat' : 'Open run'}</a
-      >`;
-    const { decision } = item;
-    if (!answersHere(decision)) {
-      const link = decisionWorkspaceLink(decision) ?? {
-        href: `#decisions?gate=${encodeURIComponent(decision.id)}`,
-        label: 'Open decision',
-      };
-      return html`<a class="btn primary" href=${link.href}>${link.label}</a>`;
-    }
-    const busy = this.resolving.has(decision.id);
-    return decision.actions.map(
-      (action) =>
-        html`<button
-          type="button"
-          class="btn ${action.style === 'primary' || action.style === 'danger' ? action.style : ''}"
-          data-testid="needs-call-action"
-          data-action-id=${action.id}
-          title=${action.description ?? ''}
-          ?disabled=${busy || !this.actable}
-          @click=${() => void this.answer(decision, action.id)}
-        >
-          ${action.label}
-        </button>`,
-    );
-  }
-
   private renderItem(item: NeedsYouItem, now: number) {
     const age = waitAgeLabel(item.sinceMs, now);
     const about = item.kind === 'decision' ? item.decision.description : '';
-    const error = item.kind === 'decision' ? this.errors.get(item.decision.id) : undefined;
     return html`<li data-testid="needs-call-card" data-needs-key=${item.key}>
       <div class="row">
         <span class="tag warn">${item.kindLabel}</span>
@@ -148,8 +81,14 @@ export class NeedsCallList extends LitElement {
       </div>
       <span class="title">${item.title}</span>
       ${about ? html`<p class="about" title=${about}>${about}</p>` : nothing}
-      <div class="row">${this.renderActions(item)}</div>
-      ${error ? html`<div class="error" role="alert">${error}</div>` : nothing}
+      <div class="row">
+        ${needsYouLinks(item).map(
+          ({ href, label }, index) =>
+            html`<a class="btn ${index ? '' : 'primary'}" data-testid="needs-call-open" href=${href}
+              >${label} →</a
+            >`,
+        )}
+      </div>
     </li>`;
   }
 

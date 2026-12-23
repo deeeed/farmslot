@@ -161,7 +161,6 @@ export function ProgressHomeScreen() {
         <NeedsCallSection
           items={state.calls}
           loaded={state.callsLoaded}
-          actable={state.canAnswer}
           onOpen={actions.openCall}
           onOpenAll={actions.openInbox}
         />

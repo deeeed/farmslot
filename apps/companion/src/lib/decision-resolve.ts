@@ -8,12 +8,33 @@ import {
   type ResourcePostureGateChoice,
   type RunDecisionActionRequest,
 } from '@farmslot/protocol';
+import { companionRouteFromViewRoute } from '@farmslot/protocol/surfaces/view-links';
+import { roadmapRequestRoute } from '@farmslot/review-dispatch';
 
 /**
  * The written reason a gate action sends: evidence attestation's, or accepting review
  * findings' (ADR-065 Amendment 8). Every other action sends none.
  */
 export { publicationApprovalReasonFields as gateActionReasons } from '@farmslot/protocol';
+
+/** The roadmap item here only reads, so an action that needs more says where that is done. */
+const ROADMAP_ACTION_NOTICES: ReadonlyMap<string, string> = new Map([
+  ['review-promotion', 'Promote it from Ideas on Home, or in Command Center.'],
+  ['revise-runner', 'Choose the runner in Command Center.'],
+]);
+
+/** What a roadmap request's action opens here; undefined when the action answers it. */
+export function roadmapRequestTarget(
+  decision: Pick<PendingDecision, 'context' | 'payload'>,
+  actionId: string,
+): { path: string; notice?: string } | undefined {
+  if (!roadmapRequestRoute(decision, actionId)) return undefined;
+  const item = roadmapRequestRoute(decision, 'open-roadmap');
+  return {
+    path: companionRouteFromViewRoute(item) ?? '/(tabs)/roadmap',
+    notice: ROADMAP_ACTION_NOTICES.get(actionId),
+  };
+}
 
 export type DecisionResolveRequest =
   | RunDecisionActionRequest

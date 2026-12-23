@@ -3,6 +3,7 @@ import { AsyncDirective, directive } from 'lit/async-directive.js';
 
 import {
   buildSessionControlPlaneView,
+  laneDisplayTitle,
   type NativeSessionInfo,
   sessionControlPlaneKey,
   type SessionRollupStatus,
@@ -241,8 +242,7 @@ function laneTitle(
 
 function renderLane(lane: Lane, now: number) {
   const { status, attention } = lane.rollup;
-  const label =
-    lane.session.hierarchy?.laneLabel || lane.session.name || lane.session.id.slice(0, 8);
+  const label = laneDisplayTitle(lane.session);
   const start = laneStart(lane.session, now);
   return html`<a
     class="fa-pinned-lane"

@@ -183,8 +183,7 @@ mock.module('../../components/view-state', {
     useViewUpdate: () => (change: (target: typeof view) => void) => change(view),
   },
 });
-const feedback = testFeedback();
-mock.module('../../lib/feedback', { namedExports: feedback.module });
+mock.module('../../lib/feedback', { namedExports: testFeedback().module });
 
 /** What the gateway answers, by method. A thrown error is its refusal. */
 type Answer = (params: Record<string, unknown>) => unknown;
@@ -414,10 +413,6 @@ export async function type(text: string): Promise<void> {
   const { editable, onChangeText } = control('home-bar-input');
   assert.ok(editable !== false && onChangeText, 'the command bar takes text');
   await act(async () => onChangeText(text));
-}
-export async function confirm(label: string): Promise<void> {
-  await act(async () => feedback.press(label));
-  await settle();
 }
 export const barText = () => control('home-bar-input').value;
 export { copied, settle, storage, visited };

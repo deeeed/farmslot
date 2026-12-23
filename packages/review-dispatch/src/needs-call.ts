@@ -1,4 +1,4 @@
-// What waits on a person now, longest wait first, and which of it is answered in place. Pure.
+// What waits on a person now, longest wait first, and the screen that answers it. Pure.
 import {
   awaitsHumanDecision,
   decisionBlocksRun,
@@ -11,7 +11,7 @@ import {
   type SlotStatus,
 } from '@farmslot/protocol';
 
-import { evidenceOnlyDecisionIds, isResultDecision } from './result-decision.js';
+import { evidenceOnlyDecisionIds } from './result-decision.js';
 
 interface NeedsCallBase {
   /** Stable across refreshes. */
@@ -128,24 +128,86 @@ export function needsCallItems(input: NeedsCallInput): NeedsCallItem[] {
   });
 }
 
-const OWN_SCREEN_KINDS: ReadonlySet<string> = new Set([
+/** The screen that shows a decision in full and answers it. */
+export type DecisionScreen =
+  | { screen: 'run'; runId: string; label: string }
+  | { screen: 'family'; familyId: string; runId: string; label: string }
+  | { screen: 'roadmap'; route: string; label: string }
+  /** The decision alone, for one that no other screen shows in full. */
+  | { screen: 'decision'; label: string };
+
+/** A run's delivered work or review, judged on the run's own screen. */
+const RUN_REVIEW_KINDS: ReadonlySet<string> = new Set([
   'review',
   'ready',
-  'retrospective',
-  // Its answer needs a chosen slot.
-  'slot_picker',
+  'output-review',
+  'result-decision',
 ]);
 
-/** Whether the decision's buttons are all it needs. Others are answered on their own screen. */
-export function decisionAnswersInPlace(decision: PendingDecision): boolean {
-  const context: { kind?: unknown } | undefined = decision.context;
-  return (
-    !isResultDecision(decision) &&
-    decision.type !== 'improvement' &&
-    !OWN_SCREEN_KINDS.has(decision.payload?.kind ?? '') &&
-    context?.kind !== 'roadmap-promotion' &&
-    decision.actions.length > 0
-  );
+/** Their proposal is on the decision itself; the run's screen does not show it. */
+const DECISION_ONLY_TYPES: ReadonlySet<string> = new Set(['improvement', 'engine_learnings_draft']);
+
+/** What each action of a roadmap request opens there, as a query parameter. Others answer it. */
+const ROADMAP_REQUEST_VIEWS: ReadonlyMap<string, string> = new Map([
+  ['review-promotion', 'promote'],
+  ['open-roadmap', ''],
+  ['revise-runner', 'runnerPicker'],
+]);
+
+/** The routes of a roadmap request, which names itself in its payload, its context or both. */
+function roadmapRequest(
+  decision: Pick<PendingDecision, 'context' | 'payload'>,
+): { route?: string; promotionRoute?: string } | undefined {
+  type Fields = { kind?: unknown; route?: unknown; promotionRoute?: unknown } | undefined;
+  const context: Fields = decision.context;
+  const payload: Fields = decision.payload;
+  if (context?.kind !== 'roadmap-promotion' && payload?.kind !== 'roadmap-promotion')
+    return undefined;
+  const text = (value: unknown) => (typeof value === 'string' && value ? value : undefined);
+  return {
+    route: text(payload?.route) ?? text(context?.route),
+    promotionRoute: text(payload?.promotionRoute),
+  };
+}
+
+/**
+ * The Command Center route an action of a roadmap request opens. Undefined for an action that
+ * answers the decision: opening the roadmap must leave the request pending.
+ */
+export function roadmapRequestRoute(
+  decision: Pick<PendingDecision, 'context' | 'payload'>,
+  actionId: string,
+): string | undefined {
+  const request = roadmapRequest(decision);
+  const view = ROADMAP_REQUEST_VIEWS.get(actionId);
+  if (!request || view === undefined) return undefined;
+  if (view === 'promote' && request.promotionRoute) return request.promotionRoute;
+  const route = request.route ?? '#roadmap';
+  if (!view) return route;
+  const [path, query = ''] = route.split('?');
+  const params = new URLSearchParams(query);
+  params.set(view, '1');
+  return `${path}?${params.toString()}`;
+}
+
+/**
+ * Where a decision is answered. Lists of what waits only link there: none of them shows enough to
+ * answer from, so there is no decision they may resolve in place.
+ */
+export function decisionScreen(decision: PendingDecision): DecisionScreen {
+  const route = roadmapRequest(decision)?.route;
+  if (route) return { screen: 'roadmap', route, label: 'Open roadmap item' };
+  const kind = decision.payload?.kind ?? '';
+  const { runId, familyId } = decision.runMeta ?? {};
+  if (!runId || DECISION_ONLY_TYPES.has(decision.type))
+    return { screen: 'decision', label: 'Open decision' };
+  if ((decision.type === 'retrospective' || kind === 'retrospective') && familyId)
+    return { screen: 'family', familyId, runId, label: 'Open review' };
+  return {
+    screen: 'run',
+    runId,
+    label: RUN_REVIEW_KINDS.has(kind) ? 'Open run to review' : 'Open run',
+  };
 }
 
 /** How long something has waited, such as `4m` or `2h 10m`. */

@@ -1,0 +1,2 @@
+- Sidebar lanes labelled only `Lane N`, `Spike N` or `Track N` now also show the session name, open or closed.
+- Needs You and Home cards link to the screen that answers each decision instead of offering its answers; `Enter` opens that screen and number keys work only on an opened decision.

@@ -249,6 +249,25 @@ test('255 attributed drops keep the projection capped and every drop reachable a
   reachable();
 });
 
+test('a renamed lane keeps its number and drops the description that hid the name', () => {
+  const label = (name: string | undefined, laneLabel: string) => {
+    const child = { ...session(CHILD, 'alice'), name: 'first' };
+    links.saveSessionLinks({
+      ...links.ensureSessionLinksRecord(child),
+      title: 'first',
+      hierarchy: { parentSessionId: PARENT, laneLabel },
+    });
+    links.noteSessionTitle({ ...child, name });
+    return links.decorateNativeSession(child).hierarchy;
+  };
+  assert.deepEqual(label('second', 'Lane 244: Reply to message'), {
+    parentSessionId: PARENT,
+    laneLabel: 'Lane 244',
+  });
+  assert.deepEqual(label('third', 'review lane'), { parentSessionId: PARENT });
+  assert.equal(label(undefined, 'Lane 244: Reply')?.laneLabel, 'Lane 244: Reply');
+});
+
 test('search uses FTS5 where SQLite has it and LIKE over normalized rows everywhere else', () => {
   for (const fts of [false, true]) {
     const file = path.join(dir, `index-${fts}.sqlite`);
