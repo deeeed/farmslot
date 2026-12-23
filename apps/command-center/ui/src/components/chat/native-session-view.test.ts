@@ -29,7 +29,7 @@ import { catalogForNativeRunners, ReviewDispatchViewModel } from '@farmslot/revi
 
 import { ResourceCacheConformanceTransport } from '../../../../../../packages/protocol/src/client-cache/conformance.js';
 import { GatewayRequestTimeoutError } from '../../gateway-request-timeout.js';
-import { litBinding, litBindings, litText } from '../../testing/lit-text.js';
+import { litBinding, litBindings, litButtonClick, litText } from '../../testing/lit-text.js';
 import { APPLE_PLATFORM } from '../../utils/keyboard-chord.js';
 
 import {
@@ -2951,6 +2951,7 @@ test('NativeSessionView renders pinned opening prompt, triggers legacy fallback,
     accountMode: 'native' as const,
     instructions: {
       sources: ['AGENTS.md', 'CLAUDE.md'],
+      sourceTargets: { 'AGENTS.md': 'docs/agents.md' },
       systemPrompt: 'Follow repository guidelines.',
     },
     capabilities: {
@@ -3059,6 +3060,16 @@ test('NativeSessionView renders pinned opening prompt, triggers legacy fallback,
   assert.match(rendered, /data-testid="native-session-instructions"/);
   assert.match(rendered, /Instructions \(2\)/);
   assert.equal(fallbackCalls, 1, 'must not trigger fallback once openingPrompt is present');
+
+  // A chip opens the file behind it, a symlink its target; another session closes the preview.
+  const preview = () => litBinding(view.render(), /<native-instruction-preview\s+\.file=$/);
+  view.instructionsOpen = true;
+  assert.equal(preview(), undefined);
+  litButtonClick(view.render(), 'native-session-instruction-file')?.();
+  assert.equal(preview(), 'AGENTS.md');
+  assert.equal(litBinding(view.render(), /\s\.path=$/), 'docs/agents.md');
+  view.select('another-session');
+  assert.equal(view.instructionFile, '');
 });
 
 test('compact embedded worker layout hides duplicate run/identity bars, keeps Saved journal and Session details in compact bar, and slims composer', async () => {

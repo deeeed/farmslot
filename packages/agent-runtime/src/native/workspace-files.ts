@@ -1,12 +1,12 @@
-import { constants, statSync } from 'node:fs';
+import { constants, lstatSync, realpathSync, statSync } from 'node:fs';
 import { type FileHandle, lstat, open, opendir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 
-import {
-  type NativeWorkspaceListResult,
-  type NativeWorkspaceMediaKind,
-  type NativeWorkspaceReadResult,
-  normalizeNativeSessionInstructions,
+import type {
+  NativeSessionInstructions,
+  NativeWorkspaceListResult,
+  NativeWorkspaceMediaKind,
+  NativeWorkspaceReadResult,
 } from '@farmslot/protocol';
 
 export const WORKSPACE_TEXT_LIMIT = 1024 * 1024;
@@ -128,23 +128,34 @@ function isExpectedInstructionFsError(error: unknown): boolean {
   return typeof code === 'string' && EXPECTED_INSTRUCTION_FS_ERRORS.has(code);
 }
 
+/** The workspace file a symlinked instruction file leads to; undefined when it leaves the workspace. */
+function instructionLinkTarget(cwd: string, file: string): string | undefined {
+  if (!lstatSync(file).isSymbolicLink()) return undefined;
+  const target = path.relative(realpathSync(cwd), realpathSync(file));
+  return target.startsWith('..') || path.isAbsolute(target) ? undefined : target;
+}
+
 /**
  * Cheap synchronous check of standard root-level workspace instruction files (`cwd` only,
- * zero recursive walk). Returns normalized relative filenames present as regular files.
+ * zero recursive walk). Returns the filenames present as regular files, and where links lead.
  */
-export function discoverWorkspaceInstructionSources(cwd: string): string[] {
-  if (!cwd) return [];
-  const found: string[] = [];
-  for (const filename of WORKSPACE_INSTRUCTION_FILENAMES) {
+export function discoverWorkspaceInstructions(
+  cwd: string,
+): Pick<NativeSessionInstructions, 'sources' | 'sourceTargets'> {
+  const sources: string[] = [];
+  const sourceTargets: Record<string, string> = {};
+  for (const filename of cwd ? WORKSPACE_INSTRUCTION_FILENAMES : []) {
     try {
-      if (statSync(path.join(cwd, filename)).isFile()) {
-        found.push(filename);
-      }
+      const file = path.join(cwd, filename);
+      if (!statSync(file).isFile()) continue;
+      sources.push(filename);
+      const target = instructionLinkTarget(cwd, file);
+      if (target) sourceTargets[filename] = target;
     } catch (error) {
       if (!isExpectedInstructionFsError(error)) throw error;
     }
   }
-  return normalizeNativeSessionInstructions({ sources: found })?.sources ?? [];
+  return { sources, sourceTargets };
 }
 
 function workspaceAccessError(message: string): NodeJS.ErrnoException {

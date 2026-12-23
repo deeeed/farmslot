@@ -119,9 +119,13 @@ export function normalizeNativeSessionInstructions(
     sources.push(cleaned);
   }
   if (!systemPrompt && !sources.length) return undefined;
+  const sourceTargets = Object.entries(input.sourceTargets ?? {}).filter(
+    ([source, target]) => sources.includes(source) && typeof target === 'string' && target,
+  );
   return {
     ...(systemPrompt ? { systemPrompt } : {}),
     ...(sources.length ? { sources } : {}),
+    ...(sourceTargets.length ? { sourceTargets: Object.fromEntries(sourceTargets) } : {}),
     ...(truncated ? { truncated: true } : {}),
   };
 }

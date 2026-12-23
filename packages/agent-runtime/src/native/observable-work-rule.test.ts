@@ -60,6 +60,12 @@ test('a session gets the rule only when asked, and a resume keeps it', async () 
       params: { developerInstructions?: string };
     };
     const instructions = started.params.developerInstructions ?? '';
+    assert.ok(instructions, 'a chat gets at least the skills hint');
+    assert.equal(
+      result.session.instructions?.systemPrompt,
+      instructions,
+      'the session records exactly what the runner got',
+    );
     return { session: result.session, ruled: instructions.includes(OBSERVABLE_WORK_RULE) };
   };
   try {

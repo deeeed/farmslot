@@ -15,6 +15,8 @@ import {
 import type { ConversationArtifactCounts } from '@farmslot/protocol/native-session-models/artifacts';
 import { deriveNativeSessionAnalytics } from '@farmslot/protocol/native-session-models/session-analytics-derive';
 
+import '../native-instruction-preview.js';
+
 import {
   getResourceCache,
   getResourceNativeOwnerId,
@@ -65,6 +67,35 @@ export const HISTORY_NOTICE_STYLE = html`<style>
   }
 </style>`;
 
+/** The instructions pill, and the file its chips opened, for the header and the compact menu. */
+function renderSessionInstructions(host: NativeSessionViewState, session: NativeSessionInfo) {
+  const { instructions } = session;
+  return html`${renderSessionInstructionsDisclosure({
+    instructions,
+    expanded: host.instructionsOpen,
+    canOpen: host.workspaceAllowed,
+    onToggle: () => {
+      host.instructionsOpen = !host.instructionsOpen;
+    },
+    onOpen: (source) => {
+      host.instructionFile = source;
+    },
+  })}
+  ${host.instructionFile
+    ? html`<native-instruction-preview
+        .file=${host.instructionFile}
+        .path=${instructions?.sourceTargets?.[host.instructionFile] ?? host.instructionFile}
+        .cwd=${session.cwd}
+        .sessionId=${session.id}
+        .executionNodeId=${session.executionNodeId}
+        .worker=${host.worker ? nativeWorkerViewPin(host.worker) : undefined}
+        @preview-close=${() => {
+          host.instructionFile = '';
+        }}
+      ></native-instruction-preview>`
+    : nothing}`;
+}
+
 export function renderCompactSessionDetails(
   host: NativeSessionViewState,
   session: NativeSessionInfo,
@@ -98,15 +129,7 @@ export function renderCompactSessionDetails(
           >${session.cwd}${session.profileId ? ` · Profile ${session.profileId}` : ''}</span
         >
       </div>
-      <div class="compact-details-controls">
-        ${renderSessionInstructionsDisclosure({
-          instructions: session.instructions,
-          expanded: host.instructionsOpen,
-          onToggle: () => {
-            host.instructionsOpen = !host.instructionsOpen;
-          },
-        })}
-      </div>
+      <div class="compact-details-controls">${renderSessionInstructions(host, session)}</div>
       <div class="meta compact-details-ids">
         ${renderSessionCostDetail({ session, analytics: sessionAnalytics })}<br />Session
         ${session.id}<br />Conversation ${session.nativeSessionId}<br />Version
@@ -129,14 +152,7 @@ export function renderSessionIdentityBar(
     ><span class="meta"
       >${session.cwd}${session.profileId ? ` · Profile ${session.profileId}` : ''}</span
     >
-    ${host.renderApprovalMode(session)}
-    ${renderSessionInstructionsDisclosure({
-      instructions: session.instructions,
-      expanded: host.instructionsOpen,
-      onToggle: () => {
-        host.instructionsOpen = !host.instructionsOpen;
-      },
-    })}
+    ${host.renderApprovalMode(session)} ${renderSessionInstructions(host, session)}
     <details>
       <summary>Session details</summary>
       <div class="meta">
