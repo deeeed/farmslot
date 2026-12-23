@@ -34,8 +34,8 @@ export function renderLaunchNodeButtons(host: NativeSessionViewState) {
     unavailableNodes: host.unavailableNodes,
   };
   const nodes = launchNodes(source, getState().globalFilters.machines);
-  // One node is no choice, and the picker names it; with no choices only this says it is offline.
-  if (nodes.length < (source.choices.length ? 2 : 1)) return nothing;
+  // One usable node is no choice, and the picker under this names it.
+  if (nodes.length < 2 && nodes.every((node) => node.available)) return nothing;
   const unavailable = nodes.filter((node) => !node.available);
   return renderChoiceButtons({
     options: nodes.map((node) => node.id),

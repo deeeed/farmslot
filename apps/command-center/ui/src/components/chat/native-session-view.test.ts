@@ -1138,8 +1138,11 @@ test('an unavailable node is quiet beside its choices, without a page-level raw 
   });
   const output = litText(Reflect.get(view, 'render').call(view));
   assert.match(output, /mini.*Unavailable/s);
+  // The raw reason is only the tooltip of that node's own button.
+  const tooltip = 'title=Native observation source unavailable: socket disconnected';
+  assert.equal(output.split(tooltip).length, 2);
   assert.doesNotMatch(
-    output,
+    output.replace(tooltip, ''),
     /Session inventory is incomplete|socket disconnected|native-target-unavailable/,
   );
 });

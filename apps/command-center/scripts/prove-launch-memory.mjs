@@ -124,6 +124,19 @@ async function proveNodeButtons({ page, drive, name, key }) {
   await reach((s) => s.approvals.join() === 'ask*,bypass', 'an arrow picks Ask');
   await key('2', 'Digit2', 50, '2');
   await reach((s) => s.approvals.join() === 'ask,bypass*', 'and 2 picks Bypass');
+  // Tab to the other button, then the arrow back: it goes to Ask, not on to Bypass.
+  await click("id('native-approval-mode-ask')");
+  await reach((s) => s.approvals.join() === 'ask*,bypass', 'Ask again');
+  await key('Tab', 'Tab', 9);
+  await key('ArrowLeft', 'ArrowLeft', 37);
+  await until(
+    () => read("return id('native-approval-mode-ask').matches(':focus');"),
+    'the arrow moves back to Ask',
+  );
+  const kept = await reach((s) => s.approvals.length === 2, 'the approvals after the arrow');
+  assert.equal(kept.approvals.join(), 'ask*,bypass', 'and never picks Bypass');
+  await click("id('native-approval-mode-bypass')");
+  await reach((s) => s.approvals.join() === 'ask,bypass*', 'Bypass again');
   await click("id('native-prompt')");
   await key('1', 'Digit1', 49, '1');
   await until(() => read("return id('native-prompt').value==='1';"), 'the prompt gets the number');

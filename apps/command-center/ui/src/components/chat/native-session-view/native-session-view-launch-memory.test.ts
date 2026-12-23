@@ -246,6 +246,13 @@ test('node buttons: a node that left with its folders stays as a disabled button
   assert.deepEqual(nodeButtons(host).shown, ['biggy', 'local*'], 'the machine filter hides it');
   machines = ['mini'];
   assert.deepEqual(nodeButtons(host).shown, ['mini!'], 'only the offline machine is asked for');
+  const kept = catalogOf('local', 'mini');
+  Object.assign(kept.executionNodes?.[1] ?? {}, { unavailableReason: 'Not connected' });
+  assert.deepEqual(
+    nodeButtons(hostOf({ catalog: kept })).shown,
+    ['mini!'],
+    'also while the catalog still has it',
+  );
   machines = [];
   const twoGone = [...unavailableNodes, { executionNodeId: 'biggy', message: 'Not connected' }];
   assert.deepEqual(
