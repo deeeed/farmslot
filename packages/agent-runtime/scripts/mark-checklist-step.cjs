@@ -22,10 +22,10 @@ const {
 } = require('./checklist-target.cjs');
 const proofArtifacts = require('./proof-artifacts.cjs');
 const checklistOrder = require('./checklist-order.cjs');
+const { endUnattendedRunOnRefusal } = require('./unattended-refusal.cjs');
 const {
   assertChecklistComplete,
   atomicWrite,
-  checklistFullyChecked,
   markStepInLines,
   parseChecklist,
   pickSignalPassthrough,
@@ -392,6 +392,9 @@ function assertWorkerReport(taskDir, taskPath) {
   return null;
 }
 
+/** Set when completion was refused only over proof the worker can refresh. */
+let refusalIsRecoverable = false;
+
 function assertArtifactContract(taskDir, taskPath, contract, terminalCommand) {
   if (!fs.existsSync(ARTIFACT_CONTRACT_SCRIPT)) {
     console.error(`missing artifact contract script: ${ARTIFACT_CONTRACT_SCRIPT}`);
@@ -445,6 +448,9 @@ function assertArtifactContract(taskDir, taskPath, contract, terminalCommand) {
   if (result.status !== 0) {
     if (result.stderr) process.stderr.write(result.stderr);
     if (result.stdout) process.stdout.write(result.stdout);
+    refusalIsRecoverable = (result.stdout ?? '')
+      .split('\n')
+      .includes(proofArtifacts.RECOVERABLE_REFUSAL);
     process.exit(result.status ?? 1);
   }
   // A passing contract can still carry warnings, such as learnings v1 issues.
@@ -743,6 +749,14 @@ function completionRowFlags() {
 
 const completionFlags = completionRowFlags();
 if (completionFlags) {
+  // Marking the row again restates its claim, as on any other row: completion ticks an open row
+  // only, so without this a proof rewritten after the row's mark would be refused every time.
+  try {
+    if (staleClaim(stepNumber)) proofArtifacts.restateRecordedClaim(signalPath, stepNumber);
+  } catch (error) {
+    // Not a pass: the completion below reads the same proof and refuses it with its cause.
+    console.error(`step ${stepNumber}: its claim was not restated (${error.message})`);
+  }
   // Run the instructed command itself, for the same caller, so the claim passes every check
   // `mark complete` makes. A refusal says why, and marking the row again retries.
   console.log(
@@ -780,12 +794,6 @@ function unattendedContract() {
   }
 }
 
-/** The refusal text, trimmed to what fits a signal reason. */
-function refusalReason(captured) {
-  const text = captured.join('').trim();
-  return text.length > 1500 ? `${text.slice(0, 1500)}…` : text;
-}
-
 // No operator answers a refused completion in an autonomous run (every blind
 // eval trial): the worker must end it, not wait for a review that never comes.
 //
@@ -800,48 +808,11 @@ if (terminalCommand === 'complete' && (autonomousContract() || unattendedContrac
   // scored as a refusal with its cause, instead of parking until a human aborts
   // it hours later.
   if (unattendedContract()) {
-    const captured = [];
-    const inherited = process.stderr.write.bind(process.stderr);
-    process.stderr.write = (chunk, ...rest) => {
-      captured.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'));
-      return inherited(chunk, ...rest);
-    };
-    process.on('exit', (code) => {
-      if (code === 0) return;
-      // Read the checklist now, not when this hook was installed: `complete
-      // --mark-last` ticks its final row after that point, and every standard
-      // template finishes that way. Sampling early left a fully marked run
-      // looking unfinished, so an acceptance refusal it could never clear would
-      // have parked it — the F6 stall, rebuilt.
-      //
-      // A refusal ends the run only when every step is marked: the worker has
-      // nothing left to try and the trial is scored as a refusal (F6, run
-      // 8cb5aea2). With steps outstanding it is the ordinary kind — a premature
-      // complete, a missing artifact it can still write — and ending the run
-      // there abandons a worker that was still working (GLM eval 4cba5c2f).
-      if (!checklistFullyChecked(taskPath)) return;
-      const reason = refusalReason(captured);
-      const ended = spawnSync(
-        process.execPath,
-        [
-          __filename,
-          taskDir,
-          '--checklist',
-          path.basename(taskPath),
-          'blocked',
-          '--reason',
-          reason || 'completion was refused and this run has no operator',
-        ],
-        { encoding: 'utf8' },
-      );
-      inherited(
-        ended.status === 0
-          ? 'This run has no operator, so the refusal above ended it: the signal is blocked with ' +
-              'that reason.\n'
-          : `This run has no operator and ending it failed: ${
-              ended.stderr || ended.error?.message || `exit ${ended.status}`
-            }\n`,
-      );
+    endUnattendedRunOnRefusal({
+      taskDir,
+      taskPath,
+      markScript: __filename,
+      isRecoverable: () => refusalIsRecoverable,
     });
   } else {
     process.on('exit', (code) => {
@@ -1114,6 +1085,13 @@ if (!isStartCommand && target.stepNumber != null && recordedEvent === -1) {
 const outOfOrder = proofArtifacts.outOfOrderMarks(events);
 
 if (terminalCommand) {
+  // `--mark-last` has ticked its row by now. A refusal that keeps the run open keeps that claim's
+  // time too: without it, proof the row declares could be rewritten before the retry unnoticed.
+  process.on('exit', () => {
+    if (!refusalIsRecoverable || target.stepNumber == null || recordedEvent !== -1) return;
+    const claim = events.find((event) => event?.stepNumber === target.stepNumber);
+    proofArtifacts.recordRefusedClaim(signalPath, claim, timing.source);
+  });
   assertTerminalPackagedEvidence(taskPath, taskDir, terminalCommand);
 }
 

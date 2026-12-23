@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { gitCheckoutIdentity, sameRepository } from './git-checkout-identity.mjs';
 
 const require = createRequire(import.meta.url);
 const { evidenceManifestArtifacts, normalizeArtifactPath } = require('./evidence-manifest.cjs');
@@ -151,6 +152,8 @@ if (isMain && !taskDir) {
 }
 
 let issues = [];
+// Issues the worker settles by refreshing its proof, not by producing what is missing or wrong.
+const recoverableIssues = new Set();
 
 function fileExists(rel) {
   try {
@@ -509,65 +512,6 @@ const NO_RERUN_DECISION_PATHS = [
   'artifacts/recipe-no-rerun.json',
 ];
 
-function normalizeRemoteIdentity(raw, cwd) {
-  const trimmed = typeof raw === 'string' ? raw.trim() : '';
-  if (!trimmed) return null;
-  if (/^(?:https?|ssh|git):\/\//u.test(trimmed) || /^[^@\s]+@[^:\s]+:/u.test(trimmed)) {
-    return trimmed
-      .replace(/^git@([^:]+):/u, 'https://$1/')
-      .replace(/^ssh:\/\/git@/u, 'https://')
-      .replace(/\.git$/u, '')
-      .toLowerCase();
-  }
-  const resolved = path.resolve(cwd, trimmed);
-  try {
-    return realpathSync(resolved);
-  } catch {
-    return resolved;
-  }
-}
-
-/**
- * Bounded O(1) checkout metadata for `cwd`: common git dir, toplevel, optional origin URL, and HEAD.
- * Works on shallow clones without walking commit history. Null outside Git.
- */
-function gitCheckoutIdentity(cwd) {
-  const rev = spawnSync(
-    'git',
-    ['rev-parse', '--path-format=absolute', '--git-common-dir', '--show-toplevel', 'HEAD'],
-    { cwd, encoding: 'utf8' },
-  );
-  if (rev.status !== 0) return null;
-  const [rawCommon, rawTop, rawHead] = rev.stdout.trim().split('\n');
-  const sha = (rawHead || '').trim().toLowerCase();
-  if (!rawCommon || !rawTop || !/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u.test(sha)) return null;
-  const toReal = (target) => {
-    try {
-      return realpathSync(target);
-    } catch {
-      return path.resolve(target);
-    }
-  };
-  const commonDir = toReal(rawCommon);
-  const toplevel = toReal(rawTop);
-  const remote = spawnSync('git', ['config', '--get', 'remote.origin.url'], {
-    cwd: toplevel,
-    encoding: 'utf8',
-  });
-  const origin = remote.status === 0 ? normalizeRemoteIdentity(remote.stdout, toplevel) : null;
-  return { commonDir, toplevel, origin, head: sha };
-}
-
-function sameRepository(left, right) {
-  if (left.commonDir === right.commonDir) return true;
-  if (left.origin && right.origin && left.origin === right.origin) return true;
-  if (left.origin && (left.origin === right.toplevel || left.origin === right.commonDir))
-    return true;
-  if (right.origin && (right.origin === left.toplevel || right.origin === left.commonDir))
-    return true;
-  return false;
-}
-
 const RUNNER_SOURCE_FIELDS = ['sourceCommit', 'sourceDirty', 'sourceRoot'];
 
 const AFFIRMATIVE_NO_RERUN_DECISIONS = new Set([
@@ -821,10 +765,11 @@ function validateEvidenceProvenanceFreshness(overrideHeadSha) {
         `stale evidence provenance: ${file} records sourceRoot ${sourceRoot}, which is not a readable Git checkout; re-run the recipe or record an explicit no-rerun decision (e.g. artifacts/no-rerun.md).`,
       );
     }
-    for (const { file, field, recordedSha, headSha } of mismatched) {
-      issues.push(
-        `stale evidence provenance: ${file} records ${field}=${recordedSha} which does not match current HEAD ${headSha}; re-run the recipe on HEAD or record an explicit no-rerun decision (e.g. artifacts/no-rerun.md).`,
-      );
+    for (const { file, field, recordedSha, headSha, dirty } of mismatched) {
+      const issue = `stale evidence provenance: ${file} records ${field}=${recordedSha} which does not match current HEAD ${headSha}; re-run the recipe on HEAD or record an explicit no-rerun decision (e.g. artifacts/no-rerun.md).`;
+      issues.push(issue);
+      // A dirty attempt names no code at all, whichever commit it started from.
+      if (!dirty) recoverableIssues.add(issue);
     }
     for (const { file, recordedSha } of dirtyAtHead) {
       issues.push(
@@ -1396,7 +1341,15 @@ if (isMain) {
       // whose unproven steps are what the reviewer is reporting on. The caller's
       // own selection wins over the manifest, which it may not have written.
       const checklist = proofChecklist ?? resolveChecklistTarget(taskDir).checklist;
-      issues.push(...proofArtifacts.issues(taskDir, checklist, terminalContract, proofSignal));
+      for (const { issue, recoverable } of proofArtifacts.findings(
+        taskDir,
+        checklist,
+        terminalContract,
+        proofSignal,
+      )) {
+        issues.push(issue);
+        if (recoverable) recoverableIssues.add(issue);
+      }
       // Steps are claimed in order, and only a step the template declared optional
       // may be skipped. A checklist edited around the mark engine shows up here.
       issues.push(...checklistOrder.issues(taskDir, checklist, terminalContract, proofSignal));
@@ -1437,6 +1390,8 @@ if (isMain) {
   if (issues.length > 0) {
     console.error('TASK_ARTIFACT_CONTRACT_FAIL');
     for (const issue of issues) console.error(`- ${issue}`);
+    if (issues.every((issue) => recoverableIssues.has(issue)))
+      console.log(proofArtifacts.RECOVERABLE_REFUSAL);
     process.exit(1);
   }
   console.log('TASK_ARTIFACT_CONTRACT_PASS');
