@@ -28,10 +28,12 @@ export function workspaceProbeCommand(
   defaultBranch: string,
 ): string {
   return withFarmGitConfig(`GIT_OPTIONAL_LOCKS=0 python3 - ${shellQuote(vars.remoteRepo)} ${shellQuote(defaultBranch)} ${shellQuote(JSON.stringify(slotScaffoldingPaths(project).owned))} <<'FARMSLOT_WORKSPACE_PROBE'
-import datetime,hashlib,json,os,pathlib,shutil,stat,subprocess,sys,tempfile
+import datetime,hashlib,json,os,pathlib,stat,subprocess,sys
 repo,default,excluded=sys.argv[1],sys.argv[2],json.loads(sys.argv[3])
-def git(*args,optional=False,env=None):
- p=subprocess.run(['git','-C',repo,*args],env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+# A worktree diff rewrites the index even with GIT_OPTIONAL_LOCKS=0 unless diff.autoRefreshIndex is
+# off; -c also reaches the diffs git runs inside submodules.
+def git(*args,optional=False):
+ p=subprocess.run(['git','-c','diff.autoRefreshIndex=false','-C',repo,*args],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
  if p.returncode and not optional: raise RuntimeError('git '+args[0]+' failed')
  return p.stdout if p.returncode==0 else b''
 branch=git('symbolic-ref','--quiet','--short','HEAD',optional=True).decode().strip() or 'HEAD'
@@ -54,15 +56,7 @@ while i<len(entries):
    with file.open('rb') as stream:
     for chunk in iter(lambda:stream.read(1024*1024),b''): digest.update(chunk)
  except FileNotFoundError: digest.update(b'deleted')
-digest.update(git('diff','--cached','--binary','--no-ext-diff','--no-textconv'))
-# A worktree diff refreshes the index even with GIT_OPTIONAL_LOCKS=0, so it reads a private copy.
-# copy2 keeps the mtime that git's racy-clean check compares. --submodule=short: diff.submodule=diff
-# would recurse into a submodule's real index.
-index=pathlib.Path(os.fsdecode(git('rev-parse','--absolute-git-dir').rstrip(b'\\n')),'index')
-with tempfile.TemporaryDirectory() as scratch:
- private=os.path.join(scratch,'index')
- if index.is_file(): shutil.copy2(index,private)
- digest.update(git('diff','--submodule=short','--binary','--no-ext-diff','--no-textconv',env={**os.environ,'GIT_INDEX_FILE':private}))
+for args in [('diff','--cached','--binary','--no-ext-diff','--no-textconv'),('diff','--binary','--no-ext-diff','--no-textconv')]: digest.update(git(*args))
 ref='refs/remotes/origin/'+default
 local=git('rev-parse','--verify',ref,optional=True).decode().strip() or None
 behind=git('rev-list','--count','HEAD..'+ref,optional=True).decode().strip() if local else ''
