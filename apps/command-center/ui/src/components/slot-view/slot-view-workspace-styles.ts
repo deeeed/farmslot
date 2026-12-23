@@ -128,36 +128,15 @@ export function renderSlotViewWorkspaceStyles(): string {
         margin-top: ${spacing.xs};
       }
 
-
-
-      /* --- Tab row (tabs + new file button) --- */
-      slot-view .sv-tab-row {
-        display: flex;
-        align-items: stretch;
-        flex-shrink: 0;
-        height: 30px;
-      }
-      slot-view .sv-tab-row tab-bar {
-        flex: 1;
-        min-width: 0;
-        overflow: hidden;
-      }
       slot-view .sv-new-file-btn {
-        width: 30px;
-        height: 30px;
-        border: none;
-        background: ${colors.bgSurface};
+        margin-left: auto;
+        padding: 0 8px;
         color: ${colors.textMuted};
-        font-family: ${fonts.mono};
-        font-size: 18px;
-        line-height: 1;
+        background: transparent;
+        border: 0;
+        border-radius: ${radii.sm};
+        font: 16px/1 ${fonts.mono};
         cursor: pointer;
-        flex-shrink: 0;
-        border-left: 1px solid ${colors.bgCard};
-        border-bottom: 1px solid ${colors.bgCard};
-        display: flex;
-        align-items: center;
-        justify-content: center;
       }
       slot-view .sv-new-file-btn:hover {
         color: ${colors.textPrimary};
@@ -220,25 +199,6 @@ export function renderSlotViewWorkspaceStyles(): string {
         color: ${colors.textPrimary};
       }
 
-      /* --- Right column (editor + terminal) --- */
-      slot-view .sv-right-col {
-        position: relative;
-        flex: 1;
-        display: flex;
-        flex-direction: column;
-        min-width: 0;
-        overflow: hidden;
-      }
-
-      /* --- Editor row: editor + optional resource panel side by side --- */
-      slot-view .sv-editor-row {
-        flex: 1;
-        display: flex;
-        flex-direction: row;
-        min-height: 60px;
-        overflow: hidden;
-      }
-
       /* --- Editor area --- */
       slot-view .sv-editor {
         flex: 1;
@@ -247,9 +207,6 @@ export function renderSlotViewWorkspaceStyles(): string {
         min-width: 0;
         min-height: 0;
         overflow: hidden;
-      }
-      slot-view .sv-editor-row > workspace-file-pane {
-        flex: 1;
       }
       slot-view .sv-editor-header {
         display: flex;
@@ -391,16 +348,6 @@ export function renderSlotViewWorkspaceStyles(): string {
         height: 100%;
         color: ${colors.textMuted};
         font-size: ${fonts.sizeSm};
-      }
-
-      /* --- Resource panel column (rightmost) --- */
-      slot-view .sv-stream-col {
-        flex-shrink: 0;
-        display: flex;
-        flex-direction: column;
-        background: ${colors.bgSurface};
-        transition: width 0.2s ease;
-        overflow: hidden;
       }
 
       /* --- Resource chips in header --- */

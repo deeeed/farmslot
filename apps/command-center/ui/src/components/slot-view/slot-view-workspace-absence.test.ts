@@ -45,6 +45,7 @@ mock.module('../../state.js', {
 mock.module('../chat/native-session-view.js', { namedExports: {} });
 mock.module('../shared/hydrating-placeholder.js', { namedExports: {} });
 
+const { slotWorkbench } = await import('../../testing/slot-workbench.js');
 const { WorkspaceReads } = await import('../workspace/workspace-reads.js');
 const { slotViewWorkspaceReadRunId } = await import('./slot-view-linked-run-model.js');
 const { initSlotViewLive, teardownSlotViewLive } = await import('./slot-view-live-effects.js');
@@ -152,13 +153,11 @@ function makeHarness(
     _branchDiffTestPatterns: null,
     _branchDiffError: null,
     _branchDiffBase: 'main',
+    _pinnedFolder: '',
     _openFiles: [],
     _activeFile: '',
-    _pinnedFolder: '',
-    _sidebarOpen: true,
-    _activity: 'explorer' as const,
     _loadFileIndex: () => {},
-    _restoreFileFromUrl: async () => {},
+    _restoreTabs: async () => {},
     _restoreHistoryFromUrl: () => {},
     _autoPinTaskFolder: () => {},
     _detectPR: async () => {},
@@ -239,7 +238,7 @@ test('released historical run renders calm notice and Show live slot files inste
 test('clicking Show live slot files unpins the linked run, clears URL ?runId=, and reloads live checkout files', async (t) => {
   const { location } = installMockLocation(
     t,
-    '#slot/slot-alpha?runId=completed-run-9999&contextId=primary&activity=info',
+    '#slot/slot-alpha?runId=completed-run-9999&contextId=primary',
   );
   const seenRequests: Array<{ method: string; params: Record<string, unknown> }> = [];
   let owner = '';
@@ -270,7 +269,6 @@ test('clicking Show live slot files unpins the linked run, clears URL ?runId=, a
   });
   owner = harness.owner;
   const { view } = harness;
-  view._activity = 'info';
 
   // Even if RUN_FOR_SLOT falls back to the retired run on an idle slot, workspace reads stay unpinned.
   const retiredRun = view._linkedRun;
@@ -298,10 +296,10 @@ test('clicking Show live slot files unpins the linked run, clears URL ?runId=, a
   await recoveryDone;
 
   assert.equal(refreshed, 1);
-  assert.equal(location.hash, '#slot/slot-alpha?activity=info');
+  assert.equal(location.hash, '#slot/slot-alpha');
   // Subsequent URL sync must not re-stamp the unpinned run id back into the hash.
   syncSlotViewUrlState(view);
-  assert.equal(location.hash, '#slot/slot-alpha?activity=info');
+  assert.equal(location.hash, '#slot/slot-alpha');
 
   assert.equal(view._entries.length, 1);
   assert.equal(view._entries[0]?.path, 'package.json');
@@ -423,15 +421,11 @@ test('navigating back to ?runId= clears the unpinned workspace override and relo
     isConnected: true,
     _isLive: true,
     _fileUrlReady: true,
-    _activity: 'explorer' as const,
-    _sidebarOpen: true,
     _historyOpen: false,
     _historyRunId: '',
     _reviewPanelOpen: true,
-    _openFiles: [],
-    _activeFile: '',
-    _activeResourceId: '',
-    _resourcePanelOpen: false,
+    _workbench: slotWorkbench(),
+    _restoreTabs: async () => {},
     _urlOpenedPanels: new Set(),
     _linkedRun: { id: 'completed-run-9999', slotId: 'slot-alpha', status: 'done' },
     _unpinnedWorkspaceRunId: 'completed-run-9999',
@@ -440,7 +434,6 @@ test('navigating back to ?runId= clears the unpinned workspace override and relo
         cleared++;
       },
     },
-    _saveLayout: () => {},
     _refreshLinkedRun: async () => {
       refreshed++;
       return 'done';

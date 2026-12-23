@@ -310,7 +310,7 @@ export const COMMAND_CENTER_SURFACES: CommandCenterSurfaceDefinition[] = [
     routePattern: '#slot/:slotId',
     routeRegex: '^slot/([^/?#]+)(?:/workspace)?$',
     routeParamNames: ['slotId'],
-    queryParams: ['runId'],
+    queryParams: ['runId', 'workbench'],
     componentPath: 'apps/command-center/ui/src/components/slot-view/slot-view.ts',
     componentSymbol: 'SlotView',
     primaryEntities: ['slot', 'workspace', 'files', 'terminal', 'linked run'],

@@ -3,23 +3,21 @@ import test from 'node:test';
 
 import { navigateHash } from '../../utils/url-state.js';
 
+import { slotItem, slotTool } from './slot-view-tabs.js';
 import {
   getSlotViewHashParam,
   isSlotViewHashForSlot,
-  requestedFileFromHash,
   requestedRecipeEvidenceModeFromHash,
   requestedRecipeViewerModeFromHash,
-  requestedResourceFromHash,
-  requestedReviewDrawerModeFromHash,
   requestedRunFromHash,
   slotViewHash,
+  slotViewHashNamesDrawer,
 } from './slot-view-url-state.js';
 
 test('getSlotViewHashParam reads URL encoded slot-view state', () => {
   const hash = '#slot/demo?file=src%2Findex.ts&resource=ios%20sim&runId=abc123';
 
-  assert.equal(requestedFileFromHash(hash), 'src/index.ts');
-  assert.equal(requestedResourceFromHash(hash), 'ios sim');
+  assert.equal(getSlotViewHashParam('file', hash), 'src/index.ts');
   assert.equal(requestedRunFromHash(hash), 'abc123');
   assert.equal(getSlotViewHashParam('missing', hash), null);
 });
@@ -55,28 +53,26 @@ test('recipe viewer modes are constrained to supported values', () => {
   assert.equal(requestedRecipeEvidenceModeFromHash('#slot/demo?recipeEvidenceMode=bad'), null);
   assert.equal(requestedRecipeViewerModeFromHash('#slot/demo?recipeViewerMode=compare'), 'compare');
   assert.equal(requestedRecipeViewerModeFromHash('#slot/demo?recipeViewerMode=bad'), 'single');
-  assert.equal(requestedReviewDrawerModeFromHash('#slot/demo?reviewDrawer=recipe'), 'recipe');
-  assert.equal(requestedReviewDrawerModeFromHash('#slot/demo?reviewDrawer=bad'), null);
+  assert.equal(slotViewHashNamesDrawer('#slot/demo?reviewDrawer=recipe'), true);
+  assert.equal(slotViewHashNamesDrawer('#slot/demo?reviewDrawer=primary'), false);
 });
 
 test('slot view hash writer centralizes active view state', () => {
   assert.equal(
     slotViewHash({
       slotId: 'demo',
-      activity: 'info',
       runId: 'run-1',
-      file: 'src/index.ts',
-      resource: 'ios sim',
+      shown: [slotItem('file', 'src/index.ts'), slotTool('info')],
+      workbench: 'split',
       recipeNode: 'ac1',
       recipeEvidenceMode: 'node',
       recipeViewerOpen: true,
       recipeViewerMode: 'compare',
       recipeViewerPair: 2,
-      reviewDrawerMode: 'recipe',
       historyOpen: true,
       historyRun: 'run-0',
     }),
-    '#slot/demo?activity=info&runId=run-1&file=src%2Findex.ts&resource=ios+sim&recipeNode=ac1&recipeEvidenceMode=node&recipeViewer=1&recipeViewerMode=compare&recipeViewerPair=2&reviewDrawer=recipe&history=1&historyRun=run-0',
+    '#slot/demo?runId=run-1&workbench=split&file=src%2Findex.ts&activity=info&recipeNode=ac1&recipeEvidenceMode=node&recipeViewer=1&recipeViewerMode=compare&recipeViewerPair=2&history=1&historyRun=run-0',
   );
   assert.equal(isSlotViewHashForSlot('demo', '#slot/demo?file=a'), true);
   assert.equal(isSlotViewHashForSlot('other', '#slot/demo?file=a'), false);
@@ -89,14 +85,11 @@ test('host terminal choice survives slot links without changing the selected wor
     slotId: 'proof-slot',
     runId: 'proof-run',
     contextId: 'proof-worker',
-    sessionView: 'host' as const,
+    shown: [slotTool('host-terminal')],
   };
   const hash = slotViewHash(selection);
   assert.equal(getSlotViewHashParam('session', hash), 'host');
   assert.equal(getSlotViewHashParam('contextId', hash), 'proof-worker');
   assert.equal(getSlotViewHashParam('runId', hash), 'proof-run');
-  assert.equal(
-    getSlotViewHashParam('session', slotViewHash({ ...selection, sessionView: 'worker' as const })),
-    null,
-  );
+  assert.equal(getSlotViewHashParam('session', slotViewHash({ ...selection, shown: [] })), null);
 });

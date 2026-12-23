@@ -2,13 +2,10 @@ import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
 
 import { litBinding, litBindings, litText } from '../../testing/lit-text.js';
-import type {
-  HtmlPreviewMode,
-  MediaPreviewBg,
-  MediaPreviewZoom,
-} from '../shared/media-preview-pane.js';
 
 import type { SlotView } from './slot-view.js';
+import type { SlotMediaView } from './slot-view-media-renderer.js';
+import type { OpenFile } from './slot-view-model.js';
 
 globalThis.location = {
   href: 'http://localhost:5175/',
@@ -49,6 +46,7 @@ mock.module('../shared/gateway-media-src.js', {
   },
 });
 
+const { setSlotViewMedia, slotViewMedia } = await import('./slot-view-media-renderer.js');
 const { renderEditor, renderEditorHeader } = await import('./slot-view-source-renderers.js');
 
 interface SlotViewPreviewHarness {
@@ -59,13 +57,7 @@ interface SlotViewPreviewHarness {
   _files: Map<string, string>;
   _fileDrafts: Map<string, { editedContent: string }>;
   _diffs: Map<string, string>;
-  _mediaBg: MediaPreviewBg;
-  _mediaZoom: MediaPreviewZoom;
-  _mediaRate: number;
-  _mediaDimensions?: { width: number; height: number };
-  _mediaDuration?: number;
-  _mediaLoadError: string;
-  _previewMode: HtmlPreviewMode;
+  _media: Map<string, SlotMediaView>;
   _prNumber: number | null;
   _branchDiffBase: string;
   _showInlineComments: boolean;
@@ -88,13 +80,7 @@ function makeSlotView(activePath: string, files: Record<string, string> = {}): S
     _files: new Map(Object.entries(files)),
     _fileDrafts: new Map(),
     _diffs: new Map(),
-    _mediaBg: 'checker',
-    _mediaZoom: 'fit',
-    _mediaRate: 1,
-    _mediaDimensions: undefined,
-    _mediaDuration: undefined,
-    _mediaLoadError: '',
-    _previewMode: 'preview',
+    _media: new Map(),
     _prNumber: null,
     _branchDiffBase: 'main',
     _showInlineComments: false,
@@ -110,29 +96,34 @@ function makeSlotView(activePath: string, files: Record<string, string> = {}): S
   return Object.assign(Object.create(null), harness) as SlotView;
 }
 
+const shownFile = (view: SlotView): OpenFile => view._openFiles[0]!;
+
 test('#slot renders image, video, audio, and PDF files through shared media-preview-pane', () => {
   const imgView = makeSlotView('assets/shot.png');
-  const imgMarkup = litText(renderEditor(imgView));
+  const imgMarkup = litText(renderEditor(imgView, shownFile(imgView)));
   assert.match(imgMarkup, /data-testid="slot-media-image"/);
   assert.match(imgMarkup, /\/api\/file\?slotId=slot-1&path=assets%2Fshot\.png/);
   assert.match(imgMarkup, /image\/png/);
   assert.doesNotMatch(imgMarkup, /<code-viewer/);
-  assert.doesNotMatch(litText(renderEditorHeader(imgView)), /data-testid="file-save"/);
+  assert.doesNotMatch(
+    litText(renderEditorHeader(imgView, shownFile(imgView))),
+    /data-testid="file-save"/,
+  );
 
   const videoView = makeSlotView('captures/demo.mp4');
-  const videoMarkup = litText(renderEditor(videoView));
+  const videoMarkup = litText(renderEditor(videoView, shownFile(videoView)));
   assert.match(videoMarkup, /data-testid=slot-media-video/);
   assert.match(videoMarkup, /<video/);
   assert.match(videoMarkup, /video\/mp4/);
 
   const audioView = makeSlotView('captures/memo.wav');
-  const audioMarkup = litText(renderEditor(audioView));
+  const audioMarkup = litText(renderEditor(audioView, shownFile(audioView)));
   assert.match(audioMarkup, /data-testid=slot-media-audio/);
   assert.match(audioMarkup, /<audio/);
   assert.match(audioMarkup, /audio\/wav/);
 
   const pdfView = makeSlotView('docs/report.pdf');
-  const pdfMarkup = litText(renderEditor(pdfView));
+  const pdfMarkup = litText(renderEditor(pdfView, shownFile(pdfView)));
   assert.match(pdfMarkup, /data-testid=slot-media-pdf/);
   assert.match(pdfMarkup, /data-testid="media-pdf-frame"/);
   assert.match(pdfMarkup, /application\/pdf/);
@@ -143,7 +134,7 @@ test('#slot renders HTML files in a strict sandboxed iframe with Preview | Sourc
   const htmlView = makeSlotView('reports/board.html', {
     'reports/board.html': '<h1>Slot Report</h1><script>evil()</script>',
   });
-  const previewTpl = renderEditor(htmlView);
+  const previewTpl = renderEditor(htmlView, shownFile(htmlView));
   const previewMarkup = litText(previewTpl);
   assert.match(previewMarkup, /data-testid=slot-media-html/);
   assert.match(previewMarkup, /data-testid="html-mode-preview"/);
@@ -160,8 +151,8 @@ test('#slot renders HTML files in a strict sandboxed iframe with Preview | Sourc
   // Switch to Source mode -> mounts code-viewer inside the HTML preview pane.
   const clicks = litBindings(previewTpl, '@click=') as Array<() => void>;
   clicks[1]();
-  assert.equal(htmlView._previewMode, 'source');
-  const sourceMarkup = litText(renderEditor(htmlView));
+  assert.equal(slotViewMedia(htmlView, 'reports/board.html').previewMode, 'source');
+  const sourceMarkup = litText(renderEditor(htmlView, shownFile(htmlView)));
   assert.match(sourceMarkup, /<code-viewer/);
   assert.doesNotMatch(sourceMarkup, /<iframe/);
 });
@@ -171,18 +162,18 @@ test('#slot renders SVG preview with Preview | Source header toggle and honest b
     'assets/icon.svg':
       '<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>',
   });
-  const svgHeader = litText(renderEditorHeader(svgView));
+  const svgHeader = litText(renderEditorHeader(svgView, shownFile(svgView)));
   assert.match(svgHeader, /data-testid="slot-svg-preview"/);
   assert.match(svgHeader, /data-testid="slot-svg-source"/);
-  const svgPreview = litText(renderEditor(svgView));
+  const svgPreview = litText(renderEditor(svgView, shownFile(svgView)));
   assert.match(svgPreview, /data-testid="slot-media-image"/);
   assert.match(svgPreview, /data:image\/svg\+xml;base64,/);
 
-  svgView._previewMode = 'source';
-  assert.match(litText(renderEditor(svgView)), /<code-viewer/);
+  setSlotViewMedia(svgView, 'assets/icon.svg', { previewMode: 'source' });
+  assert.match(litText(renderEditor(svgView, shownFile(svgView))), /<code-viewer/);
 
   const binaryView = makeSlotView('dist/app.zip');
-  const binaryMarkup = litText(renderEditor(binaryView));
+  const binaryMarkup = litText(renderEditor(binaryView, shownFile(binaryView)));
   assert.match(binaryMarkup, /data-testid="media-preview-fallback"/);
   assert.match(binaryMarkup, /Download file/);
   assert.doesNotMatch(binaryMarkup, /<code-viewer/);

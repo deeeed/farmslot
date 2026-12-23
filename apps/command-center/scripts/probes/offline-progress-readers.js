@@ -43,7 +43,7 @@ if (surface === 'fleet') {
   controller = view && Reflect.get(view, '_progressQuery');
   const displayed = view && Reflect.get(view, '_structuredProgress');
   // ADR-010's slot view uses light DOM; its task tracker owns its own shadow root.
-  const tracker = view?.querySelector('.sv-task-panel-body progress-tracker');
+  const tracker = view?.querySelector('[data-testid="slot-task"] progress-tracker');
   rendered = Boolean(tracker?.getClientRects().length);
   canonical = Boolean(
     controller &&

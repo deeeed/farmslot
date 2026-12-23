@@ -165,7 +165,7 @@ test('non-git workspace completes live init ready, skips git-only RPCs, and rend
     _workspaceFiles: fileIndexStub(() => fileIndexWarms++),
     _teardownLive: () => teardownSlotViewLive(view),
     _loadFileIndex: () => loadSlotViewFileIndex(view),
-    _restoreFileFromUrl: async () => {},
+    _restoreTabs: async () => {},
     _restoreHistoryFromUrl: () => {},
     _autoPinTaskFolder: () => {},
     _detectPR: async () => {
@@ -312,7 +312,7 @@ test('normal git workspace still runs PR detection, branch diff, file index, and
     _workspaceFiles: fileIndexStub(() => fileIndexWarms++),
     _teardownLive: () => teardownSlotViewLive(view),
     _loadFileIndex: () => loadSlotViewFileIndex(view),
-    _restoreFileFromUrl: async () => {},
+    _restoreTabs: async () => {},
     _restoreHistoryFromUrl: () => {},
     _autoPinTaskFolder: () => {},
     _detectPR: async () => {

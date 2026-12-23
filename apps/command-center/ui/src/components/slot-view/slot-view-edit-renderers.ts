@@ -26,8 +26,7 @@ const SAVE_STATE_LABELS = {
 } as const;
 
 /** The editor header's save control, or why the file is read-only (decision 4). */
-export function renderSlotViewSaveControl(view: SlotView) {
-  const path = view._activeFile;
+export function renderSlotViewSaveControl(view: SlotView, path: string) {
   const editable = slotViewEditable(view, path);
   const reason = editable
     ? undefined
@@ -57,7 +56,7 @@ export function renderSlotViewSaveControl(view: SlotView) {
       class="sv-save-btn ${view._saveFeedback}"
       data-testid="file-save"
       ?disabled=${refreshing || view._saveFeedback === 'saving'}
-      @click=${view._saveFile}
+      @click=${() => void view._saveFile(path)}
       title=${refreshing ? AVAILABLE_AFTER_REFRESH : 'Save (writes to disk)'}
     >
       ${view._saveFeedback === 'saving'
@@ -69,19 +68,17 @@ export function renderSlotViewSaveControl(view: SlotView) {
 }
 
 /**
- * Editing notices above the editor: the pending-gate warning, a refused save with both versions,
- * a worker's write over a save, and this slot's drafts. Hidden drafts are never listed.
+ * Editing notices above one file: the pending-gate warning, a refused save with both versions, and
+ * a worker's write over a save.
  */
-export function renderSlotViewEditStrip(view: SlotView) {
-  const path = view._activeFile;
+export function renderSlotViewEditStrip(view: SlotView, path: string) {
   const conflict = view._saveConflict?.path === path ? view._saveConflict : undefined;
   const gate =
     Boolean(path) &&
     slotViewEditable(view, path) &&
     slotViewGateWarning(view._linkedRun, view._slot);
   const changed = slotViewFileChangedPath(view);
-  const drafts = view._slotDrafts.filter((draft) => draft.state !== 'hidden');
-  if (!conflict && !gate && !view._editNotice && !changed && drafts.length === 0) return nothing;
+  if (!conflict && !gate && !view._editNotice && !changed) return nothing;
   return html`<div class="sv-edit-strip">
     ${gate
       ? html`<p role="status" data-testid="save-review-warning">
@@ -124,6 +121,17 @@ export function renderSlotViewEditStrip(view: SlotView) {
             Keep the current file
           </button>
         </div>`
+      : nothing}
+  </div>`;
+}
+
+/** This slot's drafts, above its lists of files. Hidden drafts are never listed. */
+export function renderSlotViewDraftStrip(view: SlotView) {
+  const drafts = view._slotDrafts.filter((draft) => draft.state !== 'hidden');
+  if (!view._editNotice && !drafts.length) return nothing;
+  return html`<div class="sv-edit-strip">
+    ${view._editNotice
+      ? html`<p role="status" data-testid="slot-edit-notice">${view._editNotice}</p>`
       : nothing}
     ${drafts.length
       ? html`<details class="sv-edit-drafts" open>

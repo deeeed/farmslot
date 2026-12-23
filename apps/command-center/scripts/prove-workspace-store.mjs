@@ -98,7 +98,7 @@ try {
       "return Boolean(document.querySelector('slot-view')?.renderRoot.querySelector('file-tree'))",
     ))
   )
-    await cdp('click', route, 'slot-view .sv-activity-btn[title="Explorer (Cmd+B)"]');
+    await cdp('click', route, 'slot-view [data-testid="slot-tool-files"]');
   const warm = await until(
     (value) => value.ready && value.content === original && value.renderedEditor,
     'The real workspace must open the owned file through shared queries',

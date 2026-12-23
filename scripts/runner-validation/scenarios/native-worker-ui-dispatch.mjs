@@ -180,7 +180,7 @@ export async function runScenario({
           'eval',
           slotRoute,
           walk +
-            `const b=all.find(e=>e.matches('.sv-bottom-tab')&&e.textContent.trim()==='Conversation');if(b)b.click();return Boolean(b);`,
+            `return all.some(e=>e.matches('native-session-view')&&e.getClientRects().length>0);`,
         ),
       Boolean,
       timeoutMs,

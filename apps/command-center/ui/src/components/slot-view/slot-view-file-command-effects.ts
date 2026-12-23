@@ -68,8 +68,7 @@ export async function runSlotViewGitAction(
 }
 
 /** An explicit save: the editor's text becomes the file's draft, saved under its preconditions. */
-export async function saveSlotViewFile(view: SlotView): Promise<void> {
-  const path = view._activeFile;
+export async function saveSlotViewFile(view: SlotView, path = view._activeFile): Promise<void> {
   const tab = view._openFiles.find((file) => file.path === path);
   if (
     !canSaveSlotViewFile({
@@ -87,7 +86,9 @@ export async function saveSlotViewFile(view: SlotView): Promise<void> {
   // Save belongs to the draft shown when it was pressed; a view that moved on saves nothing.
   const identity = slotViewDraftIdentity(view, path);
   const pressed = () => identity !== undefined && slotViewDraftIdentity(view, path) === identity;
-  const codeViewer = view.querySelector('code-viewer') as CodeViewerElement | null;
+  const codeViewer = [...view.querySelectorAll<CodeViewerElement>('code-viewer')].find(
+    (viewer) => viewer.filePath === path,
+  );
   const content = codeViewer?._editor?.getValue();
   const shown = view._fileDrafts.get(path)?.editedContent ?? view._liveFileContents.get(path);
   if (content !== undefined && content !== shown) await editSlotViewFile(view, path, content);

@@ -3,16 +3,11 @@ import test from 'node:test';
 
 import {
   CHAT_WORKSPACE_SPLIT_KEY,
-  clampChatWorkspaceSplitRatio,
   clampNativeWorkspaceNavWidth,
   clampReviewNavWidth,
-  DEFAULT_CHAT_WORKSPACE_SPLIT,
   DISPATCH_ADVANCED_OPEN_PREF_KEY,
   EDITOR_PREF_KEY,
-  MAX_CHAT_WORKSPACE_SPLIT,
-  MIN_CHAT_WORKSPACE_SPLIT,
   NATIVE_WORKSPACE_NAV_WIDTH_KEY,
-  readChatWorkspaceSplitRatio,
   readDispatchAdvancedOpen,
   readNativeWorkspaceNavWidth,
   readPreferredEditor,
@@ -20,8 +15,8 @@ import {
   readUiDensityPreferences,
   resolveUiDensityPreferences,
   REVIEW_NAV_WIDTH_KEY,
+  takeChatWorkspaceSplit,
   UI_DENSITY_PREF_KEY,
-  writeChatWorkspaceSplitRatio,
   writeDispatchAdvancedOpen,
   writeNativeWorkspaceNavWidth,
   writePreferredEditor,
@@ -138,21 +133,14 @@ test('dispatch advanced drawer preference persists per scope and falls back clea
   });
 });
 
-test('chat / workspace split ratio clamps, persists per principal scope, and defaults to 50/50', () => {
+test('the former chat split is read once per principal, and removed', () => {
   withMemoryStorage((store) => {
-    assert.equal(readChatWorkspaceSplitRatio('principal-a'), DEFAULT_CHAT_WORKSPACE_SPLIT);
-    assert.equal(clampChatWorkspaceSplitRatio(0.1), MIN_CHAT_WORKSPACE_SPLIT);
-    assert.equal(clampChatWorkspaceSplitRatio(0.95), MAX_CHAT_WORKSPACE_SPLIT);
-    assert.equal(clampChatWorkspaceSplitRatio(Number.NaN), DEFAULT_CHAT_WORKSPACE_SPLIT);
-    assert.equal(clampChatWorkspaceSplitRatio(0.6234), 0.623);
-
-    assert.equal(writeChatWorkspaceSplitRatio(0.9, 'principal-a'), true);
-    assert.equal(store.get(`${CHAT_WORKSPACE_SPLIT_KEY}:principal-a`), '0.75');
-    assert.equal(readChatWorkspaceSplitRatio('principal-a'), 0.75);
-    assert.equal(readChatWorkspaceSplitRatio('principal-b'), DEFAULT_CHAT_WORKSPACE_SPLIT);
-
+    store.set(`${CHAT_WORKSPACE_SPLIT_KEY}:principal-a`, '0.7');
     store.set(`${CHAT_WORKSPACE_SPLIT_KEY}:principal-b`, 'garbage');
-    assert.equal(readChatWorkspaceSplitRatio('principal-b'), DEFAULT_CHAT_WORKSPACE_SPLIT);
+    assert.equal(takeChatWorkspaceSplit('principal-a'), 0.7);
+    assert.equal(takeChatWorkspaceSplit('principal-a'), undefined);
+    assert.equal(takeChatWorkspaceSplit('principal-b'), undefined);
+    assert.equal(store.size, 0);
   });
 });
 

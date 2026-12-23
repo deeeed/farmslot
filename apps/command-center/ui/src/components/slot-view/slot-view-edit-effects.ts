@@ -21,6 +21,7 @@ import {
   slotViewSaveRefusal,
 } from './slot-view-edit-model.js';
 import { slotViewFileReadParams } from './slot-view-linked-run-model.js';
+import { isSlotViewFileShown } from './slot-view-tabs.js';
 
 /** The pause in typing before an autosave. */
 export const SLOT_VIEW_AUTOSAVE_PAUSE_MS = 1500;
@@ -295,12 +296,11 @@ export function scheduleSlotViewAutosave(view: SlotView, path: string): void {
   view._autosaveTimer = setTimeout(async () => {
     const { getState, isFleetCurrent } = await loadAppState();
     const slot = getState().fleet?.slots.find((candidate) => candidate.slot === view.slotId);
-    // The draft that paused must still be the one shown: same scope, slot, run and path.
-    const key = armingKey(view, path);
+    const key = armingKey(view, path); // The draft that paused: same scope, slot, run and path.
     if (
       key !== undefined &&
       key === scheduled &&
-      view._activeFile === path &&
+      isSlotViewFileShown(view, path) &&
       view._fileDrafts.has(path) &&
       slotViewAutosaveAllowed({
         fleetCurrent: isFleetCurrent(),

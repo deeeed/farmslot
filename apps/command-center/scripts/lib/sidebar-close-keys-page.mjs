@@ -31,7 +31,7 @@ export const STATE = `const deep=r=>{const a=r.activeElement;return a?.shadowRoo
     quick:Boolean(id('quick-actions-menu')),find:Boolean(id('page-find-overlay')),
     launcher:all.some(e=>e.tagName==='TERMINAL-LAUNCH-VIEW'),manual:all.some(e=>e.tagName==='SLOT-MANUAL-SESSION-MODAL'&&e.shadowRoot?.querySelector('[aria-modal]')),
     inspector:Boolean(id('work-inspector')),plan:Boolean(id('native-live-plan-drawer')),copilot:Boolean(id('cc-copilot-overlay-drawer')),
-    annotate:id('dn-annotate')?.getAttribute('aria-pressed')??'',slot:slot?Boolean(slot.querySelector('.sv-sidebar')??slot.shadowRoot?.querySelector('.sv-sidebar')):null,
+    annotate:id('dn-annotate')?.getAttribute('aria-pressed')??'',slot:slot?Boolean(id('workbench')&&shown(id('workbench'))):null,
     panes:grid?[...grid.shadowRoot.querySelectorAll('[data-pane-key]')].map(e=>e.dataset.paneKey):[],
     active:grid?.shadowRoot.querySelector('[data-pane-focused="true"]')?.dataset.paneKey??'',
     live:all.some(e=>e.tagName==='TERMINAL-VIEW'&&e._attachPhase==='live'),composer:ids('native-message').length,

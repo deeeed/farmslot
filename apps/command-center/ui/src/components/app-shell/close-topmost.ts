@@ -156,8 +156,8 @@ function closeDrawer(host: AppShellHost, from: readonly EventTarget[]): boolean 
     return true;
   }
   const slot = deepQueryAll('slot-view').find(isShown);
-  if (!slot?._sidebarOpen) return false;
-  slot._toggleSidebar();
+  if (!slot?._workbench.isOpen) return false;
+  slot._workbench.setPosition('closed');
   return true;
 }
 

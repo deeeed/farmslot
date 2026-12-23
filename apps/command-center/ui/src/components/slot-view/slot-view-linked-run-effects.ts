@@ -9,12 +9,9 @@ import {
   type SlotViewLinkedRunSource,
   slotViewLinkedRunTransition,
 } from './slot-view-linked-run-model.js';
-import { loadSlotViewGitFileContent } from './slot-view-live-effects.js';
-import {
-  branchDiffKey,
-  parseBranchDiffKey,
-  slotViewPendingReviewSnapshot,
-} from './slot-view-model.js';
+import { slotViewPendingReviewSnapshot } from './slot-view-model.js';
+import { chooseSlotViewContext } from './slot-view-panel-state.js';
+import { rekeySlotViewBranchTabs } from './slot-view-tab-content.js';
 import { getSlotViewHashParam, requestedRunFromHash } from './slot-view-url-state.js';
 
 function reviewProgressDetail(run: Run | null | undefined): string | null {
@@ -96,39 +93,7 @@ export function applySlotViewLinkedRun(
     view._branchDiffTotalAdd = 0;
     view._branchDiffTotalDel = 0;
     view._branchDiffError = null;
-    const activeBranchDiff = parseBranchDiffKey(view._activeFile);
-    const nonBranchFiles = view._openFiles.filter((file) => !file.path.startsWith('branch:'));
-    if (activeBranchDiff && nextSnapshotBase && nextSnapshotHead) {
-      const canonicalPath = branchDiffKey(
-        nextSnapshotBase,
-        nextSnapshotHead,
-        activeBranchDiff.path,
-      );
-      const activeTab = view._openFiles.find((file) => file.path === view._activeFile);
-      view._openFiles = [
-        ...nonBranchFiles,
-        {
-          path: canonicalPath,
-          type: activeTab?.type ?? 'diff',
-          pinned: activeTab?.pinned ?? false,
-          diffBase: nextSnapshotBase,
-        },
-      ];
-      view._activeFile = canonicalPath;
-      if (activeTab?.type === 'file') {
-        void loadSlotViewGitFileContent(
-          view,
-          canonicalPath,
-          activeBranchDiff.path,
-          nextSnapshotHead,
-        );
-      } else {
-        void view._openFileFromUrl(canonicalPath);
-      }
-    } else {
-      view._openFiles = nonBranchFiles;
-      if (activeBranchDiff) view._activeFile = nonBranchFiles.at(-1)?.path ?? '';
-    }
+    rekeySlotViewBranchTabs(view, nextSnapshot);
     if (view._isLive) void view._loadBranchDiff();
   }
   const transition = slotViewLinkedRunTransition({
@@ -177,17 +142,7 @@ export function applySlotViewLinkedRun(
  * treated as role-following-the-slot and degrade through normal selection.
  */
 export function clearSelectedSlotViewAgentContextForSlot(view: SlotView): void {
-  if (!view.slotId) {
-    view._selectedAgentContextId = 'primary';
-    return;
-  }
-  if (!view._selectedAgentContextIds[view.slotId] && view._selectedAgentContextId === 'primary') {
-    return;
-  }
-  const { [view.slotId]: _, ...rest } = view._selectedAgentContextIds;
-  view._selectedAgentContextIds = rest;
-  view._selectedAgentContextId = 'primary';
-  view._saveLayout();
+  chooseSlotViewContext(view, 'primary');
 }
 
 export function requestedSlotViewRunFromUrl(): string | null {

@@ -11,6 +11,7 @@ import {
   revealSlotViewPosition,
 } from './slot-view-file-navigation-effects.js';
 import { slotViewWorkspaceReadRunId } from './slot-view-linked-run-model.js';
+import { slotTool } from './slot-view-tabs.js';
 
 export async function runSlotViewDiagnostics(view: SlotView) {
   if (!view._isLive || view._diagnosticsLoading) return;
@@ -62,8 +63,14 @@ export async function executeSlotViewSearch(view: SlotView) {
   }
 }
 
-export function openSlotViewSearchResult(view: SlotView, file: string, _line: number) {
-  view._handleFileSelect(file);
+export async function openSlotViewSearchResult(
+  view: SlotView,
+  file: string,
+  line: number,
+  other = false,
+) {
+  view._revealLine = 0;
+  if (await view._handleFileSelect(file, other)) revealSlotViewPosition(view, file, line);
 }
 
 /** The slot's file list, with what Quick Open needs from this view. */
@@ -81,12 +88,13 @@ export function createSlotViewFiles(view: SlotView): WorkspaceFiles {
         ].map((file) => file.path),
       ),
     ],
-    open: ({ path, line, column }) => void openSlotViewIndexedFile(view, path, line, column),
+    open: ({ path, line, column }, other) =>
+      void openSlotViewIndexedFile(view, path, line, column, other),
     async holds(path) {
       const { heldRunFileContent } = await import('../../held-run-diff.js');
       return (await heldRunFileContent(getResourceCache(), view._linkedRun, path)) !== undefined;
     },
-    listShown: () => view._sidebarOpen && view._activity === 'search',
+    listShown: () => view._workbench.isShown(slotTool('search')),
   });
 }
 

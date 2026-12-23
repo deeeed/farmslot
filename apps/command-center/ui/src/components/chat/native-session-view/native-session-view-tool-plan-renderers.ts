@@ -8,6 +8,7 @@ import {
   nativeToolDisclosureKey,
 } from '@farmslot/protocol/client-cache';
 
+import type { ChatOpenDiffDetail } from '../chat-open-events.js';
 import { resolveToolExpandedForMode } from '../native-display-mode.js';
 import {
   isToolEntryInProgress,
@@ -18,6 +19,18 @@ import {
 } from '../native-session-streaming.js';
 
 import type { NativeSessionViewState } from './native-session-view-state.js';
+
+/** Whether a view around the chat shows the file's changes. */
+function openedElsewhere(event: MouseEvent, path: string): boolean {
+  return !event.currentTarget?.dispatchEvent(
+    new CustomEvent<ChatOpenDiffDetail>('chat-open-diff', {
+      detail: { path, otherPane: event.altKey },
+      bubbles: true,
+      composed: true,
+      cancelable: true,
+    }),
+  );
+}
 
 /** What a turn changed in the working tree; each file opens its diff between the turn's checkpoints. */
 export function renderTurnChangesEntry(host: NativeSessionViewState, entry: NativeTimelineEntry) {
@@ -46,10 +59,12 @@ export function renderTurnChangesEntry(host: NativeSessionViewState, entry: Nati
             class="turn-file"
             data-testid="native-turn-file"
             aria-expanded=${opened ? 'true' : 'false'}
-            @click=${(event: Event) =>
+            @click=${(event: MouseEvent) => {
+              if (!opened && openedElsewhere(event, file.path)) return;
               void host.toggleInPlace(event.currentTarget, opened, () =>
                 host.toggleTurnDiff(entry.event.sequence, file.path),
-              )}
+              );
+            }}
           >
             ${statusLabel} ${file.path}
             ${file.additions === undefined

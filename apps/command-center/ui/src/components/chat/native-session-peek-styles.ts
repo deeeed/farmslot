@@ -8,19 +8,13 @@ import { workspaceExpandToggleStyles } from './native-workspace/workspace-chrome
 export const nativeSessionPeekStyles = [
   workspaceExpandToggleStyles,
   css`
-    .layout native-workspace[hidden] {
-      display: none;
-    }
     .session-peek {
       display: flex;
+      flex: 1;
       flex-direction: column;
       min-width: 0;
       min-height: 0;
       overflow: hidden;
-      border-left: 1px solid ${unsafeCSS(colors.bgCardHover)};
-    }
-    .layout.workspace-split .session-peek {
-      border-left: 0;
     }
     .session-peek-bar {
       display: flex;

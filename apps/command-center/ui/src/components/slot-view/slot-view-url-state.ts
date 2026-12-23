@@ -1,4 +1,4 @@
-import { viewChoiceField } from '@farmslot/protocol';
+import { WORKBENCH_POSITION_VIEW, type WorkbenchPosition } from '@farmslot/protocol';
 
 import {
   buildHash,
@@ -7,26 +7,20 @@ import {
   hashRoute,
   navigateHash,
 } from '../../utils/url-state.js';
+import type { WorkbenchTab } from '../workbench/workbench-model.js';
 
-export type SlotSessionChoice = 'worker' | 'host';
-export const slotSessionField = viewChoiceField<SlotSessionChoice>('session', 'worker', [
-  'worker',
-  'host',
-]);
+import { writeSlotTabParams } from './slot-view-tabs.js';
 
 export type RecipeEvidenceMode = 'all' | 'node';
 export type RecipeViewerMode = 'single' | 'compare';
-export type ReviewDrawerMode = 'primary' | 'recipe';
 
 export interface SlotViewUrlState {
   slotId: string;
-  activity?: 'info';
-  tab?: 'diff';
   runId?: string;
   contextId?: string;
-  sessionView?: SlotSessionChoice;
-  file?: string;
-  resource?: string;
+  /** The workbench tabs on screen, the focused one first. */
+  shown?: readonly WorkbenchTab[];
+  workbench?: WorkbenchPosition | '';
   recipeRun?: string;
   recipeDependency?: string;
   recipeNode?: string;
@@ -35,7 +29,6 @@ export interface SlotViewUrlState {
   recipeViewerOpen?: boolean;
   recipeViewerMode?: RecipeViewerMode;
   recipeViewerPair?: number;
-  reviewDrawerMode?: ReviewDrawerMode;
   /** Open only because the address says so, which must keep saying so. */
   reviewDrawerVisit?: boolean;
   historyOpen?: boolean;
@@ -49,13 +42,10 @@ export function isSlotViewHashForSlot(slotId: string, hash: string = location.ha
 
 export function slotViewHash(state: SlotViewUrlState): string {
   const params = new URLSearchParams();
-  if (state.activity === 'info') params.set('activity', 'info');
-  if (state.tab === 'diff') params.set('tab', 'diff');
   if (state.runId) params.set('runId', state.runId);
   if (state.contextId) params.set('contextId', state.contextId);
-  slotSessionField.write(params, state.sessionView ?? 'worker');
-  if (state.file) params.set('file', state.file);
-  if (state.resource) params.set('resource', state.resource);
+  WORKBENCH_POSITION_VIEW.write(params, state.workbench ?? '');
+  writeSlotTabParams(params, state.shown ?? []);
   if (state.recipeRun) params.set('recipeRun', state.recipeRun);
   if (state.recipeDependency) params.set('recipeDependency', state.recipeDependency);
   if (state.recipeNode) params.set('recipeNode', state.recipeNode);
@@ -71,9 +61,8 @@ export function slotViewHash(state: SlotViewUrlState): string {
       }
     }
   }
-  if (state.reviewDrawerMode === 'recipe') params.set('reviewDrawer', 'recipe');
-  else if (state.reviewDrawerVisit && !DRAWER_ITEM_PARAMS.some((name) => params.has(name)))
-    params.set('reviewDrawer', 'primary');
+  if (state.reviewDrawerVisit && !DRAWER_ITEM_PARAMS.some((name) => params.has(name)))
+    params.set('reviewDrawer', 'recipe');
   if (state.historyOpen) {
     params.set('history', '1');
     if (state.historyRun) params.set('historyRun', state.historyRun);
@@ -83,14 +72,6 @@ export function slotViewHash(state: SlotViewUrlState): string {
 
 export function getSlotViewHashParam(name: string, hash: string = location.hash): string | null {
   return getHashParam(name, hash);
-}
-
-export function requestedFileFromHash(hash?: string): string | null {
-  return getSlotViewHashParam('file', hash);
-}
-
-export function requestedResourceFromHash(hash?: string): string | null {
-  return getSlotViewHashParam('resource', hash);
 }
 
 export function requestedRunFromHash(hash?: string): string | null {
@@ -132,15 +113,19 @@ const DRAWER_ITEM_PARAMS = [
   'reviewDrawer',
 ] as const;
 
-const PANEL_PARAMS = {
-  resource: ['resource'],
-  review: [...DRAWER_ITEM_PARAMS, 'recipeEvidenceMode', 'recipeViewerMode', 'recipeViewerPair'],
-} as const;
+const DRAWER_PARAMS = [
+  ...DRAWER_ITEM_PARAMS,
+  'recipeEvidenceMode',
+  'recipeViewerMode',
+  'recipeViewerPair',
+] as const;
 
 export function slotViewHashNamesDrawer(hash?: string): boolean {
   return DRAWER_ITEM_PARAMS.some((name) => {
     const value = getSlotViewHashParam(name, hash);
-    return name === 'recipeViewer' ? value === '1' : Boolean(value);
+    if (name === 'recipeViewer') return value === '1';
+    // `primary` is the gate, which is a tab of the workbench now.
+    return name === 'reviewDrawer' ? value === 'recipe' : Boolean(value);
   });
 }
 
@@ -151,9 +136,9 @@ function dropSlotViewParams(slotId: string, names: readonly string[]): void {
   navigateHash(buildHash(hashRoute(), params), 'replace');
 }
 
-/** Takes a closed panel's items out of this slot's address, or a reload would open it again. */
-export function clearSlotViewPanelParams(slotId: string, panel: string): void {
-  if (panel === 'resource' || panel === 'review') dropSlotViewParams(slotId, PANEL_PARAMS[panel]);
+/** Takes a closed drawer's items out of this slot's address, or a reload would open it again. */
+export function clearSlotViewDrawerParams(slotId: string): void {
+  dropSlotViewParams(slotId, DRAWER_PARAMS);
 }
 
 const RECIPE_SELECTION_PARAMS = {
@@ -168,8 +153,4 @@ export function clearLinkedRecipeSelection(
   picked: keyof typeof RECIPE_SELECTION_PARAMS,
 ): void {
   dropSlotViewParams(slotId, RECIPE_SELECTION_PARAMS[picked]);
-}
-
-export function requestedReviewDrawerModeFromHash(hash?: string): ReviewDrawerMode | null {
-  return getSlotViewHashParam('reviewDrawer', hash) === 'recipe' ? 'recipe' : null;
 }

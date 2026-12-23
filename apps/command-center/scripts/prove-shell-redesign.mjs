@@ -319,17 +319,19 @@ async function split({ read, reach, click, key, route, shot }, page, chatHash) {
   const openWorkspace = async () => {
     // The shortcut works once the session allows a Workspace, which is when this button appears.
     await reach("return Boolean(id('native-workspace-toggle'));", 'Workspace available');
-    await key('D', 'KeyD', 68, 12);
-    await reach("return Boolean(id('chat-workspace-divider'));", 'split');
+    // It is still open after a reload.
+    if (!(await read("return Boolean(id('workbench-divider-side'));")))
+      await key('D', 'KeyD', 68, 12);
+    await reach("return Boolean(id('workbench-divider-side'));", 'split');
   };
   await route(chatHash, `Boolean(${CONVERSATION})`);
   await openWorkspace();
   assert.equal(await share(), 50);
-  await click("id('chat-workspace-divider')");
+  await click("id('workbench-divider-side')");
   for (let step = 0; step < 2; step += 1) await key('ArrowLeft', 'ArrowLeft', 37);
   await until(async () => (await share()) === 40, 'arrow keys resize');
   // Workspace keeps at least 350px, so 55% is about as far right as this window allows.
-  const grab = await read(`const d=box(id('chat-workspace-divider')),c=box(${CONVERSATION}),
+  const grab = await read(`const d=box(id('workbench-divider-side')),c=box(${CONVERSATION}),
     w=box(${WORKSPACE}),x=(d.left+d.right)/2;
     return {x,y:(d.top+d.bottom)/2,dx:c.left+(w.right-c.left)*.55-x};`);
   for (const event of pointerGestureEvents(grab, { kind: 'drag', dx: grab.dx, dy: 0 }))

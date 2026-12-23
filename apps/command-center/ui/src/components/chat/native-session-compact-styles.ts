@@ -316,7 +316,6 @@ export const nativeSessionCompactStyles = css`
   :host([compact]) .compact-workspace-pane native-workspace {
     flex: 1;
     min-height: 0;
-    border-left: 0;
   }
   /* Takes only the room the controls leave, so it never adds a line. */
   .key-hint {

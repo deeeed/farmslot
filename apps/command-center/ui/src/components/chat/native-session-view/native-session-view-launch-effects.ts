@@ -5,10 +5,9 @@ import { APPLE_PLATFORM } from '../../../utils/keyboard-chord.js';
 import { isShown, shortcutFocus } from '../../../utils/keyboard-focus.js';
 import { liveShortcutBindings } from '../../../utils/keyboard-shortcuts-live.js';
 import { matchesShortcut } from '../../../utils/keyboard-shortcuts-registry.js';
-import { resolvePathLinkTarget, splitFilePathPosition } from '../../../utils/t3/fileLinks.js';
-import { isAbsolutePath, workspaceRelativeFilePath } from '../../../utils/t3/path.js';
+import { isAbsolutePath } from '../../../utils/t3/path.js';
 import { buildHash, hashParams, navigateHash, parseHashRoute } from '../../../utils/url-state.js';
-import type { ChatOpenFileDetail } from '../chat-message.js';
+import type { ChatOpenFileDetail } from '../chat-open-events.js';
 import {
   isComposerFocusShortcutKey,
   isEditableShortcutTarget,
@@ -20,6 +19,7 @@ import { getCachedArtifacts, resolveLaunchChoices } from './native-session-view-
 import type { NativeSessionViewState } from './native-session-view-state.js';
 import { sessionFiles } from './native-workspace-files.js';
 import { openInSessionWorkspace, setWorkspaceOpen } from './native-workspace-open.js';
+import { workspaceLinkPath } from './workspace-link-path.js';
 
 /** A launch target the view filled in itself. Choosing one, even the same, ends that. */
 export interface FilledLaunch {
@@ -193,12 +193,8 @@ export function handleOpenFile(
   const cwd = host.session?.cwd;
   if (!cwd || !host.workspaceAllowed) return;
   const { path, line } = event.detail;
-  const relative = isAbsolutePath(path)
-    ? workspaceRelativeFilePath(path, cwd)
-    : path.startsWith('~/')
-      ? workspaceRelativeFilePath(splitFilePathPosition(resolvePathLinkTarget(path, cwd)).path, cwd)
-      : path.replace(/^(?:\.\/)+/, '');
-  if (!relative || relative === '.' || relative.split('/').includes('..')) {
+  const relative = workspaceLinkPath(path, cwd);
+  if (!relative) {
     const externalTarget = resolveExternalClickPath(path, cwd);
     if (!externalTarget) {
       host.error = `${path} is outside this conversation's workspace (${cwd}).`;
@@ -213,7 +209,7 @@ export function handleOpenFile(
     );
     return;
   }
-  openInSessionWorkspace(host, relative, line ?? 0);
+  openInSessionWorkspace(host, relative, line ?? 0, event.detail.otherPane);
 }
 
 /** Whether a window shortcut belongs to this visible, full chat view. */

@@ -70,10 +70,15 @@ const STATE = `const view=all.find(e=>e.tagName==='SLOT-VIEW');
   const dialog=id('file-quick-open');
   const menu=id('file-mention-list');
   const rowsOf=e=>e?[...e.querySelectorAll('.row')].map(r=>r.dataset.path):[];
-  const pane=all.find(e=>e.tagName==='WORKSPACE-FILE-PANE'&&shown(e));
-  const viewer=pane?.shadowRoot?.querySelector('code-viewer');
-  const lines=viewer?[...viewer.querySelectorAll('.view-line')]:[];
-  const main=all.find(e=>e.tagName==='CODE-VIEWER'&&e!==viewer&&shown(e));
+  // What each pane of the workbench shows: its tab, its editor and its message.
+  const at=(pane)=>{
+    const tab=ids('workbench-tab').find(e=>e.closest('[data-pane]').dataset.pane===pane&&e.getAttribute('aria-selected')==='true');
+    const body=ids('workbench-body').find(e=>e.dataset.pane===pane&&shown(e));
+    const inside=body?walk(body):[];
+    return {path:/^(file|diff)$/.test(tab?.dataset.kind)?tab.dataset.ref:'',viewer:inside.find(e=>e.tagName==='CODE-VIEWER'),
+      message:text(inside.find(e=>e.matches('.message')))};};
+  const main=at('0'),beside=at('1'),lines=beside.viewer?[...beside.viewer.querySelectorAll('.view-line')]:[];
+  const caret=v=>v?._editor?.getPosition()?.toJSON?.()??v?._editor?.getPosition()??null;
   return {slot:view?.slotId??'',ready:Boolean(view?._isLive),
     chatId:all.find(e=>e.tagName==='NATIVE-SESSION-VIEW'&&!e.compact)?.session?.id??'',
     composer:ids('native-message').length===1,
@@ -82,11 +87,11 @@ const STATE = `const view=all.find(e=>e.tagName==='SLOT-VIEW');
     notes:dialog?[...dialog.querySelectorAll('.row .note')].map(e=>e.textContent):[],
     status:text(dialog?.querySelector('.status')),
     mentions:rowsOf(menu),draft:id('native-message')?.value??'',
-    main:main?.filePath||main?.filename||'',mainCaret:main?._editor?.getPosition()?.toJSON?.()??main?._editor?.getPosition()??null,
+    main:main.path,mainCaret:caret(main.viewer),
     workspace:text(all.find(e=>e.tagName==='NATIVE-WORKSPACE'&&shown(e))).slice(0,4000),
-    beside:pane?.file?.path??'',besideText:lines.map(e=>e.textContent).join('|').slice(0,200),
+    beside:beside.path,besideText:lines.map(e=>e.textContent).join('|').slice(0,200),
     besideLine:lines[0]?.getBoundingClientRect().height??0,
-    besideCaret:viewer?._editor?.getPosition()??null,paneMessage:text(pane?.shadowRoot?.querySelector('.message')),
+    besideCaret:caret(beside.viewer),paneMessage:beside.message,
     tabs:(view?._openFiles??[]).map(f=>f.type+':'+f.path)};`;
 
 /** Every socket frame about a file list, both ways. */
@@ -253,7 +258,7 @@ async function reopenAtOnce() {
   log('reopened');
 }
 
-/** One file in both panes, a diff tab that becomes the file, and a slot left with the dialog open. */
+/** A file opened twice, a diff tab that becomes the file, and a slot left with the dialog open. */
 async function awkwardOpens() {
   const { drive, keys, page } = context;
   await openSlot('files-git');
@@ -265,8 +270,11 @@ async function awkwardOpens() {
   await drive.reach((s) => s.rows[0] === 'src/slot-view-data.ts', 'the open file');
   await keys.press('Enter', META);
   await drive.reach(
-    (s) => s.beside === s.main && s.besideCaret?.lineNumber === 50 && s.besideLine > 10,
-    'the same file in both panes',
+    (s) =>
+      s.main === 'src/slot-view-data.ts' &&
+      s.mainCaret?.lineNumber === 50 &&
+      s.tabs.filter((tab) => tab.endsWith('src/slot-view-data.ts')).length === 1,
+    'an open file is shown where it is, not twice',
   );
   await drive.shot('2b-same-file');
   await page.evaluate(
@@ -277,7 +285,10 @@ async function awkwardOpens() {
   await drive.reach((s) => s.rows[0] === 'docs/slot-guide.md', 'found');
   await keys.press('Enter');
   await drive.reach(
-    (s) => s.main === 'docs/slot-guide.md' && s.mainCaret?.lineNumber === 42,
+    (s) =>
+      s.beside === 'docs/slot-guide.md' &&
+      s.besideCaret?.lineNumber === 42 &&
+      !s.tabs.includes('diff:docs/slot-guide.md'),
     'the file replaces its changes',
   );
   // A caret that was placed a moment ago must leave nothing behind when its file goes.

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mock, test } from 'node:test';
+import { mock, test, type TestContext } from 'node:test';
 
 import {
   Methods,
@@ -2450,7 +2450,8 @@ test('direct dispatch persists pending receipt before run.create, clears on gate
   }
 });
 
-test('compact tiles omit Implement/Resume to prevent target drift, share Co-Pilot draft/lock storage, and offer Close workspace', async () => {
+test('compact tiles omit Implement/Resume to prevent target drift, share Co-Pilot draft/lock storage, and offer Close workspace', async (t) => {
+  atNativeRoute(t);
   stored.clear();
   const planSession: NativeSessionInfo = {
     id: 'sess-compact-plan',
@@ -2764,7 +2765,18 @@ test('NativeSessionView renders mid-turn Queue/Steer/Stop parity, queued strip, 
   assert.equal(Reflect.get(view, 'approvalMode'), 'bypass');
 });
 
-test('Cmd+Shift+D toggles split drawer only on active visible non-compact NativeSessionView and stops propagation', () => {
+/** The page address, for a view whose Workspace opens or closes. */
+function atNativeRoute(t: TestContext): void {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  Object.defineProperty(globalThis, 'location', { configurable: true, value: { hash: '#native' } });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'location', previous);
+    else Reflect.deleteProperty(globalThis, 'location');
+  });
+}
+
+test('Cmd+Shift+D toggles Workspace only on active visible non-compact NativeSessionView and stops propagation', (t) => {
+  atNativeRoute(t);
   const session: NativeSessionInfo = {
     id: 'drawer-session-1',
     generation: 'gen-1',
@@ -3303,6 +3315,7 @@ test('handleOpenFile routes out-of-workspace links to native-workspace.openExter
     session: { cwd: '/Users/dev/project-a' },
     workspaceAllowed: true,
     workspace: false,
+    workbench: { open: () => (host.workspace = true) },
     error: '',
     updateComplete: Promise.resolve(true),
     renderRoot: {

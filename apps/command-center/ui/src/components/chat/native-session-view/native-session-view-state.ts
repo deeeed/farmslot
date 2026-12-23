@@ -1,4 +1,4 @@
-import { LitElement, type TemplateResult } from 'lit';
+import type { TemplateResult } from 'lit';
 import { property, state } from 'lit/decorators.js';
 
 import type {
@@ -76,7 +76,6 @@ import type { VirtualTimelineHandle } from '../virtual-timeline/virtual-timeline
 import { VoiceDictationController } from '../voice-dictation-controller.js';
 
 import type { ManualSlotClosePromptState } from './native-session-manual-slot-close.js';
-import { readSavedChatWorkspaceSplit } from './native-session-split.js';
 import type {
   ApprovalAcknowledgement,
   ArtifactsCacheEntry,
@@ -92,9 +91,10 @@ import type {
 } from './native-session-view-types.js';
 import { nativeSessionViewBindings } from './native-session-view-url-bindings.js';
 import { NativeSessionWatchesController } from './native-session-watches-controller.js';
+import { NativeSessionWorkbenchHost } from './native-session-workbench-host.js';
 import { setWorkspaceOpen } from './native-workspace-open.js';
 
-export abstract class NativeSessionViewState extends LitElement {
+export abstract class NativeSessionViewState extends NativeSessionWorkbenchHost {
   @property({ attribute: false }) api: NativeSessionApi = gateway;
   /** Fixture reads are supplied before connection; production always follows gateway authentication. */
   @property({ attribute: false }) fixture?: NativeSessionFixture;
@@ -178,10 +178,6 @@ export abstract class NativeSessionViewState extends LitElement {
   @state() inventoryErrorCode?: string;
   @state() catalogError = '';
   @state() catalogErrorCode?: string;
-  @state() workspace = false;
-  @state() workspaceSplitRatio = readSavedChatWorkspaceSplit();
-  @state() workspaceExpanded = false;
-  @state() workspaceSplitDragging = false;
   @state() peekSession?: ChatOpenSessionDetail;
   /** Controls hidden by Interface & Toolbar that ✦ Quick Actions or ⌘K revealed for this view. */
   readonly toolbarReveal = new ToolbarRevealController(

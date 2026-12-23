@@ -1,91 +1,93 @@
-import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
+import { colors, fonts, radii } from '../../styles/theme-tokens.js';
 import type { RecoveryPhase } from '../../utils/reconnect.js';
 
 export function renderSlotViewPanelStyles(recoveryPhase: RecoveryPhase): string {
   return `
-      /* --- Terminal panel (inside right column) --- */
-      slot-view .sv-terminal-panel {
+      /* --- Toolbar, gate card and workbench tabs --- */
+      slot-view .sv-toolbar {
+        display: flex;
         flex-shrink: 0;
+        gap: 2px;
+        padding: 2px 8px;
+        overflow-x: auto;
+        scrollbar-width: none;
         background: ${colors.bgSurface};
-        display: flex;
-        flex-direction: column;
-      }
-      slot-view .sv-bottom-tabs {
-        display: flex;
-        align-items: center;
         border-bottom: 1px solid #1e1e36;
-        flex-shrink: 0;
-        height: 28px;
       }
-      slot-view .sv-bottom-tab {
-        font-family: ${fonts.mono};
-        font-size: ${fonts.sizeXs};
-        padding: 0 ${spacing.lg};
-        height: 28px;
-        border: none;
-        background: transparent;
-        color: ${colors.textMuted};
-        cursor: pointer;
-        text-transform: uppercase;
-        letter-spacing: 0.03em;
-        transition: color 0.1s;
-        position: relative;
-        display: flex;
+      slot-view .sv-tool {
+        display: inline-flex;
+        flex-shrink: 0;
         align-items: center;
         gap: 6px;
-      }
-      slot-view .sv-bottom-tab:hover {
+        min-height: 24px;
+        padding: 0 8px;
         color: ${colors.textSecondary};
-      }
-      slot-view .sv-bottom-tab.active {
-        color: ${colors.textPrimary};
-      }
-      slot-view .sv-bottom-tab.active::after {
-        content: '';
-        position: absolute;
-        bottom: 0;
-        left: 0;
-        right: 0;
-        height: 1px;
-        background: ${colors.accent};
-      }
-      slot-view .sv-bottom-tab-badge {
-        background: ${colors.accent};
-        color: #fff;
-        font-size: 9px;
-        font-weight: 600;
-        padding: 0 4px;
-        border-radius: 7px;
-        min-width: 14px;
-        height: 14px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-      }
-      slot-view .sv-bottom-tab-badge.error {
-        background: ${colors.statusFail};
-      }
-      slot-view .sv-bottom-tab-badge.warn {
-        background: ${colors.statusWarn};
-        color: #000;
-      }
-      slot-view .sv-bottom-collapse {
-        margin-left: auto;
-        background: none;
-        border: none;
-        color: ${colors.textMuted};
-        font-size: 12px;
+        background: transparent;
+        border: 0;
+        border-radius: ${radii.sm};
+        font: ${fonts.sizeXs} ${fonts.mono};
         cursor: pointer;
-        padding: 0 ${spacing.lg};
-        height: 28px;
       }
-      slot-view .sv-bottom-collapse:hover {
+      slot-view .sv-tool[aria-pressed='true'] {
+        color: ${colors.accent};
+        background: ${colors.accent}1a;
+      }
+      slot-view .sv-tool:hover {
+        color: ${colors.textPrimary};
+        background: ${colors.bgCardHover};
+      }
+      slot-view .sv-tool:focus-visible,
+      slot-view .sv-run-action:focus-visible,
+      slot-view .sv-new-file-btn:focus-visible {
+        outline: 1px solid ${colors.accent};
+      }
+      slot-view .sv-workbench-toggle {
+        position: sticky;
+        right: 0;
+        margin-left: auto;
+        background: ${colors.bgSurface};
+      }
+      slot-view .sv-tool-count,
+      slot-view .sv-task-count {
+        color: ${colors.textMuted};
+        font-variant-numeric: tabular-nums;
+      }
+      slot-view .sv-gate-card {
+        display: flex;
+        flex-shrink: 0;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 4px 12px;
+        padding: 6px 12px;
+        background: ${colors.statusWarn}12;
+        border-bottom: 1px solid ${colors.statusWarn}44;
+        font: ${fonts.sizeXs} ${fonts.mono};
+      }
+      slot-view .sv-gate-card-title {
+        color: ${colors.statusWarn};
+        font-weight: 600;
+      }
+      slot-view .sv-gate-card-text {
+        flex: 1 1 200px;
         color: ${colors.textSecondary};
       }
-      slot-view .sv-terminal-body {
-        overflow: hidden;
-        display: flex;
-        flex-direction: column;
+      slot-view .sv-tab-fill {
+        flex: 1;
+        min-height: 0;
+      }
+      slot-view .sv-tab-scroll {
+        flex: 1;
+        min-height: 0;
+        overflow: auto;
+      }
+      slot-view .sv-tab-actions {
+        padding: 6px 10px;
+      }
+      slot-view .sv-tab-note {
+        margin: 0;
+        padding: 16px;
+        color: ${colors.textMuted};
+        font: ${fonts.sizeSm} ${fonts.mono};
       }
       slot-view .sv-agent-contexts {
         display: flex;
@@ -200,6 +202,10 @@ export function renderSlotViewPanelStyles(recoveryPhase: RecoveryPhase): string 
         font: inherit;
         cursor: pointer;
       }
+      slot-view .sv-run-action:hover:not(:disabled) {
+        color: ${colors.textPrimary};
+        background: ${colors.bgCardHover};
+      }
       slot-view .sv-run-action:disabled {
         cursor: default;
         opacity: 0.55;
@@ -222,12 +228,6 @@ export function renderSlotViewPanelStyles(recoveryPhase: RecoveryPhase): string 
       }
       slot-view .sv-run-action-error {
         color: ${colors.statusFail};
-      }
-      slot-view .sv-task-panel-col {
-        display: flex;
-        flex-direction: column;
-        border-left: 1px solid ${colors.bgCard};
-        overflow: hidden;
       }
       slot-view .sv-task-panel-header {
         display: flex;
@@ -298,10 +298,6 @@ export function renderSlotViewPanelStyles(recoveryPhase: RecoveryPhase): string 
       }
       slot-view .sv-task-panel-close:hover {
         color: ${colors.textPrimary};
-      }
-      slot-view .sv-task-panel-body {
-        flex: 1;
-        overflow-y: auto;
       }
 
       /* --- Review drawer panel --- */

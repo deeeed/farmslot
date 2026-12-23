@@ -1,10 +1,10 @@
-import { html, type LitElement, nothing, type ReactiveController } from 'lit';
+import { html, type LitElement, type ReactiveController } from 'lit';
 
 import './file-quick-open.js';
 
 import { gateway } from '../../gateway-client.js';
 import { getResourceCache, getResourceWorkspaceKey } from '../../resource-cache.js';
-import { deepActiveElement, isModalShown } from '../../utils/keyboard-focus.js';
+import { isModalShown } from '../../utils/keyboard-focus.js';
 import { panelStateScope } from '../../utils/panel-state-scope.js';
 import { noteRecentFile, readRecentFiles } from '../../utils/recent-files-storage.js';
 
@@ -30,19 +30,17 @@ export interface WorkspaceFilesOptions {
   changed(): readonly string[];
   /** Reads the changed files again, for a screen that does not hold them current. */
   refreshChanged?(): Promise<void>;
-  /** Opens a file in the screen's own viewer. */
-  open(file: OpenedFile): void;
+  /** Shows a file in the pane the operator works in, or with `other` in the other one. */
+  open(file: OpenedFile, other: boolean): void;
   /** Whether the screen can show a file from data other than its last read. */
   holds?(path: string): Promise<boolean>;
   /** Whether the screen shows the list itself, which keeps it current. */
   listShown?(): boolean;
 }
 
-/** Quick Open, mentions and the other pane of one screen, over one file list. */
+/** Quick Open and mentions of one screen, over one file list. */
 export class WorkspaceFiles implements ReactiveController {
   readonly index: WorkspaceFileIndex;
-  /** The file in the other pane. */
-  beside?: OpenedFile;
   private targetKey?: string;
   private stopList?: () => void;
   private listPicker?: FilePicker;
@@ -68,7 +66,6 @@ export class WorkspaceFiles implements ReactiveController {
       // What they show, and may be about to open, belongs to the workspace left behind.
       this.host.renderRoot?.querySelector('file-quick-open')?.close();
       this.host.renderRoot?.querySelector('file-mention-list')?.end();
-      this.beside = undefined;
       this.listPicker = undefined;
       this.index.sync();
     }
@@ -110,26 +107,20 @@ export class WorkspaceFiles implements ReactiveController {
     if (target) noteRecentFile(workspaceFilesOwner(target), path, panelStateScope());
   }
 
-  /** Why a pane cannot show the file now: offline, only files this browser saved can be shown. */
-  async refusal(path: string, beside: boolean): Promise<string | undefined> {
+  /** Why the file cannot be shown now: offline, only files this browser saved can be. */
+  async refusal(path: string): Promise<string | undefined> {
     const target = this.options.target();
     const cache = getResourceCache();
     if (gateway.connectionState === 'connected' || !target) return undefined;
     const saved = await cache?.readStored?.(workspaceFileQuery(target, path), false);
     if (saved?.data !== undefined) return undefined;
-    if (!beside && (await this.options.holds?.(path))) return undefined;
+    if (await this.options.holds?.(path)) return undefined;
     return `Offline, and ${path} is not saved in this browser. Reconnect to open it.`;
   }
 
-  open(file: OpenedFile, beside: boolean): void {
+  open(file: OpenedFile, other: boolean): void {
     this.noteOpened(file.path);
-    if (!beside) {
-      this.options.open(file);
-      return;
-    }
-    void import('./workspace-file-pane.js');
-    this.beside = file;
-    this.host.requestUpdate();
+    this.options.open(file, other);
   }
 
   /** The shortcut was pressed: open Quick Open, unless another dialog covers the screen. */
@@ -137,28 +128,10 @@ export class WorkspaceFiles implements ReactiveController {
     const quickOpen = this.host.renderRoot.querySelector('file-quick-open');
     if (!quickOpen || !this.available) return;
     if (!quickOpen.isOpen && isModalShown()) return;
-    const pane = this.host.renderRoot.querySelector('workspace-file-pane');
-    const active = deepActiveElement();
-    quickOpen.show(
-      Boolean(
-        pane && active && (pane.contains(active) || pane.shadowRoot?.contains(active) === true),
-      ),
-    );
+    quickOpen.show();
   }
 
   renderQuickOpen() {
     return html`<file-quick-open .files=${this}></file-quick-open>`;
-  }
-
-  renderOtherPane() {
-    if (!this.beside) return nothing;
-    return html`<workspace-file-pane
-      .target=${this.options.target()}
-      .file=${this.beside}
-      @pane-close=${() => {
-        this.beside = undefined;
-        this.host.requestUpdate();
-      }}
-    ></workspace-file-pane>`;
   }
 }

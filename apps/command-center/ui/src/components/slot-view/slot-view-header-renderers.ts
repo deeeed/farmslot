@@ -13,6 +13,7 @@ import { AVAILABLE_AFTER_REFRESH } from '../shared/read-notice-delay.js';
 
 import type { SlotView } from './slot-view.js';
 import { EDITORS } from './slot-view-model.js';
+import { slotItem } from './slot-view-tabs.js';
 
 export function renderSlotPrepareBanner(view: SlotView) {
   const state = view._activePrepare;
@@ -46,6 +47,32 @@ function renderUpNext(view: SlotView, slot: SlotStatus | null) {
           >Up Next · ${next.label || next.ticketOrPr} · ${next.status}</a
         >`
       : nothing}
+  `;
+}
+
+/** A device or other stream of the slot; choosing it shows or closes its tab. */
+function renderResourceChip(view: SlotView, r: SlotView['_resources'][number]) {
+  return html`
+    <button
+      class="sv-resource-chip ${view._workbench.isShown(slotItem('device', r.id)) ? 'active' : ''}"
+      @click=${(event: MouseEvent) =>
+        view._workbench.toggleTab(slotItem('device', r.id), event.altKey)}
+      title="${r.definition.label} (${r.status}${r.stream?.state && r.stream.state !== 'unknown'
+        ? `, stream ${r.stream.state}`
+        : ''}${r.stream?.detail ? `: ${r.stream.detail}` : ''})"
+    >
+      <span class="sv-rchip-dot ${r.status}"></span>
+      ${r.definition.label}
+      ${r.stream?.state === 'starting'
+        ? html`<span style="color:${colors.accent}">…</span>`
+        : nothing}
+      ${r.stream?.state === 'error'
+        ? html`<span style="color:${colors.statusWarn}">!</span>`
+        : nothing}
+      ${r.stream?.state === 'ready'
+        ? html`<span style="color:${colors.statusOk}">•</span>`
+        : nothing}
+    </button>
   `;
 }
 
@@ -203,30 +230,7 @@ export function renderSlotViewHeader(
       ${hasResources
         ? html`
             <div class="sv-resource-chips">
-              ${view._resources.map(
-                (r) => html`
-                  <button
-                    class="sv-resource-chip ${view._resourcePanelOpen ? 'active' : ''}"
-                    @click=${() => view._onHeaderResourceClick(r.id)}
-                    title="${r.definition.label} (${r.status}${r.stream?.state &&
-                    r.stream.state !== 'unknown'
-                      ? `, stream ${r.stream.state}`
-                      : ''}${r.stream?.detail ? `: ${r.stream.detail}` : ''})"
-                  >
-                    <span class="sv-rchip-dot ${r.status}"></span>
-                    ${r.definition.label}
-                    ${r.stream?.state === 'starting'
-                      ? html`<span style="color:${colors.accent}">…</span>`
-                      : nothing}
-                    ${r.stream?.state === 'error'
-                      ? html`<span style="color:${colors.statusWarn}">!</span>`
-                      : nothing}
-                    ${r.stream?.state === 'ready'
-                      ? html`<span style="color:${colors.statusOk}">•</span>`
-                      : nothing}
-                  </button>
-                `,
-              )}
+              ${view._resources.map((resource) => renderResourceChip(view, resource))}
             </div>
           `
         : ''}

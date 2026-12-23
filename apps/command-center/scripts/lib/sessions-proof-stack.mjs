@@ -189,7 +189,7 @@ export function driver(page, stateBody) {
   });
   // A real pointer click on the element's first line box, once it has held still for 300 ms: the
   // header above keeps growing while a page loads, and a click on a moving button misses it.
-  const click = async (find) => {
+  const click = async (find, modifiers = 0) => {
     let last;
     let since = 0;
     let covered = '';
@@ -210,7 +210,7 @@ export function driver(page, stateBody) {
       throw new Error(`${error.message}${covered && `, covered by ${covered}`}`);
     });
     for (const event of pointerGestureEvents(point))
-      await page.session.call('Input.dispatchMouseEvent', event);
+      await page.session.call('Input.dispatchMouseEvent', { ...event, modifiers });
   };
   const type = async (find, value) => {
     await click(find);

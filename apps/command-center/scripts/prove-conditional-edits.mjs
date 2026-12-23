@@ -247,17 +247,14 @@ const editorWidth = (target) =>
     `const all=(root,found=[])=>{found.push(...root.querySelectorAll('.monaco-editor'));for(const node of root.querySelectorAll('*'))if(node.shadowRoot)all(node.shadowRoot,found);return found;};return Math.max(0,...all(document).filter((node)=>node.getClientRects().length>0).map((node)=>node.getBoundingClientRect().width))`,
   ]);
 /**
- * A busy slot can open its run drawer and task panel beside the editor, and on a loaded host they
- * can open late. For up to 20 s, every 500 ms, close whichever is visible until the editor has room.
+ * An open recipe drawer narrows the editor, and on a loaded host it can open late. For up to 20 s,
+ * every 500 ms, close it while it is visible until the editor has room.
  */
 async function ensureEditorRoom(target) {
+  const drawerClose = '.sv-review-header button.sv-task-panel-close:not([title])';
   const end = Date.now() + 20000;
   while ((await editorWidth(target)) < 300 && Date.now() < end) {
-    for (const selector of [
-      '.sv-review-header button.sv-task-panel-close:not([title])',
-      '.sv-task-panel-header .sv-task-panel-close',
-    ])
-      if (await visible(target, selector)) await clickElement(target, selector);
+    if (await visible(target, drawerClose)) await clickElement(target, drawerClose);
     await delay(500);
   }
   assert((await editorWidth(target)) >= 300, 'The editor has room to type');
@@ -550,7 +547,7 @@ if (phase('d08')) {
   claims.slotPrDetected = true;
 
   // Review threads: the Comments tab lists the fake PR's thread.
-  await clickElement(A, '.sv-bottom-tab', 'Comments');
+  await clickElement(A, '[data-testid="slot-tool-comments"]');
   const threads = await until(
     (value) => value.slot?.commentsText?.includes(fixture.pr.threadBody),
     'Review threads render',
@@ -586,7 +583,7 @@ if (phase('d08')) {
       A,
       `const all=(root,found=[])=>{found.push(...root.querySelectorAll('.base-btn'));for(const node of root.querySelectorAll('*'))if(node.shadowRoot)all(node.shadowRoot,found);return found;};return all(document).some((node)=>node.getClientRects().length>0)`,
     ]);
-  if (!(await basePicker())) await clickElement(A, 'button[title^="Branch Changes"]');
+  if (!(await basePicker())) await clickElement(A, '[data-testid="slot-tool-branch"]');
   await waitFor(basePicker, 'The base picker is shown');
   await clickElement(A, '.base-btn');
   // The filter takes focus once the dropdown renders, and the branch list can load after it.
@@ -1140,7 +1137,7 @@ if (phase('offline')) {
     { target: A, timeout: 60000 },
   );
   if (!(await visible(A, '.file-row .file-basename', file)))
-    await clickElement(A, 'button[title^="Source Control"]');
+    await clickElement(A, '[data-testid="slot-tool-changes"]');
   await waitFor(
     () => visible(A, '.file-row .file-basename', file),
     'The untracked file is listed',

@@ -1,4 +1,4 @@
-import type { PropertyValues } from 'lit';
+import { type PropertyValues, unsafeCSS } from 'lit';
 import { customElement } from 'lit/decorators.js';
 
 import type {
@@ -27,9 +27,11 @@ import './native-profiles.js';
 import type { QuickAsksChangedDetail } from '../../utils/quick-asks.js';
 import { UiDensityController } from '../../utils/ui-density.js';
 import { unifiedLauncherModeTabStyles } from '../shared/unified-session-launcher-styles.js';
+import { workbenchStyles } from '../workbench/workbench-styles.js';
 
 import { manualSlotCloseStyles } from './native-session-view/native-session-manual-slot-close.js';
 import { NativeSessionMentionsController } from './native-session-view/native-session-mentions-controller.js';
+import { renderSessionPeek } from './native-session-view/native-session-peek-renderers.js';
 import {
   dispatchCompactPrompt,
   isResponseDisabled,
@@ -42,7 +44,10 @@ import {
   reconcileQueuedCardReceipts,
   recordCardReceipt,
 } from './native-session-view/native-session-view-card-attachment-effects.js';
-import { resolveCachedSessionAnalytics } from './native-session-view/native-session-view-chrome-renderers.js';
+import {
+  renderSessionTab,
+  resolveCachedSessionAnalytics,
+} from './native-session-view/native-session-view-chrome-renderers.js';
 import {
   canSubmitPrompt,
   deliverLocalCommand,
@@ -129,13 +134,12 @@ import { handleSubagentSwitchKey } from './native-session-view/native-session-vi
 import { renderNativeSessionView } from './native-session-view/native-session-view-timeline-renderers.js';
 import type { LocalCommand } from './native-session-view/native-session-view-types.js';
 import {
-  restoreWorkspaceOpen,
+  createSessionWorkbench,
   syncWorkspaceWithUrl,
-  visitWorkspaceForDrop,
 } from './native-session-view/native-workspace-open.js';
 import { timelineFrameStyles } from './session-outline/outline-styles.js';
 import { type ChatOpenDropDetail, handleOpenDrop, restoreDropDrawer } from './chat-drop-link.js';
-import type { ChatOpenFileDetail } from './chat-message.js';
+import type { ChatOpenFileDetail } from './chat-open-events.js';
 import {
   type ChatOpenSessionDetail,
   closeSessionPeek,
@@ -157,7 +161,6 @@ import { nativeSessionLivenessStyles } from './native-session-liveness-ui.js';
 import { nativeSessionOriginStyles } from './native-session-origin-ui.js';
 import { nativeSessionPeekStyles } from './native-session-peek-styles.js';
 import { nativeSessionRenameStyles } from './native-session-rename-ui.js';
-import { nativeSessionSplitStyles } from './native-session-split-styles.js';
 import { nativeSessionStyles } from './native-session-styles.js';
 import { NATIVE_SKILLS_APPLY_EVENT } from './native-skills-picker-model.js';
 import type { NativeSlashCommandSpec } from './native-slash-commands.js';
@@ -175,7 +178,7 @@ export class NativeSessionView extends NativeSessionViewState {
     timelineFrameStyles,
     nativeArtifactsDrawerStyles,
     nativeSessionCompactStyles,
-    nativeSessionSplitStyles,
+    unsafeCSS(workbenchStyles),
     nativeSessionPeekStyles,
     nativeSessionCwdChipStyles,
     nativeSessionLivenessStyles,
@@ -189,6 +192,10 @@ export class NativeSessionView extends NativeSessionViewState {
     nativeWorkInspectorHostStyles,
   ];
 
+  readonly workbench = createSessionWorkbench(this, {
+    render: (tab) => renderSessionTab(this, tab),
+    cover: () => renderSessionPeek(this),
+  });
   /** Re-render when Interface & Toolbar choices hide or reveal header controls. */
   readonly uiDensity = new UiDensityController(this);
   /** Sessions inline code in this view's messages may link to. */
@@ -203,11 +210,8 @@ export class NativeSessionView extends NativeSessionViewState {
   };
   private readonly openDrop = (event: CustomEvent<ChatOpenDropDetail>) => {
     if (!isOwnSessionEvent(this, event)) return;
-    const wasOpen = this.workspace;
     handleOpenDrop(this, event);
-    if (!event.defaultPrevented) return;
-    if (!wasOpen) visitWorkspaceForDrop(this);
-    closeSessionPeek(this);
+    if (event.defaultPrevented) closeSessionPeek(this);
   };
   private readonly openSession = (event: CustomEvent<ChatOpenSessionDetail>) => {
     handleOpenSession(this, event);
@@ -256,7 +260,6 @@ export class NativeSessionView extends NativeSessionViewState {
     return !isTypedDraftOnlyUpdate(this, changed);
   }
   protected override willUpdate(changed: PropertyValues) {
-    restoreWorkspaceOpen(this);
     leaveSessionPeekOnChange(this, changed);
     if (changed.has('selectedId') || changed.has('selectedNodeId')) resetComposerExtras(this);
     handleWillUpdate(this);

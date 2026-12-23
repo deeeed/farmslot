@@ -305,7 +305,7 @@ test('run detail ?tab=diff opens the diff artifact view outside publication gate
   // An active run with a bound slot and no mirrored diff artifact redirects to the run-bound slot diff view.
   assert.equal(
     liveRunDiffRedirectHash({ id: 'run-1', status: 'monitoring', slotId: 'slot-1' }, hash, false),
-    '#slot/slot-1?tab=diff&runId=run-1',
+    '#slot/slot-1?runId=run-1&tab=diff',
   );
   // Once a mirrored diff artifact exists, or for terminal runs, stay in run detail without slot fallback.
   assert.equal(
@@ -384,8 +384,8 @@ test('navigateHash replace-route updates location via replaceState and notifies 
     }
   });
 
-  navigateHash('#slot/slot-1?tab=diff&runId=run-1', 'replace-route');
-  assert.deepEqual(replaced, ['#slot/slot-1?tab=diff&runId=run-1']);
+  navigateHash('#slot/slot-1?runId=run-1&tab=diff', 'replace-route');
+  assert.deepEqual(replaced, ['#slot/slot-1?runId=run-1&tab=diff']);
   assert.deepEqual(events, ['hashchange']);
 });
 

@@ -11,6 +11,8 @@ import {
 } from '@farmslot/local-store/drafts';
 import type { SlotStatus } from '@farmslot/protocol';
 
+import { slotFileTab } from './slot-view-tabs.js';
+
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
 
 type Write = { method: string; params: Record<string, unknown> };
@@ -35,6 +37,7 @@ mock.module('../../resource-cache.js', {
   namedExports: {
     getEditorDraftScopeId: () => scopeId,
     getResourceNativeOwnerId: () => undefined,
+    getResourceWorkspaceKey: () => undefined,
     getResourceCache: () => ({
       retry: () => retryRead(),
       read: () => ({ status: 'error', error: { code: 'AUTH_FORBIDDEN', message: 'refused' } }),
@@ -54,6 +57,7 @@ mock.module('../../state.js', {
   },
 });
 
+const { withSlotWorkbench } = await import('../../testing/slot-workbench.js');
 const effects = await import('./slot-view-edit-effects.js');
 const commands = await import('./slot-view-file-command-effects.js');
 const { retireDraftScope } = await import('../../draft-scopes.js');
@@ -76,11 +80,10 @@ function slot(fields: Partial<SlotStatus> = {}): SlotStatus {
 }
 
 function makeView(store: DraftStore, fields: Record<string, unknown> = {}): View {
-  return {
+  const view = {
     slotId: 'slot-a',
     _slot: slot(),
     _isLive: true,
-    _activeFile: 'src/value.ts',
     _linkedRun: null,
     _conditionalWritesRefused: new Set(),
     _nodesQuery: { state: { data: { nodes: [] } } },
@@ -100,6 +103,7 @@ function makeView(store: DraftStore, fields: Record<string, unknown> = {}): View
     _saveFeedback: '',
     ...fields,
   } as unknown as View;
+  return withSlotWorkbench(view, [{ path: 'src/value.ts', type: 'file', pinned: true }]);
 }
 
 function reset(t: import('node:test').TestContext) {
@@ -611,7 +615,7 @@ test("a draft typed while another file's save is pending autosaves once that sav
     await effects.editSlotViewFile(view, 'src/value.ts', 'export const value = 100;\n');
     const saving = effects.saveSlotViewDraft(view, 'src/value.ts');
     await flush();
-    view._activeFile = 'src/other.ts';
+    view._workbench.open(slotFileTab('src/other.ts'));
     await effects.editSlotViewFile(view, 'src/other.ts', 'export const other = 101;\n');
     t.mock.timers.tick(effects.SLOT_VIEW_AUTOSAVE_PAUSE_MS);
     await flush();
@@ -858,11 +862,12 @@ test('Save pressed on slot A never saves the draft slot B shows by the time A is
   const slotB = slot({ slot: 'slot-b', currentRunId: 'run-b' });
   fleetSlots = [slot(), slotB];
   const view = makeView(store, {
-    _openFiles: [{ path: 'src/value.ts', type: 'file', pinned: true }],
     _isRecoveryBlocked: false,
     _pinFile: () => {},
     _diagnostics: [],
-    querySelector: () => ({ _editor: { getValue: () => 'export const value = 170;\n' } }),
+    querySelectorAll: () => [
+      { filePath: 'src/value.ts', _editor: { getValue: () => 'export const value = 170;\n' } },
+    ],
   });
   hold();
   const saving = commands.saveSlotViewFile(view);

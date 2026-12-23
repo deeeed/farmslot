@@ -30,24 +30,24 @@ env.PANEL_PROOF_MACHINE = hostname();
 
 const STATE = `const view=all.find(e=>e.tagName==='SLOT-VIEW');
   const has=s=>{const e=view?.querySelector(s);return Boolean(e&&shown(e));};
+  const tab=k=>ids('workbench-tab').some(e=>e.dataset.kind===k&&e.getAttribute('aria-selected')==='true'&&shown(e));
   return {slot:view?.slotId??'',lifecycle:view?._slot?.lifecycle??'',run:view?._linkedRun?.id??'',
     urlReady:Boolean(view?._fileUrlReady),
-    editor:has('.sv-task-panel-col')||Boolean(all.find(e=>e.title==='Open task progress'&&shown(e))),
-    panels:[has('.sv-stream-col')&&'streams',has('.sv-task-panel-col')&&'task',has('.sv-run-bar')&&text(view.querySelector('.sv-run-bar')).endsWith('\\u25BE')&&'run',
-      has('.sv-review-col')&&'review'].filter(Boolean).join(),
+    chatShown:has('[data-testid="slot-session"]'),
+    panels:[tab('device')&&'device',tab('task')&&'task',has('.sv-run-bar')&&text(view.querySelector('.sv-run-bar')).endsWith('\\u25BE')&&'run',
+      tab('gate')&&'gate',has('.sv-review-col')&&'recipe'].filter(Boolean).join(),
     badge:text(view?.querySelector('[data-testid="slot-gate-badge"]')),
     gateShown:all.some(e=>e.tagName==='READY-WORKSPACE'&&shown(e)),
     chat:ids('native-message').length===1,workspace:all.some(e=>e.tagName==='NATIVE-WORKSPACE'&&shown(e)),
     chatId:all.find(e=>e.tagName==='NATIVE-SESSION-VIEW'&&!e.compact)?.session?.id??''};`;
 
-const byTitle = (title) => `all.find(e=>e.title===${JSON.stringify(title)}&&shown(e))`;
-const OPEN_TASK = byTitle('Open task progress');
-const CLOSE_TASK = "document.querySelector('.sv-task-panel-col .sv-task-panel-close')";
+const TASK = "id('slot-tool-task')";
 const RUN_BAR = "document.querySelector('.sv-run-bar')";
-const OPEN_GATE = byTitle('Open ready workspace');
-const CLOSE_GATE =
+const OPEN_GATE = "id('slot-gate-open')";
+const CLOSE_WORKBENCH = "id('workbench-close')";
+const CLOSE_RECIPE =
   "[...document.querySelectorAll('.sv-review-header .sv-task-panel-close')].find(e=>e.textContent.trim()==='\\u00d7')";
-const MAXIMIZE_GATE = "document.querySelector('.sv-review-header [title=Maximize]')";
+const MAXIMIZE_RECIPE = "document.querySelector('.sv-review-header [title=Maximize]')";
 const WORKSPACE = "id('native-workspace-toggle')";
 
 /** The slot has its run, and its panels have not moved for 700 ms. */
@@ -72,7 +72,7 @@ async function proveSlots({ page, drive, runs }, chat) {
   await open({ page }, '#slot/panel-busy');
   const first = await busy();
   assert.deepEqual([first.lifecycle, first.panels], ['busy', ''], 'a busy slot opens nothing');
-  await click(OPEN_TASK);
+  await click(TASK);
   await reach((s) => s.panels === 'task', 'Task opens');
   await click(RUN_BAR);
   await reach((s) => s.panels === 'task,run', 'run steps open');
@@ -80,7 +80,7 @@ async function proveSlots({ page, drive, runs }, chat) {
   assert.equal((await busy()).panels, 'task,run', 'open panels survive a reload');
   await shot('1-open-after-reload');
 
-  await click(CLOSE_TASK);
+  await click(TASK);
   await reach((s) => s.panels === 'run', 'Task closes');
   await goTo('#runs');
   await reach((s) => !s.slot, 'Runs');
@@ -100,22 +100,22 @@ async function proveSlots({ page, drive, runs }, chat) {
   await open({ page }, `#slot/panel-gate?runId=${runs.gate}`);
   assert.equal((await gate()).panels, '', 'a run link opens nothing');
   await click(OPEN_GATE);
-  await reach((s) => s.panels === 'review' && s.gateShown && !s.badge, 'the gate opens');
+  await reach((s) => s.panels === 'gate' && s.gateShown, 'the gate opens');
   await reload({ page });
-  assert.equal((await gate()).panels, 'review', 'an opened gate survives a reload');
+  assert.equal((await gate()).panels, 'gate', 'an opened gate survives a reload');
   await shot('4-gate-open');
-  await click(CLOSE_GATE);
+  await click(CLOSE_WORKBENCH);
   await reach((s) => s.panels === '', 'the gate closes');
   await reload({ page });
   assert.equal((await gate()).panels, '', 'a closed gate survives a reload');
 
   await open({ page }, '#slot/panel-gate?reviewDrawer=recipe');
-  assert.equal((await gate()).panels, 'review', 'a drawer link opens the drawer');
+  assert.equal((await gate()).panels, 'recipe', 'a recipe link opens the drawer');
   await goTo('#slot/panel-gate');
   assert.equal((await gate()).panels, '', 'and saves nothing');
   await open({ page }, '#slot/panel-gate?reviewDrawer=recipe');
   await gate();
-  await click(CLOSE_GATE);
+  await click(CLOSE_RECIPE);
   const closed = await reach((s) => s.panels === '' && !s.hash.includes('reviewDrawer'), 'closes');
   assert.ok(!closed.hash.includes('recipe'), closed.hash);
   await reload({ page });
@@ -124,26 +124,30 @@ async function proveSlots({ page, drive, runs }, chat) {
   assert.equal((await busy()).panels, 'run', 'the other slot kept its own panels');
 
   await goTo('#slot/panel-gate?reviewDrawer=primary');
-  assert.equal((await gate()).panels, 'review', 'a link to the gate itself opens it too');
-  await click(MAXIMIZE_GATE);
-  await reach((s) => !s.editor, 'the maximized gate covers the editor');
+  assert.equal((await gate()).panels, 'gate', 'an old link to the gate opens its tab');
+  await goTo('#slot/panel-gate?reviewDrawer=recipe');
+  assert.equal((await gate()).panels, 'recipe', 'the tab was a visit');
+  await click(MAXIMIZE_RECIPE);
+  await reach((s) => !s.chatShown, 'the maximized drawer covers the chat');
   await goTo('#slot/panel-busy?reviewDrawer=recipe');
   const both = await busy();
   assert.deepEqual(
-    [both.panels, both.editor],
-    ['run,review', true],
+    [both.panels, both.chatShown],
+    ['run,recipe', true],
     'only that drawer was maximized',
   );
   await page.evaluate('history.back()');
-  assert.equal((await gate()).editor, true, 'Back shows the gate beside the editor');
-  await click(MAXIMIZE_GATE);
-  await reach((s) => !s.editor, 'the maximized gate covers the editor');
+  assert.equal((await gate()).chatShown, true, 'Back shows the drawer beside the chat');
+  await click(MAXIMIZE_RECIPE);
+  await reach((s) => !s.chatShown, 'the maximized drawer covers the chat');
   await page.evaluate('history.back()');
+  await gate();
+  await goTo('#slot/panel-busy');
   const back = await busy();
-  assert.deepEqual([back.panels, back.editor], ['run', true], 'the next slot has its editor');
+  assert.deepEqual([back.panels, back.chatShown], ['run', true], 'the next slot has its chat');
 
   await open({ page }, '#slot/panel-busy?resource=metro');
-  assert.equal((await busy()).panels, 'streams,run', 'a resource link opens the streams');
+  assert.equal((await busy()).panels, 'device,run', 'a resource link opens the device');
   await goTo('#slot/panel-busy');
   assert.equal((await busy()).panels, 'run', 'and saves nothing');
   log('gate slot');
@@ -208,9 +212,10 @@ async function breakSaving({ page, drive, runs }) {
   await settled(drive, 'panel-busy', runs.busy);
   await page.evaluate(`(()=>{const set=Storage.prototype.setItem;
     Storage.prototype.setItem=function(k,v){if(!k.startsWith('farmslot:workbench:'))set.call(this,k,v);};})()`);
-  await drive.click(OPEN_TASK);
+  await drive.click(TASK);
   await drive.reach((s) => s.panels === 'task,run', 'Task opens');
-  await reload({ page });
+  // The address of an open tab names it, so only the plain address shows what was saved.
+  await open({ page }, '#slot/panel-busy');
   assert.equal((await settled(drive, 'panel-busy', runs.busy)).panels, 'run', 'nothing was saved');
   log('broken saving is noticed');
 }

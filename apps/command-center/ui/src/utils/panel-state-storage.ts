@@ -1,16 +1,25 @@
 import { safeLsGet, safeLsKeys, safeLsRemove, safeLsSet } from './storage.js';
 
-/** Open panels are remembered for this many slots, and separately for this many sessions. */
+/** Open panels are remembered for this many slots, and separately for as many sessions and runs. */
 export const MAX_SAVED_PANEL_ENTRIES = 50;
 
-/** The slot or session whose panels are saved. */
+/** The slot, session or run whose panels are saved. */
 export type PanelOwner =
   | { kind: 'slot'; slotId: string }
-  | { kind: 'native'; executionNodeId: string; sessionId: string };
+  | { kind: 'native'; executionNodeId: string; sessionId: string }
+  | { kind: 'run'; runId: string };
 
-interface SavedPanels {
-  savedAt: number;
+/** What one screen shows for an owner. An absent part was never chosen. */
+interface PanelChoices {
   open: Record<string, boolean>;
+  /** The tabs of the workbench, checked by its own reader. */
+  workbench?: unknown;
+  /** The agent context a slot shows; empty for its first one. */
+  contextId?: string;
+}
+
+interface SavedPanels extends PanelChoices {
+  savedAt: number;
 }
 
 function ownerPrefix(owner: PanelOwner, scope: string): string {
@@ -18,7 +27,8 @@ function ownerPrefix(owner: PanelOwner, scope: string): string {
 }
 
 export function panelOwnerId(owner: PanelOwner): string {
-  return owner.kind === 'slot' ? owner.slotId : `${owner.executionNodeId}:${owner.sessionId}`;
+  if (owner.kind === 'slot') return owner.slotId;
+  return owner.kind === 'run' ? owner.runId : `${owner.executionNodeId}:${owner.sessionId}`;
 }
 
 export function panelStateKey(owner: PanelOwner, scope: string): string {
@@ -26,19 +36,32 @@ export function panelStateKey(owner: PanelOwner, scope: string): string {
 }
 
 /** Choices made before anyone was known to own them, kept for the first owner to appear. */
-const unowned = new Map<string, { owner: PanelOwner; open: Record<string, boolean> }>();
+const unowned = new Map<string, { owner: PanelOwner; choices: PanelChoices }>();
 
 /** Choices this browser refused to store, by key, so they last until the page reloads. */
-const unstored = new Map<string, Record<string, boolean>>();
+const unstored = new Map<string, PanelChoices>();
 
-function savedPanels(key: string): Record<string, boolean> {
-  return { ...readEntry(key)?.open, ...unstored.get(key) };
+function merged(
+  base: PanelChoices | undefined,
+  changes: Partial<PanelChoices> | undefined,
+): PanelChoices {
+  const workbench = changes?.workbench ?? base?.workbench;
+  const contextId = changes?.contextId ?? base?.contextId;
+  return {
+    open: { ...base?.open, ...changes?.open },
+    ...(workbench === undefined ? {} : { workbench }),
+    ...(contextId === undefined ? {} : { contextId }),
+  };
+}
+
+function savedPanels(key: string): PanelChoices {
+  return merged(readEntry(key), unstored.get(key));
 }
 
 function adoptUnowned(scope: string): void {
   const waiting = [...unowned.values()];
   unowned.clear();
-  for (const { owner, open } of waiting) writeEntry(owner, open, scope);
+  for (const { owner, choices } of waiting) writeEntry(owner, choices, scope);
 }
 
 function readEntry(key: string): SavedPanels | undefined {
@@ -63,7 +86,31 @@ function readEntry(key: string): SavedPanels | undefined {
         (entry): entry is [string, boolean] => typeof entry[1] === 'boolean',
       ),
     ),
+    ...('workbench' in value ? { workbench: value.workbench } : {}),
+    ...('contextId' in value && typeof value.contextId === 'string'
+      ? { contextId: value.contextId }
+      : {}),
   };
+}
+
+function readChoices(owner: PanelOwner, scope: string | undefined): PanelChoices {
+  if (!scope) return merged(unowned.get(`${owner.kind}:${panelOwnerId(owner)}`)?.choices, {});
+  adoptUnowned(scope);
+  return savedPanels(panelStateKey(owner, scope));
+}
+
+function saveChoices(
+  owner: PanelOwner,
+  changes: Partial<PanelChoices>,
+  scope: string | undefined,
+): void {
+  if (!scope) {
+    const id = `${owner.kind}:${panelOwnerId(owner)}`;
+    unowned.set(id, { owner, choices: merged(unowned.get(id)?.choices, changes) });
+    return;
+  }
+  adoptUnowned(scope);
+  writeEntry(owner, changes, scope);
 }
 
 /** The panels the operator left open or closed. A panel never changed is absent. */
@@ -71,9 +118,7 @@ export function readPanelState(
   owner: PanelOwner,
   scope: string | undefined,
 ): Record<string, boolean> {
-  if (!scope) return unowned.get(`${owner.kind}:${panelOwnerId(owner)}`)?.open ?? {};
-  adoptUnowned(scope);
-  return savedPanels(panelStateKey(owner, scope));
+  return readChoices(owner, scope).open;
 }
 
 /** Saves one operator choice and leaves the owner's other panels as they were. */
@@ -83,22 +128,42 @@ export function savePanelState(
   open: boolean,
   scope: string | undefined,
 ): void {
-  if (!scope) {
-    const id = `${owner.kind}:${panelOwnerId(owner)}`;
-    unowned.set(id, { owner, open: { ...unowned.get(id)?.open, [panel]: open } });
-    return;
-  }
-  adoptUnowned(scope);
-  writeEntry(owner, { [panel]: open }, scope);
+  saveChoices(owner, { open: { [panel]: open } }, scope);
 }
 
-function writeEntry(owner: PanelOwner, changes: Record<string, boolean>, scope: string): void {
+/** The workbench the operator left for this owner, as stored. */
+export function readSavedWorkbench(owner: PanelOwner, scope: string | undefined): unknown {
+  return readChoices(owner, scope).workbench;
+}
+
+export function saveWorkbench(
+  owner: PanelOwner,
+  workbench: object,
+  scope: string | undefined,
+): void {
+  saveChoices(owner, { workbench }, scope);
+}
+
+/** The agent context the operator chose for a slot, or empty. */
+export function readSavedContext(owner: PanelOwner, scope: string | undefined): string {
+  return readChoices(owner, scope).contextId ?? '';
+}
+
+export function saveSavedContext(
+  owner: PanelOwner,
+  contextId: string,
+  scope: string | undefined,
+): void {
+  saveChoices(owner, { contextId }, scope);
+}
+
+function writeEntry(owner: PanelOwner, changes: Partial<PanelChoices>, scope: string): void {
   const key = panelStateKey(owner, scope);
   const isNew = !readEntry(key);
-  const entry: SavedPanels = { savedAt: Date.now(), open: { ...savedPanels(key), ...changes } };
+  const entry: SavedPanels = { savedAt: Date.now(), ...merged(savedPanels(key), changes) };
   if (!safeLsSet(key, JSON.stringify(entry))) {
     // Only the refused changes: another tab may still save the other panels.
-    unstored.set(key, { ...unstored.get(key), ...changes });
+    unstored.set(key, merged(unstored.get(key), changes));
     return;
   }
   unstored.delete(key);

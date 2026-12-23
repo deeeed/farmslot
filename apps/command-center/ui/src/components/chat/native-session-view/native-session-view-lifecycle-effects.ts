@@ -27,7 +27,7 @@ import {
 import { hashParams, parseHashRoute } from '../../../utils/url-state.js';
 import { heldDataIsSaved, isSupersededRead } from '../../shared/resource-query-controller.js';
 import type { ChatOpenDropDetail } from '../chat-drop-link.js';
-import type { ChatOpenFileDetail } from '../chat-message.js';
+import type { ChatOpenFileDetail } from '../chat-open-events.js';
 import type { ChatOpenSessionDetail } from '../chat-session-link.js';
 import { bindDraftAttachments, unbindDraftAttachments } from '../native-draft-attachments-store.js';
 import { nativeWorkerViewKey, type NativeWorkerViewTarget } from '../native-worker-target.js';

@@ -6,7 +6,7 @@ import {
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 
-import { safeLsGet, safeLsSet } from './storage.js';
+import { safeLsGet, safeLsRemove, safeLsSet } from './storage.js';
 
 export const PREFERRED_EDITOR_IDS = ['cursor', 'vscode'] as const;
 export type PreferredEditorId = (typeof PREFERRED_EDITOR_IDS)[number];
@@ -249,26 +249,15 @@ export function writeTerminalClipboardAllowed(allowed: boolean, scopeKey?: strin
   return safeLsSet(scopedStorageKey(TERMINAL_CLIPBOARD_PREF_KEY, scopeKey), String(allowed));
 }
 
-// Native session Chat / Workspace split: the Chat pane's share of the row (Workspace gets the rest).
+// Native session Chat / Workspace split, before each route kept its own workbench sizes.
 export const CHAT_WORKSPACE_SPLIT_KEY = 'farmslot:chat-workspace-split';
-export const DEFAULT_CHAT_WORKSPACE_SPLIT = 0.5;
-export const MIN_CHAT_WORKSPACE_SPLIT = 0.25;
-export const MAX_CHAT_WORKSPACE_SPLIT = 0.75;
 
-export function clampChatWorkspaceSplitRatio(ratio: number): number {
-  if (!Number.isFinite(ratio) || ratio <= 0) return DEFAULT_CHAT_WORKSPACE_SPLIT;
-  const clamped = Math.max(MIN_CHAT_WORKSPACE_SPLIT, Math.min(MAX_CHAT_WORKSPACE_SPLIT, ratio));
-  return Math.round(clamped * 1000) / 1000;
-}
-
-export function readChatWorkspaceSplitRatio(scopeKey?: string): number {
-  const raw = safeLsGet(scopedStorageKey(CHAT_WORKSPACE_SPLIT_KEY, scopeKey));
-  return clampChatWorkspaceSplitRatio(raw === null ? Number.NaN : Number(raw));
-}
-
-export function writeChatWorkspaceSplitRatio(ratio: number, scopeKey?: string): boolean {
-  return safeLsSet(
-    scopedStorageKey(CHAT_WORKSPACE_SPLIT_KEY, scopeKey),
-    String(clampChatWorkspaceSplitRatio(ratio)),
-  );
+/** Reads the Chat pane's saved share of the row once, and removes it. */
+export function takeChatWorkspaceSplit(scopeKey: string): number | undefined {
+  const key = scopedStorageKey(CHAT_WORKSPACE_SPLIT_KEY, scopeKey);
+  const raw = safeLsGet(key);
+  if (raw === null) return undefined;
+  safeLsRemove(key);
+  const share = Number(raw);
+  return Number.isFinite(share) && share > 0 ? share : undefined;
 }

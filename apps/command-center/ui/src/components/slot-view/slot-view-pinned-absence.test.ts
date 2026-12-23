@@ -28,7 +28,6 @@ function fixture(reads: WorkspaceReads): Parameters<typeof autoPinSlotViewTaskFo
     _pinnedFolder: '',
     _wsError: '',
     _workspaceReads: reads,
-    _saveLayout() {},
     _loadPinnedEntries: async () => {},
   };
 }
@@ -101,9 +100,7 @@ test('an expected read absence during task-folder probing stays neutral and pins
     },
   );
   const drop = t.mock.method(view._workspaceReads, 'drop');
-  let saved = 0;
   let loaded = 0;
-  view._saveLayout = () => saved++;
   view._loadPinnedEntries = async () => {
     loaded++;
   };
@@ -115,7 +112,6 @@ test('an expected read absence during task-folder probing stays neutral and pins
   const [firstPath, applyFirst] = [...applyByPath.entries()][0];
   applyFirst({ entries: [{ name: 'TASK.md', path: `${firstPath}/TASK.md`, type: 'file' }] });
   assert.equal(view._pinnedFolder, firstPath);
-  assert.equal(saved, 1);
   assert.equal(loaded, 1);
   assert.equal(
     drop.mock.callCount(),

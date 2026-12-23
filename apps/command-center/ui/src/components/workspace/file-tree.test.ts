@@ -129,13 +129,15 @@ test('gitignored folders and files remain expandable and selectable', () => {
   };
 
   const rendered = tree.render();
-  const clickHandlers = litBindings(rendered, '@click=') as Array<() => void>;
+  const clickHandlers = litBindings(rendered, '@click=') as Array<
+    (event: { altKey: boolean }) => void
+  >;
   assert.equal(clickHandlers.length, 2);
-  clickHandlers[0]!();
-  clickHandlers[1]!();
+  clickHandlers[0]!({ altKey: false });
+  clickHandlers[1]!({ altKey: true });
 
   assert.deepEqual(events, [
     { type: 'dir-expand', detail: { path: '.task' } },
-    { type: 'file-select', detail: { path: 'debug.log' } },
+    { type: 'file-select', detail: { path: 'debug.log', otherPane: true } },
   ]);
 });

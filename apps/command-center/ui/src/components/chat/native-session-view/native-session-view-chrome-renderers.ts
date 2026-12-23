@@ -1,4 +1,4 @@
-import { html, nothing } from 'lit';
+import { html, nothing, type TemplateResult } from 'lit';
 
 import {
   copilotDisplayName,
@@ -24,6 +24,7 @@ import { getState } from '../../../state.js';
 import { resolveNativeEditorHost } from '../../../utils/editor-links.js';
 import { readChatToolbarControls } from '../../../utils/ui-density.js';
 import { isSupersededRead } from '../../shared/resource-query-controller.js';
+import type { WorkbenchTab } from '../../workbench/workbench-model.js';
 import { renderNativeRunProgressStrip } from '../native-run-progress-model.js';
 import {
   isCopilotNativeSession,
@@ -36,8 +37,6 @@ import { nativeWorkerViewPin } from '../native-worker-target.js';
 import { workspaceRefreshToken } from '../native-workspace/workspace-cache.js';
 
 import { renderSessionDetails } from './native-session-details.js';
-import { renderSessionPeek } from './native-session-peek-renderers.js';
-import { renderChatWorkspaceDivider, workspaceExpandListener } from './native-session-split.js';
 import {
   cancelSessionRename,
   copySessionCwd,
@@ -54,7 +53,7 @@ import { resolvedCopilotTarget } from './native-session-view-model.js';
 import { loadOmittedOutput } from './native-session-view-paging.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
 import { selectSubagentView } from './native-session-view-subagent-effects.js';
-import { sessionFiles } from './native-workspace-files.js';
+import { sessionFilesTarget } from './native-workspace-files.js';
 import { endWorkspaceDropVisit, setWorkspaceOpen } from './native-workspace-open.js';
 
 export const HISTORY_NOTICE_STYLE = html`<style>
@@ -66,64 +65,53 @@ export const HISTORY_NOTICE_STYLE = html`<style>
   }
 </style>`;
 
-export function renderWorkspacePane(host: NativeSessionViewState, session: NativeSessionInfo) {
-  return html`${renderSessionWorkspace(host, session)}${sessionFiles(host).renderOtherPane()}`;
+/** Workspace in place of a compact view's conversation. */
+function renderCompactWorkspace(host: NativeSessionViewState, session: NativeSessionInfo) {
+  if (!host.workspace) return nothing;
+  return html`<div class="compact-workspace-pane">
+    <div class="compact-workspace-bar">
+      <span>Files / Changes</span>
+      <button
+        type="button"
+        data-testid="native-compact-workspace-close"
+        @click=${() => setWorkspaceOpen(host, false)}
+      >
+        Close workspace
+      </button>
+    </div>
+    ${renderWorkspace(host, session)}
+  </div>`;
 }
 
-function renderSessionWorkspace(host: NativeSessionViewState, session: NativeSessionInfo) {
-  const workspace = host.workspace && host.workspaceAllowed;
-  if (!workspace && !(host.peekSession && !host.compact)) return nothing;
-  const sessionHost = resolveNativeEditorHost(session.executionNodeId, getState().fleet?.slots);
-  const refreshToken = workspaceRefreshToken(host.transcript.events);
-  if (host.compact) {
-    return html`<div class="compact-workspace-pane">
-      <div class="compact-workspace-bar">
-        <span>Files / Changes</span>
-        <button
-          type="button"
-          data-testid="native-compact-workspace-close"
-          @click=${() => {
-            setWorkspaceOpen(host, false);
-          }}
-        >
-          Close workspace
-        </button>
-      </div>
-      <native-workspace
-        disableUrlSync
-        .sessionId=${session.id}
-        .executionNodeId=${session.executionNodeId}
-        .sessionCwd=${session.cwd}
-        .sessionHost=${sessionHost}
-        .refreshToken=${refreshToken}
-        .api=${host.api}
-        .worker=${host.worker ? nativeWorkerViewPin(host.worker) : undefined}
-      ></native-workspace>
-    </div>`;
+/** What one workbench tab of a session shows. */
+export function renderSessionTab(host: NativeSessionViewState, tab: WorkbenchTab) {
+  const { session } = host;
+  if (!session) return nothing;
+  if (tab.kind === 'file') {
+    void import('../../workspace-files/workspace-file-pane.js');
+    return html`<workspace-file-pane
+      .target=${sessionFilesTarget(host)}
+      .file=${{ path: tab.ref, line: host.fileLines.get(tab.ref) ?? 0, column: 0 }}
+    ></workspace-file-pane>`;
   }
-  // A peeked session covers Workspace, which stays mounted to keep its open files and drops.
-  return html`${renderChatWorkspaceDivider(host)}${workspace
-    ? renderDesktopWorkspace(host, session, sessionHost, refreshToken)
-    : nothing}${renderSessionPeek(host)}`;
+  return renderWorkspace(host, session);
 }
 
-function renderDesktopWorkspace(
-  host: NativeSessionViewState,
-  session: NativeSessionInfo,
-  sessionHost: ReturnType<typeof resolveNativeEditorHost>,
-  refreshToken: ReturnType<typeof workspaceRefreshToken>,
-) {
+function renderWorkspace(host: NativeSessionViewState, session: NativeSessionInfo) {
   return html`<native-workspace
-    ?hidden=${Boolean(host.peekSession)}
-    expandable
+    ?disableUrlSync=${host.compact}
+    ?expandable=${!host.compact}
     .expanded=${host.workspaceExpanded}
-    @workspace-expand-toggle=${workspaceExpandListener(host)}
+    @workspace-expand-toggle=${(event: CustomEvent<{ expanded: boolean }>) => {
+      event.stopPropagation();
+      host.workspaceExpanded = event.detail.expanded;
+    }}
     @workspace-close=${() => endWorkspaceDropVisit(host)}
     .sessionId=${session.id}
     .executionNodeId=${session.executionNodeId}
     .sessionCwd=${session.cwd}
-    .sessionHost=${sessionHost}
-    .refreshToken=${refreshToken}
+    .sessionHost=${resolveNativeEditorHost(session.executionNodeId, getState().fleet?.slots)}
+    .refreshToken=${workspaceRefreshToken(host.transcript.events)}
     .api=${host.api}
     .worker=${host.worker ? nativeWorkerViewPin(host.worker) : undefined}
   ></native-workspace>`;
@@ -399,4 +387,16 @@ export function buildHeaderContext(
         : undefined,
     ...buildHeaderNodeContext(host, session),
   };
+}
+
+/** A compact view shows Workspace in place of the conversation, any other one beside it. */
+export function renderSessionLayout(
+  host: NativeSessionViewState,
+  session: NativeSessionInfo,
+  conversation: TemplateResult,
+) {
+  if (!host.compact) return host.workbench.render(conversation);
+  return html`<div class="layout ${host.workspace ? 'workspace-visible' : ''}">
+    ${conversation}${renderCompactWorkspace(host, session)}
+  </div>`;
 }

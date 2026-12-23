@@ -33,6 +33,8 @@ import {
   parseBranchDiffKey,
   realPath,
 } from './slot-view-model.js';
+import { forgetSlotViewTabReads } from './slot-view-tab-reads.js';
+import { slotItem } from './slot-view-tabs.js';
 import { updateSlotViewTreeChildren } from './slot-view-tree-model.js';
 
 type LoadContentOptions = {
@@ -71,6 +73,7 @@ export async function initSlotViewLive(view: SlotView, epoch: number) {
   view._liveFileContents = new Map();
   view._liveFileHashes = new Map();
   view._liveDiffContents = new Map();
+  forgetSlotViewTabReads(view);
 
   let unavailable = false;
   try {
@@ -91,7 +94,7 @@ export async function initSlotViewLive(view: SlotView, epoch: number) {
         },
       ),
       // File hydration must not wait for another opened snapshot that was evicted.
-      view._restoreFileFromUrl(),
+      view._restoreTabs(),
     ]);
     if (
       !isCurrentLiveResult(view, epoch, version) ||
@@ -124,8 +127,7 @@ export async function initSlotViewLive(view: SlotView, epoch: number) {
 
   // Load file index for quick file search; its stored list serves search offline too.
   view._loadFileIndex();
-  // Restore file from URL (if ?file= present)
-  await view._restoreFileFromUrl();
+  await view._restoreTabs();
   // Restore history modal state from URL (if ?history=1[&historyRun=<id>])
   view._restoreHistoryFromUrl();
 
@@ -300,6 +302,7 @@ export async function loadSlotViewFileContent(
       // A direct file URL/search hit can point at a symlinked directory such as
       // `.observability`. Treat it as a folder, not as a failed plaintext file.
       await loadSlotViewDirectory(view, path);
+      view._workbench.drop(slotItem('file', path));
       return false;
     }
     if (options.warnLabel) {
@@ -435,8 +438,8 @@ export async function loadSlotViewGitFileContent(
   }
 }
 
-export async function toggleSlotViewEditorMode(view: SlotView) {
-  const tab = view._openFiles.find((f) => f.path === view._activeFile);
+export async function toggleSlotViewEditorMode(view: SlotView, path = view._activeFile) {
+  const tab = view._openFiles.find((f) => f.path === path);
   if (!tab) return;
 
   const newType = tab.type === 'diff' ? 'file' : 'diff';
@@ -457,9 +460,7 @@ export async function toggleSlotViewEditorMode(view: SlotView) {
         parsed.head ?? 'HEAD',
       );
       if (!loaded) return;
-      view._openFiles = view._openFiles.map((f) =>
-        f.path === tab.path ? { ...f, type: 'file' } : f,
-      );
+      showSlotViewFileAs(view, tab.path, 'file');
       return;
     }
     await loadSlotViewFileContent(view, tab.path, {
@@ -484,20 +485,34 @@ export async function toggleSlotViewEditorMode(view: SlotView) {
     });
   }
 
-  // Update tab type
-  view._openFiles = view._openFiles.map((f) => (f.path === tab.path ? { ...f, type: newType } : f));
+  showSlotViewFileAs(view, tab.path, newType);
 }
 
-export async function handleSlotViewFileSelect(view: SlotView, path: string): Promise<boolean> {
+/** The operator switches an open file between its text and its changes. */
+function showSlotViewFileAs(view: SlotView, path: string, type: 'file' | 'diff') {
+  const tab = view._openFiles.find((file) => file.path === path);
+  if (tab) view._workbench.open(slotItem(type, path, !tab.pinned));
+}
+
+export async function handleSlotViewFileSelect(
+  view: SlotView,
+  path: string,
+  other = false,
+): Promise<boolean> {
   const loaded = await loadSlotViewFileContent(view, path, {
     errorFallback: 'Failed to read file',
     skipMedia: true,
   });
-  if (loaded) openSlotViewFile(view, path, 'file');
+  if (loaded) selectSlotViewFile(view, path, 'file', other);
   return loaded;
 }
 
-export async function handleSlotViewChangeSelect(view: SlotView, path: string, status?: string) {
+export async function handleSlotViewChangeSelect(
+  view: SlotView,
+  path: string,
+  status?: string,
+  other = false,
+) {
   // Smart default: A/? (added/untracked) and non-text media/binary files have no useful text diff → open as file
   const useFileView = status === 'A' || status === '?' || isSlotNonTextFile(path);
 
@@ -507,7 +522,7 @@ export async function handleSlotViewChangeSelect(view: SlotView, path: string, s
       skipMedia: true,
     });
     if (!loaded) return;
-    openSlotViewFile(view, path, 'file');
+    selectSlotViewFile(view, path, 'file', other);
     return;
   }
 
@@ -515,42 +530,28 @@ export async function handleSlotViewChangeSelect(view: SlotView, path: string, s
     errorFallback: 'Failed to load diff',
   });
   if (!loaded) return;
-  openSlotViewFile(view, path, 'diff');
+  selectSlotViewFile(view, path, 'diff', other);
 }
 
+/** The file the operator chose. A change shows as one; a file open as its changes stays so. */
+function selectSlotViewFile(view: SlotView, path: string, type: 'file' | 'diff', other: boolean) {
+  const open = view._openFiles.find((file) => file.path === path);
+  openSlotViewFile(view, path, type === 'file' && open ? open.type : type, false, other);
+}
+
+/** The operator opens a file or a diff. `pin` keeps the tab when the next one opens. */
 export function openSlotViewFile(
   view: SlotView,
   path: string,
   type: 'file' | 'diff' = 'file',
   pin = false,
+  other = false,
 ) {
-  const exists = view._openFiles.find((f) => f.path === path);
-  if (exists) {
-    // If already open, just activate (and pin if requested)
-    if (pin && !exists.pinned) {
-      view._openFiles = view._openFiles.map((f) => (f.path === path ? { ...f, pinned: true } : f));
-    }
-    view._activeFile = path;
-    return;
-  }
-
-  if (pin) {
-    // Pinned tab: just add it
-    view._openFiles = [...view._openFiles, { path, type, pinned: true }];
-  } else {
-    // Preview tab: replace any existing preview tab
-    const hasPreview = view._openFiles.some((f) => !f.pinned);
-    if (hasPreview) {
-      view._openFiles = [...view._openFiles.filter((f) => f.pinned), { path, type, pinned: false }];
-    } else {
-      view._openFiles = [...view._openFiles, { path, type, pinned: false }];
-    }
-  }
-  view._activeFile = path;
+  view._workbench.open(slotItem(type, path, !pin), other);
 }
 
 export function pinSlotViewFile(view: SlotView, path: string) {
-  view._openFiles = view._openFiles.map((f) => (f.path === path ? { ...f, pinned: true } : f));
+  view._workbench.pin(slotItem('file', path));
 }
 
 /** The slot's current run, or null: every workspace write names the run it was made for. */
@@ -702,11 +703,7 @@ export async function handleSlotViewTreeAction(
           ...(expectedHash ? { expectedHash } : {}),
         });
         if (!target.shown()) return;
-        view._openFiles = view._openFiles.filter((f) => f.path !== filePath);
-        if (view._activeFile === filePath) {
-          view._activeFile =
-            view._openFiles.length > 0 ? view._openFiles[view._openFiles.length - 1].path : '';
-        }
+        view._workbench.close(slotItem('file', filePath));
         view._reloadTree();
         view._loadFileIndex();
       } catch (err) {

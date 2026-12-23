@@ -14,9 +14,18 @@ import { fileIndexNotice } from '../workspace-files/file-row-renderers.js';
 import type { SlotView } from './slot-view.js';
 import { editSlotViewFile, slotViewEditable } from './slot-view-edit-effects.js';
 import { renderSlotViewSaveControl } from './slot-view-edit-renderers.js';
-import { openSlotViewIndexedFile } from './slot-view-file-navigation-effects.js';
-import { renderSlotInlineMedia, slotGatewayFileUrl } from './slot-view-media-renderer.js';
-import { basename, extToLanguage, realPath } from './slot-view-model.js';
+import {
+  openSlotViewIndexedFile,
+  slotViewRevealLine,
+} from './slot-view-file-navigation-effects.js';
+import {
+  renderSlotInlineMedia,
+  setSlotViewMedia,
+  slotGatewayFileUrl,
+  slotViewMedia,
+} from './slot-view-media-renderer.js';
+import { basename, extToLanguage, type OpenFile, realPath } from './slot-view-model.js';
+import { slotViewTabRead } from './slot-view-tab-content.js';
 
 export function renderSearchPanel(view: SlotView) {
   return html`
@@ -86,7 +95,8 @@ export function renderFileSearchResults(view: SlotView) {
         ({ path }) => html`
           <div
             class="sv-search-match"
-            @click=${() => void openSlotViewIndexedFile(view, path, line, column)}
+            @click=${(event: MouseEvent) =>
+              void openSlotViewIndexedFile(view, path, line, column, event.altKey)}
           >
             <span class="sv-file-result-name">${basename(path)}</span>
             <span class="sv-file-result-dir"
@@ -121,7 +131,11 @@ export function renderContentSearchResults(view: SlotView) {
             <div class="sv-search-file-header">${file}</div>
             ${matches.map(
               (m) => html`
-                <div class="sv-search-match" @click=${() => view._openSearchResult(file, m.line)}>
+                <div
+                  class="sv-search-match"
+                  @click=${(event: MouseEvent) =>
+                    view._openSearchResult(file, m.line, event.altKey)}
+                >
                   <span class="sv-search-line-num">${m.line}</span>
                   <span class="sv-search-line-text">${m.text}</span>
                 </div>
@@ -167,7 +181,8 @@ export function renderSourcePanel(view: SlotView) {
                     .entries=${view._pinnedEntries}
                     .gitStatus=${view._gitStatusMap}
                     .selectedPath=${realPath(view._activeFile)}
-                    @file-select=${(e: CustomEvent) => view._handleFileSelect(e.detail.path)}
+                    @file-select=${(e: CustomEvent) =>
+                      view._handleFileSelect(e.detail.path, e.detail.otherPane)}
                     @file-pin=${(e: CustomEvent) => {
                       view._handleFileSelect(e.detail.path);
                       view._pinFile(e.detail.path);
@@ -201,15 +216,17 @@ export function renderSourcePanel(view: SlotView) {
   `;
 }
 
-export function renderEditorHeader(view: SlotView) {
-  const tab = view._openFiles.find((f: { path: string }) => f.path === view._activeFile);
-  if (!tab) return nothing;
+/** A file tab as the editor shows it. */
+type EditorTab = Pick<OpenFile, 'path' | 'type'>;
 
+export function renderEditorHeader(view: SlotView, tab: EditorTab) {
   const filePath = realPath(tab.path);
   const isBranchDiff = tab.path.startsWith('branch:');
   const nonText = isNonTextWorkspaceFile(filePath);
   const previewKind = classifyWorkspaceFile(filePath);
   const hasChanges = view._isChangedFile(filePath) || isBranchDiff;
+  const { previewMode } = slotViewMedia(view, tab.path);
+  const revealing = slotViewRevealLine(view, tab.path) > 0;
   const fileCommentCount = view._getCommentThreadsForFile(filePath).length;
   return html`
     <div class="sv-editor-header">
@@ -221,25 +238,21 @@ export function renderEditorHeader(view: SlotView) {
           : ''}</span
       >
       <div class="sv-editor-header-actions">
-        ${tab.type === 'file' && previewKind === 'svg' && !(view._revealLine > 0)
+        ${tab.type === 'file' && previewKind === 'svg' && !revealing
           ? html`
               <button
                 type="button"
-                class="sv-mode-toggle ${view._previewMode !== 'source' ? 'active' : ''}"
+                class="sv-mode-toggle ${previewMode !== 'source' ? 'active' : ''}"
                 data-testid="slot-svg-preview"
-                @click=${() => {
-                  view._previewMode = 'preview';
-                }}
+                @click=${() => setSlotViewMedia(view, tab.path, { previewMode: 'preview' })}
               >
                 Preview
               </button>
               <button
                 type="button"
-                class="sv-mode-toggle ${view._previewMode === 'source' ? 'active' : ''}"
+                class="sv-mode-toggle ${previewMode === 'source' ? 'active' : ''}"
                 data-testid="slot-svg-source"
-                @click=${() => {
-                  view._previewMode = 'source';
-                }}
+                @click=${() => setSlotViewMedia(view, tab.path, { previewMode: 'source' })}
               >
                 Source
               </button>
@@ -262,81 +275,93 @@ export function renderEditorHeader(view: SlotView) {
           ? html`
               <button
                 class="sv-mode-toggle ${tab.type === 'file' ? '' : 'active'}"
-                @click=${view._toggleEditorMode}
+                @click=${() => view._toggleEditorMode(tab.path)}
                 title="Toggle between code and diff view"
               >
                 ${tab.type === 'diff' ? 'Code' : 'Diff'}
               </button>
             `
           : ''}
-        ${tab.type === 'file' && !isBranchDiff && !nonText ? renderSlotViewSaveControl(view) : ''}
+        ${tab.type === 'file' && !isBranchDiff && !nonText
+          ? renderSlotViewSaveControl(view, tab.path)
+          : ''}
       </div>
     </div>
   `;
 }
 
-function renderSlotCodeViewer(view: SlotView, filePath: string, isBranchDiff: boolean) {
+function renderSlotCodeViewer(
+  view: SlotView,
+  path: string,
+  filePath: string,
+  isBranchDiff: boolean,
+) {
   // A current draft's edited text is what the user is editing, over the file as last read.
-  const content =
-    view._fileDrafts.get(view._activeFile)?.editedContent ??
-    view._files.get(view._activeFile) ??
-    '';
+  const content = view._fileDrafts.get(path)?.editedContent ?? view._files.get(path) ?? '';
   const lang = extToLanguage(filePath);
   const commentThreads = view._getCommentThreadsForFile(filePath);
-  const editing = !isBranchDiff && slotViewEditable(view, view._activeFile);
-  const activeFile = view._activeFile;
+  const editing = !isBranchDiff && slotViewEditable(view, path);
+  const revealLine = slotViewRevealLine(view, path);
   return html`<code-viewer
     .content=${content || ''}
     .readOnly=${!editing}
     .contentRevision=${view._editorRevision}
     @content-change=${(e: CustomEvent<{ content: string }>) =>
-      void editSlotViewFile(view, activeFile, e.detail.content)}
+      void editSlotViewFile(view, path, e.detail.content)}
     .language=${lang}
     .filename=${basename(filePath)}
     .filePath=${filePath}
     .commentThreads=${commentThreads}
     .showComments=${view._showInlineComments}
-    .revealLine=${view._revealLine}
-    .revealColumn=${view._revealColumn}
+    .revealLine=${revealLine}
+    .revealColumn=${revealLine ? view._revealColumn : 0}
     .diagnostics=${view._diagnostics}
-    @glyph-click=${(e: CustomEvent) => view._handleGlyphClick(e.detail.line)}
+    @glyph-click=${(e: CustomEvent) => view._handleGlyphClick(path, e.detail.line)}
     @open-file=${(e: CustomEvent) => view._handleOpenFile(e.detail.path, e.detail.line)}
   ></code-viewer>`;
 }
 
-export function renderEditor(view: SlotView) {
-  if (!view._activeFile) {
-    return html`<div class="sv-empty-editor">Select a file to view</div>`;
-  }
+/** Why a tab has nothing to show yet, such as one restored before its content was read. */
+function renderUnread(view: SlotView, tab: EditorTab) {
+  const { error } = slotViewTabRead(view, tab);
+  return html`<div class="sv-empty-editor" role=${error ? 'alert' : 'status'}>
+    ${error || (gateway.connectionState === 'connected' ? 'Loading…' : NOT_SAVED)}
+  </div>`;
+}
 
-  const tab = view._openFiles.find((f: { path: string }) => f.path === view._activeFile);
-  if (!tab) {
-    return html`<div class="sv-empty-editor">Select a file to view</div>`;
-  }
+const NOT_SAVED = 'Not saved in this browser. Reconnect to read it.';
+
+export function renderEditor(view: SlotView, tab: EditorTab) {
   const filePath = realPath(tab.path);
   const isBranchDiff = tab.path.startsWith('branch:');
 
   if (tab.type === 'diff') {
-    const diff = view._diffs.get(view._activeFile) ?? '';
+    const diff = view._diffs.get(tab.path);
+    if (diff === undefined) return renderUnread(view, tab);
     if (!diff) return html`<div class="sv-empty-editor">No diff available</div>`;
     return html`<div class="sv-diff-pane">
       ${view._testFilter.renderFileDiff(
-        realPath(view._activeFile),
-        () =>
-          html`<diff-review
-            .diff=${diff}
-            .filename=${basename(realPath(view._activeFile))}
-          ></diff-review>`,
+        filePath,
+        () => html`<diff-review .diff=${diff} .filename=${basename(filePath)}></diff-review>`,
       )}
     </div>`;
   }
 
-  const renderCode = () => renderSlotCodeViewer(view, filePath, isBranchDiff);
+  const unread =
+    view._isLive &&
+    !isNonTextWorkspaceFile(filePath) &&
+    !view._files.has(tab.path) &&
+    !view._fileDrafts.has(tab.path);
+  if (unread) return renderUnread(view, tab);
+  const renderCode = () => renderSlotCodeViewer(view, tab.path, filePath, isBranchDiff);
   return dispatchWorkspaceFilePreview(
     { path: filePath },
-    { line: view._revealLine, svgView: view._previewMode ?? 'preview' },
     {
-      media: (kind) => renderSlotInlineMedia(view, filePath, isBranchDiff, kind, renderCode),
+      line: slotViewRevealLine(view, tab.path),
+      svgView: slotViewMedia(view, tab.path).previewMode,
+    },
+    {
+      media: (kind) => renderSlotInlineMedia(view, tab.path, kind, renderCode),
       markdown: renderCode,
       code: renderCode,
       binary: () =>
@@ -347,7 +372,7 @@ export function renderEditor(view: SlotView) {
             })
           : renderMediaFallbackPane({
               path: filePath,
-              downloadHref: gatewayMediaSrc(slotGatewayFileUrl(view)),
+              downloadHref: gatewayMediaSrc(slotGatewayFileUrl(view, tab.path)),
             }),
     },
   );
