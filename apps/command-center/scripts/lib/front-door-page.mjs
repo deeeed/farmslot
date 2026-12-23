@@ -20,6 +20,8 @@ export const FRONT_DOOR_STATE = `const deep=r=>{const a=r.activeElement;return a
     lead:lead?.dataset.leadMode??'',leadText:text(lead),leadOpen:Boolean(id('lead-mode-popover')),
     copilot:Boolean(id('cc-copilot-overlay-drawer')),palette:Boolean(id('cc-command-palette')),
     composer:id('native-message')?.value??null,
+    tab:all.find(e=>e.dataset?.testid?.startsWith('workbench-tab-')&&e.getAttribute('aria-selected')==='true'&&shown(e))?.dataset.testid??'',
+    rail:Boolean(id('sessions-workbench-enable-btn')),
     shell:Boolean(id('quick-shell')),shellTarget:text(id('quick-shell-target')),shellStart:text(id('quick-shell-start')),
     shellNodes:choices('quick-shell-node'),shellFolders:choices('quick-shell-folder'),shellSelects:id('quick-shell')?.querySelectorAll('select,sleek-select').length??0,
    live:terminal?._attachPhase==='live',

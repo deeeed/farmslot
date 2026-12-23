@@ -8,10 +8,11 @@
 // WORKBENCH_PROOF_OUTPUT keeps screenshots and results.
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync } from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import { BLUR, closes } from './lib/close-key-stacks.mjs';
 import { CONFIRM, FRONT_DOOR_STATE, unconfirm } from './lib/front-door-page.mjs';
-import { proveShell, START } from './lib/front-door-shell.mjs';
+import { FOLDERS, proveShell, seedLaunches, START } from './lib/front-door-shell.mjs';
 import { at, visit, workChat } from './lib/front-door-stack.mjs';
 import { addSecondPool, withSecondNode } from './lib/second-node.mjs';
 import { log, open, reload, resize, runProof, until } from './lib/sessions-proof-stack.mjs';
@@ -340,16 +341,39 @@ async function breakChecks(ctx) {
       'shell on Enter',
       '',
       async (damaged) => {
-        await openShell(damaged && `(()=>{${noop('quick-shell-drawer', 'focusAction')}})()`);
+        await openShell(damaged && `(()=>{${noop('quick-shell-drawer', 'launch')}})()`);
         await keys.press('Enter');
       },
       (s) => s.live || s.shellStart === 'Opening shell…',
     ],
     [
+      'launcher keys over Sessions',
+      '',
+      async (damaged) => {
+        if ((await drive.state()).rail) await drive.click("id('sessions-workbench-enable-btn')");
+        await until(async () => {
+          await keys.press('j', '1');
+          return (await drive.state()).tab === 'workbench-tab-chat';
+        }, 'a session in the workbench');
+        await keys.press('2');
+        await drive.reach((s) => s.tab !== 'workbench-tab-chat', 'the page has its own 2');
+        await keys.press('1');
+        await drive.reach((s) => s.tab === 'workbench-tab-chat', 'the first tab again');
+        await openShell(damaged && `(()=>{${noop('quick-shell-drawer', 'handleKey')}})()`);
+        await keys.press('2');
+        // Long enough for the page to act on a key it should not get.
+        await delay(300);
+      },
+      (s) => s.tab === 'workbench-tab-chat',
+      '#sessions',
+    ],
+    [
       'folder number',
       swallow('Digit2'),
       async () => {
+        await seedLaunches(ctx);
         await openShell();
+        await drive.reach((s) => s.shellFolders[1] === FOLDERS[1], 'a second folder');
         await keys.press('2');
       },
       (s) => s.shellFolders[1]?.endsWith('*'),

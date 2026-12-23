@@ -19,11 +19,30 @@ let remembered: string[][] = [];
 let requests: Array<{ method: string; params: unknown }> = [];
 let paneIds: string[] = [];
 
+let farm = 'farm';
+let nodesRead = true;
+let respond: ((nodeId: string) => Promise<void>) | undefined;
+let frames: Array<() => void> = [];
+let prefsChanged = () => {};
+
+const queries: FixtureQuery[] = [];
 class FixtureQuery {
+  belongsToWorkspace = true;
+  constructor(
+    _host: unknown,
+    readonly changed: () => void,
+  ) {
+    queries.push(this);
+  }
+  get actable() {
+    return nodesRead;
+  }
   get state() {
+    if (!nodesRead) return { status: 'loading' };
     const nodes = ['mini', 'macwork'].map((machine) => ({ machine, nodeId: machine, ok: true }));
     const workers = paneIds.map((paneId) => ({ ref: ref('macwork', paneId) }));
-    return { status: 'ready', observedAt: Date.now(), data: { nodes, workers } };
+    // As read long after any shell here started.
+    return { status: 'ready', observedAt: Date.now() + 60_000, data: { nodes, workers } };
   }
   setQuery() {}
   async retry() {
@@ -36,14 +55,19 @@ class FakeInput {}
 Object.assign(globalThis, {
   HTMLInputElement: FakeInput,
   cancelAnimationFrame: () => {},
-  requestAnimationFrame: () => 0,
+  requestAnimationFrame: (run: () => void) => frames.push(run),
 });
 mock.module('../terminal/terminal-view.js', { namedExports: {} });
 mock.module('../shared/resource-query-controller.js', {
   namedExports: { ResourceQueryController: FixtureQuery },
 });
 mock.module('../../utils/operator-prefs.js', {
-  namedExports: { subscribeOperatorPrefs: () => () => {} },
+  namedExports: {
+    subscribeOperatorPrefs: (changed: () => void) => {
+      prefsChanged = changed;
+      return () => {};
+    },
+  },
 });
 mock.module('../../utils/launch-memory.js', {
   namedExports: {
@@ -55,14 +79,16 @@ mock.module('../../utils/keyboard-focus.js', {
   namedExports: { deepActiveElement: () => null, isTyping: () => false },
 });
 mock.module('../../state.js', { namedExports: { getState: () => ({}) } });
-mock.module('../../resource-cache.js', { namedExports: { getResourceWorkspaceKey: () => 'farm' } });
+mock.module('../../resource-cache.js', { namedExports: { getResourceWorkspaceKey: () => farm } });
 mock.module('../../gateway-client.js', {
   namedExports: {
     gateway: {
       request: async (method: string, params: { nodeId: string }) => {
         requests.push({ method, params });
+        const paneId = `%${requests.length}`;
+        await respond?.(params.nodeId);
         if (refusal) throw new Error(refusal);
-        return { worker: ref(params.nodeId, `%${requests.length}`), pid: 7 };
+        return { worker: ref(params.nodeId, paneId), pid: 7 };
       },
     },
   },
@@ -71,24 +97,44 @@ const { QuickShellDrawer } = await import('./quick-shell-drawer.js');
 // Only now: Lit takes a page that has a document for a real one.
 Object.defineProperty(globalThis, 'document', { configurable: true, value: { body: {} } });
 
+const SECTION = {};
 const settled = () => new Promise((resolve) => setImmediate(resolve));
 
 /** The drawer without a DOM: what it renders, and which of its elements last got the keyboard. */
 function mount() {
+  const from = queries.length;
   const drawer = new QuickShellDrawer();
+  const [nodes, panes] = queries.slice(from);
+  const terminal = { focusTerminal: () => Boolean((focused = 'terminal-view')) };
   let focused = '';
+  const view = () => Reflect.get(drawer, 'render').call(drawer);
   Object.defineProperties(drawer, {
+    // Rendering into a page is the browser proof's part; here `view` reads the template.
+    performUpdate: { value: () => {} },
     updateComplete: { value: Promise.resolve(true) },
+    shadowRoot: {
+      value: {
+        get activeElement() {
+          if (focused !== 'terminal-view') return { focused };
+          return litText(view()).includes('<terminal-view') ? terminal : null;
+        },
+      },
+    },
     renderRoot: {
       value: {
-        querySelector: (selector: string) => ({
-          focus: () => (focused = selector),
-          focusTerminal: () => Boolean((focused = selector)),
-        }),
+        querySelector: (selector: string) => {
+          if (selector !== 'terminal-view') return { focus: () => (focused = selector) };
+          return litText(view()).includes('<terminal-view') ? terminal : null;
+        },
       },
     },
   });
-  const view = () => Reflect.get(drawer, 'render').call(drawer);
+  Reflect.get(drawer, 'connectedCallback').call(drawer);
+  const nextFrame = () => {
+    const due = frames;
+    frames = [];
+    for (const run of due) run();
+  };
   const click = async (value: string) => {
     const press = litChoice(view(), value);
     assert.ok(press, value);
@@ -100,6 +146,7 @@ function mount() {
     Reflect.get(drawer, 'onKeyDown').call(drawer, {
       key: name,
       shiftKey,
+      currentTarget: SECTION,
       composedPath: () => [from],
       preventDefault: () => (prevented = true),
       stopPropagation: () => {},
@@ -119,7 +166,13 @@ function mount() {
     drawer.show(node);
     await settled();
   };
-  return { drawer, view, click, key, enter, show, focused: () => focused };
+  return {
+    ...{ view, click, key, enter, show, nextFrame },
+    focused: () => focused,
+    focus: (selector: string) => (focused = selector),
+    nodesChanged: () => nodes?.changed(),
+    panesChanged: () => panes?.changed(),
+  };
 }
 
 /** The click of the choice button that carries `value`. */
@@ -146,6 +199,10 @@ beforeEach(() => {
   remembered = [];
   requests = [];
   paneIds = [];
+  farm = 'farm';
+  nodesRead = true;
+  respond = undefined;
+  frames = [];
 });
 
 test('it opens on the last node and folder, and Enter starts a shell there', async () => {
@@ -167,8 +224,10 @@ test('it opens on the last node and folder, and Enter starts a shell there', asy
   assert.deepEqual(starts(), [{ nodeId: 'macwork', cwd: '/repo/one' }]);
   assert.deepEqual(remembered, [['macwork', '/repo/one']]);
   assert.match(litText(quick.view()), /Opening shell/);
+  quick.nextFrame();
+  assert.match(quick.focused(), /quick-shell-start/, 'no terminal to focus yet');
   paneIds = ['%1'];
-  assert.match(litText(quick.view()), /<terminal-view/);
+  quick.nextFrame();
   assert.equal(quick.focused(), 'terminal-view');
 });
 
@@ -253,4 +312,89 @@ test('nothing remembered means the first node and its home folder', async () => 
   const quick = mount();
   await quick.show();
   assert.equal(target(quick.view()), 'mini · ~');
+});
+
+test('the page never gets the numbers and arrows, even one that picks nothing', async () => {
+  memory = { lastNodeId: '', recentFolders: [] };
+  const quick = mount();
+  await quick.show();
+  for (const key of ['2', '5', 'ArrowDown']) assert.equal(await quick.key(key), true, key);
+  assert.equal(await quick.key('j'), false);
+  assert.equal(target(quick.view()), 'mini · ~');
+});
+
+test('Enter before the nodes are read starts once they are', async () => {
+  nodesRead = false;
+  const quick = mount();
+  await quick.show();
+  assert.equal(await quick.key('Enter', SECTION), true);
+  assert.deepEqual(starts(), []);
+  nodesRead = true;
+  quick.nodesChanged();
+  await settled();
+  assert.deepEqual(starts(), [{ nodeId: 'macwork', cwd: '/repo/one' }]);
+});
+
+test('preferences that load late move the choice, until the operator makes one', async () => {
+  const quick = mount();
+  await quick.show();
+  await quick.enter();
+  paneIds = ['%1'];
+  await quick.key('Escape');
+  await quick.show();
+  assert.match(litText(quick.view()), /<terminal-view/);
+  memory = { ...LAUNCHED, lastNodeId: 'mini' };
+  prefsChanged();
+  await settled();
+  assert.equal(target(quick.view()), 'mini · /mini/app');
+  await quick.key('ArrowLeft');
+  memory = { ...LAUNCHED, lastNodeId: 'mini' };
+  prefsChanged();
+  assert.match(litText(quick.view()), /<terminal-view/, 'the chosen shell stays');
+});
+
+test('a start answered late changes nothing in what the drawer shows now', async () => {
+  let refuse = () => {};
+  respond = (nodeId) =>
+    nodeId === 'mini'
+      ? Promise.resolve()
+      : new Promise((_, reject) => (refuse = () => reject(new Error('macwork is slow'))));
+  const quick = mount();
+  await quick.show();
+  await quick.enter();
+  await quick.key('Escape');
+  await quick.show('mini');
+  assert.deepEqual(starts().at(-1), { nodeId: 'mini', cwd: '/mini/app' });
+  refuse();
+  await settled();
+  assert.doesNotMatch(litText(quick.view()), /macwork is slow/);
+});
+
+test('another farm keeps no node or folder chosen in this one', async () => {
+  const quick = mount();
+  await quick.show();
+  await quick.key('3');
+  farm = 'other farm';
+  memory = { lastNodeId: 'mini', recentFolders: [] };
+  prefsChanged();
+  await settled();
+  assert.equal(target(quick.view()), 'mini · ~');
+});
+
+test('a shell that ends gives its keyboard to Start shell, and takes none from a typed folder', async () => {
+  for (const at of ['terminal-view', 'input']) {
+    paneIds = [];
+    requests = [];
+    const quick = mount();
+    await quick.show();
+    await quick.enter();
+    paneIds = ['%1'];
+    quick.nextFrame();
+    quick.focus(at);
+    paneIds = [];
+    quick.panesChanged();
+    await settled();
+    assert.match(litText(quick.view()), /does not list this shell/);
+    assert.match(quick.focused(), at === 'input' ? /^input$/ : /quick-shell-start/);
+  }
 });

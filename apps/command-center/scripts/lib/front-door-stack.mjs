@@ -95,5 +95,10 @@ export async function workChat(create) {
 export async function visit(ctx, route) {
   await open(ctx, route);
   await ctx.drive.reach((s) => /[1-9]\d* ready/.test(s.pill), `${route} ready`, 60_000);
+  // Saved data shows first. Connecting then mounts the app again, which drops anything opened before.
+  await until(
+    () => ctx.page.evaluate("document.querySelector('farm-app')?.connection==='connected'"),
+    `${route} connected`,
+  );
   await ctx.page.evaluate(BLUR);
 }

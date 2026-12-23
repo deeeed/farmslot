@@ -11,23 +11,30 @@ import { log, tmux, until } from './sessions-proof-stack.mjs';
 
 const HERE = hostname();
 export const START = 'quick-shell-start';
-const FOLDERS = ['one', 'two', 'three', 'four'].map((name) => at('shell', name));
+export const FOLDERS = ['one', 'two', 'three', 'four'].map((name) => at('shell', name));
 const OTHER_FOLDER = at('shell', 'other');
 for (const folder of [...FOLDERS, OTHER_FOLDER]) mkdirSync(folder, { recursive: true });
 
-/** The launcher: the last node and folder, and every way to pick another without a mouse. */
-async function proveLauncher({ drive, keys, client }) {
-  const { reach, click } = drive;
-  const [one, two, three] = FOLDERS;
-  const folder = (nodeId, path) => ({ nodeId, path });
-  await client.call('operator.prefs.set', {
+/** The last launches, as CLI Terminal or New Chat would have left them: four folders here. */
+export const seedLaunches = ({ client }) =>
+  client.call('operator.prefs.set', {
     preferences: {
       'launch.memory': {
         lastNodeId: HERE,
-        recentFolders: [...FOLDERS.map((path) => folder(HERE, path)), folder(OTHER, OTHER_FOLDER)],
+        recentFolders: [
+          ...FOLDERS.map((path) => ({ nodeId: HERE, path })),
+          { nodeId: OTHER, path: OTHER_FOLDER },
+        ],
       },
     },
   });
+
+/** The launcher: the last node and folder, and every way to pick another without a mouse. */
+async function proveLauncher(ctx) {
+  const { drive, keys } = ctx;
+  const { reach, click } = drive;
+  const [one, two, three] = FOLDERS;
+  await seedLaunches(ctx);
   await keys.press('Meta+Shift+t');
   const on = (node, path, label) =>
     reach((s) => s.shellTarget === `${node} · ${path}` && s.focus === START, label);
