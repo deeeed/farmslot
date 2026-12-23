@@ -18,29 +18,17 @@ import '../shared/review-dispatch-picker.js';
 import '../shared/sleek-select.js';
 
 import { gateway } from '../../gateway-client.js';
-import { getResourceNativeOwnerId, getResourceWorkspaceKey } from '../../resource-cache.js';
+import { getResourceNativeOwnerId } from '../../resource-cache.js';
 import { getState } from '../../state.js';
-import { readLaunchMemory, rememberLaunch } from '../../utils/launch-memory.js';
+import { launchNodeId, readLaunchMemory, rememberLaunch } from '../../utils/launch-memory.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 import type { SleekSelectChangeDetail } from '../shared/sleek-select.js';
 import { buildFolderSessionCreateParams } from '../shared/unified-session-launcher-model.js';
 
 import { frontDoorStyles } from './front-door-styles.js';
-import { sendToChat } from './lead-delivery.js';
 import { requireSameFarm, sameFarm } from './same-farm.js';
 
 const FOLDER_GONE = 'The folder you chose is not available now. Choose another.';
-
-export interface NewChatStarted {
-  session: NativeSessionInfo;
-  /** Why the opening message did not arrive, when the chat itself started. */
-  unsent?: string;
-}
-
-/** A chat that started without its opening message. The same words sent again go to it. */
-let halfStarted:
-  | { farm: string; folder: string; text: string; session: NativeSessionInfo }
-  | undefined;
 
 /** Where and with which model a new chat starts; the Command Bar holds its opening message. */
 @customElement('new-chat-launcher')
@@ -90,7 +78,8 @@ export class NewChatLauncher extends LitElement {
     return (
       recent.flatMap((entry) =>
         folders.filter(
-          (choice) => choice.cwd === entry.path && choice.executionNodeId === entry.nodeId,
+          (choice) =>
+            choice.cwd === entry.path && launchNodeId(choice.executionNodeId) === entry.nodeId,
         ),
       )[0] ?? folders[0]
     );
@@ -100,36 +89,13 @@ export class NewChatLauncher extends LitElement {
     return Boolean(this.folder) && !this.disabled;
   }
 
-  async start(text: string): Promise<NewChatStarted> {
+  /** Starts the chat, without its opening message. */
+  async start(): Promise<NativeSessionInfo> {
     const { folder } = this;
     if (!folder)
       throw new Error(
         this.chosen ? FOLDER_GONE : 'No node can start a chat now. Check Fleet Health.',
       );
-    const farm = getResourceWorkspaceKey() ?? '';
-    const session = await this.create(farm, folder, text);
-    halfStarted = { farm, folder: folder.key, text, session };
-    try {
-      await sendToChat({ sessionId: session.id, executionNodeId: session.executionNodeId }, text);
-    } catch (error) {
-      // The chat runs. The caller keeps the text and says what happened to it.
-      return { session, unsent: error instanceof Error ? error.message : String(error) };
-    }
-    halfStarted = undefined;
-    return { session };
-  }
-
-  private async create(
-    farm: string,
-    folder: NativeLaunchChoice,
-    text: string,
-  ): Promise<NativeSessionInfo> {
-    if (
-      halfStarted?.farm === farm &&
-      halfStarted.folder === folder.key &&
-      halfStarted.text === text
-    )
-      return halfStarted.session;
     const current = sameFarm();
     const { runner, model, effort } = this.picker.toSelection();
     const { session } = await gateway.request<{ session: NativeSessionInfo }>(

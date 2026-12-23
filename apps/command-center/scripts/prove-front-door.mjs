@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync } from 'node:fs';
 
 import { BLUR, closes } from './lib/close-key-stacks.mjs';
-import { FRONT_DOOR_STATE } from './lib/front-door-page.mjs';
+import { CONFIRM, FRONT_DOOR_STATE, unconfirm } from './lib/front-door-page.mjs';
 import { at, workChat } from './lib/front-door-stack.mjs';
 import { log, open, reload, resize, runProof, tmux, until } from './lib/sessions-proof-stack.mjs';
 import { keyboard } from './lib/sidebar-close-keys-page.mjs';
@@ -151,6 +151,9 @@ const said = async ({ client }, chat, text) =>
     }),
   ).includes(text);
 
+/** How often a runner in this checkout, such as the Co-Pilot's, was given `text`. */
+const taken = (text) => readFileSync(at('checkout-chats', 'inputs'), 'utf8').split(text).length - 1;
+
 async function proveLeadMode(ctx, alpha) {
   const { page, drive, keys, client } = ctx;
   const { reach, click } = drive;
@@ -170,8 +173,10 @@ async function proveLeadMode(ctx, alpha) {
   await keys.press('Meta+j');
   await reach((s) => s.overlay && s.submit === 'Send to lead', 'Cmd+J opens the bar');
   await type('Status of the pinned lane please');
+  await page.evaluate(unconfirm(false));
   await keys.press('Enter');
   await reach((s) => /Sent to door-alpha/.test(s.notice), 'sent to the lead');
+  assert.ok(await page.evaluate(CONFIRM), 'its send was answered before the chat confirmed it');
   await until(() => said(ctx, alpha, 'Status of the pinned lane please'), 'the lead has it');
   await keys.press('Escape');
   await reach((s) => !s.bar, 'Escape closes the bar');
@@ -187,13 +192,23 @@ async function proveLeadMode(ctx, alpha) {
   const chats = (await client.call('native.session.list', {})).sessions.length;
   await click("id('command-bar-input')");
   await type('Start a lane for the docs');
+  await page.evaluate(unconfirm(true));
+  await keys.press('Enter');
+  // Never confirmed: the words and the chat both stay, and sending again repeats neither.
+  await reach((s) => s.started && /not confirmed/.test(s.error), 'an unconfirmed opening', 60_000);
+  assert.equal((await drive.state()).draft, 'Start a lane for the docs');
+  await drive.shot('7-unconfirmed');
+  assert.ok(await page.evaluate(CONFIRM));
+  await click("id('command-bar-input')");
   await keys.press('Enter');
   const { hash } = await reach((s) => /^#(native|chat)\?/.test(s.hash), 'a new chat', 60_000);
   const id = new URLSearchParams(hash.split('?')[1]).get('sessionId');
   const { sessions } = await client.call('native.session.list', {});
   assert.equal(sessions.length, chats + 1);
   const chat = sessions.find((session) => session.id === id);
-  await until(() => said(ctx, chat, 'Start a lane for the docs'), 'with its opening message');
+  await until(() => taken('Start a lane for the docs'), 'with its opening message');
+  assert.equal(taken('Start a lane for the docs'), 1, 'given to its runner once');
+  assert.ok(chat);
 
   await visit(ctx, '#fleet');
   await click("id('lead-mode-button')");
@@ -310,9 +325,6 @@ async function proveShell(ctx) {
   await reach((s) => !s.shell && s.focus === 'command-bar-input', 'focus is back in the bar');
   log('quick shell');
 }
-
-/** How often a runner in this checkout, such as the Co-Pilot's, was given `text`. */
-const taken = (text) => readFileSync(at('checkout-chats', 'inputs'), 'utf8').split(text).length - 1;
 
 /** The Co-Pilot last: from here on a session runs. */
 async function proveWake(ctx) {

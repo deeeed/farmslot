@@ -26,7 +26,10 @@ export function ownedJiraKeys(projects: readonly ProjectRefs[]): ReadonlySet<str
   return new Set(projects.flatMap(({ jira }) => jira?.project?.toUpperCase() ?? []));
 }
 
-const NO_KEYS: ReadonlySet<string> = new Set();
+type OwnedKeys = Pick<ReadonlySet<string>, 'has'>;
+
+const NO_KEYS: OwnedKeys = new Set();
+const ANY_KEY: OwnedKeys = { has: () => true };
 
 /**
  * Tickets and pull requests named in `text`, each once, and the words around them. `GPT-5` and
@@ -34,7 +37,7 @@ const NO_KEYS: ReadonlySet<string> = new Set();
  */
 export function parseTicketRefs(
   text: string,
-  owned: ReadonlySet<string> = NO_KEYS,
+  owned: OwnedKeys = NO_KEYS,
 ): { refs: TicketRef[]; rest: string } {
   const found: Array<{ ref: TicketRef; at: number }> = [];
   const take = (kind: TicketRef['kind'], id: string | undefined, match: string, at: number) => {
@@ -66,7 +69,7 @@ export type CommandIntent =
 
 const SEPARATORS = /[\s,;|•*()[\]-]|\band\b/gi;
 
-export function commandIntent(raw: string, owned?: ReadonlySet<string>): CommandIntent {
+export function commandIntent(raw: string, owned?: OwnedKeys): CommandIntent {
   const text = raw.trim();
   if (!text) return { kind: 'empty' };
   const idea = /^\/idea(?:\s+([\s\S]*))?$/i.exec(text);
@@ -75,6 +78,11 @@ export function commandIntent(raw: string, owned?: ReadonlySet<string>): Command
   const { refs, rest } = parseTicketRefs(text, owned);
   if (refs.length && !rest.replace(SEPARATORS, '')) return { kind: 'dispatch', refs };
   return { kind: 'chat', text, refs };
+}
+
+/** Whether `text` is words only as long as no project owns its keys, such as `TEAM-7`. */
+export function mayBeTickets(text: string): boolean {
+  return commandIntent(text).kind === 'chat' && commandIntent(text, ANY_KEY).kind === 'dispatch';
 }
 
 /** The pasted list again, without one of its tickets. */

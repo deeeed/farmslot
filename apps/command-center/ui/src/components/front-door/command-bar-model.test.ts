@@ -5,6 +5,7 @@ import {
   commandIntent,
   type LaneChoices,
   laneSlots,
+  mayBeTickets,
   ownedJiraKeys,
   parseTicketRefs,
   planLanes,
@@ -69,7 +70,13 @@ test('a key with one digit is a ticket when a project here owns it', () => {
   const owned = ownedJiraKeys(PROJECTS);
   assert.equal(commandIntent('CONF-7 WPN-12', owned).kind, 'dispatch');
   assert.equal(commandIntent('GPT-5', owned).kind, 'chat');
-  assert.equal(commandIntent('CONF-7').kind, 'chat', 'before the projects are known');
+  // Before the projects are known it may be either, so nothing is sent on a guess.
+  assert.deepEqual(['CONF-7', 'CONF-2274', 'why CONF-7?', 'hello'].map(mayBeTickets), [
+    true,
+    false,
+    false,
+    false,
+  ]);
 });
 
 test('removing a ticket leaves a list that still reads as tickets', () => {

@@ -15,6 +15,7 @@ import { type BarDraft, currentDraft, subscribeDraft, updateDraft } from './bar-
 import {
   type CommandIntent,
   commandIntent,
+  mayBeTickets,
   ownedJiraKeys,
   projectForRef,
   type TicketRef,
@@ -23,9 +24,10 @@ import {
 import { commandBarStyles } from './command-bar-styles.js';
 import { currentBatch, hasRun, keepOutcomes, subscribeBatch } from './dispatch-batch.js';
 import { captureIdea } from './ideas-actions.js';
-import { sendToLead } from './lead-delivery.js';
+import { sendToChat, sendToLead } from './lead-delivery.js';
 import { LeadModeController } from './lead-mode-controller.js';
-import { findLead, type LeadSessions } from './lead-mode-model.js';
+import { findLead, leadSessionLabel, type LeadSessions } from './lead-mode-model.js';
+import { requireSameFarm, sameFarm } from './same-farm.js';
 
 export type CommandBarMode = 'chat' | 'idea';
 
@@ -178,15 +180,37 @@ export class CommandBar extends LitElement {
     const draft = currentDraft();
     updateDraft(draft, { busy: true, error: '', notice: undefined });
     try {
+      if (intent.kind === 'chat' && (await this.becameTickets(text))) return;
       const notice =
         intent.kind === 'idea' ? await this.capture(intent.text) : await this.send(text, draft);
-      updateDraft(draft, { text: '', notice, picked: undefined, asMessage: false });
+      // The next list of tickets starts anew, whatever became of this one.
+      if (draft === currentDraft()) keepOutcomes([]);
+      updateDraft(draft, {
+        text: '',
+        notice,
+        picked: undefined,
+        asMessage: false,
+        started: undefined,
+      });
     } catch (error) {
       // The words stay in the bar for another try.
       updateDraft(draft, { error: error instanceof Error ? error.message : String(error) });
     } finally {
       updateDraft(draft, { busy: false });
     }
+  }
+
+  /** `TEAM-7` alone waits for the projects: it is a ticket when one owns it, and then not sent. */
+  private async becameTickets(text: string): Promise<boolean> {
+    if (currentDraft().asMessage || this.projects.state.data || !mayBeTickets(text)) return false;
+    try {
+      await this.projects.requireFresh();
+    } catch (error) {
+      throw new Error(`Whether ${text} is a ticket could not be read. Try again.`, {
+        cause: error,
+      });
+    }
+    return this.read(text).kind === 'dispatch';
   }
 
   private async capture(text: string): Promise<BarDraft['notice']> {
@@ -203,17 +227,17 @@ export class CommandBar extends LitElement {
   private async send(text: string, draft: Readonly<BarDraft>): Promise<BarDraft['notice']> {
     const { shell } = this;
     if (!shell) throw new Error('Command Center is still loading. Try again.');
+    const current = sameFarm();
     const lead = await this.lead.confirmed();
+    requireSameFarm(current);
     if (lead.mode === 'off') {
       const launcher = this.renderRoot.querySelector('new-chat-launcher');
-      if (!launcher) throw new Error('New Chat is still loading. Try again.');
-      const { session, unsent } = await launcher.start(text);
-      const href = nativeSessionHref(session);
-      if (unsent !== undefined) {
-        updateDraft(draft, { notice: { text: 'The chat started.', href, link: 'Open chat' } });
-        throw new Error(unsent);
-      }
-      this.leaveFor(href);
+      if (!draft.started && !launcher) throw new Error('New Chat is still loading. Try again.');
+      const session = draft.started ?? (await launcher?.start());
+      if (!session) throw new Error('The chat did not start. Try again.');
+      updateDraft(draft, { started: session });
+      await sendToChat({ sessionId: session.id, executionNodeId: session.executionNodeId }, text);
+      this.leaveFor(nativeSessionHref(session));
       return undefined;
     }
     await sendToLead(shell, lead, this.sessions, text);
@@ -281,6 +305,30 @@ export class CommandBar extends LitElement {
     ></dispatch-card>`;
   }
 
+  /** Where a new chat starts, or the one that did and still waits for its opening message. */
+  private renderNewChat() {
+    const { started, busy } = currentDraft();
+    if (!started)
+      return html`<new-chat-launcher class="panel" ?disabled=${busy}></new-chat-launcher>`;
+    return html`<div class="panel row" data-testid="new-chat-started">
+      <span class="grow">
+        <a href=${nativeSessionHref(started)} @click=${() => this.done()}
+          >${leadSessionLabel(started)}</a
+        >
+        started (${[started.runner, started.model].filter(Boolean).join(' · ')}). Your message goes
+        there.
+      </span>
+      <button
+        type="button"
+        class="btn"
+        ?disabled=${busy}
+        @click=${() => updateDraft(currentDraft(), { started: undefined, error: '' })}
+      >
+        Start another chat instead
+      </button>
+    </div>`;
+  }
+
   /** Tickets named in a message, offered only when a project here owns them. */
   private renderOffer() {
     const { intent } = this;
@@ -289,7 +337,16 @@ export class CommandBar extends LitElement {
     const refs = intent.refs.filter(
       (ref) => ref.kind === 'pr' || projectForRef(ref, data?.projects ?? []),
     );
-    if (!refs.length) return nothing;
+    if (!refs.length) {
+      if (data || currentDraft().asMessage || !mayBeTickets(this.text)) return nothing;
+      return html`<button
+        type="button"
+        class="btn"
+        @click=${() => updateDraft(currentDraft(), { asMessage: true, error: '' })}
+      >
+        Treat as a message
+      </button>`;
+    }
     return html`<button
       type="button"
       class="btn"
@@ -355,9 +412,7 @@ export class CommandBar extends LitElement {
           </p>`
         : nothing}
       ${cardRefs ? this.renderCard(cardRefs) : nothing}
-      ${!cardRefs && !idea && this.lead.lead.mode === 'off'
-        ? html`<new-chat-launcher class="panel" ?disabled=${busy}></new-chat-launcher>`
-        : nothing}
+      ${!cardRefs && !idea && this.lead.lead.mode === 'off' ? this.renderNewChat() : nothing}
       <div class="row">
         ${this.renderChips()} ${cardRefs || idea ? nothing : this.renderOffer()}
         <span class="muted grow">${this.hint()}</span>

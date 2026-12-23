@@ -3,6 +3,8 @@ import {
   type CopilotStartResult,
   type LeadMode,
   Methods,
+  type NativeCommandState,
+  type NativeSessionReadResult,
   type NativeSessionSendResult,
   type NativeSessionTargetParams,
 } from '@farmslot/protocol';
@@ -18,32 +20,52 @@ import { requireSameFarm, sameFarm } from './same-farm.js';
 /** The last message no chat confirmed. A chat takes one command ID once, so a retry repeats it. */
 let unconfirmed: { sessionId: string; text: string; commandId: string } | undefined;
 
-const RETRY = 'Delivery is unconfirmed. Sending it again will not repeat it.';
+const RETRY = 'Sending it again will not repeat it.';
+
+/** Waits between reads of a message its runner has not confirmed; a cold start takes seconds. */
+const CONFIRM_AFTER_MS = [300, 700, 1_500, 3_000, 5_000];
+
+type Target = Pick<NativeSessionTargetParams, 'sessionId' | 'executionNodeId'>;
+
+/** Some runners confirm a message only after the send returned; the chat's receipts then say so. */
+async function confirmedState(target: Target, commandId: string): Promise<NativeCommandState> {
+  for (const wait of CONFIRM_AFTER_MS) {
+    await new Promise((resolve) => setTimeout(resolve, wait));
+    const { commands } = await gateway.request<NativeSessionReadResult>(
+      Methods.NATIVE_SESSION_READ,
+      { ...target, limit: 1 },
+    );
+    const state = commands.find((command) => command.commandId === commandId)?.state;
+    if (state && state !== 'unknown') return state;
+  }
+  return 'unknown';
+}
 
 /** Sends one message to a chat, past its composer and draft. A busy chat queues it. */
 export async function sendToChat(
-  { sessionId, executionNodeId }: NativeSessionTargetParams,
+  { sessionId, executionNodeId }: Target,
   text: string,
 ): Promise<void> {
+  const target = { sessionId, executionNodeId };
   const commandId =
     unconfirmed?.sessionId === sessionId && unconfirmed.text === text
       ? unconfirmed.commandId
       : crypto.randomUUID();
   unconfirmed = { sessionId, text, commandId };
-  let state: NativeSessionSendResult['state'];
+  let state: NativeCommandState;
   try {
     ({ state } = await gateway.request<NativeSessionSendResult>(Methods.NATIVE_SESSION_SEND, {
-      sessionId,
-      executionNodeId,
+      ...target,
       commandId,
       text,
     }));
+    if (state === 'unknown') state = await confirmedState(target, commandId);
   } catch (error) {
     throw new Error(`${error instanceof Error ? error.message : String(error)}. ${RETRY}`, {
       cause: error,
     });
   }
-  if (state === 'unknown') throw new Error(RETRY);
+  if (state === 'unknown') throw new Error(`The chat has not confirmed your message yet. ${RETRY}`);
   unconfirmed = undefined;
   if (state === 'failed') throw new Error('The chat refused the message.');
 }
