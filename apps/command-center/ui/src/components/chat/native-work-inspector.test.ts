@@ -257,6 +257,15 @@ test('past units are picked with buttons, the current one first', () => {
   );
 });
 
+/** Polls: how many event loop turns the client needs depends on Node and on the machine. */
+async function until(what: string, reached: () => boolean): Promise<void> {
+  const deadline = performance.now() + 5_000;
+  while (!reached()) {
+    assert.ok(performance.now() < deadline, `${what} never happened`);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+}
+
 test('a past unit picked again is read again, not taken from the shared cache', async (t) => {
   const past = { ...work, id: 'd'.repeat(32), title: 'Before', state: 'done' as const };
   const fake = installFakeGateway(t);
@@ -282,13 +291,10 @@ test('a past unit picked again is read again, not taken from the shared cache', 
     gateway.disconnect();
     await disposeResourceCache();
   };
-  const flush = async () => {
-    for (let i = 0; i < 20; i++) await new Promise<void>((resolve) => setImmediate(resolve));
-  };
   initState();
   await gateway.setAuthCredentials({ token: 'test-secret' });
   gateway.connect();
-  await flush();
+  await until('the connection', () => gateway.connectionState === 'connected');
 
   // The element without a document: its controllers connect, and an update runs when asked.
   const controllers: ReactiveController[] = [];
@@ -296,9 +302,12 @@ test('a past unit picked again is read again, not taken from the shared cache', 
     override addController(controller: ReactiveController): void {
       controllers.push(controller);
     }
-    async shown(changed: PropertyValues<this>): Promise<string> {
+    update(changed: PropertyValues<this>): string {
       this.willUpdate(changed);
-      await flush();
+      return flat(this.render());
+    }
+    async shows(what: RegExp): Promise<string> {
+      await until(String(what), () => what.test(flat(this.render())));
       return flat(this.render());
     }
   }
@@ -314,30 +323,43 @@ test('a past unit picked again is read again, not taken from the shared cache', 
     const press = litBindings(inspector.render(), '@keydown=')[1];
     assert.ok(typeof press === 'function');
     press({ key: 'ArrowDown', preventDefault() {} });
-    return inspector.shown(new Map());
+    return inspector.update(new Map());
   };
   const reads = () =>
-    fake.sockets.at(-1)!.sent.filter(({ method }) => method === Methods.NATIVE_SESSION_WORK_READ);
+    fake.sockets.at(-1)!.sent.filter(({ method }) => method === Methods.NATIVE_SESSION_WORK_READ)
+      .length;
+  const verified = /work-inspector-proof[^>]*>Verified/;
+  const backToCurrent = async () => {
+    const before = reads();
+    assert.match(other(), /<h2>Ship it/);
+    await until('the read of the current unit', () => reads() === before + 1);
+    await inspector.shows(/<h2>Ship it.*work-inspector-proof[^>]*>Verified/);
+  };
 
-  assert.match(await inspector.shown(new Map()), /Ship it.*Current.*Before/);
-  assert.match(await other(), /work-inspector-proof[^>]*>Verified/);
-  assert.equal(reads().length, 2);
-  await inspector.shown(new Map());
-  assert.equal(reads().length, 2, 'an update without a pick reads nothing');
-  await other();
+  inspector.update(new Map());
+  await inspector.shows(/Ship it.*Current.*Before/);
+  assert.match(other(), /<h2>Before/);
+  await inspector.shows(verified);
+  assert.equal(reads(), 2);
+  inspector.update(new Map());
+  // The cache sends a read in a microtask, so one turn of the loop shows whether there is any.
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(reads(), 2, 'an update without a pick reads nothing');
+  await backToCurrent();
   // Its evidence goes away. Nothing held says Verified while the node is asked, or after.
   intact = false;
   silent = true;
-  const asking = await other();
+  const before = reads();
+  const asking = other();
   assert.match(asking, /<h2>Before/);
-  assert.doesNotMatch(asking, /work-inspector-proof[^>]*>Verified/);
+  assert.doesNotMatch(asking, verified);
+  await until('the read of the past unit', () => reads() === before + 1);
+  assert.doesNotMatch(inspector.update(new Map()), verified);
   silent = false;
-  await other();
-  const before = reads().length;
-  const again = await other();
+  await backToCurrent();
+  assert.doesNotMatch(other(), verified);
+  const again = await inspector.shows(/work-inspector-proof[^>]*>Not verified/);
   assert.match(again, /<h2>Before/);
-  assert.doesNotMatch(again, /work-inspector-proof[^>]*>Verified/);
-  assert.equal(reads().length, before + 1);
 });
 
 test('a row flags a stale proof and a large log, each only when it is so', () => {
