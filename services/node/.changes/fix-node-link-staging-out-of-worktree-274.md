@@ -1,0 +1,1 @@
+- Task files a gateway sends to a node are now staged in the checkout's private git directory, so `git status` never lists them and a worker tidying its checkout can no longer break an active transfer. Gateways of any version get this without an update.

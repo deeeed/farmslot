@@ -94,6 +94,35 @@ mock.module('../core/exec.js', {
     }),
   },
 });
+// The worker's last turn, as each settle read observes it; the bounded wait itself is real.
+const workerSettle = await import('./worker-settle.js');
+const taskSync = await import('../run-engine/task-sync.js');
+let workerTurns: Array<'making-progress' | 'idle'> = [];
+const stagingOrder: string[] = [];
+let settleTimeoutMs = 2_000;
+let onWorkerRead: (() => void) | undefined;
+mock.module('./worker-settle.js', {
+  namedExports: {
+    settleWorkerBeforeReview: (runId: string) =>
+      workerSettle.settleWorkerBeforeReview(runId, {
+        read: async () => {
+          const kind = workerTurns.shift() ?? 'idle';
+          stagingOrder.push(kind);
+          onWorkerRead?.();
+          return { kind };
+        },
+        bounds: { pollMs: 5, maxPollMs: 5, timeoutMs: settleTimeoutMs },
+      }),
+  },
+});
+mock.module('../run-engine/task-sync.js', {
+  namedExports: {
+    ...taskSync,
+    copyTaskFilesToSlot: async () => {
+      stagingOrder.push('copy');
+    },
+  },
+});
 const slotFiles = new Map<string, string>();
 mock.module('../methods/dispatch/slot-file-write.js', {
   namedExports: {
@@ -446,6 +475,10 @@ async function prePublishRun(t: TestContext, ticketOrPr = 'WARM-PREPUBLISH') {
   dispatches.length = 0;
   deltaCaptures.length = 0;
   publicationComparisons.length = 0;
+  workerTurns = [];
+  onWorkerRead = undefined;
+  settleTimeoutMs = 2_000;
+  stagingOrder.length = 0;
   const run = runWithSessionOriginator(owner, () =>
     createRun({
       flowType: 'dev',
@@ -533,6 +566,44 @@ for (const status of [' M a.ts\0', 'M  a.ts\0', '?? new.ts\0']) {
     assert.equal(dispatches[1]?.retainedFrom?.contextId, dispatches[0]!.contextId);
   });
 }
+
+const retainedBundle = {
+  storeId: 'store',
+  bundleDigest: 'digest',
+  taskKey: 'task',
+  manifestDigest: 'manifest',
+};
+
+test('review files are staged only after the finishing worker ends its turn', async (t) => {
+  const run = await prePublishRun(t);
+  updateRun(run.id, { artifactBundle: retainedBundle });
+  workerTurns = ['making-progress', 'making-progress', 'idle'];
+  await review(run.id);
+  assert.deepEqual(stagingOrder, ['making-progress', 'making-progress', 'idle', 'copy']);
+});
+
+test('a worker that never settles gets no review files, reviewer or spent round', async (t) => {
+  const run = await prePublishRun(t);
+  updateRun(run.id, { artifactBundle: retainedBundle });
+  workerTurns = Array.from({ length: 1_000 }, () => 'making-progress' as const);
+  settleTimeoutMs = 20;
+  await assert.rejects(review(run.id), /still busy in its last turn/);
+  assert.ok(!stagingOrder.includes('copy'));
+  assert.equal(dispatches.length, 0);
+  assert.deepEqual(getRun(run.id)!.reviewRoundAdmissions ?? [], []);
+});
+
+test('a review superseded while the worker finishes stages nothing', async (t) => {
+  const run = await prePublishRun(t);
+  updateRun(run.id, { artifactBundle: retainedBundle });
+  workerTurns = Array.from({ length: 1_000 }, () => 'making-progress' as const);
+  // The replay lands while the first progress read is in flight.
+  onWorkerRead = () =>
+    updateRun(run.id, { engineState: { ...getRun(run.id)!.engineState, generation: 1 } });
+  await assert.rejects(review(run.id), /superseded/);
+  assert.deepEqual(stagingOrder, ['making-progress']);
+  assert.equal(dispatches.length, 0);
+});
 
 test('a comparison replay re-reviews its uncommitted fix at an unchanged head, reading the working tree', async (t) => {
   const run = await prePublishRun(t);

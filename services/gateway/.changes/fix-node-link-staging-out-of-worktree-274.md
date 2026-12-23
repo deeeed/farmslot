@@ -1,0 +1,1 @@
+- A review now waits for the worker to finish its last turn before it stages review files. If the worker is still busy after 15 minutes, the run is held as `review-failed` and REVIEW can be replayed. The worker session is kept, so send-backs and fix passes still resume it.
