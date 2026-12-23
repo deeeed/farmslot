@@ -48,13 +48,7 @@ import { getCorrelationRuns } from '../runs/store.js';
 import { endTmuxSessionArgv } from '../runtime/tmux-session-control.js';
 import { reviewWorkspaceShellSession } from '../runtime/workspace-terminal.js';
 
-function correlationRuns() {
-  return getCorrelationRuns();
-}
-
 const TMUX_PANES_TIMEOUT_MS = 5_000;
-const SIGNAL_FRESH_MS = WORKER_SIGNAL_FRESH_MS;
-const PANE_RECENT_CHANGE_MS = WORKER_PANE_RECENT_CHANGE_MS;
 const NODE_TMUX_PUSH_SNAPSHOT_FRESH_MS = 30_000;
 // Degraded fallback when live tmux.panes times out — cap age so inventory cannot lie forever.
 const NODE_TMUX_STALE_FALLBACK_MAX_MS = 5 * 60_000;
@@ -70,6 +64,15 @@ const OPERATOR_WAITING_RUN_STATUSES: ReadonlySet<RunStatus> = new Set([
   'needs-decision',
 ]);
 const PASSIVE_WAIT_RUN_STATUSES: ReadonlySet<RunStatus> = new Set(['paused', 'ci-watching']);
+/** No worker pane is active yet; a pane target recorded on the run is from an earlier attempt. */
+const PRE_WORKER_RUN_STATUSES: ReadonlySet<RunStatus> = new Set([
+  'created',
+  'grading',
+  'writing-task',
+  'slot-finding',
+  'preparing',
+  'dispatching',
+]);
 const BARE_SHELL_COMMANDS = new Set(['zsh', 'bash', 'sh', 'fish']);
 
 function isBareShellCommand(command: string | undefined): boolean {
@@ -83,7 +86,8 @@ function fallbackTmuxPaneState(
   activityHint?: TmuxWorkerActivityState,
 ): TmuxWorkerActivityState {
   if (activityHint === 'waiting' && isBareShellCommand(pane.command)) {
-    return pane.lastChangedAt != null && observedAt - pane.lastChangedAt <= PANE_RECENT_CHANGE_MS
+    return pane.lastChangedAt != null &&
+      observedAt - pane.lastChangedAt <= WORKER_PANE_RECENT_CHANGE_MS
       ? 'active'
       : 'idle';
   }
@@ -91,7 +95,7 @@ function fallbackTmuxPaneState(
 }
 
 function isFresh(signalObservedAt: number | undefined, now: number): boolean {
-  return signalObservedAt != null && now - signalObservedAt <= SIGNAL_FRESH_MS;
+  return signalObservedAt != null && now - signalObservedAt <= WORKER_SIGNAL_FRESH_MS;
 }
 
 function tmuxPaneActivityState(
@@ -129,7 +133,7 @@ function tmuxPaneActivityState(
   if (activityHint) return activityHint;
   if (pane.lastChangedAt != null) {
     const age = observedAt - pane.lastChangedAt;
-    if (age <= PANE_RECENT_CHANGE_MS) return 'active';
+    if (age <= WORKER_PANE_RECENT_CHANGE_MS) return 'active';
     return 'idle';
   }
   return 'unknown';
@@ -150,14 +154,37 @@ function withAttention(
   return reason ? { ...status, requiresAttention: true, attentionReason: reason } : status;
 }
 
+/** Status of a pane whose hook or statusline is stale, or absent when hooks were required. */
+function lapsedSignalStatus(
+  pane: NodeTmuxPane,
+  observedAt: number,
+  reason: 'observability-degraded' | 'stale-signal',
+): TmuxWorkerSummary['status'] {
+  const { hook, statusline } = pane.signals ?? {};
+  const signal = hook ?? statusline;
+  const fallback =
+    reason === 'stale-signal' ? 'stale worker signal' : 'observability liveness lapsed';
+  return withAttention(
+    {
+      label: signal?.label ?? fallback,
+      source: hook ? 'hook' : statusline ? 'statusline' : 'tmux',
+      confidence: 'low',
+      ...(signal?.observedAt != null
+        ? { observedAt: signal.observedAt, stale: true }
+        : { observedAt }),
+      state: 'stale',
+    },
+    reason,
+  );
+}
+
 export function tmuxWorkerStatusFromPane(
   pane: NodeTmuxPane,
   observedAt: number,
   activityHint?: TmuxWorkerActivityState,
   runner?: string,
 ): TmuxWorkerSummary['status'] {
-  const signals = pane.signals;
-  const hook = signals?.hook;
+  const { hook, statusline, taskFile, process: processSignal } = pane.signals ?? {};
   if (hook && isFresh(hook.observedAt, observedAt)) {
     const state = tmuxPaneActivityState(pane, observedAt, activityHint);
     return withAttention(
@@ -172,8 +199,6 @@ export function tmuxWorkerStatusFromPane(
     );
   }
 
-  const statusline = signals?.statusline;
-
   // ADR-032 Phase 3: a retired runner's ONLY authoritative liveness is the hook. Getting past the
   // fresh-hook return above means the hook is absent or stale — surface observability-degraded here,
   // BEFORE a fresh statusline/task-file/process signal below can mask the dead hook pipeline and
@@ -181,19 +206,7 @@ export function tmuxWorkerStatusFromPane(
   // this to hook-capable runners that don't need the busy-composer poll (Claude), so pane-only
   // runners and pane-fallback runners (Codex) stay on their pane path.
   if (runner && isRunnerPaneRetired(normalizeRunner(runner))) {
-    const signal = hook ?? statusline;
-    return withAttention(
-      {
-        label: signal?.label ?? 'observability liveness lapsed',
-        source: hook ? 'hook' : statusline ? 'statusline' : 'tmux',
-        confidence: 'low',
-        ...(signal?.observedAt != null
-          ? { observedAt: signal.observedAt, stale: true }
-          : { observedAt }),
-        state: 'stale',
-      },
-      'observability-degraded',
-    );
+    return lapsedSignalStatus(pane, observedAt, 'observability-degraded');
   }
 
   if (statusline && isFresh(statusline.observedAt, observedAt)) {
@@ -210,7 +223,6 @@ export function tmuxWorkerStatusFromPane(
     );
   }
 
-  const taskFile = signals?.taskFile;
   if (taskFile) {
     const fresh = isFresh(taskFile.observedAt, observedAt);
     const state = fresh ? tmuxPaneActivityState(pane, observedAt, activityHint) : 'stale';
@@ -227,7 +239,6 @@ export function tmuxWorkerStatusFromPane(
     );
   }
 
-  const processSignal = signals?.process;
   if (processSignal && isFresh(processSignal.observedAt, observedAt) && processSignal.active) {
     return {
       label: processSignal.label ?? 'process active',
@@ -238,21 +249,7 @@ export function tmuxWorkerStatusFromPane(
     };
   }
 
-  if (hook || statusline) {
-    const signal = hook ?? statusline;
-    return withAttention(
-      {
-        label: signal?.label ?? 'stale worker signal',
-        source: hook ? 'hook' : 'statusline',
-        confidence: 'low',
-        ...(signal?.observedAt != null
-          ? { observedAt: signal.observedAt, stale: true }
-          : { observedAt }),
-        state: 'stale',
-      },
-      'stale-signal',
-    );
-  }
+  if (hook || statusline) return lapsedSignalStatus(pane, observedAt, 'stale-signal');
 
   return {
     label: pane.command ? `${pane.command} in tmux` : 'tmux pane',
@@ -277,6 +274,8 @@ interface SlotCorrelation {
   workerTarget?: string;
   workerWindow?: string;
   workerPaneId?: string;
+  /** Runner whose hooks the worker pane must keep fresh; absent until a worker pane is active. */
+  hookRunner?: string;
 }
 
 /** Matches the worker's primary pane locator, falling back to session-wide when unrecorded. */
@@ -325,6 +324,27 @@ function slotActivityHint(
   return undefined;
 }
 
+/** The run's runner and its worker pane, matched by the flow's primary role (`dev`/`review`, ...). */
+function workerCorrelation(run: Run): SlotCorrelation {
+  const runner = run.metrics?.runner;
+  const role = primaryRoleForFlow(run.flowType);
+  const worker = run.agentContexts?.find(
+    (ctx) => ctx.role === role || ctx.role === 'primary',
+  )?.target;
+  // Only a `%N` tmux pane ID compares against inventory; numeric indices fall back to window.
+  const workerPaneId = [worker?.paneId, worker?.pane].find((id) => id?.startsWith('%'));
+  // A slot session also holds shells, Metro and dev servers: without a locator none is the worker.
+  const located = Boolean(worker?.target || worker?.window || workerPaneId);
+  const hookRunner = located && !PRE_WORKER_RUN_STATUSES.has(run.status) ? runner : undefined;
+  return {
+    ...(runner ? { runner } : {}),
+    ...(hookRunner ? { hookRunner } : {}),
+    ...(worker?.target ? { workerTarget: worker.target } : {}),
+    ...(worker?.window ? { workerWindow: worker.window } : {}),
+    ...(workerPaneId ? { workerPaneId } : {}),
+  };
+}
+
 export function buildSessionCorrelation(
   pools: PoolConfig[],
   fleet: FleetStatus,
@@ -351,27 +371,12 @@ export function buildSessionCorrelation(
       const activityHint = slotActivityHint(fleetSlot) ?? runActivityHint(activeRun);
       // Source runner and worker pane from the run pointed to by runId (prefer exact id match).
       const correlatedRun = (runId ? activeRunById.get(runId) : undefined) ?? activeRun;
-      const runner = correlatedRun?.metrics?.runner;
-      // Match the flow's primary role (`dev`/`fix-bug`/`review`, ...) with `'primary'` fallback.
-      const primaryFlowRole = correlatedRun
-        ? primaryRoleForFlow(correlatedRun.flowType)
-        : undefined;
-      const workerTargetCtx = correlatedRun?.agentContexts?.find(
-        (ctx) => ctx.role === primaryFlowRole || ctx.role === 'primary',
-      )?.target;
-      // Only a `%N` tmux pane ID compares against inventory; numeric indices fall back to window.
-      const workerPaneId = [workerTargetCtx?.paneId, workerTargetCtx?.pane].find((id) =>
-        id?.startsWith('%'),
-      );
       machineSessions.set(session, {
         slotId: slot.id,
         ...(runId ? { runId } : {}),
         ...(familyId ? { familyId } : {}),
         ...(activityHint ? { activityHint } : {}),
-        ...(runner ? { runner } : {}),
-        ...(workerTargetCtx?.target ? { workerTarget: workerTargetCtx.target } : {}),
-        ...(workerTargetCtx?.window ? { workerWindow: workerTargetCtx.window } : {}),
-        ...(workerPaneId ? { workerPaneId } : {}),
+        ...(correlatedRun ? workerCorrelation(correlatedRun) : {}),
       });
     }
   }
@@ -389,6 +394,8 @@ export function buildSessionCorrelation(
         familyId: run.familyId,
         activityHint: runActivityHint(run),
         runner: context.runner ?? undefined,
+        // The runner owns this whole session, so it needs no pane locator.
+        hookRunner: context.runner ?? undefined,
       });
     }
   }
@@ -443,9 +450,8 @@ export function tmuxWorkerFromNodePane(params: {
       pane,
       observedAt,
       isWorkerPane ? correlation?.activityHint : undefined,
-      // ADR-032 Phase 3A: scope runner & activityHint to the worker pane only so sibling shells
-      // cannot raise false degraded or waiting alerts.
-      isWorkerPane ? correlation?.runner : undefined,
+      // Sibling shells and panes of a run without an active worker must not raise degraded alerts.
+      isWorkerPane ? correlation?.hookRunner : undefined,
     ),
   };
 }
@@ -547,18 +553,10 @@ export function rememberNodeTmuxPaneSnapshot(params: {
   scheduleWorkerStatusExpiry(params.nodeId, params.panes);
 }
 
-function freshNodeTmuxPaneSnapshot(nodeId: string, now: number): NodeTmuxPane[] | null {
+function paneSnapshot(nodeId: string, now: number, maxAgeMs: number): NodeTmuxPane[] | null {
   const snapshot = nodeTmuxPaneSnapshots.get(nodeId);
   if (!snapshot || snapshot.connection !== getNode(nodeId)) return null;
-  if (now - snapshot.observedAt > NODE_TMUX_PUSH_SNAPSHOT_FRESH_MS) return null;
-  return snapshot.panes;
-}
-
-function staleNodeTmuxPaneSnapshot(nodeId: string, now: number): NodeTmuxPane[] | null {
-  const snapshot = nodeTmuxPaneSnapshots.get(nodeId);
-  if (!snapshot || snapshot.connection !== getNode(nodeId)) return null;
-  if (now - snapshot.observedAt > NODE_TMUX_STALE_FALLBACK_MAX_MS) return null;
-  return snapshot.panes;
+  return now - snapshot.observedAt > maxAgeMs ? null : snapshot.panes;
 }
 
 function normalizeNodeTmuxPanesResult(payload: unknown): NodeTmuxPane[] {
@@ -719,7 +717,7 @@ export async function assertTmuxWorkerControlAllowed(
     );
   if (pool?.tmuxWorkers) {
     const fleet = await loadFleetStatus();
-    const correlation = buildSessionCorrelation(pools, fleet, correlationRuns())
+    const correlation = buildSessionCorrelation(pools, fleet, getCorrelationRuns())
       .get(worker.nodeId)
       ?.get(pane.session);
     const summary = tmuxWorkerFromNodePane({
@@ -745,7 +743,7 @@ export async function tmuxWorkerList(
     requestedMachines.size > 0
       ? allPools.filter((pool) => requestedMachines.has(pool.machine))
       : allPools;
-  const activeRuns = correlationRuns();
+  const activeRuns = getCorrelationRuns();
   const connectedMachines = getAllNodes()
     .map((node) => node.machine)
     .filter((machine) => getNode(machine)?.ws.readyState === 1);
@@ -761,12 +759,12 @@ export async function tmuxWorkerList(
     includeDisconnected: params.includeDisconnected,
     observedAt,
     requestPanes: async (nodeId) => {
-      const cached = freshNodeTmuxPaneSnapshot(nodeId, observedAt);
+      const cached = paneSnapshot(nodeId, observedAt, NODE_TMUX_PUSH_SNAPSHOT_FRESH_MS);
       if (cached) {
         scheduleWorkerStatusExpiry(nodeId, cached);
         return cached;
       }
-      const stale = staleNodeTmuxPaneSnapshot(nodeId, observedAt);
+      const stale = paneSnapshot(nodeId, observedAt, NODE_TMUX_STALE_FALLBACK_MAX_MS);
       const node = getNode(nodeId);
       if (!node) throw new Error(`node ${nodeId} is not connected`);
       try {
@@ -841,7 +839,7 @@ export async function tmuxWorkerObservedList(
   const result = await buildTmuxWorkerListFromSources({
     pools,
     fleet,
-    activeRuns: correlationRuns(),
+    activeRuns: getCorrelationRuns(),
     nodeIds,
     connectedNodeIds: new Set(
       nodeIds.filter((nodeId) => admitted.has(nodeId) || getNode(nodeId)?.ws.readyState === 1),
@@ -881,7 +879,9 @@ export async function tmuxWorkerEndSession(params: TmuxWorkerEndSessionParams): 
   const argv = endTmuxSessionArgv(params);
   const { worker, expectedPid } = params;
   const [pools, fleet] = await Promise.all([loadPoolConfigs(), loadFleetStatus()]);
-  const correlations = buildSessionCorrelation(pools, fleet, correlationRuns()).get(worker.nodeId);
+  const correlations = buildSessionCorrelation(pools, fleet, getCorrelationRuns()).get(
+    worker.nodeId,
+  );
   if (correlations?.has(worker.session))
     throw new Error(
       'This session belongs to a Farmslot workspace. Open that workspace to stop its run.',

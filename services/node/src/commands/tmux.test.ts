@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
@@ -206,6 +206,75 @@ test('readPaneSignals uses external configured observations without a checkout a
   const signals = await readPaneSignals(repo, runtime);
   assert.equal(signals?.statusline?.ctxPct, 42);
   assert.equal(signals?.statusline?.busy, false);
+});
+
+/**
+ * A layout-2 farm home whose one slot checkout keeps its hooks in `runtime_dir` of project `real`.
+ * tmux.ts resolves the home when it loads, so each fixture loads its own copy of the module.
+ */
+async function slotRuntimeFixture(
+  t: TestContext,
+  projects: { pool: string; slot?: string; configs: Record<string, object> },
+): Promise<() => ReturnType<typeof readPaneSignals>> {
+  const home = await realpath(await mkdtemp(path.join(os.tmpdir(), 'node-slot-runtime-')));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const repo = path.join(home, 'work/product');
+  const observability = path.join(
+    home,
+    'work/.farmslot-runtime/product/temp/recipe/runtime/.observability',
+  );
+  await mkdir(repo, { recursive: true });
+  await mkdir(path.join(home, 'config'));
+  await mkdir(path.join(home, 'pool'));
+  await mkdir(observability, { recursive: true });
+  await writeFile(path.join(home, 'config/instance.json'), '{"layout":2}');
+  await symlink(path.resolve(import.meta.dirname, '../../../../scripts'), `${home}/scripts`);
+  await writeFile(path.join(observability, 'install.json'), '{}');
+  await writeFile(
+    path.join(observability, 'hooks.jsonl'),
+    JSON.stringify({ hook_event_name: 'PostToolUse', observed_at: 1779411227 }) + '\n',
+  );
+  await writeFile(
+    path.join(home, 'pool/fixture.json'),
+    JSON.stringify({
+      machine: 'fixture',
+      host: 'localhost',
+      project: projects.pool,
+      slots: [{ id: 'mm-1', session: 'mm-1', repo, project: projects.slot }],
+    }),
+  );
+  for (const [name, config] of Object.entries(projects.configs)) {
+    await mkdir(path.join(home, 'projects', name), { recursive: true });
+    await writeFile(path.join(home, 'projects', name, 'project.json'), JSON.stringify(config));
+  }
+  const previous = { ...process.env };
+  t.after(() => {
+    process.env = previous;
+  });
+  process.env = { ...previous, FARMSLOT_HOME: home, FARMSLOT_POOL_DIR: path.join(home, 'pool') };
+  const fresh: { readPaneSignals: typeof readPaneSignals } = await import(
+    `./tmux.js?home=${path.basename(home)}`
+  );
+  return () => fresh.readPaneSignals(repo);
+}
+
+const RUNTIME_PATHS = { paths: { runtime_dir: 'temp/recipe/runtime' } };
+
+test('readPaneSignals finds hooks through a project.json larger than 64 KiB', async (t) => {
+  const read = await slotRuntimeFixture(t, {
+    pool: 'real',
+    configs: { real: { ...RUNTIME_PATHS, padding: 'x'.repeat(80 * 1024) } },
+  });
+  assert.equal((await read())?.hook?.event, 'PostToolUse');
+});
+
+test('readPaneSignals prefers the slot project over the pool project', async (t) => {
+  const read = await slotRuntimeFixture(t, {
+    pool: 'other',
+    slot: 'real',
+    configs: { other: { paths: { runtime_dir: 'elsewhere' } }, real: RUNTIME_PATHS },
+  });
+  assert.equal((await read())?.hook?.event, 'PostToolUse');
 });
 
 test('a pane with a deleted cwd does not break the node signal inventory', async (t) => {
