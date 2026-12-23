@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import type { FleetStatus, NodeTmuxPane, PoolConfig, Run } from '@farmslot/protocol';
+import type {
+  AgentContextTarget,
+  FleetStatus,
+  NodeTmuxPane,
+  PoolConfig,
+  Run,
+} from '@farmslot/protocol';
 
 import { TMUX_FIELD_SEPARATOR } from '../core/tmux-fields.js';
 
@@ -332,6 +338,7 @@ test('tmuxWorkerFromNodePane requires pane-id equality and does not match a sibl
     slotId: 'runner-mobile-1',
     runId: 'run-active',
     runner: 'claude',
+    hookRunner: 'claude',
     workerWindow: '3',
     workerPaneId: '%42',
   };
@@ -380,6 +387,7 @@ test('tmuxWorkerFromNodePane scopes observability-degraded to the worker pane on
     slotId: 'runner-mobile-1',
     runId: 'run-active',
     runner: 'claude',
+    hookRunner: 'claude',
     workerTarget: 'mm-1:3.%42',
     workerWindow: '3',
     workerPaneId: '%42',
@@ -587,6 +595,96 @@ test('a dispatched worker pane captured by dispatch names its linked runner', ()
   assert.notEqual(sibling.status.attentionReason, 'observability-degraded');
 });
 
+test('only a located worker of a run past launch raises observability-degraded', () => {
+  const observedAt = 2_000_000_000_000;
+  const located = { session: 'mm-1', window: 'dev', pane: '0', paneId: '%42', target: 'mm-1:dev' };
+  const pools: PoolConfig[] = [
+    {
+      machine: 'runner-local',
+      project: 'example-app',
+      platform: 'cli',
+      os: 'darwin',
+      host: 'localhost',
+      sshUser: 'example',
+      slots: [
+        {
+          id: 'mm-1',
+          enabled: true,
+          mode: 'dispatch',
+          project: 'example-app',
+          repo: '/repo',
+          session: 'mm-1',
+        },
+      ],
+    },
+  ];
+  const degradedPanes = (
+    status: Run['status'],
+    target: AgentContextTarget | undefined,
+    signals?: NodeTmuxPane['signals'],
+  ): string[] => {
+    const run = {
+      id: 'run-1',
+      status,
+      slotId: 'mm-1',
+      flowType: 'dev',
+      metrics: { runner: 'claude' },
+      agentContexts: target ? [{ id: 'dev', role: 'dev', runId: 'run-1', target }] : [],
+    } as Run;
+    const correlation = buildSessionCorrelation(pools, { ...fleet(), slots: [] }, [run])
+      .get('runner-local')
+      ?.get('mm-1');
+    assert.equal(correlation?.runner, 'claude');
+    // Worker, a split beside it, a second window named `dev`, then the slot's shell and Metro panes.
+    return [
+      { window: '3', windowName: 'dev', pane: '0', paneId: '%42', command: 'node' },
+      { window: '3', windowName: 'dev', pane: '1', paneId: '%43', command: 'zsh' },
+      { window: '4', windowName: 'dev', pane: '0', paneId: '%44', command: 'node' },
+      { window: '0', windowName: 'zsh', pane: '0', paneId: '%40', command: 'zsh' },
+      { window: '1', windowName: 'metro', pane: '0', paneId: '%41', command: 'node' },
+    ]
+      .filter((pane) => {
+        const { status: shown } = tmuxWorkerFromNodePane({
+          nodeId: 'runner-local',
+          observedAt,
+          correlation,
+          pane: {
+            ...pane,
+            session: 'mm-1',
+            target: pane.paneId,
+            signals,
+          },
+        });
+        return shown.attentionReason === 'observability-degraded';
+      })
+      .map((pane) => pane.paneId);
+  };
+  const stale = { hook: { label: 'hook Stop', observedAt: observedAt - 300_000 } };
+
+  const preWorker = [
+    'created',
+    'grading',
+    'writing-task',
+    'slot-finding',
+    'preparing',
+    'dispatching',
+  ] as const;
+  for (const status of preWorker) {
+    assert.deepEqual(degradedPanes(status, undefined), [], `${status}, no worker yet`);
+    assert.deepEqual(degradedPanes(status, located, stale), [], `${status}, earlier target`);
+  }
+  assert.deepEqual(degradedPanes('monitoring', undefined, stale), [], 'worker not located');
+  assert.deepEqual(degradedPanes('monitoring', located), ['%42'], 'absent hook');
+  assert.deepEqual(degradedPanes('monitoring', located, stale), ['%42'], 'stale hook');
+  // Nudges record the window name and pane index, without a `%N` id.
+  const nudged = { session: 'mm-1', window: 'dev', pane: '0', target: 'mm-1:3.0' };
+  assert.deepEqual(degradedPanes('monitoring', nudged), ['%42'], 'nudged, absent hook');
+  assert.deepEqual(degradedPanes('monitoring', nudged, stale), ['%42'], 'nudged, stale hook');
+  // A named target cannot tell same-named windows apart; it still excludes splits and other windows.
+  const named = { ...nudged, target: 'mm-1:dev.0' };
+  assert.deepEqual(degradedPanes('monitoring', named), ['%42', '%44'], 'named target');
+});
+
 test('tmuxWorkerFromNodePane names no linked runner without an exact pane locator', () => {
   const observedAt = 2_000_000_000_000;
   const stale = { hook: { label: 'hook Stop', observedAt: observedAt - 300_000 } };
@@ -603,9 +701,8 @@ test('tmuxWorkerFromNodePane names no linked runner without an exact pane locato
   const summary = (correlation: Parameters<typeof tmuxWorkerFromNodePane>[0]['correlation']) =>
     tmuxWorkerFromNodePane({ nodeId: 'runner-local', observedAt, correlation, pane: pane('%43') });
 
-  // Session-only correlation: status keeps its session-wide scoping, linkedRunner stays absent.
+  // Session-only correlation: no pane is known to be the worker.
   const sessionWide = summary({ runId: 'run-active', runner: 'claude' });
-  assert.equal(sessionWide.status.attentionReason, 'observability-degraded');
   assert.equal(sessionWide.linkedRunner, undefined);
 
   // A window or numeric pane index does not tell split siblings apart.
@@ -665,6 +762,8 @@ test('reviewer sessions name no linked runner on the reviewer or sibling panes',
   const sibling = summary('%41', 'zsh');
   assert.deepEqual([reviewer.linkedRunId, reviewer.linkedRunner], ['review-run', undefined]);
   assert.deepEqual([sibling.linkedRunId, sibling.linkedRunner], ['review-run', undefined]);
+  // The runner owns the whole review session, so its dead hooks still surface without a locator.
+  assert.equal(reviewer.status.attentionReason, 'observability-degraded');
   // Clients still identify the reviewer from its own process, and the shell stays generic.
   assert.deepEqual(reviewer.processRunnerIds, ['claude']);
   assert.equal(sibling.processRunnerIds, undefined);
