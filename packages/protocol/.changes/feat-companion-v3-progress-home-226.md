@@ -1,0 +1,1 @@
+- Command Center `#home` links now open Companion's Progress Home instead of its Fleet tab, and links to Companion's Home open `#home` in Command Center.

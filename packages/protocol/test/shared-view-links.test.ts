@@ -972,6 +972,8 @@ test('Desktop view links round-trip into Companion Expo Router paths and strip p
       'farmslot://view/#sessions?kind=run&sel=run%3Ar1',
       '/(tabs)/workers?kind=run&sel=run%3Ar1&facet=runs',
     ],
+    ['farmslot://view/#home?projects=core', '/(tabs)/home?projects=core'],
+    ['farmslot://view/#fleet?projects=core', '/(tabs)/fleet?projects=core'],
     ['farmslot://view/#dispatch?projects=core', '/dispatch-queue?projects=core'],
     [
       'farmslot://view/#doctor?healthFilter=degraded&healthNodes=mini%2Cmacpro',
@@ -999,6 +1001,7 @@ test('Desktop view links round-trip into Companion Expo Router paths and strip p
 });
 
 test('viewRouteFromCompanionLink maps native Companion links and rejects unsafe inputs', () => {
+  assert.equal(viewRouteFromCompanionLink('farmslot:///home?projects=core'), '#home?projects=core');
   assert.equal(
     viewRouteFromCompanionLink('farmslot:///workspace/run/run-1/timeline?round=r1&projects=core'),
     '#run/run-1?projects=core&panel=timeline&round=r1',

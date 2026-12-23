@@ -148,7 +148,7 @@ test('cancel returns a paired profile to its connected workspace', () => {
   connection.status = 'connected';
   connection.profiles = [profile];
   cancelPairing();
-  assert.deepEqual(dismissed, ['/(tabs)/runs']);
+  assert.deepEqual(dismissed, ['/(tabs)/home']);
   assert.deepEqual(params, []);
 });
 

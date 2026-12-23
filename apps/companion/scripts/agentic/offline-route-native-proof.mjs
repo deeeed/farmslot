@@ -45,7 +45,7 @@ function target(entry) {
     return {
       id: `companion-screen-${tab === 'runs' ? 'review' : tab === 'workers' ? 'terminals' : tab}`,
     };
-  if (entry.file === 'index.tsx') return { id: 'companion-screen-review' };
+  if (entry.file === 'index.tsx') return { id: 'companion-screen-home' };
   if (['native.tsx', 'work-graphs.tsx', 'dispatch-queue.tsx'].includes(entry.file))
     return {
       id:

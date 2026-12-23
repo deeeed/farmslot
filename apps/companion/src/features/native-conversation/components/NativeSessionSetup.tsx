@@ -50,12 +50,14 @@ export function NativeSessionSetup({
   viewModel: vm,
   actions,
   onCreate,
+  initialPrompt = '',
 }: {
   viewModel: Setup['viewModel'];
   actions: Omit<Setup['actions'], 'create'>;
   onCreate: (prompt: string, observableWork: boolean) => void;
+  initialPrompt?: string;
 }) {
-  const [prompt, setPrompt] = useState('');
+  const [prompt, setPrompt] = useState(initialPrompt);
   const [observableWork, setObservableWork] = useState(false);
   const [choosingWorkspace, setChoosingWorkspace] = useState(false);
   const runner = vm.catalog?.runners.find((item) => item.runner === vm.runner);

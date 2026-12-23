@@ -86,7 +86,7 @@ export function useFloatingActionPosition(pathname: string, composerHeight = 0) 
   const persistenceError = useRef<string | null>(null);
   const loadedPosition = useRef(false);
   const tabRoute =
-    /^\/(runs|fleet|prs|inbox|settings|advanced|backlog|roadmap|copilot|workers)(\/|$)/.test(
+    /^\/(home|runs|fleet|prs|inbox|settings|advanced|backlog|roadmap|copilot|workers)(\/|$)/.test(
       pathname,
     );
 
