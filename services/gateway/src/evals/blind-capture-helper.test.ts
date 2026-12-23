@@ -181,7 +181,7 @@ test(
           'needs a built capture-helper: yarn workspace @farmslot/capture-helper build:native',
   },
   (t) => {
-    const { capsule, own, repo, run } = trial(t, (file) => copyFileSync(builtHelper!, file));
+    const { own, repo, run } = trial(t, (file) => copyFileSync(builtHelper!, file));
     mkdirSync(path.join(repo, '.task/fix/one/artifacts'), { recursive: true });
     for (const out of [path.join(own, 'video-run'), path.join(repo, '.task/fix/one/artifacts')]) {
       const result = run(`exec python3 -c ${q(record)} ${q(out)}`);
@@ -189,13 +189,8 @@ test(
       assert.ok(existsSync(path.join(out, 'snapshot-1/frame.png')), result.stdout);
       assert.ok(existsSync(path.join(out, 'run.mp4.timing.json')), result.stdout);
     }
-    // Another task, the checkout, the capsule and the home beside it.
-    for (const out of [
-      path.join(repo, '.task/fix/two'),
-      path.join(repo, 'media'),
-      path.join(capsule, 'media'),
-      path.join(own, '../../../media'),
-    ]) {
+    // Another task and the checkout; OutputRootsTests.swift covers links and `..`.
+    for (const out of [path.join(repo, '.task/fix/two'), path.join(repo, 'media')]) {
       const result = run(`exec python3 -c ${q(record)} ${q(out)}`);
       assert.equal(result.status, 1, result.stdout + result.stderr);
       assert.match(result.stdout, /"output_not_allowed"/u);
