@@ -74,6 +74,21 @@ test('the oldest entries go first, and sessions never push out slots', (t) => {
   assert.equal(stored.size, MAX_SAVED_PANEL_ENTRIES + 2);
 });
 
+test('a choice the browser refuses to store lasts until the page reloads', (t) => {
+  savePanelState(slot('full'), 'run', true, ME);
+  const blocked = t.mock.method(localStorage, 'setItem', () => {
+    throw new Error('blocked');
+  });
+  savePanelState(slot('full'), 'task', true, undefined);
+  assert.deepEqual(readPanelState(slot('full'), ME), { run: true, task: true });
+  savePanelState(slot('full'), 'run', false, ME);
+  assert.deepEqual(readPanelState(slot('full'), ME), { run: false, task: true });
+  blocked.mock.restore();
+  savePanelState(slot('full'), 'review', true, ME);
+  const entry: unknown = JSON.parse(stored.get(panelStateKey(slot('full'), ME)) ?? '');
+  assert.deepEqual(Object(entry).open, { run: false, task: true, review: true });
+});
+
 test('a choice made before the owner is known goes to that owner, beside what they saved', () => {
   savePanelState(slot('a'), 'run', true, ME);
   savePanelState(slot('a'), 'task', true, undefined);

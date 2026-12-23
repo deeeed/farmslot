@@ -96,6 +96,8 @@ test('slot observations preserve exact native pins and reject stale, previous-vi
     _requestedRecipeRunFromUrl: () => null,
     _requestedRecipeArtifactFromUrl: () => null,
     _requestedRecipeDependencyFromUrl: () => null,
+    _requestedRecipeNodeFromUrl: () => 'n7',
+    _requestedRecipeEvidenceModeFromUrl: () => null,
     _loadSelectedRecipeDependency() {},
     _loadSelectedRecipeEvidenceManifest() {},
     _loadSelectedRecipeArtifactPreview() {},
@@ -124,6 +126,7 @@ test('slot observations preserve exact native pins and reject stale, previous-vi
   await flush();
   assert.equal((view as SlotView)._linkedRun?.id, 'native');
   assert.equal(queries.requireRecipes().id, 'native');
+  assert.deepEqual([view._selectedRecipeNodeId, view._recipeEvidenceMode], ['n7', 'node']);
   const canonical = queries.slot.state.data!.run;
   assert.equal(
     view._linkedRun,

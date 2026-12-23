@@ -127,6 +127,17 @@ async function proveSlots({ page, drive, runs }, chat) {
   assert.equal((await gate()).panels, 'review', 'a link to the gate itself opens it too');
   await click(MAXIMIZE_GATE);
   await reach((s) => !s.editor, 'the maximized gate covers the editor');
+  await goTo('#slot/panel-busy?reviewDrawer=recipe');
+  const both = await busy();
+  assert.deepEqual(
+    [both.panels, both.editor],
+    ['run,review', true],
+    'only that drawer was maximized',
+  );
+  await page.evaluate('history.back()');
+  assert.equal((await gate()).editor, true, 'Back shows the gate beside the editor');
+  await click(MAXIMIZE_GATE);
+  await reach((s) => !s.editor, 'the maximized gate covers the editor');
   await page.evaluate('history.back()');
   const back = await busy();
   assert.deepEqual([back.panels, back.editor], ['run', true], 'the next slot has its editor');

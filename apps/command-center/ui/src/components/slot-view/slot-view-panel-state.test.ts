@@ -80,6 +80,7 @@ test('an address opens what it names for that visit only', () => {
     ['?recipeArtifact=a.png', ['review']],
     ['?recipeViewer=1', ['review']],
     ['?reviewDrawer=primary', ['review']],
+    ['?recipeViewer=0', []],
     ['?runId=run-1&contextId=worker', []],
   ] as const) {
     assert.deepEqual(open(visit('a', query)), panels, query);
@@ -112,6 +113,15 @@ test('choices survive an address change when nothing can be stored', (t) => {
   });
   const view = visit('a');
   setSlotViewPanelOpen(view, 'task', true, ME);
+  location.hash = '#slot/a?file=x.ts';
+  syncSlotViewPanelsWithUrl(view, ME);
+  assert.deepEqual(open(view), ['task']);
+});
+
+test('an address change leaves this tab as it is when another tab chose differently', () => {
+  const view = visit('a');
+  setSlotViewPanelOpen(view, 'task', true, ME);
+  setSlotViewPanelOpen(visit('a'), 'task', false, ME);
   location.hash = '#slot/a?file=x.ts';
   syncSlotViewPanelsWithUrl(view, ME);
   assert.deepEqual(open(view), ['task']);

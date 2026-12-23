@@ -138,7 +138,10 @@ const PANEL_PARAMS = {
 } as const;
 
 export function slotViewHashNamesDrawer(hash?: string): boolean {
-  return DRAWER_ITEM_PARAMS.some((name) => Boolean(getSlotViewHashParam(name, hash)));
+  return DRAWER_ITEM_PARAMS.some((name) => {
+    const value = getSlotViewHashParam(name, hash);
+    return name === 'recipeViewer' ? value === '1' : Boolean(value);
+  });
 }
 
 /** Takes a closed panel's items out of this slot's address, or a reload would open it again. */

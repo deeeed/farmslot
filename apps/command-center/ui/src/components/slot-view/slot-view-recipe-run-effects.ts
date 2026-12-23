@@ -111,6 +111,13 @@ export function applySlotViewRecipeRunsResult(
   run: Run,
   result: { recipeRuns: RecipeRunArtifactGroup[]; selectedRecipeRunId: string | null },
 ): void {
+  if (!view._recipeRuns.length && !view._selectedRecipeNodeId) {
+    // Loading the run cleared the node a link named.
+    view._selectedRecipeNodeId = view._requestedRecipeNodeFromUrl() ?? '';
+    view._recipeEvidenceMode = view._selectedRecipeNodeId
+      ? (view._requestedRecipeEvidenceModeFromUrl() ?? 'node')
+      : 'all';
+  }
   view._recipeRuns = result.recipeRuns;
   const pendingRecipeRunId = view._pendingRecipeRunSelectionId;
   const desiredId = slotViewDesiredRecipeRunId({

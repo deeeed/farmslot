@@ -28,7 +28,10 @@ interface WorkspaceItem {
 /** The session, and the storage owner, whose saved Workspace state each view shows. */
 const shownFor = new WeakMap<WorkspaceOpenHost, { session: string; scope?: string }>();
 /** What Workspace showed when it was closed, for opening it again. */
-const closedItems = new WeakMap<WorkspaceOpenHost, WorkspaceItem & { session: string }>();
+const closedItems = new WeakMap<
+  WorkspaceOpenHost,
+  WorkspaceItem & { session: string; scope?: string }
+>();
 
 /** Views whose Workspace is open for what the address names, not by the operator's choice. */
 const visiting = new WeakSet<WorkspaceOpenHost>();
@@ -72,6 +75,7 @@ export function setWorkspaceOpen(
     // An address that still named the item would open Workspace again on reload.
     closedItems.set(host, {
       session,
+      scope: scope ?? shownFor.get(host)?.scope,
       file: browserViewState.get(workspaceFields.file),
       line: browserViewState.get(workspaceFields.line),
       drop: browserViewState.get(workspaceFields.drop),
@@ -80,7 +84,10 @@ export function setWorkspaceOpen(
     return;
   }
   const closed = closedItems.get(host);
-  if (reopening && closed?.session === session && !urlNamesWorkspaceItem()) writeUrlItem(closed);
+  if (reopening && closed?.session === session && !urlNamesWorkspaceItem()) {
+    // Another owner of the same session must not be shown it.
+    if (!scope || !closed.scope || closed.scope === scope) writeUrlItem(closed);
+  }
 }
 
 function writeUrlItem(item: WorkspaceItem): void {
@@ -99,8 +106,10 @@ export function visitWorkspaceForDrop(host: WorkspaceOpenHost): void {
 /** The Drop that brought Workspace up is gone. */
 export function endWorkspaceDropVisit(host: WorkspaceOpenHost, scope = panelStateScope()): void {
   const owner = workspaceOwner(host);
+  // The address moved on to a file: the visit goes on until the address names nothing.
+  if (owner && urlNamesWorkspaceItem()) return;
   visiting.delete(host);
-  host.workspace = owner ? urlNamesWorkspaceItem() || savedOpen(owner, scope) : false;
+  host.workspace = owner ? savedOpen(owner, scope) : false;
 }
 
 function savedOpen(owner: NonNullable<ReturnType<typeof workspaceOwner>>, scope?: string) {
@@ -119,6 +128,9 @@ export function restoreWorkspaceOpen(host: WorkspaceOpenHost, scope = panelState
   // Reconnecting can briefly leave no storage owner; the operator still sees the same session.
   if (shown?.session === session && (!scope || shown.scope === scope)) return;
   shownFor.set(host, { session, scope });
+  const closed = closedItems.get(host);
+  // Closed before anyone was known: it belongs to the first owner to appear.
+  if (closed && !closed.scope) closed.scope = scope;
   const saved = savedOpen(owner, scope);
   const named = urlNamesWorkspaceItem();
   if (named && !saved) visiting.add(host);

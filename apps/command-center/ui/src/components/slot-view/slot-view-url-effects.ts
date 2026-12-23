@@ -38,6 +38,7 @@ import {
   requestedRunFromHash,
   slotSessionField,
   slotViewHash,
+  type SlotViewUrlState,
 } from './slot-view-url-state.js';
 
 export type SlotViewHashChangeTarget =
@@ -181,6 +182,27 @@ export type SlotViewUrlSyncTarget = Pick<SlotView, 'slotId' | 'isConnected'> &
     >
   >;
 
+function recipeDrawerUrlState(view: SlotViewUrlSyncTarget): Partial<SlotViewUrlState> {
+  // A link's recipe is selected once that run's recipes load; until then the address holds it.
+  const linked = <T>(read: () => T | null): T | undefined =>
+    view._recipeRuns?.length ? undefined : (read() ?? undefined);
+  return {
+    recipeRun: view._selectedRecipeRunId || linked(requestedRecipeRunFromHash),
+    recipeDependency:
+      view._selectedRecipeDependencyPath || linked(requestedRecipeDependencyFromHash),
+    recipeNode: view._selectedRecipeNodeId || linked(requestedRecipeNodeFromHash),
+    recipeEvidenceMode: view._selectedRecipeNodeId
+      ? view._recipeEvidenceMode
+      : linked(requestedRecipeEvidenceModeFromHash),
+    recipeArtifact: view._selectedRecipeArtifactPath || linked(requestedRecipeArtifactFromHash),
+    recipeViewerOpen: view._recipeLightboxOpen,
+    recipeViewerMode: view._recipeLightboxMode,
+    recipeViewerPair: view._recipeLightboxPairIndex,
+    reviewDrawerMode: view._reviewDrawerMode,
+    reviewDrawerVisit: view._urlOpenedPanels?.has('review'),
+  };
+}
+
 /** Update URL hash with current local slot-view state (replaceState to avoid history spam) */
 export function syncSlotViewUrlState(
   view: SlotViewUrlSyncTarget,
@@ -197,8 +219,6 @@ export function syncSlotViewUrlState(
   const contextForUrl = options?.clearRunPin
     ? undefined
     : (contextId ?? getSlotViewHashParam('contextId') ?? undefined);
-  // A link's recipe is selected once that run's recipes load; until then the address holds it.
-  const linked = <T>(read: () => T) => (view._recipeRuns?.length ? undefined : read());
   // Internal state is the single source of truth. Earlier sync calls from
   // _refreshLinkedRun/_refreshRecipeRuns happen before connectedCallback
   // restores history state, so connectedCallback hydrates _historyOpen /
@@ -213,22 +233,7 @@ export function syncSlotViewUrlState(
     file: fileForUrl,
     resource: view._resourcePanelOpen ? (resourceForUrl ?? '') : '',
     // A closed drawer leaves the address, or a reload would open it again.
-    ...(view._reviewPanelOpen
-      ? {
-          recipeRun: view._selectedRecipeRunId || (linked(requestedRecipeRunFromHash) ?? ''),
-          recipeDependency:
-            view._selectedRecipeDependencyPath || (linked(requestedRecipeDependencyFromHash) ?? ''),
-          recipeNode: view._selectedRecipeNodeId,
-          recipeEvidenceMode: view._recipeEvidenceMode,
-          recipeArtifact:
-            view._selectedRecipeArtifactPath || linked(requestedRecipeArtifactFromHash),
-          recipeViewerOpen: view._recipeLightboxOpen,
-          recipeViewerMode: view._recipeLightboxMode,
-          recipeViewerPair: view._recipeLightboxPairIndex,
-          reviewDrawerMode: view._reviewDrawerMode,
-          reviewDrawerVisit: view._urlOpenedPanels?.has('review'),
-        }
-      : {}),
+    ...(view._reviewPanelOpen ? recipeDrawerUrlState(view) : {}),
     historyOpen: view._historyOpen,
     historyRun: view._historyRunId,
   });

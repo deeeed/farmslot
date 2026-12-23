@@ -24,6 +24,7 @@ export function prepareSlotViewSlotChange(view: SlotView): void {
   view._cancelResourceRestoreRetry();
   view._resetRecipePanelState();
   view._reviewDrawerMode = 'primary';
+  view._reviewFullWidth = false;
   view._openFiles = [];
   view._activeFile = '';
   resetSlotViewMediaPreviewState(view);

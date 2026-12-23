@@ -87,8 +87,17 @@ export class ResourcePanel extends LitElement {
     }
   `;
 
+  /** Changes when the panel moves to another slot or leaves the page. */
+  private _visit = 0;
+
+  disconnectedCallback() {
+    super.disconnectedCallback();
+    this._visit += 1;
+  }
+
   updated(changed: Map<string, unknown>) {
     if (changed.has('slotId')) {
+      this._visit += 1;
       // Reset streams when slot changes
       this._activeStreams = [];
     }
@@ -126,12 +135,12 @@ export class ResourcePanel extends LitElement {
     e: CustomEvent<{ resourceId: string; action: ResourceControlAction }>,
   ) {
     const { resourceId, action } = e.detail;
-    const { slotId } = this;
+    const visit = this._visit;
     try {
       await gateway.request(
         Methods.RESOURCE_CONTROL,
         {
-          slotId,
+          slotId: this.slotId,
           resourceId,
           action,
         },
@@ -144,7 +153,7 @@ export class ResourcePanel extends LitElement {
       );
     }
     // On shutdown, remove the stream for this resource
-    if (action === 'shutdown' && this.slotId === slotId && this.isConnected) {
+    if (action === 'shutdown' && visit === this._visit) {
       this._activeStreams = this._activeStreams.filter((s) => s.resourceId !== resourceId);
       if (this._activeStreams.length === 0) {
         this.dispatchEvent(new CustomEvent('panel-close', { bubbles: true, composed: true }));

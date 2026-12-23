@@ -28,6 +28,13 @@ export function panelStateKey(owner: PanelOwner, scope: string): string {
 /** Choices made before anyone was known to own them, kept for the first owner to appear. */
 const unowned = new Map<string, { owner: PanelOwner; open: Record<string, boolean> }>();
 
+/** Choices this browser refused to store, by key, so they last until the page reloads. */
+const unstored = new Map<string, Record<string, boolean>>();
+
+function savedPanels(key: string): Record<string, boolean> {
+  return { ...readEntry(key)?.open, ...unstored.get(key) };
+}
+
 function adoptUnowned(scope: string): void {
   const waiting = [...unowned.values()];
   unowned.clear();
@@ -66,7 +73,7 @@ export function readPanelState(
 ): Record<string, boolean> {
   if (!scope) return unowned.get(`${owner.kind}:${ownerId(owner)}`)?.open ?? {};
   adoptUnowned(scope);
-  return readEntry(panelStateKey(owner, scope))?.open ?? {};
+  return savedPanels(panelStateKey(owner, scope));
 }
 
 /** Saves one operator choice and leaves the owner's other panels as they were. */
@@ -87,9 +94,14 @@ export function savePanelState(
 
 function writeEntry(owner: PanelOwner, changes: Record<string, boolean>, scope: string): void {
   const key = panelStateKey(owner, scope);
-  const saved = readEntry(key);
-  const entry: SavedPanels = { savedAt: Date.now(), open: { ...saved?.open, ...changes } };
-  if (!safeLsSet(key, JSON.stringify(entry)) || saved) return;
+  const isNew = !readEntry(key);
+  const entry: SavedPanels = { savedAt: Date.now(), open: { ...savedPanels(key), ...changes } };
+  if (!safeLsSet(key, JSON.stringify(entry))) {
+    unstored.set(key, entry.open);
+    return;
+  }
+  unstored.delete(key);
+  if (!isNew) return;
   const oldestFirst = safeLsKeys(ownerPrefix(owner, scope))
     .filter((candidate) => candidate !== key)
     .map((candidate) => ({ candidate, savedAt: readEntry(candidate)?.savedAt ?? 0 }))

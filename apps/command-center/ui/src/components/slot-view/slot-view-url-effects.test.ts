@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
 
+import type { RecipeRunArtifactGroup } from '@farmslot/protocol';
+
 import type {
   SlotViewActivityTarget,
   SlotViewHashChangeTarget,
@@ -13,6 +15,24 @@ mock.module('./slot-view-live-effects.js', {
 });
 const { handleSlotViewHashChange, restoreSlotViewActivityFromUrl, syncSlotViewUrlState } =
   await import('./slot-view-url-effects.js');
+
+const recipeRun: RecipeRunArtifactGroup = {
+  id: 'r',
+  label: 'r',
+  groupKind: 'live-run',
+  promoted: false,
+  status: 'pass',
+  source: 'recipe-run-artifacts',
+  recipeRunId: 'r',
+  artifactRoot: null,
+  artifactManifest: null,
+  recipeJson: null,
+  recipeQualityArtifact: null,
+  qualityReport: null,
+  workerLearnings: null,
+  isStale: false,
+  selectionReason: 'latest-run',
+};
 
 test('late slot work cannot overwrite another route or a replacement view', (t) => {
   const previousLocation = Object.getOwnPropertyDescriptor(globalThis, 'location');
@@ -57,6 +77,16 @@ test('late slot work cannot overwrite another route or a replacement view', (t) 
   syncSlotViewUrlState(view);
   assert.equal(writtenParams().get('session'), 'host');
   assert.equal(writtenParams().get('contextId'), 'native-worker');
+
+  // A recipe link holds until its run's recipes load; then the selection decides.
+  const recipe = 'recipeRun=r&recipeNode=n7&recipeEvidenceMode=node&recipeArtifact=a.png';
+  location.hash = `#slot/runner-1?${recipe}`;
+  const drawer = { slotId: 'runner-1', isConnected: true, _reviewPanelOpen: true };
+  writes.length = 0;
+  syncSlotViewUrlState({ ...drawer, _recipeRuns: [] });
+  assert.deepEqual(writes, []);
+  syncSlotViewUrlState({ ...drawer, _recipeRuns: [recipeRun], _selectedRecipeRunId: 'r' });
+  assert.deepEqual(writes, ['#slot/runner-1?recipeRun=r']);
 });
 
 test('slot-view ?tab=diff restores Branch Changes without eager diff load and resets cleanly on Back', (t) => {

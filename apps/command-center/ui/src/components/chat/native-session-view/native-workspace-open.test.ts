@@ -87,6 +87,24 @@ test('an address opens its file for the visit; closing takes the file out of the
   assert.deepEqual([params.get('nativeFile'), params.get('nativeFileLine')], ['a.ts', '7']);
 });
 
+test('a closed file is offered again to its owner only', () => {
+  for (const [closedBy, reopenedBy, file] of [
+    [ME, ME, 'a.ts'],
+    [ME, 'someone-else', null],
+    [undefined, ME, 'a.ts'],
+    [undefined, 'someone-else', null],
+  ] as const) {
+    const host = visit('s1', '&nativeFile=a.ts');
+    restoreWorkspaceOpen(host, closedBy);
+    setWorkspaceOpen(host, false, closedBy);
+    restoreWorkspaceOpen(host, ME);
+    restoreWorkspaceOpen(host, reopenedBy);
+    setWorkspaceOpen(host, true, reopenedBy);
+    const params = new URLSearchParams(location.hash.split('?')[1]);
+    assert.equal(params.get('nativeFile'), file, `${closedBy} then ${reopenedBy}`);
+  }
+});
+
 test('embedded views neither read nor save the choice', () => {
   setWorkspaceOpen(visit('s1'), true, ME);
   const before = [...stored];
@@ -147,6 +165,15 @@ test('leaving a Drop saves nothing and keeps the file the address moved to', () 
   location.hash = '#native?sessionId=s1';
   endWorkspaceDropVisit(kept, ME);
   assert.equal(kept.workspace, true);
+
+  // From the Drop to a file and then to neither: the visit lasts as long as the address names one.
+  const moving = visit('s2', '&nativeDrop=board');
+  location.hash = '#native?sessionId=s2&nativeFile=a.ts';
+  endWorkspaceDropVisit(moving, ME);
+  assert.equal(moving.workspace, true);
+  location.hash = '#native?sessionId=s2';
+  syncWorkspaceWithUrl(moving, ME);
+  assert.equal(moving.workspace, false);
 
   // Workspace that came up only for the Drop goes with it.
   const host = visit('s2');
