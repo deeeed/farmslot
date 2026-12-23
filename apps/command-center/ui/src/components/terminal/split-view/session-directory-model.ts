@@ -16,13 +16,7 @@ import {
   type TmuxWorkerWatchEntry,
 } from '@farmslot/protocol';
 
-import {
-  encodeWorkerTerminalRef,
-  watchEntryDescription,
-  watchEntryTitle,
-  workerDescription,
-  workerTitle,
-} from '../split-view-model.js';
+import { watchEntryDescription, workerDescription } from '../split-view-model.js';
 
 import {
   classifyTmuxWorkerAttention,
@@ -41,6 +35,8 @@ export interface ChatDirectorySource {
 export interface TmuxDirectorySource {
   kind: 'tmux';
   ref: TmuxWorkerRef;
+  windowCount: number;
+  open?: TmuxWorkerRef;
   title: string;
   description: string;
   worker?: TmuxWorkerSummary;
@@ -58,8 +54,7 @@ export interface SessionDirectoryInput {
   matchingNative: readonly NativeSessionMatch[];
   /** `matchingNative` is a search result, best match first. */
   nativeRanked: boolean;
-  watchEntries: readonly TmuxWorkerWatchEntry[];
-  liveWorkers: readonly TmuxWorkerSummary[];
+  tmuxSessions: readonly TmuxDirectorySession[];
   runs: readonly RunListRow[];
   /** tmux panes tiled in the grid; tiled shells are never hidden. */
   openWorkers: readonly TmuxWorkerRef[];
@@ -93,19 +88,97 @@ function runWorkLinks(
   };
 }
 
+export function tmuxSessionKey(ref: TmuxWorkerRef): string {
+  return JSON.stringify([ref.nodeId, ref.session]);
+}
+
+const priority: Record<SessionAttentionKind, number> = {
+  'needs-input': 3,
+  working: 2,
+  stalled: 1,
+  idle: 0,
+};
+
+export interface TmuxDirectorySession {
+  ref: TmuxWorkerRef;
+  workers: TmuxWorkerSummary[];
+  worker?: TmuxWorkerSummary;
+  watchEntry?: TmuxWorkerWatchEntry;
+  attention: SessionAttentionStatus;
+}
+
+/** Group before search and attention filters so a matching pane never hides its siblings. */
+export function groupTmuxSessions(
+  workers: readonly TmuxWorkerSummary[],
+  watches: readonly TmuxWorkerWatchEntry[],
+): TmuxDirectorySession[] {
+  const groups = new Map<string, TmuxDirectorySession>();
+  for (const watchEntry of watches) {
+    const { ref } = watchEntry;
+    const key = tmuxSessionKey(ref);
+    if (!groups.has(key))
+      groups.set(key, {
+        ref,
+        watchEntry,
+        workers: [],
+        attention: classifyTmuxWorkerAttention(undefined),
+      });
+  }
+  // The inventory includes watched panes. A watch contributes metadata, never another pane.
+  for (const worker of workers) {
+    const { ref } = worker;
+    const key = tmuxSessionKey(ref);
+    const attention = classifyTmuxWorkerAttention(worker);
+    const group = groups.get(key);
+    if (!group) {
+      groups.set(key, { ref, worker, workers: [worker], attention });
+      continue;
+    }
+    group.workers.push(worker);
+    if (
+      !group.worker ||
+      priority[attention.kind] > priority[group.attention.kind] ||
+      (attention.kind === group.attention.kind && worker.active && !group.worker.active)
+    ) {
+      group.worker = worker;
+      group.ref = ref;
+      group.attention = attention;
+    }
+  }
+  return [...groups.values()];
+}
+
+/** Keep the saved star intact when its exact pane has closed but another window survives. */
+export function watchlistTargets(
+  watches: TmuxWorkerWatchEntry[],
+  workers: readonly TmuxWorkerSummary[],
+): TmuxWorkerWatchEntry[] {
+  if (watches.every((entry) => entry.live)) return watches;
+  const sessions = new Map(
+    groupTmuxSessions(workers, []).map(({ ref }) => [tmuxSessionKey(ref), ref]),
+  );
+  return watches.map((entry) => {
+    const fallback = !entry.live && sessions.get(tmuxSessionKey(entry.ref));
+    return fallback ? { ...entry, ref: fallback } : entry;
+  });
+}
+
 function tmuxEntry(
-  ref: TmuxWorkerRef,
-  title: string,
-  description: string,
-  worker: TmuxWorkerSummary | undefined,
+  { ref, worker, workers, watchEntry, attention }: TmuxDirectorySession,
   runsById: ReadonlyMap<string, RunListRow>,
-  watchEntry?: TmuxWorkerWatchEntry,
+  open?: TmuxWorkerRef,
 ): DirectoryEntry {
-  const attention = classifyTmuxWorkerAttention(worker);
+  const title = ref.session;
+  const description = worker
+    ? workerDescription(worker)
+    : watchEntry
+      ? watchEntryDescription(watchEntry)
+      : title;
+  const windowCount = new Set(workers.map(({ ref }) => ref.window).filter(Boolean)).size;
   const run = worker?.linkedRunId ? runsById.get(worker.linkedRunId) : undefined;
   const branch = worker?.branch ?? run?.branch;
   return {
-    id: `tmux:${encodeWorkerTerminalRef(ref)}`,
+    id: `tmux:${tmuxSessionKey(ref)}`,
     executionNodeId: ref.nodeId,
     state: worker ? TMUX_STATE[attention.kind] : 'closed',
     name: title,
@@ -120,6 +193,8 @@ function tmuxEntry(
       kind: 'tmux',
       ref,
       title,
+      windowCount,
+      open,
       description,
       ...(worker ? { worker } : {}),
       ...(watchEntry ? { watchEntry } : {}),
@@ -158,43 +233,40 @@ function isShellCommand(command: string | undefined): boolean {
  * operator asks for it. Needs positive evidence (the pane's foreground process is a shell);
  * editors, unknown processes and run-linked panes always stay visible.
  */
-export function isIdleShell(entry: DirectoryEntry, openWorkers: readonly TmuxWorkerRef[]): boolean {
-  const { source } = entry;
-  if (source.kind !== 'tmux' || source.watchEntry || source.attention.kind !== 'idle') return false;
-  const { worker } = source;
-  if (!worker || worker.dead || !isShellCommand(worker.command)) return false;
+function isIdleShell(worker: TmuxWorkerSummary): boolean {
+  if (worker.dead || !isShellCommand(worker.command)) return false;
   // The classifier falls back to idle for unknown activity; hiding needs a real idle reading.
   const { state, attentionReason } = worker.status;
   if (state !== 'idle' && state !== 'waiting' && attentionReason !== 'idle') return false;
   if (worker.linkedRunId || worker.linkedSlotId || worker.linkedRunner) return false;
-  if (worker.processRunnerIds?.length) return false;
-  return !openWorkers.some((open) => tmuxWorkerRefsMatch(open, source.ref));
+  return !worker.processRunnerIds?.length;
 }
 
 export function buildSessionDirectory(input: SessionDirectoryInput): SessionDirectory {
   const runsById = new Map(input.runs.map((run) => [run.id, run]));
-  const tmux = [
-    ...input.watchEntries.map((entry) =>
-      tmuxEntry(
-        entry.ref,
-        watchEntryTitle(entry),
-        watchEntryDescription(entry),
-        entry.worker,
-        runsById,
-        entry,
-      ),
-    ),
-    ...input.liveWorkers.map((worker) =>
-      tmuxEntry(worker.ref, workerTitle(worker), workerDescription(worker), worker, runsById),
-    ),
-  ];
-  const idle = new Set(tmux.filter((entry) => isIdleShell(entry, input.openWorkers)));
-  const shownTmux = input.showIdleShells ? tmux : tmux.filter((entry) => !idle.has(entry));
+  const shownTmux: DirectoryEntry[] = [];
+  for (const session of input.tmuxSessions) {
+    // A linked tmux session can also have this exact pane tiled under another name.
+    const open = input.openWorkers.find(
+      (ref) =>
+        (ref.nodeId === session.ref.nodeId && ref.session === session.ref.session) ||
+        session.workers.some((worker) => tmuxWorkerRefsMatch(ref, worker.ref)),
+    );
+    if (
+      !input.showIdleShells &&
+      !session.watchEntry &&
+      !open &&
+      session.attention.kind === 'idle' &&
+      session.workers.every(isIdleShell)
+    )
+      continue;
+    shownTmux.push(tmuxEntry(session, runsById, open));
+  }
   const entries = [...input.matchingNative.map(chatEntry), ...shownTmux];
   return {
     // Ranked search keeps chat hits first in rank order; terminals follow.
     view: buildSessionControlPlaneView(entries, input.group, input.nativeRanked),
     entryCount: entries.length,
-    hiddenIdleShells: input.showIdleShells ? 0 : idle.size,
+    hiddenIdleShells: input.tmuxSessions.length - shownTmux.length,
   };
 }

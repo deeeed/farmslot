@@ -20,7 +20,11 @@ import {
   type TerminalTargetState,
 } from './terminal-view-model.js';
 import { createTerminalOutputFilter, type TerminalOutputFilter } from './terminal-view-queries.js';
-import type { TerminalMode, TmuxWindowSummary } from './terminal-view-renderers.js';
+import type {
+  TerminalMode,
+  TmuxWindowSummary,
+  WorkerWindowTab,
+} from './terminal-view-renderers.js';
 import type { TerminalWheelScrollController } from './terminal-view-scroll.js';
 
 let terminalInstanceSeq = 0;
@@ -31,6 +35,7 @@ export abstract class TerminalViewState extends LitElement {
   @property({ type: String }) contextId = '';
   @property({ type: String }) runId = '';
   @property({ type: String }) workerRefJson = '';
+  @property({ attribute: false }) workerWindows?: WorkerWindowTab[];
   @property({ type: Boolean }) compact = false;
   /** An unfocused tiled pane: keep the terminal, drop Quick Asks and tmux helper rows. */
   @property({ type: Boolean, reflect: true, attribute: 'quiet-chrome' }) quietChrome = false;

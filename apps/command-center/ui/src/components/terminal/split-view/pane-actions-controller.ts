@@ -38,7 +38,13 @@ import {
   saveSplitViewWatchItems,
   syncNativeAndCopilotQueries,
 } from './persistence-controller.js';
-import { isOnSessionsRoute, maxSplitSlots, watchEntries } from './selectors.js';
+import {
+  isOnSessionsRoute,
+  machineFilteredWorkers,
+  maxSplitSlots,
+  watchEntries,
+} from './selectors.js';
+import { watchlistTargets } from './session-directory-model.js';
 import { splitPaneKey } from './session-identity.js';
 import type { TerminalSplitViewHost } from './types.js';
 
@@ -181,7 +187,10 @@ export function handleSplitViewKeyDown(
 }
 
 export function openWatchlist(host: TerminalSplitViewHost): void {
-  const watchRefs = selectWatchlistTerminalRefs(watchEntries(host), host._hasCurrentWorkerSession);
+  const watchRefs = selectWatchlistTerminalRefs(
+    watchlistTargets(watchEntries(host), machineFilteredWorkers(host)),
+    host._hasCurrentWorkerSession,
+  );
   const sameWatchlist =
     host._selectedSlots.filter(Boolean).length === 0 &&
     host._selectedNativeSessions.length === 0 &&
@@ -333,6 +342,7 @@ export function openAlertItem(host: TerminalSplitViewHost, item: SessionAlertIte
 }
 
 export function openWorkerPane(host: TerminalSplitViewHost, ref: TmuxWorkerRef): void {
+  host._focusedPane = splitPaneKey({ type: 'worker', ref });
   if (host._layout === '1x1' && host._selectedNativeSessions.length > 0) {
     host._layout = 'auto';
   }
@@ -385,7 +395,9 @@ export function toggleWorkerWatch(host: TerminalSplitViewHost, worker: TmuxWorke
 export function removeWatchEntry(host: TerminalSplitViewHost, entry: TmuxWorkerWatchEntry): void {
   saveSplitViewWatchItems(
     host,
-    host._workerWatchItems.filter((item) => encodeWorkerTerminalRef(item.ref) !== entry.id),
+    host._workerWatchItems.filter(
+      (item) => item.ref.nodeId !== entry.ref.nodeId || item.ref.session !== entry.ref.session,
+    ),
   );
 }
 

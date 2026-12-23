@@ -134,14 +134,16 @@ export function watchEntries(
   });
 }
 
-export function workerFilterCounts(host: TerminalSplitViewHost): Record<WorkerPaneFilter, number> {
-  const workers = machineFilteredWorkers(host);
-  const farmslot = workers.filter(isFarmslotWorker).length;
-  return {
-    adhoc: workers.length - farmslot,
-    all: workers.length,
-    farmslot,
-  };
+export function workerFilterCounts(
+  sessions: readonly { workers: TmuxWorkerSummary[] }[],
+): Record<WorkerPaneFilter, number> {
+  const counts = { adhoc: 0, all: 0, farmslot: 0 };
+  for (const { workers } of sessions) {
+    if (workers.length) counts.all++;
+    if (workers.some(isFarmslotWorker)) counts.farmslot++;
+    if (workers.some((worker) => !isFarmslotWorker(worker))) counts.adhoc++;
+  }
+  return counts;
 }
 
 export function readCachedNativeActivity(

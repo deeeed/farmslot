@@ -2,17 +2,13 @@ import {
   type RunListRow,
   searchSessions,
   sessionControlPlaneKey,
-  type TmuxWorkerSummary,
   type TmuxWorkerWatchEntry,
 } from '@farmslot/protocol';
 
 import {
-  encodeWorkerTerminalRef,
   isCopilotSessionActive,
   partitionStandaloneNativeSessions,
   reconcileTerminalWatchlist,
-  watchEntryDescription,
-  watchEntryTitle,
   workerDescription,
   type WorkerPaneFilter,
   workerTitle,
@@ -22,7 +18,6 @@ import {
   classifyCopilotAttention,
   classifyNativeSessionAttention,
   classifyRunAttention,
-  classifyTmuxWorkerAttention,
   matchesAttentionFilter,
   type SessionAttentionStatus,
   type SessionsAttentionSummary,
@@ -37,6 +32,11 @@ import {
   watchEntries,
   workerFilterCounts,
 } from './selectors.js';
+import {
+  groupTmuxSessions,
+  type TmuxDirectorySession,
+  tmuxSessionKey,
+} from './session-directory-model.js';
 import type { NativeSessionMatch } from './session-tree-renderers.js';
 import type { TerminalSplitViewHost } from './types.js';
 
@@ -59,8 +59,7 @@ export interface CatalogViewData {
   /** `matchingNative` is a search result, best match first. */
   nativeRanked: boolean;
   matchingAttentionRuns: Array<{ run: RunListRow; attention: SessionAttentionStatus }>;
-  visibleWatchEntries: ReturnType<typeof watchEntries>;
-  visibleLiveUnwatched: TmuxWorkerSummary[];
+  tmuxSessions: TmuxDirectorySession[];
 }
 
 function resolveReadErrorSummary(host: TerminalSplitViewHost): string | undefined {
@@ -150,64 +149,37 @@ function isLinkedToActiveRun(
   );
 }
 
-function collectVisibleTmuxWorkers(
+function visibleTmuxSessions(
   host: TerminalSplitViewHost,
-  allMachineWorkers: readonly TmuxWorkerSummary[],
-  reconciledWatch: readonly TmuxWorkerWatchEntry[],
+  sessions: TmuxDirectorySession[],
+  watches: TmuxWorkerWatchEntry[],
   activeRuns: readonly RunListRow[],
-  attentionActive: boolean,
-): {
-  visibleWatchEntries: ReturnType<typeof watchEntries>;
-  visibleLiveUnwatched: TmuxWorkerSummary[];
-} {
-  const activeRunIds = new Set(activeRuns.map((run) => run.id));
-  const activeSlotIds = new Set(
-    activeRuns.map((run) => run.slotId).filter((slotId): slotId is string => Boolean(slotId)),
-  );
-
-  const baseWatchEntries = attentionActive
-    ? reconciledWatch.filter((entry) =>
-        matchesWorkerSearch(
-          host._workerSearch,
-          `${watchEntryTitle(entry)} ${watchEntryDescription(entry)}`,
-        ),
+): TmuxDirectorySession[] {
+  if (host._attentionFilter === 'all') {
+    const matches = new Set(
+      [...watchEntries(host, watches), ...filteredWorkers(host)].map(({ ref }) =>
+        tmuxSessionKey(ref),
+      ),
+    );
+    return sessions.filter(({ ref }) => matches.has(tmuxSessionKey(ref)));
+  }
+  const runIds = new Set(activeRuns.map((run) => run.id));
+  const slotIds = new Set(activeRuns.flatMap((run) => (run.slotId ? [run.slotId] : [])));
+  return sessions.filter(({ worker, workers, attention, watchEntry }) => {
+    if (!worker || !matchesAttentionFilter(attention.kind, host._attentionFilter)) return false;
+    if (
+      isLinkedToActiveRun(
+        worker.linkedRunId ?? watchEntry?.item.linkedRunId,
+        worker.linkedSlotId ?? watchEntry?.item.linkedSlotId,
+        runIds,
+        slotIds,
       )
-    : watchEntries(host, reconciledWatch);
-  const visibleWatchEntries = attentionActive
-    ? baseWatchEntries.filter((entry) => {
-        // A watched pane that is gone has no state to filter by, so it is not an idle session.
-        if (!entry.worker) return false;
-        const linkedRunId = entry.worker.linkedRunId ?? entry.item.linkedRunId;
-        const linkedSlotId = entry.worker.linkedSlotId ?? entry.item.linkedSlotId;
-        if (isLinkedToActiveRun(linkedRunId, linkedSlotId, activeRunIds, activeSlotIds)) {
-          return false;
-        }
-        return matchesAttentionFilter(
-          classifyTmuxWorkerAttention(entry.worker).kind,
-          host._attentionFilter,
-        );
-      })
-    : baseWatchEntries;
-
-  const baseLiveWorkers = attentionActive
-    ? allMachineWorkers.filter((worker) =>
-        matchesWorkerSearch(
-          host._workerSearch,
-          `${workerTitle(worker)} ${workerDescription(worker)}`,
-        ),
-      )
-    : filteredWorkers(host);
-  const watched = new Set(host._workerWatchItems.map((item) => encodeWorkerTerminalRef(item.ref)));
-  const visibleLiveUnwatched = baseLiveWorkers.filter((worker) => {
-    if (watched.has(encodeWorkerTerminalRef(worker.ref))) return false;
-    if (!attentionActive) return true;
-    if (isLinkedToActiveRun(worker.linkedRunId, worker.linkedSlotId, activeRunIds, activeSlotIds)) {
+    )
       return false;
-    }
-    return matchesAttentionFilter(classifyTmuxWorkerAttention(worker).kind, host._attentionFilter);
+    return workers.some((pane) =>
+      matchesWorkerSearch(host._workerSearch, `${workerTitle(pane)} ${workerDescription(pane)}`),
+    );
   });
-
-  return { visibleWatchEntries, visibleLiveUnwatched };
 }
 
 export function collectCatalogViewData(host: TerminalSplitViewHost): CatalogViewData {
@@ -215,8 +187,10 @@ export function collectCatalogViewData(host: TerminalSplitViewHost): CatalogView
   const attentionActive = host._attentionFilter !== 'all';
   const isFiltered = hasSearch || attentionActive || host._transportFilter !== 'all';
 
-  const counts = workerFilterCounts(host);
   const allMachineWorkers = machineFilteredWorkers(host);
+  const reconciledWatch = reconcileTerminalWatchlist(host._workerWatchItems, allMachineWorkers);
+  const sessions = groupTmuxSessions(allMachineWorkers, reconciledWatch);
+  const counts = workerFilterCounts(sessions);
   const activeRuns = filteredActiveRuns(host);
   const copilotActive = isCopilotSessionActive(host._copilotSession);
   const { active: activeNative, closed: closedNative } = partitionStandaloneNativeSessions(
@@ -235,7 +209,7 @@ export function collectCatalogViewData(host: TerminalSplitViewHost): CatalogView
     copilotSession: host._copilotSession,
     copilotActive,
     allNativeSessions: host._nativeSessions,
-    tmuxWorkers: allMachineWorkers,
+    tmuxWorkers: sessions.flatMap(({ worker }) => (worker ? [worker] : [])),
     activeRuns,
     selectedNativeSessions: host._selectedNativeSessions,
     selectedRuns: host._selectedRuns,
@@ -282,27 +256,16 @@ export function collectCatalogViewData(host: TerminalSplitViewHost): CatalogView
     }))
     .filter(({ attention }) => matchesAttentionFilter(attention.kind, host._attentionFilter));
 
-  // One join of starred sessions to live panes serves the rows and the total.
-  const reconciledWatch = reconcileTerminalWatchlist(host._workerWatchItems, allMachineWorkers);
-  const { visibleWatchEntries, visibleLiveUnwatched } = collectVisibleTmuxWorkers(
-    host,
-    allMachineWorkers,
-    reconciledWatch,
-    activeRuns,
-    attentionActive,
-  );
-
+  const tmuxSessions = visibleTmuxSessions(host, sessions, reconciledWatch, activeRuns);
   const matchingAttentionRuns = collectMatchingAttentionRuns(host, activeRuns);
   // While filtering by attention, show matching items across both transports without mutating saved filter choice.
   const showNative = attentionActive || host._transportFilter !== 'tmux';
   const showTmux = attentionActive || host._transportFilter !== 'native';
   const nativeCount = standaloneNative.length + (copilotActive ? 1 : 0);
-  // A starred session whose pane is gone still lists a row, so it counts toward the total too.
-  const unavailableStarred = reconciledWatch.filter((entry) => !entry.live).length;
-  const tmuxCount = counts.all + unavailableStarred;
+  const tmuxCount = sessions.length;
   const totalCount = nativeCount + tmuxCount + (attentionActive ? matchingAttentionRuns.length : 0);
   const visibleNativeCount = showNative ? matchingNative.length + (copilotMatches ? 1 : 0) : 0;
-  const visibleTmuxCount = showTmux ? visibleWatchEntries.length + visibleLiveUnwatched.length : 0;
+  const visibleTmuxCount = showTmux ? tmuxSessions.length : 0;
   const matchingCount = visibleNativeCount + visibleTmuxCount + matchingAttentionRuns.length;
 
   return {
@@ -323,7 +286,6 @@ export function collectCatalogViewData(host: TerminalSplitViewHost): CatalogView
     matchingNative,
     nativeRanked: searched.ranked,
     matchingAttentionRuns,
-    visibleWatchEntries,
-    visibleLiveUnwatched,
+    tmuxSessions,
   };
 }

@@ -91,6 +91,9 @@ test('tints key by the exact tmux session and run, never by the pane container',
     splitPaneKey({ type: 'worker', ref: linked }),
   );
   assert.notEqual(tmuxTintKey(first), tmuxTintKey(linked));
+  const sibling = { ...first, target: '%5' };
+  assert.equal(tmuxTintKey(first), tmuxTintKey(sibling));
+  assert.equal(parseSessionTints('{"tmux:mac:farm-1:%4":"blue"}')[tmuxTintKey(sibling)], 'blue');
   assert.notEqual(
     paneTintKey({ type: 'worker', ref: first }),
     paneTintKey({ type: 'worker', ref: linked }),

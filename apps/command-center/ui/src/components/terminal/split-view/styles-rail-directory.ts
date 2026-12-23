@@ -90,6 +90,9 @@ const rowStyles = css`
     color: ${muted};
     font-size: 11px;
   }
+  .dir-row[data-session] .dir-row-meta {
+    flex: 0 2 30%;
+  }
   /* Row actions overlay the row end when it is hovered or holds focus. They stay in the tab
      order and keep a layout box while transparent, so a row whose main button is disabled
      still reaches its links by keyboard. */

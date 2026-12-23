@@ -76,6 +76,16 @@ export async function tmuxAction(
   method: TmuxActionMethod,
   params: Record<string, unknown> = {},
 ): Promise<void> {
+  // Worker PTYs are bound to exact panes. Let the grid replace the subscription and input
+  // target together; tmux.selectWindow alone is slot-scoped and would leave input behind.
+  if (host._workerRef()) {
+    if (method !== Methods.TMUX_SELECT_WINDOW) return;
+    const tab = host.workerWindows?.find(({ index }) => index === params.index);
+    if (tab && !tab.active && host.canAttachWorker?.(tab.ref)) {
+      host.dispatchEvent(new CustomEvent('worker-window-selected', { detail: tab.ref }));
+    }
+    return;
+  }
   try {
     const target =
       method === Methods.TMUX_SELECT_WINDOW
