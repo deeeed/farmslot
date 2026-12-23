@@ -48,11 +48,14 @@ const RECORD_SUBMODULE = [
   // and untracked files. --no-textconv: no configured converters, as completion.
   // `git diff` against the worktree refreshes the index even with --no-optional-locks, so
   // the reads use a private copy; `cp -p` keeps the mtime git's racy-clean check compares.
+  // --submodule=short: diff.submodule=diff would recurse into a nested submodule's real index.
   'index=$(git -C "$p" rev-parse --absolute-git-dir)/index || return 1;',
-  'dirty=$(tmp=$(mktemp -d) || exit 1; trap \'rm -rf "$tmp"\' EXIT;',
+  'dirty=$(tmp=$(mktemp -d "${TMPDIR:-/tmp}/farmslot-git-index.XXXXXX") || exit 1; trap \'rm -rf "$tmp"\' EXIT;',
+  // Absolute, because `git -C` resolves a relative GIT_INDEX_FILE inside the submodule.
+  'tmp=$(cd "$tmp" >/dev/null && pwd) || exit 1;',
   'if [ -f "$index" ]; then cp -p "$index" "$tmp/index" || exit 1; fi;',
   'export GIT_INDEX_FILE="$tmp/index";',
-  '{ git --no-optional-locks -C "$p" diff --binary --no-ext-diff --no-textconv HEAD -- && git --no-optional-locks -C "$p" diff --cached --binary --no-ext-diff --no-textconv HEAD -- && git --no-optional-locks -C "$p" status --porcelain=v1 -z --untracked-files=all --ignore-submodules=none; } | git hash-object --stdin) || return 1;',
+  '{ git --no-optional-locks -C "$p" diff --submodule=short --binary --no-ext-diff --no-textconv HEAD -- && git --no-optional-locks -C "$p" diff --cached --binary --no-ext-diff --no-textconv HEAD -- && git --no-optional-locks -C "$p" status --porcelain=v1 -z --untracked-files=all --ignore-submodules=none; } | git hash-object --stdin) || return 1;',
   '[ "$dirty" = "$empty" ] && dirty=clean;',
   'fi;',
   'printf \'%s %s %s\\t%s\\0\' "${meta##* }" "$commit" "$dirty" "$p";',

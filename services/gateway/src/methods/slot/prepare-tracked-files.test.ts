@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -239,6 +240,31 @@ test('the submodule probe leaves a stat-dirty submodule index untouched', (t) =>
   const after = snap();
   assert.deepEqual(readFileSync(index), bytes, 'the probe must not rewrite the index');
   assert.ok(snapshotsEqual(before, after), 'a touched but identical file is still clean');
+});
+
+test('the submodule probe does not recurse into a nested submodule index', (t) => {
+  const { repo, snap, inSub } = withSubmodule(t, 'vendor/sub');
+  const nested = path.join(repo, 'vendor/sub/nested');
+  const source = path.join(repo, 'vendor/sub');
+  inSub('-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', source, 'nested');
+  inSub('commit', '-qm', 'nest');
+  inSub('config', 'diff.submodule', 'diff');
+  writeFileSync(path.join(nested, 'edited.txt'), 'one\n');
+  inSub('-C', 'nested', 'add', 'edited.txt');
+  writeFileSync(path.join(nested, 'edited.txt'), 'two\n');
+  utimesSync(path.join(nested, 's.txt'), new Date(0), new Date(0));
+  const index = path.join(inSub('-C', 'nested', 'rev-parse', '--absolute-git-dir'), 'index');
+  const bytes = readFileSync(index);
+  snap();
+  assert.deepEqual(readFileSync(index), bytes);
+});
+
+test('a relative TMPDIR still reads the submodule index', (t) => {
+  const { repo } = withSubmodule(t, 'vendor/sub');
+  mkdirSync(path.join(repo, 'scratch'));
+  const snapshot = parse(sh(`export TMPDIR=./scratch; ${buildTrackedFilesSnapshotCommand(repo)}`));
+  assert.match(snapshot.submodules.get('vendor/sub') ?? '', / clean$/);
+  assert.deepEqual(readdirSync(path.join(repo, 'scratch')), [], 'no index copy is left behind');
 });
 
 test('tree comparisons opt out of optional locks', (t) => {

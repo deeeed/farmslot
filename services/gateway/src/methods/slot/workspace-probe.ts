@@ -56,12 +56,13 @@ while i<len(entries):
  except FileNotFoundError: digest.update(b'deleted')
 digest.update(git('diff','--cached','--binary','--no-ext-diff','--no-textconv'))
 # A worktree diff refreshes the index even with GIT_OPTIONAL_LOCKS=0, so it reads a private copy.
-# copy2 keeps the mtime that git's racy-clean check compares.
+# copy2 keeps the mtime that git's racy-clean check compares. --submodule=short: diff.submodule=diff
+# would recurse into a submodule's real index.
 index=pathlib.Path(os.fsdecode(git('rev-parse','--absolute-git-dir').rstrip(b'\\n')),'index')
 with tempfile.TemporaryDirectory() as scratch:
  private=os.path.join(scratch,'index')
  if index.is_file(): shutil.copy2(index,private)
- digest.update(git('diff','--binary','--no-ext-diff','--no-textconv',env={**os.environ,'GIT_INDEX_FILE':private}))
+ digest.update(git('diff','--submodule=short','--binary','--no-ext-diff','--no-textconv',env={**os.environ,'GIT_INDEX_FILE':private}))
 ref='refs/remotes/origin/'+default
 local=git('rev-parse','--verify',ref,optional=True).decode().strip() or None
 behind=git('rev-list','--count','HEAD..'+ref,optional=True).decode().strip() if local else ''
