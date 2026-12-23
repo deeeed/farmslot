@@ -4,7 +4,7 @@ import type { ResourcePanel } from '../resources/resource-panel.js';
 
 import type { SlotView } from './slot-view.js';
 import { refreshSlotViewDrafts } from './slot-view-edit-effects.js';
-import { slotViewPendingReviewDecision, slotViewReviewDrawerKey } from './slot-view-model.js';
+import { restoreSlotViewPanels } from './slot-view-panel-state.js';
 import { refreshSlotViewRecipeRunnerOptions } from './slot-view-recipe-runner-effects.js';
 import { connectSlotViewLayoutObserver } from './slot-view-resize-effects.js';
 import { restoreSlotViewActivityFromUrl } from './slot-view-url-effects.js';
@@ -23,7 +23,6 @@ export function prepareSlotViewSlotChange(view: SlotView): void {
   view._unpinnedWorkspaceRunId = null;
   view._cancelResourceRestoreRetry();
   view._resetRecipePanelState();
-  view._dismissedReviewDrawerKey = '';
   view._openFiles = [];
   view._activeFile = '';
   resetSlotViewMediaPreviewState(view);
@@ -44,7 +43,7 @@ export function prepareSlotViewSlotChange(view: SlotView): void {
   view._unavailableContextKeys = new Set();
   view._revealLine = 0;
   view._showInlineComments = false;
-  view._resourcePanelOpen = !!view._requestedResourceFromUrl();
+  restoreSlotViewPanels(view);
   restoreSlotViewActivityFromUrl(view);
   if (view._isLive) {
     if (gateway.connectionState === 'connected') {
@@ -110,6 +109,7 @@ export function handleSlotViewUpdated(view: SlotView, changed: Map<string, unkno
       changed.has('_activeFile') ||
       changed.has('_activeResourceId') ||
       changed.has('_resourcePanelOpen') ||
+      changed.has('_reviewPanelOpen') ||
       changed.has('_selectedRecipeRunId') ||
       changed.has('_selectedRecipeDependencyPath') ||
       changed.has('_selectedRecipeNodeId') ||
@@ -153,30 +153,11 @@ export function handleSlotViewUpdated(view: SlotView, changed: Map<string, unkno
       view._ensureResourcePanelSelection(targetResource, 2);
     }
   }
-  // Auto-open review panel when a review gate decision becomes pending
   if (changed.has('_slot') && view._slot) {
     connectSlotViewLayoutObserver(view);
   }
   if (changed.has('_linkedRun') || changed.has('_slot')) {
     void refreshSlotViewRecipeRunnerOptions(view);
   }
-  if (changed.has('_linkedRun')) {
-    const hasSlotRecipeHost = !!createSlotViewRecipeHostEntry(view._linkedRun, view.slotId);
-    const readyDecision = view._readyGateDecision();
-    const reviewDecision = slotViewPendingReviewDecision(view._linkedRun);
-    const drawerKey = slotViewReviewDrawerKey({
-      run: view._linkedRun,
-      readyDecision,
-      reviewDecision,
-      hasRecipeHost: hasSlotRecipeHost,
-    });
-    if (drawerKey && drawerKey !== view._dismissedReviewDrawerKey && !view._reviewPanelOpen) {
-      view._reviewPanelOpen = true;
-      view._saveLayout();
-    }
-    if (!drawerKey) view._dismissedReviewDrawerKey = '';
-    if (view._fileUrlReady) {
-      view._syncUrlState();
-    }
-  }
+  if (changed.has('_linkedRun') && view._fileUrlReady) view._syncUrlState();
 }

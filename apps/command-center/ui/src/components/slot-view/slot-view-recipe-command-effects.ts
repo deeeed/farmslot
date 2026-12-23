@@ -5,6 +5,7 @@ import { gateway } from '../../gateway-client.js';
 import type { RecipeOutputPanel } from '../workspace/recipe-output-panel.js';
 import type { RecipeRunnerControls } from '../workspace/recipe-runner-controls.js';
 
+import { setSlotViewPanelOpen } from './slot-view-panel-state.js';
 import { completedSlotViewRecipeRunId } from './slot-view-recipe-execution-model.js';
 import {
   buildRecipeActionRequestParams,
@@ -63,9 +64,7 @@ export function startSlotViewRecipeExecution(
     : '';
   view._recipeExecutionOpen = false;
   view._reviewDrawerMode = 'recipe';
-  view._dismissedReviewDrawerKey = '';
-  view._reviewPanelOpen = true;
-  view._saveLayout();
+  setSlotViewPanelOpen(view, 'review', true);
   view._syncUrlState();
   requestAnimationFrame(async () => {
     await view.updateComplete;
@@ -98,7 +97,5 @@ export function handleSlotViewRecipeExecutionComplete(
   view._selectedRecipeDependencyPath = '';
   view._recipeEvidenceCache = null;
   view._reviewDrawerMode = 'recipe';
-  view._dismissedReviewDrawerKey = '';
-  view._reviewPanelOpen = true;
   view._syncUrlState();
 }

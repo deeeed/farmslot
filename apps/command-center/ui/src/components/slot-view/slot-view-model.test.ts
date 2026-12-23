@@ -14,10 +14,8 @@ import {
   slotBoundRunIdForSlot,
   slotSwitcherEntries,
   slotSwitcherSignature,
-  slotViewLoadedRunDrawerKey,
   slotViewPendingReviewDecision,
   slotViewReadyGateDecision,
-  slotViewReviewDrawerKey,
   slotViewTerminalRunId,
 } from './slot-view-model.js';
 
@@ -224,61 +222,6 @@ test('slotViewPendingReviewDecision chooses the newest unresolved review gate', 
   );
 });
 
-test('slotViewReviewDrawerKey preserves ready/review precedence over recipe hosts', () => {
-  const readyDecision = {
-    id: 'ready-1',
-    type: 'engine_ready',
-    title: 'Ready',
-    description: 'Ready gate',
-    actions: [],
-    createdAt: '2026-05-14T00:00:00.000Z',
-    payload: { kind: 'ready' },
-  } as unknown as Run['decisions'][number];
-  const reviewDecision = {
-    ...readyDecision,
-    id: 'review-1',
-    type: 'engine_review',
-    payload: { kind: 'review' },
-  } as unknown as Run['decisions'][number];
-
-  assert.equal(
-    slotViewReviewDrawerKey({
-      run: { id: 'run-1' },
-      readyDecision,
-      reviewDecision,
-      hasRecipeHost: true,
-    }),
-    'ready:ready-1',
-  );
-  assert.equal(
-    slotViewReviewDrawerKey({
-      run: { id: 'run-1' },
-      readyDecision: null,
-      reviewDecision,
-      hasRecipeHost: true,
-    }),
-    'review:review-1',
-  );
-  assert.equal(
-    slotViewReviewDrawerKey({
-      run: { id: 'run-1' },
-      readyDecision: null,
-      reviewDecision: null,
-      hasRecipeHost: true,
-    }),
-    'recipe:run-1',
-  );
-  assert.equal(
-    slotViewReviewDrawerKey({
-      run: { id: 'run-1' },
-      readyDecision: null,
-      reviewDecision: null,
-      hasRecipeHost: false,
-    }),
-    '',
-  );
-});
-
 test('shouldHideTerminalSlotRecipePanel hides bare terminal runs', () => {
   assert.equal(
     shouldHideTerminalSlotRecipePanel({
@@ -358,11 +301,6 @@ test('isSlotViewPinnedLinkedRun matches only when URL runId equals linked run', 
   assert.equal(isSlotViewPinnedLinkedRun('run-a', 'run-a'), true);
   assert.equal(isSlotViewPinnedLinkedRun('run-a', 'run-b'), false);
   assert.equal(isSlotViewPinnedLinkedRun(null, 'run-a'), false);
-});
-
-test('slotViewLoadedRunDrawerKey namespaces dismiss state for loaded runs', () => {
-  assert.equal(slotViewLoadedRunDrawerKey('run-a'), 'loaded:run-a');
-  assert.equal(slotViewLoadedRunDrawerKey(null), '');
 });
 
 test('slotViewTerminalRunId prefers URL pin over linked-run hydration', () => {

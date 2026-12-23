@@ -25,6 +25,7 @@ import { slotViewAgentContextChipLabel } from './slot-view-agent-contexts.js';
 import { renderSlotViewEditStrip } from './slot-view-edit-renderers.js';
 import { isSlotViewContextPinUnresolved } from './slot-view-linked-run-model.js';
 import { realPath, slotBoundRunIdForSlot, slotViewTerminalRunId } from './slot-view-model.js';
+import { setSlotViewPanelOpen } from './slot-view-panel-state.js';
 import { slotViewEffectiveTerminalHeight } from './slot-view-resize-effects.js';
 import {
   getSlotViewHashParam,
@@ -497,8 +498,7 @@ export function renderSlotViewBody(view: SlotView, { hasResources }: SlotViewBod
                       <div
                         class="sv-stream-collapsed"
                         @click=${() => {
-                          view._resourcePanelOpen = true;
-                          view._saveLayout();
+                          setSlotViewPanelOpen(view, 'resource', true);
                           view._syncUrlState();
                         }}
                         title="Open resource streams"
@@ -536,7 +536,7 @@ export function renderSlotViewBody(view: SlotView, { hasResources }: SlotViewBod
                   <button
                     class="sv-task-panel-close"
                     @click=${() => {
-                      view._taskPanelOpen = false;
+                      setSlotViewPanelOpen(view, 'task', false);
                     }}
                   >
                     ×
@@ -560,7 +560,7 @@ export function renderSlotViewBody(view: SlotView, { hasResources }: SlotViewBod
                 <div
                   class="sv-stream-collapsed"
                   @click=${() => {
-                    view._taskPanelOpen = true;
+                    setSlotViewPanelOpen(view, 'task', true);
                   }}
                   title="Open task progress"
                 >
@@ -579,7 +579,7 @@ export function renderSlotViewBody(view: SlotView, { hasResources }: SlotViewBod
                 <div
                   class="sv-run-bar"
                   @click=${() => {
-                    view._runPanelOpen = !view._runPanelOpen;
+                    setSlotViewPanelOpen(view, 'run', !view._runPanelOpen);
                   }}
                 >
                   <span style="font-weight:600;color:${colors.textPrimary}">RUN</span>

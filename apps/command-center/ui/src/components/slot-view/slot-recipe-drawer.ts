@@ -7,6 +7,8 @@ export function renderSlotRecipeDrawer(args: {
   resizing: string | null;
   drawerLabel: string;
   collapsedTitle: string;
+  /** Gates waiting for the operator, counted on the closed drawer. */
+  pendingGates?: number;
   headerContent?: TemplateResult;
   recipeExecutionOverlay: TemplateResult | typeof nothing;
   bodyContent: TemplateResult;
@@ -49,6 +51,14 @@ export function renderSlotRecipeDrawer(args: {
           @click=${args.onOpen}
           title=${args.collapsedTitle}
         >
+          ${args.pendingGates
+            ? html`<span
+                class="sv-review-badge"
+                data-testid="slot-gate-badge"
+                aria-label="${args.pendingGates} waiting for you"
+                >${args.pendingGates}</span
+              >`
+            : nothing}
           <span class="sv-stream-collapsed-label">${args.drawerLabel}</span>
         </div>
       `;

@@ -3,19 +3,12 @@ import type { RecipeRunArtifactGroup, Run } from '@farmslot/protocol';
 import { createSlotViewRecipeHostEntry } from '../recipe/recipe-quality-hosts.js';
 import { refreshRunMirror } from '../shared/run-mirror-refresh.js';
 
-import {
-  isSlotViewPinnedLinkedRun,
-  slotViewLoadedRunDrawerKey,
-  slotViewPendingReviewDecision,
-  slotViewReviewDrawerKey,
-} from './slot-view-model.js';
 import type { SlotViewRecipePresenter } from './slot-view-recipe-presenter.js';
 import {
   slotViewDesiredRecipeRunId,
   slotViewSelectedRecipeArtifactPath,
   slotViewSelectedRecipeDependencyPath,
 } from './slot-view-recipe-view-model.js';
-import { requestedRunFromHash } from './slot-view-url-state.js';
 
 export function resetSlotViewRecipePanelState(view: SlotViewRecipePresenter): void {
   view._linkedRun = null;
@@ -145,18 +138,6 @@ export function applySlotViewRecipeRunsResult(
     selectedRun,
     recipeHost: nextHost,
   });
-  const pinnedLinkedRun = isSlotViewPinnedLinkedRun(run.id, requestedRunFromHash());
-  const drawerKey =
-    slotViewReviewDrawerKey({
-      run,
-      readyDecision: view._readyGateDecision(),
-      reviewDecision: slotViewPendingReviewDecision(run),
-      hasRecipeHost: !!nextHost,
-    }) || (pinnedLinkedRun ? slotViewLoadedRunDrawerKey(run.id) : '');
-  const shouldAutoOpen = drawerKey !== '' && drawerKey !== view._dismissedReviewDrawerKey;
-  if (shouldAutoOpen && !view._reviewPanelOpen) {
-    view._reviewPanelOpen = true;
-  }
   void view._loadSelectedRecipeDependency(nextHost);
   void view._loadSelectedRecipeEvidenceManifest(nextHost);
   void view._loadSelectedRecipeArtifactPreview(nextHost);

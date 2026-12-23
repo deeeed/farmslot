@@ -143,6 +143,7 @@ import {
   renderSlotViewSidebarSource,
   renderSlotViewSidebarTask,
 } from './slot-view-panel-renderers.js';
+import { restoreSlotViewPanelsForOwner } from './slot-view-panel-state.js';
 import {
   autoPinSlotViewTaskFolder,
   handleSlotViewPinnedDirExpand,
@@ -318,7 +319,10 @@ export class SlotView extends SlotViewRecipePresenter {
       this._draftStore = store;
       void refreshSlotViewDrafts(this);
     });
-    this._unsubDrafts = subscribeResourceCache(() => void refreshSlotViewDrafts(this));
+    this._unsubDrafts = subscribeResourceCache(() => {
+      restoreSlotViewPanelsForOwner(this);
+      void refreshSlotViewDrafts(this);
+    });
   }
 
   disconnectedCallback() {

@@ -64,3 +64,14 @@ export function safeLsRemove(key: string): boolean {
     return false;
   }
 }
+
+export function safeLsKeys(prefix: string): string[] {
+  try {
+    if (typeof localStorage === 'undefined') return [];
+    return Array.from({ length: localStorage.length }, (_, index) =>
+      localStorage.key(index),
+    ).filter((key): key is string => key?.startsWith(prefix) ?? false);
+  } catch {
+    return [];
+  }
+}

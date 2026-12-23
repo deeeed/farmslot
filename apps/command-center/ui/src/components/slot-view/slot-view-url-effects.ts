@@ -22,6 +22,7 @@ import {
   parseBranchDiffKey,
   slotViewPendingReviewSnapshot,
 } from './slot-view-model.js';
+import { syncSlotViewPanelsWithUrl } from './slot-view-panel-state.js';
 import {
   getSlotViewHashParam,
   isSlotViewHashForSlot,
@@ -77,10 +78,6 @@ export function handleSlotViewHashChange(view: SlotViewHashChangeTarget): void {
     }
     void restoreSlotViewFileFromUrl(view);
     restoreSlotViewResourceFromUrl(view);
-    if (requestedRunId && !view._reviewPanelOpen) {
-      view._reviewPanelOpen = true;
-      view._saveLayout();
-    }
     void view._refreshLinkedRun(view._linkedRun?.status ?? null);
     if (rePinningUnpinnedRun && view._isLive && view._linkedRun?.id === requestedRunId) {
       view._workspaceReads.clear();
@@ -167,6 +164,7 @@ export type SlotViewUrlSyncTarget = Pick<SlotView, 'slotId' | 'isConnected'> &
       | '_sidebarOpen'
       | '_activity'
       | '_resourcePanelOpen'
+      | '_reviewPanelOpen'
       | '_selectedRecipeRunId'
       | '_selectedRecipeDependencyPath'
       | '_selectedRecipeNodeId'
@@ -210,15 +208,20 @@ export function syncSlotViewUrlState(
     sessionView: browserViewState.get(slotSessionField),
     file: fileForUrl,
     resource: view._resourcePanelOpen ? (resourceForUrl ?? '') : '',
-    recipeRun: view._selectedRecipeRunId,
-    recipeDependency: view._selectedRecipeDependencyPath,
-    recipeNode: view._selectedRecipeNodeId,
-    recipeEvidenceMode: view._recipeEvidenceMode,
-    recipeArtifact: view._selectedRecipeArtifactPath,
-    recipeViewerOpen: view._recipeLightboxOpen,
-    recipeViewerMode: view._recipeLightboxMode,
-    recipeViewerPair: view._recipeLightboxPairIndex,
-    reviewDrawerMode: view._reviewDrawerMode,
+    // A closed drawer leaves the address, or a reload would open it again.
+    ...(view._reviewPanelOpen
+      ? {
+          recipeRun: view._selectedRecipeRunId,
+          recipeDependency: view._selectedRecipeDependencyPath,
+          recipeNode: view._selectedRecipeNodeId,
+          recipeEvidenceMode: view._recipeEvidenceMode,
+          recipeArtifact: view._selectedRecipeArtifactPath,
+          recipeViewerOpen: view._recipeLightboxOpen,
+          recipeViewerMode: view._recipeLightboxMode,
+          recipeViewerPair: view._recipeLightboxPairIndex,
+          reviewDrawerMode: view._reviewDrawerMode,
+        }
+      : {}),
     historyOpen: view._historyOpen,
     historyRun: view._historyRunId,
   });
@@ -247,7 +250,16 @@ export async function restoreSlotViewFileFromUrl(view: SlotView): Promise<void> 
 }
 
 export function restoreSlotViewResourceFromUrl(view: SlotView): void {
+  syncSlotViewPanelsWithUrl(view);
+  view._recipeLightboxOpen = getSlotViewHashParam('recipeViewer') === '1';
+  // A closed drawer keeps its selection for the next time the operator opens it.
+  if (view._reviewPanelOpen) restoreSlotViewRecipeFromUrl(view);
   const resourceId = requestedResourceFromHash();
+  view._activeResourceId = resourceId ?? '';
+  if (resourceId) ensureSlotViewResourcePanelSelection(view, resourceId);
+}
+
+function restoreSlotViewRecipeFromUrl(view: SlotView): void {
   view._selectedRecipeRunId = requestedRecipeRunFromHash() ?? view._selectedRecipeRunId;
   view._selectedRecipeDependencyPath = requestedRecipeDependencyFromHash() ?? '';
   view._selectedRecipeNodeId = requestedRecipeNodeFromHash() ?? '';
@@ -255,20 +267,11 @@ export function restoreSlotViewResourceFromUrl(view: SlotView): void {
   view._recipeEvidenceMode = view._selectedRecipeNodeId
     ? (requestedRecipeEvidenceModeFromHash() ?? 'node')
     : 'all';
-  view._recipeLightboxOpen = getSlotViewHashParam('recipeViewer') === '1';
   view._recipeLightboxMode = requestedRecipeViewerModeFromHash();
   view._reviewDrawerMode = requestedReviewDrawerModeFromHash() ?? 'primary';
   const pairIdx = Number(getSlotViewHashParam('recipeViewerPair') ?? '');
   view._recipeLightboxPairIndex = Number.isFinite(pairIdx) && pairIdx > 0 ? pairIdx : 0;
   view._recipeEvidenceCache = null;
-  if (!resourceId) {
-    view._resourcePanelOpen = false;
-    view._activeResourceId = '';
-    return;
-  }
-  view._resourcePanelOpen = true;
-  view._activeResourceId = resourceId;
-  ensureSlotViewResourcePanelSelection(view, resourceId);
 }
 
 export function ensureSlotViewResourcePanelSelection(

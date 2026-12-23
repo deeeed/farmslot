@@ -26,11 +26,10 @@ import { renderSlotRecipeDrawer } from './slot-recipe-drawer.js';
 import {
   isSlotViewPinnedLinkedRun,
   shouldHideTerminalSlotRecipePanel,
-  slotViewLoadedRunDrawerKey,
   slotViewNoRecipeReplayMessage,
   slotViewPendingReviewDecision,
-  slotViewReviewDrawerKey,
 } from './slot-view-model.js';
+import { setSlotViewPanelOpen } from './slot-view-panel-state.js';
 import { renderGeneratedVisualArtifacts } from './slot-view-recipe-artifact-renderers.js';
 import {
   canShowRecipeExecutionControls,
@@ -648,7 +647,6 @@ export function renderSlotRecipePanel(view: SlotViewRecipePresenter) {
   const requestedRunId = requestedRunFromHash();
   if (!view._linkedRun) {
     if (!requestedRunId) return nothing;
-    const drawerKey = slotViewLoadedRunDrawerKey(requestedRunId);
     return renderSlotRecipeDrawer({
       reviewPanelOpen: view._reviewPanelOpen,
       reviewFullWidth: view._reviewFullWidth,
@@ -676,14 +674,10 @@ export function renderSlotRecipePanel(view: SlotViewRecipePresenter) {
       },
       onClose: () => {
         view._reviewFullWidth = false;
-        view._reviewPanelOpen = false;
-        view._dismissedReviewDrawerKey = drawerKey;
-        view._saveLayout();
+        setSlotViewPanelOpen(view, 'review', false);
       },
       onOpen: () => {
-        view._reviewPanelOpen = true;
-        if (drawerKey === view._dismissedReviewDrawerKey) view._dismissedReviewDrawerKey = '';
-        view._saveLayout();
+        setSlotViewPanelOpen(view, 'review', true);
       },
     });
   }
@@ -713,13 +707,6 @@ export function renderSlotRecipePanel(view: SlotViewRecipePresenter) {
   const drawerMode = canSwitchToRecipe ? view._reviewDrawerMode : 'primary';
   const primaryLabel = readyDecision ? 'READY' : reviewDecision ? 'REVIEW' : 'RECIPE';
   const drawerLabel = drawerMode === 'recipe' ? 'RECIPE' : primaryLabel;
-  const drawerKey =
-    slotViewReviewDrawerKey({
-      run: view._linkedRun,
-      readyDecision,
-      reviewDecision,
-      hasRecipeHost: !!recipeHost,
-    }) || (pinnedLinkedRun ? slotViewLoadedRunDrawerKey(view._linkedRun.id) : '');
   const collapsedTitle = readyDecision
     ? 'Open ready workspace'
     : reviewDecision
@@ -845,6 +832,7 @@ export function renderSlotRecipePanel(view: SlotViewRecipePresenter) {
     resizing: view._resizing,
     drawerLabel,
     collapsedTitle,
+    pendingGates: Number(Boolean(readyDecision)) + Number(Boolean(reviewDecision)),
     headerContent,
     recipeExecutionOverlay: view._renderRecipeExecutionOverlay(
       drawerMode === 'recipe' ? recipeHost : readyDecision || reviewDecision ? null : recipeHost,
@@ -862,14 +850,10 @@ export function renderSlotRecipePanel(view: SlotViewRecipePresenter) {
     },
     onClose: () => {
       view._reviewFullWidth = false;
-      view._reviewPanelOpen = false;
-      view._dismissedReviewDrawerKey = drawerKey;
-      view._saveLayout();
+      setSlotViewPanelOpen(view, 'review', false);
     },
     onOpen: () => {
-      view._reviewPanelOpen = true;
-      if (drawerKey === view._dismissedReviewDrawerKey) view._dismissedReviewDrawerKey = '';
-      view._saveLayout();
+      setSlotViewPanelOpen(view, 'review', true);
     },
   });
 }

@@ -112,6 +112,18 @@ export function requestedRecipeViewerModeFromHash(hash?: string): RecipeViewerMo
   return getSlotViewHashParam('recipeViewerMode', hash) === 'compare' ? 'compare' : 'single';
 }
 
+/** The address points at something the recipe drawer shows. A run alone does not. */
+export function slotViewHashNamesDrawer(hash?: string): boolean {
+  return Boolean(
+    requestedRecipeRunFromHash(hash) ||
+    requestedRecipeDependencyFromHash(hash) ||
+    requestedRecipeNodeFromHash(hash) ||
+    requestedRecipeArtifactFromHash(hash) ||
+    getSlotViewHashParam('recipeViewer', hash) === '1' ||
+    getSlotViewHashParam('reviewDrawer', hash),
+  );
+}
+
 export function requestedReviewDrawerModeFromHash(hash?: string): ReviewDrawerMode | null {
   return getSlotViewHashParam('reviewDrawer', hash) === 'recipe' ? 'recipe' : null;
 }

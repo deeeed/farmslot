@@ -30,8 +30,6 @@ export function connectSlotView(view: SlotView): void {
   if (saved) view._editor = saved;
 
   restoreSlotViewLayout(view);
-  // A pinned run's drawer is already known before any run/recipe read finishes.
-  if (view._getHashParam('runId')) view._reviewPanelOpen = true;
   restoreSlotViewActivityFromUrl(view);
 
   if (view.slotId) view._loadSlot();

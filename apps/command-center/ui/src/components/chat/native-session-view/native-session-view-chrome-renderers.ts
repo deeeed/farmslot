@@ -57,6 +57,7 @@ import { resolvedCopilotTarget } from './native-session-view-model.js';
 import { loadOmittedOutput } from './native-session-view-paging.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
 import { selectSubagentView } from './native-session-view-subagent-effects.js';
+import { setWorkspaceOpen } from './native-workspace-open.js';
 
 export const HISTORY_NOTICE_STYLE = html`<style>
   .native-history-notice {
@@ -177,7 +178,7 @@ export function renderWorkspacePane(host: NativeSessionViewState, session: Nativ
           type="button"
           data-testid="native-compact-workspace-close"
           @click=${() => {
-            host.workspace = false;
+            setWorkspaceOpen(host, false);
           }}
         >
           Close workspace
@@ -213,7 +214,7 @@ function renderDesktopWorkspace(
     .expanded=${host.workspaceExpanded}
     @workspace-expand-toggle=${workspaceExpandListener(host)}
     @workspace-close=${() => {
-      host.workspace = false;
+      setWorkspaceOpen(host, false);
     }}
     .sessionId=${session.id}
     .executionNodeId=${session.executionNodeId}
@@ -448,7 +449,7 @@ export function buildHeaderContext(
       });
     },
     toggleWorkspace: () => {
-      host.workspace = !host.workspace;
+      setWorkspaceOpen(host, !host.workspace);
       host.workspaceExpanded = false;
     },
     displayMode: host.displayMode,

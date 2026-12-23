@@ -128,6 +128,10 @@ import { NativeSessionViewState } from './native-session-view/native-session-vie
 import { handleSubagentSwitchKey } from './native-session-view/native-session-view-subagent-effects.js';
 import { renderNativeSessionView } from './native-session-view/native-session-view-timeline-renderers.js';
 import type { LocalCommand } from './native-session-view/native-session-view-types.js';
+import {
+  restoreWorkspaceOpen,
+  setWorkspaceOpen,
+} from './native-session-view/native-workspace-open.js';
 import { timelineFrameStyles } from './session-outline/outline-styles.js';
 import { type ChatOpenDropDetail, handleOpenDrop, restoreDropDrawer } from './chat-drop-link.js';
 import type { ChatOpenFileDetail } from './chat-message.js';
@@ -199,7 +203,9 @@ export class NativeSessionView extends NativeSessionViewState {
   private readonly openDrop = (event: CustomEvent<ChatOpenDropDetail>) => {
     if (!isOwnSessionEvent(this, event)) return;
     handleOpenDrop(this, event);
-    if (event.defaultPrevented) closeSessionPeek(this);
+    if (!event.defaultPrevented) return;
+    setWorkspaceOpen(this, true);
+    closeSessionPeek(this);
   };
   private readonly openSession = (event: CustomEvent<ChatOpenSessionDetail>) => {
     handleOpenSession(this, event);
@@ -245,6 +251,7 @@ export class NativeSessionView extends NativeSessionViewState {
     return !isTypedDraftOnlyUpdate(this, changed);
   }
   protected override willUpdate(changed: PropertyValues) {
+    restoreWorkspaceOpen(this);
     leaveSessionPeekOnChange(this, changed);
     if (changed.has('selectedId') || changed.has('selectedNodeId')) resetComposerExtras(this);
     handleWillUpdate(this);

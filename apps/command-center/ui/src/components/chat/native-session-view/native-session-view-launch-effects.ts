@@ -17,6 +17,7 @@ import {
 
 import { getCachedArtifacts, resolveLaunchChoices } from './native-session-view-model.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
+import { setWorkspaceOpen } from './native-workspace-open.js';
 
 /** A launch target the view filled in itself. Choosing one, even the same, ends that. */
 export interface FilledLaunch {
@@ -202,7 +203,7 @@ export function handleOpenFile(
       return;
     }
     host.error = '';
-    host.workspace = true;
+    setWorkspaceOpen(host, true);
     void host.updateComplete.then(() =>
       host.renderRoot
         .querySelector('native-workspace')
@@ -210,7 +211,7 @@ export function handleOpenFile(
     );
     return;
   }
-  host.workspace = true;
+  setWorkspaceOpen(host, true);
   void host.updateComplete.then(() =>
     host.renderRoot.querySelector('native-workspace')?.openPath(relative, line ?? 0),
   );
@@ -281,7 +282,7 @@ export function handleWindowKeyDown(host: NativeSessionViewState, event: Keyboar
   if (host.workspaceAllowed) {
     event.preventDefault();
     event.stopImmediatePropagation();
-    host.workspace = !host.workspace;
+    setWorkspaceOpen(host, !host.workspace);
     return;
   }
   const sessionScope = `${session.executionNodeId}:${session.id}`;
