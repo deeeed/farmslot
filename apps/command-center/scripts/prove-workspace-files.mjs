@@ -224,7 +224,7 @@ async function budgets() {
   const opened = all.slice(0, 6);
   const p95 = (values) =>
     values.sort((a, b) => a - b)[Math.min(values.length - 1, Math.floor(values.length * 0.95))];
-  results.openMs = { samples: opened.length, p95: p95(opened) };
+  results.openMs = { samples: opened.map(Math.round), p95: p95([...opened]) };
   results.keystrokeMs = { samples: find.length, p95: p95(find) };
   // The gateway polls Git status for its own reasons meanwhile; a file list is an `ls-files`. That
   // typing cannot start any process at all follows from the check above: it asks for nothing.
