@@ -36,8 +36,14 @@
     }
   ],
   "workflow": {
-    "entry": "wait-review",
+    "entry": "open-review",
     "nodes": {
+      "open-review": {
+        "action": "ui.press",
+        "test_id": "companion-tab-review",
+        "intent": "The app opens on Home; the review queue is its own tab.",
+        "next": "wait-review"
+      },
       "wait-review": {
         "action": "ui.wait_for",
         "test_id": "companion-screen-review",

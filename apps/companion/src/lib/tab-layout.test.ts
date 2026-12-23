@@ -4,7 +4,7 @@
  * Expo Router 58 turns a tab's `href: null` into a hidden tab, and its tabs navigator replaces a
  * focused hidden tab with the first visible one (`useVisibleTabsWithRedirect`). So a screen that
  * is opened only from links (Advanced > Fleet, PR links, the inbox notification) must stay
- * declared without `href: null`, or every link to it lands on Review. This renders the layout with
+ * declared without `href: null`, or every link to it lands on Home. This renders the layout with
  * its hooks and children mocked and reads the options it gives each `Tabs.Screen`.
  */
 import assert from 'node:assert/strict';
@@ -188,7 +188,7 @@ test('with farm access, link-only screens stay reachable and out of the tab bar'
   const tabBar = [...declared]
     .filter(([, options]) => options.href !== null && options.tabBarItemStyle?.display !== 'none')
     .map(([name]) => name);
-  assert.deepEqual(tabBar, ['runs', 'workers', 'plan', 'advanced', 'settings']);
+  assert.deepEqual(tabBar, ['home', 'runs', 'workers', 'plan', 'advanced', 'settings']);
   assert.equal(declared.get('workers')?.title, 'Sessions');
   assert.equal(declared.get('workers')?.tabBarButtonTestID, 'companion-tab-terminals');
   assert.equal(declared.get('plan')?.title, 'Plan');
@@ -200,6 +200,7 @@ test('with farm access, link-only screens stay reachable and out of the tab bar'
 test('visible tabs use filled active icons and outline inactive icons', async () => {
   const declared = await layoutScreens('farm');
   const expected: Array<[string, string, string]> = [
+    ['home', 'home', 'home-outline'],
     ['runs', 'play-circle', 'play-circle-outline'],
     ['workers', 'terminal', 'terminal-outline'],
     ['plan', 'layers', 'layers-outline'],
@@ -238,7 +239,7 @@ test('Review and Plan tabs display filter-scoped live badges when farm tabs are 
 
 test('without farm access, every farm screen stays hidden so the redirect applies', async () => {
   const declared = await layoutScreens('none');
-  for (const name of [...linkOnly, 'runs', 'workers', 'plan', 'advanced'])
+  for (const name of [...linkOnly, 'home', 'runs', 'workers', 'plan', 'advanced'])
     assert.equal(declared.get(name)?.href, null, `${name} is hidden`);
   assert.notEqual(declared.get('settings')?.href, null);
 });

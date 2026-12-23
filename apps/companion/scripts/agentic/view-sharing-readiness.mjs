@@ -53,7 +53,13 @@ export function viewSharingArtifactReady(screen, artifactPath) {
 
 export function viewSharingScreenReady(screen, kind, slotId) {
   const nodes = visible(screen);
-  if (nodes.some((node) => node.identifier === 'companion-screen-review')) return false;
+  // Still on a tab: Home is where the app starts.
+  if (
+    nodes.some(({ identifier }) =>
+      ['companion-screen-home', 'companion-screen-review'].includes(identifier),
+    )
+  )
+    return false;
   if (kind === 'slot') {
     const hasSlotTitle = nodes.some((node) => text(node) === slotId);
     const legacySlotReady =

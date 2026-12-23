@@ -143,14 +143,15 @@ test('each terminal needs its visible terminal content and exact destination', (
     ),
     true,
   );
-  assert.equal(
-    viewSharingScreenReady(
-      { nodes: [...screen.nodes, { identifier: 'companion-screen-review' }] },
-      'terminal',
-      'saved-slot',
-    ),
-    false,
-  );
+  for (const identifier of ['companion-screen-home', 'companion-screen-review'])
+    assert.equal(
+      viewSharingScreenReady(
+        { nodes: [...screen.nodes, { identifier }] },
+        'terminal',
+        'saved-slot',
+      ),
+      false,
+    );
 });
 
 test('timeline points must use finite controls inside the observed clipping viewport', () => {

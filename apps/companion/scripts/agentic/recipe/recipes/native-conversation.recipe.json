@@ -204,10 +204,10 @@
       },
       "reloaded-home": {
         "action": "ui.wait_for",
-        "test_id": "companion-screen-review",
+        "test_id": "companion-screen-home",
         "expected": "visible",
         "timeout_ms": 30000,
-        "intent": "The reloaded app is running again; it reopens on Review, not the conversation.",
+        "intent": "The reloaded app is running again; it reopens on Home, not the conversation.",
         "next": "reopen-after-reload"
       },
       "reopen-after-reload": {

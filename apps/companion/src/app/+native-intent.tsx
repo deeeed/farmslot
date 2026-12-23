@@ -4,6 +4,7 @@ import { companionRouteFromViewRoute } from '@farmslot/protocol/surfaces/view-li
 import { noteSettingsLinkOpened } from '../features/settings/settings-link-store';
 
 const SETTINGS_PATH_RE = /^(?:[a-z][a-z0-9+.-]*:\/\/)?\/?(?:\(tabs\)\/)?settings\?/i;
+const HOME_VIEW_RE = /#\/?home(?:$|\?)/i;
 const VIEW_LINK_PREFIX_RE = /^(?:[a-z][a-z0-9+.-]*:\/\/)?\/?view(?:\/|$|#|\?)/i;
 
 function openPath(path: string): string {
@@ -35,7 +36,11 @@ export function redirectSystemPath({
       const drop = extractDropKeyFromUrl(path, null);
       return drop ? '/drops?drop=' + encodeURIComponent(drop) : openPath(path);
     }
-    return openPath(companionRouteFromViewRoute(path) ?? '/');
+    // The shared map still sends Command Center's Home to the Fleet tab, from before Companion had one.
+    const route = companionRouteFromViewRoute(path) ?? '/';
+    return openPath(
+      HOME_VIEW_RE.test(path) ? route.replace(/^\/\(tabs\)\/fleet/, '/(tabs)/home') : route,
+    );
   } catch {
     return '/';
   }

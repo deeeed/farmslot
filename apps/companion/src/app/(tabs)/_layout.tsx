@@ -125,6 +125,19 @@ function useTabBadges(farmTabs: boolean): TabBadgeSnapshot {
 // React Navigation passes tab icons a string; RN 0.88 widened ColorValue to null and numbers.
 const tabIconColor = (color: ColorValue) => (typeof color === 'string' ? color : undefined);
 
+type TabIconProps = { color: ColorValue; size: number; focused: boolean };
+const tabIcon =
+  (name: 'home' | 'play-circle' | 'terminal') =>
+  ({ color, size, focused }: TabIconProps) => (
+    <Ionicons
+      name={focused ? name : (`${name}-outline` as const)}
+      size={size}
+      color={tabIconColor(color)}
+    />
+  );
+
+const farmTab = (farmTabs: boolean) => ({ href: farmTabs ? undefined : null });
+
 // Screens opened from links (Advanced, PR links, notifications) and never from the tab bar.
 // Expo Router 58 turns `href: null` into a hidden tab and replaces a focused hidden tab with the
 // first visible one, so with farm access these only drop their tab-bar button. Without it they
@@ -179,10 +192,20 @@ export default function TabLayout() {
           }}
         >
           <Tabs.Screen
+            name="home"
+            options={{
+              title: 'Home',
+              ...farmTab(farmTabs),
+              tabBarButtonTestID: 'companion-tab-home',
+              tabBarIcon: tabIcon('home'),
+              headerShown: false,
+            }}
+          />
+          <Tabs.Screen
             name="runs"
             options={{
               title: 'Review',
-              href: farmTabs ? undefined : null,
+              ...farmTab(farmTabs),
               tabBarButtonTestID: 'companion-tab-review',
               tabBarBadge: reviewBadge,
               tabBarBadgeStyle: {
@@ -192,13 +215,7 @@ export default function TabLayout() {
                 fontSize: 10,
                 fontWeight: '800',
               },
-              tabBarIcon: ({ color, size, focused }) => (
-                <Ionicons
-                  name={focused ? 'play-circle' : 'play-circle-outline'}
-                  size={size}
-                  color={tabIconColor(color)}
-                />
-              ),
+              tabBarIcon: tabIcon('play-circle'),
               headerShown: false,
             }}
           />
@@ -223,13 +240,7 @@ export default function TabLayout() {
               title: 'Sessions',
               href: farmTabs ? undefined : null,
               tabBarButtonTestID: 'companion-tab-terminals',
-              tabBarIcon: ({ color, size, focused }) => (
-                <Ionicons
-                  name={focused ? 'terminal' : 'terminal-outline'}
-                  size={size}
-                  color={tabIconColor(color)}
-                />
-              ),
+              tabBarIcon: tabIcon('terminal'),
               headerShown: false,
             }}
           />
