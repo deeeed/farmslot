@@ -190,6 +190,8 @@ test('a teardown that ends during a pass still dispatches from the newest slot r
   while (h.dispatched.length === 0) await setImmediate();
   await updateSlotStatus(SLOT, { ...readyRow });
   endTerminalTeardown(SLOT);
+  // The pass outlives the wake by a few turns, so a wake that only joined it would be lost.
+  for (let turns = 0; turns < 5; turns++) await setImmediate();
   finishCreating();
   await pass;
   await h.firstDispatch;
