@@ -71,3 +71,24 @@ export function unmountedSlotCheck(
     ...(slot.resources ? { resources: slot.resources } : {}),
   };
 }
+
+/** A check and when its probes started, on the gateway host's clock. */
+export interface TimedSlotCheck extends SlotCheckResult {
+  observedAt: number;
+}
+
+const newestChecks = new Map<string, TimedSlotCheck>();
+
+/**
+ * Each slot's check, or the later-started one already saved for it. A whole-fleet refresh and a
+ * single slot's finish in any order, and an older observation must not replace a newer one. Call
+ * it inside the status write chain.
+ */
+export function newestSlotChecks(results: readonly TimedSlotCheck[]): TimedSlotCheck[] {
+  return results.map((result) => {
+    const saved = newestChecks.get(result.slot);
+    if (saved && saved.observedAt > result.observedAt) return saved;
+    newestChecks.set(result.slot, result);
+    return result;
+  });
+}

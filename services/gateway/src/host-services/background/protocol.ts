@@ -5,7 +5,7 @@ import type { ExecResult } from '@farmslot/protocol';
 import type { ExecTally } from '../../observability/performance.js';
 export type { ExecTally } from '../../observability/performance.js';
 
-import type { HostCheck, PoolSlotEntry, SlotCheckResult } from '../../methods/fleet-slot-check.js';
+import type { HostCheck, PoolSlotEntry, TimedSlotCheck } from '../../methods/fleet-slot-check.js';
 import type { FileDecision } from '../../observability/fleet-monitor.js';
 
 /** Stable operation names; metrics and the status snapshot attribute work to these. */
@@ -33,7 +33,7 @@ export interface BackgroundOperationContract {
   /** Every slot check of one local machine, as the fleet refresh would run it in-process. */
   'fleet.probeMachine': {
     params: { entries: PoolSlotEntry[]; ssh: Array<[string, HostCheck]> };
-    result: SlotCheckResult[];
+    result: TimedSlotCheck[];
   };
   /** The pending-decision walk over every project task root. */
   'decisions.scan': { params: Record<string, never>; result: FileDecision[] };

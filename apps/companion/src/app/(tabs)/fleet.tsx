@@ -45,9 +45,9 @@ import { FleetRepairWorktrees } from '../../features/fleet/FleetRepairWorktrees'
 import { FleetSummaryControls } from '../../features/fleet/FleetSummaryControls';
 import { type FleetListItem, useFleetListData } from '../../features/fleet/use-fleet-list-data';
 import { useFleetRepairWorktrees } from '../../features/fleet/use-fleet-repair-worktrees';
+import { decisionEvidenceRouteParams } from '../../features/slot-workspace/run-card-href';
 import { NodeSourceStatusDisclosure } from '../../features/sources/SourceStatusSection';
 import { CancelledRunSlotRelease } from '../../features/workspace-shared/CancelledRunSlotRelease';
-import { DECISION_EVIDENCE_RECIPE_RUN_PARAM } from '../../lib/artifact-url';
 import {
   buildCompanionMachineCopilotDraft,
   companionCopilotWorkspaceKey,
@@ -115,7 +115,7 @@ const SlotCard = React.memo(function SlotCard({
         ...(activeSlotRunId
           ? {
               runId: activeSlotRunId,
-              recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM,
+              ...decisionEvidenceRouteParams(contextRun, activeSlotRunId),
             }
           : {}),
       },
@@ -133,7 +133,7 @@ const SlotCard = React.memo(function SlotCard({
         ...(contextRunId
           ? {
               runId: contextRunId,
-              recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM,
+              ...decisionEvidenceRouteParams(contextRun, contextRunId),
             }
           : {}),
       },
@@ -156,7 +156,7 @@ const SlotCard = React.memo(function SlotCard({
             ...(activeSlotRunId
               ? {
                   runId: activeSlotRunId,
-                  recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM,
+                  ...decisionEvidenceRouteParams(contextRun, activeSlotRunId),
                 }
               : {}),
           },

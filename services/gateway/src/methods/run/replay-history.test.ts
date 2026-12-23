@@ -91,3 +91,24 @@ for (const [flowType, stepName, kept] of [
     },
   );
 }
+
+test('a replay drops the earlier release record and dates the new attempt', async (t) => {
+  const run = createRun({ flowType: 'dev', project: 'example-history', ticketOrPr: 'PROJ-256' });
+  t.after(() => deleteTestRunIfPresent(run.id));
+  updateRun(run.id, {
+    status: 'failed',
+    startedAt: '2026-11-03T00:00:00.000Z',
+    completedAt: '2026-11-03T02:30:00.000Z',
+    taskFile: '/tmp/example-history/TASK.md',
+    slotRelease: { slotId: 'example-1', startedAt: '2026-11-03T02:30:00.000Z', durationMs: 900 },
+    steps: run.steps.map((step) => ({ ...step, status: 'done' })),
+  });
+  await runReplayStep({ runId: run.id, stepName: 'complete' }, () => {}, {
+    startEngine: async () => {},
+  });
+  const after = getRun(run.id)!;
+  assert.equal(after.slotRelease, undefined);
+  assert.equal(after.replayStartedAt, after.recoveryAttempts?.at(-1)?.startedAt);
+  assert.ok(after.replayStartedAt);
+  assert.equal(after.startedAt, '2026-11-03T00:00:00.000Z');
+});

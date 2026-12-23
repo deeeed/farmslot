@@ -32,7 +32,7 @@ import {
 import { companionRunStatusColor, companionRunStatusLabel } from '../../../lib/run-status-display';
 import { baseStyles, colors } from '../../../lib/theme';
 import { artifactFilterParamForWorkspaceNav } from '../../../lib/workspace-navigation';
-import { resolveRunCardHref } from '../../slot-workspace/unified-slot-hud-model';
+import { resolveRunCardHref } from '../../slot-workspace/run-card-href';
 import { formatRunPositionLabel } from '../runs-list-model';
 import { runCardStyles as styles } from '../styles/run-card.styles';
 

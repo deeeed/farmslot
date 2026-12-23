@@ -82,6 +82,11 @@ export interface ListRunsFilter {
 
 export interface SlotRunHistoryFilter {
   limit?: number;
+  /**
+   * Order for a reader: the slot's current run first, so a limit never drops it, then the latest
+   * update. Ownership and cleanup reads keep creation order, which a later edit cannot change.
+   */
+  display?: { currentRunId?: string | null };
 }
 
 export interface RunPublicationMutation {

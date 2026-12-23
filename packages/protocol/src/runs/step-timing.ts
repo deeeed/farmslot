@@ -5,17 +5,24 @@ export interface RunElapsedTimeView {
   live: boolean;
 }
 
-/** Compact wall time for the existing metadata line in both run lists. */
+/** Compact wall time for the metadata line in both run lists; a replayed run counts its latest replay. */
 export function runElapsedTimeView(
   run: Pick<
     Run,
-    'status' | 'startedAt' | 'createdAt' | 'completedAt' | 'statusChangedAt' | 'updatedAt' | 'steps'
+    | 'status'
+    | 'startedAt'
+    | 'replayStartedAt'
+    | 'createdAt'
+    | 'completedAt'
+    | 'statusChangedAt'
+    | 'updatedAt'
+    | 'steps'
   >,
   nowMs = Date.now(),
 ): RunElapsedTimeView {
   const live = !isTerminalRunStatus(run.status);
   const end = live ? nowMs : Date.parse(run.completedAt ?? run.statusChangedAt ?? run.updatedAt);
-  const start = Date.parse(run.startedAt ?? run.createdAt);
+  const start = Date.parse(run.replayStartedAt ?? run.startedAt ?? run.createdAt);
   const minutes = (ms: number) => {
     const value = Math.floor(Math.max(0, ms) / 60000);
     return value < 60 ? `${value}m` : `${Math.floor(value / 60)}h ${value % 60}m`;

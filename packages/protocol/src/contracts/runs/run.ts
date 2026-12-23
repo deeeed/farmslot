@@ -285,6 +285,8 @@ export interface Run {
   queuedAt?: string;
   /** Timestamp when the supervised run lifecycle started. */
   startedAt?: string;
+  /** When the latest step replay restarted the run; absent on a run never replayed. */
+  replayStartedAt?: string;
   updatedAt: string;
   /** When `status` last changed, stamped by the gateway store; absent on older runs. */
   statusChangedAt?: string;

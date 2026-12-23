@@ -89,6 +89,7 @@ import { useFleetStore } from '../../store/fleet';
 import { heldConnectionCurrent } from '../../store/held-connection';
 import { routeParamString } from '../workspace-shared/route-params';
 
+import { decisionEvidenceRouteParams } from './run-card-href';
 import {
   buildUnifiedSlotHudModel,
   hasDirectWorkerNativeTarget,
@@ -622,14 +623,11 @@ export function useSlotWorkspaceController() {
       params: {
         slotId: targetSlotId,
         ...(boundRunId
-          ? {
-              runId: boundRunId,
-              recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM,
-            }
+          ? { runId: boundRunId, ...decisionEvidenceRouteParams(currentRun, boundRunId) }
           : {}),
       },
     });
-  }, [boundRunId, id, router, slot?.slot]);
+  }, [boundRunId, currentRun, id, router, slot?.slot]);
 
   const startRunOnSlot = useCallback(() => {
     const targetSlotId = slot?.slot ?? id;
