@@ -25,6 +25,7 @@ import {
   renderQueuedFollowUpsStrip,
   type resolveCommandCenterComposerState,
 } from '../native-composer-actions.js';
+import { splitDraftItems } from '../native-pasted-text.js';
 import { renderSteerWaitingNote } from '../native-queued-controls-ui.js';
 import { renderNativeSessionRequest } from '../native-session-request.js';
 import { buildNativeSessionSteerChips } from '../native-session-steer-model.js';
@@ -57,6 +58,7 @@ import {
   openQuickAsksSettings,
   startVoiceDictation,
 } from './native-session-view-composer-effects.js';
+import { cancelReplyOnEscape, renderReplyBanner } from './native-session-view-composer-extras.js';
 import {
   composerDraftRenderKey,
   flushDraftPersist,
@@ -170,7 +172,10 @@ function handleComposerKeydown(
       void host.send(action.delivery);
     return;
   }
-  if (slashMatches.length === 0) return;
+  if (slashMatches.length === 0) {
+    cancelReplyOnEscape(host, event);
+    return;
+  }
   if (event.key === 'ArrowDown') {
     event.preventDefault();
     host.slashActiveIndex = (host.slashActiveIndex + 1) % slashMatches.length;
@@ -313,7 +318,7 @@ function renderComposerActions(
     ${renderAttachButton({
       capabilities: currentMultimodalCapabilities(host),
       disabled: composerDisabled,
-      count: host.draftAttachments?.length ?? 0,
+      count: splitDraftItems(host.draftAttachments ?? []).files.length,
       inputTestId: 'native-attachment-input',
       onTrigger: () => triggerFilePicker(host, '[data-testid="native-attachment-input"]'),
       onFiles: (files) => addDraftFiles(host, files, false),
@@ -455,13 +460,6 @@ export function renderSessionComposer(
           Interruption unavailable for this session.
         </p>`
       : nothing}
-    ${renderComposerAttachmentStrip(
-      host.draftAttachments ?? [],
-      (id) => removeDraftAttachment(host, id, false),
-      (id) => {
-        void uploadDraftAttachment(host, id);
-      },
-    )}
     ${renderSlashCommandMenu({
       matches: slashMatches,
       activeIndex: host.slashActiveIndex,
@@ -474,7 +472,14 @@ export function renderSessionComposer(
         </p>`
       : nothing}
     ${renderVoiceDictationBar({ controller: host.voiceDictation, target: 'draft' })}
-    ${renderQuickSteerBar(host, session, contextFill)}
+    ${renderQuickSteerBar(host, session, contextFill)} ${renderReplyBanner(host)}
+    ${renderComposerAttachmentStrip(
+      host.draftAttachments ?? [],
+      (id) => removeDraftAttachment(host, id, false),
+      (id) => {
+        void uploadDraftAttachment(host, id);
+      },
+    )}
     ${renderComposerTextarea(host, composerState, slashMatches)}
     ${renderComposerActions(host, session, composerState, lastReceipt, canResume)}
     ${renderManualSlotCloseDialog(host)}

@@ -44,6 +44,7 @@ import {
   type NativeWork,
   type ResourceQuery,
 } from '@farmslot/protocol/client-cache';
+import type { ComposerReplyTarget } from '@farmslot/protocol/native-session-models/composer-extras';
 import { defaultModelForRunner, ReviewDispatchViewModel } from '@farmslot/review-dispatch';
 
 import { gateway } from '../../../gateway-client.js';
@@ -160,6 +161,9 @@ export abstract class NativeSessionViewState extends LitElement {
   @state() draft = '';
   @state() draftAttachments: DraftNativeAttachment[] = [];
   @state() newSessionAttachments: DraftNativeAttachment[] = [];
+  @state() pastePreviewId = '';
+  /** The message the next one replies to; dropped when the view shows another session. */
+  @state() replyTarget?: ComposerReplyTarget;
   @state() dragOver = false;
   sentAttachmentPreviews = new Map<string, string>();
   @state() localCommand?: LocalCommand;

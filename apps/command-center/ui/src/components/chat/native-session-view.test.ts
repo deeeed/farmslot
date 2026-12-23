@@ -29,7 +29,7 @@ import { catalogForNativeRunners, ReviewDispatchViewModel } from '@farmslot/revi
 
 import { ResourceCacheConformanceTransport } from '../../../../../../packages/protocol/src/client-cache/conformance.js';
 import { GatewayRequestTimeoutError } from '../../gateway-request-timeout.js';
-import { litBinding, litBindings, litText } from '../../testing/lit-text.js';
+import { litBinding, litBindings, litButtonClick, litText } from '../../testing/lit-text.js';
 import { APPLE_PLATFORM } from '../../utils/keyboard-chord.js';
 
 import {
@@ -82,6 +82,9 @@ mock.module('../../resource-cache.js', {
 });
 
 const { NativeSessionView } = await import('./native-session-view.js');
+const { ChatMessageElement } = await import('./chat-message.js');
+const { renderTimelineEntry } =
+  await import('./native-session-view/native-session-view-entry-renderers.js');
 
 test('native route renders stored catalog while disconnected and keeps creation unavailable', async () => {
   const previousLocation = Object.getOwnPropertyDescriptor(globalThis, 'location');
@@ -3686,4 +3689,75 @@ test('typing plain text skips the view update and writes the draft once typing p
     mock.timers.reset();
     disconnect();
   }
+});
+
+test('Reply sits on each message, targets it, and is dropped with the conversation', () => {
+  const view = new NativeSessionView();
+  const session = { id: 'sess-1', executionNodeId: 'local', runner: 'claude' };
+  Object.defineProperty(view, 'inputAllowed', { configurable: true, value: true });
+  Object.assign(view, { session, selectedId: 'sess-1' });
+  const entry = (key: number, kind: 'user' | 'assistant', text: string) => ({
+    key,
+    kind,
+    text,
+    event: {
+      sequence: key,
+      sessionId: 'sess-1',
+      generation: 'gen-1',
+      type: 'text.delta',
+      at: '2026-12-23T00:00:00.000Z',
+      text,
+    },
+  });
+  const render = (item: ReturnType<typeof entry>) =>
+    Reflect.apply(renderTimelineEntry, undefined, [view, item, session]);
+
+  const answer = render(entry(2, 'assistant', 'Which log?'));
+  assert.equal(litBinding(answer, '?replyable='), true);
+  const reply = litBinding(answer, '@chat-reply=');
+  assert(typeof reply === 'function');
+  Reflect.apply(reply, undefined, []);
+  assert.deepEqual(Reflect.get(view, 'replyTarget'), {
+    author: 'assistant',
+    label: 'claude',
+    preview: 'Which log?',
+    quote: 'Which log?',
+  });
+  litButtonClick(render(entry(1, 'user', 'My question')), 'native-message-reply')?.();
+  assert.equal(Reflect.get(view, 'replyTarget')?.preview, 'My question');
+
+  const update = (changed: string) =>
+    Reflect.apply(Reflect.get(view, 'willUpdate'), view, [new Map([[changed, 'before']])]);
+  update('busy');
+  assert.ok(Reflect.get(view, 'replyTarget'), 'kept while the same conversation updates');
+  Reflect.set(view, 'pastePreviewId', 'p1');
+  update('selectedId');
+  assert.equal(Reflect.get(view, 'replyTarget'), undefined);
+  assert.equal(Reflect.get(view, 'pastePreviewId'), '');
+
+  Object.defineProperty(view, 'inputAllowed', { configurable: true, value: false });
+  assert.equal(litBinding(render(entry(2, 'assistant', 'Which log?')), '?replyable='), false);
+  assert.equal(
+    litButtonClick(render(entry(1, 'user', 'My question')), 'native-message-reply'),
+    undefined,
+  );
+});
+
+test('a chat message shows Reply beside Copy only when it can be replied to', () => {
+  const element = new ChatMessageElement();
+  // Sanitizing the markdown needs a DOM; the buttons around it do not.
+  Object.defineProperty(element, 'markdownHtml', { value: () => 'Done.' });
+  element.message = {
+    id: 'm1',
+    role: 'assistant',
+    content: 'Done.',
+    timestamp: '2026-12-23T00:00:00.000Z',
+  };
+  assert.equal(litButtonClick(element.render(), 'chat-reply-message'), undefined);
+  element.replyable = true;
+  assert.match(litText(element.render()), /Copy\s*<\/button>\s*<button[^>]*chat-reply-message/);
+  let replies = 0;
+  element.addEventListener('chat-reply', () => (replies += 1));
+  litButtonClick(element.render(), 'chat-reply-message')?.();
+  assert.equal(replies, 1);
 });

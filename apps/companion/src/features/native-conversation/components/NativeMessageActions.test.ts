@@ -10,7 +10,13 @@ interface PrimitiveProps {
   accessible?: boolean;
   accessibilityActions?: Array<{ name: string; label?: string }>;
   onPress?: () => void;
+  onLongPress?: () => void;
+  onAccessibilityAction?: (event: { nativeEvent: { actionName: string } }) => void;
 }
+
+/** Every Pressable rendered since a test last emptied this. */
+const pressables: PrimitiveProps[] = [];
+const copied: string[] = [];
 
 const openedExternalUrls: string[] = [];
 const pushedRoutes: unknown[] = [];
@@ -23,8 +29,10 @@ mock.module('react-native', {
         return true;
       },
     },
-    Pressable: ({ children, testID, accessible, accessibilityActions }: PrimitiveProps) =>
-      React.createElement(
+    Pressable: (props: PrimitiveProps) => {
+      pressables.push(props);
+      const { children, testID, accessible, accessibilityActions } = props;
+      return React.createElement(
         'div',
         {
           'data-testid': testID,
@@ -33,7 +41,8 @@ mock.module('react-native', {
           'data-a11y-actions': accessibilityActions?.map((action) => action.name).join(','),
         },
         children,
-      ),
+      );
+    },
     StyleSheet: { create: (styles: unknown) => styles },
     Text: ({ children, testID }: PrimitiveProps) =>
       React.createElement('span', { 'data-testid': testID }, children),
@@ -44,7 +53,10 @@ mock.module('react-native', {
 
 mock.module('../use-copy-text', {
   namedExports: {
-    useCopyText: () => ({ copied: undefined, copy: async () => {} }),
+    useCopyText: (_id: string, text: string) => ({
+      copied: undefined,
+      copy: async () => void copied.push(text),
+    }),
   },
 });
 
@@ -76,6 +88,43 @@ test('NativeCopyableCard exposes copy accessibility action on header without tra
   assert.match(markup, /data-pressable="1" data-accessible="false"><span>Hello world<\/span>/);
   assert.match(markup, /data-testid="nested-show-all"/);
   assert.match(markup, /data-testid="nested-edit"/);
+});
+
+test('a long press replies where a reply can be sent, with Copy still at hand', async () => {
+  const { NativeCopyableCard } = await import('./NativeMessageActions');
+  let replies = 0;
+  const render = (onReply?: () => void) => {
+    pressables.length = 0;
+    copied.length = 0;
+    const markup = renderToStaticMarkup(
+      React.createElement(NativeCopyableCard, {
+        id: 'msg-1',
+        text: 'Hello world',
+        roleLabel: 'Codex',
+        onReply,
+        children: 'Hello world',
+      }),
+    );
+    const find = (testID: string) => pressables.find((item) => item.testID === testID);
+    const header = pressables.find((item) => item.accessibilityActions);
+    return { markup, find, header };
+  };
+
+  const card = render(() => void (replies += 1));
+  assert.match(card.markup, /data-a11y-actions="reply,copy"/);
+  card.find('companion-native-message-body')?.onLongPress?.();
+  card.header?.onLongPress?.();
+  card.header?.onAccessibilityAction?.({ nativeEvent: { actionName: 'reply' } });
+  assert.equal(replies, 3);
+  assert.deepEqual(copied, []);
+  card.find('companion-native-copy-message')?.onPress?.();
+  card.header?.onAccessibilityAction?.({ nativeEvent: { actionName: 'copy' } });
+  assert.deepEqual(copied, ['Hello world', 'Hello world']);
+
+  const readOnly = render();
+  readOnly.find('companion-native-message-body')?.onLongPress?.();
+  assert.deepEqual(copied, ['Hello world']);
+  assert.equal(replies, 3);
 });
 
 test('NativeLinkedText resolves farmslot://view/#native?... in-app via router.push and never calls Linking.openURL', async () => {

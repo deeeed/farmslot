@@ -12,6 +12,7 @@ import {
   nativeSessionSupportsSteer,
   nativeSteerAvailable,
 } from '@farmslot/protocol/client-cache';
+import type { ComposerPaste } from '@farmslot/protocol/native-session-models/composer-extras';
 import {
   isNativeReceiptActivelyQueued,
   resolveNativeQueuedFollowUps,
@@ -44,7 +45,7 @@ export interface BuildViewModelInput {
   streaming: ReturnType<typeof useNativeConversationStreaming>;
   drafts: Pick<
     ReturnType<typeof useNativeConversationDrafts>,
-    'draft' | 'pending' | 'queued' | 'responses' | 'ready'
+    'draft' | 'pending' | 'queued' | 'responses' | 'pastes' | 'reply' | 'ready'
   >;
   attachments: Pick<
     ReturnType<typeof useNativeConversationAttachments>,
@@ -81,7 +82,7 @@ export function buildConversationViewModel(input: BuildViewModelInput) {
     writable,
     composerStatus,
   } = input;
-  const { draft, pending, queued, responses, ready } = drafts;
+  const { draft, pending, queued, responses, pastes, reply, ready } = drafts;
   const { sendLabel, receipt, pendingText, canSendInput, canSend } = composerStatus;
   const { session, snapshot, entries, rows, transcript, work } = streaming;
   const implementReady = session && (implementing || (resume.viewModel.implementReady && writable));
@@ -121,6 +122,9 @@ export function buildConversationViewModel(input: BuildViewModelInput) {
     responses,
     cardReceipts: cards.cardReceipts,
     draft,
+    /** Large pasted texts and the message replied to: both go out with the next message. */
+    pastes,
+    reply,
     attachments: attachments.attachments,
     multimodal: streaming.multimodal,
     sentAttachmentPreviews: attachments.sentAttachmentPreviews,
@@ -181,6 +185,7 @@ export function deriveComposerStatus(input: {
   events: NativeSessionEvent[];
   pending: PendingCommand | undefined;
   attachments: readonly CompanionDraftAttachment[];
+  pastes: readonly ComposerPaste[];
   draft: string;
   writable: boolean;
   busy: boolean;
@@ -199,6 +204,8 @@ export function deriveComposerStatus(input: {
   const uploadingAttachments = input.attachments.some((item) => item.status === 'uploading');
   const canSendInput = input.writable && !!sendLabel && !input.pending && !input.busy;
   const canSend =
-    canSendInput && !uploadingAttachments && (!!input.draft.trim() || input.attachments.length > 0);
+    canSendInput &&
+    !uploadingAttachments &&
+    (!!input.draft.trim() || input.attachments.length > 0 || input.pastes.length > 0);
   return { sendLabel, receipt, pendingText, canSendInput, canSend };
 }

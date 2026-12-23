@@ -2,6 +2,10 @@ import { type ComponentRef, type RefObject, useCallback, useEffect, useMemo, use
 import type { TextInput } from 'react-native';
 
 import { type QuickAskContext, resolveQuickAsksForContext } from '@farmslot/protocol';
+import {
+  normalizePastedText,
+  splitPastedDraft,
+} from '@farmslot/protocol/native-session-models/composer-extras';
 import type { NativeQueuedFollowUp } from '@farmslot/protocol/native-session-models/queued-followups';
 
 import { triggerImpactLight, triggerSelectionHaptic } from '../../lib/haptics';
@@ -57,6 +61,7 @@ export interface NativeConversationComposerModel {
   handleVoiceMicPress: () => void;
   handleVoiceMicLongPress: () => void;
   handleChangeDraft: (value: string) => void;
+  handleSelectDraft: (selection: { start: number; end: number }) => void;
   handleBlurDraft: () => void;
   handleRetryPending: () => void;
   handleCancelQueued: (item: NativeQueuedFollowUp) => void;
@@ -296,14 +301,24 @@ function useComposerQuickSteer(params: {
 }
 
 function useComposerDraftCallbacks(
+  draft: string,
   actions: Controller['actions'],
   slashNotice: string,
   setSlashNotice: (notice: string) => void,
 ) {
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const selectionRef = useRef<{ start: number; end: number }>(undefined);
+  const handleSelectDraft = useCallback((selection: { start: number; end: number }) => {
+    selectionRef.current = selection;
+  }, []);
   const handleChangeDraft = useCallback(
     (value: string) => {
       if (slashNotice) setSlashNotice('');
-      actions.setDraft(value);
+      // The text field reports no paste, only its new value.
+      const pasted = splitPastedDraft(draftRef.current, value, selectionRef.current);
+      if (pasted) actions.collapsePaste(normalizePastedText(pasted.paste), pasted.draft);
+      else actions.setDraft(value);
     },
     [actions, setSlashNotice, slashNotice],
   );
@@ -325,6 +340,7 @@ function useComposerDraftCallbacks(
   const handleStop = useCallback(() => void actions.stop(), [actions]);
   return {
     handleChangeDraft,
+    handleSelectDraft,
     handleBlurDraft,
     handleRetryPending,
     handleCancelQueued,
@@ -388,7 +404,7 @@ export function useNativeConversationComposer(
       resolveNativeComposerState({
         sessionState: vm.session?.state,
         draft: vm.draft,
-        hasAttachments: (vm.attachments?.length ?? 0) > 0,
+        hasAttachments: (vm.attachments?.length ?? 0) + vm.pastes.length > 0,
         canSend: vm.canSend,
         canSteer: vm.canSteer,
         canStop: vm.canStop,
@@ -403,6 +419,7 @@ export function useNativeConversationComposer(
       vm.session?.capabilities.interrupt,
       vm.draft,
       vm.attachments?.length,
+      vm.pastes.length,
       vm.canSend,
       vm.canSteer,
       vm.canStop,
@@ -411,7 +428,11 @@ export function useNativeConversationComposer(
     ],
   );
 
-  const draftCallbacks = useComposerDraftCallbacks(actions, slashNotice, setSlashNotice);
+  const draftCallbacks = useComposerDraftCallbacks(vm.draft, actions, slashNotice, setSlashNotice);
+
+  useEffect(() => {
+    if (vm.reply) draftInputRef.current?.focus();
+  }, [vm.reply]);
 
   return useMemo(
     () => ({
@@ -440,6 +461,7 @@ export function useNativeConversationComposer(
       voice.handleVoiceMicPress,
       voice.handleVoiceMicLongPress,
       draftCallbacks.handleChangeDraft,
+      draftCallbacks.handleSelectDraft,
       draftCallbacks.handleBlurDraft,
       draftCallbacks.handleRetryPending,
       draftCallbacks.handleCancelQueued,

@@ -7,6 +7,7 @@ import {
   recordedApprovalMode,
 } from '@farmslot/protocol';
 import { nativeImplementPrompt, nativeImplementSession } from '@farmslot/protocol/client-cache';
+import { composeComposerMessage } from '@farmslot/protocol/native-session-models/composer-extras';
 
 import { gateway } from '../../../gateway-client.js';
 import { GatewayRequestTimeoutError } from '../../../gateway-request-timeout.js';
@@ -19,6 +20,7 @@ import {
   releaseDraftAttachments,
   showRecoveredDraft,
 } from '../native-draft-attachments-store.js';
+import { splitDraftItems } from '../native-pasted-text.js';
 
 import { rememberCreatedChat } from './native-session-view-launch-memory.js';
 import { applyMessageContextPrefix, isLaunchReady } from './native-session-view-model.js';
@@ -188,19 +190,19 @@ async function deliverCreatedFirstPrompt(
   session: NativeSessionInfo,
   firstPrompt: string,
   form: string,
-  pendingNewAttachments: readonly DraftNativeAttachment[],
+  items: readonly DraftNativeAttachment[],
 ): Promise<boolean> {
   const draftKey = draftAttachmentsKey(host, false);
   const commandKey = host.sessionKey(`command:${session.id}`);
   const stillOpen = openConversation(host);
   // A Co-Pilot status update may have opened this session first and recovered them into its draft.
-  releaseDraftAttachments(draftKey, pendingNewAttachments);
+  releaseDraftAttachments(draftKey, items);
   const uploaded = await uploadFirstPromptAttachments(
     host,
     session,
     firstPrompt,
     form,
-    pendingNewAttachments,
+    splitDraftItems(items).files,
   );
   if (!uploaded.ok) return false;
   const command: LocalCommand = {
@@ -227,7 +229,8 @@ async function deliverCreatedFirstPrompt(
   if (
     recovered?.sessionId === command.sessionId &&
     stillOpen() &&
-    recovered.text === firstPrompt &&
+    // What the form held, without the pastes the sent message adds to it.
+    recovered.text === form &&
     host.draft === recovered.visible
   ) {
     host.draft = recovered.previous;
@@ -278,14 +281,16 @@ export async function createNativeSession(
   resume?: NativeSessionInfo,
   resumeDraft?: { text: string; attachments?: DraftNativeAttachment[] },
 ): Promise<void> {
-  const firstPrompt = resume
-    ? (resumeDraft?.text ?? '')
-    : applyMessageContextPrefix(host, host.prompt);
-  const pendingNewAttachments = resume
+  const items = resume
     ? [...(resumeDraft?.attachments ?? [])]
     : [...(host.newSessionAttachments ?? [])];
+  const { pastes, files: pendingNewAttachments } = splitDraftItems(items);
+  // A resume's text already holds its pastes and reply.
+  const firstPrompt = resume
+    ? (resumeDraft?.text ?? '')
+    : applyMessageContextPrefix(host, composeComposerMessage({ text: host.prompt, pastes }));
   if (!canStartCreate(host, resume, firstPrompt, pendingNewAttachments)) return;
-  const pendingKey = pendingNewAttachments.length ? draftAttachmentsKey(host, !resume) : '';
+  const pendingKey = items.length ? draftAttachmentsKey(host, !resume) : '';
   const attempt = { token: Symbol('native first-message intent') };
   host.creatingAttempt = attempt;
   host.busy = true;
@@ -309,7 +314,7 @@ export async function createNativeSession(
     }
     rememberCreatedChat(host, result.session, params.cwd, Boolean(resume));
     // The started session owns them from here: its first message, or its composer if that fails.
-    releaseDraftAttachments(pendingKey, pendingNewAttachments);
+    releaseDraftAttachments(pendingKey, items);
     if (host.fixedTarget) host.select(result.session.id, result.session.executionNodeId);
     else host.selectRouted(result.session.id, result.session.executionNodeId);
     host.sessionName = '';
@@ -320,6 +325,7 @@ export async function createNativeSession(
     if (firstPrompt || pendingNewAttachments.length) {
       if (resume) {
         host.draft = '';
+        host.replyTarget = undefined;
         safeLsRemove(host.sessionKey(`draft:${result.session.id}`));
       }
       const delivered = await deliverCreatedFirstPrompt(
@@ -327,7 +333,7 @@ export async function createNativeSession(
         result.session,
         firstPrompt,
         form,
-        pendingNewAttachments,
+        items,
       );
       if (!delivered) return;
     }

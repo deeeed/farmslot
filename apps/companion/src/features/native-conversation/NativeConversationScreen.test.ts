@@ -27,6 +27,7 @@ interface PrimitiveProps {
 }
 
 const pressHandlers = new Map<string, () => void>();
+let changeDraft: ((value: string) => void) | undefined;
 
 function primitive(tag: string) {
   return ({ children, testID, disabled, onPress }: PrimitiveProps) => {
@@ -77,7 +78,10 @@ mock.module('react-native', {
       hairlineWidth: 0.5,
     },
     Text: primitive('span'),
-    TextInput: primitive('textarea'),
+    TextInput: (props: PrimitiveProps & { onChangeText?: (value: string) => void }) => {
+      if (props.testID === 'companion-native-draft') changeDraft = props.onChangeText;
+      return primitive('textarea')(props);
+    },
     View: primitive('div'),
   },
 });
@@ -128,6 +132,7 @@ const capturedTimelineCards: Array<{
   cardSessionScope?: string;
   cardReceipts?: Record<string, InteractiveCardReceipt>;
   supersededCards?: ReadonlySet<number>;
+  onReply?: (author: 'user' | 'assistant', label: string, text: string) => void;
 }> = [];
 
 mock.module('@shopify/flash-list', {
@@ -451,6 +456,8 @@ async function renderConversation(
     responses: [],
     cardReceipts: {},
     draft: '',
+    pastes: [],
+    reply: undefined,
     attachments: [],
     multimodal: { supported: true, kinds: ['image', 'document'] },
     sentAttachmentPreviews: {},
@@ -533,6 +540,10 @@ async function renderConversation(
     addAttachment: noAction,
     removeAttachment: noAction,
     retryAttachment: noAction,
+    collapsePaste: noAction,
+    removePaste: noAction,
+    inlinePaste: noAction,
+    setReply: noAction,
     retry: noAsyncAction,
     cancelQueued: noAsyncAction,
     editQueued: async () => ({ ok: true as const }),
@@ -1769,4 +1780,78 @@ test('renders pinned opening prompt banner only when evicted and optional sessio
   assert.match(evictedMarkup, /Audit all native session timelines for prompt retention/);
   assert.match(evictedMarkup, /data-testid="native-session-instructions"/);
   assert.match(evictedMarkup, /Instructions \(2\)/);
+});
+
+test('a large paste into the composer leaves the field for a chip; typing and short pastes stay', async () => {
+  const collapsed: string[][] = [];
+  const typed: string[] = [];
+  const actions = {
+    collapsePaste: (text: string, rest: string) => void collapsed.push([text, rest]),
+    setDraft: (value: string) => void typed.push(value),
+  };
+  await renderConversation('idle', { draft: 'see ' }, { actions });
+  assert(changeDraft);
+  const wall = 'a\nb\nc\nd\ne\nf';
+  changeDraft('see t');
+  changeDraft('see two\nlines');
+  assert.deepEqual(collapsed, []);
+  changeDraft(`see ${wall}`);
+  assert.deepEqual(collapsed, [[wall, 'see ']]);
+  assert.deepEqual(typed, ['see t', 'see two\nlines']);
+});
+
+test('the composer shows the reply target and pasted texts, and drops each on request', async () => {
+  const dropped: unknown[] = [];
+  const markup = await renderConversation(
+    'idle',
+    {
+      canSendInput: true,
+      canSend: true,
+      pastes: [{ id: 'p1', text: 'a\nb\nc\nd\ne\nf' }],
+      reply: { author: 'assistant', label: 'Codex', preview: 'Which log?', quote: 'Which log?' },
+    },
+    {
+      actions: {
+        setReply: (reply) => void dropped.push(reply),
+        removePaste: (id) => void dropped.push(id),
+      },
+    },
+  );
+  const [, composer = ''] = markup.split('data-testid="companion-native-reply-banner"');
+  assert.match(composer, /Replying to Codex[\s\S]*Which log\?/);
+  assert.match(composer, /companion-native-paste-open-p1[\s\S]*Pasted text · 6 lines/);
+  assert.match(composer, /companion-native-draft/, 'both sit above the text field');
+  pressHandlers.get('companion-native-reply-cancel')?.();
+  pressHandlers.get('companion-native-paste-remove-p1')?.();
+  assert.deepEqual(dropped, [undefined, 'p1']);
+});
+
+test('messages offer Reply only where a message can be sent', async () => {
+  const entry = {
+    key: 1,
+    kind: 'assistant' as const,
+    text: 'Done.',
+    event: {
+      sequence: 1,
+      sessionId: 'conversation',
+      generation: 'generation',
+      type: 'text.delta' as const,
+      at: '2026-12-23T00:00:00Z',
+      text: 'Done.',
+    },
+  };
+  const replies: unknown[] = [];
+  const setReply = (reply: unknown) => void replies.push(reply);
+  await renderConversation(
+    'idle',
+    { entries: [entry], rows: nativeTimelineRows([entry]) },
+    { actions: { setReply } },
+  );
+  capturedTimelineCards[0]?.onReply?.('assistant', 'Codex', 'Done.');
+  assert.deepEqual(replies, [
+    { author: 'assistant', label: 'Codex', preview: 'Done.', quote: 'Done.' },
+  ]);
+  await renderConversation('closed', { entries: [entry], rows: nativeTimelineRows([entry]) });
+  assert.equal(capturedTimelineCards.length, 1);
+  assert.equal(capturedTimelineCards[0]?.onReply, undefined);
 });

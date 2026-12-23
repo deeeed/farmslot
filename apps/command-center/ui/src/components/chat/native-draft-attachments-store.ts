@@ -1,8 +1,10 @@
 import type { DraftNativeAttachment } from './native-attachments.js';
+import { loadPastes, savePastes } from './native-pasted-text.js';
 
 /**
  * Unsent composer attachments, kept for the life of the page. Files and blob previews cannot go in
  * localStorage beside the draft text, so this module owns them and every view mirrors its entry.
+ * Pasted text can, so it alone is read back after a reload.
  * A preview URL is revoked only when its attachment is removed, its session is closed, or, once
  * sent, when the view drops the sent copy.
  */
@@ -27,8 +29,8 @@ export function draftAttachmentsKey(host: DraftAttachmentsHost, forNewSession: b
 }
 
 function mirror(host: DraftAttachmentsHost): void {
-  host.draftAttachments = [...(drafts.get(draftAttachmentsKey(host, false)) ?? [])];
-  host.newSessionAttachments = [...(drafts.get(draftAttachmentsKey(host, true)) ?? [])];
+  host.draftAttachments = [...readDraftAttachments(draftAttachmentsKey(host, false))];
+  host.newSessionAttachments = [...readDraftAttachments(draftAttachmentsKey(host, true))];
 }
 
 /** Loads the attachments of the conversation the view now shows. */
@@ -48,7 +50,10 @@ export function unbindDraftAttachments(host: DraftAttachmentsHost): void {
 }
 
 export function readDraftAttachments(key: string): readonly DraftNativeAttachment[] {
-  return drafts.get(key) ?? [];
+  if (!key) return [];
+  let items = drafts.get(key);
+  if (!items) drafts.set(key, (items = loadPastes(key)));
+  return items;
 }
 
 export function updateDraftAttachments(
@@ -57,8 +62,8 @@ export function updateDraftAttachments(
 ): void {
   if (!key) return;
   const next = update(readDraftAttachments(key));
-  if (next.length) drafts.set(key, next);
-  else drafts.delete(key);
+  drafts.set(key, next);
+  savePastes(key, next);
   for (const host of boundHosts) {
     if (draftAttachmentsKey(host, false) === key) host.draftAttachments = [...next];
     if (draftAttachmentsKey(host, true) === key) host.newSessionAttachments = [...next];

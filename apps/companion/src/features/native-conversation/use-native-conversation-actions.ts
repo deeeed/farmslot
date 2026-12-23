@@ -7,6 +7,7 @@ import {
   type NativeSessionTargetParams,
 } from '@farmslot/protocol';
 import { nativeMessageCancelable, nativeSendLabel } from '@farmslot/protocol/client-cache';
+import { composeComposerMessage } from '@farmslot/protocol/native-session-models/composer-extras';
 
 import type { CompanionDraftAttachment } from '../../lib/native-attachments';
 
@@ -91,12 +92,14 @@ async function runComposerSend(
   await ctx.mutate(async () => {
     const trimmed = (overrideText !== undefined ? overrideText : drafts.draftRef.current).trim();
     const currentAttachments = attachments.attachmentsRef.current;
+    const pastes = drafts.pastesRef.current;
+    const reply = drafts.replyRef.current;
     const session = streaming.session;
     if (
       !session ||
       !nativeSendLabel(session.state) ||
       drafts.pendingRef.current ||
-      (!trimmed && !currentAttachments.length)
+      (!trimmed && !currentAttachments.length && !pastes.length)
     ) {
       if (hasOverride) {
         overrideResolved = true;
@@ -112,12 +115,15 @@ async function runComposerSend(
       currentAttachments,
       attachments.uploadOneAttachment,
     );
-    const outbound = trimmed && format ? format(trimmed) : trimmed;
+    const composed = composeComposerMessage({ text: trimmed, pastes, reply });
+    const outbound = composed && format ? format(composed) : composed;
     const command = createPendingCommand(target, session.generation, outbound, uploadedRefs);
     drafts.pendingRef.current = command;
     drafts.setPending(command);
     drafts.draftRef.current = '';
     drafts.setDraft('');
+    drafts.setPastes([]);
+    drafts.setReply(undefined);
     attachments.recordSentAttachmentPreviews(currentAttachments);
     attachments.attachmentsRef.current = [];
     attachments.setAttachments([]);
@@ -134,10 +140,12 @@ async function runComposerSend(
         overrideResolved = true;
         drafts.pendingRef.current = undefined;
         drafts.draftRef.current = trimmed;
+        drafts.setPastes(pastes);
         attachments.attachmentsRef.current = currentAttachments;
         if (refs.alive.current) {
           drafts.setPending(undefined);
           drafts.setDraft(trimmed);
+          drafts.setReply(reply);
           attachments.setAttachments(currentAttachments);
         }
         try {

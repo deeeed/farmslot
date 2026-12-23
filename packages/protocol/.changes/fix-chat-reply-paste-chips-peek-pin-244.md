@@ -1,0 +1,1 @@
+- Add shared chat composer helpers (`native-session-models/composer-extras`): large-paste detection and labels, quoted reply targets, and composing a message from its reply, pasted texts and typed text.

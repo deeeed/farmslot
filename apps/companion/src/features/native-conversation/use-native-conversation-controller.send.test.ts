@@ -306,3 +306,63 @@ test('New Chat hands its Observable Work choice to the session it starts', async
   await controller.actions.creation.create('hi', false);
   assert.deepEqual(createRequests, [true, false]);
 });
+
+test('a send carries the reply and pasted texts once, also when steering', async () => {
+  connectionStatus = 'connected';
+  hasClient = true;
+  failAttachmentUpload = false;
+  for (const delivery of [undefined, 'steer'] as const) {
+    storageMap.clear();
+    sentRequests.length = 0;
+    const { actions } = await renderController(true);
+    actions.collapsePaste('a wall of logs', 'this one');
+    actions.setReply({
+      author: 'assistant',
+      label: 'Codex',
+      preview: 'Which log?',
+      quote: 'Which log?',
+    });
+    await actions.send(delivery);
+    await actions.send(delivery);
+    const sent = sentRequests.filter((req) => req.method === Methods.NATIVE_SESSION_SEND);
+    assert.deepEqual(
+      sent.map((req) => req.params.text),
+      ['> Replying to your earlier message:\n> Which log?\n\na wall of logs\n\nthis one'],
+    );
+    const saved = JSON.parse(storageMap.get(STORAGE_KEY) ?? '{}') as Record<string, unknown>;
+    assert.deepEqual([saved.draft, saved.pastes], ['', undefined]);
+  }
+});
+
+test('a paste is kept with the draft until sent, and goes out without typed text', async () => {
+  storageMap.clear();
+  sentRequests.length = 0;
+  connectionStatus = 'connected';
+  hasClient = true;
+  const { actions } = await renderController(true);
+  actions.collapsePaste('first', '');
+  actions.collapsePaste('second', '');
+  await actions.saveDraft();
+  const saved = JSON.parse(storageMap.get(STORAGE_KEY) ?? '{}') as {
+    pastes: { id: string; text: string }[];
+  };
+  assert.deepEqual(
+    saved.pastes.map((paste) => paste.text),
+    ['first', 'second'],
+  );
+  actions.removePaste(saved.pastes[0]!.id);
+  await actions.send();
+  assert.equal(sentRequests.at(-1)?.params.text, 'second');
+});
+
+test('Paste inline puts the text back after what was typed', async () => {
+  storageMap.clear();
+  const { actions } = await renderController(true);
+  actions.collapsePaste('pasted', 'typed');
+  await actions.saveDraft();
+  const { pastes } = JSON.parse(storageMap.get(STORAGE_KEY)!) as { pastes: { id: string }[] };
+  actions.inlinePaste(pastes[0]!.id);
+  await actions.saveDraft();
+  const saved = JSON.parse(storageMap.get(STORAGE_KEY)!) as Record<string, unknown>;
+  assert.deepEqual([saved.draft, saved.pastes], ['typed\npasted', undefined]);
+});

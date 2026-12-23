@@ -1,0 +1,2 @@
+- Long-press a chat message to reply to it; the next message quotes it. Copy moves to a button on the message, and both are VoiceOver actions.
+- Pastes of 6 or more lines, or 400 or more characters, become a "Pasted text" chip in the chat composer, with a preview, Paste inline and Remove.

@@ -221,6 +221,12 @@ function useStableControllerActions(inputs: {
         ref.current.reportFollow(...args),
       setDraft: (...args: Parameters<typeof inputs.drafts.setDraftAction>) =>
         ref.current.drafts.setDraftAction(...args),
+      collapsePaste: (...args: Parameters<typeof inputs.drafts.collapsePaste>) =>
+        ref.current.drafts.collapsePaste(...args),
+      removePaste: (id: string) => ref.current.drafts.removePaste(id),
+      inlinePaste: (id: string) => ref.current.drafts.inlinePaste(id),
+      setReply: (...args: Parameters<typeof inputs.drafts.setReply>) =>
+        ref.current.drafts.setReply(...args),
       saveDraft: () => ref.current.drafts.saveDraftAction(),
       stop: () => ref.current.actions.stop(),
     }),
@@ -296,6 +302,7 @@ export function useNativeConversationController(params: NativeConversationParams
     events: streaming.transcript.events,
     pending: drafts.pending,
     attachments: attachments.attachments,
+    pastes: drafts.pastes,
     draft: drafts.draft,
     writable,
     busy,
