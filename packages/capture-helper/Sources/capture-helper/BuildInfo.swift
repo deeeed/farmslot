@@ -4,7 +4,7 @@ enum BuildInfo {
     static let name = "@farmslot/capture-helper"
     static let binaryName = "capture-helper"
     static let version = "2.1.0"
-    static let capabilities = ["record_session_snapshot", "record_session_timing_v1", "parallel_sessions_v1", ServeProtocol.capability]
+    static let capabilities = ["record_session_snapshot", "record_session_timing_v1", "parallel_sessions_v1", ServeProtocol.capability, OutputRoots.capability]
 
     static var architecture: String {
         #if arch(arm64)

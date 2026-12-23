@@ -21,7 +21,8 @@ Example shape:
     "record_session_snapshot",
     "record_session_timing_v1",
     "parallel_sessions_v1",
-    "serve_ndjson_v1"
+    "serve_ndjson_v1",
+    "output_roots_v1"
   ]
 }
 ```
@@ -248,6 +249,34 @@ capture-helper daemon [--socket PATH] [--idle-timeout SECONDS]
   (default `0` when explicitly invoked as `daemon`, `10` when auto-spawned).
 - `CAPTURE_HELPER_NO_BROKER=1`: bypass the broker and run directly in a single
   exclusive process (useful for debugging or testing legacy lock behavior).
+
+A client joins the broker that holds the host lock even when that broker listens on
+another socket. If that broker is older than `serve_ndjson_v1`, the client reports
+`capture_busy` instead.
+
+One window has one recording at a time. A second `record` of the same window exits `1`
+with `capture_busy` before it touches its output path or the window. Streams, snapshots
+and recordings of other windows are not limited.
+
+An auto-spawned broker keeps only `HOME`, the user name, `SSH_*` and `CAPTURE_HELPER_*`
+settings from its starter, runs in `/`, and has launchd as its parent, so it does not end
+with that caller.
+
+### Output roots (`output_roots_v1`)
+
+`CAPTURE_HELPER_OUTPUT_ROOTS` limits where one caller's session may write. It is a JSON
+array of absolute directories, for example `["/work/task","/private/tmp/trial"]`. It
+applies to `record` (video and timing sidecar), session snapshots, `snapshot` and `serve`
+snapshots, and never to other callers of the same broker.
+
+- Paths and roots are compared after resolving symbolic links. A path outside every
+  root, or an existing output that is itself a symbolic or hard link, fails with
+  `output_not_allowed`. A root that does not exist grants nothing.
+- A malformed value fails with `setup_failed`.
+- A broker without this capability is refused with `capture_busy` until it exits.
+
+It guards against misdirected output, not against a caller that changes its own
+environment. The Linux backend ignores it.
 
 ### `serve` (`serve_ndjson_v1`)
 

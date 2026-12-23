@@ -266,6 +266,7 @@ export async function prepareBlindTrialGit(runId: string, signal?: AbortSignal):
       ...spec,
       ...blindHostRoots(paths),
       ...(await nodeCaptureHelper(vars)),
+      taskRoot: path.posix.join(vars.remoteRepo, resolveProjectTaskDirName(project.projectJson)),
       ...(blind.proof || isolation.verifiedAt ? {} : { probe: true }),
     },
     signal,

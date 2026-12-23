@@ -193,6 +193,8 @@ final class BrokerServer: @unchecked Sendable {
         signal(SIGPIPE, SIG_IGN)
         if detached {
             _ = Darwin.setsid()
+            // Do not hold the starting caller's working directory; a relative socket path needs it.
+            if socketPath.hasPrefix("/") { _ = Darwin.chdir("/") }
         }
 
         // Refuse to bind/host a broker without an active WindowServer / Aqua GUI session
@@ -650,7 +652,22 @@ func validateAndUnlinkStaleSocket(at socketPath: String) throws {
     }
 }
 
+private let brokerOrphanKey = "CAPTURE_HELPER_BROKER_ORPHAN"
+
 func runBrokerDaemon(_ config: Config) -> Never {
+    var environment = ProcessInfo.processInfo.environment
+    if config.daemonDetached, environment.updateValue("1", forKey: brokerOrphanKey) == nil {
+        do {
+            try spawnBrokerProcess(
+                executablePath: currentExecutablePath(),
+                arguments: Array(CommandLine.arguments.dropFirst()),
+                environment: environment
+            )
+            exit(0)
+        } catch {
+            exit(1)
+        }
+    }
     let socketPath = BrokerConfig.socketPath(explicit: config.socketPath)
     let idleTimeout = config.idleTimeoutSeconds ?? 0.0
     let server = BrokerServer(

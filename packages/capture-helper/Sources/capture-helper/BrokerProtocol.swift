@@ -64,6 +64,18 @@ enum BrokerConfig {
         }
         return result
     }
+
+    /// The environment of an auto-spawned broker. It serves every caller on the host, so it keeps
+    /// nothing of the one that started it: no credentials, TMPDIR, PATH or output roots.
+    static func daemonEnvironment(from environment: [String: String]) -> [String: String] {
+        let host: Set<String> = [
+            "HOME", "USER", "LOGNAME", "__CF_USER_TEXT_ENCODING", "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"
+        ]
+        let perCaller: Set<String> = [OutputRoots.environmentKey, "CAPTURE_HELPER_SOCKET"]
+        return environment.filter { key, _ in
+            host.contains(key) || (key.hasPrefix("CAPTURE_HELPER_") && !perCaller.contains(key))
+        }
+    }
 }
 
 enum BrokerFrameType: UInt8 {

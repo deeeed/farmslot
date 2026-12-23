@@ -32,6 +32,16 @@ The harness (`harness.js`) runs `version`, `doctor`, `list`, `resolve`, `snapsho
 failure. Override the target window with `E2E_TARGET_APP` + `E2E_TARGET_NAME`, or
 `E2E_TARGET_NAME` alone; otherwise it auto-picks the largest capturable window.
 
+## Callers sharing one broker (macOS)
+
+```bash
+swift build -c release && node scripts/e2e/shared-broker.mjs
+```
+
+Opens two small windows and checks, with real ScreenCaptureKit captures, that both record
+together while `list` runs, that a second recording of one window is `capture_busy`, that a
+stream and a recording share a window, and that output roots hold. Takes about 25 seconds.
+
 ## Native recording timing
 
 With Node 22+ and a dedicated Chromium test profile exposing localhost CDP, run:
