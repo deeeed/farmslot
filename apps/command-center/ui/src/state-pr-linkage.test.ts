@@ -21,7 +21,7 @@ function makeRun(overrides: Partial<RunListRow> = {}): RunListRow {
     taskFile: null,
     steps: [],
     decisions: [],
-    metrics: { nudgeCount: 0 },
+    metrics: { nudgeCount: 0, runner: 'claude', model: 'opus' },
     createdAt: '2026-12-20T00:00:00.000Z',
     updatedAt: '2026-12-20T00:00:00.000Z',
     ...overrides,
