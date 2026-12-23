@@ -431,8 +431,8 @@ export async function executeGradeStep(
     outputs.source = ticketData.source;
     outputs.title = ticketData.title;
     if (run.engineState?.evalExperiment) {
-      updateRun(runId, { summary: ticketData.title });
-      outputs.summary = ticketData.title;
+      // Trial creation already summarized the run by its problem title.
+      outputs.summary = getRun(runId)!.summary;
       outputs.summarySource = 'eval-title';
     } else {
       // Generate LLM summary + branch slug (non-fatal)

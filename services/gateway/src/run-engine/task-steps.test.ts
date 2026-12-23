@@ -93,6 +93,25 @@ test('GRADE does not offer a companion profile on a bound CLI slot without simul
   assert.ok(result.outputs?.profileFitOverride);
 });
 
+test('GRADE keeps the summary an eval trial was created with', async (t) => {
+  const summary = 'Keep value rows sorted';
+  const run = createRun({
+    project: 'eval-title-project',
+    flowType: 'fix-bug',
+    ticketOrPr: 'EVAL-TITLE',
+    ticketData: { ...profileFitTicket, title: 'Task: Keep `value` rows sorted' },
+    engineState: { evalExperiment: { experimentId: 'exp-1' } } as Run['engineState'],
+  });
+  t.after(async () => {
+    updateRun(run.id, { status: 'done', completedAt: new Date().toISOString() });
+    await deleteRun(run.id);
+  });
+  updateRun(run.id, { summary });
+  const result = await executeGradeStep(run.id, getRun(run.id)!, new Map());
+  assert.equal(getRun(run.id)?.summary, summary);
+  assert.equal(result.outputs?.summary, summary);
+});
+
 test('GRADE leaves the configured core baseline unblocked', async (t) => {
   const run = createRun({
     project: 'farmslot-farm',
