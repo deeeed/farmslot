@@ -13,6 +13,7 @@ import {
 
 import { bottomSheetStub } from '../../../components/bottom-sheet.fixtures';
 import { installMinimalDom } from '../../../components/minimal-dom.fixtures';
+import { waitFor } from '../../../components/wait-for.fixtures';
 import { nativeLaunchRequest } from '../../../lib/native-profile';
 
 interface PrimitiveProps {
@@ -34,6 +35,16 @@ const control = (tag: string) => (props: PrimitiveProps) => {
 };
 let dismissed: (() => void) | undefined;
 const press = (testID: string) => act(() => controls.get(testID)?.onPress?.());
+/** Opens the sheet and waits for it: even a loaded module takes `React.lazy` more than one turn. */
+async function openInspector() {
+  await import('./NativeWorkInspectorSheet');
+  controls.delete('companion-work-tab-steps');
+  await act(async () => press('companion-work-inspector-toggle'));
+  await waitFor(
+    () => controls.has('companion-work-tab-steps'),
+    'the lazy Work Inspector is on screen',
+  );
+}
 mock.module('react-native', {
   namedExports: {
     Image: primitive('i'),
@@ -186,7 +197,6 @@ function mountDom(t: TestContext) {
 
 test('the active step opens the sheet, which follows the unit and its tab', async (t) => {
   const { NativeWorkInspectorButton } = await import('./NativeWorkInspectorButton');
-  await import('./NativeWorkInspectorSheet');
   reads.clear();
   reads.set(Methods.NATIVE_SESSION_WORK_READ, { data: { work: detail } });
   const { root, text } = mountDom(t);
@@ -201,7 +211,7 @@ test('the active step opens the sheet, which follows the unit and its tab', asyn
   await show({ ...work, steps });
   assert.match(text(), /1\/2.*Write tests.*Running/);
   assert.doesNotMatch(text(), /feat\/x/);
-  await act(async () => press('companion-work-inspector-toggle'));
+  await openInspector();
   assert.match(text(), /local · feat\/x.*✓PlanDone · 1 file.*●Write testsIn progress/);
   press('companion-work-step-a');
   assert.match(text(), /Agreed on it.*src\/plan\.ts/);
@@ -242,7 +252,6 @@ test('the active step opens the sheet, which follows the unit and its tab', asyn
 
 test('a finished unit collapses once a newer turn runs, and past units open with buttons', async (t) => {
   const { NativeWorkInspectorButton } = await import('./NativeWorkInspectorButton');
-  await import('./NativeWorkInspectorSheet');
   reads.clear();
   const done = { ...work, steps, state: 'done' as const, unitCount: 2 };
   const past = { ...done, id: 'e'.repeat(32), title: 'Before' };
@@ -274,7 +283,7 @@ test('a finished unit collapses once a newer turn runs, and past units open with
   await show(done, 1);
   assert.equal(text(), 'Work · 2 done');
 
-  await act(async () => press('companion-work-inspector-toggle'));
+  await openInspector();
   assert.match(text(), /Lane task.*Current.*Before/);
   press('companion-work-step-a');
   assert.match(text(), /Agreed on it/);
@@ -311,7 +320,7 @@ test('an open question is pinned, and an older node still shows the steps', asyn
   await act(async () =>
     root.render(React.createElement(NativeWorkInspectorButton, { session, work: asking })),
   );
-  await act(async () => press('companion-work-inspector-toggle'));
+  await openInspector();
   assert.match(text(), /Needs decisionKeep rows\?.*runs an older Farmslot.*PlanDone/);
 });
 

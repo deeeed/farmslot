@@ -8,7 +8,7 @@ export const FRONT_DOOR_STATE = `const deep=r=>{const a=r.activeElement;return a
     focus:!at||at===document.body?'page':at.closest?.('.xterm')?'terminal':at.dataset?.testid??at.tagName.toLowerCase(),
     home:Boolean(id('progress-home')),needs:ids('needs-call-card').map(e=>e.dataset.needsKey),
     units:cards('active-work-unit'),work:cards('active-work-session').length+cards('active-work-run').length,
-    inspector:Boolean(id('work-inspector')),
+    inspector:Boolean(id('work-inspector')),queued:text(id('home-pending-dispatches')),
     ideas:Object.fromEntries(ids('idea-card').map(e=>[text(e.querySelector('.title')),e.dataset.ideaStage])),
     overlay:Boolean(id('command-bar')?.getRootNode().host?.closest('dialog')),bar:Boolean(bar),mode:bar?.dataset.mode??'',
     draft:inBar('textarea')[0]?.value??'',submit:text(id('command-bar-submit')),

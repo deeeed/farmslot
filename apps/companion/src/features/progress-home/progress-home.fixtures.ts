@@ -27,6 +27,7 @@ import {
   collapsibleHeaderStub,
 } from '../../components/collapsible-header.fixtures';
 import { installMinimalDom } from '../../components/minimal-dom.fixtures';
+import { settle, waitFor } from '../../components/wait-for.fixtures';
 import { testFeedback } from '../../lib/feedback.fixtures';
 
 import { AT, OWNER_ID, WALLET } from './home-data.fixtures';
@@ -324,19 +325,6 @@ export async function seed({
   });
 }
 
-/** Lets every promise already under way settle, and React with it. */
-const settle = () => act(async () => new Promise((resolve) => setImmediate(resolve)));
-
-const WAIT_LIMIT_MS = 4_000;
-/** Settles until `ready` holds, for what one turn may not finish, such as a `React.lazy` import. */
-export async function waitFor(ready: () => boolean, label: string): Promise<void> {
-  const deadline = performance.now() + WAIT_LIMIT_MS;
-  while (!ready()) {
-    assert.ok(performance.now() < deadline, `${label} within ${WAIT_LIMIT_MS} ms`);
-    await settle();
-  }
-}
-
 /** Mounts Home on a farm with one ticket project and answers for every list it reads. */
 export async function mountHome(setUp?: () => void) {
   controls.clear();
@@ -415,7 +403,7 @@ export async function type(text: string): Promise<void> {
   await act(async () => onChangeText(text));
 }
 export const barText = () => control('home-bar-input').value;
-export { copied, settle, storage, visited };
+export { copied, settle, storage, visited, waitFor };
 export const viewParams = () => params.toString();
 /** An account that may not own chats. */
 export const ownNoChats = () => void (chatOwner = undefined);
