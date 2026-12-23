@@ -32,10 +32,14 @@ class SlotGuards extends Set<string> {
 export const activePrepareSlots = new SlotGuards();
 /** Slots whose node still runs an earlier owner's command, which refuses the next owner's writes. */
 export const unsettledCommandSlots = new SlotGuards();
+/** Slots a finished run's teardown still works on, whatever their row reads (see the registry). */
+export const tearingDownSlots = new SlotGuards();
 
 /** Whether a slot that may read ready cannot take a run yet: selection skips it or waits for it. */
 export function slotGuarded(slotId: string): boolean {
-  return activePrepareSlots.has(slotId) || unsettledCommandSlots.has(slotId);
+  return [activePrepareSlots, unsettledCommandSlots, tearingDownSlots].some((guards) =>
+    guards.has(slotId),
+  );
 }
 
 const recoveringSlots = new Set<string>();

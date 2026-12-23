@@ -88,7 +88,6 @@ import {
   reviewWorkspaceRetirementPending,
   useReviewWorkspaceStorage,
 } from '../review-workspaces/storage-use.js';
-import { onTerminalTeardownSettled } from '../run-engine/terminal-teardown-registry.js';
 import { assertReviewNativeRunnerHealthy } from '../runners/native/review-health.js';
 import { discardUndurableRun, getAllRuns, getRun, runRecordPath } from '../runs/store.js';
 import {
@@ -106,7 +105,12 @@ import {
   isNonRetryableEvalQueueError,
 } from './non-retryable-errors.js';
 import { isPinnedPRExecution, preparePRQueueAdmission } from './pr-admission.js';
-import { canDispatchQueuedItemToSlot, queueSlotScope, slotWaitReason } from './queue-slot-hold.js';
+import {
+  canDispatchQueuedItemToSlot,
+  dispatchAfterTeardowns,
+  queueSlotScope,
+  slotWaitReason,
+} from './queue-slot-hold.js';
 import {
   admitQueueTransport,
   type QueueTransportOptions,
@@ -334,7 +338,6 @@ export function initDispatchQueue(
   _broadcast = broadcast;
   _createAndStartRun = createAndStartRun;
   if (restoreParkedRun) _restoreParkedRun = restoreParkedRun;
-  onTerminalTeardownSettled(dispatchAfterTeardown);
 }
 
 /** Override the deferred-restore executor (primarily for tests). */
@@ -1944,16 +1947,7 @@ export async function tryDispatchNext(): Promise<void> {
   return dispatchInFlight;
 }
 
-/**
- * The slot's last write woke the queue while its teardown still held it, so dispatch again now.
- * A pass already running may have read the fleet before that write, so let it end first.
- */
-function dispatchAfterTeardown(): void {
-  if (queue.length === 0) return;
-  Promise.allSettled([dispatchInFlight])
-    .then(tryDispatchNext)
-    .catch((err) => console.error('[dispatch-queue] dispatch after teardown failed:', err));
-}
+dispatchAfterTeardowns(() => dispatchInFlight, tryDispatchNext);
 
 function liveQueuedItem(itemId: string): QueueRecord | null {
   const item = queue.find((candidate) => candidate.id === itemId);
@@ -2264,7 +2258,8 @@ async function tryDispatchNextOnce(readDefault = reviewDefaultTransportReader())
         const slotId = prChoices
           ? await selectPRQueueExecution(selectionSlots, item, prChoices, prPinned)
           : await selectQueueDispatchSlot(selectionSlots, item);
-        slot = selectionSlots.find((s) => s.slot === slotId);
+        // Selection awaits; judge the slot by its row now, not by the one selection scored.
+        slot = (await loadFleetStatus()).slots.find((s) => s.slot === slotId);
       }
       if (stopIfClaimLost(claim, 'slot-selection')) return;
     } catch (error) {
@@ -2279,13 +2274,13 @@ async function tryDispatchNextOnce(readDefault = reviewDefaultTransportReader())
     }
 
     if (!workspaceSelected && (!slot || !canDispatchQueuedItemToSlot(slot))) {
-      const waitingReason = slotWaitReason(item, fleet.slots);
+      releaseQueueClaim(claim, { quiet: true });
+      const waitingReason = slotWaitReason(item, slot ? [slot] : fleet.slots);
       if (waitingReason && item.waitingReason !== waitingReason) {
         item.waitingReason = waitingReason;
         schedulePersist('slot-wait');
         broadcastQueue();
       }
-      releaseQueueClaim(claim, { quiet: true });
       continue;
     }
     if (stopIfClaimLost(claim, 'slot-eligibility')) return;

@@ -1,8 +1,8 @@
 // queue-slot-hold.ts — slots the queue leaves alone while a run's teardown still has them.
 import { type QueueItem, SLOT_LIFECYCLE, type SlotStatus } from '@farmslot/protocol';
 
+import { tearingDownSlots } from '../core/native-worker-exclusion.js';
 import { slotClaimBlockedByRelease } from '../methods/dispatch/slot-scoring.js';
-import { isTerminalTeardownInFlight } from '../run-engine/terminal-teardown-registry.js';
 import { getRun } from '../runs/store.js';
 
 /**
@@ -12,7 +12,7 @@ import { getRun } from '../runs/store.js';
  * replay hold is not one of these, because selection reclaims that slot on demand (ADR-054).
  */
 export function queueSlotHold(slot: SlotStatus): string | null {
-  if (isTerminalTeardownInFlight(slot.slot)) return `Slot ${slot.slot} is still being released`;
+  if (tearingDownSlots.has(slot.slot)) return `Slot ${slot.slot} is still being released`;
   const { lifecycle, phase } = slot;
   if (slotClaimBlockedByRelease({ lifecycle, phase }) !== 'occupied') return null;
   if (slot.currentRunId && getRun(slot.currentRunId)?.status === 'cancelled') return null;
@@ -58,4 +58,23 @@ export function slotWaitReason(
     if (hold) return hold;
   }
   return item.prWork ? 'Waiting for an allowed slot and model to become available' : null;
+}
+
+let teardownWakes: Promise<void> = Promise.resolve();
+
+/**
+ * Dispatch when a slot's teardown ends: the slot's last write woke the queue while the teardown
+ * still held it. A pass already running may have read the fleet before that write, and a pass
+ * dispatches one item, so each ended teardown gets its own pass, one after another.
+ */
+export function dispatchAfterTeardowns(
+  running: () => Promise<void> | null,
+  dispatch: () => Promise<void>,
+): void {
+  tearingDownSlots.onCleared(() => {
+    teardownWakes = teardownWakes
+      .then(() => Promise.allSettled([running()]))
+      .then(dispatch)
+      .catch((err) => console.error('[dispatch-queue] dispatch after teardown failed:', err));
+  });
 }

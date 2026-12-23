@@ -14,6 +14,7 @@ import {
   splitGuardedFreeSlots,
   waitForPrepareGuard,
 } from './find-slot-step.js';
+import { beginTerminalTeardown, endTerminalTeardown } from './terminal-teardown-registry.js';
 
 const SLOT = 'macpro-mm-pixel6';
 const releasingSince = '2026-10-09T11:04:16.694Z';
@@ -753,6 +754,42 @@ test('a guard that outlasts the claim wait is a conflict, so find-slot selects a
     return true;
   });
   assert.equal(sleeps, 3);
+});
+
+test('a slot under a teardown is skipped, waited for and refused at the claim, whatever its row reads', async (t) => {
+  beginTerminalTeardown(SLOT);
+  let ended = false;
+  const end = () => {
+    if (!ended) endTerminalTeardown(SLOT);
+    ended = true;
+  };
+  t.after(end);
+  const slot = { slot: SLOT, lifecycle: 'ready', agent: 'idle', enabled: true } as const;
+  assert.deepEqual(splitGuardedFreeSlots([slot]), { free: [], guarded: [SLOT] });
+
+  const status = pendingWriteStatus({ ...readyRow });
+  status.release();
+  await assert.rejects(
+    commitSlotClaim(SLOT, 'new-run', 0, 'preparing', undefined, undefined, {
+      ...status.deps,
+      runLookup: () => ({ status: 'slot-finding' }),
+    }),
+    (error: Error & { claimConflict?: { slotId: string } }) => {
+      assert.match(error.message, /is being released/);
+      assert.equal(error.claimConflict?.slotId, SLOT, 'the run selects again instead of failing');
+      return true;
+    },
+  );
+  assert.equal(status.rows.get(SLOT)!.current_run_id, null);
+
+  const h = harness([readyRow]);
+  const sleep = h.deps.sleep;
+  h.deps.sleep = async (ms: number) => {
+    await sleep(ms);
+    end();
+  };
+  assert.equal(await previewWhenSlotClaimable('new-run', 0, SLOT, h.preview, h.deps), 'previewed');
+  assert.equal(h.state.sleeps, 1);
 });
 
 // The hold a finished run's cleanup leaves while a process it started is still exiting.

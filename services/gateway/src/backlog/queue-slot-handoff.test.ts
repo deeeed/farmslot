@@ -6,6 +6,8 @@ import path from 'node:path';
 import test, { after, beforeEach, type TestContext } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 
+import type { QueueItem } from '@farmslot/protocol';
+
 const PROJECT = 'handoff-fixture';
 const SLOT = 'handoff-1';
 const OTHER = 'handoff-2';
@@ -105,8 +107,12 @@ async function handoff(
   let created: () => void = () => {};
   const firstDispatch = new Promise<void>((resolve) => (created = resolve));
   const creating: { hold?: Promise<void> } = {};
+  const shown: Array<string | undefined> = [];
   queue.initDispatchQueue(
-    () => {},
+    (_event, payload) => {
+      const { items } = payload as { items: QueueItem[] };
+      shown.push(items.find(({ ticketOrPr }) => ticketOrPr === 'PROJ-2')?.waitingReason);
+    },
     async (item) => {
       dispatched.push(item.slotId);
       if (item.slotId === OTHER) await creating.hold;
@@ -119,7 +125,7 @@ async function handoff(
   );
   await queue.tryDispatchNext();
   const waitingReason = () => queue.listItems().find(({ id }) => id === item.id)?.waitingReason;
-  return { run, dispatched, firstDispatch, waitingReason, creating };
+  return { run, dispatched, firstDispatch, waitingReason, creating, shown };
 }
 
 // The row TAT-4647's COMPLETE left on mini-mm-1 3.6s before the run was done; TAT-5158 was
@@ -135,6 +141,7 @@ test('a queued item waits out the hold a completing run left, then takes the slo
   const h = await handoff(t, 'completing', refusedRelease);
   assert.deepEqual(h.dispatched, [], 'the completing run still has the slot');
   assert.equal(h.waitingReason(), `Slot ${SLOT} is still occupied: ${REFUSED}`);
+  assert.equal(h.shown.at(-1), h.waitingReason(), 'viewers are sent the reason with the item');
 
   // Terminal: the real release starts, and its last write lands under the teardown.
   beginTerminalTeardown(SLOT);
@@ -187,6 +194,48 @@ test('a teardown that ends during a pass still dispatches from the newest slot r
   await pass;
   await h.firstDispatch;
   assert.deepEqual(h.dispatched, [OTHER, SLOT]);
+});
+
+test('two slots released during one pass each get their waiting item', async (t) => {
+  const h = await handoff(t, 'completing', refusedRelease);
+  await updateSlotStatus(OTHER, refusedRelease);
+  const third = queue.addItem(
+    { flowType: 'dev', mode: 'autonomous', project: PROJECT, ticketOrPr: 'PROJ-3', slotId: OTHER },
+    { kind: 'system' },
+  );
+  await queue.tryDispatchNext();
+  assert.deepEqual(h.dispatched, []);
+  for (const slot of [SLOT, OTHER]) beginTerminalTeardown(slot);
+  const pass = queue.tryDispatchNext();
+  for (const slot of [SLOT, OTHER]) await updateSlotStatus(slot, { ...readyRow });
+  for (const slot of [SLOT, OTHER]) endTerminalTeardown(slot);
+  await pass;
+  for (let turns = 0; h.dispatched.length < 2 && turns < 2_000; turns++) await setImmediate();
+  assert.deepEqual(h.dispatched, [SLOT, OTHER]);
+  assert.ok(!queue.listItems().some(({ id }) => id === third.id));
+});
+
+test('a slot refused while selection was awaiting is not dispatched from the older row', async (t) => {
+  let refuse: (() => Promise<void>) | undefined;
+  queue.setQueueDispatchPressureCaptureForTests(async () => {
+    await refuse?.();
+    return new Map();
+  });
+  t.after(() => queue.setQueueDispatchPressureCaptureForTests(async () => new Map()));
+  refuse = async () => {
+    refuse = undefined;
+    beginTerminalTeardown(SLOT);
+    await updateSlotStatus(SLOT, { ...refusedRelease, current_run_id: null });
+    endTerminalTeardown(SLOT);
+  };
+  const h = await handoff(t, 'done', {
+    lifecycle: 'held',
+    phase: 'ci-watch',
+    current_run_id: 'RUN',
+  });
+  await queue.tryDispatchNext();
+  assert.deepEqual(h.dispatched, []);
+  assert.equal(h.waitingReason(), `Slot ${SLOT} is still occupied: ${REFUSED}`);
 });
 
 test('an item with another allowed slot takes it instead of the one being released', async (t) => {
