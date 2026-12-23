@@ -159,8 +159,12 @@ A changed recipe, criterion registration, policy or catalog invalidates that con
 show stale/unavailable and request feedback again, never reuse an old passing
 shape. No remote checkout reads or full-library scans happen on gateway reads. Existing version-1 artifacts remain
 readable. With `--json` the command prints the same feedback it writes. Its text output is one
-summary line plus any missing or unproven registered ACs; rewrite hints stay in the
-artifact and `--json`. It reads only the bound
+summary line plus any registered worker AC the engine has not accepted; rewrite hints
+stay in the artifact and `--json`. The text reads verdicts from
+`artifacts/acceptance-status.json`, not from static coverage: a bound node can be refused
+as proof, and an alias, a child claim or another QA case can prove an AC that static
+coverage lists as missing. Without a valid schema-2 ledger, every AC is listed. Otherwise
+the command reads only the bound
 recipe, registration and declared libraries; it MUST NOT run validation, contact
 model providers or scan unrelated repositories.
 

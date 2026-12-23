@@ -1,2 +1,2 @@
-- `farmslot-agent recipe-quality feedback` prints one summary line when every registered worker AC is covered and proven. Shape rewrite hints stay in `artifacts/recipe-quality.json` and `--json`. Missing, unbound or unproven ACs are still listed, including an AC whose bound node the engine did not accept as proof.
+- `farmslot-agent recipe-quality feedback` prints one summary line when the engine has accepted every registered worker AC. Shape rewrite hints stay in `artifacts/recipe-quality.json` and `--json`. An AC with a missing, weak, failed or absent engine verdict is listed, even when a recipe node is bound to it.
 - Generated TASK.md no longer tells workers to rewrite and rerun a passing recipe to reach advisory shape thresholds.
