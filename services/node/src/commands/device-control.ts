@@ -141,8 +141,8 @@ async function dispatch(backend: DeviceInputBackend, event: DeviceInputEvent, so
 }
 
 /** The refusal names what the helper reported, so a client can say how to fix it. */
-export function untrustedPicture(source: Pick<FrameSource, 'untrustedReason'> | null) {
-  const untrustedReason = source?.untrustedReason;
+export async function untrustedPicture(source: Pick<FrameSource, 'whyUntrusted'> | null) {
+  const untrustedReason = await source?.whyUntrusted?.();
   return new DeviceControlRefusal(
     'GEOMETRY_UNTRUSTED',
     source
@@ -166,7 +166,7 @@ async function applyInput(
   const source = liveSource(session.targetKey);
   if (!source?.geometryTrusted) {
     await session.backend.releaseHeld();
-    throw untrustedPicture(source);
+    throw await untrustedPicture(source);
   }
   if (
     source.captureGen !== params.captureGeneration ||

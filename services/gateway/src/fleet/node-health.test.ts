@@ -52,6 +52,10 @@ test('machine health preserves node capture capabilities across metrics updates'
   updateMachineMetrics(machine, metrics);
   assert.deepEqual(getMachineHealth(machine)?.capabilities, capabilities);
   assert.equal(getMachineHealth(machine)?.system?.cpuPercent, 10);
+
+  // An older node took over and declares nothing.
+  markMachineOnline(machine);
+  assert.equal(getMachineHealth(machine)?.capabilities, undefined);
 });
 
 test('a first failed process attempt publishes sampler health without creating a census', () => {

@@ -70,6 +70,13 @@ const stale: GatewayDoctorCheck = {
   warn: true,
   detail: 'b: native/host.js still runs runtime 0.53.0',
 };
+const denied: GatewayDoctorCheck = {
+  id: 'capture-stream:b',
+  label: 'Simulator input',
+  ok: true,
+  warn: true,
+  detail: 'b: accessibility_not_trusted',
+};
 const different: GatewayDoctorCheck = {
   id: 'build-sha',
   label: 'Node build',
@@ -88,7 +95,7 @@ for (const flags of [[], ['--fix', '--dry-run']])
     assert.ok(warned.text.endsWith(`\n${yellow('nodes match (with warnings)')}\n`), warned.text);
     assert.equal(warned.exitCode, undefined, 'a warning does not fail the command');
 
-    const other = await doctor(t, [same, stale], '--machine', 'a', ...flags);
+    const other = await doctor(t, [same, stale, denied], '--machine', 'a', ...flags);
     assert.ok(other.text.endsWith(`\n${green('nodes match')}\n`), other.text);
     assert.doesNotMatch(other.text, /0\.53\.0/u, 'the warning is about b');
     const own = await doctor(t, [same, stale], '--machine', 'b', ...flags);

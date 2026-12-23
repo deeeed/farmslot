@@ -19,5 +19,5 @@ export function controlRefusalText(error: unknown): string {
   const text = errorText(error);
   if (errorCode(error) !== GEOMETRY_UNTRUSTED) return text;
   const detail = text.replace(`${GEOMETRY_UNTRUSTED}: `, '');
-  return `${untrustedGeometryText(deviceControlRefusalDetails(error)?.untrustedReason)} (${detail})`;
+  return untrustedGeometryText(deviceControlRefusalDetails(error)?.untrustedReason, detail);
 }

@@ -4,6 +4,8 @@ import type { Readable, Writable } from 'node:stream';
 
 import type { BrowserContextParams, ScreenStreamTier } from '@farmslot/protocol';
 
+import type { UntrustedReason } from './untrusted-reason.js';
+
 export interface CaptureChildProcess {
   readonly pid?: number | undefined;
   readonly exitCode: number | null;
@@ -81,7 +83,7 @@ export interface FrameSource {
   readonly geomGen: number;
   readonly geometryTrusted: boolean;
   /** Why the helper could not crop to the device screen; an older helper does not say. */
-  readonly untrustedReason?: string;
+  whyUntrusted?(): Promise<string | undefined>;
   /** Tier the arbiter selected (may still be switching). */
   readonly effectiveTier: ScreenStreamTier;
   /** Tier the encoder confirmed it runs at; 0xAE frames carry it in-band (focusTier flag). */
@@ -174,7 +176,7 @@ export interface MacWindowSession extends FrameSource {
   height: number;
   geomGen: number;
   geometryTrusted: boolean;
-  untrustedReason?: string;
+  untrusted: UntrustedReason;
   effectiveTier: ScreenStreamTier;
   /** Confirmed by the helper's `added`/`reconfigured` event. */
   appliedTier: ScreenStreamTier;

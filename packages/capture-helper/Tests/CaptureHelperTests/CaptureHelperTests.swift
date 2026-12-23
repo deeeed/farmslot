@@ -171,6 +171,11 @@ final class CaptureHelperTests: XCTestCase {
         XCTAssertNotNil(object["grantedAfter"])
         XCTAssertNotNil(object["launcher"])
         XCTAssertNotNil(object["remediation"])
+        let trusted = try XCTUnwrap(object["accessibilityTrusted"] as? Bool)
+        XCTAssertEqual(object["accessibilityCode"] as? String, trusted ? nil : "accessibility_not_trusted")
+        XCTAssertEqual(object["accessibilityRemediation"] == nil, trusted)
+        // The exit code stays about Screen Recording alone.
+        XCTAssertEqual(result.status == 0, object["grantedAfter"] as? Bool)
     }
 
     func testResolveWithoutTargetFailsWithStableErrorCode() throws {

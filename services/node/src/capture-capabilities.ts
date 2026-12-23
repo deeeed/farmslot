@@ -41,7 +41,7 @@ export interface CaptureDiscovery {
 const CAPTURE_BUSY = 'capture_busy';
 const MAX_REASON_LENGTH = 300;
 /** Read from the node service's own doctor, so it names the service's grant and no terminal's. */
-const ACCESSIBILITY_FIX = `${ACCESSIBILITY_NOT_TRUSTED}: simulators stream uncropped and refuse input. In System Settings → Privacy & Security → Accessibility, enable the node binary this service runs, then restart the service`;
+const ACCESSIBILITY_FIX = `${ACCESSIBILITY_NOT_TRUSTED}: simulators stream uncropped and refuse input. In System Settings → Privacy & Security → Accessibility, enable ${process.execPath}, the node binary this service runs, then restart the service`;
 /** Between the 4 startup doctor attempts: a retiring deploy doctor or node broker exits in seconds. */
 export const STARTUP_BUSY_RETRY_DELAYS_MS: readonly number[] = [1_000, 1_500, 2_000];
 /** After registration while still busy (e.g. a recording spans the reconnect): ~30 min, then stop. */

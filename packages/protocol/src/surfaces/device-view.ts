@@ -97,11 +97,18 @@ export function deviceInputBlock(
   return null;
 }
 
-/** What a person can do about an untrusted picture, given the reason a refusal carried. */
-export function untrustedGeometryText(reason: string | undefined): string {
-  return reason === ACCESSIBILITY_NOT_TRUSTED
-    ? 'Input is off: macOS has not granted Accessibility to the Farmslot node service on this device’s machine. There, open System Settings → Privacy & Security → Accessibility, enable the node binary the service runs, then restart the service.'
-    : 'The picture cannot be matched to the device screen, so a tap could land in the wrong place.';
+/**
+ * What a person can do about an untrusted picture, given the reason and the words of a refusal.
+ * The reason is always named: not every refusal repeats it in its words.
+ */
+export function untrustedGeometryText(reason: string | undefined, detail = ''): string {
+  const named = !reason || detail.includes(reason);
+  const note = named ? detail : [reason, detail].filter(Boolean).join(': ');
+  const text =
+    reason === ACCESSIBILITY_NOT_TRUSTED
+      ? 'Input is off: macOS has not granted Accessibility to the Farmslot node service on this device’s machine. There, open System Settings → Privacy & Security → Accessibility, enable the node binary the service runs, then restart the service.'
+      : 'The picture cannot be matched to the device screen, so a tap could land in the wrong place.';
+  return note ? `${text} (${note})` : text;
 }
 
 /** The linked device, or the first one with a picture when the link names none. */

@@ -100,11 +100,19 @@ class FakeCaptureHelper extends EventEmitter implements CaptureChildProcess {
   emitFramedVideoV2(
     windowIndex: number,
     payload: Uint8Array,
-    meta: { key?: boolean; gen: number; geomGen?: number; ptsUs?: number; discontinuity?: boolean },
+    meta: {
+      key?: boolean;
+      gen: number;
+      geomGen?: number;
+      trusted?: boolean;
+      ptsUs?: number;
+      discontinuity?: boolean;
+    },
   ): void {
     const header = Buffer.alloc(18);
     header.writeUInt32BE(payload.length, 0);
-    header[4] = (meta.key ? 1 : 0) | (meta.discontinuity ? 2 : 0) | 4;
+    header[4] =
+      (meta.key ? 1 : 0) | (meta.discontinuity ? 2 : 0) | (meta.trusted === false ? 0 : 4);
     header[5] = windowIndex;
     header.writeUInt16BE(meta.gen, 6);
     header.writeUInt16BE(meta.geomGen ?? 0, 8);
@@ -2430,22 +2438,52 @@ test('the reason a picture is untrusted follows the helper events into the input
   await started;
   const source = () => currentMachineCapture()!.sessions.get('ios:UDID-1')!;
   const refusal = () => untrustedPicture(source());
-  assert.equal(refusal().code, 'GEOMETRY_UNTRUSTED');
-  assert.deepEqual(refusal().details, { untrustedReason });
-  assert.match(refusal().message, /\(accessibility_not_trusted\)/);
+  const denied = await refusal();
+  assert.equal(denied.code, 'GEOMETRY_UNTRUSTED');
+  assert.deepEqual(denied.details, { untrustedReason });
+  assert.match(denied.message, /\(accessibility_not_trusted\)/);
   assert.match(String(warn.mock.calls[0]?.arguments[0]), /ios:UDID-1 accessibility_not_trusted/);
 
   proc.emitStderrJson({ type: 'geometry', ...base, geomGen: 1, geometryTrusted: true });
   await flushIo();
   assert.equal(source().geometryTrusted, true);
-  assert.equal(source().untrustedReason, undefined);
+  assert.equal(await source().whyUntrusted!(), undefined);
 
   // An older helper says that the picture is untrusted, but not why.
   proc.emitStderrJson({ type: 'geometry', ...base, geomGen: 2, geometryTrusted: false });
   await flushIo();
   assert.equal(source().geometryTrusted, false);
-  assert.equal(refusal().details, undefined);
-  assert.match(untrustedPicture(null).message, /no live video/);
+  assert.equal((await refusal()).details, undefined);
+  assert.match((await untrustedPicture(null)).message, /no live video/);
+
+  // Frames and events come through different pipes. A frame that is first waits for its reason...
+  const frame = (geomGen: number) =>
+    proc.emitFramedVideoV2(0, new Uint8Array([0, 0, 0, 1, 0x65]), {
+      key: true,
+      gen: 1,
+      geomGen,
+      trusted: false,
+    });
+  const event = (geomGen: number, reason: string) =>
+    proc.emitStderrJson({
+      type: 'geometry',
+      ...base,
+      geomGen,
+      geometryTrusted: false,
+      untrustedReason: reason,
+    });
+  frame(3);
+  await flushIo();
+  const early = refusal();
+  event(3, 'ax_window_not_found');
+  assert.deepEqual((await early).details, { untrustedReason: 'ax_window_not_found' });
+  // ...and an event that is first is not taken for the reason of the picture still shown.
+  event(4, 'ax_frame_mismatch');
+  frame(3);
+  await flushIo();
+  const between = refusal();
+  frame(4);
+  assert.deepEqual((await between).details, { untrustedReason: 'ax_frame_mismatch' });
 });
 
 test('Hop 2: a congested consumer drops deltas until a discontinuous keyframe; siblings are unaffected', async (t) => {

@@ -151,7 +151,11 @@ test('a refused touch says how to fix the untrusted picture, and other refusals 
     controlRefusalText(Object.assign(new Error(`${code}: not cropped`), { code, details }));
   assert.match(
     refusal('GEOMETRY_UNTRUSTED', { untrustedReason: 'accessibility_not_trusted' }),
-    /System Settings → Privacy & Security → Accessibility.*\(not cropped\)$/,
+    /System Settings → Privacy & Security → Accessibility.*\(accessibility_not_trusted: not cropped\)$/,
+  );
+  assert.match(
+    refusal('GEOMETRY_UNTRUSTED', { untrustedReason: 'orientation_mismatch' }),
+    /wrong place\. \(orientation_mismatch: not cropped\)$/,
   );
   assert.match(refusal('GEOMETRY_UNTRUSTED'), /wrong place\. \(not cropped\)$/);
   assert.equal(refusal('INPUT_INVALID'), 'INPUT_INVALID: not cropped');

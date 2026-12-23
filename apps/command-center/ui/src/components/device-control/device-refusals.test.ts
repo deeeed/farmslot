@@ -21,7 +21,11 @@ test('refusals are read from the code or the message, and say what to do', () =>
     ).message;
   assert.match(
     untrusted({ untrustedReason: 'accessibility_not_trusted' }),
-    /System Settings → Privacy & Security → Accessibility.*\(not cropped\)$/,
+    /System Settings → Privacy & Security → Accessibility.*\(accessibility_not_trusted: not cropped\)$/,
+  );
+  assert.match(
+    untrusted({ untrustedReason: 'orientation_mismatch' }),
+    /wrong place\. \(orientation_mismatch: not cropped\)$/,
   );
   // An older node gives no reason.
   assert.match(untrusted(), /wrong place\. \(not cropped\)$/);

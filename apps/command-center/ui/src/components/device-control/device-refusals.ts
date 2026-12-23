@@ -46,11 +46,11 @@ export function deviceRefusal(error: unknown): DeviceRefusal {
   const code = isCode(own) ? own : isCode(prefix) ? prefix : null;
   if (!code) return { code: null, message };
   const detail = prefix === code ? message.slice(separator + 2).trim() : '';
-  const text =
-    code === 'GEOMETRY_UNTRUSTED'
-      ? untrustedGeometryText(deviceControlRefusalDetails(error)?.untrustedReason)
-      : REFUSAL_TEXT[code];
-  return { code, message: detail ? `${text} (${detail})` : text };
+  if (code === 'GEOMETRY_UNTRUSTED') {
+    const reason = deviceControlRefusalDetails(error)?.untrustedReason;
+    return { code, message: untrustedGeometryText(reason, detail) };
+  }
+  return { code, message: detail ? `${REFUSAL_TEXT[code]} (${detail})` : REFUSAL_TEXT[code] };
 }
 
 /**

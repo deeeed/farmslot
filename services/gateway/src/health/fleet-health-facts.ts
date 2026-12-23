@@ -13,6 +13,7 @@ import {
   type ProviderCliHealth,
 } from '@farmslot/protocol';
 
+import { captureStreamLimit } from '../methods/gateway-doctor-deploy-parity.js';
 import { nodeParityChecks, type NodeParityReport } from '../methods/gateway-doctor-parity.js';
 
 const CAPTURE_HELPER = 'capture-helper';
@@ -72,17 +73,12 @@ function captureHelper(
     : { status: 'ok', version };
 }
 
-/**
- * What the node service itself found out about its captures when it connected: `partial` streams
- * mean it cannot crop simulators. The parity probe only compares versions.
- */
+/** The parity probe only compares versions, so the limit the node declared is added to it. */
 function withStreamLimit(
   helper: FleetNodeCaptureHelper,
   health: MachineHealth | undefined,
 ): FleetNodeCaptureHelper {
-  const limit = health?.capabilities?.find(
-    ({ capability, status }) => capability === 'capture.stream' && status === 'partial',
-  )?.reason;
+  const limit = captureStreamLimit(health);
   if (!limit) return helper;
   return { ...helper, status: 'warn', detail: [helper.detail, limit].filter(Boolean).join('; ') };
 }

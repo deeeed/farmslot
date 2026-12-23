@@ -124,8 +124,10 @@ test('input needs a painted frame with trusted geometry and a ready backend', ()
   assert.match(deviceInputBlock(session, null) ?? '', /Waiting for a live picture/);
   assert.match(deviceInputBlock(session, { geometryTrusted: false }) ?? '', /wrong place/);
   assert.match(untrustedGeometryText('accessibility_not_trusted'), /Security → Accessibility/);
-  assert.match(untrustedGeometryText('a_newer_reason'), /wrong place/);
-  assert.match(untrustedGeometryText(undefined), /wrong place/);
+  assert.match(untrustedGeometryText('a_newer_reason'), /wrong place\. \(a_newer_reason\)$/);
+  assert.match(untrustedGeometryText('why', 'It turned.'), /\(why: It turned\.\)$/);
+  assert.match(untrustedGeometryText('why', 'It says why.'), /\(It says why\.\)$/);
+  assert.match(untrustedGeometryText(undefined), /wrong place\.$/);
   assert.equal(
     deviceInputBlock(
       { ...session, inputCapability: 'blocked-oem-security', inputDetail: 'Enable it' },

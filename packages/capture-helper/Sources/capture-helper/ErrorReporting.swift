@@ -95,7 +95,7 @@ func screenRecordingRemediation() -> [String] {
 func accessibilityRemediation() -> [String] {
     [
         "Open System Settings > Privacy & Security > Accessibility.",
-        "Enable the app that launches capture-helper. For a background service, add the program its launchd job runs (the first ProgramArguments entry).",
+        "Enable the app that launches capture-helper. For a background service, add the binary its process runs, such as node, not the env or shell wrapper that starts it: ps -o comm= -p <service pid> prints it.",
         "If it is already listed, remove it and add it again: an updated binary loses its grant.",
         "Then restart the launcher and run capture-helper doctor --json from it."
     ]

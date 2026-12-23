@@ -550,6 +550,8 @@ Consumers should treat stderr as the structured control/diagnostic channel and s
 }
 ```
 
+`permissions` on macOS also reports `accessibilityTrusted`, and when it is false `accessibilityCode` (`accessibility_not_trusted`) and `accessibilityRemediation`. Its exit code and other fields describe Screen Recording alone.
+
 Stable doctor codes include:
 
 | Code                        | Meaning                                                                      |

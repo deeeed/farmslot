@@ -1,0 +1,1 @@
+- `doctor --nodes --machine` leaves out the simulator input warnings of other nodes.

@@ -1,3 +1,4 @@
+import ApplicationServices
 import CoreGraphics
 import Foundation
 
@@ -10,6 +11,8 @@ struct PermissionsResult {
     let settingsOpenAttempted: Bool
     let settingsOpened: Bool?
     let grantedAfter: Bool
+    /// Reported only: `grantedAfter` and the exit code stay about Screen Recording.
+    let accessibilityTrusted: Bool
     let launcher: [String: Any]
     let remediation: [String]
 
@@ -21,9 +24,14 @@ struct PermissionsResult {
             "requestAttempted": requestAttempted,
             "settingsOpenAttempted": settingsOpenAttempted,
             "grantedAfter": grantedAfter,
+            "accessibilityTrusted": accessibilityTrusted,
             "launcher": launcher,
             "remediation": remediation
         ]
+        if !accessibilityTrusted {
+            object["accessibilityCode"] = DoctorCode.accessibilityNotTrusted
+            object["accessibilityRemediation"] = accessibilityRemediation()
+        }
         if let requestGranted {
             object["requestGranted"] = requestGranted
         }
@@ -52,6 +60,10 @@ func runPermissions(_ config: Config, session: SessionIO) -> Int32 {
     } else {
         session.writeString(result.grantedAfter ? "Screen Recording permission: granted\n" : "Screen Recording permission: not granted\n")
         for line in result.remediation {
+            session.writeString("- \(line)\n")
+        }
+        session.writeString(result.accessibilityTrusted ? "Accessibility permission: granted\n" : "Accessibility permission: not granted (\(DoctorCode.accessibilityNotTrusted))\n")
+        for line in result.accessibilityTrusted ? [] : accessibilityRemediation() {
             session.writeString("- \(line)\n")
         }
     }
@@ -83,6 +95,7 @@ func runPermissionsWorkflow(
         settingsOpenAttempted: openSettings,
         settingsOpened: settingsOpened,
         grantedAfter: CGPreflightScreenCaptureAccess(),
+        accessibilityTrusted: AXIsProcessTrusted(),
         launcher: launcherPermissionHint(environment: environment),
         remediation: screenRecordingRemediation()
     )
