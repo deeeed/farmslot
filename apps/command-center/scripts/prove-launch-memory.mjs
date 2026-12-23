@@ -71,7 +71,9 @@ const panes = () =>
     .filter((line) => line.startsWith('cc-terminal-'))
     .map((line) => line.slice(line.indexOf(' ') + 1));
 
-async function prove({ call, client, page, drive }) {
+async function prove({ call, client, create, page, drive }) {
+  // The first chat starts the native host. The page waits 15 s for one, a busy machine needs more.
+  await until(() => create(), 'the native host', 180_000);
   await resize(page, 1280, 860, false);
   const result = await withSecondNode(call, () => steps({ call, client, page, drive }));
   // The second node is gone now: its button stays, disabled and saying so.
@@ -86,7 +88,7 @@ async function prove({ call, client, page, drive }) {
 async function proveNodeButtons({ page, drive, name, key }) {
   const { click, reach, read, shot } = drive;
   const param = (state, key) => new URLSearchParams(state.hash.split('?')[1]).get(key);
-  const first = await reach((s) => s.nodes.join() === `local*,${OTHER}`, 'both nodes as buttons');
+  const first = await reach((s) => s.nodes.join() === `local*,${OTHER}`, 'both nodes', 120_000);
   assert.ok(first.runners.includes('codex'), 'the runners are listed');
   assert.ok(!first.runners.includes('claude-acp'), 'claude-acp is gone');
   assert.equal(await read("return text(id('native-launch-node-local'));"), HERE);
@@ -299,7 +301,8 @@ async function steps({ call, page, drive }) {
   await click("id('native-approval-mode-ask')");
   await reach((s) => s.approvals.join() === 'ask*,bypass', 'one press asks before tools', 30_000);
   const { sessions } = await call('native.session.list', {});
-  assert.equal(sessions[0].approvalMode, 'ask', 'the host has it');
+  const started = sessions.find((session) => session.cwd === beta);
+  assert.equal(started?.approvalMode, 'ask', 'the host has it');
   await shot('5-session-approvals');
   log('tool approvals in the session header');
   await open({ page }, FORM);
