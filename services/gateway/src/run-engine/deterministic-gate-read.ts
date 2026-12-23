@@ -1,15 +1,23 @@
 import {
   type DeterministicChecklistCheck,
   NodeLinkFailure,
+  type Run,
   type RunGatePrerequisiteReason,
 } from '@farmslot/protocol';
 
+import { hasSupersededSlotCleanup, readSlotRow } from '../core/state.js';
+import { getRun } from '../runs/store.js';
 import { DeterministicGateBlockedError } from '../tasks/worker-terminal-contract.js';
 
+import { runSupersededSince } from './run-generation.js';
 import { errorChain, isRetryableTransientStepError } from './transient-step-retry.js';
 
-/** Short enough for the RPCs that refresh a gate, long enough for a node command to close out. */
-export const DETERMINISTIC_READ_RETRY_DELAYS_MS: readonly number[] = [250, 750, 2_000];
+const RETRY_DELAYS_MS: readonly number[] = [250, 750, 2_000];
+/**
+ * No retry starts later than this after the first read began: gate refresh RPCs wait on the read,
+ * and one attempt may run a slot checker for up to a minute.
+ */
+const RETRY_WINDOW_MS = 5_000;
 
 /**
  * The read runs a checker that changes nothing, so it can repeat after refusals a pipeline step
@@ -28,22 +36,40 @@ function isTransientReadError(error: unknown): boolean {
   );
 }
 
+/**
+ * Whether the run still owns the checkout its checks live in, at the `generation` its gate read
+ * began with. A released or reassigned slot may hold no task files, and a read that finds none
+ * reports that nothing is owed.
+ */
+export async function runHoldsGateCheckout(run: Run, generation: number): Promise<boolean> {
+  if (!run.slotId || runSupersededSince(getRun(run.id), generation)) return false;
+  const row = await readSlotRow(run.slotId);
+  return row?.current_run_id === run.id && (!row.cleanup_run_id || hasSupersededSlotCleanup(row));
+}
+
 /** Read the declared checks for a gate: their receipts, or the reasons the gate must hold. */
 export async function readDeterministicGateChecks(
   read: () => Promise<DeterministicChecklistCheck[] | void>,
-  delaysMs: readonly number[] = DETERMINISTIC_READ_RETRY_DELAYS_MS,
+  holdsCheckout: () => Promise<boolean>,
+  delaysMs = RETRY_DELAYS_MS,
+  windowMs = RETRY_WINDOW_MS,
 ): Promise<{
   checks?: DeterministicChecklistCheck[];
   reasons: RunGatePrerequisiteReason[];
 }> {
+  const deadline = Date.now() + windowMs;
   for (let attempt = 0; ; attempt += 1) {
     try {
       return { checks: (await read()) ?? undefined, reasons: [] };
     } catch (error) {
       const delayMs = delaysMs[attempt];
-      if (delayMs !== undefined && isTransientReadError(error)) {
+      if (
+        delayMs !== undefined &&
+        Date.now() + delayMs <= deadline &&
+        isTransientReadError(error)
+      ) {
         await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
-        continue;
+        if (await holdsCheckout()) continue;
       }
       return { reasons: deterministicHoldReasons(error) };
     }

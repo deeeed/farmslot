@@ -95,7 +95,7 @@ import {
 import { assessRecordedAcceptance } from './acceptance-proof.js';
 import { baseMergeConflictMessage } from './branch-freshness.js';
 import { readVisualReviewPolicy } from './claim-reviews.js';
-import { readDeterministicGateChecks } from './deterministic-gate-read.js';
+import { readDeterministicGateChecks, runHoldsGateCheckout } from './deterministic-gate-read.js';
 import { readReviewInputSnapshot } from './diff-artifacts.js';
 import {
   APPROVE_PUBLISH_EVIDENCE_REFRESH_ACTION,
@@ -136,6 +136,8 @@ interface GateAcceptanceOptions {
 
 export interface GatePrerequisiteReaders {
   deterministic(run: Run): Promise<DeterministicChecklistCheck[] | void>;
+  /** Whether a transient deterministic refusal may be read again from the same checkout. */
+  holdsCheckout(run: Run, generation: number): Promise<boolean>;
   acceptance(run: Run, options?: GateAcceptanceOptions): Promise<GateAcceptanceRead>;
   progress(run: Run): Promise<RunProgressObservation>;
   qaCompletion(run: Run): ReturnType<typeof assertQaCompletion>;
@@ -386,6 +388,7 @@ export async function readGateRecordedEvidence(
 const readers: GatePrerequisiteReaders = {
   reviewedInputsAwaitingReview,
   deterministic: validateDeterministicChecksForRun,
+  holdsCheckout: runHoldsGateCheckout,
   acceptance: readGateAcceptance,
   progress: readRunProgress,
   qaCompletion: (run) => assertQaCompletion(run, { retained: true }),
@@ -739,7 +742,10 @@ export async function collectRunGateAssessment(
       });
   }
   const { checks: deterministicChecks, reasons: deterministicReasons } =
-    await readDeterministicGateChecks(() => source.deterministic(artifactRun));
+    await readDeterministicGateChecks(
+      () => source.deterministic(artifactRun),
+      () => source.holdsCheckout(artifactRun, generation),
+    );
   reasons.push(...deterministicReasons);
   // A clean no-change result is adjudicated from its report. There is no fix
   // package or new acceptance claim to prove when the worker recorded no ledger.
