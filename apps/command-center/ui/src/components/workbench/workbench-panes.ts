@@ -324,7 +324,11 @@ export class WorkbenchPanes implements ReactiveController {
       >
         ${this.renderBar(0, position, covered)}
         ${position === 'split'
-          ? html`${this.renderDivider('split', prefs)}${this.renderBar(1, position, covered)}`
+          ? html`${this.renderDivider('split', prefs, covered)}${this.renderBar(
+              1,
+              position,
+              covered,
+            )}`
           : nothing}
         ${this.renderBodies(position, covered)}
         ${cover ? html`<div class="wb-cover">${cover}</div>` : nothing}
@@ -336,10 +340,11 @@ export class WorkbenchPanes implements ReactiveController {
     return this.dragging === kind && this.dragShare !== undefined ? this.dragShare : prefs[kind];
   }
 
-  private renderDivider(kind: DividerKind, prefs: WorkbenchPrefs) {
+  private renderDivider(kind: DividerKind, prefs: WorkbenchPrefs, inert = false) {
     const update = () => this.host.requestUpdate();
     return renderWorkbenchDivider({
       kind,
+      inert,
       share: this.shareOf(kind, prefs),
       dragging: this.dragging === kind,
       drag: (active) => {
@@ -426,11 +431,15 @@ export class WorkbenchPanes implements ReactiveController {
     this.focusActiveTab(event.currentTarget);
   }
 
-  /** The key press went to a tab that is not the active one any more, or is gone. */
+  /** The key press went to a tab that is not the active one any more, or is gone with its pane. */
   private focusActiveTab(list: EventTarget | null): void {
     if (!(list instanceof HTMLElement)) return;
+    const active = '[role="tab"][aria-selected="true"]';
     void this.host.updateComplete.then(() =>
-      list.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus(),
+      (
+        list.querySelector<HTMLElement>(active) ??
+        list.closest('.wb-dock')?.querySelector<HTMLElement>(active)
+      )?.focus(),
     );
   }
 

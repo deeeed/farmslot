@@ -146,18 +146,24 @@ export abstract class SlotViewState extends LitElement {
   _draftRefresh = 0;
   /** The connection a draft may autosave on; restored and reconnected drafts are absent. */
   _autosaveArmed = new Map<string, number>();
+  /** Drafts whose pause ended while another one was being saved. */
+  readonly _autosaveWaiting = new Set<string>();
   readonly _autosaveTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /** What the user last saved per draft identity, to tell a worker's later write apart. */
   _userSaves = new Map<string, { hash: string; content: string }>();
-  @state() _saveConflict?: {
-    path: string;
-    mine: string;
-    theirs?: string;
-    theirsHash: string | null;
-  };
+  /** By draft: two files on screen can each wait for a choice. */
+  @state() _saveConflicts: ReadonlyMap<
+    string,
+    {
+      path: string;
+      mine: string;
+      theirs?: string;
+      theirsHash: string | null;
+    }
+  > = new Map();
   @state() _editNotice = '';
   /** The draft identity whose last save was refused for its run, its host or an error. */
-  @state() _saveRefused = '';
+  @state() _saveRefused: ReadonlySet<string> = new Set();
   /** The draft identity of a saved file a worker then changed; the user's version is kept. */
   @state() _fileChangedNotice = '';
   /** Bumped to replace the editor's text, such as after keeping the file's own version. */

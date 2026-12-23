@@ -1,4 +1,4 @@
-import type { ILink, ILinkProvider, Terminal } from '@xterm/xterm';
+import type { IBufferCell, IBufferLine, ILink, ILinkProvider } from '@xterm/xterm';
 
 import { splitFilePathPosition } from '../../utils/t3/fileLinks.js';
 import type { ChatOpenFileDetail } from '../chat/chat-open-events.js';
@@ -12,19 +12,46 @@ export function terminalFilePaths(text: string): { text: string; index: number }
   return [...text.matchAll(FILE_PATH)].map((match) => ({ text: match[0], index: match.index }));
 }
 
-/** The text of a terminal row, and the column of each of its characters: some take two. */
-function rowText(terminal: Terminal, row: number): { text: string; columns: number[] } {
-  const line = terminal.buffer.active.getLine(row);
+/** The part of a terminal its links are read from. */
+interface LinkedTerminal {
+  buffer: {
+    active: {
+      getLine(row: number):
+        | (Pick<IBufferLine, 'isWrapped' | 'length'> & {
+            getCell(column: number): Pick<IBufferCell, 'getChars' | 'getWidth'> | undefined;
+          })
+        | undefined;
+    };
+  };
+  options: { altClickMovesCursor?: boolean };
+}
+
+/** A line longer than this many rows is read in part: no path is that long. */
+const MAX_WRAPPED_ROWS = 20;
+
+/** The text of the line a row belongs to, with the cell of each character: a long line wraps. */
+function lineText(
+  terminal: LinkedTerminal,
+  row: number,
+): { text: string; cells: { x: number; y: number }[] } {
+  const buffer = terminal.buffer.active;
+  let first = row;
+  while (first > row - MAX_WRAPPED_ROWS && buffer.getLine(first)?.isWrapped) first--;
   let text = '';
-  const columns: number[] = [];
-  for (let column = 0; line && column < line.length; column++) {
-    const cell = line.getCell(column);
-    if (!cell || cell.getWidth() === 0) continue;
-    const chars = cell.getChars() || ' ';
-    for (let at = 0; at < chars.length; at++) columns.push(column);
-    text += chars;
+  const cells: { x: number; y: number }[] = [];
+  for (let at = first; at < row + MAX_WRAPPED_ROWS; at++) {
+    const line = buffer.getLine(at);
+    if (!line || (at > first && !line.isWrapped)) break;
+    for (let column = 0; column < line.length; column++) {
+      const cell = line.getCell(column);
+      // A wide character takes two cells; the second one is empty.
+      if (!cell || cell.getWidth() === 0) continue;
+      const chars = cell.getChars() || ' ';
+      for (let part = 0; part < chars.length; part++) cells.push({ x: column + 1, y: at + 1 });
+      text += chars;
+    }
   }
-  return { text, columns };
+  return { text, cells };
 }
 
 /**
@@ -32,7 +59,7 @@ function rowText(terminal: Terminal, row: number): { text: string; columns: numb
  * a view with somewhere to open them enables it.
  */
 export function terminalFileLinks(
-  terminal: Terminal,
+  terminal: LinkedTerminal,
   target: EventTarget,
   enabled: () => boolean,
 ): ILinkProvider {
@@ -55,18 +82,21 @@ export function terminalFileLinks(
   return {
     provideLinks(row, callback) {
       if (!enabled()) return callback(undefined);
-      const { text, columns } = rowText(terminal, row - 1);
-      const links = terminalFilePaths(text).map((found): ILink => {
-        const start = columns[found.index] ?? 0;
-        const end = columns[found.index + found.text.length - 1] ?? start;
-        return {
-          text: found.text,
-          range: { start: { x: start + 1, y: row }, end: { x: end + 1, y: row } },
-          activate: open,
-          // Alt+click elsewhere sends arrow keys to move the shell's cursor.
-          hover: () => (terminal.options.altClickMovesCursor = false),
-          leave: () => (terminal.options.altClickMovesCursor = true),
-        };
+      const { text, cells } = lineText(terminal, row - 1);
+      const links = terminalFilePaths(text).flatMap((found): ILink[] => {
+        const start = cells[found.index];
+        const end = cells[found.index + found.text.length - 1];
+        if (!start || !end || row < start.y || row > end.y) return [];
+        return [
+          {
+            text: found.text,
+            range: { start, end },
+            activate: open,
+            // Alt+click elsewhere sends arrow keys to move the shell's cursor.
+            hover: () => (terminal.options.altClickMovesCursor = false),
+            leave: () => (terminal.options.altClickMovesCursor = true),
+          },
+        ];
       });
       callback(links.length ? links : undefined);
     },

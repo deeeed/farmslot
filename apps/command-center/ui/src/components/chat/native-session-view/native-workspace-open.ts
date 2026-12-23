@@ -200,27 +200,39 @@ function openAlone(
   return true;
 }
 
-/** Opens a linked Drop in a tab of its own, where a tab like it belongs. */
-export function openDropAlone(
-  host: Pick<WorkspaceOpenHost, 'workbench' | 'compact'>,
-  key: string,
-  other: boolean,
+/** Whether Workspace has the item open, or shows it once its closed workbench opens again. */
+function workspaceHolds(
+  host: SessionHost & Pick<WorkspaceOpenHost, 'workbench'>,
+  item: 'file' | 'drop',
+  value: string,
 ): boolean {
-  const inWorkspace = isWorkspaceShown(host) && browserViewState.get(workspaceFields.drop) === key;
-  return openAlone(host, { kind: 'drop', ref: key }, other, inWorkspace);
+  if (!host.workbench.has(WORKSPACE)) return false;
+  if (host.workbench.isOpen) return browserViewState.get(workspaceFields[item]) === value;
+  const closed = closedItems.get(host);
+  return (
+    closed?.session === `${host.selectedNodeId}:${host.selectedId}` &&
+    (!closed.scope || closed.scope === panelStateScope()) &&
+    closed[item] === value
+  );
+}
+
+/** Opens a linked Drop in a tab of its own, where a tab like it belongs. */
+export function openDropAlone(host: WorkspaceOpenHost, key: string, other: boolean): boolean {
+  return openAlone(host, { kind: 'drop', ref: key }, other, workspaceHolds(host, 'drop', key));
 }
 
 /** Opens a workspace-relative path in Workspace, or alone where a file alone belongs. */
 export function openInSessionWorkspace(
-  host: NativeSessionViewState,
+  host: WorkspaceOpenHost &
+    Pick<NativeSessionViewState, 'fileLines' | 'updateComplete'> & {
+      renderRoot: Pick<ParentNode, 'querySelector'>;
+    },
   path: string,
   line: number,
   other = false,
 ): void {
-  const inWorkspace =
-    isWorkspaceShown(host) && host.renderRoot.querySelector('native-workspace')?.selected === path;
   host.fileLines.set(path, line);
-  if (openAlone(host, fileTab(path), other, inWorkspace)) return;
+  if (openAlone(host, fileTab(path), other, workspaceHolds(host, 'file', path))) return;
   setWorkspaceOpen(host, true);
   void host.updateComplete.then(() =>
     host.renderRoot.querySelector('native-workspace')?.openPath(path, line),

@@ -28,6 +28,7 @@ import {
   closeButton,
   drag,
   inChat,
+  quickOpen,
   STATE,
   tabButton,
   testid,
@@ -234,6 +235,8 @@ async function links() {
   // A link to another run is no item of this slot: the browser follows it, in its own tab.
   assert.equal(await drive.read(`return ${chatText('another run')}.target`), '_blank');
   await drive.click(chatText('another run'));
+  // The new tab is in front, and a tab behind another one reads less.
+  await ctx.page.session.call('Page.bringToFront');
   assert.equal((await settled('wb-chat')).tabs, merged.tabs, 'and the workbench stays');
   log('links');
 }
@@ -310,17 +313,6 @@ async function addresses() {
   log('addresses');
 }
 
-async function quickOpen(text) {
-  const { drive, keys } = ctx;
-  await keys.press('p', META);
-  await until(() => drive.read(`return Boolean(id('file-quick-open'))`), 'Quick Open');
-  await keys.type(text);
-  await until(
-    () => drive.read(`return Boolean(id('file-quick-open')?.querySelector('.row'))`),
-    'a match',
-  );
-}
-
 /** Paths in a plain terminal, Quick Open and a run step use the same tabs. */
 async function otherWays() {
   const { drive, keys } = ctx;
@@ -332,7 +324,7 @@ async function otherWays() {
   await drive.shot('14-terminal-link');
   await drive.click(testid('workbench-position-side'));
   await drive.reach((s) => s.position === 'side' && s.shows === 'file:src/app.ts', 'one pane');
-  await quickOpen('committed');
+  await quickOpen(ctx, 'committed');
   await keys.press('Enter');
   await shows('file:src/committed.ts', 'Quick Open opens a tab');
   await drive.click("document.querySelector('.sv-run-bar')");
@@ -340,6 +332,14 @@ async function otherWays() {
   await drive.click(bar, ALT);
   const step = await drive.reach((s) => s.pane1 === 'run-step:monitor*', 'a step, other pane');
   assert.equal(step.position, 'split');
+  // Closing the only tab of a pane from the keyboard leaves the focus on the other pane's tab.
+  await drive.read(`${tabButton('run-step', 'monitor')}.focus()`);
+  await keys.press('Delete');
+  await drive.reach((s) => !s.tabs.includes('run-step'), 'Delete closes the step');
+  await until(
+    () => drive.read(`return document.activeElement?.matches('[role=tab][aria-selected=true]')`),
+    'the focus on the tab that is left',
+  );
   await drive.click(testid('workbench-position-side'));
   await drive.reach((s) => s.position === 'side', 'one pane');
   log('other ways');
@@ -351,7 +351,9 @@ async function editing() {
   const file = path.join(temporary, 'wb-tmux', 'src/committed.ts');
   const disk = readFileSync(file, 'utf8').replace('// committed on the branch', '// on the disk');
   writeFileSync(file, disk);
-  await visit('wb-tmux');
+  // Another part may have left the file open.
+  if ((await visit('wb-tmux')).tabs.includes('file:src/committed.ts'))
+    await drive.click(closeButton('file', 'src/committed.ts'));
   await drive.click(testid('slot-tool-branch'));
   await drive.click(
     `[...walk(all.find(e=>e.tagName==='BRANCH-CHANGED-FILES').shadowRoot)].filter(e=>shown(e)&&!e.children.length&&e.textContent.trim()==='committed.ts').at(-1)`,
@@ -359,7 +361,7 @@ async function editing() {
   await drive.reach((s) => DIFF_COMMITTED.test(s.shows), 'the committed change');
   await drive.click("document.querySelector('.sv-mode-toggle')");
   await drive.reach((s) => /committed on the branch/.test(s.bodies), 'the committed file');
-  await quickOpen('committed');
+  await quickOpen(ctx, 'committed');
   await keys.press('Enter', META);
   await drive.reach((s) => s.pane1 === 'file:src/committed.ts*', 'the working copy beside it');
   await drive.reach((s) => /on the disk/.test(s.bodies), 'its own text');

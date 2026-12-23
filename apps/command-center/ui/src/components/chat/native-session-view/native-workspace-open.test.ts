@@ -37,6 +37,8 @@ const {
   createSessionWorkbench,
   endWorkspaceDropVisit,
   isWorkspaceShown,
+  openDropAlone,
+  openInSessionWorkspace,
   setWorkspaceOpen,
   syncWorkspaceWithUrl,
   visitWorkspace,
@@ -220,4 +222,24 @@ test('the address holds the position only while a reload would show another one'
   assert.equal(linked.workbench.position, 'closed');
   assert.equal(params().get('workbench'), 'closed');
   assert.equal(visit('s1').workbench.position, 'side');
+});
+
+test('an item a closed Workspace remembers opens there, not in a second tab', () => {
+  const kinds = (host: SessionHost) =>
+    host.workbench.tabs.map(({ kind, ref }) => (ref ? `${kind}:${ref}` : kind));
+  const files = Object.assign(visit('s1', '&nativeFile=a.ts'), {
+    fileLines: new Map<string, number>(),
+    renderRoot: { querySelector: () => null },
+  });
+  setWorkspaceOpen(files, false);
+  openInSessionWorkspace(files, 'a.ts', 3, true);
+  assert.equal(isWorkspaceShown(files), true);
+  assert.deepEqual(kinds(files), ['workspace']);
+  openInSessionWorkspace(files, 'b.ts', 1, true);
+  assert.deepEqual(kinds(files), ['workspace', 'file:b.ts'], 'another file has a tab of its own');
+
+  const drops = visit('s2', '&nativeDrop=board');
+  setWorkspaceOpen(drops, false);
+  assert.equal(openDropAlone(drops, 'board', true), false, 'Workspace shows it');
+  assert.equal(openDropAlone(drops, 'notes', true), true);
 });

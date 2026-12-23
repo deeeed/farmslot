@@ -721,10 +721,10 @@ export async function createSlotViewFile(view: SlotView) {
     view._newFilePrompt = false;
     view._newFilePath = '';
     // The new file opens through its own read, like every other file: that read makes it editable.
-    const loaded = await loadSlotViewFileContent(view, filePath, {
-      errorFallback: 'Failed to read file',
-    });
-    if (loaded && target.shown()) view._openFile(filePath, 'file', true);
+    if (!target.shown()) return;
+    slotViewTabReads(view).add(`file\0${filePath}`);
+    view._openFile(filePath, 'file', true);
+    await loadSlotViewFileContent(view, filePath, { errorFallback: 'Failed to read file' });
   } catch (err) {
     if (!refusedFileOperation(view, err, target.shown))
       console.error('[slot-view] create file failed:', err);

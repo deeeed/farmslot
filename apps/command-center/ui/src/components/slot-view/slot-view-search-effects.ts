@@ -13,13 +13,25 @@ import {
 import { slotViewWorkspaceReadRunId } from './slot-view-linked-run-model.js';
 import { slotTool } from './slot-view-tabs.js';
 
+/** The latest request of each view: an earlier one's answer is not shown. */
+const searches = new WeakMap<SlotView, symbol>();
+const diagnostics = new WeakMap<SlotView, symbol>();
+
+function claim(requests: WeakMap<SlotView, symbol>, view: SlotView): () => boolean {
+  const request = Symbol('request');
+  requests.set(view, request);
+  return () => requests.get(view) === request;
+}
+
 export async function runSlotViewDiagnostics(view: SlotView) {
   if (!view._isLive || view._diagnosticsLoading) return;
   view._diagnosticsLoading = true;
-  const { slotId } = view;
+  const latest = claim(diagnostics, view);
   try {
-    const result = await gateway.request<DiagnosticsRunResult>(Methods.DIAGNOSTICS_RUN, { slotId });
-    if (view.slotId !== slotId) return;
+    const result = await gateway.request<DiagnosticsRunResult>(Methods.DIAGNOSTICS_RUN, {
+      slotId: view.slotId,
+    });
+    if (!latest()) return;
     view._diagnostics = result.diagnostics;
     view._diagnosticsTruncated = result.truncated;
   } catch (err) {
@@ -27,18 +39,16 @@ export async function runSlotViewDiagnostics(view: SlotView) {
       '[slot-view] diagnostics run failed:',
       err instanceof Error ? err.message : String(err),
     );
-    if (view.slotId === slotId) view._diagnostics = [];
+    if (latest()) view._diagnostics = [];
   } finally {
-    if (view.slotId === slotId) view._diagnosticsLoading = false;
+    if (latest()) view._diagnosticsLoading = false;
   }
 }
-
-/** The latest search of each view: an earlier one's answer is not shown. */
-const searches = new WeakMap<SlotView, symbol>();
 
 /** Results belong to the slot they were asked for. */
 export function clearSlotViewSearch(view: SlotView): void {
   searches.delete(view);
+  diagnostics.delete(view);
   view._searchResults = [];
   view._searchTruncated = false;
   view._searchLoading = false;
@@ -61,9 +71,7 @@ export async function executeSlotViewSearch(view: SlotView) {
   view._searchLoading = true;
   view._searchResults = [];
   view._searchTruncated = false;
-  const search = Symbol('search');
-  searches.set(view, search);
-  const latest = () => searches.get(view) === search;
+  const latest = claim(searches, view);
   try {
     const result = await gateway.request<SearchQueryResult>(Methods.SEARCH_QUERY, {
       slotId: view.slotId,

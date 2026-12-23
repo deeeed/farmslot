@@ -164,6 +164,16 @@ function prReads(view: SlotView): SlotPRReads {
   return reads;
 }
 
+/** Another slot: its pull request is looked up again, also when it was the one before. */
+export function clearSlotViewPR(view: SlotView): void {
+  view._prNumber = null;
+  view._prRepo = null;
+  view._prThreads = [];
+  const reads = slotPRReads.get(view);
+  reads?.forSlot.setQuery(undefined);
+  reads?.bindComments();
+}
+
 export async function detectSlotViewPR(view: SlotView) {
   if (!view._isLive || (view._git ?? view._liveGitData)?.repository === false) return;
   const epoch = view._recoveryEpoch;

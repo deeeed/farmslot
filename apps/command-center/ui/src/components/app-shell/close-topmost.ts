@@ -25,6 +25,7 @@ const DRAWER_CLOSE = [
   '[data-testid="work-inspector-close"]',
   '[data-testid="native-live-plan-close"]',
   '[data-testid="native-artifacts-close"]',
+  '[data-testid="session-peek-close"]',
 ].join(', ');
 /** An open drop tool, or the review notes with their Inspect copy and layout list. */
 const DROP_TOOLS = '[data-testid="drop-tool"], [data-testid="dn-annotate"][aria-pressed="true"]';

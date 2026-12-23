@@ -1,6 +1,7 @@
 // What prove-slot-workbench.mjs reads from the page, and how it finds what it clicks.
 import { setTimeout as delay } from 'node:timers/promises';
 
+import { META } from './proof-keyboard.mjs';
 import { until } from './sessions-proof-stack.mjs';
 
 export const STATE = `const view=all.find(e=>e.tagName==='SLOT-VIEW');
@@ -66,7 +67,7 @@ export async function clickTerminalText({ page, drive }, wanted, modifiers = 0) 
           const column=t.buffer.active.getLine(t.buffer.active.viewportY+row)?.translateToString().indexOf(${JSON.stringify(wanted)})??-1;
           if(column<0) continue;
           const b=t.element.querySelector('.xterm-screen').getBoundingClientRect();
-          return {x:b.left+(column+3.5)*b.width/t.cols,y:b.top+(row+.5)*b.height/t.rows};
+          return {x:b.left+(column+3.5)*b.width/t.cols,cell:b.width/t.cols,y:b.top+(row+.5)*b.height/t.rows};
         }
         return null;`);
   let at;
@@ -76,10 +77,26 @@ export async function clickTerminalText({ page, drive }, wanted, modifiers = 0) 
   await until(async () => {
     at = await find();
     if (!at) return false;
+    // xterm looks for a link when the pointer enters a cell, so it comes from the one beside it.
+    const { cell, ...on } = at;
+    at = { ...on, x: on.x + cell };
+    await send('mouseMoved');
+    at = on;
     await send('mouseMoved');
     await delay(150);
     return drive.read(`return all.some(e=>e.classList.contains('xterm-cursor-pointer'))`);
   }, `${wanted} is a link in the terminal`);
   await send('mousePressed', { button: 'left', clickCount: 1 });
   await send('mouseReleased', { button: 'left', clickCount: 1 });
+}
+
+/** Searches in Quick Open, which has a match. */
+export async function quickOpen({ drive, keys }, text) {
+  await keys.press('p', META);
+  await until(() => drive.read(`return Boolean(id('file-quick-open'))`), 'Quick Open');
+  await keys.type(text);
+  await until(
+    () => drive.read(`return Boolean(id('file-quick-open')?.querySelector('.row'))`),
+    'a match',
+  );
 }

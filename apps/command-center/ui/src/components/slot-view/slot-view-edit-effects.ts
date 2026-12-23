@@ -153,11 +153,12 @@ function shows(view: SlotView, identity: string, path: string): boolean {
  * save at a time. A draft is never retried after its own refusal.
  */
 function resumeShownAutosave(view: SlotView, settled: string): void {
+  view._autosaveWaiting.delete(settled);
   for (const [path, draft] of view._fileDrafts) {
     const identity = armingKey(view, path);
     if (
       identity &&
-      identity !== settled &&
+      view._autosaveWaiting.delete(identity) &&
       isSlotViewFileShown(view, path) &&
       draft.editedContent !== draft.baseContent &&
       view._autosaveArmed.get(identity) === gateway.resourceConnectionId
@@ -305,13 +306,16 @@ export function scheduleSlotViewAutosave(view: SlotView, path: string): void {
       key === scheduled &&
       isSlotViewFileShown(view, path) &&
       view._fileDrafts.has(path) &&
+      // The operator keeps one version first.
+      !view._saveConflicts.has(key) &&
       slotViewAutosaveAllowed({
         fleetCurrent: isFleetCurrent(),
         slot,
         armed: view._autosaveArmed.get(key) === gateway.resourceConnectionId,
       })
     )
-      void saveSlotViewDraft(view, path);
+      if (view._saveFeedback === 'saving') view._autosaveWaiting.add(key);
+      else void saveSlotViewDraft(view, path);
   }, SLOT_VIEW_AUTOSAVE_PAUSE_MS);
   view._autosaveTimers.set(scheduled, pause);
 }
@@ -350,7 +354,7 @@ export async function saveSlotViewDraft(view: SlotView, path: string): Promise<b
   view._saveFeedback = 'saving';
   view._saveFeedbackFor = identity;
   view._editNotice = '';
-  view._saveRefused = '';
+  view._saveRefused = new Set([...view._saveRefused].filter((draft) => draft !== identity));
   if (view._fileChangedNotice === identity) view._fileChangedNotice = '';
   let result: FsWriteResult;
   try {
@@ -410,7 +414,7 @@ async function completeSlotViewSave(
   // A later read with other bytes is a worker's write over this save.
   if (result.hash) view._userSaves.set(identity, { hash: result.hash, content });
   armSlotViewAutosave(view, path);
-  view._saveConflict = undefined;
+  settleConflict(view, identity);
   view._saveFeedback = 'saved';
   setTimeout(() => {
     if (view._saveFeedback === 'saved') view._saveFeedback = '';
@@ -447,8 +451,8 @@ async function refuseSlotViewSave(
     resumeShownAutosave(view, identity);
     return;
   }
-  if (refusal?.kind !== 'hash') view._saveRefused = identity;
-  if (conflict) view._saveConflict = conflict;
+  if (refusal?.kind !== 'hash') view._saveRefused = new Set(view._saveRefused).add(identity);
+  if (conflict) view._saveConflicts = new Map(view._saveConflicts).set(identity, conflict);
   else if (refusal?.kind === 'run') {
     view._fileDrafts = new Map([...view._fileDrafts].filter(([file]) => file !== path));
     view._editNotice =
@@ -462,9 +466,13 @@ async function refuseSlotViewSave(
   void refreshSlotViewDrafts(view);
 }
 
+function settleConflict(view: SlotView, identity: string): void {
+  view._saveConflicts = new Map([...view._saveConflicts].filter(([draft]) => draft !== identity));
+}
+
 /** Conflicts: the user keeps their version, saved over the file as it now is. */
-export async function keepMineSlotViewConflict(view: SlotView): Promise<void> {
-  const conflict = view._saveConflict;
+export async function keepMineSlotViewConflict(view: SlotView, path: string): Promise<void> {
+  const conflict = view._saveConflicts.get(armingKey(view, path) ?? '');
   const draft = conflict && view._fileDrafts.get(conflict.path);
   const store = view._draftStore;
   if (!conflict || !draft || !store) return;
@@ -483,8 +491,8 @@ export async function keepMineSlotViewConflict(view: SlotView): Promise<void> {
 }
 
 /** Conflicts: the user keeps the file as it now is, and the draft goes. */
-export async function keepTheirsSlotViewConflict(view: SlotView): Promise<void> {
-  const conflict = view._saveConflict;
+export async function keepTheirsSlotViewConflict(view: SlotView, path: string): Promise<void> {
+  const conflict = view._saveConflicts.get(armingKey(view, path) ?? '');
   const draft = conflict && view._fileDrafts.get(conflict.path);
   if (!conflict) return;
   const identity = armingKey(view, conflict.path);
@@ -498,7 +506,7 @@ export async function keepTheirsSlotViewConflict(view: SlotView): Promise<void> 
       conflict.theirsHash ?? undefined,
     );
   }
-  view._saveConflict = undefined;
+  settleConflict(view, identity);
   view._editorRevision++;
   void refreshSlotViewDrafts(view);
 }

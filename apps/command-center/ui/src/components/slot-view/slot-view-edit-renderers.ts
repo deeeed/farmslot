@@ -16,6 +16,7 @@ import {
 import { slotViewGateWarning } from './slot-view-edit-model.js';
 import {
   slotViewFileChangedPath,
+  slotViewSaveConflict,
   slotViewSaveFeedback,
   slotViewSaveState,
 } from './slot-view-save-state.js';
@@ -72,7 +73,7 @@ export function renderSlotViewSaveControl(view: SlotView, path: string) {
  * a worker's write over a save.
  */
 export function renderSlotViewEditStrip(view: SlotView, path: string) {
-  const conflict = view._saveConflict?.path === path ? view._saveConflict : undefined;
+  const conflict = slotViewSaveConflict(view, path);
   const gate =
     Boolean(path) &&
     slotViewEditable(view, path) &&
@@ -110,13 +111,13 @@ export function renderSlotViewEditStrip(view: SlotView, path: string) {
           <button
             data-testid="draft-keep-mine"
             ?disabled=${view._saveFeedback === 'saving'}
-            @click=${() => void keepMineSlotViewConflict(view)}
+            @click=${() => void keepMineSlotViewConflict(view, path)}
           >
             Keep mine
           </button>
           <button
             data-testid="draft-keep-theirs"
-            @click=${() => void keepTheirsSlotViewConflict(view)}
+            @click=${() => void keepTheirsSlotViewConflict(view, path)}
           >
             Keep the current file
           </button>

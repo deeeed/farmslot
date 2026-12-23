@@ -15,13 +15,17 @@ export function slotViewSaveState(
   path: string,
 ): 'saved' | 'saving' | 'draft' | 'conflict' | 'refused' {
   if (slotViewSaveFeedback(view, path) === 'saving') return 'saving';
-  if (view._saveConflict?.path === path) return 'conflict';
-  if (view._saveRefused && view._saveRefused === slotViewDraftIdentity(view, path))
-    return 'refused';
+  if (slotViewSaveConflict(view, path)) return 'conflict';
+  if (view._saveRefused.has(slotViewDraftIdentity(view, path) ?? '')) return 'refused';
   return view._fileDrafts.has(path) ? 'draft' : 'saved';
 }
 
 /** What the last save of this file came to, while the operator is told. */
 export function slotViewSaveFeedback(view: SlotView, path: string): SlotView['_saveFeedback'] {
   return view._saveFeedbackFor === slotViewDraftIdentity(view, path) ? view._saveFeedback : '';
+}
+
+/** Both versions of a file whose save was refused, until the operator keeps one. */
+export function slotViewSaveConflict(view: SlotView, path: string) {
+  return view._saveConflicts.get(slotViewDraftIdentity(view, path) ?? '');
 }

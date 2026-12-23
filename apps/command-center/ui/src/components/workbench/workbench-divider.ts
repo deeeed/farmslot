@@ -48,6 +48,8 @@ export function renderWorkbenchDivider(options: {
   kind: DividerKind;
   share: number;
   dragging: boolean;
+  /** Something covers the panes, so the divider takes no key. */
+  inert: boolean;
   drag(active: boolean): void;
   /** Follows the pointer; `commit` ends the change. */
   move(share: number): void;
@@ -64,6 +66,7 @@ export function renderWorkbenchDivider(options: {
     data-testid="workbench-divider-${kind}"
     data-kind=${kind}
     role="separator"
+    ?inert=${options.inert}
     tabindex="0"
     aria-orientation=${kind === 'side' ? 'vertical' : 'horizontal'}
     aria-label="${LABELS[kind]} (arrow keys; double-click splits evenly)"
