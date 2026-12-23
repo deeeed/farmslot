@@ -245,7 +245,7 @@ describe('proof rerun after its mark on an unattended run', { concurrency: 4 }, 
   writeFileSync(
     during,
     `if (/check-task-artifact-contract\\.mjs$/.test(process.argv[1] ?? '')) {
-      const env = { ...process.env, NODE_OPTIONS: '' };
+      const env = { ...process.env, NODE_OPTIONS: '', FARMSLOT_SIGNAL_ATTEMPT_ID: 'competing' };
       const args = JSON.parse(process.env.COMPETING_MARK);
       require('node:child_process').execFileSync(process.execPath, args, { env });
     }`,
@@ -253,11 +253,10 @@ describe('proof rerun after its mark on an unattended run', { concurrency: 4 }, 
   for (const competing of [['blocked', '--reason', 'device offline'], ['start']]) {
     test(`mark ${competing[0]} during validation survives the refusal, with the claim`, async () => {
       const dir = await twoProofTask(`two-proofs-during-${competing[0]}`);
-      const { attemptId } = signal(dir);
       const refused = await new Promise((resolve) => {
         const env = {
           ...process.env,
-          NODE_OPTIONS: `--require ${during}`,
+          NODE_OPTIONS: `--require ${JSON.stringify(during)}`,
           COMPETING_MARK: JSON.stringify([helper, dir, ...competing]),
         };
         const args = [helper, dir, 'complete', '--mark-last'];
@@ -270,7 +269,7 @@ describe('proof rerun after its mark on an unattended run', { concurrency: 4 }, 
         assert.equal(after.reason, 'device offline');
       } else {
         assert.equal(after.status, 'running');
-        assert.notEqual(after.attemptId, attemptId);
+        assert.equal(after.attemptId, 'competing');
       }
       assert.deepEqual(
         after.checklistTiming.events.map((event) => event.stepNumber),
