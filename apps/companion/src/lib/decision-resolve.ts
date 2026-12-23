@@ -8,12 +8,23 @@ import {
   type ResourcePostureGateChoice,
   type RunDecisionActionRequest,
 } from '@farmslot/protocol';
+import { companionRouteFromViewRoute } from '@farmslot/protocol/surfaces/view-links';
+import { roadmapRequestRoute } from '@farmslot/review-dispatch';
 
 /**
  * The written reason a gate action sends: evidence attestation's, or accepting review
  * findings' (ADR-065 Amendment 8). Every other action sends none.
  */
 export { publicationApprovalReasonFields as gateActionReasons } from '@farmslot/protocol';
+
+/** The screen a roadmap request's action opens here; undefined when the action answers it. */
+export function roadmapRequestPath(
+  decision: Pick<PendingDecision, 'context' | 'payload'>,
+  actionId: string,
+): string | undefined {
+  const route = roadmapRequestRoute(decision, actionId);
+  return route && (companionRouteFromViewRoute(route) ?? '/(tabs)/roadmap');
+}
 
 export type DecisionResolveRequest =
   | RunDecisionActionRequest

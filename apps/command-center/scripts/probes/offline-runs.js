@@ -38,7 +38,9 @@ return {
   connection: state.connection,
   stale: savedNotice?.querySelector('p')?.textContent.trim(),
   rows: state.decisions.map((decision) => {
-    const button = root.querySelector(`[data-decision-id="${CSS.escape(decision.id)}"]`);
+    const button = root.querySelector(
+      `[data-decision-id="${CSS.escape(decision.id)}"][data-action-id="acknowledge"]`,
+    );
     return {
       id: decision.id,
       title: decision.title,

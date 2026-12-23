@@ -359,7 +359,7 @@ test('the list only links to the screen that answers; an opened decision answers
 });
 
 test('Enter opens the screen that answers the row', async () => {
-  const { needsYouLink } = await import('./needs-you-renderers.js');
+  const { needsYouLinks } = await import('./needs-you-renderers.js');
   const { DecisionInbox } = await import('./decision-inbox.js');
   const decision = runDecision(
     { kind: 'output-review', manifestDigest: 'manifest', reportPath: 'report.md' },
@@ -373,7 +373,7 @@ test('Enter opens the screen that answers the row', async () => {
     inbox.openRow('decision:gate');
     assert.equal(location.hash, `#run/${RUN_ID}`);
     assert.equal(
-      needsYouLink({ ...item, kind: 'decision', source: 'run_gate' }).href,
+      needsYouLinks({ ...item, kind: 'decision', source: 'run_gate' })[0].href,
       location.hash,
     );
   } finally {
@@ -388,10 +388,25 @@ test('Home cards link to the same screens and offer no answer', async () => {
     { kind: 'output-review', manifestDigest: 'manifest', reportPath: 'report.md' },
     'mark-reviewed',
   );
+  const roadmap: PendingDecision = {
+    ...decision,
+    id: 'idea',
+    context: { kind: 'roadmap-promotion', route: '#roadmap?item=ri_1' },
+  };
   list.items = [
     { kind: 'decision', key: 'd', source: 'run_gate', decision, title: 'Out', kindLabel: 'Review' },
+    {
+      kind: 'decision',
+      key: 'i',
+      source: 'run_gate',
+      decision: roadmap,
+      title: 'Idea',
+      kindLabel: '',
+    },
   ];
   const text = litText(list.render());
+  assert.match(text, /href=#roadmap\?item=ri_1\s*>Open roadmap item →/);
+  assert.match(text, /href=#decisions\?gate=idea\s*>Open decision →/, 'where it is dismissed');
   assert.match(text, /href=#run\/run-133\s*>Open run to review →/);
   assert.doesNotMatch(text, /<button/);
 });

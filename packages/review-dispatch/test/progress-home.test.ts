@@ -19,6 +19,7 @@ import {
   needsCallItems,
   nodeSkew,
   pinnedLead,
+  roadmapRequestRoute,
   waitAgeLabel,
 } from '../src/index.js';
 
@@ -241,6 +242,19 @@ test('every decision names the screen that answers it, and none is answered in a
     decisionScreen(decision('idea', { context: { kind: 'roadmap-promotion', route } })),
     { screen: 'roadmap', route, label: 'Open roadmap item' },
   );
+});
+
+test('a roadmap request leaves the list only when an action answers it', () => {
+  const context = { kind: 'roadmap-promotion', route: '#roadmap?item=ri_1' };
+  const idea = decision('idea', { context });
+  assert.equal(roadmapRequestRoute(idea, 'review-promotion'), '#roadmap?item=ri_1&promote=1');
+  assert.equal(roadmapRequestRoute(idea, 'open-roadmap'), '#roadmap?item=ri_1');
+  assert.equal(roadmapRequestRoute(idea, 'revise-runner'), '#roadmap?item=ri_1&runnerPicker=1');
+  assert.equal(roadmapRequestRoute(idea, 'dismiss'), undefined);
+  // Even without its route, opening the roadmap never answers the request.
+  const lost = decision('lost', { context: { kind: 'roadmap-promotion' } });
+  assert.equal(roadmapRequestRoute(lost, 'review-promotion'), '#roadmap?promote=1');
+  assert.equal(roadmapRequestRoute(decision('other'), 'open-roadmap'), undefined);
 });
 
 test('a wait reads as minutes, hours, then days', () => {

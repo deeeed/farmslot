@@ -51,10 +51,15 @@ test('a decision is only opened from its card, never answered there', async (t) 
       runMeta,
       payload: { kind: 'output-review', manifestDigest: 'digest', reportPath: 'report.md' },
     }),
+    decision('gate', {
+      runMeta,
+      payload: { kind: 'no-change', disposition: 'already_fixed' },
+    }),
   );
   assert.equal(has('home-call-action-d1-yes'), false);
-  assert.match(text(), /Open decision →/);
-  assert.match(text(), /Open run to review →/);
+  // Only a run's gate moves on to the run; the other two stay in the decision workspace.
+  assert.equal(text().match(/Open decision →/g)?.length, 2);
+  assert.equal(text().match(/Open run →/g)?.length, 1);
   await press('home-call-open-decision:out');
   assert.match(JSON.stringify(visited.at(-1)), /\/decision\/\[id\].*out.*r1/);
   assert.deepEqual(sent(Methods.DECISION_RESOLVE), []);

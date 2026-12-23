@@ -1,1 +1,1 @@
-- Add `laneDisplayTitle`, which puts the session name after a bare numbered lane label such as `Lane 248`, and use it for the lanes a session rollover lists.
+- Add `laneDisplayTitle`, which puts the session name after a bare numbered lane label such as `Lane 248`.

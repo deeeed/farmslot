@@ -2,7 +2,7 @@ import type { PendingDecision } from '@farmslot/protocol';
 import { decisionScreen } from '@farmslot/review-dispatch';
 
 import { groupVisualArtifactPairs } from './artifact-url';
-import { formatDiffStat, presentDecision } from './decision-presentation';
+import { formatDiffStat, opensRunGate, presentDecision } from './decision-presentation';
 import { diffArtifactCandidate } from './diff';
 import { decisionDisplayTitle } from './run-display';
 import { colors } from './theme';
@@ -15,10 +15,10 @@ const TONE_COLORS = {
   info: colors.accent,
 } as const;
 
-/** Every decision opens in the decision workspace here, a roadmap request included. */
+/** A decision opens in the decision workspace here, which hands only a run's gates to the run. */
 export function decisionOpenLabel(decision: PendingDecision): string {
-  const { screen, label } = decisionScreen(decision);
-  return `${screen === 'roadmap' ? 'Open decision' : label} →`;
+  const { runId, kind } = presentDecision(decision);
+  return `${opensRunGate(runId, kind) ? decisionScreen(decision).label : 'Open decision'} →`;
 }
 
 export function buildDecisionCardViewModel(decision: PendingDecision) {

@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import { roadmapRequestRoute } from '@farmslot/review-dispatch';
+
 import { createRoadmapPromotionRequest } from './roadmap-promotion-request.js';
 
 test('createRoadmapPromotionRequest writes a file-backed decision', async (t) => {
@@ -73,6 +75,16 @@ test('createRoadmapPromotionRequest writes a file-backed decision', async (t) =>
   const raw = JSON.parse(await readFile(result.decisionPath, 'utf8'));
   assert.equal(raw.title, 'Review roadmap promotion (2 backlog items)');
   assert.equal(raw.context.kind, 'roadmap-promotion');
+  // Every screen reads this shared rule, so a new action here must be added to it.
+  assert.deepEqual(
+    result.decision.actions.map(({ id }) => [id, roadmapRequestRoute(raw, id)]),
+    [
+      ['review-promotion', result.decision.payload.promotionRoute],
+      ['open-roadmap', '#roadmap?item=ri_test'],
+      ['revise-runner', '#roadmap?item=ri_test&runnerPicker=1'],
+      ['dismiss', undefined],
+    ],
+  );
   assert.deepEqual(raw.context.targetProjects, ['metamask-mobile-farm', 'metamask-extension-farm']);
   assert.equal(raw.payload.kind, 'roadmap-promotion');
   assert.equal(raw.payload.expectedBacklogItems, 2);

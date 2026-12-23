@@ -147,6 +147,32 @@ const RUN_REVIEW_KINDS: ReadonlySet<string> = new Set([
 /** Their proposal is on the decision itself; the run's screen does not show it. */
 const DECISION_ONLY_TYPES: ReadonlySet<string> = new Set(['improvement', 'engine_learnings_draft']);
 
+/** What each action of a roadmap request opens there, as a query parameter. Others answer it. */
+const ROADMAP_REQUEST_VIEWS: ReadonlyMap<string, string> = new Map([
+  ['review-promotion', 'promote'],
+  ['open-roadmap', ''],
+  ['revise-runner', 'runnerPicker'],
+]);
+
+/**
+ * The Command Center route an action of a roadmap request opens. Undefined for an action that
+ * answers the decision: opening the roadmap must leave the request pending.
+ */
+export function roadmapRequestRoute(
+  decision: Pick<PendingDecision, 'context' | 'payload'>,
+  actionId: string,
+): string | undefined {
+  const context: { kind?: unknown; route?: unknown } | undefined = decision.context;
+  const view = ROADMAP_REQUEST_VIEWS.get(actionId);
+  if (context?.kind !== 'roadmap-promotion' || view === undefined) return undefined;
+  const route = typeof context.route === 'string' && context.route ? context.route : '#roadmap';
+  if (!view) return route;
+  const [path, query = ''] = route.split('?');
+  const params = new URLSearchParams(query);
+  params.set(view, '1');
+  return `${path}?${params.toString()}`;
+}
+
 /**
  * Where a decision is answered. Lists of what waits only link there: none of them shows enough to
  * answer from, so there is no decision they may resolve in place.

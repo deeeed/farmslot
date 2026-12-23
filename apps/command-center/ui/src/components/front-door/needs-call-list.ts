@@ -3,7 +3,7 @@ import { customElement, property } from 'lit/decorators.js';
 
 import { colors, radii } from '../../styles/theme-tokens.js';
 import { type NeedsYouItem, waitAgeLabel } from '../decisions/needs-you-model.js';
-import { needsYouLink } from '../decisions/needs-you-renderers.js';
+import { needsYouLinks } from '../decisions/needs-you-renderers.js';
 
 import { frontDoorStyles } from './front-door-styles.js';
 
@@ -73,7 +73,6 @@ export class NeedsCallList extends LitElement {
   private renderItem(item: NeedsYouItem, now: number) {
     const age = waitAgeLabel(item.sinceMs, now);
     const about = item.kind === 'decision' ? item.decision.description : '';
-    const link = needsYouLink(item);
     return html`<li data-testid="needs-call-card" data-needs-key=${item.key}>
       <div class="row">
         <span class="tag warn">${item.kindLabel}</span>
@@ -83,7 +82,12 @@ export class NeedsCallList extends LitElement {
       <span class="title">${item.title}</span>
       ${about ? html`<p class="about" title=${about}>${about}</p>` : nothing}
       <div class="row">
-        <a class="btn primary" data-testid="needs-call-open" href=${link.href}>${link.label} →</a>
+        ${needsYouLinks(item).map(
+          ({ href, label }, index) =>
+            html`<a class="btn ${index ? '' : 'primary'}" data-testid="needs-call-open" href=${href}
+              >${label} →</a
+            >`,
+        )}
       </div>
     </li>`;
   }

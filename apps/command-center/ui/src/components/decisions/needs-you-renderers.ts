@@ -136,38 +136,44 @@ export interface NeedsYouLink {
   label: string;
 }
 
+/** The first is where the item itself opens. */
+export type NeedsYouLinks = readonly [NeedsYouLink, ...NeedsYouLink[]];
+
 /** The decision on its own, with its full context and its answers. */
 export function decisionGateHref(decision: Pick<PendingDecision, 'id'>): string {
   return `#decisions?gate=${encodeURIComponent(decision.id)}`;
 }
 
-function decisionLink(decision: PendingDecision): NeedsYouLink {
+function decisionLinks(decision: PendingDecision): NeedsYouLinks {
   const target = decisionScreen(decision);
   const { label } = target;
   switch (target.screen) {
     case 'run':
-      return { href: `#run/${target.runId}`, label };
+      return [{ href: `#run/${target.runId}`, label }];
     case 'family':
-      return {
-        href: `#family/${target.familyId}?run=${encodeURIComponent(target.runId)}`,
-        label,
-      };
+      return [
+        { href: `#family/${target.familyId}?run=${encodeURIComponent(target.runId)}`, label },
+      ];
     case 'roadmap':
-      return { href: target.route, label };
+      // The roadmap cannot dismiss the request, so its decision stays one click away.
+      return [
+        { href: target.route, label },
+        { href: decisionGateHref(decision), label: 'Open decision' },
+      ];
     case 'decision':
-      return { href: decisionGateHref(decision), label };
+      return [{ href: decisionGateHref(decision), label }];
   }
 }
 
 /** Where an item is answered: every list of what waits links there and answers nothing itself. */
-export function needsYouLink(item: NeedsYouItem): NeedsYouLink {
+export function needsYouLinks(item: NeedsYouItem): NeedsYouLinks {
   switch (item.kind) {
     case 'session':
-      return { href: nativeSessionHref(item.session), label: 'Open chat' };
+      return [{ href: nativeSessionHref(item.session), label: 'Open chat' }];
     case 'run':
-      return { href: `#run/${item.run.id}`, label: 'Open run' };
+      return [{ href: `#run/${item.run.id}`, label: 'Open run' }];
     case 'decision':
-      return decisionLink(item.decision);
+      return decisionLinks(item.decision);
   }
 }
 
@@ -176,7 +182,7 @@ export function renderNeedsYouRow(
   item: Exclude<NeedsYouItem, { kind: 'decision' }>,
   options: { active: boolean; nowMs: number },
 ) {
-  const link = needsYouLink(item);
+  const [link] = needsYouLinks(item);
   return html`<div
     class="ny-row"
     role="group"

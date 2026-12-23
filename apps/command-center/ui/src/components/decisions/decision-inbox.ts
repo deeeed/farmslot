@@ -17,7 +17,7 @@ import {
   Methods,
 } from '@farmslot/protocol';
 import type { ResourceQueryState } from '@farmslot/protocol/client-cache';
-import { decisionScreen, isResultDecision } from '@farmslot/review-dispatch';
+import { isResultDecision, roadmapRequestRoute } from '@farmslot/review-dispatch';
 
 import { gateway } from '../../gateway-client.js';
 import { type AppState, getState, isHydrating, subscribe as subscribeState } from '../../state.js';
@@ -57,7 +57,7 @@ import {
 } from './needs-you-model.js';
 import {
   decisionGateHref,
-  needsYouLink,
+  needsYouLinks,
   renderLearningsBucket,
   renderNeedsYouBadges,
   renderNeedsYouEmpty,
@@ -136,7 +136,7 @@ export class DecisionInbox extends LitElement implements NeedsYouKeyboardHost {
   /** Enter: the screen that answers the row. */
   openRow(key: string): void {
     const item = this._shownItems.find((candidate) => candidate.key === key);
-    if (item) navigateHash(needsYouLink(item).href);
+    if (item) navigateHash(needsYouLinks(item)[0].href);
   }
 
   private _setFilter(filter: NeedsYouFilter): void {
@@ -213,7 +213,11 @@ export class DecisionInbox extends LitElement implements NeedsYouKeyboardHost {
     this._resolving = new Set([...this._resolving, decisionId]);
     try {
       await this._assertReady(decision);
-      if (this._handleRoadmapPromotionAction(decision, actionId)) return;
+      const roadmapRoute = roadmapRequestRoute(decision, actionId);
+      if (roadmapRoute) {
+        navigateHash(roadmapRoute);
+        return;
+      }
       if (decision.type === 'improvement' && actionId === 'apply') {
         await this._applyImprovement(decision);
         return;
@@ -227,31 +231,6 @@ export class DecisionInbox extends LitElement implements NeedsYouKeyboardHost {
     } finally {
       this._resolving = new Set([...this._resolving].filter((id) => id !== decisionId));
     }
-  }
-
-  private _handleRoadmapPromotionAction(decision: PendingDecision, actionId: string): boolean {
-    const context = decision.context as { kind?: string; route?: string } | undefined;
-    const payload = decision.payload as
-      | { kind?: string; route?: string; promotionRoute?: string }
-      | undefined;
-    if (context?.kind !== 'roadmap-promotion' && payload?.kind !== 'roadmap-promotion') {
-      return false;
-    }
-    const route = payload?.route ?? context?.route;
-    if (!route) return false;
-    if (actionId === 'review-promotion') {
-      navigateHash(payload?.promotionRoute ?? withHashParam(route, 'promote', '1'));
-      return true;
-    }
-    if (actionId === 'open-roadmap') {
-      navigateHash(route);
-      return true;
-    }
-    if (actionId === 'revise-runner') {
-      navigateHash(withHashParam(route, 'runnerPicker', '1'));
-      return true;
-    }
-    return false;
   }
 
   private _askCopilot(decision: PendingDecision) {
@@ -414,14 +393,9 @@ export class DecisionInbox extends LitElement implements NeedsYouKeyboardHost {
   private _renderLinks(item: Extract<NeedsYouItem, { kind: 'decision' }>) {
     const { decision } = item;
     const own = decisionGateHref(decision);
-    const link = needsYouLink(item);
-    const links = [
-      link,
-      // The roadmap cannot dismiss the request, so its decision stays one click away.
-      ...(decisionScreen(decision).screen === 'roadmap'
-        ? [{ href: own, label: 'Open decision' }]
-        : []),
-    ].filter(({ href }) => !this._isOpened(decision) || href !== own);
+    const links = needsYouLinks(item).filter(
+      ({ href }) => !this._isOpened(decision) || href !== own,
+    );
     return links.map(
       ({ href, label }) =>
         html`<a class="ny-open" data-testid="needs-you-open" href=${href}>${label} →</a>`,
@@ -513,13 +487,6 @@ export class DecisionInbox extends LitElement implements NeedsYouKeyboardHost {
       </div>
     `;
   }
-}
-
-function withHashParam(hash: string, key: string, value: string): string {
-  const [route, query = ''] = hash.split('?');
-  const params = new URLSearchParams(query);
-  params.set(key, value);
-  return `${route}?${params.toString()}`;
 }
 
 declare global {

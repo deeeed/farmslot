@@ -24,6 +24,7 @@ import { type DecisionPresentation } from '../../lib/decision-presentation';
 import {
   decisionResolveRequest,
   gateActionReasons,
+  roadmapRequestPath,
   sendDecisionResolveRequest,
 } from '../../lib/decision-resolve';
 import { showConfirm, toast } from '../../lib/feedback';
@@ -194,6 +195,11 @@ export function useDecisionActions({
   const resolveAction = useCallback(
     (actionId: string, selectionData?: Record<string, unknown>, reason?: string) => {
       if (!client || !decision) return;
+      const roadmapPath = roadmapRequestPath(decision, actionId);
+      if (roadmapPath) {
+        router.push(roadmapPath);
+        return;
+      }
       try {
         assertNativeDecisionReady(decision.id);
         if (sourceRun) assertNativeRunReady(sourceRun.id, sourceRun);

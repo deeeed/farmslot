@@ -16,7 +16,7 @@ import {
   groupVisualArtifactPairs,
   type VisualArtifactPair,
 } from '../../lib/artifact-url';
-import { type DecisionPresentation } from '../../lib/decision-presentation';
+import { type DecisionPresentation, opensRunGate } from '../../lib/decision-presentation';
 import { recordedEvidenceArtifactUrl } from '../../lib/evidence-media-items';
 import { hasRunWorkspaceDiff } from '../../lib/slot-workspace';
 import {
@@ -53,13 +53,6 @@ export type DecisionRouteContext = ReturnType<typeof decisionWorkspaceRouteParam
 
 export type FallbackTaskProgressSummary = ReturnType<typeof fallbackTaskProgressSummary>;
 
-const GATE_WORKSPACE_REDIRECT_KINDS = new Set<DecisionPresentation['kind']>([
-  'ready',
-  'review',
-  'no-change',
-  'retrospective',
-]);
-
 export function routeParamString(value: string | string[] | undefined): string {
   return Array.isArray(value) ? (value[0] ?? '') : (value ?? '');
 }
@@ -80,9 +73,7 @@ export function shouldRedirectToGateWorkspace(
   sourceRunId: string | null,
   kind: DecisionPresentation['kind'] | undefined,
 ): boolean {
-  return (
-    !embedded && Boolean(sourceRunId) && Boolean(kind && GATE_WORKSPACE_REDIRECT_KINDS.has(kind))
-  );
+  return !embedded && opensRunGate(sourceRunId, kind);
 }
 
 export function decisionDetailFromRun(run: Run, decision: RunDecision): DecisionDetail {

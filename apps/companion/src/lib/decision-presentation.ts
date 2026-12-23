@@ -65,6 +65,21 @@ export interface DecisionPresentation {
   actions: DecisionActionLike[];
 }
 
+/** Kinds whose decision, once opened, moves on to its run's gate workspace. */
+const RUN_GATE_KINDS: ReadonlySet<string> = new Set([
+  'ready',
+  'review',
+  'no-change',
+  'retrospective',
+]);
+
+export function opensRunGate(
+  runId: string | null | undefined,
+  kind: DecisionPresentation['kind'] | undefined,
+): boolean {
+  return Boolean(runId && kind && RUN_GATE_KINDS.has(kind));
+}
+
 export function presentDecision(decision: PendingDecisionLike): DecisionPresentation {
   const payload = recordPayload(decision.payload);
   const kind = payloadKind(payload) ?? String(decision.type);

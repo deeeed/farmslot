@@ -141,7 +141,7 @@ const STATE = `const inbox=all.find(e=>e.tagName==='DECISION-INBOX');
     answers:all.filter(e=>e.dataset?.actionId&&shown(e)).map(e=>e.dataset.decisionId+':'+e.dataset.actionId),
     copilot:ids('decision-ask-copilot').length,
     links:rows.flatMap(row=>[...row.querySelectorAll('[data-testid="needs-you-open"]')].map(a=>text(a)+' '+a.getAttribute('href'))),
-    home:ids('needs-call-card').map(e=>({key:e.dataset.needsKey,buttons:e.querySelectorAll('button').length,link:text(e.querySelector('a'))+' '+e.querySelector('a').getAttribute('href')})),
+    home:ids('needs-call-card').map(e=>({key:e.dataset.needsKey,buttons:e.querySelectorAll('button').length,links:[...e.querySelectorAll('a')].map(a=>text(a)+' '+a.getAttribute('href'))})),
     run:text(all.find(e=>e.classList?.contains('gate-section')&&shown(e))),
     approve:id('native-approve')?.disabled===false,
     cut:!inbox?[]:walk(inbox.shadowRoot).filter(e=>shown(e)&&(e.matches('button,a,[data-needs-you-key],.ny-badge'))&&!e.closest('diff-review')
@@ -359,10 +359,10 @@ async function home({ page, drive }, name, urgent, links) {
     urgent.slice(0, 6),
   );
   assert.ok(cards.every((card) => card.buttons === 0));
-  const own = links.filter((link) => !link.includes('gate=ny-idea'));
+  // Six of the seven cards show; the roadmap request has two links.
   assert.deepEqual(
-    cards.map((card) => card.link),
-    own.slice(0, 6),
+    cards.flatMap((card) => card.links),
+    links.slice(0, 7),
   );
   await drive.shot(`${name}-7-home`);
   log(`${name} home`);

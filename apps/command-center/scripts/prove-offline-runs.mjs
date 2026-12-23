@@ -245,7 +245,7 @@ if (phase === 'inbox-web') {
     } while (Date.now() < deadline);
     assert.fail(`${label}: ${JSON.stringify(value)}`);
   };
-  const button = `decision-inbox >>> [data-decision-id="${id}"]`;
+  const button = `decision-inbox >>> [data-decision-id="${id}"][data-action-id="acknowledge"]`;
   try {
     base.searchParams.set('inbox-proof', id);
     await cdp('goto', base.href);
