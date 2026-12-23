@@ -175,7 +175,7 @@ async function resolveBrowserPid(config: ScreenCaptureConfig, guard: () => void)
   return pid;
 }
 
-/** Canonical target: `pid:<pid>`, `ios:<udid>` for a booted simulator, else `ios-window:<name>`. */
+/** Canonical target: `pid:<pid>`, `ios:<udid>` for a booted simulator, else `ios-window:<app>:<name>`. */
 async function resolveTarget(
   config: ScreenCaptureConfig,
   sinkType: CaptureSink['sinkType'],
@@ -203,8 +203,9 @@ async function resolveTarget(
     : [null, null];
   guard();
   // A recording or probe that names no app may target any window, unless a simulator has its name.
+  // A stream never may: without a viewer it still asks for Simulator.
   const anyApp = !requested && sinkType !== 'stream' && lookup?.status !== 'found';
-  const appName = anyApp ? undefined : (viewer?.appName ?? requested);
+  const appName = anyApp ? undefined : (viewer?.appName ?? requested ?? 'Simulator');
   const named = { windowName, ...(appName ? { appName } : {}) };
   if (lookup?.status === 'found') {
     const { udid, name } = lookup;
@@ -214,7 +215,11 @@ async function resolveTarget(
       viewer,
     };
   }
-  return { selector: { targetId: `ios-window:${windowName}`, ...named }, lookup, viewer };
+  return {
+    selector: { targetId: `ios-window:${appName ?? '*'}:${windowName}`, ...named },
+    lookup,
+    viewer,
+  };
 }
 
 /** A headless booted simulator has no window: open the node's viewer once, then retry. */

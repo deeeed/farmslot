@@ -818,7 +818,7 @@ test('stopping a subscriber while awaiting added skips sink attachment and stops
   await activeDedupe;
 
   const session3 = getMacOsCaptureOwnerStatus().sessions.find(
-    (s) => s.targetKey === 'ios-window:mm-3',
+    (s) => s.targetKey === 'ios-window:Simulator:mm-3',
   );
   assert.ok(session3);
   assert.deepEqual(
@@ -983,7 +983,7 @@ test('dedupe-add attaches both sinks when in-flight add succeeds and keeps helpe
 
   await streamStart;
   const probeResult = await probeStart;
-  assert.equal(probeResult.targetKey, 'ios-window:mm-1');
+  assert.equal(probeResult.targetKey, 'ios-window:Simulator:mm-1');
   assert.equal(getMacOsCaptureOwnerStatus().sessions[0]?.sinks.length, 2);
 
   stopCapture({ slotId: 'mm-1', platform: 'ios' });
@@ -2039,35 +2039,40 @@ test('MM_HARNESS_SIMULATOR_APP that is missing, relative or another bundle is ig
   }
 });
 
-test('host with no simulator viewer says so and opens nothing', async (t) => {
-  withSimulatorAppEnv(t);
-  const warnings: string[] = [];
-  t.mock.method(console, 'warn', (message: string) => warnings.push(message));
-  const { commands, answer } = setupViewerHost(t, null);
+for (const windowAppName of [undefined, 'Simulator']) {
+  test(`host with no simulator viewer says so and opens nothing (gateway sends ${windowAppName})`, async (t) => {
+    withSimulatorAppEnv(t);
+    const warnings: string[] = [];
+    t.mock.method(console, 'warn', (message: string) => warnings.push(message));
+    const { commands, answer } = setupViewerHost(t, null);
 
-  const started = startCapture({ ...IOS_SLOT, windowAppName: 'Simulator' }, noopTransport);
-  const rejected = assert.rejects(started, /no DeviceHub\.app or Simulator\.app in the selected/);
-  assert.equal(await answer(0, missingIn('Simulator')), '+match Simulator\tmm-1');
-  await rejected;
-  assert.deepEqual(commands, []);
-  assert.match(warnings[0] ?? '', /simulator-viewer-unresolved unable to get active developer/);
-});
+    const started = startCapture(
+      { ...IOS_SLOT, ...(windowAppName ? { windowAppName } : {}) },
+      noopTransport,
+    );
+    const rejected = assert.rejects(started, /no DeviceHub\.app or Simulator\.app in the selected/);
+    // Never any app: the slot's terminal may carry the same title.
+    assert.equal(await answer(0, missingIn('Simulator')), '+match Simulator\tmm-1');
+    await rejected;
+    assert.deepEqual(commands, []);
+    assert.match(warnings[0] ?? '', /simulator-viewer-unresolved unable to get active developer/);
+  });
+}
 
-test('only a stream limits an unbooted simulator name to the viewer app', async (t) => {
+test('an unbooted simulator stream never shares the window of an any-app probe', async (t) => {
   withSimulatorAppEnv(t);
   const { developerDir } = fakeXcode(t, ['DeviceHub']);
   const { procs, answer } = setupViewerHost(t, developerDir, false);
 
-  // The slot's terminal may carry the same title: a stream must never show it.
-  const started = startCapture(IOS_SLOT, noopTransport);
-  assert.equal(await answer(0, ADDED), '+match Device Hub\tmm-1');
-  await started;
-  // A probe that names no app keeps matching any window.
-  const probe = startMacOsProbe({ probeId: 'p', windowName: 'Editor' });
-  await waitForCommands(procs[0]!, 2);
-  procs[0]!.emitStderrJson({ ...ADDED, index: 1 });
+  // A probe that names no app may match any window, such as the slot's terminal.
+  const probe = startMacOsProbe({ probeId: 'p', windowName: 'mm-1' });
+  assert.equal(await answer(0, ADDED), '+name mm-1');
   await probe;
-  assert.equal(procs[0]!.commands[1], '+name Editor');
+  const started = startCapture(IOS_SLOT, noopTransport);
+  await waitForCommands(procs[0]!, 2);
+  assert.equal(procs[0]!.commands[1], '+match Device Hub\tmm-1');
+  procs[0]!.emitStderrJson({ ...ADDED, index: 1 });
+  await started;
 });
 
 test('an explicit non-simulator app name is captured as given', async (t) => {
@@ -2302,8 +2307,8 @@ test('host cap admits at most two focus targets per node', async (t) => {
   ]);
   const tiers = getMacOsCaptureOwnerStatus().sessions.map((s) => [s.targetKey, s.effectiveTier]);
   assert.deepEqual(tiers, [
-    ['ios-window:b', 'focus'],
-    ['ios-window:c', 'focus'],
+    ['ios-window:Simulator:b', 'focus'],
+    ['ios-window:Simulator:c', 'focus'],
   ]);
   const retried = await startV2Stream(procs, { slotId: 'c', iosWindowName: 'c', tier: 'focus' });
   assert.equal(retried.effectiveTier, 'focus');

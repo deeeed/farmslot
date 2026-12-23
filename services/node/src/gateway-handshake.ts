@@ -259,6 +259,7 @@ export async function registerNode(
       ...nodePeerVersions,
       ...nodeBuild,
       ...options.nativeHost,
+      resolvesSimulatorViewer: true,
       capabilities: options.capabilities,
       ...(options.farmPaths ? { farmPaths: options.farmPaths } : {}),
       ...(options.nodeLink ? { nodeLink: options.nodeLink } : {}),

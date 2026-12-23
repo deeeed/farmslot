@@ -133,6 +133,7 @@ test('the daemon advertises conditional writes and answers a refused write with 
   await settle(() => socket.requests.some((frame) => frame.method === 'node.connect'));
   const registration = socket.requests.find((frame) => frame.method === 'node.connect')!;
   assert.equal(registration.params?.conditionalWrites, true);
+  assert.equal(registration.params?.resolvesSimulatorViewer, true);
 
   await mkdir(repo);
   await writeFile(path.join(repo, 'a.txt'), 'one');

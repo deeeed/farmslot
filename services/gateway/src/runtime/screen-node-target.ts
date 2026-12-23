@@ -114,6 +114,7 @@ export interface NodeScreenSubscribeRequest extends ScreenSubscribeV2Fields, Bro
   frameKey: string;
   maxFps?: number;
   maxSize?: number;
+  windowAppName?: string;
   iosWindowName?: string;
   androidSerial?: string;
 }
@@ -188,6 +189,9 @@ export async function buildNodeScreenParams(
     resourceId,
     frameKey,
     platform,
+    // The node picks its Xcode's viewer. One that cannot needs the app name to open a missing
+    // window and to ignore other apps' windows.
+    windowAppName: platform === 'ios' && !node.resolvesSimulatorViewer ? 'Simulator' : undefined,
     iosWindowName: platform === 'ios' ? devInfo.iosWindowName : undefined,
     androidSerial: platform === 'android' ? devInfo.androidSerial : undefined,
     browserPid,

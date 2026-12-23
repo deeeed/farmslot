@@ -101,6 +101,12 @@ private func runJSONCommand(_ argv: [String], developerDir: String?) -> [String:
     return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
 }
 
+/// Whether a viewer window title ("<name>" or "<name> – iOS 26.5") is this device's, and not
+/// another device's whose name only starts with or contains it ("mm-1" and "mm-10").
+func isWindowTitle(_ title: String, ofDevice name: String) -> Bool {
+    title == name || [" – ", " — ", " - "].contains { title.hasPrefix(name + $0) }
+}
+
 /// Locates the Simulator device screen inside a captured Simulator.app or DeviceHub.app window through the
 /// Accessibility hierarchy. Every ambiguity returns `.untrusted` (fail closed).
 func locateSimulatorContent(
@@ -125,8 +131,8 @@ func locateSimulatorContent(
 
     if let device {
         let title: String = axAttribute(axWindow, kAXTitleAttribute) ?? ""
-        guard title.contains(device.name) else { return .untrusted("udid_window_mismatch") }
-        let sameName = windows.filter { (axAttribute($0, kAXTitleAttribute) as String?)?.contains(device.name) == true }
+        guard isWindowTitle(title, ofDevice: device.name) else { return .untrusted("udid_window_mismatch") }
+        let sameName = windows.filter { isWindowTitle(axAttribute($0, kAXTitleAttribute) ?? "", ofDevice: device.name) }
         guard sameName.count == 1 else { return .untrusted("ambiguous_simulator_window") }
     }
 

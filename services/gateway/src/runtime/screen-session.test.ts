@@ -32,7 +32,10 @@ class FakeSocket {
 const nodeSocket = { id: 'macpro-node-socket' };
 let mockFleet: { slots: MockSlot[] } | null = null;
 let mockLocality: { machine: string; isLocal: boolean } = { machine: 'macpro', isLocal: true };
-let mockNode: { machine: string; ws: unknown } | undefined = { machine: 'macpro', ws: nodeSocket };
+let mockNode: { machine: string; ws: unknown; resolvesSimulatorViewer?: true } | undefined = {
+  machine: 'macpro',
+  ws: nodeSocket,
+};
 let mockNodeProtocolVersion = 2;
 let mockIdrSupported = true;
 let mockSlotVars: {
@@ -247,7 +250,20 @@ test('multi-resource ios slot subscribing to resourceId browser resolves browser
   assert.equal(params.androidSerial, undefined);
 });
 
-test('ios-sim keeps the Simulator capture target; android-device passes the resolved serial', async (t) => {
+test('an iOS subscribe leaves the viewer app to a node that resolves it', async (t) => {
+  resetMocks([{ slot: 'macpro-audiolab-1', platform: 'ios' }]);
+  mockNode = { machine: 'macpro', ws: nodeSocket, resolvesSimulatorViewer: true };
+  const sub = await subscribeScreen({
+    slotId: 'macpro-audiolab-1',
+    resourceId: 'ios-sim',
+    ws: new FakeSocket(),
+    resourceIndex: 0,
+  });
+  t.after(() => unsubscribeScreen(sub.handler));
+  assert.equal(requests('screen.subscribe')[0]?.windowAppName, undefined);
+});
+
+test('ios-sim keeps the Simulator capture target on an older node; android-device passes the resolved serial', async (t) => {
   resetMocks([
     { slot: 'macpro-audiolab-1', platform: 'ios' },
     { slot: 'macpro-audiolab-4', platform: 'android' },
@@ -278,8 +294,7 @@ test('ios-sim keeps the Simulator capture target; android-device passes the reso
   const [iosParams, androidParams] = requests('screen.subscribe');
   assert.equal(iosParams?.platform, 'ios');
   assert.equal(iosParams?.frameKey, 'macpro-audiolab-1:ios-sim');
-  // The owning node picks its Xcode's simulator viewer (Device Hub or Simulator.app).
-  assert.equal(iosParams?.windowAppName, undefined);
+  assert.equal(iosParams?.windowAppName, 'Simulator');
   assert.equal(iosParams?.iosWindowName, 'audiolab-1');
   assert.equal(iosParams?.androidSerial, undefined);
   assert.equal(androidParams?.platform, 'android');

@@ -266,6 +266,14 @@ final class StreamV2UnitTests: XCTestCase {
         XCTAssertEqual(selectContentRect([large], viewer: .simulator, windowSize: window, expectedAspect: aspect), large.rect)
     }
 
+    func testWindowTitleBelongsToExactlyOneDevice() {
+        XCTAssertTrue(isWindowTitle("mm-1 – iOS 27.2", ofDevice: "mm-1"))
+        XCTAssertTrue(isWindowTitle("mm-1", ofDevice: "mm-1"))
+        XCTAssertFalse(isWindowTitle("mm-10 – iOS 27.2", ofDevice: "mm-1"))
+        XCTAssertFalse(isWindowTitle("iPhone 17 Pro – iOS 27.2", ofDevice: "iPhone 17"))
+        XCTAssertFalse(isWindowTitle("old mm-1 – iOS 27.2", ofDevice: "mm-1"))
+    }
+
     func testSimulatorViewerBundleIdentifiers() {
         XCTAssertEqual(SimulatorViewer(rawValue: "com.apple.dt.Devices"), .deviceHub)
         XCTAssertEqual(SimulatorViewer(rawValue: "com.apple.iphonesimulator"), .simulator)
