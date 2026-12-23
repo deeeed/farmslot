@@ -452,9 +452,11 @@ test('an idempotent start still validates its isolation value', async (t) => {
 
 test('a harness profile that selects a native-only runner takes the capsule', async (t) => {
   const { experimentManifestPath } = await mergedPrExperiment(t);
+  const { makeNativeOnly } = await import('../runners/native-only-runner.test-support.js');
+  makeNativeOnly(t, 'grok');
   const before = requests.length;
   await evalTrialStart(
-    { ...trialParams(experimentManifestPath), harnessProfile: 'claude-acp' },
+    { ...trialParams(experimentManifestPath), harnessProfile: 'grok-official' },
     () => {},
   );
   const blind = requests[before]?.engineState?.evalExperiment?.blind;
@@ -464,12 +466,14 @@ test('a harness profile that selects a native-only runner takes the capsule', as
 
 test('a trial run takes its transport from the runner it executes, not from its axes', async (t) => {
   const { experimentManifestPath } = await mergedPrExperiment(t);
+  const { makeNativeOnly } = await import('../runners/native-only-runner.test-support.js');
+  makeNativeOnly(t, 'grok');
   const start = async (extra: Partial<EvalTrialStartParams>) => {
     await evalTrialStart({ ...trialParams(experimentManifestPath), ...extra }, () => {});
     return requests.at(-1)?.transport;
   };
   assert.equal(
-    await start({ trialId: 'axis', runner: 'claude', axes: { runner: { name: 'claude-acp' } } }),
+    await start({ trialId: 'axis', runner: 'claude', axes: { runner: { name: 'grok' } } }),
     'tmux',
     'a capsule admitted for claude stays in tmux',
   );
@@ -477,7 +481,7 @@ test('a trial run takes its transport from the runner it executes, not from its 
     await start({
       trialId: 'harness',
       isolation: 'exposed',
-      harnessProfile: 'claude-acp',
+      harnessProfile: 'grok-official',
       runner: undefined,
       axes: {},
     }),

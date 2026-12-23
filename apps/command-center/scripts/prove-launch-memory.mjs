@@ -36,7 +36,9 @@ addSecondPool([
   },
 ]);
 
-const STATE = `const field=id('terminal-launch-cwd'),trigger=id('native-workspace-trigger');
+const STATE = `const choices=(name)=>all.filter(e=>e.tagName==='BUTTON'&&e.dataset?.testid?.startsWith(name+'-')&&e.dataset.choiceValue&&shown(e))
+    .map(e=>e.dataset.choiceValue+(e.getAttribute('aria-pressed')==='true'?'*':'')+(e.disabled?'!':''));
+  const field=id('terminal-launch-cwd'),trigger=id('native-workspace-trigger');
   return {
     machines:all.filter(e=>e.dataset?.testid?.startsWith('terminal-launch-machine-')&&e.tagName==='BUTTON'&&shown(e))
       .map(e=>e.textContent.trim()+(e.getAttribute('aria-pressed')==='true'?'*':'')),
@@ -47,6 +49,11 @@ const STATE = `const field=id('terminal-launch-cwd'),trigger=id('native-workspac
     notice:all.find(e=>e.classList?.contains('notice')&&shown(e))?.textContent.trim()??'',
     chat:trigger?text(trigger):null,
     chips:all.filter(e=>e.classList?.contains('root-chip')&&shown(e)).map(e=>e.title),
+    nodes:choices('native-launch-node'),
+    approvals:choices('native-approval-mode'),
+    runners:choices('review-dispatch-runner').map(r=>r.replace('*','')),
+    filter:all.find(e=>e.dataset?.nodePill&&e.getAttribute('aria-pressed')==='true'&&shown(e))?.dataset.nodePill??null,
+    session:Boolean(id('native-message')&&shown(id('native-message'))),
     startable:Boolean(id('terminal-create')&&!id('terminal-create').disabled),
   };`;
 
@@ -64,23 +71,104 @@ const panes = () =>
     .filter((line) => line.startsWith('cc-terminal-'))
     .map((line) => line.slice(line.indexOf(' ') + 1));
 
-async function prove({ call, client, page, drive }) {
+async function prove({ call, client, create, page, drive }) {
+  // The first chat starts the native host. The page waits 15 s for one, a busy machine needs more.
+  await until(() => create(), 'the native host', 180_000);
   await resize(page, 1280, 860, false);
-  return withSecondNode(call, () => steps({ call, client, page, drive }));
+  const result = await withSecondNode(call, () => steps({ call, client, page, drive }));
+  // The second node is gone now: its button stays, disabled and saying so.
+  await open({ page }, CHAT);
+  await drive.reach((s) => s.nodes.join() === `local*,${OTHER}!`, 'a node that left', 60_000);
+  assert.match(await drive.read(`return text(id('native-launch-node-${OTHER}'));`), /unavailable/);
+  await drive.shot('7-node-gone');
+  return result;
+}
+
+/** The node buttons over the folder bar and the tool approvals, each a single press. */
+async function proveNodeButtons({ page, drive, name, key }) {
+  const { click, reach, read, shot } = drive;
+  const param = (state, key) => new URLSearchParams(state.hash.split('?')[1]).get(key);
+  const first = await reach((s) => s.nodes.join() === `local*,${OTHER}`, 'both nodes', 120_000);
+  assert.ok(first.runners.includes('codex'), 'the runners are listed');
+  assert.ok(!first.runners.includes('claude-acp'), 'claude-acp is gone');
+  assert.equal(await read("return text(id('native-launch-node-local'));"), HERE);
+  await click(`id('native-launch-node-${OTHER}')`);
+  const there = await reach((s) => s.nodes.join() === `local,${OTHER}*`, 'one press switches node');
+  assert.equal(param(there, 'executionNodeId'), OTHER);
+  assert.equal(param(there, 'cwd'), alpha, 'the folder last used there');
+  await shot('4-node-buttons');
+  await click("id('native-workspace-trigger')");
+  await click("id('native-tab-workspaces')");
+  await reach((s) => s.filter === OTHER, 'the picker opens on that node');
+  await click("all.find(e=>e.getAttribute?.('aria-label')==='Close'&&shown(e))");
+  await click("id('native-launch-node-local')");
+  await reach(
+    (s) => s.chat?.includes(name) && param(s, 'executionNodeId') === 'local',
+    'and back, to its own folder',
+  );
+
+  const color = () =>
+    read("return getComputedStyle(id('native-approval-mode-bypass')).borderTopColor;");
+  await reach((s) => s.approvals.join() === 'ask,bypass*', 'the default');
+  const warned = await color();
+  await click("id('native-approval-mode-ask')");
+  await reach(
+    (s) => s.approvals.join() === 'ask*,bypass' && param(s, 'approvalMode') === 'ask',
+    'Ask',
+  );
+  // The border fades between colors, so wait for it to leave the warning tint.
+  await until(async () => (await color()) !== warned, 'only a chosen Bypass is tinted');
+  await click("id('native-approval-mode-bypass')");
+  await reach((s) => s.approvals.join() === 'ask,bypass*' && !param(s, 'approvalMode'), 'Bypass');
+  assert.equal(await read("return all.filter(e=>e.tagName==='SELECT'&&shown(e)).length;"), 0);
+  // Keys pick in the group that has the focus, and are plain text in the prompt.
+  await key('ArrowLeft', 'ArrowLeft', 37);
+  await reach((s) => s.approvals.join() === 'ask*,bypass', 'an arrow picks Ask');
+  await key('2', 'Digit2', 50, '2');
+  await reach((s) => s.approvals.join() === 'ask,bypass*', 'and 2 picks Bypass');
+  // Tab to the other button, then the arrow back: it goes to Ask, not on to Bypass.
+  await click("id('native-approval-mode-ask')");
+  await reach((s) => s.approvals.join() === 'ask*,bypass', 'Ask again');
+  await key('Tab', 'Tab', 9);
+  await key('ArrowLeft', 'ArrowLeft', 37);
+  await until(
+    () => read("return id('native-approval-mode-ask').matches(':focus');"),
+    'the arrow moves back to Ask',
+  );
+  const kept = await reach((s) => s.approvals.length === 2, 'the approvals after the arrow');
+  assert.equal(kept.approvals.join(), 'ask*,bypass', 'and never picks Bypass');
+  await click("id('native-approval-mode-bypass')");
+  await reach((s) => s.approvals.join() === 'ask,bypass*', 'Bypass again');
+  await click("id('native-prompt')");
+  await key('1', 'Digit1', 49, '1');
+  await until(() => read("return id('native-prompt').value==='1';"), 'the prompt gets the number');
+  const typed = await reach((s) => s.nodes.length === 2, 'the form after typing');
+  assert.deepEqual([typed.approvals.join(), typed.nodes[0]], ['ask,bypass*', 'local*']);
+  await key('Backspace', 'Backspace', 8);
+  await click("id('native-launch-node-local')");
+  await key('ArrowRight', 'ArrowRight', 39);
+  await reach((s) => s.nodes.join() === `local,${OTHER}*`, 'an arrow switches node');
+  await key('1', 'Digit1', 49, '1');
+  await reach((s) => s.nodes.join() === `local*,${OTHER}`, 'and 1 switches back');
+
+  await resize(page, 375, 812, true);
+  await shot('4-node-buttons-phone');
+  await resize(page, 1280, 860, false);
+  log('node buttons and tool approvals');
 }
 
 async function steps({ call, page, drive }) {
   const { click, reach, read, shot, type } = drive;
   const memory = async () => (await call('operator.prefs.get', {})).preferences['launch.memory'];
   const saved = (check, label) => until(async () => check(await memory()), label);
-  const key = async (name, code, windowsVirtualKeyCode) => {
+  const key = async (name, code, windowsVirtualKeyCode, text = name === 'Enter' ? '\r' : '') => {
     for (const kind of ['keyDown', 'keyUp'])
       await page.session.call('Input.dispatchKeyEvent', {
         type: kind,
         key: name,
         code,
         windowsVirtualKeyCode,
-        ...(kind === 'keyDown' && name === 'Enter' ? { text: '\r' } : {}),
+        ...(kind === 'keyDown' && text ? { text } : {}),
       });
   };
   const launch = async (label) => {
@@ -191,16 +279,32 @@ async function steps({ call, page, drive }) {
   await shot('4-new-chat-folders');
   log('New Chat starts where the terminal did');
 
+  await click("all.find(e=>e.getAttribute?.('aria-label')==='Close'&&shown(e))");
+  await proveNodeButtons({ page, drive, name, key });
+  await click("id('native-workspace-trigger')");
+  await click("id('native-tab-custom')");
+
   // A chat in another folder moves CLI Terminal's default too.
   await click("id('native-modal-custom-cwd')");
   await page.session.call('Input.dispatchKeyEvent', { type: 'keyDown', commands: ['selectAll'] });
   await page.session.call('Input.insertText', { text: beta });
   await click("id('native-modal-custom-confirm')");
   await reach((s) => s.chat?.includes('beta'), 'the chat folder');
+  // The fixture runner: the default would start a real one.
+  await click("id('review-dispatch-runner-codex')");
   await type("id('native-prompt')", 'hello');
   await click("id('native-create')");
   await reach((s) => /sessionId=[^&]/.test(s.hash), 'the chat starts', 90_000);
   await saved((m) => m.lastNodeId === HERE && m.recentFolders[0]?.path === beta, 'chat saved');
+  // The same two buttons in the header of the live session.
+  await reach((s) => s.session && s.approvals.join() === 'ask,bypass*', 'an idle session', 90_000);
+  await click("id('native-approval-mode-ask')");
+  await reach((s) => s.approvals.join() === 'ask*,bypass', 'one press asks before tools', 30_000);
+  const { sessions } = await call('native.session.list', {});
+  const started = sessions.find((session) => session.cwd === beta);
+  assert.equal(started?.approvalMode, 'ask', 'the host has it');
+  await shot('5-session-approvals');
+  log('tool approvals in the session header');
   await open({ page }, FORM);
   await reach((s) => pressed(HERE, s) && s.cwd === beta, 'the terminal follows the chat');
   await shot('5-after-chat');

@@ -5,43 +5,36 @@ import test from 'node:test';
 
 import { createAcpAdapter } from './acp.js';
 import { setup, until } from './acp.test-support.js';
-import { claudeAcpNativeAdapter } from './claude-acp.js';
+import { antigravityNativeAdapter } from './antigravity.js';
+import { cursorNativeAdapter } from './cursor.js';
 import type { NativeEventInput } from './types.js';
 
-test('read-only ACP reviews disable user hooks while ordinary sessions preserve user settings', async (t) => {
-  for (const review of [true, false]) {
-    const f = setup();
-    t.after(f.cleanup);
-    const session = await claudeAcpNativeAdapter.start(
-      {
-        ...f,
-        ...(review ? { filesystemPolicy: { readOnlyRoots: [f.cwd], writableRoots: [] } } : {}),
-        env: {
-          ...process.env,
-          ACP_FIXTURE_EXISTING_LOGIN: '1',
-          CLAUDE_CODE_EXECUTABLE: f.executable,
+test('read-only ACP reviews start sandboxed with only the declared writable roots', async (t) => {
+  for (const [adapter, existingLogin, sandbox] of [
+    [antigravityNativeAdapter, '1', ['--sandbox']],
+    [cursorNativeAdapter, '0', ['--trust', '--sandbox', 'enabled']],
+  ] as const) {
+    for (const review of [true, false]) {
+      const f = setup();
+      t.after(f.cleanup);
+      const session = await adapter.start(
+        {
+          ...f,
+          env: { ...process.env, ACP_FIXTURE_EXISTING_LOGIN: existingLogin },
+          ...(review
+            ? { filesystemPolicy: { readOnlyRoots: [f.cwd], writableRoots: ['/task', '/out'] } }
+            : { approvalMode: 'ask' as const }),
         },
-      },
-      () => {},
-    );
-    try {
-      const calls = readFileSync(join(f.cwd, 'wire'), 'utf8')
-        .trim()
-        .split('\n')
-        .map((line) => JSON.parse(line));
-      const policy = calls.find((call) => call.method === 'session/new')?.params._meta?.claudeCode
-        ?.options;
-      if (review) {
-        assert.deepEqual(policy?.settingSources, ['user']);
-        assert.equal(policy?.settings?.disableAllHooks, true);
-      } else {
-        assert.equal(policy?.settingSources, undefined);
-        assert.equal(policy?.settings, undefined);
+        () => {},
+      );
+      try {
+        const argv: string[] = JSON.parse(readFileSync(join(f.cwd, 'argv'), 'utf8'));
+        const writable = argv.filter((_, index) => argv[index - 1] === '--add-dir');
+        assert.deepEqual(writable, review ? ['/task', '/out'] : []);
+        for (const flag of sandbox) assert.equal(argv.includes(flag), review, flag);
+      } finally {
+        await session.close();
       }
-      assert.deepEqual(policy?.disallowedTools, ['Monitor']);
-      assert.equal(readFileSync(join(f.cwd, 'claude-background'), 'utf8'), '1');
-    } finally {
-      await session.close();
     }
   }
 });

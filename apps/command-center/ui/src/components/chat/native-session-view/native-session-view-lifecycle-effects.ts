@@ -166,6 +166,8 @@ function syncExecutionPickerCatalog(host: NativeSessionViewState, changed: Prope
   );
   if (!nativeLaunchModelSelection(runnerOption, row.selection.model, true)) {
     host.executionPicker.setModel(row.id, runnerOption?.defaultModel ?? null);
+    // Choosing the node wrote the address with the model just replaced.
+    host.syncLaunchUrl();
   }
 }
 

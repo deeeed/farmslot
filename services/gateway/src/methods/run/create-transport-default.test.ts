@@ -227,7 +227,9 @@ test('backlog enqueue pins the default, and an update by a non-owner falls back'
 });
 
 test('a new author does not move an explicit native row or a native-only runner', async (t) => {
-  for (const extra of [{ transport: 'native' as const }, { runner: 'claude-acp' }]) {
+  const { makeNativeOnly } = await import('../../runners/native-only-runner.test-support.js');
+  const runner = makeNativeOnly(t, 'codex');
+  for (const extra of [{ transport: 'native' as const }, { runner }]) {
     const item = await enqueue(t, extra);
     const updated = queue.updateItem(
       { itemId: item.id, priority: 3 },
@@ -372,7 +374,9 @@ test('a child whose runner lacks the inherited transport uses its own', async (t
   const parent = await create(t, { flowType: 'dev' });
   assert.equal(parent.transport, 'tmux');
   const child = { parentRunId: parent.id };
-  assert.equal((await enqueue(t, { ...child, runner: 'claude-acp' })).transport, 'native');
+  const { makeNativeOnly } = await import('../../runners/native-only-runner.test-support.js');
+  const runner = makeNativeOnly(t, 'codex');
+  assert.equal((await enqueue(t, { ...child, runner })).transport, 'native');
   assert.equal((await enqueue(t, child)).transport, 'tmux');
   await writeSessionTransportSettings({ defaultTransport: 'native' });
   const native = await create(t, { flowType: 'dev' });

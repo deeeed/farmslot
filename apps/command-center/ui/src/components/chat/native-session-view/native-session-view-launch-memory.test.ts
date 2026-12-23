@@ -8,16 +8,19 @@ import {
 } from '@farmslot/protocol';
 import { nativeLaunchContextKey } from '@farmslot/review-dispatch';
 
+import { litBindings, litText } from '../../../testing/lit-text.js';
+
 import type { NativeSessionViewState } from './native-session-view-state.js';
 
 let memory: LaunchMemory = EMPTY_LAUNCH_MEMORY;
 let fleet: { slots: object[] } | null = null;
+let machines: string[] = [];
 let synced: Promise<void> = Promise.resolve();
 const remembered: Array<[string, string]> = [];
 
 mock.module('../../../gateway-client.js', { namedExports: { gateway: {} } });
 mock.module('../../../state.js', {
-  namedExports: { getState: () => ({ globalFilters: { projects: [], machines: [] }, fleet }) },
+  namedExports: { getState: () => ({ globalFilters: { projects: [], machines }, fleet }) },
 });
 mock.module('../../../utils/operator-prefs.js', {
   namedExports: { operatorPrefs: { sync: () => synced } },
@@ -32,6 +35,7 @@ mock.module('../../../utils/launch-memory.js', {
 const { dropFilledLaunch, rememberFlowLaunch, retryUnnamedLaunch, settleLaunch } =
   await import('./native-session-view-launch-memory.js');
 const { chooseLaunch } = await import('./native-session-view-launch-effects.js');
+const { renderLaunchNodeButtons } = await import('./native-session-view-launch-choices.js');
 
 const FLEET = { slots: [] };
 const node = (executionNodeId: string) => ({
@@ -61,6 +65,7 @@ function hostOf(overrides: Partial<Record<keyof NativeSessionViewState, unknown>
     executionNodeId: 'local',
     cwd: '',
     customCwd: false,
+    unavailableNodes: [],
     syncLaunchUrl: () => {},
     ...overrides,
   };
@@ -77,6 +82,7 @@ const usedIn = (nodeId: string, path: string): LaunchMemory => ({
 beforeEach(() => {
   memory = EMPTY_LAUNCH_MEMORY;
   fleet = FLEET;
+  machines = [];
   synced = Promise.resolve();
   remembered.length = 0;
 });
@@ -165,4 +171,101 @@ test('a flow is remembered by its own slot, not the one picked meanwhile', () =>
   rememberFlowLaunch(host, 'mini-1');
   rememberFlowLaunch(host, 'gone-1');
   assert.deepEqual(remembered, [['mini', '/repo/mini']]);
+});
+
+/** The node buttons as text: `*` is the chosen one, `!` one that cannot be pressed. */
+function nodeButtons(host: NativeSessionViewState) {
+  const control = renderLaunchNodeButtons(host);
+  const pressed = litBindings(control, 'aria-pressed=');
+  const disabled = litBindings(control, '?disabled=');
+  const ids = litBindings(control, 'data-choice-value=');
+  const clicks = litBindings(control, '@click=');
+  return {
+    text: litText(control).replace(/\s+/g, ' '),
+    shown: ids.map(
+      (id, at) => `${id}${pressed[at] === 'true' ? '*' : ''}${disabled[at] ? '!' : ''}`,
+    ),
+    press(id: string) {
+      const click = clicks[ids.indexOf(id)];
+      assert.ok(typeof click === 'function', id);
+      Reflect.apply(click, undefined, []);
+    },
+  };
+}
+
+test('a node button switches in one press, to the folder last used there or its first choice', () => {
+  let synced = 0;
+  const host = hostOf({
+    catalog: catalogOf('local', 'mini', 'biggy'),
+    cwd: '/typed',
+    customCwd: true,
+    syncLaunchUrl: () => (synced += 1),
+  });
+  memory = {
+    lastNodeId: 'macwork',
+    recentFolders: [
+      { nodeId: 'macwork', path: '/repo/local' },
+      { nodeId: 'mini', path: '~/work' },
+    ],
+  };
+  const buttons = nodeButtons(host);
+  assert.deepEqual(buttons.shown, ['biggy', 'local*', 'mini']);
+  assert.match(buttons.text, /macwork/, "the gateway's own machine by name");
+
+  buttons.press('local');
+  assert.deepEqual(target(host), ['local', '/typed', true], 'the chosen node keeps its folder');
+  buttons.press('mini');
+  assert.deepEqual(target(host), ['mini', '/home/mini/work', true]);
+  assert.deepEqual(nodeButtons(host).shown, ['biggy', 'local', 'mini*']);
+  buttons.press('local');
+  assert.deepEqual(target(host), ['local', '/repo/local', false], 'a workspace used before');
+  buttons.press('biggy');
+  assert.deepEqual(target(host), ['biggy', '/repo/biggy', false], 'nothing used there yet');
+  assert.equal(synced, 4, 'each press is in the address');
+});
+
+test('node buttons: an unavailable node is disabled with its reason, one node needs none', () => {
+  const host = hostOf({
+    unavailableNodes: [{ executionNodeId: 'mini', message: 'Lost connection' }],
+  });
+  const buttons = nodeButtons(host);
+  assert.deepEqual(buttons.shown, ['local*', 'mini!']);
+  assert.match(buttons.text, /title=Lost connection/);
+  assert.match(buttons.text, /mini <small class="choice-hint">unavailable/);
+  assert.deepEqual(nodeButtons(hostOf({ busy: true })).shown, ['local*!', 'mini!']);
+  assert.deepEqual(nodeButtons(hostOf({ catalog: catalogOf('local') })).shown, []);
+});
+
+test('node buttons: a node that left with its folders stays as a disabled button', () => {
+  const unavailableNodes = [{ executionNodeId: 'mini', message: 'Not connected' }];
+  const catalog = catalogOf('local', 'biggy');
+  const host = hostOf({ catalog, unavailableNodes });
+  assert.deepEqual(nodeButtons(host).shown, ['biggy', 'local*', 'mini!']);
+  assert.match(nodeButtons(host).text, /title=Not connected/);
+  machines = ['local', 'biggy'];
+  assert.deepEqual(nodeButtons(host).shown, ['biggy', 'local*'], 'the machine filter hides it');
+  machines = ['mini'];
+  assert.deepEqual(nodeButtons(host).shown, ['mini!'], 'only the offline machine is asked for');
+  const kept = catalogOf('local', 'mini');
+  Object.assign(kept.executionNodes?.[1] ?? {}, { unavailableReason: 'Not connected' });
+  assert.deepEqual(
+    nodeButtons(hostOf({ catalog: kept })).shown,
+    ['mini!'],
+    'also while the catalog still has it',
+  );
+  machines = [];
+  const twoGone = [...unavailableNodes, { executionNodeId: 'biggy', message: 'Not connected' }];
+  assert.deepEqual(
+    nodeButtons(hostOf({ catalog: catalogOf(), unavailableNodes: twoGone })).shown,
+    ['biggy!', 'mini!'],
+    'each is listed once',
+  );
+});
+
+test('the machine listed by name is the chosen one while `local` is hidden behind it', () => {
+  const catalog = catalogOf('local', 'macwork', 'mini');
+  for (const row of catalog.executionNodes ?? []) row.homeDirectory = '/home/me';
+  for (const context of catalog.contexts.slice(0, 2))
+    Object.assign(context, { cwd: '/repo/one', slotId: 'one-1' });
+  assert.deepEqual(nodeButtons(hostOf({ catalog, cwd: '/repo/one' })).shown, ['macwork*', 'mini']);
 });

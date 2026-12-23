@@ -13,6 +13,7 @@ import { findAffinitySlot } from '../methods/dispatch.js';
 import { dispatchQueueAdd } from '../methods/dispatch/queue.js';
 import { evalTrialStart } from '../methods/eval.js';
 import { StartRefPolicyError } from '../projects/start-ref-policy.js';
+import { makeNativeOnly } from '../runners/native-only-runner.test-support.js';
 import {
   buildRunRecord,
   createRun,
@@ -3230,6 +3231,7 @@ test('native-only runners fail fast at enqueue time with actionable native-owner
     else process.env.FARMSLOT_NATIVE_OWNER_POSTURE = prevPosture;
   });
 
+  const runner = makeNativeOnly(t, 'codex');
   // addItem fails fast for native-only runner even when transport is omitted.
   assert.throws(
     () =>
@@ -3237,8 +3239,8 @@ test('native-only runners fail fast at enqueue time with actionable native-owner
         {
           flowType: 'dev',
           project: 'farmslot-farm',
-          ticketOrPr: 'CLAUDE-ACP-MISMATCH-1',
-          runner: 'claude-acp',
+          ticketOrPr: 'NATIVE-ONLY-MISMATCH-1',
+          runner,
           autoDispatch: false,
         },
         { kind: 'principal', principalId: 'arthur' },
@@ -3259,8 +3261,8 @@ test('native-only runners fail fast at enqueue time with actionable native-owner
         {
           flowType: 'dev',
           project: 'farmslot-farm',
-          ticketOrPr: 'CLAUDE-ACP-TMUX-1',
-          runner: 'claude-acp',
+          ticketOrPr: 'NATIVE-ONLY-TMUX-1',
+          runner,
           transport: 'tmux',
           autoDispatch: false,
         },
@@ -3281,8 +3283,8 @@ test('native-only runners fail fast at enqueue time with actionable native-owner
         dispatchQueueAdd({
           flowType: 'dev',
           project: 'farmslot-farm',
-          ticketOrPr: 'CLAUDE-ACP-RPC-MISMATCH',
-          runner: 'claude-acp',
+          ticketOrPr: 'NATIVE-ONLY-RPC-MISMATCH',
+          runner,
           mode: 'autonomous',
         }),
     ),
@@ -3300,8 +3302,8 @@ test('native-only runners fail fast at enqueue time with actionable native-owner
     {
       flowType: 'dev',
       project: 'farmslot-farm',
-      ticketOrPr: 'CLAUDE-ACP-OWNER-OK',
-      runner: 'claude-acp',
+      ticketOrPr: 'NATIVE-ONLY-OWNER-OK',
+      runner,
       autoDispatch: false,
     },
     { kind: 'principal', principalId: 'farm-automation' },

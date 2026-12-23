@@ -399,6 +399,23 @@ test('NativeWorkspacePicker renders node filter pills on multi-node and supports
   ]);
 });
 
+test('NativeWorkspacePicker opens on the node chosen in the form, on both tabs', async () => {
+  const { picker } = createPickerHarness(multiNodeCatalog());
+  Object.assign(picker, { executionNodeId: 'macwork' });
+  await picker.openModal();
+  assert.equal(picker.nodeFilter, 'macwork');
+  const html = litText(picker.render());
+  assert.match(html, /data-choice-label=mm-macwork/);
+  assert.doesNotMatch(html, /data-choice-label=farmslot-macpro/);
+  await picker.openModal('custom');
+  assert.equal(picker.customNodeId, 'macwork');
+
+  // An unavailable node has nothing to pick: every node is shown instead.
+  Object.assign(picker, { executionNodeId: 'mini' });
+  await picker.openModal();
+  assert.equal(picker.nodeFilter, 'all');
+});
+
 test('tilde paths expand against selected node home directory and reject unknown home or relative paths', () => {
   const catalog = multiNodeCatalog();
   const choices = nativeLaunchChoices(catalog, { projects: [], machines: [] });
