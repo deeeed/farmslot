@@ -63,6 +63,9 @@ test('eval titles drop the heading marker, Task label and inline backticks', () 
   assert.equal(evalTitleText('Task: Fix `a`'), 'Fix a');
   assert.equal(evalTitleText('Fix the Task: label'), 'Fix the Task: label');
   assert.equal(evalTitleText('# Task: Fix `<Button>` rendering ##'), 'Fix <Button> rendering');
+  const hashTitle = evalTitleText('# Task: Support filenames ending in `#`');
+  assert.equal(hashTitle, 'Support filenames ending in #');
+  assert.equal(evalTitleText(hashTitle), hashTitle, 'displaying a stored title keeps its text');
   for (const untitled of ['', '#\n\nDetails', '# \n\nDetails', '# Task:\n\nDetails'])
     assert.equal(evalTitleText(untitled), '');
   assert.equal(evalTitleText(`Task: ${'a'.repeat(120)}`), 'a'.repeat(120));

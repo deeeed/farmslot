@@ -100,9 +100,9 @@ export function taskTitleText(value: string, maxLength = 120): string {
  * label or inline backticks. Tags such as `<Button>` are the author's code, so they stay.
  */
 export function evalTitleText(value: string, maxLength = 120): string {
-  const text = (value.trim().split(/\r?\n/)[0] ?? '')
-    .replace(/^#{1,6}(?:\s+|$)/, '')
-    .replace(/\s+#+$/, '')
+  const firstLine = value.trim().split(/\r?\n/)[0] ?? '';
+  const heading = firstLine.match(/^#{1,6}(?:\s+(.*?))?(?:\s+#+)?\s*$/);
+  const text = (heading ? (heading[1] ?? '') : firstLine)
     .replaceAll('`', '')
     .replace(/\s+/g, ' ')
     .trim()

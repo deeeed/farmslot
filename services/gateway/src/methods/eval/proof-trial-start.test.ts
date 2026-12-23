@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import type { EvalExperimentManifest } from '@farmslot/protocol';
+import { type EvalExperimentManifest, runDisplayTitle } from '@farmslot/protocol';
 
 import { farmslotRoot } from '../../core/config.js';
 import { proofInputFixture } from '../../evals/first-output.test-support.js';
@@ -25,11 +25,11 @@ test('proof trial creation admits QA and retains the supplied implementation for
   const projectRoot = path.join(farmslotRoot(), 'projects', project);
   const root = await mkdtemp(path.join(os.tmpdir(), 'proof-trial-start-'));
   const previousDisableEngine = process.env.FARMSLOT_DISABLE_RUN_ENGINE_START;
-  let runId: string | undefined;
+  const runIds: string[] = [];
   t.after(async () => {
     if (previousDisableEngine === undefined) delete process.env.FARMSLOT_DISABLE_RUN_ENGINE_START;
     else process.env.FARMSLOT_DISABLE_RUN_ENGINE_START = previousDisableEngine;
-    if (runId && getRun(runId)) {
+    for (const runId of runIds.filter((id) => getRun(id))) {
       updateRun(runId, { status: 'cancelled' });
       await deleteRun(runId);
     }
@@ -150,7 +150,7 @@ test('proof trial creation admits QA and retains the supplied implementation for
     () => {},
     {
       afterCreateSync: (run) => {
-        runId = run.id;
+        runIds.push(run.id);
       },
     },
   );
@@ -169,4 +169,27 @@ test('proof trial creation admits QA and retains the supplied implementation for
   assert.deepEqual(result.run.qa, proof.qa);
   assert.equal(result.run.lane, 'comparison');
   assert.equal(result.run.completionPolicy, 'artifact-only');
+
+  updateRun(result.run.id, { status: 'cancelled' });
+  const untitledManifestPath = path.join(artifacts, 'untitled-manifest.json');
+  await writeEvalExperimentManifest(untitledManifestPath, {
+    ...manifest,
+    case: { ...manifest.case, problemStatement: '# Task:\n\nObserve the supplied behavior' },
+  });
+  const untitled = await evalTrialStart(
+    {
+      project,
+      experimentManifestPath: untitledManifestPath,
+      axes: {},
+      runner: 'codex',
+      model: 'gpt-6.1-sol',
+    },
+    () => {},
+    { afterCreateSync: (run) => runIds.push(run.id) },
+  );
+  assert.ok(untitled.run?.ticketData?.title, 'the worker title stays nonempty');
+  assert.match(
+    runDisplayTitle(untitled.run, 120, 'summary').title,
+    /^QA eval replay [0-9a-f]{8} for proof-start$/,
+  );
 });
