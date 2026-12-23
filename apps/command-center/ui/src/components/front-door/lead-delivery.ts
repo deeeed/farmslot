@@ -4,15 +4,17 @@ import {
   type LeadMode,
   Methods,
   type NativeCommandState,
-  type NativeSessionReadResult,
   type NativeSessionSendResult,
   type NativeSessionTargetParams,
 } from '@farmslot/protocol';
+import { nativeHistoryQuery } from '@farmslot/protocol/client-cache';
 
 import { gateway } from '../../gateway-client.js';
+import { getResourceCache, getResourceNativeOwnerId } from '../../resource-cache.js';
 import { openFullCopilot, setCopilotOverlayOpen } from '../app-shell/copilot-controller.js';
 import { copilotOverlayAvailable } from '../app-shell/quick-actions-renderers.js';
 import type { AppShellHost } from '../app-shell/types.js';
+import { readFresh } from '../shared/read-current.js';
 
 import { leadEnded, type LeadSessions } from './lead-mode-model.js';
 import { requireSameFarm, sameFarm } from './same-farm.js';
@@ -29,12 +31,14 @@ type Target = Pick<NativeSessionTargetParams, 'sessionId' | 'executionNodeId'>;
 
 /** Some runners confirm a message only after the send returned; the chat's receipts then say so. */
 async function confirmedState(target: Target, commandId: string): Promise<NativeCommandState> {
+  const cache = getResourceCache();
+  const owner = getResourceNativeOwnerId();
+  if (!cache || !owner) return 'unknown';
+  const query = nativeHistoryQuery(target, owner);
+  const current = sameFarm();
   for (const wait of CONFIRM_AFTER_MS) {
     await new Promise((resolve) => setTimeout(resolve, wait));
-    const { commands } = await gateway.request<NativeSessionReadResult>(
-      Methods.NATIVE_SESSION_READ,
-      { ...target, limit: 1 },
-    );
+    const { commands } = await readFresh(cache, query, current, { rechecked: true });
     const state = commands.find((command) => command.commandId === commandId)?.state;
     if (state && state !== 'unknown') return state;
   }
