@@ -1,5 +1,6 @@
 // Two chats in one checkout, and the past units of one of them, for prove-observable-work-sessions.
 import assert from 'node:assert/strict';
+import { rmSync } from 'node:fs';
 import path from 'node:path';
 
 import { env, log, open, resize } from './sessions-proof-stack.mjs';
@@ -16,20 +17,18 @@ export async function proveHistory({ call, page, drive, farmslotIn, lane, repo }
     name: 'Sibling chat',
   });
   const farmslot = farmslotIn(session);
-  const finish = async (title, note) => {
-    const { snapshot } = await farmslot(
-      'work',
-      'init',
-      '--title',
-      title,
-      '--step',
-      `${title} step`,
-    );
-    const args = ['--if-seq', '1', '--step', '1', '--status', 'done', '--note', note];
-    await farmslot('work', 'step', snapshot.id, ...args);
-    await farmslot('work', 'put', snapshot.id, '--if-seq', '2', '--state', 'done');
+  const finish = async (title, note, proof = false) => {
+    let { snapshot } = await farmslot('work', 'init', '--title', title, '--step', `${title} step`);
+    const write = async (verb, args, ...command) => {
+      const target = [snapshot.id, '--if-seq', String(snapshot.seq)];
+      ({ snapshot } = await farmslot('work', verb, ...target, ...args, ...command));
+    };
+    await write('step', ['--step', '1', '--status', 'done', '--note', note]);
+    if (proof) await write('prove', [], '--', process.execPath, '-e', '0');
+    await write('put', ['--state', 'done']);
+    return snapshot.id;
   };
-  await finish('First task', 'Noted first');
+  const first = await finish('First task', 'Noted first', true);
   await finish('Second task', 'Noted second');
   await open({ page }, chat(session));
   await drive.reach(
@@ -55,6 +54,17 @@ export async function proveHistory({ call, page, drive, farmslotIn, lane, repo }
   await drive.click(`ids('work-step')[0].querySelector('button')`);
   await drive.reach((s) => s.inspector.open[0]?.includes('Noted first'), 'its own steps');
   await drive.shot('history-past-unit');
+  // Its evidence goes away while the chat's row stays the same: picking it again must notice.
+  await drive.reach((s) => s.inspector.proof.startsWith('Verified'), 'the past proof holds');
+  rmSync(path.join(sessionRoot(session), first, 'evidence'), { recursive: true });
+  await drive.click("ids('work-history-unit')[0]");
+  await drive.reach((s) => s.inspector.title === 'Second task', 'back to the current unit');
+  await drive.click("ids('work-history-unit')[1]");
+  await drive.reach(
+    ({ inspector: { title, proof } }) =>
+      title === 'First task' && proof && !proof.startsWith('Verified'),
+    'the past proof without its evidence',
+  );
   await resize(page, 375, 812, true);
   await drive.shot('history-phone');
   await resize(page, 1280, 860, false);

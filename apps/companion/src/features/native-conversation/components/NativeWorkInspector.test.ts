@@ -57,10 +57,16 @@ mock.module('../../../components/view-state', {
   namedExports: { useViewChoice: () => React.useState<string>('closed') },
 });
 const reads = new Map<string, { data?: unknown; error?: Error }>();
+const answered = new Map<string, { data?: unknown; error?: Error }>();
 mock.module('../../../hooks/useResourceQuery', {
   namedExports: {
-    useResourceQuery: (query?: { method: string; params: { unitId?: string } }) =>
-      (query && (reads.get(query.params.unitId ?? '') ?? reads.get(query.method))) ?? {},
+    // As the shared cache: a past unit's answer is kept for that very query.
+    useResourceQuery: (query?: { id: string; method: string; params: { unitId?: string } }) => {
+      if (!query) return {};
+      const past = reads.get(query.params.unitId ?? '');
+      if (past && !answered.has(query.id)) answered.set(query.id, past);
+      return answered.get(query.id) ?? reads.get(query.method) ?? {};
+    },
   },
 });
 mock.module('../../../lib/use-workspace-render-access', {
@@ -278,6 +284,20 @@ test('a finished unit collapses once a newer turn runs, and past units open with
   assert.doesNotMatch(text(), /Agreed on it/);
   await act(async () => press(`companion-work-unit-${done.id}`));
   assert.doesNotMatch(text(), /Long ago/);
+
+  // Its evidence went away meanwhile: the held Verified is not what a new pick shows.
+  const pickPast = async (freshness: 'verified' | 'unverified') => {
+    const summary = { ...past, freshness, verifiedPass: freshness === 'verified' };
+    reads.set(past.id, { data: { work: { ...detail, summary }, history } });
+    await act(async () => press(`companion-work-unit-${done.id}`));
+    t.mock.timers.tick(1_000);
+    await act(async () => press(`companion-work-unit-${past.id}`));
+  };
+  t.mock.timers.enable({ apis: ['Date'], now: work.updatedAt });
+  await pickPast('verified');
+  assert.match(text(), /Verified/);
+  await pickPast('unverified');
+  assert.doesNotMatch(text(), /Verified/);
 });
 
 test('an open question is pinned, and an older node still shows the steps', async (t) => {

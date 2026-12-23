@@ -25,6 +25,7 @@ import {
   workAskOutcome,
   type WorkFact,
   workGitView,
+  type WorkPick,
   workProofView,
   workReadParams,
   workStepCards,
@@ -47,7 +48,7 @@ export interface WorkInspectorTabProps {
   session: NativeSessionInfo;
   work: NativeSessionObservableWork;
   /** Set when `work` is a past unit, which only a read that names it returns. */
-  unitId?: string;
+  pick?: WorkPick;
   detail?: NativeSessionWorkDetail;
   links?: WorkbenchEntityDetail;
   analytics?: NativeSessionAnalytics | null;
@@ -163,10 +164,10 @@ export function StepsTab({ work, detail, now }: WorkInspectorTabProps) {
 function ArtifactPreview({
   session,
   work,
-  unitId,
+  pick,
   sha256,
 }: WorkInspectorTabProps & { sha256: string }) {
-  const { sessionId, executionNodeId, revision } = workReadParams(session, work);
+  const { sessionId, executionNodeId, revision, unitId } = workReadParams(session, work, { pick });
   const query = useMemo(
     () =>
       resourceQuery<NativeSessionWorkReadResult>(Methods.NATIVE_SESSION_WORK_READ, {

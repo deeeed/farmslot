@@ -73,21 +73,32 @@ test('the switcher lists the current unit first, and nothing for a single one', 
 
 test('a picked unit is shown from its own read, then the list, else the current one', () => {
   const current = unit('a', { state: 'running' });
-  const past = unit('b');
+  const past = unit('b', { verifiedPass: true, freshness: 'verified' });
   const read = { ...past, freshness: 'stale' as const };
   const answer = { work: { summary: read, steps: [], asks: [] }, history: [current, past] };
   assert.equal(pickedWork(current, undefined, holdWork(answer)), current);
   assert.equal(pickedWork(current, past.id, holdWork(answer)), read);
-  assert.equal(pickedWork(current, past.id, holdWork({ ...answer, work: null })), past);
+  const listed = pickedWork(current, past.id, holdWork({ ...answer, work: null }));
+  assert.deepEqual(
+    [listed.id, listed.verifiedPass, listed.freshness],
+    [past.id, false, undefined],
+    'the list does not vouch for its proof',
+  );
   assert.equal(pickedWork(current, past.id, holdWork({ work: null })), current);
 });
 
 test('a read names its unit, and a new count is a new read', () => {
   const session = { id: 's', executionNodeId: 'n', state: 'idle' as const, turnCount: 1 };
-  const query = (work: NativeSessionObservableWork, unitId?: string) =>
-    resourceQuery(Methods.NATIVE_SESSION_WORK_READ, workReadParams(session, work, { unitId })).id;
+  const query = (work: NativeSessionObservableWork, id?: string, at = 1) =>
+    resourceQuery(
+      Methods.NATIVE_SESSION_WORK_READ,
+      workReadParams(session, work, { pick: id ? { id, at } : undefined }),
+    ).id;
   assert.notEqual(query(unit('a')), query(unit('a'), 'b'.repeat(32)));
   assert.notEqual(query(unit('a')), query(unit('a', { unitCount: 2 })));
+  const past = 'b'.repeat(32);
+  assert.equal(query(unit('a'), past), query(unit('a'), past), 'one pick is read once');
+  assert.notEqual(query(unit('a'), past), query(unit('a'), past, 2), 'and each pick anew');
   assert.throws(() => query(unit('a'), '../b'), /named by its id/);
 });
 

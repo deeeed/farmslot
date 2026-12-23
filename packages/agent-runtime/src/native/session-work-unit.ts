@@ -185,6 +185,8 @@ export class WorktreeUnits {
   private readonly seen = new Set<string>();
   /** When each unit in the root that ended as `done` did. */
   private readonly done = new Map<string, number>();
+  /** The times in `done`, oldest first; rebuilt on the next count after one changed. */
+  private doneTimes?: number[];
   /** Listed but not read yet, oldest first. */
   private unread: string[] = [];
   private readonly proofs = new Map<string, ProofCheck>();
@@ -243,7 +245,7 @@ export class WorktreeUnits {
       if (listed.has(id)) continue;
       this.seen.delete(id);
       this.known.delete(id);
-      this.done.delete(id);
+      if (this.done.delete(id)) this.doneTimes = undefined;
     }
     const fresh = [...listed].filter((id) => !this.seen.has(id));
     for (const id of fresh) this.seen.add(id);
@@ -290,7 +292,10 @@ export class WorktreeUnits {
       this.watermarks.set(id, observed.watermark);
       if (!['new', 'advanced', 'duplicate'].includes(observed.kind)) return undefined;
       const { snapshot } = observed;
-      if (snapshot?.state === 'done') this.done.set(id, snapshot.at);
+      if (snapshot?.state === 'done' && this.done.get(id) !== snapshot.at) {
+        this.done.set(id, snapshot.at);
+        this.doneTimes = undefined;
+      }
       return snapshot;
     } catch (error) {
       // A corrupt or unreadable unit is not shown. The session and its other units are unaffected.
@@ -411,14 +416,26 @@ export class WorktreeUnits {
     return newest.flatMap((unit) => summarize(unit, this.checked(unit.id, unit.proof)) ?? []);
   }
 
+  /** How many units ended as `done` since then. Only a shared root holds older ones. */
+  private doneSince(since: number): number {
+    if (!since) return this.done.size;
+    const times = (this.doneTimes ??= [...this.done.values()].sort((a, b) => a - b));
+    let low = 0;
+    let high = times.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (times[middle]! < since) low = middle + 1;
+      else high = middle;
+    }
+    return times.length - low;
+  }
+
   private show(
     snapshot: WorkSnapshot,
     check: ProofCheck | undefined,
     since: number,
   ): ShownUnit | undefined {
-    let unitCount = this.done.size;
-    // Only a shared root holds what others finished before this session.
-    if (since) for (const at of this.done.values()) if (at < since) unitCount--;
+    const unitCount = this.doneSince(since);
     const revision = check?.revision ?? this.target?.revision;
     const summary = summarize(snapshot, check, { unitCount, revision });
     return summary && { snapshot, summary, ...(check ? { report: check.report } : {}) };

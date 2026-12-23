@@ -78,6 +78,20 @@ export function workHistoryItems(
   });
 }
 
+/** A past unit picked in the switcher. The current one is never named, so it can move on. */
+export interface WorkPick {
+  id: string;
+  /** When it was picked. Part of its reads: nothing follows a past unit's evidence in between. */
+  at: number;
+}
+
+/** Undefined for the current unit. Picking again, even the same unit, is a new read. */
+export const pickWork = (
+  work: NativeSessionObservableWork,
+  id: string,
+  at = Date.now(),
+): WorkPick | undefined => (id === work.id ? undefined : { id, at });
+
 /** What an inspector holds of its last answers, so a read under way never blanks it. */
 export interface HeldWork {
   detail?: NativeSessionWorkDetail | null;
@@ -92,7 +106,8 @@ export const holdWork = ({ work, history }: NativeSessionWorkReadResult): HeldWo
 
 /**
  * The unit to show: the past one that was picked, as its own read or else the list has it, or the
- * current one. A pick the node no longer has falls back to the current unit.
+ * current one. A pick the node no longer has falls back to the current unit. Only its own read judges
+ * its proof: the list can be older than the evidence.
  */
 export function pickedWork(
   work: NativeSessionObservableWork,
@@ -101,5 +116,8 @@ export function pickedWork(
 ): NativeSessionObservableWork {
   if (!pickedId || pickedId === work.id) return work;
   if (detail?.summary.id === pickedId) return detail.summary;
-  return history.find(({ id }) => id === pickedId) ?? work;
+  const listed = history.find(({ id }) => id === pickedId);
+  if (!listed) return work;
+  const { freshness: _older, ...unjudged } = listed;
+  return { ...unjudged, verifiedPass: false };
 }

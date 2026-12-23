@@ -93,8 +93,15 @@ test('the newest open unit wins over a newer finished one, and older leftovers a
   const finished = make('Newer finished', 'done');
   assert.equal((await read())?.id, open.id);
   // A session that started after the open unit last moved never claims it.
-  assert.equal((await read({ startedAt: new Date(2_500).toISOString() }))?.id, finished.id);
+  const later = await read({ startedAt: new Date(2_500).toISOString() });
+  assert.deepEqual([later?.id, later?.unitCount], [finished.id, 1], 'counts only its own');
+  assert.equal((await read())?.unitCount, 2);
   assert.equal(await read({ startedAt: new Date(3_500).toISOString() }), undefined);
+  // The count follows a unit that ends after it was first taken.
+  at = 4_000;
+  putWorkUnit(open.id, open.seq, { state: 'done' }, options);
+  await settled();
+  assert.equal((await read({ startedAt: new Date(2_500).toISOString() }))?.unitCount, 2);
 });
 
 test('an open question shows until it is answered', async (t) => {

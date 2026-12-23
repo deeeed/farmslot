@@ -20,12 +20,14 @@ import {
   holdWork,
   type NativeSessionAnalytics,
   pickedWork,
+  pickWork,
   WORK_STEP_TONES,
   workAskOutcome,
   workDetailProblem,
   workHistoryItems,
   type WorkInspectorHeader,
   workInspectorHeader,
+  type WorkPick,
   workReadParams,
   workTabs,
 } from '@farmslot/protocol/native-session-models';
@@ -59,8 +61,7 @@ export class NativeWorkInspector extends LitElement {
 
   /** Kept while the next revision loads, so an update never blanks the drawer. */
   @state() private held?: HeldWork & { session: string };
-  /** A past unit picked in the switcher. The current one is never named, so it can move on. */
-  @state() private picked?: string;
+  @state() private picked?: WorkPick;
   @state() private openSteps: ReadonlySet<string> = new Set();
   @state() private openArtifact?: string;
 
@@ -96,7 +97,7 @@ export class NativeWorkInspector extends LitElement {
   }
 
   private pick(id: string): void {
-    this.picked = id === this.work?.id ? undefined : id;
+    this.picked = this.work && pickWork(this.work, id);
     void this.updateComplete.then(() =>
       this.renderRoot.querySelector<HTMLElement>('.history [aria-pressed="true"]')?.focus(),
     );
@@ -107,21 +108,21 @@ export class NativeWorkInspector extends LitElement {
     if (!session || !work) return;
     const was = changed.get('session');
     if (was && was.id !== session.id) this.picked = undefined;
-    const shown = pickedWork(work, this.picked, this.answers());
+    const shown = pickedWork(work, this.picked?.id, this.answers());
     if (shown.id !== this.shownId) {
       this.shownId = shown.id;
       this.openSteps = new Set();
       this.openArtifact = undefined;
     }
-    const unitId = shown.id === work.id ? undefined : shown.id;
+    const pick = shown.id === work.id ? undefined : this.picked;
     this.detailQuery.setQuery(
-      resourceQuery(Methods.NATIVE_SESSION_WORK_READ, workReadParams(session, work, { unitId })),
+      resourceQuery(Methods.NATIVE_SESSION_WORK_READ, workReadParams(session, work, { pick })),
     );
     this.artifactQuery.setQuery(
       this.openArtifact
         ? resourceQuery(
             Methods.NATIVE_SESSION_WORK_READ,
-            workReadParams(session, work, { unitId, artifact: this.openArtifact }),
+            workReadParams(session, work, { pick, artifact: this.openArtifact }),
           )
         : undefined,
     );
@@ -230,7 +231,7 @@ export class NativeWorkInspector extends LitElement {
     const { session, work: current } = this;
     if (!session || !current) return nothing;
     const answers = this.answers();
-    const work = pickedWork(current, this.picked, answers);
+    const work = pickedWork(current, this.picked?.id, answers);
     const detail = heldWorkDetail(work, answers.detail);
     const links = this.linksQuery.state.data?.detail;
     const data: WorkInspectorData = {

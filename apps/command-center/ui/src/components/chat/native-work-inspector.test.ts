@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { nothing } from 'lit';
+import { nothing, type PropertyValues, type ReactiveController } from 'lit';
 
 import {
   emptyNativeSessionWorkLinks,
+  Methods,
   type NativeSessionInfo,
   type NativeSessionObservableWork,
   type NativeSessionWorkDetail,
@@ -14,6 +15,7 @@ import { workHistoryItems } from '@farmslot/protocol/native-session-models';
 
 import '../../testing/page-globals.js';
 
+import { installFakeGateway } from '../../testing/fake-gateway.js';
 import { litBindings, litButtonClick, litText } from '../../testing/lit-text.js';
 import { ObservableWorkStrip } from '../shared/observable-work-strip.js';
 
@@ -253,6 +255,89 @@ test('past units are picked with buttons, the current one first', () => {
     renderWorkHistory(workHistoryItems(work, [work]), () => {}),
     nothing,
   );
+});
+
+test('a past unit picked again is read again, not taken from the shared cache', async (t) => {
+  const past = { ...work, id: 'd'.repeat(32), title: 'Before', state: 'done' as const };
+  const fake = installFakeGateway(t);
+  let intact = true;
+  let silent = false;
+  fake.responseForRequest = ({ method, params }) => {
+    if (method !== Methods.NATIVE_SESSION_WORK_READ) return { payload: {} };
+    if (silent) return undefined;
+    const summary = {
+      ...past,
+      verifiedPass: intact,
+      freshness: intact ? ('verified' as const) : ('unverified' as const),
+    };
+    const picked = JSON.stringify(params).includes(past.id);
+    return {
+      payload: { work: picked ? { ...detail, summary } : detail, history: [work, past] },
+    };
+  };
+  const { gateway } = await import('../../gateway-client.js');
+  const { initState } = await import('../../state.js');
+  const { disposeResourceCache } = await import('../../resource-cache.js');
+  fake.beforeRestore = async () => {
+    gateway.disconnect();
+    await disposeResourceCache();
+  };
+  const flush = async () => {
+    for (let i = 0; i < 20; i++) await new Promise<void>((resolve) => setImmediate(resolve));
+  };
+  initState();
+  await gateway.setAuthCredentials({ token: 'test-secret' });
+  gateway.connect();
+  await flush();
+
+  // The element without a document: its controllers connect, and an update runs when asked.
+  const controllers: ReactiveController[] = [];
+  class Probe extends NativeWorkInspector {
+    override addController(controller: ReactiveController): void {
+      controllers.push(controller);
+    }
+    async shown(changed: PropertyValues<this>): Promise<string> {
+      this.willUpdate(changed);
+      await flush();
+      return flat(this.render());
+    }
+  }
+  const inspector = new Probe();
+  inspector.session = session;
+  inspector.work = work;
+  for (const controller of controllers) controller.hostConnected?.();
+  t.after(() => controllers.forEach((controller) => controller.hostDisconnected?.()));
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  /** The arrow key of the switcher, which has these two units. */
+  const other = () => {
+    t.mock.timers.tick(1_000);
+    const press = litBindings(inspector.render(), '@keydown=')[1];
+    assert.ok(typeof press === 'function');
+    press({ key: 'ArrowDown', preventDefault() {} });
+    return inspector.shown(new Map());
+  };
+  const reads = () =>
+    fake.sockets.at(-1)!.sent.filter(({ method }) => method === Methods.NATIVE_SESSION_WORK_READ);
+
+  assert.match(await inspector.shown(new Map()), /Ship it.*Current.*Before/);
+  assert.match(await other(), /work-inspector-proof[^>]*>Verified/);
+  assert.equal(reads().length, 2);
+  await inspector.shown(new Map());
+  assert.equal(reads().length, 2, 'an update without a pick reads nothing');
+  await other();
+  // Its evidence goes away. Nothing held says Verified while the node is asked, or after.
+  intact = false;
+  silent = true;
+  const asking = await other();
+  assert.match(asking, /<h2>Before/);
+  assert.doesNotMatch(asking, /work-inspector-proof[^>]*>Verified/);
+  silent = false;
+  await other();
+  const before = reads().length;
+  const again = await other();
+  assert.match(again, /<h2>Before/);
+  assert.doesNotMatch(again, /work-inspector-proof[^>]*>Verified/);
+  assert.equal(reads().length, before + 1);
 });
 
 test('a row flags a stale proof and a large log, each only when it is so', () => {

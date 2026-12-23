@@ -15,12 +15,14 @@ import {
   heldWorkDetail,
   holdWork,
   pickedWork,
+  pickWork,
   WORK_STEP_TONES,
   workAskOutcome,
   workDetailProblem,
   type WorkHistoryItem,
   workHistoryItems,
   workInspectorHeader,
+  type WorkPick,
   workReadParams,
   workTabs,
 } from '@farmslot/protocol/native-session-models';
@@ -63,16 +65,16 @@ interface SheetProps extends NativeWorkInspectorButtonProps {
 function useWorkDetail(
   { session, work }: NativeWorkInspectorButtonProps,
   tab: WorkPanelTab,
-  picked: string | undefined,
+  picked: WorkPick | undefined,
 ) {
-  const { revision } = workReadParams(session, work);
   const { id: sessionId, executionNodeId } = session;
   // Kept while the next revision loads, so an update never blanks the sheet.
   const [held, setHeld] = useState<{ answer?: NativeSessionWorkReadResult; value: HeldWork }>({
     value: {},
   });
-  const shown = pickedWork(work, picked, held.value);
-  const unitId = shown.id === work.id ? undefined : shown.id;
+  const shown = pickedWork(work, picked?.id, held.value);
+  const pick = shown.id === work.id ? undefined : picked;
+  const { revision, unitId } = workReadParams(session, work, { pick });
   const query = useMemo(
     () =>
       resourceQuery<NativeSessionWorkReadResult>(Methods.NATIVE_SESSION_WORK_READ, {
@@ -100,7 +102,7 @@ function useWorkDetail(
   const links = useResourceQuery(linksQuery).data?.detail;
   return {
     shown,
-    unitId,
+    pick,
     detail: heldWorkDetail(shown, held.value.detail),
     history: workHistoryItems(work, held.value.history, shown.id),
     links,
@@ -149,23 +151,15 @@ function HistoryPicker({
 
 function WorkInspectorBody(props: SheetProps & { onRollOverAfterClose?: () => void }) {
   const { session, analytics, activeToolName, tab, onTab, onClose } = props;
-  // A past unit picked in the switcher. The current one is never named, so it can move on.
-  const [picked, setPicked] = useState<string>();
-  const {
-    shown: work,
-    unitId,
-    detail,
-    history,
-    links,
-    problem,
-  } = useWorkDetail(props, tab, picked);
+  const [picked, setPicked] = useState<WorkPick>();
+  const { shown: work, pick, detail, history, links, problem } = useWorkDetail(props, tab, picked);
   const header = workInspectorHeader(work, detail, session.executionNodeId);
   const { proof, openAsk, segments } = header;
   const prs = links?.prs.length ?? session.workLinks?.prs.length ?? 0;
   const tabProps: WorkInspectorTabProps = {
     session,
     work,
-    unitId,
+    pick,
     detail,
     links,
     analytics,
@@ -177,7 +171,7 @@ function WorkInspectorBody(props: SheetProps & { onRollOverAfterClose?: () => vo
   return (
     <>
       {/* The sheet's title names the current unit. */}
-      {unitId ? <Text style={shared.strong}>{work.title}</Text> : null}
+      {pick ? <Text style={shared.strong}>{work.title}</Text> : null}
       <View style={shared.row}>
         <Pill testID="companion-work-state" tone={header.stateTone} label={header.stateLabel} />
         {proof ? (
@@ -212,10 +206,7 @@ function WorkInspectorBody(props: SheetProps & { onRollOverAfterClose?: () => vo
           </Text>
         </ScrollView>
       ) : null}
-      <HistoryPicker
-        items={history}
-        onPick={(id) => setPicked(id === props.work.id ? undefined : id)}
-      />
+      <HistoryPicker items={history} onPick={(id) => setPicked(pickWork(props.work, id))} />
       <SegmentedControl
         size="sm"
         options={workTabs(work, detail, prs).map(({ id, label, count }) => ({
