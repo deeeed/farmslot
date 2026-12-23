@@ -106,7 +106,9 @@ async function handoff(
   const dispatched: Array<string | undefined> = [];
   let created: () => void = () => {};
   const firstDispatch = new Promise<void>((resolve) => (created = resolve));
-  const creating: { hold?: Promise<void>; planning?: () => Promise<void> } = {};
+  const creating: { hold?: Promise<void>; planning?: () => Promise<void>; attempts: number } = {
+    attempts: 0,
+  };
   const shown: Array<string | undefined> = [];
   queue.initDispatchQueue(
     (_event, payload) => {
@@ -114,6 +116,7 @@ async function handoff(
       shown.push(items.find(({ ticketOrPr }) => ticketOrPr === 'PROJ-2')?.waitingReason);
     },
     async (item, claim) => {
+      creating.attempts++;
       await creating.planning?.();
       // What the gateway calls in the same tick as the durable create.
       queue.assertQueueClaimHeld(claim);
@@ -239,7 +242,7 @@ test('a slot refused while selection was awaiting is not dispatched from the old
     current_run_id: 'RUN',
   });
   await queue.tryDispatchNext();
-  assert.deepEqual(h.dispatched, []);
+  assert.equal(h.creating.attempts, 0, 'refused at selection, before any planning');
   assert.equal(h.waitingReason(), `Slot ${SLOT} is still occupied: ${REFUSED}`);
 });
 
