@@ -26,20 +26,21 @@ interface LinkedTerminal {
   options: { altClickMovesCursor?: boolean };
 }
 
-/** A line longer than this many rows is read in part: no path is that long. */
+/** A line longer than this many rows is read in part, and a path cut there is no link. */
 const MAX_WRAPPED_ROWS = 20;
 
 /** The text of the line a row belongs to, with the cell of each character: a long line wraps. */
 function lineText(
   terminal: LinkedTerminal,
   row: number,
-): { text: string; cells: { x: number; y: number }[] } {
+): { text: string; cells: { x: number; y: number }[]; cutBefore: boolean; cutAfter: boolean } {
   const buffer = terminal.buffer.active;
   let first = row;
   while (first > row - MAX_WRAPPED_ROWS && buffer.getLine(first)?.isWrapped) first--;
   let text = '';
   const cells: { x: number; y: number }[] = [];
-  for (let at = first; at < row + MAX_WRAPPED_ROWS; at++) {
+  const last = row + MAX_WRAPPED_ROWS;
+  for (let at = first; at < last; at++) {
     const line = buffer.getLine(at);
     if (!line || (at > first && !line.isWrapped)) break;
     for (let column = 0; column < line.length; column++) {
@@ -51,7 +52,12 @@ function lineText(
       text += chars;
     }
   }
-  return { text, cells };
+  return {
+    text,
+    cells,
+    cutBefore: buffer.getLine(first)?.isWrapped ?? false,
+    cutAfter: buffer.getLine(last)?.isWrapped ?? false,
+  };
 }
 
 /**
@@ -82,10 +88,14 @@ export function terminalFileLinks(
   return {
     provideLinks(row, callback) {
       if (!enabled()) return callback(undefined);
-      const { text, cells } = lineText(terminal, row - 1);
+      const { text, cells, cutBefore, cutAfter } = lineText(terminal, row - 1);
       const links = terminalFilePaths(text).flatMap((found): ILink[] => {
         const start = cells[found.index];
-        const end = cells[found.index + found.text.length - 1];
+        const after = found.index + found.text.length;
+        const end = cells[after - 1];
+        // Its word goes on in the part that was not read.
+        if (cutBefore && !/\s/.test(text.slice(0, found.index))) return [];
+        if (cutAfter && !/\s/.test(text.slice(after))) return [];
         if (!start || !end || row < start.y || row > end.y) return [];
         return [
           {

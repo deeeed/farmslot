@@ -11,6 +11,7 @@ import {
 } from '../../resource-cache.js';
 
 import type { SlotView } from './slot-view.js';
+import { settleSlotViewDraft } from './slot-view-draft-refusals.js';
 import {
   slotConditionalWrites,
   slotViewAutosaveAllowed,
@@ -277,7 +278,10 @@ export async function editSlotViewFile(
           );
     // A retired scope (sign-out, another principal) takes no more edits, nor shows them.
     if (!writer.live()) return;
-    if (!draft) await store.delete(key);
+    if (!draft) {
+      await store.delete(key);
+      settleSlotViewDraft(view, identity);
+    }
     if (!shows(view, identity, path)) return;
     if (!draft) {
       view._fileDrafts = new Map([...view._fileDrafts].filter(([file]) => file !== path));
@@ -414,7 +418,7 @@ async function completeSlotViewSave(
   // A later read with other bytes is a worker's write over this save.
   if (result.hash) view._userSaves.set(identity, { hash: result.hash, content });
   armSlotViewAutosave(view, path);
-  settleConflict(view, identity);
+  settleSlotViewDraft(view, identity);
   view._saveFeedback = 'saved';
   setTimeout(() => {
     if (view._saveFeedback === 'saved') view._saveFeedback = '';
@@ -466,10 +470,6 @@ async function refuseSlotViewSave(
   void refreshSlotViewDrafts(view);
 }
 
-function settleConflict(view: SlotView, identity: string): void {
-  view._saveConflicts = new Map([...view._saveConflicts].filter(([draft]) => draft !== identity));
-}
-
 /** Conflicts: the user keeps their version, saved over the file as it now is. */
 export async function keepMineSlotViewConflict(view: SlotView, path: string): Promise<void> {
   const conflict = view._saveConflicts.get(armingKey(view, path) ?? '');
@@ -506,7 +506,7 @@ export async function keepTheirsSlotViewConflict(view: SlotView, path: string): 
       conflict.theirsHash ?? undefined,
     );
   }
-  settleConflict(view, identity);
+  settleSlotViewDraft(view, identity);
   view._editorRevision++;
   void refreshSlotViewDrafts(view);
 }
@@ -553,6 +553,7 @@ export async function copySlotViewDraft(draft: Draft): Promise<void> {
 
 export async function discardSlotViewDraft(view: SlotView, draft: DraftKey): Promise<void> {
   await view._draftStore?.delete(draft);
+  settleSlotViewDraft(view, draftIdentity(draft));
   const shown = view._fileDrafts.get(draft.path);
   if (shown && draftIdentity(shown) === draftIdentity(draft)) {
     view._fileDrafts = new Map([...view._fileDrafts].filter(([file]) => file !== draft.path));

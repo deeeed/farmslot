@@ -308,8 +308,13 @@ async function addresses() {
   await drive.click(closeButton('device', 'ios-sim'));
   await drive.reach((s) => s.tabs === 'changes', 'closes one tab');
   await drive.click(testid('workbench-position-side'));
-  await drive.click(closeButton('changes'));
+  await drive.read(`${tabButton('changes')}.focus()`);
+  await ctx.keys.press('Delete');
   await drive.reach((s) => s.position === 'closed' && !s.tabs, 'the last tab closes it');
+  await until(
+    () => drive.read(`return document.activeElement===${testid('slot-workbench-toggle')}`),
+    'the focus on what opens it again',
+  );
   log('addresses');
 }
 

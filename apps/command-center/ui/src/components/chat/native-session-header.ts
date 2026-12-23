@@ -318,6 +318,7 @@ function renderHeaderUtilityButtons(
           aria-pressed=${ctx.workspace}
           data-testid="native-workspace-toggle"
           title=${`${ctx.compact ? 'Toggle Files / Changes' : 'Toggle split Files / Changes drawer'} (${workspaceKeys})`}
+          data-workbench-opener
           @click=${ctx.toggleWorkspace}
         >
           ${filesLabel}${ctx.requestCount ? ` · ${ctx.requestCount} waiting` : ''}

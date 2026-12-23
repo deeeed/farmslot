@@ -243,3 +243,35 @@ test('an item a closed Workspace remembers opens there, not in a second tab', ()
   assert.equal(openDropAlone(drops, 'board', true), false, 'Workspace shows it');
   assert.equal(openDropAlone(drops, 'notes', true), true);
 });
+
+test('an item with a tab of its own is not restored in Workspace too', () => {
+  const beside = (query: string, close: (host: SessionHost) => void) => {
+    const host = Object.assign(visit('s1', query), {
+      fileLines: new Map<string, number>(),
+      renderRoot: { querySelector: () => null },
+    });
+    close(host);
+    return host;
+  };
+  const closeTab = (host: SessionHost) => host.workbench.close({ kind: 'workspace', ref: '' });
+  const closeOffline = (host: SessionHost) => {
+    setWorkspaceOpen(host, false);
+    operator = undefined;
+    update(host);
+  };
+  for (const close of [closeTab, closeOffline]) {
+    const files = beside('&nativeFile=a.ts', close);
+    openInSessionWorkspace(files, 'a.ts', 3, true);
+    setWorkspaceOpen(files, true);
+    const alone = files.workbench.has({ kind: 'file', ref: 'a.ts' });
+    assert.equal([alone, params().get('nativeFile') === 'a.ts'].filter(Boolean).length, 1);
+
+    operator = ME;
+    const drops = beside('&nativeDrop=board', close);
+    if (!openDropAlone(drops, 'board', true)) setWorkspaceOpen(drops, true);
+    setWorkspaceOpen(drops, true);
+    const own = drops.workbench.has({ kind: 'drop', ref: 'board' });
+    assert.equal([own, params().get('nativeDrop') === 'board'].filter(Boolean).length, 1);
+    operator = ME;
+  }
+});

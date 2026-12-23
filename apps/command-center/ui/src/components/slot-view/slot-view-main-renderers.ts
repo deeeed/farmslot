@@ -95,6 +95,7 @@ function renderToolbar(view: SlotView) {
       type="button"
       class="sv-tool sv-workbench-toggle"
       data-testid="slot-workbench-toggle"
+      data-workbench-opener
       aria-pressed=${workbench.isOpen}
       title=${workbench.isOpen ? 'Close the workbench; its tabs stay' : 'Open the workbench'}
       @click=${() => workbench.toggle()}

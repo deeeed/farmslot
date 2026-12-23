@@ -17,3 +17,24 @@ export function tabKeyAction(
   }[key];
   return focus && { focus };
 }
+
+/**
+ * The key press went to a tab that is not the active one any more, or is gone, with its pane or with
+ * the whole workbench: then what opens it again takes the focus.
+ */
+export function focusActiveTab(list: EventTarget | null, updated: Promise<boolean>): void {
+  if (!(list instanceof HTMLElement)) return;
+  const root = list.getRootNode();
+  const dock = list.closest('.wb-dock');
+  void updated.then(() => {
+    const left = [list, dock].map((place) =>
+      place?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]'),
+    );
+    const target =
+      left.find((tab) => tab?.isConnected) ??
+      (root instanceof Document || root instanceof ShadowRoot
+        ? root.querySelector<HTMLElement>('[data-workbench-opener]')
+        : undefined);
+    target?.focus();
+  });
+}

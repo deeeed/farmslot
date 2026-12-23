@@ -48,7 +48,7 @@ import {
   type WorkbenchTab,
 } from './workbench-model.js';
 import type { WorkbenchOptions } from './workbench-options.js';
-import { tabKeyAction } from './workbench-tab-keys.js';
+import { focusActiveTab, tabKeyAction } from './workbench-tab-keys.js';
 
 /**
  * The tabs, panes, position and sizes of one screen's workbench. It renders inside its host, so
@@ -428,19 +428,7 @@ export class WorkbenchPanes implements ReactiveController {
     event.preventDefault();
     if ('close' in action) this.close(action.close);
     else this.choose(focusTab(this.state, tabId(action.focus)));
-    this.focusActiveTab(event.currentTarget);
-  }
-
-  /** The key press went to a tab that is not the active one any more, or is gone with its pane. */
-  private focusActiveTab(list: EventTarget | null): void {
-    if (!(list instanceof HTMLElement)) return;
-    const active = '[role="tab"][aria-selected="true"]';
-    void this.host.updateComplete.then(() =>
-      (
-        list.querySelector<HTMLElement>(active) ??
-        list.closest('.wb-dock')?.querySelector<HTMLElement>(active)
-      )?.focus(),
-    );
+    focusActiveTab(event.currentTarget, this.host.updateComplete);
   }
 
   /**

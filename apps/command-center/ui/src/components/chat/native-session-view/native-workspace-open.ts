@@ -115,7 +115,7 @@ export function createSessionWorkbench(
       scope = known ?? scope;
       const wasOpen = open;
       open = workbench.isOpen && workbench.has(WORKSPACE);
-      if (byOperator && wasOpen !== open) keepWorkspaceItem(host, open, scope);
+      if (byOperator && wasOpen !== open) keepWorkspaceItem(host, workbench, open, scope);
       const closed = closedItems.get(host);
       // Closed before anyone was known: it belongs to the first owner to appear.
       if (closed && !closed.scope) closed.scope = scope;
@@ -127,7 +127,12 @@ export function createSessionWorkbench(
 }
 
 /** An address that still named the item of a closed Workspace would open it again on reload. */
-function keepWorkspaceItem(host: SessionHost, open: boolean, scope?: string): void {
+function keepWorkspaceItem(
+  host: SessionHost,
+  workbench: WorkbenchPanes,
+  open: boolean,
+  scope?: string,
+): void {
   const owner = workbenchOwner(host);
   if (!owner) return;
   const session = `${owner.executionNodeId}:${owner.sessionId}`;
@@ -145,7 +150,11 @@ function keepWorkspaceItem(host: SessionHost, open: boolean, scope?: string): vo
   const closed = closedItems.get(host);
   // Another owner of the same session must not be shown it.
   if (closed?.session !== session || (closed.scope && closed.scope !== scope)) return;
-  if (!urlNamesWorkspaceItem()) writeUrlItem(closed);
+  if (urlNamesWorkspaceItem()) return;
+  // What has a tab of its own by now is not shown twice.
+  const file = workbench.has(fileTab(closed.file)) ? '' : closed.file;
+  const drop = workbench.has({ kind: 'drop', ref: closed.drop }) ? '' : closed.drop;
+  writeUrlItem({ file, line: file ? closed.line : 0, drop });
 }
 
 function writeUrlItem(item: WorkspaceItem): void {

@@ -675,6 +675,34 @@ test('two refused drafts wait for a choice each, and neither is retried or hidde
   assert.equal(view._liveFileContents.get('src/other.ts'), theirs);
 });
 
+test('a draft discarded or undone after its refusal holds back no later edit', async (t) => {
+  for (const gone of ['discarded', 'undone'] as const) {
+    const store = reset(t);
+    const view = makeView(store);
+    currentFile = { content: base, hash: sha256(base) };
+    reply = async () => {
+      throw Object.assign(new Error('changed'), {
+        code: 'FS_CONFLICT',
+        details: { reason: 'hash' },
+      });
+    };
+    await effects.editSlotViewFile(view, 'src/value.ts', 'export const value = 5;\n');
+    await effects.saveSlotViewDraft(view, 'src/value.ts');
+    assert.equal(saveState.slotViewSaveState(view, 'src/value.ts'), 'conflict');
+    const [draft] = await store.list('scope-a');
+    if (gone === 'discarded') await effects.discardSlotViewDraft(view, draft);
+    else await effects.editSlotViewFile(view, 'src/value.ts', base);
+    assert.equal(saveState.slotViewSaveState(view, 'src/value.ts'), 'saved', gone);
+
+    reply = async (write) => ({ ok: true, hash: sha256(String(write.params.content)) });
+    await effects.editSlotViewFile(view, 'src/value.ts', 'export const value = 6;\n');
+    t.mock.timers.tick(effects.SLOT_VIEW_AUTOSAVE_PAUSE_MS);
+    await flush();
+    assert.equal(writes.at(-1)?.params.content, 'export const value = 6;\n', `${gone}, saved`);
+    t.mock.timers.reset();
+  }
+});
+
 test('two drafts whose saves fail are not retried by each other', async (t) => {
   const store = reset(t);
   const paths = ['src/value.ts', 'src/other.ts'];

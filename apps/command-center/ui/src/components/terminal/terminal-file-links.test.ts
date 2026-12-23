@@ -54,6 +54,9 @@ test('a path wrapped over rows is one link on each of them, never a part of it',
   for (const row of [1, 2, 3]) assert.deepEqual(at('Edit src/lib/app.ts:42 ok', 10, row), [link]);
   // The path ends on the second row, so the third has no link.
   assert.equal(at('see a/b/cdef.ts and more', 8, 3), undefined);
+  // Of a line too long to read whole, a path that goes on past what was read is no link.
+  const long = `${'dir.a/'.repeat(80)}app.ts`;
+  assert.deepEqual([at(long, 20, 1), at(long, 20, 22)], [undefined, undefined]);
   // A wide character moves the columns after it.
   assert.deepEqual(at('界~ src/a.ts', 40, 1), [
     { path: 'src/a.ts', range: { start: { x: 4, y: 1 }, end: { x: 11, y: 1 } } },
