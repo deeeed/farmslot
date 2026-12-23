@@ -206,6 +206,7 @@ async function handleStartupError(options: {
  *
  * A chat reports its Observable Work to a root of its own, so chats that share a checkout never show
  * each other's units. Only its caller can name another one: a root this host inherited is not its.
+ * It is in the host's own state directory, where the observer looks: a named profile has another HOME.
  */
 function launchEnvironment(
   state: ManagerState,
@@ -220,7 +221,7 @@ function launchEnvironment(
   if (workerLaunch) return identified;
   const reporting = {
     ...identified,
-    OBSERVABLE_WORK_ROOT: callerEnv?.OBSERVABLE_WORK_ROOT ?? sessionWorkRoot(info.id, identified),
+    OBSERVABLE_WORK_ROOT: callerEnv?.OBSERVABLE_WORK_ROOT ?? sessionWorkRoot(info.id),
   };
   info.observableWorkStore = workStoreId(reporting);
   const bound = bindSessionTask(reporting, info);

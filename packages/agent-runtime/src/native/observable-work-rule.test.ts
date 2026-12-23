@@ -90,7 +90,8 @@ test('a session gets the rule only when asked, and a resume keeps it', async () 
     const elsewhere = await create({ env: { XDG_STATE_HOME: '/own/state' } });
     assert.equal(
       elsewhere.session.observableWorkStore,
-      storeAt(`/own/state/observable-work/v1/sessions/${elsewhere.session.id}`),
+      storeAt(sessionWorkRoot(elsewhere.session.id)),
+      'the root stays where this host looks for it',
     );
     const chosen = await create({ env: { OBSERVABLE_WORK_ROOT: '/units' } });
     assert.equal(chosen.session.observableWorkStore, storeAt('/units'));

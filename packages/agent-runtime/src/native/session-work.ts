@@ -141,6 +141,7 @@ class WatchedWorktree {
     if (due.has(ROOT) && (await units.discover())) this.schedule(ROOT);
     await units.read([...due].filter((key) => WORK_ID.test(key)));
     await this.watchUnits(units);
+    await this.findCheckout(units);
     this.watchProofs(units);
     await units.verify({
       target: due.has(TARGET),
@@ -164,16 +165,22 @@ class WatchedWorktree {
     this.keepWatches((key) => !WORK_ID.test(key) || watched.has(key));
   }
 
-  /** Watches what a shown proof has to match. */
+  /** The directory of a session's own root can become a checkout later, or Git timed out before. */
+  private async findCheckout(units: WorktreeUnits): Promise<void> {
+    const { cwd, sessionRoot } = this.source;
+    if (units.identity.git || !sessionRoot) return;
+    units.identity = (await worktreeIdentity(cwd, sessionRoot)) ?? units.identity;
+  }
+
+  /** Watches what a shown proof has to match, and the commit a past one was made for. */
   private watchProofs(units: WorktreeUnits): void {
     const { git } = units.identity;
     const evidence = units.evidenceDirectories();
+    const proven = units.hasProof();
     this.keepWatches((key) =>
-      TARGET_WATCHES.has(key)
-        ? evidence.length > 0
-        : !path.isAbsolute(key) || evidence.includes(key),
+      TARGET_WATCHES.has(key) ? proven : !path.isAbsolute(key) || evidence.includes(key),
     );
-    if (!evidence.length) return;
+    if (!proven) return;
     for (const directory of evidence) this.watch(directory, directory);
     if (!git) return;
     this.watch(COMMITS, path.join(git.gitDir, 'logs'), 'HEAD');

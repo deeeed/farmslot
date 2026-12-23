@@ -104,7 +104,7 @@ export function displayText(value: string, max: number): string {
 function summarize(
   { id, title, state, seq, at, plan, steps, ask, proof }: WorkSnapshot,
   check: ProofCheck | undefined,
-  unitCount?: number,
+  { unitCount, revision = check?.revision }: { unitCount?: number; revision?: string } = {},
 ): NativeSessionObservableWork | undefined {
   const caps = NATIVE_SESSION_OBSERVABLE_WORK_CAPS;
   const open = ask && ask.reply === undefined ? displayText(ask.text, caps.ask) : '';
@@ -127,7 +127,7 @@ function summarize(
     ...(open ? { ask: { text: open } } : {}),
     verifiedPass: freshness === 'verified',
     ...(proof ? { freshness } : {}),
-    ...(proof && check?.revision ? { headSha: check.revision.slice(0, 12) } : {}),
+    ...(revision ? { headSha: revision.slice(0, 12) } : {}),
     updatedAt: at,
     seq,
     ...(unitCount === undefined ? {} : { unitCount }),
@@ -174,7 +174,8 @@ export interface ShownUnit {
 
 /**
  * The accepted units of one root. Only its newest open and its newest finished unit can be a
- * session's current one, so only their proofs are kept checked; another's is when it is opened.
+ * session's current one, so only their proofs are kept checked; another's is when it is opened. HEAD
+ * is followed while any of them has a proof, so a client knows when to open a past one again.
  */
 export class WorktreeUnits {
   /** What was accepted of each unit, kept while its file is away: a rollback stays one (§3.3). */
@@ -189,7 +190,7 @@ export class WorktreeUnits {
   private readonly proofs = new Map<string, ProofCheck>();
   private target?: ProofTarget;
 
-  constructor(readonly identity: WorktreeIdentity) {}
+  constructor(public identity: WorktreeIdentity) {}
 
   /** Units worth a watch: open ones, the shown finished one, and those without a snapshot yet. */
   watchedIds(): string[] {
@@ -205,11 +206,17 @@ export class WorktreeUnits {
   signature(): string {
     return JSON.stringify([
       this.done.size,
+      this.target?.revision,
       ...this.candidates().map(({ id, seq, proof }) => {
         const check = this.checked(id, proof);
         return [id, seq, check?.freshness, check?.revision];
       }),
     ]);
+  }
+
+  /** Whether any unit of the current list, past ones included, has a proof to hold against HEAD. */
+  hasProof(): boolean {
+    return this.accepted().some(({ proof }) => proof && isCheckable(proof));
   }
 
   /** Where the evidence of the shown proofs is, for the caller to watch before `verify`. */
@@ -297,7 +304,7 @@ export class WorktreeUnits {
     const proven = this.proven();
     for (const id of this.proofs.keys())
       if (!proven.some((unit) => unit.id === id)) this.proofs.delete(id);
-    if (!proven.length) {
+    if (!this.hasProof()) {
       // Nothing watches the target until the next proof, which has to read it again.
       this.target = undefined;
       return;
@@ -409,9 +416,11 @@ export class WorktreeUnits {
     check: ProofCheck | undefined,
     since: number,
   ): ShownUnit | undefined {
-    let unitCount = 0;
-    for (const at of this.done.values()) if (at >= since) unitCount++;
-    const summary = summarize(snapshot, check, unitCount);
+    let unitCount = this.done.size;
+    // Only a shared root holds what others finished before this session.
+    if (since) for (const at of this.done.values()) if (at < since) unitCount--;
+    const revision = check?.revision ?? this.target?.revision;
+    const summary = summarize(snapshot, check, { unitCount, revision });
     return summary && { snapshot, summary, ...(check ? { report: check.report } : {}) };
   }
 

@@ -1,0 +1,1 @@
+- A finished work unit shrinks from the full-width bar to a small `Work · Done` chip once the chat moves on. The Work Inspector lists the chat's past units and opens any of them.

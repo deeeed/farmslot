@@ -6,6 +6,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { setTimeout } from 'node:timers/promises';
 
+import { workReadParams } from '@farmslot/protocol/native-session-models';
+
 import {
   createWorkUnit,
   proveWorkUnit,
@@ -151,6 +153,58 @@ test('history stops at twenty units and still has an older open one', async (t) 
   // One past the list is still there for whoever knows its id.
   const oldest = await observer.detail(row, 'me', { unitId: finished[0]!.id });
   assert.equal(oldest.work?.summary.id, finished[0]!.id);
+});
+
+test('a commit reaches a past proof although the current unit has none', async (t) => {
+  const { cwd, observer, nextChange } = worktree(t);
+  const { row, root } = launched(cwd);
+  const first = start(root, { title: 'Proved' });
+  const { snapshot } = await proveWorkUnit(
+    first.id,
+    first.seq,
+    { argv, cwd, recorder: 'test' },
+    { root },
+  );
+  putWorkUnit(first.id, snapshot.seq, { state: 'done' }, { root });
+  const second = start(root, { title: 'No proof' });
+  putWorkUnit(second.id, second.seq, { state: 'done' }, { root });
+  const current = async () => (await observer.list([row], 'me'))[0]?.observableWork;
+  const past = async () =>
+    (await observer.detail(row, 'me', { unitId: first.id })).work?.summary.freshness;
+  const before = await current();
+  assert.deepEqual([before?.title, before?.freshness], ['No proof', undefined]);
+  assert.equal(before?.headSha, head(cwd).slice(0, 12));
+  assert.equal(await past(), 'verified');
+  await settled();
+  const changed = nextChange();
+  git(cwd, 'commit', '-q', '--allow-empty', '-m', 'second');
+  await changed;
+  // Clients read a past unit again when the row's own revision, which names HEAD, changes.
+  const after = await current();
+  assert.ok(before && after);
+  assert.equal(after.headSha, head(cwd).slice(0, 12));
+  const session = { id: row.id, executionNodeId: 'local', state: 'running' as const };
+  const revisions = [before, after].map(
+    (work) => workReadParams(session, work, { unitId: first.id }).revision,
+  );
+  assert.notEqual(revisions[0], revisions[1]);
+  assert.equal(await past(), 'stale');
+});
+
+test('a directory that becomes a checkout later gets its Git facts and proofs', async (t) => {
+  const { base, observer } = worktree(t);
+  const cwd = path.join(base, 'plain');
+  mkdirSync(cwd);
+  const { row, root } = launched(cwd);
+  const unit = start(root, { title: 'New project' });
+  assert.equal((await observer.detail(row, 'me')).work?.git, undefined);
+  git(cwd, 'init', '-q');
+  git(cwd, 'commit', '-q', '--allow-empty', '-m', 'first');
+  await proveWorkUnit(unit.id, unit.seq, { argv, cwd, recorder: 'test' }, { root });
+  await eventually(
+    async () => (await observer.detail(row, 'me')).work?.summary.freshness === 'verified',
+  );
+  assert.equal((await observer.detail(row, 'me')).work?.git?.headSha, head(cwd));
 });
 
 test('a session outside any worktree shows its unit without Git facts', async (t) => {

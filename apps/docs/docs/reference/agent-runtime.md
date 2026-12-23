@@ -456,7 +456,8 @@ as `unitId` to read it instead of the current one.
 
 Each chat session starts with its own `OBSERVABLE_WORK_ROOT`,
 `<state>/observable-work/v1/sessions/<sessionId>`, so sessions that share a checkout never show each
-other's units. An `OBSERVABLE_WORK_ROOT` in the create request's `env` wins, and its units are not
+other's units. `<state>` is the host's own state directory, also when a named profile gives the runner
+another `HOME`. An `OBSERVABLE_WORK_ROOT` in the create request's `env` wins, and its units are not
 shown. A session started by an older host keeps reading its worktree's root until it is resumed.
 
 `native.session.subagent.read` returns one bounded page of a subagent the session reported,

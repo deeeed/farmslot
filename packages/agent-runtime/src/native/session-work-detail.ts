@@ -185,8 +185,10 @@ export async function readWorkDetail(
     tree && gitCache.read(tree.topLevel, summary.headSha ?? '', revision);
   const open = async () => (unitId ? units.opened(unitId, since) : units.shown(since));
   let shown = await open();
-  const history = units.history(since);
-  if (!shown) return { work: null, ...(history.length ? { history } : {}) };
+  if (!shown) {
+    const history = units.history(since);
+    return { work: null, ...(history.length ? { history } : {}) };
+  }
   let git = await probe(shown);
   if (movedSince(shown, git)) {
     // The branch is ahead of the check: judge the proof again before saying anything about it.

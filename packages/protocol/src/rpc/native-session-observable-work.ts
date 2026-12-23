@@ -58,7 +58,10 @@ export interface NativeSessionObservableWork {
   verifiedPass: boolean;
   /** Present when the unit has a proof. `stale`: HEAD is no longer the commit it was made for. */
   freshness?: NativeSessionWorkFreshness;
-  /** First 12 characters of the worktree's HEAD, read to judge `freshness`. */
+  /**
+   * First 12 characters of the worktree's HEAD, read to judge proofs. Present when this unit or a
+   * past one of the same chat has a proof, so a commit is a new read of the past one too.
+   */
   headSha?: string;
   /** Unix milliseconds of the snapshot. */
   updatedAt: number;
