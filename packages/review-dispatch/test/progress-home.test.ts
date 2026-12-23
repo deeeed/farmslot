@@ -86,9 +86,10 @@ function sender(sent: NativeCommandState[], receipts: NativeCommandState[] = [])
   const waits: number[] = [];
   let next = 0;
   const deliver = createLeadMessageSender(() => `command-${(next += 1)}`);
-  const send = (target: typeof LEAD, text: string) =>
+  const send = (target: typeof LEAD, text: string, farm = 'one') =>
     deliver(
       {
+        farm,
         send: async (_target, commandId) => {
           ids.push(commandId);
           const state = sent.shift();
@@ -129,6 +130,10 @@ test('a failed request keeps its command ID; a refusal does not', async () => {
   await assert.rejects(offline.send(LEAD, 'hello'), /offline/);
   await assert.rejects(offline.send({ ...LEAD, sessionId: 'b' }, 'hello'), /offline/);
   assert.deepEqual(offline.ids, ['command-1', 'command-1', 'command-2']);
+
+  await assert.rejects(offline.send(LEAD, 'hello', 'two'), /offline/);
+  await assert.rejects(offline.send({ ...LEAD, sessionId: 'b' }, 'hello'), /offline/);
+  assert.deepEqual(offline.ids.slice(3), ['command-3', 'command-2'], 'each farm keeps its own');
 
   const refused = sender(['failed', 'accepted']);
   await assert.rejects(refused.send(LEAD, 'hello'), /refused/);

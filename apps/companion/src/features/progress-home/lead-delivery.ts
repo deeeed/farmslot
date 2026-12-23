@@ -25,6 +25,7 @@ export async function sendToChat(target: LeadMessageTarget, text: string): Promi
   const connection = homeConnection();
   await deliver(
     {
+      farm: connection.farm,
       send: async (to, commandId, words) => {
         const { state } = await connection.client.request<NativeSessionSendResult>(
           Methods.NATIVE_SESSION_SEND,

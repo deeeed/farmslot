@@ -23,7 +23,8 @@ const countLabel = (count: number) => `${count} ticket${count === 1 ? '' : 's'}`
 function submitLabel({ draft, intent, tickets, view }: BarState): string {
   if (draft.busy) return 'Working…';
   if (tickets.length) return `Dispatch ${tickets.length}`;
-  return draft.mode === 'idea' || intent.kind === 'idea' ? 'Capture' : view.submit;
+  if (draft.mode === 'idea' || intent.kind === 'idea') return 'Capture';
+  return draft.started ? 'Send' : view.submit;
 }
 
 function hint({ draft, intent, tickets, view }: BarState): string {
@@ -59,7 +60,7 @@ function BarMessages({ state, actions }: CommandBarModel) {
       {started ? (
         <HomeButton
           testID="home-bar-other-chat"
-          label="Start another chat instead"
+          label="Send it elsewhere instead"
           tone="quiet"
           disabled={busy}
           onPress={actions.forgetStarted}

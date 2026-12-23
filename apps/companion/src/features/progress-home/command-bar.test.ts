@@ -16,6 +16,7 @@ import {
   mountHome,
   nextChat,
   press,
+  saved,
   sent,
   settle,
   switchFarm,
@@ -42,9 +43,12 @@ async function homeLedBy(t: TestContext, mode: LeadMode, setUp?: () => void) {
     setUp?.();
   });
   t.after(home.unmount);
+  await saveLead(mode);
+  return home;
+}
+async function saveLead(mode: LeadMode) {
   const { operatorPrefs } = await import('../../lib/operator-prefs');
   await act(async () => operatorPrefs.save({ 'lead.mode': mode }));
-  return home;
 }
 const native = { sessionId: 'co-1', executionNodeId: 'alpha' };
 
@@ -117,6 +121,41 @@ test('a failed send keeps the words, and the retry repeats its command ID', asyn
   assert.equal(ids[0], ids[1]);
 });
 
+test('another farm’s message does not cost an unconfirmed one its command ID', async (t) => {
+  await homeLedBy(t, PINNED);
+  answer(Methods.NATIVE_SESSION_SEND, () => {
+    throw new Error('Connection lost');
+  });
+  await type('ship it');
+  await press('home-bar-submit');
+  const first = await switchFarm('farm-between');
+  answer(Methods.NATIVE_SESSION_SEND, () => ({ state: 'accepted' }));
+  await type('hello');
+  await press('home-bar-submit');
+  await switchFarm(first);
+  await press('home-bar-submit');
+  const ids = sent(Methods.NATIVE_SESSION_SEND).map(({ commandId }) => commandId);
+  assert.equal(ids.length, 3);
+  assert.equal(ids[2], ids[0]);
+  assert.notEqual(ids[1], ids[0]);
+});
+
+test('receipts are asked of the farm the message went to and no other', async (t) => {
+  const home = await homeLedBy(t, PINNED);
+  answer(Methods.NATIVE_SESSION_SEND, () => ({ state: 'unknown' }));
+  answer(Methods.NATIVE_SESSION_READ, () => ({ session: lead, commands: [] }));
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  await type('status please');
+  await press('home-bar-submit');
+  const first = await switchFarm('farm-elsewhere');
+  t.mock.timers.tick(300);
+  await settle();
+  assert.deepEqual(sent(Methods.NATIVE_SESSION_READ), []);
+  await switchFarm(first);
+  assert.match(home.text(), /The gateway connection changed/);
+  assert.equal(barText(), 'status please');
+});
+
 test('a pinned chat that ended gets nothing', async (t) => {
   const home = await homeLedBy(t, PINNED, () =>
     answer(Methods.NATIVE_SESSION_LIST, () => ({ sessions: [{ ...lead, state: 'closed' }] })),
@@ -147,6 +186,42 @@ test('Lead Off opens New Chat; a chat whose first message failed gets the retry'
   );
   assert.equal(barText(), '');
   assert.equal(visited.length, 1);
+});
+
+test('words waiting for a new chat still go there after Lead Mode changes', async (t) => {
+  const home = await homeLedBy(t, { mode: 'off' });
+  await type('fix the build');
+  await press('home-bar-submit');
+  nextChat(chat('fresh'));
+  answer(Methods.NATIVE_SESSION_SEND, () => {
+    throw new Error('Runner is starting');
+  });
+  await press('setup-create');
+  await saveLead(PINNED);
+  answer(Methods.NATIVE_SESSION_SEND, () => ({ state: 'accepted' }));
+  assert.match(home.text(), /Your message goes to fresh @ alpha/);
+  await press('home-bar-submit');
+  const recipients = () => sent(Methods.NATIVE_SESSION_SEND).map(({ sessionId }) => sessionId);
+  assert.deepEqual(recipients(), ['fresh', 'fresh']);
+  await type('and you?');
+  await press('home-bar-submit');
+  assert.equal(recipients()[2], 'lead', 'the next message goes to the lead');
+});
+
+test('the operator can send those words elsewhere', async (t) => {
+  await homeLedBy(t, { mode: 'off' });
+  await type('fix the build');
+  await press('home-bar-submit');
+  nextChat(chat('fresh'));
+  answer(Methods.NATIVE_SESSION_SEND, () => {
+    throw new Error('Runner is starting');
+  });
+  await press('setup-create');
+  await saveLead(PINNED);
+  answer(Methods.NATIVE_SESSION_SEND, () => ({ state: 'accepted' }));
+  await press('home-bar-other-chat');
+  await press('home-bar-submit');
+  assert.equal(sent(Methods.NATIVE_SESSION_SEND)[1]?.sessionId, 'lead');
 });
 
 test('New Chat cannot be closed while its chat starts', async (t) => {
@@ -204,6 +279,20 @@ test('a bare TEAM-7 waits for the projects, then opens dispatch when one owns it
   await press('home-bar-submit');
   assert.match(home.text(), /Whether TEAM-7 is a ticket could not be read/);
   known = true;
+  await press('home-bar-submit');
+  assert.ok(has('dispatch-ticket-TEAM-7'));
+  assert.deepEqual(sent(Methods.NATIVE_SESSION_SEND), []);
+  await press('dispatch-remove-TEAM-7');
+  assert.equal(has('dispatch-sheet'), false, 'a removed ticket does not come back');
+  assert.equal(barText(), '');
+});
+
+test('a saved project list does not decide that TEAM-7 is words', async (t) => {
+  const { configurationProjectsQuery } = await import('../../hooks/useConfigurationProjects');
+  await homeLedBy(t, PINNED, () => saved(configurationProjectsQuery, { projects: [] }));
+  answer(Methods.NATIVE_SESSION_SEND, () => ({ state: 'accepted' }));
+  await type('TEAM-7');
+  assert.ok(has('home-bar-as-message'));
   await press('home-bar-submit');
   assert.ok(has('dispatch-ticket-TEAM-7'));
   assert.deepEqual(sent(Methods.NATIVE_SESSION_SEND), []);

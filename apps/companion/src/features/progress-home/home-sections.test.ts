@@ -7,6 +7,7 @@ import {
   Methods,
   type NativeSessionObservableWork,
   type RoadmapItem,
+  type RunStep,
 } from '@farmslot/protocol';
 
 import { AT, chat, decision, idea, run, slot } from './home-data.fixtures';
@@ -22,6 +23,7 @@ import {
   press,
   seed,
   sent,
+  settle,
   viewParams,
   visited,
 } from './progress-home.fixtures';
@@ -113,6 +115,23 @@ test('active work opens the Work Inspector in place, and its tab is part of the 
   assert.equal(viewParams(), '', 'a closed inspector leaves nothing in the link');
   await press('home-work-run:run-1');
   assert.deepEqual(visited, [{ pathname: '/run/[id]', params: { id: 'run-1' } }]);
+});
+
+test('a failed preparation that a retry replaced is not active work', async (t) => {
+  await home(t);
+  const prepare = (status: RunStep['status']): RunStep[] => [{ name: 'prepare', status }];
+  await seed({
+    runs: [
+      run('retry', {
+        familyId: 'one',
+        createdAt: '2026-12-20T11:00:00.000Z',
+        steps: prepare('done'),
+      }),
+      run('first', { familyId: 'one', status: 'failed', steps: prepare('failed') }),
+    ],
+  });
+  assert.ok(has('home-work-run:retry'));
+  assert.equal(has('home-work-run:first'), false);
 });
 
 test('an account that owns no chats still learns that nothing is running', async (t) => {
@@ -224,6 +243,17 @@ test('Lead Mode is saved with the operator’s preferences and shown at once', a
   await press('lead-mode-close');
   await press('home-lead-pill');
   assert.doesNotMatch(text(), /was not saved/, 'opened again, the old failure is gone');
+
+  let refuse: (error: Error) => void = () => {};
+  answer(Methods.OPERATOR_PREFS_SET, () => new Promise((_, reject) => (refuse = reject)));
+  await press('lead-mode-off');
+  await press('lead-mode-close');
+  assert.ok(has('lead-mode-sheet'), 'it stays open until the save is settled');
+  refuse(new Error('Gateway busy'));
+  await settle();
+  assert.match(text(), /was not saved/);
+  await press('lead-mode-close');
+  assert.equal(has('lead-mode-sheet'), false);
 });
 
 const node = (machine: string, extra: Partial<FleetNodeHealth> = {}): FleetNodeHealth => ({

@@ -68,7 +68,8 @@ export function useCommandBar({
   const draft = useCommandDraft(farm);
   const batch = useDispatchBatch(farm);
   const arrive = useArrive();
-  const { data } = useConfigurationProjects();
+  const { data, status } = useConfigurationProjects();
+  const projectsKnown = status === 'ready';
   const owned = useMemo(() => ownedJiraKeys(data?.projects ?? []), [data]);
   const intent = useMemo(() => readIntent(draft, owned), [draft, owned]);
   const view = useMemo(() => leadView(lead, sessions, awake), [awake, lead, sessions]);
@@ -95,7 +96,7 @@ export function useCommandBar({
     lead,
     sessions,
     tag: view.tag,
-    projectsKnown: data !== undefined,
+    projectsKnown,
     arrive,
     openSheet,
   };
@@ -129,7 +130,12 @@ export function useCommandBar({
       allDispatched,
       working,
       /** `TEAM-7` waits for projects that are not known yet; the operator can say it is words. */
-      undecided: !data && !draft.asMessage && draft.mode === 'chat' && mayBeTickets(draft.text),
+      undecided:
+        !projectsKnown &&
+        !tickets &&
+        !draft.asMessage &&
+        draft.mode === 'chat' &&
+        mayBeTickets(draft.text),
     },
     actions: {
       type,
@@ -140,7 +146,9 @@ export function useCommandBar({
         changeDraft(farm, { picked: undefined, asMessage: true, error: '', notice: undefined }),
       pick: (refs: readonly TicketRef[]) => pickTickets(to, refs),
       removeTicket: (id: string) => {
-        if (!draft.picked) return type(withoutTicket(intent, id));
+        // A list of tickets is edited itself; tickets picked out of a sentence leave its words alone.
+        if (!draft.picked || (intent.kind === 'dispatch' && !draft.asMessage))
+          return type(withoutTicket(intent, id));
         const left = draft.picked.filter((ref) => ref.id !== id);
         changeDraft(farm, { picked: left.length ? left : undefined });
       },

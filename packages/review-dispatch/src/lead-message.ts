@@ -8,6 +8,8 @@ import type {
 export type LeadMessageTarget = Pick<NativeSessionTargetParams, 'sessionId' | 'executionNodeId'>;
 
 export interface LeadMessageGateway {
+  /** The farm it reaches. */
+  farm: string;
   send(target: LeadMessageTarget, commandId: string, text: string): Promise<NativeCommandState>;
   /** The chat's command receipts, read anew. */
   receipts(
@@ -23,10 +25,11 @@ export const CONFIRM_AFTER_MS: readonly number[] = [300, 700, 1_500, 3_000, 5_00
 
 /**
  * Sends past the chat's composer and draft; a busy chat queues the message. A chat takes one
- * command ID once, so the sender keeps the ID of a message no chat confirmed and a retry repeats it.
+ * command ID once, so the sender keeps the ID of the last message each farm has not confirmed, and a
+ * retry there repeats it.
  */
 export function createLeadMessageSender(newCommandId: () => string) {
-  let unconfirmed: (LeadMessageTarget & { text: string; commandId: string }) | undefined;
+  const unconfirmed = new Map<string, LeadMessageTarget & { text: string; commandId: string }>();
 
   /** Some runners confirm a message only after the send returned; the receipts then say so. */
   async function confirmed(
@@ -49,12 +52,13 @@ export function createLeadMessageSender(newCommandId: () => string) {
     text: string,
   ): Promise<void> {
     const target = { sessionId, executionNodeId };
+    const last = unconfirmed.get(gateway.farm);
     const repeated =
-      unconfirmed?.sessionId === sessionId &&
-      unconfirmed.executionNodeId === executionNodeId &&
-      unconfirmed.text === text;
-    const commandId = repeated && unconfirmed ? unconfirmed.commandId : newCommandId();
-    unconfirmed = { ...target, text, commandId };
+      last?.sessionId === sessionId &&
+      last.executionNodeId === executionNodeId &&
+      last.text === text;
+    const commandId = repeated ? last.commandId : newCommandId();
+    unconfirmed.set(gateway.farm, { ...target, text, commandId });
     let state: NativeCommandState;
     try {
       state = await gateway.send(target, commandId, text);
@@ -66,7 +70,7 @@ export function createLeadMessageSender(newCommandId: () => string) {
     }
     if (state === 'unknown')
       throw new Error(`The chat has not confirmed your message yet. ${RETRY}`);
-    unconfirmed = undefined;
+    if (unconfirmed.get(gateway.farm)?.commandId === commandId) unconfirmed.delete(gateway.farm);
     if (state === 'failed') throw new Error('The chat refused the message.');
   };
 }

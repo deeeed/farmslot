@@ -3,7 +3,7 @@ import { useShallow } from 'zustand/react/shallow';
 
 import {
   type NativeSessionInfo,
-  selectRunList,
+  selectVisibleActiveRuns,
   slotMachineMap,
   WORK_PANEL_FIELD,
   WORKBENCH_SEL_FIELD,
@@ -91,6 +91,10 @@ function useHomeLists(reads: ReturnType<typeof useHomeReads>) {
   const sessions = reads.sessions.data?.sessions ?? NO_SESSIONS;
   const copilot = reads.copilot.data?.session;
 
+  const activeRuns = useMemo(
+    () => selectVisibleActiveRuns(runs, { ...filters, slotMachines }),
+    [filters, runs, slotMachines],
+  );
   const calls = useMemo(() => {
     const slots = buildSlotFilterContextMap(signatures);
     return needsCallItems({
@@ -101,13 +105,13 @@ function useHomeLists(reads: ReturnType<typeof useHomeReads>) {
         copilot,
         localMachine,
       ),
-      activeRuns: selectRunList(runs, { scope: 'active', ...filters, slotMachines }),
+      activeRuns,
       slots: [...slots].map(([slot, place]) => ({ slot, ...place })),
     });
-  }, [copilot, decisions, filters, localMachine, runs, sessions, signatures, slotMachines]);
+  }, [activeRuns, copilot, decisions, filters, localMachine, sessions, signatures]);
   const work = useMemo(
-    () => activeWorkRows({ sessions, runs, filters, copilot, localMachine, slotMachines }),
-    [copilot, filters, localMachine, runs, sessions, slotMachines],
+    () => activeWorkRows({ sessions, activeRuns, filters, copilot, localMachine }),
+    [activeRuns, copilot, filters, localMachine, sessions],
   );
   const sessionsByKey = useMemo(
     () => new Map(sessions.map((session) => [sessionRowKey(session), session])),
@@ -158,7 +162,11 @@ export function useProgressHomeController() {
   const connected = useHeldConnection();
   const lead = useOperatorPrefs()['lead.mode'];
   const [sheet, setSheet] = useState<HomeSheet>();
-  const closeSheet = useCallback(() => setSheet(undefined), []);
+  /** Closes this sheet and never one that has taken its place. */
+  const closeSheet = useCallback(
+    (name: HomeSheet) => setSheet((open) => (open === name ? undefined : open)),
+    [],
+  );
   const inspector = useWorkInspector(lists.sessionsByKey);
   const { inspect } = inspector;
   const arrive = useArrive();

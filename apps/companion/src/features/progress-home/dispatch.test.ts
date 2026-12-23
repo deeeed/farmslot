@@ -120,6 +120,51 @@ test('nothing starts before the default transport is known; native goes its own 
   assert.deepEqual(visited, [{ pathname: '/run/[id]', params: { id: 'run-1' } }]);
 });
 
+test('a default transport that could not be read holds the runs until it is', async (t) => {
+  let broken = true;
+  const home = await dispatchHome(t, () =>
+    answer(Methods.CONFIG_SESSION_TRANSPORT_GET, () => {
+      if (broken) throw new Error('Gateway busy');
+      return { defaultTransport: 'tmux' };
+    }),
+  );
+  answer(Methods.RUN_CREATE, () => ({ run: { id: 'run-1' } }));
+  await type('TEAM-12');
+  await press('home-bar-submit');
+  assert.match(home.text(), /How your runs start could not be read: Gateway busy/);
+  assert.equal(control('dispatch-submit').disabled, true);
+  broken = false;
+  await press('dispatch-transport-retry');
+  assert.equal(has('dispatch-transport-retry'), false);
+  await press('dispatch-submit');
+  assert.equal(sent(Methods.RUN_CREATE)[0]?.transport, 'tmux');
+});
+
+test('an account that may not read the transport uses the built-in one', async (t) => {
+  await dispatchHome(t, () =>
+    answer(Methods.CONFIG_SESSION_TRANSPORT_GET, () => {
+      throw Object.assign(new Error('Not allowed'), { code: 'AUTH_FORBIDDEN' });
+    }),
+  );
+  await type('TEAM-12');
+  await press('home-bar-submit');
+  assert.equal(has('dispatch-transport-retry'), false);
+  assert.equal(control('dispatch-submit').disabled, false);
+});
+
+test('a review can go to a node without slots; a ticket run cannot', async (t) => {
+  await dispatchHome(t);
+  await seed({
+    slots: [slot('a-1')],
+    machines: [{ machine: 'review-1', online: true, headroom: 'green' }],
+  });
+  await type('https://github.com/acme/wallet/pull/9');
+  await press('home-bar-submit');
+  assert.ok(has('dispatch-node-review-1'));
+  await press('dispatch-pr-flow-pr-complete');
+  assert.equal(has('dispatch-node-review-1'), false);
+});
+
 test('a ticket no project owns says so until a repo is chosen', async (t) => {
   const home = await dispatchHome(t, () =>
     answer(Methods.CONFIG_PROJECTS, () => ({ projects: [WALLET, { name: 'docs', repoUrl: '' }] })),

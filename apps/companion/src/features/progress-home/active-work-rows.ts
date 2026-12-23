@@ -4,7 +4,6 @@ import {
   type NativeSessionInfo,
   type NativeSessionObservableWork,
   type RunListRow,
-  selectRunList,
   workbenchRowKey,
 } from '@farmslot/protocol';
 
@@ -30,16 +29,15 @@ export function sessionRowKey({
 /** Chats with an open unit, latest first, then chats with a turn running, then active runs. */
 export function activeWorkRows(input: {
   sessions: readonly NativeSessionInfo[];
-  runs: readonly RunListRow[];
+  /** The active runs these filters show. */
+  activeRuns: readonly RunListRow[];
   filters: GlobalFilters;
   copilot?: Pick<CopilotRuntimeSession, 'nativeSession'> | null;
   localMachine?: string;
-  slotMachines: ReadonlyMap<string, string>;
 }): ActiveWorkRow[] {
-  const { filters, slotMachines } = input;
   const chats = filterStandaloneNativeSessions(
     input.sessions,
-    filters,
+    input.filters,
     input.copilot,
     input.localMachine,
   );
@@ -50,7 +48,6 @@ export function activeWorkRows(input: {
   });
   const shown = new Set(units.map(({ session }) => session));
   const turns = chats.filter((session) => session.state === 'running' && !shown.has(session));
-  const runs = selectRunList(input.runs, { scope: 'active', ...filters, slotMachines });
   return [
     ...units.sort((a, b) => b.work.updatedAt - a.work.updatedAt),
     ...turns.map((session) => ({
@@ -58,6 +55,6 @@ export function activeWorkRows(input: {
       key: sessionRowKey(session),
       session,
     })),
-    ...runs.map((run) => ({ kind: 'run' as const, key: `run:${run.id}`, run })),
+    ...input.activeRuns.map((run) => ({ kind: 'run' as const, key: `run:${run.id}`, run })),
   ];
 }

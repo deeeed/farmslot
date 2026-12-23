@@ -29,6 +29,7 @@ export interface SendTo {
   sessions: LeadSessions;
   /** The lead's name on screen. */
   tag: string;
+  /** The projects on screen are the gateway's, not a saved or failed read. */
   projectsKnown: boolean;
   /** Opens a screen, unless the operator has left Home meanwhile. */
   arrive: (href: Href) => boolean;
@@ -93,7 +94,10 @@ async function ticketsIn(to: SendTo, text: string): Promise<readonly TicketRef[]
   return now.kind === 'dispatch' ? now.refs : undefined;
 }
 
-/** Plain words: to the lead the gateway has saved, or to a new chat when there is none. */
+/**
+ * Plain words: to the new chat still waiting for them, whatever Lead Mode says since, else to the
+ * lead the gateway has saved, or to a new chat when there is none.
+ */
 export async function sendWords(to: SendTo, text: string): Promise<DraftChange> {
   const { requireCurrent } = homeConnection();
   const found = await ticketsIn(to, text);
@@ -101,11 +105,11 @@ export async function sendWords(to: SendTo, text: string): Promise<DraftChange> 
     pickTickets(to, found);
     return {};
   }
+  const { started } = readDraft(to.farm);
+  if (started) return sendToStarted(to, started, text);
   const lead = await confirmedLead(to.lead);
   requireCurrent();
   if (lead.mode === 'off') {
-    const { started } = readDraft(to.farm);
-    if (started) return sendToStarted(to, started, text);
     to.openSheet('new-chat');
     return {};
   }

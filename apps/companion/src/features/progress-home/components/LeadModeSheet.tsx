@@ -106,17 +106,21 @@ export function LeadModeSheet({
   const [choosing, setChoosing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const close = () => {
+  const leave = () => {
     setChoosing(false);
     setError('');
     onClose();
+  };
+  // Closed while it saves, the sheet could not say that the save failed.
+  const close = () => {
+    if (!saving) leave();
   };
   const save = async (next: LeadMode) => {
     setSaving(true);
     setError('');
     try {
       await operatorPrefs.save({ 'lead.mode': next });
-      close();
+      leave();
     } catch (failure) {
       setError(`Lead Mode was not saved: ${messageOf(failure)}`);
     } finally {
@@ -128,6 +132,7 @@ export function LeadModeSheet({
     <BottomSheet
       visible={visible}
       presentation="modal"
+      dismissible={!saving}
       testID="lead-mode-sheet"
       accessibilityLabel="Lead Mode"
       onClose={close}

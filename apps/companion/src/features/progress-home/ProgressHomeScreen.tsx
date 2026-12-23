@@ -36,16 +36,16 @@ function HomeSheets({ home }: { home: Home }) {
   const { session, tab } = inspector;
   const work = session?.observableWork;
   const closeDispatch = () => {
-    actions.closeSheet();
+    actions.closeSheet('dispatch');
     bar.actions.leaveDispatch();
   };
   return (
     <>
       <FleetHealthSheet
         visible={state.sheet === 'fleet'}
-        onClose={actions.closeSheet}
+        onClose={() => actions.closeSheet('fleet')}
         onOpenHealth={() => {
-          actions.closeSheet();
+          actions.closeSheet('fleet');
           actions.arrive('/fleet-health');
         }}
       />
@@ -53,7 +53,7 @@ function HomeSheets({ home }: { home: Home }) {
         visible={state.sheet === 'lead'}
         lead={state.lead}
         sessions={state.sessionsByKey}
-        onClose={actions.closeSheet}
+        onClose={() => actions.closeSheet('lead')}
       />
       <DispatchSheet
         visible={state.sheet === 'dispatch'}
@@ -61,7 +61,7 @@ function HomeSheets({ home }: { home: Home }) {
         onClose={closeDispatch}
         onRemove={bar.actions.removeTicket}
         onAsMessage={() => {
-          actions.closeSheet();
+          actions.closeSheet('dispatch');
           bar.actions.sendAsMessage();
         }}
         onOpenRun={(runId) => {
@@ -72,7 +72,7 @@ function HomeSheets({ home }: { home: Home }) {
       <NewChatSheet
         visible={state.sheet === 'new-chat'}
         text={bar.state.draft.text}
-        onClose={actions.closeSheet}
+        onClose={() => actions.closeSheet('new-chat')}
         onStarted={(started, text) => void bar.actions.startedChat(started, text)}
       />
       {session && work ? (

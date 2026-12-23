@@ -3,11 +3,12 @@ import { Text, View } from 'react-native';
 
 import {
   DEFAULT_SESSION_TRANSPORT,
+  type MachineHealth,
   Methods,
   type SessionTransportSettings,
   type SlotStatus,
 } from '@farmslot/protocol';
-import { resourceQuery } from '@farmslot/protocol/client-cache';
+import { resourceQuery, type ResourceQueryState } from '@farmslot/protocol/client-cache';
 import {
   type Lane,
   type LaneChoices,
@@ -23,6 +24,7 @@ import {
 } from '../../../components/BottomSheet';
 import { useConfigurationProjects } from '../../../hooks/useConfigurationProjects';
 import { useResourceQuery } from '../../../hooks/useResourceQuery';
+import { getResourceCache } from '../../../lib/resource-cache';
 import { useFleetStore } from '../../../store/fleet';
 import { useHeldConnection } from '../../../store/held-connection';
 import { ReviewDispatchPicker } from '../../review-dispatch/ReviewDispatchPicker';
@@ -35,7 +37,10 @@ import { type Choice, ChoicePills, HomeButton } from './HomeButton';
 const TRANSPORT_QUERY = resourceQuery<SessionTransportSettings>(
   Methods.CONFIG_SESSION_TRANSPORT_GET,
 );
+/** The account may not read it, or the gateway has none: the built-in default holds. */
+const NO_TRANSPORT_SETTING = new Set(['AUTH_FORBIDDEN', 'METHOD_NOT_FOUND', 'UNKNOWN_METHOD']);
 const NO_SLOTS: readonly SlotStatus[] = [];
+const NO_MACHINES: readonly MachineHealth[] = [];
 
 const LIMITS: readonly Choice<LaneChoices['limit']>[] = [
   { value: 'parallel', label: 'Any free slot' },
@@ -56,6 +61,12 @@ const named = (unset: string, names: Iterable<string>): Choice<string>[] => [
   ...[...new Set(names)].sort().map((name) => ({ value: name, label: name })),
 ];
 
+/** How the runs start, or nothing while the operator's setting is not known for sure. */
+function transportOf({ status, data, error }: ResourceQueryState<SessionTransportSettings>) {
+  if (status === 'ready' && data) return data.defaultTransport;
+  return error && NO_TRANSPORT_SETTING.has(error.code) ? DEFAULT_SESSION_TRANSPORT : undefined;
+}
+
 /** The lanes the choices make, planned again with every slot change while the sheet is open. */
 function useLanes(visible: boolean, waiting: readonly TicketRef[]) {
   const [choices, setChoices] = useState<LaneChoices>({
@@ -71,6 +82,8 @@ function useLanes(visible: boolean, waiting: readonly TicketRef[]) {
   const [, repaint] = useState(0);
   const projects = useConfigurationProjects().data?.projects;
   const slots = useFleetStore((state) => (visible ? state.fleet?.slots : undefined)) ?? NO_SLOTS;
+  const machines =
+    useFleetStore((state) => (visible ? state.fleet?.machines : undefined)) ?? NO_MACHINES;
   const { runner, model, effort } = picker.toSelection();
   const lanes = useMemo(
     () =>
@@ -90,6 +103,7 @@ function useLanes(visible: boolean, waiting: readonly TicketRef[]) {
     modelLabel: [runner, model ?? 'default model', effort].filter(Boolean).join(' · '),
     projects,
     slots,
+    machines,
     lanes,
   };
 }
@@ -154,9 +168,10 @@ function LaneFields({
   const prs = tickets.length - jira;
   // A review reads a checkout of its own, so no slot limit holds it back.
   const slotted = jira + (choices.prFlow === 'pr-complete' ? prs : 0);
-  const machines = slots
-    .filter((slot) => !choices.project || slot.project === choices.project)
-    .map((slot) => slot.machine);
+  const machines = [
+    ...slots.filter((slot) => !choices.project || slot.project === choices.project),
+    ...(slotted < tickets.length ? plan.machines : []),
+  ].map(({ machine }) => machine);
   return (
     <View style={styles.section}>
       <ChoicePills
@@ -243,14 +258,13 @@ export function DispatchSheet({
     [outcomes, tickets],
   );
   const plan = useLanes(visible, waiting);
-  // Nothing starts before the operator's default is known; an account that may not read it, or a
-  // gateway without one, uses the built-in default.
-  const transport = useResourceQuery(visible ? TRANSPORT_QUERY : undefined);
+  const setting = useResourceQuery(visible ? TRANSPORT_QUERY : undefined);
+  const transport = transportOf(setting);
   const { lanes } = plan;
   const ready =
     connected &&
     !busy &&
-    transport.status !== 'loading' &&
+    transport !== undefined &&
     lanes.length > 0 &&
     lanes.every((lane) => lane.params);
   const byTicket = new Map(lanes.map((lane) => [lane.ref.id, lane]));
@@ -292,6 +306,18 @@ export function DispatchSheet({
         {waiting.length ? (
           <>
             <LaneFields plan={plan} tickets={waiting} busy={busy} />
+            {setting.error && !transport ? (
+              <View style={styles.row}>
+                <Text accessibilityRole="alert" style={[styles.error, styles.grow]}>
+                  How your runs start could not be read: {setting.error.message}
+                </Text>
+                <HomeButton
+                  testID="dispatch-transport-retry"
+                  label="Retry"
+                  onPress={() => void getResourceCache()?.retry(TRANSPORT_QUERY)}
+                />
+              </View>
+            ) : null}
             <HomeButton
               testID="dispatch-submit"
               label={
@@ -301,12 +327,9 @@ export function DispatchSheet({
               }
               tone="primary"
               disabled={!ready}
-              onPress={() =>
-                void dispatchLanes(
-                  lanes,
-                  transport.data?.defaultTransport ?? DEFAULT_SESSION_TRANSPORT,
-                )
-              }
+              onPress={() => {
+                if (transport) void dispatchLanes(lanes, transport);
+              }}
             />
             <HomeButton
               testID="dispatch-as-message"

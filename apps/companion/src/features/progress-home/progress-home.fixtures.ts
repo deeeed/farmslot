@@ -10,6 +10,7 @@ import { create } from 'zustand';
 import {
   createViewStateContext,
   type FleetSummary,
+  type MachineHealth,
   Methods,
   type NativeSessionInfo,
   type PendingDecision,
@@ -244,7 +245,7 @@ async function read(query: ResourceQuery<unknown>) {
     state = {
       status: 'error',
       error: Object.assign(error instanceof Error ? error : new Error(String(error)), {
-        code: 'TEST',
+        code: String(Object(error).code ?? 'TEST'),
       }),
       data: states.get(query.id)?.data,
     };
@@ -286,10 +287,12 @@ mock.module('../../lib/run-collections', {
 /** What the app's own collections hold: they fill these stores outside any screen. */
 export async function seed({
   slots = [],
+  machines = [],
   runs = [],
   decisions = [],
 }: {
   slots?: SlotStatus[];
+  machines?: MachineHealth[];
   runs?: RunListRow[];
   decisions?: PendingDecision[];
 }): Promise<void> {
@@ -310,7 +313,7 @@ export async function seed({
   };
   const observedAt = Date.now();
   await act(async () => {
-    useFleetStore.setState({ fleet: { checkedAt: AT, slots, summary } });
+    useFleetStore.setState({ fleet: { checkedAt: AT, slots, machines, summary } });
     useRunStore.setState({
       runs,
       observation: { status: 'ready', data: { runs, totalCount: runs.length }, observedAt },
@@ -377,6 +380,10 @@ export async function mountHome(setUp?: () => void) {
 
 export function answer(method: string, reply: Answer): void {
   answers.set(method, reply);
+}
+/** An answer kept from an earlier connection, which the gateway has not confirmed yet. */
+export function saved<T>(query: ResourceQuery<T>, data: T): void {
+  states.set(query.id, { status: 'stale', data, observedAt: 1 });
 }
 export const sent = (method: string) =>
   requests.filter((request) => request.method === method).map((request) => request.params);
