@@ -144,6 +144,8 @@ test('a baseline that fails on the reported bug stays valid; a failed after run 
     'recipe-baseline-run/result.json': failure,
     'recipe-fixed-proof/still.png': VALID_PNG,
     'recipe-fixed-proof/result.json': failure,
+    // An earlier passing step does not make up for the timeout.
+    'recipe-fixed-proof/steps.json': [{ id: 'open', ok: true }],
     'recipe-after/still.png': VALID_PNG,
     'recipe-after/steps.json': { steps: [{ status: 'fail', error: 'Expected 2, saw 1' }] },
   });
