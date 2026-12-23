@@ -3,9 +3,11 @@ import type {
   NativeSessionTargetParams,
 } from '../../rpc/native-session.js';
 import { Methods } from '../../rpc/registry.js';
+import type { WorkspaceIndexResult } from '../../rpc/workspace-index.js';
 import type { NativeHistoryReader } from '../native-history-read.js';
 import type { ResourceStore } from '../store.js';
 import type { ResourceQueryPlacement } from '../types.js';
+import { isWorkspaceIndexMethod, readWorkspaceIndex } from '../workspace-index-query.js';
 
 import type { EntityViewsController } from './entity-views.js';
 import type { CacheMetricsController } from './metrics.js';
@@ -64,6 +66,15 @@ function executeRead(
   const entityView = entityViews.entityViewFor(entry.query);
   if (entityView) return entityViews.readEntityView(entry, entityView, signal);
   if (fromRunList) return runList.readRunListView(entry, signal);
+  if (isWorkspaceIndexMethod(entry.query.method)) {
+    const held = entry.state.data as WorkspaceIndexResult | undefined;
+    const request = (params: unknown) =>
+      metrics.request<WorkspaceIndexResult>(entry.query.method, params, signal);
+    // An unchanged list keeps the one already stored; only its age moved.
+    return readWorkspaceIndex(entry.query.params, held, request).then((reply) =>
+      reply.data === held ? { ...reply, assembled: true } : reply,
+    );
+  }
   if (entry.query.method === Methods.NATIVE_SESSION_READ) {
     const target = entry.query.params as NativeSessionTargetParams;
     const previous = entry.state.data as NativeSessionReadResult | undefined;

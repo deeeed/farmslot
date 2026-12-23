@@ -76,6 +76,9 @@
     "fs.hash": {
       "reason": "Slot Workspace IDE file view (web UI)."
     },
+    "fs.index": {
+      "reason": "Slot Workspace IDE file view (web UI)."
+    },
     "fs.list": {
       "reason": "Slot Workspace IDE file view (web UI)."
     },
@@ -101,9 +104,6 @@
       "reason": "Slot Workspace git view (web UI)."
     },
     "git.discard": {
-      "reason": "Slot Workspace git view (web UI)."
-    },
-    "git.files": {
       "reason": "Slot Workspace git view (web UI)."
     },
     "git.log": {

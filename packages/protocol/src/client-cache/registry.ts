@@ -42,6 +42,7 @@ import { canonicalResourceJson, type ResourceKey } from './keys.js';
 import { nativeTurnDiffParams, nativeWorkReadParams } from './native-detail-params.js';
 import { nativeHistoryReadPolicy } from './native-history-params.js';
 import { nativeObservationDependencies } from './native-history-query.js';
+import { workspaceIndexDefinition } from './workspace-index-query.js';
 import {
   nativeWorkspaceReadParams,
   validateWorkspacePath,
@@ -67,7 +68,7 @@ export interface ResourceQueryDefinition {
   /** Becomes true only when the slice's writers and read stamps are implemented. */
   live: boolean;
   /** Gateway-owned upstream collection, enabled only after stamped reads are implemented. */
-  collector?: 'github' | 'gateway-update' | 'providers';
+  collector?: 'github' | 'gateway-update' | 'providers' | 'workspace-index';
   /**
    * The reply's upstream source state. `null` marks an explicit answer that is not an upstream
    * observation; `undefined` means the gateway omitted one and the reply is refused.
@@ -1416,14 +1417,8 @@ export const RESOURCE_QUERY_DEFINITIONS = {
       farmKey('sources'),
     ],
   },
-  [Methods.GIT_FILES]: {
-    persisted: true,
-    maxBytes: 10 * mb,
-    retention: { maxEntries: 8, maxBytes: 40 * mb },
-    live: false,
-    normalizeParams: (params: unknown) => idParams(params, ['slotId']),
-    dependencies: () => [],
-  },
+  [Methods.FS_INDEX]: workspaceIndexDefinition,
+  [Methods.NATIVE_SESSION_WORKSPACE_INDEX]: workspaceIndexDefinition,
   // Spec files are also edited outside the gateway, and nothing watches them yet.
   [Methods.BACKLOG_SPEC_GET]: {
     persisted: true,
@@ -1656,7 +1651,8 @@ export function resourceCollectorQuery(
   const definition: ResourceQueryDefinition =
     RESOURCE_QUERY_DEFINITIONS[method as ResourceReadMethod];
   if (!definition.collector) throw new Error('Provide a registered collector read');
-  const query = resourceQuery(method as ResourceCollectorReadMethod, params);
+  // Its dependencies are not kept, so an observer needs no reader identity here.
+  const query = resourceQuery(method as ResourceCollectorReadMethod, params, 'observer');
   return { id: query.id, method: method as ResourceCollectorReadMethod, params: query.params };
 }
 
@@ -1676,7 +1672,7 @@ export interface ResourceQuery<T = unknown> {
   readonly maxBytes: number;
   readonly retention?: ResourceQueryRetention;
   readonly live: boolean;
-  readonly collector?: 'github' | 'gateway-update' | 'providers';
+  readonly collector?: 'github' | 'gateway-update' | 'providers' | 'workspace-index';
   readonly sourceObservation?: (data: unknown) => UpstreamObservation | null | undefined;
   readonly persistedData?: (data: unknown) => unknown;
   readonly requiresObservedRead?: boolean;

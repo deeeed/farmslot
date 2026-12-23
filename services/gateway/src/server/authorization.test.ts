@@ -903,6 +903,8 @@ test('resource capabilities and principal generations reach farm, node and nativ
             'pr.reviewComments',
             'runner.modelCatalog',
             'providerAccounts.snapshot',
+            'fs.index',
+            'native.session.workspace.index',
           ],
         },
       });

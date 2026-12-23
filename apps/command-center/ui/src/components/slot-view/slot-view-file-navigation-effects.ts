@@ -1,6 +1,7 @@
 import type { SlotView } from './slot-view.js';
 import { resolveSlotViewOpenFilePath } from './slot-view-file-navigation-model.js';
 import { parseBranchDiffKey, realPath } from './slot-view-model.js';
+import { chooseSlotViewFileWhileLoading } from './slot-view-url-effects.js';
 
 export async function navigateSlotViewComment(
   view: SlotView,
@@ -24,14 +25,17 @@ export async function openSlotViewIndexedFile(
   view: SlotView,
   path: string,
   line: number,
+  column = 0,
 ): Promise<void> {
-  const resolvedPath = resolveSlotViewOpenFilePath(view._fileIndex, path);
+  const resolvedPath = resolveSlotViewOpenFilePath(view._workspaceFiles.index.paths, path);
   view._revealLine = 0;
+  chooseSlotViewFileWhileLoading(view, resolvedPath);
   await view._handleFileSelect(resolvedPath);
   if (line > 0) {
     requestAnimationFrame(() =>
       requestAnimationFrame(() => {
         view._revealLine = line;
+        view._revealColumn = column;
       }),
     );
   }

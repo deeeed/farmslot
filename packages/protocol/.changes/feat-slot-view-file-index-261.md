@@ -1,0 +1,2 @@
+- Add `fs.index` and `native.session.workspace.index`, which list every file of a workspace and then send only what changed. They replace `git.files`.
+- Add a file name search (`@farmslot/protocol/workspace-files`) with ranked matches, highlights and `name:line:column`.

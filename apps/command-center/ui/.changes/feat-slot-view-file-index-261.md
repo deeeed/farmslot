@@ -1,0 +1,3 @@
+- Find a file with Cmd+P or Cmd+O (Ctrl off a Mac) in Slot View and in a session. Cmd+Enter opens it in a second, read-only pane.
+- Type `@` in a message to insert the path of a workspace file.
+- File search ranks matches better, includes new and task files, and works outside Git and offline.

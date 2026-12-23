@@ -33,6 +33,7 @@ import { attachNativeSessionTask } from '../native-control/session-task.js';
 import { updateNativeSessionTmuxLinks } from '../native-control/session-tmux-links.js';
 import { nativeSessionWatchRoute } from '../native-control/session-watches-route.js';
 import { nativeConversations } from '../resources/native-conversations.js';
+import { readWorkspaceIndexRoute } from '../resources/workspace-index-read.js';
 import { withRunSessionUsageContext } from '../runtime/run-session-usage-context.js';
 import { authorizeGatewayMethod, isAdminPrincipal } from '../security/authorization.js';
 import { assertNativeWorkerRpcAccess } from '../security/native-worker-access.js';
@@ -110,6 +111,16 @@ function routeNativeDetailRead(
     case Methods.NATIVE_SESSION_SUBAGENT_READ:
     case Methods.NATIVE_SESSION_WORK_READ:
       return toNativeHost(method, p, context);
+    // The gateway knows when the list is out of date, so the read stays here.
+    case Methods.NATIVE_SESSION_WORKSPACE_INDEX:
+      return {
+        handled: true,
+        value: readWorkspaceIndexRoute(
+          method,
+          p,
+          authorizeGatewayMethod(context.authRuntime, context.state, method),
+        ),
+      };
     default:
       return UNHANDLED_ROUTE;
   }

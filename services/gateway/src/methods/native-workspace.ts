@@ -265,11 +265,13 @@ export async function resolveObservedNativeWorkspace(
 ): Promise<import('../resources/workspace-read.js').NativeWorkspaceIdentity> {
   const { nativeSessionRoute } = await loadNativeSession();
   const { runWithSessionOriginator } = await loadWorkOriginator();
+  // An index read's revision is no part of the session it names.
+  const { since: _since, ...target } = params;
   const { session } = (await runWithSessionOriginator(principal, () =>
     nativeSessionRoute(
       Methods.NATIVE_SESSION_READ,
       {
-        ...params,
+        ...target,
         limit: 1,
       },
       principal,

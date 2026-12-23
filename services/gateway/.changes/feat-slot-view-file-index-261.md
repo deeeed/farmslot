@@ -1,0 +1,1 @@
+- Serve `fs.index` and `native.session.workspace.index`. A watched workspace is listed again only after a change and while someone looks, and an edit to an existing file sends nothing. `git.files` is gone.

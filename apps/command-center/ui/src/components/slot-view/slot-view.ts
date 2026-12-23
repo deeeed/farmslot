@@ -4,7 +4,6 @@ import { customElement } from 'lit/decorators.js';
 import type {
   AgentContextSummary,
   GatewayStatusResult,
-  GitFilesResult,
   NodesListResult,
   ResourceListResult,
   Run,
@@ -174,14 +173,13 @@ import {
 } from './slot-view-review-effects.js';
 import { SlotViewRunQueries } from './slot-view-run-queries.js';
 import {
+  createSlotViewFiles,
   executeSlotViewSearch,
   handleSlotViewDiagnosticNavigate,
-  handleSlotViewSearchInput,
   loadSlotViewFileIndex,
   openSlotViewSearchResult,
   runSlotViewDiagnostics,
 } from './slot-view-search-effects.js';
-import { fuzzyFilterSlotViewFiles } from './slot-view-search-model.js';
 import {
   copySlotViewText,
   executeConfiguredSlotViewAction,
@@ -245,10 +243,8 @@ export class SlotView extends SlotViewRecipePresenter {
   readonly _slotActionsQuery = new ResourceQueryController<SlotActionListResult>(this, (state) => {
     this._slotActions = state.data?.actions ?? [];
   });
-  /** The file list behind file search. */
-  readonly _fileIndexQuery = new ResourceQueryController<GitFilesResult>(this, (state) => {
-    this._fileIndex = state.data?.files ?? [];
-  });
+  /** The file list behind Quick Open, mentions and file search. */
+  readonly _workspaceFiles = createSlotViewFiles(this);
   /** The editor's diff tab; opened from the tree and search too, so it filters itself. */
   readonly _testFilter = new DiffTestFilterController(this, {
     patterns: () => this._branchDiffTestPatterns,
@@ -601,6 +597,8 @@ export class SlotView extends SlotViewRecipePresenter {
   }
 
   async _handleFileSelect(path: string) {
+    this._revealColumn = 0;
+    this._workspaceFiles.noteOpened(path);
     return await handleSlotViewFileSelect(this, path);
   }
 
@@ -931,14 +929,6 @@ export class SlotView extends SlotViewRecipePresenter {
     loadSlotViewFileIndex(this);
   }
 
-  _onSearchInput() {
-    handleSlotViewSearchInput(this);
-  }
-
-  _fuzzyFilterFiles(query: string): string[] {
-    return fuzzyFilterSlotViewFiles(this._fileIndex, query);
-  }
-
   _renderEditorHeader() {
     return renderEditorHeader(this);
   }
@@ -993,7 +983,7 @@ export class SlotView extends SlotViewRecipePresenter {
           : nothing}
       </div>
       ${renderSlotPrepareBanner(this)} ${this._renderProgressStatus()}
-      ${renderSlotViewBody(this, { hasResources })}
+      ${renderSlotViewBody(this, { hasResources })} ${this._workspaceFiles.renderQuickOpen()}
       <slot-history-modal
         .disabled=${this._isMutationBlocked}
         slot-id=${this.slotId}

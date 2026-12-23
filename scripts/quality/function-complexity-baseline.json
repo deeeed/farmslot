@@ -129,10 +129,6 @@
       "lines": 208,
       "complexity": 3
     },
-    "apps/command-center/ui/src/components/diff-viewer/code-viewer.ts::CodeViewer.updated": {
-      "lines": 45,
-      "complexity": 26
-    },
     "apps/command-center/ui/src/components/diff-viewer/diff-review.ts::DiffReview.render": {
       "lines": 451,
       "complexity": 21
@@ -617,10 +613,6 @@
       "lines": 162,
       "complexity": 33
     },
-    "apps/command-center/ui/src/components/slot-view/slot-view-keyboard-model.ts::slotViewKeyboardAction": {
-      "lines": 44,
-      "complexity": 30
-    },
     "apps/command-center/ui/src/components/slot-view/slot-view-linked-run-effects.ts::applySlotViewLinkedRun": {
       "lines": 136,
       "complexity": 39
@@ -630,7 +622,7 @@
       "complexity": 44
     },
     "apps/command-center/ui/src/components/slot-view/slot-view-panel-renderers.ts::renderSlotViewBody": {
-      "lines": 699,
+      "lines": 697,
       "complexity": 105
     },
     "apps/command-center/ui/src/components/slot-view/slot-view-panel-styles.ts::renderSlotViewPanelStyles": {
@@ -2233,10 +2225,6 @@
       "lines": 72,
       "complexity": 27
     },
-    "packages/protocol/src/client-cache/registry.ts::workspaceParams": {
-      "lines": 62,
-      "complexity": 26
-    },
     "packages/protocol/src/client-cache/run-details.ts::createRunDetailSync": {
       "lines": 122,
       "complexity": 1
@@ -3545,10 +3533,6 @@
       "lines": 175,
       "complexity": 40
     },
-    "services/gateway/src/methods/git.ts::gitBranchDiff": {
-      "lines": 158,
-      "complexity": 37
-    },
     "services/gateway/src/methods/git.ts::gitDiff": {
       "lines": 123,
       "complexity": 34
@@ -4758,7 +4742,7 @@
       "complexity": 41
     },
     "services/gateway/src/server.ts::dispatchMessage": {
-      "lines": 442,
+      "lines": 441,
       "complexity": 122
     },
     "services/gateway/src/server/clip-http.ts::serveDropHttpRequest": {
@@ -4902,7 +4886,7 @@
       "complexity": 36
     },
     "services/node/src/index.ts::handleRequest": {
-      "lines": 629,
+      "lines": 623,
       "complexity": 98
     },
     "services/node/src/index.ts::handshake": {

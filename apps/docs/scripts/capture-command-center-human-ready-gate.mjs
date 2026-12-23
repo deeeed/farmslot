@@ -715,13 +715,12 @@ function rpcPayload(method, params) {
       };
     case 'fs.read':
       return { path: params.path, content: artifactText(params.path), mimeType: 'text/plain' };
-    case 'git.files':
+    case 'fs.index':
       return {
-        files: [
-          'apps/docs/src/pages/index.js',
-          'apps/docs/docs/products/command-center.md',
-          'TASK.md',
-        ],
+        revision: 'demo',
+        source: 'git',
+        truncated: false,
+        full: ['TASK.md', 'apps/docs/src/pages/index.js'],
       };
     case 'config.pool':
       return { pool: { machine: 'demo-farm', slots: [{ id: slot.slot, repo: '/demo/farmslot' }] } };

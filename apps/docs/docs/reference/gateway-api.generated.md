@@ -189,6 +189,7 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `fleet.worktrees.prune`                 | fleet            | bounded-write | —                                  | —                                  | Fleet Worktrees Prune gateway method.                 |
 | `fs.delete`                             | fs               | high-impact   | —                                  | —                                  | Fs Delete gateway method.                             |
 | `fs.hash`                               | fs               | bounded-write | —                                  | —                                  | Fs Hash gateway method.                               |
+| `fs.index`                              | fs               | bounded-write | —                                  | —                                  | Fs Index gateway method.                              |
 | `fs.list`                               | fs               | read-only     | —                                  | —                                  | Fs List gateway method.                               |
 | `fs.mkdir`                              | fs               | bounded-write | —                                  | —                                  | Fs Mkdir gateway method.                              |
 | `fs.read`                               | fs               | read-only     | —                                  | —                                  | Fs Read gateway method.                               |
@@ -205,7 +206,6 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `git.branchDiff`                        | git              | bounded-write | —                                  | —                                  | Git BranchDiff gateway method.                        |
 | `git.diff`                              | git              | bounded-write | —                                  | —                                  | Git Diff gateway method.                              |
 | `git.discard`                           | git              | high-impact   | —                                  | —                                  | Git Discard gateway method.                           |
-| `git.files`                             | git              | bounded-write | —                                  | —                                  | Git Files gateway method.                             |
 | `git.log`                               | git              | bounded-write | —                                  | —                                  | Git Log gateway method.                               |
 | `git.show`                              | git              | bounded-write | —                                  | —                                  | Git Show gateway method.                              |
 | `git.stage`                             | git              | bounded-write | —                                  | —                                  | Git Stage gateway method.                             |
@@ -270,6 +270,7 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `native.session.work.read`              | native           | read-only     | —                                  | —                                  | Native Session Work Read gateway method.              |
 | `native.session.workspace.changes`      | native           | bounded-write | —                                  | —                                  | Native Session Workspace Changes gateway method.      |
 | `native.session.workspace.diff`         | native           | bounded-write | —                                  | —                                  | Native Session Workspace Diff gateway method.         |
+| `native.session.workspace.index`        | native           | bounded-write | —                                  | —                                  | Native Session Workspace Index gateway method.        |
 | `native.session.workspace.list`         | native           | read-only     | —                                  | —                                  | Native Session Workspace List gateway method.         |
 | `native.session.workspace.read`         | native           | read-only     | —                                  | —                                  | Native Session Workspace Read gateway method.         |
 | `native.session.workspace.resolve`      | native           | high-impact   | —                                  | —                                  | Native Session Workspace Resolve gateway method.      |

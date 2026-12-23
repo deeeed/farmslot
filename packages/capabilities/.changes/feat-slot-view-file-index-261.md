@@ -1,0 +1,1 @@
+- Add a workspace file indexer that lists with Git, ripgrep or a directory walk, and keeps recent lists to answer with deltas.

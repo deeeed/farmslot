@@ -51,6 +51,23 @@ test('slotViewKeyboardAction saves with Cmd+S on a Mac and Ctrl+S elsewhere, nev
   );
 });
 
+test('Quick Open answers to Cmd+P and Cmd+O everywhere on a Mac, and leaves Ctrl to a shell', () => {
+  for (const key of ['p', 'o']) {
+    for (const where of [{}, { inEditable: true }, { inTerminal: true }])
+      assert.deepEqual(slotViewKeyboardAction({ ...base, ...where, metaKey: true, key }, true), {
+        kind: 'find-file',
+      });
+    assert.deepEqual(slotViewKeyboardAction({ ...base, ctrlKey: true, key }, false), {
+      kind: 'find-file',
+    });
+    for (const mac of [true, false])
+      assert.deepEqual(
+        slotViewKeyboardAction({ ...base, inTerminal: true, ctrlKey: true, key }, mac),
+        { kind: 'none' },
+      );
+  }
+});
+
 test('slotViewKeyboardAction follows a rebound file sidebar', () => {
   const bindings = resolveShortcutBindings({ 'slot.fileSidebar': 'Mod+Alt+E' }, true);
   const press = (input: Partial<SlotViewKeyboardDecisionInput>) =>

@@ -140,8 +140,6 @@ export abstract class SlotViewState extends LitElement {
   @state() _searchResults: Array<{ file: string; line: number; column: number; text: string }> = [];
   @state() _searchLoading = false;
   @state() _searchTruncated = false;
-  @state() _fileIndex: string[] = [];
-  @state() _fileSearchResults: string[] = [];
   @state() _saveFeedback: '' | 'saving' | 'saved' = '';
 
   // --- Editing (ADR-009 Amendment 1) ---
@@ -204,6 +202,7 @@ export abstract class SlotViewState extends LitElement {
   @state() _diagnosticsTruncated = false;
   @state() _unavailableContextKeys = new Set<string>();
   @state() _revealLine = 0;
+  @state() _revealColumn = 0;
   @state() _showInlineComments = false;
   @state() _linkedRun: Run | null = null;
   @state() _unpinnedWorkspaceRunId: string | null = null;

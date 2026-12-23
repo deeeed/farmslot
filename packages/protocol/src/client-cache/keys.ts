@@ -21,8 +21,15 @@ export type ResourceKey =
   | { family: 'capability-claims'; machine?: string }
   | { family: 'workbench'; scope: 'list' }
   | { family: 'workbench'; rowKey: string }
-  | { family: 'workspace'; slotId: string; runId?: string }
-  | { family: 'workspace'; nodeId: string; ownerId: string; sessionId: string; contextId?: string }
+  /** `workspace-index` changes only when a file comes or goes; `workspace` with every edit. */
+  | { family: 'workspace' | 'workspace-index'; slotId: string; runId?: string }
+  | {
+      family: 'workspace' | 'workspace-index';
+      nodeId: string;
+      ownerId: string;
+      sessionId: string;
+      contextId?: string;
+    }
   | { family: 'workspace'; nodeId: string; ownerId: string; workspaceId: string }
   | {
       family: 'native-session';
@@ -73,6 +80,7 @@ const RESOURCE_KEY_FAMILIES: Record<ResourceKey['family'], true> = {
   'capability-claims': true,
   workbench: true,
   workspace: true,
+  'workspace-index': true,
   'native-session': true,
   profiles: true,
   configuration: true,

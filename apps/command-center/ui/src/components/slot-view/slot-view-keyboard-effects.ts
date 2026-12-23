@@ -44,6 +44,11 @@ export function handleSlotViewGlobalKey(view: SlotView, event: KeyboardEvent): v
       event.preventDefault();
       void view._saveFile();
       return;
+    case 'find-file':
+      // Also while a dialog is open: the browser would print the page.
+      event.preventDefault();
+      view._workspaceFiles.showQuickOpen();
+      return;
     case 'switch-relative-slot':
       event.preventDefault();
       view._switchRelativeSlot(action.direction);

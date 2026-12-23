@@ -81,6 +81,7 @@ import {
   updateQueuedEditDraft,
 } from './native-session-view-queued-effects.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
+import { sessionFiles, sessionMentionList } from './native-workspace-files.js';
 
 type CommandCenterComposerState = ReturnType<typeof resolveCommandCenterComposerState>;
 
@@ -156,6 +157,10 @@ function handleComposerKeydown(
   slashMatches: readonly NativeSlashCommandSpec[],
 ): void {
   if (event.isComposing) return;
+  if (sessionMentionList(host)?.handleKey(event)) {
+    event.preventDefault();
+    return;
+  }
   const selectingSlash =
     slashMatches.length > 0 && !event.shiftKey && !event.metaKey && !event.ctrlKey;
   if (isComposerSecondarySubmit(event) && composerState.secondaryAction) {
@@ -214,34 +219,42 @@ function renderComposerTextarea(
   composerState: CommandCenterComposerState,
   slashMatches: readonly NativeSlashCommandSpec[],
 ) {
-  return html`<label
-    class=${host.compact ? 'composer-field composer-field--compact' : 'composer-field'}
-    ><span class=${host.compact ? 'sr-only' : 'composer-label'}>Message</span
-    ><textarea
-      data-testid="native-message"
-      ?disabled=${!host.inputAllowed}
-      aria-label="Message"
-      aria-keyshortcuts="/ i Shift+Escape"
-      title="Press i or / to focus, Shift+Esc to leave"
-      rows=${host.compact ? 1 : 3}
-      style=${host.compact && !host.draft ? 'height: auto' : nothing}
-      placeholder=${composerState.placeholder}
-      .value=${live(host.draft)}
-      @paste=${(e: ClipboardEvent) => handleComposerPaste(host, e, false)}
-      @input=${(e: Event) => {
-        const textarea = e.target as HTMLTextAreaElement;
-        const renderKey = composerDraftRenderKey(host.draft);
-        host.draft = textarea.value;
-        if (composerDraftRenderKey(host.draft) === renderKey) markTypedDraftOnly(host);
-        if (host.compact) syncCompactTextareaHeight(textarea);
-        host.slashActiveIndex = 0;
-        if (host.draft !== host.slashDismissedDraft) host.slashDismissedDraft = '';
-        if (host.slashNotice) host.slashNotice = '';
-        scheduleDraftPersist(host);
-      }}
-      @keydown=${(e: KeyboardEvent) => handleComposerKeydown(host, e, composerState, slashMatches)}
-    ></textarea>
-  </label>`;
+  const followCaret = (e: Event) =>
+    sessionMentionList(host)?.follow(e.target as HTMLTextAreaElement);
+  return html`<file-mention-list .files=${sessionFiles(host)}></file-mention-list
+    ><label class=${host.compact ? 'composer-field composer-field--compact' : 'composer-field'}
+      ><span class=${host.compact ? 'sr-only' : 'composer-label'}>Message</span
+      ><textarea
+        data-testid="native-message"
+        ?disabled=${!host.inputAllowed}
+        aria-label="Message"
+        aria-keyshortcuts="/ i Shift+Escape"
+        title="Press i or / to focus, Shift+Esc to leave"
+        rows=${host.compact ? 1 : 3}
+        style=${host.compact && !host.draft ? 'height: auto' : nothing}
+        placeholder=${composerState.placeholder}
+        .value=${live(host.draft)}
+        @paste=${(e: ClipboardEvent) => handleComposerPaste(host, e, false)}
+        @input=${(e: Event) => {
+          const textarea = e.target as HTMLTextAreaElement;
+          const renderKey = composerDraftRenderKey(host.draft);
+          host.draft = textarea.value;
+          if (composerDraftRenderKey(host.draft) === renderKey) markTypedDraftOnly(host);
+          if (host.compact) syncCompactTextareaHeight(textarea);
+          host.slashActiveIndex = 0;
+          if (host.draft !== host.slashDismissedDraft) host.slashDismissedDraft = '';
+          if (host.slashNotice) host.slashNotice = '';
+          scheduleDraftPersist(host);
+          sessionMentionList(host)?.follow(textarea);
+        }}
+        @select=${followCaret}
+        @keyup=${followCaret}
+        @click=${followCaret}
+        @blur=${() => sessionMentionList(host)?.end()}
+        @keydown=${(e: KeyboardEvent) =>
+          handleComposerKeydown(host, e, composerState, slashMatches)}
+      ></textarea>
+    </label>`;
 }
 
 function hasUrgentDeliveryReceipt(

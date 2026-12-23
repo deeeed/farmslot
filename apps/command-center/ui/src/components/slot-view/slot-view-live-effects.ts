@@ -33,7 +33,6 @@ import {
   parseBranchDiffKey,
   realPath,
 } from './slot-view-model.js';
-import { refreshSlotViewFileIndex } from './slot-view-search-effects.js';
 import { updateSlotViewTreeChildren } from './slot-view-tree-model.js';
 
 type LoadContentOptions = {
@@ -664,7 +663,7 @@ export async function handleSlotViewTreeAction(
         });
         if (target.shown()) {
           view._reloadTree();
-          refreshSlotViewFileIndex(view);
+          view._loadFileIndex();
         }
       } catch (err) {
         if (!refusedFileOperation(view, err, target.shown))
@@ -709,7 +708,7 @@ export async function handleSlotViewTreeAction(
             view._openFiles.length > 0 ? view._openFiles[view._openFiles.length - 1].path : '';
         }
         view._reloadTree();
-        refreshSlotViewFileIndex(view);
+        view._loadFileIndex();
       } catch (err) {
         if (!refusedFileOperation(view, err, target.shown))
           console.error('[slot-view] delete failed:', err);
@@ -737,7 +736,7 @@ export async function createSlotViewFile(view: SlotView) {
       runId: target.runId,
     });
     if (!target.shown()) return;
-    refreshSlotViewFileIndex(view);
+    view._loadFileIndex();
     view._newFilePrompt = false;
     view._newFilePath = '';
     // The new file opens through its own read, like every other file: that read makes it editable.

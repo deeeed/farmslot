@@ -9,7 +9,7 @@ import { promisify } from 'node:util';
 import type { ExecOptions } from '../core/index.js';
 import { makeVars } from '../runners/test-fixtures.js';
 
-import { gitBranchDiff, gitFiles, gitStatus } from './git.js';
+import { gitBranchDiff, gitStatus } from './git.js';
 import { execFarmGitArgvOnSlot } from './git-repository.js';
 
 const execFile = promisify(execFileCallback);
@@ -40,7 +40,7 @@ async function runRealLocal(argv: string[], options?: ExecOptions) {
   }
 }
 
-test('gitStatus, gitFiles, and gitBranchDiff return clean non-git results on a real non-git directory', async (t) => {
+test('gitStatus and gitBranchDiff return clean non-git results on a real non-git directory', async (t) => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'farmslot-non-git-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   await writeFile(path.join(dir, 'notes.md'), 'hello workspace\n');
@@ -64,9 +64,6 @@ test('gitStatus, gitFiles, and gitBranchDiff return clean non-git results on a r
     changes: [],
     repository: false,
   });
-
-  const files = await gitFiles({ slotId: 'non-git-slot' }, deps);
-  assert.deepEqual(files, { files: [] });
 
   const branchDiff = await gitBranchDiff({ slotId: 'non-git-slot', base: 'main' }, deps);
   assert.deepEqual(branchDiff, {

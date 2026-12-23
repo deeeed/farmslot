@@ -74,6 +74,11 @@ function makeSlot(overrides: Partial<SlotStatus> = {}): SlotStatus {
   } as SlotStatus;
 }
 
+function fileIndexStub(warm: () => void) {
+  const state = { status: 'ready', data: { full: ['notes.md'], truncated: false } };
+  return { index: { warm, state, paths: ['notes.md'] } };
+}
+
 test('non-git workspace completes live init ready, skips git-only RPCs, and renders calm Source Control while keeping file-tree usable', async (t) => {
   gateway.connectionState = 'connected';
   gateway.connectionEpoch = 1;
@@ -129,7 +134,7 @@ test('non-git workspace completes live init ready, skips git-only RPCs, and rend
   liveResourceCache = cache;
   resourceWorkspaceKey = owner;
   const host = new FakeControllerHost();
-  const fileIndexQueries: unknown[] = [];
+  let fileIndexWarms = 0;
   let detectPRCalls = 0;
   let loadBranchDiffCalls = 0;
 
@@ -157,13 +162,7 @@ test('non-git workspace completes live init ready, skips git-only RPCs, and rend
     _activeFile: '',
     _pinnedFolder: '',
     _searchQuery: '',
-    _fileIndex: [],
-    _fileIndexQuery: {
-      setQuery: (query: unknown) => {
-        fileIndexQueries.push(query);
-      },
-      retry: async () => undefined,
-    },
+    _workspaceFiles: fileIndexStub(() => fileIndexWarms++),
     _teardownLive: () => teardownSlotViewLive(view),
     _loadFileIndex: () => loadSlotViewFileIndex(view),
     _restoreFileFromUrl: async () => {},
@@ -197,12 +196,7 @@ test('non-git workspace completes live init ready, skips git-only RPCs, and rend
   assert.equal(view._git?.repository, false);
   assert.equal(detectPRCalls, 0, '_detectPR is skipped on non-git workspaces');
   assert.equal(loadBranchDiffCalls, 0, '_loadBranchDiff is skipped on non-git workspaces');
-  assert.deepEqual(
-    fileIndexQueries,
-    [undefined],
-    'GIT_FILES query is cleared instead of sent on non-git workspaces',
-  );
-  assert.ok(!seenMethods.includes(Methods.GIT_FILES));
+  assert.equal(fileIndexWarms, 1, 'the file list is read for non-git workspaces too');
   assert.ok(!seenMethods.includes(Methods.GIT_BRANCH_DIFF));
   assert.ok(!seenMethods.includes(Methods.PR_FOR_SLOT));
 
@@ -223,8 +217,8 @@ test('non-git workspace completes live init ready, skips git-only RPCs, and rend
     /Not a git repository — file editing and browsing remain available\./,
   );
 
-  // Quick file search status explains that git file index is unavailable rather than hanging on "Loading...".
-  assert.match(litText(renderFileSearchResults(view)), /not a git repository/i);
+  // File search works from the list, whatever Git says.
+  assert.match(litText(renderFileSearchResults(view)), /1 files indexed/);
 
   // Status strip and info panel show subtle "no git" instead of a broken/blank branch pill.
   const stripText = litText(
@@ -285,7 +279,7 @@ test('normal git workspace still runs PR detection, branch diff, file index, and
   liveResourceCache = cache;
   resourceWorkspaceKey = owner;
   const host = new FakeControllerHost();
-  const fileIndexQueries: unknown[] = [];
+  let fileIndexWarms = 0;
   let detectPRCalls = 0;
   let loadBranchDiffCalls = 0;
 
@@ -315,12 +309,7 @@ test('normal git workspace still runs PR detection, branch diff, file index, and
     _openFiles: [],
     _activeFile: '',
     _pinnedFolder: '',
-    _fileIndexQuery: {
-      setQuery: (query: unknown) => {
-        fileIndexQueries.push(query);
-      },
-      retry: async () => undefined,
-    },
+    _workspaceFiles: fileIndexStub(() => fileIndexWarms++),
     _teardownLive: () => teardownSlotViewLive(view),
     _loadFileIndex: () => loadSlotViewFileIndex(view),
     _restoreFileFromUrl: async () => {},
@@ -350,7 +339,7 @@ test('normal git workspace still runs PR detection, branch diff, file index, and
   assert.equal(view._git?.repository, undefined);
   assert.equal(detectPRCalls, 1);
   assert.equal(loadBranchDiffCalls, 1);
-  assert.ok(fileIndexQueries[0], 'GIT_FILES query is bound for git repositories');
+  assert.equal(fileIndexWarms, 1);
 
   const sourceTemplate = renderSlotViewSidebarSource(view);
   assert.ok(sourceTemplate.strings.join('').includes('<git-changes'));

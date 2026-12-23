@@ -10,6 +10,7 @@ export type SlotViewKeyboardAction =
   | { kind: 'toggle-sidebar' }
   | { kind: 'toggle-resource-panel' }
   | { kind: 'save-file' }
+  | { kind: 'find-file' }
   | { kind: 'switch-relative-slot'; direction: -1 | 1 }
   | { kind: 'close-new-file-prompt' };
 
@@ -32,12 +33,13 @@ const SLOT_ACTIONS = {
   'slot.fileSidebar': { kind: 'toggle-sidebar' },
   'slot.resourcePanel': { kind: 'toggle-resource-panel' },
   'slot.save': { kind: 'save-file' },
+  'find.file': { kind: 'find-file' },
 } as const satisfies Record<string, SlotViewKeyboardAction>;
 const SLOT_ACTION_IDS = Object.keys(SLOT_ACTIONS) as (keyof typeof SLOT_ACTIONS)[];
 
 /**
  * The file sidebar is Cmd+Shift+B (Ctrl off a Mac), so Cmd+B stays the app sidebar's; the
- * resource panel Cmd+Shift+S and Save Cmd+S. A terminal keeps them all; the operator may rebind them.
+ * resource panel Cmd+Shift+S, Save Cmd+S and Quick Open Cmd+P. A terminal keeps all but Quick Open, on a Mac; the operator may rebind them.
  */
 export function slotViewKeyboardAction(
   input: SlotViewKeyboardDecisionInput,

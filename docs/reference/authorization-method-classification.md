@@ -143,6 +143,7 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `fleet.worktrees.prune`                 | admin                |                                                                                    |
 | `fs.delete`                             | admin                |                                                                                    |
 | `fs.hash`                               | admin                |                                                                                    |
+| `fs.index`                              | admin                |                                                                                    |
 | `fs.list`                               | admin                |                                                                                    |
 | `fs.mkdir`                              | admin                |                                                                                    |
 | `fs.read`                               | admin                |                                                                                    |
@@ -159,7 +160,6 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `git.branchDiff`                        | admin                |                                                                                    |
 | `git.diff`                              | admin                |                                                                                    |
 | `git.discard`                           | admin                |                                                                                    |
-| `git.files`                             | admin                |                                                                                    |
 | `git.log`                               | admin                |                                                                                    |
 | `git.show`                              | admin                |                                                                                    |
 | `git.stage`                             | admin                |                                                                                    |
@@ -224,6 +224,7 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `native.session.work.read`              | native-owner         |                                                                                    |
 | `native.session.workspace.changes`      | native-owner         |                                                                                    |
 | `native.session.workspace.diff`         | native-owner         |                                                                                    |
+| `native.session.workspace.index`        | native-owner         |                                                                                    |
 | `native.session.workspace.list`         | native-owner         |                                                                                    |
 | `native.session.workspace.read`         | native-owner         |                                                                                    |
 | `native.session.workspace.resolve`      | native-owner         |                                                                                    |

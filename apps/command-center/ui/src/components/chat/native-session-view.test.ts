@@ -2816,6 +2816,7 @@ test('Cmd+Shift+D toggles split drawer only on active visible non-compact Native
     let defaultPrevented = false;
     let stoppedImmediate = false;
     return {
+      composedPath: () => [],
       key: 'D',
       // Cmd on a Mac, Ctrl elsewhere: the platform's own Workspace-beside-chat chord.
       metaKey: APPLE_PLATFORM,

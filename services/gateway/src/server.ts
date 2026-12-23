@@ -112,10 +112,11 @@ import {
   canReadWorkspaceResourceKey,
   registerWorkspaceReadAlias,
 } from './resources/workspace-authorization.js';
+import { admitWorkspaceRead } from './resources/workspace-index-read.js';
 import { acceptWorkspaceSourceEvent } from './resources/workspace-node-observations.js';
 import { workspaceObservations } from './resources/workspace-observations.js';
 import {
-  captureWorkspaceRead,
+  type NativeWorkspaceIdentity,
   nativeWorkspaceReadMethods,
   runWorkspaceObservedRead,
   workspaceReadMethods,
@@ -1019,11 +1020,10 @@ async function dispatchMessage(
       workspace && workspaceParams?.slotId && workspaceParams?.runId
         ? Object.fromEntries(Object.entries(workspaceParams).filter(([key]) => key !== 'runId'))
         : params;
-    let nativeWorkspaceIdentity:
-      | import('./resources/workspace-read.js').NativeWorkspaceIdentity
-      | undefined;
+    let nativeWorkspaceIdentity: NativeWorkspaceIdentity | undefined;
     const checkWorkspace = workspace
-      ? await captureWorkspaceRead(
+      ? await admitWorkspaceRead(
+          frame.method,
           params as Record<string, unknown>,
           [...query!.dependencies],
           nativeWorkspaceReadMethods.includes(frame.method)
@@ -1259,7 +1259,7 @@ async function deliverResourceChanges(
                   (native) =>
                     native || canReadVisibleModelPreferenceKey(activeAuthRuntime!, state, key),
                 )
-            : key.family === 'workspace'
+            : key.family === 'workspace' || key.family === 'workspace-index'
               ? canReadWorkspaceResourceKey(activeAuthRuntime!, state, key)
               : canReadResourceKey(activeAuthRuntime!, state, key),
         ),

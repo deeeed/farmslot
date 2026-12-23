@@ -1,0 +1,1 @@
+- Answer `fs.index`, so remote workspaces have a file index.

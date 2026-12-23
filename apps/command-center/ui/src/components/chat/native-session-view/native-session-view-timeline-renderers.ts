@@ -89,6 +89,7 @@ import {
   renderSubagentTimeline,
 } from './native-session-view-subagent-effects.js';
 import { type SupersededCards, timelineDistance } from './native-session-view-types.js';
+import { sessionFiles } from './native-workspace-files.js';
 
 type DisplayRowItem = ReturnType<typeof buildNativeDisplayRowsForMode>[number];
 
@@ -316,6 +317,7 @@ function renderActiveSessionBody(
       </section>
       ${renderWorkspacePane(host, session)}
     </div>
+    ${sessionFiles(host).renderQuickOpen()}
   `;
 }
 

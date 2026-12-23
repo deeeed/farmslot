@@ -201,7 +201,7 @@ Reuse `WorkspaceObservations`, which already watches the workspace. Its callback
 
 ### Client store
 
-Use the persisted resource cache that holds `git.files` now, with its limit of 8 workspaces and 40 MB. Quick Open shows the saved list at once and refreshes behind it. Offline, it shows the saved list with its age. A file with no saved content says so when opened.
+Use the persisted resource cache, with a limit of 8 workspaces and 40 MB. Quick Open shows the saved list at once and refreshes behind it. Offline, it shows the saved list with its age. A file with no saved content says so when opened.
 
 ### Scorer
 

@@ -231,6 +231,16 @@ export const SHORTCUT_ACTIONS: readonly ShortcutAction[] = [
     editable: true,
     terminal: 'mac',
   },
+  {
+    id: 'find.file',
+    group: 'find',
+    label: 'Find a file of the open slot or session',
+    defaults: ['Mod+P', 'Mod+O'],
+    customizable: true,
+    editable: true,
+    // Ctrl+P and Ctrl+O belong to the shell.
+    terminal: 'mac',
+  },
   fixed('find.bar', 'find', 'Find bar: next, previous, close', ['Enter', 'Shift+Enter', 'Esc']),
   fixed('input.focus', 'sessions', 'Type in the open chat or terminal', ['i', '/']),
   fixed('input.toggle', 'sessions', 'Leave the input, or go back to it', ['Shift+Esc']),

@@ -217,6 +217,7 @@ export class CodeViewer extends LitElement {
   @property({ type: Array }) commentThreads: PRReviewThread[] = [];
   @property({ type: Boolean }) showComments = true;
   @property({ type: Number }) revealLine = 0;
+  @property({ type: Number }) revealColumn = 0;
   /** Full repo-relative path for this file (used for model URI + cross-file nav) */
   @property() filePath = '';
   @property({ attribute: false }) diagnostics: Diagnostic[] = [];
@@ -365,10 +366,9 @@ export class CodeViewer extends LitElement {
       this._applyCommentDecorations();
       this._applyCommentZones();
     }
-    if (changed.has('revealLine')) this._revealRequestedLine();
-    if (changed.has('readOnly') && this._editor) {
-      this._editor.updateOptions({ readOnly: this.readOnly });
-    }
+    if (['revealLine', 'revealColumn'].some((name) => changed.has(name)))
+      this._revealRequestedLine();
+    if (changed.has('readOnly')) this._editor?.updateOptions({ readOnly: this.readOnly });
     if (changed.has('diagnostics') || changed.has('filePath') || changed.has('content')) {
       this._applyDiagnosticMarkers();
     }
@@ -389,7 +389,7 @@ export class CodeViewer extends LitElement {
     if (this._revealDecorations) this._revealDecorations.set(decorations);
     else this._revealDecorations = this._editor.createDecorationsCollection(decorations);
     this._editor.revealLineInCenter(this.revealLine);
-    this._editor.setPosition({ lineNumber: this.revealLine, column: 1 });
+    this._editor.setPosition({ lineNumber: this.revealLine, column: this.revealColumn || 1 });
   }
 
   override disconnectedCallback() {

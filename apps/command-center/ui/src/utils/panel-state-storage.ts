@@ -17,12 +17,12 @@ function ownerPrefix(owner: PanelOwner, scope: string): string {
   return `farmslot:workbench:v1:${scope}:${owner.kind}:`;
 }
 
-function ownerId(owner: PanelOwner): string {
+export function panelOwnerId(owner: PanelOwner): string {
   return owner.kind === 'slot' ? owner.slotId : `${owner.executionNodeId}:${owner.sessionId}`;
 }
 
 export function panelStateKey(owner: PanelOwner, scope: string): string {
-  return `${ownerPrefix(owner, scope)}${ownerId(owner)}`;
+  return `${ownerPrefix(owner, scope)}${panelOwnerId(owner)}`;
 }
 
 /** Choices made before anyone was known to own them, kept for the first owner to appear. */
@@ -71,7 +71,7 @@ export function readPanelState(
   owner: PanelOwner,
   scope: string | undefined,
 ): Record<string, boolean> {
-  if (!scope) return unowned.get(`${owner.kind}:${ownerId(owner)}`)?.open ?? {};
+  if (!scope) return unowned.get(`${owner.kind}:${panelOwnerId(owner)}`)?.open ?? {};
   adoptUnowned(scope);
   return savedPanels(panelStateKey(owner, scope));
 }
@@ -84,7 +84,7 @@ export function savePanelState(
   scope: string | undefined,
 ): void {
   if (!scope) {
-    const id = `${owner.kind}:${ownerId(owner)}`;
+    const id = `${owner.kind}:${panelOwnerId(owner)}`;
     unowned.set(id, { owner, open: { ...unowned.get(id)?.open, [panel]: open } });
     return;
   }
