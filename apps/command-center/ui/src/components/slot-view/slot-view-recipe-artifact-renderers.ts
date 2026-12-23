@@ -18,6 +18,7 @@ import {
 
 import { isImageRecipeArtifact, isVideoRecipeArtifact } from './slot-view-recipe-helpers.js';
 import type { SlotViewRecipePresenter } from './slot-view-recipe-presenter.js';
+import { toggleSlotViewRecipeArtifact } from './slot-view-recipe-run-effects.js';
 
 export function renderGeneratedVisualArtifacts(
   view: SlotViewRecipePresenter,
@@ -52,9 +53,7 @@ export function renderGeneratedVisualArtifacts(
       selected: view._selectedRecipeArtifactPath === artifact.path,
       openLabel: 'Select preview',
       open: () => {
-        view._selectedRecipeArtifactPath =
-          view._selectedRecipeArtifactPath === artifact.path ? null : artifact.path;
-        view._syncUrlState();
+        toggleSlotViewRecipeArtifact(view, artifact.path);
         void view._loadSelectedRecipeArtifactPreview(recipeHost);
       },
     })),

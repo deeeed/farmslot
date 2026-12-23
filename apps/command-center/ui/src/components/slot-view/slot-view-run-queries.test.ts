@@ -53,6 +53,7 @@ test('slot observations preserve exact native pins and reject stale, previous-vi
   let selected = native;
   let hold = false;
   let revision = 0;
+  let linked: { run: string; artifact: string } | undefined;
   const stamp = (method: ResourceReadMethod, params: unknown) => ({
     epoch: fake.resourceEpoch,
     dependencies: resourceQuery(method, params).dependencies.map((key) => ({ key, revision })),
@@ -94,8 +95,8 @@ test('slot observations preserve exact native pins and reject stale, previous-vi
       return run?.status ?? null;
     },
     _readyGateDecision: () => null,
-    _requestedRecipeRunFromUrl: () => null,
-    _requestedRecipeArtifactFromUrl: () => null,
+    _requestedRecipeRunFromUrl: () => linked?.run ?? null,
+    _requestedRecipeArtifactFromUrl: () => linked?.artifact ?? null,
     _requestedRecipeDependencyFromUrl: () => null,
     _requestedRecipeNodeFromUrl: () => 'n7',
     _requestedRecipeEvidenceModeFromUrl: () => null,
@@ -178,6 +179,8 @@ test('slot observations preserve exact native pins and reject stale, previous-vi
     'A previous view acknowledgement cannot act on its replacement',
   );
 
+  linked = { run: 'new', artifact: 'a.png' };
+  const selection = () => [view._selectedRecipeRunId, view._selectedRecipeArtifactPath];
   const sentBefore = socket.sent.length;
   hold = true;
   revision++;
@@ -198,6 +201,7 @@ test('slot observations preserve exact native pins and reject stale, previous-vi
     ['native', true, false],
     'A saved recipe list does not end what a link names',
   );
+  assert.deepEqual(selection(), ['new', 'a.png'], 'nor replaces the run it lacks');
   hold = false;
   for (const { id } of socket.sent.slice(sentBefore))
     socket.failure(id, { code: 'READ_FAILED', message: 'Not yet' });
@@ -206,6 +210,7 @@ test('slot observations preserve exact native pins and reject stale, previous-vi
   await queries.retry();
   await flush();
   assert.equal(view._recipeRunsHydrated, true, 'The current list does');
+  assert.deepEqual(selection(), ['', null], 'and an unknown run gives way');
 
   hold = true;
   await gateway.setAuthCredentials({ token: 'new-owner-secret' });

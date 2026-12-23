@@ -123,9 +123,21 @@ export function applySlotViewRecipeRunsResult(
   }
   view._recipeRuns = result.recipeRuns;
   const pendingRecipeRunId = view._pendingRecipeRunSelectionId;
+  const requestedRecipeRunId = view._requestedRecipeRunFromUrl();
+  if (
+    requestedRecipeRunId &&
+    !view._recipeRunsHydrated &&
+    !view._recipeRunsCurrent &&
+    !result.recipeRuns.some((group) => group.id === requestedRecipeRunId)
+  ) {
+    // A saved list older than the linked run: leave the link's selection for the current list.
+    view._selectedRecipeRunId = requestedRecipeRunId;
+    view._selectedRecipeArtifactPath = view._requestedRecipeArtifactFromUrl();
+    return;
+  }
   const desiredId = slotViewDesiredRecipeRunId({
     recipeRuns: result.recipeRuns,
-    requestedRecipeRunId: view._requestedRecipeRunFromUrl(),
+    requestedRecipeRunId,
     pendingRecipeRunId,
     currentRecipeRunId: view._selectedRecipeRunId,
     gatewaySelectedRecipeRunId: result.selectedRecipeRunId,
@@ -187,4 +199,25 @@ export function pickSlotViewRecipeNode(
   view._recipeEvidenceCache = null;
   view._syncUrlState();
   void view._loadSelectedRecipeArtifactPreview(recipeHost);
+}
+
+/** The operator chose evidence for the picked step, or for the whole run. */
+export function pickSlotViewRecipeEvidenceMode(
+  view: SlotViewRecipePresenter,
+  recipeHost: RecipeHost,
+  mode: 'all' | 'node',
+): void {
+  clearLinkedRecipeSelection(view.slotId, 'artifact');
+  view._recipeEvidenceMode = mode;
+  view._selectedRecipeArtifactPath = null;
+  view._recipeEvidenceCache = null;
+  view._syncUrlState();
+  void view._loadSelectedRecipeArtifactPreview(recipeHost);
+}
+
+/** The operator clicked an artifact: show it, or stop showing it. */
+export function toggleSlotViewRecipeArtifact(view: SlotViewRecipePresenter, path: string): void {
+  clearLinkedRecipeSelection(view.slotId, 'artifact');
+  view._selectedRecipeArtifactPath = view._selectedRecipeArtifactPath === path ? null : path;
+  view._syncUrlState();
 }

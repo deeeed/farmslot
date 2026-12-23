@@ -39,7 +39,9 @@ import {
 import type { SlotViewRecipePresenter } from './slot-view-recipe-presenter.js';
 import {
   pickSlotViewRecipeDependency,
+  pickSlotViewRecipeEvidenceMode,
   pickSlotViewRecipeNode,
+  toggleSlotViewRecipeArtifact,
 } from './slot-view-recipe-run-effects.js';
 import {
   selectedSlotViewRecipeDependencyLabel,
@@ -252,13 +254,7 @@ export function renderRecipeEvidenceSection(
                         'node'
                           ? `border-color:${colors.accent}; color:${colors.accent};`
                           : ''}"
-                        @click=${() => {
-                          view._recipeEvidenceMode = 'node';
-                          view._selectedRecipeArtifactPath = null;
-                          view._recipeEvidenceCache = null;
-                          view._syncUrlState();
-                          void view._loadSelectedRecipeArtifactPreview(recipeHost);
-                        }}
+                        @click=${() => pickSlotViewRecipeEvidenceMode(view, recipeHost, 'node')}
                       >
                         Node
                       </button>
@@ -269,13 +265,7 @@ export function renderRecipeEvidenceSection(
                         'all'
                           ? `border-color:${colors.accent}; color:${colors.accent};`
                           : ''}"
-                        @click=${() => {
-                          view._recipeEvidenceMode = 'all';
-                          view._selectedRecipeArtifactPath = null;
-                          view._recipeEvidenceCache = null;
-                          view._syncUrlState();
-                          void view._loadSelectedRecipeArtifactPreview(recipeHost);
-                        }}
+                        @click=${() => pickSlotViewRecipeEvidenceMode(view, recipeHost, 'all')}
                       >
                         All
                       </button>
@@ -387,9 +377,7 @@ export function renderRecipeEvidenceSection(
                   @artifact-open=${(event: CustomEvent<{ index: number }>) => {
                     const artifact = filteredArtifacts[event.detail.index];
                     if (!artifact) return;
-                    view._selectedRecipeArtifactPath =
-                      view._selectedRecipeArtifactPath === artifact.path ? null : artifact.path;
-                    view._syncUrlState();
+                    toggleSlotViewRecipeArtifact(view, artifact.path);
                     void view._loadSelectedRecipeArtifactPreview(recipeHost);
                   }}
                 ></artifact-browser>`}

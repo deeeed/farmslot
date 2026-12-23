@@ -156,10 +156,18 @@ export function clearSlotViewPanelParams(slotId: string, panel: string): void {
   if (panel === 'resource' || panel === 'review') dropSlotViewParams(slotId, PANEL_PARAMS[panel]);
 }
 
-/** The operator picked something else in the recipe, so what a link named below it is over. */
-export function clearLinkedRecipeSelection(slotId: string, picked: 'recipe' | 'node'): void {
-  const below = ['recipeNode', 'recipeEvidenceMode', 'recipeArtifact'];
-  dropSlotViewParams(slotId, picked === 'node' ? below : ['recipeDependency', ...below]);
+const RECIPE_SELECTION_PARAMS = {
+  recipe: ['recipeDependency', 'recipeNode', 'recipeEvidenceMode', 'recipeArtifact'],
+  node: ['recipeNode', 'recipeEvidenceMode', 'recipeArtifact'],
+  artifact: ['recipeArtifact'],
+} as const;
+
+/** The operator picked something else in the recipe, so what a link named from there on is over. */
+export function clearLinkedRecipeSelection(
+  slotId: string,
+  picked: keyof typeof RECIPE_SELECTION_PARAMS,
+): void {
+  dropSlotViewParams(slotId, RECIPE_SELECTION_PARAMS[picked]);
 }
 
 export function requestedReviewDrawerModeFromHash(hash?: string): ReviewDrawerMode | null {

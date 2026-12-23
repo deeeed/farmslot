@@ -177,6 +177,8 @@ test('closing a panel takes its items out of the address at once, and nothing el
 test('picking a node or a recipe ends what a link named below it, and keeps the run', () => {
   const link = '?recipeRun=r&recipeDependency=d&recipeNode=n&recipeEvidenceMode=node';
   location.hash = `#slot/a${link}&recipeArtifact=x`;
+  clearLinkedRecipeSelection('a', 'artifact');
+  assert.equal(location.hash, `#slot/a${link}`);
   clearLinkedRecipeSelection('a', 'node');
   assert.equal(location.hash, '#slot/a?recipeRun=r&recipeDependency=d');
   clearLinkedRecipeSelection('a', 'recipe');
