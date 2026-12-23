@@ -32,6 +32,7 @@ export const nativeOwnerMethods = new Set([
   ),
   ...['list', 'create', 'cancel'].map((op) => `native.session.watch.${op}`),
   ...['get', 'update'].map((op) => `native.session.outline.${op}`),
+  ...['get', 'update'].map((op) => `native.session.cardReceipts.${op}`),
 ]);
 
 // Every signed-in person or service may call these; their routes act only on the caller itself.

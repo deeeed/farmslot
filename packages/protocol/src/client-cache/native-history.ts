@@ -19,6 +19,7 @@ import { utf8ByteLength } from '../utf8-byte-length.js';
 
 import { canActOn } from './held-data.js';
 import type { ResourceReadStamp } from './keys.js';
+import { assignCardKeys, sameCardKeys } from './native-card-keys.js';
 import { buildStandaloneTimelineEntry } from './native-conversation-history.js';
 import { nativeHistoryParams, nativeObservationQuery } from './native-history-query.js';
 import { createNativeTimelineSegmentTracker } from './native-subagent-coalesce.js';
@@ -408,6 +409,7 @@ export function nativeTimeline(
     }
   }
   const before = new Map(previous?.map((entry) => [entry.key, entry]));
+  assignCardKeys(entries, before);
   return entries.map((entry) => {
     const from = sources.get(entry)!;
     const kept = before.get(entry.key);
@@ -417,6 +419,7 @@ export function nativeTimeline(
       keptFrom &&
       kept.kind === entry.kind &&
       kept.text === entry.text &&
+      sameCardKeys(kept, entry) &&
       sameTurnUsage(kept.usage, entry.usage) &&
       keptFrom.length === from.length &&
       keptFrom.every((event, index) => event === from[index])

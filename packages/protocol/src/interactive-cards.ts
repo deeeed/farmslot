@@ -385,7 +385,8 @@ export interface InteractiveCardKindSpec<
 
 export type InteractiveCardSegment<TCard extends InteractiveCardEnvelope = NativeInteractiveCard> =
   | { type: 'markdown'; text: string }
-  | { type: 'card'; card: TCard; index: number };
+  /** `source` is what the card's fence holds, as written. */
+  | { type: 'card'; card: TCard; index: number; source: string };
 
 export interface InteractiveDispatchSelection {
   project?: string;
@@ -1601,7 +1602,7 @@ export function parseInteractiveCards<TExtra extends InteractiveCardEnvelope = n
               : before.replace(/\s+$/, '');
           segments.push({ type: 'markdown', text: cleaned });
         }
-        segments.push({ type: 'card', card, index: cardIndex });
+        segments.push({ type: 'card', card, index: cardIndex, source: body });
         cardIndex += 1;
         mdStart = lineEnd;
       }

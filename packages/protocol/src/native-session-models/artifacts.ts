@@ -1,4 +1,5 @@
-import type { NativeTimelineEntry } from '../client-cache/index.js';
+import { interactiveCardKeys } from '../client-cache/native-card-keys.js';
+import type { NativeTimelineEntry } from '../client-cache/native-history.js';
 import {
   formatChoiceCardReply,
   formatConfirmCardReply,
@@ -33,9 +34,9 @@ export interface ConversationArtifactItem {
   title: string;
   summary: string;
   timestamp?: string;
-  /** The card's receipt: this device's, else one inferred from a reply sent on another device. */
+  /** The card's receipt: the gateway's or this device's, else one inferred from a reply turn. */
   receipt?: InteractiveCardReceipt;
-  /** The receipt was inferred from a reply turn, not recorded on this device. */
+  /** The receipt was inferred from a reply turn; no device recorded it. */
   receiptInferred?: true;
   receiptPhase?: InteractiveCardReceipt['phase'];
   receiptLabel?: string;
@@ -275,8 +276,9 @@ function decisionStateFor(
 
 /**
  * Pure derived extraction of all interactive cards emitted across the active conversation.
- * A decision card with no local receipt counts as handled once a later user message carries its
- * formatted reply, so a card answered on one device reads as handled on the others.
+ * Clients pass their own receipts with the gateway's laid over them. A decision card with neither
+ * (answered before receipts were synced, or from the CLI) still counts as handled once a later user
+ * message carries its formatted reply.
  */
 export function extractConversationArtifacts(
   entries: readonly NativeTimelineEntry[],
@@ -317,11 +319,14 @@ export function extractConversationArtifacts(
       continue;
     }
     if (entry.kind !== 'assistant' || !entry.text) continue;
+    const keys = interactiveCardKeys(entry);
     for (const parsed of parseEntryCards(entry)) {
-      const cardKey = sessionScope
-        ? `${sessionScope}:${entry.key}:${parsed.index}`
-        : `${entry.key}:${parsed.index}`;
-      const receipt = lookupCardReceipt(cardReceipts, cardKey);
+      const scoped = (key: string) => (sessionScope ? `${sessionScope}:${key}` : key);
+      const cardKey = scoped(keys[parsed.index]!);
+      // Devices stored receipts by the entry's sequence before cards had a key of their own.
+      const receipt =
+        lookupCardReceipt(cardReceipts, cardKey) ??
+        lookupCardReceipt(cardReceipts, scoped(`${entry.key}:${parsed.index}`));
       const isSuperseded = superseded.get(entry.key)?.has(parsed.index) ?? false;
       const item: ConversationArtifactItem = {
         id: `${entry.key}:${parsed.index}`,

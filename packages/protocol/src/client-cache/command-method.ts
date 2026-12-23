@@ -95,6 +95,7 @@ export const GATEWAY_COMMAND_METHODS = [
   Methods.NATIVE_PROFILE_REMOVE,
   Methods.NATIVE_SESSION_ATTACHMENT_UPLOAD,
   Methods.NATIVE_SESSION_CANCEL,
+  Methods.NATIVE_SESSION_CARD_RECEIPTS_UPDATE,
   Methods.NATIVE_SESSION_CLOSE,
   Methods.NATIVE_SESSION_CONTINUE_WORKER,
   Methods.NATIVE_SESSION_CREATE,
@@ -294,6 +295,8 @@ export const GATEWAY_READ_EXCEPTIONS = {
   watches: [Methods.NATIVE_SESSION_WATCH_LIST],
   /** Optional chapter titles, re-read on their push event; rule-made chapters show offline. */
   outlines: [Methods.NATIVE_SESSION_OUTLINE_GET],
+  /** Card receipts synced across devices, re-read on their push event; offline keeps local ones. */
+  cardReceipts: [Methods.NATIVE_SESSION_CARD_RECEIPTS_GET],
   /** What this gateway process checked last, pushed on change; a saved verdict would mislead. */
   health: [Methods.FLEET_HEALTH_GET],
   /** Pushed on change and needed synchronously at first paint, so clients keep their own copy. */

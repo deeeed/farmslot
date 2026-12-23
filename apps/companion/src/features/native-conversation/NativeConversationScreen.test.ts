@@ -15,7 +15,7 @@ import {
   type NativeSessionInfo,
   type ViewStateField,
 } from '@farmslot/protocol';
-import { nativeTimelineRows } from '@farmslot/protocol/client-cache';
+import { interactiveCardKeys, nativeTimelineRows } from '@farmslot/protocol/client-cache';
 
 import type { NativeConversationScreen } from './NativeConversationScreen';
 
@@ -946,8 +946,8 @@ test('header leads with open decisions and the cards sheet splits Open and Past 
   assert.match(sheet, /Ship/);
   pressHandlers.get('companion-native-artifact-item-2-0-dismiss')?.();
   pressHandlers.get('companion-native-artifact-item-2-0-handle')?.();
-  assert.deepEqual(dismissed, ['local:conversation:2:0']);
-  assert.deepEqual(selected, ['local:conversation:2:0']);
+  assert.deepEqual(dismissed, [items[0]!.cardKey]);
+  assert.deepEqual(selected, [items[0]!.cardKey]);
 });
 
 test('queued host card replies mark reissued and remote-replied cards pending in header, transcript, and sheet', async () => {
@@ -1022,8 +1022,10 @@ test('queued host card replies mark reissued and remote-replied cards pending in
       text: formatConfirmCardReply(remoteCard, { decision: 'confirm' }),
     },
   ];
+  const key = (entry: number, card: number) =>
+    `local:conversation:${interactiveCardKeys(entries[entry]!)[card]}`;
   const localCardReceipts = {
-    'local:conversation:2:0': {
+    [key(0, 0)]: {
       phase: 'queued' as const,
       commandId: 'card-reply-1',
       summary: 'Canary',
@@ -1045,22 +1047,22 @@ test('queued host card replies mark reissued and remote-replied cards pending in
   const entry3Cell = capturedTimelineCards.find((cell) => cell.entry.key === 3);
   assert.ok(entry3Cell, 'Expected entry 3 timeline cell to render via FlashList');
   assert.equal(entry3Cell.cardSessionScope, 'local:conversation');
-  assert.deepEqual(entry3Cell.cardReceipts?.['local:conversation:3:0'], {
+  assert.deepEqual(entry3Cell.cardReceipts?.[key(1, 0)], {
     phase: 'queued',
     commandId: 'card-reply-1',
     summary: 'Canary',
   });
-  assert.deepEqual(entry3Cell.cardReceipts?.['local:conversation:3:1'], {
+  assert.deepEqual(entry3Cell.cardReceipts?.[key(1, 1)], {
     phase: 'queued',
     commandId: 'card-reply-2',
     summary: 'Confirmed (Confirm)',
   });
   assert.equal(
-    deriveInteractiveCardPhase({ receipt: entry3Cell.cardReceipts?.['local:conversation:3:0'] }),
+    deriveInteractiveCardPhase({ receipt: entry3Cell.cardReceipts?.[key(1, 0)] }),
     'queued',
   );
   assert.equal(
-    deriveInteractiveCardPhase({ receipt: entry3Cell.cardReceipts?.['local:conversation:3:1'] }),
+    deriveInteractiveCardPhase({ receipt: entry3Cell.cardReceipts?.[key(1, 1)] }),
     'queued',
   );
 

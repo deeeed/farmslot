@@ -1,57 +1,127 @@
-import { type MutableRefObject, useCallback, useEffect, useRef, useState } from 'react';
+import {
+  type MutableRefObject,
+  useCallback,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from 'react';
 
 import {
+  Events,
   type InteractiveCardReceipt,
-  type NativeCommandReceipt,
-  type NativeSessionEvent,
-  type NativeSessionInfo,
-  type NativeSessionTargetParams,
+  type NativeSessionCardReceiptsChangedPayload,
+  type NativeSessionCardReceiptsResult,
   reconcileQueuedCardReceipt,
 } from '@farmslot/protocol';
+import { CardReceiptSync } from '@farmslot/protocol/client-cache';
 
 import { getResourceCache } from '../../lib/resource-cache';
 
 import {
   cardReceiptStore,
-  type ConversationSnapshot,
   type NativeCardSendOutcome,
 } from './native-conversation-controller.types';
 import {
   reconcileScopedQueuedReceipts,
   type ScopedReceiptReconciliation,
 } from './native-conversation-controller-helpers';
+import type { useNativeConversationStreaming } from './use-native-conversation-streaming';
 
-function persistReconciliation(result: ScopedReceiptReconciliation): void {
+const NOTHING_SYNCED: Readonly<Record<string, InteractiveCardReceipt>> = {};
+
+/**
+ * The gateway's settled receipts for the open session, read once per admitted conversation
+ * subscription and again on its change event, and a way to keep and send the ones settled here.
+ */
+function useSyncedCardReceipts(input: UseNativeConversationCardsInput) {
+  const { client, streaming } = input;
+  const { session } = streaming;
+  const { subscriptionId } = streaming.historyObservation;
+  const [, changed] = useReducer((count: number) => count + 1, 0);
+  // A run worker's conversation has no links record of its own to sync through.
+  const sync = useMemo(() => {
+    if (!client || input.worker) return undefined;
+    return new CardReceiptSync({
+      request: (method, params) => client.request(method, params),
+      localReceipts: async () => Object.entries(await cardReceiptStore.load()),
+      changed,
+      failed: (error) => console.warn('[card-receipts] not synced with the gateway:', error),
+    });
+  }, [client, input.worker]);
+  const sessionId = session?.id;
+  const executionNodeId = session?.executionNodeId;
+  useEffect(() => {
+    if (!client || !sync || !sessionId || !executionNodeId || !subscriptionId) return;
+    const stop = client.subscribe(Events.NATIVE_SESSION_CARD_RECEIPTS_CHANGED, (payload) =>
+      sync.receive(payload as NativeSessionCardReceiptsChangedPayload),
+    );
+    sync.follow({ sessionId, executionNodeId }, subscriptionId);
+    return stop;
+  }, [client, sync, sessionId, executionNodeId, subscriptionId]);
+  // Read from the instance: another gateway's client starts with nothing synced.
+  const map = sync?.synced;
+  const synced = useMemo(() => (map?.size ? Object.fromEntries(map) : NOTHING_SYNCED), [map]);
+  // Bound to its client, so a reply that settles after a gateway switch reports to its own gateway.
+  const keep = useCallback(
+    (cardKey: string, receipt: InteractiveCardReceipt) => {
+      void cardReceiptStore.save(cardKey, receipt);
+      void sync?.push(cardKey, receipt);
+    },
+    [sync],
+  );
+  return { synced, keep };
+}
+
+/** A receipt settled on any device wins over what this one still holds as open or queued. */
+function useSettledFirst(
+  own: Record<string, InteractiveCardReceipt>,
+  synced: Readonly<Record<string, InteractiveCardReceipt>>,
+): Record<string, InteractiveCardReceipt> {
+  return useMemo(() => (synced === NOTHING_SYNCED ? own : { ...own, ...synced }), [own, synced]);
+}
+
+type KeepReceipt = ReturnType<typeof useSyncedCardReceipts>['keep'];
+
+function persistReconciliation(result: ScopedReceiptReconciliation, keep: KeepReceipt): void {
   for (const [key, settled] of result.promoted) {
-    void cardReceiptStore.save(key, settled);
+    keep(key, settled);
   }
   for (const key of result.removed) {
     void cardReceiptStore.remove(key);
   }
 }
 
+/** What the hook needs of the gateway client. */
+export interface CardReceiptClient {
+  request(method: string, params: unknown): Promise<NativeSessionCardReceiptsResult>;
+  subscribe(event: string, listener: (payload: unknown) => void): () => void;
+}
+
+type Streaming = ReturnType<typeof useNativeConversationStreaming>;
+
 export interface UseNativeConversationCardsInput {
-  session: NativeSessionInfo | undefined;
-  snapshot: ConversationSnapshot | undefined;
-  events: readonly NativeSessionEvent[];
-  historyTargetRef: MutableRefObject<NativeSessionTargetParams | undefined>;
-  latestCommandsRef: MutableRefObject<readonly NativeCommandReceipt[]>;
-  latestEventsRef: MutableRefObject<readonly NativeSessionEvent[]>;
+  client: CardReceiptClient | null | undefined;
+  /** The conversation belongs to a run's worker. */
+  worker: boolean;
+  /** The gateway announces receipt changes to the admitted `historyObservation` stream. */
+  streaming: Pick<
+    Streaming,
+    'session' | 'snapshot' | 'historyTargetRef' | 'latestCommandsRef' | 'latestEventsRef'
+  > & {
+    transcript: Pick<Streaming['transcript'], 'events'>;
+    historyObservation: Pick<Streaming['historyObservation'], 'subscriptionId'>;
+  };
   sendTextRef: MutableRefObject<(text: string) => Promise<NativeCardSendOutcome>>;
   alive: MutableRefObject<boolean>;
 }
 
 export function useNativeConversationCards(input: UseNativeConversationCardsInput) {
-  const {
-    session,
-    snapshot,
-    events,
-    historyTargetRef,
-    latestCommandsRef,
-    latestEventsRef,
-    sendTextRef,
-    alive,
-  } = input;
+  const { streaming, sendTextRef, alive } = input;
+  const { session, snapshot, historyTargetRef, latestCommandsRef, latestEventsRef } = streaming;
+  const { events } = streaming.transcript;
+  const { synced, keep } = useSyncedCardReceipts(input);
   const [cardReceipts, setCardReceipts] = useState<Record<string, InteractiveCardReceipt>>({});
   const cardReceiptsRef = useRef(cardReceipts);
   cardReceiptsRef.current = cardReceipts;
@@ -89,12 +159,12 @@ export function useNativeConversationCards(input: UseNativeConversationCardsInpu
       );
       cardReceiptsRef.current = result.next;
       setCardReceipts(result.next);
-      persistReconciliation(result);
+      persistReconciliation(result, keep);
     });
     return () => {
       active = false;
     };
-  }, [alive, cardSessionScope, latestCommandsRef, latestEventsRef]);
+  }, [alive, cardSessionScope, latestCommandsRef, latestEventsRef, keep]);
 
   useEffect(() => {
     if (!snapshot) return;
@@ -107,8 +177,8 @@ export function useNativeConversationCards(input: UseNativeConversationCardsInpu
     if (!result.changed) return;
     cardReceiptsRef.current = result.next;
     setCardReceipts(result.next);
-    persistReconciliation(result);
-  }, [snapshot, events, cardSessionScope]);
+    persistReconciliation(result, keep);
+  }, [snapshot, events, cardSessionScope, keep]);
 
   const submitCard = useCallback(
     async (cardKey: string, replyText: string, summary: string): Promise<NativeCardSendOutcome> => {
@@ -117,7 +187,7 @@ export function useNativeConversationCards(input: UseNativeConversationCardsInpu
       const sameScope = alive.current && cardSessionScopeRef.current === originScope;
       if (outcome.status === 'submitted') {
         const nextReceipt: InteractiveCardReceipt = { phase: 'submitted', summary };
-        void cardReceiptStore.save(cardKey, nextReceipt);
+        keep(cardKey, nextReceipt);
         if (sameScope) updateCardReceipts((current) => ({ ...current, [cardKey]: nextReceipt }));
         return sameScope ? outcome : { status: 'failed' };
       }
@@ -136,24 +206,32 @@ export function useNativeConversationCards(input: UseNativeConversationCardsInpu
           cachedData?.events ?? latestEventsRef.current,
         );
         if (!reconciled) return { status: 'failed' };
-        void cardReceiptStore.save(cardKey, reconciled);
+        keep(cardKey, reconciled);
         if (sameScope) updateCardReceipts((current) => ({ ...current, [cardKey]: reconciled }));
         if (!sameScope) return { status: 'failed' };
         return reconciled.phase === 'submitted' ? { status: 'submitted' } : outcome;
       }
       return outcome;
     },
-    [alive, historyTargetRef, latestCommandsRef, latestEventsRef, sendTextRef, updateCardReceipts],
+    [
+      alive,
+      historyTargetRef,
+      latestCommandsRef,
+      latestEventsRef,
+      sendTextRef,
+      keep,
+      updateCardReceipts,
+    ],
   );
 
   const dismissCard = useCallback(
     (cardKey: string) => {
       const dismissed: InteractiveCardReceipt = { phase: 'dismissed' };
       updateCardReceipts((current) => ({ ...current, [cardKey]: dismissed }));
-      void cardReceiptStore.save(cardKey, dismissed);
+      keep(cardKey, dismissed);
     },
-    [updateCardReceipts],
+    [keep, updateCardReceipts],
   );
 
-  return { cardReceipts, submitCard, dismissCard };
+  return { cardReceipts: useSettledFirst(cardReceipts, synced), submitCard, dismissCard };
 }

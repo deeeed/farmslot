@@ -38,6 +38,7 @@ import type { WorkerSignal } from './signal.js';
 
 export const Events = {
   NATIVE_SESSION_DELTA: 'native.session.delta',
+  NATIVE_SESSION_CARD_RECEIPTS_CHANGED: 'native.session.cardReceipts.changed',
   NATIVE_SESSION_OUTLINE_CHANGED: 'native.session.outline.changed',
   NATIVE_SESSION_WATCHES_CHANGED: 'native.session.watches.changed',
   RESOURCE_CHANGED: 'resource.changed',

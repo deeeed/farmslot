@@ -1,0 +1,1 @@
+- Add `native.session.cardReceipts.get` and `native.session.cardReceipts.update` to the gateway API reference.

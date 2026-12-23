@@ -30,6 +30,8 @@ import {
   type NativeSessionWorkLinks,
   normalizeNativeSessionCwdGit,
   normalizeNativeSessionObservableWork,
+  parseSessionCardReceipts,
+  type SessionCardReceipts,
   sessionSearchTier,
   type SessionTmuxLink,
   withDetectedGitLinks,
@@ -66,6 +68,8 @@ export interface SessionLinksRecord extends SessionRef {
   generation?: string;
   /** Manually linked tmux panes; auto links are derived on read (ADR-080 A3.1). */
   tmuxLinks?: SessionTmuxLink[];
+  /** Settled decision-card receipts by card key, in the order recorded. */
+  cardReceipts?: SessionCardReceipts;
   /** Last progress the execution node reported for the attached task (ADR-080 A4.1). */
   task?: NativeSessionTaskProgress;
   updatedAt: string;
@@ -156,6 +160,7 @@ function isRecord(value: unknown): value is SessionLinksRecord {
     Array.isArray(record.dismissedAutoLinks) &&
     (record.tmuxLinks === undefined ||
       (Array.isArray(record.tmuxLinks) && record.tmuxLinks.every(isSessionTmuxLink))) &&
+    (record.cardReceipts === undefined || parseSessionCardReceipts(record.cardReceipts).ok) &&
     (record.task === undefined || isNativeSessionTaskProgress(record.task)) &&
     LINK_LISTS.every(
       (kind) =>
