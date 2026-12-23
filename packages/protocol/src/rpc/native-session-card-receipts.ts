@@ -9,7 +9,7 @@ export type SettledCardReceipt = Exclude<
   { phase: 'queued' | 'dispatching' }
 >;
 
-/** Keyed by `<timeline entry sequence>:<card index>`, the same on every client of a session. */
+/** Keyed by `interactiveCardKeys`, the same on every client of a session. */
 export type SessionCardReceipts = Record<string, SettledCardReceipt>;
 
 export interface NativeSessionCardReceiptsParams {
@@ -19,6 +19,8 @@ export interface NativeSessionCardReceiptsParams {
 
 export interface NativeSessionCardReceiptsUpdateParams extends NativeSessionCardReceiptsParams {
   receipts: SessionCardReceipts;
+  /** A late resend: keeps what another device settled since, unless this is a dispatch lock. */
+  onlyMissing?: boolean;
 }
 
 export interface NativeSessionCardReceiptsResult {
@@ -74,7 +76,7 @@ export function parseSessionCardReceipts(
   const receipts: SessionCardReceipts = {};
   for (const [key, raw] of entries) {
     if (!CARD_KEY_RE.test(key))
-      return { ok: false, error: 'a card key is "<entry sequence>:<card index>"' };
+      return { ok: false, error: 'a card key is "<event sequence>:<card index>"' };
     const receipt = parseSettledCardReceipt(raw);
     if (!receipt) return { ok: false, error: `receipt ${key} is not a settled card receipt` };
     receipts[key] = receipt;
@@ -100,6 +102,14 @@ function replaces(next: SettledCardReceipt, current: SettledCardReceipt | undefi
   return current.phase === 'dispatch-uncertain' && isDispatchLock(next);
 }
 
+/** Whether a late resend of `receipt` still adds something to what the gateway holds. */
+export function isMissingCardReceipt(
+  receipt: SettledCardReceipt,
+  current: SettledCardReceipt | undefined,
+): boolean {
+  return !current || (isDispatchLock(receipt) && replaces(receipt, current));
+}
+
 const sameReceipt = (a: SettledCardReceipt | undefined, b: SettledCardReceipt) =>
   JSON.stringify(a) === JSON.stringify(b);
 
@@ -107,10 +117,12 @@ const sameReceipt = (a: SettledCardReceipt | undefined, b: SettledCardReceipt) =
 export function mergeSessionCardReceipts(
   current: SessionCardReceipts,
   next: SessionCardReceipts,
+  onlyMissing = false,
 ): SessionCardReceipts {
   const merged = { ...current };
   for (const [key, receipt] of Object.entries(next))
-    if (replaces(receipt, merged[key])) merged[key] = receipt;
+    if ((onlyMissing ? isMissingCardReceipt : replaces)(receipt, merged[key]))
+      merged[key] = receipt;
   // By card age, not arrival: a device that sends an evicted receipt again changes nothing.
   const kept = Object.entries(merged)
     .sort(

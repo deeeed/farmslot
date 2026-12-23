@@ -1,4 +1,12 @@
-import { type MutableRefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type MutableRefObject,
+  useCallback,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from 'react';
 
 import {
   Events,
@@ -13,7 +21,6 @@ import { getResourceCache } from '../../lib/resource-cache';
 
 import {
   cardReceiptStore,
-  type GatewayClient,
   type NativeCardSendOutcome,
 } from './native-conversation-controller.types';
 import {
@@ -32,17 +39,16 @@ function useSyncedCardReceipts(input: UseNativeConversationCardsInput) {
   const { client, streaming } = input;
   const { session } = streaming;
   const { subscriptionId } = streaming.historyObservation;
-  const [synced, setSynced] = useState(NOTHING_SYNCED);
+  const [, changed] = useReducer((count: number) => count + 1, 0);
   // A run worker's conversation has no links record of its own to sync through.
   const sync = useMemo(() => {
     if (!client || input.worker) return undefined;
-    const created: CardReceiptSync = new CardReceiptSync({
-      request: (method, params) => client.request<NativeSessionCardReceiptsResult>(method, params),
+    return new CardReceiptSync({
+      request: (method, params) => client.request(method, params),
       localReceipts: async () => Object.entries(await cardReceiptStore.load()),
-      changed: () => setSynced(Object.fromEntries(created.synced)),
+      changed,
       failed: (error) => console.warn('[card-receipts] not synced with the gateway:', error),
     });
-    return created;
   }, [client, input.worker]);
   const sessionId = session?.id;
   const executionNodeId = session?.executionNodeId;
@@ -51,15 +57,20 @@ function useSyncedCardReceipts(input: UseNativeConversationCardsInput) {
     const stop = client.subscribe(Events.NATIVE_SESSION_CARD_RECEIPTS_CHANGED, (payload) =>
       sync.receive(payload as NativeSessionCardReceiptsChangedPayload),
     );
-    void sync.sync({ sessionId, executionNodeId });
+    sync.follow({ sessionId, executionNodeId }, subscriptionId);
     return stop;
   }, [client, sync, sessionId, executionNodeId, subscriptionId]);
-  const syncRef = useRef(sync);
-  syncRef.current = sync;
-  const keep = useCallback((cardKey: string, receipt: InteractiveCardReceipt) => {
-    void cardReceiptStore.save(cardKey, receipt);
-    void syncRef.current?.push(cardKey, receipt);
-  }, []);
+  // Read from the instance: another gateway's client starts with nothing synced.
+  const map = sync?.synced;
+  const synced = useMemo(() => (map?.size ? Object.fromEntries(map) : NOTHING_SYNCED), [map]);
+  // Bound to its client, so a reply that settles after a gateway switch reports to its own gateway.
+  const keep = useCallback(
+    (cardKey: string, receipt: InteractiveCardReceipt) => {
+      void cardReceiptStore.save(cardKey, receipt);
+      void sync?.push(cardKey, receipt);
+    },
+    [sync],
+  );
   return { synced, keep };
 }
 
@@ -82,10 +93,16 @@ function persistReconciliation(result: ScopedReceiptReconciliation, keep: KeepRe
   }
 }
 
+/** What the hook needs of the gateway client. */
+export interface CardReceiptClient {
+  request(method: string, params: unknown): Promise<NativeSessionCardReceiptsResult>;
+  subscribe(event: string, listener: (payload: unknown) => void): () => void;
+}
+
 type Streaming = ReturnType<typeof useNativeConversationStreaming>;
 
 export interface UseNativeConversationCardsInput {
-  client: GatewayClient;
+  client: CardReceiptClient | null | undefined;
   /** The conversation belongs to a run's worker. */
   worker: boolean;
   /** The gateway announces receipt changes to the admitted `historyObservation` stream. */

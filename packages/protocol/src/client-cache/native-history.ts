@@ -187,6 +187,17 @@ export interface NativeTimelineOptions {
 /** The events each entry was built from, compared by identity to reuse an unchanged entry. */
 const entrySources = new WeakMap<NativeTimelineEntry, NativeSessionEvent[]>();
 
+/** The journal event that holds character `offset` of an entry's text, in any loaded window. */
+export function nativeEntrySequenceAt(entry: NativeTimelineEntry, offset: number): number {
+  let end = 0;
+  for (const event of entrySources.get(entry) ?? []) {
+    if (event.type !== 'text.delta') continue;
+    end += event.text?.length ?? 0;
+    if (offset < end) return event.sequence;
+  }
+  return entry.key;
+}
+
 /**
  * `previous` is the caller's last result. An entry whose kind, text and source events are
  * unchanged is returned as the same object, so a renderer can skip it: a streamed delta then

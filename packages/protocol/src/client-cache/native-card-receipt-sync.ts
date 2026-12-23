@@ -1,5 +1,6 @@
 import type { InteractiveCardReceipt } from '../interactive-cards.js';
 import {
+  isMissingCardReceipt,
   type NativeSessionCardReceiptsChangedPayload,
   type NativeSessionCardReceiptsParams,
   type NativeSessionCardReceiptsResult,
@@ -28,15 +29,25 @@ export interface CardReceiptSyncHost {
   failed(error: unknown): void;
 }
 
+/** `unsupported`: the gateway predates synced receipts. */
+type Outcome = 'stored' | 'unsupported' | 'failed';
 type Target = Required<NativeSessionCardReceiptsParams>;
 
 interface SessionState {
   stored: SessionCardReceipts;
   /** Sent and not answered yet. */
   pending: Map<string, SettledCardReceipt>;
+  /** Cards sent again after a missed write, once each, so an evicted one is not sent forever. */
+  resent: Set<string>;
+  /** Conversation subscriptions already read for, newest last. */
+  subscriptions: Set<string>;
   started: number;
   applied: number;
 }
+
+/** Sessions kept, least recently used first out; showing a dropped one reads it again. */
+const SESSION_CAP = 64;
+const SUBSCRIPTION_CAP = 8;
 
 const scopeOf = ({ executionNodeId, sessionId }: Target) => `${executionNodeId}:${sessionId}`;
 
@@ -55,25 +66,47 @@ export class CardReceiptSync {
   /** Gateway receipts and the ones on their way there, by scoped card key. */
   synced: ReadonlyMap<string, SettledCardReceipt> = new Map();
   private readonly sessions = new Map<string, SessionState>();
-  /** Receipts sent again after a missed write, once each, so two devices never answer each other. */
-  private readonly resent = new Set<string>();
 
   constructor(private readonly host: CardReceiptSyncHost) {}
 
+  /**
+   * Reads a shown session once per admitted conversation subscription. The gateway announces later
+   * changes to that subscription, so none falls between the read and the events.
+   */
+  follow(target: Target, subscriptionId: string): void {
+    const { subscriptions } = this.stateOf(target);
+    if (subscriptions.has(subscriptionId)) return;
+    subscriptions.add(subscriptionId);
+    for (const oldest of subscriptions) {
+      if (subscriptions.size <= SUBSCRIPTION_CAP) break;
+      subscriptions.delete(oldest);
+    }
+    void this.sync(target);
+  }
+
+  /** Reads now, before acting on a card. False when the gateway could not be asked. */
+  async refresh(target: Target): Promise<boolean> {
+    return (await this.read(target)) !== 'failed';
+  }
+
   /** Reads a session's receipts, then sends the ones only this device has. */
   async sync(target: Target): Promise<void> {
-    const stored = await this.call(target, Methods.NATIVE_SESSION_CARD_RECEIPTS_GET, target);
-    if (!stored) return;
+    if ((await this.read(target)) !== 'stored') return;
+    const local = await this.host.localReceipts();
+    // Compared after the last await: another device may have settled a card meanwhile.
+    const { stored, pending, resent } = this.stateOf(target);
     const missing: SessionCardReceipts = {};
-    for (const [scopedKey, local] of await this.host.localReceipts()) {
+    for (const [scopedKey, value] of local) {
       const card = splitScopedCardKey(scopedKey);
-      if (!card || scopeOf(card) !== scopeOf(target) || this.resent.has(scopedKey)) continue;
-      const receipt = parseSettledCardReceipt(local);
-      if (!receipt || stored[card.cardKey]) continue;
-      this.resent.add(scopedKey);
-      missing[card.cardKey] = receipt;
+      if (!card || scopeOf(card) !== scopeOf(target)) continue;
+      const { cardKey } = card;
+      const receipt = parseSettledCardReceipt(value);
+      if (!receipt || resent.has(cardKey) || pending.has(cardKey)) continue;
+      if (isMissingCardReceipt(receipt, stored[cardKey])) missing[cardKey] = receipt;
     }
-    if (Object.keys(missing).length) await this.send(target, missing);
+    const cards = Object.keys(missing);
+    if (!cards.length || (await this.send(target, missing, true)) !== 'stored') return;
+    for (const cardKey of cards) resent.add(cardKey);
   }
 
   /** Sends a receipt this device just settled. Other phases and unscoped keys stay local. */
@@ -89,18 +122,24 @@ export class CardReceiptSync {
       void this.sync({ sessionId: payload.sessionId, executionNodeId: payload.executionNodeId });
   }
 
+  private read({ executionNodeId, sessionId }: Target): Promise<Outcome> {
+    const target = { executionNodeId, sessionId };
+    return this.call(target, Methods.NATIVE_SESSION_CARD_RECEIPTS_GET, target);
+  }
+
   private async send(
     { executionNodeId, sessionId }: Target,
     receipts: SessionCardReceipts,
-  ): Promise<void> {
+    onlyMissing = false,
+  ): Promise<Outcome> {
     const target = { executionNodeId, sessionId };
     const { pending } = this.stateOf(target);
     for (const [key, receipt] of Object.entries(receipts)) pending.set(key, receipt);
     this.publish();
-    await this.call(
+    return this.call(
       target,
       Methods.NATIVE_SESSION_CARD_RECEIPTS_UPDATE,
-      { ...target, receipts },
+      { ...target, receipts, ...(onlyMissing ? { onlyMissing } : {}) },
       () => {
         for (const [key, receipt] of Object.entries(receipts))
           if (pending.get(key) === receipt) pending.delete(key);
@@ -113,31 +152,41 @@ export class CardReceiptSync {
     method: Parameters<CardReceiptSyncHost['request']>[0],
     params: NativeSessionCardReceiptsParams | NativeSessionCardReceiptsUpdateParams,
     settled?: () => void,
-  ): Promise<SessionCardReceipts | undefined> {
+  ): Promise<Outcome> {
     const state = this.stateOf(target);
     const order = ++state.started;
-    let stored: SessionCardReceipts | undefined;
+    let outcome: Outcome = 'stored';
     try {
-      stored = (await this.host.request(method, params)).cardReceipts;
+      const { cardReceipts } = await this.host.request(method, params);
+      // A call that started later already answered; the change event re-reads anything it missed.
+      if (order > state.applied) {
+        state.applied = order;
+        state.stored = cardReceipts;
+      }
     } catch (error) {
-      if (!isUnsupported(error)) this.host.failed(error);
+      outcome = isUnsupported(error) ? 'unsupported' : 'failed';
+      if (outcome === 'failed') this.host.failed(error);
     }
     settled?.();
-    // A call that started later already answered; the change event re-reads anything it missed.
-    if (stored && order > state.applied) {
-      state.applied = order;
-      state.stored = stored;
-    }
     this.publish();
-    return stored;
+    return outcome;
   }
 
   private stateOf(target: Target): SessionState {
     const scope = scopeOf(target);
-    let state = this.sessions.get(scope);
-    if (!state) {
-      state = { stored: {}, pending: new Map(), started: 0, applied: 0 };
-      this.sessions.set(scope, state);
+    const state = this.sessions.get(scope) ?? {
+      stored: {},
+      pending: new Map(),
+      resent: new Set(),
+      subscriptions: new Set(),
+      started: 0,
+      applied: 0,
+    };
+    this.sessions.delete(scope);
+    this.sessions.set(scope, state);
+    for (const [oldest, { pending }] of this.sessions) {
+      if (this.sessions.size <= SESSION_CAP) break;
+      if (oldest !== scope && !pending.size) this.sessions.delete(oldest);
     }
     return state;
   }

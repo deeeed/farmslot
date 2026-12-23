@@ -1,4 +1,4 @@
-import type { NativeTimelineEntry } from '../client-cache/index.js';
+import { nativeEntrySequenceAt, type NativeTimelineEntry } from '../client-cache/native-history.js';
 import {
   formatChoiceCardReply,
   formatConfirmCardReply,
@@ -7,6 +7,7 @@ import {
   INTERACTIVE_CARD_FENCE_TAG,
   type InteractiveCardEnvelope,
   type InteractiveCardReceipt,
+  type InteractiveCardSegment,
   isInteractiveDecisionCardKind,
   type NativeInteractiveCard,
   parseInteractiveCards,
@@ -163,6 +164,7 @@ export function summarizeArtifactCard(card: ConversationArtifactCard): string {
 
 const EMPTY_PARSED_CARDS: readonly {
   index: number;
+  key: string;
   card: ConversationArtifactCard;
 }[] = [];
 
@@ -172,20 +174,41 @@ const parsedEntryArtifactsCache = new WeakMap<
     text: string;
     cards: readonly {
       index: number;
+      key: string;
       card: ConversationArtifactCard;
     }[];
   }
 >();
+
+/**
+ * Each card's key by its index: `<sequence of the event its fence opens in>:<its place among the
+ * cards opening there>`. Unlike the entry's own key it does not depend on how much of a streamed
+ * message is loaded, so every device and history page names a card the same way.
+ */
+export function interactiveCardKeys(
+  entry: NativeTimelineEntry,
+  segments: readonly InteractiveCardSegment<InteractiveCardEnvelope>[],
+): string[] {
+  const opened = new Map<number, number>();
+  return segments.flatMap((segment) => {
+    if (segment.type !== 'card') return [];
+    const sequence = nativeEntrySequenceAt(entry, segment.offset);
+    const place = opened.get(sequence) ?? 0;
+    opened.set(sequence, place + 1);
+    return [`${sequence}:${place}`];
+  });
+}
 
 function parseEntryCards(entry: NativeTimelineEntry) {
   if (!entry.text.includes(INTERACTIVE_CARD_FENCE_TAG)) return EMPTY_PARSED_CARDS;
   const cached = parsedEntryArtifactsCache.get(entry);
   if (cached && cached.text === entry.text) return cached.cards;
   const segments = parseInteractiveCards(entry.text);
-  const cards: Array<{ index: number; card: ConversationArtifactCard }> = [];
+  const keys = interactiveCardKeys(entry, segments);
+  const cards: Array<{ index: number; key: string; card: ConversationArtifactCard }> = [];
   for (const segment of segments) {
     if (segment.type !== 'card') continue;
-    cards.push({ index: segment.index, card: segment.card });
+    cards.push({ index: segment.index, key: keys[segment.index]!, card: segment.card });
   }
   parsedEntryArtifactsCache.set(entry, { text: entry.text, cards });
   return cards;
@@ -319,10 +342,12 @@ export function extractConversationArtifacts(
     }
     if (entry.kind !== 'assistant' || !entry.text) continue;
     for (const parsed of parseEntryCards(entry)) {
-      const cardKey = sessionScope
-        ? `${sessionScope}:${entry.key}:${parsed.index}`
-        : `${entry.key}:${parsed.index}`;
-      const receipt = lookupCardReceipt(cardReceipts, cardKey);
+      const scoped = (key: string) => (sessionScope ? `${sessionScope}:${key}` : key);
+      const cardKey = scoped(parsed.key);
+      // Devices stored receipts under the entry's key before cards had one of their own.
+      const receipt =
+        lookupCardReceipt(cardReceipts, cardKey) ??
+        lookupCardReceipt(cardReceipts, scoped(`${entry.key}:${parsed.index}`));
       const isSuperseded = superseded.get(entry.key)?.has(parsed.index) ?? false;
       const item: ConversationArtifactItem = {
         id: `${entry.key}:${parsed.index}`,

@@ -6,10 +6,11 @@ import {
   reconcileQueuedCardReceipt,
   type RunCreateParams,
   type RunCreateResult,
+  splitScopedCardKey,
 } from '@farmslot/protocol';
 
 import { gateway } from '../../../gateway-client.js';
-import { shareCardReceipt } from '../../../utils/native-card-receipt-sync.js';
+import { refreshCardReceipts, shareCardReceipt } from '../../../utils/native-card-receipt-sync.js';
 import {
   activeDispatchReceipts,
   deletePersistedCardReceipt,
@@ -18,6 +19,7 @@ import {
   loadPersistedCardReceipts,
   notifyCardReceiptListeners,
   savePersistedCardReceipt,
+  syncedCardReceipt,
 } from '../../../utils/native-session-card-receipts.js';
 import { safeLsSet } from '../../../utils/storage.js';
 import {
@@ -45,12 +47,16 @@ import type { NativeSessionViewState } from './native-session-view-state.js';
 import type { LocalCommand } from './native-session-view-types.js';
 
 /** A run worker's conversation and a fixture have no links record of their own to sync through. */
+function syncTarget(host: NativeSessionViewState, cardKey: string) {
+  return host.fixture || host.worker ? undefined : splitScopedCardKey(cardKey);
+}
+
 function shareReceipt(
   host: NativeSessionViewState,
   cardKey: string,
   receipt: InteractiveCardReceipt,
 ): void {
-  if (!host.fixture && !host.worker) shareCardReceipt(cardKey, receipt);
+  if (syncTarget(host, cardKey)) shareCardReceipt(cardKey, receipt);
 }
 
 export function recordCardReceipt(
@@ -197,23 +203,59 @@ function settleDispatch(
   notifyCardReceiptListeners();
 }
 
+type DispatchOutcome = { runId: string } | { status: 'uncertain'; message?: string };
+
+function dispatchLockOutcome(
+  receipt: InteractiveCardReceipt | undefined,
+): DispatchOutcome | undefined {
+  if (receipt?.phase === 'dispatched') return { runId: receipt.runId };
+  if (receipt?.phase === 'dispatching' || receipt?.phase === 'dispatch-uncertain')
+    return { status: 'uncertain', message: DISPATCH_UNCERTAIN_MESSAGE };
+  return undefined;
+}
+
+/** Unlocks a card whose dispatch never reached `run.create`. */
+function releaseDispatch(host: NativeSessionViewState, cardKey: string): void {
+  activeDispatchReceipts.delete(cardKey);
+  deletePersistedCardReceipt(cardKey);
+  host.cardReceipts = loadPersistedCardReceipts();
+  notifyCardReceiptListeners();
+}
+
+/**
+ * Asks the gateway whether another device settled this card, since this one may not have heard yet.
+ * Returns that device's dispatch; throws, with the card unlocked, when no run may start here.
+ */
+async function dispatchedElsewhere(
+  host: NativeSessionViewState,
+  cardKey: string,
+  target: Parameters<typeof refreshCardReceipts>[0],
+): Promise<DispatchOutcome | undefined> {
+  const asked = await refreshCardReceipts(target);
+  const receipt = syncedCardReceipt(cardKey);
+  if (asked && !receipt) return undefined;
+  releaseDispatch(host, cardKey);
+  if (!asked)
+    throw new Error('Could not check this card with the gateway. Nothing was dispatched; retry.');
+  const outcome = dispatchLockOutcome(receipt);
+  if (!outcome) throw new Error('This card was already answered on another device.');
+  return outcome;
+}
+
 export async function handleInteractiveCardDispatch(
   host: NativeSessionViewState,
   cardKey: string,
   params: RunCreateParams,
-): Promise<{ runId: string } | { status: 'uncertain'; message?: string }> {
+): Promise<DispatchOutcome> {
   const persistedReceipts = loadPersistedCardReceipts();
   const existing =
     activeDispatchReceipts.get(cardKey) ??
     persistedReceipts.get(cardKey) ??
     host.cardReceipts.get(cardKey);
-  if (existing?.phase === 'dispatched') {
+  const locked = dispatchLockOutcome(existing);
+  if (locked) {
     host.cardReceipts = persistedReceipts;
-    return { runId: existing.runId };
-  }
-  if (existing?.phase === 'dispatching' || existing?.phase === 'dispatch-uncertain') {
-    host.cardReceipts = persistedReceipts;
-    return { status: 'uncertain', message: DISPATCH_UNCERTAIN_MESSAGE };
+    return locked;
   }
   const summary = [
     params.project,
@@ -237,6 +279,9 @@ export async function handleInteractiveCardDispatch(
   }
   host.cardReceipts = loadPersistedCardReceipts();
   notifyCardReceiptListeners();
+  const target = syncTarget(host, cardKey);
+  const elsewhere = target && (await dispatchedElsewhere(host, cardKey, target));
+  if (elsewhere) return elsewhere;
 
   try {
     const { method, payload } = buildDispatchCardGatewayRequest(params);
@@ -246,14 +291,12 @@ export async function handleInteractiveCardDispatch(
     settleDispatch(host, cardKey, { phase: 'dispatched', runId, summary });
     return { runId };
   } catch (cause) {
-    activeDispatchReceipts.delete(cardKey);
     if (isConfirmedPreAdmissionRejection(cause)) {
       // Gateway proved pre-admission rejection: unlock the card so the operator can fix fields.
-      deletePersistedCardReceipt(cardKey);
-      host.cardReceipts = loadPersistedCardReceipts();
-      notifyCardReceiptListeners();
+      releaseDispatch(host, cardKey);
       throw cause;
     }
+    activeDispatchReceipts.delete(cardKey);
     // Generic server error (METHOD_ERROR/INTERNAL_ERROR) or transport drop may have committed.
     settleDispatch(host, cardKey, {
       phase: 'dispatch-uncertain',

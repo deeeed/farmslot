@@ -4,8 +4,10 @@ import test from 'node:test';
 import {
   CardReceiptSync,
   type CardReceiptSyncHost,
+  nativeTimeline,
   type NativeTimelineEntry,
 } from '../../src/client-cache/index.js';
+import type { NativeSessionEvent } from '../../src/index.js';
 import type { InteractiveCardReceipt } from '../../src/interactive-cards.js';
 import { extractConversationArtifacts } from '../../src/native-session-models/index.js';
 import {
@@ -84,16 +86,23 @@ function shared() {
   let stored: SessionCardReceipts = {};
   const calls: string[] = [];
   let failure: Error | undefined;
-  const device = (local: Record<string, InteractiveCardReceipt> = {}) => {
+  const device = (
+    local: Record<string, InteractiveCardReceipt> = {},
+    beforeLocal: () => void = () => undefined,
+  ) => {
     const failures: unknown[] = [];
     const host: CardReceiptSyncHost = {
       request: async (method, params) => {
         calls.push(method);
         if (failure) throw failure;
-        if ('receipts' in params) stored = mergeSessionCardReceipts(stored, params.receipts);
+        if ('receipts' in params)
+          stored = mergeSessionCardReceipts(stored, params.receipts, params.onlyMissing);
         return { ...target, cardReceipts: stored };
       },
-      localReceipts: () => Object.entries(local),
+      localReceipts: async () => {
+        beforeLocal();
+        return Object.entries(local);
+      },
       changed: () => undefined,
       failed: (error) => failures.push(error),
     };
@@ -103,11 +112,24 @@ function shared() {
     device,
     calls,
     stored: () => stored,
+    settle: (receipts: SessionCardReceipts) => {
+      stored = mergeSessionCardReceipts(stored, receipts);
+    },
     fail: (error: Error | undefined) => void (failure = error),
   };
 }
 
-function card(key: number): NativeTimelineEntry {
+const at = '2026-12-01T00:00:00Z';
+const delta = (sequence: number, text: string): NativeSessionEvent => ({
+  sessionId,
+  generation: 'g',
+  sequence,
+  at,
+  type: 'text.delta',
+  text,
+});
+
+function cardText(key: number): string {
   const body = {
     version: 1,
     kind: 'choice',
@@ -115,15 +137,39 @@ function card(key: number): NativeTimelineEntry {
     title: 'Pick rollout',
     questions: [{ id: 'track', prompt: 'Track', options: [{ label: 'Canary' }] }],
   };
-  const text = `\`\`\`farmslot-card\n${JSON.stringify(body)}\n\`\`\``;
-  const at = '2026-12-01T00:00:00Z';
-  return {
-    key,
-    kind: 'assistant',
-    text,
-    event: { sessionId, generation: 'g', sequence: key, at, type: 'text.delta', text },
-  };
+  return `\`\`\`farmslot-card\n${JSON.stringify(body)}\n\`\`\``;
 }
+
+function card(key: number): NativeTimelineEntry {
+  const text = cardText(key);
+  return { key, kind: 'assistant', text, event: delta(key, text) };
+}
+
+test('a card has one key however much of its streamed message is loaded', () => {
+  const [first, second, third] = [cardText(1), cardText(2), cardText(3)];
+  const events = [
+    delta(100, 'Some prose first.\n\n'),
+    delta(101, `${first.slice(0, 30)}`),
+    delta(102, `${first.slice(30)}\n${second}\n${third.slice(0, 20)}`),
+    delta(103, `${third.slice(20)}\n`),
+  ];
+  const read = (from: number, receipts: Record<string, InteractiveCardReceipt> = {}) =>
+    extractConversationArtifacts(nativeTimeline(events.filter((event) => event.sequence >= from)), {
+      cardReceipts: receipts,
+    }).map((item) => [item.cardKey, item.decisionState]);
+  const all = read(100, { '101:0': dismissed, '102:1': submitted });
+  assert.deepEqual(all, [
+    ['101:0', 'dismissed'],
+    ['102:0', 'open'],
+    ['102:1', 'handled'],
+  ]);
+  assert.deepEqual(read(101, { '101:0': dismissed, '102:1': submitted }), all);
+  // Receipts a device stored before cards had their own key: the entry's key and the card's index.
+  assert.deepEqual(
+    read(100, { '100:2': dismissed }).map(([, state]) => state),
+    ['open', 'open', 'dismissed'],
+  );
+});
 
 test('a receipt settled on one device closes the card on another, with no reply turn loaded', async () => {
   const gateway = shared();
@@ -173,6 +219,61 @@ test('a receipt that missed the gateway is sent once with the next read', async 
   gateway.calls.length = 0;
   await phone.sync.sync(target);
   assert.deepEqual(gateway.calls, [Methods.NATIVE_SESSION_CARD_RECEIPTS_GET]);
+});
+
+test('a resend that fails is tried again', async () => {
+  const gateway = shared();
+  let drop = true;
+  const flaky = gateway.device({ [scoped('4:0')]: dismissed }, () => {
+    if (drop) gateway.fail(new Error('dropped after the read'));
+  });
+  await flaky.sync.sync(target);
+  drop = false;
+  gateway.fail(undefined);
+  await flaky.sync.sync(target);
+  assert.deepEqual(gateway.stored(), { '4:0': dismissed });
+});
+
+test('a resend never undoes what another device settled after the read', async () => {
+  const gateway = shared();
+  const late = gateway.device({ [scoped('4:0')]: dismissed }, () =>
+    gateway.settle({ '4:0': submitted }),
+  );
+  await late.sync.sync(target);
+  assert.deepEqual(gateway.stored(), { '4:0': submitted });
+  assert.deepEqual(late.sync.synced.get(scoped('4:0')), submitted);
+});
+
+test('a dispatch that missed the gateway still locks a card dismissed elsewhere', async () => {
+  const gateway = shared();
+  gateway.settle({ '4:0': dismissed, '5:0': dispatched });
+  const desk = gateway.device({ [scoped('4:0')]: dispatched, [scoped('5:0')]: uncertain });
+  await desk.sync.sync(target);
+  assert.deepEqual(gateway.stored(), { '4:0': dispatched, '5:0': dispatched });
+  assert.deepEqual(desk.sync.synced.get(scoped('4:0')), dispatched);
+});
+
+test('each subscription reads once, and only recent sessions are kept', async () => {
+  const gateway = shared();
+  gateway.settle({ '4:0': dismissed });
+  const { sync } = gateway.device();
+  const session = (index: number) => ({
+    executionNodeId: 'local',
+    sessionId: `11111111-1111-4111-8111-${String(index).padStart(12, '0')}`,
+  });
+  const reads = async (index: number, subscription: string) => {
+    gateway.calls.length = 0;
+    sync.follow(session(index), subscription);
+    await new Promise(setImmediate);
+    return gateway.calls.length;
+  };
+  assert.equal(await reads(0, 'a'), 1);
+  assert.equal(await reads(0, 'a'), 0);
+  assert.equal(await reads(0, 'b'), 1);
+  for (let index = 1; index <= 100; index += 1) await reads(index, 'a');
+  assert.equal(sync.synced.size, 64);
+  assert.equal(await reads(100, 'a'), 0);
+  assert.equal(await reads(0, 'a'), 1, 'a dropped session is read again when shown');
 });
 
 test('a stale local receipt does not replace what the gateway holds', async () => {

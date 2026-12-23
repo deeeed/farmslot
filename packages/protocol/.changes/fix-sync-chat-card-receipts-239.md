@@ -1,1 +1,2 @@
 - Add `native.session.cardReceipts.get` and `.update`, the `native.session.cardReceipts.changed` event, and a shared `CardReceiptSync` client, so a decision card settled on one device closes on the others.
+- A decision card keeps the same key however much of its streamed message is loaded (`interactiveCardKeys`), so its receipt is found from any history page. Receipts stored under the older key are still read.

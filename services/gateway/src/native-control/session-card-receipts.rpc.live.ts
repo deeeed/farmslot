@@ -214,6 +214,13 @@ test('cards settled on one device close on the other, survive a restart, and sta
     [bare(answerKey)]: { phase: 'submitted', summary: 'Yes' },
     [bare(dispatchKey)]: { phase: 'dispatched', runId: 'run-7', summary: 'dev' },
   };
+  // A late resend adds only what is missing, whatever another device settled meanwhile.
+  const resend = { [bare(answerKey)]: { phase: 'dismissed' } };
+  await setupClient.call(Methods.NATIVE_SESSION_CARD_RECEIPTS_UPDATE, {
+    ...target,
+    receipts: resend,
+    onlyMissing: true,
+  });
   // Reopened from disk, as after a gateway restart.
   setSessionLinksDirForTests(links);
   assert.deepEqual((await get(setupClient)).cardReceipts, expected);

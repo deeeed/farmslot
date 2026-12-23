@@ -19,6 +19,9 @@ export function setSyncedCardReceipts(receipts: ReadonlyMap<string, InteractiveC
   notifyCardReceiptListeners();
 }
 
+/** What the gateway holds for one card. */
+export const syncedCardReceipt = (key: string) => syncedReceipts.get(key);
+
 function watchOtherTabs(): void {
   if (storageWatched || typeof window === 'undefined') return;
   storageWatched = true;

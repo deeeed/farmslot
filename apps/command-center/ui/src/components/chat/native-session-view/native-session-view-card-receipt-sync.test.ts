@@ -24,6 +24,8 @@ const sessionId = '22222222-2222-4222-8222-222222222222';
 const scope = `local:${sessionId}`;
 let remote: SessionCardReceipts = {};
 let online = true;
+let workspace: string | undefined;
+let runsCreated = 0;
 const updates: SessionCardReceipts[] = [];
 const listeners = new Map<string, (payload: unknown) => void>();
 const announce = async () => {
@@ -45,10 +47,13 @@ mock.module('../../../gateway-client.js', {
       },
       request: async (method: string, params: NativeSessionCardReceiptsUpdateParams) => {
         if (!online) throw new Error('Gateway disconnected');
-        if (method === Methods.RUN_CREATE) return { run: { id: 'run-9' } };
+        if (method === Methods.RUN_CREATE) {
+          runsCreated += 1;
+          return { run: { id: 'run-9' } };
+        }
         if (method === Methods.NATIVE_SESSION_CARD_RECEIPTS_UPDATE) {
           updates.push(params.receipts);
-          remote = mergeSessionCardReceipts(remote, params.receipts);
+          remote = mergeSessionCardReceipts(remote, params.receipts, params.onlyMissing);
         }
         return { sessionId, executionNodeId: 'local', cardReceipts: remote };
       },
@@ -66,7 +71,7 @@ mock.module('../../../resource-cache.js', {
     getResourceCache: () => undefined,
     getResourceWorkspaceAccess: () => 'farm',
     getResourceNativeOwnerId: () => undefined,
-    getResourceWorkspaceKey: () => undefined,
+    getResourceWorkspaceKey: () => workspace,
     subscribeResourceCache: () => () => undefined,
   },
 });
@@ -156,6 +161,33 @@ test('a card another device dispatched is not dispatched again here', async () =
   assert.deepEqual(result, { runId: 'run-phone' });
 });
 
+test('a dispatch asks the gateway first, for what this browser has not heard yet', async () => {
+  const { view } = openView(41);
+  const params = { flowType: 'dev', project: 'demo', ticketOrPr: 'DEV-1' } as const;
+  const dispatch = (card: number) =>
+    view.handleInteractiveCardDispatch(`${scope}:${card}:0`, params);
+  runsCreated = 0;
+  // Settled elsewhere with no read and no change event since.
+  remote = {
+    ...remote,
+    '41:0': { phase: 'dispatched', runId: 'run-phone', summary: 'dev' },
+    '42:0': { phase: 'submitted', summary: 'dev' },
+  };
+  assert.deepEqual(await dispatch(41), { runId: 'run-phone' });
+  await assert.rejects(dispatch(42), /already answered on another device/);
+  assert.equal(view.cardReceipts.get(`${scope}:42:0`)?.phase, 'submitted');
+
+  const warned = mock.method(console, 'warn', () => undefined);
+  online = false;
+  await assert.rejects(dispatch(43), /Nothing was dispatched/);
+  online = true;
+  warned.mock.restore();
+  assert.equal(view.cardReceipts.has(`${scope}:43:0`), false, 'the card is open again');
+  assert.equal(runsCreated, 0);
+  assert.deepEqual(await dispatch(43), { runId: 'run-9' });
+  assert.equal(runsCreated, 1);
+});
+
 test('a Dismiss made offline is sent when the conversation is admitted again', async () => {
   const { view, state } = openView(50);
   const warned = mock.method(console, 'warn', () => undefined);
@@ -181,4 +213,20 @@ test('a fixture view sends nothing to the gateway', async () => {
   view.recordCardReceipt(`${scope}:60:0`, { phase: 'dismissed' });
   await settle();
   assert.deepEqual(updates, []);
+});
+
+test("one gateway's receipts do not show on another", async () => {
+  workspace = 'first gateway';
+  const open = openView(70);
+  await follow('third');
+  remote = { ...remote, '70:0': { phase: 'dismissed' } };
+  await announce();
+  assert.equal(open.state(), 'dismissed');
+  workspace = 'second gateway';
+  const warned = mock.method(console, 'warn', () => undefined);
+  online = false;
+  await follow('fourth');
+  assert.equal(open.state(), 'open', 'nothing read from this gateway yet');
+  online = true;
+  warned.mock.restore();
 });

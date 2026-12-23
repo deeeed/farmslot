@@ -31,7 +31,9 @@ function receiptParams(value: unknown, allowed: readonly string[]) {
     executionNodeId: value.executionNodeId || 'local',
     sessionId: value.sessionId,
   };
-  return { ref, receipts: value.receipts };
+  if (value.onlyMissing !== undefined && typeof value.onlyMissing !== 'boolean')
+    throw new GatewayMethodError('INVALID_PARAMS', 'onlyMissing must be a boolean');
+  return { ref, receipts: value.receipts, onlyMissing: value.onlyMissing };
 }
 
 function readReceipts(value: unknown, principal: Principal): NativeSessionCardReceiptsResult {
@@ -52,14 +54,19 @@ async function updateReceipts(
   principal: Principal,
   emit: (event: string, payload: unknown) => void,
 ): Promise<NativeSessionCardReceiptsResult> {
-  const { ref, receipts } = receiptParams(value, ['sessionId', 'executionNodeId', 'receipts']);
+  const { ref, receipts, onlyMissing } = receiptParams(value, [
+    'sessionId',
+    'executionNodeId',
+    'receipts',
+    'onlyMissing',
+  ]);
   const parsed = parseSessionCardReceipts(receipts);
   if (!parsed.ok) throw new GatewayMethodError('INVALID_PARAMS', parsed.error);
   const owner = await ownedSessionRecord(ref, principal, emit);
   // Read after the last await, so receipts and links saved meanwhile are kept.
   const record = sessionLinks().store.get(ref)!;
   const current = record.cardReceipts ?? {};
-  const cardReceipts = mergeSessionCardReceipts(current, parsed.value);
+  const cardReceipts = mergeSessionCardReceipts(current, parsed.value, onlyMissing);
   if (cardReceipts !== current) {
     // Keeps `updatedAt`: closing a card is no reason to move an old session up the search results.
     saveSessionLinks({ ...record, cardReceipts });

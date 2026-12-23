@@ -44,11 +44,12 @@ function gatewayClient(remote: SessionCardReceipts) {
     updates,
     listeners,
     online: true,
-    request: async (method: string, params: NativeSessionCardReceiptsUpdateParams) => {
+    request: async (method: string, params: unknown) => {
       if (!gateway.online) throw new Error('Gateway disconnected');
       if (method === Methods.NATIVE_SESSION_CARD_RECEIPTS_UPDATE) {
-        updates.push(params.receipts);
-        gateway.remote = mergeSessionCardReceipts(gateway.remote, params.receipts);
+        const { receipts, onlyMissing } = params as NativeSessionCardReceiptsUpdateParams;
+        updates.push(receipts);
+        gateway.remote = mergeSessionCardReceipts(gateway.remote, receipts, onlyMissing);
       }
       return { sessionId, executionNodeId: 'mini', cardReceipts: gateway.remote };
     },
@@ -67,11 +68,9 @@ async function openConversation(remote: SessionCardReceipts, worker = false) {
   const dom = installMinimalDom();
   const root = createRoot(dom.container);
   const gateway = gatewayClient(remote);
-  let outcome: NativeCardSendOutcome = { status: 'submitted' };
+  let outcome: NativeCardSendOutcome | Promise<NativeCardSendOutcome> = { status: 'submitted' };
   const input: UseNativeConversationCardsInput = {
-    client: gateway as Partial<
-      NonNullable<UseNativeConversationCardsInput['client']>
-    > as UseNativeConversationCardsInput['client'],
+    client: gateway,
     worker,
     streaming: {
       session,
@@ -91,10 +90,10 @@ async function openConversation(remote: SessionCardReceipts, worker = false) {
     return null;
   }
   const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 5));
-  const show = (subscriptionId = 'first') =>
+  const show = (subscriptionId = 'first', client = gateway) =>
     act(async () => {
       const streaming = { ...input.streaming, historyObservation: { subscriptionId } };
-      root.render(React.createElement(Harness, { input: { ...input, streaming } }));
+      root.render(React.createElement(Harness, { input: { ...input, client, streaming } }));
       await settle();
     });
   await show();
@@ -132,7 +131,7 @@ async function openConversation(remote: SessionCardReceipts, worker = false) {
         for (const listener of gateway.listeners) listener({ sessionId, executionNodeId: 'mini' });
         await settle();
       }),
-    answer: (next: NativeCardSendOutcome) => void (outcome = next),
+    answer: (next: NativeCardSendOutcome | Promise<NativeCardSendOutcome>) => void (outcome = next),
     close: async () => {
       await act(async () => root.unmount());
       dom.restore();
@@ -201,6 +200,24 @@ test('a Dismiss made offline is sent when the conversation is admitted again', a
     assert.deepEqual(open.gateway.remote, { '10:0': { phase: 'dismissed' } });
   } finally {
     warned.mock.restore();
+    await open.close();
+  }
+});
+
+test("another gateway's receipts start over, and a late reply reports to its own gateway", async () => {
+  const open = await openConversation({ '10:0': { phase: 'dismissed' } });
+  try {
+    assert.equal(open.state(), 'dismissed');
+    let answered!: (outcome: NativeCardSendOutcome) => void;
+    open.answer(new Promise((resolve) => (answered = resolve)));
+    await open.act((cards) => void cards.submitCard(`${scope}:12:0`, 'reply', 'Yes'));
+    const other = gatewayClient({});
+    await open.show('second', other);
+    assert.equal(open.state(), 'open');
+    await open.act(() => answered({ status: 'submitted' }));
+    assert.deepEqual(open.gateway.updates, [{ '12:0': { phase: 'submitted', summary: 'Yes' } }]);
+    assert.deepEqual(other.updates, []);
+  } finally {
     await open.close();
   }
 });

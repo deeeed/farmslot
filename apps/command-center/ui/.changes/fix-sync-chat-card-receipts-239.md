@@ -1,1 +1,2 @@
 - Decision cards answered, dispatched or dismissed in Companion or another browser now close here right away, and yours close there. A card another device already dispatched is not dispatched twice.
+- **Dispatch now** checks with the gateway first, so a card another device just dispatched or answered does not start a second run.

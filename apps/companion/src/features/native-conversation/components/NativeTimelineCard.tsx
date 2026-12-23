@@ -24,6 +24,7 @@ import {
   nativeToolDisclosureKey,
   nativeTurnUsageLabel,
 } from '@farmslot/protocol/client-cache';
+import { interactiveCardKeys } from '@farmslot/protocol/native-session-models';
 
 import { useViewChoice, useViewToggle } from '../../../components/view-state';
 import type { ArtifactHttpHeaders } from '../../../lib/artifact-url';
@@ -201,8 +202,7 @@ export const NativeTimelineCard = memo(function NativeTimelineCard({
         {entry.text ? (
           entry.kind === 'assistant' ? (
             <NativeAssistantContent
-              entryKey={entry.key}
-              text={entry.text}
+              entry={entry}
               streaming={assistantStreaming}
               preview={preview}
               workspace={workspace}
@@ -516,8 +516,7 @@ export function NativePendingMessageCard({
 }
 
 function NativeAssistantContent({
-  entryKey,
-  text,
+  entry,
   streaming,
   preview,
   workspace,
@@ -533,8 +532,7 @@ function NativeAssistantContent({
   gatewayUrl,
   artifactAuthHeaders,
 }: {
-  entryKey: number;
-  text: string;
+  entry: NativeTimelineEntry;
   streaming: boolean;
   preview?: NativeMessagePreview;
   workspace?: NativeWorkspaceTarget;
@@ -554,7 +552,8 @@ function NativeAssistantContent({
   gatewayUrl?: string;
   artifactAuthHeaders?: ArtifactHttpHeaders;
 }) {
-  const renderedText = useThrottledStreamingText(text, streaming, entryKey);
+  const entryKey = entry.key;
+  const renderedText = useThrottledStreamingText(entry.text, streaming, entryKey);
   const segments = useMemo(() => parseInteractiveCards(renderedText), [renderedText]);
   if (!segments.some((segment) => segment.type === 'card')) {
     return (
@@ -568,7 +567,7 @@ function NativeAssistantContent({
       />
     );
   }
-  const keyPrefix = cardSessionScope ? `${cardSessionScope}:${entryKey}` : String(entryKey);
+  const cardKeys = interactiveCardKeys(entry, segments);
   return (
     <>
       {segments.map((segment, segIndex) => {
@@ -582,7 +581,8 @@ function NativeAssistantContent({
             />
           );
         }
-        const cardKey = `${keyPrefix}:${segment.index}`;
+        const ownKey = cardKeys[segment.index]!;
+        const cardKey = cardSessionScope ? `${cardSessionScope}:${ownKey}` : ownKey;
         return (
           <NativeInteractiveCard
             key={cardKey}

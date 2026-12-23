@@ -20,6 +20,7 @@ import {
   nativePlanStepMark,
   type NativeTimelineEntry,
 } from '@farmslot/protocol/client-cache';
+import { interactiveCardKeys } from '@farmslot/protocol/native-session-models';
 
 import { gateway } from '../../../gateway-client.js';
 import { getState } from '../../../state.js';
@@ -178,6 +179,7 @@ function renderAssistantContent(
   const liveFleet = appState.fleet;
   const liveProjects = Object.keys(appState.projectDefaultBranches ?? {});
   const sessionScope = `${host.session?.executionNodeId ?? host.selectedNodeId}:${host.session?.id ?? entry.event.sessionId}`;
+  const cardKeys = interactiveCardKeys(entry, cached.segments);
   return cached.segments.map((segment, segIndex) => {
     if (segment.type === 'markdown') {
       const message = cached.messages.get(segIndex)!;
@@ -189,7 +191,7 @@ function renderAssistantContent(
         .currentSession=${host.session}
       ></chat-message>`;
     }
-    const cardKey = `${sessionScope}:${entry.key}:${segment.index}`;
+    const cardKey = `${sessionScope}:${cardKeys[segment.index]}`;
     return html`<native-interactive-card
       data-card-key=${cardKey}
       .card=${segment.card}
