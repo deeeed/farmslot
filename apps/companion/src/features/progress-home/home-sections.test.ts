@@ -18,6 +18,7 @@ import {
   has,
   leaveHome,
   mountHome,
+  ownNoChats,
   press,
   seed,
   sent,
@@ -112,6 +113,12 @@ test('active work opens the Work Inspector in place, and its tab is part of the 
   assert.equal(viewParams(), '', 'a closed inspector leaves nothing in the link');
   await press('home-work-run:run-1');
   assert.deepEqual(visited, [{ pathname: '/run/[id]', params: { id: 'run-1' } }]);
+});
+
+test('an account that owns no chats still learns that nothing is running', async (t) => {
+  await seed({});
+  const { text } = await home(t, ownNoChats);
+  assert.match(text(), /Nothing is running/);
 });
 
 const ready = (id: string, body: string): RoadmapItem => idea(id, { stage: 'refined', body });

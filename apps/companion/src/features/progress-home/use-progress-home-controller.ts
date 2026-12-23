@@ -71,7 +71,9 @@ function useHomeReads() {
       sessionsQuery && cache?.retry(sessionsQuery),
     ]);
   };
-  return { sessions, copilot, ideas, decisions, runs, retry };
+  // An account that owns no chats has no list to wait for.
+  const sessionsLoaded = sessions.data !== undefined || !sessionsQuery;
+  return { sessions, sessionsLoaded, copilot, ideas, decisions, runs, retry };
 }
 
 function useHomeLists(reads: ReturnType<typeof useHomeReads>) {
@@ -205,7 +207,7 @@ export function useProgressHomeController() {
       sheet,
       ideas: reads.ideas.data,
       callsLoaded: reads.decisions.data !== undefined,
-      workLoaded: reads.runs.data !== undefined && reads.sessions.data !== undefined,
+      workLoaded: reads.runs.data !== undefined && reads.sessionsLoaded,
       canAnswer: canActOn(reads.decisions, connected),
       canEditIdeas: canActOn(reads.ideas, connected),
     },

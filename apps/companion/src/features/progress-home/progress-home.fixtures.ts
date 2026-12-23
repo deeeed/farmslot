@@ -230,6 +230,7 @@ mock.module('../../store/held-connection', {
 
 /** The shared cache over that gateway: every read goes out, and its last answer stays. */
 let farm = 'farm-one';
+let chatOwner: string | undefined = OWNER_ID;
 const LOADING: ResourceQueryState = { status: 'loading' };
 const states = new Map<string, ResourceQueryState>();
 const observers = new Map<string, Set<() => void>>();
@@ -265,7 +266,7 @@ const cache = {
 mock.module('../../lib/resource-cache', {
   namedExports: {
     getResourceCache: () => cache,
-    getResourceNativeOwnerId: () => principal.id,
+    getResourceNativeOwnerId: () => chatOwner,
     getResourceWorkspaceAccess: () => 'farm',
     getResourceWorkspaceKey: () => farm,
     subscribeResourceCache(listener: () => void) {
@@ -335,6 +336,7 @@ export async function mountHome(setUp?: () => void) {
   copied.length = 0;
   params = new URLSearchParams();
   focused = true;
+  chatOwner = OWNER_ID;
   creating = false;
   created = undefined;
   farm = `farm-${Math.random()}`;
@@ -403,6 +405,8 @@ export async function confirm(label: string): Promise<void> {
 export const barText = () => control('home-bar-input').value;
 export { copied, settle, storage, visited };
 export const viewParams = () => params.toString();
+/** An account that may not own chats. */
+export const ownNoChats = () => void (chatOwner = undefined);
 export const leaveHome = () => void (focused = false);
 export const nextChat = (session: NativeSessionInfo | undefined) => void (created = session);
 export const holdCreation = (held: boolean) => void (creating = held);
