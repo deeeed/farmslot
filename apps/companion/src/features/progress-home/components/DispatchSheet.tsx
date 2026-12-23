@@ -168,10 +168,13 @@ function LaneFields({
   const prs = tickets.length - jira;
   // A review reads a checkout of its own, so no slot limit holds it back.
   const slotted = jira + (choices.prFlow === 'pr-complete' ? prs : 0);
+  const slotMachines = slots
+    .filter((slot) => !choices.project || slot.project === choices.project)
+    .map(({ machine }) => machine);
   const machines = [
-    ...slots.filter((slot) => !choices.project || slot.project === choices.project),
-    ...(slotted < tickets.length ? plan.machines : []),
-  ].map(({ machine }) => machine);
+    ...slotMachines,
+    ...(slotted < tickets.length ? plan.machines.map(({ machine }) => machine) : []),
+  ];
   return (
     <View style={styles.section}>
       <ChoicePills
@@ -210,7 +213,15 @@ function LaneFields({
           options={PR_FLOWS}
           value={choices.prFlow}
           disabled={busy}
-          onChange={(prFlow) => choose({ prFlow })}
+          onChange={(prFlow) =>
+            choose({
+              prFlow,
+              // A node picked for the review alone is no longer on offer.
+              ...(prFlow === 'review-pr' || slotMachines.includes(choices.machine)
+                ? {}
+                : { machine: '' }),
+            })
+          }
         />
       ) : null}
       {slotted > 1 ? (

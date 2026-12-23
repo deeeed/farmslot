@@ -70,7 +70,11 @@ export function useCommandBar({
   const arrive = useArrive();
   const { data, status } = useConfigurationProjects();
   const projectsKnown = status === 'ready';
-  const owned = useMemo(() => ownedJiraKeys(data?.projects ?? []), [data]);
+  // A saved or failed list neither makes `TEAM-7` a ticket nor words: sending reads it anew.
+  const owned = useMemo(
+    () => ownedJiraKeys(projectsKnown && data ? data.projects : []),
+    [data, projectsKnown],
+  );
   const intent = useMemo(() => readIntent(draft, owned), [draft, owned]);
   const view = useMemo(() => leadView(lead, sessions, awake), [awake, lead, sessions]);
   const tickets =
@@ -103,7 +107,8 @@ export function useCommandBar({
 
   const submit = () => {
     if (working) return;
-    if (tickets) openSheet('dispatch');
+    // Picked, so a project list read again under the open sheet cannot empty it.
+    if (tickets) pickTickets(to, tickets);
     else if (intent.kind === 'idea' && !intent.text) changeDraft(farm, { text: '', mode: 'idea' });
     else if (intent.kind === 'idea') void runSend(farm, () => captureWords(intent.text));
     else if (intent.kind !== 'empty') void runSend(farm, () => sendWords(to, draft.text.trim()));

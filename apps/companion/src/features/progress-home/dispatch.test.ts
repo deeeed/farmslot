@@ -160,9 +160,10 @@ test('a review can go to a node without slots; a ticket run cannot', async (t) =
   });
   await type('https://github.com/acme/wallet/pull/9');
   await press('home-bar-submit');
-  assert.ok(has('dispatch-node-review-1'));
+  await press('dispatch-node-review-1');
   await press('dispatch-pr-flow-pr-complete');
   assert.equal(has('dispatch-node-review-1'), false);
+  assert.equal(control('dispatch-submit').disabled, false, 'the review’s node is not kept');
 });
 
 test('a ticket no project owns says so until a repo is chosen', async (t) => {

@@ -298,6 +298,27 @@ test('a saved project list does not decide that TEAM-7 is words', async (t) => {
   assert.deepEqual(sent(Methods.NATIVE_SESSION_SEND), []);
 });
 
+test('a saved project list does not decide that TEAM-7 is a ticket either', async (t) => {
+  const { configurationProjectsQuery } = await import('../../hooks/useConfigurationProjects');
+  let known = false;
+  const home = await homeLedBy(t, PINNED, () => {
+    saved(configurationProjectsQuery, { projects: [WALLET] });
+    answer(Methods.CONFIG_PROJECTS, () => {
+      if (!known) throw new Error('Projects unavailable');
+      return { projects: [] };
+    });
+  });
+  answer(Methods.NATIVE_SESSION_SEND, () => ({ state: 'accepted' }));
+  await type('TEAM-7');
+  await press('home-bar-submit');
+  assert.equal(has('dispatch-sheet'), false);
+  assert.match(home.text(), /Whether TEAM-7 is a ticket could not be read/);
+  known = true;
+  await press('home-bar-submit');
+  assert.equal(has('dispatch-sheet'), false);
+  assert.equal(sent(Methods.NATIVE_SESSION_SEND)[0]?.text, 'TEAM-7');
+});
+
 test('a bare key no project owns is a message, and the operator can say so at once', async (t) => {
   let known = false;
   await homeLedBy(t, PINNED, () =>
