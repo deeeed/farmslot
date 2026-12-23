@@ -233,7 +233,8 @@ export function acceptRecipeObservation(
   const desired = runDetailDesiredRecipeRunId({
     recipeRuns: result.recipeRuns,
     pendingRecipeRunId: host._pendingRecipeRunSelectionId,
-    currentRecipeRunId: host._selectedRecipeRunId,
+    // Only an attempt someone asked for outlives a read; the automatic one follows the pointer.
+    currentRecipeRunId: host._recipeRequestedId,
     gatewaySelectedRecipeRunId: served,
   });
   host._selectedRecipeRunId = desired;

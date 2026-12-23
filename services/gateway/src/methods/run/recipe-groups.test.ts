@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -9,6 +9,7 @@ import type { RunOutput } from '@farmslot/protocol';
 
 import '../../runtime/mock-pty.test-support.js';
 
+import { retainedRunTaskDirectory } from '../../run-completion/retained-artifacts.js';
 import { deleteTestRunIfPresent, retainRunFixture } from '../../run-engine/test-fixtures.js';
 import { createRun, getRun, updateRun } from '../../runs/store.js';
 
@@ -208,4 +209,42 @@ test('an unreadable or invalid evidence manifest links nothing and keeps the evi
     assert.equal(read.recordedEvidence?.packagePath, ATTEMPT);
     assert.equal(read.recordedEvidence?.captureLinks, undefined);
   }
+});
+
+test('a damaged retained evidence manifest is reported and leaves the package verified', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const taskDir = await baselineAndAttempt(
+    JSON.stringify({
+      version: 1,
+      standalone: [{ label: 'Result', covers: ['AC-1'], file: `${ATTEMPT}/screenshots/ac1.png` }],
+    }),
+  );
+  const run = createRun({ flowType: 'dev', project: 'test-project', ticketOrPr: 'DAMAGED' });
+  t.after(async () => {
+    await deleteTestRunIfPresent(run.id);
+    await rm(taskDir, { recursive: true, force: true });
+  });
+  updateRun(run.id, { taskFile: path.join(taskDir, 'TASK.md'), status: 'done' });
+  await retainRunFixture(getRun(run.id)!);
+  const params = { runId: run.id, includeRecordedEvidence: true };
+  const intact = await runRecipeRunsForRun(params);
+  assert.equal(intact.recordedEvidence?.captureLinks?.length, 1);
+
+  const retained = path.join(
+    await retainedRunTaskDirectory(getRun(run.id)!),
+    'artifacts/evidence-manifest.json',
+  );
+  await chmod(retained, 0o600);
+  await writeFile(retained, '{}');
+  const read = await runRecipeRunsForRun(params);
+  assert.equal(read.recordedEvidence?.packagePath, ATTEMPT);
+  assert.deepEqual(read.recordedEvidence?.errors, intact.recordedEvidence?.errors);
+  assert.equal(read.recordedEvidence?.captureLinks, undefined);
+  const entry = read.recordedEvidence?.report?.artifactManifest?.filter(
+    (artifact) => artifact.path === 'artifacts/evidence-manifest.json',
+  );
+  assert.deepEqual(
+    entry?.map(({ availability }) => availability),
+    ['missing'],
+  );
 });

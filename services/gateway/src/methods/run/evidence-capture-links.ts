@@ -32,19 +32,37 @@ function parseManifest(text: string): EvidenceManifest | null {
  * The selected package's media that the run's evidence manifest says covers a criterion, as
  * package-relative paths. Display only: a worker's `covers` places a capture beside its
  * criterion and proves nothing. Pairs are left out, since a link carries no Before/After role.
+ * `unreadable` is the inventory entry to report when the retained manifest fails its read.
  */
 export async function evidenceCaptureLinks(
   run: Run,
   ref: RunArtifactBundleRef | undefined,
   inventory: readonly ArtifactRef[],
   packagePath: string | undefined,
-): Promise<AcceptanceEvidenceLink[] | undefined> {
-  if (!packagePath) return undefined;
+): Promise<{ links?: AcceptanceEvidenceLink[]; unreadable?: ArtifactRef }> {
+  if (!packagePath) return {};
   const retained = new Set(
     inventory.filter(({ availability }) => availability === 'available').map(({ path }) => path),
   );
-  if (!retained.has(MANIFEST_PATH)) return undefined;
-  const manifest = parseManifest(await readRetainedRunText(run, MANIFEST_PATH, ref));
+  if (!retained.has(MANIFEST_PATH)) return {};
+  let text: string;
+  try {
+    text = await readRetainedRunText(run, MANIFEST_PATH, ref);
+  } catch (error) {
+    // The recipe package has its own digests and stays valid without this optional file.
+    console.warn(
+      `[evidence] evidence manifest read failed for ${run.id}: ${(error as Error).message}`,
+    );
+    return {
+      unreadable: {
+        path: MANIFEST_PATH,
+        purpose: 'evidence',
+        availability: 'missing',
+        label: 'The retained evidence manifest could not be read, so its links are not shown.',
+      },
+    };
+  }
+  const manifest = parseManifest(text);
   const root = packagePath === '.' ? 'artifacts/' : `artifacts/${packagePath}/`;
   const links = new Map<string, Set<string>>();
   for (const entry of manifest?.standalone ?? []) {
@@ -56,7 +74,6 @@ export async function evidenceCaptureLinks(
       links.set(id, evidence.add(file.slice(root.length)));
     }
   }
-  return links.size
-    ? [...links].map(([id, evidence]) => ({ id, evidence: [...evidence] }))
-    : undefined;
+  if (links.size === 0) return {};
+  return { links: [...links].map(([id, evidence]) => ({ id, evidence: [...evidence] })) };
 }

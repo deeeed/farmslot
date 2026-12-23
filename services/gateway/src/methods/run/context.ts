@@ -370,16 +370,14 @@ export async function runRecipeRunsForRun(
   if (recordedEvidence) {
     const reportManifest = await retainedRunArtifactManifest(run, ref);
     const { packagePath } = recordedEvidence;
-    recordedEvidence.captureLinks = await evidenceCaptureLinks(
-      run,
-      ref,
-      reportManifest,
-      packagePath,
-    );
+    const { links, unreadable } = await evidenceCaptureLinks(run, ref, reportManifest, packagePath);
+    recordedEvidence.captureLinks = links;
     const payload = params.decisionId
       ? run.decisions.find(({ id }) => id === params.decisionId)?.payload
       : undefined;
-    const debrief = retainedDebriefArtifact(run, ref, explicitPin);
+    const sidecars = [retainedDebriefArtifact(run, ref, explicitPin), unreadable].filter(
+      (artifact) => artifact !== undefined,
+    );
     const pinnedOtherBundle = Boolean(
       params.bundleDigest &&
       ref?.bundleDigest &&
@@ -397,9 +395,10 @@ export async function runRecipeRunsForRun(
       manifestDigest: outputManifestDigest(
         reportManifest.filter((artifact) => artifact.path.startsWith('artifacts/')),
       ),
-      artifactManifest: debrief
-        ? [...reportManifest.filter(({ path }) => path !== debrief.path), debrief]
-        : reportManifest,
+      artifactManifest: [
+        ...reportManifest.filter(({ path }) => !sidecars.some((entry) => entry.path === path)),
+        ...sidecars,
+      ],
       artifactBundle: ref,
     };
   }

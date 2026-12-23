@@ -14,7 +14,7 @@ const STATE = `const compare=id('compare-by-ac');
   const image=e=>{const loaded=e.complete&&e.naturalWidth>0;return {loaded,color:loaded&&corner(e)}};
   const panel=all.find(e=>e.dataset?.panel==='run-acceptance');
   return {compare:!!compare,
-    rows:inside('[data-ac]').map(e=>({ac:e.dataset.ac,layout:e.dataset.acLayout,
+    rows:inside('[data-ac]').map(e=>({ac:e.dataset.ac,layout:e.dataset.acLayout,opened:e.querySelector('details')?.open,
       height:Math.round(e.getBoundingClientRect().height),images:[...e.querySelectorAll('img')].map(image),
       sides:[...e.querySelectorAll('[data-comparison-side]')].map(s=>({role:s.dataset.comparisonSide,
         x:Math.round(s.getBoundingClientRect().x),y:Math.round(s.getBoundingClientRect().y)}))})),
@@ -86,6 +86,8 @@ async function prove({ page, drive, runs }) {
   assert.equal(unlinked.unassigned, 'Unassigned (4)');
   assert.equal(unlinked.dashed, 0);
   await shotAt('AC-5', 'unlinked');
+  await click(`all.find(e=>e.dataset?.ac==='AC-5').querySelector('summary')`);
+  await reach((s) => s.rows[4].opened, 'the full criterion');
   results.unlinked = unlinked;
   log('unlinked media');
 
@@ -120,7 +122,11 @@ async function prove({ page, drive, runs }) {
   results.bugFix = fix;
 
   await resize(page, 414, 896, true);
-  await reach((s) => s.rows.length === 5, 'narrow bug fix');
+  const narrow = await reach(
+    ({ rows }) => rows.length === 5 && rows[0].sides[0].y < rows[0].sides[1].y,
+    'the pair stacked',
+  );
+  assert.equal(narrow.rows[0].sides[0].x, narrow.rows[0].sides[1].x);
   await shot('bug-fix-narrow');
   log('bug fix');
   return results;

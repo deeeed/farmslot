@@ -64,6 +64,7 @@ test('criteria without media are one line each, with their controls and no empty
   const text = litText(renderComparisonPreview(comparison(model)));
   assert.equal(count(text, /data-ac-layout="?compact/g), 5);
   assert.equal(count(text, /Original Jira AC/g), 5);
+  assert.equal(count(text, /<summary/g), 5, 'a clipped heading opens in place');
   assert.doesNotMatch(text, /dashed|No qualified|No AC-bound|<strong>Before|<strong>After/);
   assert.doesNotMatch(text, /comparison-fallback-media/);
 

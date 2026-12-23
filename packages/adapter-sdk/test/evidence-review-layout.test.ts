@@ -117,6 +117,71 @@ test('a capture that names its criterion but no role is proof there, never a sid
   const row = model.comparisons.find((entry) => entry.claim.id === 'check-1')!;
   assert.equal(row.proof[0]?.path, 'screenshots/result.png');
   assert.equal(row.before.length + row.after.length + row.review.length, 0);
+
+  const covered = createEvidenceReviewModel({
+    package: pkg,
+    captureLinks: [{ id: 'case-1', evidence: ['screenshots/result.png'] }],
+  });
+  for (const id of ['check-1', 'case-1'])
+    assert.ok(
+      covered.comparisons
+        .find((entry) => entry.claim.id === id)!
+        .proof.some((entry) => entry.path === 'screenshots/result.png'),
+      `${id} keeps the image its recorded binding or covers link names`,
+    );
+});
+
+test('an After keeps its own criterion and is proof for the others its manifest covers', () => {
+  const bound = (role: 'before' | 'after') => {
+    const pkg = withScreenshot(visualPackage(), 'screenshots/result.png');
+    assert.ok(pkg.claims && isRecord(pkg.manifest) && Array.isArray(pkg.manifest.artifacts));
+    Object.assign(pkg.manifest.artifacts.at(-1), {
+      capture: {
+        ac: 'check-1',
+        role,
+        sourceCommit: '2'.repeat(40),
+        sourceDirty: false,
+        recipeRunId: pkg.claims.recipeRunId,
+        nodeId: 'assert-1',
+        traceIndex: 1,
+      },
+    });
+    const model = createEvidenceReviewModel({
+      package: pkg,
+      captureLinks: ['check-1', 'case-1'].map((id) => ({
+        id,
+        evidence: ['screenshots/result.png'],
+      })),
+    });
+    assert.deepEqual(model.errors, []);
+    return ['check-1', 'case-1'].map((id) => {
+      const row = model.comparisons.find((entry) => entry.claim.id === id)!;
+      const holds = (items: readonly EvidenceReviewComparisonMedia[]) =>
+        items.some((entry) => entry.path === 'screenshots/result.png');
+      return { side: holds(row[role]), proof: holds(row.proof) };
+    });
+  };
+  assert.deepEqual(bound('after'), [
+    { side: true, proof: false },
+    { side: false, proof: true },
+  ]);
+  // A Before shows the bug, so it never stands for another criterion's result.
+  assert.deepEqual(bound('before'), [
+    { side: true, proof: false },
+    { side: false, proof: false },
+  ]);
+});
+
+test('a linked image the recipe manifest does not list is proof too', () => {
+  const model = createEvidenceReviewModel({
+    package: visualPackage(),
+    artifactPrefix: 'artifacts/run/',
+    artifacts: [{ path: 'artifacts/run/screenshots/extra.png', purpose: 'screenshot' }],
+    captureLinks: [{ id: 'check-1', evidence: ['screenshots/extra.png'] }],
+  });
+  const proof = model.comparisons.find((entry) => entry.claim.id === 'check-1')!.proof;
+  assert.equal(proof[0]?.artifactPath, 'artifacts/run/screenshots/extra.png');
+  assert.equal(proof[0]?.limitation, undefined);
 });
 
 test('an unverifiable package binds nothing', () => {

@@ -171,11 +171,20 @@ export function projectEvidenceComparisons(
     }),
   );
   const byClaim = new Map(rows.map((row) => [row.claim.id, row]));
-  const proofRows = proofRowsByPath(
-    rows,
-    prefix,
-    captureLinks,
-    new Set((pkg?.claims?.recording?.segments ?? []).map((segment) => segment.videoPath)),
+  // The whole recording is already a criterion's clip.
+  const recordings = new Set(
+    (pkg?.claims?.recording?.segments ?? []).map((segment) => segment.videoPath),
+  );
+  const links = new Map(captureLinks.map((link) => [link.id, link.evidence]));
+  const linkedRows = rowsByPath(rows, (row) =>
+    (links.get(row.claim.id) ?? [])
+      .filter((file) => !recordings.has(file))
+      .map((file) => `${prefix}${file}`),
+  );
+  const stillRows = rowsByPath(rows, (row) =>
+    row.claim.evidence
+      .filter((file) => file.mediaType === 'image')
+      .map((file) => file.artifactPath),
   );
   const media: EvidenceReviewComparisonMedia[] = [];
   const unassigned: EvidenceReviewComparisonMedia[] = [];
@@ -184,14 +193,26 @@ export function projectEvidenceComparisons(
     const candidate = comparisonMedia(original, prefix, invalid);
     const { capture } = candidate;
     const row = capture?.ac ? byClaim.get(capture.ac) : undefined;
-    if (capture?.role && row && !invalid) row[capture.role] = [...row[capture.role], candidate];
-    else {
+    const owners = new Set(
+      invalid
+        ? []
+        : [
+            ...(stillRows.get(candidate.artifactPath) ?? []),
+            ...(linkedRows.get(candidate.artifactPath) ?? []),
+          ],
+    );
+    if (capture?.role && row && !invalid) {
+      row[capture.role] = [...row[capture.role], candidate];
+      // `covers` may add criteria to the recorded one, but never moves a Before or a refused After.
+      owners.delete(row);
+      if (capture.role === 'after' && showsResult(candidate)) addProof(owners, candidate);
+    } else {
       // A role-less capture of this package names its own criterion; a baseline's never does.
-      const owners = row && !original.root ? new Set([row]) : proofRows.get(candidate.artifactPath);
-      if (owners && !invalid) {
+      if (row && !original.root && !invalid) owners.add(row);
+      if (owners.size) {
         // Nothing is compared, so a missing role or revision is no limitation of the image.
         if (!capture) candidate.limitation = undefined;
-        for (const owner of owners) owner.proof = [...owner.proof, candidate];
+        addProof(owners, candidate);
       } else {
         candidate.limitation ??= 'No recorded AC and role binding';
         unassigned.push(candidate);
@@ -204,7 +225,11 @@ export function projectEvidenceComparisons(
     if (paths.has(artifact.path)) continue;
     const candidate = unboundMedia(artifact);
     if (!candidate) continue;
-    unassigned.push(candidate);
+    const owners = invalid ? undefined : linkedRows.get(artifact.path);
+    if (owners) {
+      candidate.limitation = undefined;
+      addProof(owners, candidate);
+    } else unassigned.push(candidate);
     media.push(candidate);
   }
   const sort = (items: readonly EvidenceReviewComparisonMedia[]) =>
@@ -217,7 +242,7 @@ export function projectEvidenceComparisons(
     row.before = sort(row.before);
     row.after = sort(row.after);
     row.review = sort(row.review);
-    row.proof = authoredFirst(row, prefix, captureLinks);
+    row.proof = authoredFirst(row, linkedRows);
     const before = row.before.filter((entry) => entry.eligible);
     const after = row.after.filter((entry) => entry.eligible);
     if (before.length === 1) row.selectedBefore = before[0];
@@ -229,45 +254,41 @@ export function projectEvidenceComparisons(
   return { rows, unassigned: sort(unassigned).sort((a, b) => other(a) - other(b)), media };
 }
 
-/** Which criteria own each image: the claim's own stills, then the manifest's `covers` links. */
-function proofRowsByPath(
+function addProof(
+  owners: ReadonlySet<EvidenceReviewComparisonRow>,
+  media: EvidenceReviewComparisonMedia,
+): void {
+  for (const owner of owners) owner.proof = [...owner.proof, media];
+}
+
+/** Whether an After stands for the result: comparable, or with no frozen revision to contradict. */
+export function showsResult(media: EvidenceReviewComparisonMedia): boolean {
+  return media.eligible || media.limitationCode === 'comparison-source-unavailable';
+}
+
+type RowsByPath = ReadonlyMap<string, ReadonlySet<EvidenceReviewComparisonRow>>;
+
+function rowsByPath(
   rows: readonly EvidenceReviewComparisonRow[],
-  prefix: string,
-  captureLinks: readonly AcceptanceEvidenceLink[],
-  recordings: ReadonlySet<string>,
-): ReadonlyMap<string, ReadonlySet<EvidenceReviewComparisonRow>> {
-  const linked = new Map(captureLinks.map((link) => [link.id, link.evidence]));
+  pathsOf: (row: EvidenceReviewComparisonRow) => readonly string[],
+): RowsByPath {
   const owners = new Map<string, Set<EvidenceReviewComparisonRow>>();
-  for (const row of rows) {
-    const stills = row.claim.evidence.filter((file) => file.mediaType === 'image');
-    for (const path of [
-      ...stills.map((file) => file.artifactPath),
-      // The whole recording is already here as this criterion's clip.
-      ...(linked.get(row.claim.id) ?? [])
-        .filter((file) => !recordings.has(file))
-        .map((file) => `${prefix}${file}`),
-    ]) {
+  for (const row of rows)
+    for (const path of pathsOf(row)) {
       const owner = owners.get(path);
       if (owner) owner.add(row);
       else owners.set(path, new Set([row]));
     }
-  }
   return owners;
 }
 
 /** An image someone chose for the criterion explains it better than an automatic still. */
 function authoredFirst(
   row: EvidenceReviewComparisonRow,
-  prefix: string,
-  captureLinks: readonly AcceptanceEvidenceLink[],
+  linkedRows: RowsByPath,
 ): EvidenceReviewComparisonMedia[] {
-  const linked = new Set(
-    captureLinks
-      .filter((link) => link.id === row.claim.id)
-      .flatMap((link) => link.evidence.map((file) => `${prefix}${file}`)),
-  );
   const authored = (media: EvidenceReviewComparisonMedia) =>
-    media.capture || linked.has(media.artifactPath) ? 0 : 1;
+    media.capture || linkedRows.get(media.artifactPath)?.has(row) ? 0 : 1;
   return [...row.proof].sort((a, b) => authored(a) - authored(b));
 }
 

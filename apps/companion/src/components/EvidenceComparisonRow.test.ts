@@ -34,12 +34,15 @@ function primitive(tag: string) {
 
 mock.module('react-native', {
   namedExports: {
+    ActivityIndicator: primitive('i'),
     Image: primitive('img'),
     Linking: { openURL: async () => undefined },
     Pressable: primitive('button'),
     ScrollView: primitive('div'),
     StyleSheet: { create: (styles: unknown) => styles },
     Text: primitive('span'),
+    TextInput: primitive('input'),
+    useColorScheme: () => 'dark',
     useWindowDimensions: () => ({ width: 390, height: 844 }),
     View: primitive('div'),
   },
@@ -66,12 +69,6 @@ mock.module('./EvidenceInlineClipPreview', {
   namedExports: {
     EvidenceInlineClipPreview: ({ claimId }: { claimId: string }) =>
       React.createElement('section', { 'data-inline-clip': claimId }),
-  },
-});
-mock.module('./VisualClaimJudgment', {
-  namedExports: {
-    VisualClaimJudgment: ({ row }: { row: { claim: { id: string } } }) =>
-      React.createElement('form', { 'data-judgment': row.claim.id }),
   },
 });
 for (const [path, name] of [
@@ -160,8 +157,13 @@ async function card(
 test('criteria without media are compact rows that keep a pending judgment', async () => {
   const markup = await workspace(createEvidenceReviewModel({ ledger: visualPackage().claims }));
   assert.match(markup, /companion-evidence-row-check-1-compact/);
-  assert.match(markup, /data-judgment="check-1"/);
+  assert.match(markup, /Looks right/);
   assert.doesNotMatch(markup, /No qualified|>Before<|>After<|companion-evidence-fallback-media/);
+  const judged = await workspace(
+    createEvidenceReviewModel({ criteria: [{ id: 'AC-1', text: 'One config file.' }] }),
+  );
+  assert.match(judged, /companion-evidence-row-AC-1-compact/);
+  assert.doesNotMatch(judged, /Looks right/, 'nothing is left to judge');
 });
 
 test('only a full pair renders the comparison; one side renders alone', async () => {
@@ -242,4 +244,15 @@ test('captures in a pair and alone annotate with their own source', async () => 
       sha256: 'sha-after',
     })),
   );
+});
+
+test('a proof capture keeps its own video moment', async () => {
+  const clip = { momentMs: 4000, startMs: 3000, endMs: 5000, videoPath: 'video.mp4' };
+  const model = createEvidenceReviewModel({ package: visualPackage() });
+  const [recorded] = model.comparisonView.rows.flatMap((row) => row.claim.clips);
+  assert.ok(recorded);
+  const markup = await card({
+    proof: [{ ...image('result.png'), clips: [{ ...recorded, ...clip }] }],
+  });
+  assert.match(markup, /Video [^<]*· result\.png/);
 });

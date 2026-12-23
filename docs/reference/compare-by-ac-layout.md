@@ -16,7 +16,8 @@ attempt they show.
 A capture with no recorded role still shows as a criterion's proof when the claim's
 `evidence` names that image, or when the run's root `evidence-manifest.json` lists it in
 `standalone` with `covers` (`RunRecordedEvidenceReview.captureLinks`, limited to files of
-the selected package). That placement is display only: it gives no verdict, role or
+the selected package). An After recorded for one criterion also shows as proof for the others
+`covers` lists; a Before never does. That placement is display only: it gives no verdict, role or
 eligibility for comparison. While no criterion has any visual, a thumbnail strip shows the
 Unassigned media instead of leaving it behind its filter.
 
@@ -25,4 +26,5 @@ Unassigned media instead of leaving it behind its filter.
 A frozen decision read returns `selectedRecipeRunId: null` because its media paths are
 relative to the task. Clients keep the package that read served and, with nothing else to go
 on, prefer the `promoted` group, which is the attempt `latest-valid-recipe-run.json` names.
-Group order carries no meaning.
+Group order carries no meaning. Only an attempt someone asked for outlives a later read; an
+automatic choice follows the pointer.

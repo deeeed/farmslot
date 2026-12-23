@@ -268,7 +268,10 @@ export function renderComparisonRow(
       data-ac-layout="compact"
       style=${CARD_STYLE}
     >
-      <strong title=${heading}>${heading}</strong> ${verdict} ${source} ${controls}
+      <details>
+        <summary title=${heading}><strong>${heading}</strong></summary>
+      </details>
+      ${verdict} ${source} ${controls}
     </article>`;
   return html`<article
     data-ac=${row.claim.id}

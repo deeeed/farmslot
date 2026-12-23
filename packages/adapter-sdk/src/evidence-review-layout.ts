@@ -6,6 +6,7 @@ import {
   type EvidenceReviewComparisonMedia,
   type EvidenceReviewComparisonRow,
   matchesComparisonFilter,
+  showsResult,
 } from './evidence-review-comparisons.js';
 import type {
   EvidenceReviewArtifact,
@@ -50,9 +51,7 @@ export function evidenceRowLayout(row: EvidenceReviewComparisonViewRow): Evidenc
   // result. One that contradicts the revision stays behind its refusal.
   const unchecked = sides.length
     ? []
-    : row.after.filter(
-        (media) => !media.eligible && media.limitationCode === 'comparison-source-unavailable',
-      );
+    : row.after.filter((media) => !media.eligible && showsResult(media));
   const images = [...unchecked, ...row.proof];
   const lead = sides.length ? undefined : images[0];
   const shown = new Set(images);

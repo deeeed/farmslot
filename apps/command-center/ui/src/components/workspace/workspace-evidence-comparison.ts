@@ -63,12 +63,27 @@ function comparisonStyles(): TemplateResult {
       padding: 6px 12px;
       font-size: 12px;
     }
-    .ws-ac-compact > strong {
+    .ws-ac-compact > details {
       flex: 1 1 260px;
       min-width: 0;
+    }
+    /* One line until opened: a long criterion has nowhere else to be read in full. */
+    .ws-ac-compact summary {
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
+      list-style: none;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+    .ws-ac-compact [open] > summary {
+      white-space: normal;
+    }
+    .ws-ac-compact summary:hover {
+      background: ${colors.bgCardHover};
+    }
+    .ws-ac-compact summary:focus-visible {
+      outline: 2px solid ${colors.accent};
     }
   </style>`;
 }

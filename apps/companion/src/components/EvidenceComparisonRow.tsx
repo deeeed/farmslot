@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
@@ -60,12 +60,11 @@ export function EvidenceComparisonRow({
       onLayout={(event) => onRowLayout(event.nativeEvent.layout.y)}
     >
       <View style={compact ? styles.compactLine : undefined}>
-        <Text
-          style={[styles.heading, compact && styles.compactHeading]}
-          numberOfLines={compact ? 1 : undefined}
-        >
-          {evidenceClaimHeading(row.claim)}
-        </Text>
+        {compact ? (
+          <CompactHeading claimId={row.claim.id} text={evidenceClaimHeading(row.claim)} />
+        ) : (
+          <Text style={styles.heading}>{evidenceClaimHeading(row.claim)}</Text>
+        )}
         <Text style={styles.verdict}>{verdict}</Text>
         {row.sourceUrl ? (
           <Pressable
@@ -91,6 +90,24 @@ export function EvidenceComparisonRow({
         </>
       )}
     </View>
+  );
+}
+
+/** One line until pressed: a long criterion has nowhere else to be read in full. */
+function CompactHeading({ claimId, text }: { claimId: string; text: string }) {
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <Pressable
+      testID={`companion-evidence-heading-${claimId}`}
+      accessibilityRole="button"
+      accessibilityState={{ expanded }}
+      onPress={() => setExpanded((previous) => !previous)}
+      style={styles.compactHeading}
+    >
+      <Text style={[styles.heading, styles.compactText]} numberOfLines={expanded ? undefined : 1}>
+        {text}
+      </Text>
+    </Pressable>
   );
 }
 
@@ -234,7 +251,7 @@ function CaptureLinks({
           </Text>
         </Pressable>
       ))}
-      {[...row.before, ...row.after, ...row.review].flatMap((media) =>
+      {[...row.before, ...row.after, ...row.review, ...row.proof].flatMap((media) =>
         media.clips.map((clip, index) => (
           <Pressable
             key={`${media.identity}:${index}`}
@@ -278,7 +295,8 @@ const styles = StyleSheet.create({
   cardActive: { borderColor: colors.accent },
   compactCard: { paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
   compactLine: { alignItems: 'center', flexDirection: 'row', gap: spacing.sm },
-  compactHeading: { flex: 1, fontSize: fonts.sizeSm },
+  compactHeading: { flex: 1 },
+  compactText: { fontSize: fonts.sizeSm },
   heading: { color: colors.textPrimary, fontSize: fonts.sizeMd, fontWeight: '800' },
   verdict: { color: colors.textMuted, fontSize: fonts.sizeXs },
   link: { color: colors.accent, fontSize: fonts.sizeXs, fontWeight: '900' },

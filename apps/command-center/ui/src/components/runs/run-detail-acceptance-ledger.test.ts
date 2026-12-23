@@ -414,3 +414,51 @@ test('an output review keeps the attempt its read served instead of the baseline
     groupId: null,
   });
 });
+
+test('an attempt nobody asked for gives way to the one a later read serves', async (t) => {
+  installFakeGateway(t);
+  location.hash = '#run/run-1';
+  const { RunDetail } = await import('./run-detail.js');
+  const group = (id: string, promoted: boolean): RecipeRunArtifactGroup => ({
+    id,
+    recipeRunId: `${id}-attempt`,
+    label: id,
+    groupKind: 'latest-valid',
+    promoted,
+    status: 'pass',
+    source: 'recipe-run-artifacts',
+    artifactRoot: null,
+    artifactManifest: null,
+    recipeJson: null,
+    recipeQualityArtifact: null,
+    qualityReport: null,
+    workerLearnings: null,
+    isStale: false,
+    selectionReason: 'latest-run',
+  });
+  const binds: string[] = [];
+  const view = Object.assign(Object.create(RunDetail.prototype), {
+    requestUpdate() {},
+    run: { id: 'run-1', status: 'monitoring', decisions: [] },
+    recipeQuery: { belongsToWorkspace: true },
+    _recipeRequestedId: '',
+    _linkRecipeOverride: '',
+    _selectedRecipeRunId: '',
+    _pendingRecipeRunSelectionId: '',
+    _bindRecipeRuns() {
+      binds.push(this._recipeRequestedId);
+    },
+  });
+  const observe = (recipeRuns: RecipeRunArtifactGroup[], selectedRecipeRunId: string) => {
+    view._acceptRecipeObservation({ status: 'ready', data: { recipeRuns, selectedRecipeRunId } });
+    return view._selectedRecipeRunId;
+  };
+  const both = [group('baseline', false), group('latest', true)];
+  assert.equal(observe([group('baseline', true)], 'baseline'), 'baseline');
+  assert.equal(observe(both, 'latest'), 'latest');
+  assert.deepEqual(binds, []);
+
+  view._recipeRequestedId = 'baseline';
+  assert.equal(observe(both, 'baseline'), 'baseline', 'an attempt someone asked for stays');
+  assert.deepEqual(binds, []);
+});
