@@ -1013,7 +1013,12 @@ async function startTrial(
   await options.afterCreate?.(result.run);
 
   const run = updateRun(result.run.id, {
-    summary: evalReplaySummary(flowType, candidateStrategyFingerprint, experimentManifest),
+    summary: evalReplaySummary(
+      flowType,
+      candidateStrategyFingerprint,
+      experimentManifest,
+      ticketData.title,
+    ),
     templateProvenance: templateResolution.provenance ?? null,
   });
 

@@ -156,7 +156,7 @@ test('proof trial creation admits QA and retains the supplied implementation for
   );
   assert.ok(result.run);
   assert.equal(result.run.flowType, 'qa');
-  assert.match(result.run.summary ?? '', /^QA eval replay [0-9a-f]{8} for proof-start$/);
+  assert.equal(result.run.summary, 'Observe the supplied behavior');
   assert.equal(
     result.run.startRef,
     null,

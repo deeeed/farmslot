@@ -54,10 +54,29 @@ test('blind ticket retains an authored British expected-outcome section', () => 
   assert.deepEqual(ticket.acceptanceCriteria, ['The dialog remains dismissible.']);
 });
 
-test('eval replay summary names the carrier flow instead of defaulting to Dev', () => {
+test('dev and bug-fix trials share the clean problem title', () => {
+  const problem = '# Task: Keep `PerpsMarket` rows in `volume` order\n\nDetails with `code`.';
+  const ticket = buildBlindTicketData(problem);
+  const title = 'Keep PerpsMarket rows in volume order';
+  assert.equal(ticket.title, title);
+  assert.equal(ticket.description, problem, 'the worker still gets the authored problem');
+  for (const flowType of ['dev', 'fix-bug'] as const) {
+    assert.equal(
+      evalReplaySummary(flowType, 'abcdef0123456789', { experimentId: 'exp-1' }, ticket.title),
+      title,
+    );
+  }
+});
+
+test('a problem without a title has none to show', () => {
+  for (const problem of ['', '# Task:\n\nDetails.', '```\ncode\n```'])
+    assert.equal(buildBlindTicketData(problem).title, '');
+});
+
+test('an untitled eval replay summary names the carrier flow instead of defaulting to Dev', () => {
   const experiment = { experimentId: 'exp-1' };
   const summary = (flowType: Parameters<typeof evalReplaySummary>[0]) =>
-    evalReplaySummary(flowType, 'abcdef0123456789', experiment);
+    evalReplaySummary(flowType, 'abcdef0123456789', experiment, '');
   assert.equal(summary('fix-bug'), 'Bugfix eval replay abcdef01 for exp-1');
   assert.equal(summary('qa'), 'QA eval replay abcdef01 for exp-1');
   assert.equal(summary('review-pr'), 'Review eval replay abcdef01 for exp-1');

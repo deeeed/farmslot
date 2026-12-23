@@ -12,17 +12,25 @@ export interface RunDisplayTitle {
   subtitle: string | null;
 }
 
+/** Summary that eval trials stored before they carried the problem's own title. */
+const LEGACY_EVAL_REPLAY_SUMMARY =
+  /^(?:Dev|Bugfix|QA|Review|PR Complete|Update Branch) eval replay [0-9a-f]{8} for /;
+
 export function runDisplayTitle(
   run: DisplayRun,
   maxLength = 120,
   source: 'task' | 'summary' = 'task',
 ): RunDisplayTitle {
-  const taskTitle = cleanDisplayText(run.ticketData?.title, maxLength);
-  const summary = cleanDisplayText(run.summary, maxLength);
+  const legacyReplay = LEGACY_EVAL_REPLAY_SUMMARY.test(run.summary ?? '');
+  // Only eval titles drop the `Task:` label and backticks; other runs keep their authored text.
+  const titleText =
+    legacyReplay || /^EVAL-/i.test(run.ticketOrPr ?? '') ? evalTitleText : taskTitleText;
+  const taskTitle = cleanDisplayText(run.ticketData?.title, maxLength, titleText);
+  const summary = cleanDisplayText(run.summary, maxLength, titleText);
   const ticket = cleanDisplayText(run.ticketOrPr, maxLength);
   const branch = cleanDisplayText(run.branch, maxLength);
   const title =
-    (source === 'summary'
+    (source === 'summary' && !(legacyReplay && taskTitle)
       ? (summary ?? ticket ?? branch)
       : (taskTitle ?? summary ?? ticket ?? branch)) ?? 'Untitled run';
   const subtitle = [ticket, branch].find((value) => value && value !== title) ?? null;
@@ -81,9 +89,26 @@ export function taskTitleText(value: string, maxLength = 120): string {
     })
     .replace(/\s+/g, ' ')
     .trim();
+  return truncateTitle(text, maxLength);
+}
+
+/** Title of an eval problem: its first line without a leading `Task:` label or inline backticks. */
+export function evalTitleText(value: string, maxLength = 120): string {
+  const text = taskTitleText(value, Infinity)
+    .replaceAll('`', '')
+    .trim()
+    .replace(/^task:\s*/i, '');
+  return truncateTitle(text, maxLength);
+}
+
+function truncateTitle(text: string, maxLength: number): string {
   return text.length > maxLength ? text.slice(0, maxLength - 1).trimEnd() + '…' : text;
 }
 
-function cleanDisplayText(value: unknown, maxLength = 120): string | null {
-  return typeof value === 'string' ? taskTitleText(value, maxLength) || null : null;
+function cleanDisplayText(
+  value: unknown,
+  maxLength = 120,
+  titleText: typeof taskTitleText = taskTitleText,
+): string | null {
+  return typeof value === 'string' ? titleText(value, maxLength) || null : null;
 }

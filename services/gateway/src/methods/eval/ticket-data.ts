@@ -1,4 +1,4 @@
-import type { FlowType, RunTicketData } from '@farmslot/protocol';
+import { evalTitleText, type FlowType, type RunTicketData } from '@farmslot/protocol';
 
 import { acceptanceCriteriaFromMarkdown } from '../../external/ticket-markdown.js';
 
@@ -9,7 +9,7 @@ export function buildBlindTicketData(
   const criteria = acceptanceCriteria ?? acceptanceCriteriaFromMarkdown(problem);
   return {
     source: 'manual',
-    title: problem.split('\n')[0].slice(0, 200),
+    title: evalTitleText(problem),
     description: problem,
     acceptanceCriteria:
       acceptanceCriteria !== undefined || criteria.length
@@ -31,10 +31,13 @@ const EVAL_REPLAY_FLOW_NAMES: Record<FlowType, string> = {
   'update-branch': 'Update Branch',
 };
 
+/** The problem's title, or a synthetic replay label when the problem has none. */
 export function evalReplaySummary(
   flowType: FlowType,
   candidateStrategyFingerprint: string,
   experiment: { experimentId: string },
+  title: string,
 ): string {
+  if (title) return title;
   return `${EVAL_REPLAY_FLOW_NAMES[flowType]} eval replay ${candidateStrategyFingerprint.slice(0, 8)} for ${experiment.experimentId}`;
 }

@@ -431,8 +431,9 @@ export async function executeGradeStep(
     outputs.source = ticketData.source;
     outputs.title = ticketData.title;
     if (run.engineState?.evalExperiment) {
-      updateRun(runId, { summary: ticketData.title });
-      outputs.summary = ticketData.title;
+      // An untitled problem keeps the replay label set when the trial was created.
+      if (ticketData.title) updateRun(runId, { summary: ticketData.title });
+      outputs.summary = getRun(runId)!.summary;
       outputs.summarySource = 'eval-title';
     } else {
       // Generate LLM summary + branch slug (non-fatal)

@@ -197,7 +197,13 @@ test('new before-fix admission keeps neutral identity, frozen base and candidate
   assert.equal(await readFile(snapshot, 'utf8'), content);
 });
 
-async function mergedPrExperiment(t: { after: (fn: () => Promise<void>) => void }) {
+async function mergedPrExperiment(
+  t: { after: (fn: () => Promise<void>) => void },
+  {
+    taskProfile = 'fix-bug',
+    problemStatement = 'Fix the value.\n\n## Acceptance criteria\n- The value is correct.',
+  }: { taskProfile?: 'fix-bug' | 'dev'; problemStatement?: string } = {},
+) {
   const root = await mkdtemp(path.join(tmpdir(), 'eval-capsule-admission-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const baseSha = 'c'.repeat(40),
@@ -213,7 +219,7 @@ async function mergedPrExperiment(t: { after: (fn: () => Promise<void>) => void 
     makeEvalResultPackage({
       project: 'farmslot-farm',
       role: 'reference',
-      taskProfile: 'fix-bug',
+      taskProfile,
       source: {
         kind: 'merged-pr',
         repo: 'owner/repo',
@@ -248,15 +254,15 @@ async function mergedPrExperiment(t: { after: (fn: () => Promise<void>) => void 
     case: {
       caseId: 'case',
       source: reference.source,
-      taskProfile: 'fix-bug',
+      taskProfile,
       objectiveHash: 'objective',
-      problemStatement: 'Fix the value.\n\n## Acceptance criteria\n- The value is correct.',
+      problemStatement,
       referencePackageId: reference.packageId,
       referencePackageHash: reference.packageHash,
       referencePackagePath,
     },
     rubric: {
-      taskProfile: 'fix-bug',
+      taskProfile,
       rubricId: 'default',
       rubricVersion: '1',
       requiredEvidence: [],
@@ -274,6 +280,29 @@ const trialParams = (experimentManifestPath: string) => ({
   axes: {},
   review: false as const,
 });
+
+for (const [taskProfile, fallback] of [
+  ['dev', /^Dev eval replay [0-9a-f]{8} for capsule-admission$/],
+  ['fix-bug', /^Bugfix eval replay [0-9a-f]{8} for capsule-admission$/],
+] as const) {
+  test(`a ${taskProfile} trial is summarized by its clean problem title`, async (t) => {
+    const titled = await mergedPrExperiment(t, {
+      taskProfile,
+      problemStatement: '# Task: Keep `value` rows sorted\n\nThe rows are unsorted.',
+    });
+    const { run } = await evalTrialStart(trialParams(titled.experimentManifestPath), () => {});
+    assert.equal(run.flowType, taskProfile);
+    assert.equal(run.summary, 'Keep value rows sorted');
+    assert.equal(run.ticketData?.title, run.summary);
+
+    const untitled = await mergedPrExperiment(t, {
+      taskProfile,
+      problemStatement: '# Task:\n\nThe rows are unsorted.',
+    });
+    const replay = await evalTrialStart(trialParams(untitled.experimentManifestPath), () => {});
+    assert.match(replay.run.summary ?? '', fallback);
+  });
+}
 
 test('a merged-PR fix-bug trial defaults to the blind capsule at its base without merge refs', async (t) => {
   const { experimentManifestPath, baseSha, headSha, mergeCommitSha } = await mergedPrExperiment(t);
