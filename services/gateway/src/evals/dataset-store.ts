@@ -32,12 +32,23 @@ interface StoredDataset extends Omit<EvalDatasetManifest, 'items'> {
   caseIds: string[];
 }
 
+/** `Wave` and `wave` are one file on macOS, so an id is taken whatever its letter case. */
+const idKey = (id: string) => id.toLowerCase();
+
+/** Both maps are keyed by `idKey`; `exactly` finds a record by its exact id. */
 interface LoadedStore {
   cases: Map<string, EvalDatasetCase>;
   /** Case id by what makes two cases the same work. */
   caseIdByIdentity: Map<string, string>;
   datasets: Map<string, StoredDataset>;
 }
+
+function exactly<T>(records: Map<string, T>, id: string, idOf: (record: T) => string) {
+  const record = records.get(idKey(id));
+  return record && idOf(record) === id ? record : undefined;
+}
+const caseIdOf = (entry: EvalDatasetCase) => entry.caseId;
+const datasetIdOf = (dataset: StoredDataset) => dataset.datasetId;
 
 function isStoredDataset(value: unknown): value is StoredDataset {
   return (
@@ -84,10 +95,17 @@ async function readRecords<T>(
             `Invalid eval dataset record ${target}`,
             { userAction: `Repair or move ${target}, then retry.` },
           );
-        return [idOf(value), value];
+        return [idKey(idOf(value)), value];
       }),
   );
-  return new Map(records);
+  const byKey = new Map(records);
+  if (byKey.size !== records.length)
+    throw new GatewayMethodError(
+      'EVAL_DATASET_STORE_INVALID',
+      `Two eval dataset records in ${directory} differ only in letter case`,
+      { userAction: 'Rename one of them, then retry.' },
+    );
+  return byKey;
 }
 
 function identityOf(
@@ -185,11 +203,11 @@ export class EvalDatasetStore {
 
   private async read(): Promise<LoadedStore> {
     const [cases, datasets] = await Promise.all([
-      readRecords(path.join(this.root, 'cases'), isEvalDatasetCase, (entry) => entry.caseId),
-      readRecords(path.join(this.root, 'manifests'), isStoredDataset, (entry) => entry.datasetId),
+      readRecords(path.join(this.root, 'cases'), isEvalDatasetCase, caseIdOf),
+      readRecords(path.join(this.root, 'manifests'), isStoredDataset, datasetIdOf),
     ]);
     for (const dataset of datasets.values()) {
-      const missing = dataset.caseIds.find((caseId) => !cases.has(caseId));
+      const missing = dataset.caseIds.find((caseId) => !exactly(cases, caseId, caseIdOf));
       if (missing)
         throw new GatewayMethodError(
           'EVAL_DATASET_STORE_INVALID',
@@ -216,7 +234,7 @@ export class EvalDatasetStore {
       path.join(this.root, 'manifests', `${dataset.datasetId}.json`),
       `${JSON.stringify(dataset, null, 2)}\n`,
     );
-    store.datasets.set(dataset.datasetId, dataset);
+    store.datasets.set(idKey(dataset.datasetId), dataset);
   }
 
   private async saveCase(store: LoadedStore, entry: EvalDatasetCase): Promise<void> {
@@ -224,12 +242,12 @@ export class EvalDatasetStore {
       path.join(this.root, 'cases', `${entry.caseId}.json`),
       `${JSON.stringify(entry, null, 2)}\n`,
     );
-    store.cases.set(entry.caseId, entry);
+    store.cases.set(idKey(entry.caseId), entry);
     store.caseIdByIdentity.set(identityOf(entry), entry.caseId);
   }
 
   private dataset(store: LoadedStore, datasetId: string): StoredDataset {
-    const dataset = store.datasets.get(requireId(datasetId, 'datasetId'));
+    const dataset = exactly(store.datasets, requireId(datasetId, 'datasetId'), datasetIdOf);
     if (dataset) return dataset;
     throw new GatewayMethodError('EVAL_DATASET_NOT_FOUND', `Eval dataset not found: ${datasetId}`, {
       userAction: 'List datasets with `farmslot rpc eval.dataset.list`.',
@@ -237,7 +255,7 @@ export class EvalDatasetStore {
   }
 
   private storedCase(store: LoadedStore, caseId: string): EvalDatasetCase {
-    const entry = store.cases.get(requireId(caseId, 'caseId'));
+    const entry = exactly(store.cases, requireId(caseId, 'caseId'), caseIdOf);
     if (!entry)
       throw new GatewayMethodError('EVAL_CASE_NOT_FOUND', `Eval case not found: ${caseId}`);
     return entry;
@@ -279,10 +297,11 @@ export class EvalDatasetStore {
   create(params: EvalDatasetCreateParams): Promise<EvalDatasetManifest> {
     return this.mutate(async (store) => {
       const datasetId = requireId(params.datasetId ?? `dataset-${randomUUID()}`, 'datasetId');
-      if (store.datasets.has(datasetId))
+      const taken = store.datasets.get(idKey(datasetId));
+      if (taken)
         throw new GatewayMethodError(
           'EVAL_DATASET_EXISTS',
-          `Eval dataset already exists: ${datasetId}`,
+          `Eval dataset already exists: ${taken.datasetId}`,
         );
       const caseIds = [...new Set(params.caseIds ?? [])];
       for (const caseId of caseIds)
@@ -325,26 +344,27 @@ export class EvalDatasetStore {
           { userAction: `Upsert ${known}, or omit caseId.` },
         );
       const caseId = requireId(input.caseId ?? known ?? `case-${identity.slice(0, 20)}`, 'caseId');
-      const stored = store.cases.get(caseId);
-      if (stored) {
-        assertMembership(stored, project);
-        assertSameWork(stored, input, objectiveHash);
+      // By key: an id that differs only in letter case fails the same-work check below.
+      const existing = store.cases.get(idKey(caseId));
+      if (existing) {
+        assertMembership(existing, project);
+        assertSameWork(existing, input, objectiveHash);
       }
       const now = new Date().toISOString();
       // JSON drops undefined fields, so an omitted one keeps its stored value.
       const supplied = JSON.parse(JSON.stringify(input)) as typeof input;
       const entry: unknown = {
-        ...stored,
+        ...existing,
         ...supplied,
         version: 1,
         kind: 'eval-case',
         caseId,
         project,
         objectiveHash,
-        createdAt: stored?.createdAt ?? now,
+        createdAt: existing?.createdAt ?? now,
         updatedAt: now,
         candidateStrategies: mergeStrategies(
-          stored?.candidateStrategies ?? [],
+          existing?.candidateStrategies ?? [],
           input.candidateStrategies ?? [],
         ),
       };
@@ -362,7 +382,7 @@ export class EvalDatasetStore {
       return {
         dataset: this.view(store, next).dataset,
         case: structuredClone(entry),
-        outcome: !stored ? 'created' : listed ? 'updated' : 'reused',
+        outcome: !existing ? 'created' : listed ? 'updated' : 'reused',
       };
     });
   }

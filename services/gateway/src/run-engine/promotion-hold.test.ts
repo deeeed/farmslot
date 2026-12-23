@@ -19,7 +19,7 @@ import { makeVars } from '../runners/test-fixtures.js';
 import { createRun, getRun, updateRun, updateRunStep } from '../runs/store.js';
 import { runContractSection } from '../tasks/run-contract.js';
 
-import { freezeCandidateBranch } from './promotion-hold.js';
+import { bindHeldResult, freezeCandidateBranch } from './promotion-hold.js';
 import { ciRequiresPublishedPr, shouldPrepareLocalFirstPackage } from './publication-policy.js';
 import { completionVerificationMode } from './push-verification.js';
 import { deleteTestRunIfPresent, makeRun } from './test-fixtures.js';
@@ -115,6 +115,46 @@ test('work that a promotion would lose is refused', async (t) => {
   assert.ok(!getRun(run.id)?.parkedCommits?.some((entry) => entry.commits.length));
 });
 
+test('a held candidate names its retained result, and a result that was not retained is refused', () => {
+  const candidate = {
+    slotId: 'hold-slot',
+    branch: 'trial',
+    baseSha: 'base',
+    headSha: 'head',
+    ref: 'refs/farmslot/parked/hold-slot/run/head',
+    commitCount: 1,
+  };
+  const output = {
+    capturedAt: '2026-12-23T00:00:00.000Z',
+    workerFinished: true,
+    artifactManifest: [],
+    manifestDigest: 'manifest',
+    reportPath: 'artifacts/pr-description.md',
+    artifactBundle: {
+      storeId: 's',
+      bundleDigest: 'bundle',
+      taskKey: 't',
+      manifestDigest: 'manifest',
+    },
+  };
+  const held = policyRun('hold-for-promotion');
+  assert.deepEqual(bindHeldResult({ ...held, output }, candidate), {
+    ...candidate,
+    output: {
+      manifestDigest: 'manifest',
+      bundleDigest: 'bundle',
+      reportPath: 'artifacts/pr-description.md',
+    },
+  });
+  for (const [broken, message] of [
+    [undefined, /was not retained/],
+    [{ ...output, artifactBundle: undefined }, /was not retained/],
+    [{ ...output, reportPath: undefined }, /no worker report/],
+    [{ ...output, captureError: 'disk full' }, /disk full/],
+  ] as const)
+    assert.throws(() => bindHeldResult({ ...held, output: broken }, candidate), message);
+});
+
 const policyRun = (completionPolicy: Run['completionPolicy'], flowType: Run['flowType'] = 'dev') =>
   makeRun({ flowType, mode: 'autonomous', completionPolicy });
 
@@ -154,6 +194,11 @@ test('only flows that own a branch can be held, and an unknown policy is refused
   assert.equal(error('fix-bug', 'hold-for-promotion'), null);
   for (const flowType of ['qa', 'review-pr', 'pr-complete', 'update-branch'] as const)
     assert.match(error(flowType, 'hold-for-promotion') ?? '', /only for dev and fix-bug runs/);
+  const inMode = (mode?: 'interactive' | 'validation' | 'autonomous') =>
+    runCompletionRequestError({ flowType: 'dev', completionPolicy: 'hold-for-promotion', mode });
+  assert.deepEqual([inMode(), inMode('autonomous')], [null, null]);
+  for (const mode of ['interactive', 'validation'] as const)
+    assert.match(inMode(mode) ?? '', /only for autonomous runs/);
   assert.match(error('dev', 'hold') ?? '', /completionPolicy must be/);
 });
 

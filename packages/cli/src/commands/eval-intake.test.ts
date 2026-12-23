@@ -184,6 +184,22 @@ describe('farmslot eval intake', { concurrency: 2 }, () => {
         'keys-jira gets only a REST path',
       );
   });
+
+  test('a failed Jira read reports its status and none of the helper output', async () => {
+    const bin = path.join(root, 'failing-bin');
+    mkdirSync(bin);
+    writeFileSync(
+      path.join(bin, 'keys-jira'),
+      `#!/bin/sh\necho '${MARKER}'\necho '${MARKER} keys-jira: HTTP 401' >&2\nexit 1\n`,
+      { mode: 0o755 },
+    );
+    const reply = await intake(['--jira', 'PERP-42', '--before', '2026-01-04'], {
+      PATH: `${bin}:${process.env.PATH}`,
+      FARMSLOT_NODE22_BIN: '',
+    });
+    assert.equal(reply.error?.message, 'keys-jira failed with exit code 1 (HTTP 401)');
+    assert.doesNotMatch(JSON.stringify(reply), new RegExp(MARKER));
+  });
 });
 
 test('a request that cannot be placed before the PR is refused', async () => {
@@ -202,10 +218,43 @@ test('a request that cannot be placed before the PR is refused', async () => {
   assert.equal(edge.commentsIncluded, 0);
 });
 
-test('a ticket edited after the cutoff without its changelog is reported', async () => {
-  const jiraJson = write('no-changelog.json', JSON.stringify({ ...issue, changelog: undefined }));
-  const { warnings } = await evalIntake({ jiraJson, before: '2026-01-04' });
-  assert.match(warnings.join(), /full changelog is missing/);
+test('a ticket edited after the cutoff without its full changelog is refused', async () => {
+  for (const [index, changelog] of [undefined, { histories, total: 2 }].entries()) {
+    const jiraJson = write(`history-${index}.json`, JSON.stringify({ ...issue, changelog }));
+    await assert.rejects(evalIntake({ jiraJson, before: '2026-01-04' }), {
+      code: 'EVAL_INTAKE_HISTORY_MISSING',
+    });
+  }
+  // Untouched since the cutoff, the ticket needs no history.
+  const { comment: _comment, ...fields } = issue.fields;
+  const untouched = { ...issue, changelog: undefined, fields: { ...fields, updated: at(2) } };
+  const jiraJson = write('untouched.json', JSON.stringify(untouched));
+  assert.match((await evalIntake({ jiraJson, before: '2026-01-04' })).cleanedText, /Fix the feed/);
+});
+
+const MARKER = 'synthetic-credential-marker';
+
+test('a credential in the ticket never reaches the output', async () => {
+  const secrets = [
+    `https://user:${MARKER}@files.example/log`,
+    `https://user:${MARKER}@github.com/example/app`,
+    `https://files.example/log?X-Amz-Signature=${MARKER}&v=1`,
+    `https://files.example/log?access_token=${MARKER}`,
+    `API_TOKEN=${MARKER}`,
+  ];
+  const { comment: _comment, ...fields } = issue.fields;
+  const description = `See the log.\n${secrets.join('\n')}`;
+  const ticket = { ...issue, fields: { ...fields, description, updated: at(2) } };
+  const jiraJson = write('secrets.json', JSON.stringify(ticket));
+  const kept = await evalIntake({ jiraJson, before: '2026-01-04' });
+  assert.doesNotMatch(JSON.stringify(kept), new RegExp(MARKER));
+  assert.match(kept.cleanedText, /See the log\./);
+  assert.doesNotMatch(kept.cleanedText, /github/);
+  const broken = write('broken.json', `{"key": ${MARKER}}`);
+  await assert.rejects(evalIntake({ jiraJson: broken, before: '2026-01-04' }), (error: Error) => {
+    assert.doesNotMatch(error.message, new RegExp(MARKER));
+    return /not valid JSON/.test(error.message);
+  });
 });
 
 const scrub = (source: string) => scrubTicketText(source, { key: 'PERP-42' }).text;
@@ -227,6 +276,19 @@ test('no form of a ticket or GitHub link survives scrubbing', () => {
     'x git<https://github.com/example/app>hub.com/example/app y',
     'x pull request 7 and PRs #8, #9 y',
     'x commit 0123abcd y',
+    // A browser or Markdown reads each of these as the plain link or key.
+    'x https://github\u3002com/example/app y',
+    'x https://\uFF47ithub.com/example/app y',
+    'x github\uFF0Ecom/example/app y',
+    'x https://example\uFF61atlassian.net/wiki y',
+    'x example.atlassian\u3002net/wiki y',
+    'x https://github&#46;com/example/app y',
+    'x https://github&#x2e;com/example/app y',
+    'x https://github&period;com/example/app y',
+    'x github\\.com/example/app y',
+    'x https://git%68ub.com/example/app y',
+    'x https://redirect.example/?to=https%3A%2F%2Fgithub%E3%80%82com%2Fexample y',
+    'x PERP\u201141 and PERP\\-41 y',
     `x ${'a1'.repeat(20)} y`,
   ]) {
     const cleaned = scrub(source);
@@ -242,6 +304,8 @@ test('scrubbing leaves ordinary ticket text alone', () => {
   for (const source of [
     'Use SHA-256 and ISO-8601 dates; see https://example.com/spec#7.',
     'Step 3: open Perps, set 10x. Expected 100%, got 98.5%.',
+    // Only a disguised link is rewritten; other typography stays as written.
+    'Prix\u00A0: 5\u2009€ … \uFF11\uFF12 &amp; C:\\-x \u{1F468}\u200D\u{1F4BB} 東京。大阪',
     '- item\n  - nested\n\n```\nconst a = b[0](c);\n```',
   ])
     assert.equal(scrub(source), source);
@@ -252,6 +316,7 @@ test('the gate judges names of code, not wording', () => {
     'In `PerpsView` the call price.format() fails. See src/ui/Price.tsx and log_level.';
   for (const allowed of [
     'The price shown in PerpsView is wrong and/or late (e.g. on Android).',
+    'The price (late on Android) is wrong. Open the user Profile...',
     'Price.tsx calls price.format() with log_level.',
   ])
     assert.equal(checkAntiSteering(original, allowed).status, 'passed', allowed);
@@ -265,6 +330,13 @@ test('the gate judges names of code, not wording', () => {
     'Use memoize()',
     'Use price.memo',
     'Use <Trans>',
+    'Use memoize ()',
+    'Edit .gitignore',
+    'Edit the Dockerfile.',
+    'Edit config/Makefile',
+    'Call price::format',
+    'Call price->format',
+    'Call price#format',
   ])
     assert.equal(checkAntiSteering(original, steering).status, 'rejected', steering);
 });

@@ -6,6 +6,7 @@ import path from 'node:path';
 import { after, beforeEach, test } from 'node:test';
 
 import { type EvalArchivePurgeResult, Methods, type Run, type RunStatus } from '@farmslot/protocol';
+import { decisionHistoryFile } from '@farmslot/run-bundle';
 
 const runsDir = mkdtempSync(path.join(os.tmpdir(), 'eval-archive-purge-'));
 process.env.FARMSLOT_RUNS_DIR = runsDir;
@@ -40,6 +41,7 @@ function archived(status: RunStatus, overrides: Partial<Run> = {}): string {
     file(id),
     JSON.stringify({
       ...record,
+      lane: 'comparison',
       engineState: { evalExperiment },
       archivedAt: '2026-12-01T00:00:00.000Z',
       ...overrides,
@@ -73,6 +75,13 @@ test('a purge reports by default and deletes only unfinished eval runs when exec
   const kept = [
     archived('done'),
     archived('failed', { engineState: undefined }),
+    // Neither a stray experiment field nor the comparison lane alone makes a trial.
+    archived('failed', { lane: 'production' }),
+    archived('failed', { lane: 'validation' }),
+    archived('failed', {
+      engineState: { evalExperiment: { ...evalExperiment, experimentId: '' } },
+    }),
+    archived('failed', { engineState: { evalExperiment: { ...evalExperiment, trialId: ' ' } } }),
     // An archived record with an unexpected status is never eligible.
     archived('monitoring'),
   ].sort();
@@ -124,7 +133,7 @@ test('filters narrow a purge, and a named run that must stay is explained', asyn
 
 test('a live run, in memory or only on disk, keeps its archive copy', async (t) => {
   const live = createRun({ flowType: 'fix-bug', project: 'farm', ticketOrPr: 'EVAL-LIVE' });
-  updateRun(live.id, { status: 'monitoring', engineState: { evalExperiment } });
+  updateRun(live.id, { status: 'monitoring', lane: 'comparison', engineState: { evalExperiment } });
   await persistRunNow(getRun(live.id)!);
   t.after(async () => {
     updateRun(live.id, { status: 'done', completedAt: new Date().toISOString() });
@@ -154,12 +163,29 @@ test('a record that finished after it was cached is read again and kept', async 
   const record = buildRunRecord({ flowType: 'fix-bug', project: 'farm', ticketOrPr: 'EVAL-CASE' });
   writeFileSync(
     file(id),
-    JSON.stringify({ ...record, id, status: 'done', engineState: { evalExperiment } }),
+    JSON.stringify({
+      ...record,
+      id,
+      status: 'done',
+      lane: 'comparison',
+      engineState: { evalExperiment },
+    }),
   );
   const result = await purge({ execute: true });
   assert.deepEqual(result.runs, []);
   assert.deepEqual(result.skipped, [{ runId: id, reason: 'status is done' }]);
   assert.ok(existsSync(file(id)));
+});
+
+test('a run whose side files cannot be deleted is still reported as purged', async () => {
+  const id = archived('failed');
+  // A directory where the decision history file belongs makes its removal fail.
+  mkdirSync(decisionHistoryFile(file(id)));
+  const result = await purge({ execute: true });
+  assert.deepEqual([ids(result), result.skipped], [[id], []]);
+  assert.ok(result.runs[0]?.cleanupError);
+  assert.equal(existsSync(file(id)), false);
+  assert.deepEqual(await cachedIds(), [], 'no reader sees a run whose record is gone');
 });
 
 test('a mistyped purge request is refused before anything is read', async () => {

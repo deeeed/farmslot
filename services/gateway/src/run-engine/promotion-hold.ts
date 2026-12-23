@@ -29,13 +29,20 @@ export interface HeldCandidate {
   commitCount: number;
 }
 
-function refuse(run: Run, message: string): never {
+/** The candidate with the retained result package it was judged by. */
+export interface HeldResult extends HeldCandidate {
+  output: { manifestDigest: string; bundleDigest: string; reportPath: string };
+}
+
+function refuse(
+  run: Run,
+  message: string,
+  userAction = `Commit the task changes on ${run.branch ?? 'the run branch'}, then replay complete on this run.`,
+): never {
   throw new GatewayMethodError(
     'RUN_GATE_NOT_READY',
     `Run ${run.id.slice(0, 8)} has no candidate to hold for promotion: ${message}`,
-    {
-      userAction: `Commit the task changes on ${run.branch ?? 'the run branch'}, then replay complete on this run.`,
-    },
+    { userAction },
   );
 }
 
@@ -99,4 +106,29 @@ export async function freezeHeldCandidate(runId: string): Promise<HeldCandidate 
     vars,
     getProjectField(project.projectJson, 'default_branch') || DEFAULT_BRANCH,
   );
+}
+
+/** Name the retained output beside the frozen commit. Call it after COMPLETE captured the output. */
+export function bindHeldResult(
+  run: Run | undefined,
+  candidate: HeldCandidate | undefined,
+): HeldResult | undefined {
+  if (!run || !candidate) return undefined;
+  const { output } = run;
+  const bundle = output?.artifactBundle;
+  if (!output || output.captureError || !bundle || !output.reportPath)
+    refuse(
+      run,
+      output?.captureError ??
+        (bundle ? 'its result has no worker report' : 'its result package was not retained'),
+      'Restore the report in the task artifacts, then replay complete on this run.',
+    );
+  return {
+    ...candidate,
+    output: {
+      manifestDigest: output.manifestDigest,
+      bundleDigest: bundle.bundleDigest,
+      reportPath: output.reportPath,
+    },
+  };
 }

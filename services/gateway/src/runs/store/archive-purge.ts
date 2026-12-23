@@ -7,6 +7,7 @@ import {
   type EvalArchivePurgeEntry,
   type EvalArchivePurgeParams,
   type EvalArchivePurgeResult,
+  isEvalRun,
   type Run,
 } from '@farmslot/protocol';
 import { parseRunRecordFile } from '@farmslot/run-bundle';
@@ -19,17 +20,24 @@ import { getRun } from './state.js';
 
 const PURGEABLE: ReadonlySet<string> = new Set(EVAL_ARCHIVE_PURGE_STATUSES);
 
+/**
+ * An eval trial runs in the comparison lane and names its experiment and trial. Both are needed:
+ * a stray experiment field on a production run, or a plain comparison, is not a trial.
+ */
+function isEvalTrial(run: Run): boolean {
+  const link = run.engineState?.evalExperiment;
+  return isEvalRun(run) && Boolean(link?.experimentId?.trim() && link.trialId?.trim());
+}
+
 /** Why this archived record must stay, or null. An unknown status stays. */
 function keepReason(run: Run): string | null {
-  if (!run.engineState?.evalExperiment) return 'not an eval run';
+  if (!isEvalTrial(run)) return 'not an eval run';
   return PURGEABLE.has(run.status) ? null : `status is ${run.status}`;
 }
 
-/** A live record, in memory or only on disk, owns the id whatever the archive copy says. */
-async function hasLiveRecord(id: string): Promise<boolean> {
-  if (getRun(id)) return true;
+async function exists(file: string): Promise<boolean> {
   try {
-    await access(runRecordPath(id));
+    await access(file);
     return true;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
@@ -37,16 +45,29 @@ async function hasLiveRecord(id: string): Promise<boolean> {
   }
 }
 
+/** A live record, in memory or only on disk, owns the id whatever the archive copy says. */
+async function hasLiveRecord(id: string): Promise<boolean> {
+  return Boolean(getRun(id)) || exists(runRecordPath(id));
+}
+
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
 /** Runs inside the id's write queue, so no archive write lands between this check and the delete. */
-async function purgeOne(id: string): Promise<string | null> {
-  if (await hasLiveRecord(id)) return 'a live run has this id';
+async function purgeOne(id: string): Promise<{ kept?: string; cleanupError?: string }> {
+  if (await hasLiveRecord(id)) return { kept: 'a live run has this id' };
   const file = `${id}.json`;
   const raw = await readFile(path.join(archivedRunsDirectory(), file), 'utf8');
   const recorded = parseRunRecordFile(file, raw);
-  if (!recorded || recorded.id !== id) return 'its archive file is not this run';
-  const reason = keepReason(recorded);
-  if (reason) return reason;
-  return (await deleteArchivedRun(id)) ? null : 'its archive file is already gone';
+  if (!recorded || recorded.id !== id) return { kept: 'its archive file is not this run' };
+  const kept = keepReason(recorded);
+  if (kept) return { kept };
+  try {
+    return (await deleteArchivedRun(id)) ? {} : { kept: 'its archive file is already gone' };
+  } catch (error) {
+    // The record goes first. Once it is gone the run is purged, and what is left is reported.
+    if (await exists(path.join(archivedRunsDirectory(), file))) throw error;
+    return { cleanupError: messageOf(error) };
+  }
 }
 
 function entryOf(run: Run): EvalArchivePurgeEntry {
@@ -71,25 +92,26 @@ export async function purgeArchivedEvalRuns(
   for (const run of archived) {
     if (wanted && !wanted.has(run.id)) continue;
     if (params.project !== undefined && run.project !== params.project) continue;
-    let reason = keepReason(run);
+    let reason = keepReason(run) ?? undefined;
+    let cleanupError: string | undefined;
     if (reason) {
       // Only a run the caller named is worth explaining; the rest of the archive is out of scope.
       if (wanted) result.skipped.push({ runId: run.id, reason });
       continue;
     }
-    if (!executed) reason = (await hasLiveRecord(run.id)) ? 'a live run has this id' : null;
+    if (!executed) reason = (await hasLiveRecord(run.id)) ? 'a live run has this id' : undefined;
     else {
       try {
         await enqueueRunWrite(run.id, async () => {
-          reason = await purgeOne(run.id);
+          ({ kept: reason, cleanupError } = await purgeOne(run.id));
         });
       } catch (error) {
         // One undeletable file must not hide what the purge did delete; it is reported.
-        reason = error instanceof Error ? error.message : String(error);
+        reason = messageOf(error);
       }
     }
     if (reason) result.skipped.push({ runId: run.id, reason });
-    else result.runs.push(entryOf(run));
+    else result.runs.push({ ...entryOf(run), ...(cleanupError ? { cleanupError } : {}) });
   }
   return result;
 }

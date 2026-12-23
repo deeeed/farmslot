@@ -77,6 +77,8 @@ export interface EvalArchivePurgeEntry {
   project: string;
   status: RunStatus;
   archivedAt?: string;
+  /** The record was deleted, but its decision history or session copy could not be. */
+  cleanupError?: string;
 }
 export interface EvalArchivePurgeResult {
   executed: boolean;

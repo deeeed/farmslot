@@ -57,7 +57,7 @@ export function jiraText(value: unknown): string {
 }
 
 const URL_TAIL = String.raw`[^\s<>"'|\])}]*`;
-const URL = String.raw`\b[a-z][a-z0-9+.-]*:\/\/${URL_TAIL}`;
+const LINK = String.raw`\b[a-z][a-z0-9+.-]*:\/\/${URL_TAIL}`;
 const GITHUB_HOST = String.raw`(?:[\w-]+\.)*(?:github\.com|githubusercontent\.com|github\.dev)`;
 const JIRA_HOST = String.raw`(?:[\w-]+\.)*(?:atlassian\.(?:net|com)|jira\.com)`;
 const BARE = String.raw`(?<![\w.-])(?:[\w.-]+@)?`;
@@ -66,12 +66,41 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
 }
 
+/**
+ * A token as a browser or Markdown reads it: `github。com`, `github&#46;com` and `github\.com` are
+ * all github.com, and a typographic hyphen still names the ticket.
+ */
+function canonical(token: string): string {
+  return token
+    .replace(/&#(?:x([0-9a-f]{1,6})|(\d{1,7}));?/gi, (match, hex?: string, decimal?: string) => {
+      const code = hex ? parseInt(hex, 16) : Number(decimal);
+      return code <= 0x10ffff ? String.fromCodePoint(code) : match;
+    })
+    .replace(
+      /&(period|sol|colon|num|hyphen|dash);/gi,
+      (_match, name: string) => ENTITIES[name.toLowerCase()]!,
+    )
+    .normalize('NFKC')
+    .replace(/[\u3002\uFF61]/g, '.')
+    .replace(/\p{Pd}/gu, '-')
+    .replace(/\p{Cf}/gu, '')
+    .replace(/\\(?=[^\w\s])/g, '');
+}
+const ENTITIES: Record<string, string> = {
+  period: '.',
+  sol: '/',
+  colon: ':',
+  num: '#',
+  hyphen: '-',
+  dash: '-',
+};
+
 /** A redirect or tracking link carries its target percent-encoded, sometimes twice. */
 function decoded(url: string): string {
   let current = url;
   for (let pass = 0; pass < 3; pass++) {
-    const next = current.replace(/%([0-9a-f]{2})/gi, (_match, hex: string) =>
-      String.fromCharCode(parseInt(hex, 16)),
+    const next = current.replace(/(?:%[0-9a-f]{2})+/gi, (bytes) =>
+      Buffer.from(bytes.replaceAll('%', ''), 'hex').toString('utf8'),
     );
     if (next === current) break;
     current = next;
@@ -111,8 +140,11 @@ export function scrubTicketText(
     `(?<![\\w.-])${jiraHost}(?![\\w.-]*\\w)|/browse/[a-z][a-z0-9_]*-\\d+|${jiraKey}`,
     'i',
   );
+  const named = (value: string) => github.test(value) || jira.test(value);
   const urlKind = (url: string): RemovedTokenKind | undefined => {
-    const plain = decoded(url);
+    // The parsed host is where the link goes, however its host was written.
+    const host = URL.canParse(url) ? new URL(url).hostname : '';
+    const plain = `${host} ${canonical(decoded(url))}`;
     return github.test(plain) ? 'github-url' : jira.test(plain) ? 'jira-url' : undefined;
   };
   const rules: Array<[RemovedTokenKind, string]> = [
@@ -153,9 +185,14 @@ export function scrubTicketText(
   // Removing one token can join its neighbours into another, so scrub until nothing is left.
   for (let previous = ''; previous !== text; ) {
     previous = text;
+    // A disguised link is written out so the patterns below see it; other text keeps its bytes.
+    text = text.replace(/\S+/g, (token) => {
+      const plain = canonical(token);
+      return !named(token) && named(plain) ? plain : token;
+    });
     text = text.replace(/\[([^\]|\n]*)\]\(([^)\s]+)\)/g, label);
     text = text.replace(/\[([^\]|\n]*)\|([^\]\s]+)\]/g, label);
-    text = drop(text, URL, urlKind);
+    text = drop(text, LINK, urlKind);
     for (const [kind, pattern] of rules) text = drop(text, pattern, () => kind);
   }
   return { text: text.replace(/[ \t]+$/gm, '').trim(), removed: [...counts.values()] };
@@ -171,6 +208,9 @@ export interface AntiSteeringCheck {
 
 const FILE_NAME =
   /\.(?:[cm]?[jt]sx?|json|mdx?|feature|swift|kts?|java|mm?|h|rb|py|sh|ya?ml|s?css|html|sol|snap|gradle|xml|toml|lock|go|rs)$/i;
+/** Files known by their whole name, and dotfiles such as `.gitignore`. */
+const NAMED_FILE =
+  /^(?:(?:Docker|Container|Make|GNUmake|Pod|Gem|Fast|App|Proc|Jenkins|Rake|Brew|Vagrant|Just|Tilt|Cart)file(?:\.[\w.-]+)?|CODEOWNERS|\.[a-z][\w.-]*)$/;
 const PROSE_SLASHES = new Set(['and/or', 'n/a', 'w/o']);
 const WORD = /[A-Za-z_$][\w$]*/g;
 
@@ -183,6 +223,7 @@ function pathTokens(text: string): string[] {
     .filter(
       (token) =>
         FILE_NAME.test(token) ||
+        NAMED_FILE.test(token) ||
         (/[A-Za-z]/.test(token) &&
           /[^/]\/+[^/]|^\.{0,2}\/\w/.test(token) &&
           !PROSE_SLASHES.has(token.toLowerCase())),
@@ -200,13 +241,17 @@ function codeWords(text: string): string[] {
     ...matches(text, /\{\{(.+?)\}\}/g),
     ...matches(text, /\{code[^}]*\}([\s\S]*?)\{code\}/g),
   ].flatMap((code) => matches(code, WORD));
-  const called = matches(text, /([A-Za-z_$][\w$]*)\((?!e?s\))/g);
+  const called = [
+    ...matches(text, /([A-Za-z_$][\w$]*)\((?!e?s\))/g),
+    // With a space before it only an empty list is a call; `price (late)` is an aside.
+    ...matches(text, /([A-Za-z_$][\w$]*)\s+\(\s*\)/g),
+  ];
   const tags = matches(text, /<\/?([A-Za-z][\w$]*)/g);
   return [...shaped, ...marked, ...called, ...tags];
 }
 
 const memberTokens = (text: string) =>
-  matches(text, /[A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$][\w$]*)+/g).filter(
+  matches(text, /[A-Za-z_$][\w$]*(?:(?:\??\.|::|->|#)[A-Za-z_$][\w$]*)+/g).filter(
     (token) => !/^(?:e\.g|i\.e|a\.k\.a)$/i.test(token) && !FILE_NAME.test(token),
   );
 

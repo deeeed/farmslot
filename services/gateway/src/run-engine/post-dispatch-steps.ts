@@ -124,7 +124,7 @@ import {
 import { assertRunGateReady, RunGateNotReadyError } from './gate-prerequisites.js';
 import { retainLostWorkerOutput, retainMonitorOutput } from './monitor-output.js';
 import { loadProjectVarsOrNull } from './project-vars.js';
-import { freezeHeldCandidate } from './promotion-hold.js';
+import { bindHeldResult, freezeHeldCandidate } from './promotion-hold.js';
 import { shouldResumePublicationGate } from './publication-finalization.js';
 import {
   publicationReviewPolicyForRun,
@@ -2084,7 +2084,7 @@ async function executeCompleteStepUnmeasured(
     artifacts: completion.artifacts,
     cliCommand,
     diffStat,
-    heldCandidate,
+    heldCandidate: bindHeldResult(getRun(runId), heldCandidate),
     resultPackage: finalizedEvalPackage
       ? {
           packageId: finalizedEvalPackage.packageId,

@@ -237,7 +237,7 @@ const HOLD_FOR_PROMOTION_FLOWS: readonly FlowType[] = ['dev', 'fix-bug'];
 
 /** The refusal for a create, queue, preview or backlog request whose completion cannot be honored. */
 export function runCompletionRequestError(
-  params: Parameters<typeof pipelineReviewPolicyError>[0],
+  params: Parameters<typeof pipelineReviewPolicyError>[0] & { mode?: string | null },
 ): string | null {
   const policy: unknown = params.completionPolicy;
   if (policy !== undefined && !isRunCompletionPolicy(policy))
@@ -247,6 +247,9 @@ export function runCompletionRequestError(
     (!params.flowType || !HOLD_FOR_PROMOTION_FLOWS.includes(params.flowType))
   )
     return `completionPolicy hold-for-promotion is only for dev and fix-bug runs; ${params.flowType ?? 'flowless'} runs own no branch to promote.`;
+  // An interactive or validation worker is not told to commit, and a person steers what it does.
+  if (policy === 'hold-for-promotion' && params.mode && params.mode !== 'autonomous')
+    return `completionPolicy hold-for-promotion is only for autonomous runs, not ${params.mode} ones.`;
   return pipelineReviewPolicyError(params);
 }
 

@@ -8,11 +8,13 @@
 // Run: yarn tsx scripts/runner-validation/gateway/hold-for-promotion.mts [evidence-dir]
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import {
   chmod,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   realpath,
   rename,
@@ -39,6 +41,7 @@ import {
 import type {
   EvalArchivePurgeResult,
   EvalDatasetCaseUpsertResult,
+  FleetStatusResult,
   Run,
 } from '../../../packages/protocol/src/index.js';
 
@@ -175,6 +178,8 @@ try {
       api_token_env: 'HOLD_PROOF_JIRA_TOKEN',
     },
     review: { enabled: false },
+    // With a repository configured, a run that is not held would try to publish here.
+    ci: { repo: 'example/app' },
     scripted: { commands: { change: { command: work, timeout_ms: 180_000 } } },
     monitoring: { poll_interval_min: 0.02, total_timeout_min: 10 },
   });
@@ -229,6 +234,8 @@ try {
       gatewayEnv: {
         HOLD_PROOF_JIRA_EMAIL: 'fixture@example.invalid',
         HOLD_PROOF_JIRA_TOKEN: 'fixture-only',
+        // As in gateway tests: this throwaway home holds a few KB, whatever the host has free.
+        FARMSLOT_HEAVY_WRITE_FLOOR_GB: '0',
       },
       node: { machine, env: { PATH: `${shimDir}:${process.env.PATH}` } },
     },
@@ -245,6 +252,20 @@ try {
       completionPolicy: 'hold-for-promotion',
     }),
     /only for dev and fix-bug runs/,
+  );
+  await assert.rejects(
+    gw.call('run.create', {
+      project: 'hold-proof',
+      flowType: 'dev',
+      mode: 'interactive',
+      ticketOrPr: 'HOLD-1',
+      slotId,
+      runner: 'scripted',
+      model: 'scripted',
+      scripted: { mode: 'command', commandRef: 'change' },
+      completionPolicy: 'hold-for-promotion',
+    }),
+    /only for autonomous runs/,
   );
   run = (
     await gw.call<{ run: Run }>('run.create', {
@@ -290,13 +311,45 @@ try {
   await json(path.join(evidence, 'run-final.json'), finished);
   const complete = finished.steps.find((step) => step.name === 'complete');
   const held = complete?.outputs?.heldCandidate as
-    | { ref: string; headSha: string; branch: string; commitCount: number }
+    | {
+        ref: string;
+        headSha: string;
+        branch: string;
+        commitCount: number;
+        output: { manifestDigest: string; reportPath: string };
+      }
     | undefined;
   assert.ok(held, `COMPLETE froze no candidate: ${JSON.stringify(complete?.outputs)}`);
   assert.equal(held.commitCount, 1);
   assert.equal(git('rev-parse', held.ref), held.headSha);
   assert.equal(git('show', `${held.ref}:hold-proof.txt`), 'proof');
   assert.equal(held.branch, finished.branch);
+  // The result package belongs to that commit, and the released slot no longer holds it.
+  assert.equal(finished.output?.manifestDigest, held.output.manifestDigest);
+  assert.equal(finished.output?.reportPath, 'artifacts/pr-description.md');
+  const report = finished.output?.artifactManifest.find(
+    (artifact) => artifact.path === held.output.reportPath,
+  );
+  assert.ok(report?.sha256, 'the package lists the worker report');
+  await poll(
+    'the slot to be released',
+    async () => {
+      const { fleet } = await gw.call<FleetStatusResult>('fleet.status');
+      const row = fleet.slots.find((entry) => entry.slot === slotId);
+      return row?.lifecycle === 'ready' && row.current_run_id !== runId ? row : undefined;
+    },
+    60_000,
+  );
+  await rm(path.join(repo, '.task'), { recursive: true, force: true });
+  const copies = await Promise.all(
+    (await readdir(fixture, { recursive: true, withFileTypes: true }))
+      .filter((entry) => entry.isFile() && entry.name === path.basename(held.output.reportPath))
+      .map((entry) => readFile(path.join(entry.parentPath, entry.name))),
+  );
+  assert.ok(
+    copies.some((bytes) => createHash('sha256').update(bytes).digest('hex') === report.sha256),
+    'the report is still readable without the slot',
+  );
   assert.equal(finished.prNumber ?? null, null);
   assert.equal(finished.prPublications?.length ?? 0, 0);
   assert.equal(remoteHeads(), remoteBefore, 'the remote has no new or moved branch');

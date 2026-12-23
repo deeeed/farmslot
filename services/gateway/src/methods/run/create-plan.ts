@@ -80,8 +80,6 @@ export async function planRunCreation(
     workflow.workflowDefaults,
     workflow.reviewOwner,
   );
-  const completionError = runCompletionRequestError(params);
-  if (completionError) throw new Error(completionError);
   const devInteractiveProfile = interactiveDevProfileFor(params);
   if (devInteractiveProfile) params.devInteractiveProfile = devInteractiveProfile;
   // Safety-tier resolution (ADR-023 §3): explicit dispatch param > project
@@ -90,6 +88,9 @@ export async function planRunCreation(
   params.safetyTier = resolveCreateSafetyTier(params.safetyTier, projectConfig?.defaultSafetyTier);
 
   await normalizeRunCreateMode(params, projectConfig);
+  // After the mode is resolved: a project's template can make an omitted mode interactive.
+  const completionError = runCompletionRequestError(params);
+  if (completionError) throw new Error(completionError);
   if (!projectConfig?.executionTemplates && params.executionTemplateId) {
     throw new Error(
       'executionTemplateId is only valid for a project with execution_templates configured.',

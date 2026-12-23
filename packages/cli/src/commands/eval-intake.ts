@@ -11,6 +11,7 @@ import { type EvalPromptOrigin, isEvalPromptOrigin } from '@farmslot/protocol';
 import { createEmitter } from '../envelope.js';
 import { OutputContext } from '../output.js';
 
+import { redactCredentials } from './eval-intake-redact.js';
 import {
   type AntiSteeringCheck,
   checkAntiSteering,
@@ -103,12 +104,15 @@ async function commandOutput(command: string, args: string[]): Promise<string> {
   try {
     return (await run(command, args, { maxBuffer: 64 * 1024 * 1024, timeout: 60_000 })).stdout;
   } catch (error) {
-    const failed = error as { code?: unknown; stderr?: string; message?: string };
+    // The helper holds a credential, so its own words are not repeated, only how it ended.
+    const failed = error as { code?: unknown; killed?: boolean; stderr?: string };
+    const status = /\bHTTP (\d{3})\b/.exec(failed.stderr ?? '')?.[1];
+    const ending = failed.killed ? 'timed out' : `failed with exit code ${String(failed.code)}`;
     throw intakeError(
       'EVAL_INTAKE_READ_FAILED',
       failed.code === 'ENOENT'
         ? `${command} is not installed on this machine`
-        : `${command} ${args[0]} failed: ${failed.stderr?.trim() || failed.message}`,
+        : `${command} ${ending}${status ? ` (HTTP ${status})` : ''}`,
       command === 'keys-jira'
         ? 'Check the stored Jira credential with `keys-check`, or pass --jira-json <file>.'
         : 'Check `gh auth status`, or pass --before <ISO> without --pr.',
@@ -118,7 +122,17 @@ async function commandOutput(command: string, args: string[]): Promise<string> {
 
 /** `keys-jira` reads the token from its own store; only the REST path is on the command line. */
 async function jiraGet(path: string): Promise<Record<string, unknown>> {
-  return JSON.parse(await commandOutput('keys-jira', [path])) as Record<string, unknown>;
+  const output = await commandOutput('keys-jira', [path]);
+  try {
+    return JSON.parse(output) as Record<string, unknown>;
+  } catch {
+    // The parser's message quotes the reply, which may hold anything.
+    throw intakeError(
+      'EVAL_INTAKE_READ_FAILED',
+      'keys-jira did not return JSON',
+      'Check the Jira site and credential with `keys-check`, or pass --jira-json <file>.',
+    );
+  }
 }
 
 async function jiraPages<T>(path: string, field: string): Promise<T[]> {
@@ -150,7 +164,9 @@ function readInput<T>(file: string, what: string, parse: (text: string) => T): T
   try {
     return parse(readFileSync(file, 'utf8'));
   } catch (error) {
-    throw usage(`Cannot read ${what} from ${file}: ${(error as Error).message}`);
+    // A parser's message quotes the file, which may hold a credential.
+    const reason = error instanceof SyntaxError ? 'it is not valid JSON' : (error as Error).message;
+    throw usage(`Cannot read ${what} from ${file}: ${reason}`);
   }
 }
 
@@ -215,8 +231,10 @@ export function ticketTextBefore(issue: JiraIssue, cutoff: number) {
   const histories = changelog?.histories;
   const historyComplete = histories && (changelog.total ?? histories.length) <= histories.length;
   if (!historyComplete && (!fields.updated || jiraTime(fields.updated, issue.key) >= cutoff))
-    warnings.push(
-      'The issue changed after the cutoff and its full changelog is missing, so the summary and description may include later edits.',
+    throw intakeError(
+      'EVAL_INTAKE_HISTORY_MISSING',
+      `${issue.key} changed after the cutoff and its full changelog is missing, so its text may include later edits`,
+      'Export the issue again with expand=changelog and every history entry, or use --jira.',
     );
   if ((fields.comment?.total ?? 0) > comments.length)
     warnings.push(`Only ${comments.length} of ${fields.comment?.total} comments were supplied.`);
@@ -227,7 +245,14 @@ export function ticketTextBefore(issue: JiraIssue, cutoff: number) {
   ]
     .filter(Boolean)
     .join('\n\n');
-  return { text, included: included.length, excluded: comments.length - included.length, warnings };
+  // `source` is only for the link scrub, which has to see a login before it is redacted.
+  return {
+    source: text,
+    text: redactCredentials(text),
+    included: included.length,
+    excluded: comments.length - included.length,
+    warnings,
+  };
 }
 
 function hostOf(url: string | undefined): string | undefined {
@@ -259,12 +284,10 @@ export async function evalIntake(options: EvalIntakeOptions): Promise<EvalIntake
   const ticket = ticketTextBefore(issue, cutoff);
   const source = options.sanitizedFile
     ? readInput(options.sanitizedFile, 'the rewrite', (text) => text.replace(/\r\n/g, '\n').trim())
-    : ticket.text;
+    : ticket.source;
   // A rewrite is scrubbed too: it may repeat a link the ticket had.
-  const { text: cleanedText, removed } = scrubTicketText(source, {
-    key: issue.key,
-    jiraHost: hostOf(issue.self),
-  });
+  const scrubbed = scrubTicketText(source, { key: issue.key, jiraHost: hostOf(issue.self) });
+  const cleanedText = redactCredentials(scrubbed.text);
   if (!cleanedText)
     throw intakeError(
       'EVAL_INTAKE_EMPTY',
@@ -277,7 +300,10 @@ export async function evalIntake(options: EvalIntakeOptions): Promise<EvalIntake
     originalText: ticket.text,
     cleanedText,
     beforeAfterDiff: textDiff(ticket.text, cleanedText),
-    removedTokens: removed,
+    removedTokens: scrubbed.removed.map((token) => ({
+      ...token,
+      value: redactCredentials(token.value),
+    })),
     antiSteeringCheck:
       mode === 'minimal-sanitized'
         ? checkAntiSteering(ticket.text, cleanedText)

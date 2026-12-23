@@ -148,7 +148,9 @@ function acceptState(run: Run, stoppedAt: ResultDecisionStop): ResultDecisionAct
         ? 'Accept settles without publishing; a publishing run publishes only at its gate. Send it back or close it.'
         : run.output?.captureError
           ? 'The report could not be captured. Refresh it before accepting.'
-          : undefined;
+          : run.completionPolicy === 'hold-for-promotion'
+            ? 'Accept skips the completion step that checks and freezes a held candidate. Send it back or close it.'
+            : undefined;
   return unavailableReason
     ? { id: 'accept-result', available: false, unavailableReason, requiresReason: true }
     : { id: 'accept-result', available: true, requiresReason: true };

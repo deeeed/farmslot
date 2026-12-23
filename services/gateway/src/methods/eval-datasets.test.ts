@@ -123,6 +123,26 @@ test('a stored case never changes what it asks', async () => {
   assert.equal((await upsert('foreign', {})).outcome, 'created', 'projects never share a case');
 });
 
+test('ids that differ only in letter case never share a file', async () => {
+  await create({ datasetId: 'Wave', label: 'Wave' });
+  await upsert('Wave', { caseId: 'Flicker' });
+  await assert.rejects(create({ datasetId: 'wave', label: 'Other' }), {
+    code: 'EVAL_DATASET_EXISTS',
+  });
+  await assert.rejects(upsert('Wave', { caseId: 'flicker', problemStatement: 'Other.' }), {
+    code: 'EVAL_CASE_CONFLICT',
+  });
+  await assert.rejects(upsert('wave', {}), { code: 'EVAL_DATASET_NOT_FOUND' });
+  await assert.rejects(create({ label: 'Seeded', caseIds: ['flicker'] }), {
+    code: 'EVAL_CASE_NOT_FOUND',
+  });
+  const reopened = await new EvalDatasetStore(store).get('Wave');
+  assert.deepEqual(
+    reopened.cases.map((entry) => [entry.caseId, entry.problemStatement]),
+    [['Flicker', 'The price flickers.']],
+  );
+});
+
 test('concurrent upserts keep every case', async () => {
   await create({ datasetId: 'wave', label: 'Wave' });
   const statements = Array.from({ length: 12 }, (_, index) => `Problem ${index}`);

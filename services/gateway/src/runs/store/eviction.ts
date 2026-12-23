@@ -263,7 +263,7 @@ export async function deleteArchivedRun(id: string): Promise<boolean> {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return false;
     throw err;
   }
-  await rm(decisionHistoryFile(path.join(archivedRunsDirectory(), `${id}.json`)), { force: true });
+  // The record is gone, so readers drop it now, whatever happens to its side files.
   evictArchivedRun(id);
   const current = getRun(id);
   publishRunResources(
@@ -271,6 +271,7 @@ export async function deleteArchivedRun(id: string): Promise<boolean> {
     previous ? captureRunResources(previous) : undefined,
     current ? 'updated' : 'deleted',
   );
+  await rm(decisionHistoryFile(path.join(archivedRunsDirectory(), `${id}.json`)), { force: true });
   await rm(runSessionArchiveDir(id), { recursive: true, force: true });
   return true;
 }
