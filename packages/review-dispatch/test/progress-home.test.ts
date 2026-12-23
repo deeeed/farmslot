@@ -255,6 +255,12 @@ test('a roadmap request leaves the list only when an action answers it', () => {
   const lost = decision('lost', { context: { kind: 'roadmap-promotion' } });
   assert.equal(roadmapRequestRoute(lost, 'review-promotion'), '#roadmap?promote=1');
   assert.equal(roadmapRequestRoute(decision('other'), 'open-roadmap'), undefined);
+  // The payload alone names a request too, and its own promotion route wins.
+  const payload = { ...context, promotionRoute: '#roadmap?item=ri_1&promote=1&from=payload' };
+  const byPayload = { ...decision('payload'), payload: payload as never };
+  assert.equal(roadmapRequestRoute(byPayload, 'review-promotion'), payload.promotionRoute);
+  assert.equal(roadmapRequestRoute(byPayload, 'open-roadmap'), context.route);
+  assert.equal(decisionScreen(byPayload).screen, 'roadmap');
 });
 
 test('a wait reads as minutes, hours, then days', () => {

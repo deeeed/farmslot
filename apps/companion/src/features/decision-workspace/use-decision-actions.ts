@@ -24,7 +24,7 @@ import { type DecisionPresentation } from '../../lib/decision-presentation';
 import {
   decisionResolveRequest,
   gateActionReasons,
-  roadmapRequestPath,
+  roadmapRequestTarget,
   sendDecisionResolveRequest,
 } from '../../lib/decision-resolve';
 import { showConfirm, toast } from '../../lib/feedback';
@@ -210,9 +210,10 @@ export function useDecisionActions({
   const resolveAction = useCallback(
     (actionId: string, selectionData?: Record<string, unknown>, reason?: string) => {
       if (!client || !decision) return;
-      const roadmapPath = roadmapRequestPath(decision, actionId);
-      if (roadmapPath) {
-        router.push(roadmapPath);
+      const roadmap = roadmapRequestTarget(decision, actionId);
+      if (roadmap) {
+        router.push(roadmap.path);
+        if (roadmap.notice) toast.info('Roadmap item opened', roadmap.notice);
         return;
       }
       if (!decisionStillCurrent(decision, sourceRun)) return;

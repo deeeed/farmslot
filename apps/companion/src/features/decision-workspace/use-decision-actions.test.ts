@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 
 import { Methods } from '@farmslot/protocol';
 
+const notices: string[] = [];
 const confirms: (() => void)[] = [];
 mock.module('expo-haptics', {
   namedExports: { notificationAsync: () => {}, NotificationFeedbackType: {} },
@@ -14,7 +15,7 @@ mock.module('../../lib/feedback', {
   namedExports: {
     showConfirm: (_title: string, _text: string, buttons: { onPress?: () => void }[]) =>
       confirms.push(() => buttons.at(-1)?.onPress?.()),
-    toast: {},
+    toast: { info: (_title: string, text: string) => notices.push(text) },
   },
 });
 mock.module('../../lib/run-collections', {
@@ -55,10 +56,11 @@ test('a roadmap request opens the roadmap from its actions, and only Dismiss ans
   renderToStaticMarkup(createElement(Probe));
 
   for (const id of actions) resolve(id);
-  assert.deepEqual(opened, [
-    '/roadmap/ri_1?promote=1',
-    '/roadmap/ri_1',
-    '/roadmap/ri_1?runnerPicker=1',
+  assert.deepEqual(opened, ['/roadmap/ri_1', '/roadmap/ri_1', '/roadmap/ri_1']);
+  // That screen only reads, so the other two say where their step is done.
+  assert.deepEqual(notices, [
+    'Promote it from Ideas on Home, or in Command Center.',
+    'Choose the runner in Command Center.',
   ]);
   assert.equal(confirms.length, 1, 'only Dismiss asks to confirm');
   confirms[0]();

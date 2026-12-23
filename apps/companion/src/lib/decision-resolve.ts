@@ -17,13 +17,23 @@ import { roadmapRequestRoute } from '@farmslot/review-dispatch';
  */
 export { publicationApprovalReasonFields as gateActionReasons } from '@farmslot/protocol';
 
-/** The screen a roadmap request's action opens here; undefined when the action answers it. */
-export function roadmapRequestPath(
+/** The roadmap item here only reads, so an action that needs more says where that is done. */
+const ROADMAP_ACTION_NOTICES: ReadonlyMap<string, string> = new Map([
+  ['review-promotion', 'Promote it from Ideas on Home, or in Command Center.'],
+  ['revise-runner', 'Choose the runner in Command Center.'],
+]);
+
+/** What a roadmap request's action opens here; undefined when the action answers it. */
+export function roadmapRequestTarget(
   decision: Pick<PendingDecision, 'context' | 'payload'>,
   actionId: string,
-): string | undefined {
-  const route = roadmapRequestRoute(decision, actionId);
-  return route && (companionRouteFromViewRoute(route) ?? '/(tabs)/roadmap');
+): { path: string; notice?: string } | undefined {
+  if (!roadmapRequestRoute(decision, actionId)) return undefined;
+  const item = roadmapRequestRoute(decision, 'open-roadmap');
+  return {
+    path: companionRouteFromViewRoute(item) ?? '/(tabs)/roadmap',
+    notice: ROADMAP_ACTION_NOTICES.get(actionId),
+  };
 }
 
 export type DecisionResolveRequest =
