@@ -338,3 +338,11 @@ Archived runs cannot be replayed, but a done earlier run can. `run.replayStep` r
 `multiPr` item except the one the item currently links with no queue link
 (`supersededMultiPrRunReplayRefusal`): replaying an earlier run would put a second live run on the
 ticket, and its later observations could take the item back. Start a new run from the item instead.
+
+## Amendment 3 (2026-12-23): Backlog items name their domain
+
+A backlog item may carry `domain`, with the meaning and name rules it has on `run.create`. Work graph
+steps are backlog items, so one plan can mix domains; before this every step ran in the project's
+default domain. `backlog.create` and `backlog.update` validate it (`null` clears it back to the
+default), plan clones copy it, moving the item to another project clears it, and launch-plan
+candidates inherit it. No new CLI flags.
