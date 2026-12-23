@@ -1,7 +1,6 @@
 import { css, unsafeCSS } from 'lit';
 
 import { colors } from '../../styles/theme-tokens.js';
-
 import { planningChoiceStyles } from '../shared/planning-controls.js';
 
 import { evalCockpitStyles } from './eval-cockpit-styles.js';
