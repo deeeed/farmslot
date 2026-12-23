@@ -29,6 +29,7 @@ class FakeQueryController {
   static all: FakeQueryController[] = [];
   state: ObservedState = { status: 'loading' };
   query?: { method: string; params: unknown };
+  readonly queries: (string | undefined)[] = [];
   readonly belongsToWorkspace = true;
   constructor(
     _host: unknown,
@@ -38,6 +39,7 @@ class FakeQueryController {
   }
   setQuery(query?: { method: string; params: unknown }) {
     this.query = query;
+    this.queries.push(query?.method);
   }
   publish(state: ObservedState) {
     this.state = state;
@@ -49,6 +51,7 @@ mock.module('../shared/resource-query-controller.js', {
 });
 
 const {
+  clearSlotViewPR,
   detectSlotViewPR,
   handleSlotViewBranchDiffBaseChange,
   loadSlotViewBranchDiff,
@@ -631,4 +634,16 @@ test('expected read absence clears branch-diff loading without surfacing an erro
     totalDeletions: 0,
   });
   assert.equal(branchLoads, 1);
+});
+
+test("returning to a slot looks its pull request up again after another slot's", async () => {
+  const view = makeView();
+  const looked = detectSlotViewPR(view as never);
+  const forSlot = slotPR(view);
+  forSlot.publish(hydratedRow('develop'));
+  void looked;
+  clearSlotViewPR(view as never);
+  assert.deepEqual(forSlot.queries.at(-1), undefined, 'the same query later is a new one');
+  void detectSlotViewPR(view as never);
+  assert.deepEqual(forSlot.queries, ['pr.forSlot', undefined, 'pr.forSlot']);
 });

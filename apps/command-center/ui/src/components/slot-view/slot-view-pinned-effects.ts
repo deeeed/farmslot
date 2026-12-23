@@ -13,6 +13,7 @@ import {
   slotViewPinnedFolderFromTaskFile,
   slotViewTaskRelativePath,
 } from './slot-view-pinned-model.js';
+import { slotTool } from './slot-view-tabs.js';
 import { updateSlotViewTreeChildren } from './slot-view-tree-model.js';
 
 function isCurrentPinnedResult(view: SlotView, epoch: number) {
@@ -29,7 +30,6 @@ type AutoPinTaskFolderView = Pick<
   | '_autoPinProbedFor'
   | '_pinnedFolder'
   | '_workspaceReads'
-  | '_saveLayout'
   | '_loadPinnedEntries'
   | '_wsError'
 >;
@@ -81,7 +81,6 @@ export async function autoPinSlotViewTaskFolder(view: AutoPinTaskFolderView) {
     view._pinnedFolder = candidate;
     view._autoPinProbedFor = taskRelPath;
     dropOtherProbes(candidate);
-    view._saveLayout();
     view._loadPinnedEntries();
     return true;
   };
@@ -141,7 +140,6 @@ export async function autoPinSlotViewTaskFolder(view: AutoPinTaskFolderView) {
   // None found — use first candidate as fallback and stop probing for this taskRelPath.
   if (!view._pinnedFolder || !candidates.includes(view._pinnedFolder)) {
     view._pinnedFolder = candidates[0];
-    view._saveLayout();
     // Skip _loadPinnedEntries — fallback path doesn't exist either.
   }
   view._autoPinProbedFor = taskRelPath;
@@ -149,18 +147,14 @@ export async function autoPinSlotViewTaskFolder(view: AutoPinTaskFolderView) {
 
 export function pinSlotViewFolder(view: SlotView, path: string) {
   view._pinnedFolder = path;
-  view._saveLayout();
   view._loadPinnedEntries();
   // Switch to source panel to show the pinned folder
-  view._activity = 'source';
-  view._sidebarOpen = true;
-  view._saveLayout();
+  view._workbench.open(slotTool('changes'));
 }
 
 export function unpinSlotViewFolder(view: SlotView) {
   view._pinnedFolder = '';
   view._pinnedEntries = [];
-  view._saveLayout();
 }
 
 export async function loadSlotViewPinnedEntries(view: SlotView) {

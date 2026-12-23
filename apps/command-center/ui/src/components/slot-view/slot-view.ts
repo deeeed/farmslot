@@ -20,7 +20,6 @@ import '../workspace/file-tree.js';
 import '../progress-tracker/progress-tracker.js';
 import '../workspace/git-changes.js';
 import '../workspace/branch-changed-files.js';
-import '../workspace/tab-bar.js';
 import '../workspace/pr-comments-panel.js';
 import '../workspace/problems-panel.js';
 import '../workspace/ready-workspace.js';
@@ -48,12 +47,7 @@ import { getEditorDrafts, subscribeResourceCache } from '../../resource-cache.js
 import { colors, lifecycleColor } from '../../styles/theme-tokens.js';
 import { setPinnedSlotLabel } from '../../utils/pinned-slots-edit.js';
 import { progressReadNotice } from '../../utils/progress-read-status.js';
-import {
-  currentRecoveryEpoch,
-  isRecoveryEpochCurrent,
-  waitForRecoveryHydration,
-} from '../../utils/reconnect.js';
-import { browserViewState } from '../../utils/view-state.js';
+import { currentRecoveryEpoch, waitForRecoveryHydration } from '../../utils/reconnect.js';
 import { DiffTestFilterController } from '../shared/diff-test-filter-controller.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 import { renderSlotPreparePreconditionStrip } from '../shared/slot-prepare-precondition-strip.js';
@@ -76,13 +70,10 @@ import {
   requestSlotViewSwitcherUpdate,
   restoreSlotViewTmuxWorker,
   resumeSlotViewRun,
-  setSlotViewActivity,
   slotViewSwitcherEntries,
   switchSlotViewRelativeSlot,
   switchSlotViewSlot,
   toggleSlotViewManualMode,
-  toggleSlotViewSection,
-  toggleSlotViewSidebar,
 } from './slot-view-control-effects.js';
 import {
   applySlotViewResources,
@@ -109,7 +100,6 @@ import {
 import { renderSlotPrepareBanner, renderSlotViewHeader } from './slot-view-header-renderers.js';
 import { renderSlotViewInfoPanel, renderSlotViewSidebarInfo } from './slot-view-info-renderers.js';
 import { handleSlotViewGlobalKey } from './slot-view-keyboard-effects.js';
-import { saveLayout } from './slot-view-layout.js';
 import {
   applySlotViewLinkedRun,
   clearSelectedSlotViewAgentContextForSlot,
@@ -130,11 +120,14 @@ import {
   teardownSlotViewLive,
   toggleSlotViewEditorMode,
 } from './slot-view-live-effects.js';
-import { type EditorId, type SlotSwitcherEntry } from './slot-view-model.js';
+import { renderSlotViewBody } from './slot-view-main-renderers.js';
 import {
-  renderSlotViewActivityPanel,
-  renderSlotViewAgentContexts,
-  renderSlotViewBody,
+  type EditorId,
+  type OpenFile,
+  type SlotSwitcherEntry,
+  slotViewPendingReviewDecision,
+} from './slot-view-model.js';
+import {
   renderSlotViewChangesPanel,
   renderSlotViewExplorerPanel,
   renderSlotViewSidebarActions,
@@ -142,6 +135,11 @@ import {
   renderSlotViewSidebarSource,
   renderSlotViewSidebarTask,
 } from './slot-view-panel-renderers.js';
+import {
+  chooseSlotViewContext,
+  saveSlotViewLayout,
+  toggleSlotViewSection,
+} from './slot-view-panel-state.js';
 import {
   autoPinSlotViewTaskFolder,
   handleSlotViewPinnedDirExpand,
@@ -157,10 +155,6 @@ import {
   type SlotViewResizeType,
   startSlotViewResize,
 } from './slot-view-resize-effects.js';
-import {
-  closeSlotViewResourcePanel,
-  openSlotViewResourcePanelResource,
-} from './slot-view-resource-panel-effects.js';
 import {
   detectSlotViewPR,
   handleSlotViewBranchDiffBaseChange,
@@ -189,13 +183,12 @@ import {
 } from './slot-view-slot-action-effects.js';
 import {
   renderContentSearchResults,
-  renderEditor,
-  renderEditorHeader,
   renderFileSearchResults,
   renderSearchPanel,
   renderSourcePanel,
 } from './slot-view-source-renderers.js';
 import { renderSlotViewStyles } from './slot-view-styles.js';
+import { slotViewActiveFile, slotViewOpenFiles } from './slot-view-tabs.js';
 import {
   formatSlotViewDuration,
   hasSlotViewActiveTask,
@@ -204,31 +197,25 @@ import {
 import { updateSlotViewTreeChildren } from './slot-view-tree-model.js';
 import { handleSlotViewUpdated, handleSlotViewWillUpdate } from './slot-view-update-effects.js';
 import {
-  cancelSlotViewResourceRestoreRetry,
-  ensureSlotViewResourcePanelSelection,
   handleSlotViewHashChange,
-  openSlotViewFileFromUrl,
-  restoreSlotViewFileFromUrl,
   restoreSlotViewHistoryFromUrl,
-  restoreSlotViewResourceFromUrl,
+  restoreSlotViewTabs,
   syncSlotViewUrlState,
 } from './slot-view-url-effects.js';
 import {
   getSlotViewHashParam,
-  requestedFileFromHash,
   requestedRecipeArtifactFromHash,
   requestedRecipeDependencyFromHash,
   requestedRecipeEvidenceModeFromHash,
   requestedRecipeNodeFromHash,
   requestedRecipeRunFromHash,
   requestedRecipeViewerModeFromHash,
-  requestedResourceFromHash,
-  requestedReviewDrawerModeFromHash,
-  slotSessionField,
 } from './slot-view-url-state.js';
+import { createSlotViewWorkbench } from './slot-view-workbench.js';
 
 @customElement('slot-view')
 export class SlotView extends SlotViewRecipePresenter {
+  readonly _workbench = createSlotViewWorkbench(this);
   readonly _runQueries = new SlotViewRunQueries(this);
   private readonly gatewayStatusQuery = new ResourceQueryController<GatewayStatusResult>(this, () =>
     this._applyWorkerHistoryCapability(),
@@ -319,7 +306,7 @@ export class SlotView extends SlotViewRecipePresenter {
 
   disconnectedCallback() {
     this._recoveryNotice.clear();
-    clearTimeout(this._autosaveTimer);
+    for (const pause of this._autosaveTimers.values()) clearTimeout(pause);
     this._unsubDrafts?.();
     super.disconnectedCallback();
     disconnectSlotView(this);
@@ -357,7 +344,6 @@ export class SlotView extends SlotViewRecipePresenter {
       (!state.error || state.error.code === state.sourceObservation?.error?.code) &&
       state.data?.capabilities?.experimentalWorkerHistory,
     );
-    if (!this._workerHistoryEnabled && this._bottomTab === 'history') this._bottomTab = 'terminal';
   }
 
   /** Set after initial file-from-URL restore is complete (prevents clearing ?file= before it's read) */
@@ -368,21 +354,25 @@ export class SlotView extends SlotViewRecipePresenter {
     syncSlotViewUrlState(this);
   }
 
-  /** Read ?file= from current hash and open it */
-  async _restoreFileFromUrl() {
-    await restoreSlotViewFileFromUrl(this);
+  /** Reads what the tabs on screen show, those an address named included. */
+  async _restoreTabs() {
+    await restoreSlotViewTabs(this);
+  }
+
+  get _openFiles(): OpenFile[] {
+    return slotViewOpenFiles(this);
+  }
+
+  get _activeFile(): string {
+    return slotViewActiveFile(this);
+  }
+
+  _reviewGateDecision(): Run['decisions'][number] | null {
+    return slotViewPendingReviewDecision(this._linkedRun);
   }
 
   _getHashParam(name: string): string | null {
     return getSlotViewHashParam(name);
-  }
-
-  _requestedFileFromUrl(): string | null {
-    return requestedFileFromHash();
-  }
-
-  _requestedResourceFromUrl(): string | null {
-    return requestedResourceFromHash();
   }
 
   _requestedRecipeRunFromUrl(): string | null {
@@ -409,26 +399,6 @@ export class SlotView extends SlotViewRecipePresenter {
     return requestedRecipeViewerModeFromHash();
   }
 
-  _requestedReviewDrawerModeFromUrl(): 'primary' | 'recipe' | null {
-    return requestedReviewDrawerModeFromHash();
-  }
-
-  _restoreResourceFromUrl() {
-    restoreSlotViewResourceFromUrl(this);
-  }
-
-  _ensureResourcePanelSelection(resourceId: string, attemptsLeft = 4) {
-    ensureSlotViewResourcePanelSelection(this, resourceId, attemptsLeft);
-  }
-
-  _cancelResourceRestoreRetry() {
-    cancelSlotViewResourceRestoreRetry(this);
-  }
-
-  async _openFileFromUrl(file: string) {
-    await openSlotViewFileFromUrl(this, file);
-  }
-
   // --- Slot data (from slot-detail) ---
 
   _loadSlot() {
@@ -441,14 +411,6 @@ export class SlotView extends SlotViewRecipePresenter {
 
   async _refreshResources() {
     await refreshSlotViewResources(this);
-  }
-
-  _onResourcePanelClose() {
-    closeSlotViewResourcePanel(this);
-  }
-
-  _onHeaderResourceClick(resourceId: string) {
-    openSlotViewResourcePanelResource(this, resourceId);
   }
 
   async _parseTaskSteps() {
@@ -487,19 +449,10 @@ export class SlotView extends SlotViewRecipePresenter {
   }
 
   _selectAgentContext(ctx: AgentContextSummary): void {
-    browserViewState.set(slotSessionField, 'worker');
     // Unavailable means the live tmux pane is not attachable — operators can still
     // select the context to open history / inspect metadata for that reviewer tab.
-    this._selectedAgentContextId = ctx.id;
-    if (this.slotId) {
-      this._selectedAgentContextIds = { ...this._selectedAgentContextIds, [this.slotId]: ctx.id };
-    }
-    this._saveLayout();
+    chooseSlotViewContext(this, ctx.id);
     syncSlotViewUrlState(this, ctx.id);
-  }
-
-  _renderAgentContexts() {
-    return renderSlotViewAgentContexts(this);
   }
 
   async _beginLiveRecovery() {
@@ -516,15 +469,6 @@ export class SlotView extends SlotViewRecipePresenter {
     }
 
     await this._initLive(epoch);
-    const requestedFile = this._requestedFileFromUrl();
-    if (
-      requestedFile &&
-      !this._activeFile &&
-      isRecoveryEpochCurrent(epoch) &&
-      this._recoveryEpoch === epoch
-    ) {
-      await this._openFileFromUrl(requestedFile);
-    }
   }
 
   // 3-second double-click confirmation gate for configured slot_actions
@@ -596,21 +540,21 @@ export class SlotView extends SlotViewRecipePresenter {
     return updateSlotViewTreeChildren(entries, targetPath, children);
   }
 
-  async _handleFileSelect(path: string) {
+  async _handleFileSelect(path: string, other = false) {
     if (path !== this._activeFile) this._workspaceFiles.noteOpened(path);
-    return await handleSlotViewFileSelect(this, path);
+    return await handleSlotViewFileSelect(this, path, other);
   }
 
-  async _handleChangeSelect(path: string, status?: string) {
-    return await handleSlotViewChangeSelect(this, path, status);
+  async _handleChangeSelect(path: string, status?: string, other = false) {
+    return await handleSlotViewChangeSelect(this, path, status, other);
   }
 
   _isChangedFile(path: string): boolean {
     return this._git?.changes.some((c) => c.path === path) ?? false;
   }
 
-  async _toggleEditorMode() {
-    return await toggleSlotViewEditorMode(this);
+  async _toggleEditorMode(path: string) {
+    return await toggleSlotViewEditorMode(this, path);
   }
 
   _handleDirExpand(path: string) {
@@ -619,8 +563,8 @@ export class SlotView extends SlotViewRecipePresenter {
     }
   }
 
-  _openFile(path: string, type: 'file' | 'diff' = 'file', pin = false) {
-    openSlotViewFile(this, path, type, pin);
+  _openFile(path: string, type: 'file' | 'diff' = 'file', pin = false, other = false) {
+    openSlotViewFile(this, path, type, pin, other);
   }
 
   _pinFile(path: string) {
@@ -643,25 +587,14 @@ export class SlotView extends SlotViewRecipePresenter {
     return await createSlotViewFile(this);
   }
 
-  async _saveFile() {
-    await saveSlotViewFile(this);
+  async _saveFile(path?: string) {
+    await saveSlotViewFile(this, path);
   }
 
   // --- UI helpers ---
 
   _saveLayout() {
-    saveLayout({
-      sidebarWidth: this._sidebarWidth,
-      terminalHeight: this._terminalHeight,
-      pinnedHeight: this._pinnedHeight,
-      terminalOpen: this._terminalOpen,
-      sidebarOpen: this._sidebarOpen,
-      sections: this._sections,
-      activity: this._activity,
-      streamWidth: this._streamWidth,
-      reviewPanelWidth: this._reviewPanelWidth,
-      selectedAgentContextIds: this._selectedAgentContextIds,
-    });
+    saveSlotViewLayout(this);
   }
 
   // --- Resize handlers ---
@@ -730,14 +663,6 @@ export class SlotView extends SlotViewRecipePresenter {
     return await reloadSlotViewWorkerSession(this);
   }
 
-  _toggleSidebar() {
-    toggleSlotViewSidebar(this);
-  }
-
-  _setActivity(activity: typeof this._activity) {
-    setSlotViewActivity(this, activity);
-  }
-
   _toggleSection(name: string) {
     toggleSlotViewSection(this, name);
   }
@@ -782,10 +707,6 @@ export class SlotView extends SlotViewRecipePresenter {
 
   _renderSidebarTask() {
     return renderSlotViewSidebarTask(this);
-  }
-
-  _renderActivityPanel() {
-    return renderSlotViewActivityPanel(this);
   }
 
   _renderChangesPanel() {
@@ -848,12 +769,12 @@ export class SlotView extends SlotViewRecipePresenter {
     handleSlotViewBranchDiffBaseChange(this, base);
   }
 
-  async _handleBranchDiffSelect(path: string, status: string, oldPath?: string) {
-    return await handleSlotViewBranchDiffSelect(this, path, status, oldPath);
+  async _handleBranchDiffSelect(path: string, status: string, oldPath?: string, other = false) {
+    return await handleSlotViewBranchDiffSelect(this, path, status, oldPath, other);
   }
 
-  _openBranchDiffFile(path: string, cacheKey: string) {
-    openSlotViewBranchDiffFile(this, path, cacheKey);
+  _openBranchDiffFile(path: string, cacheKey: string, other = false) {
+    openSlotViewBranchDiffFile(this, path, cacheKey, other);
   }
 
   get _branchDiffCommentCounts(): Map<string, number> {
@@ -882,8 +803,8 @@ export class SlotView extends SlotViewRecipePresenter {
     await openSlotViewIndexedFile(this, path, line);
   }
 
-  _handleGlyphClick(line: number) {
-    handleSlotViewGlyphClick(this, line);
+  _handleGlyphClick(path: string, line: number) {
+    handleSlotViewGlyphClick(this, path, line);
   }
 
   // --- Diagnostics ---
@@ -920,20 +841,12 @@ export class SlotView extends SlotViewRecipePresenter {
     return await executeSlotViewSearch(this);
   }
 
-  _openSearchResult(file: string, _line: number) {
-    openSlotViewSearchResult(this, file, _line);
+  _openSearchResult(file: string, line: number, other = false) {
+    void openSlotViewSearchResult(this, file, line, other);
   }
 
   _loadFileIndex() {
     loadSlotViewFileIndex(this);
-  }
-
-  _renderEditorHeader() {
-    return renderEditorHeader(this);
-  }
-
-  _renderEditor() {
-    return renderEditor(this);
   }
 
   private _renderProgressStatus() {
@@ -981,8 +894,8 @@ export class SlotView extends SlotViewRecipePresenter {
             })
           : nothing}
       </div>
-      ${renderSlotPrepareBanner(this)} ${this._renderProgressStatus()}
-      ${renderSlotViewBody(this, { hasResources })} ${this._workspaceFiles.renderQuickOpen()}
+      ${renderSlotPrepareBanner(this)} ${this._renderProgressStatus()} ${renderSlotViewBody(this)}
+      ${this._workspaceFiles.renderQuickOpen()}
       <slot-history-modal
         .disabled=${this._isMutationBlocked}
         slot-id=${this.slotId}

@@ -1,0 +1,1 @@
+- Add the `workbench` view parameter (`side`, `top`, `split`, `closed`) to slot and native session links, with `WORKBENCH_POSITIONS` and `WORKBENCH_POSITION_VIEW`.

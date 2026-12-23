@@ -28,14 +28,10 @@ import { gateway } from '../../gateway-client.js';
 import { type RecoveryPhase } from '../../utils/reconnect.js';
 import { ConfirmActionTimer } from '../shared/confirm-action-model.js';
 import { CopyFeedbackTimer } from '../shared/copy-feedback-model.js';
-import type {
-  HtmlPreviewMode,
-  MediaPreviewBg,
-  MediaPreviewZoom,
-} from '../shared/media-preview-pane.js';
 import type { PrepareProgressState } from '../shared/prepare-progress-model.js';
 import { ReadNoticeDelay } from '../shared/read-notice-delay.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
+import type { WorkbenchPanes } from '../workbench/workbench-panes.js';
 import type { FileEntry } from '../workspace/file-tree.js';
 import {
   type RecipeRunnerUiOptions,
@@ -44,7 +40,8 @@ import {
 import { WorkspaceReads } from '../workspace/workspace-reads.js';
 
 import { slotViewWorkspaceReadRunId } from './slot-view-linked-run-model.js';
-import { type CheckResult, type EditorId, type GitData, type OpenFile } from './slot-view-model.js';
+import type { SlotMediaView } from './slot-view-media-renderer.js';
+import { type CheckResult, type EditorId, type GitData } from './slot-view-model.js';
 import type { SlotViewPanel } from './slot-view-panel-state.js';
 import type { SlotViewRecipeEvidenceResult } from './slot-view-recipe-helpers.js';
 import type { SlotViewResizeType } from './slot-view-resize-effects.js';
@@ -81,7 +78,6 @@ export abstract class SlotViewState extends LitElement {
   _taskProgressSource?: TaskProgressStructured;
   @state() _progressObservation: ResourceQueryState<TaskProgressResult> = { status: 'loading' };
   @state() _selectedAgentContextId = 'primary';
-  @state() _selectedAgentContextIds: Record<string, string> = {};
   _lastLinkedRunId: string | null = null;
   _lastLinkedRunActiveTaskFile: string | null = null;
   _lastLinkedRunReviewProgress: string | null = null;
@@ -89,15 +85,14 @@ export abstract class SlotViewState extends LitElement {
   @state() _editor: EditorId = 'cursor';
 
   // --- Workspace state ---
-  @state() _openFiles: OpenFile[] = [];
-  @state() _activeFile = '';
-  @state() _mediaBg: MediaPreviewBg = 'checker';
-  @state() _mediaZoom: MediaPreviewZoom = 'fit';
-  @state() _mediaRate = 1;
-  @state() _mediaDimensions?: { width: number; height: number };
-  @state() _mediaDuration?: number;
-  @state() _mediaLoadError = '';
-  @state() _previewMode: HtmlPreviewMode = 'preview';
+  /** Tabs, panes and position of the workbench. Files, tools and gates are its tabs. */
+  abstract readonly _workbench: WorkbenchPanes;
+  /** The run whose tabs are shown in place of the slot's, or empty. */
+  _workbenchRunId = '';
+  /** Whether the slot's own run was known when the operator arrived. */
+  _workbenchEntered = false;
+  /** How each file on screen shows its media, by path. */
+  @state() _media: ReadonlyMap<string, SlotMediaView> = new Map();
   @state() _liveEntries: FileEntry[] = [];
   @state() _liveGitData: GitData | null = null;
   @state() _liveFileContents = new Map<string, string>();
@@ -123,7 +118,6 @@ export abstract class SlotViewState extends LitElement {
   @state() _branchDiffBranches: string[] = [];
 
   // --- Layout state ---
-  @state() _activity: 'explorer' | 'search' | 'source' | 'changes' | 'info' = 'explorer';
   @state() _sections: Record<string, boolean> = {
     source: true,
     info: true,
@@ -132,7 +126,6 @@ export abstract class SlotViewState extends LitElement {
     task: false,
   };
   @state() _runPanelOpen = false;
-  @state() _runPanelSelectedStep: import('@farmslot/protocol').RunStep | null = null;
 
   // --- Search state ---
   @state() _searchMode: 'files' | 'content' = 'files';
@@ -141,6 +134,8 @@ export abstract class SlotViewState extends LitElement {
   @state() _searchLoading = false;
   @state() _searchTruncated = false;
   @state() _saveFeedback: '' | 'saving' | 'saved' = '';
+  /** The draft it is about: one save runs at a time, and two files can be on screen. */
+  _saveFeedbackFor = '';
 
   // --- Editing (ADR-009 Amendment 1) ---
   _draftStore?: DraftStore;
@@ -151,18 +146,24 @@ export abstract class SlotViewState extends LitElement {
   _draftRefresh = 0;
   /** The connection a draft may autosave on; restored and reconnected drafts are absent. */
   _autosaveArmed = new Map<string, number>();
-  _autosaveTimer?: ReturnType<typeof setTimeout>;
+  /** Drafts whose pause ended while another one was being saved. */
+  readonly _autosaveWaiting = new Set<string>();
+  readonly _autosaveTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /** What the user last saved per draft identity, to tell a worker's later write apart. */
   _userSaves = new Map<string, { hash: string; content: string }>();
-  @state() _saveConflict?: {
-    path: string;
-    mine: string;
-    theirs?: string;
-    theirsHash: string | null;
-  };
+  /** By draft: two files on screen can each wait for a choice. */
+  @state() _saveConflicts: ReadonlyMap<
+    string,
+    {
+      path: string;
+      mine: string;
+      theirs?: string;
+      theirsHash: string | null;
+    }
+  > = new Map();
   @state() _editNotice = '';
   /** The draft identity whose last save was refused for its run, its host or an error. */
-  @state() _saveRefused = '';
+  @state() _saveRefused: ReadonlySet<string> = new Set();
   /** The draft identity of a saved file a worker then changed; the user's version is kept. */
   @state() _fileChangedNotice = '';
   /** Bumped to replace the editor's text, such as after keeping the file's own version. */
@@ -180,18 +181,12 @@ export abstract class SlotViewState extends LitElement {
   // re-issue 4 SSH FS_LIST round trips (one per candidate prefix) every time.
   _autoPinProbedFor: string | null = null;
   @state() _pinnedEntries: FileEntry[] = [];
-  @state() _bottomTab: 'terminal' | 'history' | 'problems' | 'comments' = 'terminal';
   @state() _workerHistoryEnabled = false;
   @state() _resources: SlotResource[] = [];
   /** The stored resource list `_resources` was taken from. */
   _resourcesSource?: ResourceListResult;
   @state() _slotActions: SlotActionSummary[] = [];
   @state() _runningSlotActionIds: string[] = [];
-  @state() _resourcePanelOpen = false;
-  @state() _activeResourceId = '';
-  @state() _streamWidth = 320;
-  @state() _taskPanelOpen = false;
-  @state() _taskPanelWidth = 280;
   @state() _prNumber: number | null = null;
   @state() _prRepo: string | null = null;
   @state() _prThreads: PRReviewThread[] = [];
@@ -201,6 +196,8 @@ export abstract class SlotViewState extends LitElement {
   @state() _diagnosticsLoading = false;
   @state() _diagnosticsTruncated = false;
   @state() _unavailableContextKeys = new Set<string>();
+  /** The file the position below belongs to. */
+  @state() _revealPath = '';
   @state() _revealLine = 0;
   @state() _revealColumn = 0;
   @state() _showInlineComments = false;
@@ -221,18 +218,10 @@ export abstract class SlotViewState extends LitElement {
   /** In-flight operator-initiated slot.prepare (load-run / switch-branch). */
   @state() _activePrepare: PrepareProgressState | null = null;
   @state() _manualToggling = false;
-  @state() _sidebarOpen = true;
-  @state() _terminalOpen = true;
-  @state() _sidebarWidth = 260;
-  @state() _terminalHeight = 250;
-  /** Live height of `.sv-right-col` — used to clamp persisted terminal height. */
-  @state() _rightColHeight = 0;
-  _rightColObserver?: ResizeObserver;
   @state() _pinnedHeight = 200;
   @state() _reviewPanelOpen = false;
   @state() _reviewPanelWidth = 480;
   @state() _reviewFullWidth = false;
-  @state() _reviewDrawerMode: 'primary' | 'recipe' = 'primary';
   /** Panels this visit's address opened; the saved state still has them closed. */
   readonly _urlOpenedPanels = new Set<SlotViewPanel>();
   /** Whose saved panels are shown. */
@@ -349,7 +338,6 @@ export abstract class SlotViewState extends LitElement {
       this._liveDiffContents = new Map();
     },
   );
-  _resourceRestoreRetryTimer: ReturnType<typeof setTimeout> | null = null;
   _prevSlotId = '';
   _slotSwitcherSignature = '';
   _boundKeyHandler = this._handleGlobalKey.bind(this);

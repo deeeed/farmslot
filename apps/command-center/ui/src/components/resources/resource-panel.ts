@@ -21,6 +21,8 @@ export class ResourcePanel extends LitElement {
   @property({ type: Array }) resources: SlotResource[] = [];
   @property({ type: Array }) actions: SlotActionSummary[] = [];
   @property({ type: Array }) runningActionIds: string[] = [];
+  /** The device to show at once, as soon as the slot lists it. */
+  @property({ attribute: false }) openResourceId = '';
 
   @state() private _activeStreams: ActiveStream[] = [];
 
@@ -89,6 +91,8 @@ export class ResourcePanel extends LitElement {
 
   /** Changes when the panel moves to another slot or leaves the page. */
   private _visit = 0;
+  /** The device `openResourceId` last started, so closing its stream is not undone. */
+  private _opened = '';
 
   disconnectedCallback() {
     super.disconnectedCallback();
@@ -100,7 +104,10 @@ export class ResourcePanel extends LitElement {
       this._visit += 1;
       // Reset streams when slot changes
       this._activeStreams = [];
+      this._opened = '';
     }
+    if (this.openResourceId !== this._opened && this.activateResource(this.openResourceId))
+      this._opened = this.openResourceId;
     if (changed.has('_activeStreams')) {
       this.dispatchEvent(
         new CustomEvent('resource-streams-changed', {
@@ -185,11 +192,13 @@ export class ResourcePanel extends LitElement {
     return this._activeStreams.length > 0;
   }
 
-  activateResource(resourceId: string) {
+  /** False while the slot does not list such a device. */
+  private activateResource(resourceId: string): boolean {
     const resource = this.resources.find((entry) => entry.id === resourceId);
-    if (!resource?.definition.streamable) return;
-    if (this._activeStreams.some((stream) => stream.resourceId === resourceId)) return;
-    this._activeStreams = [...this._activeStreams, { resourceId, resource, resourceIndex: -1 }];
+    if (!resource?.definition.streamable) return false;
+    if (!this._activeStreams.some((stream) => stream.resourceId === resourceId))
+      this._activeStreams = [...this._activeStreams, { resourceId, resource, resourceIndex: -1 }];
+    return true;
   }
 
   render() {

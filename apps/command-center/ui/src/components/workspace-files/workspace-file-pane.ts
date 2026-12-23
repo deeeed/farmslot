@@ -17,7 +17,7 @@ import { workspaceFileQuery, type WorkspaceFilesTarget } from './workspace-files
 
 type FileState = ResourceQueryState<FsReadResult | NativeWorkspaceReadResult>;
 
-/** The other pane: one file, read-only, beside the screen's own viewer. */
+/** One file of a session's workspace, read-only. */
 @customElement('workspace-file-pane')
 export class WorkspaceFilePane extends LitElement {
   @property({ attribute: false }) target?: WorkspaceFilesTarget;
@@ -33,40 +33,8 @@ export class WorkspaceFilePane extends LitElement {
       min-width: 0;
       min-height: 0;
       overflow: hidden;
-      border-left: 1px solid ${unsafeCSS(colors.bgCardHover)};
       background: ${unsafeCSS(colors.bgSurface)};
       font: 12px/1.5 ${unsafeCSS(fonts.mono)};
-    }
-    header {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      padding: 4px 8px;
-      color: ${unsafeCSS(colors.textSecondary)};
-      border-bottom: 1px solid ${unsafeCSS(colors.bgCardHover)};
-    }
-    .path {
-      flex: 1;
-      min-width: 0;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-    button {
-      padding: 0 6px;
-      color: ${unsafeCSS(colors.textMuted)};
-      background: transparent;
-      border: 0;
-      border-radius: 4px;
-      font: inherit;
-      cursor: pointer;
-    }
-    button:hover {
-      color: ${unsafeCSS(colors.textPrimary)};
-      background: ${unsafeCSS(colors.bgCardHover)};
-    }
-    button:focus-visible {
-      outline: 1px solid ${unsafeCSS(colors.accent)};
     }
     .body {
       flex: 1;
@@ -112,7 +80,7 @@ export class WorkspaceFilePane extends LitElement {
 
   private renderBody(file: OpenedFile) {
     if (isNonTextWorkspaceFile(file.path))
-      return html`<p class="message">This pane shows text files. Open it in the main pane.</p>`;
+      return html`<p class="message">This tab shows text files. Open it in the Workspace tab.</p>`;
     const { data, error } = this.read;
     if (data?.content !== undefined)
       return html`<code-viewer
@@ -136,18 +104,7 @@ export class WorkspaceFilePane extends LitElement {
   override render() {
     const { file } = this;
     if (!file) return nothing;
-    return html`<header>
-        <span class="path" title=${file.path}>${file.path}</span>
-        <span>read-only</span>
-        <button
-          type="button"
-          aria-label="Close ${file.path}"
-          @click=${() => this.dispatchEvent(new CustomEvent('pane-close'))}
-        >
-          ×
-        </button>
-      </header>
-      <div class="body" tabindex="-1">${this.renderBody(file)}</div>`;
+    return html`<div class="body" tabindex="-1">${this.renderBody(file)}</div>`;
   }
 }
 

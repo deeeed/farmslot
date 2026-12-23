@@ -13,6 +13,8 @@ import {
 
 import { FakeControllerHost } from '../../testing/fake-controller-host.js';
 
+import type { OpenFile } from './slot-view-model.js';
+
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
 
 const requests: Array<{ method: string; params: Record<string, unknown> }> = [];
@@ -73,6 +75,7 @@ mock.module('../../state.js', {
   },
 });
 
+const { withSlotWorkbench } = await import('../../testing/slot-workbench.js');
 const {
   createSlotViewFile,
   handleSlotViewChangeSelect,
@@ -87,8 +90,8 @@ const { editSlotViewFile, saveSlotViewDraft, slotViewEditable } =
   await import('./slot-view-edit-effects.js');
 type View = Parameters<typeof loadSlotViewDiffContent>[0];
 
-function makeView(): View {
-  return {
+function makeView(files: readonly OpenFile[] = []): View {
+  const view = {
     slotId: 'slot-a',
     _isLive: true,
     _recoveryEpoch: 1,
@@ -96,11 +99,10 @@ function makeView(): View {
     _liveDiffContents: new Map(),
     _liveFileContents: new Map(),
     _liveFileHashes: new Map(),
-    _openFiles: [],
-    _activeFile: '',
     // Offline with nothing stored, the per-file read never answers.
     _workspaceReads: { version: 0, read: () => new Promise(() => {}), owns: () => false },
   } as unknown as View;
+  return withSlotWorkbench(view, files);
 }
 
 // Without the fallback the read never answers, so the test fails by its timeout, not a hang.
@@ -163,13 +165,11 @@ test("a file deleted from slot A after the view moved to slot B leaves B's tabs 
   for (const outcome of ['deleted', 'refused'] as const) {
     requests.length = 0;
     let reloads = 0;
-    const view = Object.assign(makeView(), {
+    const view = Object.assign(makeView([{ path: 'src/a.ts', type: 'file', pinned: true }]), {
       _slot: slotFor('slot-a', 'run-1'),
       _isRecoveryBlocked: false,
       _conditionalWritesRefused: new Set(),
       _nodesQuery: { state: { data: { nodes: [] } } },
-      _openFiles: [{ path: 'src/a.ts', type: 'file', pinned: true }],
-      _activeFile: 'src/a.ts',
       _editNotice: '',
       _reloadTree: () => reloads++,
     });
@@ -239,10 +239,13 @@ function editableView() {
     _slotDrafts: [],
     _draftRefresh: 0,
     _autosaveArmed: new Map(),
+    _autosaveTimers: new Map(),
+    _autosaveWaiting: new Set(),
     _userSaves: new Map(),
     _saveFeedback: '',
     _editNotice: '',
-    _saveRefused: '',
+    _saveRefused: new Set(),
+    _saveConflicts: new Map(),
     _fileChangedNotice: '',
     _newFilePrompt: true,
     _newFilePath: 'src/new.ts',
@@ -288,14 +291,31 @@ test('selecting a file whose text is cached opens its own read when none is open
   assert.equal(view._activeFile, 'src/cached.ts');
 });
 
+test('a slow file never opens a workbench the operator closed meanwhile', async (t) => {
+  gateway.connectionState = 'connected';
+  const { view } = editableView();
+  let answer!: () => void;
+  const slow = new Promise<void>((resolve) => (answer = resolve));
+  const { read } = view._workspaceReads;
+  t.mock.method(view._workspaceReads, 'read', async (...args: unknown[]) => {
+    await slow;
+    return Reflect.apply(read, view._workspaceReads, args);
+  });
+  const selected = handleSlotViewFileSelect(view, 'src/slow.ts');
+  assert.equal(view._activeFile, 'src/slow.ts', 'it opens at once');
+  view._workbench.setPosition('closed');
+  answer();
+  await selected;
+  assert.equal(view._workbench.isOpen, false);
+});
+
 test('a URL-opened branch diff does not paint a retired read cancellation', async (t) => {
-  const { openSlotViewFileFromUrl } = await import('./slot-view-url-effects.js');
+  const { loadShownSlotViewTabs } = await import('./slot-view-tab-content.js');
+  const { slotFileTab } = await import('./slot-view-tabs.js');
   const { WorkspaceReadCancelledError } = await import('../workspace/workspace-reads.js');
   const { branchDiffKey } = await import('./slot-view-model.js');
   const view = makeView();
   view._linkedRun = null;
-  const open = t.mock.fn();
-  view._openBranchDiffFile = open;
   let rejectRead!: (error: Error) => void;
   t.mock.method(
     view._workspaceReads,
@@ -305,31 +325,27 @@ test('a URL-opened branch diff does not paint a retired read cancellation', asyn
         rejectRead = reject;
       }),
   );
-  const pending = openSlotViewFileFromUrl(
-    view,
-    branchDiffKey('a'.repeat(40), 'b'.repeat(40), 'src/proof.ts'),
-  );
+  view._workbench.open(slotFileTab(branchDiffKey('a'.repeat(40), 'b'.repeat(40), 'src/proof.ts')));
+  const pending = loadShownSlotViewTabs(view);
   // Recovery clears rendered state before the retired read rejects.
   view._liveDiffContents.clear();
   rejectRead(new WorkspaceReadCancelledError());
   await pending;
   assert.equal(view._liveDiffContents.size, 0);
-  assert.equal(open.mock.callCount(), 0);
+  assert.equal(view._openFiles[0]?.type, 'diff');
 });
 
 test('a URL-opened branch diff retains a real read failure', async (t) => {
-  const { openSlotViewFileFromUrl } = await import('./slot-view-url-effects.js');
+  const { loadShownSlotViewTabs } = await import('./slot-view-tab-content.js');
+  const { slotFileTab } = await import('./slot-view-tabs.js');
   const { branchDiffKey } = await import('./slot-view-model.js');
   const view = makeView();
   view._linkedRun = null;
-  view._openBranchDiffFile = t.mock.fn();
   t.mock.method(view._workspaceReads, 'read', () =>
     Promise.reject(new Error('EACCES: permission denied')),
   );
-  await openSlotViewFileFromUrl(
-    view,
-    branchDiffKey('a'.repeat(40), 'b'.repeat(40), 'src/proof.ts'),
-  );
+  view._workbench.open(slotFileTab(branchDiffKey('a'.repeat(40), 'b'.repeat(40), 'src/proof.ts')));
+  await loadShownSlotViewTabs(view);
   assert.match([...view._liveDiffContents.values()].join(''), /EACCES/);
 });
 
@@ -399,7 +415,7 @@ test(
       _liveGitData: null as { branch: string } | null,
       _pinnedFolder: '',
       _loadFileIndex: () => {},
-      _restoreFileFromUrl: async () => {},
+      _restoreTabs: async () => {},
       _restoreHistoryFromUrl: () => {
         historyRestored++;
       },
@@ -518,7 +534,7 @@ test(
       _liveGitData: null,
       _pinnedFolder: '',
       _loadFileIndex: () => {},
-      _restoreFileFromUrl: async () => {},
+      _restoreTabs: async () => {},
       _restoreHistoryFromUrl: () => {},
       _autoPinTaskFolder: () => {},
       _detectPR: async () => {},
@@ -662,11 +678,9 @@ test(
       _liveFileContents: new Map(),
       _liveFileHashes: new Map(),
       _liveDiffContents: new Map(),
-      _openFiles: [],
-      _activeFile: '',
       _pinnedFolder: '',
       _loadFileIndex: () => {},
-      _restoreFileFromUrl: async () => {},
+      _restoreTabs: async () => {},
       _restoreHistoryFromUrl: () => {},
       _autoPinTaskFolder: () => {},
       _detectPR: async () => {},
@@ -716,8 +730,9 @@ test(
   },
 );
 
-test('URL file restoration preserves ?file= selection on expected read absence and hydrates later', async (t) => {
-  const { openSlotViewFileFromUrl } = await import('./slot-view-url-effects.js');
+test('reading the shown tabs preserves ?file= selection on expected read absence and hydrates later', async (t) => {
+  const { loadShownSlotViewTabs } = await import('./slot-view-tab-content.js');
+  const { slotFileTab } = await import('./slot-view-tabs.js');
   const { WorkspaceReadUnavailableError } = await import('../workspace/workspace-reads.js');
   const { branchDiffKey } = await import('./slot-view-model.js');
   gateway.connectionState = 'connected';
@@ -727,11 +742,6 @@ test('URL file restoration preserves ?file= selection on expected read absence a
   const branchView = makeView();
   branchView._linkedRun = null;
   let applyBranchDiff!: (value: { diff: string }) => void;
-  const openedBranchKeys: string[] = [];
-  branchView._openBranchDiffFile = (_path: string, key: string) => {
-    openedBranchKeys.push(key);
-    branchView._activeFile = key;
-  };
   t.mock.method(
     branchView._workspaceReads,
     'read',
@@ -743,8 +753,8 @@ test('URL file restoration preserves ?file= selection on expected read absence a
     },
   );
   const key = branchDiffKey('a'.repeat(40), 'b'.repeat(40), 'src/proof.ts');
-  await openSlotViewFileFromUrl(branchView, key);
-  assert.deepEqual(openedBranchKeys, [key]);
+  branchView._workbench.open(slotFileTab(key));
+  await loadShownSlotViewTabs(branchView);
   assert.equal(branchView._activeFile, key);
   assert.equal(branchView._liveDiffContents.size, 0, 'No error text painted into diff contents');
   applyBranchDiff({ diff: '+hydrated diff' });
@@ -772,13 +782,8 @@ test('URL file restoration preserves ?file= selection on expected read absence a
       },
     }),
   });
-  Object.assign(fileView, {
-    _handleFileSelect: (path: string) => handleSlotViewFileSelect(fileView, path),
-    _openFile: (path: string, type: 'file' | 'diff', pin?: boolean) =>
-      openSlotViewFile(fileView, path, type, pin),
-    _pinFile: () => {},
-  });
-  await openSlotViewFileFromUrl(fileView, 'src/deep.ts');
+  fileView._workbench.open(slotFileTab('src/deep.ts'));
+  await loadShownSlotViewTabs(fileView);
   assert.equal(fileView._activeFile, 'src/deep.ts');
   assert.deepEqual(fileView._openFiles, [{ path: 'src/deep.ts', type: 'file', pinned: true }]);
   assert.equal(fileView._liveFileContents.size, 0);
@@ -790,19 +795,9 @@ test('URL file restoration preserves ?file= selection on expected read absence a
   emptyBranchView._linkedRun = null;
   let applyEmptyBranchDiff!: (value: { diff: string }) => void;
   const emptyKey = branchDiffKey('c'.repeat(40), 'd'.repeat(40), 'src/added.ts');
-  Object.assign(emptyBranchView, {
-    _openBranchDiffFile: (_path: string, cacheKey: string) => {
-      emptyBranchView._openFiles = [
-        { path: cacheKey, type: 'diff', pinned: false, diffBase: 'c'.repeat(40) },
-      ];
-      emptyBranchView._activeFile = cacheKey;
-    },
-    _openFile: (path: string, type: 'file' | 'diff', pin?: boolean) =>
-      openSlotViewFile(emptyBranchView, path, type, pin),
-    _pinFile: () => {},
-  });
   Object.assign(emptyBranchView._workspaceReads, {
     owns: () => true,
+    stateOf: () => undefined,
     read: async (
       method: string,
       _params: unknown,
@@ -817,7 +812,8 @@ test('URL file restoration preserves ?file= selection on expected read absence a
       return value;
     },
   });
-  await openSlotViewFileFromUrl(emptyBranchView, emptyKey);
+  emptyBranchView._workbench.open(slotFileTab(emptyKey));
+  await loadShownSlotViewTabs(emptyBranchView);
   assert.equal(emptyBranchView._openFiles[0]?.type, 'diff');
   applyEmptyBranchDiff({ diff: '' });
   await new Promise<void>((resolve) => setImmediate(resolve));

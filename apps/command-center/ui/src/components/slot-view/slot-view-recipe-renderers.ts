@@ -27,7 +27,6 @@ import {
   isSlotViewPinnedLinkedRun,
   shouldHideTerminalSlotRecipePanel,
   slotViewNoRecipeReplayMessage,
-  slotViewPendingReviewDecision,
 } from './slot-view-model.js';
 import { setSlotViewPanelOpen } from './slot-view-panel-state.js';
 import { renderGeneratedVisualArtifacts } from './slot-view-recipe-artifact-renderers.js';
@@ -605,14 +604,10 @@ function renderRecipeHostBody(
 }
 
 export function renderSlotRecipePanel(view: SlotViewRecipePresenter) {
-  const readyDecision = view._readyGateDecision();
   const selectedRecipeRun = view._selectedRecipeRun();
   const recipeHost = createSlotViewRecipeHostEntry(view._linkedRun, view.slotId, selectedRecipeRun);
   const effectiveRecipeJson = view._effectiveRecipeJson(recipeHost);
-  const reviewDecision = slotViewPendingReviewDecision(view._linkedRun);
-  const showRecipeLoading = Boolean(
-    view._linkedRun && view._recipeRunsLoading && !recipeHost && !reviewDecision && !readyDecision,
-  );
+  const showRecipeLoading = Boolean(view._linkedRun && view._recipeRunsLoading && !recipeHost);
   const requestedRunId = requestedRunFromHash();
   if (!view._linkedRun) {
     if (!requestedRunId) return nothing;
@@ -650,7 +645,7 @@ export function renderSlotRecipePanel(view: SlotViewRecipePresenter) {
     });
   }
   // Hide the drawer entirely for runs whose worker won't ever produce a
-  // recipe (terminal states with neither a recipe host nor a review).
+  // recipe (terminal states without a recipe host).
   // Without this gate, a long-completed `done` or `cancelled` run shows a
   // misleading "No recipe artifact for this run yet" placeholder forever.
   const runStatus = view._linkedRun.status;
@@ -660,8 +655,6 @@ export function renderSlotRecipePanel(view: SlotViewRecipePresenter) {
     isTerminal &&
     shouldHideTerminalSlotRecipePanel({
       recipeHost,
-      reviewDecision,
-      readyDecision,
       showRecipeLoading,
       recipeRunsCount: view._recipeRuns.length,
       recipeRunsError: view._recipeRunsError,
@@ -670,46 +663,6 @@ export function renderSlotRecipePanel(view: SlotViewRecipePresenter) {
   )
     return nothing;
 
-  const hasPrimaryWorkspace = Boolean(readyDecision || reviewDecision);
-  const canSwitchToRecipe = Boolean(hasPrimaryWorkspace && recipeHost);
-  const drawerMode = canSwitchToRecipe ? view._reviewDrawerMode : 'primary';
-  const primaryLabel = readyDecision ? 'READY' : reviewDecision ? 'REVIEW' : 'RECIPE';
-  const drawerLabel = drawerMode === 'recipe' ? 'RECIPE' : primaryLabel;
-  const collapsedTitle = readyDecision
-    ? 'Open ready workspace'
-    : reviewDecision
-      ? 'Open review'
-      : 'Open recipe';
-  const headerContent = canSwitchToRecipe
-    ? html`
-        <div style="display:flex; gap:4px; margin-left:${spacing.sm};">
-          <button
-            class="sv-task-panel-close"
-            style="${drawerMode === 'primary'
-              ? `color:${colors.accent}; border-color:${colors.accent}66;`
-              : ''}"
-            title=${readyDecision ? 'Show ready workspace' : 'Show review workspace'}
-            @click=${() => {
-              view._reviewDrawerMode = 'primary';
-            }}
-          >
-            ${primaryLabel}
-          </button>
-          <button
-            class="sv-task-panel-close"
-            style="${drawerMode === 'recipe'
-              ? `color:${colors.accent}; border-color:${colors.accent}66;`
-              : ''}"
-            title="Show recipe runs, evidence, and live runner"
-            @click=${() => {
-              view._reviewDrawerMode = 'recipe';
-            }}
-          >
-            RECIPE
-          </button>
-        </div>
-      `
-    : undefined;
   const bodyContent = showRecipeLoading
     ? html`
         <div style="padding:12px; display:flex; flex-direction:column; gap:${spacing.sm};">
@@ -734,79 +687,34 @@ export function renderSlotRecipePanel(view: SlotViewRecipePresenter) {
           </div>
         </div>
       `
-    : drawerMode === 'recipe' && recipeHost
+    : recipeHost
       ? renderRecipeHostBody(view, recipeHost, selectedRecipeRun, effectiveRecipeJson)
-      : readyDecision
-        ? html`
-            <ready-workspace
-              .runId=${view._linkedRun.id}
-              .decision=${readyDecision}
-              .run=${view._linkedRun}
-              .recipeRuns=${view._recipeRuns}
-              selectedRecipeRunId=${view._selectedRecipeRunId}
-              slotId=${view._isLive ? view.slotId : ''}
-              branch=${view._linkedRun.branch ?? ''}
-              runner=${view._linkedRun.metrics.runner ?? ''}
-              .hideRecipeTab=${canSwitchToRecipe}
-              @recipe-complete=${(event: CustomEvent<RecipeCompleteDetail>) => {
-                view._handleRecipeExecutionComplete(event.detail);
-              }}
-              @recipe-artifacts-request=${(event: CustomEvent<RecipeCompleteDetail>) => {
-                view._handleRecipeExecutionComplete(event.detail);
-              }}
-            ></ready-workspace>
-          `
-        : reviewDecision
-          ? html`
-              <review-workspace
-                .run=${view._linkedRun}
-                .runId=${view._linkedRun.id}
-                .decision=${reviewDecision}
-                slotId=${view._isLive ? view.slotId : ''}
-                branch=${view._linkedRun.branch ?? ''}
-                slotBranch=${view._liveGitData?.branch ?? ''}
-                @recipe-complete=${(event: CustomEvent<RecipeCompleteDetail>) => {
-                  view._handleRecipeExecutionComplete(event.detail);
-                }}
-                @recipe-artifacts-request=${(event: CustomEvent<RecipeCompleteDetail>) => {
-                  view._handleRecipeExecutionComplete(event.detail);
-                }}
-              ></review-workspace>
-            `
-          : recipeHost
-            ? renderRecipeHostBody(view, recipeHost, selectedRecipeRun, effectiveRecipeJson)
-            : html`
-                <div
-                  style="padding:16px; display:flex; flex-direction:column; gap:${spacing.sm}; color:${colors.textMuted}; font-size:${fonts.sizeSm};"
-                >
-                  <div
-                    style="font-size:${fonts.sizeXs}; text-transform:uppercase; letter-spacing:0.08em;"
-                  >
-                    Recipe
-                  </div>
-                  <div>
-                    ${pinnedLinkedRun && !view._recipeRunsLoading
-                      ? slotViewNoRecipeReplayMessage(view._linkedRun)
-                      : html`No recipe artifact for this run yet. Evidence appears here once the
-                          worker emits <code>artifacts/recipe.json</code>.`}
-                  </div>
-                </div>
-              `;
+      : html`
+          <div
+            style="padding:16px; display:flex; flex-direction:column; gap:${spacing.sm}; color:${colors.textMuted}; font-size:${fonts.sizeSm};"
+          >
+            <div
+              style="font-size:${fonts.sizeXs}; text-transform:uppercase; letter-spacing:0.08em;"
+            >
+              Recipe
+            </div>
+            <div>
+              ${pinnedLinkedRun && !view._recipeRunsLoading
+                ? slotViewNoRecipeReplayMessage(view._linkedRun)
+                : html`No recipe artifact for this run yet. Evidence appears here once the worker
+                    emits <code>artifacts/recipe.json</code>.`}
+            </div>
+          </div>
+        `;
 
   return renderSlotRecipeDrawer({
     reviewPanelOpen: view._reviewPanelOpen,
     reviewFullWidth: view._reviewFullWidth,
     reviewPanelWidth: view._reviewPanelWidth,
     resizing: view._resizing,
-    drawerLabel,
-    collapsedTitle,
-    pendingGates: [readyDecision, reviewDecision].filter(
-      (decision) => decision && !decision.resolvedAt,
-    ).length,
-    headerContent,
-    recipeExecutionOverlay: view._renderRecipeExecutionOverlay(
-      drawerMode === 'recipe' ? recipeHost : readyDecision || reviewDecision ? null : recipeHost,
-    ),
+    drawerLabel: 'RECIPE',
+    collapsedTitle: 'Open recipe',
+    recipeExecutionOverlay: view._renderRecipeExecutionOverlay(recipeHost),
     bodyContent: html`${view._recipeRunsError
       ? html`<div role="alert" data-slot-recipe-read-error>
           ${view._recipeRunsError}

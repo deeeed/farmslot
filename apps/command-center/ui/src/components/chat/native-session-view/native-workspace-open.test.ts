@@ -1,13 +1,18 @@
 import assert from 'node:assert/strict';
 import { beforeEach, mock, test } from 'node:test';
 
+import { FakeControllerHost } from '../../../testing/fake-controller-host.js';
+
 import type { WorkspaceOpenHost } from './native-workspace-open.js';
 
 const ME = 'operator';
 
 const stored = new Map<string, string>();
-// The gateway client connects from a browser as it loads; the owner is passed in instead.
-mock.module('../../../gateway-client.js', { namedExports: { gateway: {} } });
+/** Who is known to be looking, as the gateway connection reports it. */
+let operator: string | undefined = ME;
+mock.module('../../../utils/panel-state-scope.js', {
+  namedExports: { panelStateScope: () => operator },
+});
 const location = { hash: '' };
 Object.defineProperty(globalThis, 'location', { configurable: true, value: location });
 Object.defineProperty(globalThis, 'history', {
@@ -29,62 +34,70 @@ Object.defineProperty(globalThis, 'localStorage', {
   },
 });
 const {
+  createSessionWorkbench,
   endWorkspaceDropVisit,
-  restoreWorkspaceOpen,
+  isWorkspaceShown,
+  openDropAlone,
+  openInSessionWorkspace,
   setWorkspaceOpen,
   syncWorkspaceWithUrl,
-  visitWorkspaceForDrop,
+  visitWorkspace,
 } = await import('./native-workspace-open.js');
 
-function visit(
-  sessionId: string,
-  query = '',
-  overrides: Partial<WorkspaceOpenHost> = {},
-): WorkspaceOpenHost {
+class SessionHost extends FakeControllerHost implements WorkspaceOpenHost {
+  compact = false;
+  worker?: WorkspaceOpenHost['worker'];
+  fixedTarget = false;
+  navigationRoute: WorkspaceOpenHost['navigationRoute'] = 'native';
+  selectedNodeId = 'local';
+  workspaceAllowed = true;
+  readonly workbench = createSessionWorkbench(this, { render: () => undefined });
+  constructor(public selectedId: string) {
+    super();
+  }
+}
+
+/** One render of the view, which notices whose session it shows. */
+const update = (host: SessionHost) => host.workbench.hostUpdate();
+
+/** A view as a page load or a chosen session builds it. */
+function visit(sessionId: string, query = '', overrides: Partial<SessionHost> = {}): SessionHost {
   location.hash = `#native?sessionId=${sessionId}${query}`;
-  const host: WorkspaceOpenHost = {
-    workspace: false,
-    compact: false,
-    fixedTarget: false,
-    navigationRoute: 'native',
-    selectedId: sessionId,
-    selectedNodeId: 'local',
-    ...overrides,
-  };
-  restoreWorkspaceOpen(host, ME);
+  const host = Object.assign(new SessionHost(sessionId), overrides);
+  update(host);
   return host;
 }
+const params = () => new URLSearchParams(location.hash.split('?')[1]);
 
 beforeEach(() => {
   stored.clear();
+  operator = ME;
 });
 
 test('Workspace returns to what the operator chose in each session', () => {
-  setWorkspaceOpen(visit('s1'), true, ME);
-  assert.equal(visit('s1').workspace, true);
-  assert.equal(visit('s2').workspace, false);
-  setWorkspaceOpen(visit('s1'), false, ME);
-  assert.equal(visit('s1').workspace, false);
+  setWorkspaceOpen(visit('s1'), true);
+  assert.equal(isWorkspaceShown(visit('s1')), true);
+  assert.equal(isWorkspaceShown(visit('s2')), false);
+  setWorkspaceOpen(visit('s1'), false);
+  assert.equal(isWorkspaceShown(visit('s1')), false);
   // Switching sessions in the same view.
-  setWorkspaceOpen(visit('s1'), true, ME);
+  setWorkspaceOpen(visit('s1'), true);
   const host = visit('s2');
   host.selectedId = 's1';
-  restoreWorkspaceOpen(host, ME);
-  assert.equal(host.workspace, true);
+  update(host);
+  assert.equal(isWorkspaceShown(host), true);
 });
 
 test('an address opens its file for the visit; closing takes the file out of the address', () => {
-  const host = visit('s1', '&nativeFile=a.ts&nativeFileLine=7&changesView=flat');
-  assert.equal(host.workspace, true);
-  assert.equal(visit('s1').workspace, false, 'opening a link saves nothing');
-
   const query = '&nativeFile=a.ts&nativeFileLine=7&changesView=flat';
+  assert.equal(isWorkspaceShown(visit('s1', query)), true);
+  assert.equal(isWorkspaceShown(visit('s1')), false, 'opening a link saves nothing');
+
   const closing = visit('s1', query);
-  setWorkspaceOpen(closing, false, ME);
+  setWorkspaceOpen(closing, false);
   assert.equal(location.hash, '#native?sessionId=s1&changesView=flat');
-  setWorkspaceOpen(closing, true, ME);
-  const params = new URLSearchParams(location.hash.split('?')[1]);
-  assert.deepEqual([params.get('nativeFile'), params.get('nativeFileLine')], ['a.ts', '7']);
+  setWorkspaceOpen(closing, true);
+  assert.deepEqual([params().get('nativeFile'), params().get('nativeFileLine')], ['a.ts', '7']);
 });
 
 test('a closed file is offered again to its owner only', () => {
@@ -92,27 +105,29 @@ test('a closed file is offered again to its owner only', () => {
     [ME, ME, 'a.ts'],
     [ME, 'someone-else', null],
     [undefined, ME, 'a.ts'],
-    [undefined, 'someone-else', null],
   ] as const) {
+    operator = closedBy;
     const host = visit('s1', '&nativeFile=a.ts');
-    restoreWorkspaceOpen(host, closedBy);
-    setWorkspaceOpen(host, false, closedBy);
-    restoreWorkspaceOpen(host, ME);
-    restoreWorkspaceOpen(host, reopenedBy);
-    setWorkspaceOpen(host, true, reopenedBy);
-    const params = new URLSearchParams(location.hash.split('?')[1]);
-    assert.equal(params.get('nativeFile'), file, `${closedBy} then ${reopenedBy}`);
+    setWorkspaceOpen(host, false);
+    operator = ME;
+    update(host);
+    operator = reopenedBy;
+    update(host);
+    setWorkspaceOpen(host, true);
+    assert.equal(params().get('nativeFile'), file, `${closedBy} then ${reopenedBy}`);
 
     // The same while a reconnect leaves the owner unknown for a moment.
     location.hash = '#native?sessionId=s1&nativeFile=b.ts';
-    setWorkspaceOpen(host, false, ME);
-    setWorkspaceOpen(host, true, undefined);
-    assert.equal(location.hash.includes('b.ts'), reopenedBy === ME, `then ${reopenedBy} offline`);
+    setWorkspaceOpen(host, false);
+    operator = undefined;
+    update(host);
+    setWorkspaceOpen(host, true);
+    assert.equal(params().get('nativeFile'), 'b.ts', `${reopenedBy} offline`);
   }
 });
 
 test('embedded views neither read nor save the choice', () => {
-  setWorkspaceOpen(visit('s1'), true, ME);
+  setWorkspaceOpen(visit('s1'), true);
   const before = [...stored];
   for (const overrides of [
     { compact: true },
@@ -120,27 +135,31 @@ test('embedded views neither read nor save the choice', () => {
     { navigationRoute: 'copilot' as const },
   ]) {
     const host = visit('s1', '', overrides);
-    assert.equal(host.workspace, false);
-    setWorkspaceOpen(host, true, ME);
-    setWorkspaceOpen(host, false, ME);
+    assert.equal(isWorkspaceShown(host), false);
+    setWorkspaceOpen(host, true);
+    assert.equal(isWorkspaceShown(host), true);
+    setWorkspaceOpen(host, false);
   }
   assert.deepEqual([...stored], before);
 });
 
 test('a reconnect without a known owner keeps Workspace as it is', () => {
   const host = visit('s1');
-  setWorkspaceOpen(host, true, ME);
+  setWorkspaceOpen(host, true);
   stored.clear();
-  restoreWorkspaceOpen(host, undefined);
-  restoreWorkspaceOpen(host, ME);
-  assert.equal(host.workspace, true);
-  restoreWorkspaceOpen(host, 'someone-else');
-  assert.equal(host.workspace, false);
+  operator = undefined;
+  update(host);
+  operator = ME;
+  update(host);
+  assert.equal(isWorkspaceShown(host), true);
+  operator = 'someone-else';
+  update(host);
+  assert.equal(isWorkspaceShown(host), false);
 });
 
 test('a link within the session opens Workspace, and Back returns to the saved state', () => {
   for (const saved of [false, true]) {
-    setWorkspaceOpen(visit('s1'), saved, ME);
+    setWorkspaceOpen(visit('s1'), saved);
     const host = visit('s1');
     for (const [query, expected] of [
       ['&nativeFile=a.ts', true],
@@ -149,42 +168,110 @@ test('a link within the session opens Workspace, and Back returns to the saved s
       ['', saved],
     ] as const) {
       location.hash = `#native?sessionId=s1${query}`;
-      syncWorkspaceWithUrl(host, ME);
-      assert.equal(host.workspace, expected, `${saved} ${query}`);
+      syncWorkspaceWithUrl(host);
+      assert.equal(isWorkspaceShown(host), expected, `${saved} ${query}`);
     }
     // Another session's address waits until that session is selected.
     location.hash = '#native?sessionId=s2&nativeFile=a.ts';
-    syncWorkspaceWithUrl(host, ME);
-    assert.equal(host.workspace, saved);
+    syncWorkspaceWithUrl(host);
+    assert.equal(isWorkspaceShown(host), saved);
   }
 });
 
 test('leaving a Drop saves nothing and keeps the file the address moved to', () => {
-  setWorkspaceOpen(visit('s1'), true, ME);
+  setWorkspaceOpen(visit('s1'), true);
   const kept = visit('s1', '&nativeDrop=board');
   location.hash = '#native?sessionId=s1&nativeFile=a.ts';
-  endWorkspaceDropVisit(kept, ME);
+  endWorkspaceDropVisit(kept);
   assert.equal(location.hash, '#native?sessionId=s1&nativeFile=a.ts');
-  assert.deepEqual([kept.workspace, visit('s1').workspace], [true, true]);
+  assert.equal(isWorkspaceShown(kept), true);
 
   // Nothing left in the address: Workspace stays because it was saved open.
   location.hash = '#native?sessionId=s1';
-  endWorkspaceDropVisit(kept, ME);
-  assert.equal(kept.workspace, true);
+  endWorkspaceDropVisit(kept);
+  assert.equal(isWorkspaceShown(kept), true);
 
   // From the Drop to a file and then to neither: the visit lasts as long as the address names one.
   const moving = visit('s2', '&nativeDrop=board');
   location.hash = '#native?sessionId=s2&nativeFile=a.ts';
-  endWorkspaceDropVisit(moving, ME);
-  assert.equal(moving.workspace, true);
+  endWorkspaceDropVisit(moving);
+  assert.equal(isWorkspaceShown(moving), true);
   location.hash = '#native?sessionId=s2';
-  syncWorkspaceWithUrl(moving, ME);
-  assert.equal(moving.workspace, false);
+  syncWorkspaceWithUrl(moving);
+  assert.equal(isWorkspaceShown(moving), false);
 
   // Workspace that came up only for the Drop goes with it.
   const host = visit('s2');
-  host.workspace = true;
-  visitWorkspaceForDrop(host);
-  endWorkspaceDropVisit(host, ME);
-  assert.deepEqual([host.workspace, visit('s2').workspace], [false, false]);
+  visitWorkspace(host, true);
+  assert.equal(isWorkspaceShown(host), true);
+  endWorkspaceDropVisit(host);
+  assert.deepEqual([isWorkspaceShown(host), isWorkspaceShown(visit('s2'))], [false, false]);
+});
+
+test('the address holds the position only while a reload would show another one', () => {
+  const host = visit('s1');
+  setWorkspaceOpen(host, true);
+  assert.equal(params().get('workbench'), null);
+  host.workbench.setPosition('top');
+  assert.equal(params().get('workbench'), 'top');
+  host.workbench.setPosition('closed');
+  assert.equal(params().get('workbench'), null);
+  // A link that closes it covers what the operator left open.
+  host.workbench.setPosition('side');
+  const linked = visit('s1', '&workbench=closed');
+  assert.equal(linked.workbench.position, 'closed');
+  assert.equal(params().get('workbench'), 'closed');
+  assert.equal(visit('s1').workbench.position, 'side');
+});
+
+test('an item a closed Workspace remembers opens there, not in a second tab', () => {
+  const kinds = (host: SessionHost) =>
+    host.workbench.tabs.map(({ kind, ref }) => (ref ? `${kind}:${ref}` : kind));
+  const files = Object.assign(visit('s1', '&nativeFile=a.ts'), {
+    fileLines: new Map<string, number>(),
+    renderRoot: { querySelector: () => null },
+  });
+  setWorkspaceOpen(files, false);
+  openInSessionWorkspace(files, 'a.ts', 3, true);
+  assert.equal(isWorkspaceShown(files), true);
+  assert.deepEqual(kinds(files), ['workspace']);
+  openInSessionWorkspace(files, 'b.ts', 1, true);
+  assert.deepEqual(kinds(files), ['workspace', 'file:b.ts'], 'another file has a tab of its own');
+
+  const drops = visit('s2', '&nativeDrop=board');
+  setWorkspaceOpen(drops, false);
+  assert.equal(openDropAlone(drops, 'board', true), false, 'Workspace shows it');
+  assert.equal(openDropAlone(drops, 'notes', true), true);
+});
+
+test('an item with a tab of its own is not restored in Workspace too', () => {
+  const beside = (query: string, close: (host: SessionHost) => void) => {
+    const host = Object.assign(visit('s1', query), {
+      fileLines: new Map<string, number>(),
+      renderRoot: { querySelector: () => null },
+    });
+    close(host);
+    return host;
+  };
+  const closeTab = (host: SessionHost) => host.workbench.close({ kind: 'workspace', ref: '' });
+  const closeOffline = (host: SessionHost) => {
+    setWorkspaceOpen(host, false);
+    operator = undefined;
+    update(host);
+  };
+  for (const close of [closeTab, closeOffline]) {
+    const files = beside('&nativeFile=a.ts', close);
+    openInSessionWorkspace(files, 'a.ts', 3, true);
+    setWorkspaceOpen(files, true);
+    const alone = files.workbench.has({ kind: 'file', ref: 'a.ts' });
+    assert.equal([alone, params().get('nativeFile') === 'a.ts'].filter(Boolean).length, 1);
+
+    operator = ME;
+    const drops = beside('&nativeDrop=board', close);
+    if (!openDropAlone(drops, 'board', true)) setWorkspaceOpen(drops, true);
+    setWorkspaceOpen(drops, true);
+    const own = drops.workbench.has({ kind: 'drop', ref: 'board' });
+    assert.equal([own, params().get('nativeDrop') === 'board'].filter(Boolean).length, 1);
+    operator = ME;
+  }
 });

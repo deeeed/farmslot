@@ -454,10 +454,15 @@ export class BranchChangedFiles extends LitElement {
     this._collapsed = next;
   }
 
-  private _selectFile(path: string, status: BranchDiffStatus, oldPath?: string) {
+  private _selectFile(
+    path: string,
+    status: BranchDiffStatus,
+    oldPath: string | undefined,
+    otherPane: boolean,
+  ) {
     this.dispatchEvent(
       new CustomEvent('file-select', {
-        detail: { path, status, oldPath },
+        detail: { path, status, oldPath, otherPane },
         bubbles: true,
         composed: true,
       }),
@@ -531,7 +536,8 @@ export class BranchChangedFiles extends LitElement {
       <div
         class="file-row ${this.selectedPath === node.path ? 'selected' : ''}"
         style="padding-left:${indent}px"
-        @click=${() => this._selectFile(node.path, file.status, file.oldPath)}
+        @click=${(event: MouseEvent) =>
+          this._selectFile(node.path, file.status, file.oldPath, event.altKey)}
       >
         <span class="status-badge" style="background:${color}22; color:${color};"
           >${file.status}</span
@@ -575,7 +581,8 @@ export class BranchChangedFiles extends LitElement {
     return html`
       <div
         class="file-row ${this.selectedPath === file.path ? 'selected' : ''}"
-        @click=${() => this._selectFile(file.path, file.status, file.oldPath)}
+        @click=${(event: MouseEvent) =>
+          this._selectFile(file.path, file.status, file.oldPath, event.altKey)}
       >
         <span class="status-badge" style="background:${color}22; color:${color};"
           >${file.status}</span

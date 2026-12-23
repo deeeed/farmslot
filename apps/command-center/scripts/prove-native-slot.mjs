@@ -82,9 +82,9 @@ const inspect = () =>
   const {gateway}=await import('/src/gateway-client.ts');
   ${walk}
   const v=all.find(e=>e.localName==='native-session-view');
-  const t=all.find(e=>e.localName==='terminal-view');
+  const terminals=all.filter(e=>e.localName==='terminal-view'&&e.checkVisibility()),t=terminals.find(e=>e.bareSession)??terminals[0];
   const slot=document.querySelector('slot-view');
-  return {url:location.hash,timeOrigin:performance.timeOrigin,ready:document.readyState,hydrated:isFullyHydrated(getState().hydrated),gateway:gateway.connectionState,runId:slot?._linkedRun?.id,runCurrent:!!slot?._linkedRunCurrent,recovery:slot?._recoveryPhase,native:!!v,session:v?.session?.id,composer:!!v?.shadowRoot.querySelector('[data-testid=native-message]'),host:!!document.querySelector('[data-testid=slot-host-terminal]'),bare:!!t?.bareSession,connected:!!t?._connected,terminalMode:t?._mode,terminalPhase:t?._attachPhase,viewport:{width:innerWidth,height:innerHeight,dpr:devicePixelRatio}};
+  return {url:location.hash,timeOrigin:performance.timeOrigin,ready:document.readyState,hydrated:isFullyHydrated(getState().hydrated),gateway:gateway.connectionState,runId:slot?._linkedRun?.id,runCurrent:!!slot?._linkedRunCurrent,recovery:slot?._recoveryPhase,native:!!v,session:v?.session?.id,composer:!!v?.shadowRoot.querySelector('[data-testid=native-message]'),host:!!document.querySelector('[data-testid=slot-tool-host-terminal]'),bare:!!t?.bareSession,connected:!!t?._connected,terminalMode:t?._mode,terminalPhase:t?._attachPhase,viewport:{width:innerWidth,height:innerHeight,dpr:devicePixelRatio}};
 })()`);
 const reload = async () => {
   const previous = await page.evaluate('performance.timeOrigin');
@@ -466,15 +466,15 @@ try {
     'candidate conversation and host controls',
   );
   await shot('after-conversation');
-  await page.click('[data-testid=slot-host-terminal]');
-  await until(inspect, (v) => v.bare && !v.native, 'candidate independent host target');
+  await page.click('[data-testid=slot-tool-host-terminal]');
+  await until(inspect, (v) => v.bare && v.native, 'candidate independent host target');
   assert.equal(new URLSearchParams((await inspect()).url.split('?')[1]).get('session'), 'host');
   await reload();
   await until(
     inspect,
     (v) =>
       v.bare &&
-      !v.native &&
+      v.native &&
       v.connected &&
       v.hydrated &&
       v.runCurrent &&
@@ -485,10 +485,10 @@ try {
   );
   save('settled-host.json', await inspect());
   await shot('after-host-restored');
-  await page.click('slot-view .sv-bottom-tab:first-child');
+  await page.click('[data-testid=workbench-close]');
   await until(
     inspect,
-    (v) => v.native && v.composer && v.session === binding.sessionId,
+    (v) => !v.bare && v.native && v.composer && v.session === binding.sessionId,
     'return to same conversation',
   );
   const unchanged = await read();

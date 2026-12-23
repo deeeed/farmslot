@@ -290,8 +290,8 @@ const required = [
   '.sv-body',
   '[data-testid="slot-load-run"]',
   '[data-testid="slot-history"]',
-  '.sv-editor-row',
-  '.sv-task-panel-col',
+  '.sv-toolbar',
+  '[data-testid="workbench-layout"]',
   '.sv-run-panel',
   'terminal-view',
   '.sv-review-col',
@@ -310,7 +310,7 @@ for (const name of required) {
 // Authentication admits a new workspace after the saved, read-only preview.
 // Geometry covers both; stateful node identity is stable within the admitted workspace.
 for (const phase of ['live-arrivals', 'reload']) {
-  for (const name of ['.sv-editor-row', '.sv-sidebar', 'terminal-view']) {
+  for (const name of ['[data-testid="workbench-layout"]', 'terminal-view']) {
     const identities = new Set(
       snapshots
         .filter((sample) => sample.phase === phase && sample.connected)

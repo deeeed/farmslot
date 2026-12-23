@@ -1,4 +1,4 @@
-import { dropViewHash, extractDropKeyFromUrl } from '@farmslot/protocol';
+import { dropViewHash, extractDropKeyFromUrl, WORKBENCH_POSITION_VIEW } from '@farmslot/protocol';
 
 import { hashParams, navigateHash } from '../../utils/url-state.js';
 import {
@@ -18,6 +18,8 @@ export interface ChatOpenDropDetail {
   key: string;
   /** The drop on the Drops page (`#drops?drop=<key>`). */
   hash: string;
+  /** Alt+click: in the pane the operator is not in. */
+  otherPane?: boolean;
 }
 
 /**
@@ -49,7 +51,7 @@ export function samePageHash(href: string, pageUrl: string): string {
 
 /**
  * Opens a clicked drop link and reports whether it did. Modified clicks keep the browser's own
- * new-tab and new-window behavior.
+ * new-tab and new-window behavior, as Alt does where no view has another pane for it.
  */
 export function openChatDropLink(
   event: WorkspaceNavigationEventLike & Pick<Event, 'preventDefault'>,
@@ -57,9 +59,11 @@ export function openChatDropLink(
   href: string,
   gatewayUrl: string | null,
 ): boolean {
-  if (!isPrimaryUnmodifiedClick(event)) return false;
-  const detail = chatDropLink(href, gatewayUrl);
-  if (!detail) return false;
+  const otherPane = event.altKey;
+  if (!isPrimaryUnmodifiedClick({ ...clickOf(event), altKey: false })) return false;
+  const link = chatDropLink(href, gatewayUrl);
+  if (!link) return false;
+  const detail = otherPane ? { ...link, otherPane } : link;
   const previewed = !source.dispatchEvent(
     new CustomEvent<ChatOpenDropDetail>('chat-open-drop', {
       detail,
@@ -69,10 +73,15 @@ export function openChatDropLink(
     }),
   );
   // Unpreviewed, an in-page link still goes where it says, with its own search and filters.
-  if (!previewed && !extractDropKeyFromUrl(href, gatewayUrl)) return false;
+  if (!previewed && (otherPane || !extractDropKeyFromUrl(href, gatewayUrl))) return false;
   event.preventDefault();
   if (!previewed) navigateHash(detail.hash);
   return true;
+}
+
+/** A mouse event has its fields on its prototype, so a spread of it has none. */
+function clickOf({ type, button, metaKey, ctrlKey, shiftKey }: WorkspaceNavigationEventLike) {
+  return { type, button, metaKey, ctrlKey, shiftKey };
 }
 
 export interface ChatDropPreviewHost {
@@ -90,13 +99,24 @@ export interface ChatDropPreviewHost {
   error: string;
 }
 
+/** Whether the chat has somewhere to preview a drop. */
+export function canPreviewDrop(
+  host: Pick<
+    ChatDropPreviewHost,
+    'session' | 'compact' | 'workspaceAllowed' | 'hasFarmWorkspaceAccess'
+  >,
+): boolean {
+  return Boolean(
+    host.session && !host.compact && host.workspaceAllowed && host.hasFarmWorkspaceAccess,
+  );
+}
+
 /** Previews a linked drop beside the chat; a view with no room for it lets the link navigate. */
 export function handleOpenDrop(
   host: ChatDropPreviewHost,
   event: CustomEvent<ChatOpenDropDetail>,
 ): void {
-  if (!host.session || host.compact || !host.workspaceAllowed || !host.hasFarmWorkspaceAccess)
-    return;
+  if (!canPreviewDrop(host)) return;
   event.preventDefault();
   const opensDrawer = !host.workspace;
   host.error = '';
@@ -135,7 +155,12 @@ export function leaveWorkspaceItemOnSessionChange(
     (params.get('executionNodeId') || 'local') === nextNodeId
   )
     return;
-  for (const field of [workspaceFields.file, workspaceFields.line, workspaceFields.drop])
+  for (const field of [
+    workspaceFields.file,
+    workspaceFields.line,
+    workspaceFields.drop,
+    WORKBENCH_POSITION_VIEW,
+  ])
     params.delete(field.key);
 }
 

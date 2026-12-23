@@ -13,7 +13,7 @@ import { openInSessionWorkspace } from './native-workspace-open.js';
 
 const files = new WeakMap<NativeSessionViewState, WorkspaceFiles>();
 
-function target(host: NativeSessionViewState): WorkspaceFilesTarget | undefined {
+export function sessionFilesTarget(host: NativeSessionViewState): WorkspaceFilesTarget | undefined {
   const { session } = host;
   if (!session || !host.workspaceAllowed) return undefined;
   return {
@@ -25,7 +25,7 @@ function target(host: NativeSessionViewState): WorkspaceFilesTarget | undefined 
 }
 
 function changesQuery(host: NativeSessionViewState) {
-  const session = target(host);
+  const session = sessionFilesTarget(host);
   const owner = getResourceNativeOwnerId();
   if (session?.kind !== 'native' || !owner) return undefined;
   const { kind: _kind, ...params } = session;
@@ -36,12 +36,12 @@ function changesQuery(host: NativeSessionViewState) {
   );
 }
 
-/** Quick Open, mentions and the other pane of one session view. */
+/** Quick Open and mentions of one session view. */
 export function sessionFiles(host: NativeSessionViewState): WorkspaceFiles {
   const held = files.get(host);
   if (held) return held;
   const created = new WorkspaceFiles(host, {
-    target: () => target(host),
+    target: () => sessionFilesTarget(host),
     changed() {
       const query = changesQuery(host);
       const changes = query && getResourceCache()?.read(query).data;
@@ -52,7 +52,7 @@ export function sessionFiles(host: NativeSessionViewState): WorkspaceFiles {
       if (query) await getResourceCache()?.retry(query);
     },
     // Workspace shows a line; it has no caret to put in a column.
-    open: ({ path, line }) => openInSessionWorkspace(host, path, line),
+    open: ({ path, line }, other) => openInSessionWorkspace(host, path, line, other),
   });
   files.set(host, created);
   return created;

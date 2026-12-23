@@ -298,7 +298,7 @@ export const SHORTCUT_ACTIONS: readonly ShortcutAction[] = [
   {
     id: 'slot.fileSidebar',
     group: 'slot',
-    label: 'File sidebar',
+    label: 'Slot files',
     defaults: ['Mod+Shift+B'],
     customizable: true,
     editable: true,
@@ -306,7 +306,7 @@ export const SHORTCUT_ACTIONS: readonly ShortcutAction[] = [
   {
     id: 'slot.resourcePanel',
     group: 'slot',
-    label: 'Resource panel',
+    label: 'Slot devices',
     defaults: ['Mod+Shift+S'],
     customizable: true,
   },

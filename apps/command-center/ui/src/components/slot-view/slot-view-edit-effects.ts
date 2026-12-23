@@ -11,6 +11,7 @@ import {
 } from '../../resource-cache.js';
 
 import type { SlotView } from './slot-view.js';
+import { settleSlotViewDraft } from './slot-view-draft-refusals.js';
 import {
   slotConditionalWrites,
   slotViewAutosaveAllowed,
@@ -21,6 +22,7 @@ import {
   slotViewSaveRefusal,
 } from './slot-view-edit-model.js';
 import { slotViewFileReadParams } from './slot-view-linked-run-model.js';
+import { isSlotViewFileShown } from './slot-view-tabs.js';
 
 /** The pause in typing before an autosave. */
 export const SLOT_VIEW_AUTOSAVE_PAUSE_MS = 1500;
@@ -148,21 +150,22 @@ function shows(view: SlotView, identity: string, path: string): boolean {
 }
 
 /**
- * The shown draft's autosave, when a save for another draft held it back: the view takes one
+ * The autosave of the drafts on screen, when a save for another draft held it back: the view takes one
  * save at a time. A draft is never retried after its own refusal.
  */
 function resumeShownAutosave(view: SlotView, settled: string): void {
-  const path = view._activeFile;
-  const identity = armingKey(view, path);
-  const draft = view._fileDrafts.get(path);
-  if (
-    identity &&
-    identity !== settled &&
-    draft &&
-    draft.editedContent !== draft.baseContent &&
-    view._autosaveArmed.get(identity) === gateway.resourceConnectionId
-  )
-    scheduleSlotViewAutosave(view, path);
+  view._autosaveWaiting.delete(settled);
+  for (const [path, draft] of view._fileDrafts) {
+    const identity = armingKey(view, path);
+    if (
+      identity &&
+      view._autosaveWaiting.delete(identity) &&
+      isSlotViewFileShown(view, path) &&
+      draft.editedContent !== draft.baseContent &&
+      view._autosaveArmed.get(identity) === gateway.resourceConnectionId
+    )
+      scheduleSlotViewAutosave(view, path);
+  }
 }
 
 /** Identities with a save in flight: their drafts are kept, so the reply can tell what changed. */
@@ -275,7 +278,10 @@ export async function editSlotViewFile(
           );
     // A retired scope (sign-out, another principal) takes no more edits, nor shows them.
     if (!writer.live()) return;
-    if (!draft) await store.delete(key);
+    if (!draft) {
+      await store.delete(key);
+      settleSlotViewDraft(view, identity);
+    }
     if (!shows(view, identity, path)) return;
     if (!draft) {
       view._fileDrafts = new Map([...view._fileDrafts].filter(([file]) => file !== path));
@@ -290,26 +296,32 @@ export async function editSlotViewFile(
 }
 
 export function scheduleSlotViewAutosave(view: SlotView, path: string): void {
-  clearTimeout(view._autosaveTimer);
   const scheduled = armingKey(view, path);
-  view._autosaveTimer = setTimeout(async () => {
+  if (!scheduled) return;
+  // Each draft has its own pause: typing in one pane does not put off the other's save.
+  clearTimeout(view._autosaveTimers.get(scheduled));
+  const pause = setTimeout(async () => {
+    view._autosaveTimers.delete(scheduled);
     const { getState, isFleetCurrent } = await loadAppState();
     const slot = getState().fleet?.slots.find((candidate) => candidate.slot === view.slotId);
-    // The draft that paused must still be the one shown: same scope, slot, run and path.
-    const key = armingKey(view, path);
+    const key = armingKey(view, path); // The draft that paused: same scope, slot, run and path.
     if (
       key !== undefined &&
       key === scheduled &&
-      view._activeFile === path &&
+      isSlotViewFileShown(view, path) &&
       view._fileDrafts.has(path) &&
+      // The operator keeps one version first.
+      !view._saveConflicts.has(key) &&
       slotViewAutosaveAllowed({
         fleetCurrent: isFleetCurrent(),
         slot,
         armed: view._autosaveArmed.get(key) === gateway.resourceConnectionId,
       })
     )
-      void saveSlotViewDraft(view, path);
+      if (view._saveFeedback === 'saving') view._autosaveWaiting.add(key);
+      else void saveSlotViewDraft(view, path);
   }, SLOT_VIEW_AUTOSAVE_PAUSE_MS);
+  view._autosaveTimers.set(scheduled, pause);
 }
 
 /** The shared `fs.read` query a slot view's workspace read observes for this path. */
@@ -344,8 +356,9 @@ export async function saveSlotViewDraft(view: SlotView, path: string): Promise<b
   const content = draft.editedContent;
   savesInFlight.add(identity);
   view._saveFeedback = 'saving';
+  view._saveFeedbackFor = identity;
   view._editNotice = '';
-  view._saveRefused = '';
+  view._saveRefused = new Set([...view._saveRefused].filter((draft) => draft !== identity));
   if (view._fileChangedNotice === identity) view._fileChangedNotice = '';
   let result: FsWriteResult;
   try {
@@ -405,7 +418,7 @@ async function completeSlotViewSave(
   // A later read with other bytes is a worker's write over this save.
   if (result.hash) view._userSaves.set(identity, { hash: result.hash, content });
   armSlotViewAutosave(view, path);
-  view._saveConflict = undefined;
+  settleSlotViewDraft(view, identity);
   view._saveFeedback = 'saved';
   setTimeout(() => {
     if (view._saveFeedback === 'saved') view._saveFeedback = '';
@@ -442,8 +455,8 @@ async function refuseSlotViewSave(
     resumeShownAutosave(view, identity);
     return;
   }
-  if (refusal?.kind !== 'hash') view._saveRefused = identity;
-  if (conflict) view._saveConflict = conflict;
+  if (refusal?.kind !== 'hash') view._saveRefused = new Set(view._saveRefused).add(identity);
+  if (conflict) view._saveConflicts = new Map(view._saveConflicts).set(identity, conflict);
   else if (refusal?.kind === 'run') {
     view._fileDrafts = new Map([...view._fileDrafts].filter(([file]) => file !== path));
     view._editNotice =
@@ -458,8 +471,8 @@ async function refuseSlotViewSave(
 }
 
 /** Conflicts: the user keeps their version, saved over the file as it now is. */
-export async function keepMineSlotViewConflict(view: SlotView): Promise<void> {
-  const conflict = view._saveConflict;
+export async function keepMineSlotViewConflict(view: SlotView, path: string): Promise<void> {
+  const conflict = view._saveConflicts.get(armingKey(view, path) ?? '');
   const draft = conflict && view._fileDrafts.get(conflict.path);
   const store = view._draftStore;
   if (!conflict || !draft || !store) return;
@@ -478,8 +491,8 @@ export async function keepMineSlotViewConflict(view: SlotView): Promise<void> {
 }
 
 /** Conflicts: the user keeps the file as it now is, and the draft goes. */
-export async function keepTheirsSlotViewConflict(view: SlotView): Promise<void> {
-  const conflict = view._saveConflict;
+export async function keepTheirsSlotViewConflict(view: SlotView, path: string): Promise<void> {
+  const conflict = view._saveConflicts.get(armingKey(view, path) ?? '');
   const draft = conflict && view._fileDrafts.get(conflict.path);
   if (!conflict) return;
   const identity = armingKey(view, conflict.path);
@@ -493,7 +506,7 @@ export async function keepTheirsSlotViewConflict(view: SlotView): Promise<void> 
       conflict.theirsHash ?? undefined,
     );
   }
-  view._saveConflict = undefined;
+  settleSlotViewDraft(view, identity);
   view._editorRevision++;
   void refreshSlotViewDrafts(view);
 }
@@ -533,25 +546,6 @@ export async function noteSlotViewFileRead(
   void refreshSlotViewDrafts(view);
 }
 
-/** The file a worker changed after the user's save, while the view still shows its draft. */
-export function slotViewFileChangedPath(view: SlotView): string {
-  const notice = view._fileChangedNotice;
-  const identity: unknown = notice ? JSON.parse(notice) : undefined;
-  const path: unknown = Array.isArray(identity) ? identity[3] : undefined;
-  return typeof path === 'string' && armingKey(view, path) === notice ? path : '';
-}
-
-/** The proof reads this from `file-save-state`'s `data-state`. */
-export function slotViewSaveState(
-  view: SlotView,
-  path: string,
-): 'saved' | 'saving' | 'draft' | 'conflict' | 'refused' {
-  if (view._saveFeedback === 'saving') return 'saving';
-  if (view._saveConflict?.path === path) return 'conflict';
-  if (view._saveRefused && view._saveRefused === armingKey(view, path)) return 'refused';
-  return view._fileDrafts.has(path) ? 'draft' : 'saved';
-}
-
 /** A read-only draft for a run that is no longer current can be copied. */
 export async function copySlotViewDraft(draft: Draft): Promise<void> {
   await navigator.clipboard.writeText(draft.editedContent);
@@ -559,6 +553,7 @@ export async function copySlotViewDraft(draft: Draft): Promise<void> {
 
 export async function discardSlotViewDraft(view: SlotView, draft: DraftKey): Promise<void> {
   await view._draftStore?.delete(draft);
+  settleSlotViewDraft(view, draftIdentity(draft));
   const shown = view._fileDrafts.get(draft.path);
   if (shown && draftIdentity(shown) === draftIdentity(draft)) {
     view._fileDrafts = new Map([...view._fileDrafts].filter(([file]) => file !== draft.path));

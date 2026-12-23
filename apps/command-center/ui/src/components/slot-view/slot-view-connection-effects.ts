@@ -9,14 +9,9 @@ import { activeSlotPrepare, subscribeSlotPrepareTracker } from '../shared/slot-p
 
 import type { SlotView } from './slot-view.js';
 import { refreshSlotViewDrafts } from './slot-view-edit-effects.js';
-import { loadLayout } from './slot-view-layout.js';
+import { connectSlotViewLinks, disconnectSlotViewLinks } from './slot-view-links.js';
 import { restoreSlotViewPanelsForOwner } from './slot-view-panel-state.js';
 import { refreshSlotViewRecipeRunnerOptions } from './slot-view-recipe-runner-effects.js';
-import {
-  connectSlotViewLayoutObserver,
-  disconnectSlotViewLayoutObserver,
-} from './slot-view-resize-effects.js';
-import { restoreSlotViewActivityFromUrl } from './slot-view-url-effects.js';
 
 /** One empty list, so a missing fleet does not re-render the view on every state change. */
 const NO_SLOTS: readonly SlotStatus[] = [];
@@ -30,9 +25,6 @@ export function connectSlotView(view: SlotView): void {
   view._restoreHistoryFromUrl();
   const saved = readPreferredEditor();
   if (saved) view._editor = saved;
-
-  restoreSlotViewLayout(view);
-  restoreSlotViewActivityFromUrl(view);
 
   if (view.slotId) view._loadSlot();
   void refreshSlotViewRecipeRunnerOptions(view);
@@ -101,7 +93,7 @@ export function connectSlotView(view: SlotView): void {
 
   view._unsubPanelOwner = subscribeResourceCache(() => restoreSlotViewPanelsForOwner(view));
 
-  connectSlotViewLayoutObserver(view);
+  connectSlotViewLinks(view);
 }
 
 export function disconnectSlotView(view: SlotView): void {
@@ -112,38 +104,10 @@ export function disconnectSlotView(view: SlotView): void {
   view._unsubResourceStatus?.();
   view._unsubPrepareTracker?.();
   view._unsubPanelOwner?.();
-  disconnectSlotViewLayoutObserver(view);
-  view._cancelResourceRestoreRetry();
+  disconnectSlotViewLinks(view);
   view._teardownLive();
   view._confirmTimer.clear();
   view._copyFeedback.clear();
-}
-
-function restoreSlotViewLayout(view: SlotView): void {
-  const layout = loadLayout();
-  if (layout.sidebarWidth) view._sidebarWidth = layout.sidebarWidth;
-  if (layout.terminalHeight) view._terminalHeight = layout.terminalHeight;
-  if (layout.terminalOpen !== undefined) view._terminalOpen = layout.terminalOpen;
-  if (layout.sidebarOpen !== undefined) view._sidebarOpen = layout.sidebarOpen;
-  if (layout.sections) view._sections = { ...view._sections, ...layout.sections };
-  if (layout.activity) view._activity = layout.activity as typeof view._activity;
-  if (layout.pinnedHeight) view._pinnedHeight = layout.pinnedHeight;
-  if (layout.streamWidth) view._streamWidth = layout.streamWidth;
-  if (layout.reviewPanelWidth) view._reviewPanelWidth = layout.reviewPanelWidth;
-  if (layout.selectedAgentContextIds)
-    view._selectedAgentContextIds = layout.selectedAgentContextIds;
-  // M8: Legacy migration — apply the flat selectedAgentContextId only to
-  // the current slot, then delete the legacy key so it doesn't bleed into
-  // other slots opened subsequently.
-  if (layout.selectedAgentContextId && view.slotId && !view._selectedAgentContextIds[view.slotId]) {
-    view._selectedAgentContextIds = {
-      ...view._selectedAgentContextIds,
-      [view.slotId]: layout.selectedAgentContextId,
-    };
-    delete (layout as Record<string, unknown>).selectedAgentContextId;
-    view._saveLayout();
-  }
-  view._selectedAgentContextId = view._selectedAgentContextIds[view.slotId] ?? 'primary';
 }
 
 function handleSlotViewResourceStatusUpdate(

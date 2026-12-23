@@ -300,22 +300,16 @@ export const nativeSessionStyles = css`
   .layout {
     display: grid;
     grid-template-rows: minmax(0, 1fr);
-    /* Single column; .workspace-split (native-session-split-styles.ts) owns the resizable split. */
     grid-template-columns: minmax(0, 1fr);
     flex: 1;
     min-height: 0;
   }
-  .layout.conversation-only {
-    grid-template-columns: minmax(0, 1fr);
-  }
   .conversation {
     display: flex;
+    flex: 1;
     flex-direction: column;
     min-height: 0;
     min-width: 0;
-  }
-  native-workspace {
-    border-left: 1px solid ${unsafeCSS(colors.bgCardHover)};
   }
   .timeline {
     --timeline-pad: 12px;
@@ -620,20 +614,6 @@ export const nativeSessionStyles = css`
   .empty {
     padding: 24px;
     color: ${unsafeCSS(colors.textSecondary)};
-  }
-  @media (max-width: 1000px) {
-    .layout {
-      grid-template-columns: minmax(0, 1fr);
-    }
-    .layout.workspace-visible .conversation {
-      display: none;
-    }
-    .layout:not(.workspace-visible) native-workspace {
-      display: none;
-    }
-    native-workspace {
-      border-left: 0;
-    }
   }
   .launch-prompt {
     display: grid;

@@ -226,8 +226,6 @@ test('shouldHideTerminalSlotRecipePanel hides bare terminal runs', () => {
   assert.equal(
     shouldHideTerminalSlotRecipePanel({
       recipeHost: null,
-      reviewDecision: null,
-      readyDecision: null,
       showRecipeLoading: false,
       recipeRunsCount: 0,
       recipeRunsError: '',
@@ -241,8 +239,6 @@ test('shouldHideTerminalSlotRecipePanel keeps drawer while recipe runs load', ()
   assert.equal(
     shouldHideTerminalSlotRecipePanel({
       recipeHost: null,
-      reviewDecision: null,
-      readyDecision: null,
       showRecipeLoading: true,
       recipeRunsCount: 0,
       recipeRunsError: '',
@@ -256,8 +252,6 @@ test('shouldHideTerminalSlotRecipePanel keeps drawer when recipe runs exist', ()
   assert.equal(
     shouldHideTerminalSlotRecipePanel({
       recipeHost: null,
-      reviewDecision: null,
-      readyDecision: null,
       showRecipeLoading: false,
       recipeRunsCount: 2,
       recipeRunsError: '',
@@ -271,8 +265,6 @@ test('shouldHideTerminalSlotRecipePanel keeps drawer on recipe runs fetch error'
   assert.equal(
     shouldHideTerminalSlotRecipePanel({
       recipeHost: null,
-      reviewDecision: null,
-      readyDecision: null,
       showRecipeLoading: false,
       recipeRunsCount: 0,
       recipeRunsError: 'gateway timeout',
@@ -286,8 +278,6 @@ test('shouldHideTerminalSlotRecipePanel keeps drawer for URL-pinned loaded runs'
   assert.equal(
     shouldHideTerminalSlotRecipePanel({
       recipeHost: null,
-      reviewDecision: null,
-      readyDecision: null,
       showRecipeLoading: false,
       recipeRunsCount: 0,
       recipeRunsError: '',

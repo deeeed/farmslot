@@ -23,6 +23,8 @@ import {
 } from './slot-view-branch-model.js';
 import { loadSlotViewDiffContent, loadSlotViewGitFileContent } from './slot-view-live-effects.js';
 import { branchDiffKey, slotViewPendingReviewSnapshot } from './slot-view-model.js';
+import { slotViewTabReads } from './slot-view-tab-reads.js';
+import { slotItem } from './slot-view-tabs.js';
 
 function isCurrentReviewResult(view: SlotView, epoch: number) {
   return epoch === view._recoveryEpoch && isRecoveryEpochCurrent(epoch);
@@ -160,6 +162,16 @@ function prReads(view: SlotView): SlotPRReads {
     slotPRReads.set(view, reads);
   }
   return reads;
+}
+
+/** Another slot: its pull request is looked up again, also when it was the one before. */
+export function clearSlotViewPR(view: SlotView): void {
+  view._prNumber = null;
+  view._prRepo = null;
+  view._prThreads = [];
+  const reads = slotPRReads.get(view);
+  reads?.forSlot.setQuery(undefined);
+  reads?.bindComments();
 }
 
 export async function detectSlotViewPR(view: SlotView) {
@@ -304,7 +316,6 @@ export function handleSlotViewBranchDiffBaseChange(view: SlotView, base: string)
   const reads = slotPRReads.get(view);
   if (reads) reads.deferredBase = undefined;
   view._branchDiffBase = base;
-  view._saveLayout();
   view._loadBranchDiff();
 }
 
@@ -313,6 +324,7 @@ export async function handleSlotViewBranchDiffSelect(
   path: string,
   status: string,
   oldPath?: string,
+  other = false,
 ) {
   const useCodeView = status === 'A';
   const snapshot = slotViewPendingReviewSnapshot(view._linkedRun);
@@ -320,10 +332,11 @@ export async function handleSlotViewBranchDiffSelect(
   const head = snapshot?.headSha ?? 'HEAD';
   const cacheKey = branchDiffKey(base, head, path);
 
+  // Shown before it is read, so a late answer never opens what was closed meanwhile.
+  slotViewTabReads(view).add(`${useCodeView ? 'file' : 'diff'}\0${cacheKey}`);
   if (useCodeView) {
-    const loaded = await loadSlotViewGitFileContent(view, cacheKey, path, head);
-    if (!loaded) return;
-    view._openFile(cacheKey, 'file');
+    view._openFile(cacheKey, 'file', false, other);
+    await loadSlotViewGitFileContent(view, cacheKey, path, head);
     return;
   }
 
@@ -333,7 +346,8 @@ export async function handleSlotViewBranchDiffSelect(
     next.delete(cacheKey);
     view._liveDiffContents = next;
   }
-  const loaded = await loadSlotViewDiffContent(view, cacheKey, {
+  view._openBranchDiffFile(path, cacheKey, other);
+  await loadSlotViewDiffContent(view, cacheKey, {
     diffBase: base,
     diffHead: head,
     diffTarget: 'head',
@@ -341,30 +355,17 @@ export async function handleSlotViewBranchDiffSelect(
     requestPath: path,
     requestOldPath: oldPath,
   });
-  if (!loaded) return;
-  view._openBranchDiffFile(path, cacheKey);
 }
 
-export function openSlotViewBranchDiffFile(view: SlotView, _path: string, cacheKey: string) {
-  // Open diff tab using cacheKey so branch diffs don't collide with working tree diffs
-  const exists = view._openFiles.find((file) => file.path === cacheKey);
-  if (exists) {
-    view._activeFile = cacheKey;
-    return;
-  }
-  const hasPreview = view._openFiles.some((file) => !file.pinned);
-  if (hasPreview) {
-    view._openFiles = [
-      ...view._openFiles.filter((file) => file.pinned),
-      { path: cacheKey, type: 'diff', pinned: false, diffBase: view._branchDiffBase },
-    ];
-  } else {
-    view._openFiles = [
-      ...view._openFiles,
-      { path: cacheKey, type: 'diff', pinned: false, diffBase: view._branchDiffBase },
-    ];
-  }
-  view._activeFile = cacheKey;
+export function openSlotViewBranchDiffFile(
+  view: SlotView,
+  _path: string,
+  cacheKey: string,
+  other = false,
+) {
+  // Keyed by its commits, so a branch diff never collides with the working tree's.
+  const open = view._openFiles.find((file) => file.path === cacheKey);
+  view._workbench.open(slotItem(open?.type ?? 'diff', cacheKey, true), other);
 }
 
 export function slotViewCommentThreadsForFile(view: SlotView, path: string): PRReviewThread[] {

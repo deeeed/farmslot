@@ -28,7 +28,6 @@ mock.module('../../gateway-client.js', {
 mock.module('../shared/slot-prepare-tracker.js', {
   namedExports: { activeSlotPrepare: () => null, subscribeSlotPrepareTracker: () => () => {} },
 });
-mock.module('./slot-view-layout.js', { namedExports: { loadLayout: () => ({}) } });
 mock.module('./slot-view-recipe-runner-effects.js', {
   namedExports: { refreshSlotViewRecipeRunnerOptions: async () => {} },
 });
@@ -64,9 +63,9 @@ test('an open slot follows its shared fleet projection without repeating initial
   let initialLoads = 0;
   let runSyncs = 0;
   const view = {
+    ...target,
     slotId: 'same-slot',
     _slot: null as SlotStatus | null,
-    _selectedAgentContextIds: {},
     _restoreHistoryFromUrl() {},
     _getHashParam: () => null,
     _loadSlot(this: SlotView) {
@@ -79,8 +78,6 @@ test('an open slot follows its shared fleet projection without repeating initial
         runSyncs++;
       },
     },
-    _cancelFileRestoreRetry() {},
-    _cancelResourceRestoreRetry() {},
     _teardownLive() {},
     _confirmTimer: { clear() {} },
     _copyFeedback: { clear() {} },

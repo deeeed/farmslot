@@ -5,6 +5,7 @@ import { APPLE_PLATFORM } from '../../../utils/keyboard-chord.js';
 import { deepActiveElement, isTyping } from '../../../utils/keyboard-focus.js';
 import { liveShortcutBindings } from '../../../utils/keyboard-shortcuts-live.js';
 import { isTerminalReleaseKey } from '../../../utils/keyboard-shortcuts-model.js';
+import { terminalFileLinks } from '../terminal-file-links.js';
 import {
   DISABLE_CLIENT_TRACKING_MODES_SEQ,
   filterOutgoingTerminalInput,
@@ -61,6 +62,9 @@ export function initTerminalRuntime(
     () => host._paneDirectedInput,
   );
   host._terminal = runtime.terminal;
+  runtime.terminal.registerLinkProvider(
+    terminalFileLinks(runtime.terminal, host._termContainer, () => host.fileLinks),
+  );
   host._fitAddon = runtime.fitAddon;
   host._resizeObserver = runtime.resizeObserver;
   host._wheelScrollController?.dispose();

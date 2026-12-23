@@ -2,6 +2,7 @@
 
 **Status:** Accepted
 **Date:** 2026-03-26
+**Amended:** 2026-12-24, see [Amendment 1](#amendment-1-2026-12-24-chat-first)
 **Relates to:** [ADR-009](009-slot-workspace.md), [ADR-003](003-diff-viewer.md), [ADR-004](004-fleet-map.md), [PRD](../PRD-command-center-canonical.md) — Feature C7
 
 ## Context
@@ -128,6 +129,29 @@ The same pattern is used by `app-shell` and `dev-harness` — the three outermos
 - Light DOM requires disciplined CSS scoping (all selectors prefixed)
 - Single 1300+ line component — may need extraction as it grows
 - `git grep` doesn't support regex across files as powerfully as ripgrep (acceptable for v1)
+
+## Amendment 1 (2026-12-24): chat first
+
+Structured chat gives a slot its own conversation, and most visits start and end there. Three statements above no longer hold:
+
+| Before                                     | Now                                                                                                                        |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| The main area is always the editor (A)     | Chat is the main column. Files and diffs open in the workbench                                                             |
+| The terminal is always at the bottom (A)   | The terminal is a workbench tab. It is the main column only when a slot has no structured chat                             |
+| One saved layout applies to every slot (E) | Open state and tabs are saved per slot, or per run when an address pins another one. Position and size are saved per route |
+
+The activity bar and sidebar of B are gone with them: Files, Search, Changes, Info and the other lists are workbench tabs, opened from one toolbar.
+
+**The workbench** (`components/workbench/`) holds tabs beside the main column, above it, or in two stacked panes beside it. Slot View and Session Detail share it, and it never asks which screen it is on: a screen gives it the tabs it knows, how to render them and whose they are. A link opens its item in the focused pane, or in the other one with `Alt`. An open item gets the focus instead of a second tab. Leaving `split` puts the tabs of both panes into one.
+
+**Only the operator or an address opens a panel.** A waiting ready or review gate shows a card in the chat and a badge. An address opens what it names for that visit, and is saved once the operator changes the workbench.
+
+**Storage** replaces the single key of E:
+
+- `farmslot:workbench:v1:<scope>:slot:<slotId>`, `…:run:<runId>` and `…:native:<nodeId>:<sessionId>`: open state and tabs.
+- `farmslot:workbench-prefs:v1:<scope>`: position and sizes per route. Sizes of the former layout move here once: those of the drawer, the pinned folder and the terminal. The widths of the file sidebar and the terminal column have no counterpart and are dropped.
+
+The single `slot-view` component, its one route and light DOM (A, F) stand.
 
 ## References
 

@@ -1,34 +1,26 @@
 import { gateway } from '../../gateway-client.js';
 import { createSlotViewRecipeHostEntry } from '../recipe/recipe-quality-hosts.js';
-import type { ResourcePanel } from '../resources/resource-panel.js';
 
 import type { SlotView } from './slot-view.js';
 import { refreshSlotViewDrafts } from './slot-view-edit-effects.js';
 import { restoreSlotViewPanels } from './slot-view-panel-state.js';
 import { refreshSlotViewRecipeRunnerOptions } from './slot-view-recipe-runner-effects.js';
-import { connectSlotViewLayoutObserver } from './slot-view-resize-effects.js';
-import { restoreSlotViewActivityFromUrl } from './slot-view-url-effects.js';
-
-function resetSlotViewMediaPreviewState(view: SlotView): void {
-  view._mediaDimensions = undefined;
-  view._mediaDuration = undefined;
-  view._mediaLoadError = '';
-  view._mediaRate = 1;
-  view._previewMode = 'preview';
-}
+import { clearSlotViewPR } from './slot-view-review-effects.js';
+import { clearSlotViewSearch } from './slot-view-search-effects.js';
+import { loadShownSlotViewTabs } from './slot-view-tab-content.js';
+import { forgetSlotViewTabReads } from './slot-view-tab-reads.js';
+import { enterSlotViewWorkbench } from './slot-view-url-effects.js';
 
 /** Reset slot-local state before render when navigating to a different slot. */
 export function prepareSlotViewSlotChange(view: SlotView): void {
   view._fileUrlReady = false;
   view._unpinnedWorkspaceRunId = null;
-  view._cancelResourceRestoreRetry();
   view._resetRecipePanelState();
-  view._reviewDrawerMode = 'primary';
   view._reviewFullWidth = false;
-  view._openFiles = [];
-  view._activeFile = '';
-  resetSlotViewMediaPreviewState(view);
-  view._activeResourceId = '';
+  view._workbenchEntered = false;
+  enterSlotViewWorkbench(view);
+  forgetSlotViewTabReads(view);
+  view._media = new Map();
   view._pinnedFolder = '';
   view._pinnedEntries = [];
   view._branchDiffBase = 'main';
@@ -41,12 +33,12 @@ export function prepareSlotViewSlotChange(view: SlotView): void {
   view._branchDiffError = null;
   view._branchDiffBranches = [];
   view._branchDiffGeneration += 1;
-  view._selectedAgentContextId = view._selectedAgentContextIds[view.slotId] ?? 'primary';
   view._unavailableContextKeys = new Set();
   view._revealLine = 0;
   view._showInlineComments = false;
+  clearSlotViewPR(view);
+  clearSlotViewSearch(view);
   restoreSlotViewPanels(view);
-  restoreSlotViewActivityFromUrl(view);
   if (view._isLive) {
     if (gateway.connectionState === 'connected') {
       void view._beginLiveRecovery();
@@ -60,8 +52,15 @@ export function prepareSlotViewSlotChange(view: SlotView): void {
 }
 
 export function handleSlotViewWillUpdate(view: SlotView, changed: Map<string, unknown>): void {
-  if (changed.has('_activeFile')) {
-    resetSlotViewMediaPreviewState(view);
+  if (changed.has('_workbench') && view._media.size) {
+    // A file comes back as it first looked, and an image that failed is tried again.
+    const shown = new Set(view._workbench.shown.map((tab) => tab.ref));
+    const media = [...view._media].filter(([path]) => shown.has(path));
+    if (media.length < view._media.size) view._media = new Map(media);
+  }
+  if (!view._workbenchEntered && view._slot?.slot === view.slotId) {
+    view._workbenchEntered = true;
+    enterSlotViewWorkbench(view);
   }
   if (!changed.has('slotId') || !view.slotId || view.slotId === view._prevSlotId) return;
   prepareSlotViewSlotChange(view);
@@ -98,19 +97,16 @@ export function handleSlotViewUpdated(view: SlotView, changed: Map<string, unkno
   if (changed.has('slotId') || changed.has('_slot')) {
     const previous = changed.get('_slot') as { currentRunId?: string | null } | null | undefined;
     if (changed.has('slotId') || previous?.currentRunId !== view._slot?.currentRunId) {
-      view._saveConflict = undefined;
+      view._saveConflicts = new Map();
       view._editNotice = '';
       void refreshSlotViewDrafts(view);
     }
   }
   syncSlotViewLinkedRunWorkspace(view, changed);
+  if (changed.has('_workbench')) void loadShownSlotViewTabs(view);
   // Sync URL-backed local state
   if (
-    (changed.has('_activity') ||
-      changed.has('_sidebarOpen') ||
-      changed.has('_activeFile') ||
-      changed.has('_activeResourceId') ||
-      changed.has('_resourcePanelOpen') ||
+    (changed.has('_workbench') ||
       changed.has('_reviewPanelOpen') ||
       changed.has('_selectedRecipeRunId') ||
       changed.has('_selectedRecipeDependencyPath') ||
@@ -118,8 +114,7 @@ export function handleSlotViewUpdated(view: SlotView, changed: Map<string, unkno
       changed.has('_selectedRecipeArtifactPath') ||
       changed.has('_recipeLightboxOpen') ||
       changed.has('_recipeLightboxMode') ||
-      changed.has('_recipeLightboxPairIndex') ||
-      changed.has('_reviewDrawerMode')) &&
+      changed.has('_recipeLightboxPairIndex')) &&
     view._fileUrlReady
   ) {
     view._syncUrlState();
@@ -143,20 +138,6 @@ export function handleSlotViewUpdated(view: SlotView, changed: Map<string, unkno
       const idx = items.findIndex((item) => item.path === view._selectedRecipeArtifactPath);
       if (idx >= 0 && idx !== view._recipeLightboxIndex) view._recipeLightboxIndex = idx;
     }
-  }
-  const requestedResource = view._requestedResourceFromUrl();
-  if (view._resourcePanelOpen && (view._activeResourceId || requestedResource)) {
-    const targetResource = view._activeResourceId || requestedResource || '';
-    if (targetResource && view._activeResourceId !== targetResource) {
-      view._activeResourceId = targetResource;
-    }
-    const panel = view.querySelector('resource-panel') as ResourcePanel | null;
-    if (!panel?.activeIds.includes(targetResource)) {
-      view._ensureResourcePanelSelection(targetResource, 2);
-    }
-  }
-  if (changed.has('_slot') && view._slot) {
-    connectSlotViewLayoutObserver(view);
   }
   if (changed.has('_linkedRun') || changed.has('_slot')) {
     void refreshSlotViewRecipeRunnerOptions(view);

@@ -11,6 +11,7 @@ import {
 } from './eval-view-state.js';
 import { RUN_VIEW_FIELDS } from './run-view-state.js';
 import { VIEW_STATE_PARAMETERS } from './view-state.js';
+import { WORKBENCH_POSITION_VIEW } from './workbench-view-state.js';
 
 // Full-view links preserve navigation state without exposing the app's private
 // loopback origin or accepting connection credentials from an external link.
@@ -215,6 +216,7 @@ export const VIEW_QUERY_PARAMETERS: ReadonlySet<string> = new Set([
   EVAL_BENCH_FILE.key,
   ...Object.values(EVAL_BENCH_FILTERS).map((field) => field.key),
   RUN_VIEW_FIELDS.panels.key,
+  WORKBENCH_POSITION_VIEW.key,
   ...VIEW_STATE_PARAMETERS,
 ]);
 

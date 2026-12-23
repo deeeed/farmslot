@@ -50,6 +50,7 @@ export interface TerminalViewHost {
   compact: boolean;
   quietChrome: boolean;
   nativeWorkers: ReturnType<typeof nativeWorkerTabs>;
+  fileLinks: boolean;
   nativeWorker?: NativeWorkerViewTarget;
   bareSession: boolean;
   canAttachWorker?: (ref: TmuxWorkerRef) => boolean;

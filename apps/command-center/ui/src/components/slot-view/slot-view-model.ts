@@ -31,6 +31,7 @@ export interface CheckResult {
 
 export interface CodeViewerElement extends HTMLElement {
   _editor?: { getValue(): string };
+  filePath: string;
 }
 
 export { EDITOR_PREF_KEY, type EditorId, type EditorOption, EDITORS };
@@ -221,8 +222,6 @@ export function isSlotViewPinnedLinkedRun(
 /** Terminal runs hide the recipe drawer unless there is something to show. */
 export function shouldHideTerminalSlotRecipePanel(input: {
   recipeHost: unknown;
-  reviewDecision: unknown;
-  readyDecision: unknown;
   showRecipeLoading: boolean;
   recipeRunsCount: number;
   recipeRunsError: string;
@@ -232,8 +231,6 @@ export function shouldHideTerminalSlotRecipePanel(input: {
   if (input.pinnedLinkedRun) return false;
   const hasWorkspace = Boolean(
     input.recipeHost ||
-    input.reviewDecision ||
-    input.readyDecision ||
     input.showRecipeLoading ||
     input.recipeRunsCount > 0 ||
     input.recipeRunsError,

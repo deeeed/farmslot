@@ -1,6 +1,8 @@
 // Key input for the browser proofs, through the DevTools protocol.
 /** The Command key among the modifiers of a key event. */
 export const META = 4;
+/** The Option key, also among those of a mouse event. */
+export const ALT = 1;
 const VIRTUAL = { Enter: 13, Escape: 27, Tab: 9, ArrowDown: 40, ArrowUp: 38 };
 
 /** Real key events on one page. */

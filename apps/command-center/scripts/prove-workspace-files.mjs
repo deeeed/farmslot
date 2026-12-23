@@ -34,6 +34,7 @@ import {
   ui,
   until,
 } from './lib/sessions-proof-stack.mjs';
+import { STATE } from './lib/workspace-files-page.mjs';
 
 env.FARMSLOT_ROOT = path.join(temporary, 'farm');
 // What the gateway looks for to accept FARMSLOT_ROOT.
@@ -65,29 +66,6 @@ const listTimes = () =>
     .filter((line) => line.includes('--others'))
     .map((line) => parseFloat(line) * 1_000);
 const lists = () => listTimes().length;
-
-const STATE = `const view=all.find(e=>e.tagName==='SLOT-VIEW');
-  const dialog=id('file-quick-open');
-  const menu=id('file-mention-list');
-  const rowsOf=e=>e?[...e.querySelectorAll('.row')].map(r=>r.dataset.path):[];
-  const pane=all.find(e=>e.tagName==='WORKSPACE-FILE-PANE'&&shown(e));
-  const viewer=pane?.shadowRoot?.querySelector('code-viewer');
-  const lines=viewer?[...viewer.querySelectorAll('.view-line')]:[];
-  const main=all.find(e=>e.tagName==='CODE-VIEWER'&&e!==viewer&&shown(e));
-  return {slot:view?.slotId??'',ready:Boolean(view?._isLive),
-    chatId:all.find(e=>e.tagName==='NATIVE-SESSION-VIEW'&&!e.compact)?.session?.id??'',
-    composer:ids('native-message').length===1,
-    open:Boolean(dialog),query:dialog?.querySelector('input').value??'',rows:rowsOf(dialog),
-    marks:dialog?[...(dialog.querySelector('.row')?.querySelectorAll('b')??[])].map(e=>e.textContent).join(''):'',
-    notes:dialog?[...dialog.querySelectorAll('.row .note')].map(e=>e.textContent):[],
-    status:text(dialog?.querySelector('.status')),
-    mentions:rowsOf(menu),draft:id('native-message')?.value??'',
-    main:main?.filePath||main?.filename||'',mainCaret:main?._editor?.getPosition()?.toJSON?.()??main?._editor?.getPosition()??null,
-    workspace:text(all.find(e=>e.tagName==='NATIVE-WORKSPACE'&&shown(e))).slice(0,4000),
-    beside:pane?.file?.path??'',besideText:lines.map(e=>e.textContent).join('|').slice(0,200),
-    besideLine:lines[0]?.getBoundingClientRect().height??0,
-    besideCaret:viewer?._editor?.getPosition()??null,paneMessage:text(pane?.shadowRoot?.querySelector('.message')),
-    tabs:(view?._openFiles??[]).map(f=>f.type+':'+f.path)};`;
 
 /** Every socket frame about a file list, both ways. */
 function countIndexFrames(page) {
@@ -253,7 +231,7 @@ async function reopenAtOnce() {
   log('reopened');
 }
 
-/** One file in both panes, a diff tab that becomes the file, and a slot left with the dialog open. */
+/** A file opened twice, a diff tab that becomes the file, and a slot left with the dialog open. */
 async function awkwardOpens() {
   const { drive, keys, page } = context;
   await openSlot('files-git');
@@ -265,8 +243,11 @@ async function awkwardOpens() {
   await drive.reach((s) => s.rows[0] === 'src/slot-view-data.ts', 'the open file');
   await keys.press('Enter', META);
   await drive.reach(
-    (s) => s.beside === s.main && s.besideCaret?.lineNumber === 50 && s.besideLine > 10,
-    'the same file in both panes',
+    (s) =>
+      s.main === 'src/slot-view-data.ts' &&
+      s.mainCaret?.lineNumber === 50 &&
+      s.tabs.filter((tab) => tab.endsWith('src/slot-view-data.ts')).length === 1,
+    'an open file is shown where it is, not twice',
   );
   await drive.shot('2b-same-file');
   await page.evaluate(
@@ -277,7 +258,10 @@ async function awkwardOpens() {
   await drive.reach((s) => s.rows[0] === 'docs/slot-guide.md', 'found');
   await keys.press('Enter');
   await drive.reach(
-    (s) => s.main === 'docs/slot-guide.md' && s.mainCaret?.lineNumber === 42,
+    (s) =>
+      s.beside === 'docs/slot-guide.md' &&
+      s.besideCaret?.lineNumber === 42 &&
+      !s.tabs.includes('diff:docs/slot-guide.md'),
     'the file replaces its changes',
   );
   // A caret that was placed a moment ago must leave nothing behind when its file goes.
@@ -387,7 +371,8 @@ async function session(chat) {
   const { page, drive, keys } = context;
   const root = fixture.cwd;
   mkdirSync(path.join(root, 'guide'), { recursive: true });
-  writeFileSync(path.join(root, 'guide', 'session-note.md'), 'noted\n'.repeat(60));
+  for (const name of ['session-note', 'second-text'])
+    writeFileSync(path.join(root, `guide/${name}.md`), 'noted\n'.repeat(60));
   await open({ page }, `#native?sessionId=${chat.id}&executionNodeId=local`);
   await drive.reach((s) => s.chatId === chat.id && s.composer, 'Session Detail');
   await followsWorker('session', root, 'guide/session-note.md');
@@ -412,8 +397,13 @@ async function session(chat) {
   await drive.reach((s) => !s.open && s.workspace.includes('session-note.md'), 'Workspace opens');
   await quickOpen('session-note');
   await keys.press('Enter', META);
-  await drive.reach((s) => s.beside === 'guide/session-note.md' && s.besideLine > 10, 'beside');
+  await drive.reach((s) => !s.open && !s.beside, 'open already, so not twice');
+  await quickOpen('second-text');
+  await keys.press('Enter', META);
+  await drive.reach((s) => s.beside === 'guide/second-text.md' && s.besideLine > 10, 'beside');
   await drive.shot('4-session-panes');
+  await keys.press('w', META);
+  await drive.reach((s) => !s.workspace && !s.beside && s.composer, 'Cmd+W closes the workbench');
   log('session');
 }
 

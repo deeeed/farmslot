@@ -9,11 +9,15 @@ let contextId = 'unknown';
 mock.module('../../utils/reconnect.js', {
   namedExports: { isRecoveryEpochCurrent: () => false },
 });
-mock.module('./slot-view-live-effects.js', {
-  namedExports: { loadSlotViewGitFileContent: () => Promise.resolve() },
-});
-mock.module('./slot-view-url-state.js', {
-  namedExports: { requestedRunFromHash: () => 'active', getSlotViewHashParam: () => contextId },
+mock.module('./slot-view-panel-state.js', { namedExports: { chooseSlotViewContext: () => {} } });
+mock.module('./slot-view-tab-content.js', { namedExports: { rekeySlotViewBranchTabs: () => {} } });
+Object.defineProperty(globalThis, 'location', {
+  configurable: true,
+  value: {
+    get hash() {
+      return `#slot/slot?runId=active&contextId=${contextId}`;
+    },
+  },
 });
 const { applySlotViewLinkedRun } = await import('./slot-view-linked-run-effects.js');
 

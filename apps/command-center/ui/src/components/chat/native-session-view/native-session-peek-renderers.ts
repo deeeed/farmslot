@@ -23,7 +23,7 @@ function peekTitle(host: NativeSessionViewState, peek: ChatOpenSessionDetail): s
  */
 export function renderSessionPeek(host: NativeSessionViewState) {
   const peek = host.peekSession;
-  if (!peek || host.compact) return nothing;
+  if (!peek || host.compact) return undefined;
   return html`<section class="session-peek" data-testid="session-peek">
     <div class="session-peek-bar">
       <span class="session-peek-title" title=${peek.sessionId}>${peekTitle(host, peek)}</span>

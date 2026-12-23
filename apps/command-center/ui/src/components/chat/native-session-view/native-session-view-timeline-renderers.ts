@@ -51,14 +51,13 @@ import {
 } from '../native-session-streaming.js';
 
 import { renderSessionIdentityBar } from './native-session-details.js';
-import { chatWorkspaceLayoutClass, chatWorkspaceSplitStyle } from './native-session-split.js';
 import {
   buildHeaderContext,
   HISTORY_NOTICE_STYLE,
   renderActiveSubagentsStripIfPresent,
   renderRunStripIfLinked,
+  renderSessionLayout,
   renderSubagentsPopoverIfPresent,
-  renderWorkspacePane,
   resolveCachedSessionAnalytics,
 } from './native-session-view-chrome-renderers.js';
 import { resolveDraftSlashState, toggleQuietTurn } from './native-session-view-composer-effects.js';
@@ -257,8 +256,10 @@ function renderActiveSessionBody(
     : host.receipts.at(-1);
   return html`
     ${renderSessionIdentityBar(host, session, sessionAnalytics)}
-    <div class=${chatWorkspaceLayoutClass(host)} style=${chatWorkspaceSplitStyle(host)}>
-      <section class="conversation">
+    ${renderSessionLayout(
+      host,
+      session,
+      html`<section class="conversation">
         ${renderSubagentSwitcher(host, session, sessionAnalytics)}
         <div class="timeline-frame" ?hidden=${Boolean(host.subagentView)}>
           <div
@@ -314,9 +315,8 @@ function renderActiveSessionBody(
           lastReceipt,
           canResume: computeCanResume(host, session),
         })}
-      </section>
-      ${renderWorkspacePane(host, session)}
-    </div>
+      </section>`,
+    )}
     ${sessionFiles(host).renderQuickOpen()}
   `;
 }

@@ -64,7 +64,6 @@ export function startSlotViewRecipeExecution(
     ? (selectedRecipeRunRequestId(view._selectedRecipeRun()) ?? '')
     : '';
   view._recipeExecutionOpen = false;
-  view._reviewDrawerMode = 'recipe';
   setSlotViewPanelOpen(view, 'review', true);
   view._syncUrlState();
   requestAnimationFrame(async () => {
@@ -98,6 +97,5 @@ export function handleSlotViewRecipeExecutionComplete(
   view._selectedRecipeArtifactPath = null;
   view._selectedRecipeDependencyPath = '';
   view._recipeEvidenceCache = null;
-  view._reviewDrawerMode = 'recipe';
   view._syncUrlState();
 }

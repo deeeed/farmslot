@@ -1,0 +1,2 @@
+- Slot View puts the chat first, with files, diffs, Drops, run steps, gates and the simulator in a shared workbench beside it.
+- `prove-slot-workbench.mjs` checks the whole flow in a real browser: every kind of chat link, the four positions across reloads, and a ready and a review gate decided from the workbench.

@@ -2,6 +2,7 @@ import { Methods } from '@farmslot/protocol';
 
 import { gateway } from '../../gateway-client.js';
 import { writePreferredEditor } from '../../utils/ui-preferences-storage.js';
+import { tabId } from '../workbench/workbench-model.js';
 
 import type { SlotView } from './slot-view.js';
 import {
@@ -12,6 +13,7 @@ import {
 } from './slot-view-edit-effects.js';
 import { canSaveSlotViewFile } from './slot-view-file-command-model.js';
 import type { CodeViewerElement, EditorId } from './slot-view-model.js';
+import { slotItem } from './slot-view-tabs.js';
 
 export async function openSlotViewEditor(view: SlotView): Promise<void> {
   try {
@@ -68,8 +70,7 @@ export async function runSlotViewGitAction(
 }
 
 /** An explicit save: the editor's text becomes the file's draft, saved under its preconditions. */
-export async function saveSlotViewFile(view: SlotView): Promise<void> {
-  const path = view._activeFile;
+export async function saveSlotViewFile(view: SlotView, path = view._activeFile): Promise<void> {
   const tab = view._openFiles.find((file) => file.path === path);
   if (
     !canSaveSlotViewFile({
@@ -87,7 +88,11 @@ export async function saveSlotViewFile(view: SlotView): Promise<void> {
   // Save belongs to the draft shown when it was pressed; a view that moved on saves nothing.
   const identity = slotViewDraftIdentity(view, path);
   const pressed = () => identity !== undefined && slotViewDraftIdentity(view, path) === identity;
-  const codeViewer = view.querySelector('code-viewer') as CodeViewerElement | null;
+  // The other pane may show the same path as it was committed, so the tab names the editor.
+  const id = tabId(slotItem('file', path));
+  const codeViewer = [...view.querySelectorAll<HTMLElement>('[data-tab]')]
+    .find((body) => body.dataset.tab === id)
+    ?.querySelector<CodeViewerElement>('code-viewer');
   const content = codeViewer?._editor?.getValue();
   const shown = view._fileDrafts.get(path)?.editedContent ?? view._liveFileContents.get(path);
   if (content !== undefined && content !== shown) await editSlotViewFile(view, path, content);

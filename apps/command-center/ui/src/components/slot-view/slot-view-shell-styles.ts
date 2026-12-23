@@ -234,7 +234,7 @@ export function renderSlotViewShellStyles(): string {
         background: ${colors.accent}33;
       }
 
-      /* --- Body (sidebar + editor) --- */
+      /* --- Body (main column, workbench, recipe drawer) --- */
       slot-view .sv-body {
         display: flex;
         flex: 1;
@@ -242,68 +242,9 @@ export function renderSlotViewShellStyles(): string {
         overflow: hidden;
         position: relative;
       }
-
-      /* --- Sidebar --- */
-      slot-view .sv-sidebar {
-        overflow: hidden;
-        border-right: 1px solid #1e1e36;
-        background: ${colors.bgSurface};
-        display: flex;
-        flex-direction: column;
-        flex-shrink: 0;
-      }
-      /* --- Activity bar --- */
-      slot-view .sv-activity-bar {
-        width: 36px;
-        background: ${colors.bgSidebar};
-        border-right: 1px solid #1e1e36;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        padding-top: 4px;
-        gap: 2px;
-        flex-shrink: 0;
-      }
-      slot-view .sv-activity-btn {
-        width: 32px;
-        height: 32px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        border: none;
-        background: transparent;
-        color: ${colors.textMuted};
-        font-size: 16px;
-        cursor: pointer;
-        border-radius: 4px;
-        transition:
-          color 0.1s,
-          background 0.1s;
-        position: relative;
-      }
-      slot-view .sv-activity-btn:hover {
-        color: ${colors.textSecondary};
-        background: rgba(99, 102, 241, 0.08);
-      }
-      slot-view .sv-activity-btn.active {
-        color: ${colors.textPrimary};
-        background: rgba(99, 102, 241, 0.15);
-      }
-      slot-view .sv-activity-badge {
-        position: absolute;
-        top: 2px;
-        right: 2px;
-        min-width: 14px;
-        height: 14px;
-        background: ${colors.accent};
-        color: #fff;
-        font-size: 9px;
-        font-weight: 600;
-        border-radius: 7px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        padding: 0 3px;
+      /* The maximized recipe drawer covers the chat and the workbench, which stay mounted. */
+      slot-view .sv-body.maximized > .wb-layout {
+        display: none;
       }
 
       /* --- Explorer filter bar --- */

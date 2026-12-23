@@ -10,13 +10,50 @@ import {
   renderPdfPreviewPane,
   utf8ToBase64,
 } from '../shared/media-preview-pane.js';
+import type {
+  HtmlPreviewMode,
+  MediaPreviewBg,
+  MediaPreviewZoom,
+} from '../shared/media-preview-pane-model.js';
 import type { InlineMediaPreviewKind } from '../shared/workspace-file-preview.js';
 
 import type { SlotView } from './slot-view.js';
+import { realPath } from './slot-view-model.js';
 
-export function slotGatewayFileUrl(view: SlotView): string {
+/** How a file tab shows its media. */
+export interface SlotMediaView {
+  bg: MediaPreviewBg;
+  zoom: MediaPreviewZoom;
+  rate: number;
+  dimensions?: { width: number; height: number };
+  duration?: number;
+  loadError: string;
+  previewMode: HtmlPreviewMode;
+}
+
+const DEFAULT_MEDIA: SlotMediaView = {
+  bg: 'checker',
+  zoom: 'fit',
+  rate: 1,
+  loadError: '',
+  previewMode: 'preview',
+};
+
+export function slotViewMedia(view: Pick<SlotView, '_media'>, path: string): SlotMediaView {
+  return view._media.get(path) ?? DEFAULT_MEDIA;
+}
+
+export function setSlotViewMedia(
+  view: Pick<SlotView, '_media'>,
+  path: string,
+  changes: Partial<SlotMediaView>,
+): void {
+  view._media = new Map(view._media).set(path, { ...slotViewMedia(view, path), ...changes });
+}
+
+export function slotGatewayFileUrl(view: SlotView, path: string): string {
   return gatewayResourceUrl(
-    `/api/file?slotId=${encodeURIComponent(view.slotId)}&path=${encodeURIComponent(view._activeFile)}`,
+    `/api/file?slotId=${encodeURIComponent(view.slotId)}&path=${encodeURIComponent(path)}`,
   );
 }
 
@@ -27,28 +64,22 @@ function renderSlotImageOrSvg(
   src: unknown,
   fileUrl: string,
 ): TemplateResult {
+  const media = slotViewMedia(view, filePath);
   return renderImagePreviewPane({
     path: filePath,
     kind,
     src,
-    bg: view._mediaBg ?? 'checker',
-    zoom: view._mediaZoom ?? 'fit',
-    dimensions: view._mediaDimensions,
-    loadError: view._mediaLoadError || undefined,
+    bg: media.bg,
+    zoom: media.zoom,
+    dimensions: media.dimensions,
+    loadError: media.loadError || undefined,
     downloadHref: fileUrl ? gatewayMediaSrc(fileUrl) : undefined,
     testIdPrefix: 'slot-media',
-    onSelectBg: (bg) => {
-      view._mediaBg = bg;
-    },
-    onSelectZoom: (zoom) => {
-      view._mediaZoom = zoom;
-    },
-    onDimensions: (width, height) => {
-      view._mediaDimensions = { width, height };
-    },
-    onLoadError: (message) => {
-      view._mediaLoadError = message;
-    },
+    onSelectBg: (bg) => setSlotViewMedia(view, filePath, { bg }),
+    onSelectZoom: (zoom) => setSlotViewMedia(view, filePath, { zoom }),
+    onDimensions: (width, height) =>
+      setSlotViewMedia(view, filePath, { dimensions: { width, height } }),
+    onLoadError: (loadError) => setSlotViewMedia(view, filePath, { loadError }),
   });
 }
 
@@ -58,51 +89,53 @@ function renderSlotAudioOrVideo(
   kind: 'audio' | 'video',
   fileUrl: string,
 ): TemplateResult {
+  const media = slotViewMedia(view, filePath);
   return renderAudioVideoPreviewPane({
     path: filePath,
     kind,
     src: kind === 'video' ? gatewayVideoSrc(fileUrl) : gatewayMediaSrc(fileUrl),
-    rate: view._mediaRate ?? 1,
-    duration: view._mediaDuration,
-    dimensions: view._mediaDimensions,
-    loadError: view._mediaLoadError || undefined,
+    rate: media.rate,
+    duration: media.duration,
+    dimensions: media.dimensions,
+    loadError: media.loadError || undefined,
     downloadHref: gatewayMediaSrc(fileUrl),
     testIdPrefix: 'slot-media',
     onSelectRate: (rate, el) => {
-      view._mediaRate = rate;
+      setSlotViewMedia(view, filePath, { rate });
       if (el) el.playbackRate = rate;
     },
     onLoadedMetadata: (el) => {
-      if (Number.isFinite(el.duration) && el.duration > 0) view._mediaDuration = el.duration;
+      if (Number.isFinite(el.duration) && el.duration > 0)
+        setSlotViewMedia(view, filePath, { duration: el.duration });
       if (kind === 'video') {
         const video = el as HTMLVideoElement;
         if (video.videoWidth > 0 && video.videoHeight > 0) {
-          view._mediaDimensions = { width: video.videoWidth, height: video.videoHeight };
+          setSlotViewMedia(view, filePath, {
+            dimensions: { width: video.videoWidth, height: video.videoHeight },
+          });
         }
       }
     },
-    onLoadError: (message) => {
-      view._mediaLoadError = message;
-    },
+    onLoadError: (loadError) => setSlotViewMedia(view, filePath, { loadError }),
   });
 }
 
 export function renderSlotInlineMedia(
   view: SlotView,
-  filePath: string,
-  isBranchDiff: boolean,
+  path: string,
   kind: InlineMediaPreviewKind,
   renderCodeViewer: () => TemplateResult,
 ): TemplateResult {
-  const fileUrl = !isBranchDiff ? slotGatewayFileUrl(view) : '';
-  const hasContent = view._fileDrafts.has(view._activeFile) || view._files.has(view._activeFile);
-  const content =
-    view._fileDrafts.get(view._activeFile)?.editedContent ??
-    view._files.get(view._activeFile) ??
-    '';
+  const filePath = realPath(path);
+  // A frozen branch file has no address of its own.
+  const isBranchDiff = path !== filePath;
+  const media = slotViewMedia(view, path);
+  const fileUrl = isBranchDiff ? '' : slotGatewayFileUrl(view, path);
+  const hasContent = view._fileDrafts.has(path) || view._files.has(path);
+  const content = view._fileDrafts.get(path)?.editedContent ?? view._files.get(path) ?? '';
 
   if (kind === 'html') {
-    const mode = view._previewMode ?? 'preview';
+    const mode = media.previewMode;
     const loading = view._isLive && !hasContent;
     return renderHtmlPreviewPane({
       path: filePath,
@@ -112,9 +145,7 @@ export function renderSlotInlineMedia(
       loading,
       downloadHref: fileUrl ? gatewayMediaSrc(fileUrl) : undefined,
       testIdPrefix: 'slot-media',
-      onModeChange: (nextMode) => {
-        view._previewMode = nextMode;
-      },
+      onModeChange: (previewMode) => setSlotViewMedia(view, path, { previewMode }),
       renderSource: renderCodeViewer,
     });
   }
@@ -137,7 +168,7 @@ export function renderSlotInlineMedia(
   return renderPdfPreviewPane({
     path: filePath,
     src: gatewayMediaSrc(fileUrl),
-    loadError: view._mediaLoadError || undefined,
+    loadError: media.loadError || undefined,
     downloadHref: gatewayMediaSrc(fileUrl),
     testIdPrefix: 'slot-media',
   });

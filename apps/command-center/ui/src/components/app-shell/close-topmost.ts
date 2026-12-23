@@ -25,6 +25,7 @@ const DRAWER_CLOSE = [
   '[data-testid="work-inspector-close"]',
   '[data-testid="native-live-plan-close"]',
   '[data-testid="native-artifacts-close"]',
+  '[data-testid="session-peek-close"]',
 ].join(', ');
 /** An open drop tool, or the review notes with their Inspect copy and layout list. */
 const DROP_TOOLS = '[data-testid="drop-tool"], [data-testid="dn-annotate"][aria-pressed="true"]';
@@ -155,9 +156,14 @@ function closeDrawer(host: AppShellHost, from: readonly EventTarget[]): boolean 
     sendEscape(dropTool);
     return true;
   }
-  const slot = deepQueryAll('slot-view').find(isShown);
-  if (!slot?._sidebarOpen) return false;
-  slot._toggleSidebar();
+  const workbench =
+    deepQueryAll('slot-view').find(isShown)?._workbench ??
+    // In the Sessions grid the key closes the pane instead.
+    (host.route === 'native'
+      ? deepQueryAll('native-session-view').find(isShown)?.workbench
+      : undefined);
+  if (!workbench?.isOpen) return false;
+  workbench.setPosition('closed');
   return true;
 }
 

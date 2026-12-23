@@ -8,6 +8,7 @@ import {
   hasArtifactBrowserView,
 } from '../shared/artifact-browser-model.js';
 import type { LightboxItem } from '../shared/media-lightbox-types.js';
+import { slotTool } from '../slot-view/slot-view-tabs.js';
 import { slotViewHash } from '../slot-view/slot-view-url-state.js';
 import { ARTIFACT_TYPES, type ArtifactType } from '../workspace/workspace-artifacts.js';
 
@@ -69,7 +70,7 @@ export function liveRunDiffRedirectHash(
   ) {
     return null;
   }
-  return slotViewHash({ slotId: run.slotId, tab: 'diff', runId: run.id });
+  return slotViewHash({ slotId: run.slotId, shown: [slotTool('branch')], runId: run.id });
 }
 
 export function artifactBrowserViewFromRunDetailHash(

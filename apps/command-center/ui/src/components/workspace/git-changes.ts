@@ -416,11 +416,11 @@ export class GitChanges extends LitElement {
     `,
   ];
 
-  private _select(change: GitChange) {
+  private _select(change: GitChange, otherPane: boolean) {
     this.selectedPath = change.path;
     this.dispatchEvent(
       new CustomEvent('change-select', {
-        detail: { path: change.path, status: change.status },
+        detail: { path: change.path, status: change.status, otherPane },
         bubbles: true,
         composed: true,
       }),
@@ -480,11 +480,11 @@ export class GitChanges extends LitElement {
     }
   }
 
-  private _selectCommitted(file: BranchDiffFile) {
+  private _selectCommitted(file: BranchDiffFile, otherPane: boolean) {
     this.selectedPath = file.path;
     this.dispatchEvent(
       new CustomEvent('committed-select', {
-        detail: { path: file.path, status: file.status, oldPath: file.oldPath },
+        detail: { path: file.path, status: file.status, oldPath: file.oldPath, otherPane },
         bubbles: true,
         composed: true,
       }),
@@ -605,7 +605,7 @@ export class GitChanges extends LitElement {
       <div
         class="file-row ${this.selectedPath === f.path ? 'selected' : ''}"
         style=${indent === undefined ? nothing : `padding-left:${indent}px`}
-        @click=${() => this._selectCommitted(f)}
+        @click=${(event: MouseEvent) => this._selectCommitted(f, event.altKey)}
       >
         <span class="status-badge" style="background: ${color}22; color: ${color};"
           >${f.status}</span
@@ -719,7 +719,7 @@ export class GitChanges extends LitElement {
           ? 'selected'
           : ''}"
         style=${indent === undefined ? nothing : `padding-left:${indent}px`}
-        @click=${() => this._select(c)}
+        @click=${(event: MouseEvent) => this._select(c, event.altKey)}
       >
         <span class="status-badge" style="background: ${color}22; color: ${color};"
           >${c.status}</span

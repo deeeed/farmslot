@@ -1,18 +1,27 @@
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
 
-import type {
-  SlotViewActivityTarget,
-  SlotViewHashChangeTarget,
-  SlotViewUrlSyncTarget,
-} from './slot-view-url-effects.js';
+import { slotItem, slotTool } from './slot-view-tabs.js';
+import type { SlotViewHashChangeTarget, SlotViewUrlSyncTarget } from './slot-view-url-effects.js';
 
 mock.module('../../gateway-client.js', { namedExports: { gateway: {} } });
 mock.module('./slot-view-live-effects.js', {
-  namedExports: { loadSlotViewGitFileContent: () => Promise.resolve() },
+  namedExports: {
+    loadSlotViewDiffContent: () => Promise.resolve(),
+    loadSlotViewFileContent: () => Promise.resolve(),
+    loadSlotViewGitFileContent: () => Promise.resolve(),
+  },
 });
-const { handleSlotViewHashChange, restoreSlotViewActivityFromUrl, syncSlotViewUrlState } =
+const { slotWorkbench } = await import('../../testing/slot-workbench.js');
+const { handleSlotViewHashChange, syncSlotViewUrlState } =
   await import('./slot-view-url-effects.js');
+
+/** The workbench of a slot the view has settled on, with what the address names. */
+function shownWorkbench() {
+  const workbench = slotWorkbench([], 'runner-1');
+  workbench.hostUpdate();
+  return workbench;
+}
 
 test('late slot work cannot overwrite another route or a replacement view', (t) => {
   const previousLocation = Object.getOwnPropertyDescriptor(globalThis, 'location');
@@ -34,10 +43,12 @@ test('late slot work cannot overwrite another route or a replacement view', (t) 
       else Reflect.deleteProperty(globalThis, key);
     }
   });
+  const workbench = shownWorkbench();
+  workbench.open(slotItem('file', 'new.ts'));
   const view: SlotViewUrlSyncTarget = {
     slotId: 'runner-1',
     isConnected: true,
-    _activeFile: 'new.ts',
+    _workbench: workbench,
   };
   syncSlotViewUrlState(view);
   assert.deepEqual(writes, []);
@@ -53,7 +64,8 @@ test('late slot work cannot overwrite another route or a replacement view', (t) 
   syncSlotViewUrlState(view);
   assert.equal(writes.at(-1), '#slot/runner-1?file=new.ts');
   assert.equal(writes.length, 2);
-  location.hash = '#slot/runner-1?session=host&contextId=native-worker';
+  location.hash = '#slot/runner-1?contextId=native-worker';
+  workbench.open(slotTool('host-terminal'));
   syncSlotViewUrlState(view);
   assert.equal(writtenParams().get('session'), 'host');
   assert.equal(writtenParams().get('contextId'), 'native-worker');
@@ -69,10 +81,10 @@ test('late slot work cannot overwrite another route or a replacement view', (t) 
   assert.deepEqual(writes, ['#slot/runner-1?recipeRun=r']);
 });
 
-test('slot-view ?tab=diff restores Branch Changes without eager diff load and resets cleanly on Back', (t) => {
+test('?tab=diff shows the Branch tab for that visit, also before the first files are read', (t) => {
   const previousLocation = Object.getOwnPropertyDescriptor(globalThis, 'location');
   const previousHistory = Object.getOwnPropertyDescriptor(globalThis, 'history');
-  const location = { hash: '#slot/runner-1?tab=diff' };
+  const location = { hash: '#slot/runner-1' };
   const writes: string[] = [];
   Object.defineProperty(globalThis, 'location', { configurable: true, value: location });
   Object.defineProperty(globalThis, 'history', {
@@ -88,82 +100,32 @@ test('slot-view ?tab=diff restores Branch Changes without eager diff load and re
       else Reflect.deleteProperty(globalThis, key);
     }
   });
-
-  let loadedBranchDiff = false;
-  const view: SlotViewActivityTarget &
-    SlotViewUrlSyncTarget & { _loadBranchDiff: () => Promise<void> } = {
+  const _workbench = shownWorkbench();
+  _workbench.open(slotTool('changes'));
+  const view: SlotViewHashChangeTarget = {
     slotId: 'runner-1',
-    isConnected: true,
-    _activity: 'explorer',
-    _sidebarOpen: false,
-    _loadBranchDiff: () => {
-      loadedBranchDiff = true;
-      return Promise.resolve();
-    },
-  };
-
-  restoreSlotViewActivityFromUrl(view);
-  assert.equal(view._activity, 'changes');
-  assert.equal(view._sidebarOpen, true);
-  // PR base detection in initSlotViewLive owns calling _loadBranchDiff; URL restore must not load prematurely.
-  assert.equal(loadedBranchDiff, false);
-
-  // While on Branch Changes, URL sync retains ?tab=diff.
-  location.hash = '#slot/runner-1?file=a.ts';
-  syncSlotViewUrlState(view);
-  assert.equal(writes.at(-1), '#slot/runner-1?tab=diff');
-
-  // Navigating Back (or switching to a bare slot URL) restores the pre-override activity so ?tab=diff is not re-stamped.
-  location.hash = '#slot/runner-1';
-  restoreSlotViewActivityFromUrl(view);
-  assert.equal(view._activity, 'explorer');
-  assert.equal(view._sidebarOpen, false);
-  writes.length = 0;
-  syncSlotViewUrlState(view);
-  assert.deepEqual(writes, []);
-
-  // Reloading a bare #slot/<id> with a saved Source Control sidebar preserves `source` instead of resetting it.
-  const sourceView: SlotViewActivityTarget & SlotViewUrlSyncTarget = {
-    slotId: 'runner-1',
-    isConnected: true,
-    _activity: 'source',
-    _sidebarOpen: true,
-  };
-  location.hash = '#slot/runner-1';
-  restoreSlotViewActivityFromUrl(sourceView);
-  assert.equal(sourceView._activity, 'source');
-  assert.equal(sourceView._sidebarOpen, true);
-
-  // Deep-linking to ?tab=diff from saved `source` and navigating Back restores `source`.
-  location.hash = '#slot/runner-1?tab=diff';
-  restoreSlotViewActivityFromUrl(sourceView);
-  assert.equal(sourceView._activity, 'changes');
-  location.hash = '#slot/runner-1';
-  restoreSlotViewActivityFromUrl(sourceView);
-  assert.equal(sourceView._activity, 'source');
-  assert.equal(sourceView._sidebarOpen, true);
-
-  // Hashchange updates ?tab=diff and Back even while initial file hydration (_fileUrlReady === false) is still pending.
-  const pendingHydrationView: SlotViewHashChangeTarget = {
-    slotId: 'runner-1',
+    _slot: null,
     isConnected: true,
     _fileUrlReady: false,
-    _activity: 'source',
-    _sidebarOpen: true,
+    _workbench,
+    _workbenchRunId: '',
     _historyOpen: false,
     _historyRunId: '',
   };
-  location.hash = '#slot/runner-1?tab=diff&history=1&historyRun=run-1';
-  handleSlotViewHashChange(pendingHydrationView);
-  assert.equal(pendingHydrationView._activity, 'changes');
-  assert.equal(pendingHydrationView._sidebarOpen, true);
-  assert.equal(pendingHydrationView._historyOpen, true);
-  assert.equal(pendingHydrationView._historyRunId, 'run-1');
+  const shown = () => _workbench.shown.map(({ kind }) => kind);
 
+  location.hash = '#slot/runner-1?tab=diff&history=1&historyRun=run-1';
+  handleSlotViewHashChange(view);
+  assert.deepEqual(shown(), ['branch']);
+  assert.deepEqual([view._historyOpen, view._historyRunId], [true, 'run-1']);
+  // The address keeps naming the tab while it is on screen.
+  location.hash = '#slot/runner-1?file=a.ts';
+  syncSlotViewUrlState({ slotId: 'runner-1', isConnected: true, _workbench });
+  assert.equal(writes.at(-1), '#slot/runner-1?tab=diff');
+
+  // Back returns to what the operator had open.
   location.hash = '#slot/runner-1';
-  handleSlotViewHashChange(pendingHydrationView);
-  assert.equal(pendingHydrationView._activity, 'source');
-  assert.equal(pendingHydrationView._sidebarOpen, true);
-  assert.equal(pendingHydrationView._historyOpen, false);
-  assert.equal(pendingHydrationView._historyRunId, '');
+  handleSlotViewHashChange(view);
+  assert.deepEqual(shown(), ['changes']);
+  assert.deepEqual([view._historyOpen, view._historyRunId], [false, '']);
 });

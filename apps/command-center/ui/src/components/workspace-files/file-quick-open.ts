@@ -20,8 +20,6 @@ export class FileQuickOpen extends LitElement {
   @query('input') private input!: HTMLInputElement;
   private picker?: FilePicker;
   private stopIndex?: () => void;
-  /** Focus was in the side pane, so that is the pane Enter opens in. */
-  private fromBeside = false;
 
   static styles = [
     fileRowStyles,
@@ -76,7 +74,7 @@ export class FileQuickOpen extends LitElement {
   }
 
   /** Opens it, or selects the query when it is open already. */
-  show(fromBeside: boolean): void {
+  show(): void {
     if (!this.files) return;
     if (this.dialog.open) {
       this.input.select();
@@ -84,7 +82,6 @@ export class FileQuickOpen extends LitElement {
     }
     // The `close` event of a dialog that was open a moment ago may not have come yet.
     this.release();
-    this.fromBeside = fromBeside;
     this.failure = '';
     this.input.value = '';
     this.picker = this.files.picker(() => this.find(this.active));
@@ -136,14 +133,13 @@ export class FileQuickOpen extends LitElement {
     if (!row || !this.files) return;
     const { line, column } = this.rows;
     const picker = this.picker;
-    const beside = otherPane !== this.fromBeside;
-    const refusal = await this.files.refusal(row.path, beside);
+    const refusal = await this.files.refusal(row.path);
     // Closed, or opened again, while the saved copy was looked up.
     if (picker !== this.picker) return;
     this.failure = refusal ?? '';
     if (refusal) return;
     this.close();
-    this.files.open({ path: row.path, line, column }, beside);
+    this.files.open({ path: row.path, line, column }, otherPane);
   }
 
   private readonly onKeyDown = (event: KeyboardEvent) => {

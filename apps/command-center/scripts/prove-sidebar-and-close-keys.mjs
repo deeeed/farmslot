@@ -275,14 +275,19 @@ async function proveSlotAndDrops(ctx) {
   const { page, drive, keys, client } = ctx;
   const { reach } = drive;
   await open({ page }, '#slot/proof-1');
-  await reach((s) => s.slot === true, 'slot file sidebar');
-  await page.evaluate(BLUR);
-  await closes(ctx, 'Alt+w', 'the slot file sidebar', (s) => s.slot === false);
-  // Its own key is not for terminals, and the slot's terminal takes the focus when it connects.
+  // Option+W is not for terminals, and the slot's terminal takes the focus when it connects.
+  await reach(
+    (s) => s.slot === false && s.live && s.focus === 'terminal',
+    'the slot with its workbench closed',
+  );
   await page.evaluate(BLUR);
   await keys.press('Meta+Shift+b');
-  await reach((s) => s.slot === true, 'sidebar back');
-  await closes(ctx, 'Meta+w', 'the slot file sidebar', (s) => s.slot === false);
+  await reach((s) => s.slot === true, 'the slot files');
+  await closes(ctx, 'Alt+w', 'the slot workbench', (s) => s.slot === false);
+  await page.evaluate(BLUR);
+  await keys.press('Meta+Shift+b');
+  await reach((s) => s.slot === true, 'files back');
+  await closes(ctx, 'Meta+w', 'the slot workbench', (s) => s.slot === false);
 
   const { drop } = await client.call('drop.push', {
     kind: 'artifact',
@@ -318,15 +323,14 @@ async function breakChecks({ page, drive, keys }, [alpha]) {
       (s) => s.panes.length === 0,
     ],
     [
-      'slot sidebar',
+      'slot workbench',
       '#slot/proof-1',
       (s) => s.slot !== null,
-      "customElements.get('slot-view').prototype._toggleSidebar=()=>{};",
-      // The stored layout decides whether it starts open; open it first in either case.
+      "document.querySelector('farm-app').querySelector('slot-view')._workbench.setPosition=()=>{};",
       async () => {
-        await page.evaluate(
-          "(()=>{const v=document.querySelector('slot-view')??document.querySelector('farm-app').querySelector('slot-view');v._sidebarOpen=true;})()",
-        );
+        // The run before this one may have left it open.
+        if (!(await drive.state()).slot) await keys.press('Meta+Shift+b');
+        await drive.reach((s) => s.slot === true, 'the slot files');
         await keys.press('Alt+w');
       },
       (s) => s.slot === false,

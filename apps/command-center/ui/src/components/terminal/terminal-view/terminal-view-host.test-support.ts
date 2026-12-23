@@ -40,6 +40,7 @@ export function createHost(overrides: Partial<TerminalViewHost> = {}): {
     compact: false,
     quietChrome: false,
     nativeWorkers: [],
+    fileLinks: false,
     bareSession: false,
     _lifecycle: '',
     _agent: '',

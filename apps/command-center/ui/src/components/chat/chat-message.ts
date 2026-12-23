@@ -12,14 +12,8 @@ import { highlightGeneration, onHighlighterReady } from '../../utils/code-highli
 import { chatMarkdownKey, renderChatMarkdown } from '../../utils/markdown.js';
 
 import { renderChatMessageActions } from './chat-message-actions.js';
+import type { ChatOpenFileDetail } from './chat-open-events.js';
 import { openChatViewLink } from './chat-session-link.js';
-
-/** Asks the chat view to open a workspace file a message names (a file chip was clicked). */
-export interface ChatOpenFileDetail {
-  path: string;
-  line?: number;
-  column?: number;
-}
 
 const COPIED_MS = 1200;
 
@@ -355,6 +349,7 @@ export class ChatMessageElement extends LitElement {
       path,
       ...(line > 0 ? { line } : {}),
       ...(column > 0 ? { column } : {}),
+      ...(event.altKey ? { otherPane: true } : {}),
     };
     this.dispatchEvent(
       new CustomEvent<ChatOpenFileDetail>('chat-open-file', {
@@ -487,8 +482,5 @@ export class ChatMessageElement extends LitElement {
 declare global {
   interface HTMLElementTagNameMap {
     'chat-message': ChatMessageElement;
-  }
-  interface HTMLElementEventMap {
-    'chat-open-file': CustomEvent<ChatOpenFileDetail>;
   }
 }

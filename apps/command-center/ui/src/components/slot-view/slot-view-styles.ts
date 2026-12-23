@@ -3,6 +3,7 @@ import { html } from 'lit';
 import { colors } from '../../styles/theme-tokens.js';
 import type { RecoveryPhase } from '../../utils/reconnect.js';
 import { renderMediaPreviewPaneStyles } from '../shared/media-preview-pane-styles.js';
+import { workbenchStyles } from '../workbench/workbench-styles.js';
 
 import { renderSlotViewPanelStyles } from './slot-view-panel-styles.js';
 import { renderSlotViewShellStyles } from './slot-view-shell-styles.js';
@@ -25,6 +26,7 @@ export function renderSlotViewStyles(recoveryPhase: RecoveryPhase) {
         background: ${colors.bgCardHover};
         text-decoration: underline;
       }
+      ${workbenchStyles}
       ${renderSlotViewShellStyles()}
       ${renderSlotViewWorkspaceStyles()}
       ${renderMediaPreviewPaneStyles('slot-view ')}

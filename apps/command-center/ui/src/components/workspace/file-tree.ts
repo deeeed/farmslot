@@ -116,11 +116,11 @@ export class FileTree extends LitElement {
     this.expandedPaths = next;
   }
 
-  private _selectFile(path: string) {
+  private _selectFile(path: string, otherPane: boolean) {
     this.selectedPath = path;
     this.dispatchEvent(
       new CustomEvent('file-select', {
-        detail: { path },
+        detail: { path, otherPane },
         bubbles: true,
         composed: true,
       }),
@@ -234,7 +234,8 @@ export class FileTree extends LitElement {
           data-git-ignored=${isIgnored ? 'true' : nothing}
           title=${rowTitle}
           style="padding-left: ${indent}px"
-          @click=${() => (isDir ? this._toggleDir(entry.path) : this._selectFile(entry.path))}
+          @click=${(event: MouseEvent) =>
+            isDir ? this._toggleDir(entry.path) : this._selectFile(entry.path, event.altKey)}
           @dblclick=${() => {
             if (!isDir) this._pinFile(entry.path);
           }}
