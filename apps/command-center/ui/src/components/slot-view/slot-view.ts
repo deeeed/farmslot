@@ -597,7 +597,6 @@ export class SlotView extends SlotViewRecipePresenter {
   }
 
   async _handleFileSelect(path: string) {
-    this._revealColumn = 0;
     this._workspaceFiles.noteOpened(path);
     return await handleSlotViewFileSelect(this, path);
   }

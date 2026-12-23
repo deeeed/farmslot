@@ -18,7 +18,16 @@ async function put(root: string, file: string): Promise<void> {
   await mkdir(path.dirname(path.join(root, file)), { recursive: true });
   await writeFile(path.join(root, file), file);
 }
-const git = (root: string, ...args: string[]) => execFileSync('git', args, { cwd: root });
+const identity = [
+  '-c',
+  'user.name=t',
+  '-c',
+  'user.email=t@example.org',
+  '-c',
+  'commit.gpgsign=false',
+];
+const git = (root: string, ...args: string[]) =>
+  execFileSync('git', [...identity, ...args], { cwd: root });
 
 test('Git lists tracked and new files, names as they are, without ignored or deleted ones', async (t) => {
   const root = await workspace(t, ['.gitignore', 'a.ts', 'gone.ts', 'sub/é 文.md', 'out/x.js']);
@@ -135,4 +144,31 @@ test('an accepted revision and an unchanged unwatched workspace are answered wit
   assert.equal(indexer.listed, 4, 'HEAD moved');
   await indexer.read({ root, accept: 'unknown' });
   assert.equal(indexer.listed, 5);
+});
+
+test('without a watcher, a commit that leaves the index alone is noticed', async (t) => {
+  const main = await workspace(t, ['a.ts']);
+  git(main, 'add', '-A');
+  git(main, 'commit', '-q', '-m', 'first');
+  const linked = path.join(main, 'linked');
+  git(main, 'worktree', 'add', '-q', '-b', 'other', linked);
+  for (const root of [main, linked]) {
+    const indexer = new WorkspaceIndexer();
+    await indexer.read({ root, unwatched: true });
+    await indexer.read({ root, unwatched: true });
+    assert.equal(indexer.listed, 1);
+    git(
+      root,
+      'update-ref',
+      'HEAD',
+      git(root, 'commit-tree', '-m', 'x', 'HEAD^{tree}').toString().trim(),
+    );
+    await indexer.read({ root, unwatched: true });
+    assert.equal(indexer.listed, 2, root);
+    git(root, 'pack-refs', '--all');
+    await indexer.read({ root, unwatched: true });
+    const packed = indexer.listed;
+    await indexer.read({ root, unwatched: true });
+    assert.equal(indexer.listed, packed);
+  }
 });

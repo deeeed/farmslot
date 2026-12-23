@@ -1,6 +1,7 @@
 import {
   FileSearch,
   type FileSearchPaths,
+  indexOfPath,
   parseFileQuery,
 } from '@farmslot/protocol/workspace-files';
 
@@ -27,7 +28,12 @@ export class FilePicker {
   private search?: { from: readonly string[]; files: FileSearch };
 
   constructor(
-    private readonly index: { readonly paths: readonly string[]; readonly files: FileSearchPaths },
+    private readonly index: {
+      readonly paths: readonly string[];
+      readonly files: FileSearchPaths;
+      /** Whether `paths` is every file there is. */
+      readonly complete: boolean;
+    },
     private readonly recent: readonly string[],
     private changed: readonly string[],
   ) {}
@@ -58,7 +64,10 @@ export class FilePicker {
     const notes = new Map<string, FileRow['note']>();
     for (const path of this.recent) notes.set(path, 'recent');
     for (const path of this.changed) if (!notes.has(path)) notes.set(path, 'changed');
-    return [...notes].slice(0, MAX_ROWS).map(([path, note]) => ({ path, note, positions: [] }));
+    const { complete, paths } = this.index;
+    // A recent file may be deleted by now.
+    const present = [...notes].filter(([path]) => !complete || indexOfPath(paths, path) >= 0);
+    return present.slice(0, MAX_ROWS).map(([path, note]) => ({ path, note, positions: [] }));
   }
 }
 

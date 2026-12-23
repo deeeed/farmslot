@@ -39,6 +39,7 @@ export async function handleSlotViewDiagnosticNavigate(
     requestAnimationFrame(() =>
       requestAnimationFrame(() => {
         view._revealLine = detail.line;
+        view._revealColumn = 0;
       }),
     );
   }

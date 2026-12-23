@@ -20,7 +20,7 @@ import { resolveObservedNativeWorkspace } from '../methods/native-workspace.js';
 import { resourceRevisions } from './revisions.js';
 import { upstreamObservers } from './upstream-observers.js';
 import { type IndexRequest, WorkspaceIndexes } from './workspace-index.js';
-import { workspaceObservations } from './workspace-observations.js';
+import { type WorkspaceBinding, workspaceObservations } from './workspace-observations.js';
 import {
   captureWorkspaceRead,
   isWorkspaceObservedRead,
@@ -87,6 +87,14 @@ function indexRead(
   };
 }
 
+async function assertCurrent(binding: WorkspaceBinding): Promise<void> {
+  if (!(await binding.current()))
+    throw new GatewayMethodError(
+      'RESOURCE_OBSERVATION_UNAVAILABLE',
+      'Workspace source or identity changed during the read',
+    );
+}
+
 /**
  * Admits one observed workspace read. A file edit supersedes a read of the workspace, but not
  * one of its index, so that read is fenced by the workspace's identity alone.
@@ -100,13 +108,7 @@ export async function admitWorkspaceRead(
   if (!isWorkspaceIndexMethod(method)) return captureWorkspaceRead(params, keys, resolveNative);
   const read = indexRead(method, params, resolveNative, 'observer');
   const { binding } = await workspaceIndexes.refresh(read.queryId, keys, read.resolve);
-  return async () => {
-    if (!(await binding.current()))
-      throw new GatewayMethodError(
-        'RESOURCE_OBSERVATION_UNAVAILABLE',
-        'Workspace source or identity changed during the read',
-      );
-  };
+  return () => assertCurrent(binding);
 }
 
 /** Handles `fs.index` and `native.session.workspace.index`. */
@@ -124,8 +126,16 @@ export async function readWorkspaceIndexRoute(
       : undefined,
     principal.id,
   );
-  // An observed read was brought up to date when it was admitted.
-  if (!isWorkspaceObservedRead())
-    await workspaceIndexes.refresh(read.queryId, read.keys, read.resolve);
-  return workspaceIndexes.answer(read.queryId, read.since);
+  // An observed read was brought up to date when it was admitted, and is checked after this.
+  if (isWorkspaceObservedRead() && workspaceIndexes.holds(read.queryId))
+    return workspaceIndexes.answer(read.queryId, read.since);
+  const { binding } = await workspaceIndexes.refresh(read.queryId, read.keys, read.resolve);
+  const result = await workspaceIndexes.answer(read.queryId, read.since);
+  await assertCurrent(binding);
+  return result;
+}
+
+export function disposeWorkspaceReads(): void {
+  workspaceIndexes.dispose();
+  workspaceObservations.dispose();
 }

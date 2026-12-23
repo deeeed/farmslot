@@ -16,6 +16,7 @@ export async function navigateSlotViewComment(
     requestAnimationFrame(() =>
       requestAnimationFrame(() => {
         view._revealLine = detail.line!;
+        view._revealColumn = 0;
       }),
     );
   }
@@ -31,6 +32,11 @@ export async function openSlotViewIndexedFile(
   view._revealLine = 0;
   chooseSlotViewFileWhileLoading(view, resolvedPath);
   await view._handleFileSelect(resolvedPath);
+  // A tab that shows the file's changes shows the file instead.
+  if (view._openFiles.some((tab) => tab.path === resolvedPath && tab.type === 'diff'))
+    view._openFiles = view._openFiles.map((tab) =>
+      tab.path === resolvedPath ? { ...tab, type: 'file' } : tab,
+    );
   if (line > 0) {
     requestAnimationFrame(() =>
       requestAnimationFrame(() => {

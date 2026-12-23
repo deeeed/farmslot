@@ -16,6 +16,7 @@ import { getNode } from '../fleet/machine-registry.js';
 import { nodeModelCatalogs } from '../runners/model-catalog.js';
 import { nativeSessionManager } from '../runners/native/manager.js';
 import { runnerSupportsReadonlyReviewWorkspace } from '../runners/native/review-workspace.js';
+import { authorizeNativeWorkerHistory } from '../runners/native/worker-history.js';
 import {
   DEFAULT_COPILOT_RUNNER,
   getRunnerDefinition,
@@ -267,7 +268,10 @@ export async function resolveObservedNativeWorkspace(
   const { runWithSessionOriginator } = await loadWorkOriginator();
   // An index read's revision is no part of the session it names.
   const { since: _since, ...target } = params;
-  const { session } = (await runWithSessionOriginator(principal, () =>
+  // A session read also answers for a released lease, whose directory another task may hold now.
+  if (target.worker !== undefined)
+    await authorizeNativeWorkerHistory(Methods.NATIVE_SESSION_WORKSPACE_LIST, target);
+  const { session, scope } = (await runWithSessionOriginator(principal, () =>
     nativeSessionRoute(
       Methods.NATIVE_SESSION_READ,
       {
@@ -277,7 +281,10 @@ export async function resolveObservedNativeWorkspace(
       principal,
     ),
   )) as import('@farmslot/protocol').NativeSessionReadResult;
-  if (session.workerManaged && ['closed', 'failed', 'closing'].includes(session.state))
+  if (
+    session.workerManaged &&
+    (scope?.released || ['closed', 'failed', 'closing'].includes(session.state))
+  )
     throw new Error('Current workspace is unavailable for a closed or transferred worker');
   return {
     ownerId: session.ownerPrincipalId,

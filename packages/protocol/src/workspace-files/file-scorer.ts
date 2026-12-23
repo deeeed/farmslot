@@ -4,7 +4,7 @@
 // 2. A cheap right-to-left score keeps the best `limit` in a heap.
 // 3. An alignment pass orders those and picks the characters to highlight.
 // 4. A query that only grew searches the previous matches.
-import { parseFileQuery } from './file-query.js';
+import { lowerSameLength, parseFileQuery } from './file-query.js';
 
 export const FILE_SEARCH_LIMIT = 100;
 
@@ -69,13 +69,6 @@ function characterMask(lower: string): number {
   let mask = 0;
   for (let index = 0; index < lower.length; index++) mask |= characterBit(lower.charCodeAt(index));
   return mask >>> 0;
-}
-
-/** Lowercase without moving a character: a few, such as `İ`, lowercase to two code units. */
-function lowerSameLength(path: string): string {
-  const lower = path.toLowerCase();
-  if (lower.length === path.length) return lower;
-  return path.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
 }
 
 export function prepareFileSearch(paths: readonly string[]): FileSearchPaths {
@@ -200,7 +193,8 @@ function alignPath(
   return { score, positions: [...positions].sort((left, right) => left - right) };
 }
 
-function indexOfPath(paths: readonly string[], path: string): number {
+/** Where `path` is in a sorted list, or -1. */
+export function indexOfPath(paths: readonly string[], path: string): number {
   let low = 0;
   let high = paths.length - 1;
   while (low <= high) {

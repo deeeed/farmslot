@@ -184,3 +184,12 @@ test('a keystroke over 50,000 paths stays within its budget', (t) => {
   // The median, because a busy CI machine can stall any single search.
   assert.ok(at(0.5) <= 15, `median ${at(0.5)} ms`);
 });
+
+test('letters whose lowercase is longer or depends on their place are still found', () => {
+  for (const path of ['docs/\u0130stanbul-Plan.md', '\u039f\u0394\u039f\u03a3.md']) {
+    const files = new FileSearch(prepareFileSearch([path]), {});
+    const name = path.slice(path.lastIndexOf('/') + 1);
+    const [match] = files.search(name).matches;
+    assert.equal(match?.positions.map((at) => path[at]).join(''), name);
+  }
+});

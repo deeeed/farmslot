@@ -76,7 +76,12 @@ export class FileMentionList extends LitElement {
       this.end();
       return true;
     }
-    if (!this.rows.length) return false;
+    if (!this.rows.length) {
+      // The files are on their way: sending now would send half a path.
+      const { state } = this.files!.index;
+      const coming = !state.data && !state.error && gateway.connectionState === 'connected';
+      return coming && (event.key === 'Enter' || event.key === 'Tab');
+    }
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       this.active = stepRow(this.active, this.rows.length, event.key === 'ArrowDown' ? 1 : -1);
       return true;

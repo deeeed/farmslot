@@ -6,6 +6,7 @@ export {
   type FileSearchMatch,
   type FileSearchPaths,
   type FileSearchResult,
+  indexOfPath,
   prepareFileSearch,
 } from './file-scorer.js';
 export { applyPathDelta, diffSortedPaths, mergeWorkspaceIndex } from './index-delta.js';

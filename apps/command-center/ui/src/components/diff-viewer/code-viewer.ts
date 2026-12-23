@@ -9,6 +9,8 @@ import { renderMarkdown } from '../../utils/markdown.js';
 import { adoptDocumentCss } from '../../utils/shadow-css.js';
 import { gatewayMediaHtml } from '../shared/gateway-media-src.js';
 
+import { createViewerModel } from './viewer-model.js';
+
 // Monaco is multi-MB of JS. Loading it eagerly forces every page reload to
 // re-parse it on the main thread, which compounds with HMR full-reload bursts
 // from background agents and trips Chrome's "Page Unresponsive" watchdog.
@@ -258,8 +260,7 @@ export class CodeViewer extends LitElement {
     if (!container) return;
     const m = monacoApi!;
 
-    const modelUri = m.Uri.parse(`file:///${this.filePath || this.filename || 'untitled'}`);
-    const model = m.editor.createModel(this.content, this.language, modelUri);
+    const model = createViewerModel(m, this);
     this._hostContent = this.content;
 
     this._editor = m.editor.create(container, {
@@ -349,8 +350,7 @@ export class CodeViewer extends LitElement {
       if (this._editor && monacoApi && !keep) {
         const m = monacoApi;
         this._editor.getModel()?.dispose();
-        const uri = m.Uri.parse(`file:///${this.filePath || this.filename || 'untitled'}`);
-        this._editor.setModel(m.editor.createModel(this.content, this.language, uri));
+        this._editor.setModel(createViewerModel(m, this));
         this._hostContent = this.content;
         this._applyDecorations();
         this._applyCommentDecorations();

@@ -15,13 +15,14 @@ const RETRY_MS = 10_000;
 /** A first read arrives before its client is registered as an observer. */
 const ADMISSION_MS = 5_000;
 const MAX_SOURCES = 64;
+/** How long a list nobody shows stays watched, so opening it again is instant. */
+const IDLE_MS = 10 * 60_000;
 
 export type IndexRequest = Omit<NodeFsIndexParams, 'root' | 'taskDir'>;
 
 interface Source {
   id: string;
   target: ResolvedWorkspace;
-  keys: Map<string, ResourceKey>;
   watch?: WorkspaceWatch;
   arming?: Promise<void>;
   /** The revision readers were last given; `null` after a list that failed. */
@@ -40,7 +41,7 @@ interface Reader {
   resolve(): Promise<ResolvedWorkspace>;
   keys: readonly ResourceKey[];
   readAt: number;
-  source?: Source;
+  source: Source;
 }
 
 export interface WorkspaceIndexDeps {
@@ -54,6 +55,7 @@ export interface WorkspaceIndexDeps {
 export class WorkspaceIndexes {
   private readonly sources = new Map<string, Source>();
   private readonly readers = new Map<string, Reader>();
+  private sweeping?: ReturnType<typeof setTimeout>;
 
   constructor(private readonly deps: WorkspaceIndexDeps) {}
 
@@ -63,68 +65,64 @@ export class WorkspaceIndexes {
     keys: readonly ResourceKey[],
     resolve: Reader['resolve'],
   ): Promise<ResolvedWorkspace> {
-    const readAt = Date.now();
-    // Kept, not replaced: a read under way sets its source.
-    const reader = this.readers.get(queryId) ?? { resolve, keys, readAt };
-    Object.assign(reader, { resolve, keys, readAt });
-    this.readers.set(queryId, reader);
-    const source = await this.settle(reader);
-    return source.target;
+    // A caller that may not read this workspace fails here, and leaves no trace.
+    const target = await resolve();
+    const source = this.sourceOf(target);
+    const previous = this.readers.get(queryId)?.source;
+    this.readers.set(queryId, { resolve, keys, readAt: Date.now(), source });
+    if (previous && previous !== source) this.dropUnread(previous);
+    this.sweeping ??= this.sweepLater();
+    await this.settle(source);
+    return target;
+  }
+
+  holds(queryId: string): boolean {
+    return Boolean(this.readers.get(queryId)?.source.revision);
   }
 
   /** The held list, or what changed since `since`. Lists nothing after a `refresh`. */
   async answer(queryId: string, since: string | undefined): Promise<WorkspaceIndexResult> {
     const source = this.readers.get(queryId)?.source;
-    if (!source?.revision) throw new Error('The workspace index was dropped during the read');
-    const result = await this.deps.list(source.target, { accept: source.revision, since });
-    // The machine restarted and listed again.
-    this.settled(source, result.revision);
+    const accept = source?.revision;
+    if (!source || !accept) throw new Error('The workspace index was dropped during the read');
+    const result = await this.deps.list(source.target, { accept, since });
+    // Its machine restarted and listed again. A list that finished meanwhile is newer than this.
+    if (source.revision === accept && this.isHeld(source)) this.settled(source, result.revision);
     return result;
   }
 
   dispose(): void {
+    clearTimeout(this.sweeping);
+    this.sweeping = undefined;
     for (const source of this.sources.values()) this.drop(source);
     this.readers.clear();
   }
 
-  private async settle(reader: Reader): Promise<Source> {
-    const source = this.sourceOf(reader, await reader.resolve());
+  private async settle(source: Source): Promise<void> {
     await this.arm(source);
     if (source.watch && source.revision) {
-      if (!source.dirty) return source;
-      if (Date.now() < source.listedAt + RELIST_INTERVAL_MS) {
-        this.schedule(source);
-        return source;
-      }
+      if (!source.dirty) return;
+      if (Date.now() < source.listedAt + RELIST_INTERVAL_MS) return this.schedule(source);
     }
     await this.list(source);
-    return source;
   }
 
-  private sourceOf(reader: Reader, target: ResolvedWorkspace): Source {
+  private sourceOf(target: ResolvedWorkspace): Source {
     const id = JSON.stringify([target.binding.sourceId, target.taskDir ?? '']);
     let source = this.sources.get(id);
     if (!source) {
-      source = {
-        id,
-        target,
-        keys: new Map(),
-        dirty: true,
-        dirtySince: 0,
-        lastEventAt: 0,
-        listedAt: 0,
-      };
+      source = { id, target, dirty: true, dirtySince: 0, lastEventAt: 0, listedAt: 0 };
       if (this.sources.size >= MAX_SOURCES) this.evict(this.sources.values().next().value!);
     }
     // The latest binding carries the connection that is current now.
     source.target = target;
     this.sources.delete(id);
     this.sources.set(id, source);
-    for (const key of reader.keys) source.keys.set(resourceKeyId(key), key);
-    const previous = reader.source;
-    reader.source = source;
-    if (previous && previous !== source && !this.readersOf(previous).length) this.drop(previous);
     return source;
+  }
+
+  private isHeld(source: Source): boolean {
+    return this.sources.get(source.id) === source;
   }
 
   private readersOf(source: Source): Array<[string, Reader]> {
@@ -138,11 +136,36 @@ export class WorkspaceIndexes {
     source.watch = undefined;
   }
 
+  private dropUnread(source: Source): void {
+    if (!this.readersOf(source).length) this.drop(source);
+  }
+
   /** Clients that still show this list read again, which starts a new source. */
   private evict(source: Source): void {
     this.drop(source);
-    for (const [queryId] of this.readersOf(source)) this.readers.delete(queryId);
-    for (const key of source.keys.values()) this.deps.publish(key);
+    for (const [queryId, reader] of this.readersOf(source)) this.forget(queryId, reader);
+  }
+
+  /** Its clients, if any are left, read again and are given the answer that holds now. */
+  private forget(queryId: string, reader: Reader): void {
+    this.readers.delete(queryId);
+    for (const key of reader.keys) this.deps.publish(key);
+  }
+
+  private sweepLater(): ReturnType<typeof setTimeout> {
+    return setTimeout(() => {
+      this.sweeping = undefined;
+      const observed = this.deps.observed();
+      const now = Date.now();
+      for (const [queryId, reader] of this.readers) {
+        if (observed.has(queryId)) reader.readAt = now;
+        else if (now >= reader.readAt + IDLE_MS) {
+          this.readers.delete(queryId);
+          this.dropUnread(reader.source);
+        }
+      }
+      if (this.readers.size) this.sweeping = this.sweepLater();
+    }, IDLE_MS).unref();
   }
 
   private arm(source: Source): Promise<void> | undefined {
@@ -157,7 +180,7 @@ export class WorkspaceIndexes {
       })
       .then(
         (watch) => {
-          if (this.sources.get(source.id) !== source) return watch.close();
+          if (!this.isHeld(source)) return watch.close();
           source.watch = watch;
           // Whatever happened while nothing watched went unseen.
           source.dirty = true;
@@ -173,7 +196,7 @@ export class WorkspaceIndexes {
   }
 
   private changed(source: Source): void {
-    if (this.sources.get(source.id) !== source) return;
+    if (!this.isHeld(source)) return;
     source.lastEventAt = Date.now();
     if (!source.dirty || !source.dirtySince) source.dirtySince = source.lastEventAt;
     source.dirty = true;
@@ -200,31 +223,55 @@ export class WorkspaceIndexes {
   }
 
   private async relist(source: Source): Promise<void> {
-    if (!source.dirty || this.sources.get(source.id) !== source) return;
+    if (!source.dirty || !this.isHeld(source)) return;
     if (Date.now() < this.dueAt(source)) return this.schedule(source);
     const observed = this.deps.observed();
-    const reader = this.readersOf(source).find(
-      ([queryId, held]) => observed.has(queryId) || Date.now() < held.readAt + ADMISSION_MS,
-    )?.[1];
+    const looking = this.readersOf(source)
+      .filter(
+        ([queryId, reader]) => observed.has(queryId) || Date.now() < reader.readAt + ADMISSION_MS,
+      )
+      .sort(([left], [right]) => Number(observed.has(right)) - Number(observed.has(left)));
     // Nobody looks: the next read lists.
-    if (!reader) {
+    if (!looking.length) {
       source.dirtySince = 0;
       return;
     }
+    const lost: typeof looking = [];
     try {
-      const current = await this.settle(reader);
-      // A new run brought a new task directory, so a new source: its readers hold the old list.
-      if (current !== source) for (const key of reader.keys) this.deps.publish(key);
+      const target = await this.resolveAny(looking, lost);
+      // Several sessions can share a directory; one that ended must not stop the others.
+      for (const [queryId, reader] of lost) this.forget(queryId, reader);
+      const current = this.sourceOf(target);
+      if (current === source) return await this.settle(source);
+      // A new run brought a new task directory, so a new source. Its readers hold the old list,
+      // and find the new one when they read.
+      for (const [, reader] of looking) for (const key of reader.keys) this.deps.publish(key);
     } catch {
-      // `settle` failed for the readers too: they read again and are given the error itself.
+      // The readers are given the error itself when they read again.
       this.settled(source, null);
       source.dirty = true;
       this.schedule(source, Date.now() + RETRY_MS);
     }
   }
 
+  /** The workspace as the first reader that may still read it resolves it; the others are `lost`. */
+  private async resolveAny(
+    looking: ReadonlyArray<[string, Reader]>,
+    lost: Array<[string, Reader]>,
+  ): Promise<ResolvedWorkspace> {
+    let failure: unknown;
+    for (const entry of looking) {
+      try {
+        return await entry[1].resolve();
+      } catch (error) {
+        failure = error;
+        lost.push(entry);
+      }
+    }
+    throw failure;
+  }
+
   private list(source: Source): Promise<void> {
-    // A change after this list began leaves the source dirty, and its timer lists again.
     source.listing ??= (async () => {
       const watched = source.watch !== undefined;
       source.dirty = false;
@@ -236,9 +283,12 @@ export class WorkspaceIndexes {
           ...(watched ? {} : { unwatched: true }),
         });
         this.settled(source, revision);
+        // Something changed after this list began, and its own timer may have found it running.
+        if (source.dirty) this.schedule(source);
       } catch (error) {
         source.dirty = true;
         this.settled(source, null);
+        this.schedule(source, Date.now() + RETRY_MS);
         throw error;
       } finally {
         source.listing = undefined;
@@ -251,6 +301,8 @@ export class WorkspaceIndexes {
     const previous = source.revision;
     source.revision = revision;
     if (previous === undefined || previous === revision) return;
-    for (const key of source.keys.values()) this.deps.publish(key);
+    const keys = this.readersOf(source).flatMap(([, reader]) => reader.keys);
+    for (const key of new Map(keys.map((key) => [resourceKeyId(key), key])).values())
+      this.deps.publish(key);
   }
 }

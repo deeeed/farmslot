@@ -5,7 +5,11 @@ import { prepareFileSearch } from '@farmslot/protocol/workspace-files';
 
 import { FilePicker, highlightRuns } from './file-picker.js';
 
-const list = (paths: string[]) => ({ paths, files: prepareFileSearch(paths) });
+const list = (paths: string[], complete = true) => ({
+  paths,
+  files: prepareFileSearch(paths),
+  complete,
+});
 
 test('an empty query lists recent files, then changed ones, each once', () => {
   const picker = new FilePicker(list(['a.ts', 'b.ts', 'c.ts']), ['b.ts'], ['a.ts', 'b.ts']);
@@ -42,4 +46,14 @@ test('highlight runs cover the text once, at its place in the path', () => {
     { text: 't', matched: true },
     { text: 's', matched: false },
   ]);
+});
+
+test('a recent file that was deleted is not offered, unless the list may just lack it', () => {
+  const rows = (complete: boolean) =>
+    new FilePicker(list(['a.ts'], complete), ['gone.ts', 'a.ts'], []).rows('').rows;
+  assert.deepEqual(
+    rows(true).map((row) => row.path),
+    ['a.ts'],
+  );
+  assert.equal(rows(false).length, 2);
 });

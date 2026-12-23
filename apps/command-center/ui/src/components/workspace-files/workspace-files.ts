@@ -3,7 +3,7 @@ import { html, type LitElement, nothing, type ReactiveController } from 'lit';
 import './file-quick-open.js';
 
 import { gateway } from '../../gateway-client.js';
-import { getResourceCache } from '../../resource-cache.js';
+import { getResourceCache, getResourceWorkspaceKey } from '../../resource-cache.js';
 import { deepActiveElement, isModalShown } from '../../utils/keyboard-focus.js';
 import { panelStateScope } from '../../utils/panel-state-scope.js';
 import { noteRecentFile, readRecentFiles } from '../../utils/recent-files-storage.js';
@@ -61,9 +61,13 @@ export class WorkspaceFiles implements ReactiveController {
 
   hostUpdate(): void {
     // The next run of a slot has the same files.
-    const key = JSON.stringify({ ...this.options.target(), runId: undefined });
+    const target = { ...this.options.target(), runId: undefined };
+    const key = JSON.stringify([getResourceWorkspaceKey(), target]);
     if (key !== this.targetKey) {
       this.targetKey = key;
+      // What they show, and may be about to open, belongs to the workspace left behind.
+      this.host.renderRoot?.querySelector('file-quick-open')?.close();
+      this.host.renderRoot?.querySelector('file-mention-list')?.end();
       this.beside = undefined;
       this.listPicker = undefined;
       this.index.sync();
@@ -106,13 +110,14 @@ export class WorkspaceFiles implements ReactiveController {
     if (target) noteRecentFile(workspaceFilesOwner(target), path, panelStateScope());
   }
 
-  /** Why the file cannot be shown now: offline, only files this browser saved can be. */
-  async refusal(path: string): Promise<string | undefined> {
+  /** Why a pane cannot show the file now: offline, only files this browser saved can be shown. */
+  async refusal(path: string, beside: boolean): Promise<string | undefined> {
     const target = this.options.target();
     const cache = getResourceCache();
     if (gateway.connectionState === 'connected' || !target) return undefined;
     const saved = await cache?.readStored?.(workspaceFileQuery(target, path), false);
-    if (saved?.data !== undefined || (await this.options.holds?.(path))) return undefined;
+    if (saved?.data !== undefined) return undefined;
+    if (!beside && (await this.options.holds?.(path))) return undefined;
     return `Offline, and ${path} is not saved in this browser. Reconnect to open it.`;
   }
 

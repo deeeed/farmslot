@@ -112,9 +112,8 @@ import {
   canReadWorkspaceResourceKey,
   registerWorkspaceReadAlias,
 } from './resources/workspace-authorization.js';
-import { admitWorkspaceRead } from './resources/workspace-index-read.js';
+import { admitWorkspaceRead, disposeWorkspaceReads } from './resources/workspace-index-read.js';
 import { acceptWorkspaceSourceEvent } from './resources/workspace-node-observations.js';
-import { workspaceObservations } from './resources/workspace-observations.js';
 import {
   type NativeWorkspaceIdentity,
   nativeWorkspaceReadMethods,
@@ -677,7 +676,7 @@ export function disposeServerResourceObservations(): void {
   stopFleetHealthMonitor();
   stopLocalNativeHostKeeper();
   nativeObservations.dispose();
-  workspaceObservations.dispose();
+  disposeWorkspaceReads();
   stopServedWorkspaceObservations();
   stopSlotEntityExpiries();
 }

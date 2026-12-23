@@ -8,13 +8,26 @@ export interface FileQuery {
 
 const POSITION = /:(\d*)(?::(\d*))?$/;
 
+/**
+ * Lowercase of the same length, so positions in it are positions in `text`. Each character is
+ * lowered alone, or not at all: `İ` would become two, and `Σ` depends on what follows it.
+ */
+export function lowerSameLength(text: string): string {
+  if (/^[\0-\x7f]*$/.test(text)) return text.toLowerCase();
+  let lower = '';
+  for (let index = 0; index < text.length; index++) {
+    const letter = text[index].toLowerCase();
+    lower += letter.length === 1 ? letter : text[index];
+  }
+  return lower;
+}
+
 /** Splits `slot view.ts:78:3` into its terms and position. A half-typed `:` is no term yet. */
 export function parseFileQuery(raw: string): FileQuery {
   const text = raw.trim();
   const position = POSITION.exec(text);
   return {
-    terms: (position ? text.slice(0, position.index) : text)
-      .toLowerCase()
+    terms: lowerSameLength(position ? text.slice(0, position.index) : text)
       .split(/\s+/)
       .filter(Boolean),
     line: Number(position?.[1] || 0),

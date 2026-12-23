@@ -25,7 +25,6 @@ const UNWATCHED_MAX_AGE_MS = 30_000;
 /** Far past the path limit; a runaway directory must not fill memory. */
 const MAX_LIST_BYTES = 128 * 1024 * 1024;
 const LIST_TIMEOUT_MS = 60_000;
-const TASK_DIR_LIMIT = 20_000;
 const WALK_IGNORED: ReadonlySet<string> = new Set([
   '.git',
   '.cache',
@@ -206,7 +205,7 @@ async function listWorkspace(root: string, taskDir: string | undefined): Promise
   const task = taskDirectoryWithin(root, taskDir);
   const [listed, taskFiles] = await Promise.all([
     listGit(root).then(async (git) => git ?? (await listRipgrep(root)) ?? (await listWalk(root))),
-    task ? walk(root, task, TASK_DIR_LIMIT, new Set(['.git'])) : undefined,
+    task ? walk(root, task, WORKSPACE_INDEX_PATH_LIMIT, new Set(['.git'])) : undefined,
   ]);
   const paths = [...new Set([...listed.paths, ...(taskFiles?.paths ?? [])])].sort();
   const truncated =
@@ -239,19 +238,33 @@ async function gitDirectory(root: string): Promise<string | undefined> {
   }
 }
 
+function whenPresent<T>(read: Promise<T>): Promise<T | undefined> {
+  return read.catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return undefined;
+    throw error;
+  });
+}
+
 /** Moves with a commit, a checkout or `git add`; undefined outside Git. */
 async function readGitState(root: string): Promise<string | undefined> {
   const directory = await gitDirectory(root);
   if (!directory) return undefined;
-  const [head, index] = await Promise.all([
+  const [head, index, common] = await Promise.all([
     readFile(path.join(directory, 'HEAD'), 'utf8'),
-    stat(path.join(directory, 'index')).catch((error: NodeJS.ErrnoException) => {
-      // A repository nothing was added to yet.
-      if (error.code === 'ENOENT') return undefined;
-      throw error;
-    }),
+    // Missing until something is added to a new repository.
+    whenPresent(stat(path.join(directory, 'index'))),
+    whenPresent(readFile(path.join(directory, 'commondir'), 'utf8')),
   ]);
-  return JSON.stringify([directory, head, index?.mtimeMs, index?.size]);
+  // HEAD names its branch, and a commit moves only that. A linked worktree shares its branches.
+  const branch = /^ref: (.+)$/m.exec(head)?.[1].trim();
+  const refs = common ? path.resolve(directory, common.trim()) : directory;
+  const [commit, packed] = branch
+    ? await Promise.all([
+        whenPresent(readFile(path.join(refs, branch), 'utf8')),
+        whenPresent(stat(path.join(refs, 'packed-refs'))),
+      ])
+    : [];
+  return JSON.stringify([directory, head, index?.mtimeMs, index?.size, commit, packed?.mtimeMs]);
 }
 
 /** One delta for several steps in a row, without paths that came and went again. */

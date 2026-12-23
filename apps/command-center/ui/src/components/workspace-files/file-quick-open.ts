@@ -99,7 +99,8 @@ export class FileQuickOpen extends LitElement {
   }
 
   close(): void {
-    this.dialog.close();
+    this.dialog?.close();
+    this.release();
   }
 
   override disconnectedCallback(): void {
@@ -135,11 +136,12 @@ export class FileQuickOpen extends LitElement {
     if (!row || !this.files) return;
     const { line, column } = this.rows;
     const picker = this.picker;
-    this.failure = (await this.files.refusal(row.path)) ?? '';
+    const beside = otherPane !== this.fromBeside;
+    this.failure = (await this.files.refusal(row.path, beside)) ?? '';
     // Closed, or opened again, while the saved copy was looked up.
     if (this.failure || picker !== this.picker) return;
     this.close();
-    this.files.open({ path: row.path, line, column }, otherPane !== this.fromBeside);
+    this.files.open({ path: row.path, line, column }, beside);
   }
 
   private readonly onKeyDown = (event: KeyboardEvent) => {

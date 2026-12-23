@@ -8,6 +8,7 @@ import {
   type ResourceCacheConnection,
   type ResourceCacheTransport,
   resourceQuery,
+  type ResourceReadMethod,
   type ResourceReadResult,
 } from '../../src/client-cache/index.js';
 import type { ResourceObserversReplaceParams } from '../../src/rpc/resource-observers.js';
@@ -43,7 +44,10 @@ class Transport implements ResourceCacheTransport {
         epoch: 'one',
         versionLists: false,
         observedReads: 1,
-        upstreamObservers: { version: 1, methods: ['fs.index'] },
+        upstreamObservers: {
+          version: 1,
+          methods: ['fs.index', 'native.session.workspace.index'],
+        },
       },
     },
   };
@@ -62,14 +66,15 @@ class Transport implements ResourceCacheTransport {
         changes: [{ key: query.dependencies[0], revision: this.version, kind: 'updated' }],
       });
   }
-  async request<T>(_method: string, params: unknown): Promise<ResourceReadResult<T>> {
+  async request<T>(method: string, params: unknown): Promise<ResourceReadResult<T>> {
     this.requests.push(params);
-    const { since } = params as { since?: string };
+    const { since, ...target } = params as { since?: string };
+    const { dependencies } = resourceQuery(method as ResourceReadMethod, target, 'owner-1');
     return {
       data: this.answer(since) as T,
       resourceState: {
         epoch: 'one',
-        dependencies: query.dependencies.map((key) => ({ key, revision: this.version })),
+        dependencies: dependencies.map((key) => ({ key, revision: this.version })),
       },
     };
   }
@@ -138,4 +143,42 @@ test('slots and sessions share one allowance, and a session list needs its reade
   assert.equal(session.dependencies[0]?.family, 'workspace-index');
   assert.throws(() => resourceQuery('fs.index', { slotId: 'a', path: 'x' }), /one workspace/);
   assert.throws(() => resourceQuery('fs.index', { slotId: 'a', since: '../x' }), /revision/);
+});
+
+test('the ninth workspace, or the 41st megabyte, drops the list read longest ago', async (t) => {
+  const store = createMemoryResourceStore();
+  const transport = new Transport();
+  const cache = createGatewayResourceCache({ transport, store });
+  t.after(() => cache.dispose());
+  const saved = async () => (await store.listQueries()).map((row) => row.id);
+  const read = async (index: number) => {
+    const target =
+      index % 2
+        ? resourceQuery('native.session.workspace.index', { sessionId: `s${index}` }, 'owner-1')
+        : resourceQuery('fs.index', { slotId: `s${index}` });
+    const stop = cache.observe(target, () => {});
+    const deadline = performance.now() + 1_500;
+    while (!(await saved()).includes(target.id)) {
+      assert(performance.now() < deadline, `${target.id} was not saved`);
+      await turn();
+    }
+    stop();
+    // Lists are dropped by age, in milliseconds.
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    return target.id;
+  };
+  const ids: string[] = [];
+  for (let index = 0; index < 9; index++) ids.push(await read(index));
+  assert.deepEqual((await saved()).sort(), ids.slice(1).sort());
+
+  transport.answer = () => ({
+    revision: 'b2',
+    source: 'git',
+    truncated: false,
+    full: ['x'.repeat(9 * 1024 * 1024)],
+  });
+  const large: string[] = [];
+  for (let index = 10; index < 15; index++) large.push(await read(index));
+  const left = await saved();
+  assert.deepEqual(left.filter((id) => large.includes(id)).sort(), large.slice(1).sort());
 });

@@ -30,6 +30,10 @@ export class WorkspaceFileIndex {
     return this.state.data?.full ?? NO_PATHS;
   }
 
+  get complete(): boolean {
+    return this.state.data?.truncated === false;
+  }
+
   /** The list made ready to search, once for each list. */
   get files(): FileSearchPaths {
     const from = this.paths;
