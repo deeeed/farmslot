@@ -1,0 +1,1 @@
+- The recipe composition quality reference says shape scores are advisory: rerun a recipe only for a missing or unproven acceptance criterion or a failing proof.
