@@ -32,7 +32,8 @@ const STATE = `const view=all.find(e=>e.tagName==='SLOT-VIEW');
   const has=s=>{const e=view?.querySelector(s);return Boolean(e&&shown(e));};
   return {slot:view?.slotId??'',lifecycle:view?._slot?.lifecycle??'',run:view?._linkedRun?.id??'',
     urlReady:Boolean(view?._fileUrlReady),
-    panels:[has('.sv-task-panel-col')&&'task',has('.sv-run-bar')&&text(view.querySelector('.sv-run-bar')).endsWith('\\u25BE')&&'run',
+    editor:has('.sv-task-panel-col')||Boolean(all.find(e=>e.title==='Open task progress'&&shown(e))),
+    panels:[has('.sv-stream-col')&&'streams',has('.sv-task-panel-col')&&'task',has('.sv-run-bar')&&text(view.querySelector('.sv-run-bar')).endsWith('\\u25BE')&&'run',
       has('.sv-review-col')&&'review'].filter(Boolean).join(),
     badge:text(view?.querySelector('[data-testid="slot-gate-badge"]')),
     gateShown:all.some(e=>e.tagName==='READY-WORKSPACE'&&shown(e)),
@@ -46,6 +47,7 @@ const RUN_BAR = "document.querySelector('.sv-run-bar')";
 const OPEN_GATE = byTitle('Open ready workspace');
 const CLOSE_GATE =
   "[...document.querySelectorAll('.sv-review-header .sv-task-panel-close')].find(e=>e.textContent.trim()==='\\u00d7')";
+const MAXIMIZE_GATE = "document.querySelector('.sv-review-header [title=Maximize]')";
 const WORKSPACE = "id('native-workspace-toggle')";
 
 /** The slot has its run, and its panels have not moved for 700 ms. */
@@ -120,6 +122,19 @@ async function proveSlots({ page, drive, runs }, chat) {
   assert.equal((await gate()).panels, '', 'closing beats the link on reload');
   await goTo('#slot/panel-busy');
   assert.equal((await busy()).panels, 'run', 'the other slot kept its own panels');
+
+  await goTo('#slot/panel-gate?reviewDrawer=primary');
+  assert.equal((await gate()).panels, 'review', 'a link to the gate itself opens it too');
+  await click(MAXIMIZE_GATE);
+  await reach((s) => !s.editor, 'the maximized gate covers the editor');
+  await page.evaluate('history.back()');
+  const back = await busy();
+  assert.deepEqual([back.panels, back.editor], ['run', true], 'the next slot has its editor');
+
+  await open({ page }, '#slot/panel-busy?resource=metro');
+  assert.equal((await busy()).panels, 'streams,run', 'a resource link opens the streams');
+  await goTo('#slot/panel-busy');
+  assert.equal((await busy()).panels, 'run', 'and saves nothing');
   log('gate slot');
 }
 
@@ -159,6 +174,20 @@ async function proveSessions({ page, drive }, [alpha, beta]) {
   await showing(beta, false, 'closing beats the link on reload');
   await click(WORKSPACE);
   await showing(beta, true, 'Workspace opens again');
+
+  await click(WORKSPACE);
+  await showing(beta, false, 'closed again');
+  await open({ page }, at(alpha));
+  await showing(alpha, false, 'alpha was left closed');
+  const goTo = (hash) => page.evaluate(`location.hash=${JSON.stringify(hash)}`);
+  await goTo(at(alpha, '&nativeFile=README.md'));
+  await showing(alpha, true, 'a file link within the session opens Workspace');
+  await page.evaluate('history.back()');
+  await showing(alpha, false, 'and Back closes it');
+  await page.evaluate('history.forward()');
+  await showing(alpha, true, 'and Forward opens it');
+  await open({ page }, at(alpha));
+  await showing(alpha, false, 'none of it was saved');
   log('sessions');
 }
 

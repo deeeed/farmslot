@@ -1,15 +1,14 @@
 import assert from 'node:assert/strict';
-import { beforeEach, mock, test } from 'node:test';
+import { beforeEach, test } from 'node:test';
 
-let principal: string | undefined = 'operator';
-mock.module('../resource-cache.js', {
-  namedExports: {
-    getResourceNativeOwnerId: () => principal,
-    getResourceWorkspaceKey: () => undefined,
-  },
-});
-const { MAX_SAVED_PANEL_ENTRIES, panelStateKey, readPanelState, savePanelState } =
-  await import('./panel-state-storage.js');
+import {
+  MAX_SAVED_PANEL_ENTRIES,
+  panelStateKey,
+  readPanelState,
+  savePanelState,
+} from './panel-state-storage.js';
+
+const ME = 'operator';
 
 const stored = new Map<string, string>();
 Object.defineProperty(globalThis, 'localStorage', {
@@ -33,46 +32,53 @@ const chat = (sessionId: string) => ({
 
 beforeEach(() => {
   stored.clear();
-  principal = 'operator';
 });
 
 test('each slot keeps its own panels, and one choice leaves the others alone', () => {
-  savePanelState(slot('a'), 'task', false);
-  savePanelState(slot('a'), 'run', true);
-  assert.deepEqual(readPanelState(slot('a')), { task: false, run: true });
-  assert.deepEqual(readPanelState(slot('b')), {});
-  principal = 'someone-else';
-  assert.deepEqual(readPanelState(slot('a')), {});
+  savePanelState(slot('a'), 'task', false, ME);
+  savePanelState(slot('a'), 'run', true, ME);
+  assert.deepEqual(readPanelState(slot('a'), ME), { task: false, run: true });
+  assert.deepEqual(readPanelState(slot('b'), ME), {});
+  assert.deepEqual(readPanelState(slot('a'), 'someone-else'), {});
 });
 
 test('an unreadable entry counts as never saved, and the next choice replaces it', () => {
-  const key = panelStateKey(slot('a'));
+  const key = panelStateKey(slot('a'), ME);
   for (const raw of ['{', 'null', '[]', '{"open":1,"savedAt":1}', '{"open":{"task":true}}']) {
     stored.set(key, raw);
-    assert.deepEqual(readPanelState(slot('a')), {}, raw);
+    assert.deepEqual(readPanelState(slot('a'), ME), {}, raw);
   }
   stored.set(key, '{"open":{"task":"yes","run":true},"savedAt":1}');
-  assert.deepEqual(readPanelState(slot('a')), { run: true });
+  assert.deepEqual(readPanelState(slot('a'), ME), { run: true });
   stored.set(key, '{');
-  savePanelState(slot('a'), 'task', true);
-  assert.deepEqual(readPanelState(slot('a')), { task: true });
+  savePanelState(slot('a'), 'task', true, ME);
+  assert.deepEqual(readPanelState(slot('a'), ME), { task: true });
 });
 
 test('the oldest entries go first, and sessions never push out slots', (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: 1_000 });
-  savePanelState(slot('kept'), 'task', true);
+  savePanelState(slot('kept'), 'task', true, ME);
   stored.set('unrelated', 'x');
   for (let index = 0; index < MAX_SAVED_PANEL_ENTRIES; index += 1) {
     t.mock.timers.tick(1);
-    savePanelState(chat(`s${index}`), 'workspace', true);
+    savePanelState(chat(`s${index}`), 'workspace', true, ME);
   }
   t.mock.timers.tick(1);
-  savePanelState(chat('s0'), 'workspace', false);
+  savePanelState(chat('s0'), 'workspace', false, ME);
   t.mock.timers.tick(1);
-  savePanelState(chat('newest'), 'workspace', true);
-  assert.deepEqual(readPanelState(chat('s0')), { workspace: false }, 'changed again since');
-  assert.deepEqual(readPanelState(chat('s1')), {}, 'the oldest is dropped');
-  assert.deepEqual(readPanelState(chat('s2')), { workspace: true });
-  assert.deepEqual(readPanelState(slot('kept')), { task: true });
+  savePanelState(chat('newest'), 'workspace', true, ME);
+  assert.deepEqual(readPanelState(chat('s0'), ME), { workspace: false }, 'changed again since');
+  assert.deepEqual(readPanelState(chat('s1'), ME), {}, 'the oldest is dropped');
+  assert.deepEqual(readPanelState(chat('s2'), ME), { workspace: true });
+  assert.deepEqual(readPanelState(slot('kept'), ME), { task: true });
   assert.equal(stored.size, MAX_SAVED_PANEL_ENTRIES + 2);
+});
+
+test('a choice made before the owner is known goes to that owner, beside what they saved', () => {
+  savePanelState(slot('a'), 'run', true, ME);
+  savePanelState(slot('a'), 'task', true, undefined);
+  assert.deepEqual(readPanelState(slot('a'), undefined), { task: true });
+  assert.deepEqual(readPanelState(slot('a'), ME), { run: true, task: true });
+  assert.deepEqual(readPanelState(slot('a'), 'someone-else'), {});
+  assert.deepEqual(readPanelState(slot('a'), undefined), {});
 });

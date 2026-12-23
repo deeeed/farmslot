@@ -349,7 +349,7 @@ export function selectRoutedSession(
   host.initialSessionId = id;
   host.initialExecutionNodeId = id ? executionNodeId : host.executionNodeId;
   const params = hashParams();
-  leaveWorkspaceItemOnSessionChange(params, id);
+  leaveWorkspaceItemOnSessionChange(params, id, executionNodeId);
   if (id) {
     params.set('sessionId', id);
     params.set('executionNodeId', executionNodeId);

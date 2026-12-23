@@ -131,7 +131,10 @@ export function applySlotViewRecipeRunsResult(
   const nextHost = createSlotViewRecipeHostEntry(run, view.slotId, selectedRun);
   view._selectedRecipeDependencyPath = slotViewSelectedRecipeDependencyPath({
     selectedRun,
-    requestedDependency: view._requestedRecipeDependencyFromUrl(),
+    requestedDependency:
+      view._requestedRecipeDependencyFromUrl() ??
+      // A closed drawer's selection is not in the address.
+      (view._reviewPanelOpen ? null : view._selectedRecipeDependencyPath),
   });
   view._selectedRecipeArtifactPath = slotViewSelectedRecipeArtifactPath({
     desiredRecipeArtifactPath,

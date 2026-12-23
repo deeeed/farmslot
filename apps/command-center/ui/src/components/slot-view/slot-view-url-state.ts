@@ -1,6 +1,12 @@
 import { viewChoiceField } from '@farmslot/protocol';
 
-import { buildHash, getHashParam, hashRoute } from '../../utils/url-state.js';
+import {
+  buildHash,
+  getHashParam,
+  hashParams,
+  hashRoute,
+  navigateHash,
+} from '../../utils/url-state.js';
 
 export type SlotSessionChoice = 'worker' | 'host';
 export const slotSessionField = viewChoiceField<SlotSessionChoice>('session', 'worker', [
@@ -30,6 +36,8 @@ export interface SlotViewUrlState {
   recipeViewerMode?: RecipeViewerMode;
   recipeViewerPair?: number;
   reviewDrawerMode?: ReviewDrawerMode;
+  /** Open only because the address says so, which must keep saying so. */
+  reviewDrawerVisit?: boolean;
   historyOpen?: boolean;
   historyRun?: string;
 }
@@ -64,6 +72,8 @@ export function slotViewHash(state: SlotViewUrlState): string {
     }
   }
   if (state.reviewDrawerMode === 'recipe') params.set('reviewDrawer', 'recipe');
+  else if (state.reviewDrawerVisit && !DRAWER_ITEM_PARAMS.some((name) => params.has(name)))
+    params.set('reviewDrawer', 'primary');
   if (state.historyOpen) {
     params.set('history', '1');
     if (state.historyRun) params.set('historyRun', state.historyRun);
@@ -112,16 +122,31 @@ export function requestedRecipeViewerModeFromHash(hash?: string): RecipeViewerMo
   return getSlotViewHashParam('recipeViewerMode', hash) === 'compare' ? 'compare' : 'single';
 }
 
-/** The address points at something the recipe drawer shows. A run alone does not. */
+/** Parameters that point at something the recipe drawer shows. A run alone does not. */
+const DRAWER_ITEM_PARAMS = [
+  'recipeRun',
+  'recipeDependency',
+  'recipeNode',
+  'recipeArtifact',
+  'recipeViewer',
+  'reviewDrawer',
+] as const;
+
+const PANEL_PARAMS = {
+  resource: ['resource'],
+  review: [...DRAWER_ITEM_PARAMS, 'recipeEvidenceMode', 'recipeViewerMode', 'recipeViewerPair'],
+} as const;
+
 export function slotViewHashNamesDrawer(hash?: string): boolean {
-  return Boolean(
-    requestedRecipeRunFromHash(hash) ||
-    requestedRecipeDependencyFromHash(hash) ||
-    requestedRecipeNodeFromHash(hash) ||
-    requestedRecipeArtifactFromHash(hash) ||
-    getSlotViewHashParam('recipeViewer', hash) === '1' ||
-    getSlotViewHashParam('reviewDrawer', hash),
-  );
+  return DRAWER_ITEM_PARAMS.some((name) => Boolean(getSlotViewHashParam(name, hash)));
+}
+
+/** Takes a closed panel's items out of this slot's address, or a reload would open it again. */
+export function clearSlotViewPanelParams(slotId: string, panel: string): void {
+  if ((panel !== 'resource' && panel !== 'review') || !isSlotViewHashForSlot(slotId)) return;
+  const params = hashParams();
+  for (const name of PANEL_PARAMS[panel]) params.delete(name);
+  navigateHash(buildHash(hashRoute(), params), 'replace');
 }
 
 export function requestedReviewDrawerModeFromHash(hash?: string): ReviewDrawerMode | null {

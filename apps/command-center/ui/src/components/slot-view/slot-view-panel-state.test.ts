@@ -2,24 +2,21 @@ import assert from 'node:assert/strict';
 import { beforeEach, mock, test } from 'node:test';
 
 import type { SlotViewPanelTarget } from './slot-view-panel-state.js';
+import { slotViewHash } from './slot-view-url-state.js';
 
-let principal: string | undefined = 'operator';
-mock.module('../../resource-cache.js', {
-  namedExports: {
-    getResourceNativeOwnerId: () => principal,
-    getResourceWorkspaceKey: () => undefined,
-  },
-});
-const {
-  restoreSlotViewPanels,
-  restoreSlotViewPanelsForOwner,
-  setSlotViewPanelOpen,
-  syncSlotViewPanelsWithUrl,
-} = await import('./slot-view-panel-state.js');
+const ME = 'operator';
 
 const stored = new Map<string, string>();
+// The gateway client connects from a browser as it loads; the owner is passed in instead.
+mock.module('../../gateway-client.js', { namedExports: { gateway: {} } });
 const location = { hash: '' };
 Object.defineProperty(globalThis, 'location', { configurable: true, value: location });
+Object.defineProperty(globalThis, 'history', {
+  configurable: true,
+  value: {
+    replaceState: (_state: unknown, _title: string, hash: string) => (location.hash = hash),
+  },
+});
 Object.defineProperty(globalThis, 'localStorage', {
   configurable: true,
   value: {
@@ -32,9 +29,15 @@ Object.defineProperty(globalThis, 'localStorage', {
     removeItem: (key: string) => void stored.delete(key),
   },
 });
+const {
+  restoreSlotViewPanels,
+  restoreSlotViewPanelsForOwner,
+  setSlotViewPanelOpen,
+  syncSlotViewPanelsWithUrl,
+} = await import('./slot-view-panel-state.js');
 
 /** A view as a page load or slot switch builds it. */
-function visit(slotId: string, query = ''): SlotViewPanelTarget {
+function visit(slotId: string, query = '', scope: string | undefined = ME): SlotViewPanelTarget {
   location.hash = `#slot/${slotId}${query}`;
   const view: SlotViewPanelTarget = {
     slotId,
@@ -42,9 +45,10 @@ function visit(slotId: string, query = ''): SlotViewPanelTarget {
     _resourcePanelOpen: false,
     _runPanelOpen: false,
     _reviewPanelOpen: false,
+    _reviewFullWidth: false,
     _urlOpenedPanels: new Set(),
   };
-  restoreSlotViewPanels(view);
+  restoreSlotViewPanels(view, scope);
   return view;
 }
 const open = (view: SlotViewPanelTarget) =>
@@ -57,15 +61,14 @@ const open = (view: SlotViewPanelTarget) =>
 
 beforeEach(() => {
   stored.clear();
-  principal = 'operator';
 });
 
 test('panels start closed, and each slot returns to what the operator chose there', () => {
   const view = visit('a');
   assert.deepEqual(open(view), []);
   for (const panel of ['task', 'resource', 'run', 'review'] as const)
-    setSlotViewPanelOpen(view, panel, true);
-  setSlotViewPanelOpen(view, 'task', false);
+    setSlotViewPanelOpen(view, panel, true, ME);
+  setSlotViewPanelOpen(view, 'task', false, ME);
   assert.deepEqual(open(visit('a')), ['resource', 'run', 'review']);
   assert.deepEqual(open(visit('b')), []);
 });
@@ -83,23 +86,23 @@ test('an address opens what it names for that visit only', () => {
     assert.deepEqual(open(visit('a')), [], `${query} is not saved`);
   }
   // Another choice made during the visit does not save the panel the address opened.
-  setSlotViewPanelOpen(visit('a', '?resource=metro'), 'task', true);
+  setSlotViewPanelOpen(visit('a', '?resource=metro'), 'task', true, ME);
   assert.deepEqual(open(visit('a')), ['task']);
 });
 
 test('leaving an address closes only what it opened', () => {
   const view = visit('a', '?resource=metro');
-  setSlotViewPanelOpen(view, 'run', true);
+  setSlotViewPanelOpen(view, 'run', true, ME);
   location.hash = '#slot/a';
-  syncSlotViewPanelsWithUrl(view);
+  syncSlotViewPanelsWithUrl(view, ME);
   assert.deepEqual(open(view), ['run']);
   location.hash = '#slot/a?reviewDrawer=recipe';
-  syncSlotViewPanelsWithUrl(view);
+  syncSlotViewPanelsWithUrl(view, ME);
   assert.deepEqual(open(view), ['run', 'review']);
   // The operator takes it over; it stays when the address moves on.
-  setSlotViewPanelOpen(view, 'review', true);
+  setSlotViewPanelOpen(view, 'review', true, ME);
   location.hash = '#slot/a?file=x.ts';
-  syncSlotViewPanelsWithUrl(view);
+  syncSlotViewPanelsWithUrl(view, ME);
   assert.deepEqual(open(view), ['run', 'review']);
 });
 
@@ -108,21 +111,62 @@ test('choices survive an address change when nothing can be stored', (t) => {
     throw new Error('blocked');
   });
   const view = visit('a');
-  setSlotViewPanelOpen(view, 'task', true);
+  setSlotViewPanelOpen(view, 'task', true, ME);
   location.hash = '#slot/a?file=x.ts';
-  syncSlotViewPanelsWithUrl(view);
+  syncSlotViewPanelsWithUrl(view, ME);
   assert.deepEqual(open(view), ['task']);
 });
 
 test('saved panels appear once their owner is known, and stay through a reconnect', () => {
-  setSlotViewPanelOpen(visit('a'), 'task', true);
-  principal = undefined;
+  setSlotViewPanelOpen(visit('a'), 'task', true, ME);
   const view = visit('a');
+  view._panelScope = undefined;
+  view._taskPanelOpen = false;
+  restoreSlotViewPanelsForOwner(view, ME);
+  assert.deepEqual(open(view), ['task']);
+  restoreSlotViewPanelsForOwner(view, undefined);
+  assert.deepEqual(open(view), ['task']);
+  restoreSlotViewPanelsForOwner(view, 'someone-else');
   assert.deepEqual(open(view), []);
-  principal = 'operator';
-  restoreSlotViewPanelsForOwner(view);
-  assert.deepEqual(open(view), ['task']);
-  principal = undefined;
-  restoreSlotViewPanelsForOwner(view);
-  assert.deepEqual(open(view), ['task']);
+});
+
+test('a drawer that closes is no longer maximized, so the editor is back', () => {
+  const closings: Array<(view: SlotViewPanelTarget) => void> = [
+    (view) => setSlotViewPanelOpen(view, 'review', false, ME),
+    (view) => {
+      location.hash = '#slot/a';
+      syncSlotViewPanelsWithUrl(view, ME);
+    },
+    (view) => {
+      view.slotId = 'b';
+      location.hash = '#slot/b';
+      restoreSlotViewPanels(view, ME);
+    },
+  ];
+  for (const close of closings) {
+    const view = visit('a', '?reviewDrawer=recipe');
+    view._reviewFullWidth = true;
+    close(view);
+    assert.deepEqual([view._reviewPanelOpen, view._reviewFullWidth], [false, false]);
+  }
+});
+
+test('closing a panel takes its items out of the address at once, and nothing else', () => {
+  const query =
+    '?runId=r&file=slow.ts&resource=metro&recipeRun=x&recipeViewer=1&reviewDrawer=recipe';
+  const view = visit('a', query);
+  setSlotViewPanelOpen(view, 'review', false, ME);
+  assert.equal(location.hash, '#slot/a?runId=r&file=slow.ts&resource=metro');
+  setSlotViewPanelOpen(view, 'resource', false, ME);
+  assert.equal(location.hash, '#slot/a?runId=r&file=slow.ts');
+  // The file arrives late and reads the address again.
+  syncSlotViewPanelsWithUrl(view, ME);
+  assert.deepEqual(open(view), []);
+});
+
+test('a drawer opened by its address keeps an address that opens it', () => {
+  const at = (state: object) => slotViewHash({ slotId: 'a', ...state });
+  assert.equal(at({ reviewDrawerVisit: true }), '#slot/a?reviewDrawer=primary');
+  assert.equal(at({ reviewDrawerVisit: true, recipeRun: 'x' }), '#slot/a?recipeRun=x');
+  assert.equal(at({ reviewDrawerVisit: false }), '#slot/a');
 });

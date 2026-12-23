@@ -158,13 +158,16 @@ test('the page address reopens the drawer for its drop in a full chat only', () 
 });
 
 test('a file or drop stays with its session', () => {
-  const after = (next: string) => {
+  const after = (next: string, node = 'local') => {
     const params = new URLSearchParams(
       'sessionId=s1&nativeDrop=farm-board&nativeFile=a.ts&nativeFileLine=4',
     );
-    leaveWorkspaceItemOnSessionChange(params, next);
+    leaveWorkspaceItemOnSessionChange(params, next, node);
     return params.toString();
   };
   assert.equal(after('s1'), 'sessionId=s1&nativeDrop=farm-board&nativeFile=a.ts&nativeFileLine=4');
-  assert.deepEqual([after('s2'), after('')], ['sessionId=s1', 'sessionId=s1']);
+  assert.deepEqual(
+    [after('s2'), after(''), after('s1', 'other-node')],
+    ['sessionId=s1', 'sessionId=s1', 'sessionId=s1'],
+  );
 });

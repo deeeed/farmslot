@@ -128,8 +128,13 @@ export function restoreDropDrawer(
 export function leaveWorkspaceItemOnSessionChange(
   params: URLSearchParams,
   nextSessionId: string,
+  nextNodeId: string,
 ): void {
-  if ((params.get('sessionId') ?? '') === nextSessionId) return;
+  if (
+    (params.get('sessionId') ?? '') === nextSessionId &&
+    (params.get('executionNodeId') || 'local') === nextNodeId
+  )
+    return;
   for (const field of [workspaceFields.file, workspaceFields.line, workspaceFields.drop])
     params.delete(field.key);
 }

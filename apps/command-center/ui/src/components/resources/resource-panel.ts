@@ -126,11 +126,12 @@ export class ResourcePanel extends LitElement {
     e: CustomEvent<{ resourceId: string; action: ResourceControlAction }>,
   ) {
     const { resourceId, action } = e.detail;
+    const { slotId } = this;
     try {
       await gateway.request(
         Methods.RESOURCE_CONTROL,
         {
-          slotId: this.slotId,
+          slotId,
           resourceId,
           action,
         },
@@ -143,7 +144,7 @@ export class ResourcePanel extends LitElement {
       );
     }
     // On shutdown, remove the stream for this resource
-    if (action === 'shutdown') {
+    if (action === 'shutdown' && this.slotId === slotId && this.isConnected) {
       this._activeStreams = this._activeStreams.filter((s) => s.resourceId !== resourceId);
       if (this._activeStreams.length === 0) {
         this.dispatchEvent(new CustomEvent('panel-close', { bubbles: true, composed: true }));

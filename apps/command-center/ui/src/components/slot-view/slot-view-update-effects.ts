@@ -23,6 +23,7 @@ export function prepareSlotViewSlotChange(view: SlotView): void {
   view._unpinnedWorkspaceRunId = null;
   view._cancelResourceRestoreRetry();
   view._resetRecipePanelState();
+  view._reviewDrawerMode = 'primary';
   view._openFiles = [];
   view._activeFile = '';
   resetSlotViewMediaPreviewState(view);

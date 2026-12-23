@@ -673,7 +673,6 @@ export function renderSlotRecipePanel(view: SlotViewRecipePresenter) {
         view._saveLayout();
       },
       onClose: () => {
-        view._reviewFullWidth = false;
         setSlotViewPanelOpen(view, 'review', false);
       },
       onOpen: () => {
@@ -832,7 +831,9 @@ export function renderSlotRecipePanel(view: SlotViewRecipePresenter) {
     resizing: view._resizing,
     drawerLabel,
     collapsedTitle,
-    pendingGates: Number(Boolean(readyDecision)) + Number(Boolean(reviewDecision)),
+    pendingGates: [readyDecision, reviewDecision].filter(
+      (decision) => decision && !decision.resolvedAt,
+    ).length,
     headerContent,
     recipeExecutionOverlay: view._renderRecipeExecutionOverlay(
       drawerMode === 'recipe' ? recipeHost : readyDecision || reviewDecision ? null : recipeHost,
@@ -849,7 +850,6 @@ export function renderSlotRecipePanel(view: SlotViewRecipePresenter) {
       view._saveLayout();
     },
     onClose: () => {
-      view._reviewFullWidth = false;
       setSlotViewPanelOpen(view, 'review', false);
     },
     onOpen: () => {

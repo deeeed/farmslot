@@ -1,9 +1,6 @@
-import {
-  panelStateKey,
-  panelStateScope,
-  readPanelState,
-  savePanelState,
-} from '../../../utils/panel-state-storage.js';
+import { panelStateScope } from '../../../utils/panel-state-scope.js';
+import { readPanelState, savePanelState } from '../../../utils/panel-state-storage.js';
+import { hashParams } from '../../../utils/url-state.js';
 import { browserViewState } from '../../../utils/view-state.js';
 import { workspaceFields } from '../native-workspace/workspace-effects.js';
 
@@ -31,7 +28,10 @@ interface WorkspaceItem {
 /** The session, and the storage owner, whose saved Workspace state each view shows. */
 const shownFor = new WeakMap<WorkspaceOpenHost, { session: string; scope?: string }>();
 /** What Workspace showed when it was closed, for opening it again. */
-const closedItems = new WeakMap<WorkspaceOpenHost, WorkspaceItem & { key: string }>();
+const closedItems = new WeakMap<WorkspaceOpenHost, WorkspaceItem & { session: string }>();
+
+/** Views whose Workspace is open for what the address names, not by the operator's choice. */
+const visiting = new WeakSet<WorkspaceOpenHost>();
 
 /** Only the full Session Detail view remembers Workspace; embedded views start closed. */
 function workspaceOwner(host: WorkspaceOpenHost) {
@@ -51,20 +51,27 @@ function urlNamesWorkspaceItem(): boolean {
   );
 }
 
+function sessionId(owner: NonNullable<ReturnType<typeof workspaceOwner>>): string {
+  return `${owner.executionNodeId}:${owner.sessionId}`;
+}
+
 /** The operator opened or closed Workspace: show it and remember it for this session. */
-export function setWorkspaceOpen(host: WorkspaceOpenHost, open: boolean): void {
-  // Closing takes the item out of the address, which reports back here.
-  if (!open && !host.workspace) return;
+export function setWorkspaceOpen(
+  host: WorkspaceOpenHost,
+  open: boolean,
+  scope = panelStateScope(),
+): void {
   const reopening = open && !host.workspace;
   host.workspace = open;
+  visiting.delete(host);
   const owner = workspaceOwner(host);
   if (!owner) return;
-  savePanelState(owner, WORKSPACE_PANEL, open);
-  const key = panelStateKey(owner);
+  savePanelState(owner, WORKSPACE_PANEL, open, scope);
+  const session = sessionId(owner);
   if (!open) {
     // An address that still named the item would open Workspace again on reload.
     closedItems.set(host, {
-      key,
+      session,
       file: browserViewState.get(workspaceFields.file),
       line: browserViewState.get(workspaceFields.line),
       drop: browserViewState.get(workspaceFields.drop),
@@ -73,7 +80,7 @@ export function setWorkspaceOpen(host: WorkspaceOpenHost, open: boolean): void {
     return;
   }
   const closed = closedItems.get(host);
-  if (reopening && closed?.key === key && !urlNamesWorkspaceItem()) writeUrlItem(closed);
+  if (reopening && closed?.session === session && !urlNamesWorkspaceItem()) writeUrlItem(closed);
 }
 
 function writeUrlItem(item: WorkspaceItem): void {
@@ -84,18 +91,53 @@ function writeUrlItem(item: WorkspaceItem): void {
   }, 'replace');
 }
 
+/** Workspace came up only to show a Drop, and goes back to its saved state after it. */
+export function visitWorkspaceForDrop(host: WorkspaceOpenHost): void {
+  visiting.add(host);
+}
+
+/** The Drop that brought Workspace up is gone. */
+export function endWorkspaceDropVisit(host: WorkspaceOpenHost, scope = panelStateScope()): void {
+  const owner = workspaceOwner(host);
+  visiting.delete(host);
+  host.workspace = owner ? urlNamesWorkspaceItem() || savedOpen(owner, scope) : false;
+}
+
+function savedOpen(owner: NonNullable<ReturnType<typeof workspaceOwner>>, scope?: string) {
+  return readPanelState(owner, scope)[WORKSPACE_PANEL] ?? false;
+}
+
 /** Shows Workspace as this session last had it, or open for an item the address names. */
-export function restoreWorkspaceOpen(host: WorkspaceOpenHost): void {
+export function restoreWorkspaceOpen(host: WorkspaceOpenHost, scope = panelStateScope()): void {
   const owner = workspaceOwner(host);
   if (!owner) {
     shownFor.delete(host);
     return;
   }
-  const session = `${owner.executionNodeId}:${owner.sessionId}`;
-  const scope = panelStateScope();
+  const session = sessionId(owner);
   const shown = shownFor.get(host);
   // Reconnecting can briefly leave no storage owner; the operator still sees the same session.
   if (shown?.session === session && (!scope || shown.scope === scope)) return;
   shownFor.set(host, { session, scope });
-  host.workspace = urlNamesWorkspaceItem() || (readPanelState(owner)[WORKSPACE_PANEL] ?? false);
+  const saved = savedOpen(owner, scope);
+  const named = urlNamesWorkspaceItem();
+  if (named && !saved) visiting.add(host);
+  else visiting.delete(host);
+  host.workspace = named || saved;
+}
+
+/** Back, Forward or a link moved within the session, to or from an item Workspace shows. */
+export function syncWorkspaceWithUrl(host: WorkspaceOpenHost, scope = panelStateScope()): void {
+  const owner = workspaceOwner(host);
+  if (!owner) return;
+  const params = hashParams();
+  const addressed = `${params.get('executionNodeId') || 'local'}:${params.get('sessionId') ?? ''}`;
+  // Another session's address is read once that session is selected.
+  if (addressed !== sessionId(owner)) return;
+  if (urlNamesWorkspaceItem()) {
+    if (!host.workspace) visiting.add(host);
+    host.workspace = true;
+  } else if (visiting.delete(host)) {
+    host.workspace = savedOpen(owner, scope);
+  }
 }

@@ -1,7 +1,4 @@
-import { getResourceNativeOwnerId, getResourceWorkspaceKey } from '../resource-cache.js';
-
 import { safeLsGet, safeLsKeys, safeLsRemove, safeLsSet } from './storage.js';
-import { resolveDispatchPreferenceScope } from './ui-preferences-storage.js';
 
 /** Open panels are remembered for this many slots, and separately for this many sessions. */
 export const MAX_SAVED_PANEL_ENTRIES = 50;
@@ -16,18 +13,25 @@ interface SavedPanels {
   open: Record<string, boolean>;
 }
 
-/** Whose choices these are; undefined until the gateway or its saved record names an owner. */
-export function panelStateScope(): string | undefined {
-  return resolveDispatchPreferenceScope(getResourceNativeOwnerId(), getResourceWorkspaceKey());
+function ownerPrefix(owner: PanelOwner, scope: string): string {
+  return `farmslot:workbench:v1:${scope}:${owner.kind}:`;
 }
 
-function ownerPrefix(owner: PanelOwner): string {
-  return `farmslot:workbench:v1:${panelStateScope() ?? 'local'}:${owner.kind}:`;
+function ownerId(owner: PanelOwner): string {
+  return owner.kind === 'slot' ? owner.slotId : `${owner.executionNodeId}:${owner.sessionId}`;
 }
 
-export function panelStateKey(owner: PanelOwner): string {
-  const id = owner.kind === 'slot' ? owner.slotId : `${owner.executionNodeId}:${owner.sessionId}`;
-  return `${ownerPrefix(owner)}${id}`;
+export function panelStateKey(owner: PanelOwner, scope: string): string {
+  return `${ownerPrefix(owner, scope)}${ownerId(owner)}`;
+}
+
+/** Choices made before anyone was known to own them, kept for the first owner to appear. */
+const unowned = new Map<string, { owner: PanelOwner; open: Record<string, boolean> }>();
+
+function adoptUnowned(scope: string): void {
+  const waiting = [...unowned.values()];
+  unowned.clear();
+  for (const { owner, open } of waiting) writeEntry(owner, open, scope);
 }
 
 function readEntry(key: string): SavedPanels | undefined {
@@ -56,17 +60,37 @@ function readEntry(key: string): SavedPanels | undefined {
 }
 
 /** The panels the operator left open or closed. A panel never changed is absent. */
-export function readPanelState(owner: PanelOwner): Record<string, boolean> {
-  return readEntry(panelStateKey(owner))?.open ?? {};
+export function readPanelState(
+  owner: PanelOwner,
+  scope: string | undefined,
+): Record<string, boolean> {
+  if (!scope) return unowned.get(`${owner.kind}:${ownerId(owner)}`)?.open ?? {};
+  adoptUnowned(scope);
+  return readEntry(panelStateKey(owner, scope))?.open ?? {};
 }
 
 /** Saves one operator choice and leaves the owner's other panels as they were. */
-export function savePanelState(owner: PanelOwner, panel: string, open: boolean): void {
-  const key = panelStateKey(owner);
+export function savePanelState(
+  owner: PanelOwner,
+  panel: string,
+  open: boolean,
+  scope: string | undefined,
+): void {
+  if (!scope) {
+    const id = `${owner.kind}:${ownerId(owner)}`;
+    unowned.set(id, { owner, open: { ...unowned.get(id)?.open, [panel]: open } });
+    return;
+  }
+  adoptUnowned(scope);
+  writeEntry(owner, { [panel]: open }, scope);
+}
+
+function writeEntry(owner: PanelOwner, changes: Record<string, boolean>, scope: string): void {
+  const key = panelStateKey(owner, scope);
   const saved = readEntry(key);
-  const entry: SavedPanels = { savedAt: Date.now(), open: { ...saved?.open, [panel]: open } };
+  const entry: SavedPanels = { savedAt: Date.now(), open: { ...saved?.open, ...changes } };
   if (!safeLsSet(key, JSON.stringify(entry)) || saved) return;
-  const oldestFirst = safeLsKeys(ownerPrefix(owner))
+  const oldestFirst = safeLsKeys(ownerPrefix(owner, scope))
     .filter((candidate) => candidate !== key)
     .map((candidate) => ({ candidate, savedAt: readEntry(candidate)?.savedAt ?? 0 }))
     .sort((left, right) => left.savedAt - right.savedAt);

@@ -165,6 +165,8 @@ export type SlotViewUrlSyncTarget = Pick<SlotView, 'slotId' | 'isConnected'> &
       | '_activity'
       | '_resourcePanelOpen'
       | '_reviewPanelOpen'
+      | '_urlOpenedPanels'
+      | '_recipeRuns'
       | '_selectedRecipeRunId'
       | '_selectedRecipeDependencyPath'
       | '_selectedRecipeNodeId'
@@ -195,6 +197,8 @@ export function syncSlotViewUrlState(
   const contextForUrl = options?.clearRunPin
     ? undefined
     : (contextId ?? getSlotViewHashParam('contextId') ?? undefined);
+  // A link's recipe is selected once that run's recipes load; until then the address holds it.
+  const linked = <T>(read: () => T) => (view._recipeRuns?.length ? undefined : read());
   // Internal state is the single source of truth. Earlier sync calls from
   // _refreshLinkedRun/_refreshRecipeRuns happen before connectedCallback
   // restores history state, so connectedCallback hydrates _historyOpen /
@@ -211,15 +215,18 @@ export function syncSlotViewUrlState(
     // A closed drawer leaves the address, or a reload would open it again.
     ...(view._reviewPanelOpen
       ? {
-          recipeRun: view._selectedRecipeRunId,
-          recipeDependency: view._selectedRecipeDependencyPath,
+          recipeRun: view._selectedRecipeRunId || (linked(requestedRecipeRunFromHash) ?? ''),
+          recipeDependency:
+            view._selectedRecipeDependencyPath || (linked(requestedRecipeDependencyFromHash) ?? ''),
           recipeNode: view._selectedRecipeNodeId,
           recipeEvidenceMode: view._recipeEvidenceMode,
-          recipeArtifact: view._selectedRecipeArtifactPath,
+          recipeArtifact:
+            view._selectedRecipeArtifactPath || linked(requestedRecipeArtifactFromHash),
           recipeViewerOpen: view._recipeLightboxOpen,
           recipeViewerMode: view._recipeLightboxMode,
           recipeViewerPair: view._recipeLightboxPairIndex,
           reviewDrawerMode: view._reviewDrawerMode,
+          reviewDrawerVisit: view._urlOpenedPanels?.has('review'),
         }
       : {}),
     historyOpen: view._historyOpen,

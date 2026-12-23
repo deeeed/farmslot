@@ -130,7 +130,8 @@ import { renderNativeSessionView } from './native-session-view/native-session-vi
 import type { LocalCommand } from './native-session-view/native-session-view-types.js';
 import {
   restoreWorkspaceOpen,
-  setWorkspaceOpen,
+  syncWorkspaceWithUrl,
+  visitWorkspaceForDrop,
 } from './native-session-view/native-workspace-open.js';
 import { timelineFrameStyles } from './session-outline/outline-styles.js';
 import { type ChatOpenDropDetail, handleOpenDrop, restoreDropDrawer } from './chat-drop-link.js';
@@ -202,15 +203,19 @@ export class NativeSessionView extends NativeSessionViewState {
   };
   private readonly openDrop = (event: CustomEvent<ChatOpenDropDetail>) => {
     if (!isOwnSessionEvent(this, event)) return;
+    const wasOpen = this.workspace;
     handleOpenDrop(this, event);
     if (!event.defaultPrevented) return;
-    setWorkspaceOpen(this, true);
+    if (!wasOpen) visitWorkspaceForDrop(this);
     closeSessionPeek(this);
   };
   private readonly openSession = (event: CustomEvent<ChatOpenSessionDetail>) => {
     handleOpenSession(this, event);
   };
-  private readonly restoreDrop = () => restoreDropDrawer(this);
+  private readonly restoreDrop = () => {
+    syncWorkspaceWithUrl(this);
+    restoreDropDrawer(this);
+  };
   private readonly onWindowKeyDown = (event: KeyboardEvent) => {
     const analytics = this.session ? resolveCachedSessionAnalytics(this, this.session) : null;
     if (handleSubagentSwitchKey(this, event, analytics)) return;

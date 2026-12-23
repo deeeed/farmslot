@@ -3,16 +3,11 @@ import { beforeEach, mock, test } from 'node:test';
 
 import type { WorkspaceOpenHost } from './native-workspace-open.js';
 
-let principal: string | undefined = 'operator';
-mock.module('../../../resource-cache.js', {
-  namedExports: {
-    getResourceNativeOwnerId: () => principal,
-    getResourceWorkspaceKey: () => undefined,
-  },
-});
-const { restoreWorkspaceOpen, setWorkspaceOpen } = await import('./native-workspace-open.js');
+const ME = 'operator';
 
 const stored = new Map<string, string>();
+// The gateway client connects from a browser as it loads; the owner is passed in instead.
+mock.module('../../../gateway-client.js', { namedExports: { gateway: {} } });
 const location = { hash: '' };
 Object.defineProperty(globalThis, 'location', { configurable: true, value: location });
 Object.defineProperty(globalThis, 'history', {
@@ -33,6 +28,13 @@ Object.defineProperty(globalThis, 'localStorage', {
     removeItem: (key: string) => void stored.delete(key),
   },
 });
+const {
+  endWorkspaceDropVisit,
+  restoreWorkspaceOpen,
+  setWorkspaceOpen,
+  syncWorkspaceWithUrl,
+  visitWorkspaceForDrop,
+} = await import('./native-workspace-open.js');
 
 function visit(
   sessionId: string,
@@ -49,26 +51,25 @@ function visit(
     selectedNodeId: 'local',
     ...overrides,
   };
-  restoreWorkspaceOpen(host);
+  restoreWorkspaceOpen(host, ME);
   return host;
 }
 
 beforeEach(() => {
   stored.clear();
-  principal = 'operator';
 });
 
 test('Workspace returns to what the operator chose in each session', () => {
-  setWorkspaceOpen(visit('s1'), true);
+  setWorkspaceOpen(visit('s1'), true, ME);
   assert.equal(visit('s1').workspace, true);
   assert.equal(visit('s2').workspace, false);
-  setWorkspaceOpen(visit('s1'), false);
+  setWorkspaceOpen(visit('s1'), false, ME);
   assert.equal(visit('s1').workspace, false);
   // Switching sessions in the same view.
-  setWorkspaceOpen(visit('s1'), true);
+  setWorkspaceOpen(visit('s1'), true, ME);
   const host = visit('s2');
   host.selectedId = 's1';
-  restoreWorkspaceOpen(host);
+  restoreWorkspaceOpen(host, ME);
   assert.equal(host.workspace, true);
 });
 
@@ -79,15 +80,15 @@ test('an address opens its file for the visit; closing takes the file out of the
 
   const query = '&nativeFile=a.ts&nativeFileLine=7&changesView=flat';
   const closing = visit('s1', query);
-  setWorkspaceOpen(closing, false);
+  setWorkspaceOpen(closing, false, ME);
   assert.equal(location.hash, '#native?sessionId=s1&changesView=flat');
-  setWorkspaceOpen(closing, true);
+  setWorkspaceOpen(closing, true, ME);
   const params = new URLSearchParams(location.hash.split('?')[1]);
   assert.deepEqual([params.get('nativeFile'), params.get('nativeFileLine')], ['a.ts', '7']);
 });
 
 test('embedded views neither read nor save the choice', () => {
-  setWorkspaceOpen(visit('s1'), true);
+  setWorkspaceOpen(visit('s1'), true, ME);
   const before = [...stored];
   for (const overrides of [
     { compact: true },
@@ -96,19 +97,61 @@ test('embedded views neither read nor save the choice', () => {
   ]) {
     const host = visit('s1', '', overrides);
     assert.equal(host.workspace, false);
-    setWorkspaceOpen(host, true);
-    setWorkspaceOpen(host, false);
+    setWorkspaceOpen(host, true, ME);
+    setWorkspaceOpen(host, false, ME);
   }
   assert.deepEqual([...stored], before);
 });
 
 test('a reconnect without a known owner keeps Workspace as it is', () => {
   const host = visit('s1');
-  setWorkspaceOpen(host, true);
-  principal = undefined;
-  restoreWorkspaceOpen(host);
+  setWorkspaceOpen(host, true, ME);
+  stored.clear();
+  restoreWorkspaceOpen(host, undefined);
+  restoreWorkspaceOpen(host, ME);
   assert.equal(host.workspace, true);
-  principal = 'operator';
-  restoreWorkspaceOpen(host);
-  assert.equal(host.workspace, true);
+  restoreWorkspaceOpen(host, 'someone-else');
+  assert.equal(host.workspace, false);
+});
+
+test('a link within the session opens Workspace, and Back returns to the saved state', () => {
+  for (const saved of [false, true]) {
+    setWorkspaceOpen(visit('s1'), saved, ME);
+    const host = visit('s1');
+    for (const [query, expected] of [
+      ['&nativeFile=a.ts', true],
+      ['', saved],
+      ['&nativeDrop=board', true],
+      ['', saved],
+    ] as const) {
+      location.hash = `#native?sessionId=s1${query}`;
+      syncWorkspaceWithUrl(host, ME);
+      assert.equal(host.workspace, expected, `${saved} ${query}`);
+    }
+    // Another session's address waits until that session is selected.
+    location.hash = '#native?sessionId=s2&nativeFile=a.ts';
+    syncWorkspaceWithUrl(host, ME);
+    assert.equal(host.workspace, saved);
+  }
+});
+
+test('leaving a Drop saves nothing and keeps the file the address moved to', () => {
+  setWorkspaceOpen(visit('s1'), true, ME);
+  const kept = visit('s1', '&nativeDrop=board');
+  location.hash = '#native?sessionId=s1&nativeFile=a.ts';
+  endWorkspaceDropVisit(kept, ME);
+  assert.equal(location.hash, '#native?sessionId=s1&nativeFile=a.ts');
+  assert.deepEqual([kept.workspace, visit('s1').workspace], [true, true]);
+
+  // Nothing left in the address: Workspace stays because it was saved open.
+  location.hash = '#native?sessionId=s1';
+  endWorkspaceDropVisit(kept, ME);
+  assert.equal(kept.workspace, true);
+
+  // Workspace that came up only for the Drop goes with it.
+  const host = visit('s2');
+  host.workspace = true;
+  visitWorkspaceForDrop(host);
+  endWorkspaceDropVisit(host, ME);
+  assert.deepEqual([host.workspace, visit('s2').workspace], [false, false]);
 });
