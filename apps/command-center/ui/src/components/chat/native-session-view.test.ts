@@ -29,7 +29,7 @@ import { catalogForNativeRunners, ReviewDispatchViewModel } from '@farmslot/revi
 
 import { ResourceCacheConformanceTransport } from '../../../../../../packages/protocol/src/client-cache/conformance.js';
 import { GatewayRequestTimeoutError } from '../../gateway-request-timeout.js';
-import { litBinding, litBindings, litText } from '../../testing/lit-text.js';
+import { litBinding, litBindings, litButtonClick, litText } from '../../testing/lit-text.js';
 import { APPLE_PLATFORM } from '../../utils/keyboard-chord.js';
 
 import {
@@ -279,7 +279,7 @@ test('custom directory does not redirect an unavailable selected machine or crea
     },
   });
   assert.match(litText(Reflect.get(view, 'render').call(view)), /macwork.*Unavailable/s);
-  const change = litBindings(Reflect.get(view, 'render').call(view), '@change=')[1];
+  const change = litBinding(Reflect.get(view, 'render').call(view), '@change=');
   assert(typeof change === 'function');
   const event = new Event('change');
   Object.defineProperty(event, 'target', { value: { value: 'custom:macwork' } });
@@ -1167,6 +1167,41 @@ test('approval choice is independent of planning and hidden for managed workers'
   assert.equal(litText(Reflect.get(view, 'renderApprovalMode').call(view)), '');
 });
 
+test('one press picks an approval mode: in the form, and in an idle session', async () => {
+  const press = (view: object, session: unknown, index: number) => {
+    const control = Reflect.get(view, 'renderApprovalMode').call(view, session);
+    const click = litBindings(control, '@click=')[index];
+    assert(typeof click === 'function');
+    Reflect.apply(click, undefined, []);
+  };
+  const synced = mock.fn();
+  const form = new NativeSessionView();
+  Object.assign(form, { approvalMode: 'bypass', syncLaunchUrl: synced });
+  press(form, undefined, 1);
+  assert.equal(synced.mock.callCount(), 0, 'pressing the chosen mode changes nothing');
+  press(form, undefined, 0);
+  assert.equal(Reflect.get(form, 'approvalMode'), 'ask');
+  assert.equal(synced.mock.callCount(), 1);
+
+  const proof = approvalComposer('bypass');
+  try {
+    const { session } = proof.snapshot;
+    press(proof.view, session, 1);
+    assert.equal(proof.requestedMode(), undefined, 'the chosen mode sends no request');
+    press(proof.view, session, 0);
+    assert.equal(proof.requestedMode(), 'ask');
+    proof.acknowledge({ ...session, approvalMode: 'ask' });
+    const fixed = {
+      ...session,
+      capabilities: { ...session.capabilities, approvalModes: undefined },
+    };
+    const control = Reflect.get(proof.view, 'renderApprovalMode').call(proof.view, fixed);
+    assert.deepEqual(litBindings(control, '?disabled='), [true, true], 'a runner without modes');
+  } finally {
+    proof.disconnect();
+  }
+});
+
 test('a session saved before approval modes resumes and displays as ask', async () => {
   const legacy = page(receipt(false)).session;
   assert.equal(legacy.approvalMode, undefined);
@@ -1186,8 +1221,7 @@ test('a session saved before approval modes resumes and displays as ask', async 
     },
   });
   const control = Reflect.get(view, 'renderApprovalMode').call(view, legacy);
-  // `.value=${live(selected)}`: the live directive carries the selected mode.
-  assert.deepEqual((litBinding(control, '.value=') as { values: unknown[] }).values, ['ask']);
+  assert.deepEqual(litBindings(control, 'aria-pressed='), ['true', 'false']);
   await view.create(legacy);
   assert.equal((created[0] as { approvalMode?: string }).approvalMode, 'ask');
 });
@@ -1226,9 +1260,10 @@ test('an unconfirmed approval mode has an explicit retry for that same selection
   const rendered = Reflect.get(view, 'renderApprovalMode').call(view, snapshot.session);
   assert.match(litText(rendered), /Retry approval change/);
   assert.equal(Reflect.get(view, 'inputAllowed'), false);
-  const click = litBinding(rendered, '@click=');
-  assert(typeof click === 'function');
-  Reflect.apply(click, undefined, []);
+  assert.deepEqual(litBindings(rendered, 'aria-pressed='), ['false', 'true']);
+  const click = litButtonClick(rendered, 'native-approval-retry');
+  assert(click);
+  click();
   await new Promise<void>((resolve) => setImmediate(resolve));
   assert.deepEqual(calls, [
     {

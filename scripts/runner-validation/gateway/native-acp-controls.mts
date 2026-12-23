@@ -42,6 +42,8 @@ assert(target);
 const page = await CdpWebPage.connectToTarget(target);
 const cwd = await mkdtemp(path.join(setup.root, 'acp-control-'));
 const sessions: NativeSessionInfo[] = [];
+// Antigravity names its effort in the model ID.
+const model = process.env.FARMSLOT_ACP_PROOF_MODEL ?? 'gemini-3.8-flash-low';
 const editOnly = process.env.FARMSLOT_ACP_PROOF_EDIT_ONLY === '1';
 const result: Record<string, unknown> = { pass: false, productionServicesChanged: false };
 const wait = async (check: () => Promise<boolean>, description: string) => {
@@ -99,9 +101,8 @@ const complete = async (session: NativeSessionInfo, after: number) => {
 };
 try {
   const created = await connection.call<{ session: NativeSessionInfo }>('native.session.create', {
-    runner: 'claude-acp',
-    model: 'haiku',
-    effort: 'low',
+    runner: 'antigravity',
+    model,
     mode: 'default',
     approvalMode: editOnly ? 'bypass' : 'ask',
     cwd,
@@ -111,16 +112,15 @@ try {
   sessions.push(session);
   assert.equal(session.ownerPrincipalId, 'proof-executor');
   assert.equal(session.requestedByPrincipalId, 'proof-operator');
-  assert.equal(session.model, 'haiku');
-  assert.equal(session.effort, 'low');
+  assert.equal(session.model, model);
   assert.equal(session.cwd, cwd);
   if (editOnly) await writeFile(path.join(cwd, 'allowed.txt'), 'prefix\nbefore ACP\nsuffix\n');
   await show(session);
   let after = await send(
     session,
     editOnly
-      ? `Use Edit once to replace before ACP with hello ACP in ${cwd}/allowed.txt, preserving the other lines. Use no other tools.`
-      : `Use Write once to create ${cwd}/allowed.txt with exactly hello ACP followed by a newline. Use no other tools. Wait for permission and do not retry if denied.`,
+      ? `Use your file-editing tool once to replace before ACP with hello ACP in ${cwd}/allowed.txt, preserving the other lines. Use no other tools.`
+      : `Use your file-writing tool once to create ${cwd}/allowed.txt with exactly hello ACP followed by a newline. Use no other tools. Wait for permission and do not retry if denied.`,
   );
   if (!editOnly) {
     await wait(async () => (await read(session)).pendingRequests.length > 0, 'Ask permission');
@@ -163,7 +163,7 @@ try {
   if (!editOnly) {
     after = await send(
       session,
-      `Use Write once to create ${cwd}/denied.txt containing denied. I will deny this request. After the denial, reply DENIED and stop. Do not retry or use other tools.`,
+      `Use your file-writing tool once to create ${cwd}/denied.txt containing denied. I will deny this request. After the denial, reply DENIED and stop. Do not retry or use other tools.`,
     );
     await wait(async () => (await read(session)).pendingRequests.length > 0, 'Deny permission');
     await page.waitForSelector('[data-testid=native-deny]');
@@ -187,7 +187,7 @@ try {
     });
     after = await send(
       session,
-      `Use Write once to create ${cwd}/bypass.txt with exactly automatic ACP followed by a newline. Do not use other tools.`,
+      `Use your file-writing tool once to create ${cwd}/bypass.txt with exactly automatic ACP followed by a newline. Do not use other tools.`,
     );
     receipt = await complete(session, after);
     assert.equal(await readFile(path.join(cwd, 'bypass.txt'), 'utf8'), 'automatic ACP\n');
@@ -210,7 +210,7 @@ try {
     });
     after = await send(
       session,
-      `Use Write once to create ${cwd}/ask-restored.txt containing restored. Wait for permission. If denied, stop without retrying.`,
+      `Use your file-writing tool once to create ${cwd}/ask-restored.txt containing restored. Wait for permission. If denied, stop without retrying.`,
     );
     await wait(
       async () => (await read(session)).pendingRequests.length > 0,

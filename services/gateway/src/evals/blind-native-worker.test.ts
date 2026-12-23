@@ -65,9 +65,7 @@ test('a blind worker keeps the operator runner login, and only its Pi home is th
 });
 
 test('each native runner is admitted its own model login', () => {
-  assert.ok(
-    launch('claude-acp', 'opus').blind.environmentNames.includes('CLAUDE_CODE_OAUTH_TOKEN'),
-  );
+  assert.ok(launch('claude', 'opus').blind.environmentNames.includes('CLAUDE_CODE_OAUTH_TOKEN'));
   assert.ok(launch('pi', 'litellm/model').blind.environmentNames.includes('LITELLM_API_KEY'));
 });
 

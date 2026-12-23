@@ -11,15 +11,22 @@ export function renderChoiceButtons<T extends string>(input: {
   groups?: Partial<Record<T, string>>;
   /** Small secondary text inside an option. */
   hints?: Partial<Record<T, string>>;
+  /** Tooltip of an option. */
+  titles?: Partial<Record<T, string>>;
+  /** Options shown but not choosable now. */
+  unavailable?: readonly T[];
+  ariaLabel?: string;
   testId?: string;
   disabled?: boolean;
 }) {
   const labels: Partial<Record<T, string | TemplateResult>> = input.labels ?? {};
   const groups: Partial<Record<T, string>> = input.groups ?? {};
   const hints: Partial<Record<T, string>> = input.hints ?? {};
+  const titles: Partial<Record<T, string>> = input.titles ?? {};
   return html`<div
     class="choice-grid"
     role="group"
+    aria-label=${input.ariaLabel ?? nothing}
     data-value=${input.value}
     data-testid=${input.testId ?? ''}
   >
@@ -34,7 +41,8 @@ export function renderChoiceButtons<T extends string>(input: {
             data-choice-value=${option}
             type="button"
             data-testid=${input.testId ? `${input.testId}-${option}` : ''}
-            ?disabled=${input.disabled}
+            title=${titles[option] ?? nothing}
+            ?disabled=${input.disabled || input.unavailable?.includes(option) === true}
             @click=${() => input.onSelect(option)}
           >
             ${labels[option] ?? option}${hints[option]

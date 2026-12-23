@@ -1445,7 +1445,7 @@ describe('custom runner fallback behavior', () => {
       assert.match(command, new RegExp(pattern));
     }
     assert.doesNotMatch('/usr/bin/node', new RegExp(pattern));
-    assert.deepEqual(runnerIdsRequiringExplicitTerminationIdentity(), ['cursor', 'claude-acp']);
+    assert.deepEqual(runnerIdsRequiringExplicitTerminationIdentity(), ['cursor']);
     assert.equal(runnerIdsSafeForUnattributedTermination().includes('cursor'), false);
   });
 });

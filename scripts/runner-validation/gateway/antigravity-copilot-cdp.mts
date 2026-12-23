@@ -1020,12 +1020,10 @@ try {
       30_000,
     );
     await page!.waitForExpression(
-      `(() => { const p = ${findInShadow('[data-testid=native-approval-mode]')}; return Boolean(p && !p.disabled); })()`,
+      `(() => { const p = ${findInShadow('[data-testid=native-approval-mode-ask]')}; return Boolean(p && !p.disabled); })()`,
       { timeoutMs: 15_000 },
     );
-    await page!.click('[data-testid=native-approval-mode]');
-    await page!.waitForSelector(`button[data-choice-value="${mode}"]`, { timeoutMs: 15_000 });
-    await page!.click(`button[data-choice-value="${mode}"]`);
+    await page!.click(`[data-testid=native-approval-mode-${mode}]`);
     await until(
       async () => (await read()).session.approvalMode === mode,
       Boolean,

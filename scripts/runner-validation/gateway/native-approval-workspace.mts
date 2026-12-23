@@ -230,12 +230,11 @@ try {
     );
     assert.equal(
       await page.evaluate(
-        "document.querySelector('native-session-view')?.shadowRoot?.querySelector('[data-testid=native-approval-mode]')?.value",
+        "document.querySelector('native-session-view')?.shadowRoot?.querySelector('[data-testid=native-approval-mode]')?.dataset.value",
       ),
       'ask',
     );
-    await page.click('[data-testid=native-approval-mode]');
-    await page.click('[data-choice-value=bypass]');
+    await page.click('[data-testid=native-approval-mode-bypass]');
     await page.setInput(
       '[data-testid=native-prompt]',
       'Use your shell tool to run exactly tmux list-sessions. Do not change files or sessions. Report the result briefly.',
@@ -282,8 +281,7 @@ try {
       'Claude UI idle',
     );
     await screenshot('claude-bypass-tools');
-    await page.click('[data-testid=native-approval-mode]');
-    await page.click('[data-choice-value=ask]');
+    await page.click('[data-testid=native-approval-mode-ask]');
     await until(
       async () => (await read(id)).session.approvalMode === 'ask',
       'native permission mode acknowledgement',
@@ -317,8 +315,7 @@ try {
   await screenshot('non-git-files');
   await page.evaluate("document.querySelector('native-session-view').selectRouted('')");
   await page.waitForSelector('[data-testid=native-prompt]');
-  await page.click('[data-testid=native-approval-mode]');
-  await page.click('[data-choice-value=bypass]');
+  await page.click('[data-testid=native-approval-mode-bypass]');
   assert.equal(
     await page.evaluate("new URLSearchParams(location.hash.split('?')[1]).get('approvalMode')"),
     'bypass',
@@ -333,7 +330,7 @@ try {
   stopReload();
   assert.notEqual(await page.evaluate<number>('performance.timeOrigin'), beforeReload);
   await page.waitForExpression(
-    "document.querySelector('native-session-view')?.shadowRoot?.querySelector('[data-testid=native-approval-mode]')?.value === 'bypass'",
+    "document.querySelector('native-session-view')?.shadowRoot?.querySelector('[data-testid=native-approval-mode]')?.dataset.value === 'bypass'",
     { timeoutMs: 60_000 },
   );
   await screenshot('approval-choice-reload');

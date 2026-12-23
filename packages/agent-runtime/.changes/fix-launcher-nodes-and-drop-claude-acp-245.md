@@ -1,0 +1,1 @@
+- Remove the `claude-acp` native runner. Use `claude`, which keeps its own transport.

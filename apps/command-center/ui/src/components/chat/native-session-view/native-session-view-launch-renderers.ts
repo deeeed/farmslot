@@ -1,12 +1,8 @@
 import { html, nothing } from 'lit';
 import { keyed } from 'lit/directives/keyed.js';
-import { live } from 'lit/directives/live.js';
 
 import {
   NATIVE_SESSION_NAME_MAX_LENGTH,
-  type NativeApprovalMode,
-  type NativeSessionInfo,
-  recordedApprovalMode,
   resolveQuickAsksForContext,
   type SlotStatus,
 } from '@farmslot/protocol';
@@ -45,6 +41,7 @@ import {
   openQuickAsksSettings,
   startVoiceDictation,
 } from './native-session-view-composer-effects.js';
+import { renderLaunchNodeButtons } from './native-session-view-launch-choices.js';
 import {
   chooseCustomLaunch,
   chooseLaunch,
@@ -59,65 +56,6 @@ import {
   resolveLaunchSelectionKey,
 } from './native-session-view-model.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
-
-export function renderApprovalModeControl(
-  host: NativeSessionViewState,
-  session?: NativeSessionInfo,
-) {
-  if (host.fixedTarget) {
-    return html`<span class="meta">Tool policy follows the Co-Pilot launch confirmation.</span>`;
-  }
-  if (host.worker) return nothing;
-  const pending = session?.approvalModePending;
-  const selected = pending ?? (session ? recordedApprovalMode(session) : host.approvalMode);
-  return html`<label
-      >Tool approvals<sleek-select
-        compact
-        mode="modal"
-        heading="Tool approvals"
-        description="Control whether native tools ask for approval before running."
-        data-testid="native-approval-mode"
-        .value=${live(selected)}
-        ?disabled=${session
-          ? !host.canChangeApprovalMode || !session.capabilities.approvalModes
-          : host.busy}
-        @change=${(event: Event) => {
-          const mode: NativeApprovalMode =
-            (event.target as HTMLElement & { value: string }).value === 'bypass' ? 'bypass' : 'ask';
-          if (session) void host.setApprovalMode(mode);
-          else {
-            host.approvalMode = mode;
-            host.syncLaunchUrl();
-          }
-        }}
-      >
-        <option value="ask" data-subtitle="Prompt before running shell or file-modifying tools">
-          Ask
-        </option>
-        <option
-          value="bypass"
-          data-subtitle="Run tools automatically without confirmation prompts"
-          data-badge="Yolo"
-          data-badge-tone="warn"
-        >
-          Bypass / yolo
-        </option>
-      </sleek-select></label
-    >
-    ${session && pending && !host.currentApprovalAcknowledgement
-      ? html`<span class="meta">Approval change unconfirmed. Retry before sending.</span>
-          <button
-            data-testid="native-approval-retry"
-            ?disabled=${!host.canChangeApprovalMode}
-            @click=${() => void host.setApprovalMode(pending)}
-          >
-            Retry approval change
-          </button>`
-      : nothing}
-    ${session && !session.capabilities.approvals
-      ? html`<span class="meta">This runner's native tools do not request approval.</span>`
-      : nothing}`;
-}
 
 function renderLaunchSummaryText(host: NativeSessionViewState) {
   const choices = resolveLaunchChoices(host);
@@ -316,8 +254,10 @@ function sessionListStatus(host: NativeSessionViewState): SessionListStatus {
 }
 
 function renderLaunchWorkspacePicker(host: NativeSessionViewState) {
-  return html`<label
-    >Where to run<native-workspace-picker
+  return html`<div class="launch-field">
+    <span>Where to run</span>
+    ${renderLaunchNodeButtons(host)}
+    <native-workspace-picker
       data-testid="native-context"
       .choices=${resolveLaunchChoices(host)}
       .catalogNodes=${host.catalog?.executionNodes ?? []}
@@ -344,8 +284,8 @@ function renderLaunchWorkspacePicker(host: NativeSessionViewState) {
       }}
     >
       ${renderLaunchSummaryText(host)}
-    </native-workspace-picker></label
-  >`;
+    </native-workspace-picker>
+  </div>`;
 }
 
 function renderLaunchControls(host: NativeSessionViewState) {

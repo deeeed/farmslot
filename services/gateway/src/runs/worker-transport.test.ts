@@ -4,6 +4,7 @@ import test from 'node:test';
 import type { EvalBlindTrial } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
+import { makeNativeOnly } from '../runners/native-only-runner.test-support.js';
 
 import { resolveWorkerTransport, type WorkerTransportRequest } from './worker-transport.js';
 
@@ -34,11 +35,12 @@ test('an open request follows the operator default', () => {
   assert.equal(resolve({ transportDefault: undefined }), undefined);
 });
 
-test('a requested transport and a native-only runner outrank the default', () => {
+test('a requested transport and a native-only runner outrank the default', (t) => {
   assert.equal(resolve({ requested: 'tmux' }), 'tmux');
   const tmuxDefault = { transportDefault: { transport: 'tmux' as const } };
   assert.equal(resolve({ requested: 'native', ...tmuxDefault, requireOwner: refused }), 'native');
-  assert.equal(resolve({ runner: 'claude-acp', ...tmuxDefault, requireOwner: refused }), 'native');
+  const runner = makeNativeOnly(t, 'codex');
+  assert.equal(resolve({ runner, ...tmuxDefault, requireOwner: refused }), 'native');
 });
 
 test('the native default falls back to tmux where native cannot apply', () => {
@@ -71,13 +73,13 @@ test('only an ownership refusal falls back; any other failure surfaces', () => {
   assert.throws(() => resolve({ requireOwner: broken }), /credential store unreadable/);
 });
 
-test("a child keeps its parent's transport unless its own runner lacks it", () => {
+test("a child keeps its parent's transport unless its own runner lacks it", (t) => {
   const child = (inherited: 'tmux' | 'native', runner: string | undefined) =>
     resolve({ hasParent: true, transportDefault: undefined, inherited, runner });
   assert.equal(child('tmux', 'claude'), 'tmux');
   assert.equal(child('native', 'codex'), 'native');
   assert.equal(child('native', undefined), 'native');
-  assert.equal(child('tmux', 'claude-acp'), 'native');
+  assert.equal(child('tmux', makeNativeOnly(t, 'grok')), 'native');
   assert.equal(child('native', 'none'), 'tmux');
   assert.equal(resolve({ requested: 'native', inherited: 'tmux' }), 'native');
 });

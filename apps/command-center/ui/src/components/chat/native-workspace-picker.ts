@@ -13,6 +13,7 @@ import {
 } from '../shared/sleek-picker-model.js';
 
 import { suggestCustomFolderRoots } from './native-launch-folders.js';
+import { openingNodeFilter } from './native-launch-nodes.js';
 import {
   type FolderBrowserApi,
   renderCustomFolderBrowserSection,
@@ -44,6 +45,7 @@ import {
   renderFarmPills,
   renderNodePills,
   renderPickerBadge,
+  renderUnavailableEmpty,
   renderWorkspaceRows,
 } from './native-workspace-picker-renderers.js';
 
@@ -752,8 +754,8 @@ export class NativeWorkspacePicker extends LitElement {
     this.query = '';
     this.customError = '';
     this.customNodeId = '';
+    this.nodeFilter = openingNodeFilter(this, this.nodeState);
     const state = this.nodeState;
-    this.nodeFilter = state.showNodePills ? 'all' : (state.autoSelectedNodeId ?? 'all');
     this.farmFilter = ALL_FARMS;
     this.tab = initialTab ?? (this.customCwd ? 'custom' : 'workspaces');
     if (this.tab === 'custom') {
@@ -952,27 +954,6 @@ export class NativeWorkspacePicker extends LitElement {
     void this.updateComplete.then(() => this.scrollActiveWorkspaceIntoView());
   }
 
-  private renderUnavailableEmpty(emptyState: ReturnType<typeof resolveWorkspaceEmptyState> | null) {
-    if (emptyState?.kind !== 'node-unavailable' && emptyState?.kind !== 'all-nodes-unavailable') {
-      return nothing;
-    }
-    return html`<div
-      class="empty empty--unavailable"
-      role="status"
-      data-testid="native-node-unavailable-empty"
-    >
-      <span class="badge badge--warn">Unavailable</span>
-      <span class="empty-unavailable-message">${emptyState.message}</span>
-      ${emptyState.nodeReasons?.length
-        ? html`<ul class="empty-unavailable-list">
-            ${emptyState.nodeReasons.map(
-              (entry) => html`<li><strong>${entry.label}:</strong> ${entry.reason}</li>`,
-            )}
-          </ul>`
-        : nothing}
-    </div>`;
-  }
-
   private renderSearch(activeIndex: number) {
     return html`<div class="search-wrap">
       <input
@@ -1008,7 +989,7 @@ export class NativeWorkspacePicker extends LitElement {
   }
 
   private renderEmptyWorkspaces(emptyState: ReturnType<typeof resolveWorkspaceEmptyState>) {
-    if (emptyState.kind !== 'no-matches') return this.renderUnavailableEmpty(emptyState);
+    if (emptyState.kind !== 'no-matches') return renderUnavailableEmpty(emptyState);
     return html`<div class="empty">
       <span>${emptyState.message}</span>
       ${emptyState.showCustomFolderAction
@@ -1073,7 +1054,7 @@ export class NativeWorkspacePicker extends LitElement {
           : nothing}
         ${view.workspaces.length === 0
           ? this.renderEmptyWorkspaces(emptyState)
-          : html`${this.renderUnavailableEmpty(emptyState)}${renderWorkspaceRows({
+          : html`${renderUnavailableEmpty(emptyState)}${renderWorkspaceRows({
               view,
               activeIndex,
               idPrefix: this.listboxId,

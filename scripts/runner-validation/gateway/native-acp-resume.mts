@@ -12,7 +12,7 @@ const setup = JSON.parse(
 ) as { root: string; gatewayUrl: string; operatorCredentialFile: string };
 assert(path.basename(setup.root).startsWith('live-conversations-proof-'));
 const prior = JSON.parse(await readFile(process.argv[3]!, 'utf8')) as NativeSessionReadResult;
-assert.equal(prior.session.runner, 'claude-acp');
+assert.equal(prior.session.runner, 'antigravity');
 assert(prior.session.cwd.startsWith(setup.root + path.sep));
 const output = path.resolve(process.argv[4]!);
 await mkdir(output, { recursive: true });
@@ -56,8 +56,7 @@ try {
   }, 'resumed generation');
   let body = await read();
   assert.equal(body.session.nativeSessionId, prior.session.nativeSessionId);
-  assert.equal(body.session.effort, 'low');
-  assert.equal(body.session.model, 'haiku');
+  assert.equal(body.session.model, prior.session.model);
   assert.equal(body.session.cwd, prior.session.cwd);
   result.sameConversation = true;
   result.configurationPreserved = true;

@@ -28,15 +28,7 @@ delete env.OBSERVABLE_WORK_ROOT;
 // record of each turn to its working folder.
 const command = (name, body) =>
   writeFileSync(path.join(fixture.cwd, name), `#!/bin/sh\n${body}\n`, { mode: 0o700 });
-for (const runner of [
-  'claude',
-  'claude-agent-acp',
-  'cursor-agent',
-  'agent',
-  'agy',
-  'gemini',
-  'grok',
-])
+for (const runner of ['claude', 'cursor-agent', 'agent', 'agy', 'gemini', 'grok'])
   command(runner, 'echo "the proof starts no real runner" >&2; exit 64');
 for (const runner of ['opencode', 'pi']) command(runner, 'exit 64');
 mkdirSync(at('checkout-chats'));

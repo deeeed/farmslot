@@ -39,20 +39,6 @@ export const BUILT_IN_HARNESS_PROFILES: readonly HarnessProfile[] = [
     },
   },
   {
-    id: 'claude-acp',
-    runner: 'claude-acp',
-    label: 'Claude ACP',
-    description: 'Claude Code over Agent Client Protocol (native structured transport).',
-    capabilities: {
-      subagents: true,
-      planMode: true,
-      compactionGuard: true,
-      structuredTools: true,
-      mcp: true,
-      nativeChat: true,
-    },
-  },
-  {
     id: 'codex-official',
     runner: 'codex',
     label: 'Codex CLI',
@@ -239,7 +225,6 @@ export interface ResolvedEvalHarnessIdentity {
 
 const LEGACY_RUNNER_HARNESS_IDS: Readonly<Record<string, { id: string; label: string }>> = {
   claude: { id: 'claude-official', label: 'Claude Code' },
-  'claude-acp': { id: 'claude-acp', label: 'Claude ACP' },
   codex: { id: 'codex-official', label: 'Codex CLI' },
   antigravity: { id: 'antigravity-official', label: 'Antigravity' },
   cursor: { id: 'cursor-official', label: 'Cursor Agent' },

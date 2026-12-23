@@ -1,4 +1,4 @@
-- Blind capsule eval trials can run on `native` transport, including `claude-acp` and Antigravity, with the same isolation as terminal workers. `eval.trial.start` no longer refuses them with `EVAL_CAPSULE_UNAVAILABLE`.
+- Blind capsule eval trials can run on `native` transport, including Antigravity, with the same isolation as terminal workers. `eval.trial.start` no longer refuses them with `EVAL_CAPSULE_UNAVAILABLE`.
 - Antigravity capsule trials sign in with `GEMINI_API_KEY`, because the capsule denies its keychain login and `~/.gemini`.
 - A capsule trial that names a native account profile is refused at admission.
 - A slot stays isolated after a blind trial until its native worker is confirmed stopped.
