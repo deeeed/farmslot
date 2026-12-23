@@ -1,1 +1,1 @@
-- Backlog items and work graph steps can name a `domain`. It is checked like on `run.create`, survives reloads and plan clones, and reaches the dispatched run instead of falling back to the project default.
+- Backlog items and work graph steps can name a `domain`. It is checked like on `run.create`, survives reloads and plan clones, and reaches the dispatched run instead of always falling back to the slot or pool domain.

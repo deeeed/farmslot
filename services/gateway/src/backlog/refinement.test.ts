@@ -132,6 +132,7 @@ test('backlog refinement prepares prompt with bounded context and fs-backlog-spe
       title: 'Refine backlog contract',
       sourceKind: 'manual',
       flowType: 'dev',
+      domain: 'trading',
       notes: 'Operator notes for refinement',
       specPath,
       roadmapItemId: 'ri_linked',
@@ -173,6 +174,7 @@ test('backlog refinement prepares prompt with bounded context and fs-backlog-spe
   assert.match(prompt, /## Attached spec/);
   assert.match(prompt, /unit test `services\/gateway\/src\/backlog\/refinement\.test\.ts`/);
   assert.match(prompt, /## Dispatch settings/);
+  assert.match(prompt, /- domain: trading\n/);
   assert.match(prompt, /runner: claude/);
   assert.match(prompt, /## Linked roadmap \/ work-graph \/ run context/);
   assert.match(prompt, /roadmapItemId: ri_linked/);

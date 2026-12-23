@@ -342,7 +342,7 @@ ticket, and its later observations could take the item back. Start a new run fro
 ## Amendment 3 (2026-12-23): Backlog items name their domain
 
 A backlog item may carry `domain`, with the meaning and name rules it has on `run.create`. Work graph
-steps are backlog items, so one plan can mix domains; before this every step ran in the project's
-default domain. `backlog.create` and `backlog.update` validate it (`null` clears it back to the
-default), plan clones copy it, moving the item to another project clears it, and launch-plan
+steps are backlog items, so one plan can mix domains; before this no step could name one, and each
+ran in the domain its slot or pool resolves to. `backlog.create` and `backlog.update` validate it
+(`null` clears it, so that resolution applies again), plan clones copy it, moving the item to another project clears it, and launch-plan
 candidates inherit it. No new CLI flags.
