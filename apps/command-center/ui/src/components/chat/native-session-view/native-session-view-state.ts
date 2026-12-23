@@ -179,10 +179,6 @@ export abstract class NativeSessionViewState extends LitElement {
   @state() catalogError = '';
   @state() catalogErrorCode?: string;
   @state() workspace = false;
-  /** The session whose saved Workspace state is shown. */
-  workspaceShownFor?: { session: string; scope?: string };
-  /** What Workspace showed when it was closed, for opening it again. */
-  closedWorkspaceItem?: { key: string; file: string; line: number; drop: string };
   @state() workspaceSplitRatio = readSavedChatWorkspaceSplit();
   @state() workspaceExpanded = false;
   @state() workspaceSplitDragging = false;

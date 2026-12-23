@@ -20,9 +20,18 @@ export type WorkspaceOpenHost = Pick<
   | 'navigationRoute'
   | 'selectedId'
   | 'selectedNodeId'
-  | 'workspaceShownFor'
-  | 'closedWorkspaceItem'
 >;
+
+interface WorkspaceItem {
+  file: string;
+  line: number;
+  drop: string;
+}
+
+/** The session, and the storage owner, whose saved Workspace state each view shows. */
+const shownFor = new WeakMap<WorkspaceOpenHost, { session: string; scope?: string }>();
+/** What Workspace showed when it was closed, for opening it again. */
+const closedItems = new WeakMap<WorkspaceOpenHost, WorkspaceItem & { key: string }>();
 
 /** Only the full Session Detail view remembers Workspace; embedded views start closed. */
 function workspaceOwner(host: WorkspaceOpenHost) {
@@ -54,19 +63,20 @@ export function setWorkspaceOpen(host: WorkspaceOpenHost, open: boolean): void {
   const key = panelStateKey(owner);
   if (!open) {
     // An address that still named the item would open Workspace again on reload.
-    host.closedWorkspaceItem = {
+    closedItems.set(host, {
       key,
       file: browserViewState.get(workspaceFields.file),
       line: browserViewState.get(workspaceFields.line),
       drop: browserViewState.get(workspaceFields.drop),
-    };
+    });
     writeUrlItem({ file: '', line: 0, drop: '' });
-  } else if (reopening && host.closedWorkspaceItem?.key === key && !urlNamesWorkspaceItem()) {
-    writeUrlItem(host.closedWorkspaceItem);
+    return;
   }
+  const closed = closedItems.get(host);
+  if (reopening && closed?.key === key && !urlNamesWorkspaceItem()) writeUrlItem(closed);
 }
 
-function writeUrlItem(item: { file: string; line: number; drop: string }): void {
+function writeUrlItem(item: WorkspaceItem): void {
   browserViewState.update((values) => {
     values.set(workspaceFields.file, item.file);
     values.set(workspaceFields.line, item.line);
@@ -78,14 +88,14 @@ function writeUrlItem(item: { file: string; line: number; drop: string }): void 
 export function restoreWorkspaceOpen(host: WorkspaceOpenHost): void {
   const owner = workspaceOwner(host);
   if (!owner) {
-    host.workspaceShownFor = undefined;
+    shownFor.delete(host);
     return;
   }
   const session = `${owner.executionNodeId}:${owner.sessionId}`;
   const scope = panelStateScope();
-  const shown = host.workspaceShownFor;
+  const shown = shownFor.get(host);
   // Reconnecting can briefly leave no storage owner; the operator still sees the same session.
   if (shown?.session === session && (!scope || shown.scope === scope)) return;
-  host.workspaceShownFor = { session, scope };
+  shownFor.set(host, { session, scope });
   host.workspace = urlNamesWorkspaceItem() || (readPanelState(owner)[WORKSPACE_PANEL] ?? false);
 }

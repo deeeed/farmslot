@@ -2,6 +2,7 @@ import type { ResourceStatusUpdatedPayload, SlotResource, SlotStatus } from '@fa
 import { Events } from '@farmslot/protocol';
 
 import { gateway } from '../../gateway-client.js';
+import { subscribeResourceCache } from '../../resource-cache.js';
 import { getState, subscribe } from '../../state.js';
 import { readPreferredEditor } from '../../utils/ui-preferences-storage.js';
 import { activeSlotPrepare, subscribeSlotPrepareTracker } from '../shared/slot-prepare-tracker.js';
@@ -9,6 +10,7 @@ import { activeSlotPrepare, subscribeSlotPrepareTracker } from '../shared/slot-p
 import type { SlotView } from './slot-view.js';
 import { refreshSlotViewDrafts } from './slot-view-edit-effects.js';
 import { loadLayout } from './slot-view-layout.js';
+import { restoreSlotViewPanelsForOwner } from './slot-view-panel-state.js';
 import { refreshSlotViewRecipeRunnerOptions } from './slot-view-recipe-runner-effects.js';
 import {
   connectSlotViewLayoutObserver,
@@ -95,6 +97,8 @@ export function connectSlotView(view: SlotView): void {
     view._activePrepare = view.slotId ? activeSlotPrepare(view.slotId) : null;
   });
 
+  view._unsubPanelOwner = subscribeResourceCache(() => restoreSlotViewPanelsForOwner(view));
+
   connectSlotViewLayoutObserver(view);
 }
 
@@ -105,6 +109,7 @@ export function disconnectSlotView(view: SlotView): void {
   view._unsubConn?.();
   view._unsubResourceStatus?.();
   view._unsubPrepareTracker?.();
+  view._unsubPanelOwner?.();
   disconnectSlotViewLayoutObserver(view);
   view._cancelResourceRestoreRetry();
   view._teardownLive();

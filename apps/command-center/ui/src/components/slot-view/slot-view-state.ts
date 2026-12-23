@@ -303,6 +303,7 @@ export abstract class SlotViewState extends LitElement {
   _unsubConn?: () => void;
   _unsubResourceStatus?: () => void;
   _unsubPrepareTracker?: () => void;
+  _unsubPanelOwner?: () => void;
   _liveInitPending = false;
   _recoveryEpoch = 0;
   _confirmTimer = new ConfirmActionTimer({
