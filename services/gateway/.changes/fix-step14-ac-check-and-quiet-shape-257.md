@@ -1,0 +1,1 @@
+- Generated dev and fix-bug TASK.md files ask for a proof rerun only when a registered acceptance criterion is missing or unproven, or a proof fails. Advisory recipe shape scores no longer call for one.
