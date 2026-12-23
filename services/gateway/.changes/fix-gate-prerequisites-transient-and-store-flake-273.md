@@ -1,0 +1,1 @@
+- Retry a gate's deterministic check read when the slot's node link changed or a previous command had not closed out, and name the real error in the hold reason when it persists instead of reporting a missing receipt.

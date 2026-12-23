@@ -30,7 +30,8 @@ const RETRYABLE_REFUSALS: ReadonlySet<string> = new Set([
   'RESOURCE_BUSY',
 ]);
 
-function errorChain(error: unknown): unknown[] {
+/** The error and its causes, outermost first. */
+export function errorChain(error: unknown): unknown[] {
   const seen = new Set<unknown>();
   const chain: unknown[] = [];
   let current: unknown = error;

@@ -77,8 +77,8 @@ function testFleet(): FleetStatus {
 test.after(async () => {
   const backlog = await import('./store.js');
   const queue = await import('./dispatch-queue.js');
+  await queue.resetDispatchQueueForTests();
   await backlog.flushBacklogForTests();
-  await queue.persistQueueNow();
   await Promise.all([
     rm(testDir, { recursive: true, force: true }),
     rm(specRoot, { recursive: true, force: true }),
@@ -98,9 +98,10 @@ async function freshStores() {
   const dispatch = await import('../methods/dispatch/index.js');
   const fleetState = await import('../fleet/state.js');
   const runStore = await import('../runs/store.js');
+  // The previous test's dispatch pass and its backed-off retry must not run in this one.
+  await queue.resetDispatchQueueForTests();
   fleetState.setCachedFleetForTests(testFleet());
   await backlog.flushBacklogForTests();
-  await queue.persistQueueNow();
   await rm(process.env.FARMSLOT_BACKLOG_FILE!, { force: true });
   await rm(process.env.FARMSLOT_DISPATCH_QUEUE_FILE!, { force: true });
   backlog.initBacklogStore(() => {});
@@ -768,6 +769,45 @@ test('backlog store serializes concurrent enqueue for the same item', async () =
     .items.find((candidate) => candidate.id === created.item.id);
   assert.ok(item && ['queued', 'dispatching', 'running'].includes(item.status));
   assert.equal(item?.lastDispatchError, undefined);
+});
+
+test('fresh stores retire the dispatch retry a previous test left waiting', async (t) => {
+  const { queue } = await freshStores();
+  const { setCachedFleetForTests } = await import('../fleet/state.js');
+  const fleet = testFleet();
+  Object.assign(fleet.slots[0]!, { dispatchable: true, lifecycle: 'ready' });
+  setCachedFleetForTests(fleet);
+  const scheduled = t.mock.method(globalThis, 'setTimeout');
+  const cancelled = t.mock.method(globalThis, 'clearTimeout');
+  queue.initDispatchQueue(
+    () => {},
+    async (item, claim) => {
+      queue.removeQueueItemInternal(item.id, 'fixture-revoke');
+      throw new queue.QueueClaimLostError(claim, 'fixture-revoke');
+    },
+  );
+  // The first lost claim retries at once, the second after 250 ms: long enough to outlive a test.
+  for (let index = 0; index < 2; index += 1) {
+    queue.addItem(
+      {
+        flowType: 'dev',
+        project: 'farmslot-farm',
+        ticketOrPr: 'Leaked dispatch retry',
+        allowedSlots: ['macwork-ff-1'],
+        autoDispatch: false,
+      },
+      { kind: 'system' },
+    );
+    await queue.tryDispatchNext();
+  }
+  const retry = scheduled.mock.calls.find((call) => call.arguments[1] === 250);
+  assert.ok(retry, 'the second lost claim schedules a backed-off retry');
+
+  await freshStores();
+  assert.ok(
+    cancelled.mock.calls.some((call) => call.arguments[0] === retry.result),
+    'the retry cannot fire in the next test',
+  );
 });
 
 test('launch plan queues baseline first and materializes comparison candidates idempotently', async () => {
