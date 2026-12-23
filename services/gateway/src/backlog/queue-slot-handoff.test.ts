@@ -45,7 +45,6 @@ const { createRun, deleteRun, updateRun } = await import('../runs/store.js');
 const { beginTerminalTeardown, endTerminalTeardown } =
   await import('../run-engine/terminal-teardown-registry.js');
 const queue = await import('./dispatch-queue.js');
-const { assertQueuedSlotFree } = await import('./queue-slot-hold.js');
 
 const readyRow = {
   machine: 'local',
@@ -114,9 +113,10 @@ async function handoff(
       const { items } = payload as { items: QueueItem[] };
       shown.push(items.find(({ ticketOrPr }) => ticketOrPr === 'PROJ-2')?.waitingReason);
     },
-    async (item) => {
+    async (item, claim) => {
       await creating.planning?.();
-      assertQueuedSlotFree(item);
+      // What the gateway calls in the same tick as the durable create.
+      queue.assertQueueClaimHeld(claim);
       dispatched.push(item.slotId);
       if (item.slotId === OTHER) await creating.hold;
       else created();

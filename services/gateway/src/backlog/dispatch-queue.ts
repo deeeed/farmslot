@@ -106,6 +106,7 @@ import {
 } from './non-retryable-errors.js';
 import { isPinnedPRExecution, preparePRQueueAdmission } from './pr-admission.js';
 import {
+  assertQueuedSlotFree,
   canDispatchQueuedItemToSlot,
   dispatchAfterTeardowns,
   queueSlotScope,
@@ -368,7 +369,8 @@ export async function resetDispatchQueueForTests(): Promise<void> {
 }
 
 /**
- * Re-validate exclusive ownership immediately before durable run creation.
+ * Re-validate exclusive ownership, and that the slot is still free, immediately before durable
+ * run creation.
  * Call after every await inside createAndStartRun that precedes createRun /
  * evalTrialStart — a concurrent cancel/replay revokes the claim and must stop
  * a detached callback from creating a second run for the same node.
@@ -382,6 +384,8 @@ export function assertQueueClaimHeld(claim: QueueClaim, phase = 'pre-createRun')
   if (!renewQueueClaim(claim)) {
     throw new QueueClaimLostError(claim, phase);
   }
+  const item = queue.find(({ id }) => id === claim.itemId);
+  if (item) assertQueuedSlotFree(item);
 }
 
 /**
