@@ -61,8 +61,8 @@ export abstract class SlotViewState extends LitElement {
 
   // --- Slot detail state ---
   @state() _slot: SlotStatus | null = null;
-  /** Every fleet slot: a run loaded from another slot is synced from that slot. */
   @state() _queueItems: readonly QueueItem[] = [];
+  /** Every fleet slot: a run loaded from another slot is synced from that slot. */
   @state() _fleetSlots: readonly SlotStatus[] = [];
   @state() _checks: CheckResult[] = [];
   @state() _loading = false;

@@ -30,6 +30,7 @@ test('activity counts split running vs waiting sessions, active vs gated runs, a
     waitingSessions: 1,
     activeRuns: [
       { status: 'monitoring' },
+      { status: 'failed' },
       { status: 'blocked' },
       { status: 'human-gating' },
       { status: 'reviewing' },

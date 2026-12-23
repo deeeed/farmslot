@@ -39,9 +39,9 @@ function renderUpNext(view: SlotView, slot: SlotStatus | null) {
   return html`
     ${next
       ? html`<a
-          href="#runs"
+          href="#sessions?kind=run"
           data-testid="slot-up-next"
-          style="padding:4px 12px;color:${colors.accent};overflow:hidden;white-space:nowrap;text-overflow:ellipsis;flex:none"
+          class="sv-up-next"
           title=${next.waitingReason ?? next.ticketOrPr}
           >Up Next · ${next.label || next.ticketOrPr} · ${next.status}</a
         >`

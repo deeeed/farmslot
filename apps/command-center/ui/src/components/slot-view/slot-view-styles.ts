@@ -1,5 +1,6 @@
 import { html } from 'lit';
 
+import { colors } from '../../styles/theme-tokens.js';
 import type { RecoveryPhase } from '../../utils/reconnect.js';
 import { renderMediaPreviewPaneStyles } from '../shared/media-preview-pane-styles.js';
 
@@ -11,6 +12,19 @@ import { renderSlotViewWorkspaceStyles } from './slot-view-workspace-styles.js';
 export function renderSlotViewStyles(recoveryPhase: RecoveryPhase) {
   return html`
     <style>
+      slot-view .sv-up-next {
+        flex: none;
+        padding: 4px 12px;
+        overflow: hidden;
+        color: ${colors.accent};
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        text-decoration: none;
+      }
+      slot-view .sv-up-next:hover, slot-view .sv-up-next:focus-visible {
+        background: ${colors.bgCardHover};
+        text-decoration: underline;
+      }
       ${renderSlotViewShellStyles()}
       ${renderSlotViewWorkspaceStyles()}
       ${renderMediaPreviewPaneStyles('slot-view ')}

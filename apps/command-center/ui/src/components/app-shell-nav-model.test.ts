@@ -14,6 +14,7 @@ import {
   parseStoredSidebarWidth,
   SHELL_NAV_ITEMS,
   sidebarPreviewSteps,
+  sidebarRunCounts,
   sidebarRunRoute,
   sidebarRunSummary,
   visibleShellNavSections,
@@ -51,7 +52,7 @@ test('sidebar width parser clamps stored values', () => {
   assert.equal(clampSidebarWidth(277.6), 278);
 });
 
-test('active sidebar runs follow the run list Active tab and cap the list', () => {
+test('sidebar counts split Running and Failed while attention keeps both', () => {
   const noFilters = { projects: [], machines: [] };
   const held = run('held', 'failed', {
     steps: [{ name: 'complete', status: 'failed', outputs: { gatePrerequisiteRefusal: {} } }],
@@ -65,13 +66,14 @@ test('active sidebar runs follow the run list Active tab and cap the list', () =
     run('e', 'fixing'),
     run('f', 'blocked'),
   ];
+  assert.deepEqual(sidebarRunCounts(runs, noFilters, []), { activeCount: 3, failedCount: 2 });
   const sidebar = activeSidebarRuns(runs, noFilters, [], Number.MAX_SAFE_INTEGER);
   assert.deepEqual(
     sidebar.map((r) => r.id),
     ['a', 'held', 'b', 'e', 'f'],
   );
   assert.deepEqual(
-    sidebar.map((r) => r.id),
+    sidebar.filter((r) => r.status !== 'failed').map((r) => r.id),
     filterRunList({
       familyFilter: '',
       familyRuns: null,

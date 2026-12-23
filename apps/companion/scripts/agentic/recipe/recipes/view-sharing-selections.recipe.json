@@ -1,6 +1,6 @@
 {
   "$schema": "https://farmslot.io/schemas/recipe-v1.schema.json",
-  "title": "Companion exact file and History links",
+  "title": "Companion exact file and All runs links",
   "description": "Uses real retained source files and existing mounted views; no component/cache state injection.",
   "proofTargets": [
     {
@@ -9,7 +9,7 @@
     },
     {
       "id": "history-link",
-      "claim": "The actual native History toggle generates an explicitly unfiltered web History view with the independent control run visible."
+      "claim": "The native All tab generates an unfiltered web Runs view with the independent control run visible."
     }
   ],
   "workflow": {
@@ -158,47 +158,47 @@
       },
       "queue": {
         "action": "ui.wait_for",
-        "intent": "The actual review collection is mounted.",
-        "text_contains": ["Review queue"],
+        "intent": "The Runs screen is mounted.",
+        "test_id": "companion-screen-review",
         "expected": "visible",
         "next": "history"
       },
       "history": {
         "action": "command",
-        "intent": "Select History only when the current collection is still Active.",
+        "intent": "Select All if another Runs tab is active.",
         "cmd": "node scripts/agentic/view-sharing-selection-proof.mjs ensure-history",
         "timeout_ms": 20000,
         "next": "history-observed"
       },
       "history-visible": {
         "action": "ui.wait_for",
-        "intent": "The collection now includes retained history.",
-        "text_contains": ["Review history"],
+        "intent": "The All tab is visible.",
+        "text_contains": ["All"],
         "expected": "visible",
         "next": "hud-history"
       },
       "hud-history": {
         "action": "app.hud",
-        "intent": "Record the displayed History scope and empty filters.",
+        "intent": "Record the All tab and empty filters.",
         "status": "running",
         "next": "history-image"
       },
       "history-image": {
         "action": "ui.screenshot",
-        "intent": "The real History toggle selects this collection.",
+        "intent": "The All tab shows retained runs alongside running work.",
         "path": "native-history.png",
         "covers": ["history-link"],
         "next": "history-menu"
       },
       "history-menu": {
         "action": "ui.press",
-        "intent": "Share the exact displayed History collection.",
+        "intent": "Share the displayed All runs collection.",
         "test_id": "companion-quick-actions",
         "next": "history-copy"
       },
       "history-copy": {
         "action": "ui.press",
-        "intent": "Copy History without inheriting a browser filter.",
+        "intent": "Copy All runs without inheriting a browser filter.",
         "test_id": "companion-copy-view-link",
         "next": "history-clipboard"
       },
@@ -270,7 +270,7 @@
       },
       "history-observed": {
         "action": "assert_output",
-        "intent": "Require the actual displayed History scope before copying.",
+        "intent": "Require the All tab to be selected before copying.",
         "source": "history",
         "stream": "stdout",
         "contains": "\"status\":\"PASS\",\"mode\":\"ensure-history\"",

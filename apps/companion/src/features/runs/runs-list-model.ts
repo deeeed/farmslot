@@ -156,6 +156,7 @@ export function deriveRunsEmptyState(input: {
   hasSearchQuery: boolean;
   hasFilters: boolean;
   showAllRuns: boolean;
+  failedOnly?: boolean;
   filteredRunsCount: number;
   lastSyncError: string | null;
 }): RunsEmptyStateKind {
@@ -179,6 +180,8 @@ export function deriveRunsEmptyState(input: {
   if (input.connected && input.lastSyncError && !input.runsSyncMessage) {
     return { kind: 'sync-error', message: input.lastSyncError };
   }
+  if (input.connected && input.failedOnly)
+    return { kind: 'default-empty', message: 'No failed runs' };
   return {
     kind: 'default-empty',
     message: input.connected ? (input.showAllRuns ? 'No runs found' : 'No active runs') : '',

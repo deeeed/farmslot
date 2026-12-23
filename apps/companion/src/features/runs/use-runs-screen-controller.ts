@@ -260,6 +260,7 @@ export function useRunsScreenController() {
     hasSearchQuery: listData.hasSearchQuery,
     hasFilters,
     showAllRuns: scope.showAllRuns,
+    failedOnly: scope.runsTab === 'failed',
     filteredRunsCount: listData.filteredRunsCount,
     lastSyncError: store.lastSyncError,
   });

@@ -30,7 +30,7 @@ export interface ShellActivityInput {
   sessions: readonly Pick<NativeSessionInfo, 'state' | 'workerManaged'>[];
   /** Standalone sessions waiting on an approval or question (already Co-Pilot filtered). */
   waitingSessions: number;
-  /** Runs in the Runs page Active tab under the current global filters. */
+  /** The attention feed includes unarchived failures. Running does not. */
   activeRuns: readonly Pick<RunListRow, 'status'>[];
   /** The Needs You urgent count (`shellNeedsYouCount`), shown as is. */
   needsYou: number;
@@ -40,11 +40,17 @@ export function shellActivityCounts(input: ShellActivityInput): ShellActivityCou
   const sessionsRunning = input.sessions.filter(
     (session) => !session.workerManaged && session.state === 'running',
   ).length;
-  const runsGated = input.activeRuns.filter((run) => GATED_RUN_STATUSES.has(run.status)).length;
+  let runsActive = 0;
+  let runsGated = 0;
+  for (const run of input.activeRuns) {
+    if (run.status === 'failed') continue;
+    runsActive++;
+    if (GATED_RUN_STATUSES.has(run.status)) runsGated++;
+  }
   return {
     sessionsRunning,
     sessionsWaiting: input.waitingSessions,
-    runsActive: input.activeRuns.length,
+    runsActive,
     runsGated,
     needsYou: input.needsYou,
   };

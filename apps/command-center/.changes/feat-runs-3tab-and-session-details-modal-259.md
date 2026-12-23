@@ -1,2 +1,1 @@
-- Separate Running and Failed counts in Runs and the sidebar, and show targeted dispatches in Slot View.
-- Open Session details in a centered dialog with copyable IDs, token usage and cost estimates.
+- Verify separate running and failed counts when navigating to Runs.
