@@ -488,8 +488,10 @@ knows clients by executable path, so a second process ends the first one's recor
 (`SCStreamErrorDomain -3805`). Every caller therefore uses one broker. The launch sets
 `CAPTURE_HELPER_SOCKET` to the empty string, the helper's default socket, and a caller
 joins whichever broker holds the lock. Different windows record at the same time; a
-second recording of one window gets `capture_busy`. A broker a trial starts keeps none
-of the trial's environment or working directory, and is not its child process.
+second recording of one window gets `capture_busy`. A broker a trial starts is not
+its child process, runs in `/`, and keeps only `HOME`, the user name, `SSH_*` and
+`CAPTURE_HELPER_*` settings other than the socket and output roots: no credential,
+`PATH` or `TMPDIR` of the trial.
 
 That broker runs outside the trial, so the launch also sets `CAPTURE_HELPER_OUTPUT_ROOTS`
 to `boundary/tmp` (the trial temp directory) and `boundary/tasks/<flow>/<folder>` (the

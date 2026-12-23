@@ -259,8 +259,8 @@ with `capture_busy` before it touches its output path or the window. Streams, sn
 and recordings of other windows are not limited.
 
 An auto-spawned broker keeps only `HOME`, the user name, `SSH_*` and `CAPTURE_HELPER_*`
-settings from its starter, runs in `/`, and has launchd as its parent, so it does not end
-with that caller.
+settings from its starter, without the socket and output roots. It runs in `/`, and has launchd as its parent, so it does not end
+with that caller. `PATH`, `TMPDIR` and `DEVELOPER_DIR` come from each session's caller.
 
 ### Output roots (`output_roots_v1`)
 

@@ -13,14 +13,10 @@ enum BrokerConfig {
         explicit: String? = nil,
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> String {
-        if let explicit, !explicit.isEmpty {
-            return explicit
-        }
-        if let testSocket = environment["CAPTURE_HELPER_TEST_SOCKET_PATH"], !testSocket.isEmpty {
-            return testSocket
-        }
-        if let envSocket = environment["CAPTURE_HELPER_SOCKET"], !envSocket.isEmpty {
-            return envSocket
+        let named = [explicit, environment["CAPTURE_HELPER_TEST_SOCKET_PATH"], environment["CAPTURE_HELPER_SOCKET"]]
+        if let path = named.compactMap({ $0 }).first(where: { !$0.isEmpty }) {
+            // Absolute: the lock names this path to clients in other working directories.
+            return path.hasPrefix("/") ? path : FileManager.default.currentDirectoryPath + "/" + path
         }
         if let testAccess = environment["CAPTURE_HELPER_TEST_ACCESS_PATH"], !testAccess.isEmpty {
             // Isolate tests that set CAPTURE_HELPER_TEST_ACCESS_PATH without setting a socket path.
@@ -56,7 +52,7 @@ enum BrokerConfig {
         from environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> [String: String] {
         var result: [String: String] = [:]
-        let allowExact: Set<String> = ["PATH", "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "TMPDIR"]
+        let allowExact: Set<String> = ["PATH", "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "TMPDIR", "DEVELOPER_DIR"]
         for (key, value) in environment {
             if allowExact.contains(key) || key.hasPrefix("CAPTURE_HELPER_") {
                 result[key] = value

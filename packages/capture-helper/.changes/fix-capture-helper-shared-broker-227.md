@@ -1,4 +1,4 @@
 - Refuse a second `record` of a window that is already being recorded with `capture_busy`. Recordings of different windows, and a stream plus a recording of one window, still run together.
 - Join the broker that owns the host even when it listens on another socket, instead of reporting `capture_busy`.
 - Add `CAPTURE_HELPER_OUTPUT_ROOTS` (`output_roots_v1`): limit where a caller's recordings, sidecars and snapshots may be written.
-- Start automatic brokers without the starting caller's environment, working directory or process tree.
+- Start automatic brokers outside the starting caller's working directory and process tree, and without its `PATH`, `TMPDIR` or credentials.

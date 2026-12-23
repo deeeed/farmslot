@@ -38,6 +38,7 @@ final class OutputRootsTests: XCTestCase {
         // A root given as a link, as the blind boundary names its temp directory.
         XCTAssertEqual(symlink(root, base + "/link"), 0)
         XCTAssertEqual(try authorize(root + "/a.png", roots: "[\"\(base)/link\"]"), "/private" + root + "/a.png")
+        XCTAssertEqual(try authorize(base + "/outside/a.png", roots: "[\"/\"]"), "/private" + base + "/outside/a.png")
     }
 
     func testRefusesPathsThatLeaveTheRoots() throws {

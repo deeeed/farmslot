@@ -134,7 +134,7 @@ extension CaptureController {
         case .windowId(let id): window = try await findWindowById(id)
         case .title(let title, let appName): window = try await findWindowByName(title, appName: appName)
         }
-        let device = add.cropMode == .content ? add.udid.flatMap(loadSimulatorDeviceInfo) : nil
+        let device = add.cropMode == .content ? add.udid.flatMap { loadSimulatorDeviceInfo(udid: $0, environment: session.environment) } : nil
         let inputs = GeometryInputs(
             scale: pointPixelScale(for: window),
             cropMode: add.cropMode,

@@ -19,7 +19,7 @@ enum OutputRoots {
         let refused = CaptureError.outputNotAllowed("output path is outside the directories this session may write: \(url.path)")
         guard let path = canonicalPath(url) else { throw refused }
         // A root that does not exist grants nothing.
-        let isInside = roots.compactMap(resolved).contains { path.utf8.starts(with: ($0 + "/").utf8) }
+        let isInside = roots.compactMap(resolved).contains { path.utf8.starts(with: ($0 == "/" ? "/" : $0 + "/").utf8) }
         guard isInside else { throw refused }
 
         // Writing through a link, or into a file with another name elsewhere, would leave the root.

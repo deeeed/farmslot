@@ -107,6 +107,17 @@ func runRecord(_ config: Config, session: SessionIO) async throws -> Int32 {
 
     let outputURL = try session.authorizedOutputURL(for: outputPath)
     _ = try session.authorizedOutputURL(for: outputPath + ".timing.json")
+    let fm = FileManager.default
+    let priorTiming = outputURL.path + ".timing.json"
+    try assertNotDirectory(atPath: outputURL.path, label: "output path", fm: fm)
+    try assertNotDirectory(atPath: priorTiming, label: "timing sidecar path", fm: fm)
+
+    // Before anything is created, removed or moved: a refused recording changes nothing.
+    let simulatedFrames = simulatedInterruptFrameCount(environment: session.environment)
+    let resolvedTarget = simulatedFrames == nil ? try await resolveTarget(config) : nil
+    let targetWindow = resolvedTarget?.window.windowID ?? config.initialWindowId
+    if let targetWindow { try ActiveRecordingTargets.reserve(targetWindow) }
+    defer { if let targetWindow { ActiveRecordingTargets.release(targetWindow) } }
     let reservedPaths = try ActiveRecordingPaths.reserve(outputURL: outputURL)
     defer { ActiveRecordingPaths.release(reservedPaths) }
 
@@ -115,21 +126,9 @@ func runRecord(_ config: Config, session: SessionIO) async throws -> Int32 {
     }
 
     let outputDir = outputURL.deletingLastPathComponent().path
-    let fm = FileManager.default
     if !fm.fileExists(atPath: outputDir) {
         try fm.createDirectory(atPath: outputDir, withIntermediateDirectories: true)
     }
-    let priorTiming = outputURL.path + ".timing.json"
-    try assertNotDirectory(atPath: outputURL.path, label: "output path", fm: fm)
-    try assertNotDirectory(atPath: priorTiming, label: "timing sidecar path", fm: fm)
-
-    // Before the earlier output is removed or the window is moved: a refused recording changes nothing.
-    let simulatedFrames = simulatedInterruptFrameCount(environment: session.environment)
-    let resolvedTarget = simulatedFrames == nil ? try await resolveTarget(config) : nil
-    let targetWindow = resolvedTarget?.window.windowID ?? config.initialWindowId
-    if let targetWindow { try ActiveRecordingTargets.reserve(targetWindow) }
-    defer { if let targetWindow { ActiveRecordingTargets.release(targetWindow) } }
-
     try removeExistingRegularFile(atPath: outputURL.path, label: "output path", fm: fm)
     try removeExistingRegularFile(atPath: priorTiming, label: "timing sidecar path", fm: fm)
 

@@ -43,6 +43,15 @@ extension CaptureHelperTests {
         XCTAssertEqual(refused.status, 1, refused.stderr)
         XCTAssertEqual(try parseFirstJSONLine(refused.stderr)["code"] as? String, "capture_busy", refused.stderr)
         XCTAssertEqual(try String(contentsOf: output), "retained evidence")
+        // Busy also with the first recorder's own output, and without creating a directory.
+        for path in ["first.mp4", "missing/second.mp4"] {
+            let again = try runCommand(
+                executableURL: helperURL(),
+                arguments: ["record", "--window-id", "1", "--output", dir.appendingPathComponent(path).path],
+                environment: env)
+            XCTAssertEqual(try parseFirstJSONLine(again.stderr)["code"] as? String, "capture_busy", again.stderr)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.path + "/missing"))
         XCTAssertTrue(first.process.isRunning)
 
         // The window is free again as soon as the first recorder has exited.
@@ -106,12 +115,38 @@ extension CaptureHelperTests {
         try waitForBrokerIdleExit(dir: dir, socketPath: socketPath)
     }
 
+    func testARelativeSocketIsPublishedForOtherWorkingDirectories() throws {
+        let dir = URL(fileURLWithPath: "/private/tmp/ch-rel-\(UUID().uuidString.prefix(8))")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try FileManager.default.removeItem(at: dir) }
+        var (environment, socketPath) = makeBrokerEnvironment(dir, idleTimeout: 0.4)
+        environment["CAPTURE_HELPER_TEST_SOCKET_PATH"] = "broker.sock"
+        let log = dir.appendingPathComponent("first.jsonl")
+        let stdin = Pipe()
+        let first = try startBackgroundHelper(
+            arguments: ["record", "--framed", "--window-id", "1", "--output", "first.mp4"],
+            environment: simulated(environment), cwd: dir, stdin: stdin, stderrLog: log)
+        try waitUntil(timeout: 5) { try String(contentsOf: log).contains("\"record_ready\"") }
+
+        environment["CAPTURE_HELPER_TEST_SOCKET_PATH"] = socketPath
+        let joined = try runCommand(
+            executableURL: helperURL(),
+            arguments: ["record", "--window-id", "2", "--duration", "0.3", "--output", dir.path + "/joined.mp4"],
+            environment: simulated(environment))
+        XCTAssertEqual(joined.status, 0, joined.stderr)
+        try finish((first, stdin))
+        socketPath = dir.appendingPathComponent("broker.sock").path
+        try waitForBrokerIdleExit(dir: dir, socketPath: socketPath)
+    }
+
     func testAutoSpawnedBrokerKeepsNothingOfItsStarter() throws {
         let dir = try makeTempDirectory()
         let (environment, socketPath) = makeBrokerEnvironment(dir, idleTimeout: 0.4)
         var env = simulated(environment)
         env["LITELLM_API_KEY"] = "starter-secret"
         env["TMPDIR"] = dir.path
+        env["DEVELOPER_DIR"] = dir.path
+        XCTAssertEqual(BrokerConfig.forwardedEnvironment(from: env)["DEVELOPER_DIR"], dir.path, "sent per session")
         env[OutputRoots.environmentKey] = "[\"\(dir.path)\"]"
         let recording = try startRecording(
             window: 1, output: dir.appendingPathComponent("run.mp4").path, environment: env,
@@ -125,7 +160,7 @@ extension CaptureHelperTests {
             arguments: ["-E", "-ww", "-o", "ppid=,command=", "-p", String(pid)])
         XCTAssertTrue(shown.stdout.trimmingCharacters(in: .whitespaces).hasPrefix("1 "), shown.stdout)
         XCTAssertTrue(shown.stdout.contains("CAPTURE_HELPER_TEST_ACCESS_PATH="), shown.stdout)
-        for name in ["LITELLM_API_KEY", " TMPDIR=", " PATH=", OutputRoots.environmentKey] {
+        for name in ["LITELLM_API_KEY", " TMPDIR=", " PATH=", "DEVELOPER_DIR", OutputRoots.environmentKey] {
             XCTAssertFalse(shown.stdout.contains(name), name)
         }
         let cwd = try runCommand(

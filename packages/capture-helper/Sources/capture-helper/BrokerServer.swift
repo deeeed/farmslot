@@ -193,8 +193,8 @@ final class BrokerServer: @unchecked Sendable {
         signal(SIGPIPE, SIG_IGN)
         if detached {
             _ = Darwin.setsid()
-            // Do not hold the starting caller's working directory; a relative socket path needs it.
-            if socketPath.hasPrefix("/") { _ = Darwin.chdir("/") }
+            // Do not hold the starting caller's working directory.
+            _ = Darwin.chdir("/")
         }
 
         // Refuse to bind/host a broker without an active WindowServer / Aqua GUI session

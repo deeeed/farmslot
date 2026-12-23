@@ -14,6 +14,7 @@ import { runnerLaunchDir } from '../../../../scripts/lib/runner-runtime.cjs';
 import { shSingleQuote } from '../../../../scripts/lib/shell-quote.mjs';
 import type { SlotVars } from '../core/config.js';
 import { withFarmGitConfig } from '../core/farm-git.js';
+import { workerTaskDirectory } from '../run-engine/worker-task-dir.js';
 import { boundProviderRoot } from '../tasks/pinned-libraries.js';
 
 import { usesEvalTrialCapsule } from './trial-policy.js';
@@ -420,18 +421,14 @@ export function blindTrialWorkerBoundary(
   const trial = run.engineState?.evalExperiment?.blind;
   const capsule = trial?.isolation?.capsulePath;
   const name = trial?.isolation?.providerRootEnv;
-  const taskDir = run.taskFile ? path.dirname(run.taskFile) : undefined;
-  const root = name && taskDir ? boundProviderRoot(taskDir) : undefined;
+  const root = name && run.taskFile ? boundProviderRoot(path.dirname(run.taskFile)) : undefined;
   return usesEvalTrialCapsule(trial) && trial && capsule
     ? {
         capsule,
         baseSha: trial.baseSha,
         browserCdpPort: trial.isolation?.browserCdpPort,
         ...(name && root ? { providerRoot: { name, root } } : {}),
-        // The worker's copy keeps the flow and folder names (worker-task-dir.ts).
-        ...(taskDir
-          ? { task: `${path.basename(path.dirname(taskDir))}/${path.basename(taskDir)}` }
-          : {}),
+        ...(run.taskFile ? { task: workerTaskDirectory(run.taskFile, '', '') } : {}),
       }
     : undefined;
 }
