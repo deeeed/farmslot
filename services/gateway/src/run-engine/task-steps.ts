@@ -59,7 +59,7 @@ import {
   handleCollisionDecision,
   handleRepeatReviewDecision,
 } from './engine-decisions.js';
-import { normalizeEvalReplayForTaskWrite } from './eval-replay-normalization.js';
+import { applyEvalTitle, normalizeEvalReplayForTaskWrite } from './eval-replay-normalization.js';
 import { detectProfileFit, FARMSLOT_PROJECT } from './profile-fit-gate.js';
 import { detectProjectMismatch } from './project-fit-gate.js';
 import { loadProjectVarsOrNull } from './project-vars.js';
@@ -431,10 +431,7 @@ export async function executeGradeStep(
     outputs.source = ticketData.source;
     outputs.title = ticketData.title;
     if (run.engineState?.evalExperiment) {
-      // An untitled problem keeps the replay label set when the trial was created.
-      if (ticketData.title) updateRun(runId, { summary: ticketData.title });
-      outputs.summary = getRun(runId)!.summary;
-      outputs.summarySource = 'eval-title';
+      Object.assign(outputs, applyEvalTitle(runId, ticketData.title));
     } else {
       // Generate LLM summary + branch slug (non-fatal)
       try {

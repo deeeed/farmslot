@@ -291,6 +291,7 @@ for (const [taskProfile, fallback] of [
       problemStatement: '# Task: Keep `value` rows sorted\n\nThe rows are unsorted.',
     });
     const { run } = await evalTrialStart(trialParams(titled.experimentManifestPath), () => {});
+    assert(run);
     assert.equal(run.flowType, taskProfile);
     assert.equal(run.summary, 'Keep value rows sorted');
     assert.equal(run.ticketData?.title, run.summary);
@@ -300,7 +301,7 @@ for (const [taskProfile, fallback] of [
       problemStatement: '# Task:\n\nThe rows are unsorted.',
     });
     const replay = await evalTrialStart(trialParams(untitled.experimentManifestPath), () => {});
-    assert.match(replay.run.summary ?? '', fallback);
+    assert.match(replay.run?.summary ?? '', fallback);
   });
 }
 

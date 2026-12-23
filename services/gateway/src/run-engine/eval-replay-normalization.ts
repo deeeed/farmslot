@@ -14,6 +14,15 @@ import { fetchGitHubPR } from '../external/github.js';
 import { buildSmartBranch } from '../intelligence/engine.js';
 import { getRun, updateRun } from '../runs/store.js';
 
+/** Summarize an eval run by its problem title; an untitled one keeps its replay label. */
+export function applyEvalTitle(
+  runId: string,
+  title: string,
+): { summary?: string; summarySource: 'eval-title' } {
+  const run = title ? updateRun(runId, { summary: title }) : getRun(runId);
+  return { summary: run?.summary, summarySource: 'eval-title' };
+}
+
 function isSyntheticEvalTicket(ticketOrPr: string): boolean {
   return /^EVAL-[A-Z0-9][A-Z0-9-]{3,79}$/.test(ticketOrPr);
 }
