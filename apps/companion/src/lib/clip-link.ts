@@ -587,6 +587,9 @@ function resolveFarmslotRoute(
   if (head === 'runs' && segments.length === 1) {
     return resolveRunListLink(href, params, isHashView);
   }
+  if (head === 'home' && segments.length === 1) {
+    return inAppRoute(href, '/(tabs)/home', 'Farmslot · Home');
+  }
   if (head === 'fleet' && segments.length === 1) {
     return inAppRoute(href, '/(tabs)/fleet', 'Farmslot · Fleet');
   }

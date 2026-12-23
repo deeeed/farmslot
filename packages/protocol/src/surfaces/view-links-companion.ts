@@ -61,6 +61,7 @@ export function nativeFileHasWorkerPin(params: URLSearchParams): boolean {
 }
 
 const COMPANION_COLLECTION_TO_CC: Readonly<Record<string, string>> = {
+  '/home': 'home',
   '/fleet': 'fleet',
   '/inbox': 'decisions',
   '/plan': 'plan',
@@ -74,8 +75,7 @@ const COMPANION_COLLECTION_TO_CC: Readonly<Record<string, string>> = {
 };
 
 const DIRECT_CC_TO_COMPANION: Readonly<Record<string, string>> = {
-  // Companion has no Progress Home; its Fleet tab is where it starts.
-  home: '/(tabs)/fleet',
+  home: '/(tabs)/home',
   fleet: '/(tabs)/fleet',
   drops: '/drops',
   copilot: '/(tabs)/copilot',
