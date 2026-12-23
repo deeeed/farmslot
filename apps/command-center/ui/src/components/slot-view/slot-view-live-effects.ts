@@ -488,7 +488,6 @@ export async function toggleSlotViewEditorMode(view: SlotView) {
   view._openFiles = view._openFiles.map((f) => (f.path === tab.path ? { ...f, type: newType } : f));
 }
 
-/** Whether the file is open now; not when another slot or read took over meanwhile. */
 export async function handleSlotViewFileSelect(view: SlotView, path: string): Promise<boolean> {
   const loaded = await loadSlotViewFileContent(view, path, {
     errorFallback: 'Failed to read file',

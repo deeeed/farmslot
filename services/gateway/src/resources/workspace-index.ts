@@ -301,11 +301,9 @@ export class WorkspaceIndexes {
       return;
     }
     source.target = target;
-    try {
-      await this.settle(source);
-    } catch {
-      // `list` told the readers, who are given the error when they read, and planned the next one.
-    }
+    // After a failure `list` told the readers, who get the error itself when they read, and
+    // planned the next one.
+    await Promise.allSettled([this.settle(source)]);
   }
 
   /** The workspace as the first reader that may still read it resolves it; the others are `lost`. */

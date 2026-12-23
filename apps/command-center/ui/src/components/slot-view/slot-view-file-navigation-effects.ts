@@ -42,6 +42,7 @@ export async function openSlotViewIndexedFile(
   const resolvedPath = resolveSlotViewOpenFilePath(view._workspaceFiles.index.paths, path);
   view._revealLine = 0;
   chooseSlotViewFileWhileLoading(view, resolvedPath);
+  // Another slot or read took over meanwhile.
   if (!(await view._handleFileSelect(resolvedPath))) return;
   // A tab that shows the file's changes shows the file instead.
   if (view._openFiles.some((tab) => tab.path === resolvedPath && tab.type === 'diff'))
