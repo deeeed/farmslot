@@ -29,6 +29,11 @@ func runBrokerClient(_ config: Config) -> Never {
         handleBrokerUnavailable(config, error: err)
     }
 
+    if let error = missingOutputRootsError(config, hello: hello, environment: environment) {
+        Darwin.close(fd)
+        handleBrokerUnavailable(config, error: error)
+    }
+
     if config.isStreamV2 && !(hello.streamProtocolVersions ?? []).contains(StreamProtocol.v2) {
         Darwin.close(fd)
         handleBrokerUnavailable(config, error: CaptureError.setupFailed(
@@ -156,6 +161,17 @@ func encodeBrokerSessionRequest(_ config: Config, environment: [String: String])
     ))
 }
 
+/// A broker that cannot limit this session's output must not write for it. Busy, because such a
+/// broker exits once idle and a retry then starts a current one.
+func missingOutputRootsError(_ config: Config, hello: BrokerHello, environment: [String: String]) -> CaptureError? {
+    guard environment[OutputRoots.environmentKey] != nil,
+          [.record, .snapshot, .serve].contains(config.command),
+          !(hello.capabilities ?? []).contains(OutputRoots.capability) else { return nil }
+    return .captureBusy(
+        "running capture-helper broker \(hello.brokerVersion) (pid \(hello.brokerPid)) does not support \(OutputRoots.capability); it exits after its idle timeout, or stop it and retry"
+    )
+}
+
 enum BrokerConnectOutcome {
     case connected(Int32, BrokerHello)
     case legacyLockBusy
@@ -216,12 +232,6 @@ func connectOrSpawnBroker(
         }
     }
 
-    if case .heldByBroker(let heldSocket) = lockState,
-       let heldSocket,
-       heldSocket != socketPath {
-        return .legacyLockBusy
-    }
-
     if lockState == .free {
         guard canHostBrokerSession(environment: environment) else {
             return .failed(CaptureError.windowServerUnavailable(
@@ -279,8 +289,20 @@ func connectOrSpawnBroker(
                 return .legacyLockBusy
             }
         case .heldByBroker(let heldSocket):
-            if let heldSocket, heldSocket != socketPath {
+            // One broker owns the host, whatever socket its starter chose: join it.
+            guard let heldSocket, heldSocket != socketPath else { break }
+            switch tryConnectAndHandshake(socketPath: heldSocket, timeoutSeconds: min(remaining, 1.0)) {
+            case .connected(let fd, let hello):
+                // Too old to list capabilities: its features are unknown, so wait for it to exit.
+                guard hello.capabilities != nil else {
+                    Darwin.close(fd)
+                    return .legacyLockBusy
+                }
+                return .connected(fd, hello)
+            case .unauthorizedPeer:
                 return .legacyLockBusy
+            case .unavailable:
+                break
             }
         case .free:
             // Previous broker might have finished an idle shutdown right as we connected; spawn once more.
@@ -306,6 +328,10 @@ func connectOrSpawnBroker(
         delay = min(delay * 1.4, 0.05)
     }
 
+    if case .heldByBroker(let heldSocket?) = CaptureAccess.probeLockState(environment: environment),
+       heldSocket != socketPath {
+        return .legacyLockBusy
+    }
     return .failed(CaptureError.setupFailed("timed out connecting to capture-helper broker at \(socketPath)"))
 }
 
@@ -376,19 +402,24 @@ private func tryConnectAndHandshake(socketPath: String, timeoutSeconds: Double) 
     }
 }
 
+/// Starts a broker that belongs to no caller. The first process only starts the second and exits, so
+/// launchd is the broker's parent and stopping a caller's process tree does not reach it.
 private func spawnDetachedBroker(
     executablePath: String,
     socketPath: String,
     idleTimeout: Double,
     environment: [String: String]
 ) throws {
-    let args = [
-        executablePath,
+    try spawnBrokerProcess(executablePath: executablePath, arguments: [
         "daemon",
         "--socket", socketPath,
         "--idle-timeout", String(idleTimeout),
         "--detached"
-    ]
+    ], environment: BrokerConfig.daemonEnvironment(from: environment))
+}
+
+func spawnBrokerProcess(executablePath: String, arguments: [String], environment: [String: String]) throws {
+    let args = [executablePath] + arguments
     var cArgs = args.map { strdup($0) }
     cArgs.append(nil)
     defer {

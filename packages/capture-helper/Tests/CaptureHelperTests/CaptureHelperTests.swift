@@ -1156,7 +1156,7 @@ final class CaptureHelperTests: XCTestCase {
         return environment
     }
 
-    private func makeBrokerEnvironment(_ dir: URL, idleTimeout: Double) -> ([String: String], String) {
+    func makeBrokerEnvironment(_ dir: URL, idleTimeout: Double) -> ([String: String], String) {
         let shortId = String(UUID().uuidString.prefix(8))
         let socketPath = "/tmp/ch-test-\(getuid())-\(shortId).sock"
         var environment = ProcessInfo.processInfo.environment
@@ -1193,7 +1193,7 @@ final class CaptureHelperTests: XCTestCase {
         return process
     }
 
-    private func startBackgroundHelper(
+    func startBackgroundHelper(
         arguments: [String],
         environment: [String: String],
         cwd: URL? = nil,
@@ -1228,7 +1228,7 @@ final class CaptureHelperTests: XCTestCase {
         return process
     }
 
-    private func waitForBrokerIdleExit(dir: URL, socketPath: String) throws {
+    func waitForBrokerIdleExit(dir: URL, socketPath: String) throws {
         let lockPath = dir.appendingPathComponent("access.lock").path
         try waitUntil(timeout: 4) {
             if FileManager.default.fileExists(atPath: socketPath) {
@@ -1251,7 +1251,7 @@ final class CaptureHelperTests: XCTestCase {
         return try startBackgroundHelper(arguments: arguments, environment: environment, stdin: stdin, stderrLog: log)
     }
 
-    private func waitUntil(timeout: TimeInterval = 2, _ predicate: () throws -> Bool) throws {
+    func waitUntil(timeout: TimeInterval = 2, _ predicate: () throws -> Bool) throws {
         let deadline = Date().addingTimeInterval(timeout)
         while try !predicate() {
             if Date() >= deadline {
@@ -1279,13 +1279,15 @@ final class CaptureHelperTests: XCTestCase {
             environment["CAPTURE_HELPER_ALLOW_HEADLESS_BROKER"] = "1"
         }
         if let simulatedInterruptAfterFrames {
+            // Simulated windows share ids across tests, so each gets its own broker, not the host's.
+            environment = try makeBrokerEnvironment(makeTempDirectory(), idleTimeout: 0.4).0
             environment["CAPTURE_HELPER_TEST_INTERRUPT_AFTER_FRAMES"] = String(simulatedInterruptAfterFrames)
         }
         return try runCommand(executableURL: helperURL(), arguments: arguments, environment: environment,
                               inputCommands: inputCommands, inputEvent: inputEvent)
     }
 
-    private func makeTempDirectory() throws -> URL {
+    func makeTempDirectory() throws -> URL {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("capture-helper-tests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
@@ -1403,12 +1405,12 @@ final class CaptureHelperTests: XCTestCase {
         XCTAssertTrue((event["message"] as? String ?? "").contains("is a directory"))
     }
 
-    private func parseJSONEvents(_ text: String) throws -> [[String: Any]] {
+    func parseJSONEvents(_ text: String) throws -> [[String: Any]] {
         try text.split(separator: "\n")
             .filter { $0.hasPrefix("{") }.map { try parseJSONObject(String($0)) }
     }
 
-    private func parseJSONObject(_ text: String) throws -> [String: Any] {
+    func parseJSONObject(_ text: String) throws -> [String: Any] {
         let data = Data(text.utf8)
         let object = try JSONSerialization.jsonObject(with: data)
         guard let dictionary = object as? [String: Any] else {
@@ -1426,7 +1428,7 @@ final class CaptureHelperTests: XCTestCase {
         return try parseJSONObject(String(line))
     }
 
-    private func parseFirstJSONLine(_ text: String) throws -> [String: Any] {
+    func parseFirstJSONLine(_ text: String) throws -> [String: Any] {
         guard let line = text.split(separator: "\n").first else {
             XCTFail("Expected JSON line, got empty text")
             return [:]

@@ -72,6 +72,7 @@ function trial(t: TestContext, helper: (file: string) => string | void) {
     baseSha: git('rev-parse', 'HEAD'),
     referenceCommits: [],
     captureHelper,
+    taskRoot: path.join(repo, '.task'),
   };
   const prepare = (action: 'isolate' | 'boundary') =>
     execFileSync('/bin/sh', ['-c', buildBlindGitCommand(action, spec)], { env, timeout: 10_000 });
@@ -82,53 +83,51 @@ function trial(t: TestContext, helper: (file: string) => string | void) {
   const run = (script: string, pane: Record<string, string> = {}) => {
     const result = spawnSync(
       '/bin/sh',
-      ['-c', withBlindTrialBoundary(script, { capsule, baseSha: spec.baseSha })],
+      ['-c', withBlindTrialBoundary(script, { capsule, baseSha: spec.baseSha, task: 'fix/one' })],
       { cwd: repo, env: { ...env, ...pane }, encoding: 'utf8', timeout: 20_000 },
     );
     assert.ifError(result.error);
     return result;
   };
-  return { capsule, captureHelper, own, run };
+  return { capsule, captureHelper, own, repo, run };
 }
 
-// Inside the trial: its broker socket as capture-helper binds it (BrokerServer.swift).
 const probe = `
-import json, os, shutil, socket
-path = os.environ['CAPTURE_HELPER_SOCKET']
-server = socket.socket(socket.AF_UNIX)
-server.bind(path)
-server.listen(1)
-client = socket.socket(socket.AF_UNIX)
-client.connect(path)
-client.close()
-server.close()
-os.unlink(path)
+import json, os, shutil
 print(json.dumps({
-    'socket': path,
+    'socket': os.environ.get('CAPTURE_HELPER_SOCKET'),
+    'roots': [os.path.realpath(root) for root in json.loads(os.environ['CAPTURE_HELPER_OUTPUT_ROOTS'])],
     'helper': os.environ.get('CAPTURE_HELPER_PATH'),
     'onPath': shutil.which('capture-helper'),
 }))
 `;
 
 test(
-  'a blind worker runs the node helper from its install and owns its broker',
+  'a blind worker runs the node helper from its install on the shared broker, limited to its own paths',
   { skip: darwin !== true && darwin },
   (t) => {
-    const { capsule, captureHelper, own, run } = trial(t, (file) => {
+    const { capsule, captureHelper, own, repo, run } = trial(t, (file) => {
       writeFileSync(file, '#!/bin/sh\necho node-helper\n');
       chmodSync(file, 0o755);
     });
     const inside = (pane: Record<string, string> = {}) => {
       const result = run(`exec python3 -c ${q(probe)}`, pane);
       assert.equal(result.status, 0, result.stderr);
-      return JSON.parse(result.stdout) as Record<string, string | null>;
+      return JSON.parse(result.stdout) as Record<string, string | string[] | null>;
     };
     const pane = path.join(own, 'pane-helper');
     writeFileSync(pane, '#!/bin/sh\n', { mode: 0o755 });
 
     const link = path.join(capsule, 'boundary/bin/capture-helper');
-    assert.deepEqual(inside({ CAPTURE_HELPER_PATH: pane }), {
-      socket: `${own}/broker/capture-helper.sock`,
+    const ambient = {
+      CAPTURE_HELPER_PATH: pane,
+      CAPTURE_HELPER_SOCKET: `${own}/broker/capture-helper.sock`,
+      CAPTURE_HELPER_OUTPUT_ROOTS: '["/"]',
+    };
+    assert.deepEqual(inside(ambient), {
+      // Empty: the helper's default, the one broker every caller on the host shares.
+      socket: '',
+      roots: [own, path.join(repo, '.task/fix/one')],
       // The node's helper replaces the pane's.
       helper: captureHelper,
       onPath: link,
@@ -148,13 +147,13 @@ test(
   },
 );
 
-// The real binary: its own broker on the trial socket, and a session snapshot and timing sidecar
-// saved in trial temp. Simulated frames need no Screen Recording permission.
+// The real binary, with a session snapshot and timing sidecar. Simulated frames need no Screen
+// Recording permission; the test lock path keeps this broker apart from the host's.
 const record = `
 import os, subprocess, sys
-out = os.path.join(os.environ['TMPDIR'], 'farmslot-recipe-video-run')
-os.makedirs(os.path.join(out, 'snapshot-1'))
+out = sys.argv[1]
 env = dict(os.environ, CAPTURE_HELPER_TEST_INTERRUPT_AFTER_FRAMES=str(2**62),
+           CAPTURE_HELPER_TEST_ACCESS_PATH=os.path.join(os.environ['TMPDIR'], 'access.lock'),
            CAPTURE_HELPER_ALLOW_HEADLESS_BROKER='1', CAPTURE_HELPER_IDLE_TIMEOUT='0.2')
 child = subprocess.Popen([os.environ['CAPTURE_HELPER_PATH'], 'record', '--framed', '--window-id', '1',
                           '--output', out + '/run.mp4'], stdin=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -173,7 +172,7 @@ sys.exit(child.wait())
 `;
 
 test(
-  'a blind worker records with capture-helper and saves a session snapshot in its trial temp',
+  'a blind worker records with capture-helper in its trial temp and task directory only',
   {
     skip:
       darwin !== true
@@ -182,14 +181,21 @@ test(
           'needs a built capture-helper: yarn workspace @farmslot/capture-helper build:native',
   },
   (t) => {
-    const { own, run } = trial(t, (file) => copyFileSync(builtHelper!, file));
-    const result = run(`exec python3 -c ${q(record)}`);
-    if (/"capture_busy"/u.test(result.stdout)) return t.skip('another capture holds this host');
-    assert.equal(result.status, 0, result.stdout + result.stderr);
-    assert.doesNotMatch(result.stdout, /Code=513|capture access lock/u);
-    const out = path.join(own, 'farmslot-recipe-video-run');
-    assert.ok(existsSync(path.join(out, 'snapshot-1/frame.png')), result.stdout);
-    assert.ok(existsSync(path.join(out, 'run.mp4.timing.json')), result.stdout);
+    const { own, repo, run } = trial(t, (file) => copyFileSync(builtHelper!, file));
+    mkdirSync(path.join(repo, '.task/fix/one/artifacts'), { recursive: true });
+    for (const out of [path.join(own, 'video-run'), path.join(repo, '.task/fix/one/artifacts')]) {
+      const result = run(`exec python3 -c ${q(record)} ${q(out)}`);
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+      assert.ok(existsSync(path.join(out, 'snapshot-1/frame.png')), result.stdout);
+      assert.ok(existsSync(path.join(out, 'run.mp4.timing.json')), result.stdout);
+    }
+    // Another task and the checkout; OutputRootsTests.swift covers links and `..`.
+    for (const out of [path.join(repo, '.task/fix/two'), path.join(repo, 'media')]) {
+      const result = run(`exec python3 -c ${q(record)} ${q(out)}`);
+      assert.equal(result.status, 1, result.stdout + result.stderr);
+      assert.match(result.stdout, /"output_not_allowed"/u);
+      assert.equal(existsSync(out), false, out);
+    }
   },
 );
 

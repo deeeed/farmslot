@@ -6,8 +6,8 @@ func runSnapshot(_ config: Config, session: SessionIO) async throws {
     guard let outputPath = config.outputPath else {
         throw CaptureError.targetRequired("snapshot requires --output PATH")
     }
+    let outputURL = try session.authorizedOutputURL(for: outputPath)
     let target = try await resolveSnapshotTarget(config, session: session)
-    let outputURL = session.resolveURL(for: outputPath)
     let capture = try await captureWindow(target.windowID, to: outputURL, session: session)
     if !capture.stderr.isEmpty {
         session.writeStderr(capture.stderr)
@@ -30,10 +30,10 @@ func stagedSnapshotObject(
     guard let outputPath = config.outputPath else {
         throw CaptureError.targetRequired("snapshot requires output")
     }
+    let outputURL = try session.authorizedOutputURL(for: outputPath)
     let target = try await resolveSnapshotTarget(config, session: session)
     try Task.checkCancellation()
 
-    let outputURL = session.resolveURL(for: outputPath)
     // Not a dotfile: `screencapture` refuses hidden names, and still exits 0.
     let stagedURL = outputURL.deletingLastPathComponent()
         .appendingPathComponent("capture-helper-\(UUID().uuidString).partial")

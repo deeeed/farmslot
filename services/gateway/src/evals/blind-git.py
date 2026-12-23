@@ -1058,6 +1058,11 @@ def prepare_boundary(spec, capsule):
     (root / 'bin/capture-helper').unlink(missing_ok=True)
     if capture_helper(spec):
         (root / 'bin/capture-helper').symlink_to(capture_helper(spec))
+    # With tmp, where the host's shared capture-helper broker may write for this trial. Tasks can
+    # be written after this, so the link may dangle; a proof dispatch keeps the one from preparation.
+    if spec.get('taskRoot'):
+        (root / 'tasks').unlink(missing_ok=True)
+        (root / 'tasks').symlink_to(spec['taskRoot'])
     if spec.get('proofBoundary'):
         freeze_proof_inputs(spec)
     # Preserve the endpoint across retained dispatch and task regeneration. Never

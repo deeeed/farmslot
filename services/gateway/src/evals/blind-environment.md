@@ -483,10 +483,25 @@ other runs leave bundles, help output and screenshots. Use `$TMPDIR`.
 ### Screen recording (`capture-helper`)
 
 `capture-helper` keeps one ScreenCaptureKit owner per login user with a `flock`
-on `/tmp/capture-helper-<uid>.lock`, which a trial shares with the host. The wrapper
-sets `CAPTURE_HELPER_SOCKET` to `capture-helper.sock` in the trial `broker`, so a
-worker's broker runs in the trial's own environment instead of the host's
-`/tmp/capture-helper-<uid>.sock`.
+on `/tmp/capture-helper-<uid>.lock`, which a trial shares with the host: `replayd`
+knows clients by executable path, so a second process ends the first one's recording
+(`SCStreamErrorDomain -3805`). Every caller therefore uses one broker. The launch sets
+`CAPTURE_HELPER_SOCKET` to the empty string, the helper's default socket, and a caller
+joins whichever broker holds the lock. Different windows record at the same time; a
+second recording of one window gets `capture_busy`. A broker a trial starts is not
+its child process, runs in `/`, and keeps only `HOME`, `USER`, `LOGNAME`,
+`__CF_USER_TEXT_ENCODING`, `SSH_CONNECTION`, `SSH_CLIENT`, `SSH_TTY` and
+`CAPTURE_HELPER_*` settings other than the socket and output roots.
+
+That broker runs outside the trial, so the launch also sets `CAPTURE_HELPER_OUTPUT_ROOTS`
+to `boundary/tmp` (the trial temp directory) and `boundary/tasks/<flow>/<folder>` (the
+worker's task directory; preparation links `tasks` to the checkout's task root). The
+broker resolves every recording, sidecar and snapshot path and refuses one outside them
+with `output_not_allowed`. A capsule prepared before the `tasks` link existed can write
+only to its temp directory. This stops misdirected output. It is not a boundary against
+a worker that changes its own environment, which could write the file itself. The Linux
+backend has no broker and ignores the variable. A helper older than `output_roots_v1`
+ignores it too, so nodes need the new helper before the limit holds.
 
 The gateway asks the node service which helper it runs, in the service's own
 environment (its `CAPTURE_HELPER_PATH`, then its install's resolver, then the

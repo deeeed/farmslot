@@ -795,6 +795,10 @@ function runCheckerAsync(scriptPath, targetTaskDir) {
         { sourceCommit: olderSha, sourceDirty: false },
         [/summary\.json records sourceCommit=[0-9a-f]{40} which does not match current HEAD/],
       ],
+      'dirty at an older commit': [
+        { sourceCommit: olderSha, sourceDirty: true },
+        [/summary\.json records sourceCommit=[0-9a-f]{40} which does not match current HEAD/],
+      ],
       'dirty at HEAD': [
         { sourceCommit: headSha, sourceDirty: true },
         [/summary\.json records sourceDirty=true at sourceCommit=[0-9a-f]{40}/],
@@ -832,6 +836,8 @@ function runCheckerAsync(scriptPath, targetTaskDir) {
         expected,
       ],
     );
+
+    const summaryDir = (name) => summaryProvenanceDirs.find(([entry]) => entry === name)[1];
 
     // Fast in-process evaluation of all guard cases (avoids per-case Node startup overhead).
     const { evaluateArtifactContractGuards } = await import(pathToFileURL(checker).href);
@@ -1069,11 +1075,29 @@ function runCheckerAsync(scriptPath, targetTaskDir) {
       path.join(outsideAttemptDir, 'product-provenance.json'),
       `${JSON.stringify({ schemaVersion: 1, git_ref: olderSha, dirty: false })}\n`,
     );
-    const [qualityDelegateFail, skillsDelegateClean, outsideRepoSkip] = await Promise.all([
+    const [
+      recoverable,
+      dirtyAtHead,
+      dirtyAtOlder,
+      qualityDelegateFail,
+      skillsDelegateClean,
+      outsideRepoSkip,
+    ] = await Promise.all([
+      runCheckerAsync(checker, summaryDir('older commit')),
+      runCheckerAsync(checker, summaryDir('dirty at HEAD')),
+      runCheckerAsync(checker, summaryDir('dirty at an older commit')),
       runCheckerAsync(syncedCheckers[1], staleAndDriftDir),
       runCheckerAsync(syncedCheckers[2], cleanMixedMultiReceiptDir),
       runCheckerAsync(syncedCheckers[0], outsideTaskDir),
     ]);
+    // A rerun on HEAD settles an attempt from an older commit. Any other issue beside it, or a
+    // dirty tree that a rerun would record again, is not marked recoverable.
+    assert.equal(recoverable.status, 1);
+    assert.match(recoverable.stdout, /^TASK_ARTIFACT_CONTRACT_RECOVERABLE$/m, recoverable.stderr);
+    for (const refused of [dirtyAtHead, dirtyAtOlder, qualityDelegateFail]) {
+      assert.equal(refused.status, 1);
+      assert.doesNotMatch(refused.stdout, /TASK_ARTIFACT_CONTRACT_RECOVERABLE/);
+    }
     assert.equal(
       qualityDelegateFail.status,
       1,

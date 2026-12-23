@@ -215,6 +215,18 @@ final class ServeBrokerTests: XCTestCase {
         XCTAssertEqual(try String(contentsOfFile: path("old.png"), encoding: .utf8), "stale")
     }
 
+    func testSnapshotOutsideTheOutputRootsIsRefusedPerRequest() throws {
+        environment[OutputRoots.environmentKey] = "[\"\(path("allowed"))\"]"
+        try FileManager.default.createDirectory(atPath: path("allowed"), withIntermediateDirectories: true)
+        let serve = try startServe()
+        _ = try serve.next()
+        serve.send(snapshot(1, "outside.png"))
+        serve.send(snapshot(2, "allowed/a.png"))
+        XCTAssertEqual(code(try serve.next()), "output_not_allowed")
+        XCTAssertEqual(try serve.next()?["ok"] as? Bool, true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: path("outside.png")))
+    }
+
     func testRejectsBadLinesInOrderAndKeepsServing() throws {
         let serve = try startServe()
         _ = try serve.next()
