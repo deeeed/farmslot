@@ -345,8 +345,8 @@ async function runEditQueued(
     return { ok: false, error: errorMessage(cause) };
   } finally {
     refs.mutation.current = false;
+    if (refs.alive.current) ctx.setBusy(false);
     if (refs.alive.current && refs.currentStorageKey.current === storageKey) {
-      ctx.setBusy(false);
       await refs.refreshRef.current();
     }
   }
@@ -403,8 +403,9 @@ export function useNativeConversationActions(input: UseNativeConversationActions
       }
     } finally {
       refs.mutation.current = false;
+      // Every conversation shown here shares the busy state, whichever one this began in.
+      if (refs.alive.current) setBusy(false);
       if (refs.alive.current && refs.currentStorageKey.current === storageKey) {
-        setBusy(false);
         await refs.refreshRef.current();
       }
     }

@@ -412,16 +412,8 @@ test('pasted texts stay stored until the first message has its uploads', async (
   }
 });
 
-test('a resume keeps its whole message stored until the pending command holds it', async () => {
-  const target = view('stopped');
-  const { host } = target;
-  addDraftFiles(host, [png('shot.png')], false);
-  await settle();
-  target.uploads[0]!.finish();
-  await settle();
-  putDraftAttachments(draftAttachmentsKey(host, false), [pastedDraftItem('a wall of logs')]);
-  host.draft = 'typed';
-  host.replyTarget = { author: 'user', label: 'You', preview: 'Earlier', quote: 'Earlier' };
+/** Makes the shown session a stopped one, resumed as `resumedId`. */
+function resumable({ host }: ReturnType<typeof view>, resumedId: string) {
   Object.assign(host, {
     canSend: false,
     historyCurrent: true,
@@ -437,13 +429,26 @@ test('a resume keeps its whole message stored until the pending command holds it
     fixture: {},
     storageScope: 'farm',
     ensureSession: async () => ({
-      id: 'resumed',
+      id: resumedId,
       executionNodeId: 'local',
       generation: 'gen-2',
     }),
     select: (id: string) => open(host, id),
     refreshSessions: async () => undefined,
   });
+}
+
+test('a resume keeps its whole message stored until the pending command holds it', async () => {
+  const target = view('stopped');
+  const { host } = target;
+  addDraftFiles(host, [png('shot.png')], false);
+  await settle();
+  target.uploads[0]!.finish();
+  await settle();
+  putDraftAttachments(draftAttachmentsKey(host, false), [pastedDraftItem('a wall of logs')]);
+  host.draft = 'typed';
+  host.replyTarget = { author: 'user', label: 'You', preview: 'Earlier', quote: 'Earlier' };
+  resumable(target, 'resumed');
   const send = sendNativeMessage(host);
   await settle();
   const message = '> Replying to my earlier message:\n> Earlier\n\na wall of logs\n\ntyped';
@@ -475,4 +480,48 @@ test('a first message storage cannot take waits as a chip in the chat it started
     host.draftAttachments.map((item) => item.pastedText ?? item.filename),
     ['shot.png', 'a wall of logs\n\ntyped'],
   );
+});
+
+test('a first message stays with its own node when the view moves to another', async () => {
+  const target = view('');
+  const { host } = target;
+  Object.assign(host, { sessionKey: (suffix: string) => `${host.selectedNodeId}:${suffix}` });
+  addDraftFiles(host, [png('shot.png')], true);
+  const created = { id: 'node-a-chat', executionNodeId: 'local', generation: 'gen-1' };
+  const create = createNativeSessionWith(target, created, 'typed');
+  await settle();
+  host.selectedNodeId = 'node-b';
+  open(host, 'moved-on');
+  target.uploads[0]!.reject(new Error('connection lost'));
+  await create;
+  assert.equal(stored.get('local:draft:node-a-chat'), 'typed');
+  assert.equal(stored.has('node-b:draft:node-a-chat'), false);
+});
+
+test('a resume storage cannot save keeps its pastes where they were', async (t) => {
+  const target = view('refused');
+  const { host } = target;
+  addDraftFiles(host, [png('shot.png')], false);
+  await settle();
+  target.uploads[0]!.finish();
+  await settle();
+  const source = draftAttachmentsKey(host, false);
+  putDraftAttachments(source, [pastedDraftItem('a wall of logs')]);
+  const items = [...host.draftAttachments];
+  resumable(target, 'refused-resumed');
+  t.mock.method(globalThis.localStorage, 'setItem', () => {
+    throw new Error('QuotaExceededError');
+  });
+  const resume = createNativeSession(host, host.session, {
+    text: 'a wall of logs',
+    attachments: items,
+  });
+  await settle();
+  assert.equal(target.uploads.length, 2);
+  assert.equal(loadPastes(source).length, 1, 'a reload here still has them');
+  target.uploads[1]!.finish();
+  await resume;
+  assert.equal(host.draft, 'a wall of logs', 'back in the composer, with the error shown');
+  assert.match(host.error, /storage is unavailable/);
+  assert.equal(readDraftAttachments(source).length, 0, 'and held once');
 });

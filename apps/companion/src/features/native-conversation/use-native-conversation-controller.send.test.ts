@@ -443,6 +443,7 @@ test('a send whose upload outlasts its conversation leaves the next one alone an
       await sending;
     });
     assert.equal(controller.viewModel.draft, 'next draft');
+    assert.equal(controller.viewModel.canSend, true, 'the next conversation can send');
     assert.deepEqual(
       controller.viewModel.pastes.map((paste) => paste.text),
       ['next paste'],

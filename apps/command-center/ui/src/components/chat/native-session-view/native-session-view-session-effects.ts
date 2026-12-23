@@ -125,17 +125,27 @@ function openConversation(host: NativeSessionViewState): () => boolean {
 
 const filesOf = (items: readonly DraftNativeAttachment[]) => splitDraftItems(items).files;
 
+/**
+ * Where a first message is kept, read before any upload: the view may show a session on another
+ * node by the time one ends. `source` is where its pastes were written.
+ */
+interface FirstPromptKeys {
+  source: string;
+  draft: string;
+  text: string;
+}
+
 /** Empties the creation form, unless the reader has typed another first message since. */
 function clearFirstPrompt(
   host: NativeSessionViewState,
   form: string,
-  draftKey: string,
+  keys: FirstPromptKeys,
   items: readonly DraftNativeAttachment[],
 ): void {
   const pastes = items.filter((item) => item.pastedText !== undefined);
-  releaseDraftAttachments(draftAttachmentsKey(host, true), pastes);
+  releaseDraftAttachments(keys.source, pastes);
   // A fixed target may have recovered them into its composer when it opened.
-  releaseDraftAttachments(draftKey, pastes);
+  releaseDraftAttachments(keys.draft, pastes);
   if (host.prompt === form) host.prompt = '';
   if (safeLsGet(host.key('new-prompt')) === form) safeLsRemove(host.key('new-prompt'));
 }
@@ -146,15 +156,14 @@ function clearFirstPrompt(
  */
 function keepUnsentFirstPrompt(
   host: NativeSessionViewState,
-  session: NativeSessionInfo,
   firstPrompt: string,
-  draftKey: string,
+  keys: FirstPromptKeys,
   isOpen: boolean,
 ): void {
   if (!firstPrompt) return;
-  const saved = safeLsSet(host.sessionKey(`draft:${session.id}`), firstPrompt);
+  const saved = safeLsSet(keys.text, firstPrompt);
   if (isOpen) host.draft = firstPrompt;
-  else if (!saved) putDraftAttachments(draftKey, [pastedDraftItem(firstPrompt)]);
+  else if (!saved) putDraftAttachments(keys.draft, [pastedDraftItem(firstPrompt)]);
 }
 
 async function uploadFirstPromptAttachments(
@@ -162,13 +171,13 @@ async function uploadFirstPromptAttachments(
   session: NativeSessionInfo,
   firstPrompt: string,
   form: string,
+  keys: FirstPromptKeys,
   items: readonly DraftNativeAttachment[],
 ): Promise<{
   ok: boolean;
   uploadedRefs: NativeChatAttachmentRef[];
   migratedDrafts: DraftNativeAttachment[];
 }> {
-  const draftKey = draftAttachmentsKey(host, false);
   const stillOpen = openConversation(host);
   const uploadedRefs: NativeChatAttachmentRef[] = [];
   const migratedDrafts: DraftNativeAttachment[] = filesOf(items).map((item) => ({ ...item }));
@@ -195,10 +204,10 @@ async function uploadFirstPromptAttachments(
       migratedDrafts[i] = { ...item, status: 'error', error: uploadMessage };
       // Migrate prompt + attachments into the started session's composer, so Retry / Send work
       // cleanly instead of stranding them in the hidden creation form.
-      putDraftAttachments(draftKey, migratedDrafts);
-      keepUnsentFirstPrompt(host, session, firstPrompt, draftKey, stillOpen());
-      showRecoveredDraft(draftKey, firstPrompt);
-      clearFirstPrompt(host, form, draftKey, items);
+      putDraftAttachments(keys.draft, migratedDrafts);
+      keepUnsentFirstPrompt(host, firstPrompt, keys, stillOpen());
+      showRecoveredDraft(keys.draft, firstPrompt);
+      clearFirstPrompt(host, form, keys, items);
       if (stillOpen()) {
         host.error = `The session started, but uploading "${item.filename}" failed: ${uploadMessage}`;
       }
@@ -214,14 +223,26 @@ async function deliverCreatedFirstPrompt(
   session: NativeSessionInfo,
   firstPrompt: string,
   form: string,
+  source: string,
   items: readonly DraftNativeAttachment[],
 ): Promise<boolean> {
-  const draftKey = draftAttachmentsKey(host, false);
+  const keys: FirstPromptKeys = {
+    source,
+    draft: draftAttachmentsKey(host, false),
+    text: host.sessionKey(`draft:${session.id}`),
+  };
   const commandKey = host.sessionKey(`command:${session.id}`);
   const stillOpen = openConversation(host);
   // A Co-Pilot status update may have opened this session first and recovered them into its draft.
-  releaseDraftAttachments(draftKey, filesOf(items));
-  const uploaded = await uploadFirstPromptAttachments(host, session, firstPrompt, form, items);
+  releaseDraftAttachments(keys.draft, filesOf(items));
+  const uploaded = await uploadFirstPromptAttachments(
+    host,
+    session,
+    firstPrompt,
+    form,
+    keys,
+    items,
+  );
   if (!uploaded.ok) return false;
   const command: LocalCommand = {
     sessionId: session.id,
@@ -232,9 +253,9 @@ async function deliverCreatedFirstPrompt(
     ...(uploaded.uploadedRefs.length ? { attachments: uploaded.uploadedRefs } : {}),
   };
   if (!safeLsSet(commandKey, JSON.stringify(command))) {
-    putDraftAttachments(draftKey, uploaded.migratedDrafts);
-    keepUnsentFirstPrompt(host, session, firstPrompt, draftKey, stillOpen());
-    clearFirstPrompt(host, form, draftKey, items);
+    putDraftAttachments(keys.draft, uploaded.migratedDrafts);
+    keepUnsentFirstPrompt(host, firstPrompt, keys, stillOpen());
+    clearFirstPrompt(host, form, keys, items);
     if (stillOpen()) {
       host.error =
         'The session started. Browser storage is unavailable; send the prompt from this conversation.';
@@ -256,10 +277,9 @@ async function deliverCreatedFirstPrompt(
     else safeLsRemove(host.sessionKey(`draft:${command.sessionId}`));
     host.recoveredFirstPrompt = undefined;
   }
-  clearFirstPrompt(host, form, draftKey, items);
+  clearFirstPrompt(host, form, keys, items);
   // A resume keeps the whole message as the stored draft until the pending command holds it.
-  const textKey = host.sessionKey(`draft:${session.id}`);
-  if (safeLsGet(textKey) === firstPrompt) safeLsRemove(textKey);
+  if (safeLsGet(keys.text) === firstPrompt) safeLsRemove(keys.text);
   if (stillOpen() && host.draft === firstPrompt) host.draft = '';
   await host.deliver(command);
   return true;
@@ -336,8 +356,8 @@ export async function createNativeSession(
     }
     rememberCreatedChat(host, result.session, params.cwd, Boolean(resume));
     // The started session owns them from here: its first message, or its composer if that fails.
-    // New Chat's pastes wait with its typed text: uploads come first, and a reload may too.
-    releaseDraftAttachments(pendingKey, resume ? items : pendingNewAttachments);
+    // Pastes wait with their typed text: uploads come first, and a reload may too.
+    releaseDraftAttachments(pendingKey, pendingNewAttachments);
     if (host.fixedTarget) host.select(result.session.id, result.session.executionNodeId);
     else host.selectRouted(result.session.id, result.session.executionNodeId);
     host.sessionName = '';
@@ -349,13 +369,16 @@ export async function createNativeSession(
       if (resume) {
         host.draft = '';
         host.replyTarget = undefined;
-        safeLsSet(host.sessionKey(`draft:${result.session.id}`), firstPrompt);
+        if (safeLsSet(host.sessionKey(`draft:${result.session.id}`), firstPrompt)) {
+          releaseDraftAttachments(pendingKey, items);
+        }
       }
       const delivered = await deliverCreatedFirstPrompt(
         host,
         result.session,
         firstPrompt,
         form,
+        pendingKey,
         items,
       );
       if (!delivered) return;
