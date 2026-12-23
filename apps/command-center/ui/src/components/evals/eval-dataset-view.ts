@@ -21,6 +21,7 @@ import './eval-intake-view.js';
 import './eval-live-bakeoff.js';
 
 import { ViewStateController } from '../../utils/view-state.js';
+import { renderChoiceButtons } from '../shared/planning-choice-buttons.js';
 import { heldDataIsSaved, ResourceQueryController } from '../shared/resource-query-controller.js';
 
 import {
@@ -177,20 +178,20 @@ export class EvalDatasetView extends LitElement {
     const misses = this.view.get(fields.rows) === 'misses';
     const axes = ['wave', 'model', 'harness', 'host'] as const;
     return html`<div class="bar">
-      <label
-        >Compare by<select
-          @change=${(e: Event) =>
+      <div>
+        <small>Compare by</small>${renderChoiceButtons({
+          options: axes,
+          value: this.view.get(fields.axis),
+          keys: true,
+          ariaLabel: 'Compare by',
+          labels: { wave: 'Wave', model: 'Model', harness: 'Harness', host: 'Host' },
+          onSelect: (axis) =>
             this.view.update((v) => {
-              v.set(fields.axis, axes[(e.target as HTMLSelectElement).selectedIndex]);
+              v.set(fields.axis, axis);
               v.set(fields.baseline, '');
-            })}
-        >
-          ${axes.map(
-            (axis) =>
-              html`<option .selected=${axis === this.view.get(fields.axis)}>${axis}</option>`,
-          )}
-        </select></label
-      >
+            }),
+        })}
+      </div>
       ${detail
         ? nothing
         : html`<button
@@ -202,16 +203,19 @@ export class EvalDatasetView extends LitElement {
           </button>`}
       ${detail
         ? nothing
-        : (['outcome', 'efficiency', 'friction', 'media'] as const).map(
-            (lens, i) =>
-              html`<button
-                class="eval-button"
-                aria-pressed=${this.view.get(fields.lens) === lens}
-                @click=${() => this.view.set(fields.lens, lens)}
-              >
-                ${['Outcome', 'Efficiency', 'Integrity & friction', 'Diff & media'][i]}
-              </button>`,
-          )}
+        : renderChoiceButtons({
+            options: ['outcome', 'efficiency', 'friction', 'media'] as const,
+            value: this.view.get(fields.lens),
+            keys: true,
+            ariaLabel: 'Trial metrics',
+            labels: {
+              outcome: 'Outcome',
+              efficiency: 'Efficiency',
+              friction: 'Integrity & friction',
+              media: 'Diff & media',
+            },
+            onSelect: (lens) => this.view.set(fields.lens, lens),
+          })}
       <button
         class="eval-button"
         aria-pressed=${strict}

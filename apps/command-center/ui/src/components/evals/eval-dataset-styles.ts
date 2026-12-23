@@ -2,10 +2,13 @@ import { css, unsafeCSS } from 'lit';
 
 import { colors } from '../../styles/theme-tokens.js';
 
+import { planningChoiceStyles } from '../shared/planning-controls.js';
+
 import { evalCockpitStyles } from './eval-cockpit-styles.js';
 
 export const datasetStyles = [
   evalCockpitStyles,
+  planningChoiceStyles,
   css`
     :host {
       height: auto;
@@ -49,6 +52,24 @@ export const datasetStyles = [
       font: inherit;
       font-size: 12px;
       max-width: 100%;
+    }
+    .choice-button {
+      cursor: pointer;
+      font: inherit;
+      font-size: 12px;
+      padding: 6px 8px;
+    }
+    :is(button, a, input, select):focus-visible {
+      outline: 2px solid ${unsafeCSS(colors.accent)};
+      outline-offset: 2px;
+    }
+    a:hover,
+    input:hover,
+    select:hover,
+    button:hover {
+      cursor: pointer;
+      color: ${unsafeCSS(colors.textPrimary)};
+      background: ${unsafeCSS(colors.bgCardHover)};
     }
     button:hover,
     button[aria-pressed='true'],
@@ -186,6 +207,7 @@ export const datasetStyles = [
         align-items: stretch;
       }
       .eval-button,
+      .choice-button,
       select {
         min-height: 38px;
       }
