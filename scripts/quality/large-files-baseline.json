@@ -441,7 +441,7 @@
     "services/gateway/src/assessment/record-validation.ts": 514,
     "services/gateway/src/auto-recovery/watcher.ts": 809,
     "services/gateway/src/backlog/dispatch-queue.ts": 2416,
-    "services/gateway/src/backlog/store.ts": 2858,
+    "services/gateway/src/backlog/store.ts": 2822,
     "services/gateway/src/chat/chat-actions.ts": 846,
     "services/gateway/src/chat/chat-tools.ts": 796,
     "services/gateway/src/chat/tool-definitions.ts": 504,

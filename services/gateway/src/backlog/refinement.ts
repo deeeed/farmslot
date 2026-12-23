@@ -75,6 +75,7 @@ function formatDispatchSettings(item: BacklogItem): string {
     `- mode: ${item.mode?.trim() || '(unset)'}`,
     `- effort: ${item.effort?.trim() || '(unset)'}`,
     `- app: ${item.app?.trim() || '(unset)'}`,
+    `- domain: ${item.domain?.trim() || '(unset)'}`,
     `- prepareProfile: ${item.prepareProfile?.trim() || '(unset)'}`,
     `- allowedSlots: ${(item.allowedSlots ?? []).join(', ') || '(any)'}`,
     `- taskTemplate: ${item.taskTemplate ? JSON.stringify(item.taskTemplate) : '(unset)'}`,
