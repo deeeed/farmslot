@@ -27,19 +27,21 @@ export async function refreshSlotHealth(slotId: string): Promise<string | undefi
   const slotIdx = pool.slots.findIndex((slot) => slot.id === slotId);
   const results = await checkAllSlots([{ pool, slotIdx }], await checkSSHPerMachine([pool]));
   await rewriteStatusFile((current) => {
+    const rows = current?.slots ?? [];
     // Refused, not written: replacing an unreadable file with this one row would lose the rest.
-    if (!current?.slots.some((row) => row.slot === slotId))
+    if (!rows.some((row) => row.slot === slotId))
       throw new Error(`the saved row of ${slotId} is gone`);
     const [refreshed] = buildFleetRefreshSnapshot(
-      current.slots.filter((row) => row.slot === slotId),
+      rows.filter((row) => row.slot === slotId),
       newestSlotChecks(results),
-      listRuns({ active: true }).runs,
+      // Another slot's run has no row here, which would read as its lost lease.
+      listRuns({ active: true }).runs.filter((run) => run.slotId === slotId),
       '',
     ).slots;
     // `checked_at` dates the whole fleet's probes, so one slot's leaves it alone.
     return {
       ...current,
-      slots: current.slots.map((row) => (row.slot === slotId ? refreshed : row)),
+      slots: rows.map((row) => (row.slot === slotId ? refreshed : row)),
     };
   });
   await loadFleetStatus(true);

@@ -89,12 +89,13 @@ import {
   markFailedWorkspacesUnverified,
   observedFleetWorkspaces,
 } from './slot/workspace.js';
-import { healthProbeCommand, readHealth } from './fleet-health-probe.js';
+import { healthProbe, readHealth } from './fleet-health-probe.js';
 import {
   type HostCheck,
   newestSlotChecks,
   type PoolSlotEntry,
   type SlotCheckResult,
+  type TimedSlotCheck,
   unmountedSlotCheck,
 } from './fleet-slot-check.js';
 import { runSlotProbeBatches, type SlotProbeOutcome } from './slot-probe-batch.js';
@@ -1027,16 +1028,19 @@ export async function checkSSHPerMachine(
 export async function checkAllSlots(
   entries: Array<{ pool: RawPoolJson; slotIdx: number }>,
   sshStatus: Map<string, HostCheck>,
-): Promise<SlotCheckResult[]> {
+): Promise<TimedSlotCheck[]> {
   // Group by machine for parallel execution
   const byMachine = new Map<string, Array<{ pool: RawPoolJson; slotIdx: number }>>();
-  const allResults: SlotCheckResult[] = [];
+  const allResults: TimedSlotCheck[] = [];
   for (const entry of entries) {
     // Every probe reads the checkout, so with its volume away there is nothing to probe. The
     // reason comes from the live overlay, not from this saved row.
     const slot = entry.pool.slots[entry.slotIdx];
     if (effectiveSlotMode(slot) !== 'disabled' && slotStorageError(slot.id)) {
-      allResults.push(unmountedSlotCheck(entry, sshStatus.get(entry.pool.host)));
+      allResults.push({
+        ...unmountedSlotCheck(entry, sshStatus.get(entry.pool.host)),
+        observedAt: Date.now(),
+      });
       continue;
     }
     const key = entry.pool.machine;
@@ -1106,7 +1110,7 @@ function machineAgents(
 export function checkMachineSlots(
   entries: PoolSlotEntry[],
   sshStatus: Map<string, HostCheck>,
-): Promise<SlotCheckResult[]> {
+): Promise<TimedSlotCheck[]> {
   const agents = machineAgents(entries, sshStatus);
   return mapWithConcurrency(entries, SLOT_CHECK_CONCURRENCY, async (e) => {
     const observedAt = Date.now();
@@ -1226,13 +1230,13 @@ async function checkSingleSlot(
     : undefined;
   const device = deviceProbe(vars, projectJson, projectVars);
   const devServerCommand = devServerProbe(vars, projectJson, projectVars);
-  const healthCommand = healthProbeCommand(vars, projectJson, projectVars);
+  const health = healthProbe(vars, projectJson, projectVars);
   const probes = [
     gitHeadProbeCommand(vars.remoteRepo),
     `test -f ${shellQuote(path.join(vars.remoteRepo, '.git'))} && echo linked || echo primary`,
     device?.command,
     devServerCommand,
-    healthCommand,
+    health.command,
     defaultBranch === undefined
       ? undefined
       : defaultBranchProbeCommand(vars.remoteRepo, defaultBranch),
@@ -1246,11 +1250,10 @@ async function checkSingleSlot(
   const [branchResult, linkedResult, deviceResult, devServerResult, healthResult, repoResult] =
     probed;
   const branchInfo = branchResult ? parseGitHeadProbe(branchResult.stdout) : { branch: '-' };
-  const linkedWorktree = readLinkedWorktree(vars, linkedResult);
   const emuStr = device ? `${device.prefix}:${deviceResult?.exitCode === 0 ? 'OK' : 'OFF'}` : '-';
   const devserverStr = devServerCommand ? (devServerResult?.exitCode === 0 ? 'OK' : 'OFF') : '-';
   const [cdpStr, repoBlocker] = await Promise.all([
-    healthCommand ? readHealth(sid, projectJson, healthResult) : '-',
+    health.command ? readHealth(sid, projectJson, healthResult) : '-',
     defaultBranch === undefined
       ? undefined
       : readSlotDefaultBranch(vars, defaultBranch, repoResult),
@@ -1280,12 +1283,13 @@ async function checkSingleSlot(
     ...(branchInfo.headSha ? { headSha: branchInfo.headSha } : {}),
     session: vars.session || undefined,
     repo: vars.remoteRepo,
-    linkedWorktree,
+    linkedWorktree: readLinkedWorktree(vars, linkedResult),
     agent: agentStr,
     enabled: true,
     mode,
     dispatchable,
     ...(repoBlocker ? { repoBlocker } : {}),
+    ...health.refusal,
     // Only a readable probe is an observation; no verdict leaves the saved one in place.
     ...(repoBlocker !== undefined ? { repoObservedAt } : {}),
     resources: rawSlot.resources,

@@ -2,6 +2,7 @@
 // the real batch script and status file.
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
+import { EventEmitter, once } from 'node:events';
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -30,7 +31,11 @@ await writeFile(path.join(root, 'CLAUDE.md'), '# Isolated health fixture\n');
 await writeFile(path.join(root, 'scripts/dev.sh'), 'exit 1\n');
 await writeFile(path.join(root, 'services/gateway/package.json'), '{}');
 const repo = path.join(root, 'repo');
-execFileSync('git', ['init', '-q', '-b', 'main', repo]);
+const git = (...args: string[]) => execFileSync('git', ['-C', repo, ...args]);
+git('init', '-q', '-b', 'main');
+git('config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*');
+git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'one');
+git('update-ref', 'refs/remotes/origin/main', 'HEAD');
 const hook = path.join(root, 'health.sh');
 await writeFile(
   hook,
@@ -90,7 +95,7 @@ const refresh = (slotId: string, hold?: () => Promise<void>) =>
   probing(() => refreshSlotHealth(slotId), hold);
 const savedStatus = async (): Promise<{
   checked_at: string;
-  slots: Array<{ slot: string; cdp: string }>;
+  slots: Array<{ slot: string; cdp: string; config_error?: string; dispatchable?: boolean }>;
 }> => JSON.parse(await readFile(statusPath, 'utf8'));
 
 test('the health hook gets the machine environment, and says once why it reports nothing', async (t) => {
@@ -130,16 +135,17 @@ test('an older observation that finishes later never replaces a newer one', asyn
     (hold: () => Promise<void>) => probing(fleetHealthRefresh, hold),
   ]) {
     await rm(path.join(repo, 'runtime-up'), { force: true });
-    const { promise: released, resolve: release } = Promise.withResolvers<void>();
-    const { promise: probed, resolve: markProbed } = Promise.withResolvers<void>();
-    const stale = older(() => {
-      markProbed();
-      return released;
+    const gate = new EventEmitter();
+    const probed = once(gate, 'probed');
+    const released = once(gate, 'release');
+    const stale = older(async () => {
+      gate.emit('probed');
+      await released;
     });
     await probed;
     await writeFile(path.join(repo, 'runtime-up'), '');
     assert.equal(await refresh('proof-1'), 'OK');
-    release();
+    gate.emit('release');
     await stale;
     assert.equal((await cdp())[0], 'OK');
   }
@@ -154,15 +160,19 @@ test('a slot with no saved row gets one from a whole refresh, never a one-row fi
   );
 });
 
-test('a project environment that cannot be built fails only the health check', async (t) => {
-  const warn = t.mock.method(console, 'warn', () => {});
+test('a project environment that cannot be built marks its slot, and the refresh goes on', async (t) => {
+  t.mock.method(console, 'error', () => {});
   await writeProject({ command_env: { set: { 'BAD-NAME': 'x' } } });
-  t.after(() => writeProject({}));
-  assert.equal(await refresh('proof-1'), 'OFF');
-  assert.match(
-    warn.mock.calls.map((call) => String(call.arguments[0])).join('\n'),
-    /proof-1: health check reported nothing: exit 1: .*invalid variable name\(s\): BAD-NAME/,
-  );
+  await refresh('proof-1');
+  const [broken] = (await savedStatus()).slots;
+  assert.match(broken.config_error ?? '', /invalid variable name\(s\): BAD-NAME/);
+  assert.equal(broken.dispatchable, false);
+
+  await writeProject({});
+  assert.equal(await refresh('proof-1'), 'OK');
+  const [repaired] = (await savedStatus()).slots;
+  assert.equal(repaired.config_error, undefined);
+  assert.equal(repaired.dispatchable, true);
 });
 
 test('a node push of a stopped resource coming up refreshes that slot until it is healthy', async (t) => {

@@ -16,24 +16,32 @@ import type { SlotProbeOutcome } from './slot-probe-batch.js';
 const PARSE_TIMEOUT_MS = 5_000;
 const loadExec = lazyImport(() => import('../core/exec.js'));
 
+export interface HealthProbe {
+  /** Absent when the project has no health hook, or `refusal` says why it cannot run. */
+  command?: string;
+  /** Row fields of a slot whose project environment cannot be built: no command would run on it. */
+  refusal?: { configError: string; dispatchable: false };
+}
+
 /**
  * The health hook with the project and machine environment every other health check gets: a hook
  * that finds its tools through it fails without. Its stderr is kept, to say why it is not ready.
  */
-export function healthProbeCommand(
+export function healthProbe(
   vars: SlotVars,
   projectJson: RawProjectJson,
   projectVars?: ProjectVars,
-): string | undefined {
+): HealthProbe {
   const hook = expandHook('health_check', projectJson, vars, projectVars);
-  if (!hook) return undefined;
+  if (!hook) return {};
   const command = `cd ${shellQuote(vars.remoteRepo)} && ${hook}`;
   try {
-    return withProjectMachineEnv(command, vars, projectJson, projectVars);
+    return { command: withProjectMachineEnv(command, vars, projectJson, projectVars) };
   } catch (error) {
-    // A bad project environment is this slot's failed health check, reported like the rest: thrown
-    // here it would end the refresh of every machine.
-    return `echo ${shellQuote(error instanceof Error ? error.message : String(error))} >&2; exit 1`;
+    // Thrown here, one project's bad environment would end the refresh of every machine.
+    const configError = error instanceof Error ? error.message : String(error);
+    console.error(`[fleet.refresh] ${vars.slotId}: health check not run: ${configError}`);
+    return { refusal: { configError, dispatchable: false } };
   }
 }
 
