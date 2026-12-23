@@ -62,6 +62,7 @@ import {
   resolveCachedSessionAnalytics,
 } from './native-session-view-chrome-renderers.js';
 import { resolveDraftSlashState, toggleQuietTurn } from './native-session-view-composer-effects.js';
+import { renderPastePreview } from './native-session-view-composer-extras.js';
 import { renderSessionComposer } from './native-session-view-composer-renderers.js';
 import { renderPendingLocalCommand } from './native-session-view-entry-renderers.js';
 import { renderNewSessionView } from './native-session-view-launch-renderers.js';
@@ -489,5 +490,6 @@ export function renderNativeSessionView(host: NativeSessionViewState) {
     )}
     ${renderSessionRolloverPanel(host, session)}
     ${renderMainContent(host, session, rows, contextFill, sessionAnalytics, historyWindow)}
+    ${renderPastePreview(host)}
   `;
 }

@@ -11,6 +11,7 @@ import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 import { highlightGeneration, onHighlighterReady } from '../../utils/code-highlight.js';
 import { chatMarkdownKey, renderChatMarkdown } from '../../utils/markdown.js';
 
+import { renderChatMessageActions } from './chat-message-actions.js';
 import { openChatViewLink } from './chat-session-link.js';
 
 /** Asks the chat view to open a workspace file a message names (a file chip was clicked). */
@@ -248,6 +249,8 @@ export class ChatMessageElement extends LitElement {
   @property({ attribute: false }) sessionMentions?: ChatSessionMentionIndex;
   /** The conversation's own session, never linked. */
   @property({ attribute: false }) currentSession?: ChatSessionRef;
+  /** Offers Reply beside Copy; pressing it fires `chat-reply` here. */
+  @property({ type: Boolean }) replyable = false;
   private stopHighlightListener?: () => void;
 
   protected override createRenderRoot() {
@@ -462,20 +465,12 @@ export class ChatMessageElement extends LitElement {
                 >${cursor}`}
         </div>
         ${!isUser && !this.isStreaming && this.message.content
-          ? html`<div class="cm-message-actions">
-              <button
-                type="button"
-                class="cm-copy-message"
-                data-testid="chat-copy-message"
-                title="Copy message"
-                @click=${(event: MouseEvent) => {
-                  if (event.currentTarget instanceof HTMLButtonElement)
-                    this.copy(event.currentTarget, this.message.content);
-                }}
-              >
-                Copy
-              </button>
-            </div>`
+          ? renderChatMessageActions({
+              onCopy: (button) => this.copy(button, this.message.content),
+              onReply: this.replyable
+                ? () => void this.dispatchEvent(new Event('chat-reply'))
+                : undefined,
+            })
           : ''}
         ${!isUser && this.message.usage?.costUsd
           ? html`<span class="cm-cost-badge">$${this.message.usage.costUsd.toFixed(4)}</span>`

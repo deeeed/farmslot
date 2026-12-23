@@ -25,9 +25,11 @@ import {
   nativeFollowLabel,
   nativeWatchTools,
 } from '@farmslot/protocol/client-cache';
+import { composerReplyTarget } from '@farmslot/protocol/native-session-models/composer-extras';
 
 import { useViewChoice } from '../../components/view-state';
 import type { ArtifactHttpHeaders } from '../../lib/artifact-url';
+import { triggerSelectionHaptic } from '../../lib/haptics';
 import type { ConversationArtifactItem } from '../../lib/native-artifacts';
 import type { NativeTranscriptItem } from '../../lib/native-conversation';
 import type { NativeDisplayMode } from '../../lib/native-display-mode';
@@ -80,6 +82,8 @@ export interface NativeConversationTranscriptModel {
     summary: string,
   ) => ReturnType<Controller['actions']['submitCard']>;
   dismissCard: (cardKey: string) => void;
+  /** Quotes this message in the next one sent. */
+  replyTo: (author: 'user' | 'assistant', label: string, text: string) => void;
   respondToRequest: (id: string, response: Parameters<Controller['actions']['respond']>[1]) => void;
   handleJumpToLatest: () => void;
   scrollToArtifactEntry: (item: ConversationArtifactItem) => boolean;
@@ -159,6 +163,13 @@ function useTranscriptCellActions(params: {
     },
     [latestRef],
   );
+  const replyTo = useCallback(
+    (author: 'user' | 'assistant', label: string, text: string) => {
+      triggerSelectionHaptic();
+      latestRef.current.actions.setReply(composerReplyTarget(author, label, text));
+    },
+    [latestRef],
+  );
   const respondToRequest = useCallback(
     (id: string, response: Parameters<Controller['actions']['respond']>[1]) => {
       void latestRef.current.actions.respond(id, response);
@@ -174,6 +185,7 @@ function useTranscriptCellActions(params: {
       implementPlan,
       submitCard,
       dismissCard,
+      replyTo,
       respondToRequest,
     }),
     [
@@ -183,6 +195,7 @@ function useTranscriptCellActions(params: {
       implementPlan,
       submitCard,
       dismissCard,
+      replyTo,
       respondToRequest,
     ],
   );

@@ -176,6 +176,9 @@ function renderComposerFooter(
         recentRecipeFrames={body.recentRecipeFrames}
         onOpenAttach={capture.openAttach}
         onTriggerScreenCapture={capture.handleTriggerScreenCapture}
+        onCancelReply={() => actions.setReply(undefined)}
+        onRemovePaste={actions.removePaste}
+        onInlinePaste={actions.inlinePaste}
         onRemoveAttachment={actions.removeAttachment}
         onRetryAttachment={actions.retryAttachment}
         onAnnotateAttachment={capture.annotateAttachment}

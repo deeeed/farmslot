@@ -192,6 +192,7 @@ export const nativeStyles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: spacing.sm,
   },
+  cardHeaderLabel: { flexGrow: 1 },
   cardRole: {
     color: colors.textMuted,
     fontSize: fonts.sizeXs,

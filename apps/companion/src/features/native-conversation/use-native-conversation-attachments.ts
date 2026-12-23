@@ -170,6 +170,28 @@ function useSharedIntakeEffect(input: SharedIntakeEffectInput) {
   ]);
 }
 
+/** Uploads what is not staged yet; a send needs every file there. */
+export async function uploadAttachmentsForSend(
+  currentAttachments: readonly CompanionDraftAttachment[],
+  uploadOneAttachment: (attachmentId: string) => Promise<NativeChatAttachmentRef | undefined>,
+): Promise<NativeChatAttachmentRef[]> {
+  if (currentAttachments.some((item) => item.status === 'uploading')) {
+    throw new Error('Wait for attachments to finish uploading before sending.');
+  }
+  const uploadedRefs: NativeChatAttachmentRef[] = [];
+  for (const item of currentAttachments) {
+    const ref =
+      item.status === 'uploaded' && item.ref
+        ? item.ref
+        : await uploadOneAttachment(item.attachmentId);
+    if (!ref) {
+      throw new Error(`Attachment "${item.filename}" failed to upload. Retry or remove it.`);
+    }
+    uploadedRefs.push(ref);
+  }
+  return uploadedRefs;
+}
+
 function cleanupManagedAttachmentTempFiles(
   attachments: readonly CompanionDraftAttachment[],
   sentPreviews: Record<string, string>,

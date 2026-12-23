@@ -71,10 +71,21 @@ interface NativeTimelineCardProps {
     summary: string,
   ) => Promise<CompanionCardSubmitOutcome> | CompanionCardSubmitOutcome;
   onDismissCard?: (cardKey: string) => void;
+  onReply?: (author: 'user' | 'assistant', label: string, text: string) => void;
   onNavigateCard?: (target: InteractiveCardTarget) => void;
   onOpenMediaItem?: (item: InteractiveMediaItem) => void;
   gatewayUrl?: string;
   artifactAuthHeaders?: ArtifactHttpHeaders;
+}
+
+/** Only what the reader or the agent said can be replied to. */
+function replyAction(
+  { kind, text }: NativeTimelineEntry,
+  label: string,
+  onReply: NativeTimelineCardProps['onReply'],
+): (() => void) | undefined {
+  if (!onReply || !text || (kind !== 'user' && kind !== 'assistant')) return undefined;
+  return () => onReply(kind, label, text);
 }
 
 /**
@@ -103,6 +114,7 @@ export const NativeTimelineCard = memo(function NativeTimelineCard({
   cardReceipts,
   onSubmitCard,
   onDismissCard,
+  onReply,
   onNavigateCard,
   onOpenMediaItem,
   gatewayUrl,
@@ -172,6 +184,7 @@ export const NativeTimelineCard = memo(function NativeTimelineCard({
         roleLabel={roleLabel}
         testID={`companion-native-entry-${entry.key}`}
         isUser={entry.kind === 'user'}
+        onReply={replyAction(entry, roleLabel, onReply)}
         footer={
           hasFooter ? (
             <>

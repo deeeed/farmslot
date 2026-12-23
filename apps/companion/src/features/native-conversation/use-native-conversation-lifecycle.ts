@@ -7,6 +7,7 @@ import {
   type NativeFollowProof,
   observeNativeConversation as observeNativeConversationProof,
 } from '../../farmslot/run-collections-proof';
+import type { SavedConversationControls } from '../../lib/native-conversation';
 import { nativeConversationStorageKey } from '../../lib/native-conversation-storage';
 
 import {
@@ -42,7 +43,7 @@ export function deliverCommand(
 function saveConversationForSession(
   conn: ConversationConnectionContext,
   next: NativeSessionInfo,
-  content: { draft: string; pending?: PendingCommand; responses: string[] },
+  content: SavedConversationControls<PendingCommand>,
 ): Promise<void> {
   return conversationStorage.write(
     nativeConversationStorageKey({
@@ -60,11 +61,11 @@ export function useNativeConversationLifecycle(input: {
   conn: ConversationConnectionContext;
   creation: ReturnType<typeof useNativeSessionSetup>;
   resume: ReturnType<typeof useNativeSessionResume>;
-  draftRef: ReturnType<typeof useNativeConversationDrafts>['draftRef'];
+  drafts: Pick<ReturnType<typeof useNativeConversationDrafts>, 'draftRef' | 'pastesRef'>;
   refs: ConversationSharedRefs;
   setError: (value: string) => void;
 }) {
-  const { conn, creation, resume, draftRef, refs, setError } = input;
+  const { conn, creation, resume, drafts, refs, setError } = input;
   const launching = useRef(false);
   /** Implement runs from a session's start until it opens: one at a time. */
   const [implementing, setImplementing] = useState(false);
@@ -119,7 +120,11 @@ export function useNativeConversationLifecycle(input: {
       const next = await resume.actions.resume();
       if (!next || !refs.alive.current || conn.client?.connectionGeneration !== generation) return;
       try {
-        await saveConversationForSession(conn, next, { draft: draftRef.current, responses: [] });
+        await saveConversationForSession(conn, next, {
+          draft: drafts.draftRef.current,
+          pastes: drafts.pastesRef.current,
+          responses: [],
+        });
         if (refs.alive.current && conn.client?.connectionGeneration === generation) return next;
       } catch (cause) {
         if (refs.alive.current) {

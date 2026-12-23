@@ -2,13 +2,17 @@ import { useRef } from 'react';
 
 import {
   Methods,
-  type NativeChatAttachmentRef,
   type NativeSessionResponse,
   type NativeSessionTargetParams,
 } from '@farmslot/protocol';
 import { nativeMessageCancelable, nativeSendLabel } from '@farmslot/protocol/client-cache';
+import {
+  composeComposerMessage,
+  type ComposerReplyTarget,
+} from '@farmslot/protocol/native-session-models/composer-extras';
 
 import type { CompanionDraftAttachment } from '../../lib/native-attachments';
+import type { SavedConversationControls } from '../../lib/native-conversation';
 
 import {
   type AssertControlsFn,
@@ -18,9 +22,13 @@ import {
   errorMessage,
   type MutateFn,
   type NativeCardSendOutcome,
+  type PendingCommand,
 } from './native-conversation-controller.types';
 import { createPendingCommand } from './native-conversation-controller-helpers';
-import type { useNativeConversationAttachments } from './use-native-conversation-attachments';
+import {
+  uploadAttachmentsForSend,
+  type useNativeConversationAttachments,
+} from './use-native-conversation-attachments';
 import type { useNativeConversationDrafts } from './use-native-conversation-drafts';
 import {
   deliverCommand,
@@ -29,27 +37,6 @@ import {
 import type { useNativeConversationStreaming } from './use-native-conversation-streaming';
 import type { useNativeSessionResume } from './use-native-session-resume';
 import type { useNativeSessionSetup } from './use-native-session-setup';
-
-async function uploadAttachmentsForSend(
-  currentAttachments: readonly CompanionDraftAttachment[],
-  uploadOneAttachment: (attachmentId: string) => Promise<NativeChatAttachmentRef | undefined>,
-): Promise<NativeChatAttachmentRef[]> {
-  if (currentAttachments.some((item) => item.status === 'uploading')) {
-    throw new Error('Wait for attachments to finish uploading before sending.');
-  }
-  const uploadedRefs: NativeChatAttachmentRef[] = [];
-  for (const item of currentAttachments) {
-    const ref =
-      item.status === 'uploaded' && item.ref
-        ? item.ref
-        : await uploadOneAttachment(item.attachmentId);
-    if (!ref) {
-      throw new Error(`Attachment "${item.filename}" failed to upload. Retry or remove it.`);
-    }
-    uploadedRefs.push(ref);
-  }
-  return uploadedRefs;
-}
 
 interface ActionExecutionContext {
   conn: ConversationConnectionContext;
@@ -64,6 +51,33 @@ interface ActionExecutionContext {
   mutate: MutateFn;
   setBusy: (value: boolean) => void;
   setError: (value: string) => void;
+}
+
+/** Puts a message that never left back where it was written, which may no longer be on screen. */
+async function restoreUnsentMessage(
+  { storageKey, drafts, attachments, refs }: ActionExecutionContext,
+  unsent: Required<Pick<SavedConversationControls<PendingCommand>, 'draft' | 'pastes'>> & {
+    queued: PendingCommand[];
+    responses: string[];
+    reply: ComposerReplyTarget | undefined;
+    files: CompanionDraftAttachment[];
+  },
+): Promise<void> {
+  const { reply, files, ...saved } = unsent;
+  if (refs.currentStorageKey.current !== storageKey) {
+    return conversationStorage.write(storageKey, JSON.stringify(saved));
+  }
+  drafts.pendingRef.current = undefined;
+  drafts.draftRef.current = saved.draft;
+  drafts.setPastes(saved.pastes);
+  attachments.attachmentsRef.current = files;
+  if (refs.alive.current) {
+    drafts.setPending(undefined);
+    drafts.setDraft(saved.draft);
+    drafts.setReply(reply);
+    attachments.setAttachments(files);
+  }
+  return drafts.persist(saved.draft, undefined, saved.responses);
 }
 
 async function runComposerSend(
@@ -91,12 +105,14 @@ async function runComposerSend(
   await ctx.mutate(async () => {
     const trimmed = (overrideText !== undefined ? overrideText : drafts.draftRef.current).trim();
     const currentAttachments = attachments.attachmentsRef.current;
+    const pastes = drafts.pastesRef.current;
+    const reply = drafts.replyRef.current;
     const session = streaming.session;
     if (
       !session ||
       !nativeSendLabel(session.state) ||
       drafts.pendingRef.current ||
-      (!trimmed && !currentAttachments.length)
+      (!trimmed && !currentAttachments.length && !pastes.length)
     ) {
       if (hasOverride) {
         overrideResolved = true;
@@ -108,16 +124,32 @@ async function runComposerSend(
       }
       return;
     }
+    const unsent = {
+      draft: trimmed,
+      pastes,
+      queued: drafts.queuedRef.current,
+      responses: drafts.responsesRef.current,
+      reply,
+      files: currentAttachments,
+    };
     const uploadedRefs = await uploadAttachmentsForSend(
       currentAttachments,
       attachments.uploadOneAttachment,
     );
-    const outbound = trimmed && format ? format(trimmed) : trimmed;
+    // The uploads may have outlasted this conversation's screen: the composer is another's now.
+    if (refs.currentStorageKey.current !== storageKey) {
+      overrideResolved = true;
+      return restoreUnsentMessage(ctx, unsent);
+    }
+    const composed = composeComposerMessage({ text: trimmed, pastes, reply });
+    const outbound = composed && format ? format(composed) : composed;
     const command = createPendingCommand(target, session.generation, outbound, uploadedRefs);
     drafts.pendingRef.current = command;
     drafts.setPending(command);
     drafts.draftRef.current = '';
     drafts.setDraft('');
+    drafts.setPastes([]);
+    drafts.setReply(undefined);
     attachments.recordSentAttachmentPreviews(currentAttachments);
     attachments.attachmentsRef.current = [];
     attachments.setAttachments([]);
@@ -132,16 +164,8 @@ async function runComposerSend(
       // Never sent: the message goes back to the composer instead of waiting on a delivery.
       if (!issued) {
         overrideResolved = true;
-        drafts.pendingRef.current = undefined;
-        drafts.draftRef.current = trimmed;
-        attachments.attachmentsRef.current = currentAttachments;
-        if (refs.alive.current) {
-          drafts.setPending(undefined);
-          drafts.setDraft(trimmed);
-          attachments.setAttachments(currentAttachments);
-        }
         try {
-          await drafts.persist(trimmed, undefined, drafts.responsesRef.current);
+          await restoreUnsentMessage(ctx, unsent);
         } catch (storageFailure) {
           throw new AggregateError([cause, storageFailure], 'Cannot restore the unsent message.');
         }
@@ -321,8 +345,8 @@ async function runEditQueued(
     return { ok: false, error: errorMessage(cause) };
   } finally {
     refs.mutation.current = false;
+    if (refs.alive.current) ctx.setBusy(false);
     if (refs.alive.current && refs.currentStorageKey.current === storageKey) {
-      ctx.setBusy(false);
       await refs.refreshRef.current();
     }
   }
@@ -379,8 +403,9 @@ export function useNativeConversationActions(input: UseNativeConversationActions
       }
     } finally {
       refs.mutation.current = false;
+      // Every conversation shown here shares the busy state, whichever one this began in.
+      if (refs.alive.current) setBusy(false);
       if (refs.alive.current && refs.currentStorageKey.current === storageKey) {
-        setBusy(false);
         await refs.refreshRef.current();
       }
     }
@@ -441,7 +466,7 @@ export function useNativeConversationActions(input: UseNativeConversationActions
     conn,
     creation,
     resume,
-    draftRef: drafts.draftRef,
+    drafts,
     refs,
     setError,
   });

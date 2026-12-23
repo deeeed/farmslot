@@ -14,6 +14,7 @@ import type { useNativeConversationController } from '../use-native-conversation
 
 import { NativeAttachmentPreviewStrip } from './NativeAttachmentBar';
 import { ComposerCaptureErrorBanner, ComposerInputRow } from './NativeComposerControls';
+import { NativePasteChips, NativeReplyBanner } from './NativeComposerExtras';
 import { NativeLiveActivityPill } from './NativeLiveActivityPill';
 import { NativeQueuedFollowUpsStrip } from './NativeQueuedFollowUpsStrip';
 import { NativeQuickSteerBar } from './NativeQuickSteerBar';
@@ -37,6 +38,9 @@ export interface NativeConversationComposerProps {
   recentRecipeFrames: readonly RecentRecipeFrame[];
   onOpenAttach: () => void;
   onTriggerScreenCapture: () => void;
+  onCancelReply: () => void;
+  onRemovePaste: (id: string) => void;
+  onInlinePaste: (id: string) => void;
   onRemoveAttachment: (attachmentId: string) => void;
   onRetryAttachment: (attachmentId: string) => void;
   onAnnotateAttachment: (attachmentId: string) => void;
@@ -196,6 +200,15 @@ export const NativeConversationComposer = memo(function NativeConversationCompos
           onOpenSlotEvidence ? handleOpenEvidenceFromCaptureError : undefined
         }
       />
+      {vm.reply ? <NativeReplyBanner reply={vm.reply} onCancel={props.onCancelReply} /> : null}
+      {vm.pastes.length ? (
+        <NativePasteChips
+          pastes={vm.pastes}
+          disabled={!composerState.composerEditable}
+          onRemove={props.onRemovePaste}
+          onPasteInline={props.onInlinePaste}
+        />
+      ) : null}
       <NativeLiveActivityPill
         streaming={composerState.streaming}
         connected={vm.connected}
@@ -250,6 +263,7 @@ export const NativeConversationComposer = memo(function NativeConversationCompos
         onOpenAttach={onOpenAttach}
         onTriggerScreenCapture={props.onTriggerScreenCapture}
         onChangeDraft={composerState.handleChangeDraft}
+        onSelectDraft={composerState.handleSelectDraft}
         onBlurDraft={composerState.handleBlurDraft}
         onSend={composerState.handleSend}
         onStop={composerState.handleStop}
