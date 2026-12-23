@@ -54,6 +54,7 @@ import { resolvedCopilotTarget } from './native-session-view-model.js';
 import { loadOmittedOutput } from './native-session-view-paging.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
 import { selectSubagentView } from './native-session-view-subagent-effects.js';
+import { sessionFiles } from './native-workspace-files.js';
 import { endWorkspaceDropVisit, setWorkspaceOpen } from './native-workspace-open.js';
 
 export const HISTORY_NOTICE_STYLE = html`<style>
@@ -66,6 +67,10 @@ export const HISTORY_NOTICE_STYLE = html`<style>
 </style>`;
 
 export function renderWorkspacePane(host: NativeSessionViewState, session: NativeSessionInfo) {
+  return html`${renderSessionWorkspace(host, session)}${sessionFiles(host).renderOtherPane()}`;
+}
+
+function renderSessionWorkspace(host: NativeSessionViewState, session: NativeSessionInfo) {
   const workspace = host.workspace && host.workspaceAllowed;
   if (!workspace && !(host.peekSession && !host.compact)) return nothing;
   const sessionHost = resolveNativeEditorHost(session.executionNodeId, getState().fleet?.slots);

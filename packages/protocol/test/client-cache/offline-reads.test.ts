@@ -46,7 +46,7 @@ test('reads screens used to send directly are cached with stable identities', ()
     ['resource.pressure.history', { machine: 'a' }],
     ['resource.device.inventory', { slotId: 'slot-1', refresh: false }],
     ['slot.action.list', { slotId: 'slot-1', placement: 'toolbar' }],
-    ['git.files', { slotId: 'slot-1' }],
+    ['fs.index', { slotId: 'slot-1' }],
     ['backlog.spec.get', { itemId: 'item-1' }],
     ['backlog.refinementSession.get', { itemId: 'item-1' }],
     ['roadmap.refinementSession.get', { itemId: 'item-1' }],

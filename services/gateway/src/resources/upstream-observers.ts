@@ -11,6 +11,8 @@ const MAX_REPLACEMENT_BYTES = 64 * 1024;
 
 export interface ResourceObserverAuthority {
   isActive(): boolean;
+  /** Whose session it is. */
+  readerId?: string;
   /** The caller derives its principal and read scope from the live server session. */
   assertRead(query: ResourceCollectorQuery): void;
   /** Lost or unresolvable authority closes this owner's socket, not another observer's. */
@@ -169,6 +171,17 @@ export class GatewayUpstreamObservers {
       for (const query of session.queries)
         if (query.method === method) queries.set(query.id, query);
     return [...queries.values()];
+  }
+
+  /** The same selectors once for each person who observes them. */
+  activeReaders(
+    method: ResourceCollectorQuery['method'],
+  ): Array<{ query: ResourceCollectorQuery; readerId?: string }> {
+    return this.authorizedSessions().flatMap(({ queries, authority }) =>
+      queries
+        .filter((query) => query.method === method)
+        .map((query) => ({ query, readerId: authority.readerId })),
+    );
   }
 
   private authorizedSessions(): ObserverSession[] {

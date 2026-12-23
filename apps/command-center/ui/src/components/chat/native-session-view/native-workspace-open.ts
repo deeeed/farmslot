@@ -99,6 +99,18 @@ function writeUrlItem(item: WorkspaceItem): void {
   }, 'replace');
 }
 
+/** Opens a workspace-relative path in Workspace, beside the chat. */
+export function openInSessionWorkspace(
+  host: NativeSessionViewState,
+  path: string,
+  line: number,
+): void {
+  setWorkspaceOpen(host, true);
+  void host.updateComplete.then(() =>
+    host.renderRoot.querySelector('native-workspace')?.openPath(path, line),
+  );
+}
+
 /** Workspace came up only to show a Drop, and goes back to its saved state after it. */
 export function visitWorkspaceForDrop(host: WorkspaceOpenHost): void {
   visiting.add(host);

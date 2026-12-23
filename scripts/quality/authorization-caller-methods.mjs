@@ -26,7 +26,9 @@ export const nativeOwnerMethods = new Set([
   'native.session.editQueued',
   'native.session.steerAllQueued',
   'native.session.close',
-  ...['list', 'read', 'changes', 'diff', 'resolve'].map((op) => `native.session.workspace.${op}`),
+  ...['index', 'list', 'read', 'changes', 'diff', 'resolve'].map(
+    (op) => `native.session.workspace.${op}`,
+  ),
   ...['turn.diff', 'subagent.read', 'work.read', 'links.update', 'search'].map(
     (op) => `native.session.${op}`,
   ),

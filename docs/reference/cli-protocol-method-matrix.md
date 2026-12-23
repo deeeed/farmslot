@@ -245,6 +245,7 @@ CI fails when a registry method is missing from the matrix or this file is stale
 | Method      | Surface | CLI command | TUI | Note                                   |
 | ----------- | ------- | ----------- | --- | -------------------------------------- |
 | `fs.list`   | na      |             |     | Slot Workspace IDE file view (web UI). |
+| `fs.index`  | na      |             |     | Slot Workspace IDE file view (web UI). |
 | `fs.read`   | na      |             |     | Slot Workspace IDE file view (web UI). |
 | `fs.hash`   | na      |             |     | Slot Workspace IDE file view (web UI). |
 | `fs.write`  | na      |             |     | Slot Workspace IDE file view (web UI). |
@@ -277,7 +278,6 @@ CI fails when a registry method is missing from the matrix or this file is stale
 | `git.stage`      | na      |             |     | Slot Workspace git view (web UI). |
 | `git.unstage`    | na      |             |     | Slot Workspace git view (web UI). |
 | `git.discard`    | na      |             |     | Slot Workspace git view (web UI). |
-| `git.files`      | na      |             |     | Slot Workspace git view (web UI). |
 
 ## improvement.\*
 
@@ -358,6 +358,7 @@ CI fails when a registry method is missing from the matrix or this file is stale
 | `native.session.catalog`             | rpc-only      |                                                |     | Owned agent workspace session; available in Copilot and farmslot rpc.                                    |
 | `native.node.listDir`                | rpc-only      |                                                |     | List authorized child directories on a native execution node through farmslot rpc native.node.listDir.   |
 | `native.session.workspace.list`      | rpc-only      |                                                |     | Owned agent workspace session; available in Copilot and farmslot rpc.                                    |
+| `native.session.workspace.index`     | rpc-only      |                                                |     | Owned agent workspace session; available in Copilot and farmslot rpc.                                    |
 | `native.session.workspace.read`      | rpc-only      |                                                |     | Owned agent workspace session; available in Copilot and farmslot rpc.                                    |
 | `native.session.workspace.changes`   | rpc-only      |                                                |     | Owned agent workspace session; available in Copilot and farmslot rpc.                                    |
 | `native.session.workspace.diff`      | rpc-only      |                                                |     | Owned agent workspace session; available in Copilot and farmslot rpc.                                    |

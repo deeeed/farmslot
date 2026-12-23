@@ -1,4 +1,4 @@
-// methods/git.ts — git.status, git.diff, git.log, git.show, git.files, git.stage, git.unstage, git.discard
+// methods/git.ts — git.status, git.diff, git.log, git.show, git.stage, git.unstage, git.discard
 import { GIT_DIFF_COMMAND, gitDiffArgs } from '@farmslot/agent-runtime/scripts/git-diff.cjs';
 import {
   classifyDiffFile,
@@ -11,8 +11,6 @@ import {
   type GitDiffParams,
   type GitDiffResult,
   type GitDiscardParams,
-  type GitFilesParams,
-  type GitFilesResult,
   type GitLogParams,
   type GitLogResult,
   type GitShowBatchParams,
@@ -712,25 +710,6 @@ export async function gitShowBatch(
   if (result.exitCode !== 0)
     throw new Error(result.stderr.trim() || `git exited with code ${result.exitCode}`);
   return finish(JSON.parse(result.stdout));
-}
-
-export async function gitFiles(
-  params: GitFilesParams,
-  deps: GitExecDeps = {},
-): Promise<GitFilesResult> {
-  try {
-    const { stdout } = await gitExec(
-      params.slotId,
-      ['ls-files'],
-      { maxBuffer: 10 * 1024 * 1024, env: GIT_C_LOCALE_ENV },
-      deps,
-    );
-    const files = stdout.trim().split('\n').filter(Boolean);
-    return { files };
-  } catch (error) {
-    if (isNotGitRepositoryError(error)) return { files: [] };
-    throw error;
-  }
 }
 
 export async function gitStage(params: GitStageParams): Promise<OkResult> {

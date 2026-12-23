@@ -1,6 +1,26 @@
 import type { SlotView } from './slot-view.js';
 import { resolveSlotViewOpenFilePath } from './slot-view-file-navigation-model.js';
 import { parseBranchDiffKey, realPath } from './slot-view-model.js';
+import { chooseSlotViewFileWhileLoading } from './slot-view-url-effects.js';
+
+/** Shows a position once the file is painted, unless the view shows something else by then. */
+export function revealSlotViewPosition(
+  view: SlotView,
+  path: string,
+  line: number | null,
+  column = 0,
+): void {
+  if (!line) return;
+  const { slotId } = view;
+  // Double-RAF: first lets Lit update the DOM, second lets Monaco render.
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => {
+      if (view.slotId !== slotId || view._activeFile !== path) return;
+      view._revealLine = line;
+      view._revealColumn = column;
+    }),
+  );
+}
 
 export async function navigateSlotViewComment(
   view: SlotView,
@@ -9,32 +29,27 @@ export async function navigateSlotViewComment(
   // Auto-enable inline comments when navigating from comments panel.
   view._showInlineComments = true;
   view._revealLine = 0;
-  await view._handleFileSelect(detail.path);
-  if (detail.line) {
-    // Double-RAF: first lets Lit update the DOM, second lets Monaco render.
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() => {
-        view._revealLine = detail.line!;
-      }),
-    );
-  }
+  if (await view._handleFileSelect(detail.path))
+    revealSlotViewPosition(view, detail.path, detail.line);
 }
 
 export async function openSlotViewIndexedFile(
   view: SlotView,
   path: string,
   line: number,
+  column = 0,
 ): Promise<void> {
-  const resolvedPath = resolveSlotViewOpenFilePath(view._fileIndex, path);
+  const resolvedPath = resolveSlotViewOpenFilePath(view._workspaceFiles.index.paths, path);
   view._revealLine = 0;
-  await view._handleFileSelect(resolvedPath);
-  if (line > 0) {
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() => {
-        view._revealLine = line;
-      }),
+  chooseSlotViewFileWhileLoading(view, resolvedPath);
+  // Another slot or read took over meanwhile.
+  if (!(await view._handleFileSelect(resolvedPath))) return;
+  // A tab that shows the file's changes shows the file instead.
+  if (view._openFiles.some((tab) => tab.path === resolvedPath && tab.type === 'diff'))
+    view._openFiles = view._openFiles.map((tab) =>
+      tab.path === resolvedPath ? { ...tab, type: 'file' } : tab,
     );
-  }
+  revealSlotViewPosition(view, resolvedPath, line, column);
 }
 
 export function handleSlotViewGlyphClick(view: SlotView, line: number): void {

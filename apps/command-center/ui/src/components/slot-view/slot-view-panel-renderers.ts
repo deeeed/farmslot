@@ -468,6 +468,7 @@ export function renderSlotViewBody(view: SlotView, { hasResources }: SlotViewBod
             ${view._renderEditorHeader()} ${renderSlotViewEditStrip(view)}
             <div class="sv-editor-content">${view._renderEditor()}</div>
           </div>
+          ${view._workspaceFiles.renderOtherPane()}
           <!-- Resource panel (right of editor, same height) -->
           ${!view._reviewFullWidth && (hasResources || view._resourcePanelOpen)
             ? html`

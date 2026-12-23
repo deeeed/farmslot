@@ -2,7 +2,7 @@ import type { GitDiffResult } from '@farmslot/protocol';
 import { Methods } from '@farmslot/protocol';
 
 import { isExpectedReadAbsence } from '../../utils/resource-read-status.js';
-import { navigateHash } from '../../utils/url-state.js';
+import { buildHash, navigateHash, parseHashRoute } from '../../utils/url-state.js';
 import { browserViewState } from '../../utils/view-state.js';
 import type { ResourcePanel } from '../resources/resource-panel.js';
 import {
@@ -245,6 +245,17 @@ export function syncSlotViewUrlState(
 /** Remove URL run/context pins while preserving all other slot-view hash parameters. */
 export function clearSlotViewPinnedRunUrl(view: SlotViewUrlSyncTarget): void {
   syncSlotViewUrlState(view, undefined, { clearRunPin: true });
+}
+
+/**
+ * A file chosen from the saved list while the slot still loads. The address is read when loading
+ * ends, so the choice goes there, in place of the file it named.
+ */
+export function chooseSlotViewFileWhileLoading(view: SlotView, path: string): void {
+  if (view._fileUrlReady || !isSlotViewHashForSlot(view.slotId)) return;
+  const { route, params } = parseHashRoute();
+  params.set('file', path);
+  navigateHash(buildHash(route, params), 'replace');
 }
 
 /** Read ?file= from current hash and open it. */

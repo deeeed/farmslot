@@ -24,12 +24,18 @@ export interface WorkspaceBinding {
 export interface WorkspaceWatch {
   close(): void;
 }
+interface WorkspaceListener {
+  changed(): void;
+  /** The watch ended; nothing more arrives until the caller watches again. */
+  lost(): void;
+}
 
 export { armLocalWorkspace } from '@farmslot/capabilities/workspace-watch';
 
 interface Source {
   binding: WorkspaceBinding;
   keys: Map<string, ResourceKey>;
+  listeners: Set<WorkspaceListener>;
   revision: number;
   armed?: boolean;
   failure?: Error;
@@ -44,7 +50,31 @@ export class WorkspaceObservations {
   constructor(
     private publish: (key: ResourceKey) => void = (key) => resourceRevisions.advance(key),
   ) {}
-  async capture(binding: WorkspaceBinding): Promise<() => Promise<void>> {
+  private notify(source: Source, event: keyof WorkspaceListener): void {
+    for (const key of source.keys.values()) this.publish(key);
+    for (const listener of source.listeners) listener[event]();
+  }
+  /** Hears of changes without a read to fence; shares the watch the reads arm. */
+  async watch(binding: WorkspaceBinding, listener: WorkspaceListener): Promise<WorkspaceWatch> {
+    const { source } = await this.admit({ ...binding, keys: [] });
+    // It ended between the arming and now, perhaps with its last other listener.
+    if (this.sources.get(source.binding.sourceId) !== source || source.failure)
+      return this.watch(binding, listener);
+    source.listeners.add(listener);
+    return {
+      close: () => {
+        source.listeners.delete(listener);
+        // Reads that fence themselves with this watch name their keys; without any, it is ours.
+        const { sourceId } = source.binding;
+        if (!source.listeners.size && !source.keys.size && this.sources.get(sourceId) === source)
+          this.release(sourceId);
+      },
+    };
+  }
+  /** The armed source of a workspace whose identity still holds. */
+  private async admit(
+    binding: WorkspaceBinding,
+  ): Promise<{ binding: WorkspaceBinding; source: Source }> {
     if (!binding.arm) {
       const root = await realpath(expandTilde(binding.root));
       binding = { ...binding, root, sourceId: workspaceSourceId('local', root) };
@@ -65,7 +95,7 @@ export class WorkspaceObservations {
         this.release(binding.sourceId);
         throw error;
       }
-      if (this.sources.get(binding.sourceId) !== source) return this.capture(binding);
+      if (this.sources.get(binding.sourceId) !== source) return this.admit(binding);
       if (!current) {
         this.release(binding.sourceId);
         source = undefined;
@@ -78,13 +108,13 @@ export class WorkspaceObservations {
     }
     if (!source) {
       if (this.sources.size >= 128) this.release(this.sources.keys().next().value!);
-      source = { binding, keys: new Map(), revision: 0 };
+      source = { binding, keys: new Map(), listeners: new Set(), revision: 0 };
       this.sources.set(binding.sourceId, source);
       const owned = source;
       const change = () => {
         if (owned.released || owned.failure || this.sources.get(binding.sourceId) !== owned) return;
         owned.revision++;
-        for (const key of owned.keys.values()) this.publish(key);
+        this.notify(owned, 'changed');
       };
       const fail = (error: Error) => {
         if (owned.released || owned.failure) return;
@@ -95,7 +125,7 @@ export class WorkspaceObservations {
         const stop = owned.stop;
         owned.stop = undefined;
         stop?.();
-        if (wasArmed) for (const key of owned.keys.values()) this.publish(key);
+        if (wasArmed) this.notify(owned, 'lost');
       };
       owned.arming = (async () => {
         try {
@@ -125,8 +155,11 @@ export class WorkspaceObservations {
         throw source.failure;
       throw this.unavailable(source.failure.message);
     }
-    const revision = source.revision;
-    const captured = source;
+    return { binding, source };
+  }
+  async capture(requested: WorkspaceBinding): Promise<() => Promise<void>> {
+    const { binding, source: captured } = await this.admit(requested);
+    const revision = captured.revision;
     return async () => {
       if (this.sources.get(binding.sourceId) !== captured || captured.failure)
         throw this.unavailable('Workspace source or identity changed during the read');
@@ -180,7 +213,7 @@ export class WorkspaceObservations {
     const stop = source.stop;
     source.stop = undefined;
     stop?.();
-    for (const key of source.keys.values()) this.publish(key);
+    this.notify(source, 'lost');
     // Pending arm completion observes released and closes its own handle.
   }
   dispose(): void {
@@ -191,7 +224,7 @@ export class WorkspaceObservations {
     const source = this.sources.get(sourceId);
     if (source) {
       source.revision++;
-      for (const key of source.keys.values()) this.publish(key);
+      this.notify(source, 'changed');
     }
   }
   private unavailable(message: string) {

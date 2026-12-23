@@ -22,6 +22,11 @@
       "import": "./dist/workspace-watch.js",
       "default": "./dist/workspace-watch.js"
     },
+    "./workspace-index": {
+      "types": "./dist/workspace-index.d.ts",
+      "import": "./dist/workspace-index.js",
+      "default": "./dist/workspace-index.js"
+    },
     "./storage-volume": {
       "types": "./dist/storage-volume.d.ts",
       "import": "./dist/storage-volume.js",

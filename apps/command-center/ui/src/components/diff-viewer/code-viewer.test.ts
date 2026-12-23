@@ -35,6 +35,7 @@ const revealed: number[] = [];
 const decorated: Array<{ range: Range; options: { className?: string } }> = [];
 let modelLineCount = 570;
 const editor = {
+  updateOptions() {},
   getModel: () => ({ getLineCount: () => modelLineCount }),
   changeViewZones: (change: (accessor: { removeZone(): void; addZone(): void }) => void) =>
     change({
@@ -75,7 +76,13 @@ mock.module('monaco-editor', {
     Range,
     Uri: { parse: (value: string) => value },
     languages: { registerLinkProvider() {} },
-    editor: { createModel() {}, create: () => editor, defineTheme() {}, registerEditorOpener() {} },
+    editor: {
+      getModel: () => null,
+      createModel() {},
+      create: () => editor,
+      defineTheme() {},
+      registerEditorOpener() {},
+    },
   },
 });
 mock.module('../../utils/shadow-css.js', { namedExports: { adoptDocumentCss() {} } });

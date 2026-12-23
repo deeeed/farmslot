@@ -9,6 +9,8 @@ import { renderMarkdown } from '../../utils/markdown.js';
 import { adoptDocumentCss } from '../../utils/shadow-css.js';
 import { gatewayMediaHtml } from '../shared/gateway-media-src.js';
 
+import { createViewerModel, placeCaret } from './viewer-model.js';
+
 // Monaco is multi-MB of JS. Loading it eagerly forces every page reload to
 // re-parse it on the main thread, which compounds with HMR full-reload bursts
 // from background agents and trips Chrome's "Page Unresponsive" watchdog.
@@ -217,6 +219,7 @@ export class CodeViewer extends LitElement {
   @property({ type: Array }) commentThreads: PRReviewThread[] = [];
   @property({ type: Boolean }) showComments = true;
   @property({ type: Number }) revealLine = 0;
+  @property({ type: Number }) revealColumn = 0;
   /** Full repo-relative path for this file (used for model URI + cross-file nav) */
   @property() filePath = '';
   @property({ attribute: false }) diagnostics: Diagnostic[] = [];
@@ -257,8 +260,7 @@ export class CodeViewer extends LitElement {
     if (!container) return;
     const m = monacoApi!;
 
-    const modelUri = m.Uri.parse(`file:///${this.filePath || this.filename || 'untitled'}`);
-    const model = m.editor.createModel(this.content, this.language, modelUri);
+    const model = createViewerModel(m, this);
     this._hostContent = this.content;
 
     this._editor = m.editor.create(container, {
@@ -348,8 +350,7 @@ export class CodeViewer extends LitElement {
       if (this._editor && monacoApi && !keep) {
         const m = monacoApi;
         this._editor.getModel()?.dispose();
-        const uri = m.Uri.parse(`file:///${this.filePath || this.filename || 'untitled'}`);
-        this._editor.setModel(m.editor.createModel(this.content, this.language, uri));
+        this._editor.setModel(createViewerModel(m, this));
         this._hostContent = this.content;
         this._applyDecorations();
         this._applyCommentDecorations();
@@ -365,10 +366,9 @@ export class CodeViewer extends LitElement {
       this._applyCommentDecorations();
       this._applyCommentZones();
     }
-    if (changed.has('revealLine')) this._revealRequestedLine();
-    if (changed.has('readOnly') && this._editor) {
-      this._editor.updateOptions({ readOnly: this.readOnly });
-    }
+    if (['revealLine', 'revealColumn'].some((name) => changed.has(name)))
+      this._revealRequestedLine();
+    if (changed.has('readOnly')) this._editor?.updateOptions({ readOnly: this.readOnly });
     if (changed.has('diagnostics') || changed.has('filePath') || changed.has('content')) {
       this._applyDiagnosticMarkers();
     }
@@ -389,7 +389,7 @@ export class CodeViewer extends LitElement {
     if (this._revealDecorations) this._revealDecorations.set(decorations);
     else this._revealDecorations = this._editor.createDecorationsCollection(decorations);
     this._editor.revealLineInCenter(this.revealLine);
-    this._editor.setPosition({ lineNumber: this.revealLine, column: 1 });
+    placeCaret(this._editor, { lineNumber: this.revealLine, column: this.revealColumn || 1 });
   }
 
   override disconnectedCallback() {

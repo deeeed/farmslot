@@ -235,10 +235,9 @@ async function applyCohortRetention(
   retention: NonNullable<QueryEntry['query']['retention']>,
   current: () => boolean,
 ): Promise<boolean> {
+  const prefixes = retention.cohort ? cohortPrefixes(retention.cohort) : [`${entry.query.method}:`];
   // Fast path: skip full listQueries scan and sorting when cohort count and bytes fit within caps.
   if (writingStore.queryCohortStats) {
-    const prefixes =
-      retention.cohort === 'upstream' ? cohortPrefixes('upstream') : [`${entry.query.method}:`];
     const stats = await writingStore.queryCohortStats({
       prefixes,
       excludeIds: [saved.id, RUN_LIST_COLLECTION_ID, FLEET_ENTITY_STORE_ID],
@@ -264,7 +263,7 @@ async function applyCohortRetention(
         !isEntityStoreId(value.id) &&
         (retention.cohort === 'upstream'
           ? isUpstreamStoredQuery(value.id)
-          : value.id.startsWith(`${entry.query.method}:`)),
+          : prefixes.some((prefix) => value.id.startsWith(prefix))),
     )
     .sort(
       (a, b) =>

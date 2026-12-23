@@ -1,5 +1,6 @@
 import { html, nothing } from 'lit';
 
+import { gateway } from '../../gateway-client.js';
 import { colors, fonts } from '../../styles/theme-tokens.js';
 import { gatewayMediaSrc } from '../shared/gateway-media-src.js';
 import { renderMediaFallbackPane } from '../shared/media-preview-pane.js';
@@ -8,10 +9,12 @@ import {
   dispatchWorkspaceFilePreview,
   isNonTextWorkspaceFile,
 } from '../shared/workspace-file-preview.js';
+import { fileIndexNotice } from '../workspace-files/file-row-renderers.js';
 
 import type { SlotView } from './slot-view.js';
 import { editSlotViewFile, slotViewEditable } from './slot-view-edit-effects.js';
 import { renderSlotViewSaveControl } from './slot-view-edit-renderers.js';
+import { openSlotViewIndexedFile } from './slot-view-file-navigation-effects.js';
 import { renderSlotInlineMedia, slotGatewayFileUrl } from './slot-view-media-renderer.js';
 import { basename, extToLanguage, realPath } from './slot-view-model.js';
 
@@ -23,7 +26,6 @@ export function renderSearchPanel(view: SlotView) {
           class="sv-search-mode-btn ${view._searchMode === 'files' ? 'active' : ''}"
           @click=${() => {
             view._searchMode = 'files';
-            view._onSearchInput();
           }}
         >
           Files
@@ -46,7 +48,6 @@ export function renderSearchPanel(view: SlotView) {
         .value=${view._searchQuery}
         @input=${(e: InputEvent) => {
           view._searchQuery = (e.target as HTMLInputElement).value;
-          if (view._searchMode === 'files') view._onSearchInput();
         }}
         @keydown=${(e: KeyboardEvent) => {
           if (e.key === 'Enter' && view._searchMode === 'content') view._executeSearch();
@@ -60,34 +61,42 @@ export function renderSearchPanel(view: SlotView) {
 }
 
 export function renderFileSearchResults(view: SlotView) {
-  if (!view._searchQuery) {
-    return html`<div class="sv-search-status">
-      ${view._fileIndex.length > 0
-        ? `${view._fileIndex.length} files indexed`
-        : view._git?.repository === false
-          ? 'File index unavailable (not a git repository)'
-          : 'Loading file index...'}
-    </div>`;
+  const files = view._workspaceFiles;
+  const notice = fileIndexNotice(files.index, gateway.connectionState === 'connected');
+  const noticeRow = notice
+    ? html`<div class="sv-search-status" role=${notice.error ? 'alert' : 'status'}>
+        ${notice.text}
+      </div>`
+    : nothing;
+  if (!view._searchQuery.trim()) {
+    const count = files.index.paths.length;
+    return html`${noticeRow}${count
+      ? html`<div class="sv-search-status">${count} files indexed</div>`
+      : nothing}`;
   }
-  if (view._fileSearchResults.length === 0) {
-    return html`<div class="sv-search-status">No files found</div>`;
+  const { rows, total, line, column } = files.listRows(view._searchQuery);
+  if (!rows.length) {
+    return html`${noticeRow}
+      <div class="sv-search-status">No files found</div>`;
   }
   return html`
+    ${noticeRow}
     <div class="sv-search-results">
-      ${view._fileSearchResults.slice(0, 100).map(
-        (filePath: string) => html`
-          <div class="sv-search-match" @click=${() => view._handleFileSelect(filePath)}>
-            <span class="sv-file-result-name">${basename(filePath)}</span>
+      ${rows.map(
+        ({ path }) => html`
+          <div
+            class="sv-search-match"
+            @click=${() => void openSlotViewIndexedFile(view, path, line, column)}
+          >
+            <span class="sv-file-result-name">${basename(path)}</span>
             <span class="sv-file-result-dir"
-              >${filePath.substring(0, filePath.length - basename(filePath).length)}</span
+              >${path.substring(0, path.length - basename(path).length)}</span
             >
           </div>
         `,
       )}
-      ${view._fileSearchResults.length > 100
-        ? html`
-            <div class="sv-search-status">${view._fileSearchResults.length - 100} more...</div>
-          `
+      ${total > rows.length
+        ? html` <div class="sv-search-status">${total - rows.length} more...</div> `
         : ''}
     </div>
   `;
@@ -288,6 +297,7 @@ function renderSlotCodeViewer(view: SlotView, filePath: string, isBranchDiff: bo
     .commentThreads=${commentThreads}
     .showComments=${view._showInlineComments}
     .revealLine=${view._revealLine}
+    .revealColumn=${view._revealColumn}
     .diagnostics=${view._diagnostics}
     @glyph-click=${(e: CustomEvent) => view._handleGlyphClick(e.detail.line)}
     @open-file=${(e: CustomEvent) => view._handleOpenFile(e.detail.path, e.detail.line)}

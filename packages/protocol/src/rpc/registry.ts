@@ -179,6 +179,7 @@ export const Methods = {
   NATIVE_SESSION_CATALOG: 'native.session.catalog',
   NATIVE_NODE_LIST_DIR: 'native.node.listDir',
   NATIVE_SESSION_WORKSPACE_LIST: 'native.session.workspace.list',
+  NATIVE_SESSION_WORKSPACE_INDEX: 'native.session.workspace.index',
   NATIVE_SESSION_WORKSPACE_READ: 'native.session.workspace.read',
   NATIVE_SESSION_WORKSPACE_CHANGES: 'native.session.workspace.changes',
   NATIVE_SESSION_WORKSPACE_DIFF: 'native.session.workspace.diff',
@@ -281,8 +282,9 @@ export const Methods = {
   CONFIG_PROJECT_AUTO_RECOVERY_UPDATE: 'config.project.autoRecovery.update',
   CONFIG_PROJECT_BACKLOG_UPDATE: 'config.project.backlog.update',
   PROJECT_INTEGRATION_STATUS: 'project.integrationStatus',
-  // Filesystem
+  // Filesystem, then Git reads and working-tree actions
   FS_LIST: 'fs.list',
+  FS_INDEX: 'fs.index',
   FS_READ: 'fs.read',
   FS_HASH: 'fs.hash',
   FS_WRITE: 'fs.write',
@@ -290,7 +292,6 @@ export const Methods = {
   FS_DELETE: 'fs.delete',
   FS_REVEAL: 'fs.reveal',
   FS_MKDIR: 'fs.mkdir',
-  // Git reads and working-tree actions
   GIT_STATUS: 'git.status',
   GIT_DIFF: 'git.diff',
   GIT_LOG: 'git.log',
@@ -300,7 +301,6 @@ export const Methods = {
   GIT_UNSTAGE: 'git.unstage',
   GIT_DISCARD: 'git.discard',
   SEARCH_QUERY: 'search.query',
-  GIT_FILES: 'git.files',
   // Diagnostics
   DIAGNOSTICS_RUN: 'diagnostics.run',
   // Workspace — Metro logs

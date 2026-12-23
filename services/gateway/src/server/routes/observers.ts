@@ -28,6 +28,7 @@ export function handleResourceObserversReplace(
   const ownerGeneration = actingPrincipal.generation ?? 0;
   const clientKind = state.clientKind;
   const replacement = upstreamObservers.prepareReplacement(state, params, {
+    readerId: ownerId,
     isActive: () => context.isActiveClient(state) && state.clientKind === clientKind,
     assertRead: (query) => {
       const current = authorizeGatewayMethod(authRuntime, state, query.method);

@@ -8,6 +8,8 @@ import type {
 } from '@farmslot/protocol';
 import { Methods } from '@farmslot/protocol';
 
+import { panelStateScope } from '../../../utils/panel-state-scope.js';
+import { noteRecentFile } from '../../../utils/recent-files-storage.js';
 import type { FileEntry } from '../../workspace/file-tree.js';
 import { isSilentWorkspaceError, type WorkspaceReads } from '../../workspace/workspace-reads.js';
 
@@ -64,6 +66,13 @@ export interface WorkspaceIoContext {
   isCurrentRevision(revision: number): boolean;
   currentScope(): string;
   onFileOpened?: (path: string, display: 'source' | 'diff', external?: boolean) => void;
+}
+
+/** A workspace file is shown: a tab for it, and a place in the session's recent files. */
+export function fileOpened(ctx: WorkspaceIoContext, path: string, display: 'source' | 'diff') {
+  ctx.onFileOpened?.(path, display, false);
+  const { sessionId, executionNodeId } = ctx.target;
+  noteRecentFile({ kind: 'native', sessionId, executionNodeId }, path, panelStateScope());
 }
 
 export function resetWorkspaceHostData(host: WorkspaceHostState, cache?: NativeWorkspaceCache) {

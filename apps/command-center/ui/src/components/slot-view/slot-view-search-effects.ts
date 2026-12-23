@@ -1,11 +1,16 @@
-import type { DiagnosticsRunResult, GitFilesResult, SearchQueryResult } from '@farmslot/protocol';
+import type { DiagnosticsRunResult, SearchQueryResult } from '@farmslot/protocol';
 import { Methods } from '@farmslot/protocol';
-import { resourceQuery } from '@farmslot/protocol/client-cache';
 
 import { gateway } from '../../gateway-client.js';
+import { getResourceCache } from '../../resource-cache.js';
+import { WorkspaceFiles } from '../workspace-files/workspace-files.js';
 
 import type { SlotView } from './slot-view.js';
-import { fuzzyFilterSlotViewFiles } from './slot-view-search-model.js';
+import {
+  openSlotViewIndexedFile,
+  revealSlotViewPosition,
+} from './slot-view-file-navigation-effects.js';
+import { slotViewWorkspaceReadRunId } from './slot-view-linked-run-model.js';
 
 export async function runSlotViewDiagnostics(view: SlotView) {
   if (!view._isLive || view._diagnosticsLoading) return;
@@ -32,14 +37,8 @@ export async function handleSlotViewDiagnosticNavigate(
   detail: { path: string; line: number },
 ) {
   view._revealLine = 0;
-  await view._handleFileSelect(detail.path);
-  if (detail.line) {
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() => {
-        view._revealLine = detail.line;
-      }),
-    );
-  }
+  if (await view._handleFileSelect(detail.path))
+    revealSlotViewPosition(view, detail.path, detail.line);
 }
 
 export async function executeSlotViewSearch(view: SlotView) {
@@ -67,26 +66,31 @@ export function openSlotViewSearchResult(view: SlotView, file: string, _line: nu
   view._handleFileSelect(file);
 }
 
-/** Binds the slot's stored file list; it is read again each time the view opens it. */
+/** The slot's file list, with what Quick Open needs from this view. */
+export function createSlotViewFiles(view: SlotView): WorkspaceFiles {
+  return new WorkspaceFiles(view, {
+    target: () =>
+      view.slotId && view._isLive
+        ? { kind: 'slot', slotId: view.slotId, runId: slotViewWorkspaceReadRunId(view) }
+        : undefined,
+    changed: () => [
+      ...new Set(
+        [
+          ...(view._git?.changes ?? []).filter((change) => change.status !== 'D'),
+          ...view._branchDiffFiles.filter((file) => file.status !== 'D'),
+        ].map((file) => file.path),
+      ),
+    ],
+    open: ({ path, line, column }) => void openSlotViewIndexedFile(view, path, line, column),
+    async holds(path) {
+      const { heldRunFileContent } = await import('../../held-run-diff.js');
+      return (await heldRunFileContent(getResourceCache(), view._linkedRun, path)) !== undefined;
+    },
+    listShown: () => view._sidebarOpen && view._activity === 'search',
+  });
+}
+
+/** Reads the file list once, so Quick Open and links find it held. */
 export function loadSlotViewFileIndex(view: SlotView) {
-  view._fileIndexQuery.setQuery(
-    view._isLive && (view._git ?? view._liveGitData)?.repository !== false
-      ? resourceQuery<GitFilesResult>(Methods.GIT_FILES, { slotId: view.slotId })
-      : undefined,
-  );
-}
-
-/** A file command that added, removed or renamed files rereads the file list once. */
-export function refreshSlotViewFileIndex(view: SlotView) {
-  if ((view._git ?? view._liveGitData)?.repository === false) return;
-  void view._fileIndexQuery.retry();
-}
-
-export function handleSlotViewSearchInput(view: SlotView) {
-  if (view._searchMode !== 'files') return;
-  if (!view._searchQuery) {
-    view._fileSearchResults = [];
-    return;
-  }
-  view._fileSearchResults = fuzzyFilterSlotViewFiles(view._fileIndex, view._searchQuery);
+  view._workspaceFiles.index.warm();
 }

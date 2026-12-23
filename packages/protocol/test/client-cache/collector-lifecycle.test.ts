@@ -148,6 +148,30 @@ test('two observers share one admitted read and withdraw only after the last obs
   }
 });
 
+test('a query dropped and observed again at once still reads', async () => {
+  const transport = new Transport();
+  const cache = createGatewayResourceCache({ transport });
+  let stop = cache.observe(query, () => {});
+  try {
+    await until(() => cache.read(query).status === 'ready');
+    stop();
+    stop = cache.observe(query, () => {});
+    await cache.retry(query);
+    assert.equal(cache.read(query).status, 'ready');
+    assert.equal(transport.reads, 2);
+    // A withdrawal that went out has to be followed by a new admission.
+    stop();
+    await until(() => transport.admissions.length === 2);
+    stop = cache.observe(query, () => {});
+    await cache.retry(query);
+    assert.equal(cache.read(query).status, 'ready');
+    assert.equal(transport.admissions.length, 3);
+  } finally {
+    stop();
+    await cache.dispose();
+  }
+});
+
 test('a query cannot read before its current connection admits it', async () => {
   const transport = new Transport();
   transport.automatic = false;

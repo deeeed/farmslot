@@ -15,6 +15,7 @@ import {
 import { diffEntryCacheKey, isCacheEntryFresh } from './workspace-cache.js';
 import { workspaceOpenError } from './workspace-open-error.js';
 import {
+  fileOpened,
   prefetchWorkspaceChanges,
   prefetchWorkspaceEntry,
   resetWorkspaceHostData,
@@ -228,7 +229,7 @@ export async function loadWorkspaceFile(
       ctx.host.source = undefined;
     }
     ctx.host.loading = false;
-    ctx.onFileOpened?.(path, display, false);
+    fileOpened(ctx, path, display);
     if (isCacheEntryFresh(hit) && !background && !current) return true;
   } else if (!background) {
     ctx.host.source = undefined;
@@ -269,7 +270,7 @@ export async function loadWorkspaceFile(
       apply(result);
     }
     const ok = ctx.isCurrentRevision(revision);
-    if (ok) ctx.onFileOpened?.(path, display, false);
+    if (ok) fileOpened(ctx, path, display);
     return ok;
   } catch (error) {
     if (ctx.isCurrentRevision(revision) && !isSilentWorkspaceError(error)) {

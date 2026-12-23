@@ -155,6 +155,8 @@ test('gateway status uses the same admission/retention contract and excludes for
     'pr.reviewComments',
     'runner.modelCatalog',
     'providerAccounts.snapshot',
+    'fs.index',
+    'native.session.workspace.index',
   ]);
   assert.equal(status.retention?.cohort, resourceQuery('pr.list').retention?.cohort);
   assert.deepEqual(status.dependencies, [{ family: 'gateway-update', scope: 'gateway' }]);

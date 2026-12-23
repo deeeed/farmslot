@@ -182,3 +182,46 @@ test('admin person attaches and controls a service worker without changing nativ
   await assert.rejects(read(), /stale/);
   assert.equal(run.nativeOwnerPrincipalId, service.id);
 });
+
+test('a file list is refused once the worker lost its workspace, though its history still reads', async () => {
+  const { readWorkspaceIndexRoute } = await import('../../resources/workspace-index-read.js');
+  afterRead = undefined;
+  const lease = (change: Partial<typeof binding> & { releasedAt?: string; closedAt?: string }) =>
+    updateRun(run.id, {
+      agentContexts: [{ ...context, nativeSession: { ...binding, ...change } }],
+    });
+  const list = () =>
+    runWithSessionOriginator(admin, () =>
+      readWorkspaceIndexRoute(Methods.NATIVE_SESSION_WORKSPACE_INDEX, params, admin),
+    );
+  const at = new Date().toISOString();
+  lease({ leaseId: 'successor', closedAt: at });
+  lease({});
+  assert.ok((await list()).full, 'the current worker lists its files');
+
+  // The host released the lease before the run recorded it.
+  snapshot.scope!.released = true;
+  await assert.rejects(list(), /Current workspace is unavailable/);
+  snapshot.scope!.released = false;
+
+  // The run releases it while its session is read for the last time.
+  let reads = 0;
+  afterRead = () => void reads++;
+  await list();
+  const last = reads;
+  reads = 0;
+  afterRead = () => {
+    if (++reads === last) lease({ releasedAt: at });
+  };
+  await assert.rejects(list(), /Current workspace is unavailable/);
+  afterRead = undefined;
+  lease({ leaseId: 'successor', closedAt: at });
+  lease({});
+
+  lease({ releasedAt: at });
+  const history = await runWithSessionOriginator(admin, () =>
+    nativeSessionRoute(Methods.NATIVE_SESSION_READ, params, admin),
+  );
+  assert.equal((history as NativeSessionReadResult).session.state, 'idle');
+  await assert.rejects(list(), /Current workspace is unavailable/);
+});

@@ -1,0 +1,1 @@
+- Add a live proof of the workspace file index, Quick Open and mentions: `scripts/prove-workspace-files.mjs`.

@@ -49,6 +49,11 @@
       "import": "./dist/format.js",
       "default": "./dist/format.js"
     },
+    "./workspace-files": {
+      "types": "./dist/workspace-files/index.d.ts",
+      "import": "./dist/workspace-files/index.js",
+      "default": "./dist/workspace-files/index.js"
+    },
     "./unified-diff": {
       "types": "./dist/unified-diff.d.ts",
       "import": "./dist/unified-diff.js",

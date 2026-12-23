@@ -31,13 +31,20 @@ interface AuthorizedWorkspaceAlias {
 // A different ClientState/socket cannot inherit an alias. Weak ownership ends on disconnect.
 const aliases = new WeakMap<ClientState, Map<string, AuthorizedWorkspaceAlias>>();
 
+/** The files of a workspace, or the list of their paths: one authority covers both. */
+function isWorkspaceKey(
+  key: ResourceKey,
+): key is Extract<ResourceKey, { family: 'workspace' | 'workspace-index' }> {
+  return key.family === 'workspace' || key.family === 'workspace-index';
+}
+
 /** Call only after the exact existing route, source fence and final authority check succeeded. */
 export function registerWorkspaceReadAlias(
   state: ClientState,
   key: ResourceKey,
   identity: NativeWorkspaceIdentity,
 ): void {
-  if (key.family !== 'workspace' || !('sessionId' in key)) return;
+  if (!isWorkspaceKey(key) || !('sessionId' in key)) return;
   if (key.nodeId !== identity.nodeId || key.sessionId !== identity.sessionId)
     throw new Error('Workspace alias does not match the authorized read');
   const entries = aliases.get(state) ?? new Map<string, AuthorizedWorkspaceAlias>();
@@ -58,7 +65,7 @@ export async function canReadWorkspaceResourceKey(
   state: ClientState,
   key: ResourceKey,
 ): Promise<boolean> {
-  if (key.family !== 'workspace') return false;
+  if (!isWorkspaceKey(key)) return false;
   try {
     if ('slotId' in key) {
       authorizeGatewayMethod(runtime, state, Methods.FS_LIST);

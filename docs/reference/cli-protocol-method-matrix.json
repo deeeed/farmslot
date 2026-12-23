@@ -499,6 +499,10 @@
       "surface": "na",
       "note": "Slot Workspace IDE file view (web UI)."
     },
+    "fs.index": {
+      "surface": "na",
+      "note": "Slot Workspace IDE file view (web UI)."
+    },
     "fs.list": {
       "surface": "na",
       "note": "Slot Workspace IDE file view (web UI)."
@@ -560,10 +564,6 @@
       "note": "Slot Workspace git view (web UI)."
     },
     "git.discard": {
-      "surface": "na",
-      "note": "Slot Workspace git view (web UI)."
-    },
-    "git.files": {
       "surface": "na",
       "note": "Slot Workspace git view (web UI)."
     },
@@ -793,6 +793,10 @@
       "note": "Owned agent workspace session; available in Copilot and farmslot rpc."
     },
     "native.session.workspace.diff": {
+      "surface": "rpc-only",
+      "note": "Owned agent workspace session; available in Copilot and farmslot rpc."
+    },
+    "native.session.workspace.index": {
       "surface": "rpc-only",
       "note": "Owned agent workspace session; available in Copilot and farmslot rpc."
     },

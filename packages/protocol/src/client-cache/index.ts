@@ -52,3 +52,4 @@ export {
   type ResourceConnectionInputs,
 } from './transport.js';
 export * from './types.js';
+export { isWorkspaceIndexMethod, WORKSPACE_INDEX_METHODS } from './workspace-index-query.js';

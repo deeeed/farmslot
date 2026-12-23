@@ -79,3 +79,4 @@ export * from './workbench.js';
 export * from './workbench-search.js';
 export * from './worker-session-history.js';
 export * from './workspace.js';
+export * from './workspace-index.js';

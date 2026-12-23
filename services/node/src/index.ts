@@ -81,6 +81,7 @@ import { sharedPaneInputSequenceTracker } from './commands/terminal-input-tracke
 import { createTerminalScroller } from './commands/terminal-scroll.js';
 import * as tmux from './commands/tmux.js';
 import { startTmuxWorkerWatch, stopTmuxWorkerWatch } from './commands/tmux-worker-watch.js';
+import { fsIndex, readFilesParams } from './commands/workspace-index.js';
 import {
   startWorkspaceWatch,
   stopAllWorkspaceWatches,
@@ -769,19 +770,13 @@ async function handleRequest(
         break;
       }
 
+      case 'fs.index': {
+        sendResponse(frame.id, true, await fsIndex(params));
+        break;
+      }
+
       case 'fs.readFiles': {
-        const rawFiles = params.files;
-        if (!Array.isArray(rawFiles)) {
-          throw new Error('Missing required array param: files');
-        }
-        const files = rawFiles.map((entry) => {
-          const file = entry as Record<string, unknown>;
-          if (typeof file.root !== 'string' || typeof file.relPath !== 'string') {
-            throw new Error('fs.readFiles entries require string root and relPath');
-          }
-          return { root: file.root, relPath: file.relPath };
-        });
-        sendResponse(frame.id, true, await fsReadFiles({ files }));
+        sendResponse(frame.id, true, await fsReadFiles(readFilesParams(params)));
         break;
       }
 

@@ -2,8 +2,9 @@ import { DEFAULT_STANDALONE_APPROVAL_MODE, type NativeSessionInfo } from '@farms
 import { catalogForNativeRunners, nativeLaunchContextKey } from '@farmslot/review-dispatch';
 
 import { APPLE_PLATFORM } from '../../../utils/keyboard-chord.js';
-import { isShown } from '../../../utils/keyboard-focus.js';
+import { isShown, shortcutFocus } from '../../../utils/keyboard-focus.js';
 import { liveShortcutBindings } from '../../../utils/keyboard-shortcuts-live.js';
+import { matchesShortcut } from '../../../utils/keyboard-shortcuts-registry.js';
 import { resolvePathLinkTarget, splitFilePathPosition } from '../../../utils/t3/fileLinks.js';
 import { isAbsolutePath, workspaceRelativeFilePath } from '../../../utils/t3/path.js';
 import { buildHash, hashParams, navigateHash, parseHashRoute } from '../../../utils/url-state.js';
@@ -17,7 +18,8 @@ import {
 
 import { getCachedArtifacts, resolveLaunchChoices } from './native-session-view-model.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
-import { setWorkspaceOpen } from './native-workspace-open.js';
+import { sessionFiles } from './native-workspace-files.js';
+import { openInSessionWorkspace, setWorkspaceOpen } from './native-workspace-open.js';
 
 /** A launch target the view filled in itself. Choosing one, even the same, ends that. */
 export interface FilledLaunch {
@@ -211,10 +213,7 @@ export function handleOpenFile(
     );
     return;
   }
-  setWorkspaceOpen(host, true);
-  void host.updateComplete.then(() =>
-    host.renderRoot.querySelector('native-workspace')?.openPath(relative, line ?? 0),
-  );
+  openInSessionWorkspace(host, relative, line ?? 0);
 }
 
 /** Whether a window shortcut belongs to this visible, full chat view. */
@@ -268,6 +267,13 @@ export function handleWindowKeyDown(host: NativeSessionViewState, event: Keyboar
     return;
   }
   const bindings = liveShortcutBindings();
+  if (matchesShortcut(event, 'find.file', bindings, shortcutFocus(event), APPLE_PLATFORM)) {
+    // Slot View finds files for the worker chat it shows.
+    if (host.closest('slot-view') || !isActiveShortcutTarget(host, event)) return;
+    event.preventDefault();
+    sessionFiles(host).showQuickOpen();
+    return;
+  }
   if (!isSplitDrawerShortcutKey(event, APPLE_PLATFORM, bindings)) return;
   // The Cmd+D alias stays out of text fields, even ones in another shadow root.
   if (

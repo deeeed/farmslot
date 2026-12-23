@@ -89,19 +89,24 @@ function start(name, entry, childEnv) {
   children.push(child);
   return child;
 }
-async function stopChildren() {
-  for (const child of children.reverse()) {
-    if (child.exitCode !== null || child.signalCode) continue;
-    const exited = new Promise((resolve) => child.once('exit', resolve));
-    child.kill('SIGTERM');
-    await Promise.race([exited, delay(15_000)]);
-    if (child.exitCode === null && !child.signalCode) child.kill('SIGKILL');
-  }
+async function stopChild(child) {
+  if (child.exitCode !== null || child.signalCode) return;
+  const exited = new Promise((resolve) => child.once('exit', resolve));
+  child.kill('SIGTERM');
+  await Promise.race([exited, delay(15_000)]);
+  if (child.exitCode === null && !child.signalCode) child.kill('SIGKILL');
 }
+async function stopChildren() {
+  for (const child of children.reverse()) await stopChild(child);
+}
+let gatewayProcess;
+/** For a proof of what a page does without its gateway. */
+export const stopGateway = () => stopChild(gatewayProcess);
 export const tmux = (...args) => execFileSync('tmux', args, { env: base, encoding: 'utf8' });
 
 async function startGateway() {
   const gateway = start('gateway', 'services/gateway/src/index.ts', env);
+  gatewayProcess = gateway;
   const healthy = async () => {
     assert.equal(gateway.exitCode, null, `gateway exited, see ${output}/gateway.log`);
     try {

@@ -26,7 +26,6 @@ import {
   type GitBranchDiffParams,
   type GitDiffParams,
   type GitDiscardParams,
-  type GitFilesParams,
   type GitLogParams,
   type GitShowBatchParams,
   type GitShowParams,
@@ -92,7 +91,6 @@ import {
   gitBranchDiff,
   gitDiff,
   gitDiscard,
-  gitFiles,
   gitLog,
   gitShow,
   gitShowBatch,
@@ -126,6 +124,7 @@ import { tmuxWorkerCreateSession } from '../../methods/tmux-worker-create.js';
 import { tmuxWorkerEndSession, tmuxWorkerList } from '../../methods/tmux-workers.js';
 import { metroSubscribe, metroUnsubscribe } from '../../methods/workspace.js';
 import { upstreamObservers } from '../../resources/upstream-observers.js';
+import { readWorkspaceIndexRoute } from '../../resources/workspace-index-read.js';
 import {
   readExternalFileSettings,
   writeExternalFileSettings,
@@ -203,6 +202,7 @@ export const configWorkspaceRoutes: DomainRouteTable = {
     projectIntegrationStatus(p as ProjectIntegrationMaturityParams),
 
   // Filesystem
+  [Methods.FS_INDEX]: (p, ctx) => readWorkspaceIndexRoute(ctx.method, p, routePrincipal(ctx)),
   [Methods.FS_LIST]: (p) => fsList(p as FsListParams),
   [Methods.FS_READ]: (p) => fsRead(p as FsReadParams),
   [Methods.FS_WRITE]: (p) => fsWrite(p as FsWriteParams),
@@ -237,7 +237,6 @@ export const configWorkspaceRoutes: DomainRouteTable = {
     (p as { paths?: unknown }).paths !== undefined
       ? gitShowBatch(p as GitShowBatchParams)
       : gitShow(p as GitShowParams),
-  [Methods.GIT_FILES]: (p) => gitFiles(p as GitFilesParams),
   [Methods.GIT_STAGE]: (p) => gitStage(p as GitStageParams),
   [Methods.GIT_UNSTAGE]: (p) => gitUnstage(p as GitUnstageParams),
   [Methods.GIT_DISCARD]: (p) => gitDiscard(p as GitDiscardParams),

@@ -258,3 +258,33 @@ test('a watcher failure during async identity validation remains unavailable', a
   await assert.rejects(confirming, { code: 'RESOURCE_OBSERVATION_UNAVAILABLE' });
   owner.release('async-source');
 });
+
+test('a watch without reads ends with its last listener; one that reads use does not', async () => {
+  let stops = 0;
+  const owner = new WorkspaceObservations(() => {});
+  const binding: WorkspaceBinding = {
+    root: '/owned',
+    sourceId: 'same',
+    keys: [key],
+    current: async () => true,
+    arm: async () => () => void stops++,
+  };
+  const listener = { changed() {}, lost() {} };
+  const [first, second] = await Promise.all([
+    owner.watch(binding, listener),
+    owner.watch(binding, { ...listener }),
+  ]);
+  first.close();
+  assert.equal(stops, 0);
+  second.close();
+  assert.equal(stops, 1);
+  const third = await owner.watch(binding, listener);
+  second.close();
+  assert.equal(stops, 1, 'closing twice leaves the next watch alone');
+  const read = await owner.capture(binding);
+  third.close();
+  await read();
+  assert.equal(stops, 1);
+  owner.dispose();
+  assert.equal(stops, 2);
+});

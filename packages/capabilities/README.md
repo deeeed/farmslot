@@ -31,6 +31,7 @@ import { createH264FrameSplitter } from '@farmslot/capabilities/screen-h264';
 | Import                                                     | What it is                                                                                                                                                                 |
 | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `fs-watch` — `watchFile()`                                 | Native parent-directory `fs.watch` that survives atomic file replacement, filters to the target filename, deduplicates content, and expands tildes. Returns a stop handle. |
+| `workspace-index` — `WorkspaceIndexer`                     | Lists every file of a workspace with Git, ripgrep or a directory walk, and keeps recent lists so a reader is sent only what changed.                                       |
 | `screen-frame` — `encodeNodeFrame()` / `decodeNodeFrame()` | The node→gateway capture-frame binary envelope codec (`0xAF` magic). Node encodes, gateway decodes.                                                                        |
 | `screen-h264` — `createH264FrameSplitter()`                | Splits a raw `adb screenrecord --output-format=h264` byte stream into individual video frames.                                                                             |
 
@@ -53,12 +54,13 @@ changing watched files.
 
 ## Source layout
 
-| Path                  | Owns                                                                               |
-| --------------------- | ---------------------------------------------------------------------------------- |
-| `src/index.ts`        | Public package export surface.                                                     |
-| `src/fs-watch.ts`     | `watchFile()` — native file-change watch primitive.                                |
-| `src/screen-frame.ts` | `encodeNodeFrame()` / `decodeNodeFrame()` — the node→gateway frame envelope codec. |
-| `src/screen-h264.ts`  | `createH264FrameSplitter()` — raw H.264 elementary-stream frame splitter.          |
+| Path                     | Owns                                                                               |
+| ------------------------ | ---------------------------------------------------------------------------------- |
+| `src/index.ts`           | Public package export surface.                                                     |
+| `src/fs-watch.ts`        | `watchFile()` — native file-change watch primitive.                                |
+| `src/workspace-index.ts` | `WorkspaceIndexer` — file lists, their revisions and deltas.                       |
+| `src/screen-frame.ts`    | `encodeNodeFrame()` / `decodeNodeFrame()` — the node→gateway frame envelope codec. |
+| `src/screen-h264.ts`     | `createH264FrameSplitter()` — raw H.264 elementary-stream frame splitter.          |
 
 ## Maintenance rules
 

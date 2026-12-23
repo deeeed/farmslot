@@ -162,6 +162,9 @@ function inferSafetyTier(method: string): string {
     method === Methods.PROJECT_INTEGRATION_STATUS ||
     // Asks hosts which native builds they can install; builds nothing and starts no run.
     method === Methods.EVAL_COVERAGE_PREFLIGHT ||
+    // Lists the files of a workspace.
+    method === Methods.FS_INDEX ||
+    method === Methods.NATIVE_SESSION_WORKSPACE_INDEX ||
     // Paginated read-only view of active runtime capability claims and waiters (ADR-080).
     method === Methods.RUNTIME_CAPABILITY_CLAIMS
   ) {

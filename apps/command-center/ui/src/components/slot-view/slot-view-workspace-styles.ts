@@ -248,6 +248,9 @@ export function renderSlotViewWorkspaceStyles(): string {
         min-height: 0;
         overflow: hidden;
       }
+      slot-view .sv-editor-row > workspace-file-pane {
+        flex: 1;
+      }
       slot-view .sv-editor-header {
         display: flex;
         align-items: center;
