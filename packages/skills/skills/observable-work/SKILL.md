@@ -11,7 +11,7 @@ allowed-tools: Bash(farmslot:*)
 
 One attempt at some work is one `work.json`, kept outside the checkout. You own it. No gateway, network or login is needed.
 
-Units live in one root per Git worktree, outside the checkout. To use another, pass `--root <absolute-dir>` on every call or set `OBSERVABLE_WORK_ROOT` once (for example a fresh directory per CI job). Outside a Git worktree one of them is required.
+Units live in one root per Git worktree, outside the checkout. To use another, pass `--root <absolute-dir>` on every call or set `OBSERVABLE_WORK_ROOT` once (for example a fresh directory per CI job). Outside a Git worktree one of them is required. Farmslot sets the variable in each chat session it starts, so chats that share a checkout keep their units apart.
 
 ## Turn 1
 
@@ -104,6 +104,7 @@ farmslot work put <id> --if-seq <seq> --review owner/repo#12 --revision <sha> --
 ## Observable work
 
 - Start each task with `farmslot work init --title "<task>" --step "<first>" --step "<second>"`, at most 20 steps. For more, count them with `--total <steps>`.
+- In a long-running session, open a new `farmslot work init` for each new multi-step task, and skip `farmslot work` on quick Q&A turns.
 - After each step run the `step` command the last write printed.
 - For a decision, use `work put --ask` with `--choice key=label`, then `work wait <id>`.
 - Prove with `work prove <id> --if-seq <seq> -- <test command>` after you commit.

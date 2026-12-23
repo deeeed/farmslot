@@ -1,5 +1,5 @@
-// Builds what `native.session.work.read` returns: the shown unit in full, its captured run, and the
-// worktree's Git facts. Strictly read-only, and every text passes the display scrubber.
+// Builds what `native.session.work.read` returns: one unit in full, its captured run, the session's
+// other units and the worktree's Git facts. Strictly read-only, and every text passes the display scrubber.
 import {
   NATIVE_SESSION_WORK_ARTIFACT_IMAGE_BYTES,
   NATIVE_SESSION_WORK_ARTIFACT_TEXT_BYTES,
@@ -172,24 +172,26 @@ function preview(
 const movedSince = ({ summary }: ShownUnit, git: NativeSessionWorkGit | undefined): boolean =>
   Boolean(git && summary.headSha && !git.headSha.startsWith(summary.headSha));
 
-export type WorkReadRequest = Pick<NativeSessionWorkReadParams, 'revision' | 'artifact'>;
+export type WorkReadRequest = Pick<NativeSessionWorkReadParams, 'revision' | 'artifact' | 'unitId'>;
 
 export async function readWorkDetail(
   units: WorktreeUnits,
   since: number,
   recheckTarget: () => Promise<void>,
-  { revision = '', artifact }: WorkReadRequest = {},
+  { revision = '', artifact, unitId }: WorkReadRequest = {},
 ): Promise<NativeSessionWorkReadResult> {
-  const { root, topLevel } = units.identity;
-  const probe = ({ summary }: ShownUnit) =>
-    gitCache.read(topLevel, summary.headSha ?? '', revision);
-  let shown = units.shown(since);
-  if (!shown) return { work: null };
+  const { root, git: tree } = units.identity;
+  const probe = async ({ summary }: ShownUnit) =>
+    tree && gitCache.read(tree.topLevel, summary.headSha ?? '', revision);
+  const open = async () => (unitId ? units.opened(unitId, since) : units.shown(since));
+  let shown = await open();
+  const history = units.history(since);
+  if (!shown) return { work: null, ...(history.length ? { history } : {}) };
   let git = await probe(shown);
   if (movedSince(shown, git)) {
     // The branch is ahead of the check: judge the proof again before saying anything about it.
     await recheckTarget();
-    shown = units.shown(since);
+    shown = await open();
     if (!shown) return { work: null };
     git = await probe(shown);
     // It moved once more. The row's next change brings a reading that agrees.
@@ -216,6 +218,7 @@ export async function readWorkDetail(
     artifact === undefined ? undefined : refs.find(({ sha256 }) => sha256 === artifact);
   return {
     work,
+    history: units.history(since),
     ...(wanted ? { artifact: preview(store, wanted, wanted === refs[0]) } : {}),
   };
 }

@@ -59,7 +59,8 @@ mock.module('../../../components/view-state', {
 const reads = new Map<string, { data?: unknown; error?: Error }>();
 mock.module('../../../hooks/useResourceQuery', {
   namedExports: {
-    useResourceQuery: (query?: { method: string }) => (query && reads.get(query.method)) ?? {},
+    useResourceQuery: (query?: { method: string; params: { unitId?: string } }) =>
+      (query && (reads.get(query.params.unitId ?? '') ?? reads.get(query.method))) ?? {},
   },
 });
 mock.module('../../../lib/use-workspace-render-access', {
@@ -231,6 +232,52 @@ test('the active step opens the sheet, which follows the unit and its tab', asyn
   assert.equal(rolled, 1);
   act(() => dismissed?.());
   assert.equal(rolled, 1, 'a plain close rolls nothing over');
+});
+
+test('a finished unit collapses once a newer turn runs, and past units open with buttons', async (t) => {
+  const { NativeWorkInspectorButton } = await import('./NativeWorkInspectorButton');
+  await import('./NativeWorkInspectorSheet');
+  reads.clear();
+  const done = { ...work, steps, state: 'done' as const, unitCount: 2 };
+  const past = { ...done, id: 'e'.repeat(32), title: 'Before' };
+  const history = [done, past];
+  reads.set(Methods.NATIVE_SESSION_WORK_READ, {
+    data: { work: { ...detail, summary: done }, history },
+  });
+  const pastSteps = [{ ...steps[0]!, note: 'Long ago' }, steps[1]!];
+  reads.set(past.id, {
+    data: { work: { ...detail, summary: past, steps: pastSteps }, history },
+  });
+  const { root, text } = mountDom(t);
+  const show = (value: NativeSessionObservableWork, minutes: number) => {
+    const turnStartedAt = new Date(work.updatedAt + minutes * 60_000).toISOString();
+    return act(async () =>
+      root.render(
+        React.createElement(NativeWorkInspectorButton, {
+          session: { ...session, turnStartedAt },
+          work: value,
+        }),
+      ),
+    );
+  };
+  await show({ ...work, steps }, 1);
+  assert.match(text(), /1\/2.*Write tests.*Running/);
+  await show(done, -1);
+  assert.match(text(), /Lane task.*Done/);
+  assert.doesNotMatch(text(), /Work ·/);
+  await show(done, 1);
+  assert.equal(text(), 'Work · 2 done');
+
+  await act(async () => press('companion-work-inspector-toggle'));
+  assert.match(text(), /Lane task.*Current.*Before/);
+  press('companion-work-step-a');
+  assert.match(text(), /Agreed on it/);
+  await act(async () => press(`companion-work-unit-${past.id}`));
+  press('companion-work-step-a');
+  assert.match(text(), /Long ago/);
+  assert.doesNotMatch(text(), /Agreed on it/);
+  await act(async () => press(`companion-work-unit-${done.id}`));
+  assert.doesNotMatch(text(), /Long ago/);
 });
 
 test('an open question is pinned, and an older node still shows the steps', async (t) => {

@@ -3,6 +3,8 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 
+import { sessionWorkRoot } from '../observable-work/index.js';
+
 import { nativeSupervisorEnvironment } from './manager/startup-launch.js';
 import { setup } from './durability.test-support.js';
 import { NativeSessionManager } from './manager.js';
@@ -18,7 +20,7 @@ test('a launched runner process receives its server-injected session and node id
     executable,
     readFileSync(executable, 'utf8').replace(
       "const fs = require('node:fs');",
-      `const fs = require('node:fs');\nfs.writeFileSync(${JSON.stringify(seen)}, JSON.stringify({ session: process.env.FARMSLOT_NATIVE_SESSION_ID, node: process.env.FARMSLOT_NATIVE_EXECUTION_NODE_ID }));`,
+      `const fs = require('node:fs');\nfs.writeFileSync(${JSON.stringify(seen)}, JSON.stringify({ session: process.env.FARMSLOT_NATIVE_SESSION_ID, node: process.env.FARMSLOT_NATIVE_EXECUTION_NODE_ID, units: process.env.OBSERVABLE_WORK_ROOT }));`,
     ),
   );
   const manager = new NativeSessionManager(fixture.root);
@@ -27,6 +29,7 @@ test('a launched runner process receives its server-injected session and node id
     assert.deepEqual(JSON.parse(readFileSync(seen, 'utf8')), {
       session: session.id,
       node: 'local',
+      units: sessionWorkRoot(session.id),
     });
   } finally {
     for (const session of manager.list('owner')) await manager.close('owner', session.id);
@@ -42,8 +45,14 @@ test('the supervisor carries its node id and never an inherited session id', () 
       PATH: '/bin',
       FARMSLOT_NATIVE_SESSION_ID: '99999999-9999-4999-8999-999999999999',
       FARMSLOT_NATIVE_EXECUTION_NODE_ID: 'stale',
+      OBSERVABLE_WORK_ROOT: '/that/session',
     },
     'mini',
   );
   assert.deepEqual(environment, { PATH: '/bin', FARMSLOT_NATIVE_EXECUTION_NODE_ID: 'mini' });
+});
+
+test('a root the operator gave the host itself still reaches its workers', () => {
+  const environment = nativeSupervisorEnvironment({ OBSERVABLE_WORK_ROOT: '/units' }, 'mini');
+  assert.equal(environment.OBSERVABLE_WORK_ROOT, '/units');
 });

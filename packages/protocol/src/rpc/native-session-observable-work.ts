@@ -64,6 +64,8 @@ export interface NativeSessionObservableWork {
   updatedAt: number;
   /** The snapshot's own revision number. Absent from a host that predates it. */
   seq?: number;
+  /** How many units the session has finished as `done`. Absent from a host that predates it. */
+  unitCount?: number;
 }
 
 export interface NativeSessionObservableWorkRequest {
@@ -74,7 +76,8 @@ export interface NativeSessionObservableWorkRequest {
   observableWork?: boolean;
 }
 
-const WORK_ID = /^[0-9a-f]{32}$/;
+/** A unit's id: 32 lowercase hex characters. */
+export const NATIVE_SESSION_WORK_ID = /^[0-9a-f]{32}$/;
 const STEP_ID = /^[a-z][a-z0-9_-]{0,31}$/;
 const SHORT_SHA = /^[0-9a-f]{12}$/;
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
@@ -129,6 +132,23 @@ function openAsk(ask: unknown): NativeSessionObservableWork['ask'] {
     : undefined;
 }
 
+/** The optional counters, or undefined when either is malformed. */
+function unitCounters({
+  seq,
+  unitCount,
+}: Record<string, unknown>): Pick<NativeSessionObservableWork, 'seq' | 'unitCount'> | undefined {
+  const counters: Pick<NativeSessionObservableWork, 'seq' | 'unitCount'> = {};
+  if (seq !== undefined) {
+    if (!wholeNumber(seq, 1, Number.MAX_SAFE_INTEGER)) return undefined;
+    counters.seq = seq;
+  }
+  if (unitCount !== undefined) {
+    if (!wholeNumber(unitCount, 0, Number.MAX_SAFE_INTEGER)) return undefined;
+    counters.unitCount = unitCount;
+  }
+  return counters;
+}
+
 /** What the proof stands for now, or undefined when either field is malformed. */
 function proofCommit(
   { freshness: reported, headSha }: Record<string, unknown>,
@@ -160,7 +180,7 @@ export function normalizeNativeSessionObservableWork(
   const input: Record<string, unknown> = { ...value };
   const { id, title, done, total, currentStep, ask, verifiedPass, updatedAt } = input;
   const state = workState(input.state);
-  if (typeof id !== 'string' || !WORK_ID.test(id) || !state) return undefined;
+  if (typeof id !== 'string' || !NATIVE_SESSION_WORK_ID.test(id) || !state) return undefined;
   if (!boundedText(title, caps.title) || typeof verifiedPass !== 'boolean') return undefined;
   if (!wholeNumber(updatedAt, 0, Number.MAX_SAFE_INTEGER)) return undefined;
   const work: NativeSessionObservableWork = { id, title, state, verifiedPass, updatedAt };
@@ -178,13 +198,10 @@ export function normalizeNativeSessionObservableWork(
     if (!steps || !countsMatch(steps, work)) return undefined;
     work.steps = steps;
   }
-  if (input.seq !== undefined) {
-    if (!wholeNumber(input.seq, 1, Number.MAX_SAFE_INTEGER)) return undefined;
-    work.seq = input.seq;
-  }
+  const counters = unitCounters(input);
   const commit = proofCommit(input, verifiedPass);
-  if (!commit) return undefined;
-  Object.assign(work, commit);
+  if (!counters || !commit) return undefined;
+  Object.assign(work, counters, commit);
   if (ask !== undefined) {
     const open = state === 'blocked' && openAsk(ask);
     if (!open) return undefined;

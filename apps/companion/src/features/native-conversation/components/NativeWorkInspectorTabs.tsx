@@ -46,6 +46,8 @@ export const TONE_COLOR: Readonly<Record<WorkTone, string>> = {
 export interface WorkInspectorTabProps {
   session: NativeSessionInfo;
   work: NativeSessionObservableWork;
+  /** Set when `work` is a past unit, which only a read that names it returns. */
+  unitId?: string;
   detail?: NativeSessionWorkDetail;
   links?: WorkbenchEntityDetail;
   analytics?: NativeSessionAnalytics | null;
@@ -158,7 +160,12 @@ export function StepsTab({ work, detail, now }: WorkInspectorTabProps) {
   });
 }
 
-function ArtifactPreview({ session, work, sha256 }: WorkInspectorTabProps & { sha256: string }) {
+function ArtifactPreview({
+  session,
+  work,
+  unitId,
+  sha256,
+}: WorkInspectorTabProps & { sha256: string }) {
   const { sessionId, executionNodeId, revision } = workReadParams(session, work);
   const query = useMemo(
     () =>
@@ -167,8 +174,9 @@ function ArtifactPreview({ session, work, sha256 }: WorkInspectorTabProps & { sh
         executionNodeId,
         revision,
         artifact: sha256,
+        unitId,
       }),
-    [executionNodeId, revision, sessionId, sha256],
+    [executionNodeId, revision, sessionId, sha256, unitId],
   );
   const { data, error } = useResourceQuery(query);
   // Named by its digest, so the preview stays right while the next revision loads.

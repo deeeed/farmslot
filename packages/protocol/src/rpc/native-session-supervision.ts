@@ -12,6 +12,8 @@ export interface NativeProcessExitEvidence {
 export interface NativeSessionWaiting {
   /** When the running turn started; cleared when it completes. Absent on older hosts. */
   turnStartedAt?: string;
+  /** When the newest turn started, kept after it completes. Absent on older hosts. */
+  lastTurnStartedAt?: string;
   /** When the oldest open approval or question was asked. Absent when none, or on older hosts. */
   pendingRequestSince?: string;
   /** The request `pendingRequestSince` refers to. Absent when none, or on older hosts. */

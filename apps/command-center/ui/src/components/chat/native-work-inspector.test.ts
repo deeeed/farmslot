@@ -10,10 +10,11 @@ import {
   type NativeSessionWorkDetail,
   type WorkbenchEntityDetail,
 } from '@farmslot/protocol';
+import { workHistoryItems } from '@farmslot/protocol/native-session-models';
 
 import '../../testing/page-globals.js';
 
-import { litButtonClick, litText } from '../../testing/lit-text.js';
+import { litBindings, litButtonClick, litText } from '../../testing/lit-text.js';
 import { ObservableWorkStrip } from '../shared/observable-work-strip.js';
 
 import { NativeWorkBar } from './native-work-bar.js';
@@ -23,6 +24,7 @@ import {
   renderHealthTab,
   renderProofsTab,
   renderStepsTab,
+  renderWorkHistory,
   type WorkInspectorData,
 } from './native-work-inspector-tabs.js';
 
@@ -213,6 +215,44 @@ test('health offers Roll over only for a large log that may be rolled over', () 
 test('a chat without a unit gets no bar and no drawer', () => {
   assert.equal(new NativeWorkBar().render(), nothing);
   assert.equal(new NativeWorkInspector().render(), nothing);
+});
+
+test('the header shows the bar for live work and a chip once the chat has moved on', () => {
+  const minute = (value: number) => new Date(Date.UTC(2026, 0, 1, 0, value)).toISOString();
+  const show = (unit: NativeSessionObservableWork, turns: Partial<NativeSessionInfo>) => {
+    const bar = new NativeWorkBar();
+    bar.work = { ...unit, updatedAt: Date.parse(minute(10)) };
+    bar.source = { session: { ...session, ...turns } };
+    return flat(bar.render());
+  };
+  const newer = { turnStartedAt: minute(11), lastTurnStartedAt: minute(11) };
+  const done = { ...work, state: 'done' as const, unitCount: 3 };
+  for (const text of [
+    show(work, newer),
+    show(done, { state: 'idle', lastTurnStartedAt: minute(9) }),
+  ]) {
+    assert.match(text, /observable-work-strip/);
+    assert.doesNotMatch(text, /work-chip/);
+  }
+  for (const text of [show(done, newer), show(done, { ...newer, state: 'idle' })]) {
+    assert.match(text, /work-inspector-toggle.*work-chip.*Work · 3 done/);
+    assert.doesNotMatch(text, /<observable-work-strip/);
+  }
+});
+
+test('past units are picked with buttons, the current one first', () => {
+  const past = { ...work, id: 'd'.repeat(32), title: 'Before', state: 'done' as const };
+  const picked: string[] = [];
+  const list = renderWorkHistory(workHistoryItems(work, [past, work]), (id) => picked.push(id));
+  assert.match(flat(list), /Ship it.*Current.*Running.*Before.*Done/);
+  assert.equal(flat(list).match(/<button/g)?.length, 2);
+  assert.doesNotMatch(flat(list), /<select/);
+  for (const click of litBindings(list, '@click=')) if (typeof click === 'function') click();
+  assert.deepEqual(picked, [work.id, past.id]);
+  assert.equal(
+    renderWorkHistory(workHistoryItems(work, [work]), () => {}),
+    nothing,
+  );
 });
 
 test('a row flags a stale proof and a large log, each only when it is so', () => {

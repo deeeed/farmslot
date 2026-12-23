@@ -1,0 +1,155 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+
+import {
+  createWorkUnit,
+  proveWorkUnit,
+  putWorkUnit,
+  sessionWorkRoot,
+  workStoreId,
+} from '../observable-work/index.js';
+
+import { git, type Row, settled, start, worktree } from './session-work.test-support.js';
+
+/** A session as the host launches it: its own root in the environment, named on its row. */
+function launched(cwd: string): { row: Row; root: string } {
+  const id = randomUUID();
+  const root = sessionWorkRoot(id);
+  const observableWorkStore = workStoreId({ OBSERVABLE_WORK_ROOT: root });
+  return { root, row: { id, cwd, state: 'running', observableWorkStore } };
+}
+const head = (cwd: string) =>
+  execFileSync('git', ['-C', cwd, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+const argv = [process.execPath, '-e', 'console.log("ok")'];
+
+test('sessions sharing one worktree never show each other, and proofs follow its HEAD', async (t) => {
+  const { cwd, root: shared, observer, row: older, nextChange } = worktree(t);
+  const lead = launched(cwd);
+  const lane = launched(cwd);
+  const rows = [lead.row, lane.row, older];
+  const titles = async () =>
+    (await observer.list(rows, 'me')).map(({ observableWork }) => observableWork?.title);
+  assert.deepEqual(await titles(), [undefined, undefined, undefined]);
+  let changed = nextChange();
+  const unit = start(lead.root, { title: 'Lead work' });
+  await changed;
+  assert.deepEqual(await titles(), ['Lead work', undefined, undefined]);
+  start(lane.root, { title: 'Lane work' });
+  start(shared, { title: 'Standalone work' });
+  while ((await titles()).includes(undefined)) await settled();
+  // The older session has no store of its own and keeps reading its worktree's.
+  assert.deepEqual(await titles(), ['Lead work', 'Lane work', 'Standalone work']);
+
+  await proveWorkUnit(unit.id, unit.seq, { argv, cwd, recorder: 'test' }, { root: lead.root });
+  const proof = async () => {
+    const { work } = await observer.detail(lead.row, 'me');
+    return [work?.summary.freshness, work?.proof?.targetMatch, work?.git?.headSha];
+  };
+  while ((await proof())[0] !== 'verified') await settled();
+  assert.deepEqual(await proof(), ['verified', 'match', head(cwd)]);
+  await settled();
+  changed = nextChange();
+  git(cwd, 'commit', '-q', '--allow-empty', '-m', 'second');
+  await changed;
+  assert.deepEqual(await proof(), ['stale', 'mismatch', head(cwd)]);
+  assert.equal((await observer.detail(lane.row, 'me')).work?.summary.title, 'Lane work');
+});
+
+test('the current unit comes with its history, and each past unit opens with its proof', async (t) => {
+  const { cwd, observer, row: neighbour } = worktree(t);
+  const { row, root } = launched(cwd);
+  let at = Date.now() - 60_000;
+  const options = { root, now: () => (at += 1_000) };
+  const make = (title: string) =>
+    createWorkUnit(
+      {
+        producer: 'org.example.agent',
+        title,
+        state: 'running',
+        steps: [{ id: 's1', title: `${title} step`, status: 'in_progress' }],
+      },
+      options,
+    );
+  const first = make('First');
+  const { snapshot } = await proveWorkUnit(
+    first.id,
+    first.seq,
+    { argv, cwd, recorder: 'test' },
+    options,
+  );
+  putWorkUnit(first.id, snapshot.seq, { state: 'done' }, options);
+  const second = make('Second');
+  putWorkUnit(second.id, second.seq, { state: 'failed' }, options);
+  const third = make('Third');
+
+  const [listed] = await observer.list([row], 'me');
+  assert.deepEqual(
+    [listed?.observableWork?.id, listed?.observableWork?.unitCount],
+    [third.id, 1],
+    'only the unit that ended as done counts',
+  );
+  const read = await observer.detail(row, 'me');
+  assert.equal(read.work?.summary.id, third.id);
+  assert.deepEqual(
+    read.history?.map(({ title, state }) => `${title}:${state}`),
+    ['Third:running', 'Second:failed', 'First:done'],
+  );
+
+  const past = await observer.detail(row, 'me', { unitId: first.id });
+  assert.deepEqual(
+    [past.work?.summary.title, past.work?.steps[0]?.title, past.work?.summary.freshness],
+    ['First', 'First step', 'verified'],
+  );
+  assert.equal(past.history?.length, 3);
+  const log = past.work?.proof?.run?.log.sha256;
+  const opened = await observer.detail(row, 'me', { unitId: first.id, artifact: log });
+  assert.ok(opened.artifact?.kind === 'text');
+  assert.equal(opened.artifact.text, 'ok\n');
+  // The current unit's read does not hand out another unit's evidence.
+  assert.equal((await observer.detail(row, 'me', { artifact: log })).artifact, undefined);
+
+  // Neither another session nor a made-up name reaches a unit.
+  for (const [asking, unitId] of [
+    [neighbour, first.id],
+    [row, 'f'.repeat(32)],
+    [row, `../${row.id}/${first.id}`],
+  ] as const)
+    assert.equal((await observer.detail(asking, 'me', { unitId })).work, null);
+});
+
+test('history stops at twenty units and still has an older open one', async (t) => {
+  const { cwd, observer } = worktree(t);
+  const { row, root } = launched(cwd);
+  let at = 1_000;
+  const make = (state: string) =>
+    createWorkUnit(
+      { producer: 'org.example.agent', title: `${state} ${at}`, state },
+      {
+        root,
+        now: () => (at += 1_000),
+      },
+    );
+  const open = make('running');
+  const finished = Array.from({ length: 24 }, () => make('done'));
+  const { work, history } = await observer.detail(row, 'me');
+  assert.deepEqual([work?.summary.id, work?.summary.unitCount], [open.id, 24]);
+  assert.equal(history?.length, 20);
+  assert.deepEqual([history?.[0]?.id, history?.at(-1)?.id], [finished.at(-1)?.id, open.id]);
+  // One past the list is still there for whoever knows its id.
+  const oldest = await observer.detail(row, 'me', { unitId: finished[0]!.id });
+  assert.equal(oldest.work?.summary.id, finished[0]!.id);
+});
+
+test('a session outside any worktree shows its unit without Git facts', async (t) => {
+  const { base, observer } = worktree(t);
+  const cwd = path.join(base, 'plain');
+  mkdirSync(cwd);
+  const { row, root } = launched(cwd);
+  start(root, { title: 'No checkout' });
+  const { work } = await observer.detail(row, 'me');
+  assert.deepEqual([work?.summary.title, work?.git], ['No checkout', undefined]);
+});

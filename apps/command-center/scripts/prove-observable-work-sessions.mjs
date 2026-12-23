@@ -5,7 +5,9 @@
 // (running, needs decision, verified with a PR, none), its tabs, its step cards and its evidence,
 // and turns stale when HEAD moves, that New Chat's option reaches the created session, that Verified shows only while the proof is about the current commit, that
 // the workbench row, the chat header and the switcher say the same, and that the parent, a plain
-// chat without a unit, shows nothing.
+// chat without a unit, shows nothing. A second chat in the same checkout keeps its own units: they
+// never appear on the first one, a finished unit shrinks to a chip once a newer turn ran, and the
+// drawer's buttons open the past ones.
 // Run: yarn --cwd apps/command-center/ui build
 //      FARMSLOT_CDP_PORT=<port> node --import tsx apps/command-center/scripts/prove-observable-work-sessions.mjs
 // WORKBENCH_PROOF_OUTPUT keeps screenshots and results.
@@ -17,6 +19,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
+import { chat, proveHistory, sessionRoot } from './lib/observable-work-history-proof.mjs';
 import {
   env,
   fixture,
@@ -50,6 +53,7 @@ const STATE = `const strips=ids('observable-work').map(e=>{const r=e.shadowRoot;
   const panel=id('work-inspector'),rows=n=>ids(n).map(text);
   const inspector=panel?{title:text(panel.shadowRoot.querySelector('h2')),width:Math.round(panel.getBoundingClientRect().width),
     right:Math.round(innerWidth-panel.getBoundingClientRect().right),
+    units:rows('work-history-unit'),
     state:text(id('work-inspector-state')),proof:text(id('work-inspector-proof')),ask:text(id('work-inspector-ask')),
     tab:all.find(e=>e.getAttribute?.('role')==='tab'&&e.ariaSelected==='true')?.id.slice(4),
     problem:text(id('work-detail-problem')),
@@ -66,7 +70,7 @@ const STATE = `const strips=ids('observable-work').map(e=>{const r=e.shadowRoot;
   const layout={strip:view(id('work-inspector-toggle')),composer:view(id('native-message')),
     timeline:view(all.find(e=>e.classList.contains('timeline')&&e.hasAttribute('data-parent-timeline')))};
   const tabs=view(id('work-tab-health')),room=all.some(e=>e.hasAttribute?.('work-inspector-open'));
-  return {strips,inspector,tabs,room,beside,toggleShown:Boolean(id('work-inspector-toggle')),layout,toggle:id('native-observable-work')?.checked??null,cards:ids('session-card-name').map(text),rows:text(id('workbench-row-list')),
+  return {strips,chip:text(id('work-chip')),inspector,tabs,room,beside,toggleShown:Boolean(id('work-inspector-toggle')),layout,toggle:id('native-observable-work')?.checked??null,cards:ids('session-card-name').map(text),rows:text(id('workbench-row-list')),
     options:[...(pick?.shadowRoot?.querySelectorAll('.option')??[])].map(e=>({text:text(e),
       width:e.querySelector('.option-track span')?.style.width??null}))};`;
 
@@ -80,8 +84,6 @@ const git = (cwd, ...args) =>
     ['-c', 'user.name=p', '-c', 'user.email=p@example.org', '-c', 'commit.gpgsign=false', ...args],
     { cwd, stdio: 'pipe' },
   );
-
-const chat = (session) => `#native?sessionId=${session.id}&executionNodeId=local`;
 
 /** The strip stays a thin line, with the conversation and the message box on screen below it. */
 async function proveLayout(drive, label) {
@@ -293,29 +295,37 @@ async function prove({ call, create, page, drive }) {
   git(repo, 'init', '-q');
   git(repo, 'remote', 'add', 'origin', 'https://github.com/acme/app.git');
   git(repo, 'commit', '-q', '--allow-empty', '-m', 'first');
-  const farmslot = async (...args) => {
-    const { stdout } = await promisify(execFile)(
-      process.execPath,
-      [
-        '--import',
-        fileURLToPath(import.meta.resolve('tsx')),
-        path.join(source, 'packages/cli/bin/farmslot.mjs'),
-        '--url',
-        url,
-        '--json',
-        ...args,
-      ],
-      { cwd: repo, env },
-    );
-    return JSON.parse(stdout).data;
-  };
-  const { session: parent } = await create({ name: 'Plain parent' });
-  const { session: lane } = await farmslot(
+  // A chat's agent gets this root in its environment; these calls stand in for that agent.
+  const farmslotIn =
+    (session) =>
+    async (...args) => {
+      const { stdout } = await promisify(execFile)(
+        process.execPath,
+        [
+          '--import',
+          fileURLToPath(import.meta.resolve('tsx')),
+          path.join(source, 'packages/cli/bin/farmslot.mjs'),
+          '--url',
+          url,
+          '--json',
+          ...args,
+        ],
+        {
+          cwd: repo,
+          env: session ? { ...env, OBSERVABLE_WORK_ROOT: sessionRoot(session) } : env,
+        },
+      );
+      return JSON.parse(stdout).data;
+    };
+  // Refused until the native host is up, which takes a while on a loaded machine.
+  const { session: parent } = await until(() => create({ name: 'Plain parent' }), 'chat', 90_000);
+  const { session: lane } = await farmslotIn()(
     ...['chat', 'new', '--runner', 'codex', '--cwd', repo, '--name', 'Child lane'],
     ...['--parent', parent.id, '--node', 'local'],
   );
   assert.equal(lane.observableWorkGuidance, true, 'a child lane gets the rule by default');
   log('chat new --parent', 'rule on without a flag');
+  const farmslot = farmslotIn(lane);
 
   await resize(page, 1280, 860, false);
   await open({ page }, '#sessions');
@@ -406,6 +416,7 @@ async function prove({ call, create, page, drive }) {
   assert.deepEqual([bare.toggleShown, bare.inspector], [false, null], 'and no Work Inspector');
 
   live.push(...(await proveInspector({ call, page, drive, farmslot, lane, repo })));
+  await proveHistory({ call, page, drive, farmslotIn, lane, repo });
   const elsewhere = path.join(temporary, 'new-chats');
   mkdirSync(elsewhere);
   await proveToggle({ call, page, drive, cwd: elsewhere });

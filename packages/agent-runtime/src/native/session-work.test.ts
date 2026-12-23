@@ -24,7 +24,8 @@ import {
   treeDigest,
   worktree,
 } from './session-work.test-support.js';
-import { displayText, worktreeIdentity, WorktreeUnits } from './session-work-unit.js';
+import { displayText, WorktreeUnits } from './session-work-unit.js';
+import { worktreeIdentity } from './session-work-worktree.js';
 
 test('a worktree without a unit adds nothing and creates nothing', async (t) => {
   const { base, read, observer, row } = worktree(t);
@@ -53,6 +54,7 @@ test('live rows get a bounded summary, and reading leaves the work root untouche
     verifiedPass: false,
     updatedAt: unit.at,
     seq: unit.seq,
+    unitCount: 0,
   });
   assert.equal(treeDigest(root), before);
   const others: Row[] = [
@@ -331,7 +333,7 @@ test('sixteen open units are all watched, and so is a late first snapshot next t
 });
 
 test("a linked worktree's own origin is part of the target", async (t) => {
-  const { base, cwd, observer, nextChange } = worktree(t);
+  const { base, cwd, observer, row, nextChange } = worktree(t);
   git(cwd, 'remote', 'add', 'origin', 'https://github.com/acme/app.git');
   git(cwd, 'config', 'extensions.worktreeConfig', 'true');
   const linked = path.join(base, 'linked');
@@ -341,7 +343,7 @@ test("a linked worktree's own origin is part of the target", async (t) => {
   const argv = [process.execPath, '-e', '0'];
   await proveWorkUnit(unit.id, unit.seq, { argv, cwd: linked, recorder: 'test' }, { root });
   const verified = async () =>
-    (await observer.list([{ cwd: linked, state: 'idle' }], 'me'))[0]?.observableWork?.verifiedPass;
+    (await observer.list([{ ...row, cwd: linked }], 'me'))[0]?.observableWork?.verifiedPass;
   assert.equal(await verified(), true);
   await settled();
   const changed = nextChange();

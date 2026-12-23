@@ -6,7 +6,7 @@ import test from 'node:test';
 import type { NativeSessionInfo } from '@farmslot/protocol';
 import { Methods } from '@farmslot/protocol/rpc';
 
-import { workStoreId, worktreeStoreId } from '../observable-work/index.js';
+import { sessionWorkRoot, workStoreId } from '../observable-work/index.js';
 
 import type { NativeSessionClient } from './client.js';
 import { setup } from './durability.test-support.js';
@@ -39,9 +39,9 @@ test('IPC carries the choice for standalone launches and refuses it for workers'
 });
 
 test('a session gets the rule only when asked, and a resume keeps it', async () => {
-  // The host inherits this; an explicit root would make every launch report elsewhere.
+  // A host started from inside a chat inherits that chat's root; no launch may report there.
   const { OBSERVABLE_WORK_ROOT: inherited } = process.env;
-  delete process.env.OBSERVABLE_WORK_ROOT;
+  process.env.OBSERVABLE_WORK_ROOT = '/another/chat';
   const fixture = setup();
   const manager = new NativeSessionManager(fixture.root);
   // The host's in-process manager behind the client surface the route uses; no IPC daemon.
@@ -81,18 +81,25 @@ test('a session gets the rule only when asked, and a resume keeps it', async () 
     assert.equal(dropped.ruled, false);
     assert.equal(dropped.session.observableWorkGuidance, undefined);
 
-    assert.equal(dropped.session.observableWorkStore, worktreeStoreId());
-    await manager.close('owner', lane.session.id);
+    const storeAt = (root: string) => workStoreId({ OBSERVABLE_WORK_ROOT: root });
+    const { id, observableWorkStore } = dropped.session;
+    assert.equal(id, lane.session.id);
+    assert.equal(observableWorkStore, storeAt(sessionWorkRoot(id)), 'a resume keeps the root');
+    assert.notEqual(plain.session.observableWorkStore, observableWorkStore);
+    await manager.close('owner', id);
     const elsewhere = await create({ env: { XDG_STATE_HOME: '/own/state' } });
     assert.equal(
       elsewhere.session.observableWorkStore,
-      workStoreId({ XDG_STATE_HOME: '/own/state' }),
+      storeAt(`/own/state/observable-work/v1/sessions/${elsewhere.session.id}`),
     );
+    const chosen = await create({ env: { OBSERVABLE_WORK_ROOT: '/units' } });
+    assert.equal(chosen.session.observableWorkStore, storeAt('/units'));
 
     await assert.rejects(create({ observableWork: 'yes' }), { code: 'INVALID_PARAMS' });
   } finally {
     for (const live of manager.list('owner')) await manager.close('owner', live.id);
     fixture.restore();
-    if (inherited !== undefined) process.env.OBSERVABLE_WORK_ROOT = inherited;
+    if (inherited === undefined) delete process.env.OBSERVABLE_WORK_ROOT;
+    else process.env.OBSERVABLE_WORK_ROOT = inherited;
   }
 });
