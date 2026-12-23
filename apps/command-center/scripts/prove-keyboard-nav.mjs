@@ -116,7 +116,7 @@ async function terminal(ctx) {
   await press('Shift+Escape');
   const left = await reach((s) => s.focus === 'page', 'Shift+Escape leaves the terminal');
   assert.equal(left.hints.terminal, 'Shift+Esc');
-  for (const key of ['i', '/', 'Shift+Escape', 'Control+Shift+l']) {
+  for (const key of ['i', '/', 'Shift+Escape', 'Meta+Shift+l']) {
     await press(key);
     await reach((s) => s.focus === 'terminal', `${key} focuses the terminal`);
     await press('Shift+Escape');
@@ -283,6 +283,7 @@ async function shell({ page, drive, press }, alpha) {
   assert.deepEqual(shown.groups, [
     'Global',
     'Navigation',
+    'Find',
     'Sessions & Input',
     'Terminal',
     'Slot View',
@@ -298,7 +299,7 @@ async function shell({ page, drive, press }, alpha) {
     await page.session.call('Input.dispatchMouseEvent', event);
   await reach((s) => !s.shortcuts && s.focus === 'row', 'the backdrop closes it');
 
-  await press('Meta+k');
+  await press('Meta+Shift+k');
   await reach((s) => s.palette && s.focus === 'input', 'palette');
   await page.session.call('Input.insertText', { text: 'focus session search' });
   await press('Enter');
@@ -310,7 +311,7 @@ async function shell({ page, drive, press }, alpha) {
     ['focus message', (s) => s.focus === 'composer'],
     ['keyboard shortcuts', (s) => s.shortcuts],
   ]) {
-    await press('Meta+k');
+    await press('Meta+Shift+k');
     await reach((s) => s.palette && s.focus === 'input', 'palette again');
     await page.session.call('Input.insertText', { text: query });
     await press('Enter');

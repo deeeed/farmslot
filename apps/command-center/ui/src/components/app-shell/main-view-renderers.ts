@@ -40,6 +40,19 @@ function renderDevRoute(host: AppShellHost): TemplateResult {
 
 const ROUTE_CONTENT_RENDERERS: Partial<Record<ShellRoute, (host: AppShellHost) => TemplateResult>> =
   {
+    home: (host) =>
+      renderLazyView(
+        shellLazyPanels,
+        'home',
+        () =>
+          html`<progress-home
+            .runs=${host.runs}
+            .slots=${host.fleetSlots}
+            .filters=${host.globalFilters}
+            .sessions=${host.pinnedNativeSessionsByKey}
+            .shell=${host}
+          ></progress-home>`,
+      ),
     onboarding: (host) => renderOnboardingScreen(host, true),
     copilot: (host) =>
       renderLazyView(

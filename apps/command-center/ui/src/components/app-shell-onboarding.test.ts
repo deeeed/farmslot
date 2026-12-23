@@ -222,7 +222,7 @@ test('connected account with no workspace access renders styled no-access shell'
   assert.match(rendered, /class="connection-card"/);
 });
 
-test('connected sidebar renders six primary routes, full-height Pinned Workspaces, and a footer Settings button', () => {
+test('connected sidebar renders the primary routes, full-height Pinned Workspaces, and a footer Settings button', () => {
   const host = createShellFixture({
     connection: 'connected',
     shownWorkspaceAccess: 'farm',
@@ -254,6 +254,7 @@ test('connected sidebar renders six primary routes, full-height Pinned Workspace
   const rendered = litText(renderShellSidebar(host as never, 3));
   const sections = [...rendered.matchAll(/data-sidebar-section="?([a-z-]+)/g)].map((m) => m[1]);
   assert.deepEqual(sections, [
+    'home',
     'fleet',
     'decisions',
     'terminal',
@@ -272,6 +273,7 @@ test('connected sidebar renders six primary routes, full-height Pinned Workspace
   assert.equal(new Set(icons).size, icons.length, 'and its own one');
   assert.equal(rendered.match(/class="fa-nav-shortcut"/g)?.length, 7);
   assert.match(rendered, /Fleet · Alt\+1/);
+  assert.doesNotMatch(rendered, /Home · Alt/);
   assert.match(rendered, /data-sidebar-section="?runs[\s\S]*?fa-badge-count">3</);
   // The sidebar badges the shell's Needs You count, the same one every other badge shows.
   assert.match(rendered, /data-testid="sidebar-needs-you-badge"[^>]*>2</);

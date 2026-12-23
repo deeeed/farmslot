@@ -10,17 +10,29 @@ import {
   stepPaletteIndex,
 } from './command-palette-model.js';
 
-test('isCommandPaletteShortcutKey matches Cmd+K on a Mac and Ctrl+K elsewhere, without extra modifiers', () => {
-  assert.equal(isCommandPaletteShortcutKey({ key: 'k', metaKey: true }, true), true);
-  assert.equal(isCommandPaletteShortcutKey({ key: 'K', ctrlKey: true }, false), true);
-  // The other platform's modifier stays the editor's: Ctrl+K kills to end of line in a Mac field.
-  assert.equal(isCommandPaletteShortcutKey({ key: 'k', ctrlKey: true }, true), false);
+test('isCommandPaletteShortcutKey matches Cmd+Shift+K on a Mac and Ctrl+Shift+K elsewhere', () => {
   assert.equal(
-    isCommandPaletteShortcutKey({ key: 'k', metaKey: true, shiftKey: true }, true),
+    isCommandPaletteShortcutKey({ key: 'K', metaKey: true, shiftKey: true }, true),
+    true,
+  );
+  assert.equal(
+    isCommandPaletteShortcutKey({ key: 'K', ctrlKey: true, shiftKey: true }, false),
+    true,
+  );
+  assert.equal(
+    isCommandPaletteShortcutKey({ key: 'K', ctrlKey: true, shiftKey: true }, true),
     false,
   );
-  assert.equal(isCommandPaletteShortcutKey({ key: 'k', metaKey: true, altKey: true }, true), false);
-  assert.equal(isCommandPaletteShortcutKey({ key: 'p', metaKey: true }, true), false);
+  // Cmd+K is the Command Bar's.
+  assert.equal(isCommandPaletteShortcutKey({ key: 'k', metaKey: true }, true), false);
+  assert.equal(
+    isCommandPaletteShortcutKey({ key: 'K', metaKey: true, shiftKey: true, altKey: true }, true),
+    false,
+  );
+  assert.equal(
+    isCommandPaletteShortcutKey({ key: 'P', metaKey: true, shiftKey: true }, true),
+    false,
+  );
   assert.equal(isCommandPaletteShortcutKey({ key: 'k' }, true), false);
 });
 
@@ -163,9 +175,9 @@ test('buildCommandPaletteItems creates categorized quick actions, nav, active ru
   assert.ok(dropsNav?.keywords.includes('clipboard'));
   assert.ok(dropsNav?.keywords.includes('clip'));
 
-  // Navigation items lead with Fleet and keep demoted Co-Pilot and Dispatch routes reachable.
+  // Navigation items lead with Home and keep demoted Co-Pilot and Dispatch routes reachable.
   const navItems = items.filter((i) => i.category === 'Navigation');
-  assert.equal(navItems[0]?.id, 'nav:fleet');
+  assert.equal(navItems[0]?.id, 'nav:home');
   assert.ok(navItems.some((i) => i.id === 'nav:copilot' && i.href === '#copilot'));
   assert.ok(navItems.some((i) => i.id === 'nav:dispatch' && i.href === '#dispatch'));
 

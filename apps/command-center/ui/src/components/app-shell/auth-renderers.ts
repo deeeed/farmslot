@@ -106,7 +106,7 @@ export function renderOnboardingScreen(host: AppShellHost, embedded = false) {
               : nothing}
             <div class="onboarding-actions">
               <a href="#doctor">Open doctor</a>
-              <a href="#fleet">Continue to fleet</a>
+              <a href="#home">Continue to Home</a>
             </div>
           </article>
         </div>

@@ -6,6 +6,8 @@ import {
   CHORD_ROUTES,
   type ChordRoute,
   DEFAULT_SHORTCUT_BINDINGS,
+  FRONT_DOOR_ACTIONS,
+  type FrontDoorSurface,
   isTerminalShortcut,
   matchesShortcut,
   matchShortcut,
@@ -38,6 +40,7 @@ export type GlobalShortcutAction =
   | { kind: 'navigate'; route: ShellRoute | ChordRoute }
   | { kind: 'toggle-sidebar' }
   | { kind: 'new-session' }
+  | { kind: 'front-door'; surface: FrontDoorSurface }
   | { kind: 'show-shortcuts' };
 
 export interface GlobalShortcutStep {
@@ -137,6 +140,8 @@ function chordRoute(key: string): ChordRoute | undefined {
   return Object.entries(CHORD_ROUTES).find(([chordKey]) => chordKey === key)?.[1];
 }
 
+const FRONT_DOOR_IDS = Object.keys(FRONT_DOOR_ACTIONS) as (keyof typeof FRONT_DOOR_ACTIONS)[];
+
 const SHELL_ACTION_IDS = [
   'global.toggleSidebar',
   'global.newSession',
@@ -151,6 +156,8 @@ function shellCommand(
   bindings: ShortcutBindings,
 ): GlobalShortcutAction {
   if (event.defaultPrevented || event.repeat) return NONE;
+  const surface = matchShortcut(event, FRONT_DOOR_IDS, bindings, focus, mac);
+  if (surface) return { kind: 'front-door', surface: FRONT_DOOR_ACTIONS[surface] };
   const id = matchShortcut(event, SHELL_ACTION_IDS, bindings, focus, mac);
   if (id === 'global.toggleSidebar') return { kind: 'toggle-sidebar' };
   if (id === 'global.newSession') return { kind: 'new-session' };

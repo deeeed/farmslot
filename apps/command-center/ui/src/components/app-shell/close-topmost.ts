@@ -22,6 +22,7 @@ const POPOVERS = [
 /** The button that closes a layer which has no Escape of its own, or asks for a decision. */
 const LAYER_CLOSE = '[data-layer-close], .context-popover-close, .ftp-close';
 const DRAWER_CLOSE = [
+  '[data-testid="quick-shell-close"]',
   '[data-testid="work-inspector-close"]',
   '[data-testid="native-live-plan-close"]',
   '[data-testid="native-artifacts-close"]',

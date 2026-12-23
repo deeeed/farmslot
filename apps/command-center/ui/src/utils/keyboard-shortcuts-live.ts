@@ -1,7 +1,7 @@
 // The keyboard shortcuts in force, read on every key press. The operator-prefs connection
 // (`keyboard-shortcuts-store.ts`) feeds it; until then, and where there is none, the defaults hold.
 import { isAppWindow } from './app-window.js';
-import { APPLE_PLATFORM, formatChordHint, parseChord } from './keyboard-chord.js';
+import { APPLE_PLATFORM, formatChordHint } from './keyboard-chord.js';
 import {
   onPlatform,
   resolveShortcutBindings,
@@ -40,9 +40,4 @@ export function shortcutChord(id: string): string | undefined {
 export function shortcutHint(id: string): string {
   const chord = shortcutChord(id);
   return chord ? formatChordHint(chord, APPLE_PLATFORM) : '';
-}
-
-/** Just the key of that chord, such as `K`, for a compact badge. */
-export function shortcutKeyName(id: string): string {
-  return parseChord(shortcutChord(id) ?? '')?.key ?? '';
 }

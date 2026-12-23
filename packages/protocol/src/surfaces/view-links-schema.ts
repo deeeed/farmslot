@@ -14,6 +14,7 @@ import { VIEW_STATE_PARAMETERS } from './view-state.js';
 // Full-view links preserve navigation state without exposing the app's private
 // loopback origin or accepting connection credentials from an external link.
 export const CANONICAL_VIEW_ROUTES: ReadonlySet<string> = new Set([
+  'home',
   'fleet',
   'native',
   'copilot',

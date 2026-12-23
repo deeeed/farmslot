@@ -99,7 +99,23 @@ test('resolveShellHashState parses prefixed routes, aliases, and disabled featur
   assert.equal(disabledDevices.replaceHash, '#fleet');
 });
 
-test('resolveShellHashState bounces onboarding to fleet when already connected', () => {
+test('an empty address becomes #home and keeps its view fields', () => {
+  for (const [currentHash, replaceHash] of [
+    ['', '#home'],
+    ['#?workPanel=steps', '#home?workPanel=steps'],
+  ] as const) {
+    const state = resolveShellHashState({
+      currentHash,
+      access: 'farm',
+      connection: 'connected',
+      featureFlags: ALL_ENABLED_FLAGS,
+      defaultRoute: 'home',
+    });
+    assert.deepEqual([state.route, state.replaceHash], ['home', replaceHash]);
+  }
+});
+
+test('resolveShellHashState bounces onboarding to Home when already connected', () => {
   const connectedOnboarding = resolveShellHashState({
     currentHash: '#onboarding',
     access: 'farm',
@@ -107,8 +123,8 @@ test('resolveShellHashState bounces onboarding to fleet when already connected',
     featureFlags: ALL_ENABLED_FLAGS,
     defaultRoute: 'fleet',
   });
-  assert.equal(connectedOnboarding.route, 'fleet');
-  assert.equal(connectedOnboarding.replaceHash, '#fleet');
+  assert.equal(connectedOnboarding.route, 'home');
+  assert.equal(connectedOnboarding.replaceHash, '#home');
   assert.equal(connectedOnboarding.closeCopilotOverlay, undefined);
 
   const disconnectedOnboarding = resolveShellHashState({
@@ -210,14 +226,14 @@ test('resolveShellHashState closes Co-Pilot overlay on full copilot, dev capture
   assert.equal(noAccess.closeCopilotOverlay, true);
 });
 
-test('resolveDefaultRouteForEmptyHash defaults global admins and desktop to fleet while preserving onboarding for unconfigured non-admin browsers', () => {
+test('resolveDefaultRouteForEmptyHash defaults global admins and desktop to Home while preserving onboarding for unconfigured non-admin browsers', () => {
   assert.equal(
     resolveDefaultRouteForEmptyHash({
       featureFlags: ALL_ENABLED_FLAGS,
       isGlobalAdmin: true,
       isDesktop: false,
     }),
-    'fleet',
+    'home',
   );
   assert.equal(
     resolveDefaultRouteForEmptyHash({
@@ -225,7 +241,7 @@ test('resolveDefaultRouteForEmptyHash defaults global admins and desktop to flee
       isGlobalAdmin: true,
       isDesktop: false,
     }),
-    'fleet',
+    'home',
   );
   assert.equal(
     resolveDefaultRouteForEmptyHash({
@@ -233,7 +249,7 @@ test('resolveDefaultRouteForEmptyHash defaults global admins and desktop to flee
       isGlobalAdmin: false,
       isDesktop: true,
     }),
-    'fleet',
+    'home',
   );
 
   const prevLocation = globalThis.location;
@@ -284,7 +300,7 @@ test('resolveDefaultRouteForEmptyHash defaults global admins and desktop to flee
         isGlobalAdmin: false,
         isDesktop: false,
       }),
-      'fleet',
+      'home',
     );
   } finally {
     Object.defineProperty(globalThis, 'location', { value: prevLocation, configurable: true });

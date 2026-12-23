@@ -38,20 +38,27 @@ env.XDG_STATE_HOME = path.join(temporary, 'state');
 delete env.OBSERVABLE_WORK_ROOT;
 
 const ROUTES = ['fleet', 'decisions', 'terminal', 'plan', 'runs', 'prs', 'drops'];
+/** The numbered links. Home leads the sidebar and has no digit. */
+const numbered = (s) => s.links.slice(1);
 
 async function proveSidebar({ page, drive, keys }) {
   const { reach, shot } = drive;
   await open({ page }, '#fleet?panels=sidebar');
-  const wide = await reach((s) => s.expanded && s.links.length === 7, 'expanded sidebar');
+  const wide = await reach((s) => s.expanded && s.links.length === 8, 'expanded sidebar');
   assert.deepEqual(
     wide.links.map((link) => link.route),
-    ROUTES,
+    ['home', ...ROUTES],
   );
   for (const { route, svg, stroke, glyph, gap } of wide.links) {
     assert.deepEqual([svg, stroke, glyph], ['16x16', '1.5px', ''], route);
+    if (route === 'home') continue;
     assert.ok(gap >= 6 && gap <= 16, `${route} key at the right edge: ${gap}`);
   }
-  const hints = (s) => s.links.map((link) => link.hint).join(' ');
+  const hints = (s) =>
+    numbered(s)
+      .map((link) => link.hint)
+      .join(' ');
+  assert.equal(wide.links[0].hint, '');
   assert.equal(hints(wide), '⌥1 ⌥2 ⌥3 ⌥4 ⌥5 ⌥6 ⌥7');
   await shot('1-expanded-tab');
   await setAppWindow(page, true);
@@ -60,7 +67,10 @@ async function proveSidebar({ page, drive, keys }) {
 
   await keys.press('Meta+b');
   await reach(
-    (s) => !s.expanded && s.links.every((l) => l.centered && !l.hint && l.key.endsWith(':0')),
+    (s) =>
+      !s.expanded &&
+      s.links.every((l) => l.centered && !l.hint) &&
+      numbered(s).every((l) => l.key.endsWith(':0')),
     'Cmd+B collapses to centered icons',
   );
   await shot('3-collapsed');
@@ -73,14 +83,14 @@ async function proveSidebar({ page, drive, keys }) {
     [false, 'Alt', 'Alt'],
   ]) {
     await setAppWindow(page, appWindow);
-    const shown = (s) => s.held === mark && s.links.every((l, i) => l.key === `${i + 1}:1`);
+    const shown = (s) => s.held === mark && numbered(s).every((l, i) => l.key === `${i + 1}:1`);
     await keys.hold(modifier);
     await reach(shown, `holding ${modifier} shows the digits`);
     const waited = await page.evaluate('window.proofHoldMs');
     assert.ok(waited >= 149 && waited < 1_000, `digits after ${waited} ms`);
     await shot(`4-hold-${modifier}`);
     await keys.release(modifier);
-    await reach((s) => !s.held && s.links.every((l) => l.key.endsWith(':0')), 'keyup clears');
+    await reach((s) => !s.held && numbered(s).every((l) => l.key.endsWith(':0')), 'keyup clears');
     for (const [name, fire] of [
       ['blur', "window.dispatchEvent(new Event('blur'))"],
       ['visibilitychange', "document.dispatchEvent(new Event('visibilitychange'))"],
@@ -110,6 +120,8 @@ async function proveSidebar({ page, drive, keys }) {
     await page.session.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 700, y: 500 });
     await reach((s) => !s.tipShown, 'tooltip goes');
     await page.evaluate("document.querySelector('.fa-palette-trigger').focus()");
+    await keys.press('Tab');
+    await reach((s) => s.tipShown?.text === 'Home', 'Home has a tooltip and no key');
     await keys.press('Tab');
     await reach((s) => s.tipShown?.text === `Fleet · ${key}1`, 'tooltip on keyboard focus');
     await page.evaluate('document.activeElement.blur()');
@@ -147,13 +159,13 @@ async function proveOverlays(ctx) {
     assert.deepEqual(list.closeKeys, ['Cmd+W', 'Option+W', 'Cmd+1', 'Option+1']);
     if (chord === 'Alt+w') await drive.shot('6-shortcuts');
     await closes(ctx, chord, 'the shortcuts list', (s) => !s.shortcuts);
-    await keys.press('Meta+k');
+    await keys.press('Meta+Shift+k');
     await reach((s) => s.palette && s.focus === 'cc-command-palette-input', 'palette');
     await closes(ctx, chord, 'the palette, from its box', (s) => !s.palette);
     await drive.click("id('cc-copilot-overlay-trigger')");
     await reach((s) => s.quick, 'quick actions');
     await closes(ctx, chord, 'quick actions', (s) => !s.quick);
-    await keys.press('Meta+j');
+    await keys.press('Meta+Shift+j');
     await reach((s) => s.copilot, 'Co-Pilot drawer');
     await page.evaluate('document.activeElement.blur()');
     await keys.press('?');
@@ -322,10 +334,10 @@ async function breakChecks({ page, drive, keys }, [alpha]) {
     [
       'close key',
       '#fleet',
-      (s) => s.links.length === 7,
+      (s) => s.links.length === 8,
       swallow("e.code==='KeyW'"),
       async () => {
-        await keys.press('Meta+k');
+        await keys.press('Meta+Shift+k');
         await drive.reach((s) => s.palette, 'palette');
         await keys.press('Meta+w');
       },
@@ -334,7 +346,7 @@ async function breakChecks({ page, drive, keys }, [alpha]) {
     [
       'jump key',
       '#fleet',
-      (s) => s.links.length === 7,
+      (s) => s.links.length === 8,
       swallow("e.code==='Digit6'"),
       () => keys.press('Alt+6'),
       (s) => s.hash.startsWith('#prs'),
@@ -342,7 +354,7 @@ async function breakChecks({ page, drive, keys }, [alpha]) {
     [
       'hold',
       '#fleet',
-      (s) => s.links.length === 7 && !s.expanded,
+      (s) => s.links.length === 8 && !s.expanded,
       "document.querySelector('farm-app').setAttribute=()=>{};",
       () => keys.hold('Alt'),
       (s) => s.held === 'Alt',
@@ -350,7 +362,7 @@ async function breakChecks({ page, drive, keys }, [alpha]) {
     [
       'hold clear',
       '#fleet',
-      (s) => s.links.length === 7 && !s.expanded,
+      (s) => s.links.length === 8 && !s.expanded,
       "document.querySelector('farm-app').removeAttribute=()=>{};",
       async () => {
         await keys.hold('Alt');

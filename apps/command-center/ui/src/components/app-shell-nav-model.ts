@@ -29,6 +29,7 @@ export {
 import { activeRunsForGlobalFilters } from './runs/active-runs-filter.js';
 
 export type ShellRoute =
+  | 'home'
   | 'onboarding'
   | 'native'
   | 'copilot'
@@ -74,6 +75,7 @@ export interface ShellNavItem {
  */
 export const SHELL_NAV_ITEMS: readonly ShellNavItem[] = [
   { route: 'onboarding', icon: '*', label: 'Setup', section: 'primary' },
+  { route: 'home', icon: 'H', label: 'Home', section: 'primary' },
   { route: 'fleet', icon: '#', label: 'Fleet', section: 'primary' },
   { route: 'decisions', icon: '?', label: 'Needs You', section: 'primary' },
   { route: 'terminal', icon: '>', label: 'Sessions', section: 'primary' },
@@ -154,6 +156,7 @@ export const SIDEBAR_WIDTH_PREF_KEY = 'farmslot:sidebar-expanded-width';
 
 /** Routes whose view owns its own scroll regions and needs a height-bounded flex content box. */
 const STACKED_CONTENT_ROUTES = new Set([
+  'home',
   'native',
   'copilot',
   'drops',

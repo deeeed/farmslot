@@ -1,0 +1,1 @@
+- Add `prove-front-door.mjs`, a browser proof of Progress Home, Ideas, Fleet Health, Lead Mode, ticket dispatch, the Quick Shell and the close key over each of them.
