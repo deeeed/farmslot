@@ -187,6 +187,7 @@ test('the alert and its rollover show above 50 MB only', async () => {
 test('a double tap starts one successor, which opens after the old session closed and the sheet left', async () => {
   const session = makeSession('double', { name: 'lead', journalBytes: 127 * MIB });
   const view = await mount(session);
+  assert.match(view.text(), /Replace session/, 'the banner names the action');
   await press(OPEN);
   assert.equal(calls.length, 0);
   assert.match(view.text(), /Replace session "lead"\?/);

@@ -115,6 +115,13 @@ export function buildProjectionCoalescedThrough(
 
 /** Raw runner fields up to this size stay: ids, provenance, status and usage counters. */
 const RAW_TOOL_FIELD_BYTES = 256;
+/** Read by viewers whatever their size: they join a tool's events and say whose tool it is. */
+const VIEWER_TOOL_FIELDS: ReadonlySet<string> = new Set([
+  'usage',
+  'toolCallId',
+  'subagentId',
+  'childSessionId',
+]);
 
 /**
  * A tool event as a viewer first receives it. `data` is the runner's own message, whose large
@@ -125,7 +132,8 @@ function withoutRawToolData(event: NativeSessionEvent): NativeSessionEvent {
   const entries = Object.entries(event.data);
   const kept = entries.filter(
     ([key, value]) =>
-      key === 'usage' || Buffer.byteLength(JSON.stringify(value) ?? '') <= RAW_TOOL_FIELD_BYTES,
+      VIEWER_TOOL_FIELDS.has(key) ||
+      Buffer.byteLength(JSON.stringify(value) ?? '') <= RAW_TOOL_FIELD_BYTES,
   );
   return kept.length === entries.length ? event : { ...event, data: Object.fromEntries(kept) };
 }

@@ -205,6 +205,7 @@ test('health offers Replace session only for a large log that may be rolled over
   const roll = () => void rolled++;
   const tab = renderHealthTab({ ...data, session: large }, roll);
   assert.match(flat(tab), /Keep rows\?.*Yes, keep/);
+  assert.match(flat(tab), /data-testid="work-roll-over"[^>]*> Replace session </);
   litButtonClick(tab, 'work-roll-over')?.();
   assert.equal(rolled, 1);
   for (const none of [

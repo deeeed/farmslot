@@ -248,7 +248,7 @@ test('leaving the page pauses the rollover before anything is sent or closed', a
   assert.deepEqual([view.opened, view.seen.refreshes], [[], 0]);
   // Back on the page, the same rollover is there to continue.
   Object.assign(view.host, { isConnected: true });
-  assert.match(view.text(), /The rollover paused/);
+  assert.match(view.text(), /The replacement paused/);
   view.click('native-session-rollover-confirm');
   for (let step = 0; step < 3; step += 1) await view.answer();
   assert.equal(view.opened.length, 1);
@@ -288,7 +288,7 @@ test('a reader elsewhere pauses the rollover once the session list is no longer 
   });
   await view.answer();
   assert.equal(view.calls.length, 1);
-  assert.match(view.text(), /The rollover paused/);
+  assert.match(view.text(), /The replacement paused/);
 });
 
 test('a session resumed after a failed close starts a new rollover, not the old retry', async () => {

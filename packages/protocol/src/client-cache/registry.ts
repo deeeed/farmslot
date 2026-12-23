@@ -40,7 +40,8 @@ import {
 } from './d07-domains.js';
 import { canonicalResourceJson, type ResourceKey } from './keys.js';
 import { nativeTurnDiffParams, nativeWorkReadParams } from './native-detail-params.js';
-import { nativeHistoryReadPolicy, nativeObservationDependencies } from './native-history-query.js';
+import { nativeHistoryReadPolicy } from './native-history-params.js';
+import { nativeObservationDependencies } from './native-history-query.js';
 import {
   nativeWorkspaceReadParams,
   validateWorkspacePath,

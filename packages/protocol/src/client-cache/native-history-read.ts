@@ -21,8 +21,19 @@ const PAGE_EVENTS = 200;
 /** Older pages are read whole, so they use the largest page a host serves. */
 const OLDER_PAGE_EVENTS = 500;
 const MAX_PAGES = 1000;
-/** Events held before retention folds them; one page of history is never folded twice. */
+/** Events read since the last fold before retention folds a forward read again. */
 const FOLD_EVENTS = 1000;
+/** Unfolded events a read from the end may hold. Past that, a read from the start holds less. */
+const MAX_TAIL_EVENTS = 16_000;
+/** What a turn's earlier events still add to: text it continues, its usage, the message it answers. */
+const TURN_CONTENT: ReadonlySet<NativeSessionEvent['type']> = new Set([
+  'command.accepted',
+  'text.delta',
+  'thinking.delta',
+  'turn.usage',
+  'turn.completed',
+  'session.closed',
+]);
 const TURN_BOUNDARIES: ReadonlySet<NativeSessionEvent['type']> = new Set([
   'turn.started',
   'turn.completed',
@@ -130,6 +141,11 @@ class HistoryPages {
     this.afters = read?.pageAfters ?? [];
   }
 
+  /** The worker window as the newest reply describes it. */
+  get scope(): NativeSessionReadResult['scope'] {
+    return this.known?.scope;
+  }
+
   /** A page after `after`, or after wherever the host starts the window it was asked for. */
   async read(window: Pick<NativeSessionReadParams, 'after' | 'limit' | 'lastTurns'>) {
     if (this.pages >= MAX_PAGES)
@@ -174,23 +190,138 @@ async function readLatest(pages: HistoryPages, worker: boolean): Promise<History
   });
 }
 
-/** The first turn or session boundary among `events`, or Infinity. */
-const firstBoundary = (events: NativeSessionEvent[]): number =>
-  events.find((event) => TURN_BOUNDARIES.has(event.type))?.sequence ?? Infinity;
+const toolKey = (event: NativeSessionEvent): string =>
+  [event.generation, event.commandId, event.nativeId].join('\0');
 
 /**
- * Whether older events could still change what is retained of `events`: too few messages, or the
- * oldest one kept belongs to a turn whose start (its working time and usage) is not here yet.
+ * Retention between the pages of a forward read. The start of a tool still running is kept even
+ * when its card aged out: without it, its completion would come back as a new card.
  */
-function needsOlder(events: NativeSessionEvent[], boundary: number): boolean {
+function foldEvents(events: NativeSessionEvent[]): NativeSessionEvent[] {
+  const running = new Map<string, NativeSessionEvent>();
+  for (const event of events) {
+    if (!event.nativeId) continue;
+    if (event.type === 'tool.started') running.set(toolKey(event), event);
+    else if (event.type === 'tool.completed') running.delete(toolKey(event));
+  }
+  const kept = retainNativeMessages(events);
+  const shown = new Set(kept.map((event) => event.sequence));
+  return [...[...running.values()].filter((event) => !shown.has(event.sequence)), ...kept];
+}
+
+/** Whether something retained from `oldest` on began before the first event held. */
+function beganEarlier(events: NativeSessionEvent[], oldest: number): boolean {
+  const begun = new Set<string | undefined>();
+  const tools = new Set<string>();
+  for (const event of events) {
+    const { type, commandId, generation, sequence } = event;
+    if (type === 'command.submitted') begun.add(commandId);
+    else if (type === 'session.started') begun.add(generation);
+    else if (type === 'turn.started') begun.add(event.turnId);
+    if (type === 'tool.started' && event.nativeId) tools.add(toolKey(event));
+    if (sequence < oldest) continue;
+    const command = commandId !== undefined && begun.has(commandId);
+    if (command || begun.has(generation)) continue;
+    // A background tool can finish turns after it started; its card belongs where it started.
+    if (type === 'tool.completed') {
+      if (event.nativeId && !tools.has(toolKey(event))) return true;
+    } else if (type === 'plan.updated') {
+      if (commandId !== undefined || !begun.has(event.turnId)) return true;
+    } else if (commandId !== undefined && TURN_CONTENT.has(type)) return true;
+  }
+  return false;
+}
+
+/**
+ * Whether older events could still change what is retained of `events`: too few messages, or
+ * something retained belongs to a turn, a command or a tool whose start is not here yet.
+ */
+function needsOlder(events: NativeSessionEvent[]): boolean {
+  const boundary = events.find((event) => TURN_BOUNDARIES.has(event.type))?.sequence ?? Infinity;
   const timeline = nativeTimeline(events, { includeThinking: true });
   let messages = 0;
   for (let index = timeline.length - 1; index >= 0; index--) {
     const { kind, event } = timeline[index]!;
     if (kind !== 'user' && kind !== 'assistant') continue;
-    if (++messages === NATIVE_HISTORY_MESSAGES) return event.sequence <= boundary;
+    if (++messages === NATIVE_HISTORY_MESSAGES)
+      return event.sequence <= boundary || beganEarlier(events, event.sequence);
   }
   return true;
+}
+
+interface HistoryRead {
+  page: NativeSessionReadResult;
+  events: NativeSessionEvent[];
+}
+
+/** Every page after `after`, folded on the way so a long history is never held whole. */
+async function readForward(
+  pages: HistoryPages,
+  held: NativeSessionEvent[],
+  after: number | undefined,
+): Promise<HistoryRead> {
+  let events = held;
+  let unfolded = 0;
+  for (let cursor = after; ; ) {
+    const next = await pages.read({ after: cursor, limit: PAGE_EVENTS });
+    events = [...events, ...next.events];
+    unfolded += next.events.length;
+    if (!next.page.hasMore) return { page: next.page, events };
+    if (unfolded > FOLD_EVENTS) {
+      events = foldEvents(events);
+      unfolded = 0;
+    }
+    cursor = next.page.cursor;
+  }
+}
+
+/** The events after `from` up to `to`. The host also cuts pages by size, so it can take several. */
+async function readRange(
+  pages: HistoryPages,
+  from: number,
+  to: number,
+): Promise<NativeSessionEvent[]> {
+  const events: NativeSessionEvent[] = [];
+  for (let after = from; after < to; ) {
+    const next = await pages.read({ after, limit: Math.min(OLDER_PAGE_EVENTS, to - after) });
+    if (next.page.cursor === after) throw new Error('Native history has a gap.');
+    events.push(...next.events);
+    after = next.page.cursor;
+  }
+  return events;
+}
+
+/**
+ * The latest turn, then older pages only until what is retained is complete. Each step back
+ * doubles what is held, so judging it costs no more than a few passes over the events read.
+ * Undefined when that would hold too much: the history is then better read from its start.
+ */
+async function readTail(pages: HistoryPages, worker: boolean): Promise<HistoryRead | undefined> {
+  const latest = await readLatest(pages, worker);
+  let { page, after: start, events } = latest;
+  const floor = page.scope?.startAfter ?? 0;
+  for (;;) {
+    while (page.hasMore) {
+      if (start <= floor) return readForward(pages, events, page.cursor);
+      if (events.length > MAX_TAIL_EVENTS) return undefined;
+      const next = await pages.read({ after: page.cursor, limit: PAGE_EVENTS });
+      page = next.page;
+      events.push(...next.events);
+    }
+    while (start > floor && needsOlder(events)) {
+      if (events.length > MAX_TAIL_EVENTS) return undefined;
+      const from = Math.max(floor, start - Math.max(OLDER_PAGE_EVENTS, events.length));
+      events = [...(await readRange(pages, from, start)), ...events];
+      start = from;
+    }
+    // The worker's window can grow or be released while older pages are read.
+    const { scope } = pages;
+    if (scope?.endAt === page.scope?.endAt && scope?.released === page.scope?.released)
+      return { page, events };
+    const next = await pages.read({ after: page.cursor, limit: PAGE_EVENTS });
+    page = next.page;
+    events.push(...next.events);
+  }
 }
 
 /** Called inside the existing cache's single in-flight read and authority/store fences.
@@ -211,36 +342,13 @@ export async function readNativeHistory(
     previousRead !== undefined && previousRead.projection !== NATIVE_HISTORY_PROJECTION;
   const held = replay ? undefined : previous;
   const pages = new HistoryPages(target, previous, request, signal);
-  let latest = held
-    ? await pages.read({ after: held.cursor, limit: PAGE_EVENTS })
-    : await readLatest(pages, Boolean(target.worker));
-  let start = latest.after;
-  let events = [...(held?.events ?? []), ...latest.events];
-  let boundary = firstBoundary(latest.events);
-  while (latest.page.hasMore) {
-    latest = await pages.read({ after: latest.page.cursor, limit: PAGE_EVENTS });
-    boundary = Math.min(boundary, firstBoundary(latest.events));
-    events.push(...latest.events);
-    if (events.length > FOLD_EVENTS) events = retainNativeMessages(events);
-  }
-  const scopeStart = latest.page.scope?.startAfter ?? 0;
-  while (!held && start > scopeStart && needsOlder(events, boundary)) {
-    const from = Math.max(scopeStart, start - OLDER_PAGE_EVENTS);
-    const older: NativeSessionEvent[] = [];
-    // The host also cuts pages by size, so one range can take several.
-    for (let after = from; after < start; ) {
-      const page = await pages.read({ after, limit: start - after });
-      if (page.page.cursor === after) throw new Error('Native history has a gap.');
-      older.push(...page.events);
-      after = page.page.cursor;
-    }
-    boundary = Math.min(boundary, firstBoundary(older));
-    events = [...older, ...events];
-    start = from;
-  }
+  const { page, events } = held
+    ? await readForward(pages, held.events, held.cursor)
+    : ((await readTail(pages, Boolean(target.worker))) ??
+      (await readForward(pages, [], pages.scope?.startAfter ?? 0)));
   return {
     data: {
-      ...latest.page,
+      ...page,
       events: retainNativeMessages(events),
       historyRead: {
         pageReadCount: pages.readCount,

@@ -175,6 +175,7 @@ test('Copy handover brief opens the sheet first; confirming copies once and laun
     () => (started += 1),
   );
   assert.equal(isShown('companion-native-session-health-banner'), true);
+  assert.match(banner.text(), /Copy handover brief/);
 
   for (const entry of [
     'companion-native-session-health-summary',

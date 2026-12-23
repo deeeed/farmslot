@@ -156,7 +156,7 @@ function checkSource(
   if (sourceClosed) return;
   if (!current)
     throw new Error(
-      'The rollover paused, because this session is no longer followed here. It stays open. Retry continues.',
+      'The replacement paused, because this session is no longer followed here. It stays open. Retry continues.',
     );
   if (current.generation === source.generation && current.state === 'closed') {
     rollover.sourceClosed = true;

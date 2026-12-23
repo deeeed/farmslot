@@ -1568,3 +1568,126 @@ test('an older page that stops short is refused, not shown as whole history', as
     /gap/,
   );
 });
+
+/** Reads `events` as a full forward read, and from the end; both must show the same. */
+async function readBothWays(events: NativeSessionEvent[]) {
+  const host = journalHost(events);
+  const { data } = await readNativeHistory(target, undefined, host.request, signal());
+  const count = host.reads.reduce((total, read) => total + read.count, 0);
+  return { tail: data.events, whole: retainNativeMessages(events), count, reads: host.reads };
+}
+
+test('what began before the first page read keeps its place and its usage', async () => {
+  const background = { nativeId: 'background', tool: { name: 'Task' } };
+  const cases: Array<[string, (events: NativeSessionEvent[]) => void]> = [
+    // A background tool finishes many turns after its start, without a card of its own there.
+    [
+      'late tool',
+      (events) => {
+        events[4_002] = { ...events[4_002]!, type: 'tool.started', ...background };
+        events[9_902] = {
+          ...events[9_902]!,
+          ...background,
+          type: 'tool.completed',
+          text: undefined,
+          commandId: events[4_002]!.commandId,
+        };
+      },
+    ],
+    // An earlier turn's text and usage go on while later turns run.
+    [
+      'late text',
+      (events) => {
+        const { commandId } = events[4_002]!;
+        events[4_002] = {
+          ...events[4_002]!,
+          type: 'turn.usage',
+          text: undefined,
+          usage: { inputTokens: 7 },
+        };
+        const end = events.findIndex((e, i) => i > 4_002 && e.type === 'turn.completed');
+        events[end] = { ...events[end]!, type: 'error', text: 'Interrupted' };
+        events[9_902] = { ...events[9_902]!, commandId, text: 'late' };
+      },
+    ],
+  ];
+  for (const [name, change] of cases) {
+    const events = turnsJournal(500, false);
+    change(events);
+    const { tail, whole, count } = await readBothWays(events);
+    assert.deepEqual(nativeTimeline(tail), nativeTimeline(whole), name);
+    assert.ok(count > 5_900, `${name}: ${count} events read`);
+  }
+});
+
+test('a tool that ends right after a fold does not come back as a new card', async () => {
+  const background = { nativeId: 'background', tool: { name: 'Task' } };
+  const events = Array.from({ length: 1_600 }, (_, index) =>
+    event(index + 1, `message ${index}`, `command-${index}`),
+  );
+  events[741] = { ...events[741]!, ...background, type: 'tool.started', text: undefined };
+  for (let end = 1_190; end < 1_410; end += 10) {
+    const journal = [...events];
+    const { commandId } = events[741]!;
+    journal[end] = { ...events[741]!, sequence: end + 1, commandId, type: 'tool.completed' };
+    // From the start, as a host without `lastTurns` answers.
+    const host = journalHost(journal);
+    const { data } = await readNativeHistory(
+      target,
+      undefined,
+      ({ lastTurns: _ignored, ...params }) => host.request({ limit: 200, ...params }),
+      signal(),
+    );
+    assert.deepEqual(data.events, retainNativeMessages(journal), `completed at ${end + 1}`);
+  }
+});
+
+test('a worker released while older pages are read is returned released, with its last events', async () => {
+  const worker = { runId: 'run', contextId: 'c', leaseId: 'lease', generation: session.generation };
+  const events = turnsJournal(200, false);
+  const end = events.length - 20;
+  const open = journalHost(events, { startAfter: 0, endAt: end });
+  const closed = journalHost(events, { startAfter: 0, endAt: events.length });
+  let reads = 0;
+  const { data } = await readNativeHistory(
+    { ...target, worker },
+    undefined,
+    async (params) => {
+      if (++reads <= 2) return open.request(params);
+      const reply = await closed.request(params);
+      return {
+        data: {
+          ...reply.data,
+          scope: { leaseId: 'lease', released: true, startAfter: 0, endAt: events.length },
+        },
+      };
+    },
+    signal(),
+  );
+  assert.equal(data.scope?.released, true);
+  assert.equal(data.cursor, events.length);
+  assert.equal(data.hasMore, false);
+  assert.deepEqual(data.events, retainNativeMessages(events));
+});
+
+test('few messages in many events are found in a few steps back, not one projection per page', async () => {
+  const deltas = Array.from({ length: 30_000 }, (_, index) => event(index + 3, `${index} `));
+  const start = (sequence: number, commandId: string): NativeSessionEvent => ({
+    ...event(sequence, 'Prompt', commandId),
+    type: 'command.submitted',
+  });
+  const events = [
+    start(1, 'command'),
+    { ...event(2, ''), type: 'turn.started' as const },
+    ...deltas,
+    { ...event(30_003, ''), type: 'turn.completed' as const },
+    start(30_004, 'last'),
+    event(30_005, 'Done.', 'last'),
+  ];
+  const { tail, whole, count, reads } = await readBothWays(events);
+  assert.deepEqual(nativeTimeline(tail), nativeTimeline(whole));
+  assert.ok(count < events.length * 2.1, `${count} events read`);
+  // Each step back at least doubles what is held.
+  const steps = reads.filter((read, index) => index && read.after! < reads[index - 1]!.after!);
+  assert.ok(steps.length <= 7, `${steps.length} steps back`);
+});

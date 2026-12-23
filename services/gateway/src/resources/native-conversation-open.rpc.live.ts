@@ -18,6 +18,7 @@ import {
 import { makeInfo } from '@farmslot/agent-runtime/native/manager/session-state.test-support';
 import {
   Methods,
+  type NativeConversationReset,
   type NativeSessionEvent,
   type NativeSessionInfo,
   type NativeSessionReadParams,
@@ -107,7 +108,7 @@ test('a 50 MB conversation opens within budget and its history reads the end fir
   assert.ok(size > 45e6);
 
   const opened: number[] = [];
-  let frame = 0;
+  let first: NativeConversationReset | undefined;
   for (let round = 0; round < 5; round++) {
     const started = performance.now();
     const result = await rpc.call<NativeSessionSubscribeResult>(
@@ -120,7 +121,7 @@ test('a 50 MB conversation opens within budget and its history reads the end fir
     assert.equal(result.snapshot.cursor, LARGE_JOURNAL_EVENTS);
     assert.equal(result.snapshot.truncated, true);
     assert.equal(result.snapshot.openingPrompt?.text, 'Prompt 0');
-    frame = bytes(result);
+    first = result.snapshot;
     await rpc.call(Methods.NATIVE_SESSION_UNSUBSCRIBE, { subscriptionId: result.subscriptionId });
   }
 
@@ -145,21 +146,33 @@ test('a 50 MB conversation opens within budget and its history reads the end fir
   [requests, received] = [0, 0];
   started = performance.now();
   let events: NativeSessionEvent[] = [];
+  const raw = new Map<number, NativeSessionEvent['data']>();
   for (let cursor: number | undefined, more = true; more; ) {
     const page = await count({ ...target, ...(cursor ? { after: cursor } : {}), limit: 200 });
+    for (const event of page.events) raw.set(event.sequence, event.data);
     events = retainNativeMessages([...events, ...page.events]);
     cursor = page.cursor;
     more = page.hasMore;
   }
   const whole = { ms: performance.now() - started, requests, received };
 
+  // What the frame weighed before: the same events with the runner's own messages.
+  assert.ok(first);
+  const frame = bytes(first);
+  const untrimmed = bytes({
+    ...first,
+    events: first.events.map((event) => ({ ...event, data: raw.get(event.sequence) })),
+  });
+
   const line = (run: typeof tail) =>
     `${run.ms.toFixed(0)} ms, ${run.requests} requests, ${run.received} bytes`;
   t.diagnostic(`journal: ${size} bytes, ${LARGE_JOURNAL_EVENTS} events`);
-  t.diagnostic(`subscribe: ${opened.map((ms) => ms.toFixed(0)).join(', ')} ms, ${frame} bytes`);
+  t.diagnostic(`subscribe: ${opened.map((ms) => ms.toFixed(0)).join(', ')} ms`);
+  t.diagnostic(`first frame: ${untrimmed} -> ${frame} bytes, ${untrimmed - frame} saved`);
   t.diagnostic(`history from the end: ${line(tail)}`);
   t.diagnostic(`history from the start: ${line(whole)}`);
   assert.deepEqual(latest.data.events, events);
   assert.ok(Math.max(...opened) < BUDGET_MS, `subscribe took ${opened.join(', ')} ms`);
+  assert.ok(frame * 2 < untrimmed, `${frame} of ${untrimmed} bytes`);
   assert.ok(tail.received * 5 < whole.received);
 });
