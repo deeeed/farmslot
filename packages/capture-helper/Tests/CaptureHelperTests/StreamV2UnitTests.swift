@@ -215,8 +215,7 @@ final class StreamV2UnitTests: XCTestCase {
             windowPixelWidth: 1000,
             windowPixelHeight: 2000,
             contentPixels: PixelRect(x: 100, y: 200, width: 800, height: 1600),
-            maxLongEdge: 800,
-            trusted: true
+            maxLongEdge: 800
         )
         XCTAssertEqual(geometry.captureWidth, 1000)
         XCTAssertEqual(geometry.outputWidth, 400)
@@ -224,6 +223,32 @@ final class StreamV2UnitTests: XCTestCase {
         // Core Image uses a bottom-left origin: top margin 200 px of 2000 -> y = 2000 - (200 + 1600).
         XCTAssertEqual(geometry.crop?.sourceRectForCoreImage(bufferWidth: 1000, bufferHeight: 2000), CGRect(x: 100, y: 200, width: 800, height: 1600))
         XCTAssertEqual(geometry.crop?.sourceRectForCoreImage(bufferWidth: 500, bufferHeight: 1000), CGRect(x: 50, y: 100, width: 400, height: 800))
+    }
+
+    func testGeometryCarriesTheUntrustedReasonAndAChangedReasonIsAChange() {
+        func geometry(_ reason: String?) -> SlotGeometry {
+            SlotGeometry.make(windowPixelWidth: 100, windowPixelHeight: 200, contentPixels: nil, maxLongEdge: 200, untrustedReason: reason)
+        }
+        let denied = geometry("accessibility_not_trusted")
+        XCTAssertFalse(denied.trusted)
+        XCTAssertEqual(denied.trustFields["geometryTrusted"] as? Bool, false)
+        XCTAssertEqual(denied.trustFields["untrustedReason"] as? String, "accessibility_not_trusted")
+        // The geometry monitor reports differences only, so another reason must be one.
+        XCTAssertNotEqual(denied, geometry("ax_frame_mismatch"))
+        XCTAssertTrue(geometry(nil).trusted)
+        XCTAssertNil(geometry(nil).trustFields["untrustedReason"])
+    }
+
+    func testMissingAccessibilityIsAnOptionalDoctorFailureWithAFix() throws {
+        let denied = accessibilityCheck(trusted: false)
+        XCTAssertFalse(denied.ok)
+        XCTAssertFalse(denied.required)
+        XCTAssertEqual(denied.code, "accessibility_not_trusted")
+        let remediation = try XCTUnwrap(denied.details["remediation"] as? [String])
+        XCTAssertTrue(remediation[0].contains("Privacy & Security > Accessibility"), remediation[0])
+        XCTAssertEqual(doctorSummary([denied])["optionalFailureCodes"] as? [String], ["accessibility_not_trusted"])
+        XCTAssertEqual(doctorSummary([denied])["requiredFailureCount"] as? Int, 0)
+        XCTAssertTrue(accessibilityCheck(trusted: true).ok)
     }
 
     func testAspectRatioTrustCheckFailsClosed() {
@@ -376,8 +401,7 @@ final class StreamV2UnitTests: XCTestCase {
             windowPixelWidth: width,
             windowPixelHeight: height,
             contentPixels: PixelRect(x: 100, y: 300, width: 1090, height: 2400),
-            maxLongEdge: 1080,
-            trusted: true
+            maxLongEdge: 1080
         )
         let plan = try XCTUnwrap(geometry.crop)
         let cropper = FrameCropper()

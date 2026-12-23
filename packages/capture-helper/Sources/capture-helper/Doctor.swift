@@ -1,3 +1,4 @@
+import ApplicationServices
 import Foundation
 
 enum DoctorCode {
@@ -14,6 +15,9 @@ enum DoctorCode {
     static let screenRecordingDenied = "screen_recording_denied"
     static let windowServerUnavailable = "window_server_unavailable"
     static let windowEnumerationFailed = "window_enumeration_failed"
+    static let accessibilityTrusted = "accessibility_trusted"
+    /// Also the `untrustedReason` of a stream that could not crop for this reason.
+    static let accessibilityNotTrusted = "accessibility_not_trusted"
 }
 
 struct DoctorCheck {
@@ -92,6 +96,12 @@ func runDoctor(_ config: Config, session: SessionIO, brokerError: Error? = nil) 
                 session.writeString("  - \(line)\n")
             }
         }
+        if checks.contains(where: { $0.code == DoctorCode.accessibilityNotTrusted }) {
+            session.writeString("\nTo fix Accessibility (accessibility_not_trusted):\n")
+            for line in accessibilityRemediation() {
+                session.writeString("  - \(line)\n")
+            }
+        }
         if let permissionsResult {
             let status = permissionsResult.settingsOpened == true ? "opened" : "could not be opened"
             session.writeString("\nScreen Recording settings \(status). If another app is failing, enable that app in System Settings, not this terminal, then restart it.\n")
@@ -159,6 +169,8 @@ func doctorChecks(
         details: [:]
     ))
 
+    checks.append(accessibilityCheck(trusted: AXIsProcessTrusted()))
+
     if let brokerError {
         let classification = classifyWindowEnumerationError(brokerError)
         checks.append(DoctorCheck(
@@ -175,6 +187,23 @@ func doctorChecks(
         checks.append(await windowEnumerationCheck(session: session, launcherEnv: resolvedLauncherEnv))
     }
     return checks
+}
+
+/// Not required: only a Simulator content crop reads the Accessibility tree. Recording, snapshots
+/// and whole-window streams work without it.
+func accessibilityCheck(trusted: Bool) -> DoctorCheck {
+    DoctorCheck(
+        id: "accessibility",
+        name: "accessibility",
+        ok: trusted,
+        code: trusted ? DoctorCode.accessibilityTrusted : DoctorCode.accessibilityNotTrusted,
+        required: false,
+        message: trusted
+            ? "Accessibility is granted; Simulator windows can be cropped to the device screen"
+            : "Accessibility is not granted: Simulator windows stream uncropped with geometryTrusted:false, so input cannot be mapped to them",
+        value: trusted,
+        details: trusted ? [:] : ["remediation": accessibilityRemediation()]
+    )
 }
 
 func windowEnumerationCheck(session: SessionIO, launcherEnv: [String: String]? = nil) async -> DoctorCheck {

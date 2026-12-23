@@ -123,6 +123,7 @@ function createSession(
     height: event.height,
     geomGen: event.geomGen ?? 0,
     geometryTrusted: event.geometryTrusted ?? pending.selector.pid != null,
+    untrustedReason: event.untrustedReason,
     effectiveTier: pending.tier,
     appliedTier: pending.tier,
     sinks: new Map(),
@@ -131,6 +132,11 @@ function createSession(
     requestIdr: (kind: IdrRequestKind) => requestSessionIdr(mc, session, kind),
   };
   return session;
+}
+
+/** Input is refused on this picture, so the node's log says why. */
+function logUntrusted({ targetKey, untrustedReason }: MacWindowSession): void {
+  if (untrustedReason) console.warn(`[screen] geometry-untrusted ${targetKey} ${untrustedReason}`);
 }
 
 function onAdded(mc: MachineCapture, event: HelperEvent & { type: 'added' }): void {
@@ -149,6 +155,7 @@ function onAdded(mc: MachineCapture, event: HelperEvent & { type: 'added' }): vo
     pending.key,
     `index=${event.index} gen=${session.generation} ${event.width}x${event.height} tier=${session.effectiveTier} session=${session.sessionId}`,
   );
+  logUntrusted(session);
   const waiters = pending.waiters.splice(0);
   pending.resolve(session);
   for (const waiter of waiters) waiter.resolve(session);
@@ -204,6 +211,10 @@ function onGeometry(
   session.height = event.height;
   if (event.geomGen !== null) session.geomGen = event.geomGen;
   if (event.geometryTrusted !== null) session.geometryTrusted = event.geometryTrusted;
+  if (event.untrustedReason !== session.untrustedReason) {
+    session.untrustedReason = event.untrustedReason;
+    logUntrusted(session);
+  }
   notifySourceGeneration(session.targetKey);
   // Reconfigure commands are serialized per slot, so the ack confirms the requested tier.
   if (event.type === 'reconfigured') session.appliedTier = session.effectiveTier;

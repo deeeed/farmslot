@@ -295,6 +295,19 @@ test('one machine is checked alone, and never replaces the scheduled run of all'
   waiting[2]();
 });
 
+test('a node that cannot crop simulators warns with its reason, before and after a parity run', async (t) => {
+  const { monitor, fleet } = setup(t);
+  const reason = 'accessibility_not_trusted: enable the node binary';
+  const stream = { capability: 'capture.stream', status: 'partial' as const, reason };
+  fleet.machines = [{ ...health('a'), capabilities: [stream] }, health('b')];
+  const fast = await monitor.refresh();
+  assert.deepEqual(severities(fast), { a: 'warning', b: 'healthy' });
+  assert.deepEqual(fast.nodes[0].captureHelper, { status: 'warn', detail: reason });
+  const { nodes } = await monitor.refresh({ tier: 'parity' });
+  assert.deepEqual(nodes[0].captureHelper, { status: 'warn', version: '0.4.2', detail: reason });
+  assert.deepEqual(nodes[1].captureHelper, { status: 'ok', version: '0.4.2' });
+});
+
 test('a probe of an earlier connection says nothing about the restarted node', async (t) => {
   let answer = () => {};
   const { monitor, fleet } = setup(t, {

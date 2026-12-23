@@ -91,3 +91,12 @@ func screenRecordingRemediation() -> [String] {
         "Then restart the launcher and run capture-helper doctor --json."
     ]
 }
+
+func accessibilityRemediation() -> [String] {
+    [
+        "Open System Settings > Privacy & Security > Accessibility.",
+        "Enable the app that launches capture-helper. For a background service, add the program its launchd job runs (the first ProgramArguments entry).",
+        "If it is already listed, remove it and add it again: an updated binary loses its grant.",
+        "Then restart the launcher and run capture-helper doctor --json from it."
+    ]
+}

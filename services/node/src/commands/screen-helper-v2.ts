@@ -131,6 +131,7 @@ export interface HelperGeometry {
   height: number;
   geomGen: number | null;
   geometryTrusted: boolean | null;
+  untrustedReason?: string;
 }
 
 export type HelperEvent =
@@ -153,6 +154,7 @@ function geometryOf(record: Record<string, unknown>): HelperGeometry | null {
   const index = numberField(record, 'index');
   if (index === null) return null;
   const trusted = record.geometryTrusted;
+  const reason = record.untrustedReason;
   return {
     index,
     generation: numberField(record, 'generation'),
@@ -160,6 +162,7 @@ function geometryOf(record: Record<string, unknown>): HelperGeometry | null {
     height: numberField(record, 'height') ?? 0,
     geomGen: numberField(record, 'geomGen'),
     geometryTrusted: typeof trusted === 'boolean' ? trusted : null,
+    ...(typeof reason === 'string' && reason ? { untrustedReason: reason } : {}),
   };
 }
 

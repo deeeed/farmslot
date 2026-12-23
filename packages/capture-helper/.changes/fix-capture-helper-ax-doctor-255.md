@@ -1,0 +1,2 @@
+- `doctor` reports a missing Accessibility grant as `accessibility_not_trusted` with the steps to fix it. It is a warning: only the Simulator content crop needs it.
+- Stream protocol v2 `added`, `reconfigured` and `geometry` events carry `untrustedReason` while `geometryTrusted` is false.

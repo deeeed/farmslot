@@ -4,6 +4,7 @@
  * Pure. The gateway checks all of it again.
  */
 import {
+  ACCESSIBILITY_NOT_TRUSTED,
   DEVICE_PERMISSION_SERVICES,
   type DeviceControlSession,
   type DeviceHostToolAction,
@@ -94,6 +95,13 @@ export function deviceInputBlock(
   if (!painted.geometryTrusted)
     return 'Input is off: the picture cannot be matched to the device screen, so a tap could land in the wrong place.';
   return null;
+}
+
+/** What a person can do about an untrusted picture, given the reason a refusal carried. */
+export function untrustedGeometryText(reason: string | undefined): string {
+  return reason === ACCESSIBILITY_NOT_TRUSTED
+    ? 'Input is off: macOS has not granted Accessibility to the Farmslot node service on this device’s machine. There, open System Settings → Privacy & Security → Accessibility, enable the node binary the service runs, then restart the service.'
+    : 'The picture cannot be matched to the device screen, so a tap could land in the wrong place.';
 }
 
 /** The linked device, or the first one with a picture when the link names none. */

@@ -10,6 +10,7 @@ import { test, type TestContext } from 'node:test';
 import { decodeNodeFrame } from '@farmslot/capabilities/screen-frame';
 import { decodeNodeFrameV2 } from '@farmslot/protocol';
 
+import { untrustedPicture } from './device-control.js';
 import {
   getMacOsCaptureOwnerStatus,
   HEADLESS_BROWSER_CAPTURE_ERROR,
@@ -27,6 +28,7 @@ import {
 import type { AndroidVideoFrame } from './screen-android.js';
 import { waitForRetiringCaptures } from './screen-helper-process.js';
 import { parseHelperFrames } from './screen-helper-v2.js';
+import { currentMachineCapture } from './screen-macos.js';
 import type {
   CaptureChildProcess,
   IdrClock,
@@ -2408,6 +2410,42 @@ test('generation-checked remove: a stale ack or frame never touches a successor 
     [3],
   );
   assert.equal(firstFrames.length, 0);
+});
+
+test('the reason a picture is untrusted follows the helper events into the input refusal', async (t) => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  const { procs } = setupFakeHelper(t, { v2: true, findBootedSimulatorUdid: async () => 'UDID-1' });
+  const started = startV2Stream(procs);
+  const proc = await waitForProc(procs, 0);
+  await waitForCommands(proc, 1);
+  const base = { index: 0, generation: 1, width: 332, height: 720 };
+  const untrustedReason = 'accessibility_not_trusted';
+  proc.emitStderrJson({
+    type: 'added',
+    ...base,
+    geomGen: 0,
+    geometryTrusted: false,
+    untrustedReason,
+  });
+  await started;
+  const source = () => currentMachineCapture()!.sessions.get('ios:UDID-1')!;
+  const refusal = () => untrustedPicture(source());
+  assert.equal(refusal().code, 'GEOMETRY_UNTRUSTED');
+  assert.deepEqual(refusal().details, { untrustedReason });
+  assert.match(refusal().message, /\(accessibility_not_trusted\)/);
+  assert.match(String(warn.mock.calls[0]?.arguments[0]), /ios:UDID-1 accessibility_not_trusted/);
+
+  proc.emitStderrJson({ type: 'geometry', ...base, geomGen: 1, geometryTrusted: true });
+  await flushIo();
+  assert.equal(source().geometryTrusted, true);
+  assert.equal(source().untrustedReason, undefined);
+
+  // An older helper says that the picture is untrusted, but not why.
+  proc.emitStderrJson({ type: 'geometry', ...base, geomGen: 2, geometryTrusted: false });
+  await flushIo();
+  assert.equal(source().geometryTrusted, false);
+  assert.equal(refusal().details, undefined);
+  assert.match(untrustedPicture(null).message, /no live video/);
 });
 
 test('Hop 2: a congested consumer drops deltas until a discontinuous keyframe; siblings are unaffected', async (t) => {

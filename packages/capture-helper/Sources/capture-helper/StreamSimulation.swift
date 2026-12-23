@@ -11,6 +11,11 @@ private let simulatedInterruptEnv = "CAPTURE_HELPER_TEST_INTERRUPT_AFTER_FRAMES"
 let simulatedFrameWidth = 320
 let simulatedFrameHeight = 240
 
+/// Synthetic frames have no Accessibility tree, so a content crop of them is never trusted.
+func simulatedUntrustedReason(_ cropMode: CropMode) -> String? {
+    cropMode == .content ? "simulated_window" : nil
+}
+
 func simulatedInterruptFrameCount(
     environment: [String: String] = ProcessInfo.processInfo.environment
 ) -> Int? {

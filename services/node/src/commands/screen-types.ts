@@ -80,6 +80,8 @@ export interface FrameSource {
   readonly captureGen: number;
   readonly geomGen: number;
   readonly geometryTrusted: boolean;
+  /** Why the helper could not crop to the device screen; an older helper does not say. */
+  readonly untrustedReason?: string;
   /** Tier the arbiter selected (may still be switching). */
   readonly effectiveTier: ScreenStreamTier;
   /** Tier the encoder confirmed it runs at; 0xAE frames carry it in-band (focusTier flag). */
@@ -172,6 +174,7 @@ export interface MacWindowSession extends FrameSource {
   height: number;
   geomGen: number;
   geometryTrusted: boolean;
+  untrustedReason?: string;
   effectiveTier: ScreenStreamTier;
   /** Confirmed by the helper's `added`/`reconfigured` event. */
   appliedTier: ScreenStreamTier;

@@ -18,6 +18,7 @@ import {
 
 import type { GatewayClient } from '../../lib/gateway-client';
 
+import { controlRefusalText, errorCode, errorText } from './device-control-refusal';
 import { DeviceGesture, type DeviceInputPacket, inputPacket } from './device-gesture';
 import type { PaintedFrame } from './device-player-html';
 import type { StreamTarget } from './device-stream-socket';
@@ -38,14 +39,6 @@ const ENDED_BY: Record<NonNullable<DeviceControlChangedPayload['endedBy']>, stri
   'stale-target': 'Control ended: the device moved to another lease.',
   'node-lost': 'Control ended: the device’s host went offline.',
 };
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-function codeOf(error: unknown): unknown {
-  return error instanceof Error && 'code' in error ? error.code : undefined;
-}
 
 async function sendInput(
   client: GatewayClient,
@@ -131,8 +124,8 @@ export function useDeviceControl(client: GatewayClient | null, target: StreamTar
 
   const refused = useCallback(
     (error: unknown) => {
-      if (codeOf(error) === SESSION_OVER) hold(null);
-      setNotice(messageOf(error));
+      if (errorCode(error) === SESSION_OVER) hold(null);
+      setNotice(controlRefusalText(error));
     },
     [hold],
   );
@@ -141,7 +134,7 @@ export function useDeviceControl(client: GatewayClient | null, target: StreamTar
   const leave = useCallback((from: GatewayClient, controlId: string) => {
     sendRelease(from, controlId).catch((error: unknown) =>
       setNotice(
-        `Release not confirmed (${messageOf(error)}). The gateway ends control when this connection closes.`,
+        `Release not confirmed (${errorText(error)}). The gateway ends control when this connection closes.`,
       ),
     );
   }, []);

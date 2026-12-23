@@ -2,6 +2,7 @@ import {
   DEVICE_CONTROL_REFUSAL_CODES,
   DeviceControlRefusal,
   type DeviceControlRefusalCode,
+  deviceControlRefusalDetails,
   type DeviceIdentity,
   type DeviceInputCapability,
   type DeviceInputEvent,
@@ -41,6 +42,7 @@ async function call(node: ConnectedNode, method: string, params: unknown, timeou
     throw new DeviceControlRefusal(
       code,
       error.message.startsWith(prefix) ? error.message.slice(prefix.length) : error.message,
+      deviceControlRefusalDetails(error),
     );
   }
 }

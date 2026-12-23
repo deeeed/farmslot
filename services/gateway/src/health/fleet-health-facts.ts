@@ -72,6 +72,21 @@ function captureHelper(
     : { status: 'ok', version };
 }
 
+/**
+ * What the node service itself found out about its captures when it connected: `partial` streams
+ * mean it cannot crop simulators. The parity probe only compares versions.
+ */
+function withStreamLimit(
+  helper: FleetNodeCaptureHelper,
+  health: MachineHealth | undefined,
+): FleetNodeCaptureHelper {
+  const limit = health?.capabilities?.find(
+    ({ capability, status }) => capability === 'capture.stream' && status === 'partial',
+  )?.reason;
+  if (!limit) return helper;
+  return { ...helper, status: 'warn', detail: [helper.detail, limit].filter(Boolean).join('; ') };
+}
+
 function providerCliCheck(entry: ProviderCliHealth): FleetHealthCheck {
   const verified = entry.ok && (entry.status === undefined || entry.status === 'verified');
   // A probe that timed out on a busy host says nothing about the CLI itself.
@@ -160,7 +175,7 @@ export function nodeFacts({
     draining,
     build: nodeBuild(machine, node),
     ...(load ? { load } : {}),
-    captureHelper: parity?.captureHelper ?? { status: 'unknown' },
+    captureHelper: withStreamLimit(parity?.captureHelper ?? { status: 'unknown' }, reported),
     cli: cliChecks(health),
     parity: (parity?.checks ?? []).filter(({ status }) => status !== 'ok'),
     ...(parity ? { parityCheckedAt: parity.checkedAt } : {}),

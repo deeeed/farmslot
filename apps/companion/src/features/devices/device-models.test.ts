@@ -12,6 +12,7 @@ import {
 } from '@farmslot/protocol';
 import { companionRouteFromViewRoute } from '@farmslot/protocol/surfaces/view-links';
 
+import { controlRefusalText } from './device-control-refusal';
 import {
   deviceBadges,
   deviceRefusal,
@@ -143,6 +144,17 @@ test('auto takes a 60 FPS seat only while driving', () => {
     [streamTier('auto', false), streamTier('auto', true), streamTier('15', true)],
     ['grid', 'focus', 'grid'],
   );
+});
+
+test('a refused touch says how to fix the untrusted picture, and other refusals keep their words', () => {
+  const refusal = (code: string, details?: object) =>
+    controlRefusalText(Object.assign(new Error(`${code}: not cropped`), { code, details }));
+  assert.match(
+    refusal('GEOMETRY_UNTRUSTED', { untrustedReason: 'accessibility_not_trusted' }),
+    /System Settings → Privacy & Security → Accessibility.*\(not cropped\)$/,
+  );
+  assert.match(refusal('GEOMETRY_UNTRUSTED'), /wrong place\. \(not cropped\)$/);
+  assert.equal(refusal('INPUT_INVALID'), 'INPUT_INVALID: not cropped');
 });
 
 test('only an authorization refusal is shown as one', () => {

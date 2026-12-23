@@ -119,7 +119,7 @@ func locateSimulatorContent(
     device: SimulatorDeviceInfo?
 ) -> ContentLocateResult {
     guard let viewer = bundleIdentifier.flatMap(SimulatorViewer.init(rawValue:)) else { return .untrusted("not_simulator_window") }
-    guard AXIsProcessTrusted() else { return .untrusted("accessibility_not_trusted") }
+    guard AXIsProcessTrusted() else { return .untrusted(DoctorCode.accessibilityNotTrusted) }
 
     let app = AXUIElementCreateApplication(pid)
     _ = AXUIElementSetMessagingTimeout(app, axTimeoutSeconds)

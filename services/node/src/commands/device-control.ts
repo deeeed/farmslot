@@ -140,6 +140,18 @@ async function dispatch(backend: DeviceInputBackend, event: DeviceInputEvent, so
   }
 }
 
+/** The refusal names what the helper reported, so a client can say how to fix it. */
+export function untrustedPicture(source: Pick<FrameSource, 'untrustedReason'> | null) {
+  const untrustedReason = source?.untrustedReason;
+  return new DeviceControlRefusal(
+    'GEOMETRY_UNTRUSTED',
+    source
+      ? `the video is not cropped to the device screen${untrustedReason ? ` (${untrustedReason})` : ''}, so a touch could land elsewhere.`
+      : 'the device has no live video on this node.',
+    untrustedReason ? { untrustedReason } : undefined,
+  );
+}
+
 type UncheckedInput = Omit<NodeDeviceInputParams, 'event'> & { event: unknown };
 
 async function applyInput(
@@ -154,12 +166,7 @@ async function applyInput(
   const source = liveSource(session.targetKey);
   if (!source?.geometryTrusted) {
     await session.backend.releaseHeld();
-    throw new DeviceControlRefusal(
-      'GEOMETRY_UNTRUSTED',
-      source
-        ? 'the video is not cropped to the device screen, so a touch could land elsewhere.'
-        : 'the device has no live video on this node.',
-    );
+    throw untrustedPicture(source);
   }
   if (
     source.captureGen !== params.captureGeneration ||
