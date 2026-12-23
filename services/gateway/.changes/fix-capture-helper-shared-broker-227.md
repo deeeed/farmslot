@@ -1,0 +1,1 @@
+- Record blind eval trials through the host's shared capture-helper broker, so parallel trials no longer refuse each other with `capture_busy`. Each trial's recordings and screenshots are limited to its own temp and task directories (needs a capture-helper with `output_roots_v1` on the node).

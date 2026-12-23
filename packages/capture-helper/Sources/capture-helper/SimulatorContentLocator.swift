@@ -21,15 +21,16 @@ enum ContentLocateResult: Equatable {
 private let simulatorBundleIdentifier = "com.apple.iphonesimulator"
 private let axTimeoutSeconds: Float = 0.5
 
-/// Reads the device name and screen aspect for a simulator UDID via `xcrun simctl` (off the hot path).
-func loadSimulatorDeviceInfo(udid: String) -> SimulatorDeviceInfo? {
-    guard let devices = runJSONCommand(["/usr/bin/xcrun", "simctl", "list", "devices", "-j"]),
+/// Reads the device name and screen aspect for a simulator UDID via `xcrun simctl` (off the hot path),
+/// with the Xcode the session's caller selected.
+func loadSimulatorDeviceInfo(udid: String, environment: [String: String]) -> SimulatorDeviceInfo? {
+    guard let devices = runJSONCommand(["/usr/bin/xcrun", "simctl", "list", "devices", "-j"], developerDir: environment["DEVELOPER_DIR"]),
           let byRuntime = devices["devices"] as? [String: [[String: Any]]] else { return nil }
     guard let device = byRuntime.values.joined().first(where: { ($0["udid"] as? String) == udid }),
           let name = device["name"] as? String else { return nil }
     var aspect: Double? = nil
     if let typeId = device["deviceTypeIdentifier"] as? String,
-       let types = runJSONCommand(["/usr/bin/xcrun", "simctl", "list", "devicetypes", "-j"]),
+       let types = runJSONCommand(["/usr/bin/xcrun", "simctl", "list", "devicetypes", "-j"], developerDir: environment["DEVELOPER_DIR"]),
        let list = types["devicetypes"] as? [[String: Any]],
        let bundlePath = list.first(where: { ($0["identifier"] as? String) == typeId })?["bundlePath"] as? String,
        let profile = NSDictionary(contentsOfFile: bundlePath + "/Contents/Resources/profile.plist"),
@@ -41,10 +42,13 @@ func loadSimulatorDeviceInfo(udid: String) -> SimulatorDeviceInfo? {
     return SimulatorDeviceInfo(udid: udid, name: name, screenAspect: aspect)
 }
 
-private func runJSONCommand(_ argv: [String]) -> [String: Any]? {
+private func runJSONCommand(_ argv: [String], developerDir: String?) -> [String: Any]? {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: argv[0])
     process.arguments = Array(argv.dropFirst())
+    if let developerDir {
+        process.environment = ProcessInfo.processInfo.environment.merging(["DEVELOPER_DIR": developerDir]) { $1 }
+    }
     let out = Pipe()
     process.standardOutput = out
     process.standardError = FileHandle.nullDevice

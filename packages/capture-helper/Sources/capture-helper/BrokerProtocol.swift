@@ -13,14 +13,15 @@ enum BrokerConfig {
         explicit: String? = nil,
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> String {
-        if let explicit, !explicit.isEmpty {
-            return explicit
-        }
-        if let testSocket = environment["CAPTURE_HELPER_TEST_SOCKET_PATH"], !testSocket.isEmpty {
-            return testSocket
-        }
-        if let envSocket = environment["CAPTURE_HELPER_SOCKET"], !envSocket.isEmpty {
-            return envSocket
+        let named = [explicit, environment["CAPTURE_HELPER_TEST_SOCKET_PATH"], environment["CAPTURE_HELPER_SOCKET"]]
+        if let path = named.compactMap({ $0 }).first(where: { !$0.isEmpty }) {
+            guard !path.hasPrefix("/") else { return path }
+            // Absolute: the lock names this path to clients in other working directories.
+            // The real directory, because `..` parts would count towards the socket path limit.
+            let directory = (path as NSString).deletingLastPathComponent
+            let parent = OutputRoots.resolved(directory.isEmpty ? "." : directory)
+                ?? FileManager.default.currentDirectoryPath + "/" + directory
+            return (parent as NSString).appendingPathComponent((path as NSString).lastPathComponent)
         }
         if let testAccess = environment["CAPTURE_HELPER_TEST_ACCESS_PATH"], !testAccess.isEmpty {
             // Isolate tests that set CAPTURE_HELPER_TEST_ACCESS_PATH without setting a socket path.
@@ -56,13 +57,25 @@ enum BrokerConfig {
         from environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> [String: String] {
         var result: [String: String] = [:]
-        let allowExact: Set<String> = ["PATH", "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "TMPDIR"]
+        let allowExact: Set<String> = ["PATH", "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "TMPDIR", "DEVELOPER_DIR"]
         for (key, value) in environment {
             if allowExact.contains(key) || key.hasPrefix("CAPTURE_HELPER_") {
                 result[key] = value
             }
         }
         return result
+    }
+
+    /// The environment of an auto-spawned broker. It serves every caller on the host, so it keeps
+    /// nothing of the one that started it: no credentials, TMPDIR, PATH or output roots.
+    static func daemonEnvironment(from environment: [String: String]) -> [String: String] {
+        let host: Set<String> = [
+            "HOME", "USER", "LOGNAME", "__CF_USER_TEXT_ENCODING", "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"
+        ]
+        let perCaller: Set<String> = [OutputRoots.environmentKey, "CAPTURE_HELPER_SOCKET"]
+        return environment.filter { key, _ in
+            host.contains(key) || (key.hasPrefix("CAPTURE_HELPER_") && !perCaller.contains(key))
+        }
     }
 }
 

@@ -444,6 +444,13 @@ test('the worker boundary uses the pool-selected credential home', async (t) => 
     port: 5174,
   });
   assert.equal(spec('boundary').captureHelper, '/node/capture-helper');
+  assert.equal(spec('boundary').taskRoot, `${vars.remoteRepo}/tasks`);
+  // Preparation can run before the task is written; the launch then names it below that root.
+  assert.equal(blindTrialWorkerBoundary(run)?.task, undefined);
+  assert.equal(
+    blindTrialWorkerBoundary({ ...run, taskFile: '/farm/tasks/fix/one/TASK.md' })?.task,
+    'fix/one',
+  );
   assert.ok(
     slotCommands.some(
       (command) =>

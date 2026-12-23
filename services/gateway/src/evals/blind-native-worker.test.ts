@@ -14,6 +14,7 @@ const boundary: BlindTrialWorkerBoundary = {
   baseSha: 'a'.repeat(40),
   browserCdpPort: 45_001,
   providerRoot: { name: 'PROVIDER_ROOT', root: '/pins/provider' },
+  task: 'fix/one',
 };
 const launch = (
   runner: string,
@@ -46,6 +47,12 @@ test('a native blind launch drops unlisted values and clears what the host proce
   assert.ok(blind.environmentNames.includes('CLAUDE_CODE_OAUTH_TOKEN'));
   assert.equal(blind.environment.CDP_PORT, '45001', 'the trial port wins over the slot port');
   assert.equal(blind.environment.PROVIDER_ROOT, '/pins/provider');
+  // The native host applies this environment last, over its own per-trial broker socket.
+  assert.equal(blind.environment.CAPTURE_HELPER_SOCKET, '');
+  assert.deepEqual(JSON.parse(blind.environment.CAPTURE_HELPER_OUTPUT_ROOTS!), [
+    `${boundary.capsule}/boundary/tmp`,
+    `${boundary.capsule}/boundary/tasks/fix/one`,
+  ]);
   for (const name of Object.keys(blind.environment))
     assert.ok(blind.environmentNames.includes(name), name);
 });

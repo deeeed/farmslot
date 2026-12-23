@@ -14,6 +14,7 @@ import { runnerLaunchDir } from '../../../../scripts/lib/runner-runtime.cjs';
 import { shSingleQuote } from '../../../../scripts/lib/shell-quote.mjs';
 import type { SlotVars } from '../core/config.js';
 import { withFarmGitConfig } from '../core/farm-git.js';
+import { workerTaskDirectory } from '../run-engine/worker-task-dir.js';
 import { boundProviderRoot } from '../tasks/pinned-libraries.js';
 
 import { usesEvalTrialCapsule } from './trial-policy.js';
@@ -27,6 +28,8 @@ export interface BlindGitSpec {
   hostDeniedRoots?: string[];
   /** The capture-helper the node service runs; `boundary` links it as `bin/capture-helper`. */
   captureHelper?: string;
+  /** The checkout's task root on the node; `boundary` links it as `tasks`. */
+  taskRoot?: string;
   /** Configured ports the trial browser is never given. */
   slotResourcePorts?: Record<string, number>;
   runId: string;
@@ -124,10 +127,9 @@ export type BlindTrialWorkerBoundary = Pick<BlindGitSpec, 'capsule' | 'baseSha'>
   browserCdpPort?: number;
   /** The provider root the task is bound to, under the project's configured variable name. */
   providerRoot?: { name: string; root: string };
+  /** The worker's task directory below the checkout's task root: `<flow>/<folder>`. */
+  task?: string;
 };
-
-/** The trial capture-helper broker socket, inside `FARMSLOT_BLIND_BROKER_DIR`. */
-export const CAPTURE_HELPER_SOCKET_NAME = 'capture-helper.sock';
 
 /** Exact names only. Reasons and provider exceptions: ./blind-environment.md. */
 const BLIND_ENVIRONMENT = [
@@ -249,8 +251,9 @@ const BLIND_ENVIRONMENT = [
   'RECIPE_RN_IDB_PATH',
   // Set by this wrapper from the trial's link to the node's helper (blind-environment.md).
   'CAPTURE_HELPER_PATH',
-  // Set by this wrapper: the trial's own capture-helper broker, in the trial broker directory.
+  // Set by this wrapper: the host's shared capture-helper broker, and where it may write for a trial.
   'CAPTURE_HELPER_SOCKET',
+  'CAPTURE_HELPER_OUTPUT_ROOTS',
 ];
 
 /** Every name a blind worker may receive: the fixed list plus its runner's model entries. */
@@ -353,6 +356,13 @@ export function blindStaticEnvironment(trial: BlindTrialWorkerBoundary): Record<
     // idb keeps its companion sockets, state and logs in shared /tmp/idb; this wrapper moves
     // them into the trial directory. Absent when the node has no idb, like an unset path.
     RECIPE_RN_IDB_PATH: `${boundary}/bin/idb`,
+    // Empty selects the helper's default socket: only one broker may own ScreenCaptureKit on a
+    // host. The broker writes for this trial only below these two capsule links.
+    CAPTURE_HELPER_SOCKET: '',
+    CAPTURE_HELPER_OUTPUT_ROOTS: JSON.stringify([
+      `${boundary}/tmp`,
+      ...(trial.task ? [`${boundary}/tasks/${trial.task}`] : []),
+    ]),
   };
 }
 
@@ -387,8 +397,6 @@ export function withBlindTrialBoundary(
     `export PATH=${shSingleQuote(`${boundary}/bin`)}:"$PATH"`,
     `TMPDIR="$(/usr/bin/readlink ${shSingleQuote(`${boundary}/tmp`)})"`,
     'export TMPDIR TMP="$TMPDIR" TEMP="$TMPDIR" FARMSLOT_BLIND_BROKER_DIR="$TMPDIR/broker" MAC_CHROMIUM_TMPDIR="$TMPDIR"',
-    // The trial's capture-helper broker binds in its own directory, not the host's in /tmp.
-    `export CAPTURE_HELPER_SOCKET="$TMPDIR/broker/${CAPTURE_HELPER_SOCKET_NAME}"`,
     // The helper the node service runs, linked at preparation; a pane's own value only without
     // one. Either only while it is an executable file: a retained capsule can outlive its helper.
     '{ { [ -f "${CAPTURE_HELPER_PATH:-}" ] && [ -x "$CAPTURE_HELPER_PATH" ]; } || unset CAPTURE_HELPER_PATH; }',
@@ -420,6 +428,7 @@ export function blindTrialWorkerBoundary(
         baseSha: trial.baseSha,
         browserCdpPort: trial.isolation?.browserCdpPort,
         ...(name && root ? { providerRoot: { name, root } } : {}),
+        ...(run.taskFile ? { task: workerTaskDirectory(run.taskFile, '', '') } : {}),
       }
     : undefined;
 }

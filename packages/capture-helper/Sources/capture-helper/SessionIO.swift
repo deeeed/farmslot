@@ -217,6 +217,11 @@ final class SessionIO: @unchecked Sendable {
         return URL(fileURLWithPath: path, relativeTo: URL(fileURLWithPath: cwd, isDirectory: true)).standardizedFileURL
     }
 
+    /// Every file a session writes goes through this.
+    func authorizedOutputURL(for path: String) throws -> URL {
+        try OutputRoots.authorize(resolveURL(for: path), environment: environment)
+    }
+
     // MARK: - Output
 
     func writeStdout(_ data: Data) {

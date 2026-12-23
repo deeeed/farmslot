@@ -105,7 +105,19 @@ func runRecord(_ config: Config, session: SessionIO) async throws -> Int32 {
     }
     try CaptureLimits.validate(config)
 
-    let outputURL = session.resolveURL(for: outputPath)
+    let outputURL = try session.authorizedOutputURL(for: outputPath)
+    _ = try session.authorizedOutputURL(for: outputPath + ".timing.json")
+    let fm = FileManager.default
+    let priorTiming = outputURL.path + ".timing.json"
+    try assertNotDirectory(atPath: outputURL.path, label: "output path", fm: fm)
+    try assertNotDirectory(atPath: priorTiming, label: "timing sidecar path", fm: fm)
+
+    // Before anything is created, removed or moved: a refused recording changes nothing.
+    let simulatedFrames = simulatedInterruptFrameCount(environment: session.environment)
+    let resolvedTarget = simulatedFrames == nil ? try await resolveTarget(config) : nil
+    let targetWindow = resolvedTarget?.window.windowID ?? config.initialWindowId
+    if let targetWindow { try ActiveRecordingTargets.reserve(targetWindow) }
+    defer { if let targetWindow { ActiveRecordingTargets.release(targetWindow) } }
     let reservedPaths = try ActiveRecordingPaths.reserve(outputURL: outputURL)
     defer { ActiveRecordingPaths.release(reservedPaths) }
 
@@ -114,13 +126,9 @@ func runRecord(_ config: Config, session: SessionIO) async throws -> Int32 {
     }
 
     let outputDir = outputURL.deletingLastPathComponent().path
-    let fm = FileManager.default
     if !fm.fileExists(atPath: outputDir) {
         try fm.createDirectory(atPath: outputDir, withIntermediateDirectories: true)
     }
-    let priorTiming = outputURL.path + ".timing.json"
-    try assertNotDirectory(atPath: outputURL.path, label: "output path", fm: fm)
-    try assertNotDirectory(atPath: priorTiming, label: "timing sidecar path", fm: fm)
     try removeExistingRegularFile(atPath: outputURL.path, label: "output path", fm: fm)
     try removeExistingRegularFile(atPath: priorTiming, label: "timing sidecar path", fm: fm)
 
@@ -128,13 +136,7 @@ func runRecord(_ config: Config, session: SessionIO) async throws -> Int32 {
     var start: [String: Any] = ["type": "record_start", "engine": "native", "output": outputPath]
     let outW: Int
     let outH: Int
-    if let simulatedFrames = simulatedInterruptFrameCount(environment: session.environment) {
-        source = .simulated(frames: simulatedFrames)
-        start["selector"] = "simulated"
-        outW = simulatedFrameWidth
-        outH = simulatedFrameHeight
-    } else {
-        let resolved = try await resolveTarget(config)
+    if let resolved = resolvedTarget {
         let window = try await prepareRecordingWindow(resolved)
         let srcW = Int(window.frame.width)
         let srcH = Int(window.frame.height)
@@ -152,6 +154,11 @@ func runRecord(_ config: Config, session: SessionIO) async throws -> Int32 {
         source = .window(SCContentFilter(desktopIndependentWindow: window), streamConfig)
         start["selector"] = resolved.selector
         start["windowId"] = Int(window.windowID)
+    } else {
+        source = .simulated(frames: simulatedFrames ?? 0)
+        start["selector"] = "simulated"
+        outW = simulatedFrameWidth
+        outH = simulatedFrameHeight
     }
 
     if session.isCancelled {
@@ -474,7 +481,7 @@ private final class NativeRecordDelegate: NSObject, SCStreamOutput, SCStreamDele
             throw CaptureError.snapshotFailed("recording session has not captured a frame yet")
         }
 
-        let snapshotURL = session.resolveURL(for: outputPath)
+        let snapshotURL = try session.authorizedOutputURL(for: outputPath)
         let outputDir = snapshotURL.deletingLastPathComponent().path
         let fm = FileManager.default
         if !fm.fileExists(atPath: outputDir) {
