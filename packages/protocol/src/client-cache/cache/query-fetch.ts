@@ -3,7 +3,7 @@ import type {
   NativeSessionTargetParams,
 } from '../../rpc/native-session.js';
 import { Methods } from '../../rpc/registry.js';
-import type { NativeHistoryReader } from '../native-history.js';
+import type { NativeHistoryReader } from '../native-history-read.js';
 import type { ResourceStore } from '../store.js';
 import type { ResourceQueryPlacement } from '../types.js';
 

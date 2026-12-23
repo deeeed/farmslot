@@ -716,6 +716,12 @@ export interface NativeSessionUnsubscribeParams {
   subscriptionId: string;
 }
 
+/**
+ * How long a client waits for a conversation to open or a page of it. Longer than the 30 s the
+ * gateway gives the session's node and host, so their own error arrives instead of a timeout.
+ */
+export const NATIVE_CONVERSATION_TIMEOUT_MS = 45_000;
+
 export const NATIVE_CONVERSATION_LIMITS = {
   projectionRows: 400,
   projectionBytes: 832 * 1024,

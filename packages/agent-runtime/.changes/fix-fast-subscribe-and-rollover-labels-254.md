@@ -1,0 +1,2 @@
+- Reopening a worker's chat no longer reads its whole journal: a 50 MB one opens in milliseconds.
+- The first frame of a chat leaves out large raw runner fields that repeat a tool's input and output, about 60% of its bytes in a tool-heavy session. `native.session.read` still returns them.

@@ -136,7 +136,7 @@ export function renderSessionHealthDetails(
       <ul data-testid="native-session-health-why">
         ${explanation.whyTriggered.map((line) => html`<li>${line}</li>`)}
       </ul>
-      <h4>What Hand over does</h4>
+      <h4>What the handover brief does</h4>
       <ul data-testid="native-session-health-what">
         ${explanation.whatHandoverDoes.map((line) => html`<li>${line}</li>`)}
       </ul>

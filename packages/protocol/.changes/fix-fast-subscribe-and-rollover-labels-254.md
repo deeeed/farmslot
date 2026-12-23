@@ -1,0 +1,3 @@
+- First reads of a chat's history start at its latest turn and go back only until the kept messages are complete, instead of paging the whole session from its first event.
+- Opening a chat or reading a page of it may take 45 seconds before a client gives up (`NATIVE_CONVERSATION_TIMEOUT_MS`), longer than the gateway waits for the session's node.
+- Replacing a large session is called **Replace session** everywhere, no longer "Roll over".

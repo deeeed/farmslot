@@ -23,6 +23,7 @@ import {
   gatewaySignInSubmissionRefused,
   hasAuthErrorCode,
   Methods,
+  NATIVE_CONVERSATION_TIMEOUT_MS,
   parseGatewaySignInMethods,
   parsePersonSessionToken,
   PASSWORD_TRANSPORT_INSECURE,
@@ -1112,7 +1113,11 @@ export class GatewayClient {
         (result) => result.data,
       ),
     subscribe: (params) =>
-      this.request<NativeSessionSubscribeResult>(Methods.NATIVE_SESSION_SUBSCRIBE, params),
+      this.request<NativeSessionSubscribeResult>(
+        Methods.NATIVE_SESSION_SUBSCRIBE,
+        params,
+        NATIVE_CONVERSATION_TIMEOUT_MS,
+      ),
     unsubscribe: (subscriptionId) =>
       this.request(Methods.NATIVE_SESSION_UNSUBSCRIBE, { subscriptionId }),
     onDelta: (listener) =>

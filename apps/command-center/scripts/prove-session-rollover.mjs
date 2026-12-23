@@ -131,7 +131,7 @@ await runProof(
       await shot(`${name}-alert`);
       await click("id('native-session-rollover-open')");
       const asked = await reach((s) => s.panel, `${name} confirmation`);
-      assert.match(asked.panel, /Roll over "proof-lead"\?/);
+      assert.match(asked.panel, /Replace session "proof-lead"\?/);
       assert.ok(asked.panel.includes(`${fixture.cwd} on local · codex`), asked.panel);
       assert.match(asked.panel, /126\.\d MB log/);
       assert.match(asked.panel, /1 open child lane keeps running/);

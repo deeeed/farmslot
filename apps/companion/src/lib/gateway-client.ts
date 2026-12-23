@@ -9,6 +9,7 @@ import {
   GatewayRecovery,
   hasAuthErrorCode,
   Methods,
+  NATIVE_CONVERSATION_TIMEOUT_MS,
   type NativeSessionDeltaPayload,
   type NativeSessionReadResult,
   type NativeSessionSubscribeResult,
@@ -517,7 +518,11 @@ export class GatewayClient {
         (result) => result.data,
       ),
     subscribe: (params) =>
-      this.request<NativeSessionSubscribeResult>(Methods.NATIVE_SESSION_SUBSCRIBE, params),
+      this.request<NativeSessionSubscribeResult>(
+        Methods.NATIVE_SESSION_SUBSCRIBE,
+        params,
+        NATIVE_CONVERSATION_TIMEOUT_MS,
+      ),
     unsubscribe: (subscriptionId) =>
       this.request(Methods.NATIVE_SESSION_UNSUBSCRIBE, { subscriptionId }),
     onDelta: (listener) =>

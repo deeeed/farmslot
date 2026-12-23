@@ -21,11 +21,11 @@ import {
   nativeTimeline,
   nativeTimelineRows,
   nativeWork,
-  readNativeHistory,
   resolveProjectionLastSequences,
   retainNativeMessages,
   sameNativeHistoryIdentity,
 } from '../../src/client-cache/native-history.js';
+import { readNativeHistory } from '../../src/client-cache/native-history-read.js';
 import { parseInteractiveCards } from '../../src/interactive-cards.js';
 import type { NativeSessionEvent, NativeSessionReadResult } from '../../src/rpc/native-session.js';
 import { Methods } from '../../src/rpc/registry.js';
@@ -1459,4 +1459,112 @@ test('turns a runner starts itself each keep their own checklist, also in cached
   ];
   assert.deepEqual(steps(firings), expected);
   assert.deepEqual(steps(retainNativeMessages(firings)), expected);
+});
+
+/** A host's `native.session.read` over a journal: cursor pages and the window of the last turns. */
+function journalHost(events: NativeSessionEvent[], scope?: { startAfter: number; endAt: number }) {
+  const reads: Array<{ after?: number; limit?: number; lastTurns?: number; count: number }> = [];
+  const end = scope?.endAt ?? events.length;
+  const request = async (params: { after?: number; limit?: number; lastTurns?: number }) => {
+    const turns = events.filter((item) => item.type === 'command.submitted');
+    const from =
+      params.after ??
+      (params.lastTurns ? turns.at(-params.lastTurns)!.sequence - 1 : (scope?.startAfter ?? 0));
+    const slice = events.slice(from, Math.min(end, from + (params.limit ?? 500)));
+    reads.push({ ...params, count: slice.length });
+    const cursor = from + slice.length;
+    return {
+      data: {
+        ...page(slice, cursor),
+        hasMore: cursor < end,
+        ...(scope
+          ? {
+              session: { ...session, workerLeaseId: 'lease' },
+              scope: { leaseId: 'lease', released: false, ...scope },
+            }
+          : {}),
+      },
+    };
+  };
+  return { reads, request };
+}
+
+/** Turns of 20 events: a prompt, streamed text, tools and usage. The last one can stay open. */
+function turnsJournal(turns: number, open: boolean, length = 20): NativeSessionEvent[] {
+  const events: NativeSessionEvent[] = [];
+  for (let turn = 0; turn < turns; turn++) {
+    for (let step = 0; step < length; step++) {
+      if (open && turn === turns - 1 && step === length - 1) break;
+      const sequence = events.length + 1;
+      const base = { ...event(sequence, ''), text: undefined, commandId: `command-${turn}` };
+      const tool = { nativeId: `tool-${turn}-${Math.floor(step / 4)}`, tool: { name: 'Bash' } };
+      if (step === 0) events.push({ ...base, type: 'command.submitted', text: `Prompt ${turn}` });
+      else if (step === 1) events.push({ ...base, type: 'turn.started' });
+      else if (step === length - 1)
+        events.push({ ...base, type: 'turn.completed', status: 'completed' });
+      else if (step % 4 === 0) events.push({ ...base, type: 'tool.started', ...tool });
+      else if (step % 4 === 1) events.push({ ...base, type: 'tool.completed', ...tool });
+      else if (step === length - 3)
+        events.push({ ...base, type: 'turn.usage', usage: { inputTokens: 10, outputTokens: 1 } });
+      else events.push({ ...base, type: 'text.delta', text: `${turn}.${step} ` });
+    }
+  }
+  return events;
+}
+
+for (const [name, events, most] of [
+  ['many finished turns', turnsJournal(500, false), 1_600],
+  ['a running last turn', turnsJournal(500, true), 1_600],
+  ['one turn longer than what is kept', turnsJournal(3, true, 2_001), 4_500],
+  ['a short session', turnsJournal(3, false), 60],
+] as const) {
+  test(`a first read of ${name} starts at the last turn and keeps what a full read keeps`, async () => {
+    const host = journalHost([...events]);
+    const { data } = await readNativeHistory(target, undefined, host.request, signal());
+    assert.deepEqual(data.events, retainNativeMessages([...events]));
+    assert.equal(data.cursor, events.length);
+    assert.equal(data.hasMore, false);
+    assert.equal(host.reads[0]!.lastTurns, 1, 'recent turns come first');
+    const count = host.reads.reduce((total, read) => total + read.count, 0);
+    assert.ok(count <= most, `${count} of ${events.length} events read`);
+    // Later reads continue from the cursor.
+    await readNativeHistory(target, data, host.request, signal());
+    assert.equal(host.reads.at(-1)!.after, events.length);
+  });
+}
+
+test('a worker window is read from its end, never past where its lease began', async () => {
+  const worker = { runId: 'run', contextId: 'c', leaseId: 'lease', generation: session.generation };
+  const events = turnsJournal(500, true);
+  const startAfter = 2_000;
+  const scoped = events.slice(startAfter);
+  const long = journalHost(events, { startAfter, endAt: events.length });
+  const first = await readNativeHistory({ ...target, worker }, undefined, long.request, signal());
+  assert.deepEqual(first.data.events, retainNativeMessages(scoped));
+  assert.equal(long.reads[1]!.after, events.length - 200);
+  const count = long.reads.reduce((total, read) => total + read.count, 0);
+  assert.ok(count < 1_800, `${count} events read`);
+
+  const late = events.length - 300;
+  const short = journalHost(events, { startAfter: late, endAt: events.length });
+  const all = await readNativeHistory({ ...target, worker }, undefined, short.request, signal());
+  assert.deepEqual(all.data.events, retainNativeMessages(events.slice(late)));
+  assert.ok(short.reads.every((read) => (read.after ?? late) >= late));
+});
+
+test('an older page that stops short is refused, not shown as whole history', async () => {
+  const events = turnsJournal(500, false);
+  const host = journalHost(events);
+  await assert.rejects(
+    readNativeHistory(
+      target,
+      undefined,
+      async (params) =>
+        params.after === undefined || params.after >= events.length - 20
+          ? host.request(params)
+          : { data: { ...page([], params.after), hasMore: false } },
+      signal(),
+    ),
+    /gap/,
+  );
 });

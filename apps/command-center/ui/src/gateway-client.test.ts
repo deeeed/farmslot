@@ -74,6 +74,38 @@ test(
   },
 );
 
+test('opening and reading a slow conversation outlasts the ordinary deadline and stays bounded', async (t) => {
+  const fake = installFakeGateway(t);
+  const { GatewayClient, gateway } = await import('./gateway-client.js');
+  const client = new GatewayClient('ws://localhost:1234/ws', { token: 'proof' });
+  t.after(() => {
+    client.disconnect();
+    gateway.disconnect();
+  });
+  client.connect();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const socket = fake.sockets.at(-1)!;
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const target = { sessionId: 'large', executionNodeId: 'remote' };
+  const opened = client.conversations.subscribe(target);
+  const openId = socket.sent.at(-1)!.id;
+  const page = client.conversations.readPage!(target);
+  const pageId = socket.sent.at(-1)!.id;
+  const never = assert.rejects(
+    client.conversations.subscribe(target),
+    /native\.session\.subscribe timed out after 45000ms/,
+  );
+  // The gateway gives the session's node 30 s to answer.
+  t.mock.timers.tick(31_000);
+  const reply = { kind: 'terminal', reason: 'source-unavailable', subscriptionId: 'one' };
+  socket.response(openId, reply);
+  socket.response(pageId, { cursor: 3 }, { epoch: 'test', dependencies: [] });
+  assert.deepEqual(await opened, reply);
+  assert.deepEqual(await page, { cursor: 3 });
+  t.mock.timers.tick(14_000);
+  await never;
+});
+
 test('current run reads survive the measured 81-second gate inspection and remain bounded', async (t) => {
   const fake = installFakeGateway(t);
   const { GatewayClient, gateway } = await import('./gateway-client.js');

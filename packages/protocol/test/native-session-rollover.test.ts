@@ -334,7 +334,7 @@ test('the confirmation names the old session, the target, the size and what stop
   const summary = describeNativeSessionRollover({ ...SOURCE, state: 'running' }, [
     lane('a', 'running'),
   ]);
-  assert.equal(summary.title, 'Roll over "lead"?');
+  assert.equal(summary.title, 'Replace session "lead"?');
   assert.equal(summary.target, '/repo on node-a · claude · opus');
   assert.equal(summary.journal, '127.0 MB');
   const text = summary.consequences.join('\n');
@@ -347,7 +347,7 @@ test('the confirmation names the old session, the target, the size and what stop
     /own environment values, which the new session does not get/,
   );
   const idle = describeNativeSessionRollover(session('12345678-x'), []);
-  assert.equal(idle.title, 'Roll over "12345678"?');
+  assert.equal(idle.title, 'Replace session "12345678"?');
   assert.doesNotMatch(idle.consequences.join('\n'), /turn|lane|name/);
 });
 

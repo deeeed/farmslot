@@ -153,7 +153,7 @@ function RolloverSheet(props: RolloverSheetProps) {
       }}
       testID="companion-native-session-rollover-sheet"
       backdropTestID="companion-native-session-rollover-backdrop"
-      backdropAccessibilityLabel="Close roll over"
+      backdropAccessibilityLabel="Close replace session"
       header={
         <BottomSheetHeader
           title={summary.title}
@@ -189,7 +189,7 @@ function RolloverSheet(props: RolloverSheetProps) {
           onPress={() => void rollover.run()}
         >
           <Text style={[styles.actionText, styles.primaryActionText]}>
-            {running ? 'Rolling over…' : error ? 'Retry' : 'Roll over'}
+            {running ? 'Replacing…' : error ? 'Retry' : 'Replace session'}
           </Text>
         </Pressable>
         {successor && !running ? (
@@ -272,7 +272,7 @@ function SessionRollover({
   );
 }
 
-/** The session health banner with its Roll over action, and the sheet that confirms and runs it. */
+/** The session health banner with its Replace session action, and the sheet that confirms and runs it. */
 export function NativeSessionRollover(props: NativeSessionRolloverProps) {
   const { session } = props;
   return session ? (

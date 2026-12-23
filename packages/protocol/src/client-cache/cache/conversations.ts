@@ -12,9 +12,9 @@ import {
   nativeHistoryQuery,
   type NativeHistorySnapshot,
   nativeHistoryStorageId,
-  readNativeHistory,
   storedNativeHistoryMatches,
 } from '../native-history.js';
+import { readNativeHistory } from '../native-history-read.js';
 import { utf8ByteLength } from '../store.js';
 
 import type { ContentStoreController } from './content-store.js';

@@ -27,6 +27,7 @@ export * from './native-conversation-history.js';
 export * from './native-conversation-omissions.js';
 export * from './native-conversation-window.js';
 export * from './native-history.js';
+export * from './native-history-read.js';
 export * from './native-profile-read-issue.js';
 export * from './native-session-bookmarks.js';
 export * from './native-session-chapters.js';

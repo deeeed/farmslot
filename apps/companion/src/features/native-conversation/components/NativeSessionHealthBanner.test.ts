@@ -167,7 +167,7 @@ test('a quiet pill opens the sheet, which explains compaction and a non-destruct
   await banner.close();
 });
 
-test('Hand over opens the sheet first; confirming copies once and launches after the sheet is gone', async () => {
+test('Copy handover brief opens the sheet first; confirming copies once and launches after the sheet is gone', async () => {
   let started = 0;
   copied.length = 0;
   const banner = await mountBanner(

@@ -18,7 +18,6 @@ import { Methods } from '../rpc/registry.js';
 import { utf8ByteLength } from '../utf8-byte-length.js';
 
 import { canActOn } from './held-data.js';
-import type { ResourceReadStamp } from './keys.js';
 import { assignCardKeys, sameCardKeys } from './native-card-keys.js';
 import { buildStandaloneTimelineEntry } from './native-conversation-history.js';
 import { nativeHistoryParams, nativeObservationQuery } from './native-history-query.js';
@@ -26,7 +25,7 @@ import { createNativeTimelineSegmentTracker } from './native-subagent-coalesce.j
 import { sameTurnUsage } from './native-turn-usage-equal.js';
 import type { ResourceQuery } from './registry.js';
 import { terminalLinesFromText } from './terminal-text.js';
-import type { ResourceQueryState, ResourceReadResult } from './types.js';
+import type { ResourceQueryState } from './types.js';
 
 export * from './native-history-query.js';
 export * from './native-subagent-coalesce.js';
@@ -557,9 +556,6 @@ export interface NativeHistorySnapshot extends NativeSessionReadResult {
   historyRead: { pageReadCount: number; pageAfters: number[]; projection?: number };
 }
 
-/** Bumped when retention keeps more: a snapshot saved by an older reader is read again from its start, once. */
-const NATIVE_HISTORY_PROJECTION = 5;
-
 export const NATIVE_HISTORY_MESSAGES = 200;
 export const NATIVE_HISTORY_SESSIONS = 10;
 
@@ -649,126 +645,6 @@ export function sameNativeHistoryIdentity(
     a.session.workerLeaseId === b.session.workerLeaseId &&
     a.scope?.leaseId === b.scope?.leaseId
   );
-}
-
-/** A paged observation can claim only the minimum revision sampled across its pages. */
-function intersectStamps(
-  a: ResourceReadStamp | undefined,
-  b: ResourceReadStamp | undefined,
-): ResourceReadStamp | undefined {
-  if (!a || !b || a.epoch !== b.epoch) return undefined;
-  return {
-    epoch: a.epoch,
-    dependencies: a.dependencies.flatMap((left) => {
-      const right = b.dependencies.find(
-        (item) => JSON.stringify(item.key) === JSON.stringify(left.key),
-      );
-      return right ? [{ key: left.key, revision: Math.min(left.revision, right.revision) }] : [];
-    }),
-  };
-}
-
-export interface NativeHistoryReader {
-  (
-    params: NativeSessionTargetParams & { after?: number; limit: number },
-    signal: AbortSignal,
-  ): Promise<ResourceReadResult<NativeSessionReadResult>>;
-}
-
-function assertHistoryNotAborted(signal: AbortSignal): void {
-  if (!signal.aborted) return;
-  // Mobile signals support aborted but can lack the newer method and reason.
-  if (signal.reason !== undefined) throw signal.reason;
-  throw Object.assign(new Error('Native history read aborted.'), { name: 'AbortError' });
-}
-
-/** Called inside the existing cache's single in-flight read and authority/store fences.
- * Cursor drains remain read-only. Neither receipts nor pending intents are dispatched here.
- */
-export async function readNativeHistory(
-  target: NativeSessionTargetParams,
-  previous: NativeSessionReadResult | undefined,
-  request: NativeHistoryReader,
-  signal: AbortSignal,
-): Promise<ResourceReadResult<NativeHistorySnapshot>> {
-  const previousRead = (previous as NativeHistorySnapshot | undefined)?.historyRead;
-  // Saved by a reader that dropped the running turn's start: keep its identity, reread its events.
-  const replay =
-    previousRead !== undefined && previousRead.projection !== NATIVE_HISTORY_PROJECTION;
-  let retained = previous && replay ? { ...previous, events: [] } : previous;
-  let cursor = replay ? undefined : previous?.cursor;
-  let stamp: ResourceReadStamp | undefined;
-  let first = true;
-  let pageReadCount = previousRead?.pageReadCount ?? 0;
-  let pageAfters = previousRead?.pageAfters ?? [];
-  for (let pages = 0; pages < 1000; pages++) {
-    assertHistoryNotAborted(signal);
-    const reply = await request(
-      { ...target, ...(cursor === undefined ? {} : { after: cursor }), limit: 200 },
-      signal,
-    );
-    assertHistoryNotAborted(signal);
-    pageReadCount++;
-    pageAfters = [...pageAfters.slice(-19), cursor ?? reply.data.scope?.startAfter ?? 0];
-    const page = reply.data;
-    if (
-      page.session.id !== target.sessionId ||
-      page.session.executionNodeId !== (target.executionNodeId ?? 'local')
-    )
-      throw Object.assign(new Error('Native history returned another session or node.'), {
-        code: 'NOT_FOUND',
-      });
-    if (
-      target.worker &&
-      (page.scope?.leaseId !== target.worker.leaseId ||
-        page.session.workerLeaseId !== target.worker.leaseId ||
-        page.session.generation !== target.worker.generation)
-    )
-      throw Object.assign(new Error('Native worker history binding changed.'), {
-        code: 'NOT_FOUND',
-      });
-    if (retained && !sameNativeHistoryIdentity(retained, page)) {
-      throw Object.assign(new Error('Native session identity changed. Reopen it explicitly.'), {
-        code: 'NOT_FOUND',
-      });
-    }
-    if (
-      retained?.scope &&
-      page.scope &&
-      (retained.scope.startAfter !== page.scope.startAfter ||
-        page.scope.endAt < retained.scope.endAt ||
-        (retained.scope.released &&
-          (!page.scope.released || page.scope.endAt !== retained.scope.endAt)))
-    )
-      throw Object.assign(new Error('Native task history boundaries changed.'), {
-        code: 'NOT_FOUND',
-      });
-    let next = cursor ?? page.scope?.startAfter ?? 0;
-    const fresh: NativeSessionEvent[] = [];
-    for (const event of page.events) {
-      if (event.sessionId !== target.sessionId)
-        throw new Error('Native event belongs to another session.');
-      if (event.sequence <= next) continue;
-      if (event.sequence !== next + 1) throw new Error('Native history has a gap.');
-      next = event.sequence;
-      fresh.push(event);
-    }
-    if (page.cursor !== next || (page.hasMore && next === (cursor ?? page.scope?.startAfter ?? 0)))
-      throw new Error('Native history cursor did not advance consistently.');
-    stamp = first ? reply.resourceState : intersectStamps(stamp, reply.resourceState);
-    first = false;
-    retained = { ...page, events: retainNativeMessages([...(retained?.events ?? []), ...fresh]) };
-    cursor = page.cursor;
-    if (!page.hasMore)
-      return {
-        data: {
-          ...retained,
-          historyRead: { pageReadCount, pageAfters, projection: NATIVE_HISTORY_PROJECTION },
-        },
-        resourceState: stamp,
-      };
-  }
-  throw new Error('Native history exceeded the bounded page drain. Retry the read explicitly.');
 }
 
 /** Current, complete history under the shared held-data rule. */

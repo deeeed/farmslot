@@ -244,14 +244,14 @@ async function proveInspector({ call, page, drive, farmslot, lane, repo }) {
   await proveLayout(drive, 'named steps on a phone');
   await resize(page, 1280, 860, false);
 
-  // Over 50 MB the Health tab leads to the roll over panel the chat already has.
+  // Over 50 MB the Health tab leads to the replace session panel the chat already has.
   growJournal(lane.id, 51 * 1024 * 1024);
   await open({ page }, `${chat(lane)}&workPanel=health`);
   await see('large log', (i) => i.rollOver);
   await drive.click("id('work-roll-over')");
   await until(
     () => drive.read("return Boolean(id('native-session-rollover'))"),
-    'Roll over opens its panel',
+    'Replace session opens its panel',
   );
   await drive.click("id('work-inspector-close')");
   return live;

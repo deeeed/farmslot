@@ -150,8 +150,8 @@ test('the button leads with the journal size only when the alert shows another r
         evaluateNativeSessionHealth({ fillPercent, journalBytes: 126.4 * MIB, now: 0 }),
       ),
     );
-  assert.match(label(10), />\s*Roll over/);
-  assert.match(label(90), /126\.4 MB log · Roll over/);
+  assert.match(label(10), />\s*Replace session/);
+  assert.match(label(90), /126\.4 MB log · Replace session/);
 });
 
 test('workers, the Co-Pilot, compact views and closed sessions offer no rollover', () => {
@@ -174,7 +174,7 @@ test('nothing runs before the confirmation, and a double click starts one succes
   const view = makeHost(session);
   view.open();
   assert.equal(view.calls.length, 0);
-  assert.match(view.text(), /Roll over "lead"\?/);
+  assert.match(view.text(), /Replace session "lead"\?/);
   assert.match(view.text(), /\/tmp\/repo on local · claude · claude-opus-4/);
 
   const panel = renderSessionRolloverPanel(view.host, session);
@@ -185,7 +185,7 @@ test('nothing runs before the confirmation, and a double click starts one succes
     view.calls.map((call) => call.method),
     ['native.session.ensure'],
   );
-  assert.match(view.text(), /Rolling over…/);
+  assert.match(view.text(), /Replacing…/);
   assert.deepEqual(litBindings(renderSessionRolloverPanel(view.host, session), '?disabled='), [
     true,
     true,
@@ -273,7 +273,7 @@ test('a tool policy changed meanwhile stops the close, and the next try starts f
   await view.answer();
   Object.assign(view.host, { session: { ...session, approvalMode: 'ask' } });
   await view.answer();
-  assert.match(view.text(), /Tool approvals changed since this rollover began/);
+  assert.match(view.text(), /Tool approvals changed since the replacement began/);
   assert.equal(view.calls.length, 2);
 });
 

@@ -74,7 +74,7 @@ export const NativeWorkInspectorButton = memo(function NativeWorkInspectorButton
         )}
       </Pressable>
       {lastTab ? (
-        // Stays once opened: Roll over opens its own sheet only after this one has left.
+        // Stays once opened: Replace session opens its own sheet only after this one has left.
         <Suspense fallback={null}>
           <NativeWorkInspectorSheet
             {...props}

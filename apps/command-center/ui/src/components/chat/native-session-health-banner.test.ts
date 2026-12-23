@@ -133,7 +133,7 @@ function makeSession(overrides: Partial<NativeSessionInfo> = {}): NativeSessionI
   };
 }
 
-test('renderSessionHealthBanner renders a single-line strip with Compact, Hand over and Snooze or Collapse', () => {
+test('renderSessionHealthBanner renders a single-line strip with Compact, Copy handover brief and Snooze or Collapse', () => {
   const critical = evaluateNativeSessionHealth({ journalBytes: 760 * MIB, now: NOW });
   const criticalMarkup = litText(renderSessionHealthBanner(bannerModel(critical), NOOP_ACTIONS));
   assert.match(criticalMarkup, /data-testid="native-session-health-banner"/);
@@ -143,7 +143,7 @@ test('renderSessionHealthBanner renders a single-line strip with Compact, Hand o
   assert.match(criticalMarkup, /Session too large/);
   assert.match(criticalMarkup, /data-testid="native-session-health-summary"/);
   assert.match(criticalMarkup, /data-testid="native-session-health-compact"/);
-  assert.match(criticalMarkup, /Hand over/);
+  assert.match(criticalMarkup, /Copy handover brief/);
   assert.match(criticalMarkup, /Collapse/);
   assert.doesNotMatch(criticalMarkup, /data-testid="native-session-health-details"/);
 
@@ -179,7 +179,7 @@ test('renderSessionHealthBanner renders the collapsed pill and the details panel
   assert.match(open, /aria-expanded=true/);
   assert.match(open, /data-testid="native-session-health-details"/);
   assert.match(open, /Why this appeared/);
-  assert.match(open, /What Hand over does/);
+  assert.match(open, /What the handover brief does/);
   assert.match(open, /This session stays open and keeps running/);
   assert.match(open, /Copy brief/);
   assert.match(open, /Compact context/);
@@ -228,7 +228,7 @@ test('a compacting session with only a journal warning starts as a quiet pill wh
   assert.match(litText(plain), /data-testid="native-session-health-banner"/);
 });
 
-test('Hand over opens the details first; confirming there hands over, and a snooze lasts the session until critical', async () => {
+test('Copy handover brief opens the details first; confirming there hands over, and a snooze lasts the session until critical', async () => {
   const log = newLog();
   const host = makeHost(log);
   const session = makeSession({ id: 'sess-flow', journalBytes: 60 * MIB, turnCount: 4 });
@@ -242,7 +242,7 @@ test('Hand over opens the details first; confirming there hands over, and a snoo
   assert.match(litText(expanded), /data-testid="native-session-health-banner"/);
   litButtonClick(expanded, 'native-session-health-handover')?.();
   await host.updateComplete;
-  assert.equal(log.started, 0, 'Hand over must not start a session before confirmation');
+  assert.equal(log.started, 0, 'Copy handover brief must not start a session before confirmation');
   assert.equal(log.drafts.length, 0);
   assert.equal(log.focused.at(-1), '[data-testid="native-session-health-details"]');
 
@@ -503,7 +503,7 @@ test('closing the panel returns focus to whichever trigger survives, including a
     assert.equal(log.compacts, 1);
     assert.deepEqual(log.focused, ['[data-testid="native-session-health-summary"]']);
 
-    // A repeat Hand over while a copy is in flight keeps that copy and starts no second one.
+    // A repeat Copy handover brief while a copy is in flight keeps that copy and starts no second one.
     litButtonClick(render(escalated), 'native-session-health-handover')?.();
     const confirm = litButtonClick(render(escalated), 'native-session-health-confirm-handover');
     assert.ok(confirm, 'the panel is open');

@@ -71,6 +71,8 @@ export function resolveCompanionSessionHealthBannerModel(
     snoozeLabel: critical ? 'Collapse' : 'Snooze',
     sheetSnoozeLabel: critical ? 'Collapse to pill' : 'Snooze until critical',
     confirmLabel: canStartHere ? 'Copy brief & start new session' : 'Copy brief',
-    rollOverLabel: journalFirst ? 'Roll over' : `${formatBytes(journal.value)} log · Roll over`,
+    rollOverLabel: journalFirst
+      ? 'Replace session'
+      : `${formatBytes(journal.value)} log · Replace session`,
   };
 }

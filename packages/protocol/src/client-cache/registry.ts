@@ -7,6 +7,7 @@ import { parseWorkbenchRowKey } from '../contracts/workbench.js';
 import type { ConfigGitHubAccountsResult } from '../rpc/config.js';
 import { jiraTicketKey } from '../rpc/dispatch.js';
 import type { CheckoutUpdateOperation, GatewayStatusResult } from '../rpc/gateway.js';
+import { NATIVE_CONVERSATION_TIMEOUT_MS } from '../rpc/native-session.js';
 import {
   prForSlotObservationParams,
   prForSlotStoredData,
@@ -924,6 +925,7 @@ export const RESOURCE_QUERY_DEFINITIONS = {
   [Methods.LLM_AUTH_LIST]: configurationDefinition,
   [Methods.LLM_TIERS]: configurationDefinition,
   [Methods.NATIVE_SESSION_READ]: {
+    timeoutMs: NATIVE_CONVERSATION_TIMEOUT_MS,
     persisted: true,
     maxBytes: 20 * mb,
     retention: { maxEntries: 10, maxBytes: 20 * mb },

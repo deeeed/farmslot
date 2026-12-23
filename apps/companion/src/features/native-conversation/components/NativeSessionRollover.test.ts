@@ -189,7 +189,7 @@ test('a double tap starts one successor, which opens after the old session close
   const view = await mount(session);
   await press(OPEN);
   assert.equal(calls.length, 0);
-  assert.match(view.text(), /Roll over "lead"\?/);
+  assert.match(view.text(), /Replace session "lead"\?/);
   assert.match(view.text(), /127\.0 MB session log/);
 
   await press(CONFIRM, 2);

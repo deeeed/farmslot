@@ -121,7 +121,7 @@ export function openSessionRollover(host: SessionRolloverHost, session: NativeSe
   );
 }
 
-/** "Roll over", led by the journal size when the alert it sits in shows another reason first. */
+/** "Replace session", led by the journal size when the alert it sits in shows another reason first. */
 export function renderSessionRolloverButton(
   host: SessionRolloverHost,
   session: NativeSessionInfo,
@@ -138,7 +138,7 @@ export function renderSessionRolloverButton(
       : 'Continue in a fresh session and close this one.'}
     @click=${() => openSessionRollover(host, session)}
   >
-    ${hidden ? `${formatBytes(journal.value)} log · ` : ''}Roll over
+    ${hidden ? `${formatBytes(journal.value)} log · ` : ''}Replace session
   </button>`;
 }
 
@@ -223,7 +223,7 @@ function renderActions(
       ?disabled=${!canRun(host, session, state)}
       @click=${() => void runRollover(host, session)}
     >
-      ${running ? 'Rolling over…' : state?.error ? 'Retry' : 'Roll over'}
+      ${running ? 'Replacing…' : state?.error ? 'Retry' : 'Replace session'}
     </button>
     ${ready && !running
       ? html`<button
@@ -266,7 +266,7 @@ export function renderSessionRolloverPanel(
     <section
       class="session-rollover"
       data-testid="native-session-rollover"
-      aria-label="Roll over session"
+      aria-label="Replace session"
       tabindex="-1"
     >
       <strong>${summary.title}</strong>

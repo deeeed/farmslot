@@ -43,6 +43,7 @@
     "test:workspace-recovery-live": "TSX_TSCONFIG_PATH=tsconfig.json node --import tsx --experimental-test-module-mocks --test src/methods/slot/workspace.rpc.live.ts src/methods/slot/workspace-probe.live.ts src/methods/slot/workspace-publication.live.ts",
     "test:peer-compatibility-live": "TSX_TSCONFIG_PATH=tsconfig.json node --import tsx --experimental-test-module-mocks src/server/peer-version-registration.rpc.live.ts",
     "test:task-runtime-parity-live": "TSX_TSCONFIG_PATH=tsconfig.json node --import tsx --test src/tasks/task-runtime-parity.live.ts",
+    "test:native-conversation-open-live": "TSX_TSCONFIG_PATH=tsconfig.json node --import tsx --test --test-force-exit src/resources/native-conversation-open.rpc.live.ts",
     "test:terminal-latency-live": "TSX_TSCONFIG_PATH=tsconfig.json node --import tsx src/methods/terminal-input-latency.live.ts",
     "test:terminal-link-perf-live": "TSX_TSCONFIG_PATH=tsconfig.json node --import tsx src/methods/terminal-link-perf.live.ts",
     "test:terminal-first-paint-live": "TSX_TSCONFIG_PATH=tsconfig.json node --import tsx src/methods/terminal-first-paint.live.ts"
