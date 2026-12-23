@@ -40,6 +40,7 @@ const { runnerRuntimeDir }: { runnerRuntimeDir(repo: string, runtimeDir?: string
 
 const execFileAsync = promisify(execFile);
 const TMUX_INVENTORY_CACHE_MS = 3_000;
+const PROJECT_CONFIG_MAX_BYTES = 1024 * 1024;
 
 interface PaneCacheEntry {
   signature: string;
@@ -220,6 +221,7 @@ export async function listSessions(): Promise<string[]> {
   }
 }
 
+/** The last `maxBytes` of a file; for line logs and small state files, not large JSON. */
 async function readOptionalText(
   filePath: string,
   maxBytes = 64 * 1024,
@@ -235,6 +237,30 @@ async function readOptionalText(
     if (code === 'ENOENT' || code === 'ENOTDIR') return undefined;
     return undefined;
   }
+}
+
+/** The whole file, or undefined when it is absent or over the limit: a slice of JSON cannot parse. */
+async function readOptionalWholeText(
+  filePath: string,
+  maxBytes: number,
+): Promise<string | undefined> {
+  try {
+    if ((await stat(filePath)).size > maxBytes) return undefined;
+    return await readFile(filePath, 'utf8');
+  } catch {
+    // Optional like the files above: one unreadable project must not fail the node's pane inventory.
+    return undefined;
+  }
+}
+
+/** The project's configured runner runtime directory. */
+async function readProjectRuntimeDir(project: string): Promise<string | undefined> {
+  const file = path.join(supportRoot, 'projects', project, 'project.json');
+  const config = parseJsonObject(await readOptionalWholeText(file, PROJECT_CONFIG_MAX_BYTES));
+  const paths = config?.paths;
+  return paths && typeof paths === 'object' && 'runtime_dir' in paths
+    ? stringField(paths.runtime_dir)
+    : undefined;
 }
 
 function parseJsonObject(text: string | undefined): Record<string, unknown> | undefined {
@@ -297,22 +323,8 @@ export async function readPaneSignals(
     const match = concrete
       ? await findSlotByRepo<RawPoolJson>(resolveExecPoolDir(), concrete)
       : null;
-    if (match?.pool.project) {
-      const project = parseJsonObject(
-        await readOptionalText(
-          path.join(supportRoot, 'projects', match.pool.project, 'project.json'),
-        ),
-      );
-      const paths = project?.paths;
-      if (
-        paths &&
-        typeof paths === 'object' &&
-        !Array.isArray(paths) &&
-        'runtime_dir' in paths &&
-        typeof paths.runtime_dir === 'string'
-      )
-        runtimeDir = paths.runtime_dir;
-    }
+    const project = match?.slot.project || match?.pool.project;
+    if (project) runtimeDir = await readProjectRuntimeDir(project);
   }
   const external = path.join(expandTilde(runnerRuntimeDir(cwd, runtimeDir)), '.observability');
   const observability = existsSync(path.join(external, 'install.json'))

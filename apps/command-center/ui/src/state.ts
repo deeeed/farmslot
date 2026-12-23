@@ -38,6 +38,7 @@ import {
   type ResourceQueryState,
 } from '@farmslot/protocol/client-cache';
 
+import { isEvalCandidateRun } from './components/runs/run-eval-display.js';
 import {
   notificationTray,
   publishActivityNotice,
@@ -328,12 +329,11 @@ function isReviewableTerminalRun(run: RunListRow): boolean {
 }
 
 export function isPrLinkageMissing(run: RunListRow): boolean {
-  // `getProjectDefaultBranch` falls back to DEFAULT_BRANCH while the projects
-  // slice is still hydrating, which would flash a false-positive "PR missing"
-  // badge for any run whose branch isn't `main`. Gate until projects lands.
+  // No badge while the default branch is a guess, nor for a policy that keeps work off GitHub.
   if (!state.hydrated.projects) return false;
   if (run.status !== 'done' || run.prNumber || !run.branch) return false;
-  if (!PR_PRODUCING_FLOWS.has(run.flowType)) return false;
+  if (!PR_PRODUCING_FLOWS.has(run.flowType) || isEvalCandidateRun(run)) return false;
+  if ((run.completionPolicy ?? 'default') !== 'default') return false;
   return run.branch !== getProjectDefaultBranch(run.project);
 }
 

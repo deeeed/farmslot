@@ -1,0 +1,1 @@
+- Read runner hooks for panes whose project configuration is larger than 64 KiB, and for slots whose project differs from their pool's, so working runners no longer show as "Observability degraded".
