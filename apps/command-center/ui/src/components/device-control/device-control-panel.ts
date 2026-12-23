@@ -42,7 +42,7 @@ import {
 import { devicePip } from './device-pip-store.js';
 import { deviceRefusal, refusalEndsControl } from './device-refusals.js';
 import { FocusStreamController } from './focus-stream-slot.js';
-import { UntrustedReasonProbe } from './untrusted-reason.js';
+import { untrustedPictureKey, UntrustedReasonProbe } from './untrusted-reason.js';
 
 const HUD_INTERVAL_MS = 500;
 
@@ -219,14 +219,12 @@ export class DeviceControlPanel extends LitElement {
     const frame = this._feed?.paintedFrame;
     const ready = phase === 'held' && session?.inputCapability === 'ready';
     if (!ready || !frame || frame.geometryTrusted) return this._untrusted.clear();
-    this._untrusted.ask(
-      `${session.controlId} ${frame.captureGeneration}:${frame.geometryGeneration}`,
-      () =>
-        deviceControl.input(
-          deviceId,
-          { type: 'touch', phase: 'cancel', pointerId: 0, u: 0, v: 0 },
-          frame,
-        ),
+    this._untrusted.ask(untrustedPictureKey(session, frame), () =>
+      deviceControl.input(
+        deviceId,
+        { type: 'touch', phase: 'cancel', pointerId: 0, u: 0, v: 0 },
+        frame,
+      ),
     );
   }
 

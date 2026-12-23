@@ -40,7 +40,7 @@ import type {
   MacWindowSession,
   PendingAdd,
 } from './screen-types.js';
-import { UntrustedReason } from './untrusted-reason.js';
+import { UntrustedReasons } from './untrusted-reason.js';
 
 let machineCapture: MachineCapture | null = null;
 
@@ -119,7 +119,8 @@ function createSession(
   pending: PendingAdd,
   event: HelperEvent & { type: 'added' },
 ) {
-  const untrusted = new UntrustedReason(event.geomGen ?? 0, event.untrustedReason);
+  const untrusted = new UntrustedReasons();
+  untrusted.report(event.geomGen ?? 0, event.untrustedReason);
   const session: MacWindowSession = {
     targetKey: pending.targetKey,
     sessionId: `mac-capture-${++mc.nextSessionOrdinal}`,
@@ -132,7 +133,7 @@ function createSession(
     geomGen: event.geomGen ?? 0,
     geometryTrusted: event.geometryTrusted ?? pending.selector.pid != null,
     untrusted,
-    whyUntrusted: () => untrusted.of(session),
+    whyUntrusted: (geomGen) => untrusted.of(geomGen),
     effectiveTier: pending.tier,
     appliedTier: pending.tier,
     sinks: new Map(),

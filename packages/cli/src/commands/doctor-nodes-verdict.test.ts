@@ -9,13 +9,14 @@ import { test, type TestContext } from 'node:test';
 import { Command } from 'commander';
 import { WebSocketServer } from 'ws';
 
-import type { GatewayDoctorCheck } from '@farmslot/protocol';
+import type { GatewayDoctorCheck, GatewayDoctorSection } from '@farmslot/protocol';
 
 // A terminal gets the text report and its colors; both are decided when these modules load.
 process.stdout.isTTY = true;
 const { green, red, yellow } = await import('../colors.js');
 const { OutputContext } = await import('../output.js');
 const { registerDoctorCommand } = await import('./doctor.js');
+const { parityView } = await import('./doctor-nodes-plan.js');
 
 async function gateway(t: TestContext, checks: GatewayDoctorCheck[]): Promise<string> {
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
@@ -106,3 +107,18 @@ for (const flags of [[], ['--fix', '--dry-run']])
     assert.ok(failed.text.endsWith(`\n${red(verdict)}\n`), failed.text);
     assert.equal(failed.exitCode, 1);
   });
+
+test('a failed parity probe does not hide what the node said about its captures', () => {
+  const unprobed = { ...different, id: 'probe:b', label: 'Parity probe', detail: 'b: timed out' };
+  const checks = [same, denied, unprobed, { ...denied, id: 'capture-stream:a' }];
+  const section: GatewayDoctorSection = {
+    id: 'node-parity',
+    label: 'Node parity',
+    machines: ['a', 'b'],
+    checks,
+  };
+  assert.deepEqual(
+    parityView(section, 'b').checks.map(({ id }) => id),
+    ['probe:b', 'capture-stream:b'],
+  );
+});

@@ -2437,8 +2437,9 @@ test('the reason a picture is untrusted follows the helper events into the input
   });
   await started;
   const source = () => currentMachineCapture()!.sessions.get('ios:UDID-1')!;
-  const refusal = () => untrustedPicture(source());
-  const denied = await refusal();
+  const refusal = (geometryGeneration: number, captureGeneration = 1) =>
+    untrustedPicture(source(), { captureGeneration, geometryGeneration });
+  const denied = await refusal(0);
   assert.equal(denied.code, 'GEOMETRY_UNTRUSTED');
   assert.deepEqual(denied.details, { untrustedReason });
   assert.match(denied.message, /\(accessibility_not_trusted\)/);
@@ -2447,14 +2448,17 @@ test('the reason a picture is untrusted follows the helper events into the input
   proc.emitStderrJson({ type: 'geometry', ...base, geomGen: 1, geometryTrusted: true });
   await flushIo();
   assert.equal(source().geometryTrusted, true);
-  assert.equal(await source().whyUntrusted!(), undefined);
+  assert.equal(await source().whyUntrusted!(1), undefined);
 
   // An older helper says that the picture is untrusted, but not why.
   proc.emitStderrJson({ type: 'geometry', ...base, geomGen: 2, geometryTrusted: false });
   await flushIo();
   assert.equal(source().geometryTrusted, false);
-  assert.equal((await refusal()).details, undefined);
-  assert.match((await untrustedPicture(null)).message, /no live video/);
+  assert.equal((await refusal(2)).details, undefined);
+  assert.match(
+    (await untrustedPicture(null, { captureGeneration: 1, geometryGeneration: 2 })).message,
+    /no live video/,
+  );
 
   // Frames and events come through different pipes. A frame that is first waits for its reason...
   const frame = (geomGen: number) =>
@@ -2474,16 +2478,21 @@ test('the reason a picture is untrusted follows the helper events into the input
     });
   frame(3);
   await flushIo();
-  const early = refusal();
+  const early = refusal(3);
   event(3, 'ax_window_not_found');
   assert.deepEqual((await early).details, { untrustedReason: 'ax_window_not_found' });
   // ...and an event that is first is not taken for the reason of the picture still shown.
   event(4, 'ax_frame_mismatch');
   frame(3);
   await flushIo();
-  const between = refusal();
+  const shown = refusal(3);
+  const unreported = refusal(5);
   frame(4);
-  assert.deepEqual((await between).details, { untrustedReason: 'ax_frame_mismatch' });
+  event(4, 'ax_frame_mismatch');
+  assert.deepEqual((await shown).details, { untrustedReason: 'ax_window_not_found' });
+  assert.deepEqual((await refusal(4)).details, { untrustedReason: 'ax_frame_mismatch' });
+  assert.equal((await unreported).details, undefined);
+  assert.equal((await refusal(4, 2)).details, undefined);
 });
 
 test('Hop 2: a congested consumer drops deltas until a discontinuous keyframe; siblings are unaffected', async (t) => {

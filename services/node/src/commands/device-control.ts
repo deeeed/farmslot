@@ -140,9 +140,15 @@ async function dispatch(backend: DeviceInputBackend, event: DeviceInputEvent, so
   }
 }
 
-/** The refusal names what the helper reported, so a client can say how to fix it. */
-export async function untrustedPicture(source: Pick<FrameSource, 'whyUntrusted'> | null) {
-  const untrustedReason = await source?.whyUntrusted?.();
+/** The refusal names what the helper reported about the picture the client saw, or nothing. */
+export async function untrustedPicture(
+  source: Pick<FrameSource, 'captureGen' | 'whyUntrusted'> | null,
+  seen: Pick<NodeDeviceInputParams, 'captureGeneration' | 'geometryGeneration'>,
+) {
+  const untrustedReason =
+    source?.captureGen === seen.captureGeneration
+      ? await source.whyUntrusted?.(seen.geometryGeneration)
+      : undefined;
   return new DeviceControlRefusal(
     'GEOMETRY_UNTRUSTED',
     source
@@ -166,7 +172,7 @@ async function applyInput(
   const source = liveSource(session.targetKey);
   if (!source?.geometryTrusted) {
     await session.backend.releaseHeld();
-    throw await untrustedPicture(source);
+    throw await untrustedPicture(source, params);
   }
   if (
     source.captureGen !== params.captureGeneration ||

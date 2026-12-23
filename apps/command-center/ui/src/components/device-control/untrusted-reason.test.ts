@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { UntrustedReasonProbe } from './untrusted-reason.js';
+import { untrustedPictureKey, UntrustedReasonProbe } from './untrusted-reason.js';
 
 test('each untrusted picture is asked about once, and a late answer about another is dropped', async () => {
   const answers: string[] = [];
@@ -28,4 +28,15 @@ test('each untrusted picture is asked about once, and a late answer about anothe
   asked[1]!('of the session before');
   await settled();
   assert.deepEqual(answers, ['current']);
+});
+
+test('a picture is asked about again after the session was handed on, or its geometry changed', () => {
+  const key = (controlId: string, handoffEpoch: number, geometryGeneration: number) =>
+    untrustedPictureKey(
+      { controlId, target: { handoffEpoch } },
+      { captureGeneration: 1, geometryGeneration },
+    );
+  assert.equal(key('c', 1, 0), key('c', 1, 0));
+  const others = [key('c', 2, 0), key('c', 1, 1), key('d', 1, 0)];
+  assert.ok(!others.includes(key('c', 1, 0)));
 });

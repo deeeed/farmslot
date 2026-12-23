@@ -94,9 +94,10 @@ export function parityView(
   if (machine === undefined) return view(machines, section.checks);
   if (!machines.includes(machine)) return view([], []);
   const probe = section.checks.find((check) => check.id === `probe:${machine}`);
-  // An unprobed node was never compared, so nothing else may be reported about it.
+  // An unprobed node was never compared, so nothing else may be reported about it, except what it
+  // said about its own captures when it connected.
   const checks = probe
-    ? [probe]
+    ? [probe, ...section.checks.filter(({ id }) => id === `capture-stream:${machine}`)]
     : section.checks
         .filter(({ id }) => !id.startsWith('probe:'))
         .map((check) => checkFor(check, machine));
