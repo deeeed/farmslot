@@ -8,6 +8,7 @@ import type {
 } from '../rpc/native-session.js';
 import { Methods } from '../rpc/registry.js';
 
+import { laneDisplayTitle } from './lane-title.js';
 import {
   buildNativeSessionHandoverBrief,
   evaluateNativeSessionInfoHealth,
@@ -41,7 +42,7 @@ export function activeNativeChildLanes(
       child.state === 'failed'
     )
       return [];
-    const label = parent.laneLabel ?? child.name ?? child.id.slice(0, 8);
+    const label = laneDisplayTitle(child);
     return [{ id: child.id, executionNodeId: child.executionNodeId, label, state: child.state }];
   });
 }

@@ -36,6 +36,7 @@ import { autoLinksChanged, projectRecordRepos } from './session-links-projection
 import {
   effectiveWorkLinks,
   launchIntoDetectedRecord,
+  renamedRecord,
   SessionLinksIndex,
   type SessionLinksRecord,
   SessionLinksStore,
@@ -273,12 +274,7 @@ export function noteSessionTitle(
   const ref = { executionNodeId: session.executionNodeId, sessionId: session.id };
   const record = ownedRecord(ref, session.ownerPrincipalId);
   if (!record || record.title === session.name) return;
-  const { title: _previous, ...rest } = record;
-  saveSessionLinks({
-    ...rest,
-    ...(session.name ? { title: session.name } : {}),
-    updatedAt: new Date().toISOString(),
-  });
+  saveSessionLinks(renamedRecord(record, session.name));
 }
 
 /** Captured once at the send site, capped; transcripts are never re-read to index it. */

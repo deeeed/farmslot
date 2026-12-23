@@ -53,10 +53,15 @@ async function proveHome(ctx, before) {
   await shot('1-home');
   assert.deepEqual(await spending(ctx), before, 'Home starts no agent session');
 
-  await click("id('needs-call-action')");
-  await reach((s) => s.needs.length === 1, 'a decision answered in place');
+  await click("id('needs-call-open')");
+  await reach((s) => /^#run\//.test(s.hash) && !s.home, 'a decision opened on its run');
   const { run } = await ctx.client.call('run.get', { runId: runs.decision });
-  assert.ok(run.decisions.every((decision) => decision.resolvedAt));
+  assert.ok(
+    run.decisions.every((decision) => !decision.resolvedAt),
+    'and answered by nobody',
+  );
+  await visit(ctx, '#home');
+  await reach((s) => s.home && s.units.length === 1, 'Home again');
 
   await click("id('active-work-unit').querySelector('.name')");
   await reach((s) => s.inspector && /workPanel=steps/.test(s.hash), 'the Work Inspector');

@@ -1,0 +1,1 @@
+- Home cards open each decision instead of answering it, and Home and Inbox name what opens, such as "Open run to review".

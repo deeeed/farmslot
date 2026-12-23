@@ -16,6 +16,7 @@ import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import {
   emptyNativeSessionWorkLinks,
   foldSessionSearchText,
+  hierarchyAfterRename,
   isNativeSessionId,
   isNativeSessionTaskProgress,
   isSessionTmuxLink,
@@ -144,6 +145,19 @@ export function launchIntoDetectedRecord(
     ...(init.hierarchy ? { hierarchy: init.hierarchy } : {}),
     ...(init.workLinks ? { workLinks: init.workLinks } : {}),
     ...(session.generation ? { generation: session.generation } : {}),
+  };
+}
+
+/** The record under its new name; a cleared name leaves the lane label as it was. */
+export function renamedRecord(
+  { title: _previous, ...rest }: SessionLinksRecord,
+  name: string | undefined,
+): SessionLinksRecord {
+  return {
+    ...rest,
+    ...(name ? { title: name } : {}),
+    ...(name && rest.hierarchy ? { hierarchy: hierarchyAfterRename(rest.hierarchy) } : {}),
+    updatedAt: new Date().toISOString(),
   };
 }
 

@@ -1,4 +1,4 @@
-// What waits on a person now, longest wait first, and which of it is answered in place. Pure.
+// What waits on a person now, longest wait first, and the screen that answers it. Pure.
 import {
   awaitsHumanDecision,
   decisionBlocksRun,
@@ -11,7 +11,7 @@ import {
   type SlotStatus,
 } from '@farmslot/protocol';
 
-import { evidenceOnlyDecisionIds, isResultDecision } from './result-decision.js';
+import { evidenceOnlyDecisionIds } from './result-decision.js';
 
 interface NeedsCallBase {
   /** Stable across refreshes. */
@@ -128,24 +128,44 @@ export function needsCallItems(input: NeedsCallInput): NeedsCallItem[] {
   });
 }
 
-const OWN_SCREEN_KINDS: ReadonlySet<string> = new Set([
+/** The screen that shows a decision in full and answers it. */
+export type DecisionScreen =
+  | { screen: 'run'; runId: string; label: string }
+  | { screen: 'family'; familyId: string; runId: string; label: string }
+  | { screen: 'roadmap'; route: string; label: string }
+  /** The decision alone, for one that no other screen shows in full. */
+  | { screen: 'decision'; label: string };
+
+/** A run's delivered work or review, judged on the run's own screen. */
+const RUN_REVIEW_KINDS: ReadonlySet<string> = new Set([
   'review',
   'ready',
-  'retrospective',
-  // Its answer needs a chosen slot.
-  'slot_picker',
+  'output-review',
+  'result-decision',
 ]);
 
-/** Whether the decision's buttons are all it needs. Others are answered on their own screen. */
-export function decisionAnswersInPlace(decision: PendingDecision): boolean {
-  const context: { kind?: unknown } | undefined = decision.context;
-  return (
-    !isResultDecision(decision) &&
-    decision.type !== 'improvement' &&
-    !OWN_SCREEN_KINDS.has(decision.payload?.kind ?? '') &&
-    context?.kind !== 'roadmap-promotion' &&
-    decision.actions.length > 0
-  );
+/** Their proposal is on the decision itself; the run's screen does not show it. */
+const DECISION_ONLY_TYPES: ReadonlySet<string> = new Set(['improvement', 'engine_learnings_draft']);
+
+/**
+ * Where a decision is answered. Lists of what waits only link there: none of them shows enough to
+ * answer from, so there is no decision they may resolve in place.
+ */
+export function decisionScreen(decision: PendingDecision): DecisionScreen {
+  const context: { kind?: unknown; route?: unknown } | undefined = decision.context;
+  if (context?.kind === 'roadmap-promotion' && typeof context.route === 'string' && context.route)
+    return { screen: 'roadmap', route: context.route, label: 'Open roadmap item' };
+  const kind = decision.payload?.kind ?? '';
+  const { runId, familyId } = decision.runMeta ?? {};
+  if (!runId || DECISION_ONLY_TYPES.has(decision.type))
+    return { screen: 'decision', label: 'Open decision' };
+  if ((decision.type === 'retrospective' || kind === 'retrospective') && familyId)
+    return { screen: 'family', familyId, runId, label: 'Open review' };
+  return {
+    screen: 'run',
+    runId,
+    label: RUN_REVIEW_KINDS.has(kind) ? 'Open run to review' : 'Open run',
+  };
 }
 
 /** How long something has waited, such as `4m` or `2h 10m`. */

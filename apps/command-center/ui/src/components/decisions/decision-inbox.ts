@@ -17,7 +17,7 @@ import {
   Methods,
 } from '@farmslot/protocol';
 import type { ResourceQueryState } from '@farmslot/protocol/client-cache';
-import { isResultDecision } from '@farmslot/review-dispatch';
+import { decisionScreen, isResultDecision } from '@farmslot/review-dispatch';
 
 import { gateway } from '../../gateway-client.js';
 import { type AppState, getState, isHydrating, subscribe as subscribeState } from '../../state.js';
@@ -35,7 +35,6 @@ import { renderRunTitle } from '../shared/run-title.js';
 
 import {
   actionStyle,
-  decisionWorkspaceLink,
   renderDecisionChecks,
   renderDecisionMeta,
   renderLearningsDraftCard,
@@ -57,7 +56,8 @@ import {
   retainNeedsYouKey,
 } from './needs-you-model.js';
 import {
-  needsYouRowHref,
+  decisionGateHref,
+  needsYouLink,
   renderLearningsBucket,
   renderNeedsYouBadges,
   renderNeedsYouEmpty,
@@ -133,16 +133,10 @@ export class DecisionInbox extends LitElement implements NeedsYouKeyboardHost {
     return this._shownItems.map((item) => item.key);
   }
 
-  /** Enter: the screen that owns the row, or this decision on its own. */
+  /** Enter: the screen that answers the row. */
   openRow(key: string): void {
     const item = this._shownItems.find((candidate) => candidate.key === key);
-    if (!item) return;
-    if (item.kind !== 'decision') navigateHash(needsYouRowHref(item));
-    else
-      navigateHash(
-        decisionWorkspaceLink(item.decision)?.href ??
-          `#decisions?gate=${encodeURIComponent(item.decision.id)}`,
-      );
+    if (item) navigateHash(needsYouLink(item).href);
   }
 
   private _setFilter(filter: NeedsYouFilter): void {
@@ -276,7 +270,13 @@ export class DecisionInbox extends LitElement implements NeedsYouKeyboardHost {
     });
   }
 
+  /** Whether this decision was opened on its own. In the list, cards only link to their screen. */
+  private _isOpened(decision: PendingDecision): boolean {
+    return decision.id === this.selectedDecisionId;
+  }
+
   private _handleDecisionKeydown(event: KeyboardEvent, decision: PendingDecision) {
+    if (!this._isOpened(decision)) return;
     if (!/^[1-9]$/.test(event.key) || isResultDecision(decision)) return;
     // A digit typed into the card's message box, or Cmd+1, is not an answer.
     if (event.metaKey || event.ctrlKey || event.altKey || shortcutFocus(event).editable) return;
@@ -357,6 +357,7 @@ export class DecisionInbox extends LitElement implements NeedsYouKeyboardHost {
   private _renderImprovement(d: PendingDecision) {
     return renderImprovementCard({
       payload: this._livePayloads.get(d.id) ?? (d.payload as ImprovementDiffPayload | undefined),
+      summary: !this._isOpened(d),
       testFilter: this._testFilter,
       canAct: this._canAct,
       chatInput: this._chatInputs.get(d.id) ?? '',
@@ -373,7 +374,6 @@ export class DecisionInbox extends LitElement implements NeedsYouKeyboardHost {
   private _renderDecision(item: Extract<NeedsYouItem, { kind: 'decision' }>, nowMs: number) {
     const d = item.decision;
     const color = typeColor(d.type);
-    const workspaceLink = decisionWorkspaceLink(d);
     const active = item.key === this._activeKey;
     return html`
       <div
@@ -401,14 +401,7 @@ export class DecisionInbox extends LitElement implements NeedsYouKeyboardHost {
         ${d.type === 'retrospective' ? renderRetrospectiveCard(d) : nothing}
         ${d.type === 'improvement' ? this._renderImprovement(d) : nothing}
         ${d.type === 'engine_learnings_draft' ? renderLearningsDraftCard(d) : nothing}
-        <div class="decision-actions">
-          ${workspaceLink
-            ? html`<a class="decision-open-link" href=${workspaceLink.href}
-                >${workspaceLink.label} →</a
-              >`
-            : nothing}
-          ${this._renderActions(d)}
-        </div>
+        <div class="decision-actions">${this._renderLinks(item)} ${this._renderActions(d)}</div>
         ${this._resolveErrors.has(d.id)
           ? html`<div class="inbox-error" data-decision-error=${d.id} role="alert">
               ${this._resolveErrors.get(d.id)}
@@ -416,6 +409,23 @@ export class DecisionInbox extends LitElement implements NeedsYouKeyboardHost {
           : nothing}
       </div>
     `;
+  }
+
+  private _renderLinks(item: Extract<NeedsYouItem, { kind: 'decision' }>) {
+    const { decision } = item;
+    const own = decisionGateHref(decision);
+    const link = needsYouLink(item);
+    const links = [
+      link,
+      // The roadmap cannot dismiss the request, so its decision stays one click away.
+      ...(decisionScreen(decision).screen === 'roadmap'
+        ? [{ href: own, label: 'Open decision' }]
+        : []),
+    ].filter(({ href }) => !this._isOpened(decision) || href !== own);
+    return links.map(
+      ({ href, label }) =>
+        html`<a class="ny-open" data-testid="needs-you-open" href=${href}>${label} →</a>`,
+    );
   }
 
   private _renderActions(d: PendingDecision) {
@@ -434,7 +444,7 @@ export class DecisionInbox extends LitElement implements NeedsYouKeyboardHost {
             </button>
           `
         : nothing}
-      ${(isResultDecision(d) ? [] : d.actions).map(
+      ${(this._isOpened(d) && !isResultDecision(d) ? d.actions : []).map(
         (action, index) => html`
           <div class="decision-action">
             <button
@@ -469,7 +479,7 @@ export class DecisionInbox extends LitElement implements NeedsYouKeyboardHost {
     const queue = this._queue();
     const items = this._itemsToShow(queue);
     const keys = items.map((item) => item.key);
-    // The next row is marked but not focused: a second press of `1` must not answer it unseen.
+    // The next row is marked but not focused, so a refresh never moves the page under the reader.
     this._activeKey = retainNeedsYouKey(this.shownKeys(), keys, this._activeKey);
     this._shownItems = items;
     const counts = needsYouFilterCounts(queue);

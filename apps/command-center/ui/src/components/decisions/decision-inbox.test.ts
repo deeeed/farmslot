@@ -309,6 +309,93 @@ const readySelection = (suffix: string) => ({
   packageHeadSha: `head-${suffix}`,
 });
 
+test('the list only links to the screen that answers; an opened decision answers there', async (t) => {
+  const output = runDecision(
+    { kind: 'output-review', manifestDigest: 'manifest', reportPath: 'report.md' },
+    'close-run',
+    { id: 'output', type: 'engine_output_review' },
+  );
+  const { payload: _payload, runMeta: _runMeta, ...standalone } = output;
+  const alert: PendingDecision = {
+    ...standalone,
+    id: 'alert',
+    type: 'blocked_alert',
+    actions: [{ id: 'dismiss', label: 'Dismiss', style: 'primary' }],
+  };
+  const roadmap: PendingDecision = {
+    ...alert,
+    id: 'idea',
+    context: { kind: 'roadmap-promotion', route: '#roadmap?item=ri_1' },
+  };
+  const { answers } = await connectInbox(t, [output, alert, roadmap]);
+  const { DecisionInbox } = await import('./decision-inbox.js');
+  const inbox = new DecisionInbox();
+  const card = (decision: PendingDecision) =>
+    litText([
+      Reflect.get(inbox, '_renderLinks').call(inbox, { kind: 'decision', decision }),
+      Reflect.get(inbox, '_renderActions').call(inbox, decision),
+    ]);
+  const press = async (decision: PendingDecision) => {
+    const event = Object.assign(new Event('keydown', { cancelable: true }), { key: '1' });
+    Reflect.get(inbox, '_handleDecisionKeydown').call(inbox, event, decision);
+    await flush();
+    return event.defaultPrevented;
+  };
+  for (const decision of [output, alert, roadmap]) {
+    assert.doesNotMatch(card(decision), /data-action-id/, decision.id);
+    assert.equal(await press(decision), false, `1 does nothing on ${decision.id}`);
+  }
+  assert.deepEqual(answers(), []);
+  assert.match(card(output), /href=#run\/run-133\s*>Open run to review →/);
+  assert.match(card(alert), /href=#decisions\?gate=alert\s*>Open decision →/);
+  assert.match(card(roadmap), /href=#roadmap\?item=ri_1\s*>Open roadmap item →/);
+  assert.match(card(roadmap), /href=#decisions\?gate=idea\s*>Open decision →/);
+
+  inbox.selectedDecisionId = 'alert';
+  assert.match(card(alert), /data-action-id=dismiss/);
+  assert.doesNotMatch(card(alert), /Open decision/, 'it does not link to itself');
+  assert.equal(await press(alert), true);
+  assert.equal(answers().length, 1);
+});
+
+test('Enter opens the screen that answers the row', async () => {
+  const { needsYouLink } = await import('./needs-you-renderers.js');
+  const { DecisionInbox } = await import('./decision-inbox.js');
+  const decision = runDecision(
+    { kind: 'output-review', manifestDigest: 'manifest', reportPath: 'report.md' },
+    'close-run',
+  );
+  const item = { kind: 'decision', key: 'decision:gate', decision, title: '', kindLabel: '' };
+  const inbox = new DecisionInbox();
+  Reflect.set(inbox, '_shownItems', [item]);
+  const before = location.hash;
+  try {
+    inbox.openRow('decision:gate');
+    assert.equal(location.hash, `#run/${RUN_ID}`);
+    assert.equal(
+      needsYouLink({ ...item, kind: 'decision', source: 'run_gate' }).href,
+      location.hash,
+    );
+  } finally {
+    location.hash = before;
+  }
+});
+
+test('Home cards link to the same screens and offer no answer', async () => {
+  const { NeedsCallList } = await import('../front-door/needs-call-list.js');
+  const list = new NeedsCallList();
+  const decision = runDecision(
+    { kind: 'output-review', manifestDigest: 'manifest', reportPath: 'report.md' },
+    'mark-reviewed',
+  );
+  list.items = [
+    { kind: 'decision', key: 'd', source: 'run_gate', decision, title: 'Out', kindLabel: 'Review' },
+  ];
+  const text = litText(list.render());
+  assert.match(text, /href=#run\/run-133\s*>Open run to review →/);
+  assert.doesNotMatch(text, /<button/);
+});
+
 test('approve-publish on a ready gate sends the displayed package through run.resolveDecision', async (t) => {
   const decision = readyDecision('old');
   const inbox = await connectInbox(t, [decision]);

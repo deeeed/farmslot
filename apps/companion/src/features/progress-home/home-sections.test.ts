@@ -13,7 +13,6 @@ import {
 import { AT, chat, decision, idea, run, slot } from './home-data.fixtures';
 import {
   answer,
-  confirm,
   control,
   copied,
   has,
@@ -43,26 +42,21 @@ const holdDecisions = (...decisions: ReturnType<typeof decision>[]) => {
   return seed({ decisions });
 };
 
-test('a plain decision is answered on its card, after a confirmation', async (t) => {
-  await home(t);
-  await holdDecisions(decision('d1'));
-  answer(Methods.DECISION_RESOLVE, () => ({}));
-  await press('home-call-action-d1-yes');
-  assert.deepEqual(sent(Methods.DECISION_RESOLVE), [], 'a tap alone answers nothing');
-  await confirm('Cancel');
-  assert.deepEqual(sent(Methods.DECISION_RESOLVE), []);
-  await press('home-call-action-d1-yes');
-  await confirm('Yes');
-  assert.deepEqual(sent(Methods.DECISION_RESOLVE), [{ decisionId: 'd1', actionId: 'yes' }]);
-});
-
-test('an answer to a decision someone else closed is refused on its card', async (t) => {
+test('a decision is only opened from its card, never answered there', async (t) => {
   const { text } = await home(t);
-  await holdDecisions(decision('d1'));
-  answer(Methods.DECISION_LIST, () => ({ decisions: [] }));
-  await press('home-call-action-d1-yes');
-  await confirm('Yes');
-  assert.match(text(), /This decision changed/);
+  const runMeta = { runId: 'r1', flowType: 'dev', ticketOrPr: 'X-1' } as const;
+  await holdDecisions(
+    decision('d1'),
+    decision('out', {
+      runMeta,
+      payload: { kind: 'output-review', manifestDigest: 'digest', reportPath: 'report.md' },
+    }),
+  );
+  assert.equal(has('home-call-action-d1-yes'), false);
+  assert.match(text(), /Open decision →/);
+  assert.match(text(), /Open run to review →/);
+  await press('home-call-open-decision:out');
+  assert.match(JSON.stringify(visited.at(-1)), /\/decision\/\[id\].*out.*r1/);
   assert.deepEqual(sent(Methods.DECISION_RESOLVE), []);
 });
 

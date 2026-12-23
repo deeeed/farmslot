@@ -1,0 +1,1 @@
+- Renaming a child chat drops the old description from its lane label, keeping only a number such as `Lane 244`, so the sidebar shows the new name.

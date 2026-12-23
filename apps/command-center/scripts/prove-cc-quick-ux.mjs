@@ -138,15 +138,32 @@ const stateOf = async (id) =>
 
 /** One lead and five lanes; names run against the wanted order so a name sort cannot pass. */
 async function seedSessions() {
-  const create = async (name, parent, text, state = 'idle') => {
-    const { session } = await client.call('native.session.create', {
-      runner: 'codex',
-      cwd: fixture.cwd,
-      name,
-      approvalMode: 'ask',
-      ...(parent ? { hierarchy: { parentSessionId: parent, laneLabel: name } } : {}),
-    });
+  const create = async (name, parent, text, state = 'idle', laneLabel = name, rename = '') => {
+    const { session } = await until(
+      () =>
+        client
+          .call('native.session.create', {
+            runner: 'codex',
+            cwd: fixture.cwd,
+            name,
+            approvalMode: 'ask',
+            ...(parent ? { hierarchy: { parentSessionId: parent, laneLabel } } : {}),
+          })
+          .catch((error) => {
+            // A busy machine can miss the host's start window; nothing was created, so ask again.
+            if (/^NATIVE_(HOST|SOURCE)_UNAVAILABLE$/.test(error.code)) return null;
+            throw error;
+          }),
+      `${name} created`,
+      180_000,
+    );
     await until(async () => (await stateOf(session.id)) === 'idle', `${name} idle`);
+    if (rename)
+      await client.call('native.session.rename', {
+        sessionId: session.id,
+        executionNodeId: 'local',
+        name: rename,
+      });
     if (text) {
       await client.call('native.session.send', {
         sessionId: session.id,
@@ -164,10 +181,10 @@ async function seedSessions() {
     return session.id;
   };
   const lead = await create('proof-lead');
-  await create('a-closed', lead, '', 'closed');
-  await create('b-closed', lead, '', 'closed');
-  await create('c-idle', lead);
-  await create('d-running', lead, 'long turn', 'running');
+  await create('a-closed', lead, '', 'closed', 'Lane 216');
+  await create('b-closed', lead, '', 'closed', 'Lane 244: Reply to message');
+  await create('c-idle', lead, '', 'idle', 'Lane 248');
+  await create('before', lead, 'long turn', 'running', 'Lane 245: Old words', 'd-running');
   await create('e-waiting', lead, 'approval', 'waiting');
   return lead;
 }
@@ -350,8 +367,29 @@ async function proveViews({ page, errors }, token, lead) {
     const every = await until(async () => (await lanes()).length === 5 && lanes(), `${name} open`);
     result.badge = await read("return text(q('pinned-child-lanes-toggle')[0]);");
     result.archivedToggles = await read("return q('pinned-archived-lanes-toggle').length;");
+    // The phone sidebar slides open; the rows are read once they have their full width.
+    await until(
+      () =>
+        read(`const row=all.find(e=>e.dataset?.pinnedLane);row.scrollIntoView({block:'center'});
+          return row.getBoundingClientRect().width>150;`),
+      `${name} lane rows at full width`,
+    );
     await capture('lanes');
     result.lanes = every;
+    // A bare number also shows the session's name, open or closed; a renamed lane shows its new one.
+    result.laneTitles = await read(
+      "return all.filter(e=>e.dataset?.pinnedLane).map(e=>e.title.split('\\n')[0]);",
+    );
+    assert.deepEqual(result.laneTitles.slice(0, 3), [
+      'e-waiting',
+      'Lane 245: d-running',
+      'Lane 248: c-idle',
+    ]);
+    assert.deepEqual(result.laneTitles.slice(3).sort(), [
+      'Lane 216: a-closed',
+      'Lane 244: Reply to message',
+    ]);
+    assert.ok(every.every((lane, index) => lane.startsWith(result.laneTitles[index])));
     assert.deepEqual(
       every.map((lane) => lane.split('|')[1]),
       ['attention', 'running', 'idle', 'closed', 'closed'],

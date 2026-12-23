@@ -5,13 +5,17 @@
 //      FARMSLOT_CDP_PORT=<port> node --import tsx apps/command-center/scripts/prove-needs-you-channel.mjs
 // WORKBENCH_PROOF_OUTPUT keeps screenshots and results.
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 const minutesAgo = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString();
 
-/** Runs in the gateway's environment before it boots: four gates and two background reviews. */
+/**
+ * Runs in the gateway's environment before it boots: gates on runs, two decisions without a run and
+ * two background reviews.
+ */
 async function seed(output) {
   const { createRun, getRun, persistRunNow, updateRun } =
     await import('../../../services/gateway/src/runs/store.js');
@@ -42,9 +46,16 @@ async function seed(output) {
     plan: await add('PLAN', 'monitoring', [
       decision(
         'ny-plan',
-        'plan_confirmation',
-        `Confirm the plan for ${'a-very-long-branch-name-without-any-break-'.repeat(4)}`,
+        'engine_output_review',
+        `Review the output of ${'a-very-long-branch-name-without-any-break-'.repeat(4)}`,
         45,
+        {
+          payload: { kind: 'output-review', manifestDigest: 'digest', reportPath: 'report.md' },
+          actions: [
+            { id: 'mark-reviewed', label: 'Mark reviewed', style: 'primary' },
+            { id: 'close-run', label: 'Close run', style: 'danger' },
+          ],
+        },
       ),
     ]),
     alert: await add('ALERT', 'monitoring', [
@@ -72,6 +83,21 @@ async function seed(output) {
       }),
     ]),
   };
+  // Decisions no run owns, as workers and `farmslot roadmap` write them.
+  const standalone = (id, minutes, title, context) => {
+    const task = path.join(process.env.FARMSLOT_PROJECTS_DIR, 'needs-you-proof', 'tasks', id);
+    mkdirSync(task, { recursive: true });
+    const { createdAt, ...rest } = decision(id, 'blocked_alert', title, minutes);
+    writeFileSync(
+      path.join(task, '.pending_decision.json'),
+      JSON.stringify({ ...rest, context, created_at: createdAt }),
+    );
+  };
+  standalone('ny-idea', 100, 'Review the promotion of an idea', {
+    kind: 'roadmap-promotion',
+    route: '#roadmap?item=ri_proof',
+  });
+  standalone('ny-alone', 20, 'A build outside any run is stuck', {});
   writeFileSync(output, JSON.stringify(runs));
 }
 
@@ -90,7 +116,10 @@ if (process.argv[2]) {
   process.exit(0);
 }
 
-const { log, open, resize, runProof, until } = await import('./lib/sessions-proof-stack.mjs');
+const { env, log, open, resize, runProof, temporary, until } =
+  await import('./lib/sessions-proof-stack.mjs');
+env.FARMSLOT_PROJECTS_DIR = path.join(temporary, 'projects');
+mkdirSync(env.FARMSLOT_PROJECTS_DIR);
 
 const STATE = `const inbox=all.find(e=>e.tagName==='DECISION-INBOX');
   const rows=all.filter(e=>e.dataset?.needsYouKey);
@@ -109,6 +138,11 @@ const STATE = `const inbox=all.find(e=>e.tagName==='DECISION-INBOX');
     sections:all.filter(e=>e.dataset?.testid?.startsWith('needs-you-section-')&&shown(e)).map(e=>e.dataset.testid.slice(18)),
     chips:Object.fromEntries(all.filter(e=>e.classList?.contains('ny-chip')).map(e=>[e.dataset.testid.slice(17),Number(text(e.querySelector('.ny-chip-count')))])),
     pressed:all.filter(e=>e.classList?.contains('ny-chip')&&e.getAttribute('aria-pressed')==='true').map(e=>e.dataset.testid.slice(17)).join(),
+    answers:all.filter(e=>e.dataset?.actionId&&shown(e)).map(e=>e.dataset.decisionId+':'+e.dataset.actionId),
+    copilot:ids('decision-ask-copilot').length,
+    links:rows.flatMap(row=>[...row.querySelectorAll('[data-testid="needs-you-open"]')].map(a=>text(a)+' '+a.getAttribute('href'))),
+    home:ids('needs-call-card').map(e=>({key:e.dataset.needsKey,buttons:e.querySelectorAll('button').length,link:text(e.querySelector('a'))+' '+e.querySelector('a').getAttribute('href')})),
+    run:text(all.find(e=>e.classList?.contains('gate-section')&&shown(e))),
     approve:id('native-approve')?.disabled===false,
     cut:!inbox?[]:walk(inbox.shadowRoot).filter(e=>shown(e)&&(e.matches('button,a,[data-needs-you-key],.ny-badge'))&&!e.closest('diff-review')
       &&(e.getBoundingClientRect().right>innerWidth+1||e.getBoundingClientRect().left<0||e.scrollWidth>e.clientWidth+1&&getComputedStyle(e).display!=='inline'))
@@ -145,7 +179,7 @@ async function shot(drive, name) {
 }
 
 /** Order, counts, badge, and the split between urgent work and background reviews. */
-async function triage(ctx, name, urgent, learnings) {
+async function triage(ctx, name, urgent, learnings, links) {
   const { drive } = ctx;
   const { click, reach } = drive;
   const first = await visit(ctx, '#decisions', urgent.length, `${name} urgent list`);
@@ -168,6 +202,9 @@ async function triage(ctx, name, urgent, learnings) {
     `ages ${first.ages}`,
   );
   assert.doesNotMatch(first.text, /Retrospective for|Improve the worker/);
+  assert.deepEqual(first.links, links, 'each row links to the screen that answers it');
+  assert.deepEqual(first.answers, [], 'the list answers nothing itself');
+  assert.equal(first.copilot, urgent.filter((key) => key.startsWith('decision:')).length);
   await shot(drive, `${name}-1-urgent`);
 
   for (const [filter, rows] of [
@@ -184,6 +221,9 @@ async function triage(ctx, name, urgent, learnings) {
   const reviews = await drive.state();
   assert.match(reviews.text, /Tell workers to install first/);
   assert.match(reviews.text, /What the run learned/);
+  assert.deepEqual(reviews.answers, []);
+  assert.match(reviews.links.join(), /Open decision → #decisions\?gate=ny-improvement/);
+  assert.match(reviews.links.join(), /Open review → #family\//);
 
   await click("id('needs-you-filter-all_urgent')");
   const back = await reach((s) => s.pressed === 'all_urgent', `${name} all urgent`);
@@ -193,7 +233,7 @@ async function triage(ctx, name, urgent, learnings) {
   log(`${name} triage`);
 }
 
-/** `j`/`k` stop at the ends, Escape lets go, and typing a digit in a card never answers it. */
+/** `j`/`k` stop at the ends, Escape lets go, and a digit answers nothing from the list. */
 async function keys(ctx, name, urgent) {
   const { drive, press, page } = ctx;
   const { click, reach } = drive;
@@ -206,19 +246,25 @@ async function keys(ctx, name, urgent) {
   await at(urgent[1], 'j moves down');
   await press('k', 'k');
   await at(urgent[0], 'k stops at the top');
+  await press('1', '2');
+  // Long enough for an answer to reach the gateway and come back.
+  await delay(500);
+  assert.deepEqual((await drive.state()).rows, urgent, 'a digit answers nothing');
+  const { run } = await ctx.client.call('run.get', { runId: ctx.runs.blocked });
+  assert.equal(run.decisions[0].resolvedAt, undefined);
   for (const _ of urgent) await press('j');
   await at(urgent.at(-1), 'j stops at the end');
   await shot(drive, `${name}-3-active`);
   await press('Escape');
   await reach((s) => s.focus === 'page' && s.active.length === 0, `${name} Escape lets go`);
 
-  await open({ page }, '#decisions?view=review_learnings');
-  await reach((s) => s.rows.length === 2, `${name} reviews`);
+  await open({ page }, '#decisions?gate=ny-improvement');
+  await reach((s) => s.rows.length === 1 && s.answers.length === 2, `${name} proposal`);
   await click("all.find(e=>e.classList?.contains('chat-input'))");
   await press('1', 'j');
   const typed = await drive.read("return all.find(e=>e.classList?.contains('chat-input')).value;");
   assert.equal(typed, '1j', 'keys in a message box are text');
-  assert.equal((await drive.state()).rows.length, 2);
+  assert.equal((await drive.state()).rows.length, 1);
   // Under the pointer, the proposal's diff keeps its own `j`; elsewhere `j` moves between rows.
   await press('Escape');
   await drive.read(
@@ -274,11 +320,25 @@ async function opens(ctx, name, urgent, gated) {
   await go(`run:${gated}`);
   await reach((s) => s.hash.startsWith(`#run/${gated}`), `${name} gated run`);
   await go('decision:ny-blocked');
+  await reach(
+    (s) => s.hash.startsWith(`#run/${ctx.runs.blocked}`) && /Dismiss/.test(s.run),
+    `${name} the run shows the decision and its answers`,
+  );
+  await go('decision:ny-plan');
+  await reach(
+    (s) => s.hash.startsWith(`#run/${ctx.runs.plan}`) && /Mark reviewed/.test(s.run),
+    `${name} the run shows its output review`,
+  );
+  await drive.shot(`${name}-5-output-review`);
+  await go('decision:ny-alone');
   const alone = await reach(
-    (s) => s.hash.includes('gate=ny-blocked') && s.rows.length === 1,
+    (s) => s.hash.includes('gate=ny-alone') && s.rows.length === 1,
     `${name} decision`,
   );
-  assert.deepEqual(alone.rows, ['decision:ny-blocked']);
+  assert.deepEqual(alone.rows, ['decision:ny-alone']);
+  assert.match(alone.text, /What should the run do next/);
+  assert.deepEqual(alone.answers, ['ny-alone:dismiss', 'ny-alone:keep']);
+  assert.deepEqual(alone.links, [], 'an opened decision does not link to itself');
   await shot(drive, `${name}-5-decision`);
   await click("id('needs-you-show-all')");
   await reach((s) => s.rows.length === urgent.length, `${name} show all`);
@@ -290,29 +350,53 @@ async function opens(ctx, name, urgent, gated) {
   log(`${name} opens`);
 }
 
-/** Answering updates the list and the badge, keeps the place, and reaches the gateway. */
+/** Home's cards link to the same screens and hold no button. */
+async function home({ page, drive }, name, urgent, links) {
+  await open({ page }, '#home');
+  const { home: cards } = await drive.reach((s) => s.home.length === 6, `${name} Home`);
+  assert.deepEqual(
+    cards.map((card) => card.key),
+    urgent.slice(0, 6),
+  );
+  assert.ok(cards.every((card) => card.buttons === 0));
+  const own = links.filter((link) => !link.includes('gate=ny-idea'));
+  assert.deepEqual(
+    cards.map((card) => card.link),
+    own.slice(0, 6),
+  );
+  await drive.shot(`${name}-7-home`);
+  log(`${name} home`);
+}
+
+/** Answering on the screens that own the decisions updates the list, the badge and the gateway. */
 async function answers({ page, drive, press, client, call }, urgent, runs) {
   const { reach, click } = drive;
-  await visit({ page, drive }, '#decisions', urgent.length, 'list');
+  const list = (rows, label) => visit({ page, drive }, '#decisions', rows, label);
+  // On its own page a decision takes a digit.
+  await visit({ page, drive }, '#decisions?gate=ny-alone', 1, 'opened decision');
   await press('j');
-  await reach((s) => s.focus === 'decision:ny-blocked', 'oldest decision');
+  await reach((s) => s.focus === 'decision:ny-alone', 'opened decision in focus');
   await press('1');
-  const left = await reach((s) => s.rows.length === urgent.length - 1, 'answered decision leaves');
+  await reach((s) => s.rows.length === 0, 'answered by its key');
+  const left = await list(urgent.length - 1, 'answered decision left the list');
   assert.equal(left.badge, String(urgent.length - 1));
-  assert.deepEqual(left.active, [urgent[1]], 'the next row takes its place');
-  assert.notEqual(left.focus, urgent[1], 'unfocused, so another `1` cannot answer it');
-  const { run } = await client.call('run.get', { runId: runs.blocked });
-  assert.equal(run.decisions[0].resolvedAction, 'dismiss');
 
-  await click("all.find(e=>e.dataset?.decisionId==='ny-alert'&&e.dataset.actionId==='dismiss')");
-  await reach((s) => !s.rows.includes('decision:ny-alert'), 'a click answers too');
+  await visit({ page, drive }, '#decisions?gate=ny-idea', 1, 'the roadmap request');
+  await click("all.find(e=>e.dataset?.decisionId==='ny-idea'&&e.dataset.actionId==='dismiss')");
+  await reach((s) => s.rows.length === 0, 'a click answers too');
+
+  await open({ page }, `#run/${runs.blocked}`);
+  await click("all.find(e=>e.classList?.contains('gate-action-btn')&&/Dismiss/.test(text(e)))");
+  await until(async () => {
+    const { run } = await client.call('run.get', { runId: runs.blocked });
+    return run.decisions[0].resolvedAction === 'dismiss';
+  }, 'answered on the run');
+
   await call('native.session.close', {});
-  const rest = await reach((s) => s.rows.length === urgent.length - 3, 'a closed chat leaves');
-  assert.equal(rest.badge, String(urgent.length - 3));
-
-  await client.call('run.cancel', { runId: runs.gated });
-  await click("all.find(e=>e.dataset?.decisionId==='ny-plan'&&e.dataset.actionId==='dismiss')");
-  const empty = await reach((s) => s.rows.length === 0 && s.badge === '', 'nothing left');
+  for (const id of [runs.gated, runs.plan, runs.alert])
+    await client.call('run.cancel', { runId: id });
+  const empty = await list(0, 'nothing left');
+  await reach((s) => s.badge === '', 'no badge');
   assert.match(empty.text, /Nothing needs you right now/);
   assert.equal(empty.chips.review_learnings, 2, 'reviews still wait, uncounted');
   await shot(drive, 'phone-6-empty');
@@ -324,13 +408,25 @@ async function prove({ client, create, page, drive, runs }) {
   const call = (method, params) =>
     client.call(method, { sessionId: chat.id, executionNodeId: 'local', ...params });
   await call('native.session.send', { text: 'approval', commandId: crypto.randomUUID() });
-  const ctx = { client, call, page, drive, press: keyboard(page) };
+  const ctx = { client, call, page, drive, runs, press: keyboard(page) };
   const urgent = [
     'decision:ny-blocked',
+    'decision:ny-idea',
     'decision:ny-plan',
+    'decision:ny-alone',
     'decision:ny-alert',
     `session:local:${chat.id}`,
     `run:${runs.gated}`,
+  ];
+  const links = [
+    `Open run → #run/${runs.blocked}`,
+    'Open roadmap item → #roadmap?item=ri_proof',
+    'Open decision → #decisions?gate=ny-idea',
+    `Open run to review → #run/${runs.plan}`,
+    'Open decision → #decisions?gate=ny-alone',
+    `Open run → #run/${runs.alert}`,
+    `Open chat → #native?sessionId=${chat.id}&executionNodeId=local`,
+    `Open run → #run/${runs.gated}`,
   ];
   const learnings = ['decision:ny-improvement', 'decision:ny-retro'];
   for (const [name, width, height, mobile] of [
@@ -338,7 +434,8 @@ async function prove({ client, create, page, drive, runs }) {
     ['phone', 375, 812, true],
   ]) {
     await resize(page, width, height, mobile);
-    await triage(ctx, name, urgent, learnings);
+    await triage(ctx, name, urgent, learnings, links);
+    await home(ctx, name, urgent, links);
     await keys(ctx, name, urgent);
     await opens(ctx, name, urgent, runs.gated);
   }

@@ -213,8 +213,8 @@ if (phase === 'inbox-web') {
   const route = 'decisions';
   const base = new URL(process.env.FARMSLOT_UI_URL ?? `http://localhost:${process.env.VITE_PORT}`);
   assert(['localhost', '127.0.0.1', '[::1]'].includes(base.hostname));
-  base.hash = route;
   const id = randomUUID();
+  base.hash = `${route}?gate=${id}`;
   const project = path.join(projects, `offline-inbox-proof-${id}`);
   const task = path.join(project, 'tasks', 'decision');
   const file = path.join(task, '.pending_decision.json');

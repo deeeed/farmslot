@@ -1,4 +1,5 @@
 import type { PendingDecision } from '@farmslot/protocol';
+import { decisionScreen } from '@farmslot/review-dispatch';
 
 import { groupVisualArtifactPairs } from './artifact-url';
 import { formatDiffStat, presentDecision } from './decision-presentation';
@@ -14,6 +15,12 @@ const TONE_COLORS = {
   info: colors.accent,
 } as const;
 
+/** Every decision opens in the decision workspace here, a roadmap request included. */
+export function decisionOpenLabel(decision: PendingDecision): string {
+  const { screen, label } = decisionScreen(decision);
+  return `${screen === 'roadmap' ? 'Open decision' : label} →`;
+}
+
 export function buildDecisionCardViewModel(decision: PendingDecision) {
   const presentation = presentDecision(decision);
   const diff = formatDiffStat(presentation.diffStat);
@@ -23,14 +30,6 @@ export function buildDecisionCardViewModel(decision: PendingDecision) {
       : presentation.kind === 'ready'
         ? 'ready'
         : 'review';
-  const workspaceOpenLabel =
-    presentation.kind === 'result-decision'
-      ? 'Open decision'
-      : workspaceTarget === 'retro'
-        ? 'Open retrospective workspace'
-        : workspaceTarget === 'ready'
-          ? 'Open ready workspace'
-          : 'Open review workspace';
   const diffArtifactPath = diffArtifactCandidate(presentation.artifactManifest)?.path ?? null;
   const visualPairs = groupVisualArtifactPairs(
     presentation.artifactManifest,
@@ -41,7 +40,7 @@ export function buildDecisionCardViewModel(decision: PendingDecision) {
     toneColor: TONE_COLORS[presentation.tone],
     diff,
     workspaceTarget,
-    workspaceOpenLabel,
+    workspaceOpenLabel: decisionOpenLabel(decision),
     diffArtifactPath,
     visualPairs,
     displayTitle: decisionDisplayTitle(decision),
