@@ -2,6 +2,21 @@
 // cold-start filter bar loads, so only the lazy views that render choices download it.
 import { html, nothing, type TemplateResult } from 'lit';
 
+/** What a plain key picks in a focused group: an arrow the next usable option, a number its place. */
+export function choiceForKey<T extends string>(
+  key: string,
+  options: readonly T[],
+  value: T,
+  unavailable: readonly T[] = [],
+): T | undefined {
+  const usable = options.filter((option) => !unavailable.includes(option));
+  if (/^[1-9]$/.test(key)) return usable.find((option) => option === options[Number(key) - 1]);
+  const at = usable.indexOf(value);
+  if (key === 'ArrowRight' || key === 'ArrowDown') return usable[(at + 1) % usable.length];
+  if (key === 'ArrowLeft' || key === 'ArrowUp') return usable.at(at < 0 ? -1 : at - 1);
+  return undefined;
+}
+
 export function renderChoiceButtons<T extends string>(input: {
   options: readonly T[];
   value: T;
@@ -16,6 +31,8 @@ export function renderChoiceButtons<T extends string>(input: {
   /** Options shown but not choosable now. */
   unavailable?: readonly T[];
   ariaLabel?: string;
+  /** Arrow and number keys pick while the group has the focus. */
+  keys?: boolean;
   testId?: string;
   disabled?: boolean;
 }) {
@@ -23,12 +40,25 @@ export function renderChoiceButtons<T extends string>(input: {
   const groups: Partial<Record<T, string>> = input.groups ?? {};
   const hints: Partial<Record<T, string>> = input.hints ?? {};
   const titles: Partial<Record<T, string>> = input.titles ?? {};
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || input.disabled) return;
+    const next = choiceForKey(event.key, input.options, input.value, input.unavailable);
+    if (next === undefined) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.currentTarget instanceof HTMLElement)
+      [...event.currentTarget.querySelectorAll('button')]
+        .find((button) => button.dataset.choiceValue === next)
+        ?.focus();
+    input.onSelect(next);
+  };
   return html`<div
     class="choice-grid"
     role="group"
     aria-label=${input.ariaLabel ?? nothing}
     data-value=${input.value}
     data-testid=${input.testId ?? ''}
+    @keydown=${input.keys ? onKeyDown : nothing}
   >
     ${input.options.map(
       (option, index) =>

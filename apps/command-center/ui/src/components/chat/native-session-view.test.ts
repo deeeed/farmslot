@@ -290,6 +290,59 @@ test('custom directory does not redirect an unavailable selected machine or crea
   assert.equal(requests, 0);
 });
 
+test('the address has the model of the node switched to, not the one it replaced', async (t) => {
+  const { chooseLaunchNode } =
+    await import('./native-session-view/native-session-view-launch-memory.js');
+  const original = new Map(
+    ['location', 'history'].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]),
+  );
+  const location = { hash: '#native?executionNodeId=macpro&model=xai%2Fgrok-4.7' };
+  const write = (_data: unknown, _title: string, url: string) => {
+    location.hash = url;
+  };
+  Object.defineProperty(globalThis, 'location', { configurable: true, value: location });
+  Object.defineProperty(globalThis, 'history', {
+    configurable: true,
+    value: { pushState: write, replaceState: write },
+  });
+  t.after(() => {
+    for (const [key, descriptor] of original) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  });
+  const catalog: NativeSessionCatalogResult = {
+    runners: [
+      {
+        runner: 'pi',
+        models: ['xai/grok-4.7'],
+        nodeModels: { macpro: ['xai/grok-4.7'], mini: ['litellm/glm-5p3'] },
+        defaultModel: 'xai/grok-4.7',
+        modes: ['default'],
+      },
+    ],
+    contexts: [],
+    executionNodes: ['macpro', 'mini'].map((id) => ({
+      executionNodeId: id,
+      label: id,
+      homeDirectory: '/fixture',
+    })),
+  };
+  const picker = new ReviewDispatchViewModel({
+    context: { allowedActions: ['chat'] },
+    catalog: catalogForNativeRunners(catalog.runners, undefined, 'macpro'),
+    sequence: [{ runner: 'pi', model: 'xai/grok-4.7', effort: null, mode: 'cold' }],
+  });
+  const view = new NativeSessionView();
+  Object.assign(view, { catalog, executionPicker: picker, executionNodeId: 'macpro' });
+  chooseLaunchNode(view, 'mini');
+  Reflect.get(view, 'updated').call(view, new Map([['executionNodeId', 'macpro']]));
+  const params = new URLSearchParams(location.hash.split('?')[1]);
+  assert.equal(params.get('executionNodeId'), 'mini');
+  assert.equal(picker.selection?.model, 'litellm/glm-5p3');
+  assert.equal(params.get('model'), 'litellm/glm-5p3');
+});
+
 test('native Default sends the selected node model after switching execution nodes', async () => {
   const catalog: NativeSessionCatalogResult = {
     runners: [

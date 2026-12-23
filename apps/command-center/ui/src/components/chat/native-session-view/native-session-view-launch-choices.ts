@@ -34,7 +34,8 @@ export function renderLaunchNodeButtons(host: NativeSessionViewState) {
     unavailableNodes: host.unavailableNodes,
   };
   const nodes = launchNodes(source, getState().globalFilters.machines);
-  if (nodes.length < 2) return nothing;
+  // One node is no choice, and the picker names it; with no choices only this says it is offline.
+  if (nodes.length < (source.choices.length ? 2 : 1)) return nothing;
   const unavailable = nodes.filter((node) => !node.available);
   return renderChoiceButtons({
     options: nodes.map((node) => node.id),
@@ -44,6 +45,7 @@ export function renderLaunchNodeButtons(host: NativeSessionViewState) {
     titles: Object.fromEntries(unavailable.map((node) => [node.id, node.unavailableReason ?? ''])),
     unavailable: unavailable.map((node) => node.id),
     ariaLabel: 'Node',
+    keys: true,
     testId: 'native-launch-node',
     disabled: host.busy,
     onSelect: (nodeId) => chooseLaunchNode(host, nodeId),
@@ -71,6 +73,7 @@ export function renderApprovalModeControl(
           bypass: 'Run tools automatically without confirmation prompts',
         },
         ariaLabel: 'Tool approvals',
+        keys: true,
         testId: 'native-approval-mode',
         disabled: session
           ? !host.canChangeApprovalMode || !session.capabilities.approvalModes

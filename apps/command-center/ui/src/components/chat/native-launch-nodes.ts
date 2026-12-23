@@ -25,11 +25,11 @@ export function launchNodes(
   { choices, catalogNodes, unavailableNodes }: LaunchNodeSource,
   machines: readonly string[],
 ): NativePickerNode[] {
-  const nodes = extractNativePickerNodes(choices, catalogNodes, unavailableNodes);
-  const listed = new Set([
-    ...nodes.map((node) => node.id),
-    ...catalogNodes.map((n) => n.executionNodeId),
-  ]);
+  // Without a choice the picker falls back to every node, filtered out or not.
+  const nodes = choices.length
+    ? extractNativePickerNodes(choices, catalogNodes, unavailableNodes)
+    : [];
+  const listed = new Set([...choices, ...catalogNodes].map((entry) => entry.executionNodeId));
   const gone = unavailableNodes.filter(
     ({ executionNodeId: id }) => !listed.has(id) && (!machines.length || machines.includes(id)),
   );

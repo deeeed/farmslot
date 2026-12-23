@@ -1,2 +1,3 @@
 - New Chat shows its nodes as buttons above the folder bar. One click switches node and picks the folder last used there, unavailable nodes are shown disabled with the reason, and the workspace picker opens on the chosen node.
 - Tool approvals are two buttons, Ask and Bypass / yolo, in New Chat and in the session header.
+- Arrow and number keys pick a node or an approval mode while its buttons have the focus.

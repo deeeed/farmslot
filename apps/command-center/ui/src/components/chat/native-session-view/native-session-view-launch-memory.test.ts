@@ -244,6 +244,8 @@ test('node buttons: a node that left with its folders stays as a disabled button
   assert.match(nodeButtons(host).text, /title=Not connected/);
   machines = ['local', 'biggy'];
   assert.deepEqual(nodeButtons(host).shown, ['biggy', 'local*'], 'the machine filter hides it');
+  machines = ['mini'];
+  assert.deepEqual(nodeButtons(host).shown, ['mini!'], 'only the offline machine is asked for');
   machines = [];
   const twoGone = [...unavailableNodes, { executionNodeId: 'biggy', message: 'Not connected' }];
   assert.deepEqual(

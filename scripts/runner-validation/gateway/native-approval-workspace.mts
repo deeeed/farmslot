@@ -170,6 +170,8 @@ try {
       custom: 'true',
       runner: 'claude',
       model: 'haiku',
+      // Not the default, so the launcher starts in Ask and Bypass is a change.
+      approvalMode: 'ask',
     });
   const target: unknown = await (
     await fetch(cdp + '/json/new?' + encodeURIComponent(url), { method: 'PUT' })
@@ -318,7 +320,8 @@ try {
   await page.click('[data-testid=native-approval-mode-bypass]');
   assert.equal(
     await page.evaluate("new URLSearchParams(location.hash.split('?')[1]).get('approvalMode')"),
-    'bypass',
+    null,
+    'the address leaves the default out',
   );
   const beforeReload = await page.evaluate<number>('performance.timeOrigin');
   let documentLoaded = false;

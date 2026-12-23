@@ -83,7 +83,7 @@ async function prove({ call, client, page, drive }) {
 }
 
 /** The node buttons over the folder bar and the tool approvals, each a single press. */
-async function proveNodeButtons({ page, drive, name }) {
+async function proveNodeButtons({ page, drive, name, key }) {
   const { click, reach, read, shot } = drive;
   const param = (state, key) => new URLSearchParams(state.hash.split('?')[1]).get(key);
   const first = await reach((s) => s.nodes.join() === `local*,${OTHER}`, 'both nodes as buttons');
@@ -119,6 +119,23 @@ async function proveNodeButtons({ page, drive, name }) {
   await click("id('native-approval-mode-bypass')");
   await reach((s) => s.approvals.join() === 'ask,bypass*' && !param(s, 'approvalMode'), 'Bypass');
   assert.equal(await read("return all.filter(e=>e.tagName==='SELECT'&&shown(e)).length;"), 0);
+  // Keys pick in the group that has the focus, and are plain text in the prompt.
+  await key('ArrowLeft', 'ArrowLeft', 37);
+  await reach((s) => s.approvals.join() === 'ask*,bypass', 'an arrow picks Ask');
+  await key('2', 'Digit2', 50, '2');
+  await reach((s) => s.approvals.join() === 'ask,bypass*', 'and 2 picks Bypass');
+  await click("id('native-prompt')");
+  await key('1', 'Digit1', 49, '1');
+  await until(() => read("return id('native-prompt').value==='1';"), 'the prompt gets the number');
+  const typed = await reach((s) => s.nodes.length === 2, 'the form after typing');
+  assert.deepEqual([typed.approvals.join(), typed.nodes[0]], ['ask,bypass*', 'local*']);
+  await key('Backspace', 'Backspace', 8);
+  await click("id('native-launch-node-local')");
+  await key('ArrowRight', 'ArrowRight', 39);
+  await reach((s) => s.nodes.join() === `local,${OTHER}*`, 'an arrow switches node');
+  await key('1', 'Digit1', 49, '1');
+  await reach((s) => s.nodes.join() === `local*,${OTHER}`, 'and 1 switches back');
+
   await resize(page, 375, 812, true);
   await shot('4-node-buttons-phone');
   await resize(page, 1280, 860, false);
@@ -129,14 +146,14 @@ async function steps({ call, page, drive }) {
   const { click, reach, read, shot, type } = drive;
   const memory = async () => (await call('operator.prefs.get', {})).preferences['launch.memory'];
   const saved = (check, label) => until(async () => check(await memory()), label);
-  const key = async (name, code, windowsVirtualKeyCode) => {
+  const key = async (name, code, windowsVirtualKeyCode, text = name === 'Enter' ? '\r' : '') => {
     for (const kind of ['keyDown', 'keyUp'])
       await page.session.call('Input.dispatchKeyEvent', {
         type: kind,
         key: name,
         code,
         windowsVirtualKeyCode,
-        ...(kind === 'keyDown' && name === 'Enter' ? { text: '\r' } : {}),
+        ...(kind === 'keyDown' && text ? { text } : {}),
       });
   };
   const launch = async (label) => {
@@ -248,7 +265,7 @@ async function steps({ call, page, drive }) {
   log('New Chat starts where the terminal did');
 
   await click("all.find(e=>e.getAttribute?.('aria-label')==='Close'&&shown(e))");
-  await proveNodeButtons({ page, drive, name });
+  await proveNodeButtons({ page, drive, name, key });
   await click("id('native-workspace-trigger')");
   await click("id('native-tab-custom')");
 
