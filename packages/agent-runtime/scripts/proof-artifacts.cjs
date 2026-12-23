@@ -227,12 +227,12 @@ function restateRecordedClaim(signalPath, stepNumber, now = new Date().toISOStri
 
 /**
  * Keep the claim of a row that a refused completion ticked. The checker ran in between, so this
- * reads the signal again and adds only the claim: a verdict written meanwhile, or the `blocked` a
- * completion started from, stays as it is, and a newer attempt's signal is not touched.
+ * reads the signal again and adds only the claim: a verdict or attempt written meanwhile, or the
+ * `blocked` a completion started from, stays as it is. A new attempt keeps the ticked row, so it
+ * keeps the claim as well.
  */
-function recordRefusedClaim(signalPath, claim, source, attemptId) {
+function recordRefusedClaim(signalPath, claim, source) {
   const signal = readJson(signalPath);
-  if (signal.attemptId !== attemptId) return;
   const events = signal.checklistTiming?.events ?? [];
   if (events.some((event) => event?.stepNumber === claim.stepNumber)) return;
   writeSignal(signalPath, {

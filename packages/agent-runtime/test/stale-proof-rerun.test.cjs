@@ -13,7 +13,6 @@ const {
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { after, describe, test } = require('node:test');
-const { setImmediate } = require('node:timers/promises');
 
 const proofArtifacts = require('../scripts/proof-artifacts.cjs');
 const { CHECKLIST_TARGET_MANIFEST } = require('../scripts/checklist-target.cjs');
@@ -240,17 +239,43 @@ describe('proof rerun after its mark on an unattended run', { concurrency: 4 }, 
     });
   }
 
-  test('a verdict written while completion validates survives its refusal', async () => {
-    const dir = await twoProofTask('two-proofs-concurrent');
-    const verdict = { ...signal(dir), status: 'blocked', reason: 'device offline' };
-    let refused = false;
-    const completion = mark(dir, 'complete', '--mark-last').finally(() => (refused = true));
-    // The row is ticked before the artifact checker starts, which is when the verdict lands.
-    while (!refused && !readFileSync(path.join(dir, 'CHECKLIST.md'), 'utf8').includes('[x] 2.'))
-      await setImmediate();
-    writeFileSync(path.join(dir, 'SIGNAL.json'), JSON.stringify(verdict));
-    assert.equal((await completion).status, 1);
-    assert.equal(signal(dir).status, 'blocked');
-    assert.equal(signal(dir).reason, 'device offline');
-  });
+  // The competing mark runs as the artifact checker starts: after the completion ticked its row
+  // and read the signal, and before it is refused.
+  const during = path.join(root, 'during-validation.cjs');
+  writeFileSync(
+    during,
+    `if (/check-task-artifact-contract\\.mjs$/.test(process.argv[1] ?? '')) {
+      const env = { ...process.env, NODE_OPTIONS: '' };
+      const args = JSON.parse(process.env.COMPETING_MARK);
+      require('node:child_process').execFileSync(process.execPath, args, { env });
+    }`,
+  );
+  for (const competing of [['blocked', '--reason', 'device offline'], ['start']]) {
+    test(`mark ${competing[0]} during validation survives the refusal, with the claim`, async () => {
+      const dir = await twoProofTask(`two-proofs-during-${competing[0]}`);
+      const { attemptId } = signal(dir);
+      const refused = await new Promise((resolve) => {
+        const env = {
+          ...process.env,
+          NODE_OPTIONS: `--require ${during}`,
+          COMPETING_MARK: JSON.stringify([helper, dir, ...competing]),
+        };
+        const args = [helper, dir, 'complete', '--mark-last'];
+        execFile(process.execPath, args, { env }, (error) => resolve(error?.code ?? 0));
+      });
+      assert.equal(refused, 1);
+      const after = signal(dir);
+      if (competing[0] === 'blocked') {
+        assert.equal(after.status, 'blocked');
+        assert.equal(after.reason, 'device offline');
+      } else {
+        assert.equal(after.status, 'running');
+        assert.notEqual(after.attemptId, attemptId);
+      }
+      assert.deepEqual(
+        after.checklistTiming.events.map((event) => event.stepNumber),
+        [1, 2],
+      );
+    });
+  }
 });

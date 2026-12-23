@@ -1090,7 +1090,7 @@ if (terminalCommand) {
   process.on('exit', () => {
     if (!refusalIsRecoverable || target.stepNumber == null || recordedEvent !== -1) return;
     const claim = events.find((event) => event?.stepNumber === target.stepNumber);
-    proofArtifacts.recordRefusedClaim(signalPath, claim, timing.source, signal.attemptId);
+    proofArtifacts.recordRefusedClaim(signalPath, claim, timing.source);
   });
   assertTerminalPackagedEvidence(taskPath, taskDir, terminalCommand);
 }
