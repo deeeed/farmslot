@@ -16,6 +16,7 @@ import {
   type ProjectRuntime,
 } from '@farmslot/adapter-sdk';
 import {
+  digestRecipeDocument,
   type RecipeActionManifestDocument,
   type RecipeArtifactManifestDocument,
   recipeTraceEntries,
@@ -693,10 +694,18 @@ describe('behavioral proof', () => {
     next: 'done',
   };
   type PlanNode = Parameters<typeof validateRuntimeProofPlan>[0]['workflow']['nodes'][string];
-  function plan(nodes: Record<string, Record<string, unknown>>, proofTargets = [target]) {
+  function plan(
+    nodes: Record<string, Record<string, unknown>>,
+    proofTargets = [target],
+    teardown?: string,
+  ) {
     return {
       proofTargets,
-      workflow: { nodes: nodes as unknown as Record<string, PlanNode> },
+      workflow: {
+        entry: Object.keys(nodes)[0]!,
+        ...(teardown ? { teardown } : {}),
+        nodes: nodes as unknown as Record<string, PlanNode>,
+      },
     };
   }
   function rejects(
@@ -727,10 +736,111 @@ describe('behavioral proof', () => {
     rejects(plan({ observe: { action: 'wait', next: 'check' }, check, done }));
   });
 
-  test('plan: a UI wait needs an input somewhere in the composition', () => {
+  test('plan: a UI wait needs an earlier input, navigation or presence check', () => {
+    const absent = { ...wait, expected: 'absent' };
+    const open = { action: 'ui.navigate', next: 'check' };
+    const shown = { action: 'ui.wait_for', text: 'Markets', next: 'check' };
     rejects(plan({ check: wait, done }));
-    rejects(plan({ observe: { action: 'ui.navigate', next: 'check' }, check: wait, done }));
+    rejects(plan({ check: absent, done }));
+    rejects(plan({ observe: shown, check: wait, done }));
+    rejects(plan({ observe: { ...shown, expected: '{{params.state}}' }, check: absent, done }));
     assert.deepEqual(validateRuntimeProofPlan(plan({ press, check: wait, done })), []);
+    assert.deepEqual(validateRuntimeProofPlan(plan({ observe: open, check: wait, done })), []);
+    assert.deepEqual(validateRuntimeProofPlan(plan({ observe: shown, check: absent, done })), []);
+  });
+
+  test('plan: a UI wait before its only input is refused, also inside a call and in teardown', () => {
+    const early = {
+      check: { ...wait, next: 'press' },
+      press: { ...press, next: 'done' },
+      done,
+    };
+    rejects(plan(early));
+    const [finding] = validateRuntimeProofPlan(plan(early));
+    assert.match(finding!.message, /earlier ui\.navigate or UI input action/u);
+
+    const root = plan({
+      child: { action: 'call', ref: 'test.child', proves: ['market'], next: 'done' },
+      done,
+    });
+    const unbound = { ...wait, proves: undefined };
+    rejects(
+      root,
+      new Map([['test.child', plan({ ...early, check: { ...unbound, next: 'press' } }, [])]]),
+    );
+    assert.deepEqual(
+      validateRuntimeProofPlan(
+        root,
+        new Map([['test.child', plan({ press, check: unbound, done }, [])]]),
+      ),
+      [],
+    );
+
+    const cleanup = (first: Record<string, unknown>) =>
+      validateRuntimeProofPlan(
+        plan(
+          {
+            first: { ...first, next: 'done' },
+            done,
+            check: { ...wait, next: 'closed' },
+            closed: done,
+          },
+          [target],
+          'check',
+        ),
+        new Map(),
+        'market',
+      ).map(({ code }) => code);
+    assert.deepEqual(cleanup(press), []);
+    assert.deepEqual(cleanup(observe), [
+      'proof.no_runtime_assertion',
+      'proof.teardown_assertion_missing',
+    ]);
+  });
+
+  test('live proof replays the rule the package was recorded under', async () => {
+    const bundle = await execute({ run: command, assert: assertion, done });
+    const steps = [
+      ['open', { action: 'ui.navigate', target: 'home', intent: 'Open markets.', next: 'check' }],
+      ['check', { ...wait, proves: ['behavior'], next: 'press' }],
+      ['press', { ...press, next: 'done' }],
+      ['done', done],
+    ] as const;
+    const nodes = Object.fromEntries(steps);
+    const recipe = {
+      ...Object(bundle.recipe),
+      workflow: { entry: 'open', nodes },
+    };
+    const digest = digestRecipeDocument(recipe);
+    const input = {
+      ...bundle,
+      recipe,
+      recipeResolution: {
+        schema_version: 1,
+        root: { ref: '$root', digest },
+        dependencies: [],
+        edges: [],
+      },
+      summary: { ...Object(bundle.summary), total: 4, passed: 4 },
+      trace: steps.map(([nodeId, node]) => ({
+        nodeId,
+        ok: true,
+        output: {},
+        ...node,
+      })),
+      manifest: { version: 1, artifacts: [] },
+      artifactPaths: undefined,
+    };
+    const check = (version?: unknown) => () =>
+      validateRuntimeProof({
+        ...input,
+        ...(version === undefined ? {} : { invocation: { proofInferenceVersion: version } }),
+      });
+    assert.doesNotThrow(check(3));
+    for (const version of [undefined, 2])
+      assert.throws(check(version), /behavior has no executed runtime assertion/u);
+    for (const version of [0, null, 4])
+      assert.throws(check(version), /Unsupported proof inference version/u);
   });
 
   test('plan: calls bind parent targets to nested assertions; JSON needs a path', () => {

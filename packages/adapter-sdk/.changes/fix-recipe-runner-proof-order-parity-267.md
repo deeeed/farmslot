@@ -1,0 +1,1 @@
+- Open saved evidence packages under the proof rule recorded in their invocation, so an older `ui.wait_for` recording is never refused by a newer rule.

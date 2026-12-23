@@ -68,6 +68,25 @@ category unset. See [JSON artifact proof](../guides/write-a-recipe.md#json-artif
 for path resolution and a complete node example. `assert_output` and eligible
 `ui.wait_for` assertions also supply observation-bound expectations.
 
+A proving `ui.wait_for` counts only after a passing `ui.navigate` or UI input
+action (`ui.press`, `ui.key_press`, `ui.set_input`, `ui.swipe`, `ui.drag`,
+`ui.long_press`). An absence check also counts after a passing `ui.wait_for`
+that checks presence, so to prove a banner is absent on the starting screen,
+first wait for something that screen always shows. That pairing needs both
+polarities to be known at plan time: the default (presence), a literal
+`expected`, or `visible`/`hidden`. A value such as `{{params.state}}` is not, so
+it neither anchors an absence check nor counts as one; after navigation or input
+it still proves. Planning
+follows the graph, its `call` nodes and teardown, and refuses a proving
+`ui.wait_for` that no path reaches after one of these.
+
+A claim without a `proofMode` is visual when a qualifying assertion, or the
+observation it reads, runs on the UI. If the task registers that claim as
+`state`, declare `proofMode: "state"` in the recipe too, or planning refuses it.
+Each run records these rules as
+`proofInferenceVersion` in `recipe-invocation.json`, and a saved package is
+always judged under the version it recorded.
+
 ## Reading a recorded package
 
 The review-model helpers are experimental source exports. Published adapter-sdk

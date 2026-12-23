@@ -2,18 +2,13 @@ import {
   digestRecipeDocument,
   isRecord,
   normalizeRecipeClaimId,
-  type QualifiedRecipeVisualJudgment,
-  type RecipeArtifactManifestEntry,
-  type RecipeClaimDeclaration,
   type RecipeClaimEvidence,
   type RecipeRepairScope,
   recipeRepairScopeDigest,
   type RecipeRepairSelection,
-  type RecipeResolutionDocument,
   recipeTraceEntries,
   type RecipeValidationFinding,
   type RecipeValidationResult,
-  type RecipeVisualJudgment,
   type RecipeVisualReviewAuthority,
   recordedEvidenceClosureIdentity,
   type RecordedEvidencePackageInput,
@@ -26,52 +21,8 @@ import {
   validateRecipeRepairSelection,
 } from '@farmslot/protocol';
 
-import type { ProofDocument, ProofTraceEntry } from './assertions.js';
 import { groupRecipeCaptureComparisons } from './capture-comparisons.js';
-import { deriveRecipeClaims } from './claims.js';
-import { indexRecordingTimelines } from './moments.js';
-import { planRecipeEvidence } from './plan.js';
-
-/** The same engine derivation serves stored validation and authenticated review. */
-function deriveClaimsFromInput(
-  input: RecordedEvidencePackageInput,
-  judgments: readonly RecipeVisualJudgment[] = [],
-  qualifiedJudgments: readonly QualifiedRecipeVisualJudgment[] = [],
-  codeReviewCertified = false,
-): RecipeClaimEvidence[] {
-  const resolution = input.recipeResolution as RecipeResolutionDocument;
-  const documents = new Map(
-    resolution.dependencies.map((dependency) => [
-      dependency.ref,
-      input.resolvedRecipes![dependency.digest] as ProofDocument,
-    ]),
-  );
-  const registered =
-    isRecord(input.invocation) && Array.isArray(input.invocation.claims)
-      ? (input.invocation.claims as RecipeClaimDeclaration[])
-      : undefined;
-  const plan = planRecipeEvidence(input.recipe as ProofDocument, documents, registered);
-  const trace = Array.isArray(input.trace)
-    ? input.trace
-    : isRecord(input.trace) && Array.isArray(input.trace.entries)
-      ? input.trace.entries
-      : [];
-  return deriveRecipeClaims(
-    {
-      recipeRunId: input.claims!.recipeRunId,
-      ...plan,
-      trace: trace as ProofTraceEntry[],
-      artifacts: (isRecord(input.manifest)
-        ? input.manifest.artifacts
-        : []) as RecipeArtifactManifestEntry[],
-      segments: input.claims!.recording.segments,
-      judgments,
-      timelines: indexRecordingTimelines(Object.values(input.timelines)),
-      codeReviewCertified,
-    },
-    qualifiedJudgments,
-  );
-}
+import { compareStoredClaims, deriveClaimsFromInput } from './package-claims.js';
 
 /** A claim's engine-selected recorded source; fresh claims come from the package itself. */
 export interface RecordedClaimSource {
@@ -497,28 +448,7 @@ function validatePackage(
             'Claim registration does not match the retained execution inputs.',
           );
         const derived = deriveClaimsFromInput(input, input.claims.judgments);
-        for (const actual of derived) {
-          if (!input.claims.criteria.some((claim) => claim.id === actual.id))
-            issue(`claims.${actual.id}`, 'Registered claim is missing from the stored ledger.');
-        }
-        for (const claim of input.claims.criteria) {
-          const actual = derived.find((entry) => entry.id === claim.id);
-          if (!actual || actual.verdict !== claim.verdict)
-            issue(
-              `claims.${claim.id}.verdict`,
-              'Stored verdict does not match the executed expectations.',
-            );
-          if (
-            actual &&
-            (digestRecipeDocument(actual.assertionIndices) !==
-              digestRecipeDocument(claim.assertionIndices) ||
-              digestRecipeDocument(actual.moments) !== digestRecipeDocument(claim.moments))
-          )
-            issue(
-              `claims.${claim.id}.moments`,
-              'Stored assertion/moment references do not match execution.',
-            );
-        }
+        compareStoredClaims(input, derived, issue);
       } catch (error) {
         issue(
           'acceptance-status.json',

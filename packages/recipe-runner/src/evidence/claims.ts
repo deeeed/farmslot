@@ -23,6 +23,7 @@ import {
   qualifyProofNodeRef,
 } from './assertions.js';
 import { occurrenceRecordingCoverage } from './moments.js';
+import { proofRunsUi } from './proof-mode.js';
 
 export interface DeriveRecipeClaimsInput {
   recipeRunId: string;
@@ -137,12 +138,7 @@ export function deriveRecipeClaims(
     ];
     const uiProof =
       assertionIndices.some((index) => input.trace[index]?.action.startsWith('ui.')) ||
-      recipeNodes.some((nodeId) =>
-        [...input.nodes].some(
-          ([id, node]) =>
-            (id === nodeId || id.startsWith(`${nodeId}/`)) && node.action.startsWith('ui.'),
-        ),
-      );
+      proofRunsUi(recipeNodes, input.nodes);
     const proofMode = declaration.proofMode ?? (uiProof ? 'visual' : 'state');
     const momentData = assertionIndices.map((traceIndex) => ({
       traceIndex,
