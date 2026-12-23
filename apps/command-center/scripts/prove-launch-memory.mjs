@@ -4,51 +4,37 @@
 //   yarn --cwd apps/command-center/ui build
 //   FARMSLOT_CDP_PORT=<port> node --import tsx apps/command-center/scripts/prove-launch-memory.mjs
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { closeSync, mkdirSync, openSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, realpathSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
 import path from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 
+import { addSecondPool, OTHER, withSecondNode } from './lib/second-node.mjs';
 import {
-  base,
   fixture,
   log,
   open,
-  output,
   resize,
   runProof,
-  source,
   temporary,
   tmux,
   until,
-  url,
 } from './lib/sessions-proof-stack.mjs';
 
 const HERE = hostname();
-const OTHER = 'proof-b';
 const FORM = '#terminal?view=new&transport=tmux';
 const CHAT = '#terminal?view=new&transport=native';
 const folders = ['alpha', 'beta'].map((name) => path.join(temporary, 'work', name));
 const [alpha, beta] = folders;
 for (const folder of folders) mkdirSync(folder, { recursive: true });
-// The gateway reads its pools at start, so the second machine is there from the beginning.
-writeFileSync(
-  path.join(temporary, 'pool', 'proof-b.json'),
-  JSON.stringify({
-    machine: OTHER,
-    host: 'proof-b.invalid',
-    slots: [
-      {
-        id: 'proof-b-1',
-        enabled: true,
-        mode: 'manual',
-        session: 'proof-b-1',
-        repo: path.join(temporary, 'slot-b'),
-      },
-    ],
-  }),
-);
+addSecondPool([
+  {
+    id: 'proof-b-1',
+    enabled: true,
+    mode: 'manual',
+    session: 'proof-b-1',
+    repo: path.join(temporary, 'slot-b'),
+  },
+]);
 
 const STATE = `const field=id('terminal-launch-cwd'),trigger=id('native-workspace-trigger');
   return {
@@ -72,51 +58,6 @@ const pressed = (name, state) =>
   state.machines.length === 2 &&
   state.machines.every((m) => m.endsWith('*') === (m === `${name}*`));
 
-/** A second node daemon, registered with its own credential, on the same private tmux server. */
-async function startOther(call) {
-  const { principal } = await call('principal.create', {
-    subject: {
-      type: 'node',
-      displayName: `node-${OTHER}`,
-      machine: OTHER,
-      nativeOwnerPrincipalId: 'test-automation',
-    },
-    roles: [],
-  });
-  const { secret } = await call('credential.issue', {
-    principalId: principal.id,
-    displayName: OTHER,
-  });
-  const fd = openSync(path.join(output, 'node-b.log'), 'w');
-  const child = spawn(process.execPath, ['--import', 'tsx', 'services/node/src/index.ts'], {
-    cwd: source,
-    env: {
-      ...base,
-      FARMSLOT_HOME: path.join(temporary, 'node-b-home'),
-      FARMSLOT_POOL_DIR: path.join(temporary, 'pool'),
-      // Under the first node's folder, which the stack also stops by path.
-      FARMSLOT_NATIVE_STATE_DIR: path.join(temporary, 'node-native', 'b'),
-      FARMSLOT_NODE_TOKEN: secret,
-      FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID: 'test-automation',
-      SCREEN_CONTROL_SOCKET: path.join(temporary, 'screen-b.sock'),
-      GATEWAY_URL: url,
-      MACHINE_NAME: OTHER,
-      TSX_TSCONFIG_PATH: path.join(source, 'services/node/tsconfig.json'),
-    },
-    stdio: ['ignore', fd, fd],
-  });
-  closeSync(fd);
-  return child;
-}
-
-async function stop(child) {
-  if (child.exitCode !== null || child.signalCode) return;
-  const exited = new Promise((resolve) => child.once('exit', resolve));
-  child.kill('SIGTERM');
-  await Promise.race([exited, delay(5_000)]);
-  if (child.exitCode === null && !child.signalCode) child.kill('SIGKILL');
-}
-
 const panes = () =>
   tmux('list-panes', '-a', '-F', '#{session_name} #{pane_current_path}')
     .split('\n')
@@ -125,13 +66,7 @@ const panes = () =>
 
 async function prove({ call, client, page, drive }) {
   await resize(page, 1280, 860, false);
-  const other = await startOther(call);
-  try {
-    await until(async () => (await call('nodes.list', {})).nodes.length === 2, 'two nodes', 60_000);
-    return await steps({ call, client, page, drive });
-  } finally {
-    await stop(other);
-  }
+  return withSecondNode(call, () => steps({ call, client, page, drive }));
 }
 
 async function steps({ call, page, drive }) {

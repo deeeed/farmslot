@@ -1,0 +1,1 @@
+- Extend `prove-front-door.mjs` to open Quick Shell without a mouse on two nodes, and add the UI rule behind it: direct buttons instead of dropdowns for small or recent sets.

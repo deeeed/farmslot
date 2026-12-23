@@ -131,6 +131,7 @@ The UI exposes `#dev/*` routes (`ui/src/dev/`) rendering components with mock da
 - **DOM**: Light DOM by default for Command Center views (ADR-010); check sibling components before choosing Shadow DOM
 - **Styling**: Dark theme, monospace, dense information layout; theme tokens from `@farmslot/theme`
 - **No emojis** in UI unless explicitly requested
+- **Direct choices, no dropdowns**: when the options are a small fixed or recent set (nodes, recent folders, modes, flows), never use `<select>`, `<sleek-select>` or another popover. Show 1-press buttons or pills (`renderChoiceButtons`), let number or arrow keys pick among them, preselect the last choice, and give the primary action the default focus, so shortcut then `Enter` works without a mouse. `quick-shell-drawer.ts` is the reference.
 
 ## Gateway & Node Conventions
 

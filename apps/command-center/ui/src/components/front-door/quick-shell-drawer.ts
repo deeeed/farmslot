@@ -1,108 +1,104 @@
-import { css, html, LitElement, nothing, unsafeCSS } from 'lit';
+import { html, LitElement, nothing } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 
 import {
   Methods,
   type NodesListResult,
+  normalizeLaunchFolder,
+  tmuxSessionCwdError,
   type TmuxWorkerCreateSessionResult,
   type TmuxWorkerListResult,
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 
-import '../shared/sleek-select.js';
 import '../terminal/terminal-view.js';
 
 import { gateway } from '../../gateway-client.js';
 import { getResourceWorkspaceKey } from '../../resource-cache.js';
 import { getState } from '../../state.js';
-import { colors, radii } from '../../styles/theme-tokens.js';
-import { deepActiveElement } from '../../utils/keyboard-focus.js';
+import { isXtermNode } from '../../utils/history-shortcuts.js';
+import { deepActiveElement, isTyping } from '../../utils/keyboard-focus.js';
+import { readLaunchMemory, rememberLaunch } from '../../utils/launch-memory.js';
 import { resolveLocalGatewayMachine } from '../../utils/local-gateway-machine.js';
+import { subscribeOperatorPrefs } from '../../utils/operator-prefs.js';
+import { planningChoiceStyles } from '../shared/planning-controls.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
-import type { SleekSelectChangeDetail } from '../shared/sleek-select.js';
 import { encodeWorkerTerminalRef } from '../terminal/split-view-model.js';
 
 import { frontDoorStyles } from './front-door-styles.js';
-import { pickShellNode } from './quick-shell-model.js';
+import { HOME, pickShellNode, shellFolders, shellKeyChoice } from './quick-shell-model.js';
+import { quickShellStyles } from './quick-shell-styles.js';
+import { renderLauncher, renderShellFolders, renderShellNodes } from './quick-shell-view.js';
+
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** A node reports a new pane within a few seconds. */
 const LISTED_WITHIN_MS = 15_000;
+const LAUNCHER_KEY = /^([0-9]|Arrow(Up|Down|Left|Right))$/;
+/** A read this long after the start counts, even from a gateway whose clock is a little behind. */
+const REPORTED_AFTER_MS = 10_000;
 
 interface OpenShell extends TmuxWorkerCreateSessionResult {
   farm: string;
+  nodeId: string;
+  cwd: string;
+  startedAt: number;
 }
 
 /**
- * A plain tmux shell on a node, over the page. Closing the drawer hides it and keeps the shell;
- * opening it again shows the same one.
+ * Plain tmux shells over the page, one per node and folder. It opens on the last node and folder
+ * launched in, with the keyboard on their shell or on the button that starts it. Hiding the drawer
+ * keeps every shell running.
  */
 @customElement('quick-shell-drawer')
 export class QuickShellDrawer extends LitElement {
   @state() private open = false;
   @state() private nodeId = '';
-  @state() private busy: '' | 'start' | 'end' = '';
+  @state() private cwd = '';
+  /** What is typed in the folder field and not chosen yet. */
+  @state() private draft?: string;
+  /** Shells being started, by target. Each start answers only for its own node and folder. */
+  @state() private starting: ReadonlySet<string> = new Set();
+  /** Start was asked for before the nodes were read. */
+  @state() private eager = false;
+  @state() private ending?: OpenShell;
   @state() private error = '';
-  @state() private shells: ReadonlyMap<string, OpenShell> = new Map();
+  /** Most recently shown last. */
+  @state() private shells: readonly OpenShell[] = [];
   private wanted = '';
-  private late?: ReturnType<typeof setTimeout>;
+  private farm?: string;
+  /** The operator chose this node or folder, or used its shell: nothing that loads later moves it. */
+  private chosen = false;
+  private stopPrefs?: () => void;
   private focusFrame = 0;
   private returnFocus?: HTMLElement;
-  private readonly nodes = new ResourceQueryController<NodesListResult>(this, () => this.choose());
-  private readonly panes = new ResourceQueryController<TmuxWorkerListResult>(this);
+  private readonly nodes = new ResourceQueryController<NodesListResult>(this, () => this.sync());
+  private readonly panes = new ResourceQueryController<TmuxWorkerListResult>(this, () =>
+    this.dropEnded(),
+  );
 
-  static styles = [
-    frontDoorStyles,
-    css`
-      section {
-        position: fixed;
-        right: 12px;
-        bottom: 12px;
-        z-index: 44;
-        display: flex;
-        flex-direction: column;
-        width: min(960px, calc(100vw - 24px));
-        height: min(440px, calc(100vh - 80px));
-        border: 1px solid ${unsafeCSS(colors.accent)};
-        border-radius: ${unsafeCSS(radii.lg)};
-        background: ${unsafeCSS(colors.bgSurface)};
-        box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
-      }
-      header {
-        display: flex;
-        flex: none;
-        flex-wrap: wrap;
-        align-items: center;
-        gap: 8px;
-        padding: 8px 10px;
-        border-bottom: 1px solid ${unsafeCSS(colors.bgCardHover)};
-      }
-      header sleek-select {
-        width: 180px;
-      }
-      .grow {
-        flex: 1;
-        min-width: 0;
-      }
-      terminal-view {
-        flex: 1;
-        min-height: 0;
-        overflow: hidden;
-        border-radius: 0 0 ${unsafeCSS(radii.lg)} ${unsafeCSS(radii.lg)};
-      }
-      p {
-        margin: 0;
-        padding: 10px 12px;
-      }
-    `,
-  ];
+  static styles = [frontDoorStyles, planningChoiceStyles, quickShellStyles];
+
+  override connectedCallback(): void {
+    super.connectedCallback();
+    this.addEventListener('keydown', this.onTerminalKey, true);
+    this.stopPrefs = subscribeOperatorPrefs(() => {
+      this.sync();
+      this.requestUpdate();
+    });
+  }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
-    clearTimeout(this.late);
+    this.removeEventListener('keydown', this.onTerminalKey, true);
+    this.stopPrefs?.();
     cancelAnimationFrame(this.focusFrame);
   }
 
-  /** Opens the drawer on `node`, by the start of its name; the same key again hides it. */
+  /**
+   * Opens the drawer where the last launch was; the same key again hides it. A `node`, by the start
+   * of its name, was asked for in the Command Bar: its shell opens at once.
+   */
   show(node = ''): void {
     if (this.open && !node) {
       this.close();
@@ -110,64 +106,183 @@ export class QuickShellDrawer extends LitElement {
     }
     if (!this.open) this.returnFocus = deepActiveElement() ?? undefined;
     this.open = true;
-    this.error = '';
+    this.reset();
     this.wanted = node;
-    if (node) this.nodeId = '';
+    this.eager = node !== '';
     this.nodes.setQuery(resourceQuery(Methods.NODES_LIST, {}));
-    this.choose();
-    if (this.shown) this.focusTerminal();
+    this.sync();
+    void this.takeKeyboard();
+  }
+
+  private reset(): void {
+    this.farm = getResourceWorkspaceKey();
+    this.error = '';
+    this.wanted = '';
+    this.eager = false;
+    this.chosen = false;
+    this.nodeId = '';
+    this.draft = undefined;
+  }
+
+  /** Nodes, preferences or the farm changed. Another farm keeps nothing chosen for this one. */
+  private sync(): void {
+    if (!this.open) return;
+    if (this.farm !== getResourceWorkspaceKey()) this.reset();
+    this.preselect();
+    this.startWhenReady();
+  }
+
+  /** Holds the keyboard from the first frame, so Escape works while the nodes are read. */
+  private async takeKeyboard(): Promise<void> {
+    await this.updateComplete;
+    this.renderRoot.querySelector('section')?.focus();
+    await this.focusAction();
   }
 
   private close(): void {
     this.open = false;
+    this.eager = false;
     cancelAnimationFrame(this.focusFrame);
     this.returnFocus?.focus();
   }
 
+  /** Connected nodes only, this gateway's own machine first. */
   private get machines(): string[] {
     const local = resolveLocalGatewayMachine(getState().fleet?.slots);
     const connected = this.nodes.state.data?.nodes.map(({ machine }) => machine) ?? [];
-    return [...new Set([...(local ? [local] : []), ...connected])];
+    return [
+      ...connected.filter((machine) => machine === local),
+      ...connected.filter((machine) => machine !== local),
+    ];
+  }
+
+  private get folders(): string[] {
+    return shellFolders(readLaunchMemory(), this.nodeId);
+  }
+
+  private shellOn(nodeId: string, cwd?: string): OpenShell | undefined {
+    const farm = getResourceWorkspaceKey();
+    return this.shells
+      .filter(
+        (shell) =>
+          shell.farm === farm && shell.nodeId === nodeId && (cwd ?? shell.cwd) === shell.cwd,
+      )
+      .at(-1);
   }
 
   private get shown(): OpenShell | undefined {
-    const shell = this.shells.get(this.nodeId);
-    return shell?.farm === getResourceWorkspaceKey() ? shell : undefined;
+    return this.shellOn(this.nodeId, this.cwd);
   }
 
-  private choose(): void {
-    if (!this.open || this.nodeId || !this.nodes.state.data) return;
-    const { nodeId, problem } = pickShellNode(this.wanted, this.machines);
-    if (problem !== undefined) this.error = problem;
-    else void this.use(nodeId);
+  private get target(): string {
+    return JSON.stringify([getResourceWorkspaceKey(), this.nodeId, this.cwd]);
   }
 
-  private async use(nodeId: string): Promise<void> {
+  /** The last node and folder, or the node asked for, until the operator chooses. */
+  private preselect(): void {
+    if (this.chosen && this.nodeId) return;
+    if (!this.nodes.state.data || !this.nodes.belongsToWorkspace) return;
+    // Part of a name can mean another node once the list is current.
+    if (this.wanted && !this.nodes.ready) return;
+    const { nodeId, problem } = pickShellNode(
+      this.wanted,
+      this.machines,
+      readLaunchMemory().lastNodeId,
+    );
+    if (problem !== undefined) {
+      this.error = problem;
+      this.eager = false;
+      return;
+    }
+    const before = this.target;
+    this.selectNode(nodeId);
+    // The node asked for stays, whatever the preferences say later.
+    if (this.wanted) this.chosen = true;
+    if (this.target !== before) void this.focusAction();
+  }
+
+  /** Its last shown shell, else the folder last launched in there. */
+  private selectNode(nodeId: string): void {
+    this.select(
+      nodeId,
+      this.shellOn(nodeId)?.cwd ?? shellFolders(readLaunchMemory(), nodeId)[0] ?? HOME,
+    );
+  }
+
+  private select(nodeId: string, cwd: string): void {
+    this.draft = undefined;
+    if (nodeId === this.nodeId && cwd === this.cwd) return;
     this.nodeId = nodeId;
+    this.cwd = cwd;
     this.error = '';
     this.panes.setQuery(resourceQuery(Methods.TMUX_WORKER_LIST, { machines: [nodeId] }));
-    if (!this.shown) await this.start();
-    this.focusTerminal();
+    const { shown } = this;
+    if (shown) this.shells = [...this.shells.filter((shell) => shell !== shown), shown];
+  }
+
+  private pickNode(nodeId: string): void {
+    this.chosen = true;
+    this.eager = false;
+    // Its button again keeps the folder.
+    if (nodeId !== this.nodeId) this.selectNode(nodeId);
+    void this.focusAction();
+  }
+
+  private pickFolder(cwd: string): void {
+    this.chosen = true;
+    this.eager = false;
+    this.select(this.nodeId, cwd);
+    void this.focusAction();
+  }
+
+  /** Takes a typed folder. False when it cannot be one; the field keeps it. */
+  private useDraft(): boolean {
+    const cwd = normalizeLaunchFolder(this.draft ?? '');
+    if (!cwd) return true;
+    this.error = tmuxSessionCwdError(cwd) ?? '';
+    if (this.error) return false;
+    this.select(this.nodeId, cwd);
+    return true;
+  }
+
+  private launch(): void {
+    if (!this.useDraft()) return;
+    this.chosen = true;
+    this.eager = true;
+    this.startWhenReady();
+    void this.focusAction();
+  }
+
+  /** Starts what was asked for once this farm's nodes are current. */
+  private startWhenReady(): void {
+    if (!this.eager || !this.nodeId || !this.nodes.actable) return;
+    this.eager = false;
+    if (this.machines.includes(this.nodeId)) void this.start();
+    else this.error = `${this.nodeId} is not connected. Choose another node.`;
   }
 
   private async start(): Promise<void> {
-    if (this.busy) return;
-    const { nodeId } = this;
-    this.busy = 'start';
+    const { nodeId, cwd, target } = this;
+    if (this.shown || this.starting.has(target)) return;
+    const farm = getResourceWorkspaceKey() ?? '';
+    this.chosen = true;
     this.error = '';
+    this.starting = new Set([...this.starting, target]);
     try {
-      const farm = getResourceWorkspaceKey() ?? '';
       const started = await gateway.request<TmuxWorkerCreateSessionResult>(
         Methods.TMUX_WORKER_CREATE_SESSION,
-        { nodeId },
+        { nodeId, cwd },
       );
-      this.shells = new Map([...this.shells, [nodeId, { ...started, farm }]]);
-      clearTimeout(this.late);
-      this.late = setTimeout(() => void this.checkListed(nodeId), LISTED_WITHIN_MS);
+      const shell = { ...started, farm, nodeId, cwd, startedAt: Date.now() };
+      // The most recently shown one stays last.
+      this.shells = this.target === target ? [...this.shells, shell] : [shell, ...this.shells];
+      if (farm === (getResourceWorkspaceKey() ?? '')) void rememberLaunch(nodeId, cwd);
+      setTimeout(() => void this.panes.retry(), LISTED_WITHIN_MS);
+      if (this.target === target) this.focusTerminal();
     } catch (error) {
-      this.error = error instanceof Error ? error.message : String(error);
+      if (this.target === target) this.error = errorText(error);
     } finally {
-      this.busy = '';
+      this.starting = new Set([...this.starting].filter((each) => each !== target));
     }
   }
 
@@ -178,44 +293,121 @@ export class QuickShellDrawer extends LitElement {
     );
   }
 
-  private async checkListed(nodeId: string): Promise<void> {
-    await this.panes.retry();
-    const shell = this.shells.get(nodeId);
-    if (nodeId !== this.nodeId || !shell || this.listed(shell)) return;
-    this.forget(nodeId);
-    this.error = `${nodeId} did not report the new shell. Start another one.`;
+  /** A shell its node no longer lists has ended, or never opened: offer a new one. */
+  private dropEnded(): void {
+    const { shown } = this;
+    const { status, data, observedAt = 0 } = this.panes.state;
+    if (!shown || status !== 'ready' || this.listed(shown)) return;
+    // A read from before the node had time to report the shell says nothing about it.
+    if (observedAt < shown.startedAt + REPORTED_AFTER_MS) return;
+    if (!data?.nodes.some((node) => node.nodeId === shown.nodeId && node.ok)) return;
+    // A folder being typed, or any other control in use here, keeps the keyboard.
+    const at = this.shadowRoot?.activeElement;
+    const free = !at || at === this.renderRoot.querySelector('terminal-view');
+    this.forget(shown);
+    this.error = `${shown.nodeId} does not list this shell. Start another one.`;
+    if (free) void this.focusAction();
   }
 
-  private forget(nodeId: string): void {
-    this.shells = new Map([...this.shells].filter(([id]) => id !== nodeId));
+  private forget(ended: OpenShell): void {
+    this.shells = this.shells.filter((shell) => shell !== ended);
   }
 
-  private async end({ worker, pid }: OpenShell): Promise<void> {
+  private async end(shell: OpenShell): Promise<void> {
+    const { worker, pid } = shell;
     if (!window.confirm(`End this shell on ${worker.nodeId}? Programs running in it will stop.`))
       return;
-    this.busy = 'end';
+    this.ending = shell;
     this.error = '';
+    // The drawer may be hidden, or show something else, by the time this is answered.
+    const isShown = () => this.open && this.shown === shell;
     try {
       await gateway.request(Methods.TMUX_WORKER_END_SESSION, { worker, expectedPid: pid });
-      this.forget(worker.nodeId);
-      this.close();
+      const wasShown = isShown();
+      this.forget(shell);
+      if (wasShown) this.close();
     } catch (error) {
-      this.error = error instanceof Error ? error.message : String(error);
+      if (isShown()) this.error = errorText(error);
     } finally {
-      this.busy = '';
+      if (this.ending === shell) this.ending = undefined;
     }
+  }
+
+  /** Focuses the shell, or the button that starts it, unless the operator has moved to the page. */
+  private async focusAction(): Promise<void> {
+    cancelAnimationFrame(this.focusFrame);
+    await this.updateComplete;
+    const at = deepActiveElement();
+    if (!this.open || (at && at !== document.body && !this.shadowRoot?.activeElement)) return;
+    const { shown } = this;
+    if (!shown) {
+      this.renderRoot.querySelector<HTMLElement>('[data-testid="quick-shell-start"]')?.focus();
+      return;
+    }
+    if (!this.listed(shown)) void this.panes.retry();
+    this.focusTerminal();
   }
 
   /** The terminal mounts a moment after its pane is listed. */
   private focusTerminal(): void {
     const until = performance.now() + LISTED_WITHIN_MS;
     const attempt = () => {
-      if (!this.open || performance.now() > until) return;
-      if (this.renderRoot.querySelector('terminal-view')?.focusTerminal()) return;
+      if (!this.open || !this.shown || performance.now() > until) return;
+      const terminal = this.renderRoot.querySelector('terminal-view');
+      // Typing in the terminal it is about to focus is no reason to stop.
+      if (isTyping() && this.shadowRoot?.activeElement !== terminal) return;
+      if (terminal?.focusTerminal()) return;
       this.focusFrame = requestAnimationFrame(attempt);
     };
     cancelAnimationFrame(this.focusFrame);
     attempt();
+  }
+
+  /** Heard on the way in: a terminal keeps the keys it handles from coming back out. */
+  private readonly onTerminalKey = (event: KeyboardEvent): void => {
+    if (event.composedPath().some(isXtermNode)) this.chosen = true;
+  };
+
+  private readonly onKeyDown = (event: KeyboardEvent): void => {
+    if (event.isComposing || !this.handleKey(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+
+  private handleKey(event: KeyboardEvent): boolean {
+    const { key } = event;
+    if (event.composedPath().some(isXtermNode)) {
+      // Every other key is the shell's.
+      if (key !== 'Escape' || !event.shiftKey) return false;
+      this.renderRoot
+        .querySelector<HTMLElement>('.folders [aria-pressed="true"], .folders input')
+        ?.focus();
+      return true;
+    }
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return false;
+    if (key === 'Escape') {
+      this.close();
+      return true;
+    }
+    if (event.composedPath()[0] instanceof HTMLInputElement) {
+      if (key !== 'Enter') return false;
+      this.launch();
+      return true;
+    }
+    // Enter before there is a button to press: it starts as soon as the nodes are read.
+    if (key === 'Enter' && event.composedPath()[0] === event.currentTarget) {
+      this.launch();
+      return true;
+    }
+    const choice = shellKeyChoice(
+      key,
+      { all: this.machines, chosen: this.nodeId },
+      { all: this.nodeId ? this.folders : [], chosen: this.cwd },
+    );
+    if (choice?.choose === 'node') this.pickNode(choice.value);
+    else if (choice) this.pickFolder(choice.value);
+    // The page has its own numbers and arrows; from here they never reach it.
+    return LAUNCHER_KEY.test(key);
   }
 
   private renderBody() {
@@ -225,42 +417,35 @@ export class QuickShellDrawer extends LitElement {
         quiet-chrome
         .workerRefJson=${encodeWorkerTerminalRef(shown.worker)}
         @terminal-close=${() => {
-          this.forget(this.nodeId);
+          this.forget(shown);
           this.close();
         }}
       ></terminal-view>`;
-    if (shown || this.busy === 'start')
-      return html`<p class="muted" role="status">Opening a shell on ${this.nodeId}…</p>`;
-    if (this.nodeId)
-      return html`<p>
-        <button type="button" class="btn primary" @click=${() => void this.use(this.nodeId)}>
-          Start a shell
-        </button>
-      </p>`;
+    if (this.nodeId) {
+      return renderLauncher({
+        target: `${this.nodeId} · ${this.cwd}`,
+        opening: shown !== undefined || this.eager || this.starting.has(this.target),
+        onStart: () => this.launch(),
+      });
+    }
     const { data, error } = this.nodes.state;
-    if (data) return nothing;
+    if (data && !this.eager) return nothing;
     return html`<p class="muted">${error?.message ?? 'Reading nodes…'}</p>`;
   }
 
   override render() {
     if (!this.open) return nothing;
     const { shown } = this;
-    return html`<section aria-label="Quick Shell" data-testid="quick-shell">
+    return html`<section
+      aria-label="Quick Shell"
+      data-testid="quick-shell"
+      tabindex="-1"
+      @keydown=${this.onKeyDown}
+      @pointerdown=${() => (this.chosen = true)}
+    >
       <header>
         <strong>Quick Shell</strong>
-        <sleek-select
-          compact
-          searchable
-          mode="popover"
-          aria-label="Node"
-          heading="Node"
-          data-testid="quick-shell-node"
-          .options=${this.machines.map((machine) => ({ value: machine, label: machine }))}
-          .value=${this.nodeId}
-          ?disabled=${this.busy !== ''}
-          @sleek-select-change=${(event: CustomEvent<SleekSelectChangeDetail>) =>
-            void this.use(event.detail.value)}
-        ></sleek-select>
+        ${renderShellNodes(this.machines, this.nodeId, (nodeId) => this.pickNode(nodeId))}
         <span class="muted grow">
           ${shown ? html`<code>${shown.worker.session}</code> keeps running when hidden` : nothing}
         </span>
@@ -269,7 +454,7 @@ export class QuickShellDrawer extends LitElement {
               type="button"
               class="btn danger"
               data-testid="quick-shell-end"
-              ?disabled=${this.busy !== ''}
+              ?disabled=${this.ending === shown}
               @click=${() => void this.end(shown)}
             >
               End shell
@@ -283,6 +468,21 @@ export class QuickShellDrawer extends LitElement {
         >
           Hide
         </button>
+        ${this.nodeId
+          ? renderShellFolders({
+              folders: this.folders,
+              chosen: this.cwd,
+              draft: this.draft,
+              onPick: (path) => this.pickFolder(path),
+              onInput: (draft) => {
+                this.chosen = true;
+                // Enter was for the folder before this one.
+                this.eager = false;
+                this.draft = draft;
+              },
+              onChange: () => this.useDraft(),
+            })
+          : nothing}
       </header>
       ${this.error ? html`<p class="error" role="alert">${this.error}</p>` : nothing}
       ${this.renderBody()}

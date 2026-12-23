@@ -26,6 +26,7 @@ import {
   settle,
   viewParams,
   visited,
+  waitFor,
 } from './progress-home.fixtures';
 
 mock.module('../review-dispatch/ReviewDispatchPicker', {
@@ -106,6 +107,7 @@ test('active work opens the Work Inspector in place, and its tab is part of the 
   assert.equal(has('home-work-run:run-2'), false);
   const { sessionRowKey } = await import('./active-work-rows');
   await press(`home-work-${sessionRowKey(chat('lane'))}`);
+  await waitFor(() => has('inspector'), 'the lazy Work Inspector is on screen');
   assert.match(text(), /Ship the lane \/ steps/);
   await press('inspector-git');
   assert.match(text(), /Ship the lane \/ git/);
