@@ -1,6 +1,6 @@
 import path from 'node:path';
 
-import { type EvalVisualPhase, isRecord } from '@farmslot/protocol';
+import { type EvalVisualPhase, isRecord, isRunArtifactMediaPath } from '@farmslot/protocol';
 
 type JsonRecord = Record<string, unknown>;
 
@@ -127,6 +127,20 @@ function namesMedia(record: JsonRecord, mediaPath: string): boolean {
   });
 }
 
+/** Whether a record is about other files only. Prose that mentions a file does not limit it. */
+function namesOnlyOtherMedia(record: JsonRecord, mediaPath: string): boolean {
+  const named = leaves(record).flatMap(({ value }) =>
+    typeof value === 'string' && !/\s/.test(value) && isRunArtifactMediaPath(value) ? [value] : [],
+  );
+  if (named.length === 0 || namesMedia(record, mediaPath)) return false;
+  // A capture tool's own temporary path cannot be compared, so the same file name is enough.
+  const name = path.posix.basename(mediaPath);
+  return !named.some(
+    (value) =>
+      value.startsWith('/') && !value.includes('artifacts/') && path.posix.basename(value) === name,
+  );
+}
+
 function failureVerdict(
   headers: readonly JsonRecord[],
   steps: readonly JsonRecord[],
@@ -149,13 +163,23 @@ function failureVerdict(
 /**
  * Judges one media file by the run records around it. Steps that name the file speak for it, so a
  * later failure elsewhere in the run does not count against it. Records of what was on screen
- * always count, and decide alone when those steps name no screen.
+ * count unless they name only other files, and decide alone when those steps name no screen.
  */
 export function sidecarVerdict(
   mediaPath: string,
-  sidecars: readonly SidecarRecord[],
+  allSidecars: readonly SidecarRecord[],
   phase: EvalVisualPhase | undefined,
 ): SidecarVerdict | undefined {
+  const about = (record: JsonRecord) => !namesOnlyOtherMedia(record, mediaPath);
+  const sidecars = allSidecars.map((sidecar) =>
+    sidecar.observes
+      ? {
+          ...sidecar,
+          header: about(sidecar.header) ? sidecar.header : {},
+          steps: sidecar.steps.filter(about),
+        }
+      : sidecar,
+  );
   const steps = sidecars.flatMap((sidecar) => sidecar.steps);
   const owners = steps.filter((step) => namesMedia(step, mediaPath));
   const everyHeader = sidecars.map(({ header }) => header);

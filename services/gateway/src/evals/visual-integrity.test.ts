@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
+import { deflateSync } from 'node:zlib';
 
 import { type EvalMedia, isEvalVisualIntegrity } from '@farmslot/protocol';
 
@@ -102,6 +103,11 @@ test('reads the MP4 header when ffprobe is not installed', async (t) => {
   assert.equal((await probe(FAST_START_MP4.subarray(0, mdat))).readable, false);
   assert.equal((await probe(VALID_WEBM)).readable, true);
   assert.equal((await probe(VALID_WEBM.subarray(0, 200))).readable, false);
+  // Cut inside the first frame: a cluster has begun, but no whole block follows.
+  const cluster = VALID_WEBM.indexOf(Buffer.from([0x1f, 0x43, 0xb6, 0x75]));
+  assert.ok(cluster > 0);
+  assert.equal((await probe(VALID_WEBM.subarray(0, cluster + 24))).readable, false);
+  assert.equal((await probe(STREAMED_WEBM)).readable, true);
 });
 
 test('without ffprobe, trusts only a real length noted by the recorder', async (t) => {
@@ -142,6 +148,33 @@ test('measures a streamed video from its frames', async (t) => {
   assert.ok(durationMs >= 200 && durationMs <= 300, String(durationMs));
 });
 
+interface PngHeader {
+  width: number;
+  height: number;
+  depth: number;
+  colorType: number;
+  interlace?: number;
+}
+
+/** A PNG with the given header and that many bytes of decompressed pixel data. */
+function png(header: PngHeader, pixelBytes: number): Buffer {
+  const chunk = (type: string, body: Buffer) => {
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(body.length);
+    return Buffer.concat([length, Buffer.from(type), body, Buffer.alloc(4)]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(header.width);
+  ihdr.writeUInt32BE(header.height, 4);
+  ihdr.set([header.depth, header.colorType, 0, 0, header.interlace ?? 0], 8);
+  return Buffer.concat([
+    VALID_PNG.subarray(0, 8),
+    chunk('IHDR', ihdr),
+    chunk('IDAT', deflateSync(Buffer.alloc(pixelBytes))),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
 test('reads past the framing of an image', async () => {
   const readable = async (bytes: Buffer) => (await probeImageBytes(bytes)).readable;
   const damaged = (bytes: Buffer, at: number) => {
@@ -151,6 +184,18 @@ test('reads past the framing of an image', async () => {
   };
   assert.equal(await readable(VALID_PNG), true);
   assert.equal(await readable(damaged(VALID_PNG, VALID_PNG.indexOf('IDAT') + 9)), false);
+  // The header claims three pixels per row; the data holds one.
+  const widened = Buffer.from(VALID_PNG);
+  widened[19] = 3;
+  assert.equal(await readable(widened), false);
+  assert.equal(await readable(png({ width: 5, height: 3, depth: 1, colorType: 0 }, 6)), true);
+  assert.equal(await readable(png({ width: 5, height: 3, depth: 8, colorType: 2 }, 48)), true);
+  assert.equal(await readable(png({ width: 5, height: 3, depth: 8, colorType: 2 }, 47)), false);
+  assert.equal(await readable(png({ width: 5, height: 3, depth: 4, colorType: 2 }, 27)), false);
+  // Adam7 at 5x3: passes of 1x1, 1x1, 0 rows, 2x1, 3x1, 2x2 and 5x1 pixels.
+  const interlaced = { width: 5, height: 3, depth: 8, colorType: 2, interlace: 1 };
+  assert.equal(await readable(png(interlaced, 52)), true);
+  assert.equal(await readable(png(interlaced, 48)), false);
   assert.equal(await readable(VALID_JPEG), true);
   assert.equal(await readable(VALID_JPEG.subarray(0, -2)), false);
   // A photo cut short can still hold the end marker of its embedded thumbnail.
@@ -196,6 +241,34 @@ test('rejects media of a run that lost its connection', async (t) => {
     'recipe-after/seen.png': 'timeout_or_error_frame',
     'recipe-baseline-run/still.png': 'timeout_or_error_frame',
     'recipe-fixed-proof/screens/late.png': 'timeout_or_error_frame',
+  });
+});
+
+test('an observation about one file does not speak for another', async (t) => {
+  const lost = 'Connection timed out';
+  const { valid, rejected } = await capture(t, {
+    'recipe-runs/named/early.png': VALID_PNG,
+    'recipe-runs/named/late.png': VALID_PNG,
+    'recipe-runs/named/observation.json': { screenshot: 'late.png', error: lost },
+    'recipe-runs/named/steps.json': [{ ok: true, screenshot: 'early.png' }],
+    'recipe-runs/listed/early.png': VALID_PNG,
+    'recipe-runs/listed/late.png': VALID_PNG,
+    'recipe-runs/listed/observation.json': [{ screenshot: 'late.png', screen: 'LockScreen' }],
+    // Neither prose nor the capture tool's temporary path is about another file.
+    'recipe-runs/prose/still.png': VALID_PNG,
+    'recipe-runs/prose/observation.json': { error: `${lost} saving still.png` },
+    'recipe-runs/temporary/still.png': VALID_PNG,
+    'recipe-runs/temporary/observation.json': { screenshot: '/tmp/cap/still.png', error: lost },
+  });
+  assert.deepEqual(valid, {
+    'recipe-runs/listed/early.png': 'valid',
+    'recipe-runs/named/early.png': 'valid',
+  });
+  assert.deepEqual(rejected, {
+    'recipe-runs/listed/late.png': 'lock_screen_only',
+    'recipe-runs/named/late.png': 'timeout_or_error_frame',
+    'recipe-runs/prose/still.png': 'timeout_or_error_frame',
+    'recipe-runs/temporary/still.png': 'timeout_or_error_frame',
   });
 });
 
@@ -313,6 +386,20 @@ test('finds the patched function in a baseline log', async (t) => {
       'boot ok\nUncaught Error: [BigNumber Error] Not a number\n    at toSafeFeeAmount (ui.js:1:2)\n',
   });
   assert.deepEqual(rejected, { 'recipe-runs/baseline-1/still.png': 'dirty_baseline' });
+});
+
+test('reads a serialized error as one crash', async (t) => {
+  const baseline = (error: object) => ({
+    'diff.txt': PATCH,
+    'recipe-baseline-run/still.png': VALID_PNG,
+    'recipe-baseline-run/result.json': { status: 'fail', error },
+  });
+  const missing = { name: 'ReferenceError', message: 'toSafeFeeAmount is not defined' };
+  assert.deepEqual((await capture(t, baseline(missing))).rejected, {
+    'recipe-baseline-run/still.png': 'dirty_baseline',
+  });
+  const assertion = { name: 'AssertionError', message: 'expected toSafeFeeAmount to be shown' };
+  assert.deepEqual((await capture(t, baseline(assertion))).rejected, {});
 });
 
 test('keeps a baseline crash in code the patch did not add', async (t) => {

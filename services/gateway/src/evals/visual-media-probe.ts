@@ -1,4 +1,3 @@
-import { createReadStream } from 'node:fs';
 import { type FileHandle, open } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -29,8 +28,49 @@ async function readAt(file: FileHandle, position: number, length: number): Promi
 const inflateAsync = promisify(inflate);
 const MAX_PIXEL_BYTES = 512 * 1024 * 1024;
 
+/** Allowed bit depths and samples per pixel for each PNG color type. */
+const PNG_COLOR_TYPES = new Map([
+  [0, { depths: [1, 2, 4, 8, 16], samples: 1 }],
+  [2, { depths: [8, 16], samples: 3 }],
+  [3, { depths: [1, 2, 4, 8], samples: 1 }],
+  [4, { depths: [8, 16], samples: 2 }],
+  [6, { depths: [8, 16], samples: 4 }],
+]);
+/** Start column, start row, column step and row step of each Adam7 pass. */
+const ADAM7_PASSES = [
+  [0, 0, 8, 8],
+  [4, 0, 8, 8],
+  [0, 4, 4, 8],
+  [2, 0, 4, 4],
+  [0, 2, 2, 4],
+  [1, 0, 2, 2],
+  [0, 1, 1, 2],
+];
+
+/** Decompressed size the header promises, or null for a header no PNG may have. */
+function pngPixelBytes(bytes: Buffer): number | null {
+  if (bytes.length < 33 || bytes.readUInt32BE(8) !== 13) return null;
+  if (bytes.toString('latin1', 12, 16) !== 'IHDR') return null;
+  const [width, height] = [bytes.readUInt32BE(16), bytes.readUInt32BE(20)];
+  const [depth, colorType, compression, filter, interlace] = bytes.subarray(24, 29);
+  const color = PNG_COLOR_TYPES.get(colorType);
+  if (!color?.depths.includes(depth) || width === 0 || height === 0) return null;
+  if (compression !== 0 || filter !== 0 || interlace > 1) return null;
+  let total = 0;
+  for (const [x, y, dx, dy] of interlace ? ADAM7_PASSES : [[0, 0, 1, 1]]) {
+    const columns = Math.ceil((width - x) / dx);
+    const rows = Math.ceil((height - y) / dy);
+    // A small image leaves some passes empty; every other row starts with a filter byte.
+    if (columns > 0 && rows > 0)
+      total += rows * (1 + Math.ceil((columns * color.samples * depth) / 8));
+  }
+  return total;
+}
+
 /** Decompresses the pixels, whose checksum and length damaged data cannot match. */
 async function pngIsWhole(bytes: Buffer): Promise<boolean> {
+  const expected = pngPixelBytes(bytes);
+  if (expected === null || expected > MAX_PIXEL_BYTES) return false;
   const pixels: Buffer[] = [];
   let offset = 8;
   let ended = false;
@@ -42,13 +82,12 @@ async function pngIsWhole(bytes: Buffer): Promise<boolean> {
     ended = type === 'IEND';
     offset = end;
   }
-  const [width, height] = [bytes.readUInt32BE(16), bytes.readUInt32BE(20)];
-  if (!ended || width === 0 || height === 0) return false;
+  if (!ended) return false;
   try {
-    const raw = await inflateAsync(Buffer.concat(pixels), { maxOutputLength: MAX_PIXEL_BYTES });
-    return raw.length > height;
+    const raw = await inflateAsync(Buffer.concat(pixels), { maxOutputLength: expected });
+    return raw.length === expected;
   } catch {
-    // zlib refuses damaged data; that is the answer this check is after.
+    // zlib refuses damaged or oversized data; that is the answer this check is after.
     return false;
   }
 }
@@ -103,7 +142,7 @@ export async function probeImageBytes(bytes: Buffer): Promise<MediaProbe> {
   if (bytes.length === 0) return unreadable('zero-byte image');
   const ascii = (start: number, end: number) => bytes.toString('latin1', start, end);
   let whole: boolean;
-  if (ascii(0, 8) === '\x89PNG\r\n\x1a\n') whole = bytes.length > 24 && (await pngIsWhole(bytes));
+  if (ascii(0, 8) === '\x89PNG\r\n\x1a\n') whole = await pngIsWhole(bytes);
   else if (bytes[0] === 0xff && bytes[1] === 0xd8) whole = jpegIsWhole(bytes);
   else if (/^GIF8[79]a$/.test(ascii(0, 6))) whole = bytes.includes(0x3b, 13);
   else if (ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WEBP') whole = webpIsWhole(bytes);
@@ -229,19 +268,49 @@ async function probeWithFfprobe(filePath: string, ffprobe: string): Promise<Medi
   return { readable: true, ...(durationMs === undefined ? {} : { durationMs }) };
 }
 
-const WEBM_CLUSTER = Buffer.from([0x1f, 0x43, 0xb6, 0x75]);
-const MIN_CLUSTER_BYTES = 16;
+const WEBM_SEGMENT = 0x18538067;
+const WEBM_CLUSTER = 0x1f43b675;
+/** A SimpleBlock, or the BlockGroup that wraps a Block. */
+const WEBM_BLOCKS = new Set([0xa3, 0xa0]);
+/** Track number, timestamp and flags come before a block's frame bytes. */
+const WEBM_BLOCK_HEADER_BYTES = 4;
 
-/** Frames of a WebM file live in clusters; a recording cut after its header has none. */
-async function probeWebm(filePath: string): Promise<MediaProbe> {
-  let tail = Buffer.alloc(0);
-  for await (const chunk of createReadStream(filePath)) {
-    const bytes = Buffer.concat([tail, chunk as Buffer]);
-    const cluster = bytes.indexOf(WEBM_CLUSTER);
-    if (cluster >= 0 && bytes.length >= cluster + MIN_CLUSTER_BYTES) return { readable: true };
-    tail = bytes.subarray(-MIN_CLUSTER_BYTES);
+interface EbmlElement {
+  id: number;
+  body: number;
+  /** Infinity when a live recorder left the size open. */
+  end: number;
+}
+
+async function ebmlElement(file: FileHandle, offset: number): Promise<EbmlElement | null> {
+  const bytes = await readAt(file, offset, 12);
+  // The leading zero bits of a field's first byte give its length.
+  const idLength = Math.clz32(bytes[0] ?? 0) - 23;
+  const sizeLength = Math.clz32(bytes[idLength] ?? 0) - 23;
+  if (idLength > 4 || sizeLength > 8 || bytes.length < idLength + sizeLength) return null;
+  const valueBits = 7n * BigInt(sizeLength);
+  const field = BigInt(`0x${bytes.toString('hex', idLength, idLength + sizeLength)}`);
+  const size = BigInt.asUintN(Number(valueBits), field);
+  const body = offset + idLength + sizeLength;
+  const open = size === (1n << valueBits) - 1n;
+  return { id: bytes.readUIntBE(0, idLength), body, end: open ? Infinity : body + Number(size) };
+}
+
+/** Walks to the first frame, since a recording cut before that frame ends shows nothing. */
+async function probeWebm(file: FileHandle, size: number): Promise<MediaProbe> {
+  let offset = 0;
+  while (offset < size) {
+    const element = await ebmlElement(file, offset);
+    if (!element) break;
+    const { id, body, end } = element;
+    if (WEBM_BLOCKS.has(id)) {
+      if (end <= size && end - body > WEBM_BLOCK_HEADER_BYTES) return { readable: true };
+      break;
+    }
+    // Step into the containers that lead to a frame, and over everything else.
+    offset = id === WEBM_SEGMENT || id === WEBM_CLUSTER ? body : end;
   }
-  return unreadable('WebM has no video frames');
+  return unreadable('WebM has no complete video frame');
 }
 
 export async function probeVideoFile(filePath: string, ffprobe = 'ffprobe'): Promise<MediaProbe> {
@@ -251,7 +320,8 @@ export async function probeVideoFile(filePath: string, ffprobe = 'ffprobe'): Pro
     const { size } = await file.stat();
     if (size === 0) return unreadable('zero-byte video');
     const head = await readAt(file, 0, 12);
-    if (head.toString('latin1', 0, 4) === '\x1a\x45\xdf\xa3') container = await probeWebm(filePath);
+    if (head.toString('latin1', 0, 4) === '\x1a\x45\xdf\xa3')
+      container = await probeWebm(file, size);
     else container = await probeMp4Boxes(file, size);
   } finally {
     await file.close();

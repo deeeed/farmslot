@@ -69,13 +69,25 @@ function crashLines(text: string, startsInCrash = false): string[] {
   return lines;
 }
 
+const ERROR_NAME = /^\w*(?:Error|Exception)$/;
+
+/** A serialized error splits what a log prints as `ReferenceError: x is not defined`. */
+function errorHeadline({ name, message }: Record<string, unknown>): string[] {
+  return typeof name === 'string' && ERROR_NAME.test(name) && typeof message === 'string'
+    ? crashLines(`${name}: ${message}`)
+    : [];
+}
+
 function jsonCrashLines(value: unknown, inStack = false): string[] {
   if (typeof value === 'string') return crashLines(value, inStack);
   if (Array.isArray(value)) return value.flatMap((item) => jsonCrashLines(item, inStack));
   if (!isRecord(value)) return [];
-  return Object.entries(value).flatMap(([key, item]) =>
-    jsonCrashLines(item, inStack || STACK_KEY.test(key)),
-  );
+  return [
+    ...errorHeadline(value),
+    ...Object.entries(value).flatMap(([key, item]) =>
+      jsonCrashLines(item, inStack || STACK_KEY.test(key)),
+    ),
+  ];
 }
 
 /** The identifiers one crash line refers to as code. */
