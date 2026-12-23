@@ -12,6 +12,9 @@ export interface RunDisplayTitle {
   subtitle: string | null;
 }
 
+/** Generated ticket of an eval trial: 12 hex digits, so a Jira key like EVAL-123 is not one. */
+const EVAL_TRIAL_TICKET = /^EVAL-[0-9A-F]{12}$/;
+
 /** Summary that eval trials stored before they carried the problem's own title. */
 const LEGACY_EVAL_REPLAY_SUMMARY =
   /^(?:Dev|Bugfix|QA|Review|PR Complete|Update Branch) eval replay [0-9a-f]{8} for /;
@@ -24,7 +27,7 @@ export function runDisplayTitle(
   const legacyReplay = LEGACY_EVAL_REPLAY_SUMMARY.test(run.summary ?? '');
   // Only eval titles drop the `Task:` label and backticks; other runs keep their authored text.
   const titleText =
-    legacyReplay || /^EVAL-/i.test(run.ticketOrPr ?? '') ? evalTitleText : taskTitleText;
+    legacyReplay || EVAL_TRIAL_TICKET.test(run.ticketOrPr ?? '') ? evalTitleText : taskTitleText;
   const taskTitle = cleanDisplayText(run.ticketData?.title, maxLength, titleText);
   const summary = cleanDisplayText(run.summary, maxLength, titleText);
   const ticket = cleanDisplayText(run.ticketOrPr, maxLength);
@@ -92,10 +95,16 @@ export function taskTitleText(value: string, maxLength = 120): string {
   return truncateTitle(text, maxLength);
 }
 
-/** Title of an eval problem: its first line without a leading `Task:` label or inline backticks. */
+/**
+ * Title of a Markdown eval problem: its first line without the heading marker, a leading `Task:`
+ * label or inline backticks. Tags such as `<Button>` are the author's code, so they stay.
+ */
 export function evalTitleText(value: string, maxLength = 120): string {
-  const text = taskTitleText(value, Infinity)
+  const text = (value.trim().split(/\r?\n/)[0] ?? '')
+    .replace(/^#{1,6}(?:\s+|$)/, '')
+    .replace(/\s+#+$/, '')
     .replaceAll('`', '')
+    .replace(/\s+/g, ' ')
     .trim()
     .replace(/^task:\s*/i, '');
   return truncateTitle(text, maxLength);

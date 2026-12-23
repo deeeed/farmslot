@@ -294,7 +294,6 @@ for (const [taskProfile, fallback] of [
     assert(run);
     assert.equal(run.flowType, taskProfile);
     assert.equal(run.summary, 'Keep value rows sorted');
-    assert.equal(run.ticketData?.title, run.summary);
 
     const untitled = await mergedPrExperiment(t, {
       taskProfile,

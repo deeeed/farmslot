@@ -1,1 +1,1 @@
-- Title every new eval trial after its problem heading, so dev and bug-fix trials read the same; the generic replay label remains only for untitled problems.
+- Summarize every new eval trial by its problem heading, so dev and bug-fix trials read the same; the generic replay label remains only for untitled problems.

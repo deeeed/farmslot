@@ -62,7 +62,9 @@ test('eval titles drop the heading marker, Task label and inline backticks', () 
   );
   assert.equal(evalTitleText('Task: Fix `a`'), 'Fix a');
   assert.equal(evalTitleText('Fix the Task: label'), 'Fix the Task: label');
-  assert.equal(evalTitleText('# Task:\n\nDetails'), '');
+  assert.equal(evalTitleText('# Task: Fix `<Button>` rendering ##'), 'Fix <Button> rendering');
+  for (const untitled of ['', '#\n\nDetails', '# \n\nDetails', '# Task:\n\nDetails'])
+    assert.equal(evalTitleText(untitled), '');
   assert.equal(evalTitleText(`Task: ${'a'.repeat(120)}`), 'a'.repeat(120));
 });
 
@@ -88,4 +90,5 @@ test('stored bug-fix eval summaries read like dev ones, and other runs keep thei
     runDisplayTitle({ summary, ticketOrPr }, 120, 'summary').title;
   assert.equal(title('EVAL-0123456789AB'), 'Keep PerpsMarket rows sorted');
   assert.equal(title('TAT-78001'), summary);
+  assert.equal(title('EVAL-123'), summary, 'a tracker project may use the EVAL key');
 });

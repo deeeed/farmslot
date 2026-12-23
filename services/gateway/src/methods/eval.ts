@@ -996,6 +996,12 @@ async function startTrial(
       ...(skillsSourceOverride ? { expectedSkillsSourceOverride: skillsSourceOverride } : {}),
       ...trialCreateGuards(startedAt, options.caller, options.beforeCreate),
       afterCreateSync: (run) => {
+        run.summary = evalReplaySummary(
+          flowType,
+          candidateStrategyFingerprint,
+          experimentManifest,
+          problem,
+        );
         if (proof) run.qaSource = effectiveProofCommits(proof);
         // A queued trial has no slot yet. Retain the selected snapshot so final
         // admission and task writing can reject a changed template later.
@@ -1013,12 +1019,6 @@ async function startTrial(
   await options.afterCreate?.(result.run);
 
   const run = updateRun(result.run.id, {
-    summary: evalReplaySummary(
-      flowType,
-      candidateStrategyFingerprint,
-      experimentManifest,
-      ticketData.title,
-    ),
     templateProvenance: templateResolution.provenance ?? null,
   });
 

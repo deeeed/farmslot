@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { assertBlindProblem, blindMarkerIn } from '../../evals/blind-inputs.js';
+
 import { buildBlindTicketData, evalReplaySummary } from './ticket-data.js';
 
 test('blind ticket keeps the authored acceptance section in order', () => {
@@ -56,27 +58,25 @@ test('blind ticket retains an authored British expected-outcome section', () => 
 
 test('dev and bug-fix trials share the clean problem title', () => {
   const problem = '# Task: Keep `PerpsMarket` rows in `volume` order\n\nDetails with `code`.';
-  const ticket = buildBlindTicketData(problem);
-  const title = 'Keep PerpsMarket rows in volume order';
-  assert.equal(ticket.title, title);
-  assert.equal(ticket.description, problem, 'the worker still gets the authored problem');
   for (const flowType of ['dev', 'fix-bug'] as const) {
     assert.equal(
-      evalReplaySummary(flowType, 'abcdef0123456789', { experimentId: 'exp-1' }, ticket.title),
-      title,
+      evalReplaySummary(flowType, 'abcdef0123456789', { experimentId: 'exp-1' }, problem),
+      'Keep PerpsMarket rows in volume order',
     );
   }
 });
 
-test('a problem without a title has none to show', () => {
-  for (const problem of ['', '# Task:\n\nDetails.', '```\ncode\n```'])
-    assert.equal(buildBlindTicketData(problem).title, '');
+test('the worker-visible title never forms a blind marker the problem did not contain', () => {
+  const problem = '# Task: Fix `Button` rendering\n\nThe label is clipped.';
+  const markers = ['Fix Button rendering'];
+  assert.equal(assertBlindProblem(problem, markers), problem);
+  assert.equal(blindMarkerIn(buildBlindTicketData(problem).title, markers), undefined);
 });
 
 test('an untitled eval replay summary names the carrier flow instead of defaulting to Dev', () => {
   const experiment = { experimentId: 'exp-1' };
   const summary = (flowType: Parameters<typeof evalReplaySummary>[0]) =>
-    evalReplaySummary(flowType, 'abcdef0123456789', experiment, '');
+    evalReplaySummary(flowType, 'abcdef0123456789', experiment, '# Task:\n\nDetails.');
   assert.equal(summary('fix-bug'), 'Bugfix eval replay abcdef01 for exp-1');
   assert.equal(summary('qa'), 'QA eval replay abcdef01 for exp-1');
   assert.equal(summary('review-pr'), 'Review eval replay abcdef01 for exp-1');
