@@ -193,7 +193,7 @@ final class CaptureController: @unchecked Sendable {
             outputWidth: out.width,
             outputHeight: out.height,
             crop: nil,
-            trusted: true
+            untrustedReason: nil
         )
         return try await startWindowCapture(name: name, window: window, request: request, geometry: geometry, geometryInputs: nil)
     }
@@ -264,7 +264,7 @@ final class CaptureController: @unchecked Sendable {
                 windowPixelHeight: simulatedFrameHeight,
                 contentPixels: nil,
                 maxLongEdge: max(request.quality.size, max(simulatedFrameWidth, simulatedFrameHeight)),
-                trusted: request.cropMode == .none
+                untrustedReason: simulatedUntrustedReason(request.cropMode)
             )
             let settings = request.encoderSettings(geometry)
             let (vtSession, info) = try makeCompressionSession(settings, warn: encoderWarning(reserved))

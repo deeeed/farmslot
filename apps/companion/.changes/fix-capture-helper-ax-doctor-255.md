@@ -1,0 +1,1 @@
+- A refused touch says why the picture cannot be trusted for input, with the macOS Accessibility steps when that grant is missing.

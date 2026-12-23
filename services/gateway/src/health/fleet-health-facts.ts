@@ -13,6 +13,7 @@ import {
   type ProviderCliHealth,
 } from '@farmslot/protocol';
 
+import { captureStreamLimit } from '../methods/gateway-doctor-deploy-parity.js';
 import { nodeParityChecks, type NodeParityReport } from '../methods/gateway-doctor-parity.js';
 
 const CAPTURE_HELPER = 'capture-helper';
@@ -70,6 +71,16 @@ function captureHelper(
   return own?.status === 'fail'
     ? { status: 'warn', version, detail: own.detail }
     : { status: 'ok', version };
+}
+
+/** The parity probe only compares versions, so the limit the node declared is added to it. */
+function withStreamLimit(
+  helper: FleetNodeCaptureHelper,
+  health: MachineHealth | undefined,
+): FleetNodeCaptureHelper {
+  const limit = captureStreamLimit(health);
+  if (!limit) return helper;
+  return { ...helper, status: 'warn', detail: [helper.detail, limit].filter(Boolean).join('; ') };
 }
 
 function providerCliCheck(entry: ProviderCliHealth): FleetHealthCheck {
@@ -160,7 +171,7 @@ export function nodeFacts({
     draining,
     build: nodeBuild(machine, node),
     ...(load ? { load } : {}),
-    captureHelper: parity?.captureHelper ?? { status: 'unknown' },
+    captureHelper: withStreamLimit(parity?.captureHelper ?? { status: 'unknown' }, reported),
     cli: cliChecks(health),
     parity: (parity?.checks ?? []).filter(({ status }) => status !== 'ok'),
     ...(parity ? { parityCheckedAt: parity.checkedAt } : {}),

@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { main as probeProviderRoots } from '../../../../scripts/lib/provider-root-probe.mjs';
+import { markMachineOnline } from '../fleet/node-health.js';
 import type { ProviderRootFact, ProviderRootRequest } from '../host-services/provider-roots.js';
 
 import { nodeRedeployCommand } from './gateway-doctor-deploy-parity.js';
@@ -264,4 +265,22 @@ test('the node probe tells an installed provider from a source checkout and a mi
     ambient.map((fact) => Boolean(fact.resolved)),
     [true, false],
   );
+});
+
+test('a node that cannot crop simulators warns with its own reason and still passes', async () => {
+  const stream = (machine: string, status: 'supported' | 'partial', reason?: string) =>
+    markMachineOnline(machine, [{ capability: 'capture.stream', status, reason }]);
+  stream('denied', 'partial', 'accessibility_not_trusted: enable the node binary');
+  stream('granted', 'supported');
+  const checks = await section([node('denied'), node('granted'), node('older')]);
+  const found = [...checks.values()].filter(({ id }) => id.startsWith('capture-stream'));
+  assert.deepEqual(found, [
+    {
+      id: 'capture-stream:denied',
+      label: 'Simulator input',
+      ok: true,
+      warn: true,
+      detail: 'denied: accessibility_not_trusted: enable the node binary',
+    },
+  ]);
 });

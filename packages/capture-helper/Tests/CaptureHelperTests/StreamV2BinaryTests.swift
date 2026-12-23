@@ -133,6 +133,24 @@ final class StreamV2BinaryTests: XCTestCase {
         "{\"cmd\":\"add\",\"targetId\":\"sim:\(generation)\",\"generation\":\(generation),\"fps\":\(fps),\"size\":720,\"bitrate\":800000,\"cropMode\":\"\(cropMode)\",\"select\":{\"windowId\":1}}"
     }
 
+    func testUntrustedReasonIsReportedWhileUntrustedOnly() throws {
+        let harness = Harness()
+        try harness.start(binary: helperURL(), arguments: ["stream", "--framed", "--protocol-version", "2"], environment: environment(direct: true))
+        defer { harness.stop() }
+        harness.send(add(1, cropMode: "content"))
+        let added = try harness.waitEvent { $0["type"] as? String == "added" }
+        XCTAssertEqual(added["geometryTrusted"] as? Bool, false)
+        XCTAssertEqual(added["untrustedReason"] as? String, "simulated_window")
+        let index = try XCTUnwrap(added["index"] as? Int)
+        harness.send("{\"cmd\":\"reconfigure\",\"index\":\(index),\"generation\":1,\"fps\":15,\"size\":320,\"bitrate\":400000}")
+        let reconfigured = try harness.waitEvent { $0["type"] as? String == "reconfigured" }
+        XCTAssertEqual(reconfigured["untrustedReason"] as? String, "simulated_window")
+        harness.send(add(2))
+        let trusted = try harness.waitEvent { $0["type"] as? String == "added" && $0["generation"] as? Int == 2 }
+        XCTAssertEqual(trusted["geometryTrusted"] as? Bool, true)
+        XCTAssertNil(trusted["untrustedReason"])
+    }
+
     func testV2LifecycleHelloAddFramesIdrStaleRemoveAndIndexReuse() throws {
         for direct in [true, false] {
             let mode = direct ? "direct" : "broker"

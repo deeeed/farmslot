@@ -110,14 +110,25 @@ struct SlotGeometry: Equatable {
     var outputWidth: Int
     var outputHeight: Int
     var crop: CropPlan?
-    var trusted: Bool
+    /// Why a requested content crop could not be applied, such as `accessibility_not_trusted`.
+    /// Nil when the picture is what the caller asked for.
+    var untrustedReason: String?
+
+    var trusted: Bool { untrustedReason == nil }
+
+    /// Trust as stream events report it; `untrustedReason` is absent while trusted.
+    var trustFields: [String: Any] {
+        var fields: [String: Any] = ["geometryTrusted": trusted]
+        if let untrustedReason { fields["untrustedReason"] = untrustedReason }
+        return fields
+    }
 
     static func make(
         windowPixelWidth: Int,
         windowPixelHeight: Int,
         contentPixels: PixelRect?,
         maxLongEdge: Int,
-        trusted: Bool
+        untrustedReason: String? = nil
     ) -> SlotGeometry {
         guard let content = contentPixels else {
             let out = scaledOutputDimensions(sourceWidth: windowPixelWidth, sourceHeight: windowPixelHeight, maxLongEdge: maxLongEdge)
@@ -127,7 +138,7 @@ struct SlotGeometry: Equatable {
                 outputWidth: out.width,
                 outputHeight: out.height,
                 crop: nil,
-                trusted: trusted
+                untrustedReason: untrustedReason
             )
         }
         let out = scaledOutputDimensions(sourceWidth: content.width, sourceHeight: content.height, maxLongEdge: maxLongEdge)
@@ -143,7 +154,7 @@ struct SlotGeometry: Equatable {
             outputWidth: out.width,
             outputHeight: out.height,
             crop: CropPlan(normalized: normalized, outputWidth: out.width, outputHeight: out.height),
-            trusted: trusted
+            untrustedReason: untrustedReason
         )
     }
 }

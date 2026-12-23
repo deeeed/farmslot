@@ -80,6 +80,7 @@ export class IdbInputBackend implements DeviceInputBackend {
       throw new DeviceControlRefusal(
         'GEOMETRY_UNTRUSTED',
         `the video is ${landscape ? 'landscape' : 'portrait'} but the app shows ${value ?? 'an unknown orientation'}.`,
+        { untrustedReason: value ? 'orientation_mismatch' : 'orientation_unknown' },
       );
     }
     this.orientation = { value, generation, readAt: Date.now() };

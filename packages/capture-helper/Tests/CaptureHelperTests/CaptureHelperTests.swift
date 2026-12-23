@@ -78,6 +78,15 @@ final class CaptureHelperTests: XCTestCase {
         XCTAssertNotNil(checksById["screencapture"])
         XCTAssertNotNil(checksById["window_enumeration"])
 
+        // Whichever way this host is set up, a missing grant is reported and never fails the doctor.
+        let accessibility = try XCTUnwrap(checksById["accessibility"])
+        XCTAssertEqual(accessibility["required"] as? Bool, false)
+        let trusted = accessibility["ok"] as? Bool == true
+        XCTAssertEqual(accessibility["code"] as? String, trusted ? "accessibility_trusted" : "accessibility_not_trusted")
+        let failures = try XCTUnwrap(object["summary"] as? [String: Any])
+        let optional = try XCTUnwrap(failures["optionalFailureCodes"] as? [String])
+        XCTAssertEqual(optional.contains("accessibility_not_trusted"), !trusted)
+
         for check in checks {
             XCTAssertNotNil(check["id"], "check missing id: \(check)")
             XCTAssertNotNil(check["name"], "check missing name: \(check)")
@@ -162,6 +171,11 @@ final class CaptureHelperTests: XCTestCase {
         XCTAssertNotNil(object["grantedAfter"])
         XCTAssertNotNil(object["launcher"])
         XCTAssertNotNil(object["remediation"])
+        let trusted = try XCTUnwrap(object["accessibilityTrusted"] as? Bool)
+        XCTAssertEqual(object["accessibilityCode"] as? String, trusted ? nil : "accessibility_not_trusted")
+        XCTAssertEqual(object["accessibilityRemediation"] == nil, trusted)
+        // The exit code stays about Screen Recording alone.
+        XCTAssertEqual(result.status == 0, object["grantedAfter"] as? Bool)
     }
 
     func testResolveWithoutTargetFailsWithStableErrorCode() throws {

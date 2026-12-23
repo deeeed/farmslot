@@ -55,15 +55,15 @@ func currentWindowFrame(_ windowID: CGWindowID) -> CGRect? {
     return CGRect(dictionaryRepresentation: bounds as CFDictionary)
 }
 
-/// Computes slot geometry; returns the reason when content crop was requested but is untrusted.
-func resolveSlotGeometry(inputs: GeometryInputs, windowID: CGWindowID, maxLongEdge: Int) -> (SlotGeometry, String?) {
+/// Computes slot geometry; it carries the reason when content crop was requested but is untrusted.
+func resolveSlotGeometry(inputs: GeometryInputs, windowID: CGWindowID, maxLongEdge: Int) -> SlotGeometry {
     let pixels = windowPixelSize(pointSize: inputs.windowFrame.size, scale: inputs.scale)
-    func uncropped(trusted: Bool) -> SlotGeometry {
-        SlotGeometry.make(windowPixelWidth: pixels.width, windowPixelHeight: pixels.height, contentPixels: nil, maxLongEdge: maxLongEdge, trusted: trusted)
+    func uncropped(_ untrustedReason: String?) -> SlotGeometry {
+        SlotGeometry.make(windowPixelWidth: pixels.width, windowPixelHeight: pixels.height, contentPixels: nil, maxLongEdge: maxLongEdge, untrustedReason: untrustedReason)
     }
-    guard inputs.cropMode == .content else { return (uncropped(trusted: true), nil) }
+    guard inputs.cropMode == .content else { return uncropped(nil) }
     if inputs.udid != nil && inputs.device == nil {
-        return (uncropped(trusted: false), "udid_not_found")
+        return uncropped("udid_not_found")
     }
     let located = locateSimulatorContent(
         windowID: windowID,
@@ -74,12 +74,12 @@ func resolveSlotGeometry(inputs: GeometryInputs, windowID: CGWindowID, maxLongEd
     )
     switch located {
     case .untrusted(let reason):
-        return (uncropped(trusted: false), reason)
+        return uncropped(reason)
     case .located(let rect):
         guard let content = contentPixelRect(contentPoints: rect, scale: inputs.scale, windowPixelWidth: pixels.width, windowPixelHeight: pixels.height) else {
-            return (uncropped(trusted: false), "content_rect_empty")
+            return uncropped("content_rect_empty")
         }
-        return (SlotGeometry.make(windowPixelWidth: pixels.width, windowPixelHeight: pixels.height, contentPixels: content, maxLongEdge: maxLongEdge, trusted: true), nil)
+        return SlotGeometry.make(windowPixelWidth: pixels.width, windowPixelHeight: pixels.height, contentPixels: content, maxLongEdge: maxLongEdge)
     }
 }
 
@@ -110,7 +110,7 @@ extension CaptureController {
         fields["width"] = state.geometry.outputWidth
         fields["height"] = state.geometry.outputHeight
         fields["geomGen"] = Int(state.geomGen)
-        fields["geometryTrusted"] = state.geometry.trusted
+        fields.merge(state.geometry.trustFields) { $1 }
         fields["fps"] = Int(slot.request.quality.fps)
         fields["bitrate"] = slot.request.quality.bitrate
         return fields
@@ -144,8 +144,8 @@ extension CaptureController {
             bundleIdentifier: window.owningApplication?.bundleIdentifier,
             windowFrame: window.frame
         )
-        let (geometry, untrustedReason) = resolveSlotGeometry(inputs: inputs, windowID: window.windowID, maxLongEdge: add.quality.size)
-        if let untrustedReason {
+        let geometry = resolveSlotGeometry(inputs: inputs, windowID: window.windowID, maxLongEdge: add.quality.size)
+        if let untrustedReason = geometry.untrustedReason {
             session.log("warn", "target \(add.targetId) streams uncropped with geometryTrusted=false: \(untrustedReason)")
         }
         let slot = try await startWindowCapture(
@@ -169,7 +169,7 @@ extension CaptureController {
         if let inputs = slot.geometryInputs, let windowID = slot.windowID {
             var refreshed = inputs
             if let frame = currentWindowFrame(windowID) { refreshed.windowFrame = frame }
-            geometry = resolveSlotGeometry(inputs: refreshed, windowID: windowID, maxLongEdge: quality.size).0
+            geometry = resolveSlotGeometry(inputs: refreshed, windowID: windowID, maxLongEdge: quality.size)
             slot.geometryInputs = refreshed
         } else {
             geometry = SlotGeometry.make(
@@ -177,7 +177,7 @@ extension CaptureController {
                 windowPixelHeight: simulatedFrameHeight,
                 contentPixels: nil,
                 maxLongEdge: max(quality.size, max(simulatedFrameWidth, simulatedFrameHeight)),
-                trusted: request.cropMode == .none
+                untrustedReason: simulatedUntrustedReason(request.cropMode)
             )
         }
         let settings = request.encoderSettings(geometry)
@@ -212,7 +212,7 @@ extension CaptureController {
         guard !slot.isStopped, var inputs = slot.geometryInputs, let windowID = slot.windowID,
               let frame = currentWindowFrame(windowID) else { return }
         inputs.windowFrame = frame
-        let (geometry, untrustedReason) = resolveSlotGeometry(inputs: inputs, windowID: windowID, maxLongEdge: slot.request.quality.size)
+        let geometry = resolveSlotGeometry(inputs: inputs, windowID: windowID, maxLongEdge: slot.request.quality.size)
         slot.geometryInputs = inputs
         let current = slot.delegate.currentState
         guard geometry != current.geometry else { return }
@@ -241,17 +241,18 @@ extension CaptureController {
         }
         let applied = slot.delegate.apply(settings: settings, info: info, geometry: geometry, newSession: newSession)
         slot.delegate.requestKeyframe()
-        if let untrustedReason, geometry.trusted != current.geometry.trusted {
+        if let untrustedReason = geometry.untrustedReason, untrustedReason != current.geometry.untrustedReason {
             session.log("warn", "window=\(slot.index) geometry untrusted: \(untrustedReason)")
         }
-        session.logEvent(
-            ("type", "geometry"),
-            ("index", Int(slot.index)),
-            ("generation", Int(slot.generation)),
-            ("geomGen", Int(applied.geomGen)),
-            ("width", geometry.outputWidth),
-            ("height", geometry.outputHeight),
-            ("geometryTrusted", geometry.trusted)
-        )
+        var event: [String: Any] = [
+            "type": "geometry",
+            "index": Int(slot.index),
+            "generation": Int(slot.generation),
+            "geomGen": Int(applied.geomGen),
+            "width": geometry.outputWidth,
+            "height": geometry.outputHeight
+        ]
+        event.merge(geometry.trustFields) { $1 }
+        session.emitJSONLine(event, toStderr: true)
     }
 }

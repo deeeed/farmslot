@@ -9,13 +9,14 @@ import { test, type TestContext } from 'node:test';
 import { Command } from 'commander';
 import { WebSocketServer } from 'ws';
 
-import type { GatewayDoctorCheck } from '@farmslot/protocol';
+import type { GatewayDoctorCheck, GatewayDoctorSection } from '@farmslot/protocol';
 
 // A terminal gets the text report and its colors; both are decided when these modules load.
 process.stdout.isTTY = true;
 const { green, red, yellow } = await import('../colors.js');
 const { OutputContext } = await import('../output.js');
 const { registerDoctorCommand } = await import('./doctor.js');
+const { parityView } = await import('./doctor-nodes-plan.js');
 
 async function gateway(t: TestContext, checks: GatewayDoctorCheck[]): Promise<string> {
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
@@ -70,6 +71,13 @@ const stale: GatewayDoctorCheck = {
   warn: true,
   detail: 'b: native/host.js still runs runtime 0.53.0',
 };
+const denied: GatewayDoctorCheck = {
+  id: 'capture-stream:b',
+  label: 'Simulator input',
+  ok: true,
+  warn: true,
+  detail: 'b: accessibility_not_trusted',
+};
 const different: GatewayDoctorCheck = {
   id: 'build-sha',
   label: 'Node build',
@@ -88,7 +96,7 @@ for (const flags of [[], ['--fix', '--dry-run']])
     assert.ok(warned.text.endsWith(`\n${yellow('nodes match (with warnings)')}\n`), warned.text);
     assert.equal(warned.exitCode, undefined, 'a warning does not fail the command');
 
-    const other = await doctor(t, [same, stale], '--machine', 'a', ...flags);
+    const other = await doctor(t, [same, stale, denied], '--machine', 'a', ...flags);
     assert.ok(other.text.endsWith(`\n${green('nodes match')}\n`), other.text);
     assert.doesNotMatch(other.text, /0\.53\.0/u, 'the warning is about b');
     const own = await doctor(t, [same, stale], '--machine', 'b', ...flags);
@@ -99,3 +107,18 @@ for (const flags of [[], ['--fix', '--dry-run']])
     assert.ok(failed.text.endsWith(`\n${red(verdict)}\n`), failed.text);
     assert.equal(failed.exitCode, 1);
   });
+
+test('a failed parity probe does not hide what the node said about its captures', () => {
+  const unprobed = { ...different, id: 'probe:b', label: 'Parity probe', detail: 'b: timed out' };
+  const checks = [same, denied, unprobed, { ...denied, id: 'capture-stream:a' }];
+  const section: GatewayDoctorSection = {
+    id: 'node-parity',
+    label: 'Node parity',
+    machines: ['a', 'b'],
+    checks,
+  };
+  assert.deepEqual(
+    parityView(section, 'b').checks.map(({ id }) => id),
+    ['probe:b', 'capture-stream:b'],
+  );
+});

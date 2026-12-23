@@ -31,6 +31,7 @@ import {
 
 import {
   buildShaChecks,
+  captureStreamChecks,
   nativeHostSkewChecks,
   providerRootChecks,
 } from './gateway-doctor-deploy-parity.js';
@@ -447,6 +448,7 @@ export async function nodeParitySection(
           ...providerRootChecks(reports),
           ...buildShaChecks(reports, gateway),
           ...nativeHostSkewChecks(reports),
+          ...captureStreamChecks(reports),
         ]
       : [{ id: 'node-parity', label: 'Nodes', ok: true, warn: true, detail: 'no node connected' }],
   };

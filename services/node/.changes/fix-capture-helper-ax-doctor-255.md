@@ -1,0 +1,2 @@
+- Touch refused with `GEOMETRY_UNTRUSTED` names the reason capture-helper gave, such as `accessibility_not_trusted`.
+- A node without the macOS Accessibility grant logs it and declares `capture.stream` as `partial` with the fix.

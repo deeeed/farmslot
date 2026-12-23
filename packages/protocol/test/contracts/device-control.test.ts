@@ -2,10 +2,32 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  DeviceControlRefusal,
+  deviceControlRefusalDetails,
   fractionToIndex,
   pointerToVideoFraction,
   redactDeepLink,
 } from '../../src/contracts/device-control.js';
+
+test('refusal details survive a socket, and anything else is not a reason', () => {
+  const details = { untrustedReason: 'ax_frame_mismatch' };
+  const sent = new DeviceControlRefusal('GEOMETRY_UNTRUSTED', 'x', details);
+  const wire: unknown = JSON.parse(JSON.stringify({ details: sent.details }));
+  assert.deepEqual(deviceControlRefusalDetails(Object.assign(new Error('x'), wire)), details);
+  for (const other of [
+    undefined,
+    null,
+    'text',
+    {},
+    { untrustedReason: 3 },
+    { untrustedReason: '' },
+  ])
+    assert.equal(
+      deviceControlRefusalDetails(Object.assign(new Error('x'), { details: other })),
+      undefined,
+    );
+  assert.equal(deviceControlRefusalDetails(details), undefined);
+});
 
 const portrait = { videoWidth: 500, videoHeight: 1000 };
 const landscape = { videoWidth: 1000, videoHeight: 500 };

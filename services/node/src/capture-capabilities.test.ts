@@ -85,6 +85,30 @@ test('a non-zero doctor exit is parsed as its structured report, not a raw JSON 
   assert.doesNotMatch(JSON.stringify(denied), /\{\\n|"checks"/);
 });
 
+test('a missing Accessibility grant limits streams only, and only when the doctor says so', async () => {
+  const check = (code: string, ok: boolean) => ({ code, ok, required: false });
+  const parse = (...checks: ReturnType<typeof check>[]) =>
+    parseDoctorResult({ stdout: JSON.stringify({ ok: true, checks }), stderr: '', exitCode: 0 });
+  assert.deepEqual(parse(check('ffmpeg_missing', false), check('accessibility_trusted', true)), {
+    status: 'supported',
+  });
+  const denied = parse(check('accessibility_not_trusted', false));
+  const { capabilities, busy } = await discoverCapture(async () => denied, []);
+  assert.equal(busy, false);
+  assert.deepEqual(
+    capabilities.map(({ capability, status }) => [capability, status]),
+    [
+      ['capture.screenshot', 'supported'],
+      ['capture.stream', 'partial'],
+      ['record.video', 'supported'],
+    ],
+  );
+  assert.match(
+    capabilities[1]!.reason ?? '',
+    /^accessibility_not_trusted: .*Accessibility, enable/,
+  );
+});
+
 test('an unparseable failure reports one readable line', () => {
   const outcome = parseDoctorResult({
     stdout: '',

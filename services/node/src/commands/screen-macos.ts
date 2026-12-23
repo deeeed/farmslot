@@ -15,6 +15,7 @@ import {
 import {
   type HelperEvent,
   type HelperFrame,
+  type HelperGeometry,
   parseHelperEvent,
   parseHelperFrames,
   v1AddCommand,
@@ -39,6 +40,7 @@ import type {
   MacWindowSession,
   PendingAdd,
 } from './screen-types.js';
+import { UntrustedReasons } from './untrusted-reason.js';
 
 let machineCapture: MachineCapture | null = null;
 
@@ -107,11 +109,18 @@ function onStdout(mc: MachineCapture, chunk: Buffer): void {
 
 // --- stderr events ---
 
+/** Input is refused on this picture, so the node's log says why. */
+function logUntrusted(targetKey: string, { untrustedReason }: HelperGeometry): void {
+  if (untrustedReason) console.warn(`[screen] geometry-untrusted ${targetKey} ${untrustedReason}`);
+}
+
 function createSession(
   mc: MachineCapture,
   pending: PendingAdd,
   event: HelperEvent & { type: 'added' },
 ) {
+  const untrusted = new UntrustedReasons();
+  untrusted.report(event.geomGen ?? 0, event.untrustedReason);
   const session: MacWindowSession = {
     targetKey: pending.targetKey,
     sessionId: `mac-capture-${++mc.nextSessionOrdinal}`,
@@ -123,6 +132,8 @@ function createSession(
     height: event.height,
     geomGen: event.geomGen ?? 0,
     geometryTrusted: event.geometryTrusted ?? pending.selector.pid != null,
+    untrusted,
+    whyUntrusted: (geomGen) => untrusted.of(geomGen),
     effectiveTier: pending.tier,
     appliedTier: pending.tier,
     sinks: new Map(),
@@ -149,6 +160,7 @@ function onAdded(mc: MachineCapture, event: HelperEvent & { type: 'added' }): vo
     pending.key,
     `index=${event.index} gen=${session.generation} ${event.width}x${event.height} tier=${session.effectiveTier} session=${session.sessionId}`,
   );
+  logUntrusted(pending.targetKey, event);
   const waiters = pending.waiters.splice(0);
   pending.resolve(session);
   for (const waiter of waiters) waiter.resolve(session);
@@ -204,6 +216,8 @@ function onGeometry(
   session.height = event.height;
   if (event.geomGen !== null) session.geomGen = event.geomGen;
   if (event.geometryTrusted !== null) session.geometryTrusted = event.geometryTrusted;
+  if (session.untrusted.report(session.geomGen, event.untrustedReason))
+    logUntrusted(session.targetKey, event);
   notifySourceGeneration(session.targetKey);
   // Reconfigure commands are serialized per slot, so the ack confirms the requested tier.
   if (event.type === 'reconfigured') session.appliedTier = session.effectiveTier;

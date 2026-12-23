@@ -1,6 +1,10 @@
 // What this node can capture, declared to the gateway at registration: capture-helper's own
 // doctor decides, and only on macOS.
-import type { ExecResult, RecipeRuntimeCapabilityDeclaration } from '@farmslot/protocol';
+import {
+  ACCESSIBILITY_NOT_TRUSTED,
+  type ExecResult,
+  type RecipeRuntimeCapabilityDeclaration,
+} from '@farmslot/protocol';
 
 import { captureHelperPath } from './commands/capture-helper-path.js';
 import { exec } from './commands/exec.js';
@@ -23,7 +27,8 @@ interface CaptureHelperDoctorDocument {
 
 /** The doctor's verdict. `busy`: the only required failure is another holder of ScreenCaptureKit. */
 export type CaptureDoctorOutcome =
-  | { status: 'supported' }
+  /** `uncropped`: simulators stream, but input cannot be mapped to them. */
+  | { status: 'supported'; uncropped?: string }
   | { status: 'busy'; reason: string }
   | { status: 'unsupported'; reason: string };
 
@@ -35,6 +40,8 @@ export interface CaptureDiscovery {
 
 const CAPTURE_BUSY = 'capture_busy';
 const MAX_REASON_LENGTH = 300;
+/** Read from the node service's own doctor, so it names the service's grant and no terminal's. */
+const ACCESSIBILITY_FIX = `${ACCESSIBILITY_NOT_TRUSTED}: simulators stream uncropped and refuse input. In System Settings → Privacy & Security → Accessibility, enable ${process.execPath}, the node binary this service runs, then restart the service`;
 /** Between the 4 startup doctor attempts: a retiring deploy doctor or node broker exits in seconds. */
 export const STARTUP_BUSY_RETRY_DELAYS_MS: readonly number[] = [1_000, 1_500, 2_000];
 /** After registration while still busy (e.g. a recording spans the reconnect): ~30 min, then stop. */
@@ -59,7 +66,12 @@ export function parseDoctorResult(result: ExecResult): CaptureDoctorOutcome {
       firstLine(result.stderr) || firstLine(result.stdout) || `exit ${result.exitCode}`;
     return { status: 'unsupported', reason: `capture-helper doctor failed: ${detail}` };
   }
-  if (doctor.ok !== false && result.exitCode === 0) return { status: 'supported' };
+  if (doctor.ok !== false && result.exitCode === 0) {
+    const denied = doctor.checks?.some(
+      (check) => check.ok === false && check.code === ACCESSIBILITY_NOT_TRUSTED,
+    );
+    return denied ? { status: 'supported', uncropped: ACCESSIBILITY_FIX } : { status: 'supported' };
+  }
   const failed = (doctor.checks ?? []).filter((check) => check.required && check.ok === false);
   const codes = failed.length
     ? failed.map((check) => check.code)
@@ -232,9 +244,15 @@ export class CaptureBusyRecovery {
 }
 
 function outcomeCapabilities(outcome: CaptureDoctorOutcome): RecipeRuntimeCapabilityDeclaration[] {
-  return outcome.status === 'supported'
-    ? captureCapabilities('supported')
-    : captureCapabilities('unsupported', outcome.reason);
+  if (outcome.status !== 'supported') return captureCapabilities('unsupported', outcome.reason);
+  const { uncropped } = outcome;
+  if (!uncropped) return captureCapabilities('supported');
+  console.warn(`[capture] ${uncropped}`);
+  return captureCapabilities('supported').map((entry) =>
+    entry.capability === 'capture.stream'
+      ? { ...entry, status: 'partial', reason: uncropped }
+      : entry,
+  );
 }
 
 function shellQuote(value: string): string {

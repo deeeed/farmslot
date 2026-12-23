@@ -1151,13 +1151,13 @@ async function dispatchMessage(
       code = 'METHOD_NOT_FOUND';
     } else if (err instanceof NativeSourceUnavailable || err instanceof NativeSourceChanged) {
       code = err.code;
-    } else if (err instanceof GatewayAuthError || err instanceof DeviceControlRefusal) {
+    } else if (err instanceof GatewayAuthError) {
       code = err.code;
     } else if (err instanceof GatewayMethodError || err instanceof SlotConfigError) {
       code = err.code;
       userAction = err.userAction;
       details = err.details;
-    } else if (err instanceof ReviewQaConfigurationError) {
+    } else if (err instanceof ReviewQaConfigurationError || err instanceof DeviceControlRefusal) {
       code = err.code;
       details = err.details;
     } else if (err instanceof ChatActionRejectError) {

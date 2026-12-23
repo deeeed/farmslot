@@ -1,0 +1,3 @@
+- Device-control refusals keep the `untrustedReason` a node reports.
+- Fleet health warns when a node cannot crop simulator windows because Accessibility is not granted.
+- `doctor --nodes` warns when a node cannot crop simulators, such as without the macOS Accessibility grant.

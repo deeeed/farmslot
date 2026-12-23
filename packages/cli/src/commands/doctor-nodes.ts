@@ -205,13 +205,16 @@ async function nodeParitySection(
   return section;
 }
 
-/** A report about one machine leaves out the native host warnings of the others. */
+/** Warnings about one node each, which name it in their id. */
+const NODE_WARNINGS = ['native-host-skew:', 'capture-stream:'];
+
+/** A report about one machine leaves out the warnings of the others. */
 function ownWarnings(section: GatewayDoctorSection, machine?: string): GatewayDoctorSection {
-  const prefix = 'native-host-skew:';
   if (machine === undefined) return section;
-  const checks = section.checks.filter(
-    ({ id }) => !id.startsWith(prefix) || id === `${prefix}${machine}`,
-  );
+  const checks = section.checks.filter(({ id }) => {
+    const prefix = NODE_WARNINGS.find((warning) => id.startsWith(warning));
+    return prefix === undefined || id === `${prefix}${machine}`;
+  });
   return { ...section, checks };
 }
 

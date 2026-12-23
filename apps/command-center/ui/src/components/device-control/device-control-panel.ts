@@ -42,6 +42,7 @@ import {
 import { devicePip } from './device-pip-store.js';
 import { deviceRefusal, refusalEndsControl } from './device-refusals.js';
 import { FocusStreamController } from './focus-stream-slot.js';
+import { untrustedPictureKey, UntrustedReasonProbe } from './untrusted-reason.js';
 
 const HUD_INTERVAL_MS = 500;
 
@@ -76,6 +77,7 @@ export class DeviceControlPanel extends LitElement {
     (event) => this._send(event),
     (error) => this._refused(error),
   );
+  private readonly _untrusted = new UntrustedReasonProbe((error) => this._refused(error));
 
   connectedCallback() {
     super.connectedCallback();
@@ -94,6 +96,7 @@ export class DeviceControlPanel extends LitElement {
     document.removeEventListener('visibilitychange', this._visibilityChanged);
     clearInterval(this._hudTimer);
     this._detach?.();
+    this._untrusted.clear();
     this._detach = undefined;
     this._attachedId = '';
   }
@@ -108,6 +111,7 @@ export class DeviceControlPanel extends LitElement {
     if (id === this._attachedId || !this.isConnected) return;
     this._liftAll();
     this._detach?.();
+    this._untrusted.clear();
     this._attachedId = id;
     this._gestures = new DeviceGestures(this.device?.platform === 'ios' ? 1 : 10);
     this._lastFrame = null;
@@ -122,6 +126,7 @@ export class DeviceControlPanel extends LitElement {
       this._gestures.cancelAll();
       this._inputNotice = '';
     }
+    this._askWhyUntrusted();
     this.requestUpdate();
   };
 
@@ -195,9 +200,33 @@ export class DeviceControlPanel extends LitElement {
   /** A new capture, geometry or trust level: whatever was pressed is no longer where it was. */
   private readonly _paintedChanged = () => {
     this._liftAll();
-    this._lastFrame = this._feed?.paintedFrame ?? this._lastFrame;
+    const painted = this._feed?.paintedFrame;
+    if (painted?.geometryTrusted && this._lastFrame?.geometryTrusted === false)
+      this._inputNotice = '';
+    this._lastFrame = painted ?? this._lastFrame;
+    this._askWhyUntrusted();
     this.requestUpdate();
   };
+
+  /**
+   * Only the node knows why it cannot trust the picture, and says so when it refuses input. The
+   * panel sends none while the picture is untrusted, so it asks with a cancel: no finger is down,
+   * so that does nothing even if the picture became trusted meanwhile.
+   */
+  private _askWhyUntrusted() {
+    const { phase, session } = this._control;
+    const deviceId = this._attachedId;
+    const frame = this._feed?.paintedFrame;
+    const ready = phase === 'held' && session?.inputCapability === 'ready';
+    if (!ready || !frame || frame.geometryTrusted) return this._untrusted.clear();
+    this._untrusted.ask(untrustedPictureKey(session, frame), () =>
+      deviceControl.input(
+        deviceId,
+        { type: 'touch', phase: 'cancel', pointerId: 0, u: 0, v: 0 },
+        frame,
+      ),
+    );
+  }
 
   private readonly _liftAll = () => {
     for (const event of this._gestures.cancelAll()) this._pump.push(event);
@@ -338,9 +367,11 @@ export class DeviceControlPanel extends LitElement {
       session?.inputCapability === 'unverified'
         ? (session.inputDetail ?? 'Input could not be verified on this device.')
         : '';
+    // The node's own answer says more than the block it explains.
+    const explained = painted?.geometryTrusted === false && this._inputNotice !== '';
     const lines = [
       notice,
-      session && this._streams ? deviceInputBlock(session, painted) : '',
+      session && this._streams && !explained ? deviceInputBlock(session, painted) : '',
       unverified,
       this._inputNotice,
       session ? paused : deviceControlBlock(device),

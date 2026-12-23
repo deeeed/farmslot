@@ -29,3 +29,12 @@ After changing the permission, restart the launching app or SSH session and run:
 capture-helper doctor --json
 capture-helper list
 ```
+
+## Simulator streams uncropped with `untrustedReason: "accessibility_not_trusted"`
+
+The Simulator content crop reads the window's Accessibility tree, and macOS has not granted Accessibility to the program that launched `capture-helper`. Recording, snapshots and whole-window streams are unaffected, so `doctor` reports this as a warning and still exits 0.
+
+1. Open System Settings > Privacy & Security > Accessibility.
+2. Enable the app that launches `capture-helper`. For a launchd service, add the binary its process runs, such as `node`. That is not always the first `ProgramArguments` entry, which can be an `env` or shell wrapper: `ps -o comm= -p <service pid>` prints the right one.
+3. If it is already listed, remove it and add it again. An updated binary loses its grant.
+4. Restart that app or service and run `capture-helper doctor --json` from it. A doctor run from Terminal reports Terminal's grant, not the service's.

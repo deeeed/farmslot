@@ -499,6 +499,7 @@ stderr events:
 {"type":"removed","index":0,"generation":7}
 {"type":"command_rejected","cmd":"remove","index":0,"generation":6,"reason":"stale_generation"}
 {"type":"geometry","index":0,"generation":7,"geomGen":2,"width":1080,"height":498,"geometryTrusted":true}
+{"type":"geometry","index":0,"generation":7,"geomGen":3,"width":1080,"height":560,"geometryTrusted":false,"untrustedReason":"accessibility_not_trusted"}
 {"type":"stats","index":0,"fps":59.8,"frames":598,"cropP95Ms":0.6,"encodeP50Ms":3.1,"encodeP95Ms":9.4}
 ```
 
@@ -506,7 +507,9 @@ stderr events:
 
 Pipeline: each window has its own ScreenCaptureKit config (NV12, `minimumFrameInterval = 1/fps`, `queueDepth = 2`, complete frames only) and its own H.264 session (hardware + low-latency rate control when available, profile High then Main then Baseline, keyframes at most every 4 s). Every encoder property status is checked.
 
-`cropMode:"content"` (Simulator.app, or DeviceHub.app on Xcode 27+, whose window owner is named `Device Hub`) locates the device screen through the Accessibility tree and crops on the GPU before encoding. If Accessibility is not granted, the window cannot be matched to `udid` unambiguously, or the aspect ratio differs from the device type by more than 2%, the window streams uncropped with `geometryTrusted:false`. Geometry is re-checked every second; changes emit `geometry` and force an IDR. `cropMode:"none"` streams the whole window with `geometryTrusted:true`.
+`cropMode:"content"` (Simulator.app, or DeviceHub.app on Xcode 27+, whose window owner is named `Device Hub`) locates the device screen through the Accessibility tree and crops on the GPU before encoding. If Accessibility is not granted, the window cannot be matched to `udid` unambiguously, or the aspect ratio differs from the device type by more than 2%, the window streams uncropped with `geometryTrusted:false`. Geometry is re-checked every second; changes, including a changed `untrustedReason`, emit `geometry` and force an IDR. `cropMode:"none"` streams the whole window with `geometryTrusted:true`.
+
+`added`, `reconfigured` and `geometry` carry `untrustedReason` while `geometryTrusted` is false: `accessibility_not_trusted` (see [Troubleshooting](troubleshooting.md)), `udid_not_found`, `not_simulator_window`, `ax_windows_unavailable`, `ax_window_not_found`, `udid_window_mismatch`, `ambiguous_simulator_window`, `ax_frame_mismatch`, `content_aspect_mismatch` or `content_rect_empty`. Treat an unknown value as untrusted.
 
 Backpressure: pending stdout video is capped at 2 MiB per consumer (broker connection or direct stdout). On overflow stale non-key frames are dropped, later deltas for affected windows are dropped until their forced IDR, and that IDR carries the discontinuity flag. Recording and JSON output are not subject to this cap.
 
@@ -547,6 +550,8 @@ Consumers should treat stderr as the structured control/diagnostic channel and s
 }
 ```
 
+`permissions` on macOS also reports `accessibilityTrusted`, and when it is false `accessibilityCode` (`accessibility_not_trusted`) and `accessibilityRemediation`. Its exit code and other fields describe Screen Recording alone.
+
 Stable doctor codes include:
 
 | Code                        | Meaning                                                                      |
@@ -564,6 +569,8 @@ Stable doctor codes include:
 | `screen_recording_denied`   | Screen Recording permission appears denied.                                  |
 | `window_server_unavailable` | GUI session / WindowServer appears unavailable.                              |
 | `window_enumeration_failed` | Window enumeration failed for another reason.                                |
+| `accessibility_trusted`     | Accessibility is granted, so Simulator windows can be cropped.               |
+| `accessibility_not_trusted` | Accessibility is missing. Optional: only the Simulator crop needs it.        |
 
 ## Structured errors
 

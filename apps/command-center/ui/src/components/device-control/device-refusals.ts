@@ -1,5 +1,9 @@
 // Operator text for every typed device-control refusal (ADR-081 §4.4).
-import type { DeviceControlRefusalCode } from '@farmslot/protocol';
+import {
+  type DeviceControlRefusalCode,
+  deviceControlRefusalDetails,
+  untrustedGeometryText,
+} from '@farmslot/protocol';
 
 const REFUSAL_TEXT: Readonly<Record<DeviceControlRefusalCode, string>> = {
   NON_DEDICATED_CONTROL_REFUSED:
@@ -13,8 +17,7 @@ const REFUSAL_TEXT: Readonly<Record<DeviceControlRefusalCode, string>> = {
   DEVICE_QUARANTINED: 'This device is quarantined. Clean it before anyone uses it.',
   TAKEOVER_QUIESCE_FAILED:
     'The run did not stop in time, so you were not given control. The run still owns the device.',
-  GEOMETRY_UNTRUSTED:
-    'The picture cannot be matched to the device screen, so a tap could land in the wrong place.',
+  GEOMETRY_UNTRUSTED: untrustedGeometryText(undefined),
   CONTROL_NOT_HELD: 'You no longer control this device.',
   INPUT_UNAVAILABLE: 'This device does not accept input right now.',
   INPUT_INVALID: 'The device refused that input.',
@@ -43,6 +46,10 @@ export function deviceRefusal(error: unknown): DeviceRefusal {
   const code = isCode(own) ? own : isCode(prefix) ? prefix : null;
   if (!code) return { code: null, message };
   const detail = prefix === code ? message.slice(separator + 2).trim() : '';
+  if (code === 'GEOMETRY_UNTRUSTED') {
+    const reason = deviceControlRefusalDetails(error)?.untrustedReason;
+    return { code, message: untrustedGeometryText(reason, detail) };
+  }
   return { code, message: detail ? `${REFUSAL_TEXT[code]} (${detail})` : REFUSAL_TEXT[code] };
 }
 

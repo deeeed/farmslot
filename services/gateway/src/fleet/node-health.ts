@@ -342,7 +342,9 @@ export function markMachineOnline(
   const existing = healthMap.get(machine);
   if (existing) {
     existing.online = true;
+    // A node that declares none must not inherit what the node before it declared.
     if (capabilities) existing.capabilities = capabilities;
+    else delete existing.capabilities;
   } else {
     healthMap.set(machine, {
       machine,

@@ -24,15 +24,38 @@ export const DEVICE_CONTROL_REFUSAL_CODES = [
 ] as const;
 export type DeviceControlRefusalCode = (typeof DEVICE_CONTROL_REFUSAL_CODES)[number];
 
+export interface DeviceControlRefusalDetails {
+  /**
+   * `GEOMETRY_UNTRUSTED` only: why the picture does not match the device screen, as capture-helper
+   * or the node named it, such as `accessibility_not_trusted`. Absent from an older node.
+   */
+  untrustedReason?: string;
+}
+
+/** `details` travels as the error details of a response frame. */
 export class DeviceControlRefusal extends Error {
   constructor(
     readonly code: DeviceControlRefusalCode,
     message: string,
+    readonly details?: DeviceControlRefusalDetails,
   ) {
     super(`${code}: ${message}`);
     this.name = 'DeviceControlRefusal';
   }
 }
+
+/** The details of a refusal read back from an error that crossed a socket; undefined when none. */
+export function deviceControlRefusalDetails(
+  error: unknown,
+): DeviceControlRefusalDetails | undefined {
+  const details = error instanceof Error && 'details' in error ? error.details : undefined;
+  if (typeof details !== 'object' || details === null || !('untrustedReason' in details)) return;
+  const { untrustedReason } = details;
+  return typeof untrustedReason === 'string' && untrustedReason ? { untrustedReason } : undefined;
+}
+
+/** The capture-helper code for a missing macOS Accessibility grant, in its doctor and its streams. */
+export const ACCESSIBILITY_NOT_TRUSTED = 'accessibility_not_trusted';
 
 export interface DeviceIdentity {
   key: 'udid' | 'simulator' | 'adb_serial';

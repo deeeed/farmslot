@@ -1,8 +1,14 @@
 // Doctor-only node-parity checks about what is deployed: each node's build against the gateway's,
 // and the recipe provider roots its pool env names.
-import { type GatewayDoctorCheck, nodeDeployCommand, shortBuildSha } from '@farmslot/protocol';
+import {
+  type GatewayDoctorCheck,
+  type MachineHealth,
+  nodeDeployCommand,
+  shortBuildSha,
+} from '@farmslot/protocol';
 import { farmInstanceForHome } from '@farmslot/protocol/node/farm-paths';
 
+import { getMachineHealth } from '../fleet/node-health.js';
 import {
   describeProviderRoot,
   providerRootBlocker,
@@ -62,6 +68,28 @@ export function nativeHostSkewChecks(reports: readonly NodeParityReport[]): Gate
       detail: `${machine}: native/host.js still runs runtime ${build?.nativeHostRuntimeVersion ?? 'of an older build'}`,
       hint: `let the native sessions on ${machine} go idle; the node's host then refreshes, and until then native eval trials it would run are refused`,
     }));
+}
+
+/**
+ * What the node service itself found out about its captures when it connected: `partial` streams
+ * mean it cannot crop simulators, such as without the macOS Accessibility grant.
+ */
+export function captureStreamLimit(health: MachineHealth | undefined): string | undefined {
+  return health?.capabilities?.find(
+    ({ capability, status }) => capability === 'capture.stream' && status === 'partial',
+  )?.reason;
+}
+
+/** One warning per node whose streams are limited; recording and its other work still run. */
+export function captureStreamChecks(reports: readonly NodeParityReport[]): GatewayDoctorCheck[] {
+  return reports.flatMap(({ machine }) => {
+    const limit = captureStreamLimit(getMachineHealth(machine));
+    if (!limit) return [];
+    // The CLI reads the machine from the id, as for `probe:<machine>`.
+    const id = `capture-stream:${machine}`;
+    const detail = `${machine}: ${limit}`;
+    return [{ id, label: 'Simulator input', ok: true, warn: true, detail }];
+  });
 }
 
 /** Why this node's provider is not an installed, versioned package, or undefined when it is. */
