@@ -751,7 +751,12 @@ const completionFlags = completionRowFlags();
 if (completionFlags) {
   // Marking the row again restates its claim, as on any other row: completion ticks an open row
   // only, so without this a proof rewritten after the row's mark would be refused every time.
-  if (staleClaim(stepNumber)) proofArtifacts.restateRecordedClaim(signalPath, stepNumber);
+  try {
+    if (staleClaim(stepNumber)) proofArtifacts.restateRecordedClaim(signalPath, stepNumber);
+  } catch (error) {
+    // Not a pass: the completion below reads the same proof and refuses it with its cause.
+    console.error(`step ${stepNumber}: its claim was not restated (${error.message})`);
+  }
   // Run the instructed command itself, for the same caller, so the claim passes every check
   // `mark complete` makes. A refusal says why, and marking the row again retries.
   console.log(
@@ -1080,6 +1085,16 @@ if (!isStartCommand && target.stepNumber != null && recordedEvent === -1) {
 const outOfOrder = proofArtifacts.outOfOrderMarks(events);
 
 if (terminalCommand) {
+  // `--mark-last` has ticked its row by now. A refusal that keeps the run open keeps that claim's
+  // time too: without it, proof the row declares could be rewritten before the retry unnoticed.
+  process.on('exit', () => {
+    if (!refusalIsRecoverable || target.stepNumber == null || recordedEvent !== -1) return;
+    if (signal.status === 'blocked' || signal.status === 'complete') return;
+    writeSignal(
+      signalPath,
+      buildSignalUpdate(signal, null, target, timing, events, now, taskPath, taskDir, outOfOrder),
+    );
+  });
   assertTerminalPackagedEvidence(taskPath, taskDir, terminalCommand);
 }
 

@@ -765,10 +765,11 @@ function validateEvidenceProvenanceFreshness(overrideHeadSha) {
         `stale evidence provenance: ${file} records sourceRoot ${sourceRoot}, which is not a readable Git checkout; re-run the recipe or record an explicit no-rerun decision (e.g. artifacts/no-rerun.md).`,
       );
     }
-    for (const { file, field, recordedSha, headSha } of mismatched) {
+    for (const { file, field, recordedSha, headSha, dirty } of mismatched) {
       const issue = `stale evidence provenance: ${file} records ${field}=${recordedSha} which does not match current HEAD ${headSha}; re-run the recipe on HEAD or record an explicit no-rerun decision (e.g. artifacts/no-rerun.md).`;
       issues.push(issue);
-      recoverableIssues.add(issue);
+      // A dirty attempt names no code at all, whichever commit it started from.
+      if (!dirty) recoverableIssues.add(issue);
     }
     for (const { file, recordedSha } of dirtyAtHead) {
       issues.push(
