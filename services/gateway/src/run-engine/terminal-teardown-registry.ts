@@ -4,6 +4,7 @@ import {
   drainCleanupCommands,
   withCleanupSignal,
 } from '../core/cleanup-scope.js';
+import { tearingDownSlots } from '../core/native-worker-exclusion.js';
 
 /**
  * Slots whose terminal teardown is in flight in THIS process (ADR-053).
@@ -33,12 +34,16 @@ const teardownsBySlot = new Map<string, number>();
 
 export function beginTerminalTeardown(slotId: string): void {
   teardownsBySlot.set(slotId, (teardownsBySlot.get(slotId) ?? 0) + 1);
+  tearingDownSlots.add(slotId);
 }
 
 export function endTerminalTeardown(slotId: string): void {
   const remaining = (teardownsBySlot.get(slotId) ?? 0) - 1;
   if (remaining > 0) teardownsBySlot.set(slotId, remaining);
-  else teardownsBySlot.delete(slotId);
+  else {
+    teardownsBySlot.delete(slotId);
+    tearingDownSlots.delete(slotId);
+  }
 }
 
 /** Whether a terminal teardown currently owns this slot's lifecycle. */

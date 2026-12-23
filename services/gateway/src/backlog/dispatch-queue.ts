@@ -106,6 +106,13 @@ import {
 } from './non-retryable-errors.js';
 import { isPinnedPRExecution, preparePRQueueAdmission } from './pr-admission.js';
 import {
+  assertQueuedSlotFree,
+  canDispatchQueuedItemToSlot,
+  dispatchAfterTeardowns,
+  queueSlotScope,
+  slotWaitReason,
+} from './queue-slot-hold.js';
+import {
   admitQueueTransport,
   type QueueTransportOptions,
   type QueueTransportRecord,
@@ -362,7 +369,8 @@ export async function resetDispatchQueueForTests(): Promise<void> {
 }
 
 /**
- * Re-validate exclusive ownership immediately before durable run creation.
+ * Re-validate exclusive ownership, and that the slot is still free, immediately before durable
+ * run creation.
  * Call after every await inside createAndStartRun that precedes createRun /
  * evalTrialStart — a concurrent cancel/replay revokes the claim and must stop
  * a detached callback from creating a second run for the same node.
@@ -376,6 +384,8 @@ export function assertQueueClaimHeld(claim: QueueClaim, phase = 'pre-createRun')
   if (!renewQueueClaim(claim)) {
     throw new QueueClaimLostError(claim, phase);
   }
+  const item = queue.find(({ id }) => id === claim.itemId);
+  if (item) assertQueuedSlotFree(item);
 }
 
 /**
@@ -1648,25 +1658,19 @@ export async function selectQueueDispatchSlot(
   // score a park-preserved slot the same way the interactive pickers do.
   const parkPreserved = parkPreservedSlotIds(getAllRuns());
   const capturePressure = deps.capturePressure ?? queuePressureCaptureImpl;
-  // No dispatchable slot at all (ready/held, allowlist-scoped): stay queued
-  // WITHOUT any pressure work. A tick over a fully busy fleet must stay
-  // free. Pinned items keep the resolver's explicit-slot handling.
-  const allow =
-    item.allowedSlots && item.allowedSlots.length > 0 ? new Set(item.allowedSlots) : null;
-  const eligibleSlots = slots.filter(
-    (slot) =>
-      slot.project === item.project &&
-      canDispatchQueuedItemToSlot(slot) &&
-      (!allow || allow.has(slot.slot)),
-  );
-  if (!item.slotId && eligibleSlots.length === 0) return null;
+  // No dispatchable slot at all: stay queued WITHOUT any pressure work. A tick over a fully
+  // busy fleet must stay free. Pinned items keep the resolver's explicit-slot handling.
+  const scope = queueSlotScope(item, slots);
+  if (!scope) return null;
+  item = scope.item;
   // One lightweight pressure capture per selection pass; queued automatic
   // dispatch must exclude pressure-rejected machines exactly like FIND_SLOT.
   const pressureDecisions = await capturePressure([
     ...new Set(
-      (item.slotId ? slots.filter((slot) => slot.project === item.project) : eligibleSlots).map(
-        (slot) => slot.machine,
-      ),
+      (item.slotId
+        ? slots.filter((slot) => slot.project === item.project)
+        : scope.eligibleSlots
+      ).map((slot) => slot.machine),
     ),
   ]);
   if (
@@ -1937,12 +1941,6 @@ async function selectQueuedReviewWorkspace(
   return false;
 }
 
-export function canDispatchQueuedItemToSlot(slot: SlotStatus): boolean {
-  // Ghost slots (absent from live pools) fail run creation with SLOT_NOT_FOUND.
-  if (slot.missingFromPool) return false;
-  return slot.agent !== 'working' && (slot.lifecycle === 'ready' || slot.lifecycle === 'held');
-}
-
 export async function tryDispatchNext(): Promise<void> {
   if (dispatchInFlight || isPackAutoUpdateMaintenanceActive()) return dispatchInFlight ?? undefined;
   dispatchInFlight = withoutCleanupSignal(() =>
@@ -1952,6 +1950,8 @@ export async function tryDispatchNext(): Promise<void> {
   );
   return dispatchInFlight;
 }
+
+dispatchAfterTeardowns(() => dispatchInFlight, tryDispatchNext);
 
 function liveQueuedItem(itemId: string): QueueRecord | null {
   const item = queue.find((candidate) => candidate.id === itemId);
@@ -2262,7 +2262,8 @@ async function tryDispatchNextOnce(readDefault = reviewDefaultTransportReader())
         const slotId = prChoices
           ? await selectPRQueueExecution(selectionSlots, item, prChoices, prPinned)
           : await selectQueueDispatchSlot(selectionSlots, item);
-        slot = selectionSlots.find((s) => s.slot === slotId);
+        // Selection awaits; judge the slot by its row now, not by the one selection scored.
+        slot = (await loadFleetStatus()).slots.find((s) => s.slot === slotId);
       }
       if (stopIfClaimLost(claim, 'slot-selection')) return;
     } catch (error) {
@@ -2277,15 +2278,13 @@ async function tryDispatchNextOnce(readDefault = reviewDefaultTransportReader())
     }
 
     if (!workspaceSelected && (!slot || !canDispatchQueuedItemToSlot(slot))) {
-      if (
-        item.prWork &&
-        item.waitingReason !== 'Waiting for an allowed slot and model to become available'
-      ) {
-        item.waitingReason = 'Waiting for an allowed slot and model to become available';
-        schedulePersist('pr-slot-wait');
+      releaseQueueClaim(claim, { quiet: true });
+      const waitingReason = slotWaitReason(item, slot ? [slot] : fleet.slots);
+      if (waitingReason && item.waitingReason !== waitingReason) {
+        item.waitingReason = waitingReason;
+        schedulePersist('slot-wait');
         broadcastQueue();
       }
-      releaseQueueClaim(claim, { quiet: true });
       continue;
     }
     if (stopIfClaimLost(claim, 'slot-eligibility')) return;

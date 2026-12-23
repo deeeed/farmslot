@@ -41,6 +41,7 @@ import {
 import {
   activePrepareSlots,
   slotGuarded,
+  tearingDownSlots,
   unsettledCommandSlots,
 } from '../core/native-worker-exclusion.js';
 import {
@@ -722,6 +723,12 @@ export function machineRunCapRefusal(
     : null;
 }
 
+/** What still holds a guarded slot, for a refusal's message. */
+function guardedWork(slotId: string): string {
+  if (unsettledCommandSlots.has(slotId)) return 'closing out earlier node commands';
+  return tearingDownSlots.has(slotId) ? 'being released' : 'preparing';
+}
+
 /**
  * What refuses an otherwise allowed claim at its write: a prepare guard taken while the claim
  * waited (for the node to settle, say) would refuse this run's own prepare, and the cap may have
@@ -734,6 +741,7 @@ function claimWriteRefusal(
   opts: SlotClaimOptions | undefined,
 ): string | null {
   if (phase === 'preparing' && activePrepareSlots.has(slotId)) return `Slot ${slotId} is preparing`;
+  if (tearingDownSlots.has(slotId)) return `Slot ${slotId} is ${guardedWork(slotId)}`;
   return opts?.machineCap ? machineRunCapRefusal(opts.machineCap, slotId, rows) : null;
 }
 
@@ -928,7 +936,7 @@ export async function commitSlotClaim(
 
 // A guard that clears on a slot reading ready changes what selection may pick: announce it
 // as a slot change, so a run waiting in the slot picker re-checks.
-for (const guards of [activePrepareSlots, unsettledCommandSlots])
+for (const guards of [activePrepareSlots, unsettledCommandSlots, tearingDownSlots])
   guards.onCleared((slotId) => resourceRevisions.advance({ family: 'slot', slotId }));
 
 /**
@@ -1165,7 +1173,7 @@ export async function previewWhenSlotClaimable<T>(
             slotId,
             current?.kind === 'releasing'
               ? `${current.detail}, still releasing after ${minutes}m`
-              : `Slot ${slotId} is still ${unsettledCommandSlots.has(slotId) ? 'closing out earlier node commands' : 'preparing'} after ${minutes}m`,
+              : `Slot ${slotId} is still ${guardedWork(slotId)} after ${minutes}m`,
           );
         }
         await sleep(EXPLICIT_SLOT_RELEASE_POLL_MS);
@@ -2365,7 +2373,7 @@ async function findSlotAttempt(
     };
 
     let currentSelectionPolicy = projectConfigs[run.project];
-    const availability = (snapshot: FleetStatus) =>
+    const availability = (snapshot: FleetStatus, guarded = slotGuarded) =>
       canonicalResourceJson({
         policy: currentSelectionPolicy,
         queue: queueIn(snapshot),
@@ -2376,7 +2384,7 @@ async function findSlotAttempt(
               (!allowSet || allowSet.has(slot.slot)) &&
               isFreeSlot(slot),
           )
-          .map(slotAvailabilityFacts)
+          .map((slot) => slotAvailabilityFacts(slot, guarded(slot.slot)))
           .sort((a, b) => a.slot.localeCompare(b.slot)),
       });
     // A resource change retries the existing selector; it never turns an automatic choice
@@ -2386,7 +2394,8 @@ async function findSlotAttempt(
         runId,
         generation,
         new Set(projectSlots.map((slot) => slot.slot)),
-        availability(fleet),
+        // The guards selection skipped: one that cleared since then is a change to retry on.
+        availability(fleet, (slotId) => guardedFreeSlots.includes(slotId)),
         async (reloadSelectionPolicy) => {
           const [snapshot, policies] = await Promise.all([
             readSlotPickerFleet(),
@@ -2503,6 +2512,13 @@ async function findSlotAttempt(
     };
   }
 
+  // The preview scores every slot it is allowed, so an unpinned run names the ones selection kept:
+  // a guarded slot that still ranks first would lose its claim and be picked again.
+  const previewSlots = reusableSlotId
+    ? [reusableSlotId]
+    : !run.slotId && guardedFreeSlots.length > 0
+      ? projectSlots.map(({ slot }) => slot).filter((slotId) => !guardedFreeSlots.includes(slotId))
+      : undefined;
   let result: DispatchPreviewResult;
   try {
     result = await previewWhenSlotClaimable(
@@ -2516,7 +2532,7 @@ async function findSlotAttempt(
             // The preview's node check needs the model the run names.
             ...runExplicitRunnerModel(run),
             // A lower-load unsafe candidate must not win again after another was recovered.
-            ...(reusableSlotId ? { allowedSlots: [reusableSlotId] } : {}),
+            ...(previewSlots ? { allowedSlots: previewSlots } : {}),
             targetBranch,
             ...(skipPrepare ? { skipPrepare } : {}),
           },
