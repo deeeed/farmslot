@@ -19,6 +19,7 @@ import { cpus, hostname, loadavg } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
+import { keyboard, META } from './lib/proof-keyboard.mjs';
 import { addSecondPool, withSecondNode } from './lib/second-node.mjs';
 import {
   base,
@@ -87,30 +88,6 @@ const STATE = `const view=all.find(e=>e.tagName==='SLOT-VIEW');
     besideLine:lines[0]?.getBoundingClientRect().height??0,
     besideCaret:viewer?._editor?.getPosition()??null,paneMessage:text(pane?.shadowRoot?.querySelector('.message')),
     tabs:(view?._openFiles??[]).map(f=>f.type+':'+f.path)};`;
-
-const META = 4;
-const VIRTUAL = { Enter: 13, Escape: 27, Tab: 9, ArrowDown: 40, ArrowUp: 38 };
-
-function keyboard(page) {
-  const press = async (key, modifiers = 0) => {
-    const letter = key.length === 1;
-    const event = {
-      key,
-      code: letter ? `Key${key.toUpperCase()}` : key,
-      windowsVirtualKeyCode: letter ? key.toUpperCase().charCodeAt(0) : VIRTUAL[key],
-      modifiers,
-    };
-    await page.session.call('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...event });
-    await page.session.call('Input.dispatchKeyEvent', { type: 'keyUp', ...event });
-  };
-  const type = async (text) => {
-    for (const char of text) {
-      await page.session.call('Input.dispatchKeyEvent', { type: 'keyDown', key: char, text: char });
-      await page.session.call('Input.dispatchKeyEvent', { type: 'keyUp', key: char });
-    }
-  };
-  return { press, type };
-}
 
 /** Every socket frame about a file list, both ways. */
 function countIndexFrames(page) {
