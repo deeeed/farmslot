@@ -1,1 +1,1 @@
-- Dispatch previews, manual reservation release checks and prepare's submodule checks read `git status` and `git diff` without taking a slot's `.git/index.lock`, so they no longer collide with a worker's own Git commands.
+- Dispatch previews, workspace probes, manual reservation release checks and prepare's submodule checks read `git status` and `git diff` without taking a slot's `.git/index.lock`, so they no longer collide with a worker's own Git commands.

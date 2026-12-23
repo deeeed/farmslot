@@ -48,6 +48,17 @@ test('branch-affinity candidates read git status without rewriting the slot inde
     lifecycle: 'ready',
     agent: 'working',
     branch: 'fix/task-1',
+    phase: null,
+    warm: true,
+    taskId: null,
+    taskFile: null,
+    dispatchedAt: null,
+    completedAt: null,
+    runner: null,
+    model: null,
+    deviceName: null,
+    taskPhase: null,
+    taskStepProgress: null,
   };
   const [candidate] = await collectBranchAffinityNudgeCandidates([slot], 'fixture-farm', 'TASK-1');
 
