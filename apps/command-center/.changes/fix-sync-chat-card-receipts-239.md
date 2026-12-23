@@ -1,1 +1,1 @@
-- Decision cards answered, dispatched or dismissed in Companion or another browser now close here right away, and yours close there. A card another device already dispatched is not dispatched twice.
+- `scripts/prove-card-receipt-sync.mjs` checks in two real browsers that a decision card dismissed or answered in one closes in the other.

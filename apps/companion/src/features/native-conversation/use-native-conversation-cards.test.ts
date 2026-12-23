@@ -62,10 +62,7 @@ function gatewayClient(remote: SessionCardReceipts) {
 }
 
 /** The conversation screen's cards hook in real React, on a page that holds one card and no reply. */
-async function openConversation(
-  remote: SessionCardReceipts,
-  overrides: Partial<UseNativeConversationCardsInput> = {},
-) {
+async function openConversation(remote: SessionCardReceipts, worker = false) {
   const { useNativeConversationCards } = await import('./use-native-conversation-cards');
   const dom = installMinimalDom();
   const root = createRoot(dom.container);
@@ -75,17 +72,18 @@ async function openConversation(
     client: gateway as Partial<
       NonNullable<UseNativeConversationCardsInput['client']>
     > as UseNativeConversationCardsInput['client'],
-    worker: false,
-    subscriptionId: 'first',
-    session,
-    snapshot: undefined,
-    events: [],
-    historyTargetRef: { current: undefined },
-    latestCommandsRef: { current: [] },
-    latestEventsRef: { current: [] },
+    worker,
+    streaming: {
+      session,
+      snapshot: undefined,
+      transcript: { events: [] },
+      historyObservation: { subscriptionId: 'first' },
+      historyTargetRef: { current: undefined },
+      latestCommandsRef: { current: [] },
+      latestEventsRef: { current: [] },
+    },
     sendTextRef: { current: async () => outcome },
     alive: { current: true },
-    ...overrides,
   };
   let hook!: ReturnType<typeof useNativeConversationCards>;
   function Harness(props: { input: UseNativeConversationCardsInput }) {
@@ -93,9 +91,10 @@ async function openConversation(
     return null;
   }
   const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 5));
-  const show = (change: Partial<UseNativeConversationCardsInput> = {}) =>
+  const show = (subscriptionId = 'first') =>
     act(async () => {
-      root.render(React.createElement(Harness, { input: { ...input, ...change } }));
+      const streaming = { ...input.streaming, historyObservation: { subscriptionId } };
+      root.render(React.createElement(Harness, { input: { ...input, streaming } }));
       await settle();
     });
   await show();
@@ -198,7 +197,7 @@ test('a Dismiss made offline is sent when the conversation is admitted again', a
     assert.equal(open.state(), 'dismissed');
     assert.equal(warned.mock.callCount(), 1);
     open.gateway.online = true;
-    await open.show({ subscriptionId: 'second' });
+    await open.show('second');
     assert.deepEqual(open.gateway.remote, { '10:0': { phase: 'dismissed' } });
   } finally {
     warned.mock.restore();
@@ -207,7 +206,7 @@ test('a Dismiss made offline is sent when the conversation is admitted again', a
 });
 
 test("a run worker's cards stay on this device", async () => {
-  const open = await openConversation({ '10:0': { phase: 'dismissed' } }, { worker: true });
+  const open = await openConversation({ '10:0': { phase: 'dismissed' } }, true);
   try {
     await open.act((cards) => cards.dismissCard(`${scope}:11:0`));
     assert.deepEqual(open.gateway.updates, []);

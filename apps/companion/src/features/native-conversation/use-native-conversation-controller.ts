@@ -286,13 +286,7 @@ export function useNativeConversationController(params: NativeConversationParams
   const cards = useNativeConversationCards({
     client: conn.client,
     worker: Boolean(params.runId),
-    subscriptionId: streaming.historyObservation.subscriptionId,
-    session: streaming.session,
-    snapshot: streaming.snapshot,
-    events: streaming.transcript.events,
-    historyTargetRef: streaming.historyTargetRef,
-    latestCommandsRef: streaming.latestCommandsRef,
-    latestEventsRef: streaming.latestEventsRef,
+    streaming,
     sendTextRef: actions.sendTextRef,
     alive: refs.alive,
   });

@@ -174,7 +174,10 @@ test('a Dismiss made offline is sent when the conversation is admitted again', a
 test('a fixture view sends nothing to the gateway', async () => {
   updates.length = 0;
   const { view } = openView(60);
-  view.fixture = { list: async () => ({ sessions: [] }) };
+  const unused = async () => {
+    throw new Error('not read here');
+  };
+  view.fixture = { catalog: unused, list: async () => ({ sessions: [] }), read: unused };
   view.recordCardReceipt(`${scope}:60:0`, { phase: 'dismissed' });
   await settle();
   assert.deepEqual(updates, []);

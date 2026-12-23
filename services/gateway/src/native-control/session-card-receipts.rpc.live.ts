@@ -181,7 +181,7 @@ test('cards settled on one device close on the other, survive a restart, and sta
   });
   const open = await until(async () => {
     const items = await desk.items();
-    return items.length === 3 && items;
+    return items.length === 3 ? items : undefined;
   }, 'cards in the transcript');
   assert.deepEqual(
     open.map((item) => item.decisionState),

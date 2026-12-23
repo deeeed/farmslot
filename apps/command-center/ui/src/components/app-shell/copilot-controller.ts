@@ -9,6 +9,7 @@ import { type NativeConversationState, resourceQuery } from '@farmslot/protocol/
 import { gateway } from '../../gateway-client.js';
 import { getResourceWorkspaceKey } from '../../resource-cache.js';
 import { copyTextToClipboard } from '../../utils/clipboard.js';
+import type { followSessionCardReceipts } from '../../utils/native-card-receipt-sync.js';
 import { publishActivityNotice } from '../../utils/notification-tray.js';
 import { navigateHash } from '../../utils/url-state.js';
 import type { ChatPanel } from '../chat/chat-panel.js';
@@ -21,6 +22,9 @@ import type {
 import { shellLazyPanels } from './lazy-panels.js';
 import { applyShellHash } from './navigation-controller.js';
 import type { AppShellHost } from './types.js';
+
+/** Loaded with the alert tracker, so a settled card stops alerting with no chat view open. */
+let followReceipts: typeof followSessionCardReceipts | undefined;
 
 const copilotAlertEpochs = new WeakMap<AppShellHost, number>();
 
@@ -74,14 +78,16 @@ export function syncCopilotAlertSubscription(
   let trackerLoadFailed = false;
   const loadTracker = (): Promise<NonNullable<AppShellHost['copilotAlertTracker']>> => {
     if (host.copilotAlertTracker) return Promise.resolve(host.copilotAlertTracker);
-    return import('../../utils/copilot-notification-monitor.js').then(
-      ({ CopilotConversationAlertTracker }) => {
-        host.copilotAlertTracker ??= new CopilotConversationAlertTracker((needsAttention) => {
-          host.copilotNeedsAttention = needsAttention;
-        });
-        return host.copilotAlertTracker;
-      },
-    );
+    return Promise.all([
+      import('../../utils/copilot-notification-monitor.js'),
+      import('../../utils/native-card-receipt-sync.js'),
+    ]).then(([{ CopilotConversationAlertTracker }, receiptSync]) => {
+      followReceipts = receiptSync.followSessionCardReceipts;
+      host.copilotAlertTracker ??= new CopilotConversationAlertTracker((needsAttention) => {
+        host.copilotNeedsAttention = needsAttention;
+      });
+      return host.copilotAlertTracker;
+    });
   };
   let observationChain: Promise<void> = Promise.resolve();
   const processSnapshot = (
@@ -91,7 +97,7 @@ export function syncCopilotAlertSubscription(
     subscriptionId: string | undefined,
   ): void => {
     if (copilotAlertEpochs.get(host) !== epoch || host.copilotAlertTargetKey !== key) return;
-    tracker.followReceipts(data.session, subscriptionId);
+    followReceipts?.(data.session, subscriptionId);
     host.copilotNeedsAttention = tracker.needsAttention(data);
     const alerts = tracker.observe(data, ready);
     if (alerts.length === 0) return;
