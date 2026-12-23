@@ -6,6 +6,7 @@ import test from 'node:test';
 import {
   digestRecipeDocument,
   RECIPE_PROTOCOL_SCHEMA_URL,
+  type RecipeClaimDeclaration,
   type RecordedEvidencePackageInput,
 } from '@farmslot/protocol';
 
@@ -75,6 +76,7 @@ function executed(
     failed?: string[];
     order?: string[];
     resolved?: Record<string, Child>;
+    claims?: RecipeClaimDeclaration[];
   } = {},
 ) {
   const { failed = [], resolved = {} } = options;
@@ -87,7 +89,10 @@ function executed(
     actions.set(id, node.action);
   }
   const [claim] = deriveClaimsFromInput({
-    invocation: version === undefined ? {} : { proofInferenceVersion: version },
+    invocation: {
+      ...(version === undefined ? {} : { proofInferenceVersion: version }),
+      ...(options.claims ? { claims: options.claims } : {}),
+    },
     recipe: document,
     recipeResolution: { dependencies: Object.keys(resolved).map((ref) => ({ ref, digest: ref })) },
     resolvedRecipes: resolved,
@@ -299,6 +304,7 @@ test('an undeclared proof mode follows the qualifying assertion from version 2 o
       { action: 'assert_output', source: 'log', contains: 'ready' },
     ]),
   };
+  const uiCall = { 'proof.child': childOf(press, ['shown', wait('visible')]) };
   const query = recipe(
     chain(
       ['query', { action: 'ui.locators', test_ids: ['row'] }],
@@ -314,7 +320,44 @@ test('an undeclared proof mode follows the qualifying assertion from version 2 o
   ] as const) {
     assert.equal(executed(stateCall, { version, resolved }).proofMode, called, `call ${version}`);
     assert.equal(executed(query, { version }).proofMode, queried, `query ${version}`);
+    assert.equal(
+      executed(stateCall, { version, resolved: uiCall }).proofMode,
+      'visual',
+      `UI assertion in a call ${version}`,
+    );
   }
+});
+
+test('a registered state claim needs a declared mode when its proof runs on the UI', () => {
+  const claims: RecipeClaimDeclaration[] = [
+    { id: 'AC-1', claim: 'The banner is absent.', proofMode: 'state' },
+  ];
+  const steps = chain(press, proof('absent'));
+  const undeclared = recipe(steps, {}, 'undeclared');
+  const refused = /AC-1 requires state proof, but the recipe infers visual proof/u;
+  assert.throws(
+    () => planRecipeEvidence(proofDocument(undeclared), new Map(), claims),
+    refused,
+    'a new run',
+  );
+  for (const version of [2, 3])
+    assert.throws(() => executed(undeclared, { version, claims }), refused, `v${version}`);
+  assert.equal(executed(undeclared, { version: undefined, claims }).verdict, 'proven');
+  assert.equal(executed(recipe(steps), { claims }).verdict, 'proven');
+  assert.equal(
+    executed(
+      recipe(
+        chain(status, [
+          'ac1',
+          { action: 'assert_output', source: 'log', contains: 'ok', proves: ['AC-1'] },
+        ]),
+        {},
+        'undeclared',
+      ),
+      { claims },
+    ).verdict,
+    'proven',
+  );
 });
 
 /** A complete package as the runner writes it, with its verdict derived under `version`. */
@@ -401,4 +444,21 @@ test('package validation replays the version bound by the invocation digest', ()
       /unsupported proof inference version/iu.test(message),
     ),
   );
+});
+
+test('package validation compares the stored proof mode of versioned packages', () => {
+  const document = recipe(chain(press, proof('absent')), {}, 'undeclared');
+  const paths = (version: number | undefined) => {
+    const saved = savedPackage(document, version);
+    const [claim] = saved.claims!.criteria;
+    assert.equal(claim!.proofMode, 'visual');
+    // Same verdict, so only the mode comparison can notice.
+    const changed = {
+      ...saved,
+      claims: { ...saved.claims!, criteria: [{ ...claim!, proofMode: 'mixed' as const }] },
+    };
+    return validateRecordedEvidencePackage(changed).findings.map(({ path }) => path);
+  };
+  for (const version of [2, 3]) assert.deepEqual(paths(version), ['claims.AC-1.proofMode']);
+  assert.deepEqual(paths(undefined), []);
 });

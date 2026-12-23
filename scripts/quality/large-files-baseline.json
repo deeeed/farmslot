@@ -346,7 +346,7 @@
     "packages/recipe-runner/src/core/library.ts": 524,
     "packages/recipe-runner/src/core/runner.ts": 1779,
     "packages/recipe-runner/src/core/scroll-to.ts": 521,
-    "packages/recipe-runner/src/evidence/package.ts": 531,
+    "packages/recipe-runner/src/evidence/package.ts": 510,
     "packages/recipe-runner/src/recording/capture-helper.ts": 631,
     "packages/recipe-runner/src/runtime/cdp-trace.ts": 626,
     "packages/recipe-runner/src/runtime/cdp.ts": 2196,

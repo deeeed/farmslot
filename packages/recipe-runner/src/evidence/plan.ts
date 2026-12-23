@@ -15,6 +15,7 @@ import {
   type ProofNode,
   WAIT_PROOF_RULE,
 } from './assertions.js';
+import { proofRunsUi } from './proof-mode.js';
 
 export interface RecipeEvidencePlan {
   declarations: RecipeClaimDeclaration[];
@@ -142,7 +143,33 @@ export function planRecipeEvidence(
         }`,
       );
   assertAttachmentsAreBacked(nodes, [...declarations.values()]);
+  // An unversioned run was planned without this check, so its recording must still open.
+  if (proofRule !== 0) assertStateProofIsDeclared(root, taskClaims, nodes);
   return { declarations: [...declarations.values()], nodes };
+}
+
+/** A task's state requirement cannot supply the recipe's missing declaration for UI proof. */
+function assertStateProofIsDeclared(
+  root: ProofDocument,
+  taskClaims: ReadonlyMap<string, RecipeClaimDeclaration>,
+  nodes: ReadonlyMap<string, ProofNode>,
+): void {
+  for (const target of (root.proofTargets ?? []) as RecipeClaimDeclaration[]) {
+    const id = normalizeRecipeClaimId(target.id);
+    if (target.proofMode !== undefined || taskClaims.get(id)?.proofMode !== 'state') continue;
+    const proving = [...nodes].filter(
+      ([, node]) => !isEvidenceAttachment(node) && node.proves?.includes(id),
+    );
+    if (
+      proofRunsUi(
+        proving.map(([key]) => key),
+        nodes,
+      )
+    )
+      throw new Error(
+        `Claim ${id} requires state proof, but the recipe infers visual proof. Bind a state assertion or explicitly declare state for a concrete text, value or presence check.`,
+      );
+  }
 }
 
 /**

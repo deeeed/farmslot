@@ -839,6 +839,7 @@ describe('behavioral proof', () => {
     assert.doesNotThrow(check(3));
     for (const version of [undefined, 2])
       assert.throws(check(version), /behavior has no executed runtime assertion/u);
+    assert.throws(check(4), /Unsupported proof inference version/u);
   });
 
   test('plan: calls bind parent targets to nested assertions; JSON needs a path', () => {

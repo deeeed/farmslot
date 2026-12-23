@@ -89,6 +89,14 @@ export function recordedProofRule(invocation: unknown): unknown {
   return (isRecord(invocation) ? invocation.proofInferenceVersion : undefined) ?? 0;
 }
 
+/** recordedProofRule for a check that must refuse a package from an engine newer than this one. */
+export function supportedProofRule(invocation: unknown): unknown {
+  const rule = recordedProofRule(invocation);
+  if (rule !== 0 && rule !== 2 && rule !== PROOF_INFERENCE_VERSION)
+    throw new Error('Unsupported proof inference version.');
+  return rule;
+}
+
 export const WAIT_PROOF_RULE =
   'A proving ui.wait_for needs an earlier ui.navigate or UI input action (ui.press, ui.key_press, ui.set_input, ui.swipe, ui.drag, ui.long_press) on a path that leads to it; an absence check (a literal expected: absent) also accepts an earlier ui.wait_for presence check.';
 

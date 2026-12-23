@@ -22,7 +22,7 @@ import {
 } from '@farmslot/protocol';
 
 import { groupRecipeCaptureComparisons } from './capture-comparisons.js';
-import { deriveClaimsFromInput } from './package-claims.js';
+import { compareStoredClaims, deriveClaimsFromInput } from './package-claims.js';
 
 /** A claim's engine-selected recorded source; fresh claims come from the package itself. */
 export interface RecordedClaimSource {
@@ -448,28 +448,7 @@ function validatePackage(
             'Claim registration does not match the retained execution inputs.',
           );
         const derived = deriveClaimsFromInput(input, input.claims.judgments);
-        for (const actual of derived) {
-          if (!input.claims.criteria.some((claim) => claim.id === actual.id))
-            issue(`claims.${actual.id}`, 'Registered claim is missing from the stored ledger.');
-        }
-        for (const claim of input.claims.criteria) {
-          const actual = derived.find((entry) => entry.id === claim.id);
-          if (!actual || actual.verdict !== claim.verdict)
-            issue(
-              `claims.${claim.id}.verdict`,
-              'Stored verdict does not match the executed expectations.',
-            );
-          if (
-            actual &&
-            (digestRecipeDocument(actual.assertionIndices) !==
-              digestRecipeDocument(claim.assertionIndices) ||
-              digestRecipeDocument(actual.moments) !== digestRecipeDocument(claim.moments))
-          )
-            issue(
-              `claims.${claim.id}.moments`,
-              'Stored assertion/moment references do not match execution.',
-            );
-        }
+        compareStoredClaims(input, derived, issue);
       } catch (error) {
         issue(
           'acceptance-status.json',

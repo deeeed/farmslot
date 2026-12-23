@@ -2718,8 +2718,8 @@
       "complexity": 32
     },
     "packages/recipe-runner/src/evidence/package.ts::validatePackage": {
-      "lines": 283,
-      "complexity": 114
+      "lines": 262,
+      "complexity": 106
     },
     "packages/recipe-runner/src/evidence/read-package.ts::readPackage": {
       "lines": 237,

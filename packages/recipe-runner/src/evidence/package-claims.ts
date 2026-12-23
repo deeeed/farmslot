@@ -1,4 +1,5 @@
 import {
+  digestRecipeDocument,
   isRecord,
   type QualifiedRecipeVisualJudgment,
   type RecipeArtifactManifestEntry,
@@ -10,10 +11,10 @@ import {
 } from '@farmslot/protocol';
 
 import {
-  PROOF_INFERENCE_VERSION,
   type ProofDocument,
   type ProofTraceEntry,
   recordedProofRule,
+  supportedProofRule,
 } from './assertions.js';
 import { deriveRecipeClaims } from './claims.js';
 import { indexRecordingTimelines } from './moments.js';
@@ -39,16 +40,9 @@ export function deriveClaimsFromInput(
       ? (input.invocation.claims as RecipeClaimDeclaration[])
       : undefined;
   // The invocation digest binds the inference rule independently of the stored verdict.
-  const version = isRecord(input.invocation) ? input.invocation.proofInferenceVersion : undefined;
-  if (version !== undefined && version !== 2 && version !== PROOF_INFERENCE_VERSION)
-    throw new Error('Unsupported proof inference version.');
-  const plan = planRecipeEvidence(
-    input.recipe as ProofDocument,
-    documents,
-    registered,
-    recordedProofRule(input.invocation),
-  );
-  if (version === undefined) plan.nodes = new LegacyProofNodes(plan.nodes);
+  const proofRule = supportedProofRule(input.invocation);
+  const plan = planRecipeEvidence(input.recipe as ProofDocument, documents, registered, proofRule);
+  if (proofRule === 0) plan.nodes = new LegacyProofNodes(plan.nodes);
   const trace = Array.isArray(input.trace)
     ? input.trace
     : isRecord(input.trace) && Array.isArray(input.trace.entries)
@@ -69,4 +63,40 @@ export function deriveClaimsFromInput(
     },
     qualifiedJudgments,
   );
+}
+
+/** The stored ledger must state what the retained execution derives. */
+export function compareStoredClaims(
+  input: RecordedEvidencePackageInput,
+  derived: readonly RecipeClaimEvidence[],
+  issue: (path: string, message: string) => void,
+): void {
+  const stored = input.claims!.criteria;
+  for (const actual of derived)
+    if (!stored.some((claim) => claim.id === actual.id))
+      issue(`claims.${actual.id}`, 'Registered claim is missing from the stored ledger.');
+  for (const claim of stored) {
+    const actual = derived.find((entry) => entry.id === claim.id);
+    if (!actual || actual.verdict !== claim.verdict)
+      issue(
+        `claims.${claim.id}.verdict`,
+        'Stored verdict does not match the executed expectations.',
+      );
+    if (!actual) continue;
+    // Unversioned packages were never checked for this, so they still open.
+    if (recordedProofRule(input.invocation) !== 0 && actual.proofMode !== claim.proofMode)
+      issue(
+        `claims.${claim.id}.proofMode`,
+        `Stored proof mode ${claim.proofMode} differs from derived mode ${actual.proofMode}. Verify the original package or rerun the recipe.`,
+      );
+    if (
+      digestRecipeDocument(actual.assertionIndices) !==
+        digestRecipeDocument(claim.assertionIndices) ||
+      digestRecipeDocument(actual.moments) !== digestRecipeDocument(claim.moments)
+    )
+      issue(
+        `claims.${claim.id}.moments`,
+        'Stored assertion/moment references do not match execution.',
+      );
+  }
 }

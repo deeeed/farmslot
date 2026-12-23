@@ -16,7 +16,7 @@ import {
   potentiallyEligibleProof,
   type ProofDocument,
   type ProofNode,
-  recordedProofRule,
+  supportedProofRule,
   WAIT_PROOF_RULE,
 } from '@farmslot/recipe-runner';
 
@@ -60,7 +60,7 @@ export function validateRuntimeProof(
       resolvedRecipes[dependency.digest],
     ]),
   );
-  const nodes = collectProofNodes(recipe, documents, recordedProofRule(invocation));
+  const nodes = collectProofNodes(recipe, documents, supportedProofRule(invocation));
   const executed = new Map(
     entries.map((entry, index) => [entry.nodeId ?? entry.id, { entry, index }]),
   );

@@ -158,7 +158,7 @@ export {
   type ProofDocument,
   type ProofNode,
   type ProofTraceEntry,
-  recordedProofRule,
+  supportedProofRule,
   WAIT_PROOF_RULE,
 } from './evidence/assertions.js';
 export { deriveRecipeClaims, type DeriveRecipeClaimsInput } from './evidence/claims.js';
