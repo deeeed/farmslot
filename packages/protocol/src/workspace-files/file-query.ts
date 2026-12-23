@@ -10,14 +10,16 @@ const POSITION = /:(\d*)(?::(\d*))?$/;
 
 /**
  * Lowercase of the same length, so positions in it are positions in `text`. Each character is
- * lowered alone, or not at all: `İ` would become two, and `Σ` depends on what follows it.
+ * folded alone, so a longer query still starts with a shorter one: `Σ`, `σ` and the `ς` that ends
+ * a word are one letter, and `İ`, which would become two, stays.
  */
 export function lowerSameLength(text: string): string {
   if (/^[\0-\x7f]*$/.test(text)) return text.toLowerCase();
   let lower = '';
-  for (let index = 0; index < text.length; index++) {
-    const letter = text[index].toLowerCase();
-    lower += letter.length === 1 ? letter : text[index];
+  // By code point: some letters with two cases take two units.
+  for (const letter of text) {
+    const small = letter.toLowerCase();
+    lower += small === 'ς' ? 'σ' : small.length === letter.length ? small : letter;
   }
   return lower;
 }

@@ -166,15 +166,15 @@ test('a failed list is told once, and its recovery too', async (t) => {
 /** Lists and lookups that the test settles by hand, on mocked time. */
 function manual(t: TestContext) {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
-  const lists: Array<{ accept?: string; reply(revision: string): void }> = [];
+  const lists: Array<{ accept?: string; reply(revision: string): void; fail(): void }> = [];
   const observed = new Set<string>();
   const published: string[] = [];
   const watch = { changed: () => {}, closed: 0 };
   const indexes = new WorkspaceIndexes({
     list: (_target, { accept }) =>
-      new Promise((resolve) => {
+      new Promise((resolve, reject) => {
         const reply = (revision: string) => resolve({ revision, source: 'git', truncated: false });
-        lists.push({ accept, reply });
+        lists.push({ accept, reply, fail: () => reject(new Error('disk gone')) });
       }),
     observed: () => observed,
     publish: (changed) => published.push(JSON.stringify(changed)),
@@ -197,8 +197,8 @@ function manual(t: TestContext) {
     keys: [],
     current: async () => true,
   };
-  const open = async (id: string, resolve = async () => ({ binding })) => {
-    const reading = indexes.refresh(id, [{ family: 'workspace-index', slotId: id }], resolve);
+  const open = async (id: string, resolve = async () => ({ binding }), keyed = id) => {
+    const reading = indexes.refresh(id, [{ family: 'workspace-index', slotId: keyed }], resolve);
     await turns();
     return reading;
   };
@@ -285,4 +285,89 @@ test('refused and idle readers are let go, and the watch with the last one', asy
   observed.clear();
   await advance(25 * 60_000);
   assert.deepEqual([indexes.holds('shown'), watch.closed], [false, 1]);
+});
+
+test('a late answer is refused although the list went back to what it was', async (t) => {
+  const { advance, indexes, lists, observed, open, published, turns, watch } = manual(t);
+  observed.add('q');
+  const reading = open('q');
+  await turns();
+  lists[0].reply('a');
+  await reading;
+  const answer = indexes.answer('q', undefined);
+  for (const [at, revision] of ['b', 'a'].entries()) {
+    watch.changed();
+    await advance(3_000);
+    lists[2 + at].reply(revision);
+    await turns();
+  }
+  assert.equal(published.length, 2);
+  lists[1].reply('x');
+  await answer;
+  assert.equal(published.length, 2);
+  void indexes.answer('q', undefined);
+  assert.equal(lists[4].accept, 'a');
+});
+
+test('two people who read one session are both told', async (t) => {
+  const { advance, lists, observed, open, published, turns, watch } = manual(t);
+  observed.add('q');
+  const reading = open('q', undefined, 'owner');
+  await turns();
+  lists[0].reply('a');
+  await reading;
+  await open('q', undefined, 'admin');
+  watch.changed();
+  await advance(3_000);
+  lists[1].reply('b');
+  await turns();
+  assert.deepEqual(
+    ['owner', 'admin'].map((who) => published.filter((id) => id.includes(who)).length),
+    [1, 1],
+  );
+});
+
+test('after a recovery the next change does not wait for the old retry', async (t) => {
+  const { advance, lists, observed, open, turns, watch } = manual(t);
+  observed.add('q');
+  const reading = open('q');
+  await turns();
+  lists[0].reply('a');
+  await reading;
+  watch.changed();
+  await advance(3_000);
+  lists[1].fail();
+  await turns();
+  const again = open('q');
+  await turns();
+  lists[2].reply('a');
+  await again;
+  watch.changed();
+  await advance(2_100);
+  assert.equal(lists.length, 4);
+});
+
+test('a lookup that fails after a newer read succeeded changes nothing', async (t) => {
+  const { advance, binding, indexes, lists, observed, open, published, turns, watch } = manual(t);
+  observed.add('q');
+  let refuse = () => {};
+  let slow = false;
+  const reading = open('q', async () => {
+    if (slow) await new Promise((_resolve, reject) => (refuse = () => reject(new Error('old'))));
+    return { binding };
+  });
+  await turns();
+  lists[0].reply('a');
+  await reading;
+  slow = true;
+  watch.changed();
+  await advance(3_000);
+  const again = open('q');
+  await turns();
+  lists[1].reply('a');
+  await again;
+  refuse();
+  await turns();
+  assert.equal(indexes.holds('q'), true);
+  assert.deepEqual(published, []);
 });

@@ -57,8 +57,19 @@ export class WorkspaceObservations {
   /** Hears of changes without a read to fence; shares the watch the reads arm. */
   async watch(binding: WorkspaceBinding, listener: WorkspaceListener): Promise<WorkspaceWatch> {
     const { source } = await this.admit({ ...binding, keys: [] });
+    // It ended between the arming and now, perhaps with its last other listener.
+    if (this.sources.get(source.binding.sourceId) !== source || source.failure)
+      return this.watch(binding, listener);
     source.listeners.add(listener);
-    return { close: () => void source.listeners.delete(listener) };
+    return {
+      close: () => {
+        source.listeners.delete(listener);
+        // Reads that fence themselves with this watch name their keys; without any, it is ours.
+        const { sourceId } = source.binding;
+        if (!source.listeners.size && !source.keys.size && this.sources.get(sourceId) === source)
+          this.release(sourceId);
+      },
+    };
   }
   /** The armed source of a workspace whose identity still holds. */
   private async admit(

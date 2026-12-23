@@ -240,9 +240,15 @@ async function gitDirectory(root: string): Promise<string | undefined> {
 
 function whenPresent<T>(read: Promise<T>): Promise<T | undefined> {
   return read.catch((error: NodeJS.ErrnoException) => {
-    if (error.code === 'ENOENT') return undefined;
+    // Under a file: `refs/heads` is one in a repository that keeps its branches in a reftable.
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return undefined;
     throw error;
   });
+}
+
+/** Rewritten with every change of a branch or HEAD, in a repository that has a reftable. */
+async function reftableState(directory: string): Promise<number | undefined> {
+  return (await whenPresent(stat(path.join(directory, 'reftable', 'tables.list'))))?.mtimeMs;
 }
 
 /** Moves with a commit, a checkout or `git add`; undefined outside Git. */
@@ -258,13 +264,14 @@ async function readGitState(root: string): Promise<string | undefined> {
   // HEAD names its branch, and a commit moves only that. A linked worktree shares its branches.
   const branch = /^ref: (.+)$/m.exec(head)?.[1].trim();
   const refs = common ? path.resolve(directory, common.trim()) : directory;
-  const [commit, packed] = branch
-    ? await Promise.all([
-        whenPresent(readFile(path.join(refs, branch), 'utf8')),
-        whenPresent(stat(path.join(refs, 'packed-refs'))),
-      ])
-    : [];
-  return JSON.stringify([directory, head, index?.mtimeMs, index?.size, commit, packed?.mtimeMs]);
+  const [commit, packed, ...reftables] = await Promise.all([
+    branch ? whenPresent(readFile(path.join(refs, branch), 'utf8')) : undefined,
+    whenPresent(stat(path.join(refs, 'packed-refs'))),
+    reftableState(directory),
+    reftableState(refs),
+  ]);
+  const files = [index?.mtimeMs, index?.size, packed?.mtimeMs, ...reftables];
+  return JSON.stringify([directory, head, commit, ...files]);
 }
 
 /** One delta for several steps in a row, without paths that came and went again. */

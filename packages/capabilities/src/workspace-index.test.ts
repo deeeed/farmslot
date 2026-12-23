@@ -172,3 +172,22 @@ test('without a watcher, a commit that leaves the index alone is noticed', async
     assert.equal(indexer.listed, packed);
   }
 });
+
+test('commits are noticed without a watcher where branches live in a reftable', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'workspace-index-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  try {
+    git(root, 'init', '-q', '--ref-format=reftable');
+  } catch {
+    // Git before 2.45 knows no reftable, so no such repository exists on this machine.
+    return t.skip('this Git has no reftable');
+  }
+  git(root, 'commit', '-q', '--allow-empty', '-m', 'x');
+  const indexer = new WorkspaceIndexer();
+  await indexer.read({ root, unwatched: true });
+  await indexer.read({ root, unwatched: true });
+  assert.equal(indexer.listed, 1);
+  git(root, 'commit', '-q', '--allow-empty', '-m', 'y');
+  await indexer.read({ root, unwatched: true });
+  assert.equal(indexer.listed, 2);
+});

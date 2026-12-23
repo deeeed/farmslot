@@ -17,6 +17,7 @@ export class ResourceCollectorAdmission {
   private generation = 0;
   private sequence = 0;
   private desired = new Map<string, ResourceCollectorQuery>();
+  /** What the gateway holds for this connection, wanted or not. */
   private admitted = new Set<string>();
   private acknowledged?: string;
   private failure?: unknown;
@@ -60,7 +61,6 @@ export class ResourceCollectorAdmission {
         }
     const previous = this.signature();
     this.desired = desired;
-    for (const id of this.admitted) if (!desired.has(id)) this.admitted.delete(id);
     if (desired.size) this.used = true;
     if (previous !== this.signature() && !this.admissionRefused) this.failure = undefined;
     this.schedule();
@@ -131,6 +131,8 @@ export class ResourceCollectorAdmission {
     const pending = { generation, controller, done: Promise.resolve() };
     this.contactedSocket = true;
     this.pending = pending;
+    // A query dropped and wanted again before this point was never withdrawn.
+    for (const id of this.admitted) if (!this.desired.has(id)) this.admitted.delete(id);
     pending.done = (async () => {
       try {
         const response = await this.transport.replaceObservers!(
@@ -145,9 +147,7 @@ export class ResourceCollectorAdmission {
         if (response.version !== 1 || response.sequence !== sequence || !response.applied)
           throw unsupported('The gateway did not acknowledge the current observer set.');
         this.acknowledged = signature;
-        this.admitted = new Set(
-          queries.filter((query) => this.desired.has(query.id)).map((query) => query.id),
-        );
+        this.admitted = new Set(queries.map((query) => query.id));
       } catch (error) {
         if (generation !== this.generation || controller.signal.aborted) return;
         const code = error && typeof error === 'object' ? Reflect.get(error, 'code') : undefined;

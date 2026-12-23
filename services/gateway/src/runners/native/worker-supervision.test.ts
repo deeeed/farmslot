@@ -204,6 +204,20 @@ test('a file list is refused once the worker lost its workspace, though its hist
   await assert.rejects(list(), /Current workspace is unavailable/);
   snapshot.scope!.released = false;
 
+  // The run releases it while its session is read for the last time.
+  let reads = 0;
+  afterRead = () => void reads++;
+  await list();
+  const last = reads;
+  reads = 0;
+  afterRead = () => {
+    if (++reads === last) lease({ releasedAt: at });
+  };
+  await assert.rejects(list(), /Current workspace is unavailable/);
+  afterRead = undefined;
+  lease({ leaseId: 'successor', closedAt: at });
+  lease({});
+
   lease({ releasedAt: at });
   const history = await runWithSessionOriginator(admin, () =>
     nativeSessionRoute(Methods.NATIVE_SESSION_READ, params, admin),

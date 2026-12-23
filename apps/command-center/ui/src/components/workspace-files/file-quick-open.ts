@@ -137,9 +137,11 @@ export class FileQuickOpen extends LitElement {
     const { line, column } = this.rows;
     const picker = this.picker;
     const beside = otherPane !== this.fromBeside;
-    this.failure = (await this.files.refusal(row.path, beside)) ?? '';
+    const refusal = await this.files.refusal(row.path, beside);
     // Closed, or opened again, while the saved copy was looked up.
-    if (this.failure || picker !== this.picker) return;
+    if (picker !== this.picker) return;
+    this.failure = refusal ?? '';
+    if (refusal) return;
     this.close();
     this.files.open({ path: row.path, line, column }, beside);
   }

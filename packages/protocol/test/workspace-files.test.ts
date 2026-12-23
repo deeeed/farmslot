@@ -106,10 +106,18 @@ test('a longer query searches only the previous matches and finds what a fresh o
 });
 
 test('non-ASCII names match and keep their positions', () => {
-  const files = ['docs/İstanbul-Plan.md', 'docs/日本語/メモ.md', 'docs/éclair.md'].sort();
+  const files = [
+    'docs/İstanbul-Plan.md',
+    'docs/日本語/メモ.md',
+    'docs/éclair.md',
+    'docs/ΟΔΟΣ.md',
+    'docs/𐐀.md',
+  ].sort();
   const find = (query: string) => new FileSearch(prepareFileSearch(files)).search(query).matches[0];
   assert.equal(find('メモ').path, 'docs/日本語/メモ.md');
   assert.equal(find('écl').path, 'docs/éclair.md');
+  assert.equal(find('οδος.md').path, 'docs/ΟΔΟΣ.md');
+  assert.equal(find('𐐨.md').path, 'docs/𐐀.md');
   const plan = find('plan');
   assert.equal(plan.positions.map((at) => plan.path[at]).join(''), 'Plan');
 });

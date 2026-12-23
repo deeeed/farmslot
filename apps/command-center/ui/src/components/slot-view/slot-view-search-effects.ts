@@ -6,7 +6,10 @@ import { getResourceCache } from '../../resource-cache.js';
 import { WorkspaceFiles } from '../workspace-files/workspace-files.js';
 
 import type { SlotView } from './slot-view.js';
-import { openSlotViewIndexedFile } from './slot-view-file-navigation-effects.js';
+import {
+  openSlotViewIndexedFile,
+  revealSlotViewPosition,
+} from './slot-view-file-navigation-effects.js';
 import { slotViewWorkspaceReadRunId } from './slot-view-linked-run-model.js';
 
 export async function runSlotViewDiagnostics(view: SlotView) {
@@ -34,15 +37,8 @@ export async function handleSlotViewDiagnosticNavigate(
   detail: { path: string; line: number },
 ) {
   view._revealLine = 0;
-  await view._handleFileSelect(detail.path);
-  if (detail.line) {
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() => {
-        view._revealLine = detail.line;
-        view._revealColumn = 0;
-      }),
-    );
-  }
+  if (await view._handleFileSelect(detail.path))
+    revealSlotViewPosition(view, detail.path, detail.line);
 }
 
 export async function executeSlotViewSearch(view: SlotView) {

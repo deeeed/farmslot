@@ -5,7 +5,7 @@
 // Run: FARMSLOT_CDP_PORT=<port> node --import tsx apps/command-center/scripts/prove-workspace-files.mjs
 // WORKBENCH_PROOF_OUTPUT keeps screenshots and results.
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import {
   appendFileSync,
   chmodSync,
@@ -28,10 +28,10 @@ import {
   open,
   resize,
   runProof,
+  stopGateway,
   temporary,
   ui,
   until,
-  url,
 } from './lib/sessions-proof-stack.mjs';
 
 env.FARMSLOT_ROOT = path.join(temporary, 'farm');
@@ -49,12 +49,21 @@ writeFileSync(gitLog, '');
 const realGit = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
 writeFileSync(
   wrapper,
-  `#!/bin/sh\nprintf '%s | %s\\n' "$PWD" "$*" >> '${gitLog}'\nexec '${realGit}' "$@"\n`,
+  `#!/bin/zsh -f
+zmodload zsh/datetime
+print -r -- "$EPOCHREALTIME | $PWD | $*" >> '${gitLog}'
+exec '${realGit}' "$@"
+`,
 );
 chmodSync(wrapper, 0o755);
 for (const target of [base, env]) target.PATH = `${path.dirname(wrapper)}:${target.PATH}`;
 const gitCalls = () => readFileSync(gitLog, 'utf8').split('\n').filter(Boolean);
-const lists = () => gitCalls().filter((line) => line.includes('--others')).length;
+/** When each list began, in milliseconds. */
+const listTimes = () =>
+  gitCalls()
+    .filter((line) => line.includes('--others'))
+    .map((line) => parseFloat(line) * 1_000);
+const lists = () => listTimes().length;
 
 const STATE = `const view=all.find(e=>e.tagName==='SLOT-VIEW');
   const dialog=id('file-quick-open');
@@ -113,10 +122,13 @@ function countIndexFrames(page) {
   };
   page.session.on('Network.webSocketFrameReceived', note('in'));
   page.session.on('Network.webSocketFrameSent', note('out'));
+  page.session.on('Network.webSocketFrameSent', (event) =>
+    context.sent.push(event.response.payloadData),
+  );
   return frames;
 }
 
-const context = {};
+const context = { sent: [] };
 
 /** The budgets hold on an idle machine; on a busy one the time is only recorded. */
 function withinBudget(label, ms, limit) {
@@ -174,36 +186,53 @@ async function followsWorker(label, root, held) {
 }
 
 async function budgets() {
-  const { drive, frames, keys, page, results } = context;
+  const { drive, keys, page, results, sent } = context;
   const measured = `window.__files={open:[],find:[]};(()=>{const m=window.__files;let at=0;
     const dialog=()=>document.querySelector('file-quick-open')?.shadowRoot.querySelector('dialog');
     addEventListener('keydown',e=>{if(e.metaKey&&e.key==='p'&&!dialog()?.open){const t=performance.now();
-      const seen=()=>dialog()?.open&&dialog().querySelector('.row')?m.open.push(performance.now()-t):requestAnimationFrame(seen);
+      const seen=()=>dialog()?.open&&dialog().querySelector('input').value&&dialog().querySelector('.row')?m.open.push(performance.now()-t):requestAnimationFrame(seen);
       requestAnimationFrame(seen);}},true);
     addEventListener('input',()=>{at=performance.now();},true);
     addEventListener('input',()=>{m.find.push(performance.now()-at);});})()`;
   await page.evaluate(measured);
   const listed = gitCalls().filter((line) => line.includes('ls-files')).length;
   for (let round = 0; round < 6; round++) {
-    await quickOpen();
-    await delay(120);
-    await keys.type(['module 4', 'svdata', 'part-77', 'guide', 'module-9.ts', 'src md'][round]);
+    // A result shows that the saved list is there; a recent file alone would not.
+    const [first, ...rest] = ['module 4', 'svdata', 'part-77', 'guide', 'nine.ts', 'src md'][round];
+    await Promise.all([keys.press('p', META), keys.type(first)]);
+    await drive.reach((s) => s.open && s.query === first && s.rows.length > 0, 'a first result');
+    await keys.type(rest.join(''));
     await close();
   }
   await quickOpen();
   await delay(1_500);
-  const asked = frames.length;
-  await keys.type('module 4 part 77 guide slot');
-  await delay(300);
-  assert.deepEqual(frames.slice(asked), [], 'typing asks the gateway for nothing');
+  // A request that typing causes comes every time; those of the page's own timers do not.
+  const asked = [];
+  for (const query of ['module 4 ', 'part 77 ', 'guide sl', 'ot view ']) {
+    const before = sent.length;
+    await keys.type(query);
+    await delay(300);
+    const frames = sent.slice(before).map((text) => JSON.parse(text));
+    asked.push(new Set(frames.map((frame) => frame.method)));
+    for (const { method, params } of frames)
+      if (method === 'terminal.input')
+        assert.doesNotMatch(params.data, /^[ -~]+$/, 'no key reaches the terminal');
+  }
+  results.sentWhileTyping = asked.map((methods) => [...methods]);
+  const always = [...asked[0]].filter((method) => asked.every((methods) => methods.has(method)));
+  assert.deepEqual(always, [], 'typing asks the gateway for nothing');
+  const typed = await drive.reach((s) => s.open, 'still open');
+  assert.equal(typed.query, 'module 4 part 77 guide slot view ', 'every key reached the box');
   await close();
-  const { open: opened, find } = await page.evaluate('window.__files');
+  const { open: all, find } = await page.evaluate('window.__files');
+  // The last one waited for its first key on purpose.
+  const opened = all.slice(0, 6);
   const p95 = (values) =>
     values.sort((a, b) => a - b)[Math.min(values.length - 1, Math.floor(values.length * 0.95))];
   results.openMs = { samples: opened.length, p95: p95(opened) };
   results.keystrokeMs = { samples: find.length, p95: p95(find) };
   // The gateway polls Git status for its own reasons meanwhile; a file list is an `ls-files`. That
-  // typing cannot start any process at all follows from the check above: it sends nothing.
+  // typing cannot start any process at all follows from the check above: it asks for nothing.
   results.listsWhileTyping = gitCalls().filter((line) => line.includes('ls-files')).length - listed;
   assert.equal(results.listsWhileTyping, 0, 'typing starts no Git process');
   withinBudget('open p95', results.openMs.p95, 50);
@@ -271,17 +300,16 @@ async function relistRate(root) {
   await delay(2_500);
   const listed = lists();
   const started = Date.now();
-  const at = [];
   for (let file = 0; Date.now() - started < 8_000; file++) {
-    while (at.length < lists() - listed) at.push(Date.now());
     writeFileSync(path.join(root, `busy-${file % 5}.md`), String(file));
     if (file % 7 === 0) rmSync(path.join(root, 'busy-3.md'), { force: true });
     await delay(100);
   }
-  results.listGapsMs = at.slice(1).map((time, index) => time - at[index]);
+  const at = listTimes().slice(listed);
+  results.listGapsMs = at.slice(1).map((time, index) => Math.round(time - at[index]));
   assert.ok(results.listGapsMs.length >= 2, 'the list follows a steady writer');
-  // Seen every 100 ms, so a gap can look that much shorter than it was.
-  assert.ok(Math.min(...results.listGapsMs) >= 1_800, `lists ${results.listGapsMs} ms apart`);
+  // Timed as Git starts, which takes a few milliseconds more or less each time.
+  assert.ok(Math.min(...results.listGapsMs) >= 1_950, `lists ${results.listGapsMs} ms apart`);
   await close();
   log('relists', results.listGapsMs.join());
 }
@@ -398,11 +426,7 @@ async function offline() {
   await keys.press('Enter');
   await drive.reach((s) => s.main.endsWith('slot-view-data.ts'), 'its content is saved');
   await delay(1_500);
-  const port = new URL(url).port;
-  const listening = () =>
-    spawnSync('lsof', ['-ti', `tcp:${port}`, '-sTCP:LISTEN'], { encoding: 'utf8' }).stdout.trim();
-  process.kill(Number(listening()), 'SIGTERM');
-  await until(() => !listening(), 'the gateway stops');
+  await stopGateway();
   await page.session.call('Page.navigate', { url: `${ui}/?open=offline#slot/files-git` });
   await drive.reach((s) => s.slot === 'files-git' && s.ready, 'the saved slot', 60_000);
   await quickOpen('unsaved');

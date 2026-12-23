@@ -32,13 +32,17 @@ interface Source {
   dirtySince: number;
   lastEventAt: number;
   listedAt: number;
+  /** Counts what `settled` recorded, so work that began before can tell it is out of date. */
+  settlements: number;
   listing?: Promise<void>;
   timer?: ReturnType<typeof setTimeout>;
+  timerAt: number;
 }
 
 interface Reader {
   /** Again on every list: the slot's run, and with it the task directory, moves on. */
   resolve(): Promise<ResolvedWorkspace>;
+  queryId: string;
   keys: readonly ResourceKey[];
   readAt: number;
   source: Source;
@@ -52,8 +56,13 @@ export interface WorkspaceIndexDeps {
   watch: WorkspaceObservations['watch'];
 }
 
+function sourceIdOf(target: ResolvedWorkspace): string {
+  return JSON.stringify([target.binding.sourceId, target.taskDir ?? '']);
+}
+
 export class WorkspaceIndexes {
   private readonly sources = new Map<string, Source>();
+  /** By query and keys: two people who read one session are told under keys of their own. */
   private readonly readers = new Map<string, Reader>();
   private sweeping?: ReturnType<typeof setTimeout>;
 
@@ -68,8 +77,10 @@ export class WorkspaceIndexes {
     // A caller that may not read this workspace fails here, and leaves no trace.
     const target = await resolve();
     const source = this.sourceOf(target);
-    const previous = this.readers.get(queryId)?.source;
-    this.readers.set(queryId, { resolve, keys, readAt: Date.now(), source });
+    const id = JSON.stringify([queryId, ...keys.map(resourceKeyId)]);
+    const previous = this.readers.get(id)?.source;
+    this.readers.delete(id);
+    this.readers.set(id, { resolve, queryId, keys, readAt: Date.now(), source });
     if (previous && previous !== source) this.dropUnread(previous);
     this.sweeping ??= this.sweepLater();
     await this.settle(source);
@@ -77,17 +88,24 @@ export class WorkspaceIndexes {
   }
 
   holds(queryId: string): boolean {
-    return Boolean(this.readers.get(queryId)?.source.revision);
+    return Boolean(this.sourceRead(queryId)?.revision);
+  }
+
+  /** What the last reader of this query was given. */
+  private sourceRead(queryId: string): Source | undefined {
+    return [...this.readers.values()].filter((reader) => reader.queryId === queryId).pop()?.source;
   }
 
   /** The held list, or what changed since `since`. Lists nothing after a `refresh`. */
   async answer(queryId: string, since: string | undefined): Promise<WorkspaceIndexResult> {
-    const source = this.readers.get(queryId)?.source;
+    const source = this.sourceRead(queryId);
     const accept = source?.revision;
     if (!source || !accept) throw new Error('The workspace index was dropped during the read');
+    const { settlements } = source;
     const result = await this.deps.list(source.target, { accept, since });
     // Its machine restarted and listed again. A list that finished meanwhile is newer than this.
-    if (source.revision === accept && this.isHeld(source)) this.settled(source, result.revision);
+    if (source.settlements === settlements && this.isHeld(source))
+      this.settled(source, result.revision);
     return result;
   }
 
@@ -108,10 +126,19 @@ export class WorkspaceIndexes {
   }
 
   private sourceOf(target: ResolvedWorkspace): Source {
-    const id = JSON.stringify([target.binding.sourceId, target.taskDir ?? '']);
+    const id = sourceIdOf(target);
     let source = this.sources.get(id);
     if (!source) {
-      source = { id, target, dirty: true, dirtySince: 0, lastEventAt: 0, listedAt: 0 };
+      source = {
+        id,
+        target,
+        dirty: true,
+        dirtySince: 0,
+        lastEventAt: 0,
+        listedAt: 0,
+        settlements: 0,
+        timerAt: 0,
+      };
       if (this.sources.size >= MAX_SOURCES) this.evict(this.sources.values().next().value!);
     }
     // The latest binding carries the connection that is current now.
@@ -129,6 +156,11 @@ export class WorkspaceIndexes {
     return [...this.readers].filter(([, reader]) => reader.source === source);
   }
 
+  /** Whether no later read took this reader's place. */
+  private reads([id, reader]: [string, Reader]): boolean {
+    return this.readers.get(id) === reader;
+  }
+
   private drop(source: Source): void {
     this.sources.delete(source.id);
     clearTimeout(source.timer);
@@ -143,12 +175,12 @@ export class WorkspaceIndexes {
   /** Clients that still show this list read again, which starts a new source. */
   private evict(source: Source): void {
     this.drop(source);
-    for (const [queryId, reader] of this.readersOf(source)) this.forget(queryId, reader);
+    for (const entry of this.readersOf(source)) this.forget(entry);
   }
 
   /** Its clients, if any are left, read again and are given the answer that holds now. */
-  private forget(queryId: string, reader: Reader): void {
-    this.readers.delete(queryId);
+  private forget([id, reader]: [string, Reader]): void {
+    this.readers.delete(id);
     for (const key of reader.keys) this.deps.publish(key);
   }
 
@@ -157,10 +189,10 @@ export class WorkspaceIndexes {
       this.sweeping = undefined;
       const observed = this.deps.observed();
       const now = Date.now();
-      for (const [queryId, reader] of this.readers) {
-        if (observed.has(queryId)) reader.readAt = now;
+      for (const [id, reader] of this.readers) {
+        if (observed.has(reader.queryId)) reader.readAt = now;
         else if (now >= reader.readAt + IDLE_MS) {
-          this.readers.delete(queryId);
+          this.readers.delete(id);
           this.dropUnread(reader.source);
         }
       }
@@ -211,7 +243,10 @@ export class WorkspaceIndexes {
   }
 
   private schedule(source: Source, at = this.dueAt(source)): void {
-    if (source.timer) return;
+    // An event must not wait for a retry that was planned before it.
+    if (source.timer && source.timerAt <= at) return;
+    clearTimeout(source.timer);
+    source.timerAt = at;
     source.timer = setTimeout(
       () => {
         source.timer = undefined;
@@ -228,47 +263,67 @@ export class WorkspaceIndexes {
     const observed = this.deps.observed();
     const looking = this.readersOf(source)
       .filter(
-        ([queryId, reader]) => observed.has(queryId) || Date.now() < reader.readAt + ADMISSION_MS,
+        ([, reader]) => observed.has(reader.queryId) || Date.now() < reader.readAt + ADMISSION_MS,
       )
-      .sort(([left], [right]) => Number(observed.has(right)) - Number(observed.has(left)));
+      .sort(
+        ([, left], [, right]) =>
+          Number(observed.has(right.queryId)) - Number(observed.has(left.queryId)),
+      );
     // Nobody looks: the next read lists.
     if (!looking.length) {
       source.dirtySince = 0;
       return;
     }
-    const lost: typeof looking = [];
-    try {
-      const target = await this.resolveAny(looking, lost);
-      // Several sessions can share a directory; one that ended must not stop the others.
-      for (const [queryId, reader] of lost) this.forget(queryId, reader);
-      const current = this.sourceOf(target);
-      if (current === source) return await this.settle(source);
+    const { settlements } = source;
+    const { target, by, lost } = await this.resolveAny(looking);
+    // A read that came meanwhile resolved the workspace itself, and knows better.
+    const outdated =
+      !this.isHeld(source) ||
+      source.settlements !== settlements ||
+      !(by ? this.reads(by) : lost.some((entry) => this.reads(entry)));
+    if (outdated) {
+      if (source.dirty && this.isHeld(source)) this.schedule(source);
+      return;
+    }
+    if (!target) {
+      // The readers are given the error itself when they read again.
+      this.settled(source, null);
+      source.listedAt = Date.now();
+      this.schedule(source, source.listedAt + RETRY_MS);
+      return;
+    }
+    // Several sessions can share a directory; one that ended must not stop the others.
+    for (const entry of lost) if (this.reads(entry)) this.forget(entry);
+    if (sourceIdOf(target) !== source.id) {
       // A new run brought a new task directory, so a new source. Its readers hold the old list,
       // and find the new one when they read.
       for (const [, reader] of looking) for (const key of reader.keys) this.deps.publish(key);
+      return;
+    }
+    source.target = target;
+    try {
+      await this.settle(source);
     } catch {
-      // The readers are given the error itself when they read again.
-      this.settled(source, null);
-      source.dirty = true;
-      this.schedule(source, Date.now() + RETRY_MS);
+      // `list` told the readers, who are given the error when they read, and planned the next one.
     }
   }
 
   /** The workspace as the first reader that may still read it resolves it; the others are `lost`. */
-  private async resolveAny(
-    looking: ReadonlyArray<[string, Reader]>,
-    lost: Array<[string, Reader]>,
-  ): Promise<ResolvedWorkspace> {
-    let failure: unknown;
-    for (const entry of looking) {
+  private async resolveAny(looking: ReadonlyArray<[string, Reader]>): Promise<{
+    target?: ResolvedWorkspace;
+    by?: [string, Reader];
+    lost: Array<[string, Reader]>;
+  }> {
+    const lost: Array<[string, Reader]> = [];
+    for (const by of looking) {
       try {
-        return await entry[1].resolve();
-      } catch (error) {
-        failure = error;
-        lost.push(entry);
+        return { target: await by[1].resolve(), by, lost };
+      } catch {
+        // `relist` tells these readers, and they are given the error when they read again.
+        lost.push(by);
       }
     }
-    throw failure;
+    return { lost };
   }
 
   private list(source: Source): Promise<void> {
@@ -300,6 +355,7 @@ export class WorkspaceIndexes {
   private settled(source: Source, revision: string | null): void {
     const previous = source.revision;
     source.revision = revision;
+    source.settlements++;
     if (previous === undefined || previous === revision) return;
     const keys = this.readersOf(source).flatMap(([, reader]) => reader.keys);
     for (const key of new Map(keys.map((key) => [resourceKeyId(key), key])).values())

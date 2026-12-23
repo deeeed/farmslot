@@ -269,18 +269,20 @@ export async function resolveObservedNativeWorkspace(
   // An index read's revision is no part of the session it names.
   const { since: _since, ...target } = params;
   // A session read also answers for a released lease, whose directory another task may hold now.
-  if (target.worker !== undefined)
-    await authorizeNativeWorkerHistory(Methods.NATIVE_SESSION_WORKSPACE_LIST, target);
-  const { session, scope } = (await runWithSessionOriginator(principal, () =>
-    nativeSessionRoute(
+  const { session, scope } = await runWithSessionOriginator(principal, async () => {
+    const lease =
+      target.worker === undefined
+        ? undefined
+        : await authorizeNativeWorkerHistory(Methods.NATIVE_SESSION_WORKSPACE_LIST, target);
+    const read = (await nativeSessionRoute(
       Methods.NATIVE_SESSION_READ,
-      {
-        ...target,
-        limit: 1,
-      },
+      { ...target, limit: 1 },
       principal,
-    ),
-  )) as import('@farmslot/protocol').NativeSessionReadResult;
+    )) as import('@farmslot/protocol').NativeSessionReadResult;
+    // The run can release the lease while its session is read.
+    lease?.revalidate();
+    return read;
+  });
   if (
     session.workerManaged &&
     (scope?.released || ['closed', 'failed', 'closing'].includes(session.state))
