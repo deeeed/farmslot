@@ -1,0 +1,53 @@
+// eval-datasets.ts — eval.dataset.* RPC handlers
+import {
+  type EvalDatasetCaseUpsertParams,
+  type EvalDatasetCaseUpsertResult,
+  type EvalDatasetCreateParams,
+  type EvalDatasetCreateResult,
+  type EvalDatasetGetParams,
+  type EvalDatasetGetResult,
+  type EvalDatasetListParams,
+  type EvalDatasetListResult,
+  isEvalDatasetCaseFields,
+} from '@farmslot/protocol';
+
+import { GatewayMethodError } from '../core/method-error.js';
+import { evalDatasetStore } from '../evals/dataset-store.js';
+
+function invalid(message: string): never {
+  throw new GatewayMethodError('EVAL_DATASET_INVALID', message);
+}
+
+const isText = (value: unknown) => typeof value === 'string' && value.trim().length > 0;
+
+export async function evalDatasetCreate(
+  params: EvalDatasetCreateParams,
+): Promise<EvalDatasetCreateResult> {
+  if (!isText(params?.project) || !isText(params.label))
+    invalid('eval.dataset.create needs a project and a label');
+  if (params.caseIds !== undefined && !Array.isArray(params.caseIds))
+    invalid('caseIds must be an array of stored case ids');
+  return { dataset: await evalDatasetStore().create(params) };
+}
+
+export async function evalDatasetGet(params: EvalDatasetGetParams): Promise<EvalDatasetGetResult> {
+  return evalDatasetStore().get(params?.datasetId);
+}
+
+export async function evalDatasetList(
+  params: EvalDatasetListParams | undefined,
+): Promise<EvalDatasetListResult> {
+  return { datasets: await evalDatasetStore().list(params?.project) };
+}
+
+export async function evalDatasetCaseUpsert(
+  params: EvalDatasetCaseUpsertParams,
+): Promise<EvalDatasetCaseUpsertResult> {
+  const input: unknown = params?.case;
+  if (!isEvalDatasetCaseFields(input))
+    invalid('eval.dataset.case.upsert needs a case with a valid source and taskProfile');
+  const { objectiveHash } = params.case;
+  if (objectiveHash !== undefined && !isText(objectiveHash))
+    invalid('objectiveHash must be text when it is given');
+  return evalDatasetStore().upsertCase(params);
+}

@@ -386,6 +386,26 @@ test('Accept settles an artifact-only result as a success, with its written reas
   await assert.rejects(resolveResultDecision(params), /no longer pending/);
 });
 
+test('Accept is refused for a held run, whose candidate only COMPLETE checks and freezes', async () => {
+  await heldOpus();
+  run.completionPolicy = 'hold-for-promotion';
+  const decision = await buildResultDecision(run, 'review');
+  Object.assign(run, { decisions: [decision] });
+  assert(decision.payload?.kind === 'result-decision');
+  const accept = decision.payload.actions.find((action) => action.id === 'accept-result');
+  assert.equal(accept?.available, false);
+  await assert.rejects(
+    resolveResultDecision({
+      runId: run.id,
+      decisionId: decision.id,
+      actionId: 'accept-result',
+      reason: 'Good enough',
+    }),
+    /checks and freezes a held candidate/,
+  );
+  assert.equal(run.status, 'needs-decision');
+});
+
 test('Send back needs a review round and never grants one', async () => {
   await heldOpus();
   await assert.rejects(

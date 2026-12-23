@@ -1,5 +1,6 @@
 import {
   adoptedPublicationTarget,
+  completesWithoutPublication,
   Events,
   isSlotFreedByPark,
   type Run,
@@ -14,7 +15,6 @@ import { markSlotHeld, updateSlotStatus } from '../core/index.js';
 import { findPRNumber, persistRunPrNumber } from '../integrations/pr-linkage.js';
 import {
   createRetrospectiveForRun,
-  isArtifactOnlyRun,
   isPublishedStatus,
   publicationStatusForRun,
 } from '../run-completion/orchestrator.js';
@@ -125,7 +125,7 @@ export async function executeCIWatchStep(
       outputs,
     };
   }
-  const artifactOnly = isArtifactOnlyRun(current);
+  const artifactOnly = completesWithoutPublication(current);
   if (isNoCodeTerminalDisposition(current.metrics.disposition)) {
     console.log(
       `[run-engine] run ${runId.slice(0, 8)} — skipping ci-watch for no-code disposition ${current.metrics.disposition}`,
@@ -156,7 +156,7 @@ export async function executeCIWatchStep(
   }
   if (artifactOnly) {
     console.log(
-      `[run-engine] run ${runId.slice(0, 8)} — skipping ci-watch for artifact-only completion policy`,
+      `[run-engine] run ${runId.slice(0, 8)} — skipping ci-watch for ${current.completionPolicy} completion policy`,
     );
     deferTerminalSlotRelease({
       slotId: current.slotId,
@@ -169,7 +169,7 @@ export async function executeCIWatchStep(
       inputs: { prNumber: current.prNumber, completionPolicy: current.completionPolicy },
       outputs: {
         skipped: true,
-        reason: 'artifact-only-policy',
+        reason: `${current.completionPolicy}-policy`,
         completionPolicy: current.completionPolicy,
         phase: 'done',
         fixInProgress: false,

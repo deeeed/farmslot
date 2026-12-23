@@ -1,4 +1,5 @@
 import {
+  completesWithoutPublication,
   DEFAULT_BRANCH,
   isCompletionPrerequisiteFailure,
   isSlotIdleBranch,
@@ -124,7 +125,7 @@ export function releasedCheckoutOwner(slot: SlotStatus, runs: readonly Run[]): R
   if (
     !newest ||
     newest.status !== 'done' ||
-    newest.completionPolicy !== 'artifact-only' ||
+    !completesWithoutPublication(newest) ||
     !parksBranchCommits(newest) ||
     newest.project !== slot.project ||
     newest.releasedCheckout?.slotId !== slot.slot ||

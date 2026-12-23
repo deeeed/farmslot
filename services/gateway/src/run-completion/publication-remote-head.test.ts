@@ -456,23 +456,25 @@ for (const disposition of ['already_fixed', 'not_reproducible'] as const) {
   });
 }
 
-test('artifact-only finalize does not require branch publication', async () => {
-  run.completionPolicy = 'artifact-only';
-  await executeFinalizeStep(run.id, context);
-  assert.equal(commands.length, 0);
-});
+for (const policy of ['artifact-only', 'hold-for-promotion'] as const) {
+  test(`${policy} finalize does not require branch publication`, async () => {
+    run.completionPolicy = policy;
+    await executeFinalizeStep(run.id, context);
+    assert.equal(commands.length, 0);
+  });
 
-test('artifact-only finalize leaves the slot to its release instead of holding it for ci-watch', async () => {
-  ciWatchHolds.length = 0;
-  run.completionPolicy = 'artifact-only';
-  const result = await executeFinalizeStep(run.id, context);
-  assert.deepEqual(ciWatchHolds, [], 'ci-watch never watches an artifact-only run');
-  const subSteps = result.outputs.subSteps as { name: string; detail: string }[];
-  assert.equal(
-    subSteps.find((step) => step.name === 'slot-lifecycle')?.detail,
-    'Leaving slot to its release (artifact-only)',
-  );
-});
+  test(`${policy} finalize leaves the slot to its release instead of holding it for ci-watch`, async () => {
+    ciWatchHolds.length = 0;
+    run.completionPolicy = policy;
+    const result = await executeFinalizeStep(run.id, context);
+    assert.deepEqual(ciWatchHolds, [], `ci-watch never watches a ${policy} run`);
+    const subSteps = result.outputs.subSteps as { name: string; detail: string }[];
+    assert.equal(
+      subSteps.find((step) => step.name === 'slot-lifecycle')?.detail,
+      `Leaving slot to its release (${policy})`,
+    );
+  });
+}
 
 test('a run that is not artifact-only, with no PR yet, still holds its slot for ci-watch', async () => {
   ciWatchHolds.length = 0;

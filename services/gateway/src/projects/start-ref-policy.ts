@@ -1,5 +1,6 @@
 import type {
   FlowType,
+  RunCompletionPolicy,
   RunCreateParams,
   RunLane,
   RunStartRefProvenance,
@@ -21,7 +22,7 @@ interface StartRefPolicyParams {
   flowType: FlowType;
   lane?: RunLane;
   variant?: string | null;
-  completionPolicy?: 'default' | 'artifact-only';
+  completionPolicy?: RunCompletionPolicy;
   mode?: 'interactive' | 'autonomous' | 'validation';
   familyId?: string | null;
   parentRunId?: string | null;

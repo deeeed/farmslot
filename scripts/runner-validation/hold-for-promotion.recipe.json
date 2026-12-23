@@ -1,0 +1,21 @@
+{
+  "$schema": "https://farmslot.io/schemas/recipe-v1.schema.json",
+  "title": "A held run freezes its candidate and never publishes",
+  "description": "On an isolated gateway and node, a scripted worker commits one change in a dev run with completionPolicy hold-for-promotion. The run finishes done, COMPLETE records the commit under a parked ref, the remote keeps its branches and no GitHub write is attempted. run.create refuses the policy on an update-branch run. Then one eval case is stored through two datasets, and eval.archive.purge leaves the archived run alone. gh, codex and claude are fixtures that refuse, so no model or GitHub is reached.",
+  "workflow": {
+    "entry": "hold-for-promotion",
+    "nodes": {
+      "hold-for-promotion": {
+        "action": "command",
+        "cmd": "node --import tsx scripts/runner-validation/gateway/hold-for-promotion.mts",
+        "timeout_ms": 420000,
+        "intent": "A held run ends with its commit frozen locally and nothing published; datasets share one case and the archived run survives a purge.",
+        "next": "done"
+      },
+      "done": {
+        "action": "end",
+        "status": "pass"
+      }
+    }
+  }
+}

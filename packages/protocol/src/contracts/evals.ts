@@ -1,6 +1,7 @@
 import type { WorkerTransport } from './agents.js';
 import type { EvalTrialIsolation } from './eval-isolation.js';
 import { type EvalProofSource, isEvalProofSource } from './eval-proof.js';
+import { type EvalRerunDimensions, parseEvalRerunDimensions } from './eval-rerun.js';
 import {
   type EvalMediaIntegrityFields,
   hasEvalMediaIntegrityFields,
@@ -453,7 +454,7 @@ export interface CandidateStrategy {
   metadata?: EvalMetadata;
 }
 
-export interface ExperimentTrial {
+export interface ExperimentTrial extends EvalRerunDimensions {
   /** Trial-level judging opt-out, frozen at admission. */
   review?: false;
   /** Resolved judge override; omitted for trials using project review defaults. */
@@ -709,7 +710,7 @@ function isEvalProductRef(value: unknown): value is EvalProductRef {
   );
 }
 
-function isEvalTaskProfile(value: unknown): value is EvalTaskProfile {
+export function isEvalTaskProfile(value: unknown): value is EvalTaskProfile {
   return value === 'fix-bug' || value === 'dev' || value === 'proof';
 }
 
@@ -751,7 +752,7 @@ const MERGED_PR_OPTIONAL_STRINGS = [
   'mergeCommitSha',
 ] as const satisfies readonly (keyof Extract<EvalPackageSource, { kind: 'merged-pr' }>)[];
 
-function isEvalPackageSource(value: unknown): value is EvalPackageSource {
+export function isEvalPackageSource(value: unknown): value is EvalPackageSource {
   if (!isPlainRecord(value)) return false;
   if (value.kind === 'merged-pr') {
     return (
@@ -788,7 +789,7 @@ function isEvalPackageSource(value: unknown): value is EvalPackageSource {
   return false;
 }
 
-function isEvalMetadata(value: unknown): value is EvalMetadata {
+export function isEvalMetadata(value: unknown): value is EvalMetadata {
   if (!isPlainRecord(value)) return false;
   return Object.values(value).every(
     (entry) =>
@@ -1053,7 +1054,7 @@ function isEvalCase(value: unknown): value is EvalCase {
   );
 }
 
-function isCandidateStrategy(value: unknown): value is CandidateStrategy {
+export function isCandidateStrategy(value: unknown): value is CandidateStrategy {
   if (!isPlainRecord(value)) return false;
   return (
     typeof value.strategyId === 'string' &&
@@ -1088,6 +1089,7 @@ function isExperimentTrial(value: unknown): value is ExperimentTrial {
     typeof value.caseId === 'string' &&
     isExperimentTrialStatus(value.status) &&
     isTrialJudgeChoice(value) &&
+    parseEvalRerunDimensions(value) !== null &&
     (value.exposed === undefined || value.exposed === true) &&
     isOptionalString(value.runId) &&
     isOptionalString(value.packageId) &&

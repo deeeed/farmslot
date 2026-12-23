@@ -1,0 +1,89 @@
+import type {
+  EvalDatasetCase,
+  EvalDatasetCaseFields,
+  EvalDatasetSummary,
+} from '../contracts/eval-datasets.js';
+import type { EvalDatasetManifest, EvalMetadata } from '../contracts/evals.js';
+import type { RunStatus } from '../contracts/index.js';
+
+import { Methods } from './registry.js';
+
+export const EvalDatasetMethods = {
+  create: Methods.EVAL_DATASET_CREATE,
+  get: Methods.EVAL_DATASET_GET,
+  list: Methods.EVAL_DATASET_LIST,
+  caseUpsert: Methods.EVAL_DATASET_CASE_UPSERT,
+  archivePurge: Methods.EVAL_ARCHIVE_PURGE,
+} as const;
+
+export interface EvalDatasetCreateParams {
+  project: string;
+  label: string;
+  /** Generated when omitted. An id that exists is refused. */
+  datasetId?: string;
+  description?: string;
+  metadata?: EvalMetadata;
+  /** Stored cases of the same project to start the dataset with. */
+  caseIds?: string[];
+}
+export interface EvalDatasetCreateResult {
+  dataset: EvalDatasetManifest;
+}
+
+export interface EvalDatasetGetParams {
+  datasetId: string;
+}
+export interface EvalDatasetGetResult {
+  dataset: EvalDatasetManifest;
+  /** The stored case behind each dataset item, in item order. */
+  cases: EvalDatasetCase[];
+}
+
+export interface EvalDatasetListParams {
+  project?: string;
+}
+export interface EvalDatasetListResult {
+  datasets: EvalDatasetSummary[];
+}
+
+export interface EvalDatasetCaseUpsertParams {
+  datasetId: string;
+  case: EvalDatasetCaseFields & {
+    /** Omit it to reuse the stored case with the same project, profile, source and objective. */
+    caseId?: string;
+    /** SHA-256 of `problemStatement` when omitted. A stored case's objective never changes. */
+    objectiveHash?: string;
+  };
+}
+export interface EvalDatasetCaseUpsertResult {
+  dataset: EvalDatasetManifest;
+  case: EvalDatasetCase;
+  /** `reused`: a case another dataset stored was added to this one. */
+  outcome: 'created' | 'reused' | 'updated';
+}
+
+/** Archived eval runs with one of these outcomes can be purged; a `done` run never can. */
+export const EVAL_ARCHIVE_PURGE_STATUSES = ['failed', 'cancelled', 'blocked'] as const;
+
+export interface EvalArchivePurgeParams {
+  /** Omitted or false only reports what would be deleted. */
+  execute?: boolean;
+  project?: string;
+  /** Limits the purge to these runs. */
+  runIds?: string[];
+}
+export interface EvalArchivePurgeEntry {
+  runId: string;
+  project: string;
+  status: RunStatus;
+  archivedAt?: string;
+  /** The record was deleted, but its decision history or session copy could not be. */
+  cleanupError?: string;
+}
+export interface EvalArchivePurgeResult {
+  executed: boolean;
+  /** Eligible runs: deleted when `executed`, otherwise what an execution would delete. */
+  runs: EvalArchivePurgeEntry[];
+  /** Runs left alone because their record changed, is live or could not be deleted. */
+  skipped: Array<{ runId: string; reason: string }>;
+}

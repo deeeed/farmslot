@@ -41,7 +41,6 @@ import {
   normalizeRunTags,
   type OkResult,
   parseGitHubRef,
-  pipelineReviewPolicyError,
   PR_BOUND_FLOW_TYPES,
   type QueueItem,
   RESOURCE_POSTURE_WAIT_POLICIES,
@@ -51,6 +50,7 @@ import {
   type ReviewSelection,
   type Run,
   type RunCompletionPolicy,
+  runCompletionRequestError,
   type RunPipelineReviewPolicy,
   type RunStatus,
   type ScriptedRunnerConfig,
@@ -334,7 +334,7 @@ function normalizeCompletionPolicy(value: unknown): RunCompletionPolicy | undefi
   if (value === undefined || value === null) return undefined;
   if (isRunCompletionPolicy(value)) return value;
   throw new Error(
-    `completionPolicy must be 'default' or 'artifact-only', not ${JSON.stringify(value)}`,
+    `completionPolicy must be 'default', 'artifact-only' or 'hold-for-promotion', not ${JSON.stringify(value)}`,
   );
 }
 
@@ -459,8 +459,8 @@ function assertExecutionHintsCompatible(item: BacklogItem): void {
   if (item.runner && item.model && !runnerSupportsModel(item.runner, item.model)) {
     throw new Error(`model ${item.model} is not compatible with runner ${item.runner}`);
   }
-  const pipelineReviewError = pipelineReviewPolicyError(item);
-  if (pipelineReviewError) throw new Error(pipelineReviewError);
+  const completionError = runCompletionRequestError(item);
+  if (completionError) throw new Error(completionError);
   if (item.taskTemplate) {
     normalizeBacklogTaskTemplate(item.flowType, item.taskTemplate);
   }

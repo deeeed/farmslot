@@ -112,9 +112,14 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `drop.delete`                           | admin                |                                                                                    |
 | `drop.list`                             | admin                |                                                                                    |
 | `drop.push`                             | admin                |                                                                                    |
+| `eval.archive.purge`                    | admin                |                                                                                    |
 | `eval.bench.comparison.get`             | admin                |                                                                                    |
 | `eval.bench.get`                        | admin                |                                                                                    |
 | `eval.coverage.preflight`               | admin                |                                                                                    |
+| `eval.dataset.case.upsert`              | admin                |                                                                                    |
+| `eval.dataset.create`                   | admin                |                                                                                    |
+| `eval.dataset.get`                      | admin                |                                                                                    |
+| `eval.dataset.list`                     | admin                |                                                                                    |
 | `eval.experiment.create`                | admin                |                                                                                    |
 | `eval.suite.cap.get`                    | admin                |                                                                                    |
 | `eval.suite.cap.update`                 | admin                |                                                                                    |
