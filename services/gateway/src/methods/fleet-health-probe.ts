@@ -28,7 +28,13 @@ export function healthProbeCommand(
   const hook = expandHook('health_check', projectJson, vars, projectVars);
   if (!hook) return undefined;
   const command = `cd ${shellQuote(vars.remoteRepo)} && ${hook}`;
-  return withProjectMachineEnv(command, vars, projectJson, projectVars);
+  try {
+    return withProjectMachineEnv(command, vars, projectJson, projectVars);
+  } catch (error) {
+    // A bad project environment is this slot's failed health check, reported like the rest: thrown
+    // here it would end the refresh of every machine.
+    return `echo ${shellQuote(error instanceof Error ? error.message : String(error))} >&2; exit 1`;
+  }
 }
 
 export async function readHealth(

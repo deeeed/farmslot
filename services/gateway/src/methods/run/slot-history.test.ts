@@ -80,7 +80,7 @@ test('the current run leads the slot history past a page of newer runs, then lat
   await delay(5);
   updateRun(touched, { summary: 'touched after the newer runs' });
 
-  const page = listRunsForSlotHistory(slotId, { limit: 8, currentRunId: replayed });
+  const page = listRunsForSlotHistory(slotId, { limit: 8, display: { currentRunId: replayed } });
   assert.equal(page.totalCount, 11);
   assert.deepEqual(
     page.runs.map((run) => run.id),
@@ -88,7 +88,8 @@ test('the current run leads the slot history past a page of newer runs, then lat
   );
   assert.deepEqual(
     listRunsForSlotHistory(slotId, { limit: 2 }).runs.map((run) => run.id),
-    [touched, newer[0]],
+    newer.slice(0, 2),
+    'an edit does not change the order ownership reads use',
   );
 });
 

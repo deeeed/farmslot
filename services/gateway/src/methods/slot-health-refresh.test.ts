@@ -35,16 +35,23 @@ const hook = path.join(root, 'health.sh');
 await writeFile(
   hook,
   `#!/bin/sh
-[ -n "$PROOF_TOOL_ROOT" ] || { echo 'PROOF_TOOL_ROOT is required token=abc123' >&2; exit 1; }
+[ -n "$PROOF_TOOL_ROOT" ] || { echo 'PROOF_TOOL_ROOT is required PROOF_API_KEY=Abc123Def456Ghi789' >&2; exit 1; }
 [ -f runtime-up ] || { echo 'runtime is not live' >&2; exit 1; }
 echo OK
 `,
 );
 await chmod(hook, 0o755);
-await writeFile(
-  path.join(root, 'projects/proof/project.json'),
-  JSON.stringify({ name: 'proof', default_branch: 'main', hooks: { health_check: hook } }),
-);
+const writeProject = (extra: object) =>
+  writeFile(
+    path.join(root, 'projects/proof/project.json'),
+    JSON.stringify({
+      name: 'proof',
+      default_branch: 'main',
+      hooks: { health_check: hook },
+      ...extra,
+    }),
+  );
+await writeProject({});
 const writePool = (env: Record<string, string>) =>
   writeFile(
     path.join(root, 'pool/box.json'),
@@ -68,17 +75,19 @@ await writeFile(
 );
 await import('../runtime/mock-pty.test-support.js');
 const { createSlotHealthRefresher, refreshSlotHealth } = await import('./slot-health-refresh.js');
+const { fleetHealthRefresh } = await import('./fleet.js');
 const resources = await import('../fleet/resource-manager.js');
 const { onSlotResourceStarted } = await import('../fleet/resource-start-events.js');
 
-const refresh = (slotId: string) =>
-  withSlotCommandExecutor(
-    async (_vars, command) => {
-      const { stdout } = await run('/bin/sh', ['-c', command], { cwd: repo });
-      return { exitCode: 0, stdout, stderr: '' };
-    },
-    () => refreshSlotHealth(slotId),
-  );
+/** Runs `body` with real probes; `hold` delays the result of each probe batch it answers for. */
+const probing = <T>(body: () => Promise<T>, hold?: () => Promise<void>) =>
+  withSlotCommandExecutor(async (_vars, command) => {
+    const { stdout } = await run('/bin/sh', ['-c', command], { cwd: repo });
+    if (command.includes('farmslot-probe.')) await hold?.();
+    return { exitCode: 0, stdout, stderr: '' };
+  }, body);
+const refresh = (slotId: string, hold?: () => Promise<void>) =>
+  probing(() => refreshSlotHealth(slotId), hold);
 const savedStatus = async (): Promise<{
   checked_at: string;
   slots: Array<{ slot: string; cdp: string }>;
@@ -91,7 +100,7 @@ test('the health hook gets the machine environment, and says once why it reports
   assert.equal(await refresh('proof-1'), 'OFF');
   await refresh('proof-1');
   assert.deepEqual(reasons(), [
-    '[fleet.refresh] proof-1: health check reported nothing: exit 1: PROOF_TOOL_ROOT is required token=[REDACTED]',
+    '[fleet.refresh] proof-1: health check reported nothing: exit 1: PROOF_TOOL_ROOT is required PROOF_API_KEY=[REDACTED]',
   ]);
 
   await writePool({ PROOF_TOOL_ROOT: '/opt/tool' });
@@ -111,6 +120,49 @@ test('the health hook gets the machine environment, and says once why it reports
   );
   assert.equal(saved.checked_at, '2026-12-23T00:00:00Z');
   assert.equal(await refresh('not-in-pool'), undefined);
+});
+
+test('an older observation that finishes later never replaces a newer one', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const cdp = async () => (await savedStatus()).slots.map((row) => row.cdp);
+  for (const older of [
+    (hold: () => Promise<void>) => refresh('proof-1', hold),
+    (hold: () => Promise<void>) => probing(fleetHealthRefresh, hold),
+  ]) {
+    await rm(path.join(repo, 'runtime-up'), { force: true });
+    const { promise: released, resolve: release } = Promise.withResolvers<void>();
+    const { promise: probed, resolve: markProbed } = Promise.withResolvers<void>();
+    const stale = older(() => {
+      markProbed();
+      return released;
+    });
+    await probed;
+    await writeFile(path.join(repo, 'runtime-up'), '');
+    assert.equal(await refresh('proof-1'), 'OK');
+    release();
+    await stale;
+    assert.equal((await cdp())[0], 'OK');
+  }
+});
+
+test('a slot with no saved row gets one from a whole refresh, never a one-row file', async () => {
+  await rm(statusPath);
+  assert.equal(await refresh('proof-1'), 'OK');
+  assert.deepEqual(
+    (await savedStatus()).slots.map((row) => row.slot),
+    ['proof-1', 'proof-2'],
+  );
+});
+
+test('a project environment that cannot be built fails only the health check', async (t) => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  await writeProject({ command_env: { set: { 'BAD-NAME': 'x' } } });
+  t.after(() => writeProject({}));
+  assert.equal(await refresh('proof-1'), 'OFF');
+  assert.match(
+    warn.mock.calls.map((call) => String(call.arguments[0])).join('\n'),
+    /proof-1: health check reported nothing: exit 1: .*invalid variable name\(s\): BAD-NAME/,
+  );
 });
 
 test('a node push of a stopped resource coming up refreshes that slot until it is healthy', async (t) => {

@@ -92,7 +92,7 @@ export async function runSlotHistory(params: SlotRunHistoryParams): Promise<Slot
   const slot = (await loadFleetStatus(true, true)).slots.find((s) => s.slot === slotId);
   const { runs, totalCount } = listRunsForSlotHistory(slotId, {
     limit: params.limit,
-    currentRunId: slot?.currentRunId,
+    display: { currentRunId: slot?.currentRunId },
   });
   return {
     slotId,

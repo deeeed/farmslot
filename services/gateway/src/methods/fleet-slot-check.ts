@@ -13,6 +13,8 @@ export interface PoolSlotEntry {
 }
 
 export interface SlotCheckResult {
+  /** When this slot's probes started, on the gateway host's clock. */
+  observedAt: number;
   slot: string;
   machine: string;
   platform: string;
@@ -48,6 +50,7 @@ export function unmountedSlotCheck(
   const slot = pool.slots[slotIdx];
   const platform = slot.platform || pool.platform;
   return {
+    observedAt: Date.now(),
     slot: slot.id,
     machine: pool.machine,
     platform,
@@ -70,4 +73,20 @@ export function unmountedSlotCheck(
     dispatchable: false,
     ...(slot.resources ? { resources: slot.resources } : {}),
   };
+}
+
+const newestChecks = new Map<string, SlotCheckResult>();
+
+/**
+ * Each slot's check, or the later-started one already saved for it. A whole-fleet refresh and a
+ * single slot's finish in any order, and an older observation must not replace a newer one. Call
+ * it inside the status write chain.
+ */
+export function newestSlotChecks(results: readonly SlotCheckResult[]): SlotCheckResult[] {
+  return results.map((result) => {
+    const saved = newestChecks.get(result.slot);
+    if (saved && saved.observedAt > result.observedAt) return saved;
+    newestChecks.set(result.slot, result);
+    return result;
+  });
 }

@@ -532,12 +532,12 @@ test('a run link opens on decision evidence only when the run recorded some', ()
     ],
   } satisfies Partial<Run>;
   for (const status of ['monitoring', 'done'] as const) {
-    assert.equal('recipeRun' in resolveRunCardHref(makeRun({ status })).params, false);
-    for (const recorded of [{ decisions: [decision] }, artifacts])
-      assert.equal(
-        resolveRunCardHref(makeRun({ status, ...recorded })).params.recipeRun,
-        DECISION_EVIDENCE_RECIPE_RUN_PARAM,
-      );
+    for (const decisions of [[], [decision]])
+      assert.equal('recipeRun' in resolveRunCardHref(makeRun({ status, decisions })).params, false);
+    assert.equal(
+      resolveRunCardHref(makeRun({ status, ...artifacts })).params.recipeRun,
+      DECISION_EVIDENCE_RECIPE_RUN_PARAM,
+    );
   }
   assert.deepEqual(decisionEvidenceRouteParams(null), {});
 });

@@ -1,6 +1,10 @@
 import { stripVTControlCharacters } from 'node:util';
 
-import type { ExecResult } from '@farmslot/protocol';
+import {
+  containsCredentialLiteral,
+  type ExecResult,
+  redactCommandCredentials,
+} from '@farmslot/protocol';
 
 import type { SlotProbeBatch, SlotProbeOutcome } from '../methods/slot-probe-batch.js';
 import { redactLogContent } from '../observability/log-redaction.js';
@@ -39,16 +43,21 @@ export async function runLoggedProbeBatch(
 const HEALTH_REASON_MAX_CHARS = 400;
 const lastHealthReasons = new Map<string, string>();
 
+/** A hook's own output on one line, with credentials replaced, or left out when one remains. */
+function loggableText(output: string): string {
+  const plain = stripVTControlCharacters(output);
+  const redacted = redactLogContent(redactCommandCredentials(plain).text);
+  if (containsCredentialLiteral(redacted)) return 'output withheld: it holds a credential';
+  return redacted.replace(/\s+/g, ' ').trim().slice(0, HEALTH_REASON_MAX_CHARS);
+}
+
 /** Says once per change why a slot's health hook reported nothing, which its row shows as OFF. */
 export function logHealthProbe(slotId: string, result: SlotProbeOutcome): void {
   if (result?.stdout.trim()) {
     lastHealthReasons.delete(slotId);
     return;
   }
-  const stderr = redactLogContent(stripVTControlCharacters(result?.stderr ?? ''))
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, HEALTH_REASON_MAX_CHARS);
+  const stderr = loggableText(result?.stderr ?? '');
   const reason = result
     ? `exit ${result.exitCode}: ${stderr || 'no output'}`
     : 'timed out or did not run';

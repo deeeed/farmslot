@@ -1,6 +1,7 @@
 // slot-health-refresh.ts — re-probe one slot when its resource comes up, instead of leaving its
 // saved health until the next whole-fleet refresh.
 import { rewriteStatusFile } from '../core/index.js';
+import { readSlotRow } from '../core/state.js';
 import { loadFleetStatus } from '../fleet/state.js';
 import { listRuns } from '../runs/store.js';
 
@@ -8,28 +9,37 @@ import {
   buildFleetRefreshSnapshot,
   checkAllSlots,
   checkSSHPerMachine,
-  fleetRefreshSettled,
+  fleetHealthRefresh,
   loadAllPools,
 } from './fleet.js';
+import { newestSlotChecks } from './fleet-slot-check.js';
 
 /** Re-probes one slot and saves only its row; returns its health, or undefined off the pool. */
 export async function refreshSlotHealth(slotId: string): Promise<string | undefined> {
-  // A refresh already probing may have read this slot before its resource came up, and would
-  // write that older row over this one.
-  await fleetRefreshSettled();
   const { pools } = await loadAllPools();
   const pool = pools.find((entry) => entry.slots.some((slot) => slot.id === slotId));
   if (!pool) return undefined;
+  if (!(await readSlotRow(slotId))) {
+    // Only a whole refresh adds rows, or rebuilds a missing status file.
+    const { fleet } = await fleetHealthRefresh();
+    return fleet.slots.find((slot) => slot.slot === slotId)?.health.cdp;
+  }
   const slotIdx = pool.slots.findIndex((slot) => slot.id === slotId);
   const results = await checkAllSlots([{ pool, slotIdx }], await checkSSHPerMachine([pool]));
   await rewriteStatusFile((current) => {
-    const rows = current?.slots ?? [];
-    const { slots } = buildFleetRefreshSnapshot(rows, results, listRuns({ active: true }).runs, '');
-    const refreshed = slots.find((row) => row.slot === slotId);
+    // Refused, not written: replacing an unreadable file with this one row would lose the rest.
+    if (!current?.slots.some((row) => row.slot === slotId))
+      throw new Error(`the saved row of ${slotId} is gone`);
+    const [refreshed] = buildFleetRefreshSnapshot(
+      current.slots.filter((row) => row.slot === slotId),
+      newestSlotChecks(results),
+      listRuns({ active: true }).runs,
+      '',
+    ).slots;
     // `checked_at` dates the whole fleet's probes, so one slot's leaves it alone.
     return {
       ...current,
-      slots: rows.map((row) => (row.slot === slotId && refreshed ? refreshed : row)),
+      slots: current.slots.map((row) => (row.slot === slotId ? refreshed : row)),
     };
   });
   await loadFleetStatus(true);

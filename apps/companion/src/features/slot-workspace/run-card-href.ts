@@ -30,8 +30,9 @@ export function decisionEvidenceRouteParams(
   runId = run?.id,
 ): { recipeRun?: string } {
   if (!run || run.id !== runId) return {};
-  const recorded = run.decisions?.length || runListEvidenceSummary(run).artifactCount;
-  return recorded ? { recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM } : {};
+  return runListEvidenceSummary(run).artifactCount > 0
+    ? { recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM }
+    : {};
 }
 
 /**

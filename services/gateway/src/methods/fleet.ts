@@ -92,6 +92,7 @@ import {
 import { healthProbeCommand, readHealth } from './fleet-health-probe.js';
 import {
   type HostCheck,
+  newestSlotChecks,
   type PoolSlotEntry,
   type SlotCheckResult,
   unmountedSlotCheck,
@@ -542,8 +543,6 @@ export async function rebindRunSlot(
 export function withFollowUpRefresh<T>(run: () => Promise<T>): {
   refresh(): Promise<T>;
   join(): Promise<T>;
-  /** Resolves once the run in progress, if any, has ended either way. */
-  settled(): Promise<void>;
 } {
   let inFlight: Promise<T> | null = null;
   let followUp: Promise<T> | null = null;
@@ -569,9 +568,6 @@ export function withFollowUpRefresh<T>(run: () => Promise<T>): {
       return followUp;
     },
     join: () => inFlight ?? start(),
-    settled: async () => {
-      await Promise.allSettled([inFlight]);
-    },
   };
 }
 
@@ -588,11 +584,6 @@ export const fleetRefresh = fleetHealthRefresh;
 /** Re-probe the fleet, or share the refresh already running. */
 export function joinFleetRefresh(): Promise<FleetStatusResult> {
   return machineHealthRefreshes.join();
-}
-
-/** Waits out a running refresh, whose probes may predate what the caller wants observed. */
-export function fleetRefreshSettled(): Promise<void> {
-  return machineHealthRefreshes.settled();
 }
 
 async function runFleetHealthRefresh(): Promise<FleetStatusResult> {
@@ -626,7 +617,7 @@ async function runFleetHealthRefresh(): Promise<FleetStatusResult> {
     // Resolve runs inside the write chain, after the slow probes.
     buildFleetRefreshSnapshot(
       current?.slots ?? [],
-      results,
+      newestSlotChecks(results),
       listRuns({ active: true }).runs,
       checkedAt,
       unread,
@@ -1117,9 +1108,10 @@ export function checkMachineSlots(
   sshStatus: Map<string, HostCheck>,
 ): Promise<SlotCheckResult[]> {
   const agents = machineAgents(entries, sshStatus);
-  return mapWithConcurrency(entries, SLOT_CHECK_CONCURRENCY, (e) =>
-    checkSingleSlot(e.pool, e.slotIdx, sshStatus, agents),
-  );
+  return mapWithConcurrency(entries, SLOT_CHECK_CONCURRENCY, async (e) => {
+    const observedAt = Date.now();
+    return { ...(await checkSingleSlot(e.pool, e.slotIdx, sshStatus, agents)), observedAt };
+  });
 }
 
 // ─── Check a single slot ───
