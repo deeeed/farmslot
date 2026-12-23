@@ -1,0 +1,1 @@
+- List `fs.index` and `native.session.workspace.index` in the gateway API reference, in place of `git.files`.
