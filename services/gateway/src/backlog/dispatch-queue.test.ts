@@ -31,7 +31,6 @@ import {
   assertQueueClaimHeld,
   buildQueuePreviewParams,
   cancelGraphQueuedItem,
-  canDispatchQueuedItemToSlot,
   claimQueueItem,
   flushPendingBacklogRefusals,
   getPendingBacklogRefusals,
@@ -60,6 +59,7 @@ import {
   updateItem,
 } from './dispatch-queue.js';
 import { isPinnedPRExecution } from './pr-admission.js';
+import { canDispatchQueuedItemToSlot } from './queue-slot-hold.js';
 
 /** Slot-selection fixtures predate pressure admission: admit every machine so
  * the existing scoring/identity assertions stay deterministic. Pressure-hold

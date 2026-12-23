@@ -38,7 +38,14 @@ export function beginTerminalTeardown(slotId: string): void {
 export function endTerminalTeardown(slotId: string): void {
   const remaining = (teardownsBySlot.get(slotId) ?? 0) - 1;
   if (remaining > 0) teardownsBySlot.set(slotId, remaining);
-  else teardownsBySlot.delete(slotId);
+  else if (teardownsBySlot.delete(slotId)) for (const settled of settledListeners) settled();
+}
+
+const settledListeners = new Set<() => void>();
+
+/** Called each time a slot's last teardown ends: its final row write came earlier, under the hold. */
+export function onTerminalTeardownSettled(listener: () => void): void {
+  settledListeners.add(listener);
 }
 
 /** Whether a terminal teardown currently owns this slot's lifecycle. */

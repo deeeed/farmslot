@@ -88,6 +88,7 @@ import {
   reviewWorkspaceRetirementPending,
   useReviewWorkspaceStorage,
 } from '../review-workspaces/storage-use.js';
+import { onTerminalTeardownSettled } from '../run-engine/terminal-teardown-registry.js';
 import { assertReviewNativeRunnerHealthy } from '../runners/native/review-health.js';
 import { discardUndurableRun, getAllRuns, getRun, runRecordPath } from '../runs/store.js';
 import {
@@ -105,6 +106,7 @@ import {
   isNonRetryableEvalQueueError,
 } from './non-retryable-errors.js';
 import { isPinnedPRExecution, preparePRQueueAdmission } from './pr-admission.js';
+import { canDispatchQueuedItemToSlot, queueSlotScope, slotWaitReason } from './queue-slot-hold.js';
 import {
   admitQueueTransport,
   type QueueTransportOptions,
@@ -332,6 +334,7 @@ export function initDispatchQueue(
   _broadcast = broadcast;
   _createAndStartRun = createAndStartRun;
   if (restoreParkedRun) _restoreParkedRun = restoreParkedRun;
+  onTerminalTeardownSettled(dispatchAfterTeardown);
 }
 
 /** Override the deferred-restore executor (primarily for tests). */
@@ -1648,25 +1651,19 @@ export async function selectQueueDispatchSlot(
   // score a park-preserved slot the same way the interactive pickers do.
   const parkPreserved = parkPreservedSlotIds(getAllRuns());
   const capturePressure = deps.capturePressure ?? queuePressureCaptureImpl;
-  // No dispatchable slot at all (ready/held, allowlist-scoped): stay queued
-  // WITHOUT any pressure work. A tick over a fully busy fleet must stay
-  // free. Pinned items keep the resolver's explicit-slot handling.
-  const allow =
-    item.allowedSlots && item.allowedSlots.length > 0 ? new Set(item.allowedSlots) : null;
-  const eligibleSlots = slots.filter(
-    (slot) =>
-      slot.project === item.project &&
-      canDispatchQueuedItemToSlot(slot) &&
-      (!allow || allow.has(slot.slot)),
-  );
-  if (!item.slotId && eligibleSlots.length === 0) return null;
+  // No dispatchable slot at all: stay queued WITHOUT any pressure work. A tick over a fully
+  // busy fleet must stay free. Pinned items keep the resolver's explicit-slot handling.
+  const scope = queueSlotScope(item, slots);
+  if (!scope) return null;
+  item = scope.item;
   // One lightweight pressure capture per selection pass; queued automatic
   // dispatch must exclude pressure-rejected machines exactly like FIND_SLOT.
   const pressureDecisions = await capturePressure([
     ...new Set(
-      (item.slotId ? slots.filter((slot) => slot.project === item.project) : eligibleSlots).map(
-        (slot) => slot.machine,
-      ),
+      (item.slotId
+        ? slots.filter((slot) => slot.project === item.project)
+        : scope.eligibleSlots
+      ).map((slot) => slot.machine),
     ),
   ]);
   if (
@@ -1937,12 +1934,6 @@ async function selectQueuedReviewWorkspace(
   return false;
 }
 
-export function canDispatchQueuedItemToSlot(slot: SlotStatus): boolean {
-  // Ghost slots (absent from live pools) fail run creation with SLOT_NOT_FOUND.
-  if (slot.missingFromPool) return false;
-  return slot.agent !== 'working' && (slot.lifecycle === 'ready' || slot.lifecycle === 'held');
-}
-
 export async function tryDispatchNext(): Promise<void> {
   if (dispatchInFlight || isPackAutoUpdateMaintenanceActive()) return dispatchInFlight ?? undefined;
   dispatchInFlight = withoutCleanupSignal(() =>
@@ -1951,6 +1942,17 @@ export async function tryDispatchNext(): Promise<void> {
     }),
   );
   return dispatchInFlight;
+}
+
+/**
+ * The slot's last write woke the queue while its teardown still held it, so dispatch again now.
+ * A pass already running may have read the fleet before that write, so let it end first.
+ */
+function dispatchAfterTeardown(): void {
+  if (queue.length === 0) return;
+  Promise.allSettled([dispatchInFlight])
+    .then(tryDispatchNext)
+    .catch((err) => console.error('[dispatch-queue] dispatch after teardown failed:', err));
 }
 
 function liveQueuedItem(itemId: string): QueueRecord | null {
@@ -2277,12 +2279,10 @@ async function tryDispatchNextOnce(readDefault = reviewDefaultTransportReader())
     }
 
     if (!workspaceSelected && (!slot || !canDispatchQueuedItemToSlot(slot))) {
-      if (
-        item.prWork &&
-        item.waitingReason !== 'Waiting for an allowed slot and model to become available'
-      ) {
-        item.waitingReason = 'Waiting for an allowed slot and model to become available';
-        schedulePersist('pr-slot-wait');
+      const waitingReason = slotWaitReason(item, fleet.slots);
+      if (waitingReason && item.waitingReason !== waitingReason) {
+        item.waitingReason = waitingReason;
+        schedulePersist('slot-wait');
         broadcastQueue();
       }
       releaseQueueClaim(claim, { quiet: true });
