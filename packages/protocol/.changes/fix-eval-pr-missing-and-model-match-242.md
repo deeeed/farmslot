@@ -1,0 +1,1 @@
+- Stop reporting model drift when only one side names the provider, such as `localsparks/DeepSeek-V4.1-Flash-1214` against `DeepSeek-V4.1-Flash-1214-s1234`. Two different providers still count as drift.
