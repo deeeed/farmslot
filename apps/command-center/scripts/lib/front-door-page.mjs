@@ -18,6 +18,7 @@ export const FRONT_DOOR_STATE = `const deep=r=>{const a=r.activeElement;return a
     pill:text(id('fleet-pulse-pill')),fleet:id('fleet-popover')?text(id('fleet-popover')):'',nodes:ids('fleet-popover-node').length,
     lead:lead?.dataset.leadMode??'',leadText:text(lead),leadOpen:Boolean(id('lead-mode-popover')),
     copilot:Boolean(id('cc-copilot-overlay-drawer')),palette:Boolean(id('cc-command-palette')),
+    composer:id('native-message')?.value??null,
     shell:Boolean(id('quick-shell')),live:terminal?._attachPhase==='live',
     links:[...document.querySelectorAll('farm-app > nav > a[data-sidebar-group="primary"]')].map(a=>({route:a.dataset.sidebarSection,icon:Boolean(a.querySelector('svg'))})),
   };`;

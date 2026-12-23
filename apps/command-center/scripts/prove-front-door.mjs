@@ -7,7 +7,7 @@
 //      FARMSLOT_CDP_PORT=<port> node --import tsx apps/command-center/scripts/prove-front-door.mjs
 // WORKBENCH_PROOF_OUTPUT keeps screenshots and results.
 import assert from 'node:assert/strict';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 
 import { BLUR, closes } from './lib/close-key-stacks.mjs';
 import { FRONT_DOOR_STATE } from './lib/front-door-page.mjs';
@@ -297,11 +297,22 @@ async function proveShell(ctx) {
     names().filter((name) => !before.includes(name)),
     [session],
   );
+  await reach((s) => s.focus === 'terminal', 'and it has the keyboard');
   await page.evaluate('window.confirm=()=>true');
   await click("id('quick-shell-end')");
   await until(() => !names().includes(session), 'End shell ends it');
+
+  await visit(ctx, '#home');
+  await click("id('command-bar-input')");
+  await keys.press('Meta+Shift+t');
+  await reach((s) => s.shell && s.live && s.focus === 'terminal', 'a shell over Home', 60_000);
+  await click("id('quick-shell-close')");
+  await reach((s) => !s.shell && s.focus === 'command-bar-input', 'focus is back in the bar');
   log('quick shell');
 }
+
+/** How often a runner in this checkout, such as the Co-Pilot's, was given `text`. */
+const taken = (text) => readFileSync(at('checkout-chats', 'inputs'), 'utf8').split(text).length - 1;
 
 /** The Co-Pilot last: from here on a session runs. */
 async function proveWake(ctx) {
@@ -320,8 +331,27 @@ async function proveWake(ctx) {
     'the first message wakes it',
     90_000,
   );
+  await until(() => taken('What needs me today?') === 1, 'the runner has the message');
   await drive.shot('11-copilot-awake');
   await closes(ctx, 'Meta+w', 'the Co-Pilot drawer', (s) => !s.copilot && s.home);
+
+  // The next message goes past the composer: a draft kept there stays, and is not sent.
+  await visit(ctx, '#copilot');
+  await reach((s) => s.composer === '', 'its composer');
+  await drive.click("id('native-message')");
+  await page.session.call('Input.insertText', { text: 'An unsent draft' });
+  await reach((s) => s.composer === 'An unsent draft', 'a draft in the Co-Pilot composer');
+  await keys.press('Meta+k');
+  await reach((s) => s.focus === 'command-bar-input', 'the bar over the Co-Pilot');
+  await page.session.call('Input.insertText', { text: 'And after that?' });
+  await keys.press('Enter');
+  await reach((s) => !s.bar && s.composer === 'An unsent draft', 'sent, and the draft is kept');
+  await until(() => taken('And after that?'), 'the second message');
+  assert.deepEqual(
+    ['What needs me today?', 'And after that?', 'An unsent draft'].map(taken),
+    [1, 1, 0],
+    'each message once, the draft never',
+  );
   log('co-pilot');
 }
 

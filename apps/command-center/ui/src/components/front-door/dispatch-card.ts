@@ -1,19 +1,13 @@
 import { css, html, LitElement, nothing, unsafeCSS } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 
-import {
-  type ConfigProjectsResult,
-  Methods,
-  type RunCreateResult,
-  type SessionTransportSettings,
-} from '@farmslot/protocol';
+import { type ConfigProjectsResult, type SessionTransportSettings } from '@farmslot/protocol';
 import { ReviewDispatchViewModel } from '@farmslot/review-dispatch';
 
 import '../shared/review-dispatch-picker.js';
 import '../shared/sleek-select.js';
 
 import { gateway } from '../../gateway-client.js';
-import { getResourceWorkspaceKey } from '../../resource-cache.js';
 import { getState, projectsQuery, subscribe } from '../../state.js';
 import { colors, radii } from '../../styles/theme-tokens.js';
 import {
@@ -29,14 +23,13 @@ import type { SleekPickerOption } from '../shared/sleek-picker-model.js';
 import type { SleekSelectChangeDetail } from '../shared/sleek-select.js';
 
 import { type Lane, type LaneChoices, planLanes, type TicketRef } from './command-bar-model.js';
+import { currentBatch, dispatchLanes, hasRun, subscribeBatch } from './dispatch-batch.js';
 import { frontDoorStyles } from './front-door-styles.js';
 
-type Outcome = { run: string } | { error: string };
-
 const LIMIT_OPTIONS: SleekPickerOption[] = [
-  { value: 'parallel', label: 'One lane per ticket', subtitle: 'All at once, slots permitting' },
-  { value: 'two', label: 'Two lanes', subtitle: 'The rest wait for a slot' },
-  { value: 'sequential', label: 'One lane', subtitle: 'One ticket after another' },
+  { value: 'parallel', label: 'Any free slot', subtitle: 'One per ticket, as slots allow' },
+  { value: 'two', label: 'Two slots', subtitle: 'The rest wait for one of them' },
+  { value: 'sequential', label: 'One slot', subtitle: 'Tickets of a repo wait for each other' },
 ];
 const JIRA_FLOW_OPTIONS: SleekPickerOption[] = [
   { value: 'fix-bug', label: 'Fix bug' },
@@ -58,9 +51,7 @@ export class DispatchCard extends LitElement {
     jiraFlow: 'fix-bug',
     prFlow: 'review-pr',
   };
-  @state() private busy = false;
-  @state() private outcomes: ReadonlyMap<string, Outcome> = new Map();
-  private stopState?: () => void;
+  private stops: Array<() => void> = [];
   private readonly picker = new ReviewDispatchViewModel({ context: { allowedActions: ['chat'] } });
   private readonly projects = new ResourceQueryController<ConfigProjectsResult>(this);
   private readonly transport = new ResourceQueryController<SessionTransportSettings>(
@@ -131,20 +122,24 @@ export class DispatchCard extends LitElement {
     super.connectedCallback();
     this.projects.setQuery(projectsQuery);
     this.transport.setQuery(SESSION_TRANSPORT_QUERY);
-    this.stopState = subscribe(() => this.requestUpdate());
+    this.stops = [
+      subscribe(() => this.requestUpdate()),
+      subscribeBatch(() => this.requestUpdate()),
+    ];
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
-    this.stopState?.();
+    this.stops.forEach((stop) => stop());
   }
 
   /** Tickets that have not started yet. */
   private get waiting(): TicketRef[] {
-    return this.refs.filter((ref) => {
-      const outcome = this.outcomes.get(ref.id);
-      return !outcome || 'error' in outcome;
-    });
+    return this.refs.filter((ref) => !hasRun(ref.id));
+  }
+
+  private get busy(): boolean {
+    return currentBatch().busy;
   }
 
   private lanes(): Lane[] {
@@ -168,30 +163,9 @@ export class DispatchCard extends LitElement {
     return !this.busy && lanes.length > 0 && lanes.every((lane) => lane.params);
   }
 
-  /** Starts the lanes in order. A refused one keeps its place and says why. */
   async dispatch(): Promise<void> {
     if (!this.ready) return;
-    const lanes = this.lanes();
-    const workspace = getResourceWorkspaceKey();
-    const transport = effectiveSessionTransport(this.transport.state.data);
-    this.busy = true;
-    for (const { ref, params } of lanes) {
-      if (!params || workspace !== getResourceWorkspaceKey()) break;
-      let outcome: Outcome;
-      try {
-        const { run } = await gateway.request<RunCreateResult>(
-          transport === 'native' ? Methods.RUN_CREATE_NATIVE : Methods.RUN_CREATE,
-          { ...params, transport },
-          { timeout: null },
-        );
-        outcome = { run: run.id };
-      } catch (error) {
-        outcome = { error: error instanceof Error ? error.message : String(error) };
-      }
-      this.outcomes = new Map([...this.outcomes, [ref.id, outcome]]);
-    }
-    this.busy = false;
-    if (!this.waiting.length) this.dispatchEvent(new CustomEvent('dispatched'));
+    await dispatchLanes(this.lanes(), effectiveSessionTransport(this.transport.state.data));
   }
 
   private choose(change: Partial<LaneChoices>): void {
@@ -231,6 +205,10 @@ export class DispatchCard extends LitElement {
       option.value ? option : { ...option, label: 'From each ticket' },
     );
     const has = (kind: TicketRef['kind']) => this.refs.some((ref) => ref.kind === kind);
+    // A review reads a checkout of its own, so no slot limit holds it back.
+    const slotted = this.refs.filter(
+      (ref) => ref.kind === 'jira' || choices.prFlow === 'pr-complete',
+    );
     return html`<div class="fields">
         ${this.renderSelect('Repo', choices.project, projects, (project) =>
           this.choose({ project }),
@@ -251,8 +229,8 @@ export class DispatchCard extends LitElement {
               this.choose({ prFlow: value === 'pr-complete' ? 'pr-complete' : 'review-pr' }),
             )
           : nothing}
-        ${this.refs.length > 1
-          ? this.renderSelect('Slots', choices.limit, LIMIT_OPTIONS, (value) =>
+        ${slotted.length > 1
+          ? this.renderSelect('Slots per repo', choices.limit, LIMIT_OPTIONS, (value) =>
               this.choose({
                 limit: value === 'two' ? 'two' : value === 'sequential' ? 'sequential' : 'parallel',
               }),
@@ -269,9 +247,7 @@ export class DispatchCard extends LitElement {
   }
 
   private renderTicket(ref: TicketRef, lane: Lane | undefined) {
-    const outcome = this.outcomes.get(ref.id);
-    const started = outcome && 'run' in outcome ? outcome.run : undefined;
-    const failed = outcome && 'error' in outcome ? outcome.error : undefined;
+    const { run: started, error: failed } = currentBatch().outcomes.get(ref.id) ?? {};
     return html`<li data-testid="dispatch-ticket" data-ticket=${ref.id}>
       <strong>${ref.id}</strong>
       <span class="grow muted">${lane?.project ?? ''}</span>

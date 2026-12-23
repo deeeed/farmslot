@@ -18,7 +18,7 @@ import '../shared/review-dispatch-picker.js';
 import '../shared/sleek-select.js';
 
 import { gateway } from '../../gateway-client.js';
-import { getResourceNativeOwnerId } from '../../resource-cache.js';
+import { getResourceNativeOwnerId, getResourceWorkspaceKey } from '../../resource-cache.js';
 import { getState } from '../../state.js';
 import { readLaunchMemory, rememberLaunch } from '../../utils/launch-memory.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
@@ -27,12 +27,20 @@ import { buildFolderSessionCreateParams } from '../shared/unified-session-launch
 
 import { frontDoorStyles } from './front-door-styles.js';
 import { sendToChat } from './lead-delivery.js';
+import { requireSameFarm, sameFarm } from './same-farm.js';
+
+const FOLDER_GONE = 'The folder you chose is not available now. Choose another.';
 
 export interface NewChatStarted {
   session: NativeSessionInfo;
   /** Why the opening message did not arrive, when the chat itself started. */
   unsent?: string;
 }
+
+/** A chat that started without its opening message. The same words sent again go to it. */
+let halfStarted:
+  | { farm: string; folder: string; text: string; session: NativeSessionInfo }
+  | undefined;
 
 /** Where and with which model a new chat starts; the Command Bar holds its opening message. */
 @customElement('new-chat-launcher')
@@ -77,10 +85,14 @@ export class NewChatLauncher extends LitElement {
   private get folder(): NativeLaunchChoice | undefined {
     const { folders } = this;
     const recent = readLaunchMemory().recentFolders;
+    // A chosen folder that went away is asked for again, never swapped for another node's.
+    if (this.chosen) return folders.find((choice) => choice.key === this.chosen);
     return (
-      folders.find((choice) => choice.key === this.chosen) ??
-      recent.flatMap((entry) => folders.filter((choice) => choice.cwd === entry.path))[0] ??
-      folders[0]
+      recent.flatMap((entry) =>
+        folders.filter(
+          (choice) => choice.cwd === entry.path && choice.executionNodeId === entry.nodeId,
+        ),
+      )[0] ?? folders[0]
     );
   }
 
@@ -90,7 +102,35 @@ export class NewChatLauncher extends LitElement {
 
   async start(text: string): Promise<NewChatStarted> {
     const { folder } = this;
-    if (!folder) throw new Error('No node can start a chat now. Check Fleet Health.');
+    if (!folder)
+      throw new Error(
+        this.chosen ? FOLDER_GONE : 'No node can start a chat now. Check Fleet Health.',
+      );
+    const farm = getResourceWorkspaceKey() ?? '';
+    const session = await this.create(farm, folder, text);
+    halfStarted = { farm, folder: folder.key, text, session };
+    try {
+      await sendToChat({ sessionId: session.id, executionNodeId: session.executionNodeId }, text);
+    } catch (error) {
+      // The chat runs. The caller keeps the text and says what happened to it.
+      return { session, unsent: error instanceof Error ? error.message : String(error) };
+    }
+    halfStarted = undefined;
+    return { session };
+  }
+
+  private async create(
+    farm: string,
+    folder: NativeLaunchChoice,
+    text: string,
+  ): Promise<NativeSessionInfo> {
+    if (
+      halfStarted?.farm === farm &&
+      halfStarted.folder === folder.key &&
+      halfStarted.text === text
+    )
+      return halfStarted.session;
+    const current = sameFarm();
     const { runner, model, effort } = this.picker.toSelection();
     const { session } = await gateway.request<{ session: NativeSessionInfo }>(
       Methods.NATIVE_SESSION_CREATE,
@@ -104,20 +144,15 @@ export class NewChatLauncher extends LitElement {
       }),
       { timeout: null },
     );
+    requireSameFarm(current);
     void rememberLaunch(folder.executionNodeId, folder.cwd);
-    try {
-      await sendToChat({ sessionId: session.id, executionNodeId: session.executionNodeId }, text);
-      return { session };
-    } catch (error) {
-      // The chat runs. The caller keeps the text and says it was not sent.
-      return { session, unsent: error instanceof Error ? error.message : String(error) };
-    }
+    return session;
   }
 
   override render() {
     const { folder, folders } = this;
     const { error, status } = this.catalog.state;
-    if (!folder)
+    if (!folders.length)
       return html`<p class=${error ? 'error' : 'muted'}>
         ${error?.message ??
         (status === 'loading'
@@ -139,12 +174,13 @@ export class NewChatLauncher extends LitElement {
             label: choice.label,
             subtitle: `${choice.executionNodeId} · ${choice.cwd}`,
           }))}
-          .value=${folder.key}
+          .value=${folder?.key ?? ''}
           ?disabled=${this.disabled}
           @sleek-select-change=${(event: CustomEvent<SleekSelectChangeDetail>) => {
             this.chosen = event.detail.value;
           }}
         ></sleek-select>
+        ${folder ? nothing : html`<p class="error" role="alert">${FOLDER_GONE}</p>`}
       </div>
       <review-dispatch-picker
         .viewModel=${this.picker}
@@ -152,9 +188,7 @@ export class NewChatLauncher extends LitElement {
         ?disabled=${this.disabled}
         compact
       ></review-dispatch-picker>
-      ${folders.length
-        ? html`<a href="#sessions?view=new&transport=native">More options</a>`
-        : nothing}`;
+      <a href="#sessions?view=new&transport=native">More options</a>`;
   }
 }
 

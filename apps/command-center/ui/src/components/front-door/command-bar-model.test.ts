@@ -5,6 +5,7 @@ import {
   commandIntent,
   type LaneChoices,
   laneSlots,
+  ownedJiraKeys,
   parseTicketRefs,
   planLanes,
   projectForRef,
@@ -47,6 +48,8 @@ test('tickets are read from keys, Jira links and pull request URLs, once each an
     ids('https://acme.atlassian.net/browse/CONF-12?x=1 https://github.com/acme/site/pull/7/files'),
     ['CONF-12', 'acme/site#7'],
   );
+  assert.deepEqual(ids('https://www.github.com/acme/site/pull/7'), ['acme/site#7']);
+  assert.deepEqual(ids('https://acme.atlassian.net/browse/TEAM-7'), ['TEAM-7']);
   // Version names, branches and single digits are words.
   assert.deepEqual(ids('GPT-5 fix/CONF-2274-title conf-2274 X-12'), []);
 });
@@ -60,6 +63,13 @@ test('only a bare list of tickets turns the bar into the dispatch card', () => {
   assert.deepEqual(commandIntent('/idea'), { kind: 'idea', text: '' });
   assert.equal(kind('/ideas are cheap'), 'chat');
   assert.deepEqual(commandIntent('> alpha'), { kind: 'shell', node: 'alpha' });
+});
+
+test('a key with one digit is a ticket when a project here owns it', () => {
+  const owned = ownedJiraKeys(PROJECTS);
+  assert.equal(commandIntent('CONF-7 WPN-12', owned).kind, 'dispatch');
+  assert.equal(commandIntent('GPT-5', owned).kind, 'chat');
+  assert.equal(commandIntent('CONF-7').kind, 'chat', 'before the projects are known');
 });
 
 test('removing a ticket leaves a list that still reads as tickets', () => {

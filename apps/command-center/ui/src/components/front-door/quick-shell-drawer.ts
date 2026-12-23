@@ -16,6 +16,7 @@ import { gateway } from '../../gateway-client.js';
 import { getResourceWorkspaceKey } from '../../resource-cache.js';
 import { getState } from '../../state.js';
 import { colors, radii } from '../../styles/theme-tokens.js';
+import { deepActiveElement } from '../../utils/keyboard-focus.js';
 import { resolveLocalGatewayMachine } from '../../utils/local-gateway-machine.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 import type { SleekSelectChangeDetail } from '../shared/sleek-select.js';
@@ -107,14 +108,14 @@ export class QuickShellDrawer extends LitElement {
       this.close();
       return;
     }
-    if (!this.open && document.activeElement instanceof HTMLElement)
-      this.returnFocus = document.activeElement;
+    if (!this.open) this.returnFocus = deepActiveElement() ?? undefined;
     this.open = true;
     this.error = '';
     this.wanted = node;
     if (node) this.nodeId = '';
     this.nodes.setQuery(resourceQuery(Methods.NODES_LIST, {}));
     this.choose();
+    if (this.shown) this.focusTerminal();
   }
 
   private close(): void {

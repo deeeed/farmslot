@@ -61,32 +61,6 @@ export const commandBarStyles = [
       padding-top: 8px;
       border-top: 1px solid ${unsafeCSS(colors.bgCardHover)};
     }
-    .jumps {
-      display: grid;
-      gap: 2px;
-      margin: 0;
-      padding: 0;
-      list-style: none;
-    }
-    .jump {
-      display: flex;
-      gap: 10px;
-      width: 100%;
-      padding: 5px 8px;
-      border: 0;
-      border-radius: ${unsafeCSS(radii.sm)};
-      background: transparent;
-      text-align: left;
-    }
-    .jump:hover,
-    .jump:focus-visible {
-      background: ${unsafeCSS(colors.bgCardHover)};
-    }
-    .jump span {
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
     p {
       margin: 0;
     }

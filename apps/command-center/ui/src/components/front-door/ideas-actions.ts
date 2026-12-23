@@ -12,20 +12,13 @@ import {
 } from '@farmslot/protocol';
 
 import { gateway } from '../../gateway-client.js';
-import { getResourceWorkspaceKey } from '../../resource-cache.js';
 import { getState } from '../../state.js';
 import { buildHash, navigateHash } from '../../utils/url-state.js';
 import { openRefinementSession } from '../shared/refinement-session.js';
 import { encodeWorkerRouteParam } from '../terminal/split-view-model.js';
 
 import { ideaDraft, promotionSpecs } from './ideas-model.js';
-
-/** True while this page still shows the farm an answer belongs to. */
-function sameFarm(): () => boolean {
-  const workspace = getResourceWorkspaceKey();
-  const epoch = gateway.connectionEpoch;
-  return () => workspace === getResourceWorkspaceKey() && epoch === gateway.connectionEpoch;
-}
+import { requireSameFarm, sameFarm } from './same-farm.js';
 
 /** Saves an Idea as Captured. No session starts. */
 export async function captureIdea(text: string): Promise<RoadmapItem> {
@@ -83,7 +76,9 @@ async function savedDrafts(item: RoadmapItem) {
 
 /** Puts the idea's specs on the dispatch backlog, ready to run. */
 export async function promoteIdea(item: RoadmapItem): Promise<RoadmapPromoteResult> {
+  const current = sameFarm();
   const { specs, problem } = promotionSpecs(item, await savedDrafts(item));
+  requireSameFarm(current);
   if (problem !== undefined) throw new Error(problem);
   return gateway.request<RoadmapPromoteResult>(Methods.ROADMAP_PROMOTE, {
     itemId: item.id,

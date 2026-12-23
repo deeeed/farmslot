@@ -5,6 +5,8 @@ import { resourceQuery } from '@farmslot/protocol/client-cache';
 
 import { getFeatureFlags } from '../../utils/feature-flags.js';
 import {
+  operatorPrefs,
+  operatorPrefsSyncError,
   readOperatorPrefs,
   saveOperatorPrefs,
   subscribeOperatorPrefs,
@@ -28,6 +30,20 @@ export class LeadModeController implements ReactiveController {
 
   get lead(): LeadMode {
     return readOperatorPrefs()['lead.mode'];
+  }
+
+  /**
+   * The saved Lead Mode, for a message about to go there. A new browser shows the default until the
+   * gateway's answer arrives, and nothing may be sent, or woken, on that guess.
+   */
+  async confirmed(): Promise<LeadMode> {
+    const shown = JSON.stringify(this.lead);
+    await operatorPrefs.sync();
+    if (operatorPrefsSyncError()) await operatorPrefs.hydrate();
+    const { lead } = this;
+    if (JSON.stringify(lead) !== shown)
+      throw new Error('Lead Mode was still loading. Check who gets the message, then send it.');
+    return lead;
   }
 
   /** The Co-Pilot is running, so a message wakes nothing. */

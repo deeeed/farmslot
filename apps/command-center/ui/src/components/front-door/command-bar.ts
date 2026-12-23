@@ -1,9 +1,8 @@
-import { html, LitElement, nothing, type PropertyValues } from 'lit';
+import { html, LitElement, nothing } from 'lit';
 import { customElement, property, query, state } from 'lit/decorators.js';
 
 import type { ConfigProjectsResult } from '@farmslot/protocol';
 
-import { getResourceWorkspaceKey } from '../../resource-cache.js';
 import { projectsQuery } from '../../state.js';
 import { shortcutHint, subscribeShortcutBindings } from '../../utils/keyboard-shortcuts-live.js';
 import { navigateHash } from '../../utils/url-state.js';
@@ -12,24 +11,23 @@ import type { AppShellHost } from '../app-shell/types.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 import { nativeSessionHref } from '../terminal/split-view-model.js';
 
+import { type BarDraft, currentDraft, subscribeDraft, updateDraft } from './bar-draft.js';
 import {
   type CommandIntent,
   commandIntent,
+  ownedJiraKeys,
   projectForRef,
   type TicketRef,
   withoutTicket,
 } from './command-bar-model.js';
 import { commandBarStyles } from './command-bar-styles.js';
-import { CommandJumps } from './command-jumps.js';
+import { currentBatch, hasRun, keepOutcomes, subscribeBatch } from './dispatch-batch.js';
 import { captureIdea } from './ideas-actions.js';
 import { sendToLead } from './lead-delivery.js';
 import { LeadModeController } from './lead-mode-controller.js';
 import { findLead, type LeadSessions } from './lead-mode-model.js';
 
 export type CommandBarMode = 'chat' | 'idea';
-
-/** Text not sent yet, shared by Home's bar and the one over other pages. Never for another farm. */
-let draft = { farm: '', text: '' };
 
 /**
  * The Command Bar. Plain words go to the lead, tickets become a dispatch card, `/idea` saves an
@@ -39,34 +37,39 @@ let draft = { farm: '', text: '' };
 export class CommandBar extends LitElement {
   @property({ attribute: false }) shell?: AppShellHost;
   @property({ attribute: false }) sessions: LeadSessions = new Map();
-  @state() private text = '';
   @state() private mode: CommandBarMode = 'chat';
-  @state() private busy = false;
-  @state() private error = '';
-  @state() private notice?: { text: string; href: string; link: string };
-  /** Tickets picked out of a message, or a pasted list the operator chose to send as words. */
-  @state() private picked?: readonly TicketRef[];
-  @state() private asMessage = false;
-  @state() private allDispatched = false;
+  @state() private loadError = '';
   @state() private cardReady = false;
   private intent: CommandIntent = { kind: 'empty' };
-  private stopHints?: () => void;
+  /** The text the field's height was last set for. */
+  private sized = '';
+  private stops: Array<() => void> = [];
   private readonly lead = new LeadModeController(this);
   private readonly projects = new ResourceQueryController<ConfigProjectsResult>(this);
-  private readonly jumps = new CommandJumps(this);
   @query('textarea') private field!: HTMLTextAreaElement;
 
   static styles = commandBarStyles;
 
   override connectedCallback(): void {
     super.connectedCallback();
-    if (draft.farm === getResourceWorkspaceKey()) this.text = draft.text;
-    this.stopHints = subscribeShortcutBindings(() => this.requestUpdate());
+    this.projects.setQuery(projectsQuery);
+    this.stops = [
+      subscribeShortcutBindings(() => this.requestUpdate()),
+      subscribeBatch(() => this.requestUpdate()),
+      subscribeDraft(() => this.requestUpdate()),
+    ];
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
-    this.stopHints?.();
+    this.stops.forEach((stop) => stop());
+    // A finished card is done with once it is closed; one still starting is shown again.
+    if (this.allDispatched) this.type('');
+    updateDraft(currentDraft(), { notice: undefined });
+  }
+
+  private get text(): string {
+    return currentDraft().text;
   }
 
   get currentMode(): CommandBarMode {
@@ -81,22 +84,30 @@ export class CommandBar extends LitElement {
 
   private get cardRefs(): readonly TicketRef[] | undefined {
     if (this.mode === 'idea') return undefined;
-    if (this.picked) return this.picked;
-    return this.intent.kind === 'dispatch' && !this.asMessage ? this.intent.refs : undefined;
+    const { picked, asMessage } = currentDraft();
+    if (picked) return picked;
+    return this.intent.kind === 'dispatch' && !asMessage ? this.intent.refs : undefined;
   }
 
-  protected override willUpdate(changed: PropertyValues): void {
-    if (changed.has('text')) {
-      this.intent = commandIntent(this.text);
-      draft = { farm: getResourceWorkspaceKey() ?? '', text: this.text };
-      if (this.intent.kind !== 'empty') this.projects.setQuery(projectsQuery);
-    }
+  /** Every ticket on the card has its run. */
+  private get allDispatched(): boolean {
+    return Boolean(this.cardRefs?.every((ref) => hasRun(ref.id))) && !currentBatch().busy;
+  }
+
+  /** A message on its way, or tickets being started. The text stays as it is until then. */
+  private get working(): boolean {
+    return currentDraft().busy || currentBatch().busy;
+  }
+
+  protected override willUpdate(): void {
+    this.intent = this.read(this.text);
     if (!this.cardReady && this.cardRefs) void this.load('card');
     if (this.lead.lead.mode === 'off') void this.load('launcher');
   }
 
-  protected override updated(changed: PropertyValues): void {
-    if (!changed.has('text')) return;
+  protected override updated(): void {
+    if (this.sized === this.text) return;
+    this.sized = this.text;
     this.field.style.height = 'auto';
     this.field.style.height = `${this.field.scrollHeight}px`;
   }
@@ -109,17 +120,32 @@ export class CommandBar extends LitElement {
         this.cardReady = true;
       }
     } catch (error) {
-      this.error = `This part did not load: ${error instanceof Error ? error.message : String(error)}`;
+      this.loadError = `This part did not load: ${error instanceof Error ? error.message : String(error)}`;
     }
   }
 
+  private read(text: string): CommandIntent {
+    return commandIntent(text, ownedJiraKeys(this.projects.state.data?.projects ?? []));
+  }
+
   private type(text: string): void {
-    this.text = text;
-    this.error = '';
-    this.notice = undefined;
-    this.picked = undefined;
-    this.allDispatched = false;
-    if (!text.trim()) this.asMessage = false;
+    const draft = currentDraft();
+    const intent = this.read(text);
+    keepOutcomes('refs' in intent ? intent.refs.map((ref) => ref.id) : []);
+    updateDraft(draft, {
+      text,
+      error: '',
+      notice: undefined,
+      picked: undefined,
+      asMessage: draft.asMessage && text.trim() !== '',
+    });
+  }
+
+  /** Opens the new chat, unless the operator closed the bar and went on with something else. */
+  private leaveFor(href: string): void {
+    if (!this.isConnected) return;
+    this.done();
+    navigateHash(href);
   }
 
   private done(): void {
@@ -127,7 +153,7 @@ export class CommandBar extends LitElement {
   }
 
   private async submit(): Promise<void> {
-    if (this.busy) return;
+    if (this.working) return;
     const text = this.text.trim();
     if (this.allDispatched) {
       this.type('');
@@ -149,57 +175,54 @@ export class CommandBar extends LitElement {
       this.mode = 'idea';
       return;
     }
-    this.busy = true;
-    this.error = '';
-    this.notice = undefined;
+    const draft = currentDraft();
+    updateDraft(draft, { busy: true, error: '', notice: undefined });
     try {
-      if (intent.kind === 'idea') await this.capture(intent.text);
-      else await this.send(text);
+      const notice =
+        intent.kind === 'idea' ? await this.capture(intent.text) : await this.send(text, draft);
+      updateDraft(draft, { text: '', notice, picked: undefined, asMessage: false });
     } catch (error) {
       // The words stay in the bar for another try.
-      this.error = error instanceof Error ? error.message : String(error);
+      updateDraft(draft, { error: error instanceof Error ? error.message : String(error) });
     } finally {
-      this.busy = false;
+      updateDraft(draft, { busy: false });
     }
   }
 
-  private async capture(text: string): Promise<void> {
+  private async capture(text: string): Promise<BarDraft['notice']> {
     const item = await captureIdea(text);
-    this.type('');
     this.mode = 'chat';
-    this.notice = {
+    return {
       text: `Captured “${item.title}”.`,
       href: `#plan?tab=ideas&item=${encodeURIComponent(item.id)}`,
       link: 'Open idea',
     };
   }
 
-  private async send(text: string): Promise<void> {
+  /** Sends the text to the lead, and says where it went when this page stays in front. */
+  private async send(text: string, draft: Readonly<BarDraft>): Promise<BarDraft['notice']> {
     const { shell } = this;
-    const { lead } = this.lead;
-    if (!shell) return;
+    if (!shell) throw new Error('Command Center is still loading. Try again.');
+    const lead = await this.lead.confirmed();
     if (lead.mode === 'off') {
       const launcher = this.renderRoot.querySelector('new-chat-launcher');
       if (!launcher) throw new Error('New Chat is still loading. Try again.');
       const { session, unsent } = await launcher.start(text);
       const href = nativeSessionHref(session);
       if (unsent !== undefined) {
-        this.notice = { text: 'The chat started.', href, link: 'Open chat' };
-        throw new Error(`Your message was not sent: ${unsent}`);
+        updateDraft(draft, { notice: { text: 'The chat started.', href, link: 'Open chat' } });
+        throw new Error(unsent);
       }
-      this.type('');
-      this.done();
-      navigateHash(href);
-      return;
+      this.leaveFor(href);
+      return undefined;
     }
     await sendToLead(shell, lead, this.sessions, text);
-    this.type('');
     if (lead.mode === 'copilot') {
       this.done();
-      return;
+      return undefined;
     }
     const session = findLead(lead, this.sessions);
-    this.notice = {
+    return {
       text: `Sent to ${this.lead.view(this.sessions).tag}.`,
       href: nativeSessionHref(session ?? { ...lead, id: lead.sessionId }),
       link: 'Open chat',
@@ -213,11 +236,6 @@ export class CommandBar extends LitElement {
       void this.submit();
     } else if (event.key === 'Backspace' && this.mode === 'idea' && !this.text) {
       this.mode = 'chat';
-    } else if (event.key === 'ArrowDown' && this.field.selectionStart === this.text.length) {
-      const first = this.renderRoot.querySelector<HTMLElement>('.jump');
-      if (!first) return;
-      event.preventDefault();
-      first.focus();
     }
   }
 
@@ -249,21 +267,15 @@ export class CommandBar extends LitElement {
       class="panel"
       data-testid="dispatch-card"
       .refs=${refs}
-      @dispatched=${() => {
-        this.allDispatched = true;
-        draft = { farm: '', text: '' };
-      }}
       @remove-ref=${({ detail }: CustomEvent<string>) => {
         const left = refs.filter((ref) => ref.id !== detail);
-        if (this.picked) this.picked = left.length ? left : undefined;
+        const draft = currentDraft();
+        if (draft.picked) updateDraft(draft, { picked: left.length ? left : undefined });
         else this.type(withoutTicket(this.intent, detail));
       }}
       @as-message=${() => {
         if (this.allDispatched) this.type('');
-        else {
-          this.picked = undefined;
-          this.asMessage = true;
-        }
+        else updateDraft(currentDraft(), { picked: undefined, asMessage: true });
         this.field.focus();
       }}
     ></dispatch-card>`;
@@ -283,23 +295,11 @@ export class CommandBar extends LitElement {
       class="btn"
       data-testid="command-bar-offer-dispatch"
       @click=${() => {
-        this.picked = refs;
+        updateDraft(currentDraft(), { picked: refs });
       }}
     >
       Dispatch ${refs.length === 1 ? refs[0]?.id : `${refs.length} tickets`}
     </button>`;
-  }
-
-  private renderJumps() {
-    const { shell } = this;
-    if (!shell || this.mode === 'idea' || this.intent.kind !== 'chat') return nothing;
-    return this.jumps.render(shell, this.text, {
-      picked: () => {
-        this.type('');
-        this.done();
-      },
-      left: () => this.field.focus(),
-    });
   }
 
   private hint(): string {
@@ -311,13 +311,15 @@ export class CommandBar extends LitElement {
   }
 
   private submitLabel(): string {
-    if (this.busy) return 'Working…';
+    if (currentDraft().busy) return 'Working…';
     if (this.mode === 'idea' || this.intent.kind === 'idea') return 'Capture';
     return this.intent.kind === 'shell' ? 'Open shell' : this.lead.view(this.sessions).submit;
   }
 
   override render() {
-    const { mode, cardRefs, notice } = this;
+    const { mode, cardRefs } = this;
+    const { busy, notice } = currentDraft();
+    const error = currentDraft().error || this.loadError;
     const { tag, placeholder } = this.lead.view(this.sessions);
     const idea = mode === 'idea';
     return html`<div class="bar" data-testid="command-bar" data-mode=${mode}>
@@ -330,8 +332,7 @@ export class CommandBar extends LitElement {
           aria-label=${idea ? 'Idea' : 'Command Bar'}
           placeholder=${idea ? 'Describe the idea. The first line is its title.' : placeholder}
           .value=${this.text}
-          ?readonly=${this.busy}
-          @focus=${() => this.jumps.load()}
+          ?readonly=${this.working}
           @input=${() => this.type(this.field.value)}
           @keydown=${(event: KeyboardEvent) => this.onKeyDown(event)}
         ></textarea>
@@ -341,21 +342,21 @@ export class CommandBar extends LitElement {
               type="button"
               class="btn primary"
               data-testid="command-bar-submit"
-              ?disabled=${this.busy || !this.text.trim()}
+              ?disabled=${busy || !this.text.trim()}
               @click=${() => void this.submit()}
             >
               ${this.submitLabel()}
             </button>`}
       </div>
-      ${this.error ? html`<p class="error" role="alert">${this.error}</p>` : nothing}
+      ${error ? html`<p class="error" role="alert">${error}</p>` : nothing}
       ${notice
         ? html`<p class="notice" role="status" data-testid="command-bar-notice">
             ${notice.text} <a href=${notice.href} @click=${() => this.done()}>${notice.link}</a>
           </p>`
         : nothing}
-      ${cardRefs ? this.renderCard(cardRefs) : this.renderJumps()}
+      ${cardRefs ? this.renderCard(cardRefs) : nothing}
       ${!cardRefs && !idea && this.lead.lead.mode === 'off'
-        ? html`<new-chat-launcher class="panel" ?disabled=${this.busy}></new-chat-launcher>`
+        ? html`<new-chat-launcher class="panel" ?disabled=${busy}></new-chat-launcher>`
         : nothing}
       <div class="row">
         ${this.renderChips()} ${cardRefs || idea ? nothing : this.renderOffer()}

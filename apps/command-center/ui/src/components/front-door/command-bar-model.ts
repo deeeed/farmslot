@@ -1,6 +1,7 @@
 // What the text in the Command Bar means. Pure, so the bar and its dispatch card cannot disagree.
 import {
   type FlowType,
+  parseGitHubPullUrl,
   type ProjectConfig,
   type RunCreateParams,
   SLOT_LIFECYCLE,
@@ -16,29 +17,40 @@ export interface TicketRef {
   ticketOrPr: string;
 }
 
-const PR_URL = /https?:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)(?:[/?#][^\s,;)]*)?/gi;
-const JIRA_URL = /https?:\/\/[^\s/]+\/browse\/([A-Z][A-Z0-9]{1,9}-\d{2,6})(?:[/?#][^\s,;)]*)?/g;
-const JIRA_KEY = /(?<![\w/-])([A-Z][A-Z0-9]{1,9}-\d{2,6})(?![\w-])/g;
+const PR_URL = /https?:\/\/(?:www\.)?github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+(?:[/?#][^\s,;)]*)?/g;
+const JIRA_URL = /https?:\/\/[^\s/]+\/browse\/([A-Z][A-Z0-9]{1,9}-\d+)(?:[/?#][^\s,;)]*)?/g;
+const JIRA_KEY = /(?<![\w/-])([A-Z][A-Z0-9]{1,9})-(\d+)(?![\w-])/g;
 
-/** Tickets and pull requests named in `text`, each once, and the words around them. */
-export function parseTicketRefs(text: string): { refs: TicketRef[]; rest: string } {
-  const found: Array<TicketRef & { at: number }> = [];
-  const take =
-    (kind: TicketRef['kind']) =>
-    (match: string, ...groups: unknown[]) => {
-      const [first, second] = groups;
-      const at = groups.find((group) => typeof group === 'number') ?? 0;
-      const id = kind === 'pr' ? `${String(first)}#${String(second)}` : String(first);
-      found.push({ kind, id, ticketOrPr: id, at: Number(at) });
-      // Keeps every later match at its place in the text.
-      return ' '.repeat(match.length);
-    };
+/** The Jira project keys this farm's projects own. */
+export function ownedJiraKeys(projects: readonly ProjectRefs[]): ReadonlySet<string> {
+  return new Set(projects.flatMap(({ jira }) => jira?.project?.toUpperCase() ?? []));
+}
+
+const NO_KEYS: ReadonlySet<string> = new Set();
+
+/**
+ * Tickets and pull requests named in `text`, each once, and the words around them. `GPT-5` and
+ * `TEAM-7` look the same, so a bare key with one digit is a ticket only when `owned` has its project.
+ */
+export function parseTicketRefs(
+  text: string,
+  owned: ReadonlySet<string> = NO_KEYS,
+): { refs: TicketRef[]; rest: string } {
+  const found: Array<{ ref: TicketRef; at: number }> = [];
+  const take = (kind: TicketRef['kind'], id: string | undefined, match: string, at: number) => {
+    if (!id) return match;
+    found.push({ ref: { kind, id, ticketOrPr: id }, at });
+    // Keeps every later match at its place in the text.
+    return ' '.repeat(match.length);
+  };
   const rest = text
-    .replace(PR_URL, take('pr'))
-    .replace(JIRA_URL, take('jira'))
-    .replace(JIRA_KEY, take('jira'));
+    .replace(PR_URL, (match, at: number) => take('pr', parseGitHubPullUrl(match)?.ref, match, at))
+    .replace(JIRA_URL, (match, key: string, at: number) => take('jira', key, match, at))
+    .replace(JIRA_KEY, (match, project: string, number: string, at: number) =>
+      take('jira', number.length > 1 || owned.has(project) ? match : undefined, match, at),
+    );
   const refs = new Map<string, TicketRef>();
-  for (const { at: _at, ...ref } of found.sort((a, b) => a.at - b.at))
+  for (const { ref } of found.sort((a, b) => a.at - b.at))
     if (!refs.has(ref.id)) refs.set(ref.id, ref);
   return { refs: [...refs.values()], rest };
 }
@@ -54,13 +66,13 @@ export type CommandIntent =
 
 const SEPARATORS = /[\s,;|•*()[\]-]|\band\b/gi;
 
-export function commandIntent(raw: string): CommandIntent {
+export function commandIntent(raw: string, owned?: ReadonlySet<string>): CommandIntent {
   const text = raw.trim();
   if (!text) return { kind: 'empty' };
   const idea = /^\/idea(?:\s+([\s\S]*))?$/i.exec(text);
   if (idea) return { kind: 'idea', text: idea[1]?.trim() ?? '' };
   if (text.startsWith('>')) return { kind: 'shell', node: text.slice(1).trim() };
-  const { refs, rest } = parseTicketRefs(text);
+  const { refs, rest } = parseTicketRefs(text, owned);
   if (refs.length && !rest.replace(SEPARATORS, '')) return { kind: 'dispatch', refs };
   return { kind: 'chat', text, refs };
 }
@@ -101,6 +113,7 @@ export function projectForRef(
   return matches.length === 1 ? matches[0]?.name : undefined;
 }
 
+/** How many slots of each repo the tickets may use. Tickets past them wait for one. */
 export type LaneLimit = 'parallel' | 'two' | 'sequential';
 
 export const LANE_LIMIT_COUNTS: Readonly<Record<LaneLimit, number>> = {
