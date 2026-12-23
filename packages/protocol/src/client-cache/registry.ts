@@ -929,7 +929,6 @@ export const RESOURCE_QUERY_DEFINITIONS = {
     maxBytes: 20 * mb,
     retention: { maxEntries: 10, maxBytes: 20 * mb },
     live: true,
-    requiresObservedRead: true,
     ...nativeHistoryReadPolicy,
     dependencies: (params: unknown, nativeReaderId?: string) =>
       nativeObservationDependencies(Methods.NATIVE_SESSION_READ, params, nativeReaderId ?? ''),

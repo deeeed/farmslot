@@ -51,8 +51,9 @@ export function nativeHistoryParams(value: unknown): NativeSessionTargetParams {
  */
 export const NATIVE_CONVERSATION_TIMEOUT_MS = 45_000;
 
-/** How the registry reads one history: its parameters and its deadline. */
+/** How the registry reads one history. */
 export const nativeHistoryReadPolicy = {
+  requiresObservedRead: true,
   normalizeParams: nativeHistoryParams,
   timeoutMs: NATIVE_CONVERSATION_TIMEOUT_MS,
-};
+} as const;
