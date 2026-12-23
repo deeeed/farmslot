@@ -419,7 +419,7 @@ async function breakChecks(ctx) {
       'queue banner',
       noop('progress-home', 'renderPendingDispatches'),
       (damaged) => enqueue(ctx, damaged ? 'CONF-41' : 'CONF-42'),
-      (s) => Boolean(s.queued),
+      (s) => /CONF-4[12]/.test(s.queued),
       '#home',
     ],
     [

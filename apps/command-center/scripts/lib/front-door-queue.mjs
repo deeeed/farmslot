@@ -1,17 +1,38 @@
 // The dispatch queue on Progress Home, for prove-front-door.mjs.
 import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
 
-import { visit } from './front-door-stack.mjs';
+import { at, visit } from './front-door-stack.mjs';
 import { log, resize } from './sessions-proof-stack.mjs';
 
+const REASON = 'Waiting for an allowed slot and model to become available';
+// Queued before the gateway starts, with a wait as the dispatcher writes it.
+writeFileSync(
+  at('queue.json'),
+  JSON.stringify([
+    {
+      id: 'seeded',
+      flowType: 'fix-bug',
+      project: 'proof-app',
+      ticketOrPr: 'CONF-30',
+      allowedSlots: ['proof-1'],
+      status: 'queued',
+      priority: 1,
+      createdAt: new Date().toISOString(),
+      waitingReason: REASON,
+    },
+  ]),
+);
+
 /** Queues a ticket for the slot that is only worked by hand, so it waits until it is removed. */
-export const enqueue = async ({ client }, ticketOrPr) =>
+export const enqueue = async ({ client }, ticketOrPr, priority) =>
   (
     await client.call('dispatch.queue.add', {
       flowType: 'fix-bug',
       project: 'proof-app',
       ticketOrPr,
       allowedSlots: ['proof-1'],
+      priority,
     })
   ).item;
 
@@ -20,18 +41,25 @@ export async function proveQueue(ctx) {
   const { page, drive, client } = ctx;
   const { reach, shot, click } = drive;
   await visit(ctx, '#home');
-  await reach((s) => s.home && s.units.length === 1 && !s.queued, 'no banner for an empty queue');
-  const items = [];
-  for (const ticket of ['CONF-31', 'CONF-32', 'CONF-33', 'CONF-34'])
-    items.push(await enqueue(ctx, ticket));
+  await reach((s) => /\(1\).*CONF-30/.test(s.queued), 'the banner of a saved queue');
+  const items = [{ id: 'seeded' }];
+  for (const number of [31, 32, 33]) items.push(await enqueue(ctx, `CONF-${number}`, number));
   const { queued } = await reach((s) => /Dispatch queue \(4\)/.test(s.queued), 'the banner, live');
-  assert.match(queued, /CONF-31.*CONF-32.*CONF-33/);
-  assert.doesNotMatch(queued, /CONF-34/, 'the rest are on the queue page');
+  assert.match(queued, /CONF-30.*CONF-31.*CONF-32/);
+  assert.doesNotMatch(queued, /CONF-33/, 'the rest are on the queue page');
   await resize(page, 1366, 900, false);
   await shot('queue-desktop');
   await resize(page, 390, 844, true);
   await reach((s) => s.queued, 'the banner on a phone');
   await drive.read("id('home-pending-dispatches').scrollIntoView({block:'center'});");
+  const names = await drive.read(
+    "return [...id('home-pending-dispatches').querySelectorAll('.name')].map(e=>[e.textContent,e.clientWidth>=e.scrollWidth&&e.clientWidth>0]);",
+  );
+  assert.deepEqual(
+    names,
+    ['CONF-30', 'CONF-31', 'CONF-32'].map((name) => [name, true]),
+    'a long wait leaves every name readable',
+  );
   await shot('queue-phone');
   await click("id('home-pending-dispatches')");
   await reach((s) => s.hash.startsWith('#plan?tab=queue') && !s.home, 'the dispatch queue');

@@ -18,11 +18,13 @@ import {
   answer,
   control,
   copied,
+  coverHome,
   has,
   leaveHome,
   mountHome,
   ownNoChats,
   press,
+  readers,
   seed,
   sent,
   settle,
@@ -163,6 +165,31 @@ test('an empty queue takes no room on Home', async (t) => {
   await home(t, () => answer(Methods.DISPATCH_QUEUE_LIST, () => ({ items: [] })));
   assert.ok(sent(Methods.DISPATCH_QUEUE_LIST).length, 'Home read the queue');
   assert.equal(has('companion-pending-dispatches'), false);
+});
+
+test('a refused queue read is named on Home, and its retry brings the banner', async (t) => {
+  const { text } = await home(t, () =>
+    answer(Methods.DISPATCH_QUEUE_LIST, () => {
+      throw new Error('The gateway is busy');
+    }),
+  );
+  assert.match(text(), /Failed: dispatch queue/);
+  assert.equal(has('companion-pending-dispatches'), false);
+  answer(Methods.DISPATCH_QUEUE_LIST, () => ({ items: [queued('TEAM-7')] }));
+  await press('read-status');
+  assert.match(text(), /Dispatch queue \(1\)/);
+  assert.equal(has('read-status'), false);
+});
+
+test('Home behind another tab stops reading the queue and keeps its banner', async (t) => {
+  const { text } = await home(t, () =>
+    answer(Methods.DISPATCH_QUEUE_LIST, () => ({ items: [queued('TEAM-7')] })),
+  );
+  const { dispatchQueuePlanningQuery } = await import('../planning/planning-resources');
+  assert.ok(readers(dispatchQueuePlanningQuery) > 0);
+  await coverHome();
+  assert.equal(readers(dispatchQueuePlanningQuery), 0);
+  assert.match(text(), /Dispatch queue \(1\)/);
 });
 
 test('a failed preparation that a retry replaced is not active work', async (t) => {

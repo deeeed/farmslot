@@ -147,6 +147,19 @@ export class ProgressHome extends LitElement {
       .queued {
         border-color: ${unsafeCSS(colors.accent)};
       }
+      /* A long reason gives way to the name, which keeps at least half of the row. */
+      .queued .name {
+        flex: 0 1 auto;
+        min-width: 50%;
+      }
+      .queued .muted {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-align: right;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
       .more {
         margin-top: 8px;
       }

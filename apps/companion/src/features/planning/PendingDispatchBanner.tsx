@@ -5,11 +5,12 @@ import { Pressable, Text } from 'react-native';
 import type { SlotStatus } from '@farmslot/protocol';
 import { pendingDispatches } from '@farmslot/protocol/client-cache';
 
-import { useResourceQuery } from '../../hooks/useResourceQuery';
+import { useSafeIsFocused } from '../../lib/safe-navigation-focus';
 import { colors, spacing } from '../../lib/theme';
 import { useWorkspaceRenderAccess } from '../../lib/use-workspace-render-access';
 import { useFilterStore } from '../../store/filters';
 import { useFleetStore } from '../../store/fleet';
+import { useHeldRead } from '../workers/use-held-read';
 
 import { filterCompanionPlanInputs } from './plan-model';
 import { dispatchQueuePlanningQuery } from './planning-resources';
@@ -17,7 +18,8 @@ import { dispatchQueuePlanningQuery } from './planning-resources';
 export function PendingDispatchBanner({ slot }: { slot?: SlotStatus }) {
   const router = useRouter();
   const access = useWorkspaceRenderAccess();
-  const { data } = useResourceQuery(access === 'farm' ? dispatchQueuePlanningQuery : undefined);
+  const focused = useSafeIsFocused();
+  const { data } = useHeldRead(focused && access === 'farm', dispatchQueuePlanningQuery);
   const filters = useFilterStore((s) => s.filters);
   const slots = useFleetStore((s) => s.fleet?.slots);
   const pending = useMemo(() => {
