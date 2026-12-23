@@ -72,7 +72,7 @@ function assertPlan(document: Recipe, counts: boolean, child?: Child): void {
 function executed(
   document: Recipe,
   options: {
-    version?: number;
+    version?: unknown;
     failed?: string[];
     order?: string[];
     resolved?: Record<string, Child>;
@@ -293,7 +293,13 @@ test('v2 and unversioned packages replay the input-only rule; v3 counts navigati
     );
   }
   assert.equal(executed(navigated, { version: proofInferenceVersion }).verdict, 'proven');
-  assert.throws(() => executed(navigated, { version: 4 }), /Unsupported proof inference version/u);
+  // An explicit 0 or null is not an absent version, so it cannot borrow the unversioned rule.
+  for (const version of [0, null, '3', 4])
+    assert.throws(
+      () => executed(recipe(chain(press, proof('absent'))), { version }),
+      /Unsupported proof inference version/u,
+      `version ${version}`,
+    );
 });
 
 test('an undeclared proof mode follows the qualifying assertion from version 2 on', () => {

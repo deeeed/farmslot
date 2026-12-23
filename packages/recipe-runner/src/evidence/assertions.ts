@@ -89,12 +89,13 @@ export function recordedProofRule(invocation: unknown): unknown {
   return (isRecord(invocation) ? invocation.proofInferenceVersion : undefined) ?? 0;
 }
 
-/** recordedProofRule for a check that must refuse a package from an engine newer than this one. */
+/** recordedProofRule for a check that must refuse a version this engine does not know. */
 export function supportedProofRule(invocation: unknown): unknown {
-  const rule = recordedProofRule(invocation);
-  if (rule !== 0 && rule !== 2 && rule !== PROOF_INFERENCE_VERSION)
+  // The raw value: an explicit 0 or null is not an absent version.
+  const version = isRecord(invocation) ? invocation.proofInferenceVersion : undefined;
+  if (version !== undefined && version !== 2 && version !== PROOF_INFERENCE_VERSION)
     throw new Error('Unsupported proof inference version.');
-  return rule;
+  return recordedProofRule(invocation);
 }
 
 export const WAIT_PROOF_RULE =
