@@ -95,7 +95,7 @@ import {
 import { assessRecordedAcceptance } from './acceptance-proof.js';
 import { baseMergeConflictMessage } from './branch-freshness.js';
 import { readVisualReviewPolicy } from './claim-reviews.js';
-import { readDeterministicGateChecks, runHoldsGateCheckout } from './deterministic-gate-read.js';
+import { heldGateCheckout, readDeterministicGateChecks } from './deterministic-gate-read.js';
 import { readReviewInputSnapshot } from './diff-artifacts.js';
 import {
   APPROVE_PUBLISH_EVIDENCE_REFRESH_ACTION,
@@ -136,8 +136,8 @@ interface GateAcceptanceOptions {
 
 export interface GatePrerequisiteReaders {
   deterministic(run: Run): Promise<DeterministicChecklistCheck[] | void>;
-  /** Whether a transient deterministic refusal may be read again from the same checkout. */
-  holdsCheckout(run: Run, generation: number): Promise<boolean>;
+  /** The checkout a refused deterministic read may repeat from; null refuses the repeat. */
+  heldCheckout(run: Run, generation: number): Promise<string | null>;
   acceptance(run: Run, options?: GateAcceptanceOptions): Promise<GateAcceptanceRead>;
   progress(run: Run): Promise<RunProgressObservation>;
   qaCompletion(run: Run): ReturnType<typeof assertQaCompletion>;
@@ -388,7 +388,7 @@ export async function readGateRecordedEvidence(
 const readers: GatePrerequisiteReaders = {
   reviewedInputsAwaitingReview,
   deterministic: validateDeterministicChecksForRun,
-  holdsCheckout: runHoldsGateCheckout,
+  heldCheckout: heldGateCheckout,
   acceptance: readGateAcceptance,
   progress: readRunProgress,
   qaCompletion: (run) => assertQaCompletion(run, { retained: true }),
@@ -744,7 +744,7 @@ export async function collectRunGateAssessment(
   const { checks: deterministicChecks, reasons: deterministicReasons } =
     await readDeterministicGateChecks(
       () => source.deterministic(artifactRun),
-      () => source.holdsCheckout(artifactRun, generation),
+      () => source.heldCheckout(artifactRun, generation),
     );
   reasons.push(...deterministicReasons);
   // A clean no-change result is adjudicated from its report. There is no fix

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
@@ -13,19 +13,20 @@ import {
 const root = await mkdtemp(path.join(os.tmpdir(), 'gate-read-'));
 Object.assign(process.env, {
   FARMSLOT_HOME: root,
+  FARMSLOT_POOL_DIR: path.join(root, 'pool'),
   FARMSLOT_RUNS_DIR: path.join(root, 'runs'),
   FARMSLOT_TEST_STATUS_FILE: path.join(root, 'status.json'),
 });
 after(() => rm(root, { recursive: true, force: true }));
 await import('../runtime/mock-pty.test-support.js');
 const { DeterministicGateBlockedError } = await import('../tasks/worker-terminal-contract.js');
-const { readDeterministicGateChecks, runHoldsGateCheckout } =
+const { readDeterministicGateChecks, heldGateCheckout } =
   await import('./deterministic-gate-read.js');
 const { createRun, updateRun } = await import('../runs/store.js');
 const { deleteTestRunIfPresent } = await import('./test-fixtures.js');
 
 const NO_WAIT = [0, 0, 0];
-const held = async () => true;
+const held = async () => 'node:/repo';
 
 const nodeChanged = () =>
   new NodeLinkFailure('STALE_AUTHORITY', 'Workspace or enrolled node changed before execution.');
@@ -126,25 +127,53 @@ test('no retry starts once the first attempts used up the window', async () => {
   assert.match(reasons[0]!.message, /has not confirmed closeout/);
 });
 
-test('a checkout the run lost is not read again, so its declared checks stay owed', async () => {
-  // The next owner's checkout has no contract for this run: reading it would report no checks.
+test('no retry starts once checking the checkout used up the window', async () => {
   const source = reader(nodeChanged(), []);
-  const { checks, reasons } = await readDeterministicGateChecks(
-    source.read,
-    async () => false,
-    NO_WAIT,
-  );
+  let lookups = 0;
+  const slowLookup = async () => {
+    lookups += 1;
+    if (lookups > 1) await new Promise((resolve) => setTimeout(resolve, 60));
+    return 'node:/repo';
+  };
+  await readDeterministicGateChecks(source.read, slowLookup, NO_WAIT, 40);
+  assert.equal(lookups, 2, 'the first refusal came inside the window');
   assert.equal(source.calls, 1);
-  assert.equal(checks, undefined);
-  assert.match(reasons[0]!.message, /Workspace or enrolled node changed/);
 });
 
-test('a run holds its checkout only while it owns the slot in the same generation', async (t) => {
+test('a checkout the run lost or that moved is not read again, so its checks stay owed', async () => {
+  // Another checkout has no contract for this run: reading it would report no checks.
+  for (const [before, after] of [
+    ['node:/repo', null],
+    ['node:/repo', 'node:/other'],
+    [null, null],
+  ]) {
+    const source = reader(nodeChanged(), []);
+    const seen = [before, after];
+    const { checks, reasons } = await readDeterministicGateChecks(
+      source.read,
+      async () => seen.shift() ?? null,
+      NO_WAIT,
+    );
+    assert.equal(source.calls, 1, `${before} -> ${after}`);
+    assert.equal(checks, undefined);
+    assert.match(reasons[0]!.message, /Workspace or enrolled node changed/);
+  }
+});
+
+test('a run holds its checkout only while it owns the unreleased slot in one generation', async (t) => {
   const seed = (row: Record<string, unknown>) =>
     writeFile(
       path.join(root, 'status.json'),
       JSON.stringify({ slots: [{ slot: 'gate-slot', slot_epoch: 1, ...row }] }),
     );
+  const pool = (slots: unknown[]) =>
+    writeFile(
+      path.join(root, 'pool/gate-node.json'),
+      JSON.stringify({ machine: 'gate-node', host: 'localhost', platform: 'macos', slots }),
+    );
+  const slot = (repo: string) => ({ id: 'gate-slot', project: 'example-farm', repo, session: 'g' });
+  await mkdir(path.join(root, 'pool'), { recursive: true });
+  await pool([slot('/repo/one')]);
   const { id } = createRun({
     project: 'example-farm',
     flowType: 'dev',
@@ -155,19 +184,33 @@ test('a run holds its checkout only while it owns the slot in the same generatio
   t.after(() => deleteTestRunIfPresent(id));
   const run = updateRun(id, { slotId: 'gate-slot' });
   assert.ok(run);
-  for (const [row, expected] of [
-    [{ current_run_id: id }, true],
-    // The previous owner's inactive cleanup record is what a RESOURCE_BUSY retry waits out.
-    [{ current_run_id: id, cleanup_run_id: 'previous' }, true],
-    [{ current_run_id: id, cleanup_run_id: id }, false],
-    [{ current_run_id: 'successor' }, false],
-    [{ current_run_id: null }, false],
-  ] as const) {
+  const owned = { current_run_id: id };
+  for (const row of [
+    owned,
+    // The previous owner's cleanup record is what a RESOURCE_BUSY retry waits out.
+    { ...owned, cleanup_run_id: 'previous' },
+  ]) {
     await seed(row);
-    assert.equal(await runHoldsGateCheckout(run, 0), expected, JSON.stringify(row));
+    assert.equal(await heldGateCheckout(run, 0), 'gate-node:/repo/one', JSON.stringify(row));
   }
-  await seed({ current_run_id: id });
-  assert.equal(await runHoldsGateCheckout({ ...run, slotId: null }, 0), false);
+  for (const row of [
+    { ...owned, cleanup_run_id: id },
+    // fenceRunSlotCleanup keeps the owner while its teardown runs.
+    { ...owned, phase: 'releasing' },
+    { ...owned, cleanup_release_token: 'teardown' },
+    { current_run_id: 'successor' },
+    { current_run_id: null },
+  ]) {
+    await seed(row);
+    assert.equal(await heldGateCheckout(run, 0), null, JSON.stringify(row));
+  }
+  await seed(owned);
+  await pool([slot('/repo/two')]);
+  assert.equal(await heldGateCheckout(run, 0), 'gate-node:/repo/two', 'a pool edit moves it');
+  await pool([]);
+  assert.equal(await heldGateCheckout(run, 0), null, 'the slot left the pool');
+  await pool([slot('/repo/one')]);
+  assert.equal(await heldGateCheckout({ ...run, slotId: null }, 0), null);
   updateRun(id, { engineState: { generation: 1 } });
-  assert.equal(await runHoldsGateCheckout(run, 0), false, 'a replay supersedes this read');
+  assert.equal(await heldGateCheckout(run, 0), null, 'a replay supersedes this read');
 });

@@ -5,7 +5,8 @@ import {
   type RunGatePrerequisiteReason,
 } from '@farmslot/protocol';
 
-import { hasSupersededSlotCleanup, readSlotRow } from '../core/state.js';
+import { loadSlotVars, SlotConfigError } from '../core/config.js';
+import { readSlotRow, SLOT_PHASE_RELEASING } from '../core/state.js';
 import { getRun } from '../runs/store.js';
 import { DeterministicGateBlockedError } from '../tasks/worker-terminal-contract.js';
 
@@ -37,39 +38,50 @@ function isTransientReadError(error: unknown): boolean {
 }
 
 /**
- * Whether the run still owns the checkout its checks live in, at the `generation` its gate read
- * began with. A released or reassigned slot may hold no task files, and a read that finds none
- * reports that nothing is owed.
+ * The checkout the run's checks live in, or null when the run does not hold it at `generation`.
+ * A released, reassigned or reconfigured slot may hold no task files, and a read that finds none
+ * reports that nothing is owed, so a read repeats only from the checkout it began with.
  */
-export async function runHoldsGateCheckout(run: Run, generation: number): Promise<boolean> {
-  if (!run.slotId || runSupersededSince(getRun(run.id), generation)) return false;
+export async function heldGateCheckout(run: Run, generation: number): Promise<string | null> {
+  if (!run.slotId || runSupersededSince(getRun(run.id), generation)) return null;
   const row = await readSlotRow(run.slotId);
-  return row?.current_run_id === run.id && (!row.cleanup_run_id || hasSupersededSlotCleanup(row));
+  if (
+    row?.current_run_id !== run.id ||
+    row.cleanup_run_id === run.id ||
+    row.cleanup_release_token ||
+    row.phase === SLOT_PHASE_RELEASING
+  )
+    return null;
+  try {
+    const { machine, remoteRepo } = await loadSlotVars(run.slotId);
+    return `${machine}:${remoteRepo}`;
+  } catch (error) {
+    // A slot dropped from the pool has no checkout; the check read itself reports why.
+    if (error instanceof SlotConfigError && error.code === 'SLOT_NOT_FOUND') return null;
+    throw error;
+  }
 }
 
 /** Read the declared checks for a gate: their receipts, or the reasons the gate must hold. */
 export async function readDeterministicGateChecks(
   read: () => Promise<DeterministicChecklistCheck[] | void>,
-  holdsCheckout: () => Promise<boolean>,
+  heldCheckout: () => Promise<string | null>,
   delaysMs = RETRY_DELAYS_MS,
   windowMs = RETRY_WINDOW_MS,
 ): Promise<{
   checks?: DeterministicChecklistCheck[];
   reasons: RunGatePrerequisiteReason[];
 }> {
+  const checkout = await heldCheckout();
   const deadline = Date.now() + windowMs;
   for (let attempt = 0; ; attempt += 1) {
     try {
       return { checks: (await read()) ?? undefined, reasons: [] };
     } catch (error) {
       const delayMs = delaysMs[attempt];
-      if (
-        delayMs !== undefined &&
-        Date.now() + delayMs <= deadline &&
-        isTransientReadError(error)
-      ) {
+      if (checkout !== null && delayMs !== undefined && isTransientReadError(error)) {
         await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
-        if (await holdsCheckout()) continue;
+        if ((await heldCheckout()) === checkout && Date.now() <= deadline) continue;
       }
       return { reasons: deterministicHoldReasons(error) };
     }

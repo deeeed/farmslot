@@ -2493,7 +2493,7 @@ for (const verdict of ['issues', 'pass'] as const)
     let linkReads = 0;
     const recovered = await collectRunGateReadiness(run, prepared, {
       ...readers,
-      holdsCheckout: async () => true,
+      heldCheckout: async () => 'node:/repo',
       deterministic: async () => {
         linkReads += 1;
         if (linkReads === 1)
