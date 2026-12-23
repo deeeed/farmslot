@@ -6,6 +6,7 @@ import {
   type NativeSessionSendResult,
 } from '@farmslot/protocol';
 import { nativeMessageCancelable, nativeMessageDropped } from '@farmslot/protocol/client-cache';
+import { composeComposerMessage } from '@farmslot/protocol/native-session-models/composer-extras';
 
 import { safeLsRemove, safeLsSet } from '../../../utils/storage.js';
 import { navigateHash } from '../../../utils/url-state.js';
@@ -18,8 +19,10 @@ import {
 import {
   draftAttachmentsKey,
   keepSentPreviews,
+  readDraftAttachments,
   releaseDraftAttachments,
 } from '../native-draft-attachments-store.js';
+import { splitDraftItems } from '../native-pasted-text.js';
 import type { NativeSessionSteerChip } from '../native-session-steer-model.js';
 import {
   dispatchSlashCommand,
@@ -160,9 +163,14 @@ export function releaseLocalCommand(
   safeLsSet(host.sessionKey(`draft:${host.selectedId}`), host.draft);
 }
 
-/** Move only unsent composer text when the operator changes launch targets. */
+/** Move only unsent composer text, pasted or typed, when the operator changes launch targets. */
 export function takeUnsentDraft(host: NativeSessionViewState): string {
-  const text = host.selectedId ? host.draft : host.prompt;
+  const typed = host.selectedId ? host.draft : host.prompt;
+  const key = draftAttachmentsKey(host, !host.selectedId);
+  const held = readDraftAttachments(key).filter((item) => item.pastedText !== undefined);
+  const { pastes } = splitDraftItems(held);
+  const text = pastes.length ? composeComposerMessage({ text: typed, pastes }) : typed;
+  releaseDraftAttachments(key, held);
   if (host.selectedId) {
     host.draft = '';
     safeLsRemove(host.sessionKey(`draft:${host.selectedId}`));
@@ -243,24 +251,21 @@ export async function sendNativeMessage(
   delivery?: 'steer',
 ): Promise<void> {
   const hasDraft = Boolean(host.draft.trim());
-  const currentAttachments = host.draftAttachments ?? [];
-  const hasAttachments = currentAttachments.length > 0;
+  const items = [...(host.draftAttachments ?? [])];
+  const { pastes, files: currentAttachments } = splitDraftItems(items);
+  const reply = host.replyTarget;
   const slashResult = handleLocalSlashDispatch(host);
   if (slashResult.handled) return;
   const needsResume = !host.canSend && computeCanResumeSend(host, host.session);
-  if ((!host.canSend && !needsResume) || (!hasDraft && !hasAttachments) || !host.session) return;
+  if ((!host.canSend && !needsResume) || (!hasDraft && !items.length) || !host.session) return;
   if (currentAttachments.some((item) => item.status === 'uploading')) {
     host.error = 'Wait for attachments to finish uploading before sending.';
     return;
   }
+  const composed = composeComposerMessage({ text: slashResult.promptText, pastes, reply });
+  const text = slashResult.skipContextPrefix ? composed : applyMessageContextPrefix(host, composed);
   if (needsResume) {
-    const promptText = slashResult.skipContextPrefix
-      ? slashResult.promptText
-      : applyMessageContextPrefix(host, slashResult.promptText);
-    await host.create(host.session, {
-      text: promptText,
-      attachments: [...currentAttachments],
-    });
+    await host.create(host.session, { text, attachments: items });
     return;
   }
   const revision = host.revision;
@@ -280,9 +285,7 @@ export async function sendNativeMessage(
     executionNodeId: host.session.executionNodeId,
     generation: host.session.generation,
     commandId: crypto.randomUUID(),
-    text: slashResult.skipContextPrefix
-      ? slashResult.promptText
-      : applyMessageContextPrefix(host, slashResult.promptText),
+    text,
     ...(uploadedRefs.length ? { attachments: uploadedRefs } : {}),
   };
   if (!safeLsSet(host.sessionKey(`command:${command.sessionId}`), JSON.stringify(command))) {
@@ -290,10 +293,11 @@ export async function sendNativeMessage(
       'Browser storage is unavailable. Enable storage to preserve delivery receipts across refresh.';
     return;
   }
-  if (hasAttachments) {
+  if (items.length) {
     keepSentPreviews(host, currentAttachments);
-    releaseDraftAttachments(draftAttachmentsKey(host, false), currentAttachments);
+    releaseDraftAttachments(draftAttachmentsKey(host, false), items);
   }
+  if (host.replyTarget === reply) host.replyTarget = undefined;
   host.localCommand = command;
   host.draft = '';
   safeLsRemove(host.sessionKey(`draft:${command.sessionId}`));

@@ -1,6 +1,9 @@
 import { html, nothing } from 'lit';
 import { keyed } from 'lit/directives/keyed.js';
 
+import '../../shared/workspace-pin.js';
+
+import { getResourceWorkspaceKey } from '../../../resource-cache.js';
 import { type ChatOpenSessionDetail, closeSessionPeek } from '../chat-session-link.js';
 import { renderWorkspaceExpandToggle } from '../native-workspace/workspace-chrome-controls.js';
 
@@ -28,6 +31,16 @@ export function renderSessionPeek(host: NativeSessionViewState) {
       <a class="session-peek-open" data-testid="session-peek-open-full" href=${peek.hash}
         >Open full</a
       >
+      ${host.hasFarmWorkspaceAccess
+        ? html`<workspace-pin
+            compact
+            data-testid="session-peek-pin"
+            .nativeSessionId=${peek.sessionId}
+            .executionNodeId=${peek.executionNodeId}
+            .workspaceScope=${host.storageScope || getResourceWorkspaceKey() || ''}
+            .label=${peekTitle(host, peek)}
+          ></workspace-pin>`
+        : nothing}
       ${renderWorkspaceExpandToggle({
         expandable: true,
         expanded: host.workspaceExpanded,

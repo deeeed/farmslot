@@ -65,6 +65,7 @@ import {
   nodeModelCatalogs,
   parseAntigravityModelCatalog,
 } from './model-catalog.js';
+import { makeNativeOnly } from './native-only-runner.test-support.js';
 import {
   assertRunnerTransport,
   getRunnerDefinition,
@@ -232,9 +233,9 @@ test('Antigravity dispatch without a model never inherits Claude default and req
   }
 });
 
-test('eval strategy resolves native-only transport before hashing and allows both transports for antigravity', () => {
+test('eval strategy resolves native-only transport before hashing and allows both transports for antigravity', (t) => {
   const nativeOnlyAxes = {
-    runner: { name: 'claude-acp' },
+    runner: { name: makeNativeOnly(t, 'claude') },
     model: { name: 'sonnet' },
   };
   const omitted = axesForTrialTransport(nativeOnlyAxes, undefined);

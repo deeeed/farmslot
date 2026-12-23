@@ -160,14 +160,15 @@ export function artifactsForRecipeRun(group: RecipeRunArtifactGroup): ArtifactMa
   );
 }
 
+/** With no usable pick, the attempt the latest-valid pointer names; groups are not in run order. */
 export function resolveRecipeRunSelection(
-  groups: Array<Pick<RecipeRunArtifactGroup, 'id'>>,
+  groups: Array<{ id: string; promoted?: boolean }>,
   requestedId: string | null | undefined,
   fallbackId: string | null | undefined,
 ): string | null {
   if (requestedId && groups.some((group) => group.id === requestedId)) return requestedId;
   if (fallbackId && groups.some((group) => group.id === fallbackId)) return fallbackId;
-  return groups[0]?.id ?? null;
+  return (groups.find((group) => group.promoted) ?? groups[0])?.id ?? null;
 }
 
 function wsToHttpBase(wsUrl: string): string {

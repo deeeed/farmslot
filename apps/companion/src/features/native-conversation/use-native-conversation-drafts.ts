@@ -1,5 +1,10 @@
 import { type MutableRefObject, useCallback, useEffect, useRef, useState } from 'react';
 
+import type {
+  ComposerPaste,
+  ComposerReplyTarget,
+} from '@farmslot/protocol/native-session-models/composer-extras';
+
 import { takeCompanionCopilotDraftEntry } from '../../lib/copilot-ops-dock';
 import {
   type ConversationDraftRequest,
@@ -25,6 +30,8 @@ interface DraftRefs {
   pendingRef: MutableRefObject<PendingCommand | undefined>;
   queuedRef: MutableRefObject<PendingCommand[]>;
   responsesRef: MutableRefObject<string[]>;
+  pastesRef: MutableRefObject<ComposerPaste[]>;
+  replyRef: MutableRefObject<ComposerReplyTarget | undefined>;
   restoredStorageKeyRef: MutableRefObject<string | undefined>;
   deferredDraftRequestRef: MutableRefObject<ConversationDraftRequest | undefined>;
   appliedDraftSeqRef: MutableRefObject<number | undefined>;
@@ -35,6 +42,8 @@ interface DraftSetters {
   setPending: (value: PendingCommand | undefined) => void;
   setQueued: (value: PendingCommand[]) => void;
   setResponses: (value: string[]) => void;
+  setPastes: (value: ComposerPaste[]) => void;
+  setReply: (value: ComposerReplyTarget | undefined) => void;
   setReady: (value: boolean) => void;
   setError: (value: string) => void;
 }
@@ -62,6 +71,8 @@ function useDraftRestorationEffect(input: {
     draftRefs.queuedRef.current = [];
     setters.setResponses([]);
     draftRefs.responsesRef.current = [];
+    setters.setPastes([]);
+    setters.setReply(undefined);
     setters.setDraft(routeDraft ?? '');
     draftRefs.draftRef.current = routeDraft ?? '';
     void (async () => {
@@ -92,6 +103,7 @@ function useDraftRestorationEffect(input: {
         setters.setQueued(resolved.queued);
         draftRefs.responsesRef.current = resolved.responses;
         setters.setResponses(resolved.responses);
+        setters.setPastes(parsed?.pastes ?? []);
         draftRefs.restoredStorageKeyRef.current = storageKey;
         if (resolved.shouldPersist) {
           await persist(resolved.draft, resolved.pending, resolved.responses);
@@ -237,12 +249,16 @@ function useDraftState(initialDraft: string, setError: (value: string) => void) 
   const [pending, setPending] = useState<PendingCommand>();
   const [queued, setQueued] = useState<PendingCommand[]>([]);
   const [responses, setResponses] = useState<string[]>([]);
+  const [pastes, setPastesState] = useState<ComposerPaste[]>([]);
+  const [reply, setReplyState] = useState<ComposerReplyTarget>();
   const [ready, setReady] = useState(false);
 
   const draftRef = useRef(draft);
   const pendingRef = useRef(pending);
   const queuedRef = useRef(queued);
   const responsesRef = useRef(responses);
+  const pastesRef = useRef(pastes);
+  const replyRef = useRef(reply);
   const restoredStorageKeyRef = useRef<string | undefined>(undefined);
   const deferredDraftRequestRef = useRef<ConversationDraftRequest | undefined>(undefined);
   const appliedDraftSeqRef = useRef<number | undefined>(undefined);
@@ -251,6 +267,8 @@ function useDraftState(initialDraft: string, setError: (value: string) => void) 
     pendingRef,
     queuedRef,
     responsesRef,
+    pastesRef,
+    replyRef,
     restoredStorageKeyRef,
     deferredDraftRequestRef,
     appliedDraftSeqRef,
@@ -260,11 +278,48 @@ function useDraftState(initialDraft: string, setError: (value: string) => void) 
     setPending,
     setQueued,
     setResponses,
+    setPastes: (value) => {
+      pastesRef.current = value;
+      setPastesState(value);
+    },
+    setReply: (value) => {
+      replyRef.current = value;
+      setReplyState(value);
+    },
     setReady,
     setError,
   }).current;
 
-  return { draft, pending, queued, responses, ready, draftRefs, setters };
+  return { draft, pending, queued, responses, pastes, reply, ready, draftRefs, setters };
+}
+
+/** `setDraft` also saves, so each change to the pastes is saved with the draft. */
+function pasteActions(
+  { draftRef, pastesRef }: DraftRefs,
+  setPastes: DraftSetters['setPastes'],
+  setDraft: (value: string) => void,
+) {
+  /** Takes a large paste out of the text field: `rest` is what the field keeps. */
+  const collapsePaste = (text: string, rest: string) => {
+    const id = `paste-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    setPastes([...pastesRef.current, { id, text }]);
+    setDraft(rest);
+  };
+
+  const removePaste = (id: string) => {
+    setPastes(pastesRef.current.filter((paste) => paste.id !== id));
+    setDraft(draftRef.current);
+  };
+
+  const inlinePaste = (id: string) => {
+    const paste = pastesRef.current.find((item) => item.id === id);
+    if (!paste) return;
+    setPastes(pastesRef.current.filter((item) => item !== paste));
+    const typed = draftRef.current;
+    setDraft(typed && !typed.endsWith('\n') ? `${typed}\n${paste.text}` : typed + paste.text);
+  };
+
+  return { collapsePaste, removePaste, inlinePaste };
 }
 
 export interface UseNativeConversationDraftsInput {
@@ -280,12 +335,10 @@ export interface UseNativeConversationDraftsInput {
 
 export function useNativeConversationDrafts(input: UseNativeConversationDraftsInput) {
   const { params, storageKey, authorityEpoch, caughtUp, snapshot, busy, refs, setError } = input;
-  const { draft, pending, queued, responses, ready, draftRefs, setters } = useDraftState(
-    params.draft ?? '',
-    setError,
-  );
-  const { draftRef, pendingRef, queuedRef, responsesRef } = draftRefs;
-  const { setDraft, setPending, setQueued, setResponses } = setters;
+  const { draft, pending, queued, responses, pastes, reply, ready, draftRefs, setters } =
+    useDraftState(params.draft ?? '', setError);
+  const { draftRef, pendingRef, queuedRef, responsesRef, pastesRef, replyRef } = draftRefs;
+  const { setDraft, setPending, setQueued, setResponses, setPastes, setReply } = setters;
 
   const persist = useCallback<PersistControlsFn>(
     async (text, command, answered, debounced = false) => {
@@ -294,12 +347,13 @@ export function useNativeConversationDrafts(input: UseNativeConversationDraftsIn
         pending: command,
         queued: queuedRef.current,
         responses: answered,
+        ...(pastesRef.current.length ? { pastes: pastesRef.current } : {}),
       });
       await (debounced
         ? conversationStorage.writeDebounced(storageKey, content)
         : conversationStorage.write(storageKey, content));
     },
-    [storageKey, queuedRef],
+    [storageKey, queuedRef, pastesRef],
   );
 
   useDraftRestorationEffect({
@@ -378,6 +432,13 @@ export function useNativeConversationDrafts(input: UseNativeConversationDraftsIn
     responses,
     setResponses,
     responsesRef,
+    pastes,
+    setPastes,
+    pastesRef,
+    reply,
+    setReply,
+    replyRef,
+    ...pasteActions(draftRefs, setPastes, setDraftAction),
     ready,
     persist,
     restoreOverrideDraft,

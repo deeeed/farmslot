@@ -846,6 +846,7 @@ for (const platform of ['web', 'cli']) {
 test('omitted review transport follows config.sessionTransport; explicit transport wins', async (t) => {
   const settings = await import('../methods/session-transport-settings.js');
   const { reviewTransportFor } = await import('./default-transport.js');
+  const { makeNativeOnly } = await import('../runners/native-only-runner.test-support.js');
   t.after(() => rmSync(path.join(root, 'home'), { recursive: true, force: true }));
   const configured = await loadProjectConfig('farm');
   assert(configured);
@@ -876,7 +877,11 @@ test('omitted review transport follows config.sessionTransport; explicit transpo
   assert.equal(reviewTransportFor('scripted', 'tmux'), 'tmux');
   assert.equal(reviewTransportFor('codex', 'tmux'), 'tmux');
   assert.equal(reviewTransportFor('grok', 'tmux'), 'native', 'terminal review refused: native');
-  assert.equal(reviewTransportFor('claude-acp', 'tmux'), 'native', 'native-only runner');
+  assert.equal(
+    reviewTransportFor(makeNativeOnly(t, 'codex'), 'tmux'),
+    'native',
+    'native-only runner',
+  );
   assert.equal(reviewTransportFor('grok', 'native'), 'native');
 });
 

@@ -63,7 +63,6 @@ import {
   type EvidenceReviewComparisonMedia,
   type EvidenceReviewComparisonRow,
   type EvidenceReviewComparisonTransform,
-  matchesComparisonFilter,
   normalizedComparisonTransform,
   projectEvidenceComparisons,
 } from './evidence-review-comparisons.js';
@@ -74,6 +73,10 @@ export type {
   EvidenceReviewComparisonTransform,
 } from './evidence-review-comparisons.js';
 
+import {
+  type EvidenceReviewComparisonViewRow,
+  projectComparisonView,
+} from './evidence-review-layout.js';
 import {
   dedupeEvidenceReviewErrors,
   type EvidenceReviewPackageStatus,
@@ -153,6 +156,8 @@ export interface EvidenceReviewInput {
   criteria?: readonly AcceptanceCriterionRef[];
   ledger?: AcceptanceStatusLedger | null;
   evidenceLinks?: readonly AcceptanceEvidenceLink[];
+  /** Package-relative images the run's evidence manifest links to a criterion; display only. */
+  captureLinks?: readonly AcceptanceEvidenceLink[];
   recordings?: readonly EvidenceReviewRecordingInput[];
   report?: Pick<RunOutput, 'reportPath' | 'manifestDigest' | 'artifactManifest' | 'artifactBundle'>;
   reportSnapshot?: OutputReviewPayload;
@@ -289,11 +294,6 @@ export interface EvidenceReviewClaimDisplay {
   selected: readonly EvidenceReviewArtifact[];
   raw: readonly EvidenceReviewArtifact[];
   clip: EvidenceReviewClip | null;
-}
-
-export interface EvidenceReviewComparisonViewRow extends EvidenceReviewComparisonRow {
-  primaryClip: EvidenceReviewClip | null;
-  primaryFiles: readonly EvidenceReviewArtifact[];
 }
 
 interface EvidenceReviewRecordingTimeline {
@@ -787,6 +787,7 @@ export function createEvidenceReviewModel(input: EvidenceReviewInput): EvidenceR
         : undefined),
     input.criterionSourceUrl,
     errors.length > 0,
+    input.captureLinks,
   );
   let comparisonFilter: EvidenceReviewComparisonFilter = 'all';
   let comparisonTransform: EvidenceReviewComparisonTransform = { scale: 1, x: 0.5, y: 0.5 };
@@ -1544,55 +1545,12 @@ export function createEvidenceReviewModel(input: EvidenceReviewInput): EvidenceR
       return comparisonTransform;
     },
     get comparisonView() {
-      const filtered = (media: readonly EvidenceReviewComparisonMedia[]) =>
-        media.filter((entry) => matchesComparisonFilter(entry, comparisonFilter));
-      return {
-        rows:
-          comparisonFilter === 'unassigned'
-            ? []
-            : comparison.rows.map((row) => {
-                const display = claimDisplay(row.claim.id);
-                const primaryClip =
-                  comparisonFilter === 'all' || comparisonFilter === 'moments'
-                    ? display.clip
-                    : null;
-                const shownPaths = new Set([
-                  row.selectedBefore?.artifactPath,
-                  row.selectedAfter?.artifactPath,
-                ]);
-                if (primaryClip)
-                  shownPaths.add(`${input.artifactPrefix ?? ''}${primaryClip.videoPath}`);
-                return {
-                  ...row,
-                  primaryClip,
-                  primaryFiles: display.selected.filter(
-                    (file) =>
-                      !shownPaths.has(file.artifactPath) &&
-                      (comparisonFilter === 'all' ||
-                        (comparisonFilter === 'screenshots' && file.mediaType === 'image')),
-                  ),
-                  claim: {
-                    ...row.claim,
-                    clips:
-                      comparisonFilter === 'all' || comparisonFilter === 'moments'
-                        ? row.claim.clips
-                        : [],
-                  },
-                  before: filtered(row.before),
-                  after: filtered(row.after),
-                  review: filtered(row.review),
-                  selectedBefore: filtered(row.before).find(
-                    (media) => media.identity === row.selectedBefore?.identity,
-                  ),
-                  selectedAfter: filtered(row.after).find(
-                    (media) => media.identity === row.selectedAfter?.identity,
-                  ),
-                };
-              }),
-        unassigned: ['all', 'unassigned', 'screenshots', 'moments'].includes(comparisonFilter)
-          ? filtered(comparison.unassigned)
-          : [],
-      };
+      return projectComparisonView(
+        comparison,
+        comparisonFilter,
+        claimDisplay,
+        input.artifactPrefix,
+      );
     },
     setComparisonFilter(filter) {
       comparisonFilter = filter;

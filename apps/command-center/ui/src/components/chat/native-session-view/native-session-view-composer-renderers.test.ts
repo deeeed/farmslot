@@ -353,3 +353,52 @@ test('workspace-pin keeps default text mode unchanged and renders compact icon m
   assert.doesNotMatch(compactHtml, /\+ Pin/);
   assert.deepEqual(litBindings(compactTpl, 'title='), [nothing]);
 });
+
+test('Escape in the composer cancels the reply; Shift+Escape and a slash menu keep it', () => {
+  const replyTarget = {
+    author: 'assistant' as const,
+    label: 'claude',
+    preview: 'Which log?',
+    quote: 'Which log?',
+  };
+  const press = (
+    shiftKey: boolean,
+    slashMatches: Parameters<typeof renderSessionComposer>[1]['slashMatches'],
+  ) => {
+    const session = makeSession();
+    const host = makeHost({ session, replyTarget });
+    const composer = renderSessionComposer(host, {
+      session,
+      composerState: resolveCommandCenterComposerState({
+        session,
+        draft: '',
+        canSend: true,
+        canStop: true,
+        steerAvailable: true,
+      }),
+      queuedFollowUps: [],
+      canStop: true,
+      slashMatches,
+      contextFill: null,
+      lastReceipt: undefined,
+      canResume: false,
+    });
+    assert.match(litText(composer), /native-reply-banner[\s\S]*Which log\?[\s\S]*native-message/);
+    const keydown = litBindings(composer, '@keydown=')[0];
+    assert(typeof keydown === 'function');
+    Reflect.apply(keydown, undefined, [
+      Object.assign(new Event('keydown'), { key: 'Escape', shiftKey }),
+    ]);
+    return host.replyTarget;
+  };
+  const compact = {
+    id: 'compact',
+    command: '/compact' as const,
+    usage: '/compact',
+    description: 'Compact the conversation',
+    badge: 'Runner',
+  };
+  assert.equal(press(false, []), undefined);
+  assert.equal(press(true, []), replyTarget);
+  assert.equal(press(false, [compact]), replyTarget);
+});

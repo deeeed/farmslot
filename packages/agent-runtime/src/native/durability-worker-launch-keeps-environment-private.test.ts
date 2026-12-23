@@ -36,10 +36,12 @@ test('worker launch keeps environment private and transfers only an idle task le
     assert(firstStream.kind === 'reset');
     assert.equal(firstStream.snapshot.session.capabilities.cancelQueued, true);
     const started = readJson<{
-      params: { approvalPolicy: string; sandbox: string };
+      params: { approvalPolicy: string; sandbox: string; developerInstructions?: string };
       env: Record<string, string>;
     }>(join(fixture.cwd, 'native-start.json'));
     assert.deepEqual(started.env, { probe: secret, omc: '1', omx: '1' });
+    assert.equal(started.params.developerInstructions, undefined);
+    assert.equal(session.instructions, undefined, 'nothing appended, nothing recorded');
     assert.equal(started.params.approvalPolicy, 'never');
     assert.equal(started.params.sandbox, 'workspace-write');
     const next = { ...launch, leaseId: randomUUID() };

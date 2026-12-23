@@ -305,6 +305,7 @@ test('deriveComposerStatus blocks sending while uploading and hides pendingText 
     events: [],
     pending: undefined,
     attachments: [uploadingAttachment],
+    pastes: [],
     draft: 'Hi',
     writable: true,
     busy: false,
@@ -318,11 +319,25 @@ test('deriveComposerStatus blocks sending while uploading and hides pendingText 
     events: [],
     pending: undefined,
     attachments: [{ ...uploadingAttachment, status: 'uploaded', progress: 1 }],
+    pastes: [],
     draft: '   ',
     writable: true,
     busy: false,
   });
   assert.equal(readyWithAttachmentOnly.canSend, true);
+
+  const pasteOnly = deriveComposerStatus({
+    session: baseSession,
+    snapshot: undefined,
+    events: [],
+    pending: undefined,
+    attachments: [],
+    pastes: [{ id: 'p1', text: 'a wall of logs' }],
+    draft: '',
+    writable: true,
+    busy: false,
+  });
+  assert.equal(pasteOnly.canSend, true);
 
   const pendingHidden = deriveComposerStatus({
     session: baseSession,
@@ -340,6 +355,7 @@ test('deriveComposerStatus blocks sending while uploading and hides pendingText 
     ],
     pending,
     attachments: [],
+    pastes: [],
     draft: '',
     writable: true,
     busy: false,

@@ -300,6 +300,7 @@ export default function RunDetailScreen() {
               : [],
         criterionSourceUrl: run?.links?.find((link) => link.label === 'Jira')?.url,
         package: pinnedUnavailableReason ? undefined : recordedEvidence?.input,
+        captureLinks: recordedEvidence?.captureLinks,
         contractVersion: recordedEvidence?.contractVersion,
         visualReviewAuthority: recordedEvidence?.visualReviewAuthority,
         visualReviewContext: recordedEvidence?.visualReviewContext,

@@ -150,14 +150,14 @@ export function useRunAcceptance(
   const currentReviewIdentity = useRef(reviewIdentity);
   currentReviewIdentity.current = reviewIdentity;
   return useMemo(() => {
+    const recorded = evidence?.recordedEvidence;
     const acceptanceStatus = data?.acceptanceStatus ?? null;
     const acceptanceCriteria = data?.acceptanceCriteria ?? null;
     const acceptanceEvidenceLinks = data?.acceptanceEvidenceLinks ?? null;
-    const loadedReportBundleDigest =
-      evidence?.recordedEvidence?.report?.artifactBundle?.bundleDigest
-        ?.trim()
-        .toLowerCase()
-        .replace(/^sha256:/, '');
+    const loadedReportBundleDigest = recorded?.report?.artifactBundle?.bundleDigest
+      ?.trim()
+      .toLowerCase()
+      .replace(/^sha256:/, '');
     const bundleMismatchError =
       normalizedBundleDigest &&
       loadedReportBundleDigest &&
@@ -181,28 +181,27 @@ export function useRunAcceptance(
               gate?.payload?.kind === 'ready'
                 ? (gate.payload.prPackage?.evidenceManifest ?? gate.payload.artifactManifest)
                 : pinnedSnapshot
-                  ? (evidence?.recordedEvidence?.report?.artifactManifest ?? [])
+                  ? (recorded?.report?.artifactManifest ?? [])
                   : run?.output?.artifactManifest,
             comparisonSnapshot:
               gate?.payload?.kind === 'ready'
                 ? gate.payload.prPackage?.reviewSnapshot
-                : evidence?.recordedEvidence?.comparisonSnapshot,
+                : recorded?.comparisonSnapshot,
             criterionSourceUrl: run?.links?.find((link) => link.label === 'Jira')?.url,
             ledger: acceptanceStatus,
             criteria: acceptanceCriteria ?? undefined,
             evidenceLinks: acceptanceEvidenceLinks ?? undefined,
-            package: evidence?.recordedEvidence?.input,
-            contractVersion: evidence?.recordedEvidence?.contractVersion,
-            claimOverrideAuthority: evidence?.recordedEvidence?.claimOverrideAuthority,
-            visualReviewAuthority: evidence?.recordedEvidence?.visualReviewAuthority,
-            visualReviewContext: evidence?.recordedEvidence?.visualReviewContext,
-            readErrors:
-              evidence?.recordedEvidence?.errors ??
-              (evidenceRequestError ? [evidenceRequestError] : undefined),
+            package: recorded?.input,
+            captureLinks: recorded?.captureLinks,
+            contractVersion: recorded?.contractVersion,
+            claimOverrideAuthority: recorded?.claimOverrideAuthority,
+            visualReviewAuthority: recorded?.visualReviewAuthority,
+            visualReviewContext: recorded?.visualReviewContext,
+            readErrors: recorded?.errors ?? (evidenceRequestError ? [evidenceRequestError] : []),
             evidencePending,
-            artifactPrefix: evidence?.recordedEvidence?.artifactPrefix,
-            packagePath: evidence?.recordedEvidence?.packagePath,
-            report: evidence?.recordedEvidence?.report,
+            artifactPrefix: recorded?.artifactPrefix,
+            packagePath: recorded?.packagePath,
+            report: recorded?.report,
             reportSnapshot: options.reportSnapshot,
           })
         : null;
@@ -238,7 +237,7 @@ export function useRunAcceptance(
         await recordVisualClaimReview(client, runId, evidenceModel, claimId, verdict, reason);
       },
       recipeRunId: evidence?.selectedRecipeRunId ?? null,
-      evidenceKey: recordedEvidenceKey(evidence?.recordedEvidence),
+      evidenceKey: recordedEvidenceKey(recorded),
       acceptanceStatus,
       acceptanceCriteria,
       acceptanceEvidenceLinks,

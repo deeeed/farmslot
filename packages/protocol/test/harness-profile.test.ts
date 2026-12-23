@@ -124,11 +124,6 @@ test('resolveEvalHarnessIdentity prefers recorded harnessProfile and gracefully 
     label: 'Codex CLI',
     inferred: true,
   });
-  assert.deepEqual(resolveEvalHarnessIdentity({ route: 'claude-acp/local' }), {
-    id: 'claude-acp',
-    label: 'Claude ACP',
-    inferred: true,
-  });
   assert.deepEqual(resolveEvalHarnessIdentity({ route: 'hosted' }), {
     id: 'legacy',
     label: 'legacy',

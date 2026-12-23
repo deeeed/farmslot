@@ -26,7 +26,7 @@ import {
 } from './conversation.js';
 import { compactEventDiagnostics } from './manager.js';
 import { NativeWorkerHistory } from './worker-history.js';
-import { discoverWorkspaceInstructionSources } from './workspace-files.js';
+import { discoverWorkspaceInstructions } from './workspace-files.js';
 
 const session: NativeSessionReadResult['session'] = {
   id: 'session',
@@ -596,7 +596,7 @@ test('NativeConversationJournal bounds oversized openingPrompt to 16 KiB with tr
   }
 });
 
-test('discoverWorkspaceInstructionSources detects standard root instruction files without recursing', () => {
+test('discoverWorkspaceInstructions detects standard root instruction files without recursing', () => {
   const root = mkdtempSync(join(tmpdir(), 'farmslot-instructions-'));
   try {
     writeFileSync(join(root, 'AGENTS.md'), '# Agents\n');
@@ -606,8 +606,18 @@ test('discoverWorkspaceInstructionSources detects standard root instruction file
     mkdirSync(join(root, 'GEMINI.md')); // directory, not a file: must be ignored
     symlinkSync(join(root, 'missing.md'), join(root, '.cursorrules')); // dangling symlink: ignored
 
-    assert.deepEqual(discoverWorkspaceInstructionSources(root), ['AGENTS.md', 'CLAUDE.md']);
-    assert.deepEqual(discoverWorkspaceInstructionSources(join(root, 'does-not-exist')), []);
+    symlinkSync(import.meta.filename, join(root, 'SOUL.md')); // leaves the workspace: no target
+
+    assert.deepEqual(discoverWorkspaceInstructions(root), {
+      sources: ['AGENTS.md', 'CLAUDE.md', 'SOUL.md'],
+      sourceTargets: { 'CLAUDE.md': 'AGENTS.md' },
+    });
+    assert.deepEqual(discoverWorkspaceInstructions(join(root, 'does-not-exist')).sources, []);
+
+    rmSync(join(root, 'SOUL.md'));
+    writeFileSync(join(root, '..rules.md'), '# Dotted\n');
+    symlinkSync('..rules.md', join(root, 'SOUL.md')); // a file name, not a parent folder
+    assert.equal(discoverWorkspaceInstructions(root).sourceTargets?.['SOUL.md'], '..rules.md');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

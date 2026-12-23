@@ -320,7 +320,7 @@ try {
   const models: Record<string, string> = {
     codex: 'gpt-6-luna',
     claude: 'haiku',
-    'claude-acp': 'haiku',
+    antigravity: process.env.FARMSLOT_ACP_PROOF_MODEL ?? 'gemini-3.8-flash-low',
     pi: process.env.FARMSLOT_PI_PROOF_MODEL ?? 'litellm/DeepSeek-V4-Flash',
     cursor: 'auto',
     opencode: process.env.FARMSLOT_OPENCODE_PROOF_MODEL ?? 'litellm/DeepSeek-V4-Flash',

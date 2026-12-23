@@ -141,9 +141,8 @@ try {
   else {
     session = (
       await conn.call<{ session: NativeSessionInfo }>('native.session.create', {
-        runner: 'claude-acp',
-        model: 'haiku',
-        effort: 'low',
+        runner: 'antigravity',
+        model: process.env.FARMSLOT_ACP_PROOF_MODEL ?? 'gemini-3.8-flash-low',
         mode: 'default',
         approvalMode: 'ask',
         cwd,
@@ -236,7 +235,7 @@ try {
     result.visibleStreaming = true;
     const name = 'mobile-allowed-' + crypto.randomUUID().slice(0, 8) + '.txt';
     after = await send(
-      `Use Write once to create ${cwd}/${name} with exactly hello mobile ACP followed by a newline. Use no other tools. Wait for permission and do not retry if denied.`,
+      `Use your file-writing tool once to create ${cwd}/${name} with exactly hello mobile ACP followed by a newline. Use no other tools. Wait for permission and do not retry if denied.`,
     );
     await wait(async () => (await read()).pendingRequests.length > 0, 'mobile Ask permission');
     await ensure('companion-native-approve');
@@ -291,7 +290,7 @@ try {
     result.diffVisible = true;
     const denied = 'mobile-denied-' + crypto.randomUUID().slice(0, 8) + '.txt';
     after = await send(
-      `Use Write once to create ${cwd}/${denied} containing denied. I will deny this request. After denial, stop without retrying or using other tools.`,
+      `Use your file-writing tool once to create ${cwd}/${denied} containing denied. I will deny this request. After denial, stop without retrying or using other tools.`,
     );
     await wait(async () => (await read()).pendingRequests.length > 0, 'mobile denial');
     await ensure('companion-native-deny');
@@ -313,7 +312,7 @@ try {
     await conn.call('native.session.setApprovalMode', { ...target(), approvalMode: 'bypass' });
     const automatic = 'mobile-automatic-' + crypto.randomUUID().slice(0, 8) + '.txt';
     after = await send(
-      `Use Write once to create ${cwd}/${automatic} with exactly automatic mobile ACP followed by a newline. No other tools.`,
+      `Use your file-writing tool once to create ${cwd}/${automatic} with exactly automatic mobile ACP followed by a newline. No other tools.`,
     );
     body = await complete(after);
     const events = body.events.filter((e) => e.sequence > after);

@@ -64,8 +64,6 @@ export interface AcpAdapterConfig {
   /** Apply explicit effort through the advertised thought-level option. */
   effortConfig?: boolean;
   clientCapabilities?: AcpObject;
-  /** Agent-specific session policy stays at the registered adapter boundary. */
-  sessionMetadata?: (options: NativeAdapterOptions) => AcpObject | undefined;
   configureModel?: (
     sessionId: string,
     session: AcpObject,
@@ -437,12 +435,10 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
         };
         if (options.resumeSessionId && !sessionCapabilities.resume)
           throw new Error('Runner does not support saved-session loading');
-        const sessionMetadata = config.sessionMetadata?.(options);
         const session = acpObject(
           await rpc.request(options.resumeSessionId ? 'session/load' : 'session/new', {
             cwd: options.cwd,
             mcpServers: [],
-            ...(sessionMetadata ? { _meta: sessionMetadata } : {}),
             ...(options.resumeSessionId ? { sessionId: options.resumeSessionId } : {}),
           }),
         );

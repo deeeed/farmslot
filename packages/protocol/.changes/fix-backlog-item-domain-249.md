@@ -1,0 +1,1 @@
+- Added an optional `domain` to backlog items and their create and update inputs (`null` on update clears it), and `parseDomainName`, the check `run.create` and the backlog share.

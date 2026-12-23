@@ -39,7 +39,9 @@ import type {
   NativeInteractiveCardSubmitDetail,
   NativeInteractiveCardSubmitOutcome,
 } from '../native-interactive-card.js';
+import { splitDraftItems } from '../native-pasted-text.js';
 
+import { collapseLargePaste } from './native-session-view-composer-extras.js';
 import {
   currentAttachmentTarget,
   currentMultimodalCapabilities,
@@ -363,7 +365,9 @@ export function addDraftFiles(
 ): void {
   if (!files.length) return;
   const caps = currentMultimodalCapabilities(host);
-  const existing = forNewSession ? host.newSessionAttachments : host.draftAttachments;
+  const existing = splitDraftItems(
+    forNewSession ? host.newSessionAttachments : host.draftAttachments,
+  ).files;
   const { accepted, errors } = validateDraftAttachments(files, existing.length, caps);
   if (errors.length) host.error = errors.join(' ');
   else if (accepted.length) host.error = '';
@@ -387,7 +391,10 @@ export function handleComposerPaste(
   forNewSession: boolean,
 ): void {
   const files = extractFilesFromDataTransfer(event.clipboardData);
-  if (!files.length) return;
+  if (!files.length) {
+    collapseLargePaste(host, event, forNewSession);
+    return;
+  }
   event.preventDefault();
   addDraftFiles(host, files, forNewSession);
 }

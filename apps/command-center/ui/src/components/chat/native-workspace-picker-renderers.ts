@@ -16,6 +16,7 @@ import {
   groupWorkspaceChoices,
   type NativeNodeFilterPill,
   type NativeNodeSelectionState,
+  type NativeWorkspaceEmptyState,
 } from './native-workspace-picker-model.js';
 
 export type PickerBadgeTone = 'default' | 'accent' | 'ok' | 'warn' | 'fail';
@@ -180,6 +181,28 @@ export function renderCustomNodePills(
           </button>`,
       )}
     </div>
+  </div>`;
+}
+
+/** Why the filtered node, or every node, has no workspace to offer. */
+export function renderUnavailableEmpty(emptyState: NativeWorkspaceEmptyState) {
+  if (emptyState.kind !== 'node-unavailable' && emptyState.kind !== 'all-nodes-unavailable') {
+    return nothing;
+  }
+  return html`<div
+    class="empty empty--unavailable"
+    role="status"
+    data-testid="native-node-unavailable-empty"
+  >
+    <span class="badge badge--warn">Unavailable</span>
+    <span class="empty-unavailable-message">${emptyState.message}</span>
+    ${emptyState.nodeReasons?.length
+      ? html`<ul class="empty-unavailable-list">
+          ${emptyState.nodeReasons.map(
+            (entry) => html`<li><strong>${entry.label}:</strong> ${entry.reason}</li>`,
+          )}
+        </ul>`
+      : nothing}
   </div>`;
 }
 

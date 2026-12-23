@@ -66,6 +66,7 @@ type CellActions = Pick<
   | 'implementPlan'
   | 'submitCard'
   | 'dismissCard'
+  | 'replyTo'
   | 'respondToRequest'
 >;
 
@@ -104,6 +105,7 @@ function renderEntryCell(
       cardReceipts={current.cardReceipts}
       onSubmitCard={cellActions.submitCard}
       onDismissCard={cellActions.dismissCard}
+      onReply={current.writable ? cellActions.replyTo : undefined}
       onNavigateCard={current.onNavigateCard}
       onOpenMediaItem={current.onOpenMediaItem}
       gatewayUrl={current.gatewayUrl}
@@ -163,6 +165,7 @@ function useTranscriptItemRenderer(transcript: NativeConversationTranscriptModel
     implementPlan,
     submitCard,
     dismissCard,
+    replyTo,
     respondToRequest,
   } = transcript;
 
@@ -176,6 +179,7 @@ function useTranscriptItemRenderer(transcript: NativeConversationTranscriptModel
         implementPlan,
         submitCard,
         dismissCard,
+        replyTo,
         respondToRequest,
       };
       switch (item.kind) {
@@ -211,6 +215,7 @@ function useTranscriptItemRenderer(transcript: NativeConversationTranscriptModel
       disclose,
       implementPlan,
       renderStateRef,
+      replyTo,
       respondToRequest,
       submitCard,
       toggleFold,

@@ -2998,12 +2998,12 @@
       "complexity": 36
     },
     "services/gateway/src/backlog/store.ts::createBacklogItem.cb:withBacklogMutation": {
-      "lines": 86,
-      "complexity": 37
+      "lines": 83,
+      "complexity": 35
     },
     "services/gateway/src/backlog/store.ts::normalizeStoredItem": {
-      "lines": 166,
-      "complexity": 80
+      "lines": 163,
+      "complexity": 78
     },
     "services/gateway/src/backlog/store.ts::reconcileBacklogLinks": {
       "lines": 165,
@@ -3014,12 +3014,12 @@
       "complexity": 30
     },
     "services/gateway/src/backlog/store.ts::updateBacklogItem": {
-      "lines": 245,
+      "lines": 234,
       "complexity": 1
     },
     "services/gateway/src/backlog/store.ts::updateBacklogItem.cb:withBacklogMutation": {
-      "lines": 240,
-      "complexity": 102
+      "lines": 229,
+      "complexity": 95
     },
     "services/gateway/src/chat/chat-action-normalization.ts::normalizeActionParams": {
       "lines": 156,

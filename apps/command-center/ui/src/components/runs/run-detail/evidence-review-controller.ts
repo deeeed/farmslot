@@ -11,7 +11,7 @@ import { readStoredArtifact } from '../../../artifact-response.js';
 import { gateway } from '../../../gateway-client.js';
 import { refreshRunMirror } from '../../shared/run-mirror-refresh.js';
 import { runArtifactUrl } from '../../workspace/workspace-artifacts.js';
-import type { WorkspaceEvidenceComparison } from '../../workspace/workspace-evidence-preview.js';
+import type { WorkspaceEvidenceComparison } from '../../workspace/workspace-evidence-comparison.js';
 
 import {
   captureEvidenceResolver,

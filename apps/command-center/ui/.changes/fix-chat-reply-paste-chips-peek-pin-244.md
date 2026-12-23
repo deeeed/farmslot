@@ -1,0 +1,3 @@
+- Reply to a specific chat message with the new Reply button beside Copy; the next message quotes it.
+- Pastes of 6 or more lines, or 400 or more characters, become a "Pasted text" chip in the chat composer and New Chat, with a preview, Paste inline and Remove.
+- Pin or unpin a session from the header of its side peek.

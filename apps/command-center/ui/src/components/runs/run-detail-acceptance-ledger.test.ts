@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { mock, test } from 'node:test';
 
 import { LitElement, type ReactiveControllerHost } from 'lit';
 
 import type {
   RecipeRunArtifactGroup,
+  RecordedEvidencePackageInput,
   RunDecision,
   RunRecipeRunsForRunResult,
   TaskProgressResult,
@@ -314,4 +316,149 @@ test('publication gate review links do not rebind Run Detail to a foreign recipe
   assert.deepEqual(binds, []);
   accept('monitoring', []);
   assert.deepEqual(binds, ['other']);
+});
+
+test('an output review keeps the attempt its read served instead of the baseline listed first', async (t) => {
+  installFakeGateway(t);
+  location.hash = '#run/run-1';
+  const { RunDetail } = await import('./run-detail.js');
+  const { input }: { input: RecordedEvidencePackageInput } = JSON.parse(
+    readFileSync(
+      new URL(
+        '../../../../../../packages/recipe-runner/test/fixtures/visual-review-package.json',
+        import.meta.url,
+      ),
+      'utf8',
+    ),
+  );
+  const baseline: RecipeRunArtifactGroup = {
+    id: 'baseline',
+    recipeRunId: 'baseline-attempt',
+    label: 'Baseline',
+    groupKind: 'current-artifacts',
+    promoted: false,
+    status: 'fail',
+    source: 'recipe-run-artifacts',
+    artifactRoot: null,
+    artifactManifest: null,
+    recipeJson: null,
+    recipeQualityArtifact: null,
+    qualityReport: null,
+    workerLearnings: null,
+    isStale: false,
+    selectionReason: 'latest-run',
+  };
+  const latest = { ...baseline, id: 'latest', recipeRunId: 'latest-attempt', promoted: true };
+  const served = { ...baseline, id: 'served', recipeRunId: input.claims!.recipeRunId };
+  const decision: RunDecision = {
+    id: 'output',
+    type: 'engine_output_review',
+    title: 'Review run output',
+    description: '',
+    createdAt: '2026-01-01',
+    actions: [],
+    payload: { kind: 'output-review', manifestDigest: 'digest', reportPath: 'artifacts/report.md' },
+  };
+  const accept = (
+    recipeRuns: RecipeRunArtifactGroup[],
+    evidence: RecordedEvidencePackageInput | undefined,
+    picked = '',
+  ) => {
+    const binds: string[] = [];
+    const state: ResourceQueryController<RunRecipeRunsForRunResult>['state'] = {
+      status: 'ready',
+      data: {
+        recipeRuns,
+        // A decision read never names a selection.
+        selectedRecipeRunId: null,
+        recordedEvidence: {
+          contractVersion: 1,
+          artifactPrefix: 'artifacts/run/',
+          errors: [],
+          input: evidence,
+        },
+      },
+    };
+    const view = Object.assign(Object.create(RunDetail.prototype), {
+      requestUpdate() {},
+      run: { id: 'run-1', status: 'reviewing', decisions: [decision] },
+      recipeQuery: { belongsToWorkspace: true, state },
+      _recipeRequestedId: picked,
+      _linkRecipeOverride: '',
+      _selectedRecipeRunId: picked,
+      _pendingRecipeRunSelectionId: '',
+      _bindRecipeRuns() {
+        binds.push(this._recipeRequestedId);
+      },
+    });
+    view._acceptRecipeObservation(state);
+    return { binds, selected: view._selectedRecipeRunId, groupId: view._evidenceGroupId };
+  };
+
+  // Asking again for any other attempt would replace the package the reviewer must judge.
+  assert.deepEqual(accept([baseline, latest, served], input), {
+    binds: [],
+    selected: 'served',
+    groupId: null,
+  });
+  // A package too old to name its execution falls to the attempt the pointer names.
+  assert.deepEqual(accept([baseline, latest], undefined), {
+    binds: [],
+    selected: 'latest',
+    groupId: null,
+  });
+  // The reviewer's own pick of the baseline stands once served.
+  assert.deepEqual(accept([baseline, latest], undefined, 'baseline'), {
+    binds: [],
+    selected: 'baseline',
+    groupId: null,
+  });
+});
+
+test('an attempt nobody asked for gives way to the one a later read serves', async (t) => {
+  installFakeGateway(t);
+  location.hash = '#run/run-1';
+  const { RunDetail } = await import('./run-detail.js');
+  const group = (id: string, promoted: boolean): RecipeRunArtifactGroup => ({
+    id,
+    recipeRunId: `${id}-attempt`,
+    label: id,
+    groupKind: 'latest-valid',
+    promoted,
+    status: 'pass',
+    source: 'recipe-run-artifacts',
+    artifactRoot: null,
+    artifactManifest: null,
+    recipeJson: null,
+    recipeQualityArtifact: null,
+    qualityReport: null,
+    workerLearnings: null,
+    isStale: false,
+    selectionReason: 'latest-run',
+  });
+  const binds: string[] = [];
+  const view = Object.assign(Object.create(RunDetail.prototype), {
+    requestUpdate() {},
+    run: { id: 'run-1', status: 'monitoring', decisions: [] },
+    recipeQuery: { belongsToWorkspace: true },
+    _recipeRequestedId: '',
+    _linkRecipeOverride: '',
+    _selectedRecipeRunId: '',
+    _pendingRecipeRunSelectionId: '',
+    _bindRecipeRuns() {
+      binds.push(this._recipeRequestedId);
+    },
+  });
+  const observe = (recipeRuns: RecipeRunArtifactGroup[], selectedRecipeRunId: string) => {
+    view._acceptRecipeObservation({ status: 'ready', data: { recipeRuns, selectedRecipeRunId } });
+    return view._selectedRecipeRunId;
+  };
+  const both = [group('baseline', false), group('latest', true)];
+  assert.equal(observe([group('baseline', true)], 'baseline'), 'baseline');
+  assert.equal(observe(both, 'latest'), 'latest');
+  assert.deepEqual(binds, []);
+
+  view._recipeRequestedId = 'baseline';
+  assert.equal(observe(both, 'baseline'), 'baseline', 'an attempt someone asked for stays');
+  assert.deepEqual(binds, []);
 });

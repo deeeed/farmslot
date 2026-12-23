@@ -205,6 +205,7 @@ export interface ComposerInputRowProps {
   onOpenAttach: () => void;
   onTriggerScreenCapture: () => void;
   onChangeDraft: (value: string) => void;
+  onSelectDraft: (selection: { start: number; end: number }) => void;
   onBlurDraft: () => void;
   onSend: (delivery?: 'steer') => void;
   onStop: () => void;
@@ -285,6 +286,7 @@ export function ComposerInputRow(props: ComposerInputRowProps) {
         editable={composerEditable && !transcribingDictation}
         value={vm.draft}
         onChangeText={props.onChangeDraft}
+        onSelectionChange={(event) => props.onSelectDraft(event.nativeEvent.selection)}
         onBlur={props.onBlurDraft}
       />
       <ComposerVoiceMicButton

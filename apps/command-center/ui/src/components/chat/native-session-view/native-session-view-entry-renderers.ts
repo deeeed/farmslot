@@ -34,6 +34,7 @@ import { renderThinkingDrawer, renderTurnTelemetryPill } from '../native-session
 
 import { nativeMessagePathTargets } from './native-path-links-view.js';
 import { chatSessionMentionsOf } from './native-session-mentions-controller.js';
+import { canReply, startReply } from './native-session-view-composer-extras.js';
 import { effectiveCardReceipt } from './native-session-view-model.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
 import {
@@ -62,6 +63,8 @@ export function renderMarkdownMessage(
     .pathTargets=${nativeMessagePathTargets(host, entry, content)}
     .sessionMentions=${chatSessionMentionsOf(host)}
     .currentSession=${host.session}
+    ?replyable=${canReply(host)}
+    @chat-reply=${() => startReply(host, 'assistant', content)}
   ></chat-message>`;
 }
 
@@ -189,6 +192,8 @@ function renderAssistantContent(
         .pathTargets=${nativeMessagePathTargets(host, entry, message.content)}
         .sessionMentions=${chatSessionMentionsOf(host)}
         .currentSession=${host.session}
+        ?replyable=${canReply(host)}
+        @chat-reply=${() => startReply(host, 'assistant', message.content)}
       ></chat-message>`;
     }
     const cardKey = `${sessionScope}:${cardKeys[segment.index]}`;
@@ -257,6 +262,17 @@ function renderMessageEntryContent(
             )
           : nothing}
     </div>
+    ${entry.kind === 'user' && entry.text && canReply(host)
+      ? html`<button
+          type="button"
+          class="message-reply"
+          data-testid="native-message-reply"
+          title="Reply to this message"
+          @click=${() => startReply(host, 'user', entry.text)}
+        >
+          Reply
+        </button>`
+      : nothing}
     ${entry.event.type === 'error' && entry.event.data
       ? html`<details>
           <summary>Error details</summary>

@@ -13,6 +13,7 @@ import {
   type NativeTimelineRow,
   type ResourceQueryState,
 } from '@farmslot/protocol/client-cache';
+import type { ComposerPaste } from '@farmslot/protocol/native-session-models/composer-extras';
 
 import {
   buildQuietTimelineRows,
@@ -204,6 +205,8 @@ export interface SavedConversationControls<TPending = unknown> {
   pending?: TPending;
   queued?: TPending[];
   responses?: string[];
+  /** Large pasted texts held beside the draft. */
+  pastes?: ComposerPaste[];
 }
 
 export interface ConversationDraftRequest {

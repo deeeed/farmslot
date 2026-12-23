@@ -1,7 +1,7 @@
 import {
   isReviewMode,
   isReviewValidationDepth,
-  isValidDomainName,
+  parseDomainName,
   parseNativeProfileReference,
   parsePrivacyTier,
   qaDispatchMode,
@@ -395,13 +395,8 @@ export function validateCreateFieldBoundaries(params: RunCreateParams): {
   // reject malformed domain names here instead of letting them reach fixture
   // paths and sed replacement text in sync-fixtures.sh (which validates too).
   // The contract matches worker-template variant names and the pool domain field.
-  const domain = params.domain?.trim() || undefined;
+  const domain = parseDomainName(params.domain);
   const taskNote = normalizeTaskNote(params);
-  if (domain !== undefined && !isValidDomainName(domain)) {
-    throw new Error(
-      `Invalid domain: ${String(params.domain)} — must be a lowercase slug (a-z, 0-9, '._-', no leading/trailing punctuation)`,
-    );
-  }
   if (params.pressureOverride && params.pressureAdmissionRef) {
     throw new Error('run.create accepts either pressureOverride or pressureAdmissionRef, not both');
   }

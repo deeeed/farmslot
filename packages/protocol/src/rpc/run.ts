@@ -636,7 +636,6 @@ export interface RunRecordedEvidenceReview {
   visualReviewAuthority?: import('../recipe/claim-reviews.js').RecipeVisualReviewAuthority;
   /** Frozen source identity for the authenticated human writer; never a latest pointer. */
   visualReviewContext?: { snapshotIdentity: string; decisionId?: string };
-
   /** 0 identifies retained pre-cutover runs; newer/unknown contracts cannot become Legacy. */
   contractVersion: number;
   failureCode?: import('../recipe/run-contract.js').RecordedEvidenceReadFailureCode;
@@ -650,6 +649,7 @@ export interface RunRecordedEvidenceReview {
     'reportPath' | 'manifestDigest' | 'artifactManifest' | 'artifactBundle'
   >;
   input?: import('../recipe/index.js').RecordedEvidencePackageInput;
+  captureLinks?: import('../contracts/index.js').AcceptanceEvidenceLink[];
   /** Package-relative refs map to the existing selected-root artifact endpoint. */
   artifactPrefix: string;
   errors: string[];

@@ -15,7 +15,6 @@ import type {
   NativeSessionEvent,
   NativeSessionInfo,
   NativeSessionListResult,
-  NativeSessionLivenessSummary,
   NativeSessionReadResult,
   NativeSessionResponse,
   NativeSessionSendResult,
@@ -44,6 +43,7 @@ import {
   type NativeWork,
   type ResourceQuery,
 } from '@farmslot/protocol/client-cache';
+import type { ComposerReplyTarget } from '@farmslot/protocol/native-session-models/composer-extras';
 import { defaultModelForRunner, ReviewDispatchViewModel } from '@farmslot/review-dispatch';
 
 import { gateway } from '../../../gateway-client.js';
@@ -80,6 +80,7 @@ import { readSavedChatWorkspaceSplit } from './native-session-split.js';
 import type {
   ApprovalAcknowledgement,
   ArtifactsCacheEntry,
+  LivenessSummaryCache,
   LocalCommand,
   NativeSessionFixture,
   ParsedCardCacheEntry,
@@ -160,6 +161,9 @@ export abstract class NativeSessionViewState extends LitElement {
   @state() draft = '';
   @state() draftAttachments: DraftNativeAttachment[] = [];
   @state() newSessionAttachments: DraftNativeAttachment[] = [];
+  @state() pastePreviewId = '';
+  /** The message the next one replies to; dropped when the view shows another session. */
+  @state() replyTarget?: ComposerReplyTarget;
   @state() dragOver = false;
   sentAttachmentPreviews = new Map<string, string>();
   @state() localCommand?: LocalCommand;
@@ -199,11 +203,7 @@ export abstract class NativeSessionViewState extends LitElement {
   @state() invalidDelivery = false;
   revision = 0;
   timer?: ReturnType<typeof setTimeout>;
-  livenessSummaryCache?: {
-    events: readonly NativeSessionEvent[];
-    lastEventAt?: string;
-    summary: NativeSessionLivenessSummary | null;
-  };
+  livenessSummaryCache?: LivenessSummaryCache;
   readUnavailableSince?: number;
   savedHistoryBoundary?: ReturnType<typeof setTimeout>;
   inventoryCurrent = false;
@@ -281,6 +281,8 @@ export abstract class NativeSessionViewState extends LitElement {
   @state() openingPromptOpen = false;
   /** Whether the optional session instructions disclosure is expanded. */
   @state() instructionsOpen = false;
+  /** Instruction file shown in the preview dialog; empty when it is closed. */
+  @state() instructionFile = '';
   /** Bounded single-entry last-known context occupancy for the active session across projection rollovers. */
   retainedContextFill?: { scope: string; metrics: NativeContextFillMetrics };
   /** Explicit model prefilled by "New session here" so node-change reset in updated() preserves it. */

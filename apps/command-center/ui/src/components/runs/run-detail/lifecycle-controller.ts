@@ -142,6 +142,7 @@ function refreshEvidenceReviewModel(host: RunDetailHost): void {
     comparisonSnapshot: host._recordedEvidence?.comparisonSnapshot,
     criterionSourceUrl: host.run?.links?.find((link) => link.label === 'Jira')?.url,
     package: host._recordedEvidence?.input,
+    captureLinks: host._recordedEvidence?.captureLinks,
     // Saved recipe reads have no resource stamp. Hold only a gateway-observed graph.
     pendingFlow:
       !output && host.recipeQuery.belongsToWorkspace && host._recipeObservation.resourceState
@@ -176,7 +177,7 @@ export function handleRunDetailUpdated(host: RunDetailHost, changed: Map<string,
     changed.has('_selectedRecipeRunId') &&
     host.run &&
     host._selectedRecipeRunId &&
-    host._selectedRecipeRunId !== host._evidenceGroupId
+    host._selectedRecipeRunId !== host._evidenceServedGroupId
   ) {
     host._recipeRequestedId = host._selectedRecipeRunId;
     host._bindRecipeRuns(host.run);

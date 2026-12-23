@@ -40,6 +40,7 @@ import {
   isTerminalRunStatus,
   normalizeRunTags,
   type OkResult,
+  parseDomainName,
   parseGitHubRef,
   PR_BOUND_FLOW_TYPES,
   type QueueItem,
@@ -171,6 +172,7 @@ const BACKLOG_UPDATE_KEYS = new Set([
   'scripted',
   'effort',
   'taskTemplate',
+  'domain',
   'app',
   'prepareProfile',
   'mode',
@@ -327,6 +329,29 @@ function normalizeStringArray(value: unknown): string[] | undefined {
 
 function normalizeOptionalString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+}
+
+type RunTargetFields = Pick<BacklogItem, 'domain' | 'app' | 'prepareProfile'>;
+
+/** The project-defined names (domain, app, prepare profile) an item hands to its runs. */
+function runTargetFields(source: Partial<Record<keyof RunTargetFields, unknown>>): RunTargetFields {
+  const domain = parseDomainName(source.domain);
+  const app = normalizeOptionalString(source.app);
+  const prepareProfile = normalizeOptionalString(source.prepareProfile);
+  return {
+    ...(domain ? { domain } : {}),
+    ...(app ? { app } : {}),
+    ...(prepareProfile ? { prepareProfile } : {}),
+  };
+}
+
+function updateRunTargetFields(item: BacklogItem, params: BacklogUpdateParams): void {
+  const next = runTargetFields(params);
+  for (const field of ['domain', 'app', 'prepareProfile'] as const) {
+    if (params[field] === undefined) continue;
+    if (next[field]) item[field] = next[field];
+    else delete item[field];
+  }
 }
 
 // Run shape an item hands to every run it dispatches (same values as on run.create).
@@ -513,8 +538,6 @@ function normalizeStoredItem(raw: unknown): BacklogRecord | null {
   const effort = normalizeOptionalString(raw.effort);
   const parsedFlowType = flowType as BacklogItem['flowType'];
   const taskTemplate = normalizeBacklogTaskTemplate(parsedFlowType, raw.taskTemplate);
-  const app = normalizeOptionalString(raw.app);
-  const prepareProfile = normalizeOptionalString(raw.prepareProfile);
   const mode = normalizeDispatchMode(raw.mode);
   const devInteractiveProfile = normalizeDevInteractiveProfile(raw.devInteractiveProfile);
   const reviewPolicy = normalizeReviewPolicy(raw.reviewPolicy);
@@ -604,8 +627,7 @@ function normalizeStoredItem(raw: unknown): BacklogRecord | null {
     ...(scripted ? { scripted } : {}),
     ...(effort ? { effort } : {}),
     ...(taskTemplate ? { taskTemplate } : {}),
-    ...(app ? { app } : {}),
-    ...(prepareProfile ? { prepareProfile } : {}),
+    ...runTargetFields(raw),
     ...(mode ? { mode } : {}),
     ...(devInteractiveProfile ? { devInteractiveProfile } : {}),
     ...(reviewPolicy ? { reviewPolicy } : {}),
@@ -1319,8 +1341,6 @@ export async function createBacklogItem(
     const model = normalizeExecutionHint(params.model, 'model');
     const effort = normalizeExecutionHint(params.effort, 'effort');
     const taskTemplate = normalizeBacklogTaskTemplate(params.flowType, params.taskTemplate);
-    const app = normalizeOptionalString(params.app);
-    const prepareProfile = normalizeOptionalString(params.prepareProfile);
     const mode = normalizeDispatchMode(params.mode);
     const devInteractiveProfile = normalizeDevInteractiveProfile(params.devInteractiveProfile);
     const reviewPolicy = normalizeReviewPolicy(params.reviewPolicy);
@@ -1360,8 +1380,7 @@ export async function createBacklogItem(
       ...(params.scripted ? { scripted: params.scripted } : {}),
       ...(effort ? { effort } : {}),
       ...(taskTemplate ? { taskTemplate } : {}),
-      ...(app ? { app } : {}),
-      ...(prepareProfile ? { prepareProfile } : {}),
+      ...runTargetFields(params),
       ...(mode ? { mode } : {}),
       ...(devInteractiveProfile ? { devInteractiveProfile } : {}),
       ...(reviewPolicy ? { reviewPolicy } : {}),
@@ -1530,6 +1549,7 @@ export async function updateBacklogItem(
         item.project = nextProject;
         delete item.allowedSlots;
         delete item.taskTemplate;
+        delete item.domain;
         delete item.app;
         delete item.prepareProfile;
         delete item.scripted;
@@ -1632,19 +1652,7 @@ export async function updateBacklogItem(
       } else if (item.taskTemplate) {
         item.taskTemplate = normalizeBacklogTaskTemplate(item.flowType, item.taskTemplate);
       }
-      if (params.app !== undefined) {
-        const app = params.app === null ? undefined : normalizeOptionalString(params.app);
-        if (app) item.app = app;
-        else delete item.app;
-      }
-      if (params.prepareProfile !== undefined) {
-        const prepareProfile =
-          params.prepareProfile === null
-            ? undefined
-            : normalizeOptionalString(params.prepareProfile);
-        if (prepareProfile) item.prepareProfile = prepareProfile;
-        else delete item.prepareProfile;
-      }
+      updateRunTargetFields(item, params);
       if (params.mode !== undefined) {
         const mode = params.mode === null ? undefined : normalizeDispatchMode(params.mode);
         if (mode) item.mode = mode;
@@ -2181,6 +2189,7 @@ async function buildBacklogQueueParams(
     ...(item.skipPrepare !== undefined ? { skipPrepare: item.skipPrepare } : {}),
     effort: candidate?.effort ?? item.effort,
     taskTemplate,
+    domain: item.domain,
     app: item.app,
     prepareProfile: item.prepareProfile,
     mode: item.mode,

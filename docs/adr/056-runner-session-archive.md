@@ -52,7 +52,7 @@ details are in [Run traces](../reference/run-traces.md).
 Two statements in the decision above are out of date and are corrected here:
 
 - The capability list is wider than Claude, Codex and Grok: Pi also archives
-  (`jsonl`), and `claude-acp` inherits `none`.
+  (`jsonl`).
 - Deleting a run no longer deletes its archive directory: since ADR-039
   Amendment 3, retention moves it to the run archive with the rest of the run's
   storage.

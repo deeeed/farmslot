@@ -1,0 +1,3 @@
+- Fix Run Detail replacing an output review's evidence with the baseline recipe run; it keeps the attempt the latest-valid pointer names.
+- Compare by AC shows Before and After only when both exist, one proof card otherwise, and one line for criteria without media.
+- Show unlinked captures as thumbnails when no criterion has media, and start the Acceptance criteria panel collapsed while the output review already lists the criteria.

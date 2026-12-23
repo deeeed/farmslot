@@ -410,6 +410,49 @@ test('clone rebuilds an archived plan as an editable draft with its own items', 
   assert.deepEqual(queuedNodes(draft.graph.id), ['b']);
 });
 
+test('graph steps and their clones hand their own domain and run policies to run.create', async () => {
+  const graphId = await chainPlan();
+  const reviewSequence = [
+    { runner: 'codex', model: 'gpt-6-astra', effort: 'high', mode: 'cold' as const },
+  ];
+  const shape = {
+    domain: 'trading',
+    allowedSlots: ['slot-b'],
+    completionPolicy: 'hold-for-promotion' as const,
+    reviewSequence,
+  };
+  await backlog.updateBacklogItem(
+    { itemId: nodeOf(graphId, 'a')!.backlogItemId!, mode: 'autonomous', ...shape },
+    operator,
+  );
+  await backlog.updateBacklogItem(
+    { itemId: nodeOf(graphId, 'b')!.backlogItemId!, domain: 'earn' },
+    operator,
+  );
+  const dispatched = (id: string) => {
+    const row = queue
+      .getQueueSnapshot()
+      .find((item) => item.workGraphId === id && item.status === 'queued');
+    assert.equal(row?.workNodeId, 'a');
+    const { domain, allowedSlots, completionPolicy, ...request } = queue.queuedRunCreateParams(
+      row,
+      'sandboxed',
+    );
+    return { domain, allowedSlots, completionPolicy, reviewSequence: request.reviewSequence };
+  };
+  await workGraph.activateWorkGraph({ graphId }, operator);
+  assert.deepEqual(dispatched(graphId), shape);
+
+  await archiveWorkGraph({ graphId }, operator);
+  const { graph: copy } = await cloneWorkGraph({ graphId }, operator);
+  const domains = copy.nodes.map(
+    (node) => backlog.getBacklogItemSnapshot(node.backlogItemId!)?.domain,
+  );
+  assert.deepEqual(domains, ['trading', 'earn', undefined]);
+  await workGraph.activateWorkGraph({ graphId: copy.graph.id }, operator);
+  assert.deepEqual(dispatched(copy.graph.id), shape);
+});
+
 test('clone reports steps it skips or unpins and refuses a live plan', async () => {
   const graphId = await chainPlan();
   await assert.rejects(cloneWorkGraph({ graphId }, operator), /can be edited directly/);

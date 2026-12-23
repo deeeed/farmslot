@@ -1,5 +1,7 @@
 import type { NativeSessionCreateParams, NativeSessionInfo } from '@farmslot/protocol';
 
+import { bundledSkillInstructions, type DiscoveredSkill } from './skill-discovery.js';
+
 /**
  * The drop-in rule of the observable-work skill, word for word (a test compares them). The full
  * CLI contract stays in the skill, which the session reads when it needs it.
@@ -24,10 +26,17 @@ export function observableWorkGuidance(
     : {};
 }
 
-/** The skills hint, followed by the rule when this session has it. */
+/**
+ * Everything Farmslot appends to the runner's own instructions at launch: the skills hint, followed
+ * by the rule when this session has it. The launch sends this text and the session records it.
+ */
 export function sessionInstructions(
-  skills: string | undefined,
+  skills: readonly DiscoveredSkill[],
   { observableWorkGuidance: guided }: Pick<NativeSessionInfo, 'observableWorkGuidance'>,
 ): string | undefined {
-  return [skills, guided && OBSERVABLE_WORK_RULE].filter(Boolean).join('\n\n') || undefined;
+  return (
+    [bundledSkillInstructions(skills), guided && OBSERVABLE_WORK_RULE]
+      .filter(Boolean)
+      .join('\n\n') || undefined
+  );
 }

@@ -1,8 +1,6 @@
 import path from 'node:path';
 
-import { CLAUDE_ACP_EFFORTS } from '@farmslot/agent-runtime/native/claude-acp';
 import {
-  DEFAULT_CLAUDE_MODEL,
   DEFAULT_PI_MODEL,
   isPiThinkingLevel,
   RUNNER_MOBILE_KEY_PROFILES,
@@ -276,48 +274,6 @@ export const SCRIPTED_INTERACTIVE_RUNNER: RunnerDefinition = {
     retryWindowMs: 5000,
   },
 };
-
-export function buildClaudeAcpDefinition(claude: RunnerDefinition): RunnerDefinition {
-  return {
-    // Terminal capabilities fail closed; the native adapter owns conversation recovery.
-    ...NONE_RUNNER_DEFINITION,
-    defaultModel: DEFAULT_CLAUDE_MODEL,
-    acceptsModel: claude.acceptsModel,
-    sessionUsageProvider: claude.sessionUsageProvider,
-    sessionContinuation: { native: true, terminal: null },
-    id: 'claude-acp',
-    personalSeat: claude.personalSeat,
-    harnessProfile: {
-      id: 'claude-acp',
-      runner: 'claude-acp',
-      label: 'Claude ACP',
-      capabilities: {
-        subagents: true,
-        planMode: true,
-        compactionGuard: true,
-        structuredTools: true,
-        mcp: true,
-        nativeChat: true,
-      },
-    },
-    blindModelEnvironment: claude.blindModelEnvironment,
-    nativeTransport: 'acp',
-    nativeOnly: true,
-    nativeChoices: {
-      models: ['sonnet', 'opus', 'haiku'],
-      modes: ['default', 'plan'],
-      efforts: [...CLAUDE_ACP_EFFORTS],
-      defaultEffort: null,
-    },
-    supportsInteractivePrompt: false,
-    supportsTmuxNudges: false,
-    resolvesPreTaskLaunchBlockers: false,
-    processMatchers: ['claude-agent-acp'],
-    requiresExplicitTerminationIdentity: true,
-    flagsByTier: { sandboxed: [], 'full-auto': [], dangerous: [] },
-    acceptsEffort: (_model, effort) => CLAUDE_ACP_EFFORTS.includes(effort),
-  };
-}
 
 export const ANTIGRAVITY_RUNNER_DEFINITION: RunnerDefinition = {
   id: 'antigravity',

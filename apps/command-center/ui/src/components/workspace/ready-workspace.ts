@@ -173,7 +173,7 @@ export class ReadyWorkspace extends ReadyWorkspaceActionPresenter {
       // A model built while the shared evidence read loads marks its criteria pending.
       this._evidencePending = this._evidenceLoading;
       this._evidenceModel = this._gateDecision
-        ? this._reviewEvidenceModel(source?.recordedEvidence, undefined, this._evidenceLoading)
+        ? this._reviewEvidenceModel(source?.recordedEvidence, this._evidenceLoading)
         : null;
       this._evidenceRecipeRunId = source?.selectedRecipeRunId ?? null;
     }
@@ -182,7 +182,6 @@ export class ReadyWorkspace extends ReadyWorkspaceActionPresenter {
 
   private _reviewEvidenceModel(
     source?: RunRecipeRunsForRunResult['recordedEvidence'],
-    readErrors?: string[],
     evidencePending = false,
   ): EvidenceReviewModel {
     return createEvidenceReviewModel({
@@ -195,13 +194,14 @@ export class ReadyWorkspace extends ReadyWorkspaceActionPresenter {
       comparisonSnapshot: this._payload?.prPackage?.reviewSnapshot,
       criterionSourceUrl: this._canonicalRun?.links?.find((link) => link.label === 'Jira')?.url,
       package: source?.input,
+      captureLinks: source?.captureLinks,
       contractVersion: source?.contractVersion,
       claimOverrideAuthority: source?.claimOverrideAuthority,
       visualReviewAuthority: source?.visualReviewAuthority,
       visualReviewContext: source?.visualReviewContext,
       artifactPrefix: source?.artifactPrefix,
       packagePath: source?.packagePath,
-      readErrors: source?.errors ?? readErrors,
+      readErrors: source?.errors,
     });
   }
   /** A criterion's "Review evidence" opens the full-screen review on it. */

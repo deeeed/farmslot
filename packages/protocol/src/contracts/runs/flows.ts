@@ -341,3 +341,16 @@ export const DOMAIN_NAME_RE = /^[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?$/;
 export function isValidDomainName(value: string): boolean {
   return DOMAIN_NAME_RE.test(value);
 }
+
+/** Entry-point parse of an optional domain: trims, treats blank or null as unset, throws on a bad name. */
+export function parseDomainName(value: unknown): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  const domain = typeof value === 'string' ? value.trim() : undefined;
+  if (domain === '') return undefined;
+  if (domain === undefined || !isValidDomainName(domain)) {
+    throw new Error(
+      `Invalid domain: ${String(value)} — must be a lowercase slug (a-z, 0-9, '._-', no leading/trailing punctuation)`,
+    );
+  }
+  return domain;
+}

@@ -31,7 +31,6 @@ export const BLOCKED_NATIVE_SESSION_ENV_KEYS: ReadonlySet<string> = new Set([
   'GW_URL',
   'GATEWAY_URL',
   // Server-derived runner executable overrides
-  'FARMSLOT_CLAUDE_ACP_EXECUTABLE',
   'FARMSLOT_AGY_EXECUTABLE',
   'CLAUDE_CODE_EXECUTABLE',
   // Parent runner invocation context and dynamic linker injection variables

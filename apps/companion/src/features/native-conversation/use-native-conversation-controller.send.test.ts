@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test, { mock } from 'node:test';
 
-import React from 'react';
+import React, { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 
 import {
@@ -11,6 +12,7 @@ import {
 } from '@farmslot/protocol';
 import type { NativeConversationState } from '@farmslot/protocol/client-cache';
 
+import { installMinimalDom } from '../../components/minimal-dom.fixtures';
 import {
   createInteractiveCardReceiptStore,
   createNativeConversationStorage,
@@ -22,17 +24,24 @@ let hasClient = true;
 const sentRequests: Array<{ method: string; params: Record<string, unknown> }> = [];
 let failAttachmentUpload = false;
 const createRequests: unknown[] = [];
+let uploadGate: Promise<void> | undefined;
+let resumedSession: NativeSessionReadResult['session'] | undefined;
 
 const mockClient = {
   connectionGeneration: 1,
   get connectionState() {
     return connectionStatus;
   },
+  subscribe: () => () => undefined,
   request: async (method: string, params: Record<string, unknown> = {}) => {
     if (method === Methods.NATIVE_SESSION_ATTACHMENT_UPLOAD && failAttachmentUpload) {
       throw new Error('Attachment upload rejected by host');
     }
     sentRequests.push({ method, params });
+    if (method === Methods.NATIVE_SESSION_ATTACHMENT_UPLOAD) {
+      await uploadGate;
+      return { ...params, kind: 'document', receivedBytes: params.byteLength, complete: true };
+    }
     return { commandId: String(params.commandId ?? 'cmd-1'), submitted: true, queued: false };
   },
 };
@@ -189,7 +198,11 @@ mock.module('./use-native-session-resume', {
   namedExports: {
     useNativeSessionResume: () => ({
       viewModel: { available: false, busy: false, ready: false, error: '', profiles: {} },
-      actions: { profiles: {}, resume: async () => undefined, implement: async () => undefined },
+      actions: {
+        profiles: {},
+        resume: async () => resumedSession,
+        implement: async () => undefined,
+      },
     }),
   },
 });
@@ -305,4 +318,151 @@ test('New Chat hands its Observable Work choice to the session it starts', async
   await controller.actions.creation.create('hi', true);
   await controller.actions.creation.create('hi', false);
   assert.deepEqual(createRequests, [true, false]);
+});
+
+test('a send carries the reply and pasted texts once, also when steering', async () => {
+  connectionStatus = 'connected';
+  hasClient = true;
+  failAttachmentUpload = false;
+  for (const delivery of [undefined, 'steer'] as const) {
+    storageMap.clear();
+    sentRequests.length = 0;
+    const { actions } = await renderController(true);
+    actions.collapsePaste('a wall of logs', 'this one');
+    actions.setReply({
+      author: 'assistant',
+      label: 'Codex',
+      preview: 'Which log?',
+      quote: 'Which log?',
+    });
+    await actions.send(delivery);
+    await actions.send(delivery);
+    const sent = sentRequests.filter((req) => req.method === Methods.NATIVE_SESSION_SEND);
+    assert.deepEqual(
+      sent.map((req) => req.params.text),
+      ['> Replying to your earlier message:\n> Which log?\n\na wall of logs\n\nthis one'],
+    );
+    const saved = JSON.parse(storageMap.get(STORAGE_KEY) ?? '{}') as Record<string, unknown>;
+    assert.deepEqual([saved.draft, saved.pastes], ['', undefined]);
+  }
+});
+
+test('a paste is kept with the draft until sent, and goes out without typed text', async () => {
+  storageMap.clear();
+  sentRequests.length = 0;
+  connectionStatus = 'connected';
+  hasClient = true;
+  const { actions } = await renderController(true);
+  actions.collapsePaste('first', '');
+  actions.collapsePaste('second', '');
+  await actions.saveDraft();
+  const saved = JSON.parse(storageMap.get(STORAGE_KEY) ?? '{}') as {
+    pastes: { id: string; text: string }[];
+  };
+  assert.deepEqual(
+    saved.pastes.map((paste) => paste.text),
+    ['first', 'second'],
+  );
+  actions.removePaste(saved.pastes[0]!.id);
+  await actions.send();
+  assert.equal(sentRequests.at(-1)?.params.text, 'second');
+});
+
+test('Paste inline puts the text back after what was typed', async () => {
+  storageMap.clear();
+  const { actions } = await renderController(true);
+  actions.collapsePaste('pasted', 'typed');
+  await actions.saveDraft();
+  const { pastes } = JSON.parse(storageMap.get(STORAGE_KEY)!) as { pastes: { id: string }[] };
+  actions.inlinePaste(pastes[0]!.id);
+  await actions.saveDraft();
+  const saved = JSON.parse(storageMap.get(STORAGE_KEY)!) as Record<string, unknown>;
+  assert.deepEqual([saved.draft, saved.pastes], ['typed\npasted', undefined]);
+});
+
+test('Resume carries the pasted texts to the resumed conversation with the draft', async () => {
+  storageMap.clear();
+  connectionStatus = 'connected';
+  hasClient = true;
+  const { actions } = await renderController(true);
+  actions.collapsePaste('a wall of logs', 'typed');
+  resumedSession = { ...session, id: 'resumed' };
+  await actions.resume.resume();
+  resumedSession = undefined;
+  const saved = JSON.parse(storageMap.get(STORAGE_KEY.replace('copilot-session', 'resumed'))!) as {
+    draft: string;
+    pastes: { text: string }[];
+  };
+  assert.equal(saved.draft, 'typed');
+  assert.deepEqual(
+    saved.pastes.map((paste) => paste.text),
+    ['a wall of logs'],
+  );
+});
+
+test('a send whose upload outlasts its conversation leaves the next one alone and is kept', async () => {
+  storageMap.clear();
+  sentRequests.length = 0;
+  connectionStatus = 'connected';
+  hasClient = true;
+  failAttachmentUpload = false;
+  readyOverride = true;
+  const { useNativeConversationController } = await import('./use-native-conversation-controller');
+  let controller!: ReturnType<typeof useNativeConversationController>;
+  const Host = ({ sessionId }: { sessionId: string }) => {
+    controller = useNativeConversationController({ sessionId, executionNodeId: 'local' });
+    return null;
+  };
+  Object.assign(globalThis, { __DEV__: false });
+  const dom = installMinimalDom();
+  const root = createRoot(dom.container);
+  const show = (sessionId: string) =>
+    act(async () => root.render(React.createElement(Host, { sessionId })));
+  let finishUpload!: () => void;
+  uploadGate = new Promise((resolve) => (finishUpload = resolve));
+  try {
+    await show('left-session');
+    await act(async () => {
+      // As a file shared into the app is staged: it uploads when the message is sent.
+      controller.actions.addAttachment(
+        { filename: 'note.txt', mimeType: 'text/plain', base64: 'aGVsbG8=' },
+        { deferUpload: true },
+      );
+      controller.actions.collapsePaste('first paste', 'first draft');
+    });
+    let sending!: Promise<unknown>;
+    await act(async () => {
+      sending = controller.actions.send();
+    });
+    assert.equal(controller.viewModel.attachments[0]?.status, 'uploading');
+    await show('next-session');
+    assert.equal(controller.viewModel.pastes.length, 0, 'the next conversation starts clean');
+    await act(async () => controller.actions.collapsePaste('next paste', 'next draft'));
+    await act(async () => {
+      finishUpload();
+      await sending;
+    });
+    assert.equal(controller.viewModel.draft, 'next draft');
+    assert.equal(controller.viewModel.canSend, true, 'the next conversation can send');
+    assert.deepEqual(
+      controller.viewModel.pastes.map((paste) => paste.text),
+      ['next paste'],
+    );
+    const kept = JSON.parse(
+      storageMap.get(STORAGE_KEY.replace('copilot-session', 'left-session')) ?? '{}',
+    ) as {
+      draft?: string;
+      pastes?: { text: string }[];
+    };
+    assert.equal(kept.draft, 'first draft');
+    assert.deepEqual(
+      kept.pastes?.map((paste) => paste.text),
+      ['first paste'],
+    );
+    assert.ok(!sentRequests.some((req) => req.method === Methods.NATIVE_SESSION_SEND));
+  } finally {
+    uploadGate = undefined;
+    await act(async () => root.unmount());
+    dom.restore();
+  }
 });

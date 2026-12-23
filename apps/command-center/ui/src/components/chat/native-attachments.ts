@@ -20,6 +20,7 @@ import {
   sanitizeNativeAttachmentFilename,
 } from '@farmslot/protocol';
 
+import { renderPastedTextChip } from './native-pasted-text.js';
 import type { NativeSessionApi } from './native-workspace.js';
 
 export interface DraftNativeAttachment {
@@ -36,6 +37,8 @@ export interface DraftNativeAttachment {
   ref?: NativeChatAttachmentRef;
   /** The host generation holding the uploaded file, and when it got there. */
   staged?: { generation: string; at: number };
+  /** Pasted text shown as a chip: it joins the message text and is never uploaded. */
+  pastedText?: string;
 }
 
 export interface AttachmentValidationResult {
@@ -217,46 +220,47 @@ export function renderComposerAttachmentStrip(
 ) {
   if (!attachments.length) return nothing;
   return html`<div class="att-strip" data-testid="native-attachment-strip">
-    ${attachments.map(
-      (att) =>
-        html`<div
-          class="att-chip ${att.status === 'error' ? 'att-chip-error' : ''}"
-          data-testid="native-attachment-chip"
-          data-attachment-id=${att.attachmentId}
-          data-status=${att.status}
-        >
-          ${att.kind === 'image' && att.previewUrl
-            ? html`<img class="att-thumb" src=${att.previewUrl} alt=${att.filename} />`
-            : html`<span class="att-icon" aria-hidden="true">${attachmentKindBadge(att)}</span>`}
-          <span class="att-meta">
-            <span class="att-name" title=${att.filename}>${att.filename}</span>
-            <span class="att-sub">
-              ${att.status === 'uploading'
-                ? `Uploading ${Math.round(att.progress * 100)}%`
-                : att.status === 'error'
-                  ? (att.error ?? 'Upload failed')
-                  : formatNativeAttachmentBytes(att.byteLength)}
-            </span>
-          </span>
-          ${att.status === 'error' && onRetry
-            ? html`<button
-                type="button"
-                class="att-retry"
-                title="Retry upload"
-                @click=${() => onRetry(att.attachmentId)}
-              >
-                Retry
-              </button>`
-            : nothing}
-          <button
-            type="button"
-            class="att-remove"
-            aria-label=${`Remove ${att.filename}`}
-            @click=${() => onRemove(att.attachmentId)}
+    ${attachments.map((att) =>
+      att.pastedText !== undefined
+        ? renderPastedTextChip(att, onRemove)
+        : html`<div
+            class="att-chip ${att.status === 'error' ? 'att-chip-error' : ''}"
+            data-testid="native-attachment-chip"
+            data-attachment-id=${att.attachmentId}
+            data-status=${att.status}
           >
-            ×
-          </button>
-        </div>`,
+            ${att.kind === 'image' && att.previewUrl
+              ? html`<img class="att-thumb" src=${att.previewUrl} alt=${att.filename} />`
+              : html`<span class="att-icon" aria-hidden="true">${attachmentKindBadge(att)}</span>`}
+            <span class="att-meta">
+              <span class="att-name" title=${att.filename}>${att.filename}</span>
+              <span class="att-sub">
+                ${att.status === 'uploading'
+                  ? `Uploading ${Math.round(att.progress * 100)}%`
+                  : att.status === 'error'
+                    ? (att.error ?? 'Upload failed')
+                    : formatNativeAttachmentBytes(att.byteLength)}
+              </span>
+            </span>
+            ${att.status === 'error' && onRetry
+              ? html`<button
+                  type="button"
+                  class="att-retry"
+                  title="Retry upload"
+                  @click=${() => onRetry(att.attachmentId)}
+                >
+                  Retry
+                </button>`
+              : nothing}
+            <button
+              type="button"
+              class="att-remove"
+              aria-label=${`Remove ${att.filename}`}
+              @click=${() => onRemove(att.attachmentId)}
+            >
+              ×
+            </button>
+          </div>`,
     )}
   </div>`;
 }
