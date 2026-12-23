@@ -18,6 +18,7 @@ import {
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 
 import './eval-bench-comparison-view.js';
+import './eval-dataset-view.js';
 
 import { browserViewState, ViewStateController } from '../../utils/view-state.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
@@ -101,16 +102,32 @@ export class EvalBenchView extends LitElement {
           >${trial.reference.head ? 'Original usage not captured' : 'Original unavailable'}</span
         >`;
   }
-  render() {
-    const data = this.data.state.data;
+  private actions() {
+    return html`<button @click=${() => void this.data.retry()}>Refresh</button>
+      <button @click=${() => browserViewState.set(EVAL_BENCH_VIEW, 'datasets')}>
+        Compare datasets
+      </button>
+      <button @click=${() => browserViewState.set(EVAL_BENCH_VIEW, 'plan')}>Plan trials</button>`;
+  }
+  private alternateView(data?: EvalBenchResult) {
+    if (this.view.state.get(EVAL_BENCH_VIEW) === 'datasets')
+      return html`<eval-dataset-view
+        .bench=${this.data.state}
+        .refreshBench=${this.data.retry}
+      ></eval-dataset-view>`;
     if (!data)
       return html`<div class="eval-cockpit">
         <p role="status">${this.data.state.error?.message ?? 'Reading benchmark records…'}</p>
-        <button @click=${() => void this.data.retry()}>Refresh</button>
-        <button @click=${() => browserViewState.set(EVAL_BENCH_VIEW, 'plan')}>Plan trials</button>
+        ${this.actions()}
       </div>`;
     if (this.view.state.get(EVAL_BENCH_COMPARE).length)
       return html`<eval-bench-comparison-view .bench=${data}></eval-bench-comparison-view>`;
+    return nothing;
+  }
+  render() {
+    const data = this.data.state.data;
+    const alternate = this.alternateView(data);
+    if (!data || alternate !== nothing) return alternate;
     const groupBy = this.groupBy();
     const trials = data.trials.filter(
       (t) =>
@@ -129,10 +146,7 @@ export class EvalBenchView extends LitElement {
           <p>Main score: original before review. Merged output is a separate comparison.</p>
           <small>${data.dataset ?? 'No benchmark dataset configured'}</small>
         </div>
-        <div>
-          <button @click=${() => void this.data.retry()}>Refresh</button>
-          <button @click=${() => browserViewState.set(EVAL_BENCH_VIEW, 'plan')}>Plan trials</button>
-        </div>
+        <div>${this.actions()}</div>
       </section>
       ${!data.configured
         ? html`<section class="eval-panel">
