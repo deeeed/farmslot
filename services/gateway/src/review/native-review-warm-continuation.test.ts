@@ -562,9 +562,16 @@ for (const status of [' M a.ts\0', 'M  a.ts\0', '?? new.ts\0']) {
   });
 }
 
+const retainedBundle = {
+  storeId: 'store',
+  bundleDigest: 'digest',
+  taskKey: 'task',
+  manifestDigest: 'manifest',
+};
+
 test('review files are staged only after the finishing worker ends its turn', async (t) => {
   const run = await prePublishRun(t);
-  updateRun(run.id, { artifactBundle: 'retained-bundle' });
+  updateRun(run.id, { artifactBundle: retainedBundle });
   workerTurns = ['making-progress', 'making-progress', 'idle'];
   await review(run.id);
   assert.deepEqual(stagingOrder, ['making-progress', 'making-progress', 'idle', 'copy']);
@@ -572,7 +579,7 @@ test('review files are staged only after the finishing worker ends its turn', as
 
 test('a review superseded while the worker finishes stages nothing', async (t) => {
   const run = await prePublishRun(t);
-  updateRun(run.id, { artifactBundle: 'retained-bundle' });
+  updateRun(run.id, { artifactBundle: retainedBundle });
   workerTurns = Array.from({ length: 1_000 }, () => 'making-progress' as const);
   const reviewing = review(run.id);
   updateRun(run.id, { engineState: { ...run.engineState, generation: 1 } });

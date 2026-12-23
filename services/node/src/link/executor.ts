@@ -1,17 +1,5 @@
-import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import {
-  access,
-  link,
-  lstat,
-  mkdir,
-  open,
-  realpath,
-  rename,
-  rm,
-  stat,
-  unlink,
-} from 'node:fs/promises';
+import { access, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
@@ -23,7 +11,6 @@ import {
   type NodeLinkPrincipal,
   type NodeLinkProcessUpdate,
   type NodeLinkTerminalSize,
-  type NodeLinkWriteFilesInput,
   type TerminalInputSequence,
 } from '@farmslot/protocol';
 
@@ -44,6 +31,7 @@ import { executeTaskRuntime } from '../commands/task-runtime.js';
 
 import { type NodeLinkCommandExecutor, NodeLinkCommands } from './commands.js';
 import { NodeLinkEphemeralCommands } from './ephemeral.js';
+import { beginTransfer, checkPath, commitTransfer, writeTransferFiles } from './file-transfer.js';
 import { parseNodeLinkGrant, parseNodeLinkOperation } from './operations.js';
 import {
   INLINE_PROCESS_RESULT_MAX_BYTES,
@@ -51,15 +39,7 @@ import {
   runNodeLinkProcess,
 } from './process-result.js';
 import { type NodeLinkTerminal, openNodeLinkTerminal } from './terminal.js';
-import {
-  closeTransferDirectory,
-  isStagedPlace,
-  openTransferDirectory,
-  placeTransferPath,
-  removeAbandonedTransfers,
-  stagedFile,
-  type TransferPlace,
-} from './transfer-staging.js';
+import { isStagedPlace, placeTransferPath } from './transfer-staging.js';
 
 const equal = isDeepStrictEqual;
 
@@ -293,81 +273,6 @@ export class NodeLinkExecutor {
     return { typed: await this.activeTerminal(command).write(data, seq, paneId) };
   }
 
-  /** Refuse static parent/final symlinks as well as lexical escapes before reusing file adapters. */
-  private async checkPath(root: string, relative: string): Promise<void> {
-    if ((await realpath(root)) !== path.resolve(root))
-      throw new NodeLinkFailure('POLICY_REFUSED', 'Admitted file root must be canonical.');
-    let current = root;
-    for (const part of relative.split('/').filter((part) => part && part !== '.')) {
-      current = path.join(current, part);
-      try {
-        if ((await lstat(current)).isSymbolicLink())
-          throw new NodeLinkFailure(
-            'POLICY_REFUSED',
-            'File operation refuses a symlink component.',
-          );
-      } catch (error) {
-        if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return;
-        throw error;
-      }
-    }
-  }
-
-  private async sync(file: string): Promise<void> {
-    const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
-    try {
-      await handle.sync();
-    } finally {
-      await handle.close();
-    }
-  }
-
-  private async writeFiles(
-    command: NodeLinkCommand,
-    input: NodeLinkWriteFilesInput,
-    directory: TransferPlace,
-    signal: AbortSignal,
-  ): Promise<{ ok: true; count: number }> {
-    const { root } = input;
-    let count = 0;
-    for (const [index, file] of input.files.entries()) {
-      const relative = path.join(input.relPath, file.path);
-      const relPath = path.join(directory.relPath, String(index));
-      const staged = path.join(directory.root, relPath);
-      const destination = path.join(root, relative);
-      await this.checkPath(root, relative);
-      await this.checkPath(directory.root, relPath);
-      this.authorize(command);
-      signal.throwIfAborted();
-      await fsWriteChunk({
-        root: directory.root,
-        relPath,
-        offset: 0,
-        content: file.content,
-        truncate: true,
-        ...(file.mode !== undefined ? { mode: file.mode } : {}),
-      });
-      await mkdir(path.dirname(destination), { recursive: true });
-      await this.checkPath(root, relative);
-      this.authorize(command);
-      signal.throwIfAborted();
-      await this.sync(staged);
-      if (input.createOnly) {
-        try {
-          await link(staged, destination);
-        } catch (error) {
-          if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error;
-          await unlink(staged);
-          continue;
-        }
-        await unlink(staged);
-      } else await rename(staged, destination);
-      await this.sync(path.dirname(destination));
-      count++;
-    }
-    return { ok: true, count };
-  }
-
   private async execute(command: NodeLinkCommand, signal: AbortSignal): Promise<unknown> {
     const grant = this.authorize(command);
     const typed = parseNodeLinkOperation(command);
@@ -458,9 +363,12 @@ export class NodeLinkExecutor {
                   ),
                 ]
               : [{ root, relPath: typed.input.relPath }];
-    for (const place of places) await this.checkPath(place.root, place.relPath);
-    this.authorize(command);
-    signal.throwIfAborted();
+    for (const place of places) await checkPath(place.root, place.relPath);
+    const assertAdmitted = () => {
+      this.authorize(command);
+      signal.throwIfAborted();
+    };
+    assertAdmitted();
     switch (typed.operation) {
       case 'file.exists':
         return fsExists(typed.input);
@@ -479,56 +387,12 @@ export class NodeLinkExecutor {
         return fsWrite(typed.input);
       case 'file.write-range':
         return fsWriteChunk({ ...typed.input, ...places[0] });
-      case 'file.write-files': {
-        const transfer = createHash('sha256').update(command.commandId).digest('hex');
-        const place = await placeTransferPath(root, stagedFile(transfer, 'files'));
-        const directory = { root: place.root, relPath: path.dirname(place.relPath) };
-        await this.checkPath(directory.root, directory.relPath);
-        await openTransferDirectory(directory);
-        try {
-          return await this.writeFiles(command, typed.input, directory, signal);
-        } finally {
-          await rm(path.join(directory.root, directory.relPath), { recursive: true, force: true });
-        }
-      }
-      case 'file.commit': {
-        const input = typed.input;
-        const [stagedPlace] = places;
-        const fingerprint = await fsHash(stagedPlace);
-        if (fingerprint.sha256 !== input.sha256 || fingerprint.size !== input.size)
-          throw new NodeLinkFailure(
-            'TRANSFER_INTEGRITY',
-            'Staged file differs from its admitted source.',
-          );
-        this.authorize(command);
-        signal.throwIfAborted();
-        const staged = path.join(stagedPlace.root, stagedPlace.relPath);
-        const destination = path.join(input.root, input.destinationRelPath);
-        await mkdir(path.dirname(destination), { recursive: true });
-        await this.checkPath(input.root, input.destinationRelPath);
-        await this.sync(staged);
-        if (input.createOnly) {
-          try {
-            await link(staged, destination);
-          } catch (error) {
-            if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST'))
-              throw error;
-            await unlink(staged);
-            await closeTransferDirectory(root, stagedPlace);
-            return { committed: false, sha256: input.sha256 };
-          }
-          await unlink(staged);
-        } else await rename(staged, destination);
-        await this.sync(path.dirname(destination));
-        await closeTransferDirectory(root, stagedPlace);
-        return { committed: true, sha256: input.sha256 };
-      }
+      case 'file.write-files':
+        return writeTransferFiles(typed.input, command.commandId, assertAdmitted);
+      case 'file.commit':
+        return commitTransfer(typed.input, places[0], assertAdmitted);
       case 'file.mkdir':
-        if (isStagedPlace(root, places[0])) {
-          await removeAbandonedTransfers(places[0]);
-          await openTransferDirectory(places[0]);
-          return { ok: true };
-        }
+        if (isStagedPlace(root, places[0])) return beginTransfer(places[0]);
         return fsMkdir(typed.input);
       case 'file.delete': {
         try {
