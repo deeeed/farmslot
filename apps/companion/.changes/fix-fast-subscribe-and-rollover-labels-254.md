@@ -1,0 +1,2 @@
+- Rename **Roll over** to **Replace session**, which starts a fresh session and closes this one, and **Hand over** to **Copy handover brief**, which leaves this one open.
+- Large chats on slow links get 45 seconds to open instead of 15.

@@ -82,10 +82,15 @@ function createSeededConversationJournal(
   record: ConversationRecordSlice,
   lease: string,
 ): NativeConversationJournal {
-  const scopeStart = lease
-    ? (record.workerHistory.read(lease, noWorkerEvents, [], undefined, 1).scope?.startAfter ?? 0)
-    : 0;
-  const seeded = scopeSeeds(record, scopeStart, eventCount(record));
+  const window = lease
+    ? record.workerHistory.read(lease, noWorkerEvents, [], undefined, 1)
+    : undefined;
+  const seeded = scopeSeeds(
+    record,
+    window?.scope?.startAfter ?? 0,
+    eventCount(record),
+    window ? window.analytics : record.analytics,
+  );
   return new NativeConversationJournal(
     state.conversationGeneration,
     seeded.openingPrompt,
@@ -93,18 +98,26 @@ function createSeededConversationJournal(
   );
 }
 
-/** The opening prompt and analytics of the events at `(start, end]`, streamed. */
+/**
+ * The opening prompt and analytics of the events at `(start, end]`. `held` is the accumulator the
+ * record already keeps for that scope: when it reaches `end`, only the events up to the first
+ * prompt are read. Without it, or when it is behind, every event is streamed.
+ */
 function scopeSeeds(
   record: ConversationRecordSlice,
   start: number,
   end: number,
+  held: NativeSessionAnalyticsAccumulator | undefined,
 ): { openingPrompt?: NativeSessionOpeningPrompt; analytics?: NativeSessionAnalyticsAccumulator } {
+  const current = held?.lastSequence === end ? held : undefined;
   let openingPrompt: NativeSessionOpeningPrompt | undefined;
-  let analytics: NativeSessionAnalyticsAccumulator | undefined;
+  let analytics = current;
   forEachEvent(record, start, end, (event) => {
     openingPrompt ??= buildOpeningPromptFromEvent(event);
+    if (current) return !openingPrompt;
     const next = foldNativeSessionAnalyticsEvent(analytics, event);
     if (hasNativeSessionAnalyticsAccumulatorData(next)) analytics = next;
+    return true;
   });
   return { openingPrompt, ...(analytics ? { analytics } : {}) };
 }
@@ -288,7 +301,7 @@ export function openConversation(
       128,
       generation,
     );
-    const seeds = scopeSeeds(record, startAfter, end);
+    const seeds = scopeSeeds(record, startAfter, end, metadata.analytics);
     const openingPrompt = start > startAfter ? seeds.openingPrompt : undefined;
     const analytics = seeds.analytics;
     journal = new NativeConversationJournal(state.conversationGeneration);

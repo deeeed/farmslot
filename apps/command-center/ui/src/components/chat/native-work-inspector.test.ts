@@ -199,12 +199,13 @@ test('git shows the branch, what is dirty beyond the list, and CI only for a mon
   assert.equal(text.match(/data-ci=pass/g)?.length, 1, 'not lent to the same number elsewhere');
 });
 
-test('health offers Roll over only for a large log that may be rolled over', () => {
+test('health offers Replace session only for a large log that may be rolled over', () => {
   const large = { ...session, journalBytes: 60 * 1024 * 1024 };
   let rolled = 0;
   const roll = () => void rolled++;
   const tab = renderHealthTab({ ...data, session: large }, roll);
   assert.match(flat(tab), /Keep rows\?.*Yes, keep/);
+  assert.match(flat(tab), /data-testid="work-roll-over"[^>]*> Replace session </);
   litButtonClick(tab, 'work-roll-over')?.();
   assert.equal(rolled, 1);
   for (const none of [

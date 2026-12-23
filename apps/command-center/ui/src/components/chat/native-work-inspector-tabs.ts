@@ -343,7 +343,7 @@ export function renderHealthTab(
               <span data-tone=${journal.large ? 'warn' : 'muted'}>${journal.label}</span>
               ${journal.large && rollOver
                 ? html`<button type="button" data-testid="work-roll-over" @click=${rollOver}>
-                    Roll over
+                    Replace session
                   </button>`
                 : nothing}
             </div>

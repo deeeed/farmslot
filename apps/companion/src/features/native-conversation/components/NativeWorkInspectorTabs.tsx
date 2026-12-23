@@ -433,7 +433,7 @@ export function HealthTab({ detail, onRollOver, ...input }: WorkInspectorTabProp
               style={styles.action}
               onPress={onRollOver}
             >
-              <Text style={styles.link}>Roll over to a fresh session</Text>
+              <Text style={styles.link}>Replace session</Text>
             </Pressable>
           ) : null}
         </Card>

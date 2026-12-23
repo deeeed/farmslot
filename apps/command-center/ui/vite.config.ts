@@ -79,6 +79,7 @@ const LAZY_CLIENT_CACHE_MODULES = [
   'native-conversation-window.ts',
   'native-conversation.ts',
   'native-history.ts',
+  'native-history-read.ts',
   'native-profile-read-issue.ts',
   'native-session-bookmarks.ts',
   'native-session-chapters.ts',

@@ -126,11 +126,11 @@ function HealthStrip({ model, onOpenSheet, onCompact, onSnooze, onRollOver }: Su
         <Pressable
           testID="companion-native-session-health-handover"
           accessibilityRole="button"
-          accessibilityHint="Explains what handing over does before anything happens"
+          accessibilityHint="Explains what the brief does before anything is copied"
           style={[styles.action, { borderColor: tint }]}
           onPress={onOpenSheet}
         >
-          <Text style={[styles.actionText, styles.primaryActionText]}>Hand over</Text>
+          <Text style={[styles.actionText, styles.primaryActionText]}>Copy handover brief</Text>
         </Pressable>
         <Pressable
           testID="companion-native-session-health-dismiss"
@@ -287,7 +287,7 @@ function SessionHealthBanner({ contextFill, ...props }: SessionBannerProps) {
 /**
  * Compact single-line amber/red health strip for long sessions. A mild warning on a compacting
  * session starts as a pill; a snooze keeps the pill for the rest of the session until it turns
- * critical. Hand over, the summary and the pill open a sheet that explains before acting.
+ * critical. Copy handover brief, the summary and the pill open a sheet that explains before acting.
  */
 export const NativeSessionHealthBanner = memo(function NativeSessionHealthBanner(
   props: NativeSessionHealthBannerProps,

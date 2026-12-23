@@ -99,7 +99,7 @@ export const NativeSessionHealthSheet = memo(function NativeSessionHealthSheet({
           testID="companion-native-session-health-why"
         />
         <Section
-          title="What Hand over does"
+          title="What the handover brief does"
           lines={explanation.whatHandoverDoes}
           testID="companion-native-session-health-what"
         />

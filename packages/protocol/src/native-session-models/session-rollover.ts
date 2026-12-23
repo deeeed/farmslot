@@ -52,7 +52,7 @@ export class StaleNativeSessionRolloverError extends Error {}
 function assertApprovalConfirmed(session: Pick<NativeSessionInfo, 'approvalModePending'>): void {
   if (session.approvalModePending)
     throw new StaleNativeSessionRolloverError(
-      'Tool approvals are unconfirmed. Set them again before rolling over.',
+      'Tool approvals are unconfirmed. Set them again before replacing this session.',
     );
 }
 
@@ -156,7 +156,7 @@ function checkSource(
   if (sourceClosed) return;
   if (!current)
     throw new Error(
-      'The rollover paused, because this session is no longer followed here. It stays open. Retry continues.',
+      'The replacement paused, because this session is no longer followed here. It stays open. Retry continues.',
     );
   if (current.generation === source.generation && current.state === 'closed') {
     rollover.sourceClosed = true;
@@ -171,7 +171,7 @@ function checkSource(
         : undefined;
   if (changed)
     throw new StaleNativeSessionRolloverError(
-      `${changed} since this rollover began. Roll over again to use what it is now.${successor ? ' The new session that already started stays open.' : ''}`,
+      `${changed} since the replacement began. Replace the session again to use what it is now.${successor ? ' The new session that already started stays open.' : ''}`,
     );
 }
 
@@ -297,7 +297,7 @@ export function describeNativeSessionRollover(
   const lanes = activeNativeChildLanes(session, inventory).length;
   const model = rolloverModel(session) ?? 'default model';
   return {
-    title: `Roll over "${session.name ?? session.id.slice(0, 8)}"?`,
+    title: `Replace session "${session.name ?? session.id.slice(0, 8)}"?`,
     target: `${session.cwd} on ${session.executionNodeId} · ${session.runner} · ${model}`,
     ...(session.journalBytes !== undefined ? { journal: formatBytes(session.journalBytes) } : {}),
     consequences: [

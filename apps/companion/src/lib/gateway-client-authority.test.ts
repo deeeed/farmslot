@@ -181,6 +181,46 @@ test(
   },
 );
 
+test('opening and reading a slow conversation outlasts the ordinary deadline and stays bounded', async (t) => {
+  const original = globalThis.WebSocket;
+  Object.defineProperty(globalThis, 'WebSocket', {
+    configurable: true,
+    writable: true,
+    value: Socket,
+  });
+  const { GatewayClient } = await import('./gateway-client');
+  const client = new GatewayClient('ws://localhost:19777', { token: 'admin' });
+  try {
+    client.connect();
+    const socket = Socket.sockets.at(-1)!;
+    socket.open();
+    socket.response(socket.sent[0].id, auth('admin', 'farm'));
+    await settle();
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+    const target = { sessionId: 'large', executionNodeId: 'remote' };
+    const opened = client.conversations.subscribe(target);
+    const openId = socket.sent.at(-1)!.id;
+    const page = client.conversations.readPage!(target);
+    const pageId = socket.sent.at(-1)!.id;
+    const never = assert.rejects(
+      client.conversations.subscribe(target),
+      /native\.session\.subscribe timed out after 45000ms/,
+    );
+    // The gateway gives the session's node 30 s to answer.
+    t.mock.timers.tick(31_000);
+    const reply = { kind: 'terminal', reason: 'source-unavailable', subscriptionId: 'one' };
+    socket.response(openId, reply);
+    socket.response(pageId, { cursor: 3 }, { epoch: 'test', dependencies: [] });
+    assert.deepEqual(await opened, reply);
+    assert.deepEqual(await page, { cursor: 3 });
+    t.mock.timers.tick(14_000);
+    await never;
+  } finally {
+    client.disconnect();
+    globalThis.WebSocket = original;
+  }
+});
+
 test(
   'native current-run reads use the shared bounded gate-inspection budget',
   { timeout: 4000 },

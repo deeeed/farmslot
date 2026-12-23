@@ -282,7 +282,7 @@ function renderBannerSurface(
         data-testid="native-session-health-handover"
         @click=${actions.onOpenDetails}
       >
-        Hand over
+        Copy handover brief
       </button>
       <button
         type="button"
@@ -336,7 +336,7 @@ function hostBannerActions(context: HostBannerContext): SessionHealthBannerActio
     host.requestUpdate();
   };
   const openPanel = () => {
-    // An open panel stays as it is, so a repeat Hand over never drops a copy in flight.
+    // An open panel stays as it is, so a repeat Copy handover brief never drops a copy in flight.
     if (!panel) setPanel({ sessionId: session.id, copyFailed: false, copying: false });
     focusControlAfterUpdate(host, 'native-session-health-details');
   };

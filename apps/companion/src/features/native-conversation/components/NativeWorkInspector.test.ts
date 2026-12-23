@@ -231,7 +231,7 @@ test('the active step opens the sheet, which follows the unit and its tab', asyn
   await show({ ...work, steps });
 
   press('companion-work-tab-health');
-  assert.match(text(), /60\.0 MB of 50 MB.*Keep rows\?.*Chose: Yes, keep/);
+  assert.match(text(), /60\.0 MB of 50 MB.*Replace session.*Keep rows\?.*Chose: Yes, keep/);
   press('companion-work-roll-over');
   assert.equal(rolled, 0, 'the other sheet waits until this one has left');
   act(() => dismissed?.());

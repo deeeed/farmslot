@@ -60,7 +60,7 @@ const STATE = `const strips=ids('observable-work').map(e=>{const r=e.shadowRoot;
     steps:ids('work-step').map(e=>e.dataset.status+':'+[...e.querySelector('.step-head > span:nth-child(2)').childNodes].filter(n=>n.nodeType===3).map(n=>n.data).join('').trim()),
     open:rows('work-step-detail'),binding:text(id('work-proof-binding')),reported:text(id('work-reported-checks')),
     preview:text(id('work-artifact-preview')),git:text(id('work-git')),prs:text(id('work-prs')),
-    telemetry:text(id('work-telemetry')),asks:rows('work-ask-entry'),rollOver:Boolean(id('work-roll-over'))}:null;
+    telemetry:text(id('work-telemetry')),asks:rows('work-ask-entry'),rollOver:text(id('work-roll-over'))}:null;
   // The composer keeps its place beside the drawer, never under it.
   const beside=!panel||(id('native-message')?.getBoundingClientRect().right??0)<=panel.getBoundingClientRect().left+1;
   // How much of an element the window shows, and whether that is all of it.
@@ -244,14 +244,14 @@ async function proveInspector({ call, page, drive, farmslot, lane, repo }) {
   await proveLayout(drive, 'named steps on a phone');
   await resize(page, 1280, 860, false);
 
-  // Over 50 MB the Health tab leads to the roll over panel the chat already has.
+  // Over 50 MB the Health tab leads to the replace session panel the chat already has.
   growJournal(lane.id, 51 * 1024 * 1024);
   await open({ page }, `${chat(lane)}&workPanel=health`);
-  await see('large log', (i) => i.rollOver);
+  await see('large log', (i) => i.rollOver === 'Replace session');
   await drive.click("id('work-roll-over')");
   await until(
     () => drive.read("return Boolean(id('native-session-rollover'))"),
-    'Roll over opens its panel',
+    'Replace session opens its panel',
   );
   await drive.click("id('work-inspector-close')");
   return live;

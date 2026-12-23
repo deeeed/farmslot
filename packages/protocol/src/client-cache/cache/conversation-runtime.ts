@@ -2,7 +2,7 @@ import type {
   createNativeConversationCache,
   NativeConversationCache,
 } from '../native-conversation.js';
-import type { readNativeHistory } from '../native-history.js';
+import type { readNativeHistory } from '../native-history-read.js';
 
 import type { ContentStoreController } from './content-store.js';
 import type { CacheMetricsController } from './metrics.js';

@@ -40,7 +40,8 @@ import {
 } from './d07-domains.js';
 import { canonicalResourceJson, type ResourceKey } from './keys.js';
 import { nativeTurnDiffParams, nativeWorkReadParams } from './native-detail-params.js';
-import { nativeHistoryParams, nativeObservationDependencies } from './native-history-query.js';
+import { nativeHistoryReadPolicy } from './native-history-params.js';
+import { nativeObservationDependencies } from './native-history-query.js';
 import {
   nativeWorkspaceReadParams,
   validateWorkspacePath,
@@ -928,8 +929,7 @@ export const RESOURCE_QUERY_DEFINITIONS = {
     maxBytes: 20 * mb,
     retention: { maxEntries: 10, maxBytes: 20 * mb },
     live: true,
-    requiresObservedRead: true,
-    normalizeParams: nativeHistoryParams,
+    ...nativeHistoryReadPolicy,
     dependencies: (params: unknown, nativeReaderId?: string) =>
       nativeObservationDependencies(Methods.NATIVE_SESSION_READ, params, nativeReaderId ?? ''),
   },

@@ -1,5 +1,3 @@
-import type { NativeSessionReadResult } from '@farmslot/protocol';
-import type { NativeSessionDeltaPayload, NativeSessionSubscribeResult } from '@farmslot/protocol';
 // WebSocket client for Farmslot gateway — request/response + event subscription
 import type {
   EventFrame,
@@ -16,7 +14,6 @@ import type {
   SelfPrincipalSummary,
 } from '@farmslot/protocol';
 import {
-  Events,
   exchangeSignInSecret,
   gatewayAuthenticationRefused,
   GatewayRecovery,
@@ -34,8 +31,8 @@ import {
   signOutAccount,
   workspaceAccessFromAuth,
 } from '@farmslot/protocol';
-import type { NativeConversationTransport } from '@farmslot/protocol/client-cache';
 import {
+  createNativeConversationTransport,
   requestResourceRead,
   type ResourceConnectionReason,
   type ResourceReadMethod,
@@ -1106,20 +1103,7 @@ export class GatewayClient {
     this.setState('disconnected');
   }
 
-  readonly conversations: NativeConversationTransport = {
-    readPage: (params) =>
-      this.requestResource<NativeSessionReadResult>(Methods.NATIVE_SESSION_READ, params).then(
-        (result) => result.data,
-      ),
-    subscribe: (params) =>
-      this.request<NativeSessionSubscribeResult>(Methods.NATIVE_SESSION_SUBSCRIBE, params),
-    unsubscribe: (subscriptionId) =>
-      this.request(Methods.NATIVE_SESSION_UNSUBSCRIBE, { subscriptionId }),
-    onDelta: (listener) =>
-      this.subscribe(Events.NATIVE_SESSION_DELTA, (payload) =>
-        listener(payload as NativeSessionDeltaPayload),
-      ),
-  };
+  readonly conversations = createNativeConversationTransport(this);
 
   async request<T = unknown>(
     method: string,

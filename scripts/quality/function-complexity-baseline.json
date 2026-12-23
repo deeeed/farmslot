@@ -2221,10 +2221,6 @@
       "lines": 237,
       "complexity": 79
     },
-    "packages/protocol/src/client-cache/native-history.ts::readNativeHistory": {
-      "lines": 85,
-      "complexity": 41
-    },
     "packages/protocol/src/client-cache/prefetch.ts::createContentPrefetcher": {
       "lines": 624,
       "complexity": 1

@@ -167,7 +167,7 @@ test('a quiet pill opens the sheet, which explains compaction and a non-destruct
   await banner.close();
 });
 
-test('Hand over opens the sheet first; confirming copies once and launches after the sheet is gone', async () => {
+test('Copy handover brief opens the sheet first; confirming copies once and launches after the sheet is gone', async () => {
   let started = 0;
   copied.length = 0;
   const banner = await mountBanner(
@@ -175,6 +175,7 @@ test('Hand over opens the sheet first; confirming copies once and launches after
     () => (started += 1),
   );
   assert.equal(isShown('companion-native-session-health-banner'), true);
+  assert.match(banner.text(), /Copy handover brief/);
 
   for (const entry of [
     'companion-native-session-health-summary',

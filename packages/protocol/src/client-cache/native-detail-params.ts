@@ -1,7 +1,7 @@
 import { NATIVE_SESSION_WORK_ID } from '../rpc/native-session-observable-work.js';
 
 import { domainParams } from './d07-domains.js';
-import { nativeHistoryParams } from './native-history-query.js';
+import { nativeHistoryParams } from './native-history-params.js';
 import { validateWorkspacePath } from './workspace-params.js';
 
 /** One turn's diff of one file. */
