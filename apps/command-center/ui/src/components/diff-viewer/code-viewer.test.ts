@@ -7,7 +7,6 @@ import type { PRReviewThread } from '@farmslot/protocol';
 const frames: FrameRequestCallback[] = [];
 for (const [name, value] of Object.entries({
   self: globalThis,
-  window: new EventTarget(),
   requestAnimationFrame: (callback: FrameRequestCallback) => frames.push(callback),
   ResizeObserver: class {
     observe() {}
@@ -36,6 +35,7 @@ const revealed: number[] = [];
 const decorated: Array<{ range: Range; options: { className?: string } }> = [];
 let modelLineCount = 570;
 const editor = {
+  updateOptions() {},
   getModel: () => ({ getLineCount: () => modelLineCount }),
   changeViewZones: (change: (accessor: { removeZone(): void; addZone(): void }) => void) =>
     change({

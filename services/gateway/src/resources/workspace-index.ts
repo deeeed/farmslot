@@ -50,10 +50,15 @@ interface Reader {
 
 export interface WorkspaceIndexDeps {
   list(target: ResolvedWorkspace, request: IndexRequest): Promise<WorkspaceIndexResult>;
-  /** The queries that connected clients keep open. */
+  /** The readers, by `indexReaderId`, whose connected clients keep the list open. */
   observed(): ReadonlySet<string>;
   publish(key: ResourceKey): void;
   watch: WorkspaceObservations['watch'];
+}
+
+/** One person's view of one list: two who read the same session have keys of their own. */
+export function indexReaderId(queryId: string, keys: readonly ResourceKey[]): string {
+  return JSON.stringify([queryId, ...keys.map(resourceKeyId)]);
 }
 
 function sourceIdOf(target: ResolvedWorkspace): string {
@@ -62,7 +67,7 @@ function sourceIdOf(target: ResolvedWorkspace): string {
 
 export class WorkspaceIndexes {
   private readonly sources = new Map<string, Source>();
-  /** By query and keys: two people who read one session are told under keys of their own. */
+  /** By `indexReaderId`. */
   private readonly readers = new Map<string, Reader>();
   private sweeping?: ReturnType<typeof setTimeout>;
 
@@ -77,7 +82,7 @@ export class WorkspaceIndexes {
     // A caller that may not read this workspace fails here, and leaves no trace.
     const target = await resolve();
     const source = this.sourceOf(target);
-    const id = JSON.stringify([queryId, ...keys.map(resourceKeyId)]);
+    const id = indexReaderId(queryId, keys);
     const previous = this.readers.get(id)?.source;
     this.readers.delete(id);
     this.readers.set(id, { resolve, queryId, keys, readAt: Date.now(), source });
@@ -190,7 +195,7 @@ export class WorkspaceIndexes {
       const observed = this.deps.observed();
       const now = Date.now();
       for (const [id, reader] of this.readers) {
-        if (observed.has(reader.queryId)) reader.readAt = now;
+        if (observed.has(id)) reader.readAt = now;
         else if (now >= reader.readAt + IDLE_MS) {
           this.readers.delete(id);
           this.dropUnread(reader.source);
@@ -262,13 +267,8 @@ export class WorkspaceIndexes {
     if (Date.now() < this.dueAt(source)) return this.schedule(source);
     const observed = this.deps.observed();
     const looking = this.readersOf(source)
-      .filter(
-        ([, reader]) => observed.has(reader.queryId) || Date.now() < reader.readAt + ADMISSION_MS,
-      )
-      .sort(
-        ([, left], [, right]) =>
-          Number(observed.has(right.queryId)) - Number(observed.has(left.queryId)),
-      );
+      .filter(([id, reader]) => observed.has(id) || Date.now() < reader.readAt + ADMISSION_MS)
+      .sort(([left], [right]) => Number(observed.has(right)) - Number(observed.has(left)));
     // Nobody looks: the next read lists.
     if (!looking.length) {
       source.dirtySince = 0;

@@ -185,6 +185,22 @@ async function followsWorker(label, root, held) {
   log('follows', label);
 }
 
+/** What an open slot reads on timers and slot events of its own. */
+const BACKGROUND = new Set([
+  'copilot.status',
+  'fs.list',
+  'fs.read',
+  'git.branchDiff',
+  'git.status',
+  'native.session.list',
+  'nodes.list',
+  'resource.list',
+  'run.forSlot',
+  'slot.action.list',
+  // The terminal's own replies; the keys are checked below.
+  'terminal.input',
+]);
+
 async function budgets() {
   const { drive, keys, page, results, sent } = context;
   const measured = `window.__files={open:[],find:[]};(()=>{const m=window.__files;let at=0;
@@ -219,6 +235,8 @@ async function budgets() {
         assert.doesNotMatch(params.data, /^[ -~]+$/, 'no key reaches the terminal');
   }
   results.sentWhileTyping = asked.map((methods) => [...methods]);
+  const foreign = asked.flatMap((methods) => [...methods]).filter((name) => !BACKGROUND.has(name));
+  assert.deepEqual(foreign, [], "only the page's own timers ask meanwhile");
   const always = [...asked[0]].filter((method) => asked.every((methods) => methods.has(method)));
   assert.deepEqual(always, [], 'typing asks the gateway for nothing');
   const typed = await drive.reach((s) => s.open, 'still open');
@@ -285,6 +303,11 @@ async function awkwardOpens() {
     (s) => s.main === 'docs/slot-guide.md' && s.mainCaret?.lineNumber === 42,
     'the file replaces its changes',
   );
+  // A caret that was placed a moment ago must leave nothing behind when its file goes.
+  await page.evaluate(`(async()=>{const v=document.querySelector('slot-view');
+    const wait=ms=>new Promise(r=>setTimeout(r,ms));
+    for(let i=0;i<8;i++){await v._handleOpenFile(i%2?'docs/slot-guide.md':'src/slot-view-data.ts',10+i);await wait(40+i*5);}
+  })()`);
   await quickOpen('svdata');
   await page.evaluate(`location.hash='#slot/files-plain'`);
   await drive.reach((s) => s.slot === 'files-plain' && !s.open, 'the dialog stays behind');

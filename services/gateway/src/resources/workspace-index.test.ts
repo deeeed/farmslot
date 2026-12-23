@@ -7,10 +7,13 @@ import test, { type TestContext } from 'node:test';
 import { WorkspaceIndexer } from '@farmslot/capabilities/workspace-index';
 import type { ResourceKey } from '@farmslot/protocol/client-cache';
 
-import { WorkspaceIndexes } from './workspace-index.js';
+import { indexReaderId, WorkspaceIndexes } from './workspace-index.js';
 import { type WorkspaceBinding, WorkspaceObservations } from './workspace-observations.js';
 
 const key: ResourceKey = { family: 'workspace-index', slotId: 'slot-a' };
+/** As `manual().open(id, …, keyed)` registers it. */
+const readerOf = (id: string, keyed = id) =>
+  indexReaderId(id, [{ family: 'workspace-index', slotId: keyed }]);
 
 async function until(ready: () => boolean, timeoutMs = 4_000): Promise<void> {
   const end = Date.now() + timeoutMs;
@@ -30,7 +33,7 @@ test('a new file reaches an observer as one delta; an edit lists again and publi
   const indexes = new WorkspaceIndexes({
     list: ({ binding, taskDir }, request) =>
       indexer.read({ root: binding.root, taskDir, ...request }),
-    observed: () => new Set(['q']),
+    observed: () => new Set([readerOf('q', 'slot-a')]),
     publish: (changed) => published.push(changed),
     watch: (binding, listener) => observations.watch(binding, listener),
   });
@@ -69,7 +72,7 @@ test('events list 300 ms after the last one, at most every 2 s, and only while o
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
   const listedAt: number[] = [];
   let changed = () => {};
-  let observed = new Set(['q']);
+  let observed = new Set([readerOf('q', 'slot-a')]);
   const indexes = new WorkspaceIndexes({
     list: async (_target, request) => {
       if (request.summary) listedAt.push(Date.now() - 1_000_000);
@@ -131,7 +134,7 @@ test('a failed list is told once, and its recovery too', async (t) => {
       if (failing) throw new Error('disk gone');
       return { revision: 'r1', source: 'walk', truncated: false };
     },
-    observed: () => new Set(['q']),
+    observed: () => new Set([readerOf('q', 'slot-a')]),
     publish: () => published++,
     watch: async (_binding, listener) => {
       changed = listener.changed;
@@ -207,7 +210,7 @@ function manual(t: TestContext) {
 
 test('a file that appears while a slow list runs is listed after it', async (t) => {
   const { advance, indexes, lists, observed, turns, watch } = manual(t);
-  observed.add('q');
+  observed.add(readerOf('q', 'slot-a'));
   const reading = indexes.refresh('q', [key], async () => ({
     binding: { root: '/w', sourceId: 'w', keys: [], current: async () => true },
   }));
@@ -224,7 +227,7 @@ test('a file that appears while a slow list runs is listed after it', async (t) 
 
 test('an answer that comes after a newer list does not bring the old one back', async (t) => {
   const { advance, indexes, lists, observed, open, published, turns, watch } = manual(t);
-  observed.add('q');
+  observed.add(readerOf('q'));
   const reading = open('q');
   await turns();
   lists[0].reply('a');
@@ -254,7 +257,7 @@ test('a session that ended is dropped, and another in its directory stays curren
   lists[0].reply('a');
   await first;
   await open('live');
-  observed.add('live');
+  observed.add(readerOf('live'));
   ended = true;
   watch.changed();
   await advance(3_000);
@@ -278,7 +281,7 @@ test('refused and idle readers are let go, and the watch with the last one', asy
   lists[0].reply('a');
   await reading;
   await open('left');
-  observed.add('shown');
+  observed.add(readerOf('shown'));
   await advance(25 * 60_000);
   assert.deepEqual([indexes.holds('shown'), indexes.holds('left')], [true, false]);
   assert.equal(watch.closed, 0);
@@ -289,7 +292,7 @@ test('refused and idle readers are let go, and the watch with the last one', asy
 
 test('a late answer is refused although the list went back to what it was', async (t) => {
   const { advance, indexes, lists, observed, open, published, turns, watch } = manual(t);
-  observed.add('q');
+  observed.add(readerOf('q'));
   const reading = open('q');
   await turns();
   lists[0].reply('a');
@@ -311,7 +314,7 @@ test('a late answer is refused although the list went back to what it was', asyn
 
 test('two people who read one session are both told', async (t) => {
   const { advance, lists, observed, open, published, turns, watch } = manual(t);
-  observed.add('q');
+  for (const who of ['owner', 'admin']) observed.add(readerOf('q', who));
   const reading = open('q', undefined, 'owner');
   await turns();
   lists[0].reply('a');
@@ -329,7 +332,7 @@ test('two people who read one session are both told', async (t) => {
 
 test('after a recovery the next change does not wait for the old retry', async (t) => {
   const { advance, lists, observed, open, turns, watch } = manual(t);
-  observed.add('q');
+  observed.add(readerOf('q'));
   const reading = open('q');
   await turns();
   lists[0].reply('a');
@@ -349,7 +352,7 @@ test('after a recovery the next change does not wait for the old retry', async (
 
 test('a lookup that fails after a newer read succeeded changes nothing', async (t) => {
   const { advance, binding, indexes, lists, observed, open, published, turns, watch } = manual(t);
-  observed.add('q');
+  observed.add(readerOf('q'));
   let refuse = () => {};
   let slow = false;
   const reading = open('q', async () => {
@@ -370,4 +373,39 @@ test('a lookup that fails after a newer read succeeded changes nothing', async (
   await turns();
   assert.equal(indexes.holds('q'), true);
   assert.deepEqual(published, []);
+});
+
+test('someone who left neither delays the others nor stays', async (t) => {
+  const { advance, binding, lists, observed, open, published, turns, watch } = manual(t);
+  let lookups = 0;
+  let hang = false;
+  const leaving = async () => {
+    lookups++;
+    if (hang) await new Promise(() => {});
+    return { binding };
+  };
+  const reading = open('q', leaving, 'owner');
+  await turns();
+  lists[0].reply('a');
+  await reading;
+  await open('q', undefined, 'admin');
+  // The owner's client is gone; the admin's still shows the list.
+  observed.add(readerOf('q', 'admin'));
+  await advance(6_000);
+  hang = true;
+  const before = lookups;
+  watch.changed();
+  await advance(3_000);
+  lists[1].reply('b');
+  await turns();
+  assert.equal(lookups, before);
+  assert.equal(published.filter((id) => id.includes('admin')).length, 1);
+  await advance(25 * 60_000);
+  const told = published.filter((id) => id.includes('owner')).length;
+  watch.changed();
+  await advance(3_000);
+  lists[2].reply('c');
+  await turns();
+  assert.equal(published.filter((id) => id.includes('owner')).length, told, 'forgotten');
+  assert.equal(published.filter((id) => id.includes('admin')).length, 2);
 });

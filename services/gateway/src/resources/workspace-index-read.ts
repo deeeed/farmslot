@@ -19,7 +19,7 @@ import { resolveObservedNativeWorkspace } from '../methods/native-workspace.js';
 
 import { resourceRevisions } from './revisions.js';
 import { upstreamObservers } from './upstream-observers.js';
-import { type IndexRequest, WorkspaceIndexes } from './workspace-index.js';
+import { indexReaderId, type IndexRequest, WorkspaceIndexes } from './workspace-index.js';
 import { type WorkspaceBinding, workspaceObservations } from './workspace-observations.js';
 import {
   captureWorkspaceRead,
@@ -45,17 +45,20 @@ async function listOnItsMachine(
   })) as WorkspaceIndexResult;
 }
 
-function observedQueries(): ReadonlySet<string> {
+function observedReaders(): ReadonlySet<string> {
   return new Set(
     WORKSPACE_INDEX_METHODS.flatMap((method) =>
-      upstreamObservers.activeQueries(method).map((query) => query.id),
+      upstreamObservers.activeReaders(method).map(({ query, readerId }) => {
+        const { id, dependencies } = resourceQuery(method, query.params, readerId);
+        return indexReaderId(id, dependencies);
+      }),
     ),
   );
 }
 
 const workspaceIndexes = new WorkspaceIndexes({
   list: listOnItsMachine,
-  observed: observedQueries,
+  observed: observedReaders,
   publish: (key) => resourceRevisions.advance(key),
   watch: (binding, listener) => workspaceObservations.watch(binding, listener),
 });

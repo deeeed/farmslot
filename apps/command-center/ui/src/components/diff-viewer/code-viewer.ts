@@ -9,7 +9,7 @@ import { renderMarkdown } from '../../utils/markdown.js';
 import { adoptDocumentCss } from '../../utils/shadow-css.js';
 import { gatewayMediaHtml } from '../shared/gateway-media-src.js';
 
-import { createViewerModel } from './viewer-model.js';
+import { createViewerModel, placeCaret } from './viewer-model.js';
 
 // Monaco is multi-MB of JS. Loading it eagerly forces every page reload to
 // re-parse it on the main thread, which compounds with HMR full-reload bursts
@@ -389,7 +389,7 @@ export class CodeViewer extends LitElement {
     if (this._revealDecorations) this._revealDecorations.set(decorations);
     else this._revealDecorations = this._editor.createDecorationsCollection(decorations);
     this._editor.revealLineInCenter(this.revealLine);
-    this._editor.setPosition({ lineNumber: this.revealLine, column: this.revealColumn || 1 });
+    placeCaret(this._editor, { lineNumber: this.revealLine, column: this.revealColumn || 1 });
   }
 
   override disconnectedCallback() {
