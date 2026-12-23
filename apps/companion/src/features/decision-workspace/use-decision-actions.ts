@@ -76,6 +76,21 @@ export interface UseDecisionActionsInput {
   pollPostureTransition: DecisionPostureResult['pollPostureTransition'];
 }
 
+/** Whether both are still what the gateway holds; says so when they are not. */
+function decisionStillCurrent(decision: DecisionDetail, sourceRun: Run | null): boolean {
+  try {
+    assertNativeDecisionReady(decision.id);
+    if (sourceRun) assertNativeRunReady(sourceRun.id, sourceRun);
+    return true;
+  } catch (failure) {
+    toast.error(
+      'Decision is not current',
+      failure instanceof Error ? failure.message : String(failure),
+    );
+    return false;
+  }
+}
+
 export function useDecisionActions({
   client,
   router,
@@ -200,16 +215,7 @@ export function useDecisionActions({
         router.push(roadmapPath);
         return;
       }
-      try {
-        assertNativeDecisionReady(decision.id);
-        if (sourceRun) assertNativeRunReady(sourceRun.id, sourceRun);
-      } catch (failure) {
-        toast.error(
-          'Decision is not current',
-          failure instanceof Error ? failure.message : String(failure),
-        );
-        return;
-      }
+      if (!decisionStillCurrent(decision, sourceRun)) return;
       const gateReasons = gateActionReasons(
         actionId,
         draftState.attestationReason,
@@ -285,16 +291,7 @@ export function useDecisionActions({
         {
           text: 'Send',
           onPress: () => {
-            try {
-              assertNativeDecisionReady(decision.id);
-              if (sourceRun) assertNativeRunReady(sourceRun.id, sourceRun);
-            } catch (failure) {
-              toast.error(
-                'Decision is not current',
-                failure instanceof Error ? failure.message : String(failure),
-              );
-              return;
-            }
+            if (!decisionStillCurrent(decision, sourceRun)) return;
             if (reviewStillCurrent && !reviewStillCurrent()) {
               toast.warn('Review changed', 'Inspect the current review before posting.');
               return;

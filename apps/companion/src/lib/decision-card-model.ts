@@ -2,7 +2,8 @@ import type { PendingDecision } from '@farmslot/protocol';
 import { decisionScreen } from '@farmslot/review-dispatch';
 
 import { groupVisualArtifactPairs } from './artifact-url';
-import { formatDiffStat, opensRunGate, presentDecision } from './decision-presentation';
+import { opensRunGate } from './decision-kind-label';
+import { formatDiffStat, presentDecision } from './decision-presentation';
 import { diffArtifactCandidate } from './diff';
 import { decisionDisplayTitle } from './run-display';
 import { colors } from './theme';

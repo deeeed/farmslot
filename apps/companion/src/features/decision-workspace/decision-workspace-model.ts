@@ -16,7 +16,8 @@ import {
   groupVisualArtifactPairs,
   type VisualArtifactPair,
 } from '../../lib/artifact-url';
-import { type DecisionPresentation, opensRunGate } from '../../lib/decision-presentation';
+import { opensRunGate } from '../../lib/decision-kind-label';
+import { type DecisionPresentation } from '../../lib/decision-presentation';
 import { recordedEvidenceArtifactUrl } from '../../lib/evidence-media-items';
 import { hasRunWorkspaceDiff } from '../../lib/slot-workspace';
 import {
