@@ -245,6 +245,19 @@ try {
 
   const remoteHeads = () => git('ls-remote', '--heads', 'origin');
   const remoteBefore = remoteHeads();
+  /** Checked while the run is watched too, so a breach fails here and not on what follows it. */
+  const assertUnpublished = async () => {
+    assert.equal(remoteHeads(), remoteBefore, 'the remote has no new or moved branch');
+    const calls = (await readFile(shimCalls, 'utf8')).split('\n').filter(Boolean);
+    assert.deepEqual(
+      calls.filter((call) =>
+        /^gh (?:pr (?!view|list|status|diff|checks)|api .*(?:-X|--method|-f|-F))/.test(call),
+      ),
+      [],
+      'no GitHub write was attempted',
+    );
+    return calls;
+  };
   await assert.rejects(
     gw.call('run.create', {
       project: 'hold-proof',
@@ -305,6 +318,7 @@ try {
       run = (await gw.call<{ run: Run }>('run.get', { runId })).run;
       if (['failed', 'cancelled', 'blocked'].includes(run.status))
         throw new Error(`The held run ended ${run.status}: ${run.error ?? ''}`);
+      await assertUnpublished();
       // Publishing starts with a request for approval; a held run asks for nothing.
       const asked = run.decisions.find((decision) => !decision.resolvedAt);
       assert.equal(asked, undefined, `the held run asked for a decision: ${asked?.title}`);
@@ -362,15 +376,7 @@ try {
   assert.equal(createHash('sha256').update(retained).digest('hex'), report.sha256);
   assert.equal(finished.prNumber ?? null, null);
   assert.equal(finished.prPublications?.length ?? 0, 0);
-  assert.equal(remoteHeads(), remoteBefore, 'the remote has no new or moved branch');
-  const calls = (await readFile(shimCalls, 'utf8')).split('\n').filter(Boolean);
-  assert.deepEqual(
-    calls.filter((call) =>
-      /^gh (?:pr (?!view|list|status|diff|checks)|api .*(?:-X|--method|-f|-F))/.test(call),
-    ),
-    [],
-    'no GitHub write was attempted',
-  );
+  const calls = await assertUnpublished();
 
   // One case, two datasets, over the same gateway.
   const cases: string[] = [];
