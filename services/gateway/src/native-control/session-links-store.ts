@@ -68,7 +68,7 @@ export interface SessionLinksRecord extends SessionRef {
   generation?: string;
   /** Manually linked tmux panes; auto links are derived on read (ADR-080 A3.1). */
   tmuxLinks?: SessionTmuxLink[];
-  /** Settled decision-card receipts, by `<entry sequence>:<card index>`. */
+  /** Settled decision-card receipts by card key, in the order recorded. */
   cardReceipts?: SessionCardReceipts;
   /** Last progress the execution node reported for the attached task (ADR-080 A4.1). */
   task?: NativeSessionTaskProgress;

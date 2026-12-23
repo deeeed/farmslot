@@ -12,7 +12,7 @@ import {
   type NativeSessionInfo,
   type SessionCardReceipts,
 } from '@farmslot/protocol';
-import type { NativeTimelineEntry } from '@farmslot/protocol/client-cache';
+import { interactiveCardKeys, type NativeTimelineEntry } from '@farmslot/protocol/client-cache';
 
 import { installMinimalDom } from '../../components/minimal-dom.fixtures';
 import { getEffectiveConversationArtifacts } from '../../lib/native-artifacts';
@@ -62,6 +62,21 @@ function gatewayClient(remote: SessionCardReceipts) {
   return gateway;
 }
 
+/** A message holding one card, each in a turn of its own. */
+function entryOf(sequence: number): NativeTimelineEntry {
+  const card = { version: 1, kind: 'confirm', title: 'Ship it?' };
+  const text = `\`\`\`farmslot-card\n${JSON.stringify(card)}\n\`\`\``;
+  const at = '2026-12-01T00:00:00Z';
+  const commandId = `turn-${sequence}`;
+  return {
+    key: sequence,
+    kind: 'assistant',
+    text,
+    event: { sessionId, generation: 'g', sequence, at, type: 'text.delta', commandId, text },
+  };
+}
+const k = (sequence: number) => interactiveCardKeys(entryOf(sequence))[0]!;
+
 /** The conversation screen's cards hook in real React, on a page that holds one card and no reply. */
 async function openConversation(remote: SessionCardReceipts, worker = false) {
   const { useNativeConversationCards } = await import('./use-native-conversation-cards');
@@ -97,21 +112,7 @@ async function openConversation(remote: SessionCardReceipts, worker = false) {
       await settle();
     });
   await show();
-  const card = {
-    version: 1,
-    kind: 'confirm',
-    title: 'Ship it?',
-  };
-  const text = `\`\`\`farmslot-card\n${JSON.stringify(card)}\n\`\`\``;
-  const at = '2026-12-01T00:00:00Z';
-  const entries: NativeTimelineEntry[] = [
-    {
-      key: 10,
-      kind: 'assistant',
-      text,
-      event: { sessionId, generation: 'g', sequence: 10, at, type: 'text.delta', text },
-    },
-  ];
+  const entries = [entryOf(10)];
   return {
     gateway,
     show,
@@ -144,7 +145,7 @@ test('a card dismissed in Command Center closes here on its change event, withou
   const open = await openConversation({});
   try {
     assert.equal(open.state(), 'open');
-    open.gateway.remote = { '10:0': { phase: 'dismissed' } };
+    open.gateway.remote = { [k(10)]: { phase: 'dismissed' } };
     await open.announce();
     assert.equal(open.state(), 'dismissed');
   } finally {
@@ -155,7 +156,7 @@ test('a card dismissed in Command Center closes here on its change event, withou
 
 test('a card dispatched elsewhere is closed when the page opens, with no reply turn loaded', async () => {
   const open = await openConversation({
-    '10:0': { phase: 'dispatched', runId: 'run-1', summary: 'dev' },
+    [k(10)]: { phase: 'dispatched', runId: 'run-1', summary: 'dev' },
   });
   try {
     assert.equal(open.state(), 'handled');
@@ -167,18 +168,18 @@ test('a card dispatched elsewhere is closed when the page opens, with no reply t
 test('Dismiss and Send reach the gateway; a queued reply stays here until another device settles it', async () => {
   const open = await openConversation({});
   try {
-    await open.act((cards) => cards.dismissCard(`${scope}:11:0`));
-    await open.act((cards) => cards.submitCard(`${scope}:12:0`, 'reply', 'Yes'));
+    await open.act((cards) => cards.dismissCard(`${scope}:${k(11)}`));
+    await open.act((cards) => cards.submitCard(`${scope}:${k(12)}`, 'reply', 'Yes'));
     open.answer({ status: 'queued', commandId: 'c1' });
-    await open.act((cards) => cards.submitCard(`${scope}:10:0`, 'reply', 'Yes'));
+    await open.act((cards) => cards.submitCard(`${scope}:${k(10)}`, 'reply', 'Yes'));
     assert.deepEqual(open.gateway.updates, [
-      { '11:0': { phase: 'dismissed' } },
-      { '12:0': { phase: 'submitted', summary: 'Yes' } },
+      { [k(11)]: { phase: 'dismissed' } },
+      { [k(12)]: { phase: 'submitted', summary: 'Yes' } },
     ]);
     assert.equal(open.state(), 'pending');
     open.gateway.remote = {
       ...open.gateway.remote,
-      '10:0': { phase: 'submitted', summary: 'Yes' },
+      [k(10)]: { phase: 'submitted', summary: 'Yes' },
     };
     await open.announce();
     assert.equal(open.state(), 'handled');
@@ -192,12 +193,12 @@ test('a Dismiss made offline is sent when the conversation is admitted again', a
   const warned = mock.method(console, 'warn', () => undefined);
   try {
     open.gateway.online = false;
-    await open.act((cards) => cards.dismissCard(`${scope}:10:0`));
+    await open.act((cards) => cards.dismissCard(`${scope}:${k(10)}`));
     assert.equal(open.state(), 'dismissed');
     assert.equal(warned.mock.callCount(), 1);
     open.gateway.online = true;
     await open.show('second');
-    assert.deepEqual(open.gateway.remote, { '10:0': { phase: 'dismissed' } });
+    assert.deepEqual(open.gateway.remote, { [k(10)]: { phase: 'dismissed' } });
   } finally {
     warned.mock.restore();
     await open.close();
@@ -205,17 +206,17 @@ test('a Dismiss made offline is sent when the conversation is admitted again', a
 });
 
 test("another gateway's receipts start over, and a late reply reports to its own gateway", async () => {
-  const open = await openConversation({ '10:0': { phase: 'dismissed' } });
+  const open = await openConversation({ [k(10)]: { phase: 'dismissed' } });
   try {
     assert.equal(open.state(), 'dismissed');
     let answered!: (outcome: NativeCardSendOutcome) => void;
     open.answer(new Promise((resolve) => (answered = resolve)));
-    await open.act((cards) => void cards.submitCard(`${scope}:12:0`, 'reply', 'Yes'));
+    await open.act((cards) => void cards.submitCard(`${scope}:${k(12)}`, 'reply', 'Yes'));
     const other = gatewayClient({});
     await open.show('second', other);
     assert.equal(open.state(), 'open');
     await open.act(() => answered({ status: 'submitted' }));
-    assert.deepEqual(open.gateway.updates, [{ '12:0': { phase: 'submitted', summary: 'Yes' } }]);
+    assert.deepEqual(open.gateway.updates, [{ [k(12)]: { phase: 'submitted', summary: 'Yes' } }]);
     assert.deepEqual(other.updates, []);
   } finally {
     await open.close();
@@ -223,9 +224,9 @@ test("another gateway's receipts start over, and a late reply reports to its own
 });
 
 test("a run worker's cards stay on this device", async () => {
-  const open = await openConversation({ '10:0': { phase: 'dismissed' } }, true);
+  const open = await openConversation({ [k(10)]: { phase: 'dismissed' } }, true);
   try {
-    await open.act((cards) => cards.dismissCard(`${scope}:11:0`));
+    await open.act((cards) => cards.dismissCard(`${scope}:${k(11)}`));
     assert.deepEqual(open.gateway.updates, []);
     assert.equal(open.state(), 'open');
   } finally {

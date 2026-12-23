@@ -13,6 +13,7 @@ import {
   viewToggleField,
 } from '@farmslot/protocol';
 import {
+  interactiveCardKeys,
   nativeCommandText,
   nativeEntryPreview,
   type NativeMessagePreview,
@@ -24,7 +25,6 @@ import {
   nativeToolDisclosureKey,
   nativeTurnUsageLabel,
 } from '@farmslot/protocol/client-cache';
-import { interactiveCardKeys } from '@farmslot/protocol/native-session-models';
 
 import { useViewChoice, useViewToggle } from '../../../components/view-state';
 import type { ArtifactHttpHeaders } from '../../../lib/artifact-url';
@@ -567,7 +567,7 @@ function NativeAssistantContent({
       />
     );
   }
-  const cardKeys = interactiveCardKeys(entry, segments);
+  const cardKeys = interactiveCardKeys(entry);
   return (
     <>
       {segments.map((segment, segIndex) => {

@@ -237,19 +237,25 @@ test('cards settled on one device close on the other, survive a restart, and sta
 
   const update = (client: typeof setupClient, receipts: unknown) =>
     client.call(Methods.NATIVE_SESSION_CARD_RECEIPTS_UPDATE, { ...target, receipts });
-  await assert.rejects(update(setupClient, { '1:0': { phase: 'queued' } }), /settled card receipt/);
+  await assert.rejects(
+    update(setupClient, { '00000000000001:0': { phase: 'queued' } }),
+    /settled card receipt/,
+  );
   await assert.rejects(update(setupClient, { nope: { phase: 'dismissed' } }), /card key/);
 
   // Mallory has no native authority; with the local owner rotated, an admin acts for Mallory and
   // Alice's session is another principal's.
   const mallory = await connect('mallory', 'mallory');
   await assert.rejects(get(mallory), /authority/);
-  await assert.rejects(update(mallory, { '1:0': { phase: 'dismissed' } }), /authority/);
+  await assert.rejects(
+    update(mallory, { '00000000000001:0': { phase: 'dismissed' } }),
+    /authority/,
+  );
   process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID = 'mallory';
   try {
     await assert.rejects(get(setupClient), /another principal scope/);
     await assert.rejects(
-      update(setupClient, { '1:0': { phase: 'dismissed' } }),
+      update(setupClient, { '00000000000001:0': { phase: 'dismissed' } }),
       /another principal scope/,
     );
   } finally {

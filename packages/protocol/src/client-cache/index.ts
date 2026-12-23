@@ -19,6 +19,7 @@ export * from './execution-plan-view.js';
 export * from './fleet-pr-worktrees.js';
 export * from './held-data.js';
 export * from './keys.js';
+export { interactiveCardKeys } from './native-card-keys.js';
 export * from './native-card-receipt-sync.js';
 export * from './native-context-meter.js';
 export * from './native-conversation.js';

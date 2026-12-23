@@ -36,11 +36,11 @@ export interface NativeSessionCardReceiptsChangedPayload {
 }
 export const NATIVE_SESSION_CARD_RECEIPTS_CHANGED = 'native.session.cardReceipts.changed';
 
-/** Receipts kept per session; the oldest cards go first, dispatch locks last. */
+/** Receipts kept per session; the first recorded go first, dispatch locks last. */
 export const SESSION_CARD_RECEIPT_CAP = 200;
 const TEXT_MAX = 500;
-const CARD_KEY_RE = /^\d{1,16}:\d{1,4}$/;
-const SCOPED_KEY_RE = /^(.+):([^:]+):(\d{1,16}:\d{1,4})$/;
+const CARD_KEY_RE = /^[0-9a-f]{14}:\d{1,4}$/;
+const SCOPED_KEY_RE = /^(.+):([^:]+):([0-9a-f]{14}:\d{1,4})$/;
 
 const clip = (value: string) => value.slice(0, TEXT_MAX);
 
@@ -76,7 +76,7 @@ export function parseSessionCardReceipts(
   const receipts: SessionCardReceipts = {};
   for (const [key, raw] of entries) {
     if (!CARD_KEY_RE.test(key))
-      return { ok: false, error: 'a card key is "<event sequence>:<card index>"' };
+      return { ok: false, error: 'a card key is "<card hash>:<place among identical cards>"' };
     const receipt = parseSettledCardReceipt(raw);
     if (!receipt) return { ok: false, error: `receipt ${key} is not a settled card receipt` };
     receipts[key] = receipt;
@@ -84,7 +84,7 @@ export function parseSessionCardReceipts(
   return { ok: true, value: receipts };
 }
 
-/** Splits a client's `<node>:<session>:<sequence>:<index>` card key; undefined for any other key. */
+/** Splits a client's `<node>:<session>:<card key>`; undefined for any other key. */
 export function splitScopedCardKey(
   scopedKey: string,
 ): { executionNodeId: string; sessionId: string; cardKey: string } | undefined {
@@ -113,26 +113,34 @@ export function isMissingCardReceipt(
 const sameReceipt = (a: SettledCardReceipt | undefined, b: SettledCardReceipt) =>
   JSON.stringify(a) === JSON.stringify(b);
 
-/** `current` with `next` applied and capped. Returns `current` itself when nothing changed. */
+/**
+ * `current` with `next` applied and capped, in the order recorded. Returns `current` itself when
+ * nothing changed. A late resend counts as the oldest, so one already evicted changes nothing.
+ */
 export function mergeSessionCardReceipts(
   current: SessionCardReceipts,
   next: SessionCardReceipts,
   onlyMissing = false,
 ): SessionCardReceipts {
-  const merged = { ...current };
-  for (const [key, receipt] of Object.entries(next))
-    if ((onlyMissing ? isMissingCardReceipt : replaces)(receipt, merged[key]))
-      merged[key] = receipt;
-  // By card age, not arrival: a device that sends an evicted receipt again changes nothing.
-  const kept = Object.entries(merged)
-    .sort(
-      ([keyA, a], [keyB, b]) =>
-        Number(isDispatchLock(b)) - Number(isDispatchLock(a)) ||
-        Number.parseInt(keyB, 10) - Number.parseInt(keyA, 10),
-    )
-    .slice(0, SESSION_CARD_RECEIPT_CAP);
+  const merged = new Map(Object.entries(current));
+  const late = new Map<string, SettledCardReceipt>();
+  for (const [key, receipt] of Object.entries(next)) {
+    const held = merged.get(key);
+    if (sameReceipt(held, receipt)) continue;
+    if (onlyMissing) {
+      if (isMissingCardReceipt(receipt, held)) (held ? merged : late).set(key, receipt);
+    } else if (replaces(receipt, held)) {
+      merged.delete(key);
+      merged.set(key, receipt);
+    }
+  }
+  const kept = new Map([...late, ...merged]);
+  while (kept.size > SESSION_CARD_RECEIPT_CAP) {
+    const keys = [...kept.keys()];
+    kept.delete(keys.find((key) => !isDispatchLock(kept.get(key)!)) ?? keys[0]!);
+  }
   const unchanged =
-    kept.length === Object.keys(current).length &&
-    kept.every(([key, receipt]) => sameReceipt(current[key], receipt));
+    kept.size === Object.keys(current).length &&
+    [...kept].every(([key, receipt]) => sameReceipt(current[key], receipt));
   return unchanged ? current : Object.fromEntries(kept);
 }

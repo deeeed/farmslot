@@ -500,7 +500,7 @@ test('dispatch replies from any device mark the dispatch card handled, with an i
     assert.equal(items[0]?.decisionState, 'handled');
     assert.equal(items[0]?.receiptSummary, summary);
     assert.deepEqual(inferredCardReceipts(items), {
-      's:1:0': { phase: 'submitted', summary },
+      [items[0]!.cardKey]: { phase: 'submitted', summary },
     });
   }
 });
@@ -516,11 +516,11 @@ test('a reply sent before its card is re-issued never moves to another same-titl
   ];
   const items = extractConversationArtifacts(entries, { sessionScope: 's' });
   assert.deepEqual(
-    items.map((item) => [item.cardKey, item.decisionState, item.receiptInferred]),
+    items.map((item) => [item.id, item.decisionState, item.receiptInferred]),
     [
-      ['s:1:0', 'superseded', undefined],
-      ['s:1:1', 'open', undefined],
-      ['s:3:0', 'open', undefined],
+      ['1:0', 'superseded', undefined],
+      ['1:1', 'open', undefined],
+      ['3:0', 'open', undefined],
     ],
   );
   assert.deepEqual(inferredCardReceipts(items), {});

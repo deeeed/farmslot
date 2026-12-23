@@ -7,7 +7,7 @@ import {
   type NativeSessionEvent,
   type NativeSessionInfo,
 } from '@farmslot/protocol';
-import { nativeTimeline } from '@farmslot/protocol/client-cache';
+import { interactiveCardKeys, nativeTimeline } from '@farmslot/protocol/client-cache';
 import { applyQueuedCardReplies } from '@farmslot/protocol/native-session-models/artifacts';
 
 import '../../testing/page-globals.js';
@@ -209,8 +209,11 @@ test('visual card before another card shares canonical built-in segment indexes 
     ],
     { includeThinking: true },
   );
+  const [visualKey, confirmKey] = interactiveCardKeys(entries[0]!).map(
+    (key) => `local:sess-art:${key}`,
+  );
   const receipts = new Map<string, InteractiveCardReceipt>([
-    ['local:sess-art:10:1', { phase: 'submitted', summary: 'Confirmed' }],
+    [confirmKey!, { phase: 'submitted', summary: 'Confirmed' }],
   ]);
   const artifacts = extractConversationArtifacts(entries, {
     sessionScope: 'local:sess-art',
@@ -218,10 +221,10 @@ test('visual card before another card shares canonical built-in segment indexes 
   });
   assert.equal(artifacts.length, 2);
   assert.equal(artifacts[0]!.kind, 'visual');
-  assert.equal(artifacts[0]!.cardKey, 'local:sess-art:10:0');
+  assert.equal(artifacts[0]!.cardKey, visualKey);
   assert.equal(artifacts[0]!.receiptLabel, undefined);
   assert.equal(artifacts[1]!.kind, 'confirm');
-  assert.equal(artifacts[1]!.cardKey, 'local:sess-art:10:1');
+  assert.equal(artifacts[1]!.cardKey, confirmKey);
   assert.equal(artifacts[1]!.receiptLabel, 'Sent');
 });
 

@@ -8,6 +8,7 @@ import {
   type RunCreateParams,
 } from '@farmslot/protocol';
 import {
+  interactiveCardKeys,
   nativeDeliveryLabel,
   nativeEntryPreview,
   nativeImplementableKey,
@@ -20,7 +21,6 @@ import {
   nativePlanStepMark,
   type NativeTimelineEntry,
 } from '@farmslot/protocol/client-cache';
-import { interactiveCardKeys } from '@farmslot/protocol/native-session-models';
 
 import { gateway } from '../../../gateway-client.js';
 import { getState } from '../../../state.js';
@@ -179,7 +179,7 @@ function renderAssistantContent(
   const liveFleet = appState.fleet;
   const liveProjects = Object.keys(appState.projectDefaultBranches ?? {});
   const sessionScope = `${host.session?.executionNodeId ?? host.selectedNodeId}:${host.session?.id ?? entry.event.sessionId}`;
-  const cardKeys = interactiveCardKeys(entry, cached.segments);
+  const cardKeys = interactiveCardKeys(entry);
   return cached.segments.map((segment, segIndex) => {
     if (segment.type === 'markdown') {
       const message = cached.messages.get(segIndex)!;

@@ -18,6 +18,7 @@ import {
   isConfirmedPreAdmissionRejection,
   loadPersistedCardReceipts,
   notifyCardReceiptListeners,
+  ownPersistedCardReceipts,
   savePersistedCardReceipt,
   syncedCardReceipt,
 } from '../../../utils/native-session-card-receipts.js';
@@ -214,10 +215,14 @@ function dispatchLockOutcome(
   return undefined;
 }
 
-/** Unlocks a card whose dispatch never reached `run.create`. */
-function releaseDispatch(host: NativeSessionViewState, cardKey: string): void {
+function ownDispatchLock(cardKey: string): InteractiveCardReceipt | undefined {
+  const receipt = ownPersistedCardReceipts().get(cardKey);
+  return dispatchLockOutcome(receipt) ? receipt : undefined;
+}
+
+/** Ends this tab's hold on a card that is not being dispatched after all. */
+function unlockDispatch(host: NativeSessionViewState, cardKey: string): void {
   activeDispatchReceipts.delete(cardKey);
-  deletePersistedCardReceipt(cardKey);
   host.cardReceipts = loadPersistedCardReceipts();
   notifyCardReceiptListeners();
 }
@@ -232,9 +237,10 @@ async function dispatchedElsewhere(
   target: Parameters<typeof refreshCardReceipts>[0],
 ): Promise<DispatchOutcome | undefined> {
   const asked = await refreshCardReceipts(target);
-  const receipt = syncedCardReceipt(cardKey);
+  // Another tab may have started this dispatch during the read.
+  const receipt = syncedCardReceipt(cardKey) ?? ownDispatchLock(cardKey);
   if (asked && !receipt) return undefined;
-  releaseDispatch(host, cardKey);
+  unlockDispatch(host, cardKey);
   if (!asked)
     throw new Error('Could not check this card with the gateway. Nothing was dispatched; retry.');
   const outcome = dispatchLockOutcome(receipt);
@@ -266,22 +272,21 @@ export async function handleInteractiveCardDispatch(
     .filter(Boolean)
     .join(' · ');
   const pendingReceipt: InteractiveCardReceipt = { phase: 'dispatching', summary };
-  // Persist pending dispatch intent BEFORE sending `run.create` so navigating away or remounting
-  // mid-flight keeps the card locked and updates live when the gateway responds.
+  // Locked in memory only while the gateway is asked: a reload then has nothing to recover.
   activeDispatchReceipts.set(cardKey, pendingReceipt);
-  if (!savePersistedCardReceipt(cardKey, pendingReceipt)) {
-    activeDispatchReceipts.delete(cardKey);
-    host.cardReceipts = loadPersistedCardReceipts();
-    notifyCardReceiptListeners();
-    throw new Error(
-      'Browser storage is unavailable — cannot safely lock dispatch. Use Confirm in chat instead.',
-    );
-  }
   host.cardReceipts = loadPersistedCardReceipts();
   notifyCardReceiptListeners();
   const target = syncTarget(host, cardKey);
   const elsewhere = target && (await dispatchedElsewhere(host, cardKey, target));
   if (elsewhere) return elsewhere;
+  // Persist pending dispatch intent BEFORE sending `run.create` so navigating away or remounting
+  // mid-flight keeps the card locked and updates live when the gateway responds.
+  if (!savePersistedCardReceipt(cardKey, pendingReceipt)) {
+    unlockDispatch(host, cardKey);
+    throw new Error(
+      'Browser storage is unavailable — cannot safely lock dispatch. Use Confirm in chat instead.',
+    );
+  }
 
   try {
     const { method, payload } = buildDispatchCardGatewayRequest(params);
@@ -293,7 +298,8 @@ export async function handleInteractiveCardDispatch(
   } catch (cause) {
     if (isConfirmedPreAdmissionRejection(cause)) {
       // Gateway proved pre-admission rejection: unlock the card so the operator can fix fields.
-      releaseDispatch(host, cardKey);
+      deletePersistedCardReceipt(cardKey);
+      unlockDispatch(host, cardKey);
       throw cause;
     }
     activeDispatchReceipts.delete(cardKey);
