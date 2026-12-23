@@ -80,28 +80,39 @@ export function isPiThinkingLevel(value: string): value is PiThinkingLevel {
   return (PI_THINKING_LEVELS as readonly string[]).includes(value);
 }
 
+/** Split a lowercased `provider/model` ID at its first slash; a bare model ID has no provider. */
+function splitModelProvider(id: string): { provider?: string; model: string } {
+  const slash = id.indexOf('/');
+  if (slash <= 0) return { model: id };
+  return { provider: id.slice(0, slash), model: id.slice(slash + 1) };
+}
+
 /**
- * Compare the dispatched model short-name (e.g. "sonnet") against the actual
- * model reported by the worker's session transcript (e.g. "claude-sonnet-4-6").
- * Returns true if they refer to the same family. Used to detect model drift
- * caused by fast-mode / `/model` sticky config overriding the --model flag.
+ * Compare the dispatched model (e.g. "sonnet" or "localsparks/DeepSeek-V4.1-Flash-1214")
+ * against the actual model reported by the worker's session transcript (e.g.
+ * "claude-sonnet-4-6" or "DeepSeek-V4.1-Flash-1214-s1234"). Returns true if they refer to
+ * the same family. A provider named on one side only is ignored; two different providers
+ * never match. Used to detect model drift caused by fast-mode / `/model` sticky config
+ * overriding the --model flag, or by provider failover.
  */
 export function modelsMatch(
   dispatched: string | null | undefined,
   actual: string | null | undefined,
 ): boolean {
   if (!dispatched || !actual) return true;
-  const d = dispatched.toLowerCase();
-  const a = actual.toLowerCase();
-  if (d === a) return true;
-  if (a.includes(d)) return true;
+  const d = splitModelProvider(dispatched.toLowerCase());
+  const a = splitModelProvider(actual.toLowerCase());
+  if (d.provider && a.provider && d.provider !== a.provider) return false;
+  // `provider/` names no model, and an empty string is a substring of every ID.
+  if (!d.model || !a.model) return false;
+  if (a.model.includes(d.model)) return true;
   const aliases: Record<string, string> = {
     sonnet: 'claude-sonnet',
     opus: 'claude-opus',
     haiku: 'claude-haiku',
   };
-  const prefix = aliases[d];
-  return prefix ? a.startsWith(prefix) : false;
+  const prefix = aliases[d.model];
+  return prefix ? a.model.startsWith(prefix) : false;
 }
 
 /**
