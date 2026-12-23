@@ -177,12 +177,16 @@ function ownedRecord(ref: SessionRef, owner: string | undefined): SessionLinksRe
   return record && record.ownerPrincipalId === owner ? record : undefined;
 }
 
+function rowRecord(session: SessionRow): SessionLinksRecord | undefined {
+  const ref = { executionNodeId: session.executionNodeId ?? 'local', sessionId: session.id };
+  return ownedRecord(ref, session.ownerPrincipalId);
+}
+
 /** Projects compact links onto a session row from the record map: O(1), no journal reads. */
 export function decorateNativeSession<T extends SessionRow>(
   session: T,
 ): T & Partial<Omit<NativeSessionLinkProjection, 'cwdGit'>> {
-  const ref = { executionNodeId: session.executionNodeId ?? 'local', sessionId: session.id };
-  const record = ownedRecord(ref, session.ownerPrincipalId);
+  const record = rowRecord(session);
   // Unrecorded sessions still group by the repo their own host detected.
   const workLinks = effectiveWorkLinks(record, session);
   const { secondaryRepos, secondaryRepoCount, prCount } = projectRecordRepos(record, workLinks);
@@ -210,8 +214,7 @@ export function noteSessionState(session: SessionRow): void {
   noteDetectedGit(session);
   if (!session.state && !session.generation) return;
   if (session.state) observeWorkGraphSessionState(session);
-  const ref = { executionNodeId: session.executionNodeId ?? 'local', sessionId: session.id };
-  const record = ownedRecord(ref, session.ownerPrincipalId);
+  const record = rowRecord(session);
   if (!record) return;
   const nextState = session.state ? nativeSessionSearchState(session.state) : record.state;
   const nextGeneration = session.generation ?? record.generation;
@@ -231,8 +234,7 @@ export function noteSessionState(session: SessionRow): void {
 function noteDetectedGit(session: SessionRow): void {
   const detected = session.cwdGit;
   if (!detected) return;
-  const ref = { executionNodeId: session.executionNodeId ?? 'local', sessionId: session.id };
-  const record = ownedRecord(ref, session.ownerPrincipalId);
+  const record = rowRecord(session);
   if (
     !record ||
     (record.detectedGit?.repo === detected.repo && record.detectedGit?.branch === detected.branch)
@@ -251,7 +253,11 @@ export function decorateNativeResult(result: unknown): unknown {
   if ('session' in result && result.session && typeof result.session === 'object') {
     const session = withCheckedHostFields(result.session as SessionRow);
     noteSessionState(session);
-    return { ...result, session: decorateNativeSession(session) };
+    const { cardReceipts } = rowRecord(session) ?? {};
+    return {
+      ...result,
+      session: { ...decorateNativeSession(session), ...(cardReceipts ? { cardReceipts } : {}) },
+    };
   }
   if ('sessions' in result && Array.isArray(result.sessions)) {
     const sessions = (result.sessions as SessionRow[]).map(withCheckedHostFields);

@@ -88,8 +88,10 @@ export function syncCopilotAlertSubscription(
     tracker: NonNullable<AppShellHost['copilotAlertTracker']>,
     data: Parameters<NonNullable<AppShellHost['copilotAlertTracker']>['observe']>[0],
     ready: boolean,
+    subscriptionId: string | undefined,
   ): void => {
     if (copilotAlertEpochs.get(host) !== epoch || host.copilotAlertTargetKey !== key) return;
+    tracker.followReceipts(data.session, subscriptionId);
     host.copilotNeedsAttention = tracker.needsAttention(data);
     const alerts = tracker.observe(data, ready);
     if (alerts.length === 0) return;
@@ -116,13 +118,13 @@ export function syncCopilotAlertSubscription(
     const data = convState.data;
     const ready = convState.status === 'ready';
     if (host.copilotAlertTracker) {
-      processSnapshot(host.copilotAlertTracker, data, ready);
+      processSnapshot(host.copilotAlertTracker, data, ready, convState.subscriptionId);
       return;
     }
     observationChain = observationChain
       .then(() => (trackerLoadFailed ? undefined : loadTracker()))
       .then((tracker) => {
-        if (tracker) processSnapshot(tracker, data, ready);
+        if (tracker) processSnapshot(tracker, data, ready, convState.subscriptionId);
       })
       .catch((error: unknown) => {
         if (trackerLoadFailed) return;

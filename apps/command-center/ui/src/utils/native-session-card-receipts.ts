@@ -11,6 +11,13 @@ export const activeDispatchReceipts = new Map<string, InteractiveCardReceipt>();
 const cardReceiptListeners = new Set<() => void>();
 let cachedReceipts: ReadonlyMap<string, InteractiveCardReceipt> | undefined;
 let storageWatched = false;
+/** Settled receipts the gateway holds, from this and other devices; they win over stored ones. */
+let syncedReceipts: ReadonlyMap<string, InteractiveCardReceipt> = new Map();
+
+export function setSyncedCardReceipts(receipts: ReadonlyMap<string, InteractiveCardReceipt>): void {
+  syncedReceipts = receipts;
+  notifyCardReceiptListeners();
+}
 
 function watchOtherTabs(): void {
   if (storageWatched || typeof window === 'undefined') return;
@@ -132,8 +139,14 @@ function readRawPersistedCardReceipts(): Map<string, InteractiveCardReceipt> {
   }
 }
 
+/** Only what this browser stored, without the gateway's receipts or an interrupted dispatch's upgrade. */
+export function ownPersistedCardReceipts(): ReadonlyMap<string, InteractiveCardReceipt> {
+  return readRawPersistedCardReceipts();
+}
+
 export function loadPersistedCardReceipts(): Map<string, InteractiveCardReceipt> {
   const out = readRawPersistedCardReceipts();
+  for (const [key, receipt] of syncedReceipts) out.set(key, receipt);
   for (const [key, receipt] of out) {
     // If a full page reload occurred while `run.create` was in flight, no live promise remains in
     // `activeDispatchReceipts`; upgrade to locked uncertain status instead of hanging or reopening.

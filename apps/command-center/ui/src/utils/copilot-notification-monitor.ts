@@ -3,6 +3,7 @@ import {
   type CopilotConversationSnapshotInput,
 } from '@farmslot/protocol';
 
+import { followSessionCardReceipts } from './native-card-receipt-sync.js';
 import {
   cachedPersistedCardReceipts,
   subscribeCardReceiptListeners,
@@ -27,6 +28,9 @@ export class CopilotConversationAlertTracker extends SharedCopilotAlertTracker {
     this.last = snapshot;
     return super.needsAttention(snapshot, cachedPersistedCardReceipts());
   }
+
+  /** The Co-Pilot's receipts from other devices, also while no chat view is open. */
+  readonly followReceipts = followSessionCardReceipts;
 
   override reset(): void {
     this.last = undefined;

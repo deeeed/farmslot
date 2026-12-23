@@ -18,6 +18,7 @@ import {
 } from '@farmslot/protocol/client-cache';
 
 import { getResourceCache, getResourceNativeOwnerId } from '../../../resource-cache.js';
+import { followSessionCardReceipts } from '../../../utils/native-card-receipt-sync.js';
 import { safeLsRemove } from '../../../utils/storage.js';
 import { readStored } from '../../shared/read-current.js';
 import { isSupersededRead } from '../../shared/resource-query-controller.js';
@@ -183,6 +184,8 @@ export function observeNativeHistory(host: NativeSessionViewState): void {
     host.historyScope = page?.scope;
     host.receipts = page?.commands ?? [];
     host.requests = page?.pendingRequests ?? [];
+    if (page && !conversations && !host.worker)
+      followSessionCardReceipts(page.session, state.subscriptionId);
     host.reconcileQueuedCardReceipts();
     reconcileQueuedCommands(host, host.receipts, host.transcript.events);
     host.caughtUp = state.status === 'ready' && !!page && !page.hasMore;

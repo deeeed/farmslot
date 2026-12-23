@@ -24,6 +24,7 @@ import { dispatchQueueList } from '../methods/dispatch.js';
 import { nativeSessionRoute } from '../methods/native-session.js';
 import { terminalInput } from '../methods/terminal.js';
 import { workGraphCardList, workGraphGet, workGraphList } from '../methods/work-graph.js';
+import { nativeSessionCardReceiptsRoute } from '../native-control/session-card-receipts.js';
 import { withRunSessionAttribution } from '../native-control/session-links.js';
 import { nativeSessionLinksRoute } from '../native-control/session-links-route.js';
 import { searchNativeSessions } from '../native-control/session-links-search.js';
@@ -149,6 +150,17 @@ function routeNativeControlMethod(
       return {
         handled: true,
         value: attachNativeSessionTask(p, authorizeGatewayMethod(authRuntime, state, method), emit),
+      };
+    case Methods.NATIVE_SESSION_CARD_RECEIPTS_GET:
+    case Methods.NATIVE_SESSION_CARD_RECEIPTS_UPDATE:
+      return {
+        handled: true,
+        value: nativeSessionCardReceiptsRoute(
+          method,
+          p,
+          authorizeGatewayMethod(authRuntime, state, method),
+          emit,
+        ),
       };
     case Methods.NATIVE_SESSION_TMUX_LINKS_UPDATE:
       return {

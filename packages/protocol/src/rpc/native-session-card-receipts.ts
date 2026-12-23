@@ -1,0 +1,126 @@
+// Settled decision-card receipts of one native session, kept by the gateway so a card answered or
+// dismissed on one device closes on the others. Queued and dispatching receipts stay on the device.
+import type { InteractiveCardReceipt } from '../interactive-cards.js';
+
+import { isNativeSessionId } from './native-session-links.js';
+
+export type SettledCardReceipt = Exclude<
+  InteractiveCardReceipt,
+  { phase: 'queued' | 'dispatching' }
+>;
+
+/** Keyed by `<timeline entry sequence>:<card index>`, the same on every client of a session. */
+export type SessionCardReceipts = Record<string, SettledCardReceipt>;
+
+export interface NativeSessionCardReceiptsParams {
+  sessionId: string;
+  executionNodeId?: string;
+}
+
+export interface NativeSessionCardReceiptsUpdateParams extends NativeSessionCardReceiptsParams {
+  receipts: SessionCardReceipts;
+}
+
+export interface NativeSessionCardReceiptsResult {
+  sessionId: string;
+  executionNodeId: string;
+  cardReceipts: SessionCardReceipts;
+}
+
+/** Push event payload; clients re-read with `native.session.cardReceipts.get`. */
+export interface NativeSessionCardReceiptsChangedPayload {
+  sessionId: string;
+  executionNodeId: string;
+}
+export const NATIVE_SESSION_CARD_RECEIPTS_CHANGED = 'native.session.cardReceipts.changed';
+
+/** Receipts kept per session; the oldest cards go first, dispatch locks last. */
+export const SESSION_CARD_RECEIPT_CAP = 200;
+const TEXT_MAX = 500;
+const CARD_KEY_RE = /^\d{1,16}:\d{1,4}$/;
+const SCOPED_KEY_RE = /^(.+):([^:]+):(\d{1,16}:\d{1,4})$/;
+
+const clip = (value: string) => value.slice(0, TEXT_MAX);
+
+/** The settled receipt in `value` with its text bounded; undefined for any other phase or shape. */
+export function parseSettledCardReceipt(value: unknown): SettledCardReceipt | undefined {
+  if (!value || typeof value !== 'object' || !('phase' in value)) return undefined;
+  if (value.phase === 'dismissed') return { phase: 'dismissed' };
+  if (!('summary' in value) || typeof value.summary !== 'string') return undefined;
+  const summary = clip(value.summary);
+  if (value.phase === 'submitted') return { phase: 'submitted', summary };
+  if (value.phase === 'dispatched')
+    return 'runId' in value &&
+      typeof value.runId === 'string' &&
+      value.runId &&
+      value.runId.length <= TEXT_MAX
+      ? { phase: 'dispatched', runId: value.runId, summary }
+      : undefined;
+  if (value.phase !== 'dispatch-uncertain') return undefined;
+  const message = 'message' in value ? value.message : undefined;
+  if (message !== undefined && typeof message !== 'string') return undefined;
+  return { phase: 'dispatch-uncertain', summary, ...(message ? { message: clip(message) } : {}) };
+}
+
+/** Every entry of a receipt map, or why it is not one. */
+export function parseSessionCardReceipts(
+  value: unknown,
+): { ok: true; value: SessionCardReceipts } | { ok: false; error: string } {
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    return { ok: false, error: 'receipts must be an object keyed by card' };
+  const entries = Object.entries(value);
+  if (entries.length > SESSION_CARD_RECEIPT_CAP)
+    return { ok: false, error: `receipts holds at most ${SESSION_CARD_RECEIPT_CAP} cards` };
+  const receipts: SessionCardReceipts = {};
+  for (const [key, raw] of entries) {
+    if (!CARD_KEY_RE.test(key))
+      return { ok: false, error: 'a card key is "<entry sequence>:<card index>"' };
+    const receipt = parseSettledCardReceipt(raw);
+    if (!receipt) return { ok: false, error: `receipt ${key} is not a settled card receipt` };
+    receipts[key] = receipt;
+  }
+  return { ok: true, value: receipts };
+}
+
+/** Splits a client's `<node>:<session>:<sequence>:<index>` card key; undefined for any other key. */
+export function splitScopedCardKey(
+  scopedKey: string,
+): { executionNodeId: string; sessionId: string; cardKey: string } | undefined {
+  const [, executionNodeId, sessionId, cardKey] = SCOPED_KEY_RE.exec(scopedKey) ?? [];
+  if (!executionNodeId || !cardKey || !isNativeSessionId(sessionId)) return undefined;
+  return { executionNodeId, sessionId, cardKey };
+}
+
+const isDispatchLock = ({ phase }: SettledCardReceipt) =>
+  phase === 'dispatched' || phase === 'dispatch-uncertain';
+
+/** A started run is final, and only a confirmed run settles an uncertain one. */
+function replaces(next: SettledCardReceipt, current: SettledCardReceipt | undefined): boolean {
+  if (!current || !isDispatchLock(current)) return true;
+  return current.phase === 'dispatch-uncertain' && isDispatchLock(next);
+}
+
+const sameReceipt = (a: SettledCardReceipt | undefined, b: SettledCardReceipt) =>
+  JSON.stringify(a) === JSON.stringify(b);
+
+/** `current` with `next` applied and capped. Returns `current` itself when nothing changed. */
+export function mergeSessionCardReceipts(
+  current: SessionCardReceipts,
+  next: SessionCardReceipts,
+): SessionCardReceipts {
+  const merged = { ...current };
+  for (const [key, receipt] of Object.entries(next))
+    if (replaces(receipt, merged[key])) merged[key] = receipt;
+  // By card age, not arrival: a device that sends an evicted receipt again changes nothing.
+  const kept = Object.entries(merged)
+    .sort(
+      ([keyA, a], [keyB, b]) =>
+        Number(isDispatchLock(b)) - Number(isDispatchLock(a)) ||
+        Number.parseInt(keyB, 10) - Number.parseInt(keyA, 10),
+    )
+    .slice(0, SESSION_CARD_RECEIPT_CAP);
+  const unchanged =
+    kept.length === Object.keys(current).length &&
+    kept.every(([key, receipt]) => sameReceipt(current[key], receipt));
+  return unchanged ? current : Object.fromEntries(kept);
+}

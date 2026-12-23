@@ -284,6 +284,9 @@ export function useNativeConversationController(params: NativeConversationParams
     setError,
   });
   const cards = useNativeConversationCards({
+    client: conn.client,
+    worker: Boolean(params.runId),
+    subscriptionId: streaming.historyObservation.subscriptionId,
     session: streaming.session,
     snapshot: streaming.snapshot,
     events: streaming.transcript.events,

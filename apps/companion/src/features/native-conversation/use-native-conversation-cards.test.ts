@@ -1,0 +1,218 @@
+import assert from 'node:assert/strict';
+import test, { mock } from 'node:test';
+
+import React, { act } from 'react';
+import { createRoot } from 'react-dom/client';
+
+import {
+  Events,
+  mergeSessionCardReceipts,
+  Methods,
+  type NativeSessionCardReceiptsUpdateParams,
+  type NativeSessionInfo,
+  type SessionCardReceipts,
+} from '@farmslot/protocol';
+import type { NativeTimelineEntry } from '@farmslot/protocol/client-cache';
+
+import { installMinimalDom } from '../../components/minimal-dom.fixtures';
+import { getEffectiveConversationArtifacts } from '../../lib/native-artifacts';
+import { createInteractiveCardReceiptStore } from '../../lib/native-conversation-storage';
+
+import type { NativeCardSendOutcome } from './native-conversation-controller.types';
+import type { UseNativeConversationCardsInput } from './use-native-conversation-cards';
+
+const stored = new Map<string, string>();
+mock.module('./native-conversation-controller.types', {
+  namedExports: {
+    cardReceiptStore: createInteractiveCardReceiptStore({
+      getItem: async (key: string) => stored.get(key) ?? null,
+      setItem: async (key: string, value: string) => void stored.set(key, value),
+    }),
+  },
+});
+mock.module('../../lib/resource-cache', { namedExports: { getResourceCache: () => undefined } });
+
+const sessionId = '33333333-3333-4333-8333-333333333333';
+const scope = `mini:${sessionId}`;
+const session = { id: sessionId, executionNodeId: 'mini' } as NativeSessionInfo;
+
+function gatewayClient(remote: SessionCardReceipts) {
+  const updates: SessionCardReceipts[] = [];
+  const listeners = new Set<(payload: unknown) => void>();
+  const gateway = {
+    remote,
+    updates,
+    listeners,
+    online: true,
+    request: async (method: string, params: NativeSessionCardReceiptsUpdateParams) => {
+      if (!gateway.online) throw new Error('Gateway disconnected');
+      if (method === Methods.NATIVE_SESSION_CARD_RECEIPTS_UPDATE) {
+        updates.push(params.receipts);
+        gateway.remote = mergeSessionCardReceipts(gateway.remote, params.receipts);
+      }
+      return { sessionId, executionNodeId: 'mini', cardReceipts: gateway.remote };
+    },
+    subscribe: (event: string, listener: (payload: unknown) => void) => {
+      assert.equal(event, Events.NATIVE_SESSION_CARD_RECEIPTS_CHANGED);
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+  };
+  return gateway;
+}
+
+/** The conversation screen's cards hook in real React, on a page that holds one card and no reply. */
+async function openConversation(
+  remote: SessionCardReceipts,
+  overrides: Partial<UseNativeConversationCardsInput> = {},
+) {
+  const { useNativeConversationCards } = await import('./use-native-conversation-cards');
+  const dom = installMinimalDom();
+  const root = createRoot(dom.container);
+  const gateway = gatewayClient(remote);
+  let outcome: NativeCardSendOutcome = { status: 'submitted' };
+  const input: UseNativeConversationCardsInput = {
+    client: gateway as Partial<
+      NonNullable<UseNativeConversationCardsInput['client']>
+    > as UseNativeConversationCardsInput['client'],
+    worker: false,
+    subscriptionId: 'first',
+    session,
+    snapshot: undefined,
+    events: [],
+    historyTargetRef: { current: undefined },
+    latestCommandsRef: { current: [] },
+    latestEventsRef: { current: [] },
+    sendTextRef: { current: async () => outcome },
+    alive: { current: true },
+    ...overrides,
+  };
+  let hook!: ReturnType<typeof useNativeConversationCards>;
+  function Harness(props: { input: UseNativeConversationCardsInput }) {
+    hook = useNativeConversationCards(props.input);
+    return null;
+  }
+  const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 5));
+  const show = (change: Partial<UseNativeConversationCardsInput> = {}) =>
+    act(async () => {
+      root.render(React.createElement(Harness, { input: { ...input, ...change } }));
+      await settle();
+    });
+  await show();
+  const card = {
+    version: 1,
+    kind: 'confirm',
+    title: 'Ship it?',
+  };
+  const text = `\`\`\`farmslot-card\n${JSON.stringify(card)}\n\`\`\``;
+  const at = '2026-12-01T00:00:00Z';
+  const entries: NativeTimelineEntry[] = [
+    {
+      key: 10,
+      kind: 'assistant',
+      text,
+      event: { sessionId, generation: 'g', sequence: 10, at, type: 'text.delta', text },
+    },
+  ];
+  return {
+    gateway,
+    show,
+    state: () =>
+      getEffectiveConversationArtifacts(entries, {
+        sessionScope: scope,
+        cardReceipts: hook.cardReceipts,
+        commands: [],
+      })[0]?.decisionState,
+    act: (work: (cards: typeof hook) => unknown) =>
+      act(async () => {
+        await work(hook);
+        await settle();
+      }),
+    announce: () =>
+      act(async () => {
+        for (const listener of gateway.listeners) listener({ sessionId, executionNodeId: 'mini' });
+        await settle();
+      }),
+    answer: (next: NativeCardSendOutcome) => void (outcome = next),
+    close: async () => {
+      await act(async () => root.unmount());
+      dom.restore();
+      stored.clear();
+    },
+  };
+}
+
+test('a card dismissed in Command Center closes here on its change event, without a reload', async () => {
+  const open = await openConversation({});
+  try {
+    assert.equal(open.state(), 'open');
+    open.gateway.remote = { '10:0': { phase: 'dismissed' } };
+    await open.announce();
+    assert.equal(open.state(), 'dismissed');
+  } finally {
+    await open.close();
+  }
+  assert.equal(open.gateway.listeners.size, 0);
+});
+
+test('a card dispatched elsewhere is closed when the page opens, with no reply turn loaded', async () => {
+  const open = await openConversation({
+    '10:0': { phase: 'dispatched', runId: 'run-1', summary: 'dev' },
+  });
+  try {
+    assert.equal(open.state(), 'handled');
+  } finally {
+    await open.close();
+  }
+});
+
+test('Dismiss and Send reach the gateway; a queued reply stays here until another device settles it', async () => {
+  const open = await openConversation({});
+  try {
+    await open.act((cards) => cards.dismissCard(`${scope}:11:0`));
+    await open.act((cards) => cards.submitCard(`${scope}:12:0`, 'reply', 'Yes'));
+    open.answer({ status: 'queued', commandId: 'c1' });
+    await open.act((cards) => cards.submitCard(`${scope}:10:0`, 'reply', 'Yes'));
+    assert.deepEqual(open.gateway.updates, [
+      { '11:0': { phase: 'dismissed' } },
+      { '12:0': { phase: 'submitted', summary: 'Yes' } },
+    ]);
+    assert.equal(open.state(), 'pending');
+    open.gateway.remote = {
+      ...open.gateway.remote,
+      '10:0': { phase: 'submitted', summary: 'Yes' },
+    };
+    await open.announce();
+    assert.equal(open.state(), 'handled');
+  } finally {
+    await open.close();
+  }
+});
+
+test('a Dismiss made offline is sent when the conversation is admitted again', async () => {
+  const open = await openConversation({});
+  const warned = mock.method(console, 'warn', () => undefined);
+  try {
+    open.gateway.online = false;
+    await open.act((cards) => cards.dismissCard(`${scope}:10:0`));
+    assert.equal(open.state(), 'dismissed');
+    assert.equal(warned.mock.callCount(), 1);
+    open.gateway.online = true;
+    await open.show({ subscriptionId: 'second' });
+    assert.deepEqual(open.gateway.remote, { '10:0': { phase: 'dismissed' } });
+  } finally {
+    warned.mock.restore();
+    await open.close();
+  }
+});
+
+test("a run worker's cards stay on this device", async () => {
+  const open = await openConversation({ '10:0': { phase: 'dismissed' } }, { worker: true });
+  try {
+    await open.act((cards) => cards.dismissCard(`${scope}:11:0`));
+    assert.deepEqual(open.gateway.updates, []);
+    assert.equal(open.state(), 'open');
+  } finally {
+    await open.close();
+  }
+});

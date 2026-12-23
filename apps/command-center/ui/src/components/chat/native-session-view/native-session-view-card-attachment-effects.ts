@@ -9,6 +9,7 @@ import {
 } from '@farmslot/protocol';
 
 import { gateway } from '../../../gateway-client.js';
+import { shareCardReceipt } from '../../../utils/native-card-receipt-sync.js';
 import {
   activeDispatchReceipts,
   deletePersistedCardReceipt,
@@ -43,6 +44,15 @@ import {
 import type { NativeSessionViewState } from './native-session-view-state.js';
 import type { LocalCommand } from './native-session-view-types.js';
 
+/** A run worker's conversation and a fixture have no links record of their own to sync through. */
+function shareReceipt(
+  host: NativeSessionViewState,
+  cardKey: string,
+  receipt: InteractiveCardReceipt,
+): void {
+  if (!host.fixture && !host.worker) shareCardReceipt(cardKey, receipt);
+}
+
 export function recordCardReceipt(
   host: NativeSessionViewState,
   cardKey: string,
@@ -51,6 +61,7 @@ export function recordCardReceipt(
   host.cardReceipts = new Map(host.cardReceipts).set(cardKey, receipt);
   // Other views and the Co-Pilot attention badge read the same store; without it, keep it local.
   if (savePersistedCardReceipt(cardKey, receipt)) notifyCardReceiptListeners();
+  shareReceipt(host, cardKey, receipt);
 }
 
 export function reconcileQueuedCardReceipts(
@@ -73,6 +84,7 @@ export function reconcileQueuedCardReceipts(
       if (reconciled) {
         next.set(key, reconciled);
         savePersistedCardReceipt(key, reconciled);
+        shareReceipt(host, key, reconciled);
       } else {
         next.delete(key);
         deletePersistedCardReceipt(key);
@@ -174,6 +186,17 @@ export function buildDispatchCardGatewayRequest(params: RunCreateParams): {
   return { method, payload };
 }
 
+function settleDispatch(
+  host: NativeSessionViewState,
+  cardKey: string,
+  receipt: InteractiveCardReceipt,
+): void {
+  savePersistedCardReceipt(cardKey, receipt);
+  shareReceipt(host, cardKey, receipt);
+  host.cardReceipts = loadPersistedCardReceipts();
+  notifyCardReceiptListeners();
+}
+
 export async function handleInteractiveCardDispatch(
   host: NativeSessionViewState,
   cardKey: string,
@@ -220,9 +243,7 @@ export async function handleInteractiveCardDispatch(
     const result = await gateway.request<RunCreateResult>(method, payload);
     const runId = result.run.id;
     activeDispatchReceipts.delete(cardKey);
-    savePersistedCardReceipt(cardKey, { phase: 'dispatched', runId, summary });
-    host.cardReceipts = loadPersistedCardReceipts();
-    notifyCardReceiptListeners();
+    settleDispatch(host, cardKey, { phase: 'dispatched', runId, summary });
     return { runId };
   } catch (cause) {
     activeDispatchReceipts.delete(cardKey);
@@ -234,13 +255,11 @@ export async function handleInteractiveCardDispatch(
       throw cause;
     }
     // Generic server error (METHOD_ERROR/INTERNAL_ERROR) or transport drop may have committed.
-    savePersistedCardReceipt(cardKey, {
+    settleDispatch(host, cardKey, {
       phase: 'dispatch-uncertain',
       summary,
       message: DISPATCH_UNCERTAIN_MESSAGE,
     });
-    host.cardReceipts = loadPersistedCardReceipts();
-    notifyCardReceiptListeners();
     return { status: 'uncertain', message: DISPATCH_UNCERTAIN_MESSAGE };
   }
 }
