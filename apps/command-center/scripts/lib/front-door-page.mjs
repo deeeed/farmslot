@@ -3,6 +3,7 @@ export const FRONT_DOOR_STATE = `const deep=r=>{const a=r.activeElement;return a
   const at=deep(document);const bar=id('command-bar');const inBar=n=>[...(bar?.querySelectorAll(n)??[])];
   const lead=id('lead-mode-button');const terminal=all.find(e=>e.tagName==='TERMINAL-VIEW'&&shown(e));
   const cards=n=>ids(n).map(e=>text(e));
+  const choices=n=>[...(id(n)?.querySelectorAll('button')??[])].map(e=>e.dataset.choiceValue+(e.getAttribute('aria-pressed')==='true'?'*':''));
   return {
     focus:!at||at===document.body?'page':at.closest?.('.xterm')?'terminal':at.dataset?.testid??at.tagName.toLowerCase(),
     home:Boolean(id('progress-home')),needs:ids('needs-call-card').map(e=>e.dataset.needsKey),
@@ -19,7 +20,9 @@ export const FRONT_DOOR_STATE = `const deep=r=>{const a=r.activeElement;return a
     lead:lead?.dataset.leadMode??'',leadText:text(lead),leadOpen:Boolean(id('lead-mode-popover')),
     copilot:Boolean(id('cc-copilot-overlay-drawer')),palette:Boolean(id('cc-command-palette')),
     composer:id('native-message')?.value??null,
-    shell:Boolean(id('quick-shell')),live:terminal?._attachPhase==='live',
+    shell:Boolean(id('quick-shell')),shellTarget:text(id('quick-shell-target')),shellStart:text(id('quick-shell-start')),
+    shellNodes:choices('quick-shell-node'),shellFolders:choices('quick-shell-folder'),shellSelects:id('quick-shell')?.querySelectorAll('select,sleek-select').length??0,
+   live:terminal?._attachPhase==='live',
     links:[...document.querySelectorAll('farm-app > nav > a[data-sidebar-group="primary"]')].map(a=>({route:a.dataset.sidebarSection,icon:Boolean(a.querySelector('svg'))})),
   };`;
 

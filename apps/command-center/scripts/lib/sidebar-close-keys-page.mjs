@@ -39,6 +39,7 @@ export const STATE = `const deep=r=>{const a=r.activeElement;return a?.shadowRoo
 
 const MODIFIERS = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
 const MODIFIER_CODES = { Alt: 18, Control: 17, Meta: 91, Shift: 16 };
+const ARROWS = { ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 };
 /** What Option types on a US Mac keyboard. */
 const OPTION_TEXT = { 1: '¡', 2: '™', 3: '£', 4: '¢', 5: '∞', 6: '§', 7: '¶', w: '∑' };
 
@@ -57,6 +58,8 @@ export function keyboard(page) {
     const modifiers = names.reduce((bits, each) => bits | MODIFIERS[each], 0);
     if (name === 'Escape' || name === 'Tab')
       return { key: name, code: name, modifiers, windowsVirtualKeyCode: name === 'Tab' ? 9 : 27 };
+    if (name in ARROWS)
+      return { key: name, code: name, modifiers, windowsVirtualKeyCode: ARROWS[name] };
     if (name === 'Backspace') return { key: name, code: name, modifiers, windowsVirtualKeyCode: 8 };
     if (name === 'Enter')
       return { key: name, code: name, modifiers, windowsVirtualKeyCode: 13, text: '\r' };

@@ -11,9 +11,13 @@ import { mkdirSync, readFileSync } from 'node:fs';
 
 import { BLUR, closes } from './lib/close-key-stacks.mjs';
 import { CONFIRM, FRONT_DOOR_STATE, unconfirm } from './lib/front-door-page.mjs';
-import { at, workChat } from './lib/front-door-stack.mjs';
-import { log, open, reload, resize, runProof, tmux, until } from './lib/sessions-proof-stack.mjs';
+import { proveShell, START } from './lib/front-door-shell.mjs';
+import { at, visit, workChat } from './lib/front-door-stack.mjs';
+import { addSecondPool, withSecondNode } from './lib/second-node.mjs';
+import { log, open, reload, resize, runProof, until } from './lib/sessions-proof-stack.mjs';
 import { keyboard } from './lib/sidebar-close-keys-page.mjs';
+
+addSecondPool([], 'localhost');
 
 /** What the gateway asks of a refined idea. */
 const REFINED = [
@@ -28,13 +32,6 @@ async function spending({ client }) {
   const { session } = await client.call('copilot.status', {});
   const { sessions } = await client.call('native.session.list', {});
   return { copilot: session?.nativeSession ?? null, chats: sessions.length };
-}
-
-/** Opens a page and waits until it has the fleet: a key pressed before that does nothing. */
-async function visit(ctx, route) {
-  await open(ctx, route);
-  await ctx.drive.reach((s) => /[1-9]\d* ready/.test(s.pill), `${route} ready`, 60_000);
-  await ctx.page.evaluate(BLUR);
 }
 
 async function proveHome(ctx, before) {
@@ -265,67 +262,6 @@ async function proveDispatch(ctx) {
   log('dispatch');
 }
 
-async function proveShell(ctx) {
-  const { page, drive, keys } = ctx;
-  const { reach, click } = drive;
-  const names = () => tmux('list-sessions', '-F', '#S').trim().split('\n');
-  const before = names();
-  await visit(ctx, '#fleet');
-  await keys.press('Meta+k');
-  await reach((s) => s.focus === 'command-bar-input', 'the bar');
-  await page.session.call('Input.insertText', { text: '>' });
-  await reach((s) => s.submit === 'Open shell', '>');
-  await keys.press('Enter');
-  await reach((s) => s.shell && !s.bar && s.live && s.focus === 'terminal', 'Quick Shell', 60_000);
-  const [session] = names().filter((name) => !before.includes(name));
-  const screen = () => tmux('capture-pane', '-p', '-t', session);
-  await page.session.call('Input.insertText', { text: 'stty raw -echo; exec cat -uv' });
-  await keys.press('Enter');
-  await until(async () => {
-    await keys.press('x');
-    return /^x+$/m.test(screen());
-  }, 'the shell takes keys');
-  // Echo can precede `cat`, which may then drop a key: press until it shows one.
-  await until(async () => {
-    await keys.press('Control+w');
-    return screen().includes('^W');
-  }, 'Ctrl+W reaches the shell');
-  assert.ok((await drive.state()).shell, 'and closes nothing');
-  await drive.shot('10-quick-shell');
-
-  // The bar opens over the shell from inside it, and each press takes one layer.
-  await keys.press('Meta+k');
-  await reach((s) => s.overlay && s.shell && s.focus === 'command-bar-input', 'bar over the shell');
-  await closes(ctx, 'Meta+w', 'the Command Bar', (s) => !s.bar && s.shell);
-  await page.evaluate(BLUR);
-  await keys.press('Meta+h');
-  await reach((s) => s.nodes > 0 && s.shell, 'Fleet Health over the shell');
-  await closes(ctx, 'Alt+w', 'Fleet Health', (s) => !s.fleet && s.shell);
-  await click("all.find(e=>e.classList?.contains('xterm-screen')&&shown(e))");
-  await reach((s) => s.focus === 'terminal', 'terminal focus');
-  await closes(ctx, 'Meta+w', 'the Quick Shell', (s) => !s.shell && s.hash.startsWith('#fleet'));
-  assert.ok(names().includes(session), 'the tmux session keeps running');
-  await page.evaluate(BLUR);
-  await keys.press('Meta+Shift+t');
-  await reach((s) => s.shell && s.live, 'the same shell again', 60_000);
-  assert.deepEqual(
-    names().filter((name) => !before.includes(name)),
-    [session],
-  );
-  await reach((s) => s.focus === 'terminal', 'and it has the keyboard');
-  await page.evaluate('window.confirm=()=>true');
-  await click("id('quick-shell-end')");
-  await until(() => !names().includes(session), 'End shell ends it');
-
-  await visit(ctx, '#home');
-  await click("id('command-bar-input')");
-  await keys.press('Meta+Shift+t');
-  await reach((s) => s.shell && s.live && s.focus === 'terminal', 'a shell over Home', 60_000);
-  await click("id('quick-shell-close')");
-  await reach((s) => !s.shell && s.focus === 'command-bar-input', 'focus is back in the bar');
-  log('quick shell');
-}
-
 /** The Co-Pilot last: from here on a session runs. */
 async function proveWake(ctx) {
   const { page, drive, keys, client } = ctx;
@@ -390,7 +326,34 @@ async function breakChecks(ctx) {
     await keys.press('Meta+k');
     await drive.reach((s) => s.focus === 'command-bar-input', 'the bar');
   };
+  /** Opens the launcher, and again once its code is loaded and `damage` can reach it. */
+  const openShell = async (damage) => {
+    await keys.press('Meta+Shift+t');
+    await drive.reach((s) => s.focus === START, 'the launcher');
+    await keys.press('Escape');
+    if (damage) await page.evaluate(damage);
+    await keys.press('Meta+Shift+t');
+    await drive.reach((s) => s.shellTarget, 'the launcher again');
+  };
   const breaks = [
+    [
+      'shell on Enter',
+      '',
+      async (damaged) => {
+        await openShell(damaged && `(()=>{${noop('quick-shell-drawer', 'focusAction')}})()`);
+        await keys.press('Enter');
+      },
+      (s) => s.live || s.shellStart === 'Opening shell…',
+    ],
+    [
+      'folder number',
+      swallow('Digit2'),
+      async () => {
+        await openShell();
+        await keys.press('2');
+      },
+      (s) => s.shellFolders[1]?.endsWith('*'),
+    ],
     ['fleet key', swallow('KeyH'), () => keys.press('Meta+h'), (s) => s.nodes > 0],
     [
       'ticket paste',
@@ -451,7 +414,7 @@ async function breakChecks(ctx) {
   return broken;
 }
 
-async function prove({ client, create, page, drive, runs }) {
+async function prove({ client, call, create, page, drive, runs }) {
   await resize(page, 1440, 900, false);
   const { session: alpha } = await until(() => create({ name: 'door-alpha' }), 'chat', 90_000);
   await workChat(create);
@@ -465,7 +428,7 @@ async function prove({ client, create, page, drive, runs }) {
     fleet: () => proveFleet(ctx),
     lead: () => proveLeadMode(ctx, alpha),
     dispatch: () => proveDispatch(ctx),
-    shell: () => proveShell(ctx),
+    shell: () => withSecondNode(call, () => proveShell(ctx)),
     wake: () => proveWake(ctx),
     phone: () => provePhone(ctx),
   };

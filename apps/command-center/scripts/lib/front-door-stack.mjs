@@ -7,7 +7,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
-import { env, fixture, source, temporary, until, url } from './sessions-proof-stack.mjs';
+import { BLUR } from './close-key-stacks.mjs';
+import { env, fixture, open, source, temporary, until, url } from './sessions-proof-stack.mjs';
 
 // Ideas, specs and projects of this proof stay out of the checkout.
 export const at = (...parts) => path.join(temporary, ...parts);
@@ -88,4 +89,11 @@ export async function workChat(create) {
     ],
     { cwd: repo, env },
   );
+}
+
+/** Opens a page and waits until it has the fleet: a key pressed before that does nothing. */
+export async function visit(ctx, route) {
+  await open(ctx, route);
+  await ctx.drive.reach((s) => /[1-9]\d* ready/.test(s.pill), `${route} ready`, 60_000);
+  await ctx.page.evaluate(BLUR);
 }
