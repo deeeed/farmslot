@@ -23,6 +23,14 @@ export type CaptureProcessSpawner = (
   options: SpawnOptions,
 ) => CaptureChildProcess;
 
+/** The macOS app that shows iOS simulator windows for the node's selected Xcode. */
+export interface SimulatorViewer {
+  kind: 'device-hub' | 'simulator';
+  /** Window owner name as macOS reports it: capture-helper compares it exactly. */
+  appName: 'Device Hub' | 'Simulator';
+  appPath: string;
+}
+
 export interface ScreenCaptureConfig extends BrowserContextParams {
   slotId: string;
   platform: string;

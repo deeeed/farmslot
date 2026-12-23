@@ -48,8 +48,12 @@ export interface NodesListResult {
   gatewayRuntimeVersion?: string;
 }
 
-/** Build and native-host facts a node adds to `node.connect`. */
-export type NodeRegistrationParams = NodeBuildProvenance & NodeNativeHostState;
+/** Build, native-host and simulator-viewer facts a node adds to `node.connect`. */
+export type NodeRegistrationParams = NodeBuildProvenance &
+  NodeNativeHostState & {
+    /** This node picks the simulator viewer app when `screen.subscribe` names none. */
+    resolvesSimulatorViewer?: true;
+  };
 
 export interface NodeRegistrationResult extends PeerVersionDeclaration, NodeBuildProvenance {
   registered: boolean;

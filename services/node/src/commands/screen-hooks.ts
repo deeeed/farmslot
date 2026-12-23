@@ -7,7 +7,12 @@ import { captureHelperPath } from './capture-helper-path.js';
 import type { startAndroidSource } from './screen-android.js';
 import type { ensureLiveBrowserPid } from './screen-browser-pid.js';
 import { HELPER_HELLO_TIMEOUT_MS } from './screen-helper-v2.js';
-import type { CaptureChildProcess, CaptureProcessSpawner, IdrClock } from './screen-types.js';
+import type {
+  CaptureChildProcess,
+  CaptureProcessSpawner,
+  IdrClock,
+  SimulatorViewer,
+} from './screen-types.js';
 
 export interface ScreenCaptureTestHooks {
   spawn?: CaptureProcessSpawner;
@@ -15,6 +20,7 @@ export interface ScreenCaptureTestHooks {
   captureHelperPath?: () => string;
   execCommand?: (file: string, args: readonly string[], timeoutMs: number) => Promise<string>;
   findBootedSimulatorUdid?: (name: string) => Promise<string | null>;
+  resolveSimulatorViewer?: () => Promise<SimulatorViewer | null>;
   openSimulatorApp?: (udid: string) => Promise<void>;
   isHeadlessBrowserProcess?: (pid: number) => Promise<boolean>;
   startAndroidSource?: typeof startAndroidSource;

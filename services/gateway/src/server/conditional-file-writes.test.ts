@@ -49,10 +49,11 @@ test(
         const registered = await request(node, 'node.connect', {
           machine,
           pid: 1,
-          ...(conditionalWrites ? { conditionalWrites } : {}),
+          ...(conditionalWrites ? { conditionalWrites, resolvesSimulatorViewer: true } : {}),
         });
         assert.equal(registered.ok, true);
         assert.equal(getNode(machine)?.conditionalWrites, conditionalWrites);
+        assert.equal(getNode(machine)?.resolvesSimulatorViewer, conditionalWrites);
         assert.equal(
           getAllNodes().find((entry) => entry.machine === machine)?.conditionalWrites,
           conditionalWrites,

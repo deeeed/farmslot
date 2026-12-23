@@ -27,7 +27,12 @@ import {
 import type { AndroidVideoFrame } from './screen-android.js';
 import { waitForRetiringCaptures } from './screen-helper-process.js';
 import { parseHelperFrames } from './screen-helper-v2.js';
-import type { CaptureChildProcess, IdrClock, StreamTransport } from './screen-types.js';
+import type {
+  CaptureChildProcess,
+  IdrClock,
+  SimulatorViewer,
+  StreamTransport,
+} from './screen-types.js';
 
 class FakeCaptureHelper extends EventEmitter implements CaptureChildProcess {
   pid: number | undefined;
@@ -170,6 +175,12 @@ async function waitForCommands(proc: FakeCaptureHelper, count: number): Promise<
   throw new Error(`timed out waiting for ${count} commands (got ${proc.commands.length})`);
 }
 
+const LEGACY_VIEWER: SimulatorViewer = {
+  kind: 'simulator',
+  appName: 'Simulator',
+  appPath: '/Xcode.app/Contents/Developer/Applications/Simulator.app',
+};
+
 function setupFakeHelper(
   t: test.TestContext,
   options?: {
@@ -177,6 +188,8 @@ function setupFakeHelper(
     execCommand?: (file: string, args: readonly string[], timeoutMs: number) => Promise<string>;
     findBootedSimulatorUdid?: (name: string) => Promise<string | null>;
     openSimulatorApp?: (udid: string) => Promise<void>;
+    /** Resolve the viewer from the selected Xcode instead of assuming Simulator.app. */
+    realViewer?: boolean;
     isHeadlessBrowserProcess?: (pid: number) => Promise<boolean>;
     simulatorGuiWaitMs?: number;
     killGraceMs?: number;
@@ -206,6 +219,7 @@ function setupFakeHelper(
       : options?.execCommand
         ? {}
         : { openSimulatorApp: async () => {} }),
+    ...(options?.realViewer ? {} : { resolveSimulatorViewer: async () => LEGACY_VIEWER }),
     isHeadlessBrowserProcess: options?.isHeadlessBrowserProcess ?? (async () => false),
     simulatorGuiWaitMs: options?.simulatorGuiWaitMs ?? 10,
     killGraceMs: options?.killGraceMs ?? 50,
@@ -804,7 +818,7 @@ test('stopping a subscriber while awaiting added skips sink attachment and stops
   await activeDedupe;
 
   const session3 = getMacOsCaptureOwnerStatus().sessions.find(
-    (s) => s.targetKey === 'ios-window:mm-3',
+    (s) => s.targetKey === 'ios-window:Simulator:mm-3',
   );
   assert.ok(session3);
   assert.deepEqual(
@@ -969,7 +983,7 @@ test('dedupe-add attaches both sinks when in-flight add succeeds and keeps helpe
 
   await streamStart;
   const probeResult = await probeStart;
-  assert.equal(probeResult.targetKey, 'ios-window:mm-1');
+  assert.equal(probeResult.targetKey, 'ios-window:Simulator:mm-1');
   assert.equal(getMacOsCaptureOwnerStatus().sessions[0]?.sinks.length, 2);
 
   stopCapture({ slotId: 'mm-1', platform: 'ios' });
@@ -1122,6 +1136,7 @@ test('real child process that traps SIGTERM is force-killed with SIGKILL on add_
   setScreenCaptureHooksForTests({
     captureHelperPath: () => helperBin,
     findBootedSimulatorUdid: async () => null,
+    resolveSimulatorViewer: async () => LEGACY_VIEWER,
     killGraceMs: 120,
     helloTimeoutMs: 1_000,
     spawn: (command, args, options) => {
@@ -1896,6 +1911,183 @@ test('stopping a queued headless simulator capture skips Simulator.app open and 
   assert.deepEqual(events, ['open:SIM-UDID-A']);
 });
 
+// --- simulator viewer: Device Hub (Xcode 27+) or Simulator.app ---
+
+/** An Xcode bundle on disk with the given viewer apps; returns its developer dir. */
+function fakeXcode(t: TestContext, viewers: Array<'DeviceHub' | 'Simulator'>) {
+  const root = mkdtempSync(path.join(tmpdir(), 'farmslot-xcode-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const contents = path.join(root, 'Xcode.app/Contents');
+  const developerDir = path.join(contents, 'Developer');
+  const apps = {
+    DeviceHub: path.join(contents, 'Applications/DeviceHub.app'),
+    Simulator: path.join(developerDir, 'Applications/Simulator.app'),
+  };
+  mkdirSync(developerDir, { recursive: true });
+  for (const viewer of viewers) mkdirSync(apps[viewer], { recursive: true });
+  return { developerDir, apps };
+}
+
+function withSimulatorAppEnv(t: TestContext, value?: string) {
+  const before = process.env.MM_HARNESS_SIMULATOR_APP;
+  const set = (next?: string) => {
+    if (next === undefined) delete process.env.MM_HARNESS_SIMULATOR_APP;
+    else process.env.MM_HARNESS_SIMULATOR_APP = next;
+  };
+  set(value);
+  t.after(() => set(before));
+}
+
+/** A host whose selected Xcode is `developerDir`, with `mm-1` booted and no viewer running. */
+function setupViewerHost(t: TestContext, developerDir: string | null, booted = true) {
+  const commands: string[][] = [];
+  const { procs } = setupFakeHelper(t, {
+    simulatorGuiWaitMs: 5,
+    realViewer: true,
+    execCommand: async (file, args) => {
+      if (file === 'xcode-select') {
+        if (!developerDir) throw new Error('unable to get active developer directory');
+        return `${developerDir}\n`;
+      }
+      if (file === 'xcrun') {
+        const devices = booted ? [{ name: 'mm-1', udid: 'UDID-1', state: 'Booted' }] : [];
+        return JSON.stringify({ devices: { 'iOS-27-2': devices } });
+      }
+      commands.push([file, ...args]);
+      if (file === 'pgrep') throw Object.assign(new Error('exit code 1'), { code: 1 });
+      return '';
+    },
+  });
+  /** Answers each add in turn, returning the selector the helper was asked for. */
+  const answer = async (index: number, reply: Record<string, unknown>) => {
+    const proc = await waitForProc(procs, index);
+    await waitForCommands(proc, 1);
+    proc.emitStderrJson(reply);
+    return proc.commands[0];
+  };
+  return { commands, procs, answer };
+}
+
+const ADDED = { type: 'added', index: 0, width: 390, height: 844 };
+const missingIn = (app: string) => ({
+  type: 'add_failed',
+  error: `no window matching 'mm-1' in ${app} (visible: ; all: )`,
+});
+const IOS_SLOT = { slotId: 'mini-mm-1', platform: 'ios', iosWindowName: 'mm-1' };
+
+// Older gateways send `Simulator`, newer ones leave the app to the node.
+for (const windowAppName of [undefined, 'Simulator', 'DeviceHub', 'Device Hub']) {
+  test(`Xcode 27 host opens and captures only Device Hub (gateway sends ${windowAppName})`, async (t) => {
+    withSimulatorAppEnv(t);
+    const { developerDir, apps } = fakeXcode(t, ['DeviceHub', 'Simulator']);
+    const { commands, answer } = setupViewerHost(t, developerDir);
+
+    const started = startCapture(
+      { ...IOS_SLOT, ...(windowAppName ? { windowAppName } : {}) },
+      noopTransport,
+    );
+    assert.equal(await answer(0, missingIn('Device Hub')), '+match Device Hub\tmm-1');
+    assert.equal(await answer(1, ADDED), '+match Device Hub\tmm-1');
+    await started;
+    // No pgrep, startSession or bare `-a Simulator`: nothing here can start Simulator.app.
+    assert.deepEqual(commands, [
+      ['open', '-g', '-a', apps.DeviceHub, 'devices://device/open?id=UDID-1'],
+    ]);
+  });
+}
+
+test('host without DeviceHub.app opens the selected Xcode Simulator.app', async (t) => {
+  withSimulatorAppEnv(t);
+  const { developerDir, apps } = fakeXcode(t, ['Simulator']);
+  const { commands, answer } = setupViewerHost(t, developerDir);
+
+  const started = startCapture(IOS_SLOT, noopTransport);
+  assert.equal(await answer(0, missingIn('Simulator')), '+match Simulator\tmm-1');
+  await answer(1, ADDED);
+  await started;
+  assert.deepEqual(commands, [
+    ['pgrep', '-x', 'Simulator'],
+    ['open', '-g', '-a', apps.Simulator, '--args', '-CurrentDeviceUDID', 'UDID-1'],
+  ]);
+});
+
+test('MM_HARNESS_SIMULATOR_APP picks the viewer when it names an existing one', async (t) => {
+  const selected = fakeXcode(t, ['Simulator']);
+  const other = fakeXcode(t, ['DeviceHub']);
+  withSimulatorAppEnv(t, `${other.apps.DeviceHub}/`);
+  const { commands, answer } = setupViewerHost(t, selected.developerDir);
+
+  const started = startCapture(IOS_SLOT, noopTransport);
+  assert.equal(await answer(0, missingIn('Device Hub')), '+match Device Hub\tmm-1');
+  await answer(1, ADDED);
+  await started;
+  assert.equal(commands[0]?.[3], other.apps.DeviceHub);
+});
+
+test('MM_HARNESS_SIMULATOR_APP that is missing, relative or another bundle is ignored', async (t) => {
+  withSimulatorAppEnv(t);
+  const { developerDir, apps } = fakeXcode(t, ['DeviceHub']);
+  const other = fakeXcode(t, ['Simulator']).apps.Simulator;
+  const { answer } = setupViewerHost(t, developerDir);
+  const invalid = [apps.Simulator, path.relative(process.cwd(), other), path.dirname(other)];
+  for (const [index, value] of invalid.entries()) {
+    process.env.MM_HARNESS_SIMULATOR_APP = value;
+    const started = startCapture(IOS_SLOT, noopTransport);
+    assert.equal(await answer(index, ADDED), '+match Device Hub\tmm-1', value);
+    await started;
+    stopAllCaptures();
+  }
+});
+
+for (const windowAppName of [undefined, 'Simulator']) {
+  test(`host with no simulator viewer says so and opens nothing (gateway sends ${windowAppName})`, async (t) => {
+    withSimulatorAppEnv(t);
+    const warnings: string[] = [];
+    t.mock.method(console, 'warn', (message: string) => warnings.push(message));
+    const { commands, answer } = setupViewerHost(t, null);
+
+    const started = startCapture(
+      { ...IOS_SLOT, ...(windowAppName ? { windowAppName } : {}) },
+      noopTransport,
+    );
+    const rejected = assert.rejects(started, /no DeviceHub\.app or Simulator\.app in the selected/);
+    // Never any app: the slot's terminal may carry the same title.
+    assert.equal(await answer(0, missingIn('Simulator')), '+match Simulator\tmm-1');
+    await rejected;
+    assert.deepEqual(commands, []);
+    assert.match(warnings[0] ?? '', /simulator-viewer-unresolved unable to get active developer/);
+  });
+}
+
+test('an unbooted simulator stream never shares the window of an any-app probe', async (t) => {
+  withSimulatorAppEnv(t);
+  const { developerDir } = fakeXcode(t, ['DeviceHub']);
+  const { procs, answer } = setupViewerHost(t, developerDir, false);
+
+  // A probe that names no app may match any window, such as the slot's terminal.
+  const probe = startMacOsProbe({ probeId: 'p', windowName: 'mm-1' });
+  assert.equal(await answer(0, ADDED), '+name mm-1');
+  await probe;
+  const started = startCapture(IOS_SLOT, noopTransport);
+  await waitForCommands(procs[0]!, 2);
+  assert.equal(procs[0]!.commands[1], '+match Device Hub\tmm-1');
+  procs[0]!.emitStderrJson({ ...ADDED, index: 1 });
+  await started;
+});
+
+test('an explicit non-simulator app name is captured as given', async (t) => {
+  withSimulatorAppEnv(t);
+  const { developerDir } = fakeXcode(t, ['DeviceHub']);
+  const { commands, answer } = setupViewerHost(t, developerDir);
+
+  const started = startCapture({ ...IOS_SLOT, windowAppName: 'QuickTime Player' }, noopTransport);
+  const rejected = assert.rejects(started, /in QuickTime Player/);
+  const failure = missingIn('QuickTime Player');
+  assert.equal(await answer(0, failure), '+match QuickTime Player\tmm-1');
+  await rejected;
+  assert.deepEqual(commands, []);
+});
+
 // --- ADR-081 protocol v2 ---
 
 async function startV2Stream(
@@ -1996,6 +2188,7 @@ test('helper that never says hello falls back to v1 after the hello timeout', as
   setScreenCaptureHooksForTests({
     captureHelperPath: () => '/fake/capture-helper',
     findBootedSimulatorUdid: async () => null,
+    resolveSimulatorViewer: async () => LEGACY_VIEWER,
     helloTimeoutMs: 20,
     killGraceMs: 50,
     spawn: (_command, args) => {
@@ -2114,8 +2307,8 @@ test('host cap admits at most two focus targets per node', async (t) => {
   ]);
   const tiers = getMacOsCaptureOwnerStatus().sessions.map((s) => [s.targetKey, s.effectiveTier]);
   assert.deepEqual(tiers, [
-    ['ios-window:b', 'focus'],
-    ['ios-window:c', 'focus'],
+    ['ios-window:Simulator:b', 'focus'],
+    ['ios-window:Simulator:c', 'focus'],
   ]);
   const retried = await startV2Stream(procs, { slotId: 'c', iosWindowName: 'c', tier: 'focus' });
   assert.equal(retried.effectiveTier, 'focus');
@@ -2353,6 +2546,7 @@ function useBusyHost(
   setScreenCaptureHooksForTests({
     captureHelperPath: () => '/fake/capture-helper',
     findBootedSimulatorUdid: async () => null,
+    resolveSimulatorViewer: async () => LEGACY_VIEWER,
     helloTimeoutMs: 200,
     busyRetryDelaysMs,
     spawn: (_command, args) => {

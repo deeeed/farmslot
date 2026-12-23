@@ -1,7 +1,12 @@
 // screen-simulator.ts — iOS Simulator and browser window helpers for capture targets:
-// booted-simulator UDID lookup, headless Simulator.app GUI open, headless browser check.
+// booted-simulator UDID lookup, simulator viewer (Device Hub or Simulator.app) resolution and
+// background open, headless browser check.
+
+import { statSync } from 'node:fs';
+import path from 'node:path';
 
 import { execFileAsync, screenHooks } from './screen-hooks.js';
+import type { SimulatorViewer } from './screen-types.js';
 
 const SIMCTL_LIST_TIMEOUT_MS = 6_000;
 const SIMULATOR_OPEN_TIMEOUT_MS = 5_000;
@@ -24,7 +29,46 @@ const SIMULATOR_START_SESSION_JXA = [
 
 export function isSimulatorWindowMissingError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
-  return /no window matching .+ in Simulator\b/i.test(msg);
+  return /no window matching .+ in (?:Simulator|Device ?Hub)\b/i.test(msg);
+}
+
+/** App names that mean "this node's simulator viewer", whichever app that is. Gateways before
+ *  Device Hub support always send `Simulator`. */
+export function isSimulatorViewerName(appName: string): boolean {
+  return /^(?:Simulator|Device ?Hub)$/.test(appName);
+}
+
+function viewerAt(appPath: string): SimulatorViewer | null {
+  if (!path.isAbsolute(appPath)) return null;
+  if (!statSync(appPath, { throwIfNoEntry: false })?.isDirectory()) return null;
+  const bundle = path.basename(appPath);
+  if (bundle === 'DeviceHub.app') return { kind: 'device-hub', appName: 'Device Hub', appPath };
+  if (bundle === 'Simulator.app') return { kind: 'simulator', appName: 'Simulator', appPath };
+  return null;
+}
+
+/** Same choice as mm-harness `open-device.sh`, so both open one window in one app: a valid
+ *  `MM_HARNESS_SIMULATOR_APP`, else the selected Xcode's DeviceHub.app (27+) or Simulator.app. */
+export async function resolveSimulatorViewer(): Promise<SimulatorViewer | null> {
+  const hook = screenHooks().resolveSimulatorViewer;
+  if (hook) return hook();
+  const preferred = viewerAt((process.env.MM_HARNESS_SIMULATOR_APP ?? '').replace(/\/+$/, ''));
+  if (preferred) return preferred;
+  let developerDir: string;
+  try {
+    developerDir = (await execFileAsync('xcode-select', ['-p'])).trim();
+  } catch (err) {
+    // No selected Xcode: an open window can still be captured by the requested app name, and
+    // opening a missing one reports that there is no viewer.
+    console.warn(
+      `[screen] simulator-viewer-unresolved ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return null;
+  }
+  return (
+    viewerAt(path.resolve(developerDir, '../Applications/DeviceHub.app')) ??
+    viewerAt(path.join(developerDir, 'Applications/Simulator.app'))
+  );
 }
 
 export type BootedSimulatorLookupResult =
@@ -93,18 +137,28 @@ async function isSimulatorAppRunning(): Promise<boolean> {
   }
 }
 
-async function openSimulatorAppSerialized(
+async function openViewerSerialized(
+  viewer: SimulatorViewer,
   udid: string,
   isCancelled?: () => boolean,
 ): Promise<void> {
   if (isCancelled?.()) return;
+  if (viewer.kind === 'device-hub') {
+    // Device Hub selects a device window by URL, whether or not it is already running.
+    await execFileAsync(
+      'open',
+      ['-g', '-a', viewer.appPath, `devices://device/open?id=${udid}`],
+      SIMULATOR_OPEN_TIMEOUT_MS,
+    );
+    return;
+  }
   const alreadyRunning = await isSimulatorAppRunning();
   if (isCancelled?.()) return;
   // Always call `open` so a cold launch starts Simulator.app on the target UDID
   // (and a racing exit before startSession still brings Simulator.app up).
   await execFileAsync(
     'open',
-    ['-g', '-a', 'Simulator', '--args', '-CurrentDeviceUDID', udid],
+    ['-g', '-a', viewer.appPath, '--args', '-CurrentDeviceUDID', udid],
     SIMULATOR_OPEN_TIMEOUT_MS,
   );
   if (alreadyRunning) {
@@ -120,10 +174,14 @@ async function openSimulatorAppSerialized(
   }
 }
 
-function defaultOpenSimulatorApp(udid: string, isCancelled?: () => boolean): Promise<void> {
+function defaultOpenViewer(
+  viewer: SimulatorViewer,
+  udid: string,
+  isCancelled?: () => boolean,
+): Promise<void> {
   // Serialize concurrent opens (e.g. Stream All on 2 headless simulators while Simulator.app
   // is closed) so the second UDID observes the launched Simulator.app and posts startSession.
-  const run = simulatorOpenChain.then(() => openSimulatorAppSerialized(udid, isCancelled));
+  const run = simulatorOpenChain.then(() => openViewerSerialized(viewer, udid, isCancelled));
   // The chain only orders opens; `run` reports each failure to its own caller.
   simulatorOpenChain = run.then(
     () => undefined,
@@ -132,14 +190,18 @@ function defaultOpenSimulatorApp(udid: string, isCancelled?: () => boolean): Pro
   return run;
 }
 
-export async function openSimulatorGui(udid: string, isCancelled?: () => boolean): Promise<void> {
+export async function openSimulatorGui(
+  viewer: SimulatorViewer,
+  udid: string,
+  isCancelled?: () => boolean,
+): Promise<void> {
   const openHook = screenHooks().openSimulatorApp;
   if (openHook) {
     if (isCancelled?.()) return;
     await openHook(udid);
     return;
   }
-  await defaultOpenSimulatorApp(udid, isCancelled);
+  await defaultOpenViewer(viewer, udid, isCancelled);
 }
 
 async function defaultIsHeadlessBrowserProcess(pid: number): Promise<boolean> {

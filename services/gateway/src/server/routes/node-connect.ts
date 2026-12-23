@@ -63,11 +63,16 @@ interface NodeConnectParams {
   runtimeBuild?: unknown;
   nativeHostRuntimeVersion?: unknown;
   nativeHostSkew?: unknown;
+  resolvesSimulatorViewer?: unknown;
 }
 
-/** The build and native-host facts a node reported; malformed values are dropped, not trusted. */
+/** The build, native-host and simulator-viewer facts a node reported; malformed values are dropped, not trusted. */
 function nodeRegistrationFacts(params: NodeConnectParams): NodeRegistrationParams {
-  return { ...nodeBuildFacts(params), ...nodeNativeHostFacts(params) };
+  return {
+    ...nodeBuildFacts(params),
+    ...nodeNativeHostFacts(params),
+    ...(params.resolvesSimulatorViewer === true ? { resolvesSimulatorViewer: true } : {}),
+  };
 }
 
 function completeNodeRegistration(
