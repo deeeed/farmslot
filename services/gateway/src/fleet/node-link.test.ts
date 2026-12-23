@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -8,6 +9,7 @@ import { after, test, type TestContext } from 'node:test';
 import { WebSocket, WebSocketServer } from 'ws';
 
 import {
+  NODE_LINK_LIMITS,
   type NodeLinkAuthority,
   nodeLinkCapabilities,
   type NodeLinkCommand,
@@ -793,6 +795,71 @@ test('repeated task staging applies A to B to A rather than reusing an old compl
     await stager.upload(source, 'TASK.md', false);
     assert.equal(await readFile(path.join(workspace, 'tasks/task/TASK.md'), 'utf8'), content);
   }
+});
+
+test('a worker tidying its checkout neither sees nor breaks an active task transfer', async (t) => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'node-link-task-hidden-')));
+  const previousHome = process.env.FARMSLOT_HOME;
+  process.env.FARMSLOT_HOME = root;
+  const machine = 'node-link-task-hidden';
+  const { agent } = await linkedNode(t, root, machine);
+  t.after(async () => {
+    if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previousHome;
+    await rm(root, { recursive: true, force: true });
+  });
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+      cwd,
+      encoding: 'utf8',
+    });
+  const main = path.join(root, 'main');
+  const workspace = path.join(root, 'workspace');
+  await mkdir(main);
+  git(main, 'init', '-q');
+  await writeFile(path.join(main, '.gitignore'), 'tasks/\n');
+  git(main, 'add', '.');
+  git(main, '-c', 'commit.gpgsign=false', 'commit', '-qm', 'base');
+  git(main, 'worktree', 'add', '-q', workspace);
+  const statuses: string[] = [];
+  const handle = agent.handle.bind(agent);
+  t.mock.method(agent, 'handle', async (method: string, value: unknown) => {
+    const result = await handle(method, value);
+    if (method !== 'node.link.command') return result;
+    // What the finishing worker of TAT-4648 did between two transfer commands.
+    statuses.push(git(workspace, 'status', '--porcelain', '--untracked-files=all'));
+    await rm(path.join(workspace, '.node-link-staging'), { recursive: true, force: true });
+    git(workspace, 'clean', '-fdq');
+    return result;
+  });
+  const slotId = 'staging-hidden-slot';
+  await writeFile(
+    path.join(suiteRoot, 'status.json'),
+    JSON.stringify({ slots: [{ slot: slotId, slot_epoch: 1 }] }),
+  );
+  const task = path.join(root, 'source');
+  await mkdir(task);
+  const source = path.join(task, 'TASK.md');
+  const content = 'x'.repeat(NODE_LINK_LIMITS.chunkBytes * 2 + 1);
+  await writeFile(source, content);
+  const { makeVars } = await import('../runners/test-fixtures.js');
+  const { createNodeLinkTaskStager } = await import('./node-link-task-copy.js');
+  const stager = await createNodeLinkTaskStager(
+    { taskFile: source },
+    makeVars({
+      slotId,
+      machine,
+      host: 'remote.invalid',
+      repo: workspace,
+      remoteRepo: workspace,
+    }),
+    task,
+    path.join(workspace, 'tasks/task'),
+  );
+  await stager.upload(source, 'TASK.md', false);
+  // mkdir, three ranges and the commit.
+  assert.deepEqual(statuses, ['', '', '', '', '']);
+  assert.equal(await readFile(path.join(workspace, 'tasks/task/TASK.md'), 'utf8'), content);
 });
 
 test('a process timeout returns its confirmed result after teardown rather than a transport timeout', async (t) => {

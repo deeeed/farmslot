@@ -1,0 +1,1 @@
+- A review now waits, up to three minutes, for the worker to finish its last turn before it stages review files. The worker session is kept, so send-backs and fix passes still resume it.

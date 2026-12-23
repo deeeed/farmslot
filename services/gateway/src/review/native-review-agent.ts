@@ -164,6 +164,7 @@ import {
   terminalReviewArtifactErrorForCompletion,
 } from './terminal-result.js';
 import { UncommittedReviewFixError } from './uncommitted-fix-error.js';
+import { settleWorkerBeforeReview } from './worker-settle.js';
 
 type NativeReviewInput = {
   vars: Awaited<ReturnType<typeof loadSlotVars>>;
@@ -416,6 +417,10 @@ async function runNativeReviewAttempt(
         'the requested validation depth differs from the retained reviewer',
       ),
     );
+  if (!recovering) {
+    await settleWorkerBeforeReview(runId);
+    admit();
+  }
   const lastReviewedHeadSha = input.rereview?.lastReviewedHeadSha ?? retained?.lastReviewedHeadSha;
   // A comparison replay's output is its uncommitted working tree (its task says not to commit),
   // so its re-review reads that tree instead of waiting for a commit that never comes. Other

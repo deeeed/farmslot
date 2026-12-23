@@ -94,6 +94,32 @@ mock.module('../core/exec.js', {
     }),
   },
 });
+// The worker's last turn, as each settle read observes it; the bounded wait itself is real.
+const workerSettle = await import('./worker-settle.js');
+const taskSync = await import('../run-engine/task-sync.js');
+let workerTurns: Array<'making-progress' | 'idle'> = [];
+const stagingOrder: string[] = [];
+mock.module('./worker-settle.js', {
+  namedExports: {
+    settleWorkerBeforeReview: (runId: string) =>
+      workerSettle.settleWorkerBeforeReview(runId, {
+        read: async () => {
+          const kind = workerTurns.shift() ?? 'idle';
+          stagingOrder.push(kind);
+          return { kind };
+        },
+        bounds: { pollMs: 5, maxPollMs: 5, timeoutMs: 2_000 },
+      }),
+  },
+});
+mock.module('../run-engine/task-sync.js', {
+  namedExports: {
+    ...taskSync,
+    copyTaskFilesToSlot: async () => {
+      stagingOrder.push('copy');
+    },
+  },
+});
 const slotFiles = new Map<string, string>();
 mock.module('../methods/dispatch/slot-file-write.js', {
   namedExports: {
@@ -446,6 +472,8 @@ async function prePublishRun(t: TestContext, ticketOrPr = 'WARM-PREPUBLISH') {
   dispatches.length = 0;
   deltaCaptures.length = 0;
   publicationComparisons.length = 0;
+  workerTurns = [];
+  stagingOrder.length = 0;
   const run = runWithSessionOriginator(owner, () =>
     createRun({
       flowType: 'dev',
@@ -533,6 +561,25 @@ for (const status of [' M a.ts\0', 'M  a.ts\0', '?? new.ts\0']) {
     assert.equal(dispatches[1]?.retainedFrom?.contextId, dispatches[0]!.contextId);
   });
 }
+
+test('review files are staged only after the finishing worker ends its turn', async (t) => {
+  const run = await prePublishRun(t);
+  updateRun(run.id, { artifactBundle: 'retained-bundle' });
+  workerTurns = ['making-progress', 'making-progress', 'idle'];
+  await review(run.id);
+  assert.deepEqual(stagingOrder, ['making-progress', 'making-progress', 'idle', 'copy']);
+});
+
+test('a review superseded while the worker finishes stages nothing', async (t) => {
+  const run = await prePublishRun(t);
+  updateRun(run.id, { artifactBundle: 'retained-bundle' });
+  workerTurns = Array.from({ length: 1_000 }, () => 'making-progress' as const);
+  const reviewing = review(run.id);
+  updateRun(run.id, { engineState: { ...run.engineState, generation: 1 } });
+  await assert.rejects(reviewing, /superseded/);
+  assert.ok(!stagingOrder.includes('copy'));
+  assert.equal(dispatches.length, 0);
+});
 
 test('a comparison replay re-reviews its uncommitted fix at an unchanged head, reading the working tree', async (t) => {
   const run = await prePublishRun(t);
