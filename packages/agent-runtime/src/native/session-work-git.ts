@@ -3,7 +3,8 @@
 import { NATIVE_SESSION_WORK_DIRTY_FILES, type NativeSessionWorkGit } from '@farmslot/protocol';
 
 import { limiter } from './cwd-git.js';
-import { displayText, git } from './session-work-unit.js';
+import { displayText } from './session-work-unit.js';
+import { git } from './session-work-worktree.js';
 
 const TTL_MS = 3_000;
 const MAX_ENTRIES = 64;

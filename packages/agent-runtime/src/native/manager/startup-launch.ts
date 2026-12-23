@@ -5,7 +5,7 @@ import type {
   NativeSessionInfo,
 } from '@farmslot/protocol';
 
-import { workStoreId } from '../../observable-work/root.js';
+import { sessionWorkRoot, workStoreId } from '../../observable-work/root.js';
 import { AcpRpcError } from '../acp-rpc.js';
 import {
   ACP_AUTH_REQUIRED_CODE,
@@ -44,13 +44,15 @@ export const NATIVE_SESSION_IDENTITY_ENV_KEYS = [
 
 /**
  * The supervisor serves many sessions, so it carries only its node id. A session id inherited from
- * the process that started it (a gateway run inside a chat session) must not leak into its host.
+ * the process that started it (a gateway run inside a chat session) must not leak into its host,
+ * and neither may that session's own Observable Work root.
  */
 export function nativeSupervisorEnvironment(
   environment: NodeJS.ProcessEnv,
   executionNodeId: string,
 ): NodeJS.ProcessEnv {
-  const { FARMSLOT_NATIVE_SESSION_ID: _inherited, ...rest } = environment;
+  const { FARMSLOT_NATIVE_SESSION_ID: inherited, ...rest } = environment;
+  if (inherited !== undefined) delete rest.OBSERVABLE_WORK_ROOT;
   return { ...rest, FARMSLOT_NATIVE_EXECUTION_NODE_ID: executionNodeId };
 }
 
@@ -201,19 +203,28 @@ async function handleStartupError(options: {
 /**
  * A run worker keeps the task its launcher gave it; a chat gets only its own attached one. A blind
  * worker's environment is already final: its allowlist has no session identity.
+ *
+ * A chat reports its Observable Work to a root of its own, so chats that share a checkout never show
+ * each other's units. Only its caller can name another one: a root this host inherited is not its.
+ * It is in the host's own state directory, where the observer looks: a named profile has another HOME.
  */
 function launchEnvironment(
   state: ManagerState,
   environment: NodeJS.ProcessEnv,
   record: SessionRecord,
+  callerEnv: NativeSessionCreateParams['env'],
   workerLaunch?: NativeWorkerLaunch,
 ): NodeJS.ProcessEnv {
   const { info } = record;
   if (workerLaunch?.blind) return environment;
   const identified = nativeSessionIdentityEnvironment(environment, state.executionNodeId, info.id);
   if (workerLaunch) return identified;
-  info.observableWorkStore = workStoreId(identified);
-  const bound = bindSessionTask(identified, info);
+  const reporting = {
+    ...identified,
+    OBSERVABLE_WORK_ROOT: callerEnv?.OBSERVABLE_WORK_ROOT ?? sessionWorkRoot(info.id),
+  };
+  info.observableWorkStore = workStoreId(reporting);
+  const bound = bindSessionTask(reporting, info);
   const taskDir = bound[SESSION_TASK_DIR_ENV];
   if (taskDir) watchSessionTask(state, record, taskDir);
   return bound;
@@ -255,7 +266,7 @@ export async function launchAdapter(options: {
     // A blind worker controls its checkout's Git configuration, so the host never runs Git there.
     record.readOnlyCheckout = !!filesystemPolicy || !!workerLaunch?.blind;
     record.startupAbort = new AbortController();
-    const { env: _standaloneEnv, observableWork: _guidance, ...adapterParams } = params;
+    const { env: callerEnv, observableWork: _guidance, ...adapterParams } = params;
     record.startup = transport.adapter.start(
       {
         ...adapterParams,
@@ -278,7 +289,7 @@ export async function launchAdapter(options: {
             persistRecord(state, record);
         },
         executable: resolved.executable,
-        env: launchEnvironment(state, runnerEnvironment, record, workerLaunch),
+        env: launchEnvironment(state, runnerEnvironment, record, callerEnv, workerLaunch),
         processSandbox,
         ...(workerLaunch
           ? {

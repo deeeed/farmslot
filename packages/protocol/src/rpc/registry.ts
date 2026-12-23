@@ -127,7 +127,6 @@ export const Methods = {
   DIAGNOSTICS_FILE_TRANSFER_REMOTE_E2E: 'diagnostics.fileTransfer.remoteE2e',
   FILE_TRANSFER_CANCEL: 'file.transfer.cancel',
   FILE_TRANSFER_LIST: 'file.transfer.list',
-  // Terminal
   TERMINAL_SUBSCRIBE: 'terminal.subscribe',
   TERMINAL_UNSUBSCRIBE: 'terminal.unsubscribe',
   TERMINAL_SEND: 'terminal.send',
@@ -167,6 +166,8 @@ export const Methods = {
   NATIVE_SESSION_WATCH_CANCEL: 'native.session.watch.cancel',
   NATIVE_SESSION_OUTLINE_GET: 'native.session.outline.get',
   NATIVE_SESSION_OUTLINE_UPDATE: 'native.session.outline.update',
+  NATIVE_SESSION_CARD_RECEIPTS_GET: 'native.session.cardReceipts.get',
+  NATIVE_SESSION_CARD_RECEIPTS_UPDATE: 'native.session.cardReceipts.update',
   NATIVE_SESSION_ATTACHMENT_UPLOAD: 'native.session.attachment.upload',
   NATIVE_SESSION_SEND: 'native.session.send',
   NATIVE_SESSION_RESPOND: 'native.session.respond',
@@ -188,7 +189,6 @@ export const Methods = {
   WORKER_SESSION_HISTORY_GET: 'worker.session.history.get', // read-only transcript projection
   WORKER_SESSION_HISTORY_SUBSCRIBE: 'worker.session.history.subscribe',
   WORKER_SESSION_HISTORY_UNSUBSCRIBE: 'worker.session.history.unsubscribe',
-  // PR
   PR_PUSH_REGISTER: 'prPush.register',
   PR_PUSH_UNREGISTER: 'prPush.unregister',
   PR_PUSH_LIST: 'prPush.list',

@@ -21,6 +21,7 @@ import {
   workAskOutcome,
   type WorkFact,
   workGitView,
+  type WorkHistoryItem,
   workProofView,
   type WorkStepCard,
   workStepCards,
@@ -374,4 +375,36 @@ export function renderHealthTab(
         : html`<div class="muted">No question was asked.</div>`,
       'work-asks',
     )}`;
+}
+
+/** Every unit of the chat, one press each; the arrow keys walk through them. */
+export function renderWorkHistory(items: readonly WorkHistoryItem[], pick: (id: string) => void) {
+  if (!items.length) return nothing;
+  return html`<div
+    class="history"
+    role="group"
+    aria-label="Work units of this chat"
+    data-testid="work-history"
+    @keydown=${(event: KeyboardEvent) => {
+      const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+      if (!step) return;
+      event.preventDefault();
+      const from = items.findIndex(({ selected }) => selected);
+      pick(items[(from + step + items.length) % items.length]!.id);
+    }}
+  >
+    ${items.map(
+      (item) =>
+        html`<button
+          type="button"
+          data-testid="work-history-unit"
+          aria-pressed=${String(item.selected)}
+          @click=${() => pick(item.id)}
+        >
+          <span class="history-title">${item.title}</span>
+          <small class="muted">${item.current ? 'Current' : ''} ${item.counts}</small>
+          <small data-tone=${item.tone}>${item.stateLabel}</small>
+        </button>`,
+    )}
+  </div>`;
 }

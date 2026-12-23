@@ -238,6 +238,8 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `native.profile.status`                 | native           | read-only     | —                                  | —                                  | Native Profile Status gateway method.                 |
 | `native.session.attachment.upload`      | native           | bounded-write | —                                  | —                                  | Native Session Attachment Upload gateway method.      |
 | `native.session.cancel`                 | native           | bounded-write | —                                  | —                                  | Native Session Cancel gateway method.                 |
+| `native.session.cardReceipts.get`       | native           | read-only     | —                                  | —                                  | Native Session CardReceipts Get gateway method.       |
+| `native.session.cardReceipts.update`    | native           | bounded-write | —                                  | —                                  | Native Session CardReceipts Update gateway method.    |
 | `native.session.catalog`                | native           | bounded-write | —                                  | —                                  | Native Session Catalog gateway method.                |
 | `native.session.close`                  | native           | bounded-write | —                                  | —                                  | Native Session Close gateway method.                  |
 | `native.session.continueWorker`         | native           | bounded-write | —                                  | —                                  | Native Session ContinueWorker gateway method.         |
@@ -602,74 +604,75 @@ Source: `packages/protocol/src/rpc/slot.ts`
 
 ## Events
 
-| Event                            | Category  | Summary                                       |
-| -------------------------------- | --------- | --------------------------------------------- |
-| `backlog.updated`                | backlog   | Backlog Updated gateway event.                |
-| `chat.memory.saved`              | chat      | Chat Memory Saved gateway event.              |
-| `ci.check.updated`               | ci        | Ci Check Updated gateway event.               |
-| `copilot.observer.notification`  | copilot   | Copilot Observer Notification gateway event.  |
-| `copilot.runtime.updated`        | copilot   | Copilot Runtime Updated gateway event.        |
-| `decision.new`                   | decision  | Decision New gateway event.                   |
-| `decision.resolved`              | decision  | Decision Resolved gateway event.              |
-| `decision.updated`               | decision  | Decision Updated gateway event.               |
-| `device.control.changed`         | device    | Device Control Changed gateway event.         |
-| `file.transfer.progress`         | file      | File Transfer Progress gateway event.         |
-| `fleet.health.updated`           | fleet     | Fleet Health Updated gateway event.           |
-| `fleet.refresh.scheduled`        | fleet     | Fleet Refresh Scheduled gateway event.        |
-| `fleet.refresh.slot-update`      | fleet     | Fleet Refresh Slot Update gateway event.      |
-| `fleet.refresh.summary`          | fleet     | Fleet Refresh Summary gateway event.          |
-| `fleet.thumbnails.updated`       | fleet     | Fleet Thumbnails Updated gateway event.       |
-| `fleet.updated`                  | fleet     | Fleet Updated gateway event.                  |
-| `github.rateLimit`               | github    | Github RateLimit gateway event.               |
-| `hello`                          | hello     | Hello gateway event.                          |
-| `llm.auth.login.progress`        | llm       | Llm Auth Login Progress gateway event.        |
-| `machine.pause.updated`          | machine   | Machine Pause Updated gateway event.          |
-| `monitor.violation`              | monitor   | Monitor Violation gateway event.              |
-| `native.session.delta`           | native    | Native Session Delta gateway event.           |
-| `native.session.outline.changed` | native    | Native Session Outline Changed gateway event. |
-| `native.session.watches.changed` | native    | Native Session Watches Changed gateway event. |
-| `node.connected`                 | node      | Node Connected gateway event.                 |
-| `node.disconnected`              | node      | Node Disconnected gateway event.              |
-| `node.health.updated`            | node      | Node Health Updated gateway event.            |
-| `node.version.mismatch`          | node      | Node Version Mismatch gateway event.          |
-| `operator.pins.updated`          | operator  | Operator Pins Updated gateway event.          |
-| `operator.prefs.updated`         | operator  | Operator Prefs Updated gateway event.         |
-| `operator.quickAsks.updated`     | operator  | Operator QuickAsks Updated gateway event.     |
-| `packs.autoUpdate.updated`       | packs     | Packs AutoUpdate Updated gateway event.       |
-| `pr.list.updated`                | pr        | Pr List Updated gateway event.                |
-| `pr.updated`                     | pr        | Pr Updated gateway event.                     |
-| `prPush.updated`                 | prPush    | PrPush Updated gateway event.                 |
-| `prWatch.policy.updated`         | prWatch   | PrWatch Policy Updated gateway event.         |
-| `prWatch.updated`                | prWatch   | PrWatch Updated gateway event.                |
-| `queue.updated`                  | queue     | Queue Updated gateway event.                  |
-| `resource.changed`               | resource  | Resource Changed gateway event.               |
-| `resource.relaunched`            | resource  | Resource Relaunched gateway event.            |
-| `resource.status.updated`        | resource  | Resource Status Updated gateway event.        |
-| `run.completed`                  | run       | Run Completed gateway event.                  |
-| `run.created`                    | run       | Run Created gateway event.                    |
-| `run.decision.new`               | run       | Run Decision New gateway event.               |
-| `run.decision.resolved`          | run       | Run Decision Resolved gateway event.          |
-| `run.decision.updated`           | run       | Run Decision Updated gateway event.           |
-| `run.deleted`                    | run       | Run Deleted gateway event.                    |
-| `run.improvement.failed`         | run       | Run Improvement Failed gateway event.         |
-| `run.provider.fallback`          | run       | Run Provider Fallback gateway event.          |
-| `run.step.completed`             | run       | Run Step Completed gateway event.             |
-| `run.updated`                    | run       | Run Updated gateway event.                    |
-| `runtime.capability.lifecycle`   | runtime   | Runtime Capability Lifecycle gateway event.   |
-| `script.complete`                | script    | Script Complete gateway event.                |
-| `script.output`                  | script    | Script Output gateway event.                  |
-| `slot.changed`                   | slot      | Slot Changed gateway event.                   |
-| `slot.prepare.done`              | slot      | Slot Prepare Done gateway event.              |
-| `slot.prepare.step`              | slot      | Slot Prepare Step gateway event.              |
-| `stream.frame`                   | stream    | Stream Frame gateway event.                   |
-| `stream.status`                  | stream    | Stream Status gateway event.                  |
-| `stream.tierChanged`             | stream    | Stream TierChanged gateway event.             |
-| `task.progress.updated`          | task      | Task Progress Updated gateway event.          |
-| `terminal.data`                  | terminal  | Terminal Data gateway event.                  |
-| `terminal.exited`                | terminal  | Terminal Exited gateway event.                |
-| `terminal.mode`                  | terminal  | Terminal Mode gateway event.                  |
-| `tmux.worker.inventory.updated`  | tmux      | Tmux Worker Inventory Updated gateway event.  |
-| `workGraph.updated`              | workGraph | WorkGraph Updated gateway event.              |
-| `worker.session.history.delta`   | worker    | Worker Session History Delta gateway event.   |
-| `worker.signal`                  | worker    | Worker Signal gateway event.                  |
-| `workspace.metro.data`           | workspace | Workspace Metro Data gateway event.           |
+| Event                                 | Category  | Summary                                            |
+| ------------------------------------- | --------- | -------------------------------------------------- |
+| `backlog.updated`                     | backlog   | Backlog Updated gateway event.                     |
+| `chat.memory.saved`                   | chat      | Chat Memory Saved gateway event.                   |
+| `ci.check.updated`                    | ci        | Ci Check Updated gateway event.                    |
+| `copilot.observer.notification`       | copilot   | Copilot Observer Notification gateway event.       |
+| `copilot.runtime.updated`             | copilot   | Copilot Runtime Updated gateway event.             |
+| `decision.new`                        | decision  | Decision New gateway event.                        |
+| `decision.resolved`                   | decision  | Decision Resolved gateway event.                   |
+| `decision.updated`                    | decision  | Decision Updated gateway event.                    |
+| `device.control.changed`              | device    | Device Control Changed gateway event.              |
+| `file.transfer.progress`              | file      | File Transfer Progress gateway event.              |
+| `fleet.health.updated`                | fleet     | Fleet Health Updated gateway event.                |
+| `fleet.refresh.scheduled`             | fleet     | Fleet Refresh Scheduled gateway event.             |
+| `fleet.refresh.slot-update`           | fleet     | Fleet Refresh Slot Update gateway event.           |
+| `fleet.refresh.summary`               | fleet     | Fleet Refresh Summary gateway event.               |
+| `fleet.thumbnails.updated`            | fleet     | Fleet Thumbnails Updated gateway event.            |
+| `fleet.updated`                       | fleet     | Fleet Updated gateway event.                       |
+| `github.rateLimit`                    | github    | Github RateLimit gateway event.                    |
+| `hello`                               | hello     | Hello gateway event.                               |
+| `llm.auth.login.progress`             | llm       | Llm Auth Login Progress gateway event.             |
+| `machine.pause.updated`               | machine   | Machine Pause Updated gateway event.               |
+| `monitor.violation`                   | monitor   | Monitor Violation gateway event.                   |
+| `native.session.cardReceipts.changed` | native    | Native Session CardReceipts Changed gateway event. |
+| `native.session.delta`                | native    | Native Session Delta gateway event.                |
+| `native.session.outline.changed`      | native    | Native Session Outline Changed gateway event.      |
+| `native.session.watches.changed`      | native    | Native Session Watches Changed gateway event.      |
+| `node.connected`                      | node      | Node Connected gateway event.                      |
+| `node.disconnected`                   | node      | Node Disconnected gateway event.                   |
+| `node.health.updated`                 | node      | Node Health Updated gateway event.                 |
+| `node.version.mismatch`               | node      | Node Version Mismatch gateway event.               |
+| `operator.pins.updated`               | operator  | Operator Pins Updated gateway event.               |
+| `operator.prefs.updated`              | operator  | Operator Prefs Updated gateway event.              |
+| `operator.quickAsks.updated`          | operator  | Operator QuickAsks Updated gateway event.          |
+| `packs.autoUpdate.updated`            | packs     | Packs AutoUpdate Updated gateway event.            |
+| `pr.list.updated`                     | pr        | Pr List Updated gateway event.                     |
+| `pr.updated`                          | pr        | Pr Updated gateway event.                          |
+| `prPush.updated`                      | prPush    | PrPush Updated gateway event.                      |
+| `prWatch.policy.updated`              | prWatch   | PrWatch Policy Updated gateway event.              |
+| `prWatch.updated`                     | prWatch   | PrWatch Updated gateway event.                     |
+| `queue.updated`                       | queue     | Queue Updated gateway event.                       |
+| `resource.changed`                    | resource  | Resource Changed gateway event.                    |
+| `resource.relaunched`                 | resource  | Resource Relaunched gateway event.                 |
+| `resource.status.updated`             | resource  | Resource Status Updated gateway event.             |
+| `run.completed`                       | run       | Run Completed gateway event.                       |
+| `run.created`                         | run       | Run Created gateway event.                         |
+| `run.decision.new`                    | run       | Run Decision New gateway event.                    |
+| `run.decision.resolved`               | run       | Run Decision Resolved gateway event.               |
+| `run.decision.updated`                | run       | Run Decision Updated gateway event.                |
+| `run.deleted`                         | run       | Run Deleted gateway event.                         |
+| `run.improvement.failed`              | run       | Run Improvement Failed gateway event.              |
+| `run.provider.fallback`               | run       | Run Provider Fallback gateway event.               |
+| `run.step.completed`                  | run       | Run Step Completed gateway event.                  |
+| `run.updated`                         | run       | Run Updated gateway event.                         |
+| `runtime.capability.lifecycle`        | runtime   | Runtime Capability Lifecycle gateway event.        |
+| `script.complete`                     | script    | Script Complete gateway event.                     |
+| `script.output`                       | script    | Script Output gateway event.                       |
+| `slot.changed`                        | slot      | Slot Changed gateway event.                        |
+| `slot.prepare.done`                   | slot      | Slot Prepare Done gateway event.                   |
+| `slot.prepare.step`                   | slot      | Slot Prepare Step gateway event.                   |
+| `stream.frame`                        | stream    | Stream Frame gateway event.                        |
+| `stream.status`                       | stream    | Stream Status gateway event.                       |
+| `stream.tierChanged`                  | stream    | Stream TierChanged gateway event.                  |
+| `task.progress.updated`               | task      | Task Progress Updated gateway event.               |
+| `terminal.data`                       | terminal  | Terminal Data gateway event.                       |
+| `terminal.exited`                     | terminal  | Terminal Exited gateway event.                     |
+| `terminal.mode`                       | terminal  | Terminal Mode gateway event.                       |
+| `tmux.worker.inventory.updated`       | tmux      | Tmux Worker Inventory Updated gateway event.       |
+| `workGraph.updated`                   | workGraph | WorkGraph Updated gateway event.                   |
+| `worker.session.history.delta`        | worker    | Worker Session History Delta gateway event.        |
+| `worker.signal`                       | worker    | Worker Signal gateway event.                       |
+| `workspace.metro.data`                | workspace | Workspace Metro Data gateway event.                |

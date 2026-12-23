@@ -1,4 +1,4 @@
-// Follows the Observable Work unit of each live chat's worktree, so its row can show progress
+// Follows the Observable Work units of each live chat, so its row can show progress
 // without the agent being asked. It only watches and reads: the unit's owner is its one writer.
 import { existsSync, type FSWatcher, watch } from 'node:fs';
 import path from 'node:path';
@@ -9,10 +9,17 @@ import type {
   NativeSessionWorkReadResult,
 } from '@farmslot/protocol';
 
-import { SNAPSHOT_FILE, WORK_ID, worktreeStoreId } from '../observable-work/index.js';
+import {
+  sessionWorkRoot,
+  SNAPSHOT_FILE,
+  WORK_ID,
+  workStoreId,
+  worktreeStoreId,
+} from '../observable-work/index.js';
 
 import { readWorkDetail, type WorkReadRequest } from './session-work-detail.js';
-import { worktreeIdentity, WorktreeUnits } from './session-work-unit.js';
+import { WorktreeUnits } from './session-work-unit.js';
+import { worktreeIdentity } from './session-work-worktree.js';
 
 /** One write renames several files into place; clients are told once. */
 const SETTLE_MS = 150;
@@ -30,21 +37,36 @@ const TARGET_WATCHES = new Set([COMMITS, CONFIG, OWN_CONFIG]);
 
 type WorkRow = Pick<
   NativeSessionInfo,
-  'cwd' | 'state' | 'startedAt' | 'workerManaged' | 'observableWorkStore'
+  'id' | 'cwd' | 'state' | 'startedAt' | 'workerManaged' | 'observableWorkStore'
 >;
 
-/** A run worker already reports its own checklist, and an ended session has no current work. */
-const isLive = ({ cwd, state, workerManaged, observableWorkStore }: WorkRow, ownStore: string) =>
-  !workerManaged &&
-  // Launched with a root or state directory of its own: no unit read here is known to be its.
-  (observableWorkStore === undefined || observableWorkStore === ownStore) &&
-  state !== 'closed' &&
-  state !== 'failed' &&
-  path.isAbsolute(cwd);
+/** Where one live session's units are. */
+interface WorkSource {
+  key: string;
+  cwd: string;
+  /** Absent for a session launched before each had its own: it reports to its worktree's root. */
+  sessionRoot?: string;
+  /** In a shared root, what was last touched before this session is another one's. */
+  since: number;
+}
 
-const startOf = ({ startedAt }: WorkRow) => Date.parse(startedAt ?? '') || 0;
+/**
+ * Undefined for a run worker, which already reports its own checklist, for an ended session, which
+ * has no current work, and for one launched with a root or state directory that is not known here.
+ */
+function sourceOf(row: WorkRow, ownStore: string): WorkSource | undefined {
+  const { id, cwd, state, startedAt, workerManaged, observableWorkStore: reported } = row;
+  if (workerManaged || state === 'closed' || state === 'failed' || !path.isAbsolute(cwd))
+    return undefined;
+  if (reported === undefined || reported === ownStore)
+    return { key: cwd, cwd, since: Date.parse(startedAt ?? '') || 0 };
+  const sessionRoot = sessionWorkRoot(id);
+  return reported === workStoreId({ OBSERVABLE_WORK_ROOT: sessionRoot })
+    ? { key: JSON.stringify([cwd, sessionRoot]), cwd, sessionRoot, since: 0 }
+    : undefined;
+}
 
-/** One directory's units, their watches, and the owners whose lists show it. */
+/** One root's units, their watches, and the owners whose lists show it. */
 class WatchedWorktree {
   readonly scopes = new Set<string>();
   units?: WorktreeUnits;
@@ -58,7 +80,7 @@ class WatchedWorktree {
   private closed = false;
 
   constructor(
-    private readonly cwd: string,
+    private readonly source: Pick<WorkSource, 'cwd' | 'sessionRoot'>,
     private readonly changed: () => void,
   ) {}
 
@@ -107,7 +129,10 @@ class WatchedWorktree {
     const first = this.checkedAt === -Infinity;
     const before = this.units?.signature();
     if (!this.units) {
-      const identity = await worktreeIdentity(this.cwd);
+      const { cwd, sessionRoot } = this.source;
+      // Most sessions never open a unit: Git is asked once this one's root is there.
+      if (sessionRoot && !existsSync(sessionRoot)) return this.watchRoot(sessionRoot);
+      const identity = await worktreeIdentity(cwd, sessionRoot);
       if (!identity || this.closed) return;
       this.units = new WorktreeUnits(identity);
     }
@@ -116,6 +141,7 @@ class WatchedWorktree {
     if (due.has(ROOT) && (await units.discover())) this.schedule(ROOT);
     await units.read([...due].filter((key) => WORK_ID.test(key)));
     await this.watchUnits(units);
+    await this.findCheckout(units);
     this.watchProofs(units);
     await units.verify({
       target: due.has(TARGET),
@@ -139,20 +165,27 @@ class WatchedWorktree {
     this.keepWatches((key) => !WORK_ID.test(key) || watched.has(key));
   }
 
-  /** Watches what a shown proof has to match. */
+  /** The directory of a session's own root can become a checkout later, or Git timed out before. */
+  private async findCheckout(units: WorktreeUnits): Promise<void> {
+    const { cwd, sessionRoot } = this.source;
+    if (units.identity.git || !sessionRoot) return;
+    units.identity = (await worktreeIdentity(cwd, sessionRoot)) ?? units.identity;
+  }
+
+  /** Watches what a shown proof has to match, and the commit a past one was made for. */
   private watchProofs(units: WorktreeUnits): void {
-    const { gitDir, commonDir } = units.identity;
+    const { git } = units.identity;
     const evidence = units.evidenceDirectories();
+    const proven = units.hasProof();
     this.keepWatches((key) =>
-      TARGET_WATCHES.has(key)
-        ? evidence.length > 0
-        : !path.isAbsolute(key) || evidence.includes(key),
+      TARGET_WATCHES.has(key) ? proven : !path.isAbsolute(key) || evidence.includes(key),
     );
-    if (!evidence.length) return;
+    if (!proven) return;
     for (const directory of evidence) this.watch(directory, directory);
-    this.watch(COMMITS, path.join(gitDir, 'logs'), 'HEAD');
-    this.watch(CONFIG, commonDir, 'config');
-    this.watch(OWN_CONFIG, gitDir, 'config.worktree');
+    if (!git) return;
+    this.watch(COMMITS, path.join(git.gitDir, 'logs'), 'HEAD');
+    this.watch(CONFIG, git.commonDir, 'config');
+    this.watch(OWN_CONFIG, git.gitDir, 'config.worktree');
   }
 
   /** The root appears with the first unit; until then its closest existing parent is watched. */
@@ -232,18 +265,18 @@ export class SessionWorkObserver {
   }
 
   /**
-   * The complete list of one owner's sessions, each live one with its worktree's current unit.
-   * Directories the owner no longer has a live session in are let go.
+   * The complete list of one owner's sessions, each live one with its current unit. Roots the
+   * owner no longer has a live session for are let go.
    */
   async list<T extends WorkRow>(
     rows: readonly T[],
     scope: string,
   ): Promise<(T & { observableWork?: NativeSessionObservableWork })[]> {
     const ownStore = worktreeStoreId();
-    const live = new Set(rows.filter((row) => isLive(row, ownStore)).map(({ cwd }) => cwd));
-    for (const [cwd, worktree] of this.worktrees) {
-      if (live.has(cwd) || !worktree.scopes.delete(scope) || worktree.scopes.size) continue;
-      this.release(cwd, worktree);
+    const live = new Set(rows.map((row) => sourceOf(row, ownStore)?.key));
+    for (const [key, worktree] of this.worktrees) {
+      if (live.has(key) || !worktree.scopes.delete(scope) || worktree.scopes.size) continue;
+      this.release(key, worktree);
     }
     return Promise.all(rows.map((row) => this.row(row, scope, ownStore)));
   }
@@ -254,43 +287,46 @@ export class SessionWorkObserver {
     scope: string,
     ownStore = worktreeStoreId(),
   ): Promise<T & { observableWork?: NativeSessionObservableWork }> {
-    if (!isLive(row, ownStore)) return row;
-    const units = await this.follow(row.cwd, scope).current();
-    const observableWork = units?.shown(startOf(row))?.summary;
+    const source = sourceOf(row, ownStore);
+    if (!source) return row;
+    const units = await this.follow(source, scope).current();
+    const observableWork = units?.summary(source.since);
     return observableWork ? { ...row, observableWork } : row;
   }
 
-  /** Everything about the unit `row` shows, and one of its artifacts when named. */
+  /** Everything about the unit `row` shows, or another one, and one of its artifacts when named. */
   async detail(
     row: WorkRow,
     scope: string,
     request: WorkReadRequest = {},
   ): Promise<NativeSessionWorkReadResult> {
-    if (!isLive(row, worktreeStoreId())) return { work: null };
-    const worktree = this.follow(row.cwd, scope);
+    const source = sourceOf(row, worktreeStoreId());
+    if (!source) return { work: null };
+    const worktree = this.follow(source, scope);
     const units = await worktree.current();
     if (!units) return { work: null };
-    return readWorkDetail(units, startOf(row), () => worktree.recheckTarget(), request);
+    return readWorkDetail(units, source.since, () => worktree.recheckTarget(), request);
   }
 
-  private follow(cwd: string, scope: string): WatchedWorktree {
+  private follow(source: WorkSource, scope: string): WatchedWorktree {
+    const { key } = source;
     const worktree =
-      this.worktrees.get(cwd) ??
-      new WatchedWorktree(cwd, () => {
+      this.worktrees.get(key) ??
+      new WatchedWorktree(source, () => {
         for (const listener of [...this.listeners]) listener();
       });
     worktree.scopes.add(scope);
-    // Map order is recency order, so the least recently listed directory is let go first.
-    this.worktrees.delete(cwd);
-    this.worktrees.set(cwd, worktree);
+    // Map order is recency order, so the least recently listed root is let go first.
+    this.worktrees.delete(key);
+    this.worktrees.set(key, worktree);
     const [oldest] = this.worktrees;
     if (this.worktrees.size > MAX_WORKTREES && oldest) this.release(...oldest);
     return worktree;
   }
 
-  private release(cwd: string, worktree: WatchedWorktree): void {
+  private release(key: string, worktree: WatchedWorktree): void {
     worktree.close();
-    this.worktrees.delete(cwd);
+    this.worktrees.delete(key);
   }
 }
 

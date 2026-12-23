@@ -25,6 +25,7 @@ import {
   workAskOutcome,
   type WorkFact,
   workGitView,
+  type WorkPick,
   workProofView,
   workReadParams,
   workStepCards,
@@ -46,6 +47,8 @@ export const TONE_COLOR: Readonly<Record<WorkTone, string>> = {
 export interface WorkInspectorTabProps {
   session: NativeSessionInfo;
   work: NativeSessionObservableWork;
+  /** Set when `work` is a past unit, which only a read that names it returns. */
+  pick?: WorkPick;
   detail?: NativeSessionWorkDetail;
   links?: WorkbenchEntityDetail;
   analytics?: NativeSessionAnalytics | null;
@@ -158,8 +161,13 @@ export function StepsTab({ work, detail, now }: WorkInspectorTabProps) {
   });
 }
 
-function ArtifactPreview({ session, work, sha256 }: WorkInspectorTabProps & { sha256: string }) {
-  const { sessionId, executionNodeId, revision } = workReadParams(session, work);
+function ArtifactPreview({
+  session,
+  work,
+  pick,
+  sha256,
+}: WorkInspectorTabProps & { sha256: string }) {
+  const { sessionId, executionNodeId, revision, unitId } = workReadParams(session, work, { pick });
   const query = useMemo(
     () =>
       resourceQuery<NativeSessionWorkReadResult>(Methods.NATIVE_SESSION_WORK_READ, {
@@ -167,8 +175,9 @@ function ArtifactPreview({ session, work, sha256 }: WorkInspectorTabProps & { sh
         executionNodeId,
         revision,
         artifact: sha256,
+        unitId,
       }),
-    [executionNodeId, revision, sessionId, sha256],
+    [executionNodeId, revision, sessionId, sha256, unitId],
   );
   const { data, error } = useResourceQuery(query);
   // Named by its digest, so the preview stays right while the next revision loads.

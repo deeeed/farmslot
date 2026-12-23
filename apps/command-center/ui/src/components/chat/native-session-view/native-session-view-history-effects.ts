@@ -18,6 +18,7 @@ import {
 } from '@farmslot/protocol/client-cache';
 
 import { getResourceCache, getResourceNativeOwnerId } from '../../../resource-cache.js';
+import { followSessionCardReceipts } from '../../../utils/native-card-receipt-sync.js';
 import { safeLsRemove } from '../../../utils/storage.js';
 import { readStored } from '../../shared/read-current.js';
 import { isSupersededRead } from '../../shared/resource-query-controller.js';
@@ -141,6 +142,12 @@ function showPrependedHistory(
   host.followTimeline(before + older);
 }
 
+/** Fixtures and a run worker's conversation have no gateway receipts of their own. */
+function followOwnCardReceipts(host: NativeSessionViewState, state: NativeConversationState): void {
+  if (!state.data || host.fixture || host.worker) return;
+  followSessionCardReceipts(state.data.session, state.subscriptionId);
+}
+
 export function observeNativeHistory(host: NativeSessionViewState): void {
   host.historyStop?.();
   host.historyStop = undefined;
@@ -183,6 +190,7 @@ export function observeNativeHistory(host: NativeSessionViewState): void {
     host.historyScope = page?.scope;
     host.receipts = page?.commands ?? [];
     host.requests = page?.pendingRequests ?? [];
+    followOwnCardReceipts(host, state);
     host.reconcileQueuedCardReceipts();
     reconcileQueuedCommands(host, host.receipts, host.transcript.events);
     host.caughtUp = state.status === 'ready' && !!page && !page.hasMore;

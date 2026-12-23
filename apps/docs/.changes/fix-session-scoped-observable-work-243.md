@@ -1,0 +1,1 @@
+- Describe session-scoped Observable Work roots and unit history in the agent runtime reference.

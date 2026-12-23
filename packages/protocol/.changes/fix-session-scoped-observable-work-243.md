@@ -1,0 +1,2 @@
+- `native.session.work.read` accepts `unitId` and returns `history`, the session's newest units. Work summaries carry `unitCount`, the number of units finished as done, and sessions carry `lastTurnStartedAt`.
+- Shared models decide when a finished unit shrinks to a chip and list the units of a chat for the Work Inspector.

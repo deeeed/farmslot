@@ -8,6 +8,7 @@ import {
   type RunCreateParams,
 } from '@farmslot/protocol';
 import {
+  interactiveCardKeys,
   nativeDeliveryLabel,
   nativeEntryPreview,
   nativeImplementableKey,
@@ -178,6 +179,7 @@ function renderAssistantContent(
   const liveFleet = appState.fleet;
   const liveProjects = Object.keys(appState.projectDefaultBranches ?? {});
   const sessionScope = `${host.session?.executionNodeId ?? host.selectedNodeId}:${host.session?.id ?? entry.event.sessionId}`;
+  const cardKeys = interactiveCardKeys(entry);
   return cached.segments.map((segment, segIndex) => {
     if (segment.type === 'markdown') {
       const message = cached.messages.get(segIndex)!;
@@ -189,7 +191,7 @@ function renderAssistantContent(
         .currentSession=${host.session}
       ></chat-message>`;
     }
-    const cardKey = `${sessionScope}:${entry.key}:${segment.index}`;
+    const cardKey = `${sessionScope}:${cardKeys[segment.index]}`;
     return html`<native-interactive-card
       data-card-key=${cardKey}
       .card=${segment.card}

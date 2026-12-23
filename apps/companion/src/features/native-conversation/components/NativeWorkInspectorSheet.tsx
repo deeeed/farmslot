@@ -1,10 +1,9 @@
 import { useMemo, useRef, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import {
   Methods,
   nativeSessionObservableWorkView,
-  type NativeSessionWorkDetail,
   type NativeSessionWorkReadResult,
   type WorkbenchGetResult,
   workbenchRowKey,
@@ -12,11 +11,18 @@ import {
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 import {
+  type HeldWork,
   heldWorkDetail,
+  holdWork,
+  pickedWork,
+  pickWork,
   WORK_STEP_TONES,
   workAskOutcome,
   workDetailProblem,
+  type WorkHistoryItem,
+  workHistoryItems,
   workInspectorHeader,
+  type WorkPick,
   workReadParams,
   workTabs,
 } from '@farmslot/protocol/native-session-models';
@@ -29,7 +35,7 @@ import {
 } from '../../../components/BottomSheet';
 import { SegmentedControl } from '../../../components/ui/SegmentedControl';
 import { useResourceQuery } from '../../../hooks/useResourceQuery';
-import { radii, spacing } from '../../../lib/theme';
+import { colors, radii, spacing } from '../../../lib/theme';
 import { useWorkspaceRenderAccess } from '../../../lib/use-workspace-render-access';
 
 import type { NativeWorkInspectorButtonProps } from './NativeWorkInspectorButton';
@@ -56,24 +62,33 @@ interface SheetProps extends NativeWorkInspectorButtonProps {
  * The unit's detail, read by its own node, and the gateway's links of the chat. Both read again
  * when the chat's live row says something moved, never on a timer.
  */
-function useWorkDetail({ session, work }: NativeWorkInspectorButtonProps, tab: WorkPanelTab) {
-  const { revision } = workReadParams(session, work);
+function useWorkDetail(
+  { session, work }: NativeWorkInspectorButtonProps,
+  tab: WorkPanelTab,
+  picked: WorkPick | undefined,
+) {
   const { id: sessionId, executionNodeId } = session;
+  // Kept while the next revision loads, so an update never blanks the sheet.
+  const [held, setHeld] = useState<{ answer?: NativeSessionWorkReadResult; value: HeldWork }>({
+    value: {},
+  });
+  const shown = pickedWork(work, picked?.id, held.value);
+  const pick = shown.id === work.id ? undefined : picked;
+  const { revision, unitId } = workReadParams(session, work, { pick });
   const query = useMemo(
     () =>
       resourceQuery<NativeSessionWorkReadResult>(Methods.NATIVE_SESSION_WORK_READ, {
         sessionId,
         executionNodeId,
         revision,
+        unitId,
       }),
-    [executionNodeId, revision, sessionId],
+    [executionNodeId, revision, sessionId, unitId],
   );
   const read = useResourceQuery(query);
-  // Kept while the next revision loads, so an update never blanks the sheet.
-  const [held, setHeld] = useState<NativeSessionWorkDetail | null>();
-  // `null` is an answer too: the node has no unit to show any more.
-  const fresh = read.data?.work;
-  if (fresh !== undefined && fresh !== held) setHeld(fresh);
+  // An answer without a unit counts too: the node has none to show any more.
+  if (read.data && read.data !== held.answer)
+    setHeld({ answer: read.data, value: holdWork(read.data) });
   const farm = useWorkspaceRenderAccess() === 'farm';
   const linksQuery = useMemo(
     () =>
@@ -86,21 +101,65 @@ function useWorkDetail({ session, work }: NativeWorkInspectorButtonProps, tab: W
   );
   const links = useResourceQuery(linksQuery).data?.detail;
   return {
-    detail: heldWorkDetail(work, held),
+    shown,
+    pick,
+    detail: heldWorkDetail(shown, held.value.detail),
+    history: workHistoryItems(work, held.value.history, shown.id),
     links,
     problem: workDetailProblem(read.error?.message, executionNodeId),
   };
 }
 
+/** Every unit of the chat, one press each. */
+function HistoryPicker({
+  items,
+  onPick,
+}: {
+  items: readonly WorkHistoryItem[];
+  onPick: (id: string) => void;
+}) {
+  if (!items.length) return null;
+  return (
+    <ScrollView
+      testID="companion-work-history"
+      nestedScrollEnabled
+      style={styles.history}
+      contentContainerStyle={styles.historyList}
+    >
+      {items.map((item) => (
+        <Pressable
+          key={item.id}
+          testID={`companion-work-unit-${item.id}`}
+          accessibilityRole="button"
+          accessibilityLabel={`${item.title}: ${item.stateLabel}`}
+          accessibilityState={{ selected: item.selected }}
+          style={[styles.unit, item.selected && styles.unitSelected]}
+          onPress={() => onPick(item.id)}
+        >
+          <Text style={[shared.text, styles.unitTitle]} numberOfLines={1}>
+            {item.title}
+          </Text>
+          <Text style={shared.muted}>
+            {[item.current ? 'Current' : '', item.counts].filter(Boolean).join(' ')}
+          </Text>
+          <Text style={[shared.muted, { color: TONE_COLOR[item.tone] }]}>{item.stateLabel}</Text>
+        </Pressable>
+      ))}
+    </ScrollView>
+  );
+}
+
 function WorkInspectorBody(props: SheetProps & { onRollOverAfterClose?: () => void }) {
-  const { session, work, analytics, activeToolName, tab, onTab, onClose } = props;
-  const { detail, links, problem } = useWorkDetail(props, tab);
+  const { session, analytics, activeToolName, tab, onTab, onClose } = props;
+  const [picked, setPicked] = useState<WorkPick>();
+  const { shown: work, pick, detail, history, links, problem } = useWorkDetail(props, tab, picked);
   const header = workInspectorHeader(work, detail, session.executionNodeId);
   const { proof, openAsk, segments } = header;
   const prs = links?.prs.length ?? session.workLinks?.prs.length ?? 0;
   const tabProps: WorkInspectorTabProps = {
     session,
     work,
+    pick,
     detail,
     links,
     analytics,
@@ -111,6 +170,8 @@ function WorkInspectorBody(props: SheetProps & { onRollOverAfterClose?: () => vo
   };
   return (
     <>
+      {/* The sheet's title names the current unit. */}
+      {pick ? <Text style={shared.strong}>{work.title}</Text> : null}
       <View style={shared.row}>
         <Pill testID="companion-work-state" tone={header.stateTone} label={header.stateLabel} />
         {proof ? (
@@ -145,6 +206,7 @@ function WorkInspectorBody(props: SheetProps & { onRollOverAfterClose?: () => vo
           </Text>
         </ScrollView>
       ) : null}
+      <HistoryPicker items={history} onPick={(id) => setPicked(pickWork(props.work, id))} />
       <SegmentedControl
         size="sm"
         options={workTabs(work, detail, prs).map(({ id, label, count }) => ({
@@ -217,6 +279,21 @@ export function NativeWorkInspectorSheet(props: SheetProps) {
 const styles = StyleSheet.create({
   body: { gap: spacing.sm, paddingHorizontal: spacing.xl, paddingTop: spacing.sm },
   list: { gap: spacing.md, paddingBottom: spacing.md },
+  // A long history scrolls in place, so the tabs below it stay in reach.
+  history: { flexGrow: 0, flexShrink: 0, maxHeight: 132 },
+  historyList: { gap: spacing.xs },
+  unit: {
+    alignItems: 'center',
+    borderColor: colors.borderSubtle,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    flexDirection: 'row',
+    gap: spacing.sm,
+    minHeight: 36,
+    paddingHorizontal: spacing.md,
+  },
+  unitSelected: { borderColor: colors.accent },
+  unitTitle: { flex: 1 },
   segments: { flexDirection: 'row', gap: 3 },
   segment: { borderRadius: 3, flex: 1, height: 5 },
   // The longest question scrolls in place, so the tabs below it stay in reach.

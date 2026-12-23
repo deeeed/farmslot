@@ -747,6 +747,8 @@
       "surface": "typed-command",
       "command": "farmslot chat unwatch"
     },
+    "native.session.cardReceipts.get": { "surface": "rpc-only", "note": "Closed cards." },
+    "native.session.cardReceipts.update": { "surface": "rpc-only", "note": "Close cards." },
     "native.session.outline.get": { "surface": "rpc-only", "note": "Chapter titles." },
     "native.session.outline.update": { "surface": "rpc-only", "note": "Title chapters." },
     "native.session.rename": {

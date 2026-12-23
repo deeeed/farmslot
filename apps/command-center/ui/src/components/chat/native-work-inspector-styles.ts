@@ -108,6 +108,32 @@ export const workInspectorStyles = css`
   .segments [data-tone]:not([data-tone='muted']) {
     background: currentColor;
   }
+  .history {
+    flex: none;
+    display: grid;
+    gap: 4px;
+    /* A long history scrolls in place, so the tabs below it stay in reach. */
+    max-height: 124px;
+    padding: 8px 12px;
+    overflow-y: auto;
+    border-bottom: 1px solid ${unsafeCSS(colors.bgCardHover)};
+  }
+  .history button {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    text-align: start;
+  }
+  .history button[aria-pressed='true'] {
+    border-color: ${unsafeCSS(colors.accent)};
+  }
+  .history-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .ask {
     display: grid;
     gap: 6px;

@@ -192,6 +192,8 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `native.profile.status`                 | native-owner         |                                                                                    |
 | `native.session.attachment.upload`      | native-owner         |                                                                                    |
 | `native.session.cancel`                 | native-owner         |                                                                                    |
+| `native.session.cardReceipts.get`       | native-owner         |                                                                                    |
+| `native.session.cardReceipts.update`    | native-owner         |                                                                                    |
 | `native.session.catalog`                | native-owner         |                                                                                    |
 | `native.session.close`                  | native-owner         |                                                                                    |
 | `native.session.continueWorker`         | admin                |                                                                                    |

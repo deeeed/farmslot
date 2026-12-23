@@ -1,0 +1,1 @@
+- Keep submitted, dispatched, uncertain and dismissed card receipts with each native session, and tell every client viewing the session when one changes. Only the session owner can read or write them.

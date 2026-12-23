@@ -448,7 +448,14 @@ checkpoints are no longer under the session's refs is refused as no longer retai
 notes, times, files and evidence, the question log, the proof with its captured run, and the
 worktree's branch, commits ahead, diff size, changed files and HEAD signature. The node that owns
 the worktree reads it on demand and writes nothing. Pass a digest from the answer as `artifact` to
-preview that piece of evidence.
+preview that piece of evidence. `history` lists the session's newest units, at most 20; pass one's id
+as `unitId` to read it instead of the current one.
+
+Each chat session starts with its own `OBSERVABLE_WORK_ROOT`,
+`<state>/observable-work/v1/sessions/<sessionId>`, so sessions that share a checkout never show each
+other's units. `<state>` is the host's own state directory, also when a named profile gives the runner
+another `HOME`. An `OBSERVABLE_WORK_ROOT` in the create request's `env` wins, and its units are not
+shown. A session started by an older host keeps reading its worktree's root until it is resumed.
 
 `native.session.subagent.read` returns one bounded page of a subagent the session reported,
 found in the session's own journal by its `id`, `<generation>:<id>` or `childSessionId`. An

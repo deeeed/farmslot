@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import type { InteractiveCardReceipt, NativeSessionEvent } from '@farmslot/protocol';
-import { nativeTimeline } from '@farmslot/protocol/client-cache';
+import { interactiveCardKeys, nativeTimeline } from '@farmslot/protocol/client-cache';
 
 import {
   applyQueuedCardReplies,
@@ -157,8 +157,11 @@ test('Companion applyQueuedCardReplies tracks host-queued replies across same-id
     },
   ];
   const entries = nativeTimeline(events, { includeThinking: true });
+  const [firstKey, secondKey] = entries.map(
+    (entry) => `local:sess-q:${interactiveCardKeys(entry)[0]}`,
+  );
   const localReceipts: Record<string, InteractiveCardReceipt> = {
-    'local:sess-q:1:0': { phase: 'queued', commandId: 'card-reply', summary: 'Canary' },
+    [firstKey!]: { phase: 'queued', commandId: 'card-reply', summary: 'Canary' },
   };
   const extracted = extractConversationArtifacts(entries, {
     sessionScope: 'local:sess-q',
@@ -177,14 +180,14 @@ test('Companion applyQueuedCardReplies tracks host-queued replies across same-id
 
   const queued = queuedCardReplyReceipts(extracted, commands);
   assert.deepEqual(queued, {
-    'local:sess-q:2:0': { phase: 'queued', commandId: 'card-reply', summary: 'Canary' },
+    [secondKey!]: { phase: 'queued', commandId: 'card-reply', summary: 'Canary' },
   });
 
   const projected = applyQueuedCardReplies(extracted, commands);
   const { open, past } = splitConversationArtifacts(projected);
   assert.equal(open.length, 0);
   assert.equal(past.length, 2);
-  assert.equal(past[0]!.cardKey, 'local:sess-q:2:0');
+  assert.equal(past[0]!.cardKey, secondKey);
   assert.equal(past[0]!.decisionState, 'pending');
   assert.equal(past[0]!.receiptLabel, 'Queued');
   assert.equal(past[0]!.receiptSummary, 'Canary');

@@ -259,6 +259,8 @@ export interface NativeSessionLinkProjection {
   observableWorkGuidance?: true;
   /** Opaque name of the collection the session reports to; a node shows units of its own only. */
   observableWorkStore?: string;
+  /** Settled card receipts synced through the gateway; on single-session results, never in lists. */
+  cardReceipts?: import('./native-session-card-receipts.js').SessionCardReceipts;
   /** First prompt captured at send time, capped at 512 characters. */
   openingPromptSnippet?: string;
 }
