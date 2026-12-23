@@ -148,14 +148,14 @@ export class ProgressHome extends LitElement {
         min-width: 0;
         border-color: ${unsafeCSS(colors.accent)};
       }
-      /* A long reason gives way to the name, which keeps at least half of the row. */
+      /* Neither a long name nor a long reason takes the whole row. */
       .queued .name {
         flex: 0 1 auto;
         min-width: 50%;
       }
       .queued .muted {
         flex: 1;
-        min-width: 0;
+        min-width: 30%;
         overflow: hidden;
         text-align: right;
         text-overflow: ellipsis;

@@ -1,1 +1,1 @@
-- Progress Home shows the dispatches still waiting for a slot and links to the dispatch queue.
+- The front door proof covers the dispatch queue banner on Progress Home at desktop and phone sizes.

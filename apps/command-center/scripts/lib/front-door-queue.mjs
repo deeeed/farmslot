@@ -25,14 +25,14 @@ writeFileSync(
 );
 
 /** Queues a ticket for the slot that is only worked by hand, so it waits until it is removed. */
-export const enqueue = async ({ client }, ticketOrPr, priority) =>
+export const enqueue = async ({ client }, ticketOrPr, extra) =>
   (
     await client.call('dispatch.queue.add', {
       flowType: 'fix-bug',
       project: 'proof-app',
       ticketOrPr,
       allowedSlots: ['proof-1'],
-      priority,
+      ...extra,
     })
   ).item;
 
@@ -43,7 +43,13 @@ export async function proveQueue(ctx) {
   await visit(ctx, '#home');
   await reach((s) => /\(1\).*CONF-30/.test(s.queued), 'the banner of a saved queue');
   const items = [{ id: 'seeded' }];
-  for (const number of [31, 32, 33]) items.push(await enqueue(ctx, `CONF-${number}`, number));
+  const label = 'Backlog: CONF-32 with a title far longer than the row of a phone can ever hold';
+  for (const [ticket, extra] of [
+    ['CONF-31', { priority: 31 }],
+    ['CONF-32', { priority: 32, label }],
+    ['CONF-33', { priority: 33 }],
+  ])
+    items.push(await enqueue(ctx, ticket, extra));
   const { queued } = await reach((s) => /Dispatch queue \(4\)/.test(s.queued), 'the banner, live');
   assert.match(queued, /CONF-30.*CONF-31.*CONF-32/);
   assert.doesNotMatch(queued, /CONF-33/, 'the rest are on the queue page');
@@ -52,13 +58,19 @@ export async function proveQueue(ctx) {
   await resize(page, 390, 844, true);
   await reach((s) => s.queued, 'the banner on a phone');
   await drive.read("id('home-pending-dispatches').scrollIntoView({block:'center'});");
-  const names = await drive.read(
-    "return [...id('home-pending-dispatches').querySelectorAll('.name')].map(e=>[e.textContent,e.clientWidth>=e.scrollWidth&&e.clientWidth>0]);",
+  const rows = await drive.read(
+    `return [...id('home-pending-dispatches').querySelectorAll('.head')].map(row=>{
+      const [name,wait]=row.children;
+      return {name:name.textContent,whole:name.clientWidth>=name.scrollWidth,wait:wait.clientWidth>60};});`,
   );
   assert.deepEqual(
-    names,
-    ['CONF-30', 'CONF-31', 'CONF-32'].map((name) => [name, true]),
-    'a long wait leaves every name readable',
+    rows,
+    [
+      { name: 'CONF-30', whole: true, wait: true },
+      { name: 'CONF-31', whole: true, wait: true },
+      { name: label, whole: false, wait: true },
+    ],
+    'neither a long wait nor a long name hides the other',
   );
   const wider = "const p=id('progress-home');return p.scrollWidth-p.clientWidth;";
   assert.equal(await drive.read(wider), 0, 'and Home does not scroll sideways');
