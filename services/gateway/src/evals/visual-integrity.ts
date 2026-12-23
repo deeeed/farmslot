@@ -13,7 +13,7 @@ import {
 
 import { mapWithConcurrency } from '../core/concurrency.js';
 
-import { crashText, newlyDeclaredSymbols, patchSymbolInCrash } from './visual-dirty-baseline.js';
+import { newlyDeclaredSymbols, patchSymbolInCrash } from './visual-dirty-baseline.js';
 import { type MediaProbe, probeImageBytes, probeVideoFile } from './visual-media-probe.js';
 import { type SidecarRecord, sidecarRecord, sidecarVerdict } from './visual-sidecar-state.js';
 
@@ -27,6 +27,8 @@ export interface VisualIntegrityContext {
   resolveFile: ArtifactFileResolver;
   /** Gateway-frozen candidate patch; without one the task's own `artifacts/diff.txt` is read. */
   patchPath?: string;
+  /** Defaults to `ffprobe` on the gateway's PATH. */
+  ffprobe?: string;
 }
 
 /** Records of what a run did, in the names recipe runners and workers give them. */
@@ -90,7 +92,6 @@ function parseJson(text: string): unknown {
 
 class VisualIntegrityChecker {
   readonly #byPath: Map<string, FamilyObservabilityArtifact>;
-  readonly #texts = new Map<string, Promise<string>>();
   readonly #records = new Map<string, Promise<SidecarRecord>>();
   readonly #probes = new Map<string, Promise<MediaProbe>>();
   readonly #crashes = new Map<string, Promise<string | undefined>>();
@@ -103,6 +104,7 @@ class VisualIntegrityChecker {
   async check(media: EvalMedia): Promise<EvalMedia> {
     const { path: mediaPath } = media.artifact;
     const { root, phase } = recipeFolder(mediaPath);
+    const isVideo = media.role === 'eval-video';
     const probe = await this.#probe(media);
     const reasons: EvalVisualRejectionReason[] = [];
     const details: string[] = [];
@@ -112,6 +114,8 @@ class VisualIntegrityChecker {
     };
     const durationMs = probe.durationMs ?? (await this.#sidecarDuration(media));
     if (!probe.readable) reject('unreadable_media', probe.detail ?? 'unreadable media');
+    else if (isVideo && durationMs === undefined)
+      reject('unreadable_media', 'video length could not be measured');
     else if (durationMs !== undefined && durationMs < EVAL_MIN_VIDEO_DURATION_MS)
       reject('sub_1s_clip', `video lasts ${Math.round(durationMs)} ms`);
     const verdict = sidecarVerdict(mediaPath, await this.#sidecars(mediaPath, root), phase);
@@ -133,7 +137,7 @@ class VisualIntegrityChecker {
     return memo(this.#probes, `${role === 'eval-video'}:${artifact.sha256}`, async () => {
       const filePath = await this.context.resolveFile(artifact);
       if (!filePath) return { readable: false, detail: 'media bytes are missing' };
-      if (role === 'eval-video') return probeVideoFile(filePath);
+      if (role === 'eval-video') return probeVideoFile(filePath, this.context.ffprobe);
       return probeImageBytes(await readFile(filePath));
     });
   }
@@ -143,7 +147,9 @@ class VisualIntegrityChecker {
     if (role !== 'eval-video') return undefined;
     for (const suffix of ['.timeline.json', '.capture.json', '.json']) {
       const sidecar = parseJson(await this.#text(`${artifact.path}${suffix}`));
-      if (isRecord(sidecar) && typeof sidecar.durationMs === 'number') return sidecar.durationMs;
+      const durationMs = isRecord(sidecar) ? sidecar.durationMs : undefined;
+      // Recorders write 0 or -1 for a length they do not know.
+      if (typeof durationMs === 'number' && durationMs > 0) return durationMs;
     }
     return undefined;
   }
@@ -158,7 +164,9 @@ class VisualIntegrityChecker {
     }
     return Promise.all(
       paths.map((file) =>
-        memo(this.#records, file, async () => sidecarRecord(parseJson(await this.#text(file)))),
+        memo(this.#records, file, async () =>
+          sidecarRecord(parseJson(await this.#text(file)), file.endsWith('/observation.json')),
+        ),
       ),
     );
   }
@@ -170,7 +178,7 @@ class VisualIntegrityChecker {
       for (const { path: file } of this.context.artifacts) {
         if (!file.startsWith(`${root}/`) || !CRASH_FILE.test(file)) continue;
         const text = await this.#text(file);
-        const symbol = patchSymbolInCrash(crashText(text, parseJson(text)), symbols);
+        const symbol = patchSymbolInCrash(text, parseJson(text), symbols);
         if (symbol) return symbol;
       }
       return undefined;
@@ -184,13 +192,11 @@ class VisualIntegrityChecker {
     );
   }
 
-  /** Empty when the run has no such artifact. */
-  #text(artifactPath: string): Promise<string> {
-    return memo(this.#texts, artifactPath, async () => {
-      const artifact = this.#byPath.get(artifactPath);
-      const filePath = artifact ? await this.context.resolveFile(artifact) : null;
-      return filePath ? readText(filePath) : '';
-    });
+  /** Empty when the run has no such artifact. Not cached: a run's logs can add up to gigabytes. */
+  async #text(artifactPath: string): Promise<string> {
+    const artifact = this.#byPath.get(artifactPath);
+    const filePath = artifact ? await this.context.resolveFile(artifact) : null;
+    return filePath ? readText(filePath) : '';
   }
 }
 

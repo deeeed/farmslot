@@ -51,12 +51,16 @@ export function newlyDeclaredSymbols(diffText: string): Set<string> {
 const ERROR_LINE =
   /\b(?:[A-Z]\w*)?(?:Error|Exception)\b|\b(?:FATAL|Fatal|Uncaught|Unhandled|panic)\b/;
 const STACK_LINE = /^\s*(?:at\s|in\s+[\w$]+\s*\(|#\d+\s|[\w$.<>/]+@\S+:\d+|\S+\s\([^)]*:\d+:\d+\))/;
-const ERROR_KEY = /error|exception|stack|crash/i;
+const STACK_KEY = /stack/i;
+/** An expectation talks about the screen in ordinary words, some of which are also identifiers. */
+const ASSERTION = /\bassert|\bexpect/i;
+const MISSING_NAME =
+  /([\w$]+) is not (?:defined|a function|a constructor)|(?:find variable: |Property ')([\w$]+)/g;
 
 /** Error lines of a log and the stack frames directly below them. */
-function crashLines(text: string): string[] {
+function crashLines(text: string, startsInCrash = false): string[] {
   const lines: string[] = [];
-  let inCrash = false;
+  let inCrash = startsInCrash;
   // JSON strings embedded in a log line keep their newlines escaped.
   for (const line of text.replaceAll('\\n', '\n').split('\n')) {
     inCrash = ERROR_LINE.test(line) || (inCrash && STACK_LINE.test(line));
@@ -65,22 +69,33 @@ function crashLines(text: string): string[] {
   return lines;
 }
 
-/** Strings under an error-like key, plus crash lines from any other string. */
-function jsonCrashText(value: unknown, underError = false): string[] {
-  if (typeof value === 'string') return underError ? [value] : crashLines(value);
-  if (Array.isArray(value)) return value.flatMap((item) => jsonCrashText(item, underError));
+function jsonCrashLines(value: unknown, inStack = false): string[] {
+  if (typeof value === 'string') return crashLines(value, inStack);
+  if (Array.isArray(value)) return value.flatMap((item) => jsonCrashLines(item, inStack));
   if (!isRecord(value)) return [];
   return Object.entries(value).flatMap(([key, item]) =>
-    jsonCrashText(item, underError || ERROR_KEY.test(key)),
+    jsonCrashLines(item, inStack || STACK_KEY.test(key)),
   );
 }
 
-export function crashText(content: string, json: unknown): string {
-  return (json === undefined ? crashLines(content) : jsonCrashText(json)).join('\n');
+/** The identifiers one crash line refers to as code. */
+function codeNames(line: string): string[] {
+  // The rest of a frame is its file path, whose words are not symbols.
+  if (STACK_LINE.test(line)) return line.split(/[(@]/, 1)[0].match(IDENTIFIER) ?? [];
+  if (ASSERTION.test(line)) return [];
+  const missing = [...line.matchAll(MISSING_NAME)].map((match) => match[1] ?? match[2]);
+  // In a sentence only a compound name like `toSafeAmount` is surely an identifier.
+  const compound = (line.match(IDENTIFIER) ?? []).filter((name) => /[a-z\d][A-Z]|\w_\w/.test(name));
+  return [...missing, ...compound];
 }
 
 /** The first patch symbol a baseline crash names, which the unpatched build cannot contain. */
-export function patchSymbolInCrash(text: string, symbols: ReadonlySet<string>): string | undefined {
-  for (const [name] of text.matchAll(IDENTIFIER)) if (symbols.has(name)) return name;
+export function patchSymbolInCrash(
+  text: string,
+  json: unknown,
+  symbols: ReadonlySet<string>,
+): string | undefined {
+  const lines = json === undefined ? crashLines(text) : jsonCrashLines(json);
+  for (const line of lines) for (const name of codeNames(line)) if (symbols.has(name)) return name;
   return undefined;
 }

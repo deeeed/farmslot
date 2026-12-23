@@ -1,17 +1,21 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 
-import type { EvalMedia } from '@farmslot/protocol';
+import { type EvalMedia, isEvalVisualIntegrity } from '@farmslot/protocol';
 
 import { scanResultPackageArtifacts } from './package-artifacts.js';
 import { newlyDeclaredSymbols } from './visual-dirty-baseline.js';
 import { captureVisualEvidence } from './visual-evidence.js';
+import { checkVisualIntegrity } from './visual-integrity.js';
 import {
+  FAST_START_MP4,
   SHORT_MP4,
   STREAMED_WEBM,
+  VALID_JPEG,
   VALID_MP4,
   VALID_PNG,
   VALID_WEBM,
@@ -56,6 +60,7 @@ test('keeps readable media and records the measured video length', async (t) => 
   const { valid, rejected, evidence } = await capture(t, {
     'recipe-fixed-proof/run.mp4': VALID_MP4,
     'recipe-fixed-proof/run.webm': VALID_WEBM,
+    'recipe-fixed-proof/run.webm.timeline.json': { durationMs: 1600 },
     'recipe-fixed-proof/final.png': VALID_PNG,
     'recipe-fixed-proof/final.webp': VALID_WEBP,
     'recipe-fixed-proof/result.json': { status: 'pass', durationMs: 200 },
@@ -91,17 +96,71 @@ test('reads the MP4 header when ffprobe is not installed', async (t) => {
   assert.deepEqual(await probe(SHORT_MP4), { readable: true, durationMs: 300 });
   assert.equal((await probe(VALID_MP4.subarray(0, -40))).readable, false);
   assert.equal((await probe(Buffer.from('no'))).readable, false);
+  // Cut right after the header: the length is still stated, but no frame follows.
+  const mdat = FAST_START_MP4.indexOf('mdat', 0, 'latin1') - 4;
+  assert.equal((await probe(FAST_START_MP4)).readable, true);
+  assert.equal((await probe(FAST_START_MP4.subarray(0, mdat))).readable, false);
+  assert.equal((await probe(VALID_WEBM)).readable, true);
+  assert.equal((await probe(VALID_WEBM.subarray(0, 200))).readable, false);
 });
 
-test('uses the length the recorder noted when the container has none', async (t) => {
-  const { valid, rejected, evidence } = await capture(t, {
-    'recipe-fixed-proof/noted.webm': STREAMED_WEBM,
-    'recipe-fixed-proof/noted.webm.timeline.json': { framesMs: [0, 100], durationMs: 300 },
-    'recipe-fixed-proof/unknown.webm': STREAMED_WEBM,
+test('without ffprobe, trusts only a real length noted by the recorder', async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'visual-noted-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(path.join(dir, 'run.webm'), STREAMED_WEBM);
+  const artifact = (name: string) => ({
+    runId: 'run-1',
+    familyId: 'family-1',
+    path: `artifacts/${name}`,
+    purpose: 'video',
+    source: 'task-artifact' as const,
   });
-  assert.deepEqual(rejected, { 'recipe-fixed-proof/noted.webm': 'sub_1s_clip' });
-  assert.deepEqual(valid, { 'recipe-fixed-proof/unknown.webm': 'valid' });
-  assert.equal(evidence.visualEvidence[0]?.visualIntegrity?.durationMs, undefined);
+  const check = async (durationMs?: number) => {
+    await writeFile(path.join(dir, 'run.webm.timeline.json'), JSON.stringify({ durationMs }));
+    const [checked] = await checkVisualIntegrity(
+      [{ role: 'eval-video', source: 'eval-run', artifact: artifact('run.webm') }],
+      {
+        artifacts: [artifact('run.webm'), artifact('run.webm.timeline.json')],
+        resolveFile: async (entry) => path.join(dir, path.basename(entry.path)),
+        ffprobe: '/nonexistent/ffprobe',
+      },
+    );
+    assert.equal(isEvalVisualIntegrity(checked.visualIntegrity), true);
+    return checked.visualIntegrity?.reasons ?? checked.visualIntegrity?.status;
+  };
+  assert.equal(await check(1600), 'valid');
+  assert.deepEqual(await check(300), ['sub_1s_clip']);
+  assert.deepEqual(await check(-1), ['unreadable_media']);
+  assert.deepEqual(await check(), ['unreadable_media']);
+});
+
+test('measures a streamed video from its frames', async (t) => {
+  if (spawnSync('ffprobe', ['-version']).error) return t.skip('ffprobe is not installed');
+  const { rejected, evidence } = await capture(t, { 'run.webm': STREAMED_WEBM });
+  assert.deepEqual(rejected, { 'run.webm': 'sub_1s_clip' });
+  const durationMs = evidence.rejectedVisualEvidence?.[0]?.visualIntegrity?.durationMs ?? 0;
+  assert.ok(durationMs >= 200 && durationMs <= 300, String(durationMs));
+});
+
+test('reads past the framing of an image', async () => {
+  const readable = async (bytes: Buffer) => (await probeImageBytes(bytes)).readable;
+  const damaged = (bytes: Buffer, at: number) => {
+    const copy = Buffer.from(bytes);
+    copy[at] ^= 0xff;
+    return copy;
+  };
+  assert.equal(await readable(VALID_PNG), true);
+  assert.equal(await readable(damaged(VALID_PNG, VALID_PNG.indexOf('IDAT') + 9)), false);
+  assert.equal(await readable(VALID_JPEG), true);
+  assert.equal(await readable(VALID_JPEG.subarray(0, -2)), false);
+  // A photo cut short can still hold the end marker of its embedded thumbnail.
+  const thumbnail = Buffer.from([0xff, 0xe1, 0, 6, 0xff, 0xd8, 0xff, 0xd9]);
+  const photo = Buffer.concat([VALID_JPEG.subarray(0, 2), thumbnail, VALID_JPEG.subarray(2)]);
+  assert.equal(await readable(photo), true);
+  assert.equal(await readable(photo.subarray(0, -2)), false);
+  assert.equal(await readable(VALID_WEBP), true);
+  assert.equal(await readable(damaged(VALID_WEBP, 23)), false);
+  assert.equal(await readable(Buffer.from('<svg xmlns="x"><path/></svg>\n')), true);
 });
 
 test('rejects empty, corrupt and truncated media', async (t) => {
@@ -116,13 +175,15 @@ test('rejects empty, corrupt and truncated media', async (t) => {
   assert.deepEqual(valid, {});
   assert.deepEqual([...new Set(Object.values(rejected))], ['unreadable_media']);
   assert.equal(Object.keys(rejected).length, 6);
-  assert.equal(probeImageBytes(Buffer.from('<svg xmlns="x"><path/></svg>\n')).readable, true);
 });
 
 test('rejects media of a run that lost its connection', async (t) => {
   const { valid, rejected } = await capture(t, {
     'recipe-baseline-run/still.png': VALID_PNG,
     'recipe-baseline-run/result.json': { status: 'fail', error: 'Connection timed out' },
+    'recipe-after/seen.png': VALID_PNG,
+    'recipe-after/observation.json': { status: 'fail', error: 'Connection timed out' },
+    'recipe-after/steps.json': [{ ok: true, screenshot: 'seen.png' }],
     'recipe-fixed-proof/screens/early.png': VALID_PNG,
     'recipe-fixed-proof/screens/late.png': VALID_PNG,
     'recipe-fixed-proof/steps.json': [
@@ -132,6 +193,7 @@ test('rejects media of a run that lost its connection', async (t) => {
   });
   assert.deepEqual(valid, { 'recipe-fixed-proof/screens/early.png': 'valid' });
   assert.deepEqual(rejected, {
+    'recipe-after/seen.png': 'timeout_or_error_frame',
     'recipe-baseline-run/still.png': 'timeout_or_error_frame',
     'recipe-fixed-proof/screens/late.png': 'timeout_or_error_frame',
   });
@@ -160,6 +222,14 @@ test('rejects media that only ever shows the lock screen', async (t) => {
   const { valid, rejected } = await capture(t, {
     'recipe-runs/locked/a.png': VALID_PNG,
     'recipe-runs/locked/observation.json': { screen: 'LockScreen', state: 'visible' },
+    // The step that took the still passed, yet the only screen anyone saw was locked.
+    'recipe-runs/owned/a.png': VALID_PNG,
+    'recipe-runs/owned/observation.json': { screen: 'LockScreen' },
+    'recipe-runs/owned/steps.json': [{ ok: true, screenshot: 'a.png' }],
+    'recipe-runs/open/a.png': VALID_PNG,
+    'recipe-runs/open/observation.json': { deviceState: 'unlocked' },
+    'recipe-runs/passed/a.png': VALID_PNG,
+    'recipe-runs/passed/observation.json': { screen: 'Lock screen dismissed' },
     'recipe-runs/told/a.png': VALID_PNG,
     'recipe-runs/told/result.json': { status: 'pass', summary: 'Stuck on the lock screen' },
     'recipe-runs/unlocked/a.png': VALID_PNG,
@@ -168,9 +238,14 @@ test('rejects media that only ever shows the lock screen', async (t) => {
       { ok: true, screen: { name: 'Home' }, note: 'no longer stuck on the lock screen' },
     ],
   });
-  assert.deepEqual(valid, { 'recipe-runs/unlocked/a.png': 'valid' });
+  assert.deepEqual(valid, {
+    'recipe-runs/open/a.png': 'valid',
+    'recipe-runs/passed/a.png': 'valid',
+    'recipe-runs/unlocked/a.png': 'valid',
+  });
   assert.deepEqual(rejected, {
     'recipe-runs/locked/a.png': 'lock_screen_only',
+    'recipe-runs/owned/a.png': 'lock_screen_only',
     'recipe-runs/told/a.png': 'lock_screen_only',
   });
 });
@@ -249,6 +324,22 @@ test('keeps a baseline crash in code the patch did not add', async (t) => {
     'recipe-baseline-run/app.log': 'baseline build has no toSafeFeeAmount yet\n',
   });
   assert.deepEqual(valid, { 'recipe-baseline-run/still.png': 'valid' });
+});
+
+test('an assertion that uses a patched name as a word is not a crash', async (t) => {
+  const stillAndResult = (error: string) => ({
+    'diff.txt': 'diff --git a/a.ts b/a.ts\n@@ -0,0 +1 @@\n+export const balance = readRow();\n',
+    'recipe-baseline-run/still.png': VALID_PNG,
+    'recipe-baseline-run/result.json': { status: 'fail', error },
+  });
+  for (const error of [
+    'Expected balance to be visible',
+    'AssertionError: expected balance to be visible',
+    'Error: no balance row\n    at openRow (/app/balance.ts:1:1)',
+  ])
+    assert.deepEqual((await capture(t, stillAndResult(error))).rejected, {}, error);
+  const { rejected } = await capture(t, stillAndResult('ReferenceError: balance is not defined'));
+  assert.deepEqual(rejected, { 'recipe-baseline-run/still.png': 'dirty_baseline' });
 });
 
 test('a patch declares only names its other lines do not already use', () => {

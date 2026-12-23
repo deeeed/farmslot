@@ -8,6 +8,8 @@ type JsonRecord = Record<string, unknown>;
 export interface SidecarRecord {
   header: JsonRecord;
   steps: JsonRecord[];
+  /** What was on screen, which holds for a file even when a step that names it passed. */
+  observes: boolean;
 }
 
 export interface SidecarVerdict {
@@ -25,7 +27,9 @@ const TEXT_KEYS =
 const CONNECTION_LOST =
   /connection\s+(?:timed\s*out|timeout|refused|reset|closed|lost)|(?:connect|connecting)\b[^.\n]{0,60}timed\s*out|\b(?:ETIMEDOUT|ECONNREFUSED|ECONNRESET|EHOSTUNREACH)\b|\bERR_(?:CONNECTION|TIMED_OUT|INTERNET)\w*/i;
 const TIMED_OUT = /\btimed?[\s_-]*out\b/i;
-const LOCK_STATE = /lock[\s_-]?screen|\bkeyguard\b|^\W*(?:un)?lock(?:ed)?\W*$|screen[\s_-]?locked/i;
+const LOCK_STATE =
+  /lock[\s_-]?screen|\bkeyguard\b|^\W*(?:lock|locked|unlock)\W*$|screen[\s_-]?locked/i;
+const LOCK_LEFT = /unlocked|dismiss|\b(?:no|not|without)\b/i;
 const LOCK_ONLY_TEXT =
   /(?:\bonly\b|\bstuck\b|\bstill\b|\bnever (?:left|got past|passed)\b)[^.\n]{0,40}\block[\s_-]?screen|\block[\s_-]?screen[\s_-]?only\b/i;
 const NEGATED = /\b(?:not|no longer|never) (?:only |stuck |still )/i;
@@ -36,15 +40,15 @@ const OUTCOME =
 const FAILED = /^(?:fail|error|timed?[\s_-]*out|block)/i;
 const NAME_KEYS = new Set(['name', 'id', 'title', 'label']);
 
-export function sidecarRecord(json: unknown): SidecarRecord {
-  if (Array.isArray(json)) return { header: {}, steps: json.filter(isRecord) };
-  if (!isRecord(json)) return { header: {}, steps: [] };
+export function sidecarRecord(json: unknown, observes: boolean): SidecarRecord {
+  if (Array.isArray(json)) return { header: {}, steps: json.filter(isRecord), observes };
+  if (!isRecord(json)) return { header: {}, steps: [], observes };
   const header: JsonRecord = {};
   const steps: JsonRecord[] = [];
   for (const [key, value] of Object.entries(json))
     if (STEP_LISTS.has(key) && Array.isArray(value)) steps.push(...value.filter(isRecord));
     else header[key] = value;
-  return { header, steps };
+  return { header, steps, observes };
 }
 
 interface Leaf {
@@ -88,20 +92,29 @@ function failureText(record: JsonRecord): string {
     .join('\n');
 }
 
-/** Every named screen is the lock screen, or the record says in words that nothing else showed. */
-function showsOnlyLockScreen(records: readonly JsonRecord[]): boolean {
+/**
+ * Whether every screen the records name is the lock screen, or they say in words that nothing else
+ * showed. Undefined when they name no screen at all.
+ */
+function showsOnlyLockScreen(records: readonly JsonRecord[]): boolean | undefined {
   const all = records.flatMap((record) => leaves(record));
   const states = all.flatMap(({ key, value }) =>
     typeof value === 'string' && STATE_KEYS.test(key) && value.trim() && !OUTCOME.test(value.trim())
       ? [value]
       : [],
   );
-  if (states.length > 0) return states.every((state) => LOCK_STATE.test(state));
-  return all.some(({ key, value }) =>
-    typeof value === 'string'
-      ? TEXT_KEYS.test(key) && LOCK_ONLY_TEXT.test(value) && !NEGATED.test(value)
-      : value === true && LOCK_FLAG.test(key),
+  if (states.length > 0)
+    return states.every((state) => LOCK_STATE.test(state) && !LOCK_LEFT.test(state));
+  const flags = all.filter(({ key, value }) => typeof value === 'boolean' && LOCK_FLAG.test(key));
+  if (flags.length > 0) return flags.every(({ value }) => value === true);
+  const told = all.some(
+    ({ key, value }) =>
+      typeof value === 'string' &&
+      TEXT_KEYS.test(key) &&
+      LOCK_ONLY_TEXT.test(value) &&
+      !NEGATED.test(value),
   );
+  return told || undefined;
 }
 
 function namesMedia(record: JsonRecord, mediaPath: string): boolean {
@@ -134,8 +147,9 @@ function failureVerdict(
 }
 
 /**
- * Judges one media file by the run records around it. Steps that name the file speak for it; only
- * when none does do the run's own result and all of its steps decide.
+ * Judges one media file by the run records around it. Steps that name the file speak for it, so a
+ * later failure elsewhere in the run does not count against it. Records of what was on screen
+ * always count, and decide alone when those steps name no screen.
  */
 export function sidecarVerdict(
   mediaPath: string,
@@ -144,10 +158,16 @@ export function sidecarVerdict(
 ): SidecarVerdict | undefined {
   const steps = sidecars.flatMap((sidecar) => sidecar.steps);
   const owners = steps.filter((step) => namesMedia(step, mediaPath));
-  const headers = owners.length > 0 ? [] : sidecars.map((sidecar) => sidecar.header);
-  const speaking = owners.length > 0 ? owners : steps;
-  if (showsOnlyLockScreen([...headers, ...speaking]))
+  const everyHeader = sidecars.map(({ header }) => header);
+  if (showsOnlyLockScreen(owners) ?? showsOnlyLockScreen([...everyHeader, ...steps]))
     return { reason: 'lock_screen_only', detail: 'only the lock screen was recorded' };
-  const failure = failureVerdict(headers, speaking, phase);
+  const failure =
+    owners.length > 0
+      ? failureVerdict(
+          sidecars.filter(({ observes }) => observes).map(({ header }) => header),
+          owners,
+          phase,
+        )
+      : failureVerdict(everyHeader, steps, phase);
   return failure ? { reason: 'timeout_or_error_frame', detail: failure } : undefined;
 }
