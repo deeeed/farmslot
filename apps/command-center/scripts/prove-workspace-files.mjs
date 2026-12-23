@@ -427,8 +427,17 @@ async function offline() {
   await drive.reach((s) => s.main.endsWith('slot-view-data.ts'), 'its content is saved');
   await delay(1_500);
   await stopGateway();
+  // The page that is left still holds the browser's database for a moment. A page that cannot open
+  // it starts without anything saved, whatever this proof is about, and says so.
+  await page.session.call('Page.navigate', { url: 'about:blank' });
+  await delay(1_000);
   await page.session.call('Page.navigate', { url: `${ui}/?open=offline#slot/files-git` });
   await drive.reach((s) => s.slot === 'files-git' && s.ready, 'the saved slot', 60_000);
+  assert.doesNotMatch(
+    await page.evaluate('document.body.innerText'),
+    /will not survive a restart/,
+    'the browser opened its saved data',
+  );
   await quickOpen('unsaved');
   await drive.reach(
     (s) => s.rows[0] === 'src/unsaved-file.ts' && /Offline: file list saved .+ ago/.test(s.status),
