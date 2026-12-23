@@ -635,10 +635,11 @@ test('only a located worker of a run past launch raises observability-degraded',
       .get('runner-local')
       ?.get('mm-1');
     assert.equal(correlation?.runner, 'claude');
-    // Worker, a split beside it, then the slot's shell and Metro panes.
+    // Worker, a split beside it, a second window named `dev`, then the slot's shell and Metro panes.
     return [
       { window: '3', windowName: 'dev', pane: '0', paneId: '%42', command: 'node' },
       { window: '3', windowName: 'dev', pane: '1', paneId: '%43', command: 'zsh' },
+      { window: '4', windowName: 'dev', pane: '0', paneId: '%44', command: 'node' },
       { window: '0', windowName: 'zsh', pane: '0', paneId: '%40', command: 'zsh' },
       { window: '1', windowName: 'metro', pane: '0', paneId: '%41', command: 'node' },
     ]
@@ -679,6 +680,9 @@ test('only a located worker of a run past launch raises observability-degraded',
   const nudged = { session: 'mm-1', window: 'dev', pane: '0', target: 'mm-1:3.0' };
   assert.deepEqual(degradedPanes('monitoring', nudged), ['%42'], 'nudged, absent hook');
   assert.deepEqual(degradedPanes('monitoring', nudged, stale), ['%42'], 'nudged, stale hook');
+  // A named target cannot tell same-named windows apart; it still excludes splits and other windows.
+  const named = { ...nudged, target: 'mm-1:dev.0' };
+  assert.deepEqual(degradedPanes('monitoring', named), ['%42', '%44'], 'named target');
 });
 
 test('tmuxWorkerFromNodePane names no linked runner without an exact pane locator', () => {

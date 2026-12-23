@@ -289,8 +289,10 @@ function paneIsWorkerContext(
   const { workerTarget, workerWindow, workerPaneId, workerPane } = correlation;
   if (!workerTarget && !workerWindow && !workerPaneId) return true;
   if (workerTarget && pane.target === workerTarget) return true;
-  // Require exact `%N` pane-id equality when known; numeric pane indices fall back to window match.
   if (workerPaneId?.startsWith('%')) return pane.paneId === workerPaneId;
+  // Inventory `target` is the `%N` id, so compare a numeric target with the pane's own coordinates.
+  if (workerTarget && /^[^:]+:\d+\.\d+$/.test(workerTarget))
+    return workerTarget === `${pane.session}:${pane.window}.${pane.pane}`;
   // Contexts record the window name (`dev`) when it has one; inventory `window` is the index.
   if (!workerWindow || ![pane.window, pane.windowName].includes(workerWindow)) return false;
   return !workerPane || pane.pane === workerPane;
@@ -301,11 +303,9 @@ function paneIsLocatedWorker(
   pane: NodeTmuxPane,
   correlation: SlotCorrelation | undefined,
 ): boolean {
-  if (!correlation) return false;
-  if (correlation.workerTarget && pane.target === correlation.workerTarget) return true;
-  return Boolean(
-    correlation.workerPaneId?.startsWith('%') && pane.paneId === correlation.workerPaneId,
-  );
+  const { workerTarget, workerPaneId } = correlation ?? {};
+  if (workerTarget && pane.target === workerTarget) return true;
+  return Boolean(workerPaneId?.startsWith('%') && pane.paneId === workerPaneId);
 }
 
 function runActivityHint(run: Run | undefined): TmuxWorkerActivityState | undefined {
