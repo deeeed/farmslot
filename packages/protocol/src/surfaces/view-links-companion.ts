@@ -74,6 +74,8 @@ const COMPANION_COLLECTION_TO_CC: Readonly<Record<string, string>> = {
 };
 
 const DIRECT_CC_TO_COMPANION: Readonly<Record<string, string>> = {
+  // Companion has no Progress Home; its Fleet tab is where it starts.
+  home: '/(tabs)/fleet',
   fleet: '/(tabs)/fleet',
   drops: '/drops',
   copilot: '/(tabs)/copilot',

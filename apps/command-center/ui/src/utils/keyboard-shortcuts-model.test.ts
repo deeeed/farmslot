@@ -30,6 +30,7 @@ import {
   effectiveShortcutBindings,
   NUMBERED_ROUTES,
   resolveShortcutBindings,
+  type ShortcutFocus,
   shownChord,
 } from './keyboard-shortcuts-registry.js';
 
@@ -342,7 +343,10 @@ test('the shown key is the one this window receives; an operator’s own choice 
   assert.equal(shown({}, 'nav.goto1', true), 'Mod+1');
   assert.equal(shown({}, 'nav.goto1', false), 'Alt+1');
   assert.equal(shown({}, 'global.closeTopmost', false), 'Alt+W');
-  assert.equal(shown({}, 'global.commandPalette', false), 'Mod+K');
+  assert.equal(shown({}, 'global.commandBar', false), 'Mod+K');
+  // A browser keeps Cmd+Shift+T, and macOS may keep Cmd+H.
+  assert.equal(shown({}, 'global.quickShell', true), 'Mod+Shift+T');
+  assert.equal(shown({}, 'global.quickShell', false), 'Alt+Shift+T');
   assert.equal(shown({ 'nav.goto1': 'Mod+9' }, 'nav.goto1', false), 'Mod+9');
   assert.equal(shown({ 'nav.goto1': 'Mod+Shift+1' }, 'nav.goto1', true), 'Mod+Shift+1');
 });
@@ -434,11 +438,32 @@ test('a terminal keeps Ctrl+B and Ctrl+C whatever an override binds to them', ()
   }
 });
 
+test('the front-door keys open their surface from a page, a field and a Mac terminal', () => {
+  const surface = (event: ShortcutKeyEvent, focus: ShortcutFocus, mac = true) => {
+    const { action } = stepGlobalShortcut(null, event, focus, 0, mac);
+    return action.kind === 'front-door' ? action.surface : action.kind;
+  };
+  const keys: Array<[ShortcutKeyEvent, string]> = [
+    [press('k', { metaKey: true, code: 'KeyK' }), 'bar'],
+    [press('j', { metaKey: true, code: 'KeyJ' }), 'bar'],
+    [press('i', { metaKey: true, code: 'KeyI' }), 'idea'],
+    [press('T', { metaKey: true, shiftKey: true, code: 'KeyT' }), 'shell'],
+    [press('h', { metaKey: true, code: 'KeyH' }), 'fleet'],
+  ];
+  for (const [event, opens] of keys)
+    for (const focus of [PAGE, FIELD, XTERM]) assert.equal(surface(event, focus), opens);
+  // The shell keeps its own Control keys, on a Mac and off it.
+  for (const key of ['k', 'j', 'i', 'h']) {
+    const event = press(key, { ctrlKey: true, code: `Key${key.toUpperCase()}` });
+    for (const mac of [true, false]) assert.equal(surface(event, XTERM, mac), 'none');
+  }
+});
+
 test('Command Palette and Co-Pilot open from a Mac terminal with Cmd only', () => {
   const ctrlB = resolveShortcutBindings({ 'global.commandPalette': 'Ctrl+B' }, true);
   assert.equal(
     isCommandPaletteShortcutKey(
-      press('k', { metaKey: true }),
+      press('K', { metaKey: true, shiftKey: true }),
       true,
       DEFAULT_SHORTCUT_BINDINGS,
       XTERM,
@@ -452,7 +477,7 @@ test('Command Palette and Co-Pilot open from a Mac terminal with Cmd only', () =
   assert.equal(isCommandPaletteShortcutKey(press('b', { ctrlKey: true }), true, ctrlB, PAGE), true);
   assert.equal(
     isCopilotOverlayShortcutKey(
-      press('j', { ctrlKey: true }),
+      press('J', { ctrlKey: true, shiftKey: true }),
       false,
       DEFAULT_SHORTCUT_BINDINGS,
       XTERM,
@@ -461,7 +486,7 @@ test('Command Palette and Co-Pilot open from a Mac terminal with Cmd only', () =
   );
   assert.equal(
     isCopilotOverlayShortcutKey(
-      press('j', { ctrlKey: true }),
+      press('J', { ctrlKey: true, shiftKey: true }),
       false,
       DEFAULT_SHORTCUT_BINDINGS,
       FIELD,

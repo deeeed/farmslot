@@ -1,0 +1,7 @@
+- Open Command Center on Home (`#home`, `g h`): decisions to answer in place, active work with its Work Inspector, and the Ideas queue. Opening it starts no agent session.
+- Add the Command Bar on `Cmd+K` and `Cmd+J`. A message goes to your lead, pasted Jira keys and pull request URLs become one dispatch card, `/idea` or `Cmd+I` saves an Idea, and `>` opens a shell.
+- Add Lead Mode to the top bar: the Co-Pilot, which wakes on your first message, a chat you pin, or off. It is saved with your account.
+- Add the Fleet pill to the top bar. `Cmd+H` shows nodes, slots, version skew, quotas and cleanup.
+- Add Quick Shell (`Cmd+Shift+T`, `Option+Shift+T` in a browser tab): a tmux shell on any node, over the page. Hiding it keeps the shell running.
+- Track Ideas from Captured through Refining and Ready to Dispatched, with Refine in chat and Promote to dispatch on each card.
+- Move the full Command Palette to `Cmd+Shift+K` and the Co-Pilot drawer to `Cmd+Shift+J`.

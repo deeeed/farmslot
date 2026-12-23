@@ -4,6 +4,8 @@ import type { ShellRoute } from '../app-shell-nav-model.js';
 
 /** One 16x16 outline per sidebar route, drawn with a 1.5px stroke in the link's own color. */
 const NAV_ICON_PATHS = {
+  // House
+  home: 'M2 7.5 8 2.25 14 7.5M3.75 6.25v7.5h8.5v-7.5M6.5 13.75V9.5h3v4.25',
   // Two servers with their status lights
   fleet: 'M2.75 2.5h10.5v4.25H2.75zM2.75 9.25h10.5v4.25H2.75zM5.25 4.6h.01M5.25 11.4h.01',
   // Bell

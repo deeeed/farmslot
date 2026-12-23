@@ -55,6 +55,7 @@ export interface ShortcutAction {
 
 /** Second key of a `g` chord, and the page it opens. */
 export const CHORD_ROUTES = {
+  h: 'home',
   s: 'sessions',
   f: 'fleet',
   d: 'decisions',
@@ -67,6 +68,7 @@ export const CHORD_ROUTES = {
 export type ChordRoute = (typeof CHORD_ROUTES)[keyof typeof CHORD_ROUTES];
 
 const CHORD_ROUTE_LABELS: Readonly<Record<ChordRoute, string>> = {
+  home: 'Home',
   sessions: 'Sessions',
   fleet: 'Fleet',
   decisions: 'Needs You',
@@ -76,9 +78,12 @@ const CHORD_ROUTE_LABELS: Readonly<Record<ChordRoute, string>> = {
   settings: 'Settings',
 };
 
+/** Home answers to `g h` and the Farmslot mark, so the digits keep the pages they always opened. */
+const UNNUMBERED_ROUTES: ReadonlySet<ShellRoute> = new Set<ShellRoute>(['onboarding', 'home']);
+
 /** The top sidebar routes `Mod+1` … `Mod+7` and `Alt+1` … `Alt+7` open, in sidebar order. */
 export const NUMBERED_ROUTES: readonly { route: ShellRoute; label: string }[] =
-  SHELL_NAV_ITEMS.filter((item) => item.section === 'primary' && item.route !== 'onboarding')
+  SHELL_NAV_ITEMS.filter((item) => item.section === 'primary' && !UNNUMBERED_ROUTES.has(item.route))
     .slice(0, 7)
     .map(({ route, label }) => ({ route, label }));
 
@@ -94,13 +99,38 @@ const fixed = (
   defaults: readonly string[] = [],
 ): ShortcutAction => ({ id, group, label, keys, defaults, customizable: false });
 
+/** What each front-door shortcut opens: the Command Bar, or one of its modes and panels. */
+export const FRONT_DOOR_ACTIONS = {
+  'global.commandBar': 'bar',
+  'global.captureIdea': 'idea',
+  'global.quickShell': 'shell',
+  'global.fleetHealth': 'fleet',
+} as const;
+
+export type FrontDoorSurface = (typeof FRONT_DOOR_ACTIONS)[keyof typeof FRONT_DOOR_ACTIONS];
+
+const globalKey = (id: string, label: string, defaults: readonly string[]): ShortcutAction => ({
+  id,
+  group: 'global',
+  label,
+  defaults,
+  customizable: true,
+  editable: true,
+  terminal: 'mac',
+});
+
 export const SHORTCUT_ACTIONS: readonly ShortcutAction[] = [
+  globalKey('global.commandBar', 'Command Bar', ['Mod+K', 'Mod+J']),
+  globalKey('global.captureIdea', 'Capture an Idea', ['Mod+I']),
+  // A browser keeps Cmd+Shift+T to reopen a tab, and macOS may take Cmd+H to hide the app.
+  globalKey('global.quickShell', 'Quick Shell', ['Mod+Shift+T', 'Alt+Shift+T']),
+  globalKey('global.fleetHealth', 'Fleet Health', ['Mod+H', 'Alt+H']),
   {
     id: 'global.commandPalette',
     group: 'global',
     label: 'Command Palette',
     terminal: 'mac',
-    defaults: ['Mod+K'],
+    defaults: ['Mod+Shift+K'],
     customizable: true,
     editable: true,
   },
@@ -109,7 +139,7 @@ export const SHORTCUT_ACTIONS: readonly ShortcutAction[] = [
     group: 'global',
     label: 'Co-Pilot drawer',
     terminal: 'mac',
-    defaults: ['Mod+J'],
+    defaults: ['Mod+Shift+J'],
     customizable: true,
     editable: true,
   },

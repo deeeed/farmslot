@@ -27,6 +27,7 @@ interface ImportMetaWithEnv extends ImportMeta {
 }
 
 export const VALID_SHELL_ROUTES: ReadonlySet<ShellRoute> = new Set<ShellRoute>([
+  'home',
   'onboarding',
   'native',
   'copilot',
@@ -109,7 +110,7 @@ export interface DefaultRouteInput {
 }
 
 export function resolveDefaultRouteForEmptyHash(input: DefaultRouteInput): ShellRoute {
-  if (input.isGlobalAdmin || input.isDesktop) return 'fleet';
+  if (input.isGlobalAdmin || input.isDesktop) return 'home';
   const env = (import.meta as ImportMetaWithEnv).env ?? {};
   const devGatewayPort = env.DEV ? env.VITE_FARMSLOT_DEV_GATEWAY_PORT : undefined;
   const stored = readStoredGatewayConnectionHints();
@@ -121,7 +122,7 @@ export function resolveDefaultRouteForEmptyHash(input: DefaultRouteInput): Shell
     stored.source,
     devGatewayPort,
   );
-  return source === 'implicit' ? 'onboarding' : 'fleet';
+  return source === 'implicit' ? 'onboarding' : 'home';
 }
 
 /** `#settings`, `#settings/<path>`, and `#inbox` are shell conveniences, not shared routes. */
@@ -215,10 +216,10 @@ function resolveDirectFarmRoute(
     : 'fleet';
   let replaceHash = initialReplaceHash;
 
-  // Deep links to Setup while a gateway is connected land on the fleet instead.
+  // Deep links to Setup while a gateway is connected land on Home instead.
   if (route === 'onboarding' && connection === 'connected') {
-    route = 'fleet';
-    replaceHash = '#fleet';
+    route = 'home';
+    replaceHash = '#home';
   }
 
   const closeCopilotOverlay =
@@ -269,9 +270,10 @@ export function resolveShellHashState(input: ResolveShellHashInput): ParsedShell
   }
 
   const defaultRoute = input.defaultRoute;
+  // A page that keeps its open drawer in the address needs its own route there.
   const replaceHash =
-    isEmptyHash(currentHash) && defaultRoute === 'copilot'
-      ? buildHash('copilot', selection)
+    isEmptyHash(currentHash) && (defaultRoute === 'copilot' || defaultRoute === 'home')
+      ? buildHash(defaultRoute, selection)
       : undefined;
   const raw = (replaceHash ?? currentHash).replace('#', '') || defaultRoute;
   const rawPath = raw.split('?')[0] ?? '';

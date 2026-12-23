@@ -165,17 +165,17 @@ test('nav renames Terminals to Sessions, aliases #sessions to #terminal, and rem
   assert.equal(normalizeShellHashPath('copilot'), 'copilot');
 });
 
-test('primary sidebar keeps exactly seven routes and moves the rest to Quick Actions / ⌘K', () => {
+test('primary sidebar leads with Home, keeps the seven numbered routes and moves the rest to Quick Actions / ⌘K', () => {
   const defaults = defaultFeatureFlags();
   const connected = visibleShellNavSections('connected', defaults);
 
   assert.deepEqual(
     connected.primary.map((item) => item.route),
-    ['fleet', 'decisions', 'terminal', 'plan', 'runs', 'prs', 'drops'],
+    ['home', 'fleet', 'decisions', 'terminal', 'plan', 'runs', 'prs', 'drops'],
   );
   assert.deepEqual(
     connected.primary.map((item) => item.label),
-    ['Fleet', 'Needs You', 'Sessions', 'Plan', 'Runs', 'PRs', 'Drops'],
+    ['Home', 'Fleet', 'Needs You', 'Sessions', 'Plan', 'Runs', 'PRs', 'Drops'],
   );
   assert.deepEqual(
     connected.secondary.map((item) => item.route),
@@ -188,16 +188,16 @@ test('primary sidebar keeps exactly seven routes and moves the rest to Quick Act
   assert.ok(planItem);
   assert.equal(planItem.maturity, undefined);
 
-  // When disconnected, Setup appears first in primary before Fleet; once connected it hides.
+  // When disconnected, Setup appears first in primary before Home; once connected it hides.
   const disconnected = visibleShellNavSections('disconnected', defaults);
   assert.equal(disconnected.primary[0]?.route, 'onboarding');
-  assert.equal(disconnected.primary[1]?.route, 'fleet');
+  assert.equal(disconnected.primary[1]?.route, 'home');
 
   // Enabling alpha features appends remaining alpha routes in secondary without restoring removed planning menus.
   const withAlpha = visibleShellNavSections('connected', { ...defaults, alphaFeatures: true });
   assert.deepEqual(
     withAlpha.primary.map((item) => item.route),
-    ['fleet', 'decisions', 'terminal', 'plan', 'runs', 'prs', 'drops'],
+    ['home', 'fleet', 'decisions', 'terminal', 'plan', 'runs', 'prs', 'drops'],
   );
   assert.equal(
     withAlpha.secondary.some((item) => ['roadmap', 'backlog', 'work-graphs'].includes(item.route)),

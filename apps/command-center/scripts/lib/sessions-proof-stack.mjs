@@ -264,11 +264,11 @@ export const reload = ({ page }) => load(page, 'Page.reload', {});
 /**
  * Boots the stack over the runs and records `seedScript` writes, signs a browser in, and hands the
  * proof `{ client, create, page, errors, runs }`. Any console or page error fails it. `built` serves
- * `ui/dist` as it was last built, instead of the sources.
+ * `ui/dist` as it was last built, instead of the sources. `slots` join this machine's pool.
  */
-export async function runProof(seedScript, stateBody, prove, { built = false } = {}) {
+export async function runProof(seedScript, stateBody, prove, { built = false, slots = [] } = {}) {
   try {
-    await withStack(seedScript, stateBody, prove, built);
+    await withStack(seedScript, stateBody, prove, built, slots);
     log('PASS', output);
   } finally {
     try {
@@ -302,7 +302,7 @@ async function serveUi(built) {
   return server.listen();
 }
 
-async function withStack(seedScript, stateBody, prove, built) {
+async function withStack(seedScript, stateBody, prove, built, slots) {
   sandboxGatewayIdentity(home, url, machine);
   const seeded = path.join(temporary, 'seed.json');
   execFileSync(process.execPath, ['--import', 'tsx', seedScript, seeded], {
@@ -318,7 +318,7 @@ async function withStack(seedScript, stateBody, prove, built) {
   mkdirSync(repo);
   writeFileSync(
     path.join(temporary, 'pool', 'proof.json'),
-    JSON.stringify({ machine, host: 'localhost', slots: [{ ...slot, repo }] }),
+    JSON.stringify({ machine, host: 'localhost', slots: [{ ...slot, repo }, ...slots] }),
   );
   tmux('new-session', '-d', '-s', 'wb-metro', 'sleep 600');
   tmux('set-option', '-t', 'wb-metro', 'remain-on-exit', 'on');

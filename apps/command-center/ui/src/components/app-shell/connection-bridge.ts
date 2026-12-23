@@ -137,7 +137,7 @@ export function syncShellState(host: AppShellHost, s: AppState): void {
   if (s.connection === 'connected' && host.connection !== 'connected') {
     host.authSaveError = '';
     host.authAttempted = false;
-    if (host.route === 'onboarding') navigateShellRoute('fleet');
+    if (host.route === 'onboarding') navigateShellRoute('home');
   }
   host.connection = s.connection;
   host.hydrated = isFullyHydrated(s.hydrated);

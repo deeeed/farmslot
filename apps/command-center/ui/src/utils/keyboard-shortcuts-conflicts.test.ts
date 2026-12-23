@@ -15,7 +15,7 @@ test('an override that takes another action’s chord is refused, naming the hol
   );
   assert.equal(
     overrideConflict('global.toggleSidebar', { 'global.toggleSidebar': 'Mod+K' }, true),
-    'Cmd+K is already Command Palette. Rebind that one first.',
+    'Cmd+K is already Command Bar. Rebind that one first.',
   );
   // Fixed keys count too: Alt+Shift+W closes every pane of the Sessions grid.
   assert.match(
@@ -27,7 +27,7 @@ test('an override that takes another action’s chord is refused, naming the hol
   assert.match(overrideConflict('nav.back', { 'nav.back': 'Alt+W' }, true) ?? '', /Close the top/);
   // Resetting a default another action took meanwhile is refused as well.
   assert.match(
-    overrideConflict('global.commandPalette', { 'global.toggleSidebar': 'Mod+K' }, true) ?? '',
+    overrideConflict('global.commandBar', { 'global.toggleSidebar': 'Mod+K' }, true) ?? '',
     /Toggle App Sidebar/,
   );
 });
@@ -35,7 +35,7 @@ test('an override that takes another action’s chord is refused, naming the hol
 test('a Mac Control chord that becomes another action’s chord off a Mac is refused', () => {
   assert.equal(
     overrideConflict('global.commandPalette', { 'global.commandPalette': 'Ctrl+J' }, true),
-    'Ctrl+J is already Co-Pilot drawer off a Mac. Rebind that one first.',
+    'Ctrl+J is already Command Bar off a Mac. Rebind that one first.',
   );
   // The Mac-only Cmd+D alias exists only on a Mac.
   assert.match(

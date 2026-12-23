@@ -36,9 +36,11 @@ test('only personal preferences validate', () => {
     'chat.chapters.model',
     'ui.keyboardShortcuts',
     'launch.memory',
+    'lead.mode',
   ]);
-  // Shortcuts have their own Settings tab and launching updates the launch memory: no row to link.
-  const rowless: string[] = ['ui.keyboardShortcuts', 'launch.memory'];
+  // Shortcuts have their own Settings tab, launching updates the launch memory, and the top bar
+  // sets the Lead Mode: no row to link.
+  const rowless: string[] = ['ui.keyboardShortcuts', 'launch.memory', 'lead.mode'];
   assert.ok(OPERATOR_PREF_KEYS.every((key) => rowless.includes(key) || SETTING_KEYS.includes(key)));
   assert.ok(isOperatorPrefs({ 'chat.composer.delivery': 'steer', 'ui.showAccountProfiles': true }));
   for (const key of PRIVILEGED) {
@@ -58,6 +60,25 @@ test('chapter titles are off by default, name a provider and model, and stay out
   for (const model of ['small', '/small', 'local/', 'local/a b', 7])
     assert.equal(isOperatorPrefs({ 'chat.chapters.model': model }), false, String(model));
   assert.equal(isOperatorPrefs({ 'chat.chapters.enabled': 'true' }), false);
+});
+
+test('Lead Mode is the lazy Co-Pilot by default and names an exact session when pinned', () => {
+  assert.deepEqual(DEFAULT_OPERATOR_UI_PREFERENCES['lead.mode'], { mode: 'copilot' });
+  const pinned = { mode: 'pinned', executionNodeId: 'node-a', sessionId: 'chat-1' };
+  for (const mode of [{ mode: 'copilot' }, { mode: 'off' }, pinned, { ...pinned, label: 'lead' }])
+    assert.ok(isOperatorPrefs({ 'lead.mode': mode }), JSON.stringify(mode));
+  for (const mode of [
+    'off',
+    { mode: 'auto' },
+    { mode: 'off', sessionId: 'chat-1' },
+    { mode: 'pinned', sessionId: 'chat-1' },
+    { ...pinned, sessionId: '../chat' },
+    { ...pinned, label: 'x'.repeat(121) },
+    { ...pinned, token: 'x' },
+  ]) {
+    assert.equal(isOperatorPrefs({ 'lead.mode': mode }), false, JSON.stringify(mode));
+    assert.deepEqual(resolveOperatorPrefs({ 'lead.mode': mode })['lead.mode'], { mode: 'copilot' });
+  }
 });
 
 test('keyboard shortcut overrides name actions and modifier chords, within a bound', () => {

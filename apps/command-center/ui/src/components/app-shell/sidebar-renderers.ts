@@ -5,7 +5,7 @@ import { copilotDisplayName } from '@farmslot/protocol';
 import { COMMAND_CENTER_APP_VERSION } from '../../build-info.js';
 import { colors, layout } from '../../styles/theme-tokens.js';
 import { isLocalhostOrigin } from '../../utils/app-shell-routing.js';
-import { shortcutHint, shortcutKeyName } from '../../utils/keyboard-shortcuts-live.js';
+import { shortcutHint } from '../../utils/keyboard-shortcuts-live.js';
 import { NUMBERED_ROUTES, numberedRouteActionId } from '../../utils/keyboard-shortcuts-registry.js';
 import { readCurrentUiDensity } from '../../utils/ui-density.js';
 import {
@@ -298,7 +298,7 @@ export function renderShellSidebar(host: AppShellHost, activeRuns: number) {
           ? '2px 8px 6px'
           : '2px 0 4px'};width:100%;"
       >
-        <a href="#fleet" title="Farmslot Command Center" class="fa-brand-link">
+        <a href="#home" title="Farmslot Command Center" class="fa-brand-link">
           ${host._sidebarExpanded
             ? renderFarmslotBrandLockup(22, 'fs-sidebar')
             : renderFarmslotMarkSvg(26, 'fs-sidebar')}
@@ -323,13 +323,11 @@ export function renderShellSidebar(host: AppShellHost, activeRuns: number) {
           host.commandPaletteOpen = !host.commandPaletteOpen;
         }}
       >
-        <span class="fa-palette-trigger-icon" aria-hidden="true">⌘</span>
+        <span class="fa-palette-trigger-icon" aria-hidden="true">⌕</span>
         ${host._sidebarExpanded
           ? html`<span class="fa-palette-trigger-label">Quick jump…</span>
               <kbd class="fa-palette-trigger-kbd">${shortcutHint('global.commandPalette')}</kbd>`
-          : html`<span class="fa-palette-trigger-compact-kbd"
-              >${shortcutKeyName('global.commandPalette')}</span
-            >`}
+          : nothing}
       </button>
       ${primary.map((item) => renderSidebarNavItem(host, item, counts))}
       <div class="fa-sidebar-scroll" data-testid="sidebar-pinned-region">

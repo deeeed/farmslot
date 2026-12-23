@@ -330,6 +330,7 @@ export class FarmApp extends LitElement implements AppShellHost {
     this.disconnectShell = connectShellSubscriptions(this);
     this.stopDesktopMenu = connectDesktopMenu(this);
     this.jumpHold = import('./app-shell/jump-hold.js').then((mod) => mod.connectJumpHold(this));
+    void import('./front-door/front-door-controls.js');
     this.stopShortcutPreferences = connectShortcutPreferences();
     // Tooltips and the palette trigger show the keys in force.
     this.stopShortcutHints = subscribeShortcutBindings(() => this.requestUpdate());
@@ -450,6 +451,11 @@ export class FarmApp extends LitElement implements AppShellHost {
           .authMode=${gateway.authCredentialKind}
           @connection-details=${() => openLazyPairingPanel(this)}
         >
+          <front-door-controls
+            slot="controls"
+            .slots=${this.fleetSlots}
+            .sessions=${this.pinnedNativeSessionsByKey}
+          ></front-door-controls>
           <ui-update-pill
             slot="ui-update"
             .nextAsset=${this.uiUpdateNextAsset}
@@ -473,6 +479,10 @@ export class FarmApp extends LitElement implements AppShellHost {
       ${renderLazyPairingPanel(this)} ${renderVersionDetailsModal(this)}
       ${renderWhatsNewModal(this)} ${renderCommandPalette(this)} ${renderShortcutsModal(this)}
       ${renderCopilotOverlay(this)}
+      <front-door-layer
+        .shell=${this}
+        .sessions=${this.pinnedNativeSessionsByKey}
+      ></front-door-layer>
     `;
   }
 }
