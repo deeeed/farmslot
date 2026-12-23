@@ -75,7 +75,13 @@ mock.module('monaco-editor', {
     Range,
     Uri: { parse: (value: string) => value },
     languages: { registerLinkProvider() {} },
-    editor: { createModel() {}, create: () => editor, defineTheme() {}, registerEditorOpener() {} },
+    editor: {
+      getModel: () => null,
+      createModel() {},
+      create: () => editor,
+      defineTheme() {},
+      registerEditorOpener() {},
+    },
   },
 });
 mock.module('../../utils/shadow-css.js', { namedExports: { adoptDocumentCss() {} } });
