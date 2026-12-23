@@ -24,7 +24,12 @@ import type {
 } from '@farmslot/protocol';
 
 import { NodeLinkExecutor } from './executor.js';
-import { commitTransfer } from './file-transfer.js';
+import {
+  beginTransfer,
+  commitTransfer,
+  writeTransferFiles,
+  writeTransferRange,
+} from './file-transfer.js';
 
 const PAYLOAD = '.node-link-staging/transfer/payload';
 const DESTINATION = 'tasks/task/report.md';
@@ -271,6 +276,32 @@ test('a grant lost while the staged file is synced publishes nothing', async (t)
     /grant replaced/,
   );
   await assert.rejects(readFile(path.join(root, DESTINATION)), { code: 'ENOENT' });
+});
+
+test('a grant lost at any point of staging stops the next effect', async (t) => {
+  const root = await directory(t);
+  const place = { root, relPath: PAYLOAD };
+  const destination = path.join(root, path.dirname(DESTINATION));
+  const expired = path.join(root, '.node-link-staging/expired');
+  const loseAt = (check: number) => () => {
+    if (--check === 0) throw new Error('grant replaced');
+  };
+  await mkdir(expired, { recursive: true });
+  const old = new Date(Date.now() - 25 * 60 * 60_000);
+  await utimes(expired, old, old);
+  const transfer = { root, relPath: path.dirname(PAYLOAD) };
+  await assert.rejects(beginTransfer(transfer, loseAt(1)), /grant replaced/);
+  assert.deepEqual(await readdir(path.dirname(expired)), ['expired']);
+  // Directory, activity mark, ignore file, then the bytes.
+  for (const check of [1, 2, 3, 4]) {
+    const range = requests(root).range(0, content).input;
+    await assert.rejects(writeTransferRange(range, place, loseAt(check)), /grant replaced/);
+    await assert.rejects(readFile(path.join(root, PAYLOAD)), { code: 'ENOENT' });
+  }
+  // The batch's fifth check follows the staged bytes.
+  const batch = { root, relPath: '.', files: [{ path: DESTINATION, content: encoded }] };
+  await assert.rejects(writeTransferFiles(batch, 'command', loseAt(5)), /grant replaced/);
+  await assert.rejects(readdir(destination), { code: 'ENOENT' });
 });
 
 test('a resumed range keeps an aged transfer from expiring', async (t) => {

@@ -6,6 +6,7 @@ import type { AgentContext, Run } from '@farmslot/protocol';
 import type { MonitorProgressKind } from '../runners/observability-progress.js';
 import { createRun, deleteRun, getRun, updateRun } from '../runs/store.js';
 
+import { isRecoverableReviewStartupError } from './terminal-result.js';
 import { settleWorkerBeforeReview } from './worker-settle.js';
 
 const bounds = { pollMs: 2, maxPollMs: 2, timeoutMs: 1_000 };
@@ -84,11 +85,13 @@ test('an idle or unproven worker starts the review at once', async (t) => {
   }
 });
 
-test('a worker busy past the bound is reported and leaves its session alone', async (t) => {
+test('a worker busy past the bound holds the review for a replay and keeps its session', async (t) => {
   const run = reviewingRun(t);
-  const warn = t.mock.method(console, 'warn', () => {});
   const { read } = reader({ worker: ['making-progress'] });
-  await settleWorkerBeforeReview(run.id, { read, bounds: { ...bounds, timeoutMs: 20 } });
-  assert.match(String(warn.mock.calls[0]?.arguments[0]), /still active after the settle wait/);
+  await assert.rejects(
+    settleWorkerBeforeReview(run.id, { read, bounds: { ...bounds, timeoutMs: 20 } }),
+    // The engine keeps the slot, worker and warm reviewer for this class of failure.
+    (error) => isRecoverableReviewStartupError(error) && /still busy/.test(String(error)),
+  );
   assert.deepEqual(getRun(run.id)!.agentContexts, run.agentContexts);
 });

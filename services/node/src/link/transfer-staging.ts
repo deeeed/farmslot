@@ -20,6 +20,9 @@ const STAGING_NAMESPACE = '.node-link-staging';
 const GIT_DIR_STAGING = 'node-link-staging';
 const ABANDONED_TRANSFER_MS = 24 * 60 * 60_000;
 
+/** Throws once the command lost its grant or was cancelled; runs right before every effect. */
+export type AssertAdmitted = () => void;
+
 export interface TransferPlace {
   root: string;
   relPath: string;
@@ -92,14 +95,20 @@ export async function placeTransferPath(
  * Creates one transfer's directory, or marks an existing one active so it does not expire. Its
  * path was checked for symlinks.
  */
-export async function openTransferDirectory(place: TransferPlace): Promise<void> {
+export async function openTransferDirectory(
+  place: TransferPlace,
+  assertAdmitted: AssertAdmitted,
+): Promise<void> {
   const directory = path.join(place.root, place.relPath);
+  assertAdmitted();
   await mkdir(directory, { recursive: true });
   const now = new Date();
+  assertAdmitted();
   await utimes(directory, now, now);
   const [namespace] = place.relPath.split('/');
   const base = path.join(place.root, namespace);
   if (namespace === STAGING_NAMESPACE) {
+    assertAdmitted();
     try {
       await writeFile(path.join(base, '.gitignore'), '*\n', { flag: 'wx' });
     } catch (error) {
@@ -110,15 +119,19 @@ export async function openTransferDirectory(place: TransferPlace): Promise<void>
 }
 
 /** Slot cleanup cannot see the git directory, so transfers that never finished expire here. */
-export async function removeAbandonedTransfers(place: TransferPlace): Promise<void> {
+export async function removeAbandonedTransfers(
+  place: TransferPlace,
+  assertAdmitted: AssertAdmitted,
+): Promise<void> {
   const [namespace] = place.relPath.split('/');
   const base = path.join(place.root, namespace);
   for (const entry of (await orMissing(readdir(base, { withFileTypes: true }))) ?? []) {
     if (!entry.isDirectory()) continue;
     const directory = path.join(base, entry.name);
     const info = await orMissing(stat(directory));
-    if (info && Date.now() - info.mtimeMs > ABANDONED_TRANSFER_MS)
-      await rm(directory, { recursive: true, force: true });
+    if (!info || Date.now() - info.mtimeMs <= ABANDONED_TRANSFER_MS) continue;
+    assertAdmitted();
+    await rm(directory, { recursive: true, force: true });
   }
 }
 

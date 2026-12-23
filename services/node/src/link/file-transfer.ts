@@ -14,6 +14,7 @@ import {
 import { fsHash, fsWriteChunk } from '../commands/fs.js';
 
 import {
+  type AssertAdmitted,
   closeTransferDirectory,
   isStagedPlace,
   openTransferDirectory,
@@ -22,9 +23,6 @@ import {
   stagedFile,
   type TransferPlace,
 } from './transfer-staging.js';
-
-/** Throws once the command lost its grant or was cancelled; runs before every effect. */
-type AssertAdmitted = () => void;
 
 const alreadyExists = (error: unknown): boolean =>
   error instanceof Error && 'code' in error && error.code === 'EEXIST';
@@ -78,9 +76,12 @@ async function publish(
   return true;
 }
 
-export async function beginTransfer(place: TransferPlace): Promise<{ ok: true }> {
-  await removeAbandonedTransfers(place);
-  await openTransferDirectory(place);
+export async function beginTransfer(
+  place: TransferPlace,
+  assertAdmitted: AssertAdmitted,
+): Promise<{ ok: true }> {
+  await removeAbandonedTransfers(place, assertAdmitted);
+  await openTransferDirectory(place, assertAdmitted);
   return { ok: true };
 }
 
@@ -88,9 +89,14 @@ export async function beginTransfer(place: TransferPlace): Promise<{ ok: true }>
 export async function writeTransferRange(
   input: NodeFsWriteChunkParams,
   place: TransferPlace,
+  assertAdmitted: AssertAdmitted,
 ): Promise<NodeFsWriteChunkResult> {
   if (isStagedPlace(input.root, place))
-    await openTransferDirectory({ root: place.root, relPath: path.dirname(place.relPath) });
+    await openTransferDirectory(
+      { root: place.root, relPath: path.dirname(place.relPath) },
+      assertAdmitted,
+    );
+  assertAdmitted();
   return fsWriteChunk({ ...input, ...place });
 }
 
@@ -104,8 +110,7 @@ export async function writeTransferFiles(
   const place = await placeTransferPath(root, stagedFile(transfer, 'files'));
   const directory = { root: place.root, relPath: path.dirname(place.relPath) };
   await checkPath(directory.root, directory.relPath);
-  assertAdmitted();
-  await openTransferDirectory(directory);
+  await openTransferDirectory(directory, assertAdmitted);
   let count = 0;
   try {
     for (const [index, file] of input.files.entries()) {
@@ -123,9 +128,9 @@ export async function writeTransferFiles(
         truncate: true,
         ...(file.mode !== undefined ? { mode: file.mode } : {}),
       });
+      assertAdmitted();
       await mkdir(path.dirname(destination), { recursive: true });
       await checkPath(root, relative);
-      assertAdmitted();
       const staged = path.join(directory.root, relPath);
       if (await publish(staged, destination, assertAdmitted, input.createOnly)) count++;
     }

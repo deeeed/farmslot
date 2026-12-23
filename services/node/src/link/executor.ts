@@ -391,13 +391,13 @@ export class NodeLinkExecutor {
       case 'file.write':
         return fsWrite(typed.input);
       case 'file.write-range':
-        return writeTransferRange(typed.input, places[0]);
+        return writeTransferRange(typed.input, places[0], assertAdmitted);
       case 'file.write-files':
         return writeTransferFiles(typed.input, command.commandId, assertAdmitted);
       case 'file.commit':
         return commitTransfer(typed.input, places[0], assertAdmitted);
       case 'file.mkdir':
-        if (isStagedPlace(root, places[0])) return beginTransfer(places[0]);
+        if (isStagedPlace(root, places[0])) return beginTransfer(places[0], assertAdmitted);
         return fsMkdir(typed.input);
       case 'file.delete': {
         try {
