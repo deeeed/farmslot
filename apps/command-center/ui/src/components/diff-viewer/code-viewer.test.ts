@@ -7,6 +7,7 @@ import type { PRReviewThread } from '@farmslot/protocol';
 const frames: FrameRequestCallback[] = [];
 for (const [name, value] of Object.entries({
   self: globalThis,
+  window: new EventTarget(),
   requestAnimationFrame: (callback: FrameRequestCallback) => frames.push(callback),
   ResizeObserver: class {
     observe() {}
