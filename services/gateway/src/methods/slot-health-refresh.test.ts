@@ -161,11 +161,14 @@ test('a slot with no saved row gets one from a whole refresh, never a one-row fi
 });
 
 test('a project environment that cannot be built marks its slot, and the refresh goes on', async (t) => {
-  t.mock.method(console, 'error', () => {});
-  await writeProject({ command_env: { set: { 'BAD-NAME': 'x' } } });
+  const logged = t.mock.method(console, 'error', () => {});
+  await writePool({ PROOF_TOOL_ROOT: '/opt/tool' });
+  await writeFile(path.join(repo, 'runtime-up'), '');
+  await writeProject({ command_env: { unset: ['PROOF_API_KEY=Abc123Def456Ghi789'] } });
   await refresh('proof-1');
   const [broken] = (await savedStatus()).slots;
-  assert.match(broken.config_error ?? '', /invalid variable name\(s\): BAD-NAME/);
+  for (const message of [broken.config_error, logged.mock.calls[0]?.arguments[0]])
+    assert.match(String(message), /invalid variable name\(s\): PROOF_API_KEY=\[REDACTED\]/);
   assert.equal(broken.dispatchable, false);
 
   await writeProject({});

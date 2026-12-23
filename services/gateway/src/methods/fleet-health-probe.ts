@@ -9,7 +9,7 @@ import {
 } from '../core/index.js';
 import { lazyImport } from '../core/lazy-import.js';
 import { shellQuote } from '../core/tmux.js';
-import { logHealthProbe } from '../fleet/probe-failure-log.js';
+import { loggableText, logHealthProbe } from '../fleet/probe-failure-log.js';
 
 import type { SlotProbeOutcome } from './slot-probe-batch.js';
 
@@ -39,7 +39,8 @@ export function healthProbe(
     return { command: withProjectMachineEnv(command, vars, projectJson, projectVars) };
   } catch (error) {
     // Thrown here, one project's bad environment would end the refresh of every machine.
-    const configError = error instanceof Error ? error.message : String(error);
+    // Its message quotes the bad entry, which may hold a pasted credential.
+    const configError = loggableText(error instanceof Error ? error.message : String(error));
     console.error(`[fleet.refresh] ${vars.slotId}: health check not run: ${configError}`);
     return { refusal: { configError, dispatchable: false } };
   }

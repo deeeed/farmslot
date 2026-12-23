@@ -43,8 +43,8 @@ export async function runLoggedProbeBatch(
 const HEALTH_REASON_MAX_CHARS = 400;
 const lastHealthReasons = new Map<string, string>();
 
-/** A hook's own output on one line, with credentials replaced, or left out when one remains. */
-function loggableText(output: string): string {
+/** A hook's or its setup's message on one line, with credentials replaced, or left out when one remains. */
+export function loggableText(output: string): string {
   const plain = stripVTControlCharacters(output);
   const redacted = redactLogContent(redactCommandCredentials(plain).text);
   if (containsCredentialLiteral(redacted)) return 'output withheld: it holds a credential';
