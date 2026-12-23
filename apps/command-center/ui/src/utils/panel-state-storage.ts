@@ -97,7 +97,8 @@ function writeEntry(owner: PanelOwner, changes: Record<string, boolean>, scope: 
   const isNew = !readEntry(key);
   const entry: SavedPanels = { savedAt: Date.now(), open: { ...savedPanels(key), ...changes } };
   if (!safeLsSet(key, JSON.stringify(entry))) {
-    unstored.set(key, entry.open);
+    // Only the refused changes: another tab may still save the other panels.
+    unstored.set(key, { ...unstored.get(key), ...changes });
     return;
   }
   unstored.delete(key);

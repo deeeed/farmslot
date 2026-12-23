@@ -76,17 +76,26 @@ test('the oldest entries go first, and sessions never push out slots', (t) => {
 
 test('a choice the browser refuses to store lasts until the page reloads', (t) => {
   savePanelState(slot('full'), 'run', true, ME);
+  savePanelState(slot('full'), 'history', true, ME);
   const blocked = t.mock.method(localStorage, 'setItem', () => {
     throw new Error('blocked');
   });
   savePanelState(slot('full'), 'task', true, undefined);
-  assert.deepEqual(readPanelState(slot('full'), ME), { run: true, task: true });
+  assert.deepEqual(readPanelState(slot('full'), ME), { run: true, history: true, task: true });
   savePanelState(slot('full'), 'run', false, ME);
-  assert.deepEqual(readPanelState(slot('full'), ME), { run: false, task: true });
+  assert.deepEqual(readPanelState(slot('full'), ME), { run: false, history: true, task: true });
   blocked.mock.restore();
+  // Another tab saves a panel this one was not refused.
+  const other = { savedAt: 1, open: { run: true, history: false } };
+  stored.set(panelStateKey(slot('full'), ME), JSON.stringify(other));
   savePanelState(slot('full'), 'review', true, ME);
   const entry: unknown = JSON.parse(stored.get(panelStateKey(slot('full'), ME)) ?? '');
-  assert.deepEqual(Object(entry).open, { run: false, task: true, review: true });
+  assert.deepEqual(Object(entry).open, {
+    run: false,
+    history: false,
+    task: true,
+    review: true,
+  });
 });
 
 test('a choice made before the owner is known goes to that owner, beside what they saved', () => {

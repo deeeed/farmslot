@@ -73,7 +73,8 @@ test('slot observations preserve exact native pins and reject stale, previous-vi
   const { gateway } = await import('../../gateway-client.js');
   const { initializeResourceCache, disposeResourceCache } = await import('../../resource-cache.js');
   const { SlotViewRunQueries } = await import('./slot-view-run-queries.js');
-  const { resetSlotViewRecipePanelState } = await import('./slot-view-recipe-run-effects.js');
+  const { applySlotViewRecipeRunsResult, resetSlotViewRecipePanelState } =
+    await import('./slot-view-recipe-run-effects.js');
   const controllers: ReactiveController[] = [];
   const view = {
     slotId: 'slot',
@@ -127,6 +128,9 @@ test('slot observations preserve exact native pins and reject stale, previous-vi
   assert.equal((view as SlotView)._linkedRun?.id, 'native');
   assert.equal(queries.requireRecipes().id, 'native');
   assert.deepEqual([view._selectedRecipeNodeId, view._recipeEvidenceMode], ['n7', 'node']);
+  view._selectedRecipeNodeId = '';
+  applySlotViewRecipeRunsResult(view, native, { recipeRuns: [], selectedRecipeRunId: null });
+  assert.equal(view._selectedRecipeNodeId, '', 'A deselected node stays deselected on refresh');
   const canonical = queries.slot.state.data!.run;
   assert.equal(
     view._linkedRun,

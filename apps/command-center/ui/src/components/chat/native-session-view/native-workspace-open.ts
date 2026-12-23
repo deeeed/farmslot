@@ -85,8 +85,9 @@ export function setWorkspaceOpen(
   }
   const closed = closedItems.get(host);
   if (reopening && closed?.session === session && !urlNamesWorkspaceItem()) {
-    // Another owner of the same session must not be shown it.
-    if (!scope || !closed.scope || closed.scope === scope) writeUrlItem(closed);
+    // Another owner of the same session must not be shown it, also while reconnecting.
+    const reopenedBy = scope ?? shownFor.get(host)?.scope;
+    if (!closed.scope || closed.scope === reopenedBy) writeUrlItem(closed);
   }
 }
 

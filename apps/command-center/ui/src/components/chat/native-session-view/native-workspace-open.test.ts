@@ -102,6 +102,12 @@ test('a closed file is offered again to its owner only', () => {
     setWorkspaceOpen(host, true, reopenedBy);
     const params = new URLSearchParams(location.hash.split('?')[1]);
     assert.equal(params.get('nativeFile'), file, `${closedBy} then ${reopenedBy}`);
+
+    // The same while a reconnect leaves the owner unknown for a moment.
+    location.hash = '#native?sessionId=s1&nativeFile=b.ts';
+    setWorkspaceOpen(host, false, ME);
+    setWorkspaceOpen(host, true, undefined);
+    assert.equal(location.hash.includes('b.ts'), reopenedBy === ME, `then ${reopenedBy} offline`);
   }
 });
 

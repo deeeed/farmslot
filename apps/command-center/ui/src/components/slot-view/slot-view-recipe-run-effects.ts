@@ -22,6 +22,7 @@ export function resetSlotViewRecipePanelState(view: SlotViewRecipePresenter): vo
   view._lastLinkedRunReviewProgress = null;
   resetSlotViewRecipeLoadTokens(view);
   view._recipeRuns = [];
+  view._recipeRunsHydrated = false;
   view._selectedRecipeRunId = '';
   view._selectedRecipeDependencyPath = '';
   view._selectedRecipeDependencyJson = '';
@@ -94,6 +95,7 @@ export async function refreshSlotViewArtifactMirror(view: SlotViewRecipePresente
 
 export function clearSlotViewRecipeRuns(view: SlotViewRecipePresenter): void {
   view._recipeRuns = [];
+  view._recipeRunsHydrated = false;
   view._selectedRecipeRunId = '';
   view._selectedRecipeArtifactPath = null;
   resetSlotViewRecipeLoadTokens(view);
@@ -111,13 +113,14 @@ export function applySlotViewRecipeRunsResult(
   run: Run,
   result: { recipeRuns: RecipeRunArtifactGroup[]; selectedRecipeRunId: string | null },
 ): void {
-  if (!view._recipeRuns.length && !view._selectedRecipeNodeId) {
+  if (!view._recipeRunsHydrated && !view._selectedRecipeNodeId) {
     // Loading the run cleared the node a link named.
     view._selectedRecipeNodeId = view._requestedRecipeNodeFromUrl() ?? '';
     view._recipeEvidenceMode = view._selectedRecipeNodeId
       ? (view._requestedRecipeEvidenceModeFromUrl() ?? 'node')
       : 'all';
   }
+  view._recipeRunsHydrated = true;
   view._recipeRuns = result.recipeRuns;
   const pendingRecipeRunId = view._pendingRecipeRunSelectionId;
   const desiredId = slotViewDesiredRecipeRunId({

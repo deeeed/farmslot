@@ -167,7 +167,7 @@ export type SlotViewUrlSyncTarget = Pick<SlotView, 'slotId' | 'isConnected'> &
       | '_resourcePanelOpen'
       | '_reviewPanelOpen'
       | '_urlOpenedPanels'
-      | '_recipeRuns'
+      | '_recipeRunsHydrated'
       | '_selectedRecipeRunId'
       | '_selectedRecipeDependencyPath'
       | '_selectedRecipeNodeId'
@@ -185,7 +185,7 @@ export type SlotViewUrlSyncTarget = Pick<SlotView, 'slotId' | 'isConnected'> &
 function recipeDrawerUrlState(view: SlotViewUrlSyncTarget): Partial<SlotViewUrlState> {
   // A link's recipe is selected once that run's recipes load; until then the address holds it.
   const linked = <T>(read: () => T | null): T | undefined =>
-    view._recipeRuns?.length ? undefined : (read() ?? undefined);
+    view._recipeRunsHydrated ? undefined : (read() ?? undefined);
   return {
     recipeRun: view._selectedRecipeRunId || linked(requestedRecipeRunFromHash),
     recipeDependency:
