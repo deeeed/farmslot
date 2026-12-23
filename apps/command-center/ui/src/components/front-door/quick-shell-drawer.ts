@@ -21,15 +21,14 @@ import { deepActiveElement, isTyping } from '../../utils/keyboard-focus.js';
 import { readLaunchMemory, rememberLaunch } from '../../utils/launch-memory.js';
 import { resolveLocalGatewayMachine } from '../../utils/local-gateway-machine.js';
 import { subscribeOperatorPrefs } from '../../utils/operator-prefs.js';
-import { renderChoiceButtons } from '../shared/planning-choice-buttons.js';
 import { planningChoiceStyles } from '../shared/planning-controls.js';
-import { folderName } from '../shared/recent-folders.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 import { encodeWorkerTerminalRef } from '../terminal/split-view-model.js';
 
 import { frontDoorStyles } from './front-door-styles.js';
 import { HOME, pickShellNode, shellFolders, shellKeyChoice } from './quick-shell-model.js';
 import { quickShellStyles } from './quick-shell-styles.js';
+import { renderLauncher, renderShellFolders, renderShellNodes } from './quick-shell-view.js';
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -82,6 +81,7 @@ export class QuickShellDrawer extends LitElement {
 
   override connectedCallback(): void {
     super.connectedCallback();
+    this.addEventListener('keydown', this.onTerminalKey, true);
     this.stopPrefs = subscribeOperatorPrefs(() => {
       this.sync();
       this.requestUpdate();
@@ -90,6 +90,7 @@ export class QuickShellDrawer extends LitElement {
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
+    this.removeEventListener('keydown', this.onTerminalKey, true);
     this.stopPrefs?.();
     cancelAnimationFrame(this.focusFrame);
   }
@@ -145,10 +146,14 @@ export class QuickShellDrawer extends LitElement {
     this.returnFocus?.focus();
   }
 
+  /** Connected nodes only, this gateway's own machine first. */
   private get machines(): string[] {
     const local = resolveLocalGatewayMachine(getState().fleet?.slots);
     const connected = this.nodes.state.data?.nodes.map(({ machine }) => machine) ?? [];
-    return [...new Set([...(local ? [local] : []), ...connected])];
+    return [
+      ...connected.filter((machine) => machine === local),
+      ...connected.filter((machine) => machine !== local),
+    ];
   }
 
   private get folders(): string[] {
@@ -177,6 +182,8 @@ export class QuickShellDrawer extends LitElement {
   private preselect(): void {
     if (this.chosen && this.nodeId) return;
     if (!this.nodes.state.data || !this.nodes.belongsToWorkspace) return;
+    // Part of a name can mean another node once the list is current.
+    if (this.wanted && !this.nodes.ready) return;
     const { nodeId, problem } = pickShellNode(
       this.wanted,
       this.machines,
@@ -184,6 +191,7 @@ export class QuickShellDrawer extends LitElement {
     );
     if (problem !== undefined) {
       this.error = problem;
+      this.eager = false;
       return;
     }
     const before = this.target;
@@ -355,6 +363,11 @@ export class QuickShellDrawer extends LitElement {
     attempt();
   }
 
+  /** Heard on the way in: a terminal keeps the keys it handles from coming back out. */
+  private readonly onTerminalKey = (event: KeyboardEvent): void => {
+    if (event.composedPath().some(isXtermNode)) this.chosen = true;
+  };
+
   private readonly onKeyDown = (event: KeyboardEvent): void => {
     if (event.isComposing || !this.handleKey(event)) return;
     event.preventDefault();
@@ -364,7 +377,6 @@ export class QuickShellDrawer extends LitElement {
   private handleKey(event: KeyboardEvent): boolean {
     const { key } = event;
     if (event.composedPath().some(isXtermNode)) {
-      this.chosen = true;
       // Every other key is the shell's.
       if (key !== 'Escape' || !event.shiftKey) return false;
       this.renderRoot
@@ -398,49 +410,6 @@ export class QuickShellDrawer extends LitElement {
     return LAUNCHER_KEY.test(key);
   }
 
-  private renderNodes() {
-    return html`<div role="group" aria-label="Node">
-      ${renderChoiceButtons({
-        options: this.machines,
-        value: this.nodeId,
-        testId: 'quick-shell-node',
-        onSelect: (nodeId) => this.pickNode(nodeId),
-      })}
-    </div>`;
-  }
-
-  private renderFolders() {
-    const { folders } = this;
-    return html`<div class="folders" role="group" aria-label="Folder">
-      ${renderChoiceButtons({
-        options: folders,
-        value: this.cwd,
-        labels: Object.fromEntries(
-          folders.map((path, index) => [path, html`<kbd>${index + 1}</kbd> ${folderName(path)}`]),
-        ),
-        hints: Object.fromEntries(
-          folders.filter((path) => folderName(path) !== path).map((path) => [path, path]),
-        ),
-        testId: 'quick-shell-folder',
-        onSelect: (path) => this.pickFolder(path),
-      })}
-      <input
-        data-testid="quick-shell-cwd"
-        aria-label="Another folder"
-        placeholder="Another folder"
-        spellcheck="false"
-        autocapitalize="off"
-        .value=${this.draft ?? (folders.includes(this.cwd) ? '' : this.cwd)}
-        @input=${(event: InputEvent) => {
-          if (!(event.target instanceof HTMLInputElement)) return;
-          this.chosen = true;
-          this.draft = event.target.value;
-        }}
-        @change=${() => this.useDraft()}
-      />
-    </div>`;
-  }
-
   private renderBody() {
     const { shown } = this;
     if (shown && this.listed(shown))
@@ -453,27 +422,14 @@ export class QuickShellDrawer extends LitElement {
         }}
       ></terminal-view>`;
     if (this.nodeId) {
-      const opening = shown !== undefined || this.eager || this.starting.has(this.target);
-      // Never disabled while it opens: that would drop the keyboard, and Escape with it.
-      return html`<div class="start">
-        <button
-          type="button"
-          class="btn primary"
-          data-testid="quick-shell-start"
-          aria-disabled=${String(opening)}
-          @click=${() => this.launch()}
-        >
-          ${opening ? 'Opening shell…' : 'Start shell'}
-        </button>
-        <code data-testid="quick-shell-target">${this.nodeId} · ${this.cwd}</code>
-        <span class="muted">
-          <kbd>Enter</kbd> start <kbd>1</kbd>–<kbd>3</kbd> folder <kbd>←</kbd> <kbd>→</kbd> node
-          <kbd>Esc</kbd> hide
-        </span>
-      </div>`;
+      return renderLauncher({
+        target: `${this.nodeId} · ${this.cwd}`,
+        opening: shown !== undefined || this.eager || this.starting.has(this.target),
+        onStart: () => this.launch(),
+      });
     }
     const { data, error } = this.nodes.state;
-    if (data) return nothing;
+    if (data && !this.eager) return nothing;
     return html`<p class="muted">${error?.message ?? 'Reading nodes…'}</p>`;
   }
 
@@ -489,7 +445,7 @@ export class QuickShellDrawer extends LitElement {
     >
       <header>
         <strong>Quick Shell</strong>
-        ${this.renderNodes()}
+        ${renderShellNodes(this.machines, this.nodeId, (nodeId) => this.pickNode(nodeId))}
         <span class="muted grow">
           ${shown ? html`<code>${shown.worker.session}</code> keeps running when hidden` : nothing}
         </span>
@@ -512,7 +468,21 @@ export class QuickShellDrawer extends LitElement {
         >
           Hide
         </button>
-        ${this.nodeId ? this.renderFolders() : nothing}
+        ${this.nodeId
+          ? renderShellFolders({
+              folders: this.folders,
+              chosen: this.cwd,
+              draft: this.draft,
+              onPick: (path) => this.pickFolder(path),
+              onInput: (draft) => {
+                this.chosen = true;
+                // Enter was for the folder before this one.
+                this.eager = false;
+                this.draft = draft;
+              },
+              onChange: () => this.useDraft(),
+            })
+          : nothing}
       </header>
       ${this.error ? html`<p class="error" role="alert">${this.error}</p>` : nothing}
       ${this.renderBody()}

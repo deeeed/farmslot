@@ -21,6 +21,9 @@ let paneIds: string[] = [];
 
 let farm = 'farm';
 let nodesRead = true;
+let nodesSaved = false;
+let nodeNames = ['mini', 'macwork'];
+let slots: object[] = [];
 let respond: ((nodeId: string) => Promise<void>) | undefined;
 let frames: Array<() => void> = [];
 let prefsChanged = () => {};
@@ -34,12 +37,15 @@ class FixtureQuery {
   ) {
     queries.push(this);
   }
+  get ready() {
+    return nodesRead && !nodesSaved;
+  }
   get actable() {
-    return nodesRead;
+    return this.ready;
   }
   get state() {
     if (!nodesRead) return { status: 'loading' };
-    const nodes = ['mini', 'macwork'].map((machine) => ({ machine, nodeId: machine, ok: true }));
+    const nodes = nodeNames.map((machine) => ({ machine, nodeId: machine, ok: true }));
     const workers = paneIds.map((paneId) => ({ ref: ref('macwork', paneId) }));
     // As read long after any shell here started.
     return { status: 'ready', observedAt: Date.now() + 60_000, data: { nodes, workers } };
@@ -78,7 +84,7 @@ mock.module('../../utils/launch-memory.js', {
 mock.module('../../utils/keyboard-focus.js', {
   namedExports: { deepActiveElement: () => null, isTyping: () => false },
 });
-mock.module('../../state.js', { namedExports: { getState: () => ({}) } });
+mock.module('../../state.js', { namedExports: { getState: () => ({ fleet: { slots } }) } });
 mock.module('../../resource-cache.js', { namedExports: { getResourceWorkspaceKey: () => farm } });
 mock.module('../../gateway-client.js', {
   namedExports: {
@@ -98,6 +104,7 @@ const { QuickShellDrawer } = await import('./quick-shell-drawer.js');
 Object.defineProperty(globalThis, 'document', { configurable: true, value: { body: {} } });
 
 const SECTION = {};
+const TERMINAL = { classList: { contains: (name: string) => name === 'xterm' } };
 const settled = () => new Promise((resolve) => setImmediate(resolve));
 
 /** The drawer without a DOM: what it renders, and which of its elements last got the keyboard. */
@@ -129,6 +136,12 @@ function mount() {
       },
     },
   });
+  let terminalKey = (_event: object) => {};
+  Object.defineProperty(drawer, 'addEventListener', {
+    value: (_type: string, listener: typeof terminalKey, capture?: boolean) => {
+      if (capture) terminalKey = listener;
+    },
+  });
   Reflect.get(drawer, 'connectedCallback').call(drawer);
   const nextFrame = () => {
     const due = frames;
@@ -157,7 +170,7 @@ function mount() {
   /** Enter on the focused button is a click on it. */
   const enter = async () => {
     assert.match(focused, /quick-shell-start/);
-    const start = litBindings(view(), '@click=').find((run) => /launch/.test(String(run)));
+    const [start] = litBindings(view(), /quick-shell-start[^>]*@click=$|^\s*@click=$/).slice(-1);
     assert.ok(typeof start === 'function');
     start();
     await settled();
@@ -170,6 +183,8 @@ function mount() {
     ...{ view, click, key, enter, show, nextFrame },
     focused: () => focused,
     focus: (selector: string) => (focused = selector),
+    /** A key the terminal handles itself: only a listener on the way in hears it. */
+    typeInTerminal: () => terminalKey({ composedPath: () => [TERMINAL] }),
     nodesChanged: () => nodes?.changed(),
     panesChanged: () => panes?.changed(),
   };
@@ -201,6 +216,9 @@ beforeEach(() => {
   paneIds = [];
   farm = 'farm';
   nodesRead = true;
+  nodesSaved = false;
+  nodeNames = ['mini', 'macwork'];
+  slots = [];
   respond = undefined;
   frames = [];
 });
@@ -255,10 +273,9 @@ test('a running shell comes back, and another folder starts beside it', async ()
   await quick.show();
   assert.match(litText(quick.view()), /<terminal-view/);
   assert.equal(starts().length, 1);
-  const terminal = { classList: { contains: (name: string) => name === 'xterm' } };
-  assert.equal(await quick.key('2', terminal), false, 'the shell keeps its keys');
-  assert.equal(await quick.key('Escape', terminal), false);
-  assert.equal(await quick.key('Escape', terminal, true), true, 'Shift+Escape leaves it');
+  assert.equal(await quick.key('2', TERMINAL), false, 'the shell keeps its keys');
+  assert.equal(await quick.key('Escape', TERMINAL), false);
+  assert.equal(await quick.key('Escape', TERMINAL, true), true, 'Shift+Escape leaves it');
   await quick.key('2');
   await quick.enter();
   assert.deepEqual(starts().at(-1), { nodeId: 'macwork', cwd: '/repo/two' });
@@ -397,4 +414,58 @@ test('a shell that ends gives its keyboard to Start shell, and takes none from a
     assert.match(litText(quick.view()), /does not list this shell/);
     assert.match(quick.focused(), at === 'input' ? /^input$/ : /quick-shell-start/);
   }
+});
+
+test('typing in a shell that came back keeps it, whatever loads later', async () => {
+  const quick = mount();
+  await quick.show();
+  await quick.enter();
+  paneIds = ['%1'];
+  await quick.key('Escape');
+  await quick.show();
+  quick.typeInTerminal();
+  memory = { ...LAUNCHED, lastNodeId: 'mini' };
+  prefsChanged();
+  assert.match(litText(quick.view()), /<terminal-view/);
+});
+
+test('only connected nodes are offered, the gateway’s own first', async () => {
+  memory = { lastNodeId: '', recentFolders: [] };
+  slots = [{ machine: 'macwork', health: { ssh: 'LOCAL' } }];
+  const quick = mount();
+  await quick.show();
+  assert.equal(target(quick.view()), 'macwork · ~');
+  nodeNames = ['mini'];
+  quick.nodesChanged();
+  assert.equal(target(quick.view()), 'mini · ~');
+});
+
+test('part of a node name waits for the current list', async () => {
+  nodesSaved = true;
+  nodeNames = ['macwork'];
+  const quick = mount();
+  await quick.show('mac');
+  assert.match(litText(quick.view()), /Reading nodes/);
+  nodesSaved = false;
+  nodeNames = ['macwork', 'mac'];
+  quick.nodesChanged();
+  await settled();
+  assert.deepEqual(starts(), [{ nodeId: 'mac', cwd: '~' }]);
+});
+
+test('Enter that waits for the nodes never starts a folder typed after it', async () => {
+  nodesSaved = true;
+  const quick = mount();
+  await quick.show();
+  await quick.enter();
+  const [input] = litBindings(quick.view(), '@input=');
+  const [change] = litBindings(quick.view(), '@change=');
+  assert.ok(typeof input === 'function' && typeof change === 'function');
+  input({ target: Object.assign(new FakeInput(), { value: '/typed/later' }) });
+  change();
+  nodesSaved = false;
+  quick.nodesChanged();
+  await settled();
+  assert.equal(target(quick.view()), 'macwork · /typed/later');
+  assert.deepEqual(starts(), []);
 });

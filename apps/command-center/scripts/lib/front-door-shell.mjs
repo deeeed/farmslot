@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { hostname } from 'node:os';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import { BLUR, closes } from './close-key-stacks.mjs';
 import { at, visit } from './front-door-stack.mjs';
@@ -115,6 +116,20 @@ export async function proveShell(ctx) {
   await reach((s) => s.shell && s.live, 'the same shell again', 60_000);
   assert.deepEqual(started(), [session]);
   await reach((s) => s.focus === 'terminal', 'and it has the keyboard');
+  // Used, it stays, even when a launch elsewhere becomes the last one.
+  await keys.press('x');
+  await ctx.client.call('operator.prefs.set', {
+    preferences: {
+      'launch.memory': {
+        lastNodeId: OTHER,
+        recentFolders: [{ nodeId: OTHER, path: OTHER_FOLDER }],
+      },
+    },
+  });
+  await delay(500);
+  const used = await drive.state();
+  assert.deepEqual([used.live, used.focus], [true, 'terminal'], 'the shell in use stays');
+  assert.ok(used.shellNodes.includes(`${HERE}*`));
   // A second folder, beside the first and without a mouse.
   await keys.press('Shift+Escape');
   await reach((s) => s.focus.startsWith('quick-shell-folder-'), 'Shift+Escape leaves the shell');

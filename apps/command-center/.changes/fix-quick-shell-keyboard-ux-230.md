@@ -1,2 +1,1 @@
-- Open Quick Shell on the node and folder you last launched in, with the keyboard on `Start shell`: `Cmd+Shift+T`, then `Enter`. It shares that memory with CLI Terminal and New Chat.
-- Choose the Quick Shell node (`←` `→`) and one of its last three folders (`1` `2` `3`, `↑` `↓`) with buttons instead of a dropdown, or type another folder. Each node and folder keeps its own shell; `Shift+Esc` leaves the terminal to switch.
+- Extend `prove-front-door.mjs` to open Quick Shell without a mouse on two nodes, and add the UI rule behind it: direct buttons instead of dropdowns for small or recent sets.
