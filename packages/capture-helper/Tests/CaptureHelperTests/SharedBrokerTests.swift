@@ -120,12 +120,15 @@ extension CaptureHelperTests {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         addTeardownBlock { try FileManager.default.removeItem(at: dir) }
         var (environment, socketPath) = makeBrokerEnvironment(dir, idleTimeout: 0.4)
-        environment["CAPTURE_HELPER_TEST_SOCKET_PATH"] = "broker.sock"
+        environment["CAPTURE_HELPER_TEST_SOCKET_PATH"] = "../broker.sock"
+        // Joined to this directory without resolving `..`, the path is too long for a socket.
+        let cwd = dir.appendingPathComponent(String(repeating: "d", count: 90))
+        try FileManager.default.createDirectory(at: cwd, withIntermediateDirectories: true)
         let log = dir.appendingPathComponent("first.jsonl")
         let stdin = Pipe()
         let first = try startBackgroundHelper(
             arguments: ["record", "--framed", "--window-id", "1", "--output", "first.mp4"],
-            environment: simulated(environment), cwd: dir, stdin: stdin, stderrLog: log)
+            environment: simulated(environment), cwd: cwd, stdin: stdin, stderrLog: log)
         try waitUntil(timeout: 5) { try String(contentsOf: log).contains("\"record_ready\"") }
 
         environment["CAPTURE_HELPER_TEST_SOCKET_PATH"] = socketPath
@@ -137,6 +140,23 @@ extension CaptureHelperTests {
         try finish((first, stdin))
         socketPath = dir.appendingPathComponent("broker.sock").path
         try waitForBrokerIdleExit(dir: dir, socketPath: socketPath)
+    }
+
+    func testSimulatorLookupUsesTheXcodeOfEachSession() throws {
+        let dir = try makeTempDirectory()
+        // /usr/bin/xcrun runs the xcrun of the selected developer directory.
+        for name in ["one", "two"] {
+            let bin = dir.appendingPathComponent("\(name)/usr/bin")
+            try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+            let xcrun = bin.appendingPathComponent("xcrun")
+            try "#!/bin/sh\necho '{\"devices\":{\"r\":[{\"udid\":\"U\",\"name\":\"\(name)\"}]}}'\n"
+                .write(to: xcrun, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: xcrun.path)
+        }
+        for name in ["one", "two"] {
+            let environment = ["DEVELOPER_DIR": dir.appendingPathComponent(name).path]
+            XCTAssertEqual(loadSimulatorDeviceInfo(udid: "U", environment: environment)?.name, name)
+        }
     }
 
     func testAutoSpawnedBrokerKeepsNothingOfItsStarter() throws {

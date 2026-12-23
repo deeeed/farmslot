@@ -15,8 +15,13 @@ enum BrokerConfig {
     ) -> String {
         let named = [explicit, environment["CAPTURE_HELPER_TEST_SOCKET_PATH"], environment["CAPTURE_HELPER_SOCKET"]]
         if let path = named.compactMap({ $0 }).first(where: { !$0.isEmpty }) {
+            guard !path.hasPrefix("/") else { return path }
             // Absolute: the lock names this path to clients in other working directories.
-            return path.hasPrefix("/") ? path : FileManager.default.currentDirectoryPath + "/" + path
+            // The real directory, because `..` parts would count towards the socket path limit.
+            let directory = (path as NSString).deletingLastPathComponent
+            let parent = OutputRoots.resolved(directory.isEmpty ? "." : directory)
+                ?? FileManager.default.currentDirectoryPath + "/" + directory
+            return (parent as NSString).appendingPathComponent((path as NSString).lastPathComponent)
         }
         if let testAccess = environment["CAPTURE_HELPER_TEST_ACCESS_PATH"], !testAccess.isEmpty {
             // Isolate tests that set CAPTURE_HELPER_TEST_ACCESS_PATH without setting a socket path.
