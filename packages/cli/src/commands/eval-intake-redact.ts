@@ -10,7 +10,7 @@ const AUTHORIZATION =
   /(\bauthorization["']?\s*[:=]\s*["']?(?:basic|bearer|token|digest|negotiate|apikey|aws4-hmac-sha256)\s+)(?:[\w-]+=(?:"[^"\n]*"|[^\s,"']+)(?:,\s*)?|[^\s"',]+)+/gi;
 /** A header or option whose whole value is the credential. */
 const SECRET_HEADER =
-  /(\b(?:x-[\w-]*(?:key|token|secret|auth)|api-?key)["']?\s*:\s*["']?)[^\s"',]+|(\b(?:set-)?cookie["']?\s*:\s*["']?)[^"'\n]+|((?:^|\s)(?:-u|--(?:proxy-)?user)[\s=]*["']?[^\s:"']+:)[^\s"']+/gim;
+  /(\b(?:x-[\w-]*(?:key|token|secret|auth)|api-?key)["']?\s*:\s*["']?)[^\s"',]+|(\b(?:set-)?cookie["']?\s*:\s*["']?)(?:\\"[^"\n]*"|(?<==)"[^"\n]*"|(?<==)'[^'\n]*'|[^"'\n])+|((?:^|\s)(?:-u|--(?:proxy-)?user)[\s=]*["']?[^\s:"']+:)[^\s"']+/gim;
 const BASIC = /\b(basic\s+)([a-z0-9+/_-]{4,}={0,2})/gi;
 
 /** `Basic` without its header name: the value decodes to a printable `user:password`. */

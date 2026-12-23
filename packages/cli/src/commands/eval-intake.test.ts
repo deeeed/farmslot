@@ -208,8 +208,12 @@ test('a live changelog that stops early is refused', async () => {
   mkdirSync(bin);
   const { comment: _comment, ...fields } = issue.fields;
   const none = JSON.stringify({ comments: [], total: 0 });
-  // The later edit is entry 2, which Jira counts but never returns.
-  for (const [index, second] of [{ values: [], total: 2 }, { values: [] }].entries()) {
+  // The later edit is entry 2, which Jira counts but never returns, or stops counting.
+  for (const [index, second] of [
+    { values: [], total: 2 },
+    { values: [] },
+    { values: [], total: 1 },
+  ].entries()) {
     const files = [
       write(`short-${index}-issue.json`, JSON.stringify({ ...issue, fields })),
       write(`short-${index}-none.json`, none),
@@ -278,6 +282,9 @@ test('a credential in the ticket never reaches the output', async () => {
     `Authorization: Digest username="user", response="${MARKER}"`,
     `X-Api-Key: ${MARKER}`,
     `Cookie: a=1; session=${MARKER}`,
+    `Cookie: session="${MARKER}"; other='${MARKER}'; third=${MARKER}`,
+    `{"cookie": "session=\\"${MARKER}\\"; third=${MARKER}"}`,
+    `curl -H "Cookie: session=${MARKER}" https://files.example/kept`,
   ];
   const { comment: _comment, ...fields } = issue.fields;
   const description = `See the log.\n${secrets.join('\n')}`;
@@ -287,6 +294,7 @@ test('a credential in the ticket never reaches the output', async () => {
   const encoded = Buffer.from(`user:${MARKER}`).toString('base64');
   assert.doesNotMatch(JSON.stringify(kept), new RegExp(`${MARKER}|${encoded}`));
   assert.match(kept.cleanedText, /See the log\./);
+  assert.match(kept.cleanedText, /https:\/\/files\.example\/kept/, 'only the header is taken');
   assert.doesNotMatch(kept.cleanedText, /github/);
   const broken = write('broken.json', `{"key": ${MARKER}}`);
   await assert.rejects(evalIntake({ jiraJson: broken, before: '2026-01-04' }), (error: Error) => {
@@ -366,6 +374,17 @@ test('scrubbing leaves ordinary ticket text alone', () => {
     assert.equal(scrub(source), source);
 });
 
+test('the gate accepts one member written two ways', () => {
+  const original = 'Reading cache.user.name and list[0].stale from response.json fails.';
+  for (const same of [
+    'cache["user"]["name"] is empty',
+    'cache["user"].name is empty',
+    'list[0]["stale"] is empty',
+    'response["json"] fails',
+  ])
+    assert.equal(checkAntiSteering(original, same).status, 'passed', same);
+});
+
 test('redaction leaves ordinary words alone', () => {
   for (const source of [
     'Basic functionality fails; basic auth: see the token list.',
@@ -402,6 +421,8 @@ test('the gate judges names of code, not wording', () => {
     'Call cache["invalidate"]()',
     "Read cache?.['stale']",
     'Read list[0]["stale"]',
+    'Read list[0].stale',
+    'Call response["json"]()',
     'Call price->format',
     'Call price#format',
   ])

@@ -138,16 +138,23 @@ async function jiraGet(path: string): Promise<Record<string, unknown>> {
 /** Every row, or an error: a list that stops early would hide a later edit. */
 async function jiraPages<T>(path: string, field: string): Promise<T[]> {
   const all: T[] = [];
+  let counted = 0;
   for (;;) {
     const page = await jiraGet(`${path}?startAt=${all.length}&maxResults=${PAGE_SIZE}`);
     const rows = Array.isArray(page[field]) ? (page[field] as T[]) : [];
     const { total, startAt = all.length } = page;
-    if (typeof total !== 'number' || startAt !== all.length || (!rows.length && total > all.length))
+    if (
+      typeof total !== 'number' ||
+      startAt !== all.length ||
+      total < counted ||
+      (!rows.length && total > all.length)
+    )
       throw intakeError(
         'EVAL_INTAKE_HISTORY_MISSING',
-        `Jira returned ${all.length} of ${String(total)} ${field} from ${path}`,
+        `Jira counts ${String(total)} ${field} from ${path} after returning ${all.length} of ${counted}`,
         'Retry, or pass --jira-json with a complete export.',
       );
+    counted = total;
     all.push(...rows);
     if (all.length >= total) return all;
   }

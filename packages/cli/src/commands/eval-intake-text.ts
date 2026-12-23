@@ -254,28 +254,25 @@ function codeWords(text: string): string[] {
   return [...shaped, ...marked, ...called, ...tags];
 }
 
-/** `cache["invalidate"]` names the same member as `cache.invalidate`. */
-const BRACKET_MEMBER = /(?<=[\w$)\]])(?:\?\.)?\[\s*(["'`])([\w$-]+)\1\s*\]/g;
+/** `cache["invalidate"]` names the same member as `cache.invalidate`, so both are read as the latter. */
+const withDottedMembers = (text: string) =>
+  text.replace(/(?<=[\w$)\]])(?:\?\.)?\[\s*(["'`])([\w$-]+)\1\s*\]/g, '.$2');
 
-const memberTokens = (source: string) => {
-  const text = source.replace(BRACKET_MEMBER, '.$2');
+const memberTokens = (text: string) => [
   // After a call or an index there is no name to join the member to.
-  const loose = [...source.matchAll(BRACKET_MEMBER)]
-    .filter(({ index }) => /[)\]]/.test(source[index - 1] ?? ''))
-    .map((match) => `[${match[2]}]`);
-  return [
-    ...loose,
-    ...matches(text, /[A-Za-z_$][\w$]*(?:(?:\??\.|::|->|#)[A-Za-z_$][\w$]*)+/g).filter(
-      (token) => !/^(?:e\.g|i\.e|a\.k\.a)$/i.test(token) && !FILE_NAME.test(token),
-    ),
-  ];
-};
+  ...matches(text, /[)\]]\??(\.[A-Za-z_$][\w$]*)/g),
+  ...matches(text, /[A-Za-z_$][\w$]*(?:(?:\??\.|::|->|#)[A-Za-z_$][\w$]*)+/g).filter(
+    (token) => !/^(?:e\.g|i\.e|a\.k\.a)$/i.test(token) && !FILE_NAME.test(token),
+  ),
+];
 
 /**
  * A rewrite may only drop or rephrase. A path or identifier that the pre-PR ticket never named
  * would point the worker at the answer. Plain English words are not judged.
  */
-export function checkAntiSteering(original: string, candidate: string): AntiSteeringCheck {
+export function checkAntiSteering(ticket: string, rewrite: string): AntiSteeringCheck {
+  const original = withDottedMembers(ticket);
+  const candidate = withDottedMembers(rewrite);
   const originalPaths = pathTokens(original);
   const knownPaths = new Set(originalPaths);
   const knownWords = new Set(matches(original, WORD));

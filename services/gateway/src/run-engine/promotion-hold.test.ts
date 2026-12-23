@@ -139,7 +139,7 @@ test('a held candidate names its retained result, and a result that was not reta
     },
   };
   const held = policyRun('hold-for-promotion');
-  const readable = async () => {};
+  const readable = async () => 'report';
   assert.deepEqual(await bindHeldResult({ ...held, output }, candidate, readable), {
     ...candidate,
     output: {
