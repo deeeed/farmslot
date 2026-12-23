@@ -28,6 +28,12 @@ const EVIDENCE_ABSENCE = {
   missing: 'missing',
 };
 
+/**
+ * Printed by the artifact checker, beside its refusal, when every issue is proof the worker can
+ * refresh. The refusal stands; it only tells `mark complete` not to end an unattended run over it.
+ */
+const RECOVERABLE_REFUSAL = 'TASK_ARTIFACT_CONTRACT_RECOVERABLE';
+
 const PROOF_REFERENCE = /\[PROOF:\s*([^\]]+?)\s*\]/;
 
 /**
@@ -288,38 +294,47 @@ function remarkTerminalStep({
 }
 
 /**
- * Completion issues for declared steps: a ticked step needs its evidence, and
+ * Completion findings for declared steps: a ticked step needs its evidence, and
  * evidence written after the step's last mark means the claim came first. An
- * unticked step is simply unfinished work and not an issue here.
+ * unticked step is simply unfinished work and not an issue here. Only the late
+ * claim is `recoverable`: its evidence is there, and marking the step again settles it.
  */
-function proofArtifactIssues(taskDir, checklist, contract, signalFile) {
+function proofArtifactFindings(taskDir, checklist, contract, signalFile) {
   const ticked = checkedSteps(taskDir, checklist);
   // A skipped step claims the work did not apply, so it owes no evidence — but
   // only where the frozen template granted the skip. A `skipped: true` ledger
   // row on a step the contract never declared optional waives nothing, and the
   // order check refuses it separately.
   const skipped = checklistOrder.authorizedSkips(taskDir, checklist, contract, signalFile);
-  const issues = [];
+  const findings = [];
   for (const step of declaredProofArtifacts(taskDir, checklist, contract)) {
     if (!ticked.has(step.stepNumber) || skipped.has(step.stepNumber)) continue;
     const evidence = proofEvidence(taskDir, step.path);
     if (!evidence.present) {
-      issues.push(
-        `${checklist} step ${step.stepNumber} is checked but its declared proof ${step.path} is ` +
+      findings.push({
+        recoverable: false,
+        issue:
+          `${checklist} step ${step.stepNumber} is checked but its declared proof ${step.path} is ` +
           `${EVIDENCE_ABSENCE[evidence.reason] ?? 'missing'}`,
-      );
+      });
       continue;
     }
     const late = claimOlderThanEvidence(taskDir, checklist, step.stepNumber, contract, signalFile);
     if (late) {
-      issues.push(
-        `${checklist} step ${step.stepNumber}: its declared proof ${step.path} was written ` +
+      findings.push({
+        recoverable: true,
+        issue:
+          `${checklist} step ${step.stepNumber}: its declared proof ${step.path} was written ` +
           `${new Date(late.evidence.mtimeMs).toISOString()}, after the step was marked ` +
           `${new Date(late.markedAt).toISOString()}; mark the step again now the evidence is current`,
-      );
+      });
     }
   }
-  return issues;
+  return findings;
+}
+
+function proofArtifactIssues(...args) {
+  return proofArtifactFindings(...args).map(({ issue }) => issue);
 }
 
 /**
@@ -342,11 +357,13 @@ function outOfOrderMarks(events) {
 
 module.exports = {
   PROOF_REFERENCE,
+  RECOVERABLE_REFUSAL,
   declarations: proofDeclarations,
   freeze: freezeProofArtifacts,
   declared: declaredProofArtifacts,
   evidence: proofEvidence,
   pending: pendingProofArtifact,
+  findings: proofArtifactFindings,
   issues: proofArtifactIssues,
   claimOlderThanEvidence,
   restateRecordedClaim,

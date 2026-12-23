@@ -392,6 +392,9 @@ function assertWorkerReport(taskDir, taskPath) {
   return null;
 }
 
+/** Set when completion was refused only over proof the worker can refresh. */
+let refusalIsRecoverable = false;
+
 function assertArtifactContract(taskDir, taskPath, contract, terminalCommand) {
   if (!fs.existsSync(ARTIFACT_CONTRACT_SCRIPT)) {
     console.error(`missing artifact contract script: ${ARTIFACT_CONTRACT_SCRIPT}`);
@@ -445,6 +448,9 @@ function assertArtifactContract(taskDir, taskPath, contract, terminalCommand) {
   if (result.status !== 0) {
     if (result.stderr) process.stderr.write(result.stderr);
     if (result.stdout) process.stdout.write(result.stdout);
+    refusalIsRecoverable = (result.stdout ?? '')
+      .split('\n')
+      .includes(proofArtifacts.RECOVERABLE_REFUSAL);
     process.exit(result.status ?? 1);
   }
   // A passing contract can still carry warnings, such as learnings v1 issues.
@@ -743,6 +749,9 @@ function completionRowFlags() {
 
 const completionFlags = completionRowFlags();
 if (completionFlags) {
+  // Marking the row again restates its claim, as on any other row: completion ticks an open row
+  // only, so without this a proof rewritten after the row's mark would be refused every time.
+  if (staleClaim(stepNumber)) proofArtifacts.restateRecordedClaim(signalPath, stepNumber);
   // Run the instructed command itself, for the same caller, so the claim passes every check
   // `mark complete` makes. A refusal says why, and marking the row again retries.
   console.log(
@@ -820,6 +829,17 @@ if (terminalCommand === 'complete' && (autonomousContract() || unattendedContrac
       // complete, a missing artifact it can still write — and ending the run
       // there abandons a worker that was still working (GLM eval 4cba5c2f).
       if (!checklistFullyChecked(taskPath)) return;
+      // Stale proof is that ordinary kind too, even with every row checked: the evidence is
+      // there and the refusal names the mark or rerun that settles it (ext-48422 reran its
+      // unchanged recipe after marking the proof row). A worker that stops here instead is
+      // still ended by the gateway's idle handling.
+      if (refusalIsRecoverable) {
+        inherited(
+          'This refusal does not end the run: refresh the proof as it says, then run ' +
+            `${path.join(taskDir, 'mark')} complete again.\n`,
+        );
+        return;
+      }
       const reason = refusalReason(captured);
       const ended = spawnSync(
         process.execPath,

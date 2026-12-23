@@ -151,6 +151,8 @@ if (isMain && !taskDir) {
 }
 
 let issues = [];
+// Issues the worker settles by refreshing its proof, not by producing what is missing or wrong.
+const recoverableIssues = new Set();
 
 function fileExists(rel) {
   try {
@@ -822,9 +824,9 @@ function validateEvidenceProvenanceFreshness(overrideHeadSha) {
       );
     }
     for (const { file, field, recordedSha, headSha } of mismatched) {
-      issues.push(
-        `stale evidence provenance: ${file} records ${field}=${recordedSha} which does not match current HEAD ${headSha}; re-run the recipe on HEAD or record an explicit no-rerun decision (e.g. artifacts/no-rerun.md).`,
-      );
+      const issue = `stale evidence provenance: ${file} records ${field}=${recordedSha} which does not match current HEAD ${headSha}; re-run the recipe on HEAD or record an explicit no-rerun decision (e.g. artifacts/no-rerun.md).`;
+      issues.push(issue);
+      recoverableIssues.add(issue);
     }
     for (const { file, recordedSha } of dirtyAtHead) {
       issues.push(
@@ -1396,7 +1398,15 @@ if (isMain) {
       // whose unproven steps are what the reviewer is reporting on. The caller's
       // own selection wins over the manifest, which it may not have written.
       const checklist = proofChecklist ?? resolveChecklistTarget(taskDir).checklist;
-      issues.push(...proofArtifacts.issues(taskDir, checklist, terminalContract, proofSignal));
+      for (const { issue, recoverable } of proofArtifacts.findings(
+        taskDir,
+        checklist,
+        terminalContract,
+        proofSignal,
+      )) {
+        issues.push(issue);
+        if (recoverable) recoverableIssues.add(issue);
+      }
       // Steps are claimed in order, and only a step the template declared optional
       // may be skipped. A checklist edited around the mark engine shows up here.
       issues.push(...checklistOrder.issues(taskDir, checklist, terminalContract, proofSignal));
@@ -1437,6 +1447,8 @@ if (isMain) {
   if (issues.length > 0) {
     console.error('TASK_ARTIFACT_CONTRACT_FAIL');
     for (const issue of issues) console.error(`- ${issue}`);
+    if (issues.every((issue) => recoverableIssues.has(issue)))
+      console.log(proofArtifacts.RECOVERABLE_REFUSAL);
     process.exit(1);
   }
   console.log('TASK_ARTIFACT_CONTRACT_PASS');
