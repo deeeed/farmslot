@@ -60,6 +60,8 @@ export async function proveQueue(ctx) {
     ['CONF-30', 'CONF-31', 'CONF-32'].map((name) => [name, true]),
     'a long wait leaves every name readable',
   );
+  const wider = "const p=id('progress-home');return p.scrollWidth-p.clientWidth;";
+  assert.equal(await drive.read(wider), 0, 'and Home does not scroll sideways');
   await shot('queue-phone');
   await click("id('home-pending-dispatches')");
   await reach((s) => s.hash.startsWith('#plan?tab=queue') && !s.home, 'the dispatch queue');
