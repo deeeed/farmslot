@@ -64,27 +64,40 @@ export async function heldGateCheckout(run: Run, generation: number): Promise<st
 
 /** Read the declared checks for a gate: their receipts, or the reasons the gate must hold. */
 export async function readDeterministicGateChecks(
-  read: () => Promise<DeterministicChecklistCheck[] | void>,
-  heldCheckout: () => Promise<string | null>,
-  delaysMs = RETRY_DELAYS_MS,
-  windowMs = RETRY_WINDOW_MS,
+  ...params: Parameters<typeof readWithRetry>
 ): Promise<{
   checks?: DeterministicChecklistCheck[];
   reasons: RunGatePrerequisiteReason[];
 }> {
+  try {
+    return { checks: (await readWithRetry(...params)) ?? undefined, reasons: [] };
+  } catch (error) {
+    return { reasons: deterministicHoldReasons(error) };
+  }
+}
+
+async function readWithRetry(
+  read: () => Promise<DeterministicChecklistCheck[] | void>,
+  heldCheckout: () => Promise<string | null>,
+  delaysMs = RETRY_DELAYS_MS,
+  windowMs = RETRY_WINDOW_MS,
+): Promise<DeterministicChecklistCheck[] | void> {
   const checkout = await heldCheckout();
   const deadline = Date.now() + windowMs;
+  let refusal: unknown;
   for (let attempt = 0; ; attempt += 1) {
     try {
-      return { checks: (await read()) ?? undefined, reasons: [] };
+      const checks = await read();
+      // The checkout can move while the repeat reads it; its answer then judges another one.
+      if (attempt === 0 || (await heldCheckout()) === checkout) return checks;
     } catch (error) {
       const delayMs = delaysMs[attempt];
-      if (checkout !== null && delayMs !== undefined && isTransientReadError(error)) {
-        await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
-        if ((await heldCheckout()) === checkout && Date.now() <= deadline) continue;
-      }
-      return { reasons: deterministicHoldReasons(error) };
+      if (checkout === null || delayMs === undefined || !isTransientReadError(error)) throw error;
+      refusal = error;
+      await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
+      if ((await heldCheckout()) === checkout && Date.now() <= deadline) continue;
     }
+    throw refusal;
   }
 }
 

@@ -160,6 +160,35 @@ test('a checkout the run lost or that moved is not read again, so its checks sta
   }
 });
 
+test('a repeat that read a checkout which moved meanwhile does not count', async () => {
+  const source = reader(nodeChanged(), []);
+  const seen = ['node:/repo', 'node:/repo', 'node:/other'];
+  const { checks, reasons } = await readDeterministicGateChecks(
+    source.read,
+    async () => seen.shift() ?? null,
+    NO_WAIT,
+  );
+  assert.equal(source.calls, 2);
+  assert.equal(checks, undefined);
+  assert.match(reasons[0]!.message, /Workspace or enrolled node changed/);
+});
+
+test('a checkout lookup that fails holds the gate instead of aborting it', async () => {
+  for (const failing of [1, 2, 3]) {
+    let lookups = 0;
+    const { reasons } = await readDeterministicGateChecks(
+      reader(nodeChanged(), []).read,
+      async () => {
+        lookups += 1;
+        if (lookups === failing) throw new Error('Pool directory not found');
+        return 'node:/repo';
+      },
+      NO_WAIT,
+    );
+    assert.match(reasons[0]!.message, /could not be read: Pool directory not found/);
+  }
+});
+
 test('a run holds its checkout only while it owns the unreleased slot in one generation', async (t) => {
   const seed = (row: Record<string, unknown>) =>
     writeFile(
