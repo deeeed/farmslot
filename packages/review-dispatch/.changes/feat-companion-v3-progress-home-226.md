@@ -1,0 +1,1 @@
+- Add shared Progress Home helpers: command bar intents and ticket detection, dispatch lanes, Idea stages, Lead Mode views, confirmed lead messages, the "Needs your call" queue and Fleet Health labels.

@@ -81,6 +81,13 @@ test('redirectSystemPath falls back safely to root on unknown, CC-only, or malfo
   }
 });
 
+test('a Command Center Home link opens Home with its view, and a Fleet link stays on Fleet', () => {
+  const open = (path: string) => redirectSystemPath({ path, initial: true });
+  assert.equal(open('farmslot://view/#home'), '/(tabs)/home');
+  assert.equal(open('farmslot://view/#home?projects=core'), '/(tabs)/home?projects=core');
+  assert.equal(open('farmslot://view/#fleet'), '/(tabs)/fleet');
+});
+
 test('redirectSystemPath leaves non-view native links and dev client URLs untouched', () => {
   for (const passthrough of [
     'farmslot-development://expo-development-client/?url=http%3A%2F%2F127.0.0.1%3A8081',

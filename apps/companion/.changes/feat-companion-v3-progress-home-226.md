@@ -1,0 +1,4 @@
+- Companion opens on Progress Home: decisions that need your call, answered in place; active work that opens the Work Inspector; and the Ideas queue (Captured, Refining, Ready, Dispatched) with Refine in chat and Promote to dispatch. Opening it starts no session.
+- The Home command bar sends plain messages to your lead, turns Jira keys and GitHub pull request links into a Multi-Ticket Dispatch sheet, and saves `/idea` text to the Ideas queue.
+- Lead Mode on Home chooses who gets your messages (Built-in Co-Pilot, Pinned Session or Off) and is shared with Command Center.
+- A Fleet Health pill on Home opens a sheet with nodes, slots, host skew, model quotas and safe actions.

@@ -84,6 +84,6 @@ test('native owners cannot open a worker route and unassigned users land on Sett
   assert.equal(canOpenNativeConversation('farm', 'worker-run'), true);
   assert.equal(canOpenNativeConversation('none'), false);
   assert.equal(workspaceHome('native'), '/native');
-  assert.equal(workspaceHome('farm'), '/(tabs)/runs');
+  assert.equal(workspaceHome('farm'), '/(tabs)/home');
   assert.equal(workspaceHome('none'), '/(tabs)/settings');
 });

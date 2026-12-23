@@ -437,6 +437,11 @@ test('resolves direct Companion deep links including triple-slash links, Co-Pilo
 
   for (const [href, expectedRoute] of [
     ['farmslot://runs', '/(tabs)/runs'],
+    ['farmslot://home', '/(tabs)/home'],
+    ['farmslot://view/#home', '/(tabs)/home'],
+    ['farmslot://dispatch', '/dispatch-queue'],
+    ['farmslot://dispatch-queue', '/dispatch-queue'],
+    ['farmslot://work-graphs', '/work-graphs'],
     ['farmslot://fleet', '/(tabs)/fleet'],
     ['farmslot://prs', '/(tabs)/prs'],
     ['farmslot://inbox', '/(tabs)/inbox'],
