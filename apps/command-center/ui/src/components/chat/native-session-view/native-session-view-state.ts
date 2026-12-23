@@ -15,7 +15,6 @@ import type {
   NativeSessionEvent,
   NativeSessionInfo,
   NativeSessionListResult,
-  NativeSessionLivenessSummary,
   NativeSessionReadResult,
   NativeSessionResponse,
   NativeSessionSendResult,
@@ -81,6 +80,7 @@ import { readSavedChatWorkspaceSplit } from './native-session-split.js';
 import type {
   ApprovalAcknowledgement,
   ArtifactsCacheEntry,
+  LivenessSummaryCache,
   LocalCommand,
   NativeSessionFixture,
   ParsedCardCacheEntry,
@@ -203,11 +203,7 @@ export abstract class NativeSessionViewState extends LitElement {
   @state() invalidDelivery = false;
   revision = 0;
   timer?: ReturnType<typeof setTimeout>;
-  livenessSummaryCache?: {
-    events: readonly NativeSessionEvent[];
-    lastEventAt?: string;
-    summary: NativeSessionLivenessSummary | null;
-  };
+  livenessSummaryCache?: LivenessSummaryCache;
   readUnavailableSince?: number;
   savedHistoryBoundary?: ReturnType<typeof setTimeout>;
   inventoryCurrent = false;

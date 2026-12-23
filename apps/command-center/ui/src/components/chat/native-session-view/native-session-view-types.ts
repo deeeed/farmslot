@@ -5,8 +5,10 @@ import {
   type NativeChatAttachmentRef,
   type NativeCommandReceipt,
   type NativeSessionCatalogResult,
+  type NativeSessionEvent,
   type NativeSessionInfo,
   type NativeSessionListResult,
+  type NativeSessionLivenessSummary,
   type NativeSessionReadParams,
   type NativeSessionReadResult,
   type RunListRow,
@@ -84,6 +86,12 @@ export interface ParsedCardCacheEntry {
   text: string;
   segments: InteractiveCardSegment[];
   messages: Map<number, ChatMessage>;
+}
+
+export interface LivenessSummaryCache {
+  events: readonly NativeSessionEvent[];
+  lastEventAt?: string;
+  summary: NativeSessionLivenessSummary | null;
 }
 
 export interface ArtifactsCacheEntry {
