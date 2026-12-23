@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   mkdirSync,
   mkdtempSync,
@@ -22,7 +22,7 @@ import { SessionWorkObserver } from './session-work.js';
 
 export type Row = Pick<
   NativeSessionInfo,
-  'cwd' | 'state' | 'startedAt' | 'workerManaged' | 'observableWorkStore'
+  'id' | 'cwd' | 'state' | 'startedAt' | 'workerManaged' | 'observableWorkStore'
 >;
 
 export function git(cwd: string, ...args: string[]): void {
@@ -76,7 +76,7 @@ export function worktree(t: TestContext) {
   git(cwd, 'commit', '-q', '--allow-empty', '-m', 'first');
   const { path: root } = resolveWorkRoot({ cwd });
   assert.ok(root.startsWith(path.join(base, 'state')));
-  const row: Row = { cwd, state: 'idle' };
+  const row: Row = { id: randomUUID(), cwd, state: 'idle' };
   const read = async (extra: Partial<Row> = {}) =>
     (await observer.list([{ ...row, ...extra }], 'me'))[0]?.observableWork;
   /** Reads again on each notice: one change can take several, as a proof writes several files. */

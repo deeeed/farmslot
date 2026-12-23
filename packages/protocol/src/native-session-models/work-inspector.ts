@@ -21,10 +21,11 @@ import type {
 import type { NativeSessionAnalytics } from './session-analytics-derive.js';
 import { formatAnalyticsUsd } from './session-analytics-pricing.js';
 import { DEFAULT_NATIVE_SESSION_HEALTH_POLICY } from './session-health.js';
+import type { WorkPick } from './work-history.js';
+import { WORK_STATE_TONES, type WorkTone } from './work-tones.js';
 
 // What the Work Inspector says, worded once for Command Center's drawer and Companion's sheet.
 
-export type WorkTone = 'ok' | 'warn' | 'fail' | 'accent' | 'muted';
 export interface WorkFact {
   label: string;
   value: string;
@@ -36,12 +37,12 @@ const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? '
 
 /**
  * Names what the row last showed, so a changed unit, another HEAD or a finished turn is a new
- * read of the detail and nothing else is.
+ * read of the detail and nothing else is. A past unit is read again each time it is picked.
  */
 export function workReadParams(
   session: Pick<NativeSessionInfo, 'id' | 'executionNodeId' | 'state' | 'turnCount'>,
-  { id, updatedAt, seq, freshness, headSha }: NativeSessionObservableWork,
-  artifact?: string,
+  { id, updatedAt, seq, freshness, headSha, unitCount }: NativeSessionObservableWork,
+  { artifact, pick }: { artifact?: string; pick?: WorkPick } = {},
 ): NativeSessionWorkReadParams {
   return {
     sessionId: session.id,
@@ -53,10 +54,13 @@ export function workReadParams(
       updatedAt,
       freshness ?? '',
       headSha ?? '',
+      unitCount ?? '',
       session.state,
       session.turnCount ?? 0,
+      ...(pick ? [pick.at] : []),
     ].join(':'),
     ...(artifact ? { artifact } : {}),
+    ...(pick ? { unitId: pick.id } : {}),
   };
 }
 
@@ -105,15 +109,6 @@ export interface WorkInspectorHeader extends NativeSessionObservableWorkView {
   openAsk?: NativeSessionWorkAsk;
 }
 
-const STATE_TONES: Readonly<Record<NativeSessionObservableWork['state'], WorkTone>> = {
-  queued: 'muted',
-  running: 'accent',
-  blocked: 'warn',
-  done: 'ok',
-  failed: 'fail',
-  cancelled: 'muted',
-};
-
 export function workInspectorHeader(
   work: NativeSessionObservableWork,
   detail: NativeSessionWorkDetail | undefined,
@@ -136,7 +131,7 @@ export function workInspectorHeader(
   return {
     ...view,
     title: work.title,
-    stateTone: STATE_TONES[work.state],
+    stateTone: WORK_STATE_TONES[work.state],
     ...(proof ? { proof } : {}),
     place: [node, branch].filter(Boolean).join(' · '),
     progressText: view.counts ? `${view.counts} steps` : '',

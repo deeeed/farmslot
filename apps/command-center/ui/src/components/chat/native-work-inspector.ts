@@ -7,7 +7,6 @@ import {
   type NativeSessionInfo,
   type NativeSessionObservableWork,
   type NativeSessionWorkArtifact,
-  type NativeSessionWorkDetail,
   type NativeSessionWorkReadResult,
   WORK_PANEL_TABS,
   type WorkbenchGetResult,
@@ -16,13 +15,19 @@ import {
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 import {
+  type HeldWork,
   heldWorkDetail,
+  holdWork,
   type NativeSessionAnalytics,
+  pickedWork,
+  pickWork,
   WORK_STEP_TONES,
   workAskOutcome,
   workDetailProblem,
+  workHistoryItems,
   type WorkInspectorHeader,
   workInspectorHeader,
+  type WorkPick,
   workReadParams,
   workTabs,
 } from '@farmslot/protocol/native-session-models';
@@ -36,6 +41,7 @@ import {
   renderHealthTab,
   renderProofsTab,
   renderStepsTab,
+  renderWorkHistory,
   type WorkInspectorData,
 } from './native-work-inspector-tabs.js';
 
@@ -54,15 +60,18 @@ export class NativeWorkInspector extends LitElement {
   @property() tab: WorkPanelTab = 'steps';
 
   /** Kept while the next revision loads, so an update never blanks the drawer. */
-  @state() private detail?: { session: string; value: NativeSessionWorkDetail } | null;
+  @state() private held?: HeldWork & { session: string };
+  @state() private picked?: WorkPick;
   @state() private openSteps: ReadonlySet<string> = new Set();
   @state() private openArtifact?: string;
+
+  private shownId?: string;
 
   private readonly detailQuery = new ResourceQueryController<NativeSessionWorkReadResult>(
     this,
     ({ data }) => {
       // Not loaded yet keeps the last one; a node that answers `null` has none to show.
-      if (data) this.detail = data.work && { session: this.sessionKey(), value: data.work };
+      if (data) this.held = { session: this.sessionKey(), ...holdWork(data) };
     },
   );
   /** Named by its digest, so an open preview stays right while the next revision loads. */
@@ -82,24 +91,38 @@ export class NativeWorkInspector extends LitElement {
     return `${this.session?.executionNodeId}/${this.session?.id}`;
   }
 
+  /** What the last answers for this very session hold. */
+  private answers(): HeldWork {
+    return this.held?.session === this.sessionKey() ? this.held : {};
+  }
+
+  private pick(id: string): void {
+    this.picked = this.work && pickWork(this.work, id);
+    void this.updateComplete.then(() =>
+      this.renderRoot.querySelector<HTMLElement>('.history [aria-pressed="true"]')?.focus(),
+    );
+  }
+
   protected override willUpdate(changed: PropertyValues<this>): void {
     const { session, work } = this;
     if (!session || !work) return;
-    if (changed.has('session') || changed.has('work')) {
-      const was = changed.get('session');
-      if ((was && was.id !== session.id) || (changed.get('work')?.id ?? work.id) !== work.id) {
-        this.openSteps = new Set();
-        this.openArtifact = undefined;
-      }
-      this.detailQuery.setQuery(
-        resourceQuery(Methods.NATIVE_SESSION_WORK_READ, workReadParams(session, work)),
-      );
+    const was = changed.get('session');
+    if (was && was.id !== session.id) this.picked = undefined;
+    const shown = pickedWork(work, this.picked?.id, this.answers());
+    if (shown.id !== this.shownId) {
+      this.shownId = shown.id;
+      this.openSteps = new Set();
+      this.openArtifact = undefined;
     }
+    const pick = shown.id === work.id ? undefined : this.picked;
+    this.detailQuery.setQuery(
+      resourceQuery(Methods.NATIVE_SESSION_WORK_READ, workReadParams(session, work, { pick })),
+    );
     this.artifactQuery.setQuery(
       this.openArtifact
         ? resourceQuery(
             Methods.NATIVE_SESSION_WORK_READ,
-            workReadParams(session, work, this.openArtifact),
+            workReadParams(session, work, { pick, artifact: this.openArtifact }),
           )
         : undefined,
     );
@@ -205,10 +228,11 @@ export class NativeWorkInspector extends LitElement {
   }
 
   override render() {
-    const { session, work } = this;
-    if (!session || !work) return nothing;
-    const held = this.detail?.session === this.sessionKey() ? this.detail.value : undefined;
-    const detail = heldWorkDetail(work, held);
+    const { session, work: current } = this;
+    if (!session || !current) return nothing;
+    const answers = this.answers();
+    const work = pickedWork(current, this.picked?.id, answers);
+    const detail = heldWorkDetail(work, answers.detail);
     const links = this.linksQuery.state.data?.detail;
     const data: WorkInspectorData = {
       session,
@@ -223,6 +247,9 @@ export class NativeWorkInspector extends LitElement {
     const problem = workDetailProblem(readFailureText(this.detailQuery), session.executionNodeId);
     const prs = links?.prs.length ?? session.workLinks?.prs.length ?? 0;
     return html`${this.renderHeader(workInspectorHeader(work, detail, session.executionNodeId))}
+      ${renderWorkHistory(workHistoryItems(current, answers.history, work.id), (id) =>
+        this.pick(id),
+      )}
       <div
         role="tablist"
         aria-label="Work Inspector"

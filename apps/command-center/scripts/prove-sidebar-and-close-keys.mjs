@@ -433,7 +433,17 @@ async function workChat(create) {
       '--total',
       '2',
     ],
-    { cwd: repo, env },
+    {
+      cwd: repo,
+      env: {
+        ...env,
+        OBSERVABLE_WORK_ROOT: path.join(
+          env.XDG_STATE_HOME,
+          'observable-work/v1/sessions',
+          chat.session.id,
+        ),
+      },
+    },
   );
   return chat;
 }

@@ -1,4 +1,4 @@
-import { css, html, LitElement, nothing } from 'lit';
+import { css, html, LitElement, nothing, unsafeCSS } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 
 import {
@@ -8,8 +8,12 @@ import {
   WORK_PANEL_FIELD,
   type WorkPanelTab,
 } from '@farmslot/protocol';
-import type { NativeSessionAnalytics } from '@farmslot/protocol/native-session-models';
+import {
+  type NativeSessionAnalytics,
+  workHeaderChip,
+} from '@farmslot/protocol/native-session-models';
 
+import { colors } from '../../styles/theme-tokens.js';
 import { viewBinding, ViewStateBindings } from '../../utils/view-state.js';
 import { renderObservableWork } from '../shared/observable-work-strip.js';
 
@@ -37,7 +41,8 @@ export interface WorkInspectorSource {
 }
 
 /**
- * An open chat's unit: one line that opens the Work Inspector. The open tab is the `workPanel`
+ * An open chat's unit: one line that opens the Work Inspector, or a small chip once the chat has
+ * moved on from a finished unit. The open tab is the `workPanel`
  * view field, restored before first paint, so reload, Back/Forward and shared links keep it.
  */
 @customElement('native-work-bar')
@@ -105,6 +110,7 @@ export class NativeWorkBar extends LitElement {
     if (!work || !source) return nothing;
     const open = panel !== 'closed';
     const { counts, accessibleLabel } = nativeSessionObservableWorkView(work);
+    const chip = workHeaderChip(work, source.session);
     return html`<style>
         .work-bar {
           display: flex;
@@ -129,6 +135,20 @@ export class NativeWorkBar extends LitElement {
           flex: 1 1 auto;
           min-width: 0;
         }
+        .work-bar.chip {
+          display: inline-flex;
+          width: auto;
+          margin: 0 10px 3px;
+          padding: 0 8px;
+          border: 1px solid rgb(127 127 160 / 35%);
+          border-radius: 999px;
+          font-size: 11px;
+          line-height: 18px;
+          opacity: 0.8;
+        }
+        .work-bar.chip[data-tone='fail'] {
+          color: ${unsafeCSS(colors.statusFail)};
+        }
         .work-bar-label {
           flex: none;
           padding-right: 10px;
@@ -139,18 +159,22 @@ export class NativeWorkBar extends LitElement {
       </style>
       <button
         type="button"
-        class="work-bar"
+        class=${chip ? 'work-bar chip' : 'work-bar'}
         data-testid="work-inspector-toggle"
+        data-tone=${chip ? chip.tone : nothing}
+        title=${chip ? accessibleLabel : nothing}
         aria-expanded=${String(open)}
         aria-label=${`Work Inspector: ${accessibleLabel}`}
         @click=${() => {
           this.panel = open ? 'closed' : this.lastTab;
         }}
       >
-        ${renderObservableWork(work, { bar: true })}
-        <span class="work-bar-label" aria-hidden="true"
-          >Work Inspector${counts ? ` ${counts}` : ''} ${open ? '▾' : '▸'}</span
-        >
+        ${chip
+          ? html`<span data-testid="work-chip">${chip.label}</span>`
+          : html`${renderObservableWork(work, { bar: true })}
+              <span class="work-bar-label" aria-hidden="true"
+                >Work Inspector${counts ? ` ${counts}` : ''} ${open ? '▾' : '▸'}</span
+              >`}
       </button>
       ${open && this.ready
         ? html`<native-work-inspector

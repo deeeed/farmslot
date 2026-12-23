@@ -255,6 +255,7 @@ function applyEventTransition(
   else if (event.type === 'turn.started' && record.info.state !== 'closing') {
     if (record.pendingRequests.size === 0) record.info.state = 'running';
     record.info.turnStartedAt ??= enriched.at;
+    record.info.lastTurnStartedAt = record.info.turnStartedAt;
     record.turnContextTooLarge = undefined;
     delete record.info.error;
     delete record.info.errorCode;

@@ -11,6 +11,8 @@ import type {
 /** Longest text preview, and largest image, one artifact read returns. */
 export const NATIVE_SESSION_WORK_ARTIFACT_TEXT_BYTES = 64 * 1024;
 export const NATIVE_SESSION_WORK_ARTIFACT_IMAGE_BYTES = 1024 * 1024;
+/** Most units `history` lists. */
+export const NATIVE_SESSION_WORK_HISTORY = 20;
 /** Most changed files a read names; `dirtyCount` has them all. */
 export const NATIVE_SESSION_WORK_DIRTY_FILES = 50;
 
@@ -22,6 +24,8 @@ export interface NativeSessionWorkReadParams extends NativeSessionTargetParams {
   revision?: string;
   /** Also return this piece of the current proof's evidence, by the digest the detail gave. */
   artifact?: string;
+  /** Another unit of the session, by the id `history` gave. Default: its current unit. */
+  unitId?: string;
 }
 
 export interface NativeSessionWorkStepDetail extends NativeSessionObservableWorkStep {
@@ -119,7 +123,12 @@ export type NativeSessionWorkArtifact = { sha256: string; name: string } & (
 );
 
 export interface NativeSessionWorkReadResult {
-  /** Null when the session has no current unit. */
+  /** Null when the session has no current unit, or none with the `unitId` asked for. */
   work: NativeSessionWorkDetail | null;
+  /**
+   * The session's newest units, the current one included, newest first. Only a proof checked just
+   * now is judged here; read a unit for its own. Absent from a host that predates it.
+   */
+  history?: NativeSessionObservableWork[];
   artifact?: NativeSessionWorkArtifact;
 }

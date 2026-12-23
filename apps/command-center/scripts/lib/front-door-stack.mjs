@@ -78,7 +78,11 @@ export async function workChat(create) {
     });
   git('init', '-q');
   git('commit', '-q', '--allow-empty', '-m', 'first');
-  await until(() => create({ name: 'door-beta', cwd: repo }), 'work chat', 90_000);
+  const { session } = await until(
+    () => create({ name: 'door-beta', cwd: repo }),
+    'work chat',
+    90_000,
+  );
   // After the chat: a unit older than its session is not shown there.
   const cli = path.join(source, 'packages/cli/bin/farmslot.mjs');
   await promisify(execFile)(
@@ -87,7 +91,13 @@ export async function workChat(create) {
       ...['--import', fileURLToPath(import.meta.resolve('tsx')), cli, '--url', url, '--json'],
       ...['work', 'init', '--title', 'Front door', '--step', 'Build', '--step', 'Prove'],
     ],
-    { cwd: repo, env },
+    {
+      cwd: repo,
+      env: {
+        ...env,
+        OBSERVABLE_WORK_ROOT: at(path.join('state/observable-work/v1/sessions', session.id)),
+      },
+    },
   );
 }
 

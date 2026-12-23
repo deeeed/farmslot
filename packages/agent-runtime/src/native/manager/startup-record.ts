@@ -99,6 +99,9 @@ export function buildInitialSessionInfo(options: {
     previous.info.nativeSessionId === params.resumeSessionId
       ? { contextCompactions: structuredClone(previous.info.contextCompactions) }
       : {}),
+    ...(previous?.info.lastTurnStartedAt
+      ? { lastTurnStartedAt: previous.info.lastTurnStartedAt }
+      : {}),
     id: previous?.info.id ?? reservedId ?? randomUUID(),
     ...(sessionName ? { name: sessionName } : {}),
     generation: randomUUID(),

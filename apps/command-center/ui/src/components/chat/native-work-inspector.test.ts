@@ -1,19 +1,22 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { nothing } from 'lit';
+import { nothing, type PropertyValues, type ReactiveController } from 'lit';
 
 import {
   emptyNativeSessionWorkLinks,
+  Methods,
   type NativeSessionInfo,
   type NativeSessionObservableWork,
   type NativeSessionWorkDetail,
   type WorkbenchEntityDetail,
 } from '@farmslot/protocol';
+import { workHistoryItems } from '@farmslot/protocol/native-session-models';
 
 import '../../testing/page-globals.js';
 
-import { litButtonClick, litText } from '../../testing/lit-text.js';
+import { installFakeGateway } from '../../testing/fake-gateway.js';
+import { litBindings, litButtonClick, litText } from '../../testing/lit-text.js';
 import { ObservableWorkStrip } from '../shared/observable-work-strip.js';
 
 import { NativeWorkBar } from './native-work-bar.js';
@@ -23,6 +26,7 @@ import {
   renderHealthTab,
   renderProofsTab,
   renderStepsTab,
+  renderWorkHistory,
   type WorkInspectorData,
 } from './native-work-inspector-tabs.js';
 
@@ -213,6 +217,149 @@ test('health offers Roll over only for a large log that may be rolled over', () 
 test('a chat without a unit gets no bar and no drawer', () => {
   assert.equal(new NativeWorkBar().render(), nothing);
   assert.equal(new NativeWorkInspector().render(), nothing);
+});
+
+test('the header shows the bar for live work and a chip once the chat has moved on', () => {
+  const minute = (value: number) => new Date(Date.UTC(2026, 0, 1, 0, value)).toISOString();
+  const show = (unit: NativeSessionObservableWork, turns: Partial<NativeSessionInfo>) => {
+    const bar = new NativeWorkBar();
+    bar.work = { ...unit, updatedAt: Date.parse(minute(10)) };
+    bar.source = { session: { ...session, ...turns } };
+    return flat(bar.render());
+  };
+  const newer = { turnStartedAt: minute(11), lastTurnStartedAt: minute(11) };
+  const done = { ...work, state: 'done' as const, unitCount: 3 };
+  for (const text of [
+    show(work, newer),
+    show(done, { state: 'idle', lastTurnStartedAt: minute(9) }),
+  ]) {
+    assert.match(text, /observable-work-strip/);
+    assert.doesNotMatch(text, /work-chip/);
+  }
+  for (const text of [show(done, newer), show(done, { ...newer, state: 'idle' })]) {
+    assert.match(text, /work-inspector-toggle.*work-chip.*Work · 3 done/);
+    assert.doesNotMatch(text, /<observable-work-strip/);
+  }
+});
+
+test('past units are picked with buttons, the current one first', () => {
+  const past = { ...work, id: 'd'.repeat(32), title: 'Before', state: 'done' as const };
+  const picked: string[] = [];
+  const list = renderWorkHistory(workHistoryItems(work, [past, work]), (id) => picked.push(id));
+  assert.match(flat(list), /Ship it.*Current.*Running.*Before.*Done/);
+  assert.equal(flat(list).match(/<button/g)?.length, 2);
+  assert.doesNotMatch(flat(list), /<select/);
+  for (const click of litBindings(list, '@click=')) if (typeof click === 'function') click();
+  assert.deepEqual(picked, [work.id, past.id]);
+  assert.equal(
+    renderWorkHistory(workHistoryItems(work, [work]), () => {}),
+    nothing,
+  );
+});
+
+/** Polls: how many event loop turns the client needs depends on Node and on the machine. */
+async function until(what: string, reached: () => boolean): Promise<void> {
+  const deadline = performance.now() + 5_000;
+  while (!reached()) {
+    assert.ok(performance.now() < deadline, `${what} never happened`);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+}
+
+test('a past unit picked again is read again, not taken from the shared cache', async (t) => {
+  const past = { ...work, id: 'd'.repeat(32), title: 'Before', state: 'done' as const };
+  const fake = installFakeGateway(t);
+  let intact = true;
+  let silent = false;
+  fake.responseForRequest = ({ method, params }) => {
+    if (method !== Methods.NATIVE_SESSION_WORK_READ) return { payload: {} };
+    if (silent) return undefined;
+    const summary = {
+      ...past,
+      verifiedPass: intact,
+      freshness: intact ? ('verified' as const) : ('unverified' as const),
+    };
+    const picked = JSON.stringify(params).includes(past.id);
+    return {
+      payload: { work: picked ? { ...detail, summary } : detail, history: [work, past] },
+    };
+  };
+  const { gateway } = await import('../../gateway-client.js');
+  const { initState } = await import('../../state.js');
+  const { disposeResourceCache } = await import('../../resource-cache.js');
+  fake.beforeRestore = async () => {
+    gateway.disconnect();
+    await disposeResourceCache();
+  };
+  initState();
+  await gateway.setAuthCredentials({ token: 'test-secret' });
+  gateway.connect();
+  await until('the connection', () => gateway.connectionState === 'connected');
+
+  // The element without a document: its controllers connect, and an update runs when asked.
+  const controllers: ReactiveController[] = [];
+  class Probe extends NativeWorkInspector {
+    override addController(controller: ReactiveController): void {
+      controllers.push(controller);
+    }
+    update(changed: PropertyValues<this>): string {
+      this.willUpdate(changed);
+      return flat(this.render());
+    }
+    async shows(what: RegExp): Promise<string> {
+      await until(String(what), () => what.test(flat(this.render())));
+      return flat(this.render());
+    }
+  }
+  const inspector = new Probe();
+  inspector.session = session;
+  inspector.work = work;
+  for (const controller of controllers) controller.hostConnected?.();
+  t.after(() => controllers.forEach((controller) => controller.hostDisconnected?.()));
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  /** The arrow key of the switcher, which has these two units. */
+  const other = () => {
+    t.mock.timers.tick(1_000);
+    const press = litBindings(inspector.render(), '@keydown=')[1];
+    assert.ok(typeof press === 'function');
+    press({ key: 'ArrowDown', preventDefault() {} });
+    return inspector.update(new Map());
+  };
+  const reads = () =>
+    fake.sockets.at(-1)!.sent.filter(({ method }) => method === Methods.NATIVE_SESSION_WORK_READ)
+      .length;
+  const verified = /work-inspector-proof[^>]*>Verified/;
+  const backToCurrent = async () => {
+    const before = reads();
+    assert.match(other(), /<h2>Ship it/);
+    await until('the read of the current unit', () => reads() === before + 1);
+    await inspector.shows(/<h2>Ship it.*work-inspector-proof[^>]*>Verified/);
+  };
+
+  inspector.update(new Map());
+  await inspector.shows(/Ship it.*Current.*Before/);
+  assert.match(other(), /<h2>Before/);
+  await inspector.shows(verified);
+  assert.equal(reads(), 2);
+  inspector.update(new Map());
+  // The cache sends a read in a microtask, so one turn of the loop shows whether there is any.
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(reads(), 2, 'an update without a pick reads nothing');
+  await backToCurrent();
+  // Its evidence goes away. Nothing held says Verified while the node is asked, or after.
+  intact = false;
+  silent = true;
+  const before = reads();
+  const asking = other();
+  assert.match(asking, /<h2>Before/);
+  assert.doesNotMatch(asking, verified);
+  await until('the read of the past unit', () => reads() === before + 1);
+  assert.doesNotMatch(inspector.update(new Map()), verified);
+  silent = false;
+  await backToCurrent();
+  assert.doesNotMatch(other(), verified);
+  const again = await inspector.shows(/work-inspector-proof[^>]*>Not verified/);
+  assert.match(again, /<h2>Before/);
 });
 
 test('a row flags a stale proof and a large log, each only when it is so', () => {

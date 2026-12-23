@@ -23,6 +23,7 @@ async function nativeWorkRead(
   return sessionWork.detail(session, workScope(client, principal), {
     revision: optional('revision'),
     artifact: optional('artifact'),
+    unitId: optional('unitId'),
   });
 }
 

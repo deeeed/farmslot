@@ -7,6 +7,7 @@ import type { NativeSessionCreateParams, NativeSessionInfo } from '@farmslot/pro
 export const OBSERVABLE_WORK_RULE = `## Observable work
 
 - Start each task with \`farmslot work init --title "<task>" --step "<first>" --step "<second>"\`, at most 20 steps. For more, count them with \`--total <steps>\`.
+- In a long-running session, open a new \`farmslot work init\` for each new multi-step task, and skip \`farmslot work\` on quick Q&A turns.
 - After each step run the \`step\` command the last write printed.
 - For a decision, use \`work put --ask\` with \`--choice key=label\`, then \`work wait <id>\`.
 - Prove with \`work prove <id> --if-seq <seq> -- <test command>\` after you commit.
