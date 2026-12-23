@@ -316,7 +316,7 @@ export async function executeFinalizeStep(
     detail: noCodeDisposition
       ? 'Releasing slot (no-code)'
       : artifactOnly
-        ? 'Leaving slot to its release (nothing to publish)'
+        ? `Leaving slot to its release (${current.completionPolicy})`
         : 'Holding slot for ci-watch',
   });
   try {
