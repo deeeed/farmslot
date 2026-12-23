@@ -1,1 +1,2 @@
 - Show "Observability degraded" only on the worker pane of a run whose worker has started, not on shell, Metro or dev server panes or while a run is still queued, preparing or dispatching.
+- Nudged and warm-handoff workers now report lapsed hooks too: their pane is matched by window name and pane index.

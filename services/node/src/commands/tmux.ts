@@ -323,7 +323,7 @@ export async function readPaneSignals(
     const match = concrete
       ? await findSlotByRepo<RawPoolJson>(resolveExecPoolDir(), concrete)
       : null;
-    const project = match?.slot.project ?? match?.pool.project;
+    const project = match?.slot.project || match?.pool.project;
     if (project) runtimeDir = await readProjectRuntimeDir(project);
   }
   const external = path.join(expandTilde(runnerRuntimeDir(cwd, runtimeDir)), '.observability');

@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import type { FleetStatus, NodeTmuxPane, PoolConfig, Run } from '@farmslot/protocol';
+import type {
+  AgentContextTarget,
+  FleetStatus,
+  NodeTmuxPane,
+  PoolConfig,
+  Run,
+} from '@farmslot/protocol';
 
 import { TMUX_FIELD_SEPARATOR } from '../core/tmux-fields.js';
 
@@ -591,7 +597,7 @@ test('a dispatched worker pane captured by dispatch names its linked runner', ()
 
 test('only a located worker of a run past launch raises observability-degraded', () => {
   const observedAt = 2_000_000_000_000;
-  const located = { session: 'mm-1', window: '3', paneId: '%42', target: 'mm-1:3.%42' };
+  const located = { session: 'mm-1', window: 'dev', pane: '0', paneId: '%42', target: 'mm-1:dev' };
   const pools: PoolConfig[] = [
     {
       machine: 'runner-local',
@@ -614,7 +620,7 @@ test('only a located worker of a run past launch raises observability-degraded',
   ];
   const degradedPanes = (
     status: Run['status'],
-    target: typeof located | undefined,
+    target: AgentContextTarget | undefined,
     signals?: NodeTmuxPane['signals'],
   ): string[] => {
     const run = {
@@ -629,11 +635,12 @@ test('only a located worker of a run past launch raises observability-degraded',
       .get('runner-local')
       ?.get('mm-1');
     assert.equal(correlation?.runner, 'claude');
-    // Worker, then the slot's shell and Metro panes.
+    // Worker, a split beside it, then the slot's shell and Metro panes.
     return [
-      { window: '3', paneId: '%42', command: 'node' },
-      { window: '0', paneId: '%40', command: 'zsh' },
-      { window: '1', paneId: '%41', command: 'node' },
+      { window: '3', windowName: 'dev', pane: '0', paneId: '%42', command: 'node' },
+      { window: '3', windowName: 'dev', pane: '1', paneId: '%43', command: 'zsh' },
+      { window: '0', windowName: 'zsh', pane: '0', paneId: '%40', command: 'zsh' },
+      { window: '1', windowName: 'metro', pane: '0', paneId: '%41', command: 'node' },
     ]
       .filter((pane) => {
         const { status: shown } = tmuxWorkerFromNodePane({
@@ -643,8 +650,7 @@ test('only a located worker of a run past launch raises observability-degraded',
           pane: {
             ...pane,
             session: 'mm-1',
-            pane: '0',
-            target: `mm-1:${pane.window}.${pane.paneId}`,
+            target: pane.paneId,
             signals,
           },
         });
@@ -669,6 +675,10 @@ test('only a located worker of a run past launch raises observability-degraded',
   assert.deepEqual(degradedPanes('monitoring', undefined, stale), [], 'worker not located');
   assert.deepEqual(degradedPanes('monitoring', located), ['%42'], 'absent hook');
   assert.deepEqual(degradedPanes('monitoring', located, stale), ['%42'], 'stale hook');
+  // Nudges record the window name and pane index, without a `%N` id.
+  const nudged = { session: 'mm-1', window: 'dev', pane: '0', target: 'mm-1:3.0' };
+  assert.deepEqual(degradedPanes('monitoring', nudged), ['%42'], 'nudged, absent hook');
+  assert.deepEqual(degradedPanes('monitoring', nudged, stale), ['%42'], 'nudged, stale hook');
 });
 
 test('tmuxWorkerFromNodePane names no linked runner without an exact pane locator', () => {

@@ -274,6 +274,8 @@ interface SlotCorrelation {
   workerTarget?: string;
   workerWindow?: string;
   workerPaneId?: string;
+  /** Pane index within `workerWindow`, for contexts recorded without a `%N` id (nudges). */
+  workerPane?: string;
   /** Runner whose hooks the worker pane must keep fresh; absent until a worker pane is active. */
   hookRunner?: string;
 }
@@ -284,15 +286,14 @@ function paneIsWorkerContext(
   correlation: SlotCorrelation | undefined,
 ): boolean {
   if (!correlation) return false;
-  const { workerTarget, workerWindow, workerPaneId } = correlation;
+  const { workerTarget, workerWindow, workerPaneId, workerPane } = correlation;
   if (!workerTarget && !workerWindow && !workerPaneId) return true;
   if (workerTarget && pane.target === workerTarget) return true;
   // Require exact `%N` pane-id equality when known; numeric pane indices fall back to window match.
-  if (workerPaneId && workerPaneId.startsWith('%')) {
-    return Boolean(pane.paneId && pane.paneId === workerPaneId);
-  }
-  if (workerWindow && pane.window === workerWindow) return true;
-  return false;
+  if (workerPaneId?.startsWith('%')) return pane.paneId === workerPaneId;
+  // Contexts record the window name (`dev`) when it has one; inventory `window` is the index.
+  if (!workerWindow || ![pane.window, pane.windowName].includes(workerWindow)) return false;
+  return !workerPane || pane.pane === workerPane;
 }
 
 /** True only when correlation names this exact pane (target or `%N` pane id); no session/window fallback. */
@@ -341,7 +342,7 @@ function workerCorrelation(run: Run): SlotCorrelation {
     ...(hookRunner ? { hookRunner } : {}),
     ...(worker?.target ? { workerTarget: worker.target } : {}),
     ...(worker?.window ? { workerWindow: worker.window } : {}),
-    ...(workerPaneId ? { workerPaneId } : {}),
+    ...(workerPaneId ? { workerPaneId } : worker?.pane ? { workerPane: worker.pane } : {}),
   };
 }
 
@@ -450,7 +451,6 @@ export function tmuxWorkerFromNodePane(params: {
       pane,
       observedAt,
       isWorkerPane ? correlation?.activityHint : undefined,
-      // Sibling shells and panes of a run without an active worker must not raise degraded alerts.
       isWorkerPane ? correlation?.hookRunner : undefined,
     ),
   };

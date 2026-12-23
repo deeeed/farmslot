@@ -268,6 +268,23 @@ test('readPaneSignals finds hooks through a project.json larger than 64 KiB', as
   assert.equal((await read())?.hook?.event, 'PostToolUse');
 });
 
+test('readPaneSignals refuses a project.json over 1 MiB instead of reading part of it', async (t) => {
+  const read = await slotRuntimeFixture(t, {
+    pool: 'real',
+    configs: { real: { ...RUNTIME_PATHS, padding: 'x'.repeat(1024 * 1024) } },
+  });
+  assert.equal(await read(), undefined);
+});
+
+test('readPaneSignals uses the pool project when the slot project is empty', async (t) => {
+  const read = await slotRuntimeFixture(t, {
+    pool: 'real',
+    slot: '',
+    configs: { real: RUNTIME_PATHS },
+  });
+  assert.equal((await read())?.hook?.event, 'PostToolUse');
+});
+
 test('readPaneSignals prefers the slot project over the pool project', async (t) => {
   const read = await slotRuntimeFixture(t, {
     pool: 'other',
