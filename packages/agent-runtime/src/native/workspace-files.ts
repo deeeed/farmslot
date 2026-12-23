@@ -1,12 +1,12 @@
-import { constants, statSync } from 'node:fs';
+import { constants, lstatSync, realpathSync, statSync } from 'node:fs';
 import { type FileHandle, lstat, open, opendir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 
-import {
-  type NativeWorkspaceListResult,
-  type NativeWorkspaceMediaKind,
-  type NativeWorkspaceReadResult,
-  normalizeNativeSessionInstructions,
+import type {
+  NativeSessionInstructions,
+  NativeWorkspaceListResult,
+  NativeWorkspaceMediaKind,
+  NativeWorkspaceReadResult,
 } from '@farmslot/protocol';
 
 export const WORKSPACE_TEXT_LIMIT = 1024 * 1024;
@@ -128,23 +128,39 @@ function isExpectedInstructionFsError(error: unknown): boolean {
   return typeof code === 'string' && EXPECTED_INSTRUCTION_FS_ERRORS.has(code);
 }
 
+/** Whether a path relative to a root leaves it; a name may itself start with two dots. */
+function isOutside(within: string): boolean {
+  return within === '..' || within.startsWith(`..${path.sep}`) || path.isAbsolute(within);
+}
+
+/** The workspace file a symlinked instruction file leads to; undefined when it leaves the workspace. */
+function instructionLinkTarget(cwd: string, file: string): string | undefined {
+  if (!lstatSync(file).isSymbolicLink()) return undefined;
+  const target = path.relative(realpathSync(cwd), realpathSync(file));
+  return isOutside(target) ? undefined : target;
+}
+
 /**
  * Cheap synchronous check of standard root-level workspace instruction files (`cwd` only,
- * zero recursive walk). Returns normalized relative filenames present as regular files.
+ * zero recursive walk). Returns the filenames present as regular files, and where links lead.
  */
-export function discoverWorkspaceInstructionSources(cwd: string): string[] {
-  if (!cwd) return [];
-  const found: string[] = [];
-  for (const filename of WORKSPACE_INSTRUCTION_FILENAMES) {
+export function discoverWorkspaceInstructions(
+  cwd: string,
+): Pick<NativeSessionInstructions, 'sources' | 'sourceTargets'> {
+  const sources: string[] = [];
+  const sourceTargets: Record<string, string> = {};
+  for (const filename of cwd ? WORKSPACE_INSTRUCTION_FILENAMES : []) {
     try {
-      if (statSync(path.join(cwd, filename)).isFile()) {
-        found.push(filename);
-      }
+      const file = path.join(cwd, filename);
+      if (!statSync(file).isFile()) continue;
+      sources.push(filename);
+      const target = instructionLinkTarget(cwd, file);
+      if (target) sourceTargets[filename] = target;
     } catch (error) {
       if (!isExpectedInstructionFsError(error)) throw error;
     }
   }
-  return normalizeNativeSessionInstructions({ sources: found })?.sources ?? [];
+  return { sources, sourceTargets };
 }
 
 function workspaceAccessError(message: string): NodeJS.ErrnoException {
@@ -167,8 +183,7 @@ export async function workspacePath(
   const base = await realpath(root);
   const target = path.resolve(base, ...parts);
   const within = path.relative(base, target);
-  if (within === '..' || within.startsWith(`..${path.sep}`) || path.isAbsolute(within))
-    throw workspaceAccessError('Path outside workspace is not allowed');
+  if (isOutside(within)) throw workspaceAccessError('Path outside workspace is not allowed');
   let current = base;
   for (const part of parts) {
     current = path.join(current, part);

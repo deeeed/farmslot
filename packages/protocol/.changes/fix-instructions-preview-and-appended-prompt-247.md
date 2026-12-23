@@ -1,0 +1,1 @@
+- Session instructions can name the workspace file behind a symlinked instruction file (`sourceTargets`).

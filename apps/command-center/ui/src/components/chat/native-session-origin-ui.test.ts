@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import type { NativeSessionEvent } from '@farmslot/protocol';
 
-import { litBinding, litText } from '../../testing/lit-text.js';
+import { litBinding, litBindings, litText } from '../../testing/lit-text.js';
 
 import {
   nativeSessionOriginStyles,
@@ -98,7 +98,9 @@ test('renderSessionInstructionsDisclosure hides when absent and renders sources 
       renderSessionInstructionsDisclosure({
         instructions: undefined,
         expanded: false,
+        canOpen: true,
         onToggle() {},
+        onOpen() {},
       }),
     ),
     '',
@@ -110,12 +112,15 @@ test('renderSessionInstructionsDisclosure hides when absent and renders sources 
       systemPrompt: 'Follow repository guidelines carefully.',
     },
     expanded: false,
+    canOpen: true,
     onToggle() {},
+    onOpen() {},
   });
   const collapsedText = litText(collapsed);
   assert.match(collapsedText, /Instructions \(2\)/);
   assert.doesNotMatch(collapsedText, /AGENTS\.md/);
 
+  const opened: string[] = [];
   const expanded = renderSessionInstructionsDisclosure({
     instructions: {
       sources: ['AGENTS.md', 'CLAUDE.md'],
@@ -123,13 +128,39 @@ test('renderSessionInstructionsDisclosure hides when absent and renders sources 
       truncated: true,
     },
     expanded: true,
+    canOpen: true,
     onToggle() {},
+    onOpen: (source) => opened.push(source),
   });
   const expandedText = litText(expanded);
   assert.match(expandedText, /AGENTS\.md/);
   assert.match(expandedText, /CLAUDE\.md/);
   assert.match(expandedText, /Follow repository guidelines carefully\./);
   assert.match(expandedText, /Instructions metadata truncated\./);
+  assert.match(expandedText, /Appended by Farmslot</);
+  assert.doesNotMatch(expandedText, /System prompt/);
+
+  const [, ...chips] = litBindings(expanded, '@click=') as Array<() => void>;
+  assert.equal(chips.length, 2, 'one button per instruction file');
+  for (const open of chips) open();
+  assert.deepEqual(opened, ['AGENTS.md', 'CLAUDE.md']);
+  assert.deepEqual(litBindings(expanded, '?disabled='), [false, false]);
+});
+
+test('instruction chips follow the interactive affordance and take no inline style', () => {
+  const { cssText } = nativeSessionOriginStyles;
+  assert.match(cssText, /\.session-instructions-chip\s*\{[^}]*cursor: pointer/);
+  assert.match(cssText, /\.session-instructions-chip:hover[^{]*\{[^}]*background:/);
+  assert.match(cssText, /\.session-instructions-chip:focus-visible\s*\{[^}]*outline:/);
+  const locked = renderSessionInstructionsDisclosure({
+    instructions: { sources: ['AGENTS.md'] },
+    expanded: true,
+    canOpen: false,
+    onToggle() {},
+    onOpen() {},
+  });
+  assert.deepEqual(litBindings(locked, '?disabled='), [true], 'no file access, no preview');
+  assert.doesNotMatch(litText(locked), /style=/);
 });
 
 test('sticky opening-prompt banner uses opaque solid background, z-index 4, zero top gap, and drop shadow', () => {

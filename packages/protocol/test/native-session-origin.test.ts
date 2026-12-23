@@ -155,12 +155,14 @@ test('normalizeNativeSessionInstructions bounds systemPrompt and deduplicates/ca
   const normalized = normalizeNativeSessionInstructions({
     systemPrompt: 'x'.repeat(NATIVE_SYSTEM_PROMPT_MAX_BYTES + 100),
     sources: ['AGENTS.md', 'CLAUDE.md', 'AGENTS.md', ...manySources],
+    sourceTargets: { 'AGENTS.md': 'CLAUDE.md', 'FILE_11.md': 'dropped.md', 'CLAUDE.md': '' },
   });
   assert.ok(normalized);
   assert.equal(hasNativeSessionInstructions(normalized), true);
   assert.equal(normalized.truncated, true);
   assert.equal(normalized.sources?.length, NATIVE_INSTRUCTION_SOURCES_MAX_COUNT);
   assert.deepEqual(normalized.sources?.slice(0, 2), ['AGENTS.md', 'CLAUDE.md']);
+  assert.deepEqual(normalized.sourceTargets, { 'AGENTS.md': 'CLAUDE.md' });
   assert.ok(
     new TextEncoder().encode(normalized.systemPrompt ?? '').byteLength <=
       NATIVE_SYSTEM_PROMPT_MAX_BYTES,

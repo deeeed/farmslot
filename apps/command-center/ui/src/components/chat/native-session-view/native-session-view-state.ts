@@ -281,6 +281,8 @@ export abstract class NativeSessionViewState extends LitElement {
   @state() openingPromptOpen = false;
   /** Whether the optional session instructions disclosure is expanded. */
   @state() instructionsOpen = false;
+  /** Instruction file shown in the preview dialog; empty when it is closed. */
+  @state() instructionFile = '';
   /** Bounded single-entry last-known context occupancy for the active session across projection rollovers. */
   retainedContextFill?: { scope: string; metrics: NativeContextFillMetrics };
   /** Explicit model prefilled by "New session here" so node-change reset in updated() preserves it. */
