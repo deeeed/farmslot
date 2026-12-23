@@ -2084,7 +2084,7 @@ async function executeCompleteStepUnmeasured(
     artifacts: completion.artifacts,
     cliCommand,
     diffStat,
-    heldCandidate: bindHeldResult(getRun(runId), heldCandidate),
+    heldCandidate: await bindHeldResult(getRun(runId), heldCandidate),
     resultPackage: finalizedEvalPackage
       ? {
           packageId: finalizedEvalPackage.packageId,

@@ -10,6 +10,7 @@ import {
   completesWithoutPublication,
   type Run,
   runCompletionRequestError,
+  type RunOutput,
 } from '@farmslot/protocol';
 
 import type { execOnSlot } from '../core/exec.js';
@@ -115,7 +116,7 @@ test('work that a promotion would lose is refused', async (t) => {
   assert.ok(!getRun(run.id)?.parkedCommits?.some((entry) => entry.commits.length));
 });
 
-test('a held candidate names its retained result, and a result that was not retained is refused', () => {
+test('a held candidate names its retained result, and a result that was not retained is refused', async () => {
   const candidate = {
     slotId: 'hold-slot',
     branch: 'trial',
@@ -138,7 +139,8 @@ test('a held candidate names its retained result, and a result that was not reta
     },
   };
   const held = policyRun('hold-for-promotion');
-  assert.deepEqual(bindHeldResult({ ...held, output }, candidate), {
+  const readable = async () => {};
+  assert.deepEqual(await bindHeldResult({ ...held, output }, candidate, readable), {
     ...candidate,
     output: {
       manifestDigest: 'manifest',
@@ -146,13 +148,32 @@ test('a held candidate names its retained result, and a result that was not reta
       reportPath: 'artifacts/pr-description.md',
     },
   });
-  for (const [broken, message] of [
-    [undefined, /was not retained/],
-    [{ ...output, artifactBundle: undefined }, /was not retained/],
-    [{ ...output, reportPath: undefined }, /no worker report/],
-    [{ ...output, captureError: 'disk full' }, /disk full/],
-  ] as const)
-    assert.throws(() => bindHeldResult({ ...held, output: broken }, candidate), message);
+  // A file the bundle never keeps is not a loss.
+  const excluded = { ...output, retentionMissingData: ['excluded:artifacts/tmp.bin'] };
+  assert.ok(await bindHeldResult({ ...held, output: excluded }, candidate, readable));
+  const refusals: Array<[Partial<RunOutput>, RegExp]> = [
+    [{ artifactBundle: undefined }, /was not retained/],
+    [{ reportPath: undefined }, /no worker report/],
+    [{ captureError: 'disk full' }, /disk full/],
+    [
+      { retentionMissingData: ['media-capacity:artifacts/oversize.mp4'] },
+      /not retained: media-capacity:artifacts\/oversize\.mp4/,
+    ],
+  ];
+  for (const [broken, message] of refusals)
+    await assert.rejects(
+      bindHeldResult({ ...held, output: { ...output, ...broken } }, candidate, readable),
+      message,
+    );
+  await assert.rejects(
+    bindHeldResult({ ...held, output: undefined }, candidate, readable),
+    /was not retained/,
+  );
+  // The recorded bundle does not exist, so the real reader finds no report in it.
+  await assert.rejects(
+    bindHeldResult({ ...held, output }, candidate),
+    /its report cannot be read back/,
+  );
 });
 
 const policyRun = (completionPolicy: Run['completionPolicy'], flowType: Run['flowType'] = 'dev') =>

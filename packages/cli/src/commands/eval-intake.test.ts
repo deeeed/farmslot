@@ -8,6 +8,7 @@ import { after, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { evalIntake, type EvalIntakeResult } from './eval-intake.js';
+import { redactCredentials } from './eval-intake-redact.js';
 import { checkAntiSteering, scrubTicketText } from './eval-intake-text.js';
 
 const cli = fileURLToPath(new URL('../../bin/farmslot.mjs', import.meta.url));
@@ -202,6 +203,36 @@ describe('farmslot eval intake', { concurrency: 2 }, () => {
   });
 });
 
+test('a live changelog that stops early is refused', async () => {
+  const bin = path.join(root, 'short-bin');
+  mkdirSync(bin);
+  const { comment: _comment, ...fields } = issue.fields;
+  const none = JSON.stringify({ comments: [], total: 0 });
+  // The later edit is entry 2, which Jira counts but never returns.
+  for (const [index, second] of [{ values: [], total: 2 }, { values: [] }].entries()) {
+    const files = [
+      write(`short-${index}-issue.json`, JSON.stringify({ ...issue, fields })),
+      write(`short-${index}-none.json`, none),
+      write(`short-${index}-1.json`, JSON.stringify({ values: histories, total: 2 })),
+      write(`short-${index}-2.json`, JSON.stringify(second)),
+    ];
+    writeFileSync(
+      path.join(bin, 'keys-jira'),
+      `#!/bin/sh\ncase "$1" in\n*/comment*) cat '${files[1]}' ;;\n*/changelog*startAt=0*) cat '${files[2]}' ;;\n*/changelog*) cat '${files[3]}' ;;\n*) cat '${files[0]}' ;;\nesac\n`,
+      { mode: 0o755 },
+    );
+    const previous = process.env.PATH;
+    process.env.PATH = `${bin}:${previous}`;
+    try {
+      await assert.rejects(evalIntake({ jira: 'PERP-42', before: '2026-01-04' }), {
+        code: 'EVAL_INTAKE_HISTORY_MISSING',
+      });
+    } finally {
+      process.env.PATH = previous;
+    }
+  }
+});
+
 test('a request that cannot be placed before the PR is refused', async () => {
   const jiraJson = issueFile;
   for (const [options, code] of [
@@ -241,13 +272,20 @@ test('a credential in the ticket never reaches the output', async () => {
     `https://files.example/log?X-Amz-Signature=${MARKER}&v=1`,
     `https://files.example/log?access_token=${MARKER}`,
     `API_TOKEN=${MARKER}`,
+    `Authorization: Basic ${Buffer.from(`user:${MARKER}`).toString('base64')}`,
+    `curl -H 'authorization: basic ${MARKER}' -u admin:${MARKER} https://files.example`,
+    `sent Basic ${Buffer.from(`user:${MARKER}`).toString('base64')} twice`,
+    `Authorization: Digest username="user", response="${MARKER}"`,
+    `X-Api-Key: ${MARKER}`,
+    `Cookie: a=1; session=${MARKER}`,
   ];
   const { comment: _comment, ...fields } = issue.fields;
   const description = `See the log.\n${secrets.join('\n')}`;
   const ticket = { ...issue, fields: { ...fields, description, updated: at(2) } };
   const jiraJson = write('secrets.json', JSON.stringify(ticket));
   const kept = await evalIntake({ jiraJson, before: '2026-01-04' });
-  assert.doesNotMatch(JSON.stringify(kept), new RegExp(MARKER));
+  const encoded = Buffer.from(`user:${MARKER}`).toString('base64');
+  assert.doesNotMatch(JSON.stringify(kept), new RegExp(`${MARKER}|${encoded}`));
   assert.match(kept.cleanedText, /See the log\./);
   assert.doesNotMatch(kept.cleanedText, /github/);
   const broken = write('broken.json', `{"key": ${MARKER}}`);
@@ -288,27 +326,52 @@ test('no form of a ticket or GitHub link survives scrubbing', () => {
     'x github\\.com/example/app y',
     'x https://git%68ub.com/example/app y',
     'x https://redirect.example/?to=https%3A%2F%2Fgithub%E3%80%82com%2Fexample y',
+    'x [details](//git%68ub.com/example/app/issues/7 "issue") y',
+    "x [details](<https://github.com/example/app> 'an \\' issue') y",
+    'x [details](//example.atlassi%61n.net/wiki (page)) y',
+    'x [ref]: //git%68ub.com/example/app y',
+    'x [![shot](a.png)](//git%68ub.com/example/app "t") y',
+    'x git%68ub.com/example/app y',
     'x PERP\u201141 and PERP\\-41 y',
     `x ${'a1'.repeat(20)} y`,
   ]) {
     const cleaned = scrub(source);
     assert.doesNotMatch(
-      cleaned,
+      `${cleaned} ${decodeURIComponent(cleaned)}`,
       /github|git@|atlassian|\/browse\/|perp-?\d|#\d|pull request|[0-9a-f]{7}/i,
       `${source} -> ${cleaned}`,
     );
   }
 });
 
+test('a scrubbed link leaves its label and nothing of its address', () => {
+  for (const [source, expected] of [
+    ['x [details](//git%68ub.com/example/app/issues/7 "issue") y', 'x details y'],
+    ["x [wiki](<https://example.atlassian.net/wiki> 'the \\' page') y", 'x wiki y'],
+    ['x //redirect.example/?to=git%68ub.com/example/app y', 'x y'],
+  ] as const)
+    assert.equal(scrub(source), expected);
+});
+
 test('scrubbing leaves ordinary ticket text alone', () => {
   for (const source of [
     'Use SHA-256 and ISO-8601 dates; see https://example.com/spec#7.',
     'Step 3: open Perps, set 10x. Expected 100%, got 98.5%.',
+    'Basic functionality fails. Authorization: users must log in. See //example.com/a "b".',
+    'See [docs](https://example.com/a%20b "Docs") at 100%25 zoom.',
     // Only a disguised link is rewritten; other typography stays as written.
     'Prix\u00A0: 5\u2009€ … \uFF11\uFF12 &amp; C:\\-x \u{1F468}\u200D\u{1F4BB} 東京。大阪',
     '- item\n  - nested\n\n```\nconst a = b[0](c);\n```',
   ])
     assert.equal(scrub(source), source);
+});
+
+test('redaction leaves ordinary words alone', () => {
+  for (const source of [
+    'Basic functionality fails; basic auth: see the token list.',
+    'Authorization: users must log in. The cookie banner stays.',
+  ])
+    assert.equal(redactCredentials(source), source);
 });
 
 test('the gate judges names of code, not wording', () => {
@@ -317,6 +380,7 @@ test('the gate judges names of code, not wording', () => {
   for (const allowed of [
     'The price shown in PerpsView is wrong and/or late (e.g. on Android).',
     'The price (late on Android) is wrong. Open the user Profile...',
+    'price["format"]() fails, see [the "late" price].',
     'Price.tsx calls price.format() with log_level.',
   ])
     assert.equal(checkAntiSteering(original, allowed).status, 'passed', allowed);
@@ -335,6 +399,9 @@ test('the gate judges names of code, not wording', () => {
     'Edit the Dockerfile.',
     'Edit config/Makefile',
     'Call price::format',
+    'Call cache["invalidate"]()',
+    "Read cache?.['stale']",
+    'Read list[0]["stale"]',
     'Call price->format',
     'Call price#format',
   ])

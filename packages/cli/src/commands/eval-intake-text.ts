@@ -57,7 +57,10 @@ export function jiraText(value: unknown): string {
 }
 
 const URL_TAIL = String.raw`[^\s<>"'|\])}]*`;
-const LINK = String.raw`\b[a-z][a-z0-9+.-]*:\/\/${URL_TAIL}`;
+/** Also without a scheme: a page resolves `//host/path` to its own. */
+const LINK = String.raw`(?:\b[a-z][a-z0-9+.-]*:)?\/\/${URL_TAIL}`;
+const MARKDOWN_LINK =
+  /\[([^\]|\n]*)\]\(\s*<?([^)\s>]+)>?(?:\s+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^)\\])*\)))?\s*\)/g;
 const GITHUB_HOST = String.raw`(?:[\w-]+\.)*(?:github\.com|githubusercontent\.com|github\.dev)`;
 const JIRA_HOST = String.raw`(?:[\w-]+\.)*(?:atlassian\.(?:net|com)|jira\.com)`;
 const BARE = String.raw`(?<![\w.-])(?:[\w.-]+@)?`;
@@ -143,7 +146,8 @@ export function scrubTicketText(
   const named = (value: string) => github.test(value) || jira.test(value);
   const urlKind = (url: string): RemovedTokenKind | undefined => {
     // The parsed host is where the link goes, however its host was written.
-    const host = URL.canParse(url) ? new URL(url).hostname : '';
+    const absolute = url.startsWith('//') ? `https:${url}` : url;
+    const host = URL.canParse(absolute) ? new URL(absolute).hostname : '';
     const plain = `${host} ${canonical(decoded(url))}`;
     return github.test(plain) ? 'github-url' : jira.test(plain) ? 'jira-url' : undefined;
   };
@@ -185,14 +189,14 @@ export function scrubTicketText(
   // Removing one token can join its neighbours into another, so scrub until nothing is left.
   for (let previous = ''; previous !== text; ) {
     previous = text;
-    // A disguised link is written out so the patterns below see it; other text keeps its bytes.
-    text = text.replace(/\S+/g, (token) => {
-      const plain = canonical(token);
-      return !named(token) && named(plain) ? plain : token;
-    });
-    text = text.replace(/\[([^\]|\n]*)\]\(([^)\s]+)\)/g, label);
+    text = text.replace(MARKDOWN_LINK, label);
     text = text.replace(/\[([^\]|\n]*)\|([^\]\s]+)\]/g, label);
     text = drop(text, LINK, urlKind);
+    // What is still disguised is written out so the rules below see it; other text keeps its bytes.
+    text = text.replace(/\S+/g, (token) => {
+      const plain = canonical(decoded(token));
+      return !named(token) && named(plain) ? plain : token;
+    });
     for (const [kind, pattern] of rules) text = drop(text, pattern, () => kind);
   }
   return { text: text.replace(/[ \t]+$/gm, '').trim(), removed: [...counts.values()] };
@@ -250,10 +254,22 @@ function codeWords(text: string): string[] {
   return [...shaped, ...marked, ...called, ...tags];
 }
 
-const memberTokens = (text: string) =>
-  matches(text, /[A-Za-z_$][\w$]*(?:(?:\??\.|::|->|#)[A-Za-z_$][\w$]*)+/g).filter(
-    (token) => !/^(?:e\.g|i\.e|a\.k\.a)$/i.test(token) && !FILE_NAME.test(token),
-  );
+/** `cache["invalidate"]` names the same member as `cache.invalidate`. */
+const BRACKET_MEMBER = /(?<=[\w$)\]])(?:\?\.)?\[\s*(["'`])([\w$-]+)\1\s*\]/g;
+
+const memberTokens = (source: string) => {
+  const text = source.replace(BRACKET_MEMBER, '.$2');
+  // After a call or an index there is no name to join the member to.
+  const loose = [...source.matchAll(BRACKET_MEMBER)]
+    .filter(({ index }) => /[)\]]/.test(source[index - 1] ?? ''))
+    .map((match) => `[${match[2]}]`);
+  return [
+    ...loose,
+    ...matches(text, /[A-Za-z_$][\w$]*(?:(?:\??\.|::|->|#)[A-Za-z_$][\w$]*)+/g).filter(
+      (token) => !/^(?:e\.g|i\.e|a\.k\.a)$/i.test(token) && !FILE_NAME.test(token),
+    ),
+  ];
+};
 
 /**
  * A rewrite may only drop or rephrase. A path or identifier that the pre-PR ticket never named

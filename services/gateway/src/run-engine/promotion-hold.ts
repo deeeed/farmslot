@@ -1,5 +1,5 @@
 // promotion-hold.ts — freeze a hold-for-promotion run's branch at COMPLETE.
-import { DEFAULT_BRANCH, type Run } from '@farmslot/protocol';
+import { DEFAULT_BRANCH, type Run, type RunArtifactBundleRef } from '@farmslot/protocol';
 
 import { withFarmGitConfig } from '../core/farm-git.js';
 import {
@@ -11,6 +11,8 @@ import {
 } from '../core/index.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import { assertRunCommitSignatures } from '../run-completion/commit-signatures.js';
+import { readRetainedBundleFor } from '../run-completion/retained-artifacts.js';
+import { unretainedArtifacts } from '../run-completion/unretained-artifacts.js';
 import { ownsRunBranch, parkRunBranchCommits } from '../run-lifecycle/validation-run-commits.js';
 import { getRun } from '../runs/store.js';
 import { isNoCodeTerminalDisposition } from '../tasks/worker-signals.js';
@@ -108,27 +110,41 @@ export async function freezeHeldCandidate(runId: string): Promise<HeldCandidate 
   );
 }
 
-/** Name the retained output beside the frozen commit. Call it after COMPLETE captured the output. */
-export function bindHeldResult(
+async function readRetainedReport(run: Run, bundle: RunArtifactBundleRef, reportPath: string) {
+  await (await readRetainedBundleFor(bundle, run.id)).resolveEntry(reportPath);
+}
+
+/**
+ * Name the retained output beside the frozen commit. Call it after COMPLETE captured the output:
+ * the slot is released next, so an artifact the bundle does not hold would be lost with it.
+ */
+export async function bindHeldResult(
   run: Run | undefined,
   candidate: HeldCandidate | undefined,
-): HeldResult | undefined {
+  readReport: typeof readRetainedReport = readRetainedReport,
+): Promise<HeldResult | undefined> {
   if (!run || !candidate) return undefined;
+  const action =
+    'Restore the report and free space for the artifacts, then replay complete on this run.';
   const { output } = run;
   const bundle = output?.artifactBundle;
-  if (!output || output.captureError || !bundle || !output.reportPath)
-    refuse(
-      run,
-      output?.captureError ??
-        (bundle ? 'its result has no worker report' : 'its result package was not retained'),
-      'Restore the report in the task artifacts, then replay complete on this run.',
-    );
+  if (!output || output.captureError || !bundle)
+    refuse(run, output?.captureError ?? 'its result package was not retained', action);
+  const { reportPath } = output;
+  if (!reportPath) refuse(run, 'its result has no worker report', action);
+  const missing = unretainedArtifacts(output.retentionMissingData ?? []);
+  if (missing.length) refuse(run, `artifacts were not retained: ${missing.join(', ')}`, action);
+  try {
+    await readReport(run, bundle, reportPath);
+  } catch (error) {
+    refuse(run, `its report cannot be read back: ${(error as Error).message}`, action);
+  }
   return {
     ...candidate,
     output: {
       manifestDigest: output.manifestDigest,
       bundleDigest: bundle.bundleDigest,
-      reportPath: output.reportPath,
+      reportPath,
     },
   };
 }

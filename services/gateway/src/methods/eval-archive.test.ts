@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, beforeEach, test } from 'node:test';
@@ -186,6 +194,16 @@ test('a run whose side files cannot be deleted is still reported as purged', asy
   assert.ok(result.runs[0]?.cleanupError);
   assert.equal(existsSync(file(id)), false);
   assert.deepEqual(await cachedIds(), [], 'no reader sees a run whose record is gone');
+});
+
+test('a record with malformed experiment ids is kept and does not stop the purge', async () => {
+  const failed = [archived('failed'), archived('failed')].sort();
+  const malformed = archived('failed');
+  const record = JSON.parse(readFileSync(file(malformed), 'utf8'));
+  record.engineState.evalExperiment.trialId = 7;
+  writeFileSync(file(malformed), JSON.stringify(record));
+  assert.deepEqual(ids(await purge({ execute: true })), failed);
+  assert.deepEqual(await cachedIds(), [malformed]);
 });
 
 test('a mistyped purge request is refused before anything is read', async () => {

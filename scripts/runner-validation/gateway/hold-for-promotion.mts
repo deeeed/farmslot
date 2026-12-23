@@ -38,6 +38,7 @@ import {
   stopProcess,
   writeJson as json,
 } from '../lib/isolated-stack.mjs';
+import { readRetainedTaskFileReadOnly } from '../../../packages/run-bundle/src/index.js';
 import type {
   EvalArchivePurgeResult,
   EvalDatasetCaseUpsertResult,
@@ -304,6 +305,9 @@ try {
       run = (await gw.call<{ run: Run }>('run.get', { runId })).run;
       if (['failed', 'cancelled', 'blocked'].includes(run.status))
         throw new Error(`The held run ended ${run.status}: ${run.error ?? ''}`);
+      // Publishing starts with a request for approval; a held run asks for nothing.
+      const asked = run.decisions.find((decision) => !decision.resolvedAt);
+      assert.equal(asked, undefined, `the held run asked for a decision: ${asked?.title}`);
       return run.status === 'done' ? run : undefined;
     },
     60_000,
@@ -316,7 +320,7 @@ try {
         headSha: string;
         branch: string;
         commitCount: number;
-        output: { manifestDigest: string; reportPath: string };
+        output: { manifestDigest: string; bundleDigest: string; reportPath: string };
       }
     | undefined;
   assert.ok(held, `COMPLETE froze no candidate: ${JSON.stringify(complete?.outputs)}`);
@@ -341,15 +345,21 @@ try {
     60_000,
   );
   await rm(path.join(repo, '.task'), { recursive: true, force: true });
-  const copies = await Promise.all(
-    (await readdir(fixture, { recursive: true, withFileTypes: true }))
-      .filter((entry) => entry.isFile() && entry.name === path.basename(held.output.reportPath))
-      .map((entry) => readFile(path.join(entry.parentPath, entry.name))),
+  // The report is read from the recorded bundle, not from a staging copy that may also exist.
+  const bundle = finished.output?.artifactBundle;
+  assert.equal(bundle?.bundleDigest, held.output.bundleDigest);
+  const stored = (await readdir(fixture, { recursive: true, withFileTypes: true })).find(
+    (entry) => entry.isDirectory() && entry.name === held.output.bundleDigest,
   );
-  assert.ok(
-    copies.some((bytes) => createHash('sha256').update(bytes).digest('hex') === report.sha256),
-    'the report is still readable without the slot',
-  );
+  assert.ok(stored, 'the bundle is stored');
+  const retained = await readRetainedTaskFileReadOnly({
+    storeRoot: path.dirname(stored.parentPath),
+    bundleDigest: held.output.bundleDigest,
+    taskKey: bundle!.taskKey,
+    relativePath: held.output.reportPath,
+  });
+  assert.ok(retained, 'the bundle holds the report');
+  assert.equal(createHash('sha256').update(retained).digest('hex'), report.sha256);
   assert.equal(finished.prNumber ?? null, null);
   assert.equal(finished.prPublications?.length ?? 0, 0);
   assert.equal(remoteHeads(), remoteBefore, 'the remote has no new or moved branch');

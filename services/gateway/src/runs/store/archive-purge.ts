@@ -25,8 +25,10 @@ const PURGEABLE: ReadonlySet<string> = new Set(EVAL_ARCHIVE_PURGE_STATUSES);
  * a stray experiment field on a production run, or a plain comparison, is not a trial.
  */
 function isEvalTrial(run: Run): boolean {
+  // The archive reader does not check these nested fields, so they can hold anything.
+  const named = (id: unknown) => typeof id === 'string' && id.trim() !== '';
   const link = run.engineState?.evalExperiment;
-  return isEvalRun(run) && Boolean(link?.experimentId?.trim() && link.trialId?.trim());
+  return isEvalRun(run) && named(link?.experimentId) && named(link?.trialId);
 }
 
 /** Why this archived record must stay, or null. An unknown status stays. */
