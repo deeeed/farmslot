@@ -1,2 +1,2 @@
 - Separate Running, Failed and All runs and preview queued dispatches in Runs and Slot View.
-- Show usage, cost and copyable IDs in a centered Session details dialog.
+- Show usage, cost and copyable IDs in the Session details sheet.

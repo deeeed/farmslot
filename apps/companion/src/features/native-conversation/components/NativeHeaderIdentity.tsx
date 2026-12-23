@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { memo, useCallback, useMemo, useState } from 'react';
-import { Image, Modal, Pressable, ScrollView, Text, View } from 'react-native';
+import { Image, Pressable, Text, View } from 'react-native';
 
 import {
   type NativeOriginalPrompt,
@@ -11,6 +11,11 @@ import {
   sessionUsageDetails,
 } from '@farmslot/protocol';
 
+import {
+  BottomSheet,
+  BottomSheetHeader,
+  BottomSheetScrollView,
+} from '../../../components/BottomSheet';
 import { triggerSelectionHaptic } from '../../../lib/haptics';
 import { compactModelName, nativeProviderIcon } from '../../../lib/native-provider-icon';
 import { colors } from '../../../lib/theme';
@@ -181,73 +186,67 @@ export function NativeSessionInfoSheet({
   onClose: () => void;
   onOpenConnection?: () => void;
 }) {
+  const [openingConnection, setOpeningConnection] = useState(false);
   const { rows, costText } = sessionUsageDetails({
     analytics,
     liveUsage: info.liveUsage,
     model: info.model,
   });
   return (
-    <Modal transparent visible onRequestClose={onClose} animationType="fade">
-      <View style={styles.center} onAccessibilityEscape={onClose}>
-        <Pressable
-          style={styles.backdrop}
-          testID="companion-native-info-backdrop"
-          accessibilityLabel="Close session details"
-          onPress={onClose}
+    <BottomSheet
+      presentation="modal"
+      visible={!openingConnection}
+      onClose={onClose}
+      onDismiss={() => {
+        if (!openingConnection) return;
+        onClose();
+        onOpenConnection?.();
+      }}
+      testID="companion-native-info-sheet"
+      backdropTestID="companion-native-info-backdrop"
+      backdropAccessibilityLabel="Close session details"
+      header={
+        <BottomSheetHeader
+          title="Session details"
+          closeAccessibilityLabel="Close session details"
+          closeTestID="companion-native-info-close"
+          onClose={onClose}
         />
-        <View style={styles.panel} accessibilityViewIsModal testID="companion-native-info-sheet">
-          <View style={styles.heading}>
-            <Text accessibilityRole="header" style={styles.title}>
-              Session details
-            </Text>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Close session details"
-              testID="companion-native-info-close"
-              onPress={onClose}
-              style={styles.iconButton}
-            >
-              <Ionicons name="close" size={22} color={colors.textPrimary} />
-            </Pressable>
-          </View>
-          <ScrollView contentContainerStyle={styles.sheetBody}>
-            <Text style={styles.detailValue}>{headerTitle(info)}</Text>
-            <DetailRow label="Cost" value={costText} />
-            <View style={styles.metrics}>
-              {rows.map(([label, value]) => (
-                <View style={styles.metric} key={label}>
-                  <DetailRow label={label} value={value?.toLocaleString('en-US') ?? '—'} />
-                </View>
-              ))}
+      }
+    >
+      <BottomSheetScrollView contentContainerStyle={styles.sheetBody}>
+        <Text style={styles.detailValue}>{headerTitle(info)}</Text>
+        <DetailRow label="Cost" value={costText} />
+        <View style={styles.metrics}>
+          {rows.map(([label, value]) => (
+            <View style={styles.metric} key={label}>
+              <DetailRow label={label} value={value?.toLocaleString('en-US') ?? '—'} />
             </View>
-            <CopyId label="Session ID" value={info.id} testID="session" />
-            <CopyId label="Conversation ID" value={info.conversationId} testID="conversation" />
-            <DetailRow label="Version" value={info.version} />
-            <DetailRow label="Runner" value={info.runner} />
-            <DetailRow label="Model" value={info.model ?? 'Default model'} />
-            <DetailRow label="Node" value={info.executionNodeId} />
-            <DetailRow label="Worker" value={info.workerLabel} />
-            <DetailRow label="Directory" value={info.cwd} />
-            {info.prompt ? (
-              <NativeOriginalPromptCard key={info.id} id={info.id} prompt={info.prompt} />
-            ) : null}
-            {onOpenConnection ? (
-              <Pressable
-                testID="companion-native-connection"
-                accessibilityRole="button"
-                style={styles.sheetButton}
-                onPress={() => {
-                  onClose();
-                  onOpenConnection();
-                }}
-              >
-                <Text style={styles.sheetButtonText}>Connection</Text>
-              </Pressable>
-            ) : null}
-          </ScrollView>
+          ))}
         </View>
-      </View>
-    </Modal>
+        <CopyId label="Session ID" value={info.id} testID="session" />
+        <CopyId label="Conversation ID" value={info.conversationId} testID="conversation" />
+        <DetailRow label="Version" value={info.version} />
+        <DetailRow label="Runner" value={info.runner} />
+        <DetailRow label="Model" value={info.model ?? 'Default model'} />
+        <DetailRow label="Node" value={info.executionNodeId} />
+        <DetailRow label="Worker" value={info.workerLabel} />
+        <DetailRow label="Directory" value={info.cwd} />
+        {info.prompt ? (
+          <NativeOriginalPromptCard key={info.id} id={info.id} prompt={info.prompt} />
+        ) : null}
+        {onOpenConnection ? (
+          <Pressable
+            testID="companion-native-connection"
+            accessibilityRole="button"
+            style={styles.sheetButton}
+            onPress={() => setOpeningConnection(true)}
+          >
+            <Text style={styles.sheetButtonText}>Connection</Text>
+          </Pressable>
+        ) : null}
+      </BottomSheetScrollView>
+    </BottomSheet>
   );
 }
 
