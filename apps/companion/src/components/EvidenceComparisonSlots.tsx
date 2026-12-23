@@ -3,10 +3,10 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
   evidenceClipIndex,
-  evidenceInlineClipForRow,
   type EvidenceReviewComparisonMedia,
   type EvidenceReviewComparisonViewRow,
   type EvidenceReviewModel,
+  type EvidenceRowLayout,
 } from '@farmslot/adapter-sdk/evidence';
 
 import type { ArtifactHttpHeaders, ArtifactManifestEntry } from '../lib/artifact-url';
@@ -28,8 +28,9 @@ export function comparisonArtifact(media: EvidenceReviewComparisonMedia, url: st
   };
 }
 
-interface EvidenceComparisonSlotsProps {
+export interface EvidenceComparisonSlotsProps {
   row: EvidenceReviewComparisonViewRow;
+  layout: EvidenceRowLayout;
   evidenceModel: EvidenceReviewModel;
   runId: string;
   authHeaders?: ArtifactHttpHeaders;
@@ -43,11 +44,12 @@ interface EvidenceComparisonSlotsProps {
 }
 
 /**
- * An AC card without a full Before/After pair. A clip-backed AC with neither capture previews its
- * recorded sub-clip inline instead of two empty slots; otherwise each role keeps its own slot.
+ * An AC card without a full Before/After pair: only the proof it has, whether one side, the
+ * recorded sub-clip or a proof image. An absent capture takes no slot.
  */
 export function EvidenceComparisonSlots({
   row,
+  layout,
   evidenceModel,
   runId,
   authHeaders,
@@ -59,102 +61,132 @@ export function EvidenceComparisonSlots({
   onInlineClip,
 }: EvidenceComparisonSlotsProps) {
   const claimId = row.claim.id;
-  const inlineClip = evidenceInlineClipForRow(row);
-  if (inlineClip) {
-    const key = inlineClipKey(claimId);
-    const videoPath = evidenceModel.artifactPath(inlineClip.videoPath);
-    return (
-      <EvidenceInlineClipPreview
-        claimId={claimId}
-        clip={inlineClip}
-        uri={artifactUrl(videoPath)}
-        sha256={artifactMetaByPath.get(videoPath)?.sha256}
-        authHeaders={authHeaders}
-        active={activeInlineKey === key}
-        onActivate={() => onInlineClip({ type: 'activate', key })}
-        onOpenFullscreen={() => {
-          onInlineClip({ type: 'clear' });
-          const selection = evidenceModel.selectClaim(claimId);
-          const index = evidenceClipIndex(selection?.clips ?? [], inlineClip);
-          if (index >= 0) evidenceModel.cueClip(index);
-          open(videoPath);
-        }}
-      />
-    );
-  }
+  const { clip } = layout;
+  const captures = [
+    ...layout.sides.flatMap((role) => {
+      const media = role === 'before' ? row.selectedBefore : row.selectedAfter;
+      return media ? [{ role, label: role === 'before' ? 'Before' : 'After', media }] : [];
+    }),
+    ...(layout.lead ? [{ role: 'proof' as const, label: 'Proof', media: layout.lead }] : []),
+  ];
+  const clipKey = inlineClipKey(claimId);
+  const clipPath = clip ? evidenceModel.artifactPath(clip.videoPath) : '';
   return (
-    <View style={styles.row}>
-      {(['before', 'after'] as const).map((role) => {
-        const media = role === 'before' ? row.selectedBefore : row.selectedAfter;
-        const converted = media ? comparisonArtifact(media, artifactUrl(media.artifactPath)) : null;
-        const label = role === 'before' ? 'Before' : 'After';
+    <>
+      {clip ? (
+        <EvidenceInlineClipPreview
+          claimId={claimId}
+          clip={clip}
+          uri={artifactUrl(clipPath)}
+          sha256={artifactMetaByPath.get(clipPath)?.sha256}
+          authHeaders={authHeaders}
+          active={activeInlineKey === clipKey}
+          onActivate={() => onInlineClip({ type: 'activate', key: clipKey })}
+          onOpenFullscreen={() => {
+            onInlineClip({ type: 'clear' });
+            const selection = evidenceModel.selectClaim(claimId);
+            const index = evidenceClipIndex(selection?.clips ?? [], clip);
+            if (index >= 0) evidenceModel.cueClip(index);
+            open(clipPath);
+          }}
+        />
+      ) : null}
+      {captures.map(({ role, label, media }) => {
+        const converted = comparisonArtifact(media, artifactUrl(media.artifactPath));
         const testId = `companion-evidence-comparison-${claimId}-${role}`;
         const key = inlineMediaKey(claimId, role);
         return (
           <View key={role} style={styles.slot}>
             <Text style={styles.title}>{label}</Text>
-            {media && converted ? (
-              <>
-                <Pressable
-                  onPress={() => {
-                    evidenceModel.selectComparisonMedia(media.identity);
-                    open(media.artifactPath);
-                  }}
-                  testID={testId}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Open ${role} artifact ${media.artifactPath}`}
-                >
-                  <CompareMedia
-                    artifact={converted}
-                    testIdPrefix={testId}
-                    authHeaders={authHeaders}
-                    height={180}
-                    active={activeInlineKey === key}
-                    onActivate={() => onInlineClip({ type: 'activate', key })}
-                  />
-                </Pressable>
-                {onAnnotateVisual && media.mediaType === 'image' ? (
-                  <Pressable
-                    testID={`companion-evidence-annotate-${claimId}-${role}`}
-                    accessibilityRole="button"
-                    style={styles.action}
-                    onPress={() =>
-                      onAnnotateVisual({
-                        uri: converted.url,
-                        label: `${claimId} · ${label}`,
-                        artifactPath: media.artifactPath,
-                        runId,
-                        recipeRunId:
-                          media.recipeRunId ??
-                          artifactMetaByPath.get(media.artifactPath)?.recipeRunId,
-                        bundleDigest: artifactMetaByPath.get(media.artifactPath)?.bundleDigest,
-                        headers: authHeaders,
-                        sha256: artifactMetaByPath.get(media.artifactPath)?.sha256,
-                      })
-                    }
-                  >
-                    <Text style={styles.actionText}>Annotate</Text>
-                  </Pressable>
-                ) : null}
-              </>
-            ) : (
-              <Text style={styles.subtitle}>No qualified {role} capture</Text>
-            )}
+            <Pressable
+              onPress={() => {
+                evidenceModel.selectComparisonMedia(media.identity);
+                open(media.artifactPath);
+              }}
+              testID={testId}
+              accessibilityRole="button"
+              accessibilityLabel={`Open ${role} artifact ${media.artifactPath}`}
+            >
+              <CompareMedia
+                artifact={converted}
+                testIdPrefix={testId}
+                authHeaders={authHeaders}
+                height={180}
+                active={activeInlineKey === key}
+                onActivate={() => onInlineClip({ type: 'activate', key })}
+              />
+            </Pressable>
+            {media.limitation ? <Text style={styles.subtitle}>{media.limitation}</Text> : null}
+            {onAnnotateVisual && media.mediaType === 'image' ? (
+              <AnnotateCapture
+                testID={`companion-evidence-annotate-${claimId}-${role}`}
+                action="Annotate"
+                label={`${claimId} · ${label}`}
+                media={converted}
+                runId={runId}
+                authHeaders={authHeaders}
+                artifactMetaByPath={artifactMetaByPath}
+                onAnnotateVisual={onAnnotateVisual}
+              />
+            ) : null}
           </View>
         );
       })}
-    </View>
+      {evidenceModel.comparisonFilter === 'all' &&
+      layout.sides.length === 1 &&
+      layout.sides[0] === 'before' ? (
+        <Text style={styles.subtitle}>No qualified After capture</Text>
+      ) : null}
+    </>
+  );
+}
+
+/** Opens the annotator on one retained image, with the source it was captured from. */
+export function AnnotateCapture({
+  testID,
+  action,
+  label,
+  media,
+  runId,
+  authHeaders,
+  artifactMetaByPath,
+  onAnnotateVisual,
+}: {
+  testID: string;
+  action: string;
+  label: string;
+  media: ReturnType<typeof comparisonArtifact>;
+  runId: string;
+  authHeaders?: ArtifactHttpHeaders;
+  artifactMetaByPath: ReadonlyMap<string, ArtifactManifestEntry>;
+  onAnnotateVisual(target: UniversalImageTarget): void;
+}) {
+  const meta = artifactMetaByPath.get(media.artifactPath);
+  return (
+    <Pressable
+      testID={testID}
+      accessibilityRole="button"
+      style={styles.action}
+      onPress={() =>
+        onAnnotateVisual({
+          uri: media.url,
+          label,
+          artifactPath: media.artifactPath,
+          runId,
+          recipeRunId: media.recipeRunId ?? meta?.recipeRunId,
+          bundleDigest: meta?.bundleDigest,
+          headers: authHeaders,
+          sha256: meta?.sha256,
+        })
+      }
+    >
+      <Text style={styles.actionText}>{action}</Text>
+    </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  row: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.sm,
-    marginTop: spacing.sm,
-  },
-  slot: { flex: 1, gap: spacing.xs },
+  slot: { gap: spacing.xs, marginTop: spacing.sm },
   title: {
     color: colors.textPrimary,
     fontSize: fonts.sizeMd,
@@ -166,6 +198,7 @@ const styles = StyleSheet.create({
     marginTop: spacing.xs,
   },
   action: {
+    alignSelf: 'flex-start',
     backgroundColor: colors.accent + '18',
     borderColor: colors.accent + '55',
     borderRadius: 999,

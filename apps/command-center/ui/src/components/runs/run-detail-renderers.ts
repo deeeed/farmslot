@@ -86,6 +86,7 @@ import { isBlockedRunCalloutEligible } from './run-blocked-model.js';
 import type { RunLifecycleAction } from './run-detail-actions.js';
 import { renderCancelledRunSlotChoices } from './run-detail-cancelled-slot-renderers.js';
 import { renderReviewChain, renderRunCost } from './run-detail-cost.js';
+import { runShowsOutputCompare } from './run-detail-decision-renderers.js';
 export { renderReviewChain } from './run-detail-cost.js';
 import {
   canLaunchComparisonSibling,
@@ -1197,6 +1198,7 @@ export function renderRunDetailView(ctx: RunDetailViewContext) {
         .acceptanceCriteria=${ctx.acceptanceCriteria}
         .acceptanceStatusError=${ctx.acceptanceStatusError}
         .acceptanceRowHeld=${ctx.acceptanceRowHeld}
+        .acceptanceCompared=${runShowsOutputCompare(r, ctx.evidenceModel)}
         .acceptanceEvidenceLinks=${ctx.acceptanceEvidenceLinks}
         .acceptanceEvidenceLinksError=${ctx.acceptanceEvidenceLinksError}
         .priorFamilyProof=${ctx.priorFamilyProof}

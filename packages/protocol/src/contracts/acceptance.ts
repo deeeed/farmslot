@@ -153,12 +153,13 @@ export const acceptanceCriteriaView: (
 export type AcceptanceStatusSource = 'ledger' | 'evidence-manifest';
 
 /**
- * Explicitly retained historical criterion links in the task namespace. Current
- * readers do not derive them from manifest covers. Links establish neither
- * verdicts nor a recording timeline and remain display only.
+ * Criterion links that are display only: they establish neither a verdict, a
+ * Before/After role nor a recording timeline. Either retained historical links in
+ * the task namespace, or the images a run's evidence manifest says cover a criterion
+ * (`RunRecordedEvidenceReview.captureLinks`, package-relative).
  */
 export interface AcceptanceEvidenceLink {
-  /** `AC-<N>`, a criterion the handoff registered. */
+  /** `AC-<N>`, as the handoff registers criteria. */
   id: string;
   evidence: string[];
 }

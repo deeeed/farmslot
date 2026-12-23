@@ -71,6 +71,8 @@ export interface RunDetailHost extends RunDetailState {
   _visualReviewMessage: string;
   _visualReviewScope: string;
   _evidenceGroupId: string | null;
+  /** The attempt the shown package belongs to; set even while its media paths are task-relative. */
+  _evidenceServedGroupId: string | null;
   _evidenceTaskRelative: boolean;
   _sharedPanelFocusKey: string;
   _artifactBrowserFocusedRun: string;

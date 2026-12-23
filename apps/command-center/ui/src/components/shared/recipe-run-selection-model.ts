@@ -1,6 +1,7 @@
 import type { RecipeRunArtifactGroup } from '@farmslot/protocol';
 
-export type RecipeRunIdLike = Pick<RecipeRunArtifactGroup, 'id'>;
+export type RecipeRunIdLike = Pick<RecipeRunArtifactGroup, 'id'> &
+  Partial<Pick<RecipeRunArtifactGroup, 'promoted'>>;
 
 export function recipeRunIdExists(
   recipeRuns: readonly RecipeRunIdLike[],
@@ -9,8 +10,15 @@ export function recipeRunIdExists(
   return Boolean(recipeRunId && recipeRuns.some((group) => group.id === recipeRunId));
 }
 
+/** With no usable pick, the attempt the latest-valid pointer names; groups are not in run order. */
+function fallbackRecipeRun<RecipeRun extends RecipeRunIdLike>(
+  recipeRuns: readonly RecipeRun[],
+): RecipeRun | undefined {
+  return recipeRuns.find((group) => group.promoted) ?? recipeRuns[0];
+}
+
 export function firstAvailableRecipeRunId(recipeRuns: readonly RecipeRunIdLike[]): string {
-  return recipeRuns[0]?.id ?? '';
+  return fallbackRecipeRun(recipeRuns)?.id ?? '';
 }
 
 export function desiredRecipeRunId(
@@ -27,6 +35,9 @@ export function selectedRecipeRun<RecipeRun extends RecipeRunIdLike>(
   recipeRuns: readonly RecipeRun[],
   selectedRecipeRunId: string,
 ): RecipeRun | null {
-  if (recipeRuns.length === 0) return null;
-  return recipeRuns.find((group) => group.id === selectedRecipeRunId) ?? recipeRuns[0] ?? null;
+  return (
+    recipeRuns.find((group) => group.id === selectedRecipeRunId) ??
+    fallbackRecipeRun(recipeRuns) ??
+    null
+  );
 }

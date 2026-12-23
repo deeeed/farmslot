@@ -61,6 +61,7 @@ import {
   listRunsForSlotHistory,
 } from '../../runs/store.js';
 
+import { evidenceCaptureLinks } from './evidence-capture-links.js';
 import { readRunRecordedEvidence } from './evidence-review.js';
 
 interface PresentedRun {
@@ -281,6 +282,33 @@ export function selectRecipeRunId(
   );
 }
 
+/** The task debrief kept beside this evidence, or a missing entry when it cannot be read. */
+function retainedDebriefArtifact(
+  run: Run,
+  ref: ReturnType<typeof retainedRunBundleRef>,
+  explicitPin: boolean,
+): ArtifactRef | undefined {
+  if (
+    run.taskDebrief?.status !== 'settled' &&
+    !(explicitPin && (run.taskDebrief || run.priorTaskDebriefBundles))
+  )
+    return undefined;
+  try {
+    return readTaskDebriefSidecar(run, taskDebriefEvidenceBundle(run, ref, explicitPin))?.artifact;
+  } catch (error) {
+    // Report the sidecar as unavailable without invalidating the recorded recipe package.
+    console.warn(
+      `[debrief] recorded evidence read failed for ${run.id}: ${(error as Error).message}`,
+    );
+    return {
+      path: TASK_DIRECTORY_LAYOUT.debrief.relativePath,
+      purpose: 'evidence',
+      availability: 'missing',
+      label: 'The retained task debrief could not be read.',
+    };
+  }
+}
+
 export async function runRecipeRunsForRun(
   params: RunRecipeRunsForRunParams,
 ): Promise<RunRecipeRunsForRunResult> {
@@ -341,32 +369,17 @@ export async function runRecipeRunsForRun(
       : undefined;
   if (recordedEvidence) {
     const reportManifest = await retainedRunArtifactManifest(run, ref);
+    const { packagePath } = recordedEvidence;
+    recordedEvidence.captureLinks = await evidenceCaptureLinks(
+      run,
+      ref,
+      reportManifest,
+      packagePath,
+    );
     const payload = params.decisionId
       ? run.decisions.find(({ id }) => id === params.decisionId)?.payload
       : undefined;
-    let debrief: ArtifactRef | undefined;
-    if (
-      run.taskDebrief?.status === 'settled' ||
-      (explicitPin && (run.taskDebrief || run.priorTaskDebriefBundles))
-    ) {
-      try {
-        debrief = readTaskDebriefSidecar(
-          run,
-          taskDebriefEvidenceBundle(run, ref, explicitPin),
-        )?.artifact;
-      } catch (error) {
-        // Report the sidecar as unavailable without invalidating the recorded recipe package.
-        console.warn(
-          `[debrief] recorded evidence read failed for ${run.id}: ${(error as Error).message}`,
-        );
-        debrief = {
-          path: TASK_DIRECTORY_LAYOUT.debrief.relativePath,
-          purpose: 'evidence',
-          availability: 'missing',
-          label: 'The retained task debrief could not be read.',
-        };
-      }
-    }
+    const debrief = retainedDebriefArtifact(run, ref, explicitPin);
     const pinnedOtherBundle = Boolean(
       params.bundleDigest &&
       ref?.bundleDigest &&

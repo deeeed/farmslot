@@ -126,6 +126,8 @@ export class RunPipeline extends LitElement {
   @property() selectedStepName?: string;
   /** Set by a host that holds the collapsed criteria row while they are on their way. */
   @property({ attribute: false }) acceptanceRowHeld?: boolean;
+  /** The host already lists every criterion in Compare by AC, so the panel starts closed. */
+  @property({ attribute: false }) acceptanceCompared = false;
   /** Run detail's header already shows a blocked run's reason, so the status row leaves it out. */
   @property({ type: Boolean, attribute: 'reason-in-header' }) reasonInHeader = false;
   /**
@@ -373,16 +375,16 @@ export class RunPipeline extends LitElement {
                   : inputs
                     ? ''
                     : 'Reading criteria',
-            open: runDetailPanelOpen('run-acceptance'),
-            onToggle: () => this.togglePanel('run-acceptance'),
+            open: runDetailPanelOpen('run-acceptance', !this.acceptanceCompared),
+            onToggle: () => this.togglePanel('run-acceptance', !this.acceptanceCompared),
             body: () => this.renderAcceptanceSection(acceptance),
           })
         : nothing}
     `;
   }
 
-  private togglePanel(id: RunDetailPanelId): void {
-    toggleRunDetailPanel(id);
+  private togglePanel(id: RunDetailPanelId, defaultOpen?: boolean): void {
+    toggleRunDetailPanel(id, defaultOpen);
     this.requestUpdate();
   }
 

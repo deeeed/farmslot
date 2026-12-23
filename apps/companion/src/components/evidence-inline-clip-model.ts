@@ -1,7 +1,7 @@
 /**
  * At most one inline evidence player is mounted across every AC card, so scrolling many clip-backed
  * cards never holds more than one hardware video decoder. Keys name a player slot: an AC's sub-clip
- * (`clip:<claimId>`) or a captured Before/After video (`media:<claimId>:<role>`).
+ * (`clip:<claimId>`) or a captured Before, After or proof video (`media:<claimId>:<role>`).
  */
 export type InlineClipEvent =
   /** The reviewer tapped Play on a card: it takes the decoder. */
@@ -33,7 +33,7 @@ export function inlineClipKey(claimId: string): string {
   return `clip:${claimId}`;
 }
 
-export function inlineMediaKey(claimId: string, role: 'before' | 'after'): string {
+export function inlineMediaKey(claimId: string, role: 'before' | 'after' | 'proof'): string {
   return `media:${claimId}:${role}`;
 }
 

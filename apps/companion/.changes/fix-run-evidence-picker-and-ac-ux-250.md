@@ -1,0 +1,3 @@
+- Fix evidence screens falling back to the baseline recipe run instead of the latest valid attempt.
+- Compare by AC shows one proof card or one compact line instead of empty Before/After slots, and thumbnails for captures not linked to a criterion.
+- Start the output review's acceptance panel collapsed when Compare by AC already lists the criteria.

@@ -50,6 +50,14 @@ export const DecisionReportsAndOutputSection = React.memo(function DecisionRepor
   onLayoutReports,
   onLayoutTerminal,
 }: DecisionReportsAndOutputSectionProps) {
+  // The evidence section above already lists every criterion, so the panel starts as its summary.
+  const comparedAbove = Boolean(
+    !embedded &&
+    presentation.runId &&
+    presentation.artifactManifest.length > 0 &&
+    outputAcceptance.evidenceModel?.claims.length &&
+    !outputAcceptance.error,
+  );
   const terminalSlotId = !embedded ? presentation.terminalSlotId : null;
 
   return (
@@ -73,9 +81,10 @@ export const DecisionReportsAndOutputSection = React.memo(function DecisionRepor
           <ScrollView
             nestedScrollEnabled
             testID="companion-output-acceptance"
-            style={{ height: acceptancePanelViewportHeight(undefined, viewportHeight) }}
+            style={{ maxHeight: acceptancePanelViewportHeight(undefined, viewportHeight) }}
           >
             <TaskAcceptancePanel
+              initiallyExpanded={!comparedAbove}
               loading={outputAcceptance.loading}
               evidenceModel={outputAcceptance.evidenceModel}
               judgmentRows={outputAcceptance.evidenceModel?.judgmentRows(outputAcceptance.reviewer)}

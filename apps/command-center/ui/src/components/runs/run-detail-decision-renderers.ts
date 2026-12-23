@@ -45,10 +45,8 @@ import { gatewayMediaHtml } from '../shared/gateway-media-src.js';
 import { slotViewHash } from '../slot-view/slot-view-url-state.js';
 import { readyReviewRequestProgress } from '../workspace/ready-workspace-review-request-model.js';
 import type { RecipeCompleteDetail } from '../workspace/recipe-output-panel.js';
-import {
-  renderWorkspaceEvidencePreview,
-  type WorkspaceEvidenceComparison,
-} from '../workspace/workspace-evidence-preview.js';
+import type { WorkspaceEvidenceComparison } from '../workspace/workspace-evidence-comparison.js';
+import { renderWorkspaceEvidencePreview } from '../workspace/workspace-evidence-preview.js';
 
 import { supportsDecisionAdvice } from './decision-advice-model.js';
 import type { ResultDecisionActionDetail } from './result-decision-panel.js';
@@ -472,6 +470,18 @@ export function runMountsPublicationGate(
   return pending
     ? decisionPayloadKind(pending.payload) === 'ready'
     : Boolean(retainedEvidenceGate(run));
+}
+
+/** Whether the gate section lists the criteria itself, in the output review's Compare by AC. */
+export function runShowsOutputCompare(
+  run: Pick<Run, 'id' | 'status' | 'decisions' | 'output' | 'artifactBundle'>,
+  evidenceModel: EvidenceReviewModel | null | undefined,
+): boolean {
+  if (!evidenceModel?.claims.length) return false;
+  const pin = linkedRunEvidencePin(run);
+  if (pin) return pin.status === 'output-review';
+  if (pendingResultDecision(run)) return false;
+  return run.decisions.find((decision) => !decision.resolvedAt)?.payload?.kind === 'output-review';
 }
 
 function renderOutputReviewDecisionSection(

@@ -367,6 +367,18 @@ assert.equal(
   'recipe run selection should fall back to the first group when requested and fallback ids are stale',
 );
 assert.equal(
+  resolveRecipeRunSelection(
+    [
+      { id: 'recipe-baseline-run', promoted: false },
+      { id: 'recipe-runs/new', promoted: true },
+    ],
+    null,
+    null,
+  ),
+  'recipe-runs/new',
+  'recipe run selection should prefer the promoted attempt over a baseline listed first',
+);
+assert.equal(
   resolveRecipeRunSelection([], 'stale', 'missing'),
   null,
   'recipe run selection should return null when there are no recipe runs',
