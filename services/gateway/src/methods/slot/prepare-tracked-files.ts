@@ -46,7 +46,9 @@ const RECORD_SUBMODULE = [
   'commit=$(git -C "$p" rev-parse --verify HEAD) || return 1;',
   // What completion's --ignore-submodules=none sees: unstaged and staged edits
   // and untracked files. --no-textconv: no configured converters, as completion.
-  'dirty=$({ git -C "$p" diff --binary --no-ext-diff --no-textconv HEAD -- && git -C "$p" diff --cached --binary --no-ext-diff --no-textconv HEAD -- && git -C "$p" status --porcelain=v1 -z --untracked-files=all --ignore-submodules=none; } | git hash-object --stdin) || return 1;',
+  // A worktree `git diff` rewrites the index even with --no-optional-locks unless
+  // diff.autoRefreshIndex is off; `-c` also reaches the diffs git runs in nested submodules.
+  'dirty=$({ git --no-optional-locks -c diff.autoRefreshIndex=false -C "$p" diff --binary --no-ext-diff --no-textconv HEAD -- && git --no-optional-locks -C "$p" diff --cached --binary --no-ext-diff --no-textconv HEAD -- && git --no-optional-locks -C "$p" status --porcelain=v1 -z --untracked-files=all --ignore-submodules=none; } | git hash-object --stdin) || return 1;',
   '[ "$dirty" = "$empty" ] && dirty=clean;',
   'fi;',
   'printf \'%s %s %s\\t%s\\0\' "${meta##* }" "$commit" "$dirty" "$p";',
@@ -194,7 +196,7 @@ function diffTreesCommand(repo: string, pairs: Array<[string, string]>): string 
     .filter(([a, b]) => a !== b)
     .map(
       ([a, b]) =>
-        `git diff --no-renames --ignore-submodules=none --name-only -z ${shellQuote(a)} ${shellQuote(b)} --`,
+        `git --no-optional-locks diff --no-renames --ignore-submodules=none --name-only -z ${shellQuote(a)} ${shellQuote(b)} --`,
     );
   return `cd ${shellQuote(repo)} && { ${diffs.join(' && ') || 'true'}; }`;
 }
