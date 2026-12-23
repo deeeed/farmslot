@@ -60,7 +60,7 @@ export function renderTerminalTmuxToolbar(host: TerminalViewHost) {
     isWorkerTarget: Boolean(host._workerRef()),
     mode: host._mode,
     selectMode: host._selectMode,
-    windows: host._tmuxWindows,
+    windows: host._workerRef() ? (host.workerWindows ?? []) : host._tmuxWindows,
     nativeWorkers: host.nativeWorkers,
     selectedNativeKey: host.nativeWorker ? nativeWorkerAttemptKey(host.nativeWorker) : '',
     selectNative: (contextId) => selectNative(host, contextId),

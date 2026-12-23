@@ -5,7 +5,7 @@ import type {
   TmuxWorkerRef,
   TmuxWorkerSummary,
 } from '@farmslot/protocol';
-import { hasUnsettledRunExecution, tmuxWorkerRefsMatch } from '@farmslot/protocol';
+import { hasUnsettledRunExecution } from '@farmslot/protocol';
 
 import {
   type NativeSessionPaneRef,
@@ -165,8 +165,10 @@ function collectWorkerAttention(
     const status = classifyTmuxWorkerAttention(worker);
     recordAttentionCount(acc, status.kind);
     const tiled =
-      input.selectedWorkers.some((selected) => tmuxWorkerRefsMatch(selected, worker.ref)) ||
-      Boolean(worker.linkedSlotId && input.selectedSlots.includes(worker.linkedSlotId));
+      input.selectedWorkers.some(
+        (selected) =>
+          selected.nodeId === worker.ref.nodeId && selected.session === worker.ref.session,
+      ) || Boolean(worker.linkedSlotId && input.selectedSlots.includes(worker.linkedSlotId));
     if (!tiled && (status.kind === 'needs-input' || status.kind === 'stalled')) {
       acc.untiledAlerts.push({
         id: `worker:${worker.ref.nodeId}:${worker.ref.session}:${worker.ref.target}`,

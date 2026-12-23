@@ -24,7 +24,11 @@ import type {
   TerminalTargetState,
 } from '../terminal-view-model.js';
 import type { TerminalOutputFilter } from '../terminal-view-queries.js';
-import type { TerminalMode, TmuxWindowSummary } from '../terminal-view-renderers.js';
+import type {
+  TerminalMode,
+  TmuxWindowSummary,
+  WorkerWindowTab,
+} from '../terminal-view-renderers.js';
 import type { TerminalWheelScrollController } from '../terminal-view-scroll.js';
 
 import type { TerminalInputCoalescer } from './input-coalescer.js';
@@ -42,6 +46,7 @@ export interface TerminalViewHost {
   contextId: string;
   runId: string;
   workerRefJson: string;
+  workerWindows?: WorkerWindowTab[];
   compact: boolean;
   quietChrome: boolean;
   nativeWorkers: ReturnType<typeof nativeWorkerTabs>;

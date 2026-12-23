@@ -12,7 +12,6 @@ import {
   type SessionGroupMode,
   type SessionRollup,
   type SessionTreeNode,
-  tmuxWorkerRefsMatch,
 } from '@farmslot/protocol';
 
 import { getResourceWorkspaceKey } from '../../../resource-cache.js';
@@ -218,8 +217,7 @@ function renderChatRow(
 }
 
 function renderTmuxRow(host: TerminalSplitViewHost, source: TmuxDirectorySource, slots: RowSlots) {
-  const { ref, title, description, worker, watchEntry, attention } = source;
-  const open = host._selectedWorkers.some((selected) => tmuxWorkerRefsMatch(selected, ref));
+  const { ref, title, description, worker, watchEntry, attention, open } = source;
   const tintKey = tmuxTintKey(ref);
   const tint = tintFor(host, tintKey);
   const folder = cwdFolder(worker?.cwd);
@@ -234,7 +232,7 @@ function renderTmuxRow(host: TerminalSplitViewHost, source: TmuxDirectorySource,
       type="button"
       class="dir-row-main"
       aria-pressed=${open ? 'true' : 'false'}
-      @click=${() => (open ? closeWorkerPane(host, ref) : openWorkerPane(host, ref))}
+      @click=${() => (open ? closeWorkerPane(host, open) : openWorkerPane(host, ref))}
     >
       <span class="dir-dot ${attentionTone(attention)}" aria-hidden="true"></span>
       <span
@@ -242,6 +240,11 @@ function renderTmuxRow(host: TerminalSplitViewHost, source: TmuxDirectorySource,
         title=${`${description} (${open ? 'click to hide terminal' : 'click to open terminal'})`}
         ><span class="session-name">${title}</span></span
       >
+      ${source.windowCount > 1
+        ? html`<span class="dir-pill" aria-label=${`${source.windowCount} windows`}
+            >${source.windowCount} windows</span
+          >`
+        : nothing}
       ${renderAttentionBadge(attention)}
       ${slots.pill ? html`<span class="dir-pill">${slots.pill}</span>` : nothing}
       ${renderRowBadges(slots.badges)}

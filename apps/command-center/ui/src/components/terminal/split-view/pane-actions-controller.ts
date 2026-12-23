@@ -333,6 +333,7 @@ export function openAlertItem(host: TerminalSplitViewHost, item: SessionAlertIte
 }
 
 export function openWorkerPane(host: TerminalSplitViewHost, ref: TmuxWorkerRef): void {
+  host._focusedPane = splitPaneKey({ type: 'worker', ref });
   if (host._layout === '1x1' && host._selectedNativeSessions.length > 0) {
     host._layout = 'auto';
   }
@@ -385,7 +386,9 @@ export function toggleWorkerWatch(host: TerminalSplitViewHost, worker: TmuxWorke
 export function removeWatchEntry(host: TerminalSplitViewHost, entry: TmuxWorkerWatchEntry): void {
   saveSplitViewWatchItems(
     host,
-    host._workerWatchItems.filter((item) => encodeWorkerTerminalRef(item.ref) !== entry.id),
+    host._workerWatchItems.filter(
+      (item) => item.ref.nodeId !== entry.ref.nodeId || item.ref.session !== entry.ref.session,
+    ),
   );
 }
 

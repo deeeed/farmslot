@@ -1,0 +1,1 @@
+- Sessions now shows one row per tmux session with a window count and the most urgent status. Click a window tab to switch without opening another tile.

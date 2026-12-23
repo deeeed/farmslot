@@ -34,7 +34,12 @@ const tabs = [
     },
   },
 ];
-const toolbar = (selectMode: boolean, hasSelection: boolean, added: string[] = []) =>
+const toolbar = (
+  selectMode: boolean,
+  hasSelection: boolean,
+  added: string[] = [],
+  overrides: Partial<TmuxToolbarContext> = {},
+) =>
   renderTmuxToolbar({
     isWorkerTarget: false,
     mode: 'pty',
@@ -52,6 +57,7 @@ const toolbar = (selectMode: boolean, hasSelection: boolean, added: string[] = [
     nativeWorkers: tabs,
     hasSelection,
     addToChat: (tab) => added.push(tab.key),
+    ...overrides,
   } satisfies TmuxToolbarContext);
 
 test('a terminal offers its selection to each live native conversation, once text is selected', () => {
@@ -66,4 +72,27 @@ test('a terminal offers its selection to each live native conversation, once tex
   const added: string[] = [];
   for (const click of litBindings(toolbar(true, true, added), '@click=')) (click as () => void)();
   assert.deepEqual(added, ['live']);
+});
+
+test('worker terminals show window tabs without slot actions and select the clicked index', () => {
+  const windows = [
+    { index: 1, name: 'shell', active: true },
+    { index: 3, name: 'watch', active: false },
+  ];
+  const actions: unknown[] = [];
+  const result = toolbar(false, false, [], {
+    isWorkerTarget: true,
+    windows,
+    nativeWorkers: [],
+    tmuxAction: (method, params) => {
+      actions.push([method, params]);
+    },
+  });
+  assert.match(litText(result), /class="tmux-windows"/);
+  assert.doesNotMatch(litText(result), /Split horizontally|Kill pane/);
+  assert.deepEqual(litBindings(result, 'aria-selected='), [true, false]);
+  const select = litBindings(result, '@click=')[1];
+  assert.ok(typeof select === 'function');
+  select();
+  assert.deepEqual(actions, [['tmux.selectWindow', { index: 3 }]]);
 });

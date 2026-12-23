@@ -1,5 +1,4 @@
 import { html, nothing } from 'lit';
-import { keyed } from 'lit/directives/keyed.js';
 import { repeat } from 'lit/directives/repeat.js';
 
 import { gateway } from '../../../gateway-client.js';
@@ -15,7 +14,6 @@ import {
   encodeWorkerTerminalRef,
   type NativeSessionPaneRef,
   resolveNativePaneHeaderInfo,
-  shouldRenderWorkerTerminal,
   type TerminalPane,
 } from '../split-view-model.js';
 
@@ -52,7 +50,8 @@ import {
   terminalPaneName,
 } from './session-identity.js';
 import { sessionTintStyle } from './session-tint.js';
-import { type TerminalSplitViewHost, waitForCurrentWorkerInventory } from './types.js';
+import type { TerminalSplitViewHost } from './types.js';
+import { canRenderWorker, renderWorkerPaneContent } from './worker-pane.js';
 
 function renderNativePaneActions(
   host: TerminalSplitViewHost,
@@ -236,37 +235,6 @@ function runHasActiveWorkspace(host: TerminalSplitViewHost, runId: string): bool
   );
 }
 
-function canRenderWorker(
-  host: TerminalSplitViewHost,
-  encodedRef: string,
-  mountedWorkers: Set<string> | undefined,
-): boolean {
-  return shouldRenderWorkerTerminal({
-    ready: host.workerQuery.ready,
-    status: host._workerObservation.status,
-    targetPresent: host._workerSessions.has(encodedRef),
-    mountedOnCurrentConnection: mountedWorkers?.has(encodedRef) ?? false,
-  });
-}
-
-/**
- * The saved worker is gone, rather than not observed yet: its own node must have answered the
- * current inventory. A disconnected or failing node says nothing about its sessions.
- */
-function workerSessionEnded(
-  host: TerminalSplitViewHost,
-  nodeId: string,
-  encodedRef: string,
-): boolean {
-  const { status, data } = host._workerObservation;
-  return (
-    host.workerQuery.ready &&
-    status === 'ready' &&
-    !host._workerSessions.has(encodedRef) &&
-    Boolean(data?.nodes.some((node) => node.nodeId === nodeId && node.connected && node.ok))
-  );
-}
-
 /** Whether the pane shows a `<terminal-view>`, whose header has its own close button. */
 function mountsTerminalView(
   host: TerminalSplitViewHost,
@@ -294,47 +262,6 @@ function renderRunPaneContent(
     <a href=${`#run/${encodeURIComponent(runId)}`}>Open run and saved review</a
     ><button @click=${() => closeUnmountedPane(host, pane)}>Close</button>
   </div>`;
-}
-
-function renderWorkerPaneContent(
-  host: TerminalSplitViewHost,
-  pane: Extract<TerminalPane, { type: 'worker' }>,
-  workerScope: string,
-  mountedWorkers: Set<string> | undefined,
-  focused: boolean,
-) {
-  const encodedRef = encodeWorkerTerminalRef(pane.ref);
-  if (!canRenderWorker(host, encodedRef, mountedWorkers)) {
-    const ended = workerSessionEnded(host, pane.ref.nodeId, encodedRef);
-    return html`<div
-      class="empty-slot"
-      style="gap:8px"
-      data-worker-pane-state=${ended ? 'ended' : 'waiting'}
-    >
-      ${ended
-        ? 'Terminal session ended.'
-        : 'Saved terminal selection. Waiting for current worker inventory…'}
-      <button
-        type="button"
-        class="worker-chip-btn"
-        data-testid="worker-pane-close"
-        @click=${() => closeUnmountedPane(host, pane)}
-      >
-        Close
-      </button>
-    </div>`;
-  }
-  return keyed(
-    workerScope,
-    html`<terminal-view
-      .canAttachWorker=${host._hasCurrentWorkerSession(pane.ref)
-        ? host._hasCurrentWorkerSession
-        : waitForCurrentWorkerInventory}
-      .workerRefJson=${encodedRef}
-      .quietChrome=${!focused}
-      @terminal-close=${(e: CustomEvent) => handleTerminalClose(host, e)}
-    ></terminal-view>`,
-  );
 }
 
 interface PaneRenderContext {

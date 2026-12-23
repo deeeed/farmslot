@@ -1,6 +1,6 @@
 import { html } from 'lit';
 
-import { Methods, type ResolvedQuickAsk } from '@farmslot/protocol';
+import { Methods, type ResolvedQuickAsk, type TmuxWorkerRef } from '@farmslot/protocol';
 import { type nativeWorkerTabs, nativeWorkerTargetLive } from '@farmslot/review-dispatch';
 
 import { terminalAttachOverlay, type TerminalAttachPhase } from './terminal-view-attach-model.js';
@@ -23,11 +23,13 @@ export interface TmuxWindowSummary {
   panes: Array<{ index: number; active: boolean }>;
 }
 
+export type WorkerWindowTab = Omit<TmuxWindowSummary, 'panes'> & { ref: TmuxWorkerRef };
+
 export interface TmuxToolbarContext {
   isWorkerTarget: boolean;
   mode: TerminalMode;
   selectMode: boolean;
-  windows: TmuxWindowSummary[];
+  windows: readonly Omit<TmuxWindowSummary, 'panes'>[];
   renaming: boolean;
   renameValue: string;
   setRenameValue: (value: string) => void;
@@ -67,7 +69,11 @@ function renderAddToChat(ctx: TmuxToolbarContext) {
 }
 
 function renderTerminalWindowTabs(ctx: TmuxToolbarContext) {
-  return html`<div class="tmux-windows" role="tablist" aria-label="Slot sessions">
+  return html`<div
+    class="tmux-windows"
+    role="tablist"
+    aria-label=${ctx.isWorkerTarget ? 'Tmux windows' : 'Slot sessions'}
+  >
     ${ctx.windows.map(
       (window) =>
         html`<button
@@ -76,7 +82,7 @@ function renderTerminalWindowTabs(ctx: TmuxToolbarContext) {
           aria-selected=${!ctx.selectedNativeKey && window.active}
           title=${`Window ${window.index}: ${window.name}`}
           @click=${() => {
-            ctx.selectNative?.(null);
+            if (!ctx.isWorkerTarget) ctx.selectNative?.(null);
             void ctx.tmuxAction(Methods.TMUX_SELECT_WINDOW, { index: window.index });
           }}
         >
@@ -99,8 +105,14 @@ function renderTerminalWindowTabs(ctx: TmuxToolbarContext) {
   </div>`;
 }
 
+function renderWorkerWindowTabs(ctx: TmuxToolbarContext) {
+  return ctx.windows.length > 1
+    ? html`<div class="tmux-toolbar worker-windows">${renderTerminalWindowTabs(ctx)}</div>`
+    : '';
+}
+
 export function renderTmuxToolbar(ctx: TmuxToolbarContext) {
-  if (ctx.isWorkerTarget) return '';
+  if (ctx.isWorkerTarget) return renderWorkerWindowTabs(ctx);
   if (ctx.selectedNativeKey || (ctx.mode !== 'pty' && ctx.nativeWorkers?.length))
     return html`<div class="tmux-toolbar">${renderTerminalWindowTabs(ctx)}</div>`;
   if (ctx.mode !== 'pty') return '';
