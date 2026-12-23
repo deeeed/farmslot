@@ -1,18 +1,19 @@
 import {
+  countRunTabs,
   orderFamilyGroupsByRunList,
   type RunFamilyGroup,
   type RunListRow,
+  type RunsTab,
   selectRecentRunFamilyGroups,
   selectRunList,
-  selectVisibleActiveRuns,
   viewChoiceField,
 } from '@farmslot/protocol';
 
 import type { SegmentedControlOption } from '../../components/ui/segmented-control-model';
 import { targetWorkspaceRouteContextParams } from '../../lib/workspace-navigation';
 
-/** `history` is a link's finished-only view; the History segment lists every run. */
-export type RunsScopeTab = 'active' | 'history' | 'all';
+/** `history` is a finished-only link under All. */
+export type RunsScopeTab = RunsTab;
 
 export type RunsListRow =
   | { kind: 'family'; group: RunFamilyGroup; familyIndex: number; familyCount: number }
@@ -37,13 +38,15 @@ export const DIFF_ROUTE_CONTEXT = targetWorkspaceRouteContextParams('diff');
 
 export const RUNS_TAB_FIELD = viewChoiceField<RunsScopeTab>('runsTab', 'active', [
   'active',
+  'failed',
   'history',
   'all',
 ]);
 
 export const RUNS_SCOPE_OPTIONS: readonly SegmentedControlOption<RunsScopeTab>[] = [
-  { value: 'active', label: 'Active' },
-  { value: 'all', label: 'History' },
+  { value: 'active', label: 'Running' },
+  { value: 'failed', label: 'Failed' },
+  { value: 'all', label: 'All' },
 ];
 
 export function familyRetrospectiveLabel(group: RunFamilyGroup): string | null {
@@ -130,9 +133,8 @@ export function formatRunsScopeSummary(input: {
   runFilterCount: number;
   shownCount: number;
 }): string {
-  // Failed prepares collapsed behind a newer retry are not rows, so they are not active packages.
-  const activeCount = selectVisibleActiveRuns(input.runs).length;
-  const base = `${activeCount} active package${activeCount === 1 ? '' : 's'} · ${input.runs.length} total`;
+  const { activeCount, failedCount } = countRunTabs(input.runs);
+  const base = `${activeCount} running · ${failedCount} failed · ${input.runs.length} total`;
   const filteredSuffix = input.hasFilters ? ' · filtered' : '';
   const shownSuffix =
     input.runFilterCount > 0 || input.hasSearchQuery ? ` · ${input.shownCount} shown` : '';

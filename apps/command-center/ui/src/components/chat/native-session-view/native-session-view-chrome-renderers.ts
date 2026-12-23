@@ -15,8 +15,6 @@ import {
 import type { ConversationArtifactCounts } from '@farmslot/protocol/native-session-models/artifacts';
 import { deriveNativeSessionAnalytics } from '@farmslot/protocol/native-session-models/session-analytics-derive';
 
-import '../native-instruction-preview.js';
-
 import {
   getResourceCache,
   getResourceNativeOwnerId,
@@ -27,18 +25,17 @@ import { resolveNativeEditorHost } from '../../../utils/editor-links.js';
 import { readChatToolbarControls } from '../../../utils/ui-density.js';
 import { isSupersededRead } from '../../shared/resource-query-controller.js';
 import { renderNativeRunProgressStrip } from '../native-run-progress-model.js';
-import { renderSessionCostDetail } from '../native-session-cost-ui.js';
 import {
   isCopilotNativeSession,
   isNativeSessionHostUpdatePending,
 } from '../native-session-header.js';
 import { sessionNodeDrift } from '../native-session-node-drift.js';
-import { renderSessionInstructionsDisclosure } from '../native-session-origin-ui.js';
 import { sessionRolloverAction } from '../native-session-rollover.js';
 import { headerSessionSwitcher } from '../native-session-switcher.js';
 import { nativeWorkerViewPin } from '../native-worker-target.js';
 import { workspaceRefreshToken } from '../native-workspace/workspace-cache.js';
 
+import { renderSessionDetails } from './native-session-details.js';
 import { renderSessionPeek } from './native-session-peek-renderers.js';
 import { renderChatWorkspaceDivider, workspaceExpandListener } from './native-session-split.js';
 import {
@@ -66,103 +63,6 @@ export const HISTORY_NOTICE_STYLE = html`<style>
     font-size: 12px;
   }
 </style>`;
-
-/** The instructions pill, and the file its chips opened, for the header and the compact menu. */
-function renderSessionInstructions(host: NativeSessionViewState, session: NativeSessionInfo) {
-  const { instructions } = session;
-  return html`${renderSessionInstructionsDisclosure({
-    instructions,
-    expanded: host.instructionsOpen,
-    canOpen: host.workspaceAllowed,
-    onToggle: () => {
-      host.instructionsOpen = !host.instructionsOpen;
-    },
-    onOpen: (source) => {
-      host.instructionFile = source;
-    },
-  })}
-  ${host.instructionFile && host.workspaceAllowed
-    ? html`<native-instruction-preview
-        .file=${host.instructionFile}
-        .path=${instructions?.sourceTargets?.[host.instructionFile] ?? host.instructionFile}
-        .cwd=${session.cwd}
-        .sessionId=${session.id}
-        .executionNodeId=${session.executionNodeId}
-        .worker=${host.worker ? nativeWorkerViewPin(host.worker) : undefined}
-        @preview-close=${() => {
-          host.instructionFile = '';
-        }}
-      ></native-instruction-preview>`
-    : nothing}`;
-}
-
-export function renderCompactSessionDetails(
-  host: NativeSessionViewState,
-  session: NativeSessionInfo,
-  sessionAnalytics?: NativeSessionAnalytics | null,
-) {
-  return html`<details
-    class="compact-details-menu"
-    data-testid="native-session-details"
-    @keydown=${(event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        (event.currentTarget as HTMLDetailsElement).open = false;
-        event.stopPropagation();
-      }
-    }}
-  >
-    <summary
-      class="compact-details-trigger"
-      data-testid="native-session-details-toggle"
-      aria-label="Session details"
-      title="Session details (runner, model, working directory, instructions)"
-    >
-      Details
-    </summary>
-    <div class="compact-details-popover" data-testid="native-session-details-popover">
-      <div class="compact-details-heading">
-        <strong
-          >${session.name ? `${session.name} · ` : ''}${session.runner} ·
-          ${session.model ?? 'Runner default'} · ${session.mode}</strong
-        >
-        <span class="meta"
-          >${session.cwd}${session.profileId ? ` · Profile ${session.profileId}` : ''}</span
-        >
-      </div>
-      <div class="compact-details-controls">${renderSessionInstructions(host, session)}</div>
-      <div class="meta compact-details-ids">
-        ${renderSessionCostDetail({ session, analytics: sessionAnalytics })}<br />Session
-        ${session.id}<br />Conversation ${session.nativeSessionId}<br />Version
-        ${session.version}<br />${session.executionNodeId} · ${session.accountContextId}
-      </div>
-    </div>
-  </details>`;
-}
-
-export function renderSessionIdentityBar(
-  host: NativeSessionViewState,
-  session: NativeSessionInfo,
-  sessionAnalytics?: NativeSessionAnalytics | null,
-) {
-  if (host.compact) return nothing;
-  return html`<div class="identity">
-    <strong
-      >${session.name ? `${session.name} · ` : ''}${session.runner} ·
-      ${session.model ?? 'Runner default'} · ${session.mode}</strong
-    ><span class="meta"
-      >${session.cwd}${session.profileId ? ` · Profile ${session.profileId}` : ''}</span
-    >
-    ${host.renderApprovalMode(session)} ${renderSessionInstructions(host, session)}
-    <details>
-      <summary>Session details</summary>
-      <div class="meta">
-        ${renderSessionCostDetail({ session, analytics: sessionAnalytics })}<br />Session
-        ${session.id}<br />Conversation ${session.nativeSessionId}<br />Version
-        ${session.version}<br />${session.executionNodeId} · ${session.accountContextId}
-      </div>
-    </details>
-  </div>`;
-}
 
 export function renderWorkspacePane(host: NativeSessionViewState, session: NativeSessionInfo) {
   const workspace = host.workspace && host.workspaceAllowed;
@@ -491,7 +391,7 @@ export function buildHeaderContext(
     onLoadOmitted: omissionNotice ? () => loadOmittedOutput(host) : undefined,
     detailsPopover:
       host.compact && host.worker && session
-        ? renderCompactSessionDetails(host, session, sessionAnalytics)
+        ? renderSessionDetails(host, session, sessionAnalytics)
         : undefined,
     ...buildHeaderNodeContext(host, session),
   };

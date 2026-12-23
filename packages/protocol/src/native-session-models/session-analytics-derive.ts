@@ -271,7 +271,10 @@ function resolveCost(
         source === 'estimated' ? `~${formatAnalyticsUsd(combined)}` : formatAnalyticsUsd(combined),
     };
   }
-  const parentEstimated = estimateNativeSessionCostUsd(model, acc, acc.lastUsageAt);
+  const parentEstimated =
+    acc.turnReferenceTokens === acc.totalTokens && acc.turnReferenceUsd !== undefined
+      ? acc.turnReferenceUsd
+      : estimateNativeSessionCostUsd(model, acc, acc.lastUsageAt);
   if (parentEstimated !== undefined && Number.isFinite(parentEstimated)) {
     const combined = parentEstimated + totalExtraCost;
     return {

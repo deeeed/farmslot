@@ -4,6 +4,9 @@ import type { SlotStatus } from '../contracts/slots.js';
 import type { RunListRow } from '../runs/list-row.js';
 import { taskTitleText } from '../runs/run-title.js';
 
+import { compareQueueItems, isActiveQueueItem, isRestoreQueueItem } from './pending-dispatches.js';
+export { pendingDispatches } from './pending-dispatches.js';
+
 /** Default execution posture applied when AFK Mode is enabled (ADR-075). */
 export const AFK_MODE_DEFAULTS = {
   waitPolicy: 'free-slot',
@@ -109,24 +112,6 @@ function parseTimestampMs(value: string | null | undefined): number | null {
   if (!value) return null;
   const parsed = Date.parse(value);
   return Number.isFinite(parsed) ? parsed : null;
-}
-
-function isActiveQueueItem(item: QueueItem): boolean {
-  return item.status === 'queued' || item.status === 'dispatching';
-}
-
-function isRestoreQueueItem(item: QueueItem): boolean {
-  return item.kind === 'restore' || item.queueKind === 'restore';
-}
-
-function compareQueueItems(a: QueueItem, b: QueueItem): number {
-  const dispatchingRank = (item: QueueItem) => (item.status === 'dispatching' ? 0 : 1);
-  return (
-    dispatchingRank(a) - dispatchingRank(b) ||
-    a.priority - b.priority ||
-    a.createdAt.localeCompare(b.createdAt) ||
-    a.id.localeCompare(b.id)
-  );
 }
 
 function resolveRunTitle(run: RunListRow): string {

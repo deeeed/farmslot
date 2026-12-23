@@ -1,11 +1,10 @@
-import React, { useCallback, useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { ResourceReadStatus } from '../../components/ResourceReadStatus';
 import { baseStyles, colors, fonts, spacing } from '../../lib/theme';
-import { useWatchlistStore } from '../../store/watchlist';
-import { isRunInWatchlist } from '../../store/watchlist-model';
 import { NativeConversation } from '../native-conversation/NativeConversation';
+import { PendingDispatchBanner } from '../planning/PendingDispatchBanner';
 import { ResolvedTerminal } from '../terminal/ResolvedTerminal';
 import {
   useSetSlotWorkspaceHeaderRight,
@@ -20,6 +19,7 @@ import {
   availableSlotWorkspaceViewModes,
   type SlotWorkspaceViewMode,
 } from './unified-slot-hud-model';
+import { useSlotRunWatch } from './use-slot-run-watch';
 import { useSlotWorkspaceController } from './use-slot-workspace-controller';
 
 const VIEW_MODE_META: Record<SlotWorkspaceViewMode, { label: string; testID: string }> = {
@@ -114,29 +114,7 @@ export default function SlotWorkspaceScreen() {
     liveSlotCapture,
   } = useSlotWorkspaceController();
 
-  const watchlistItems = useWatchlistStore((s) => s.items);
-  const toggleRunWatch = useWatchlistStore((s) => s.toggleRunWatch);
-  const activeRunId = unifiedHudModel.mode === 'active' ? unifiedHudModel.runId : null;
-  const activeRunWatched = activeRunId ? isRunInWatchlist(watchlistItems, activeRunId) : false;
-  const handleToggleActiveRunWatch = useCallback(() => {
-    if (!activeRunId) return;
-    toggleRunWatch({
-      runId: activeRunId,
-      slotId: slot?.slot ?? id,
-      title: unifiedHudModel.runTitle ?? currentRun?.ticketOrPr ?? activeRunId,
-      project: currentRun?.project ?? slot?.project,
-    });
-  }, [
-    activeRunId,
-    currentRun?.project,
-    currentRun?.ticketOrPr,
-    id,
-    slot?.project,
-    slot?.slot,
-    toggleRunWatch,
-    unifiedHudModel.runTitle,
-  ]);
-
+  const watch = useSlotRunWatch({ unifiedHudModel, slot, id, currentRun });
   const insideSlotWorkspaceTabs = useSlotWorkspaceTabs();
   const setHeaderRight = useSetSlotWorkspaceHeaderRight();
   const availableViewModes = useMemo(
@@ -221,6 +199,7 @@ export default function SlotWorkspaceScreen() {
         <View style={unifiedStyles.inlineModeBar}>{modeSwitchElement}</View>
       ) : null}
 
+      {slot && !unifiedHudModel.pinnedHistoricalRun ? <PendingDispatchBanner slot={slot} /> : null}
       <SlotRunHud
         model={unifiedHudModel}
         inspectorOpen={inspectorOpen}
@@ -230,8 +209,7 @@ export default function SlotWorkspaceScreen() {
         onSwitchToLiveSlot={switchToLiveSlot}
         onCaptureScreen={onCaptureLiveScreen}
         capturingScreen={Boolean(activeLiveSlotCapture?.capturing)}
-        watched={activeRunWatched}
-        onToggleWatch={activeRunId ? handleToggleActiveRunWatch : undefined}
+        {...watch}
       />
 
       {!inNativeMode && activeLiveSlotCapture?.unavailableReason ? (

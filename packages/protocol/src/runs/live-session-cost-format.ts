@@ -103,3 +103,56 @@ export function formatInlineLiveSessionCost(
   const positiveEstimate = finitePositive(estimated);
   return positiveEstimate !== undefined ? buildInlineCost(positiveEstimate, 'estimated') : null;
 }
+
+/** The details dialog uses one source for all counters, never adding overlapping snapshots. */
+export function sessionUsageDetails(input: {
+  analytics?: NativeSessionAnalytics | null;
+  liveUsage?: LiveSessionUsage;
+  model?: string;
+}) {
+  const { analytics, liveUsage, model } = input;
+  const live = liveUsage?.available ? liveUsage : undefined;
+  const usage = analytics?.totalTokens ? analytics : live;
+  const turns = analytics?.totalTurns || live?.turns || analytics?.turnsWithUsage;
+  const rows = [
+    ['Input', usage?.inputTokens],
+    ['Cache Read', usage?.cacheReadTokens],
+    ['Cache Write', usage?.cacheWriteTokens],
+    ['Output', usage?.outputTokens],
+    ['Reasoning', usage?.reasoningTokens],
+    ['Turns', turns],
+  ] as const;
+  const cost = formatInlineLiveSessionCost(input);
+  const local = analytics?.costSource === 'local-free' || live?.costSource === 'local-free';
+  // A routing alias is not a billable model. Quote Neon only as an explicit comparison.
+  const neon = [model, live?.model].includes('gemini-pro-orchestrator-neon');
+  const reference =
+    !cost && !local && neon && usage
+      ? estimateNativeSessionCostUsd(
+          'gemini-4-neon',
+          {
+            inputTokens: usage.inputTokens ?? 0,
+            outputTokens: usage.outputTokens ?? 0,
+            cacheReadTokens: usage.cacheReadTokens ?? 0,
+            cacheWriteTokens: usage.cacheWriteTokens ?? 0,
+          },
+          live?.observedAt,
+        )
+      : undefined;
+  const costText = cost
+    ? `${cost.label}${cost.estimated ? ' est.' : ''}`
+    : local
+      ? '$0.00 local'
+      : reference !== undefined
+        ? `~${formatAnalyticsUsd(reference)} (Neon reference, not billed cost)`
+        : neon
+          ? 'not reported by orchestrator'
+          : 'unavailable';
+  return {
+    rows,
+    costText,
+    costSource:
+      cost?.costSource ??
+      (local ? 'local-free' : reference !== undefined ? 'estimated' : 'unavailable'),
+  };
+}

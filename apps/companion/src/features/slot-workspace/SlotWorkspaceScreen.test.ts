@@ -92,6 +92,10 @@ mock.module('../terminal/ResolvedTerminal', {
   },
 });
 
+mock.module('../planning/PendingDispatchBanner', {
+  namedExports: { PendingDispatchBanner: () => null },
+});
+
 mock.module('./components/SlotRunHud', {
   namedExports: {
     SlotRunHud: (props: Record<string, unknown>) => {

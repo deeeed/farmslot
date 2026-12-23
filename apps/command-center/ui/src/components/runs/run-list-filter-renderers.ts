@@ -1,24 +1,34 @@
 import { html, nothing } from 'lit';
 
-import { shortFamilyId } from '@farmslot/protocol';
+import { type RunsTab, shortFamilyId } from '@farmslot/protocol';
 
 interface Option<T extends string> {
   label: string;
   value: T;
 }
 
-export interface RunListToolbarContext<Tab extends string> {
+export function runListEmptyMessage(tab: RunsTab) {
+  return {
+    active: 'Nothing running',
+    failed: 'No failed runs',
+    history: 'No completed runs',
+    all: 'No runs',
+  }[tab];
+}
+
+export interface RunListToolbarContext {
   totalCount: number;
-  tab: Tab;
+  tab: RunsTab;
+  failedCount: number;
   activeCount: number;
   manageMode: boolean;
   actionsReady?: boolean;
-  setTab: (tab: Tab) => void;
+  setTab: (tab: RunsTab) => void;
   setManageMode: (manageMode: boolean) => void;
   openNewRun: () => void;
 }
 
-export function renderRunListToolbar<Tab extends string>(ctx: RunListToolbarContext<Tab>) {
+export function renderRunListToolbar(ctx: RunListToolbarContext) {
   return html`
     <div class="header">
       <h2>Runs</h2>
@@ -29,14 +39,21 @@ export function renderRunListToolbar<Tab extends string>(ctx: RunListToolbarCont
       <button
         class="tab ${ctx.tab === 'active' ? 'active' : ''}"
         data-testid="runs-view-active"
-        @click=${() => ctx.setTab('active' as Tab)}
+        @click=${() => ctx.setTab('active')}
       >
-        Active (${ctx.activeCount})
+        Running (${ctx.activeCount})
       </button>
       <button
-        class="tab ${ctx.tab !== 'active' ? 'active' : ''}"
+        class="tab ${ctx.tab === 'failed' ? 'active' : ''}"
+        data-testid="runs-view-failed"
+        @click=${() => ctx.setTab('failed')}
+      >
+        Failed (${ctx.failedCount})
+      </button>
+      <button
+        class="tab ${ctx.tab === 'all' || ctx.tab === 'history' ? 'active' : ''}"
         data-testid="runs-view-all"
-        @click=${() => ctx.setTab('all' as Tab)}
+        @click=${() => ctx.setTab('all')}
       >
         All
       </button>

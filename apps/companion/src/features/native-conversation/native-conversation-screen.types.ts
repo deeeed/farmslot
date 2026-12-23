@@ -15,6 +15,11 @@ import type { useNativeConversationController } from './use-native-conversation-
 export type NativeConversationController = ReturnType<typeof useNativeConversationController>;
 
 export type NativeConversationScreenProps = NativeConversationController & {
+  details?: {
+    info: import('./components/NativeHeaderIdentity').NativeHeaderIdentityInfo;
+    onClose: () => void;
+    onOpenConnection: () => void;
+  };
   selected: boolean;
   embedded?: boolean;
   transparentBackground?: boolean;

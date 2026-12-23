@@ -99,7 +99,7 @@ test('computeTabBadgeCounts delegates to protocol summary and respects global pr
   const runs: RunListRow[] = [
     // Active monitoring run on laptop-1 -> review only
     makeRun({ id: 'active-1', status: 'monitoring', project: 'acme-app', slotId: 'slot-1' }),
-    // Unarchived failed run on laptop-1 -> still visible in Review active queue
+    // Unarchived failed run on laptop-1 -> visible under Failed, not Running
     makeRun({ id: 'failed-unarchived', status: 'failed', project: 'acme-app', slotId: 'slot-1' }),
     // Archived failed run -> ignored everywhere
     makeRun({
@@ -175,12 +175,12 @@ test('computeTabBadgeCounts delegates to protocol summary and respects global pr
       selectedMachines: [],
     }),
     {
-      reviewBadgeCount: 7,
+      reviewBadgeCount: 6,
       planBadgeCount: 3,
     },
   );
 
-  // Project-only filter keeps all 6 acme-app active runs (including parked 0-slot runs) on Review,
+  // Project-only filter keeps all 5 acme-app running entries (including parked 0-slot runs) on Review,
   // and the 2 acme-app parked attention/restore runs on Plan.
   assert.deepEqual(
     computeTabBadgeCounts({
@@ -190,13 +190,13 @@ test('computeTabBadgeCounts delegates to protocol summary and respects global pr
       selectedMachines: [],
     }),
     {
-      reviewBadgeCount: 6,
+      reviewBadgeCount: 5,
       planBadgeCount: 2,
     },
   );
 
   // Machine filter matches each screen's exact filter contract:
-  // - Review (`selectRunList`) counts runs bound to slots on `laptop-1` (3 runs on slot-1).
+  // - Review (`selectRunList`) counts runs bound to slots on `laptop-1` (2 running on slot-1).
   // - Plan (`filterCompanionPlanInputs` + `buildSlotMultiplexerSummary`) counts parked runs whose
   //   `park.machine` is `laptop-1` (2 runs).
   assert.deepEqual(
@@ -207,7 +207,7 @@ test('computeTabBadgeCounts delegates to protocol summary and respects global pr
       selectedMachines: ['laptop-1'],
     }),
     {
-      reviewBadgeCount: 3,
+      reviewBadgeCount: 2,
       planBadgeCount: 2,
     },
   );

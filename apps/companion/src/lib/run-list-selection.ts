@@ -5,13 +5,19 @@ import {
   type RunListQuery,
   type RunListRow,
   type RunListViewSort,
+  type RunsTab,
   type RunStatus,
+  runTabQuery,
   selectRunList,
   shouldBypassSupersededPrepareCollapse,
   sortRunListView,
 } from '@farmslot/protocol';
 
-export interface CompanionRunListQuery extends Omit<RunListQuery, 'flow' | 'lane' | 'status'> {
+export interface CompanionRunListQuery extends Omit<
+  RunListQuery,
+  'flow' | 'lane' | 'status' | 'scope'
+> {
+  scope: RunsTab;
   flow: FlowType | '';
   lane: RunListLaneFilter | '';
   status?: RunStatus | '';
@@ -29,11 +35,11 @@ export function selectCompanionRunList(
   runs: readonly RunListRow[],
   query: CompanionRunListQuery,
 ): readonly RunListRow[] {
-  // As in Command Center, the outcome filters every scope but Active.
-  const status = (query.scope !== 'active' && query.status) || undefined;
+  const { scope, status } = runTabQuery(query.scope, query.status || undefined);
   const { family } = query;
   const selected = selectRunList(family ? runs.filter((run) => run.familyId === family) : runs, {
     ...query,
+    scope,
     flow: query.flow || undefined,
     lane: query.lane || undefined,
     status,

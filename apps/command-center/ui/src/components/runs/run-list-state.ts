@@ -12,6 +12,7 @@ import type {
   RunListResult,
   RunListRow,
   RunListViewSort,
+  RunsTab,
   RunStatus,
   TaskProgressSummary,
 } from '@farmslot/protocol';
@@ -23,7 +24,7 @@ import { parseRunsHashState, writeRunsHashState } from '../../state.js';
 import { resourcePresentationChanged } from '../../utils/resource-presentation.js';
 import { isRunInventoryHash } from '../../utils/run-inventory-hash.js';
 
-export type TabFilter = 'active' | 'history' | 'all';
+export type TabFilter = RunsTab;
 export type StatusFilter = RunStatus | 'all';
 /** A run lane, or `product`: every lane except the eval/comparison lane. */
 export type RunLaneFilter = RunListLaneFilter | '';
@@ -75,7 +76,7 @@ export const SORT_OPTIONS: { label: string; value: SortOption }[] = [
   { label: 'Grade', value: 'grade' },
 ];
 
-const TAB_VALUES: TabFilter[] = ['active', 'history', 'all'];
+const TAB_VALUES: TabFilter[] = ['active', 'failed', 'history', 'all'];
 const STATUS_VALUES: StatusFilter[] = STATUS_PILLS.map((p) => p.value);
 const FLOW_VALUES = FLOW_OPTIONS.map((o) => o.value).filter((v): v is FlowType => v !== '');
 const LANE_VALUES = LANE_OPTIONS.map((o) => o.value).filter(

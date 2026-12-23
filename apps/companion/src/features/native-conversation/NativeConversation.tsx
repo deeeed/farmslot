@@ -10,11 +10,10 @@ import {
   Methods,
   type QuickAskContext,
 } from '@farmslot/protocol';
-import { resourceQuery, SESSION_OUTLINE_FIELDS } from '@farmslot/protocol/client-cache';
+import { resourceQuery } from '@farmslot/protocol/client-cache';
 
 import { MediaViewer } from '../../components/MediaViewer';
 import { OfflineShown } from '../../components/offline-shown';
-import { useViewChoice } from '../../components/view-state';
 import { useResourceQuery } from '../../hooks/useResourceQuery';
 import { DECISION_EVIDENCE_RECIPE_RUN_PARAM } from '../../lib/artifact-url';
 import { mergeIncomingConversationDraft } from '../../lib/native-conversation';
@@ -397,14 +396,11 @@ export function NativeConversation({
         : undefined,
     [canToggleWatch, resolvedRunId, resolvedSlotId, selected, toggleNativeWatch],
   );
-  const [, setOutlineTab] = useViewChoice(SESSION_OUTLINE_FIELDS.tab);
-  const handleOpenOutline = useCallback(() => setOutlineTab('bookmarks'), [setOutlineTab]);
-  const stackScreenOptions = useNativeStackOptions({
+  const { stackScreenOptions, details } = useNativeStackOptions({
     runId: params.runId,
     router,
     session: params.sessionId ? selected : undefined,
     viewModel: screen.viewModel,
-    onOpenOutline: handleOpenOutline,
     watched: sessionWatched,
     onToggleWatch: handleToggleWatch,
   });
@@ -426,6 +422,7 @@ export function NativeConversation({
       <OfflineShown.Provider value={true}>
         <NativeConversationScreen
           {...screen}
+          details={details}
           actions={effectiveActions}
           viewModel={effectiveViewModel}
           embedded={embedded}

@@ -166,9 +166,9 @@ function useRunsScopeHandlers({
   }, [setRunsTab]);
 
   useEffect(() => {
-    if (!connected || !showAllRuns || activeLoading) return;
+    if (!connected || !showAllRuns || runsTab === 'failed' || activeLoading) return;
     void openNativeRunHistory();
-  }, [activeLoading, connected, showAllRuns]);
+  }, [activeLoading, connected, runsTab, showAllRuns]);
 
   const handleChangeScope = useCallback(
     (next: RunsScopeTab) => {
@@ -176,7 +176,7 @@ function useRunsScopeHandlers({
         openHistory();
         return;
       }
-      setRunsTab('active');
+      setRunsTab(next);
     },
     [openHistory, setRunsTab],
   );

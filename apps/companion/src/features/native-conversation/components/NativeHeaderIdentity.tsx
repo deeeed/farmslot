@@ -1,15 +1,16 @@
 import { Ionicons } from '@expo/vector-icons';
 import { memo, useCallback, useMemo, useState } from 'react';
-import { Image, Pressable, Text, View } from 'react-native';
+import { Image, Modal, Pressable, ScrollView, Text, View } from 'react-native';
 
 import {
   type NativeOriginalPrompt,
   nativeOriginalPrompt,
+  type NativeSessionAnalytics,
   type NativeSessionInfo,
   type NativeSessionOpeningPrompt,
+  sessionUsageDetails,
 } from '@farmslot/protocol';
 
-import { BottomSheet, BottomSheetHeader } from '../../../components/BottomSheet';
 import { triggerSelectionHaptic } from '../../../lib/haptics';
 import { compactModelName, nativeProviderIcon } from '../../../lib/native-provider-icon';
 import { colors } from '../../../lib/theme';
@@ -22,6 +23,9 @@ import { NativeOriginalPromptCard } from './NativeOriginalPromptCard';
 /** The session fields the nav bar shows, kept stable so the header re-renders only when they change. */
 export interface NativeHeaderIdentityInfo {
   id: string;
+  conversationId: string;
+  version: string;
+  liveUsage?: NativeSessionInfo['liveUsage'];
   name?: string;
   workerLabel?: string;
   runner: string;
@@ -38,6 +42,9 @@ export function useNativeHeaderIdentityInfo(
   openingPrompt: NativeSessionOpeningPrompt | undefined,
 ): NativeHeaderIdentityInfo | undefined {
   const id = session?.id;
+  const conversationId = session?.nativeSessionId ?? '';
+  const version = session?.version ?? '';
+  const liveUsage = session?.liveUsage;
   const name = session?.name;
   const runner = session?.runner;
   const model = session?.observedModel ?? session?.model;
@@ -53,9 +60,33 @@ export function useNativeHeaderIdentityInfo(
   return useMemo(
     () =>
       id && runner && executionNodeId
-        ? { id, name, workerLabel, runner, model, executionNodeId, cwd, prompt }
+        ? {
+            id,
+            conversationId,
+            version,
+            liveUsage,
+            name,
+            workerLabel,
+            runner,
+            model,
+            executionNodeId,
+            cwd,
+            prompt,
+          }
         : undefined,
-    [id, name, workerLabel, runner, model, executionNodeId, cwd, prompt],
+    [
+      id,
+      conversationId,
+      version,
+      liveUsage,
+      name,
+      workerLabel,
+      runner,
+      model,
+      executionNodeId,
+      cwd,
+      prompt,
+    ],
   );
 }
 
@@ -110,77 +141,119 @@ function DetailRow({ label, value }: { label: string; value: string | undefined 
   );
 }
 
-function NativeSessionInfoSheet({
+function CopyId({ label, value, testID }: { label: string; value: string; testID: string }) {
+  const { copied, copy } = useCopyText(label, value);
+  return (
+    <View style={styles.detailRow}>
+      <Text style={styles.detailLabel}>{label}</Text>
+      <Text selectable testID={`companion-native-info-${testID}-id`} style={styles.detailValue}>
+        {value || '—'}
+      </Text>
+      {value ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Copy ${label}`}
+          testID={
+            testID === 'session'
+              ? 'companion-native-info-copy-id'
+              : 'companion-native-info-copy-conversation-id'
+          }
+          style={styles.sheetButton}
+          onPress={() => void copy()}
+        >
+          <Text style={styles.sheetButtonText}>
+            {copied === undefined ? 'Copy ID' : copied ? 'Copied' : 'Copy failed'}
+          </Text>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
+export function NativeSessionInfoSheet({
   info,
+  analytics,
   onClose,
   onOpenConnection,
 }: {
   info: NativeHeaderIdentityInfo;
+  analytics?: NativeSessionAnalytics | null;
   onClose: () => void;
   onOpenConnection?: () => void;
 }) {
-  const { copied, copy } = useCopyText(info.id, info.id);
+  const { rows, costText } = sessionUsageDetails({
+    analytics,
+    liveUsage: info.liveUsage,
+    model: info.model,
+  });
   return (
-    <BottomSheet
-      presentation="modal"
-      visible
-      onClose={onClose}
-      testID="companion-native-info-sheet"
-      backdropTestID="companion-native-info-backdrop"
-      backdropAccessibilityLabel="Close session details"
-      header={
-        <BottomSheetHeader
-          title={headerTitle(info)}
-          closeLabel="Close"
-          closeTestID="companion-native-info-close"
-          onClose={onClose}
+    <Modal transparent visible onRequestClose={onClose} animationType="fade">
+      <View style={styles.center} onAccessibilityEscape={onClose}>
+        <Pressable
+          style={styles.backdrop}
+          testID="companion-native-info-backdrop"
+          accessibilityLabel="Close session details"
+          onPress={onClose}
         />
-      }
-    >
-      <View style={styles.sheetBody}>
-        <View style={styles.detailRow}>
-          <Text style={styles.detailLabel}>Session</Text>
-          <Text selectable testID="companion-native-info-session-id" style={styles.detailValue}>
-            {info.id}
-          </Text>
-          <Pressable
-            testID="companion-native-info-copy-id"
-            accessibilityRole="button"
-            style={styles.sheetButton}
-            onPress={() => void copy()}
-          >
-            <Text style={styles.sheetButtonText}>
-              {copied === undefined ? 'Copy ID' : copied ? 'Copied' : 'Copy failed'}
+        <View style={styles.panel} accessibilityViewIsModal testID="companion-native-info-sheet">
+          <View style={styles.heading}>
+            <Text accessibilityRole="header" style={styles.title}>
+              Session details
             </Text>
-          </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Close session details"
+              testID="companion-native-info-close"
+              onPress={onClose}
+              style={styles.iconButton}
+            >
+              <Ionicons name="close" size={22} color={colors.textPrimary} />
+            </Pressable>
+          </View>
+          <ScrollView contentContainerStyle={styles.sheetBody}>
+            <Text style={styles.detailValue}>{headerTitle(info)}</Text>
+            <DetailRow label="Cost" value={costText} />
+            <View style={styles.metrics}>
+              {rows.map(([label, value]) => (
+                <View style={styles.metric} key={label}>
+                  <DetailRow label={label} value={value?.toLocaleString('en-US') ?? '—'} />
+                </View>
+              ))}
+            </View>
+            <CopyId label="Session ID" value={info.id} testID="session" />
+            <CopyId label="Conversation ID" value={info.conversationId} testID="conversation" />
+            <DetailRow label="Version" value={info.version} />
+            <DetailRow label="Runner" value={info.runner} />
+            <DetailRow label="Model" value={info.model ?? 'Default model'} />
+            <DetailRow label="Node" value={info.executionNodeId} />
+            <DetailRow label="Worker" value={info.workerLabel} />
+            <DetailRow label="Directory" value={info.cwd} />
+            {info.prompt ? (
+              <NativeOriginalPromptCard key={info.id} id={info.id} prompt={info.prompt} />
+            ) : null}
+            {onOpenConnection ? (
+              <Pressable
+                testID="companion-native-connection"
+                accessibilityRole="button"
+                style={styles.sheetButton}
+                onPress={() => {
+                  onClose();
+                  onOpenConnection();
+                }}
+              >
+                <Text style={styles.sheetButtonText}>Connection</Text>
+              </Pressable>
+            ) : null}
+          </ScrollView>
         </View>
-        <DetailRow label="Runner" value={info.runner} />
-        <DetailRow label="Model" value={info.model ?? 'Default model'} />
-        <DetailRow label="Node" value={info.executionNodeId} />
-        <DetailRow label="Worker" value={info.workerLabel} />
-        <DetailRow label="Directory" value={info.cwd} />
-        {info.prompt ? (
-          <NativeOriginalPromptCard key={info.id} id={info.id} prompt={info.prompt} />
-        ) : null}
-        {onOpenConnection ? (
-          <Pressable
-            testID="companion-native-connection"
-            accessibilityRole="button"
-            style={styles.sheetButton}
-            onPress={() => {
-              onClose();
-              onOpenConnection();
-            }}
-          >
-            <Text style={styles.sheetButtonText}>Connection</Text>
-          </Pressable>
-        ) : null}
       </View>
-    </BottomSheet>
+    </Modal>
   );
 }
 
 export interface NativeHeaderActionsProps {
+  analytics?: NativeSessionAnalytics | null;
+  onOpenDetails?: () => void;
   info: NativeHeaderIdentityInfo;
   watched: boolean;
   onToggleWatch?: () => void;
@@ -192,6 +265,8 @@ export interface NativeHeaderActionsProps {
 
 /** Row 1 trailing icons: watchlist star, session outline, and session details. */
 export const NativeHeaderActions = memo(function NativeHeaderActions({
+  analytics,
+  onOpenDetails,
   info,
   watched,
   onToggleWatch,
@@ -238,12 +313,13 @@ export const NativeHeaderActions = memo(function NativeHeaderActions({
         accessibilityLabel="Session details"
         hitSlop={6}
         style={styles.iconButton}
-        onPress={() => setInfoOpen(true)}
+        onPress={() => (onOpenDetails ? onOpenDetails() : setInfoOpen(true))}
       >
         <Ionicons name="information-circle-outline" size={20} color={colors.textPrimary} />
       </Pressable>
       {infoOpen ? (
         <NativeSessionInfoSheet
+          analytics={analytics}
           info={info}
           onClose={() => setInfoOpen(false)}
           onOpenConnection={onOpenConnection}

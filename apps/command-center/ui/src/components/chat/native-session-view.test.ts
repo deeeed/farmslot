@@ -3254,7 +3254,10 @@ test('compact embedded worker layout hides duplicate run/identity bars, keeps Sa
   assert.match(markup, /data-testid="native-compact-worker-bar"/);
   assert.match(markup, /data-testid="native-load-omitted"/);
   assert.match(markup, /Load full output/);
-  assert.match(markup, /data-testid="native-session-details"/);
+  assert.match(markup, /<dialog[^>]*data-testid="native-session-details"/);
+  for (const label of ['Input', 'Cache Read', 'Cache Write', 'Output', 'Reasoning', 'Turns']) {
+    assert.ok(markup.includes(`<dt>${label}</dt>`), `missing ${label}`);
+  }
   assert.match(markup, /data-testid="native-session-details-toggle"/);
   assert.match(markup, /data-testid="native-session-details-popover"/);
   assert.match(markup, /\/tmp\/workspace\/repo/);

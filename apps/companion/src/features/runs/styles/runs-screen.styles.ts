@@ -69,16 +69,10 @@ export const runsScreenStyles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
     paddingTop: spacing.sm,
   },
-  scopeBar: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: spacing.md,
-    justifyContent: 'space-between',
-  },
+  scopeBar: { gap: spacing.sm },
   scopeMeta: {
     ...tabularNums,
     color: colors.textMuted,
-    flex: 1,
     fontSize: fonts.sizeXs,
     fontWeight: '700',
     minWidth: 0,
@@ -90,7 +84,7 @@ export const runsScreenStyles = StyleSheet.create({
     gap: spacing.sm,
   },
   scopeSegment: {
-    minWidth: 132,
+    flex: 1,
   },
   scopeToggle: {
     backgroundColor: colors.accent + '18',

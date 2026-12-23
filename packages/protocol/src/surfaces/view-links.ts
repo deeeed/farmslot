@@ -68,7 +68,7 @@ export interface CompanionViewLocation {
   projects?: readonly string[];
   machines?: readonly string[];
   runFilters?: SharedRunViewSelection;
-  runsTab?: 'active' | 'history' | 'all';
+  runsTab?: import('../runs/run-list-view.js').RunsTab;
   artifactSelection?: SharedRunArtifactSelection;
   unavailableMessage?: string;
   workerSelection?: TmuxWorkerRef;
