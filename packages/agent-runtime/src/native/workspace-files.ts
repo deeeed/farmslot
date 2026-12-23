@@ -128,11 +128,16 @@ function isExpectedInstructionFsError(error: unknown): boolean {
   return typeof code === 'string' && EXPECTED_INSTRUCTION_FS_ERRORS.has(code);
 }
 
+/** Whether a path relative to a root leaves it; a name may itself start with two dots. */
+function isOutside(within: string): boolean {
+  return within === '..' || within.startsWith(`..${path.sep}`) || path.isAbsolute(within);
+}
+
 /** The workspace file a symlinked instruction file leads to; undefined when it leaves the workspace. */
 function instructionLinkTarget(cwd: string, file: string): string | undefined {
   if (!lstatSync(file).isSymbolicLink()) return undefined;
   const target = path.relative(realpathSync(cwd), realpathSync(file));
-  return target.startsWith('..') || path.isAbsolute(target) ? undefined : target;
+  return isOutside(target) ? undefined : target;
 }
 
 /**
@@ -178,8 +183,7 @@ export async function workspacePath(
   const base = await realpath(root);
   const target = path.resolve(base, ...parts);
   const within = path.relative(base, target);
-  if (within === '..' || within.startsWith(`..${path.sep}`) || path.isAbsolute(within))
-    throw workspaceAccessError('Path outside workspace is not allowed');
+  if (isOutside(within)) throw workspaceAccessError('Path outside workspace is not allowed');
   let current = base;
   for (const part of parts) {
     current = path.join(current, part);

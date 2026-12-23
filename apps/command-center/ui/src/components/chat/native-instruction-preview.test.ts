@@ -16,6 +16,8 @@ interface Read {
   method: string;
   params: unknown;
   current?: boolean;
+  /** A snapshot the cache delivers beside the answer. */
+  snapshot(content: string): void;
   resolve(content: string): void;
   reject(error: Error): void;
 }
@@ -33,7 +35,7 @@ class Preview extends NativeInstructionPreview {
       read: (
         method: string,
         params: unknown,
-        _apply: (result: NativeWorkspaceReadResult) => void,
+        apply: (result: NativeWorkspaceReadResult) => void,
         options?: { current?: boolean },
       ) =>
         new Promise<NativeWorkspaceReadResult>((resolve, reject) =>
@@ -41,6 +43,7 @@ class Preview extends NativeInstructionPreview {
             method,
             params,
             ...options,
+            snapshot: (content) => apply({ path: 'CLAUDE.md', content }),
             resolve: (content) => resolve({ path: 'CLAUDE.md', content }),
             reject,
           }),
@@ -80,6 +83,19 @@ test('an empty file and a failed read each say so', async () => {
   gone.opened[0]!.reject(Object.assign(new Error('File not found'), { code: 'NOT_FOUND' }));
   assert.match(await gone.text(), /role="alert">AGENTS\.md was not found\./);
   assert.doesNotMatch(await gone.text(), /Loading/);
+});
+
+test('saved bytes of an earlier read never show before the file is read again', async () => {
+  const preview = new Preview();
+  preview.show();
+  const [read] = preview.opened;
+  read!.snapshot('old rules');
+  assert.match(await preview.text(), /Loading AGENTS\.md/);
+  assert.doesNotMatch(await preview.text(), /old rules/);
+  read!.reject(new Error('Node is offline'));
+  assert.match(await preview.text(), /Could not open AGENTS\.md: Node is offline/);
+  read!.snapshot('new rules');
+  assert.match(await preview.text(), /new rules/, 'a later read replaces the failure');
 });
 
 test('another session drops the read of the one before', async () => {

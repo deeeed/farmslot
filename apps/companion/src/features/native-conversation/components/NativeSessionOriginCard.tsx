@@ -123,7 +123,7 @@ function SessionInstructionsSection({
           ) : null}
           {instructions.systemPrompt ? (
             <View style={styles.section}>
-              <Text style={styles.sectionHeading}>Appended by Farmslot at launch</Text>
+              <Text style={styles.sectionHeading}>Appended by Farmslot</Text>
               <Text selectable style={styles.fullText}>
                 {instructions.systemPrompt}
               </Text>

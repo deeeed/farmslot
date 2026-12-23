@@ -137,7 +137,7 @@ test('renderSessionInstructionsDisclosure hides when absent and renders sources 
   assert.match(expandedText, /CLAUDE\.md/);
   assert.match(expandedText, /Follow repository guidelines carefully\./);
   assert.match(expandedText, /Instructions metadata truncated\./);
-  assert.match(expandedText, /Appended by Farmslot at launch/);
+  assert.match(expandedText, /Appended by Farmslot</);
   assert.doesNotMatch(expandedText, /System prompt/);
 
   const [, ...chips] = litBindings(expanded, '@click=') as Array<() => void>;

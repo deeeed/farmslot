@@ -137,22 +137,24 @@ export class NativeInstructionPreview extends LitElement {
     this.reads.clear();
     this.content = undefined;
     this.error = '';
+    // The cache offers saved bytes of an earlier read first; they could hide an edit or a deletion.
+    let answered = false;
     const apply = ({ content }: NativeWorkspaceReadResult) => {
+      if (!answered) return;
       this.content = content;
       this.error = '';
     };
     try {
-      // The file as it is now: saved bytes of an earlier read would hide an edit or a deletion.
       const params = workspaceParams(this, { path: this.path });
-      apply(
-        await this.reads.read(Methods.NATIVE_SESSION_WORKSPACE_READ, params, apply, {
-          current: true,
-        }),
-      );
+      const read = await this.reads.read(Methods.NATIVE_SESSION_WORKSPACE_READ, params, apply, {
+        current: true,
+      });
+      answered = true;
+      apply(read);
     } catch (error) {
       // Another file or session replaced this read, or the dialog closed.
       if (error instanceof WorkspaceReadCancelledError) return;
-      this.content = undefined;
+      answered = true;
       this.error = workspaceOpenError(this.file, error);
     }
   }

@@ -613,6 +613,11 @@ test('discoverWorkspaceInstructions detects standard root instruction files with
       sourceTargets: { 'CLAUDE.md': 'AGENTS.md' },
     });
     assert.deepEqual(discoverWorkspaceInstructions(join(root, 'does-not-exist')).sources, []);
+
+    rmSync(join(root, 'SOUL.md'));
+    writeFileSync(join(root, '..rules.md'), '# Dotted\n');
+    symlinkSync('..rules.md', join(root, 'SOUL.md')); // a file name, not a parent folder
+    assert.equal(discoverWorkspaceInstructions(root).sourceTargets?.['SOUL.md'], '..rules.md');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

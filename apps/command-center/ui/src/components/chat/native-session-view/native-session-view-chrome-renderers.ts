@@ -81,7 +81,7 @@ function renderSessionInstructions(host: NativeSessionViewState, session: Native
       host.instructionFile = source;
     },
   })}
-  ${host.instructionFile
+  ${host.instructionFile && host.workspaceAllowed
     ? html`<native-instruction-preview
         .file=${host.instructionFile}
         .path=${instructions?.sourceTargets?.[host.instructionFile] ?? host.instructionFile}

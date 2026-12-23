@@ -3068,6 +3068,10 @@ test('NativeSessionView renders pinned opening prompt, triggers legacy fallback,
   litButtonClick(view.render(), 'native-session-instruction-file')?.();
   assert.equal(preview(), 'AGENTS.md');
   assert.equal(litBinding(view.render(), /\s\.path=$/), 'docs/agents.md');
+  Object.defineProperty(view, 'workspaceAllowed', { value: false, configurable: true });
+  assert.equal(preview(), undefined, 'no file access, no preview');
+  Object.defineProperty(view, 'workspaceAllowed', { value: true });
+  assert.equal(preview(), 'AGENTS.md');
   view.select('another-session');
   assert.equal(view.instructionFile, '');
 });

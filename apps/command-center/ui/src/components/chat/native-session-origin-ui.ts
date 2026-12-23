@@ -134,7 +134,7 @@ export function renderSessionInstructionsDisclosure(
             : nothing}
           ${instructions.systemPrompt
             ? html`<div class="session-instructions-prompt-block">
-                <span class="session-instructions-heading">Appended by Farmslot at launch</span>
+                <span class="session-instructions-heading">Appended by Farmslot</span>
                 <pre class="session-instructions-prompt">${instructions.systemPrompt}</pre>
               </div>`
             : nothing}
