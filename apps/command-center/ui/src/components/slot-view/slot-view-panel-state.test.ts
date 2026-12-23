@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { beforeEach, mock, test } from 'node:test';
 
 import type { SlotViewPanelTarget } from './slot-view-panel-state.js';
-import { slotViewHash } from './slot-view-url-state.js';
+import { clearLinkedRecipeSelection, slotViewHash } from './slot-view-url-state.js';
 
 const ME = 'operator';
 
@@ -172,6 +172,15 @@ test('closing a panel takes its items out of the address at once, and nothing el
   // The file arrives late and reads the address again.
   syncSlotViewPanelsWithUrl(view, ME);
   assert.deepEqual(open(view), []);
+});
+
+test('picking a node or a recipe ends what a link named below it, and keeps the run', () => {
+  const link = '?recipeRun=r&recipeDependency=d&recipeNode=n&recipeEvidenceMode=node';
+  location.hash = `#slot/a${link}&recipeArtifact=x`;
+  clearLinkedRecipeSelection('a', 'node');
+  assert.equal(location.hash, '#slot/a?recipeRun=r&recipeDependency=d');
+  clearLinkedRecipeSelection('a', 'recipe');
+  assert.equal(location.hash, '#slot/a?recipeRun=r');
 });
 
 test('a drawer opened by its address keeps an address that opens it', () => {

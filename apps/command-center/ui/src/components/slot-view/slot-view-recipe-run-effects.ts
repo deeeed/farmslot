@@ -9,6 +9,7 @@ import {
   slotViewSelectedRecipeArtifactPath,
   slotViewSelectedRecipeDependencyPath,
 } from './slot-view-recipe-view-model.js';
+import { clearLinkedRecipeSelection } from './slot-view-url-state.js';
 
 export function resetSlotViewRecipePanelState(view: SlotViewRecipePresenter): void {
   view._linkedRun = null;
@@ -120,7 +121,6 @@ export function applySlotViewRecipeRunsResult(
       ? (view._requestedRecipeEvidenceModeFromUrl() ?? 'node')
       : 'all';
   }
-  view._recipeRunsHydrated = true;
   view._recipeRuns = result.recipeRuns;
   const pendingRecipeRunId = view._pendingRecipeRunSelectionId;
   const desiredId = slotViewDesiredRecipeRunId({
@@ -154,4 +154,37 @@ export function applySlotViewRecipeRunsResult(
   void view._loadSelectedRecipeDependency(nextHost);
   void view._loadSelectedRecipeEvidenceManifest(nextHost);
   void view._loadSelectedRecipeArtifactPreview(nextHost);
+}
+
+type RecipeHost = ReturnType<typeof createSlotViewRecipeHostEntry>;
+
+/** The operator picked an included recipe, or the main one with an empty path. */
+export function pickSlotViewRecipeDependency(
+  view: SlotViewRecipePresenter,
+  recipeHost: RecipeHost,
+  path: string,
+): void {
+  clearLinkedRecipeSelection(view.slotId, 'recipe');
+  view._selectedRecipeDependencyPath = path;
+  view._selectedRecipeNodeId = '';
+  view._selectedRecipeArtifactPath = null;
+  view._recipeEvidenceCache = null;
+  view._syncUrlState();
+  void view._loadSelectedRecipeDependency(recipeHost);
+  void view._loadSelectedRecipeArtifactPreview(recipeHost);
+}
+
+/** The operator picked a recipe step, or cleared the picked one. */
+export function pickSlotViewRecipeNode(
+  view: SlotViewRecipePresenter,
+  recipeHost: RecipeHost,
+  nodeId: string | null | undefined,
+): void {
+  clearLinkedRecipeSelection(view.slotId, 'node');
+  view._selectedRecipeNodeId = nodeId ?? '';
+  view._recipeEvidenceMode = view._selectedRecipeNodeId ? 'node' : 'all';
+  view._selectedRecipeArtifactPath = null;
+  view._recipeEvidenceCache = null;
+  view._syncUrlState();
+  void view._loadSelectedRecipeArtifactPreview(recipeHost);
 }

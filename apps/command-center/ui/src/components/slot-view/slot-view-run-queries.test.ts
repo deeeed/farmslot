@@ -178,6 +178,35 @@ test('slot observations preserve exact native pins and reject stale, previous-vi
     'A previous view acknowledgement cannot act on its replacement',
   );
 
+  const sentBefore = socket.sent.length;
+  hold = true;
+  revision++;
+  socket.event('resource.changed', {
+    version: 1,
+    epoch: fake.resourceEpoch,
+    changes: [{ key: { family: 'run', runId: 'native' }, revision, kind: 'updated' }],
+  });
+  location.hash = '#slot/slot?runId=native&contextId=dev';
+  queries.sync();
+  await flush();
+  assert.deepEqual(
+    [
+      (view as SlotView)._linkedRun?.id,
+      Boolean(queries.recipes.state.data),
+      view._recipeRunsHydrated,
+    ],
+    ['native', true, false],
+    'A saved recipe list does not end what a link names',
+  );
+  hold = false;
+  for (const { id } of socket.sent.slice(sentBefore))
+    socket.failure(id, { code: 'READ_FAILED', message: 'Not yet' });
+  await flush();
+  assert.equal(view._recipeRunsHydrated, false, 'Nor does a failed read');
+  await queries.retry();
+  await flush();
+  assert.equal(view._recipeRunsHydrated, true, 'The current list does');
+
   hold = true;
   await gateway.setAuthCredentials({ token: 'new-owner-secret' });
   await flush();

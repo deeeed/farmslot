@@ -144,12 +144,22 @@ export function slotViewHashNamesDrawer(hash?: string): boolean {
   });
 }
 
+function dropSlotViewParams(slotId: string, names: readonly string[]): void {
+  if (!isSlotViewHashForSlot(slotId)) return;
+  const params = hashParams();
+  for (const name of names) params.delete(name);
+  navigateHash(buildHash(hashRoute(), params), 'replace');
+}
+
 /** Takes a closed panel's items out of this slot's address, or a reload would open it again. */
 export function clearSlotViewPanelParams(slotId: string, panel: string): void {
-  if ((panel !== 'resource' && panel !== 'review') || !isSlotViewHashForSlot(slotId)) return;
-  const params = hashParams();
-  for (const name of PANEL_PARAMS[panel]) params.delete(name);
-  navigateHash(buildHash(hashRoute(), params), 'replace');
+  if (panel === 'resource' || panel === 'review') dropSlotViewParams(slotId, PANEL_PARAMS[panel]);
+}
+
+/** The operator picked something else in the recipe, so what a link named below it is over. */
+export function clearLinkedRecipeSelection(slotId: string, picked: 'recipe' | 'node'): void {
+  const below = ['recipeNode', 'recipeEvidenceMode', 'recipeArtifact'];
+  dropSlotViewParams(slotId, picked === 'node' ? below : ['recipeDependency', ...below]);
 }
 
 export function requestedReviewDrawerModeFromHash(hash?: string): ReviewDrawerMode | null {

@@ -38,6 +38,10 @@ import {
 } from './slot-view-recipe-helpers.js';
 import type { SlotViewRecipePresenter } from './slot-view-recipe-presenter.js';
 import {
+  pickSlotViewRecipeDependency,
+  pickSlotViewRecipeNode,
+} from './slot-view-recipe-run-effects.js';
+import {
   selectedSlotViewRecipeDependencyLabel,
   slotViewRecipeRunHelpText,
 } from './slot-view-recipe-view-model.js';
@@ -76,15 +80,7 @@ export function renderRecipeDependenciesList(
                     : colors.bgSurface}; box-shadow:${view._selectedRecipeDependencyPath === ''
                     ? `inset 0 0 0 1px ${colors.accent}22`
                     : 'none'}; color:${colors.textPrimary}; padding:${spacing.sm}; cursor:pointer;"
-                  @click=${() => {
-                    view._selectedRecipeDependencyPath = '';
-                    view._selectedRecipeNodeId = '';
-                    view._selectedRecipeArtifactPath = null;
-                    view._recipeEvidenceCache = null;
-                    view._syncUrlState();
-                    void view._loadSelectedRecipeDependency(recipeHost);
-                    void view._loadSelectedRecipeArtifactPreview(recipeHost);
-                  }}
+                  @click=${() => pickSlotViewRecipeDependency(view, recipeHost, '')}
                 >
                   <div
                     style="display:flex; align-items:center; justify-content:space-between; gap:${spacing.sm};"
@@ -112,15 +108,7 @@ export function renderRecipeDependenciesList(
                       artifact.path
                         ? `inset 0 0 0 1px ${colors.accent}22`
                         : 'none'}; color:${colors.textPrimary}; padding:${spacing.sm}; cursor:pointer;"
-                      @click=${() => {
-                        view._selectedRecipeDependencyPath = artifact.path;
-                        view._selectedRecipeNodeId = '';
-                        view._selectedRecipeArtifactPath = null;
-                        view._recipeEvidenceCache = null;
-                        view._syncUrlState();
-                        void view._loadSelectedRecipeDependency(recipeHost);
-                        void view._loadSelectedRecipeArtifactPreview(recipeHost);
-                      }}
+                      @click=${() => pickSlotViewRecipeDependency(view, recipeHost, artifact.path)}
                     >
                       <div
                         style="display:flex; align-items:center; justify-content:space-between; gap:${spacing.sm};"
@@ -570,14 +558,7 @@ function renderRecipeHostBody(
       ${renderRecipeQualityCockpit({
         recipeJson: effectiveRecipeJson,
         selectedNodeId: view._selectedRecipeNodeId || null,
-        onRecipeNodeSelect: (nodeId) => {
-          view._selectedRecipeNodeId = nodeId ?? '';
-          view._recipeEvidenceMode = view._selectedRecipeNodeId ? 'node' : 'all';
-          view._selectedRecipeArtifactPath = null;
-          view._recipeEvidenceCache = null;
-          view._syncUrlState();
-          void view._loadSelectedRecipeArtifactPreview(recipeHost);
-        },
+        onRecipeNodeSelect: (nodeId) => pickSlotViewRecipeNode(view, recipeHost, nodeId),
         recipeView: view._slotRecipeView,
         onRecipeViewChange: (recipeView) => {
           view._slotRecipeView = recipeView;

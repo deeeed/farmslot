@@ -173,6 +173,7 @@ export class SlotViewRunQueries implements ReactiveController {
           this.recipeData = this.recipes.state.data;
           applySlotViewRecipeRunsResult(view, run, this.recipeData);
         }
+        if (this.recipes.ready) view._recipeRunsHydrated = true;
       } else {
         this.recipeData = undefined;
         clearSlotViewRecipeRuns(view);

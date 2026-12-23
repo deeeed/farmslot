@@ -13,6 +13,7 @@ import {
   slotViewRecipeRunStatusColor,
   slotViewRecipeRunStatusLabel,
 } from './slot-view-recipe-view-model.js';
+import { clearLinkedRecipeSelection } from './slot-view-url-state.js';
 
 export function renderRecipeRunsList(view: SlotViewRecipePresenter) {
   return view._recipeRuns.length
@@ -41,6 +42,7 @@ export function renderRecipeRunsList(view: SlotViewRecipePresenter) {
                         ? `inset 0 0 0 1px ${colors.accent}22`
                         : 'none'}; color:${colors.textPrimary}; padding:${spacing.sm}; cursor:pointer;"
                       @click=${() => {
+                        clearLinkedRecipeSelection(view.slotId, 'recipe');
                         view._selectedRecipeRunId = group.id;
                         view._selectedRecipeNodeId = '';
                         view._recipeEvidenceMode = 'all';

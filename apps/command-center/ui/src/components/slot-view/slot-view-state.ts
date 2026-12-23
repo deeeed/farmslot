@@ -244,7 +244,7 @@ export abstract class SlotViewState extends LitElement {
   @state() _selectedRecipeDependencyLoading = false;
   @state() _selectedRecipeDependencyError = '';
   @state() _selectedRecipeEvidenceManifest: EvidenceManifestStandalone[] = [];
-  /** The linked run's recipes have arrived, even if there are none. */
+  /** The run's current recipes have been shown; a saved copy may lack the one a link names. */
   _recipeRunsHydrated = false;
   @state() _selectedRecipeNodeId = '';
   @state() _recipeEvidenceMode: 'all' | 'node' = 'all';

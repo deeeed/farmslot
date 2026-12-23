@@ -12,6 +12,7 @@ import {
   selectedRecipeRunRequestId,
 } from './slot-view-recipe-helpers.js';
 import type { SlotViewRecipePresenter } from './slot-view-recipe-presenter.js';
+import { clearLinkedRecipeSelection } from './slot-view-url-state.js';
 
 export async function copySlotViewRecipeCommand(
   view: SlotViewRecipePresenter,
@@ -90,6 +91,7 @@ export function handleSlotViewRecipeExecutionComplete(
   const completedRecipeRunId = completedSlotViewRecipeRunId(detail.requestId);
   if (!completedRecipeRunId) return;
   view._pendingRecipeRunSelectionId = completedRecipeRunId;
+  clearLinkedRecipeSelection(view.slotId, 'recipe');
   view._selectedRecipeRunId = completedRecipeRunId;
   view._selectedRecipeNodeId = '';
   view._recipeEvidenceMode = 'all';
