@@ -41,6 +41,15 @@ const SLOT_WORKSPACE_PATHNAMES = {
   diff: '/workspace/slot/[slotId]/diff',
 } as const;
 
+/** Screens a link opens whole, whatever else it says. */
+const PLAIN_SCREENS: ReadonlyMap<string, { route: Href; name: string }> = new Map([
+  ['home', { route: '/(tabs)/home', name: 'Home' }],
+  ['fleet', { route: '/(tabs)/fleet', name: 'Fleet' }],
+  ['dispatch', { route: '/dispatch-queue', name: 'Dispatch queue' }],
+  ['dispatch-queue', { route: '/dispatch-queue', name: 'Dispatch queue' }],
+  ['work-graphs', { route: '/work-graphs', name: 'Work graphs' }],
+]);
+
 type RunWorkspaceTabName = keyof typeof RUN_WORKSPACE_PATHNAMES;
 type SlotWorkspaceTabName = keyof typeof SLOT_WORKSPACE_PATHNAMES;
 
@@ -587,12 +596,8 @@ function resolveFarmslotRoute(
   if (head === 'runs' && segments.length === 1) {
     return resolveRunListLink(href, params, isHashView);
   }
-  if (head === 'home' && segments.length === 1) {
-    return inAppRoute(href, '/(tabs)/home', 'Farmslot · Home');
-  }
-  if (head === 'fleet' && segments.length === 1) {
-    return inAppRoute(href, '/(tabs)/fleet', 'Farmslot · Fleet');
-  }
+  const screen = segments.length === 1 ? PLAIN_SCREENS.get(head) : undefined;
+  if (screen) return inAppRoute(href, screen.route, `Farmslot · ${screen.name}`);
   if (head === 'prs' && segments.length === 1) {
     const rawPr = firstNonEmptyParam(params, ['pr']);
     const rawRepo = firstNonEmptyParam(params, ['repo']);
@@ -627,12 +632,6 @@ function resolveFarmslotRoute(
       { pathname: '/drops', params: { drop: slugOrId } },
       `Farmslot · Drop ${slugOrId}`,
     );
-  }
-  if ((head === 'dispatch' || head === 'dispatch-queue') && segments.length === 1) {
-    return inAppRoute(href, '/dispatch-queue', 'Farmslot · Dispatch queue');
-  }
-  if (head === 'work-graphs' && segments.length === 1) {
-    return inAppRoute(href, '/work-graphs', 'Farmslot · Work graphs');
   }
   if (head === 'pr-automation' && !isHashView && segments.length === 1) {
     const routeParams: Record<string, string> = {};
