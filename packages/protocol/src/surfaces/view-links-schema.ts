@@ -5,6 +5,7 @@ import {
   EVAL_BENCH_GROUP_BY,
   EVAL_BENCH_TAB,
   EVAL_BENCH_VIEW,
+  EVAL_DATASET_VIEW,
   EVAL_PACKAGE_GROUP,
   EVAL_PACKAGE_HARNESS,
 } from './eval-view-state.js';
@@ -205,6 +206,7 @@ export const VIEW_QUERY_PARAMETERS: ReadonlySet<string> = new Set([
   ).split(' '),
   ...ARTIFACT_BROWSER_PARAMS,
   EVAL_BENCH_VIEW.key,
+  ...Object.values(EVAL_DATASET_VIEW).map((field) => field.key),
   EVAL_BENCH_GROUP_BY.key,
   EVAL_PACKAGE_HARNESS.key,
   EVAL_PACKAGE_GROUP.key,
