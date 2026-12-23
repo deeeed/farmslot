@@ -395,10 +395,14 @@ async function answers({ page, drive, press, client, call }, urgent, runs) {
   await call('native.session.close', {});
   for (const id of [runs.gated, runs.plan, runs.alert])
     await client.call('run.cancel', { runId: id });
-  const empty = await list(0, 'nothing left');
-  await reach((s) => s.badge === '', 'no badge');
+  await list(0, 'nothing left');
+  // A list still loading has no rows either, so wait for the reviews it must end up with.
+  const empty = await reach(
+    (s) => s.badge === '' && s.chips.review_learnings === 2,
+    'no badge, and the reviews still wait uncounted',
+  );
+  assert.deepEqual(empty.rows, []);
   assert.match(empty.text, /Nothing needs you right now/);
-  assert.equal(empty.chips.review_learnings, 2, 'reviews still wait, uncounted');
   await shot(drive, 'phone-6-empty');
   log('answers');
 }
