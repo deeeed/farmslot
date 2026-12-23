@@ -8,6 +8,7 @@ import {
 } from '@farmslot/protocol';
 import { isRunInventoryView } from '@farmslot/protocol/surfaces/view-links';
 
+import { PLAIN_SCREENS } from './clip-link-screens';
 import { capCompanionDraft, copilotHandoffRoute } from './copilot-handoff';
 import { queueCompanionCopilotDraft as queueNativeConversationDraft } from './copilot-ops-dock';
 import { sharedEvidenceRoute, sharedListRoute } from './shared-list-route';
@@ -40,15 +41,6 @@ const SLOT_WORKSPACE_PATHNAMES = {
   terminal: '/workspace/slot/[slotId]/terminal',
   diff: '/workspace/slot/[slotId]/diff',
 } as const;
-
-/** Screens a link opens whole, whatever else it says. */
-const PLAIN_SCREENS: ReadonlyMap<string, { route: Href; name: string }> = new Map([
-  ['home', { route: '/(tabs)/home', name: 'Home' }],
-  ['fleet', { route: '/(tabs)/fleet', name: 'Fleet' }],
-  ['dispatch', { route: '/dispatch-queue', name: 'Dispatch queue' }],
-  ['dispatch-queue', { route: '/dispatch-queue', name: 'Dispatch queue' }],
-  ['work-graphs', { route: '/work-graphs', name: 'Work graphs' }],
-]);
 
 type RunWorkspaceTabName = keyof typeof RUN_WORKSPACE_PATHNAMES;
 type SlotWorkspaceTabName = keyof typeof SLOT_WORKSPACE_PATHNAMES;
