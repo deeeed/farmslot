@@ -30,7 +30,7 @@ import {
   coalesceProjectionSegment,
   evictProjectionFront,
   type ProjectionEntry,
-  withoutRawToolData,
+  viewerEvents,
 } from './conversation-projection.js';
 
 const MAX_FRAME = 1024 * 1024;
@@ -345,9 +345,7 @@ export class NativeConversationJournal {
         cursor,
         page: {
           ...page,
-          events: this.recent
-            .filter((entry) => entry.event.sequence > after.sequence)
-            .map((entry) => withoutRawToolData(entry.event)),
+          events: viewerEvents(this.recent, after.sequence),
         },
       };
       if (encodedBytes(update) <= MAX_FRAME - 1024) return update;
@@ -364,7 +362,7 @@ export class NativeConversationJournal {
     );
     const snapshot: NativeConversationReset = {
       ...page,
-      events: this.projection.map((entry) => withoutRawToolData(entry.event)),
+      events: viewerEvents(this.projection),
       historyBefore: this.historyBefore,
       truncated: this.historyBefore > (page.scope?.startAfter ?? 0) || omissions.length > 0,
       ...(omissions.length ? { omissions } : {}),

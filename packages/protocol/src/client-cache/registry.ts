@@ -7,7 +7,6 @@ import { parseWorkbenchRowKey } from '../contracts/workbench.js';
 import type { ConfigGitHubAccountsResult } from '../rpc/config.js';
 import { jiraTicketKey } from '../rpc/dispatch.js';
 import type { CheckoutUpdateOperation, GatewayStatusResult } from '../rpc/gateway.js';
-import { NATIVE_CONVERSATION_TIMEOUT_MS } from '../rpc/native-session.js';
 import {
   prForSlotObservationParams,
   prForSlotStoredData,
@@ -41,7 +40,7 @@ import {
 } from './d07-domains.js';
 import { canonicalResourceJson, type ResourceKey } from './keys.js';
 import { nativeTurnDiffParams, nativeWorkReadParams } from './native-detail-params.js';
-import { nativeHistoryParams, nativeObservationDependencies } from './native-history-query.js';
+import { nativeHistoryReadPolicy, nativeObservationDependencies } from './native-history-query.js';
 import {
   nativeWorkspaceReadParams,
   validateWorkspacePath,
@@ -925,13 +924,12 @@ export const RESOURCE_QUERY_DEFINITIONS = {
   [Methods.LLM_AUTH_LIST]: configurationDefinition,
   [Methods.LLM_TIERS]: configurationDefinition,
   [Methods.NATIVE_SESSION_READ]: {
-    timeoutMs: NATIVE_CONVERSATION_TIMEOUT_MS,
     persisted: true,
     maxBytes: 20 * mb,
     retention: { maxEntries: 10, maxBytes: 20 * mb },
     live: true,
     requiresObservedRead: true,
-    normalizeParams: nativeHistoryParams,
+    ...nativeHistoryReadPolicy,
     dependencies: (params: unknown, nativeReaderId?: string) =>
       nativeObservationDependencies(Methods.NATIVE_SESSION_READ, params, nativeReaderId ?? ''),
   },

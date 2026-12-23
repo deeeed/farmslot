@@ -25,6 +25,7 @@ export * from './native-context-meter.js';
 export * from './native-conversation.js';
 export * from './native-conversation-history.js';
 export * from './native-conversation-omissions.js';
+export * from './native-conversation-transport.js';
 export * from './native-conversation-window.js';
 export * from './native-history.js';
 export * from './native-history-read.js';

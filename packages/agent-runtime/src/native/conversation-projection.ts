@@ -120,7 +120,7 @@ const RAW_TOOL_FIELD_BYTES = 256;
  * A tool event as a viewer first receives it. `data` is the runner's own message, whose large
  * fields repeat what `tool` already holds normalized; `native.session.read` still returns them.
  */
-export function withoutRawToolData(event: NativeSessionEvent): NativeSessionEvent {
+function withoutRawToolData(event: NativeSessionEvent): NativeSessionEvent {
   if (!event.tool || !event.data || !event.type.startsWith('tool.')) return event;
   const entries = Object.entries(event.data);
   const kept = entries.filter(
@@ -128,4 +128,14 @@ export function withoutRawToolData(event: NativeSessionEvent): NativeSessionEven
       key === 'usage' || Buffer.byteLength(JSON.stringify(value) ?? '') <= RAW_TOOL_FIELD_BYTES,
   );
   return kept.length === entries.length ? event : { ...event, data: Object.fromEntries(kept) };
+}
+
+/** The events of the entries after `after`, as a viewer first receives them. */
+export function viewerEvents(
+  entries: readonly Pick<ProjectionEntry, 'event'>[],
+  after = 0,
+): NativeSessionEvent[] {
+  return entries.flatMap(({ event }) =>
+    event.sequence > after ? [withoutRawToolData(event)] : [],
+  );
 }
