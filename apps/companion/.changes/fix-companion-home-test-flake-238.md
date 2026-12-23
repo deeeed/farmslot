@@ -1,0 +1,1 @@
+- Progress Home tests wait for the Work Inspector to load, so they no longer fail on a busy CI machine.
