@@ -16,6 +16,7 @@ import { resolveContext } from '../context.js';
 import { createEmitter } from '../envelope.js';
 import { withProgress } from '../progress.js';
 
+import { registerEvalIntakeCommand } from './eval-intake.js';
 import { resolveRpcGatewayTimeoutMs } from './rpc.js';
 
 interface CoverageOptions {
@@ -119,7 +120,8 @@ export function coverageFailure(result: EvalCoveragePreflightResult): Error | un
 }
 
 export function registerEvalCommand(program: Command): void {
-  const evals = program.command('eval').description('Eval split checks');
+  const evals = program.command('eval').description('Eval case intake and split checks');
+  registerEvalIntakeCommand(evals);
 
   evals
     .command('coverage')

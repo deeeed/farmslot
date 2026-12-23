@@ -2,6 +2,7 @@ import path from 'node:path';
 
 import {
   canActivateRunOnSlot,
+  completesWithoutPublication,
   DEFAULT_TASK_DIR,
   Events,
   FLOW_STEPS,
@@ -184,9 +185,9 @@ export async function runActivateOnSlot(
   // Artifact-only/comparison work branches are kept local-only (start-ref-policy), so
   // they can only be re-activated on their origin slot until portable replay deltas
   // land (ADR-030 follow-up #8).
-  if (run.completionPolicy === 'artifact-only' && targetSlot !== run.slotId) {
+  if (completesWithoutPublication(run) && targetSlot !== run.slotId) {
     throw new Error(
-      `Run ${params.runId.slice(0, 8)} is artifact-only (local-only branch); activating it on a different slot is not supported yet. Re-activate on its origin slot ${run.slotId ?? '(none)'}.`,
+      `Run ${params.runId.slice(0, 8)} is ${run.completionPolicy} (local-only branch); activating it on a different slot is not supported yet. Re-activate on its origin slot ${run.slotId ?? '(none)'}.`,
     );
   }
 

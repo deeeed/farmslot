@@ -85,7 +85,7 @@ export async function sha256File(filePath: string): Promise<string> {
     .digest('hex');
 }
 
-function canonicalSource(source: EvalPackageSource): Record<string, unknown> {
+export function canonicalSource(source: EvalPackageSource): Record<string, unknown> {
   if (source.kind === 'merged-pr') {
     return {
       kind: source.kind,

@@ -1,4 +1,9 @@
-import type { ProjectConfig, ReviewPolicy, Run } from '@farmslot/protocol';
+import {
+  completesWithoutPublication,
+  type ProjectConfig,
+  type ReviewPolicy,
+  type Run,
+} from '@farmslot/protocol';
 
 import type { RawProjectJson } from '../core/config.js';
 import { isNoCodeTerminalDisposition } from '../tasks/worker-signals.js';
@@ -31,7 +36,7 @@ function isLocalFirstPublicationCandidate(
 
 function localFirstPublicationApplies(run: LocalFirstRunInput): boolean {
   if (!isLocalFirstPublicationCandidate(run)) return false;
-  if (run.completionPolicy === 'artifact-only') return false;
+  if (completesWithoutPublication(run)) return false;
   if (isNoCodeTerminalDisposition(run.metrics.disposition)) return false;
   return true;
 }

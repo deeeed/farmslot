@@ -48,6 +48,7 @@ const {
   readRetainedRunText,
   withTaskDirWrite,
 } = await import('./retained-artifacts.js');
+const { bindHeldResult } = await import('../run-engine/promotion-hold.js');
 const { retainRunFixture } = await import('../run-engine/test-fixtures.js');
 const { makeRun } = await import('./test-fixtures.js');
 const { runRecipeRunsForRun } = await import('../methods/run/context.js');
@@ -109,6 +110,27 @@ test('capture, RPC metadata and HTTP ranges read one pinned bundle after the tas
   const retry = await retainRunArtifacts(f.runId);
   assert.deepEqual(retry.ref, ref);
   assert.deepEqual(retry.missingData, []);
+});
+
+test('a held result is bound to a report whose retained bytes still match', async () => {
+  const f = await fixture();
+  await captureRunOutput(f.runId, false, true);
+  const run = getRun(f.runId)!;
+  const candidate = {
+    slotId: 'slot',
+    branch: 'trial',
+    baseSha: 'base',
+    headSha: 'head',
+    ref: 'refs/farmslot/parked/slot/run/head',
+    commitCount: 1,
+  };
+  const held = await bindHeldResult(run, candidate);
+  assert.equal(held?.output.bundleDigest, run.output?.artifactBundle?.bundleDigest);
+  // The same size, so only reading the bytes shows the damage.
+  const stored = path.join(await retainedRunTaskDirectory(run), 'artifacts/report.html');
+  await chmod(stored, 0o600);
+  await writeFile(stored, 'x'.repeat(f.body.length));
+  await assert.rejects(bindHeldResult(run, candidate), /its report cannot be read back/);
 });
 
 test('mark-reviewed is metadata-only and verifies the captured report despite mirror mutation', async () => {

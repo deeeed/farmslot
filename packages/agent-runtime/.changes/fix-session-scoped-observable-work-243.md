@@ -1,0 +1,3 @@
+- Each chat session reports Observable Work to its own root, so sessions that share a checkout no longer show each other's units. Standalone CLI calls and sessions started earlier keep the worktree's root.
+- Hosts list a session's newest 20 units and read any of them, with its steps and proof.
+- The Observable Work rule asks for a new unit per multi-step task in a long-running session, and none for quick questions.

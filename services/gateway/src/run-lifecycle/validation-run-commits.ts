@@ -1,4 +1,5 @@
 import {
+  completesWithoutPublication,
   type ExecResult,
   isRecord,
   isTerminalRunStatus,
@@ -295,13 +296,13 @@ async function resolveTrees(
 
 /**
  * A final run's branch commits must survive cleanup, whether or not it published.
- * Artifact-only code work can also park at COMPLETE; replay holds keep their checkout.
+ * Code work that never publishes can also park at COMPLETE; replay holds keep their checkout.
  */
 export function parksBranchCommits(run: Run | undefined): run is Run {
   return (
     ownsRunBranch(run) &&
     (isTerminalRunStatus(run.status) ||
-      (ownsArtifactOnlyBranch(run) &&
+      (ownsUnpublishedBranch(run) &&
         run.steps.some(
           (step) =>
             step.name === 'complete' && (step.status === 'running' || step.status === 'done'),
@@ -319,11 +320,11 @@ export function ownsRunBranch(run: Run | undefined): run is Run {
   );
 }
 
-/** Artifact-only code work may release its checkout before its final terminal state. */
-export function ownsArtifactOnlyBranch(run: Run | undefined): run is Run {
+/** Code work that never publishes may release its checkout before its final terminal state. */
+export function ownsUnpublishedBranch(run: Run | undefined): run is Run {
   return (
     ownsRunBranch(run) &&
-    run.completionPolicy === 'artifact-only' &&
+    completesWithoutPublication(run) &&
     ['dev', 'fix-bug'].includes(run.flowType)
   );
 }

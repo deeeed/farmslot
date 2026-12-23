@@ -212,10 +212,45 @@ export const DEFAULT_BRANCH = 'main';
 /** Default worker task directory (relative to repo root). Projects can override via `task_dir` in project.json. */
 export const DEFAULT_TASK_DIR = '.task';
 
-export type RunCompletionPolicy = 'default' | 'artifact-only';
+/**
+ * `artifact-only`: the retained output is the result; nothing is published.
+ * `hold-for-promotion`: the worker's commits are frozen locally with the retained output, and no
+ * PR is created or changed until a person promotes the winner.
+ */
+export type RunCompletionPolicy = 'default' | 'artifact-only' | 'hold-for-promotion';
 
 export function isRunCompletionPolicy(value: unknown): value is RunCompletionPolicy {
-  return value === 'default' || value === 'artifact-only';
+  return value === 'default' || value === 'artifact-only' || value === 'hold-for-promotion';
+}
+
+/** The run finishes on its retained output: the engine never pushes it or touches a PR. */
+export function completesWithoutPublication(
+  run: { completionPolicy?: RunCompletionPolicy } | null | undefined,
+): boolean {
+  return (
+    run?.completionPolicy === 'artifact-only' || run?.completionPolicy === 'hold-for-promotion'
+  );
+}
+
+/** Flows whose worker commits on a run-owned branch that a person can promote later. */
+const HOLD_FOR_PROMOTION_FLOWS: readonly FlowType[] = ['dev', 'fix-bug'];
+
+/** The refusal for a create, queue, preview or backlog request whose completion cannot be honored. */
+export function runCompletionRequestError(
+  params: Parameters<typeof pipelineReviewPolicyError>[0] & { mode?: string | null },
+): string | null {
+  const policy: unknown = params.completionPolicy;
+  if (policy !== undefined && !isRunCompletionPolicy(policy))
+    return `completionPolicy must be 'default', 'artifact-only' or 'hold-for-promotion', not ${JSON.stringify(policy)}.`;
+  if (
+    policy === 'hold-for-promotion' &&
+    (!params.flowType || !HOLD_FOR_PROMOTION_FLOWS.includes(params.flowType))
+  )
+    return `completionPolicy hold-for-promotion is only for dev and fix-bug runs; ${params.flowType ?? 'flowless'} runs own no branch to promote.`;
+  // An interactive or validation worker is not told to commit, and a person steers what it does.
+  if (policy === 'hold-for-promotion' && params.mode && params.mode !== 'autonomous')
+    return `completionPolicy hold-for-promotion is only for autonomous runs, not ${params.mode} ones.`;
+  return pipelineReviewPolicyError(params);
 }
 
 /** `none`: the REVIEW step's pipeline code review does not run. Only for artifact-only dev runs. */

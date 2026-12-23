@@ -282,6 +282,8 @@ export async function inspectWorktreeWithRetry(
 export function completionVerificationMode(run: Run): 'push' | 'commit' | 'none' {
   // Artifact-only output is the retained working-tree diff, not a published commit.
   if (run.completionPolicy === 'artifact-only') return 'none';
+  // A held candidate is only what its branch commits hold, whatever the run mode.
+  if (run.completionPolicy === 'hold-for-promotion') return 'commit';
   if (WORKER_OWNED_PUSH_FLOWS.has(run.flowType)) return 'push';
   if (!WORKER_OWNED_COMMIT_FLOWS.has(run.flowType)) return 'none';
   return isInteractiveDevRun(run) ? 'none' : 'commit';

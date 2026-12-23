@@ -260,7 +260,7 @@ test('backlog run shape is validated on create and update, and clearable', async
       },
       { kind: 'system' },
     ),
-    /completionPolicy must be 'default' or 'artifact-only'/,
+    /completionPolicy must be 'default', 'artifact-only' or 'hold-for-promotion'/,
   );
   await assert.rejects(
     backlog.createBacklogItem(

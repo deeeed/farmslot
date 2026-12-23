@@ -1,5 +1,6 @@
 // PR number rehydration (with safe slot reclaim + ci-watch replay) and worker signal probe.
 import {
+  completesWithoutPublication,
   parseGitHubRef,
   PipelineSteps,
   pipelineStepsForRun,
@@ -13,7 +14,6 @@ import {
 
 import { selectAgentContext } from '../../agents/contexts.js';
 import {
-  isArtifactOnlyRun,
   isPublishedStatus,
   publicationStatusForRun,
   requiresPublicationApproval,
@@ -30,8 +30,8 @@ function validateRehydrateEligibility(
   run: Run,
   params: RunRehydratePrNumberParams,
 ): RunRehydratePrNumberResult | null {
-  if (isArtifactOnlyRun(run)) {
-    return { ok: false, reason: 'artifact-only runs never link or rehydrate PR numbers' };
+  if (completesWithoutPublication(run)) {
+    return { ok: false, reason: `${run.completionPolicy} runs never link or rehydrate PR numbers` };
   }
   if (requiresPublicationApproval(run) && !isPublishedStatus(publicationStatusForRun(run))) {
     return {

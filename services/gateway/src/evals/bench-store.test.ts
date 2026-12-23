@@ -156,3 +156,40 @@ test('parseBenchTrial parses valid harnessProfile cleanly, strips extra fields, 
     /Invalid benchmark harness profile/,
   );
 });
+
+test('rerun dimensions pass through when recorded and are refused when malformed', () => {
+  const recorded = {
+    waveId: 'wave-3',
+    mmHarnessVersion: '1.4.0',
+    skillsSha: 'a'.repeat(40),
+    farmslotSha: 'b'.repeat(40),
+    host: 'host-1',
+    strictUnnudged: true,
+    assertionsPassed: 4,
+    assertionsTotal: 5,
+    visualCount: 2,
+    promptOrigin: 'verbatim-scrubbed',
+    frictionCounts: { 'recipe-retry': 1 },
+  };
+  assert.deepEqual(
+    { ...parseBenchTrial({ ...fixture(), ...recorded }, 'hash') },
+    {
+      ...parseBenchTrial(fixture(), 'hash'),
+      ...recorded,
+    },
+  );
+  // Older records carry none of them, or null.
+  assert.equal('waveId' in parseBenchTrial({ ...fixture(), waveId: null }, 'hash'), false);
+  for (const malformed of [
+    { assertionsPassed: 6, assertionsTotal: 5 },
+    { visualCount: -1 },
+    { strictUnnudged: 'yes' },
+    { promptOrigin: 'rewritten' },
+    { frictionCounts: { retry: 1.5 } },
+    { waveId: '' },
+  ])
+    assert.throws(
+      () => parseBenchTrial({ ...fixture(), ...malformed }, 'hash'),
+      /Invalid benchmark rerun dimensions/,
+    );
+});

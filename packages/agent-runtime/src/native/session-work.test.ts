@@ -24,7 +24,8 @@ import {
   treeDigest,
   worktree,
 } from './session-work.test-support.js';
-import { displayText, worktreeIdentity, WorktreeUnits } from './session-work-unit.js';
+import { displayText, WorktreeUnits } from './session-work-unit.js';
+import { worktreeIdentity } from './session-work-worktree.js';
 
 test('a worktree without a unit adds nothing and creates nothing', async (t) => {
   const { base, read, observer, row } = worktree(t);
@@ -53,6 +54,7 @@ test('live rows get a bounded summary, and reading leaves the work root untouche
     verifiedPass: false,
     updatedAt: unit.at,
     seq: unit.seq,
+    unitCount: 0,
   });
   assert.equal(treeDigest(root), before);
   const others: Row[] = [
@@ -91,8 +93,15 @@ test('the newest open unit wins over a newer finished one, and older leftovers a
   const finished = make('Newer finished', 'done');
   assert.equal((await read())?.id, open.id);
   // A session that started after the open unit last moved never claims it.
-  assert.equal((await read({ startedAt: new Date(2_500).toISOString() }))?.id, finished.id);
+  const later = await read({ startedAt: new Date(2_500).toISOString() });
+  assert.deepEqual([later?.id, later?.unitCount], [finished.id, 1], 'counts only its own');
+  assert.equal((await read())?.unitCount, 2);
   assert.equal(await read({ startedAt: new Date(3_500).toISOString() }), undefined);
+  // The count follows a unit that ends after it was first taken.
+  at = 4_000;
+  putWorkUnit(open.id, open.seq, { state: 'done' }, options);
+  await settled();
+  assert.equal((await read({ startedAt: new Date(2_500).toISOString() }))?.unitCount, 2);
 });
 
 test('an open question shows until it is answered', async (t) => {
@@ -331,7 +340,7 @@ test('sixteen open units are all watched, and so is a late first snapshot next t
 });
 
 test("a linked worktree's own origin is part of the target", async (t) => {
-  const { base, cwd, observer, nextChange } = worktree(t);
+  const { base, cwd, observer, row, nextChange } = worktree(t);
   git(cwd, 'remote', 'add', 'origin', 'https://github.com/acme/app.git');
   git(cwd, 'config', 'extensions.worktreeConfig', 'true');
   const linked = path.join(base, 'linked');
@@ -341,7 +350,7 @@ test("a linked worktree's own origin is part of the target", async (t) => {
   const argv = [process.execPath, '-e', '0'];
   await proveWorkUnit(unit.id, unit.seq, { argv, cwd: linked, recorder: 'test' }, { root });
   const verified = async () =>
-    (await observer.list([{ cwd: linked, state: 'idle' }], 'me'))[0]?.observableWork?.verifiedPass;
+    (await observer.list([{ ...row, cwd: linked }], 'me'))[0]?.observableWork?.verifiedPass;
   assert.equal(await verified(), true);
   await settled();
   const changed = nextChange();

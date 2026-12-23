@@ -10,7 +10,7 @@ import {
   type DispatchQueueReorderResult,
   type DispatchQueueUpdateParams,
   type DispatchQueueUpdateResult,
-  pipelineReviewPolicyError,
+  runCompletionRequestError,
 } from '@farmslot/protocol';
 import {
   assertReviewPolicy,
@@ -121,8 +121,8 @@ export async function dispatchQueueAdd(
   if (params.reviewSequenceContext)
     parseReviewRequestContext(params.reviewSequenceContext, params.reviewSequence?.length ?? 0);
   if (params.reviewContext) parseReviewRequestContext(params.reviewContext, 1);
-  const pipelineReviewError = pipelineReviewPolicyError(params);
-  if (pipelineReviewError) throw new Error(pipelineReviewError);
+  const completionError = runCompletionRequestError(params);
+  if (completionError) throw new Error(completionError);
   if (params.reviewSequence)
     assertWarmReviewContext(params.reviewSequence, params.reviewSequenceContext);
   const projectVars = await loadProjectVars(params.project);

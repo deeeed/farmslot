@@ -2334,7 +2334,7 @@
       "complexity": 38
     },
     "packages/protocol/src/node/farm-paths.ts::resolveFarmPaths": {
-      "lines": 266,
+      "lines": 271,
       "complexity": 37
     },
     "packages/protocol/src/quick-asks.ts::sanitizeQuickAskConfig": {

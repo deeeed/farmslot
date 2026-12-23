@@ -71,6 +71,11 @@ export function worktreeWorkRoot(
   return path.join(stateDirectory(env), 'observable-work', 'v1', key);
 }
 
+/** The root of one native chat session, which no other session of its worktree writes to. */
+export function sessionWorkRoot(sessionId: string, env: NodeJS.ProcessEnv = process.env): string {
+  return path.join(stateDirectory(env), 'observable-work', 'v1', 'sessions', sessionId);
+}
+
 function stateDirectory(env: NodeJS.ProcessEnv): string {
   const home = env.HOME && path.isAbsolute(env.HOME) ? env.HOME : homedir();
   // XDG: a relative value is invalid and ignored.

@@ -1,4 +1,4 @@
-import { DEFAULT_BRANCH, isTerminalRunStatus } from '@farmslot/protocol';
+import { DEFAULT_BRANCH, isTerminalRunStatus, type Run } from '@farmslot/protocol';
 
 import {
   execOnSlot,
@@ -26,6 +26,29 @@ async function retainSlot(slotId: string, protectedRefs: string[], now: Date, da
   await retainSlotParkedWork(vars, protectedRefs, now, days, defaultBranch, execOnSlot);
 }
 
+/**
+ * A finished hold-for-promotion run keeps its frozen commits until a person promotes it (its PR is
+ * recorded) or archives it, so a winner picked weeks later is still there.
+ */
+export function holdsUnpromotedCandidate(
+  run: Pick<Run, 'completionPolicy' | 'status' | 'prPublications'>,
+): boolean {
+  return (
+    run.completionPolicy === 'hold-for-promotion' &&
+    run.status === 'done' &&
+    !run.prPublications?.length
+  );
+}
+
+/** Refs of an active, still needed or unpromoted run are never pruned. */
+function protectsParkedWork(run: Run): boolean {
+  return (
+    !isTerminalRunStatus(run.status) ||
+    runNeedsExecutionStorage(run) ||
+    holdsUnpromotedCandidate(run)
+  );
+}
+
 /** Existing hourly retention owns this pass. Slot fences keep it out of live work. */
 export async function parkedWorkRetentionPass(now = new Date()): Promise<void> {
   const rawDays = process.env.FARMSLOT_PARKED_WORK_RETENTION_DAYS;
@@ -33,7 +56,7 @@ export async function parkedWorkRetentionPass(now = new Date()): Promise<void> {
   if (!Number.isFinite(days) || days <= 0) throw new Error('Invalid parked-work retention days');
   const protectedBySlot = new Map<string, string[]>();
   for (const run of getAllRuns()) {
-    if (isTerminalRunStatus(run.status) && !runNeedsExecutionStorage(run)) continue;
+    if (!protectsParkedWork(run)) continue;
     for (const receipt of run.parkedCommits ?? []) {
       const refs = protectedBySlot.get(receipt.slotId) ?? [];
       refs.push(receipt.ref);

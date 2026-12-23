@@ -9,6 +9,7 @@ import {
   WORK_PANEL_FIELD,
   type WorkPanelTab,
 } from '@farmslot/protocol';
+import { workHeaderChip } from '@farmslot/protocol/native-session-models';
 
 import { useViewChoice } from '../../../components/view-state';
 import { colors, radii, spacing } from '../../../lib/theme';
@@ -30,17 +31,21 @@ export interface NativeWorkInspectorButtonProps {
   onRollOver?: () => void;
 }
 
-/** An open chat's unit: the active step under the header, which opens the Work Inspector. */
+/**
+ * An open chat's unit: the active step under the header, or a small chip once the chat has moved on
+ * from a finished unit. Either opens the Work Inspector.
+ */
 export const NativeWorkInspectorButton = memo(function NativeWorkInspectorButton(
   props: NativeWorkInspectorButtonProps,
 ) {
-  const { work } = props;
+  const { work, session } = props;
   // Shared `workPanel` view state, so reload, Back and shared links restore the sheet and its tab.
   const [panel, setPanel] = useViewChoice(WORK_PANEL_FIELD);
   const open = panel !== 'closed';
   const [lastTab, setLastTab] = useState<WorkPanelTab>();
   if (panel !== 'closed' && panel !== lastTab) setLastTab(panel);
   const { accessibleLabel } = nativeSessionObservableWorkView(work);
+  const chip = workHeaderChip(work, session);
   return (
     <>
       <Pressable
@@ -48,13 +53,25 @@ export const NativeWorkInspectorButton = memo(function NativeWorkInspectorButton
         accessibilityRole="button"
         accessibilityLabel={`Work Inspector: ${accessibleLabel}`}
         accessibilityState={{ expanded: open }}
-        style={styles.pill}
+        style={chip ? styles.chip : styles.pill}
+        hitSlop={chip ? spacing.sm : undefined}
         onPress={() => setPanel(lastTab ?? 'steps')}
       >
-        <View style={styles.strip}>
-          <ObservableWorkStrip work={work} />
-        </View>
-        <Text style={styles.chevron}>›</Text>
+        {chip ? (
+          <Text
+            testID="companion-work-chip"
+            style={[styles.chipText, chip.tone === 'fail' && styles.chipFailed]}
+          >
+            {chip.label}
+          </Text>
+        ) : (
+          <>
+            <View style={styles.strip}>
+              <ObservableWorkStrip work={work} />
+            </View>
+            <Text style={styles.chevron}>›</Text>
+          </>
+        )}
       </Pressable>
       {lastTab ? (
         // Stays once opened: Roll over opens its own sheet only after this one has left.
@@ -85,6 +102,16 @@ const styles = StyleSheet.create({
     paddingBottom: spacing.xs,
     paddingHorizontal: spacing.md,
   },
+  chip: {
+    alignSelf: 'flex-start',
+    borderColor: colors.borderSubtle,
+    borderRadius: radii.pill,
+    borderWidth: 1,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+  },
+  chipText: { color: colors.textSecondary, fontSize: 11 },
+  chipFailed: { color: colors.statusFail },
   strip: { flex: 1, minWidth: 0 },
   chevron: { color: colors.accentHover, fontSize: 18 },
 });
