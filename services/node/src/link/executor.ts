@@ -25,13 +25,18 @@ import {
   fsRename,
   fsStat,
   fsWrite,
-  fsWriteChunk,
 } from '../commands/fs.js';
 import { executeTaskRuntime } from '../commands/task-runtime.js';
 
 import { type NodeLinkCommandExecutor, NodeLinkCommands } from './commands.js';
 import { NodeLinkEphemeralCommands } from './ephemeral.js';
-import { beginTransfer, checkPath, commitTransfer, writeTransferFiles } from './file-transfer.js';
+import {
+  beginTransfer,
+  checkPath,
+  commitTransfer,
+  writeTransferFiles,
+  writeTransferRange,
+} from './file-transfer.js';
 import { parseNodeLinkGrant, parseNodeLinkOperation } from './operations.js';
 import {
   INLINE_PROCESS_RESULT_MAX_BYTES,
@@ -386,7 +391,7 @@ export class NodeLinkExecutor {
       case 'file.write':
         return fsWrite(typed.input);
       case 'file.write-range':
-        return fsWriteChunk({ ...typed.input, ...places[0] });
+        return writeTransferRange(typed.input, places[0]);
       case 'file.write-files':
         return writeTransferFiles(typed.input, command.commandId, assertAdmitted);
       case 'file.commit':

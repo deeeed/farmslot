@@ -7,6 +7,7 @@ import {
   rm,
   rmdir,
   stat,
+  utimes,
   writeFile,
 } from 'node:fs/promises';
 import path from 'node:path';
@@ -50,9 +51,9 @@ async function ownedGitDir(root: string): Promise<string | undefined> {
     gitDir = target && (await orMissing(realpath(path.resolve(root, target))));
     // A linked worktree's directory points back at it; a stale or forged pointer does not.
     const back = gitDir && (await orMissing(readFile(path.join(gitDir, 'gitdir'), 'utf8')));
-    if (!gitDir || !back) return undefined;
-    const owner = await orMissing(realpath(path.dirname(path.resolve(gitDir, back.trim()))));
-    if (owner !== root) return undefined;
+    if (!gitDir || !back || !(await orMissing(lstat(path.join(gitDir, 'commondir')))))
+      return undefined;
+    if ((await orMissing(realpath(path.resolve(gitDir, back.trim())))) !== dotGit) return undefined;
   }
   if (!gitDir || !(await orMissing(lstat(path.join(gitDir, 'HEAD'))))) return undefined;
   // Publishing is a rename or hard link, so staging must share the checkout's filesystem.
@@ -87,10 +88,15 @@ export async function placeTransferPath(
   return place;
 }
 
-/** Creates one transfer's directory after its path was checked for symlinks. */
+/**
+ * Creates one transfer's directory, or marks an existing one active so it does not expire. Its
+ * path was checked for symlinks.
+ */
 export async function openTransferDirectory(place: TransferPlace): Promise<void> {
   const directory = path.join(place.root, place.relPath);
   await mkdir(directory, { recursive: true });
+  const now = new Date();
+  await utimes(directory, now, now);
   const [namespace] = place.relPath.split('/');
   const base = path.join(place.root, namespace);
   if (namespace === STAGING_NAMESPACE) {

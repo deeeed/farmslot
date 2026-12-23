@@ -22,16 +22,17 @@ type ContextProgressReader = (
   context: AgentContext | undefined,
 ) => Promise<RunProgressObservation>;
 
-/** The worker's own progress. A reviewer still running must not read as the worker's turn. */
+/** The worker's and its latest fix turn's progress. A reviewer never reads as the worker. */
 async function readWorkerProgress(
   run: Run,
   read: ContextProgressReader,
 ): Promise<RunProgressObservation> {
   const primary = selectAgentContext(run, { role: 'primary' }) ?? undefined;
-  const others = (run.agentContexts ?? []).filter(
-    (context) => context.id !== primary?.id && !isReviewerAgentRole(context.role),
-  );
-  const observed = await Promise.all([primary, ...others].map((context) => read(run, context)));
+  const fix = run.agentContexts?.filter((context) => context.role === 'review-fix').at(-1);
+  // The primary role of a review-only flow is the reviewer itself.
+  const owners = primary && isReviewerAgentRole(primary.role) ? [] : [primary];
+  if (fix) owners.push(fix);
+  const observed = await Promise.all(owners.map((context) => read(run, context)));
   return observed.find(({ kind }) => kind === 'making-progress') ?? { kind: 'idle' };
 }
 
@@ -47,10 +48,12 @@ export async function settleWorkerBeforeReview(
 ): Promise<void> {
   const run = getRun(runId);
   if (!run) return;
+  // The stored run is mutable: a replay during the first read must not lend its generation.
+  const generation = run.engineState?.generation ?? 0;
   const read = options.read ?? readAgentContextProgress;
   const readProgress = (current: Run) => readWorkerProgress(current, read);
   if ((await readProgress(run)).kind !== 'making-progress') return;
-  const waited = await waitForOwnedWorkerIdle(runId, run.engineState?.generation ?? 0, {
+  const waited = await waitForOwnedWorkerIdle(runId, generation, {
     readProgress,
     bounds: options.bounds ?? WORKER_SETTLE_WAIT,
   });

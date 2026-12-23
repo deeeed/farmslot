@@ -4,6 +4,8 @@ import { link, lstat, mkdir, open, realpath, rename, rm, unlink } from 'node:fs/
 import path from 'node:path';
 
 import {
+  type NodeFsWriteChunkParams,
+  type NodeFsWriteChunkResult,
   NodeLinkFailure,
   type NodeLinkFileCommitInput,
   type NodeLinkWriteFilesInput,
@@ -13,6 +15,7 @@ import { fsHash, fsWriteChunk } from '../commands/fs.js';
 
 import {
   closeTransferDirectory,
+  isStagedPlace,
   openTransferDirectory,
   placeTransferPath,
   removeAbandonedTransfers,
@@ -53,8 +56,14 @@ async function sync(file: string): Promise<void> {
 }
 
 /** Moves a synced staged file into place; false when a create-only destination already exists. */
-async function publish(staged: string, destination: string, createOnly?: boolean) {
+async function publish(
+  staged: string,
+  destination: string,
+  assertAdmitted: AssertAdmitted,
+  createOnly?: boolean,
+): Promise<boolean> {
   await sync(staged);
+  assertAdmitted();
   if (createOnly) {
     try {
       await link(staged, destination);
@@ -75,6 +84,16 @@ export async function beginTransfer(place: TransferPlace): Promise<{ ok: true }>
   return { ok: true };
 }
 
+/** Writes one range; a node upgraded since the transfer's mkdir still needs its directory. */
+export async function writeTransferRange(
+  input: NodeFsWriteChunkParams,
+  place: TransferPlace,
+): Promise<NodeFsWriteChunkResult> {
+  if (isStagedPlace(input.root, place))
+    await openTransferDirectory({ root: place.root, relPath: path.dirname(place.relPath) });
+  return fsWriteChunk({ ...input, ...place });
+}
+
 export async function writeTransferFiles(
   input: NodeLinkWriteFilesInput,
   commandId: string,
@@ -85,6 +104,7 @@ export async function writeTransferFiles(
   const place = await placeTransferPath(root, stagedFile(transfer, 'files'));
   const directory = { root: place.root, relPath: path.dirname(place.relPath) };
   await checkPath(directory.root, directory.relPath);
+  assertAdmitted();
   await openTransferDirectory(directory);
   let count = 0;
   try {
@@ -106,7 +126,8 @@ export async function writeTransferFiles(
       await mkdir(path.dirname(destination), { recursive: true });
       await checkPath(root, relative);
       assertAdmitted();
-      if (await publish(path.join(directory.root, relPath), destination, input.createOnly)) count++;
+      const staged = path.join(directory.root, relPath);
+      if (await publish(staged, destination, assertAdmitted, input.createOnly)) count++;
     }
   } finally {
     await rm(path.join(directory.root, directory.relPath), { recursive: true, force: true });
@@ -132,6 +153,7 @@ export async function commitTransfer(
   const committed = await publish(
     path.join(place.root, place.relPath),
     destination,
+    assertAdmitted,
     input.createOnly,
   );
   await closeTransferDirectory(input.root, place);

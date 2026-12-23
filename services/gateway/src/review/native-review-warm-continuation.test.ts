@@ -99,6 +99,7 @@ const workerSettle = await import('./worker-settle.js');
 const taskSync = await import('../run-engine/task-sync.js');
 let workerTurns: Array<'making-progress' | 'idle'> = [];
 const stagingOrder: string[] = [];
+let onWorkerRead: (() => void) | undefined;
 mock.module('./worker-settle.js', {
   namedExports: {
     settleWorkerBeforeReview: (runId: string) =>
@@ -106,6 +107,7 @@ mock.module('./worker-settle.js', {
         read: async () => {
           const kind = workerTurns.shift() ?? 'idle';
           stagingOrder.push(kind);
+          onWorkerRead?.();
           return { kind };
         },
         bounds: { pollMs: 5, maxPollMs: 5, timeoutMs: 2_000 },
@@ -473,6 +475,7 @@ async function prePublishRun(t: TestContext, ticketOrPr = 'WARM-PREPUBLISH') {
   deltaCaptures.length = 0;
   publicationComparisons.length = 0;
   workerTurns = [];
+  onWorkerRead = undefined;
   stagingOrder.length = 0;
   const run = runWithSessionOriginator(owner, () =>
     createRun({
@@ -581,10 +584,11 @@ test('a review superseded while the worker finishes stages nothing', async (t) =
   const run = await prePublishRun(t);
   updateRun(run.id, { artifactBundle: retainedBundle });
   workerTurns = Array.from({ length: 1_000 }, () => 'making-progress' as const);
-  const reviewing = review(run.id);
-  updateRun(run.id, { engineState: { ...run.engineState, generation: 1 } });
-  await assert.rejects(reviewing, /superseded/);
-  assert.ok(!stagingOrder.includes('copy'));
+  // The replay lands while the first progress read is in flight.
+  onWorkerRead = () =>
+    updateRun(run.id, { engineState: { ...getRun(run.id)!.engineState, generation: 1 } });
+  await assert.rejects(review(run.id), /superseded/);
+  assert.deepEqual(stagingOrder, ['making-progress']);
   assert.equal(dispatches.length, 0);
 });
 

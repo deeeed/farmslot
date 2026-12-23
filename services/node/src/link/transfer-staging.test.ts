@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import {
   mkdir,
   mkdtemp,
+  open,
   readdir,
   readFile,
   realpath,
@@ -23,6 +24,7 @@ import type {
 } from '@farmslot/protocol';
 
 import { NodeLinkExecutor } from './executor.js';
+import { commitTransfer } from './file-transfer.js';
 
 const PAYLOAD = '.node-link-staging/transfer/payload';
 const DESTINATION = 'tasks/task/report.md';
@@ -165,7 +167,12 @@ test('a small-file batch in a worktree publishes atomically and leaves nothing s
     });
   assert.deepEqual(await batch('one', false), { ok: true, count: 2 });
   assert.deepEqual(await batch('two', true), { ok: true, count: 0 });
-  assert.equal(await readFile(path.join(f.worktree, DESTINATION), 'utf8'), 'one');
+  // A reader that opened the old file keeps it whole: the new one replaces it by rename.
+  const reader = await open(path.join(f.worktree, DESTINATION));
+  t.after(() => reader.close());
+  assert.deepEqual(await batch('three', false), { ok: true, count: 2 });
+  assert.equal(await reader.readFile('utf8'), 'one');
+  assert.equal(await readFile(path.join(f.worktree, DESTINATION), 'utf8'), 'three');
   assert.equal(status(f.worktree), '');
   assert.deepEqual(await readdir(path.join(f.worktreeGit, 'node-link-staging')), []);
 });
@@ -194,6 +201,32 @@ test('a forged .git pointer stages inside the checkout, still hidden from git', 
   assert.doesNotMatch(status(root), /node-link-staging/);
 });
 
+test('a worktree linked by relative paths stages in its git directory', async (t) => {
+  const f = await checkouts(t);
+  await writeFile(path.join(f.worktree, '.git'), 'gitdir: ../main/.git/worktrees/worktree\n');
+  await writeFile(path.join(f.worktreeGit, 'gitdir'), '../../../../worktree/.git\n');
+  const send = await node(t, f.worktree);
+  await send(requests(f.worktree).mkdir);
+  assert.deepEqual(await readdir(path.join(f.worktreeGit, 'node-link-staging')), ['transfer']);
+});
+
+test('a submodule and a backlink to another file stage in the checkout, hidden from git', async (t) => {
+  const f = await checkouts(t);
+  const parent = path.join(f.base, 'parent');
+  await mkdir(parent);
+  git(parent, 'init', '-q');
+  git(parent, '-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', f.main, 'sub');
+  await writeFile(path.join(f.worktree, 'other-file'), 'not the pointer');
+  await writeFile(path.join(f.worktreeGit, 'gitdir'), `${f.worktree}/other-file\n`);
+  for (const root of [path.join(parent, 'sub'), f.worktree]) {
+    const send = await node(t, root);
+    await send(requests(root).mkdir);
+    await send(requests(root).range(0, content));
+    assert.equal(await readFile(path.join(root, PAYLOAD), 'utf8'), content);
+    assert.doesNotMatch(status(root), /node-link-staging/);
+  }
+});
+
 test('staging refuses a symlink planted in the git directory', async (t) => {
   const f = await checkouts(t);
   const outside = path.join(f.base, 'outside');
@@ -214,6 +247,47 @@ test('a transfer an older node began in the checkout finishes after the node upg
   await send(request.commit());
   assert.equal(await readFile(path.join(f.worktree, DESTINATION), 'utf8'), content);
   assert.equal(status(f.worktree), '');
+});
+
+test('a node upgraded between mkdir and the first range creates the directory itself', async (t) => {
+  const f = await checkouts(t);
+  await mkdir(path.join(f.worktree, path.dirname(PAYLOAD)), { recursive: true });
+  const send = await node(t, f.worktree);
+  await send(requests(f.worktree).range(0, content));
+  await send(requests(f.worktree).commit());
+  assert.equal(await readFile(path.join(f.worktree, DESTINATION), 'utf8'), content);
+});
+
+test('a grant lost while the staged file is synced publishes nothing', async (t) => {
+  const root = await directory(t);
+  await mkdir(path.join(root, path.dirname(PAYLOAD)), { recursive: true });
+  await writeFile(path.join(root, PAYLOAD), content);
+  let checks = 0;
+  const { input } = requests(root).commit();
+  await assert.rejects(
+    commitTransfer(input, { root, relPath: PAYLOAD }, () => {
+      if (++checks > 1) throw new Error('grant replaced');
+    }),
+    /grant replaced/,
+  );
+  await assert.rejects(readFile(path.join(root, DESTINATION)), { code: 'ENOENT' });
+});
+
+test('a resumed range keeps an aged transfer from expiring', async (t) => {
+  const f = await checkouts(t);
+  const send = await node(t, f.worktree);
+  const request = requests(f.worktree);
+  await send(request.range(0, content.slice(0, 5)));
+  const old = new Date(Date.now() - 25 * 60 * 60_000);
+  const transfer = path.join(f.worktreeGit, 'node-link-staging/transfer');
+  await utimes(transfer, old, old);
+  await send(request.range(5, content.slice(5)));
+  await send({
+    operation: 'file.mkdir',
+    input: { root: f.worktree, relPath: '.node-link-staging/other' },
+  });
+  await send(request.commit());
+  assert.equal(await readFile(path.join(f.worktree, DESTINATION), 'utf8'), content);
 });
 
 test('a new transfer drops ones abandoned for a day and keeps recent ones', async (t) => {

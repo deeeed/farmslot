@@ -62,6 +62,19 @@ test('waits for the worker and its fix turn, and never for a reviewer', async (t
   assert.ok(!reads.includes('reviewer'));
 });
 
+test('an earlier fix turn and a review-only run have nothing to wait for', async (t) => {
+  const run = reviewingRun(t);
+  const [worker, fixer, reviewer] = run.agentContexts!;
+  updateRun(run.id, { agentContexts: [worker!, fixer!, { ...fixer!, id: 'latest-fixer' }] });
+  const fixes = reader({ fixer: ['making-progress'] });
+  await settleWorkerBeforeReview(run.id, { read: fixes.read, bounds });
+  assert.deepEqual(fixes.reads.sort(), ['latest-fixer', 'worker']);
+  updateRun(run.id, { flowType: 'review-pr', agentContexts: [reviewer!] });
+  const reviews = reader({ reviewer: ['making-progress'] });
+  await settleWorkerBeforeReview(run.id, { read: reviews.read, bounds });
+  assert.deepEqual(reviews.reads, []);
+});
+
 test('an idle or unproven worker starts the review at once', async (t) => {
   const run = reviewingRun(t);
   for (const kind of ['idle', 'unproven', 'awaiting-input'] as const) {
