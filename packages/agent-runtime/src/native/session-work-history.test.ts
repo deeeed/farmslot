@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { setTimeout } from 'node:timers/promises';
 
 import {
   createWorkUnit,
@@ -24,6 +25,14 @@ function launched(cwd: string): { row: Row; root: string } {
 }
 const head = (cwd: string) =>
   execFileSync('git', ['-C', cwd, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+/** Reads until it is so, for at most ten seconds: a loaded machine delivers file events late. */
+async function eventually(reached: () => Promise<boolean>): Promise<void> {
+  const deadline = Date.now() + 10_000;
+  while (!(await reached())) {
+    assert.ok(Date.now() < deadline, `not reached within 10 s: ${String(reached)}`);
+    await setTimeout(50);
+  }
+}
 const argv = [process.execPath, '-e', 'console.log("ok")'];
 
 test('sessions sharing one worktree never show each other, and proofs follow its HEAD', async (t) => {
@@ -40,7 +49,7 @@ test('sessions sharing one worktree never show each other, and proofs follow its
   assert.deepEqual(await titles(), ['Lead work', undefined, undefined]);
   start(lane.root, { title: 'Lane work' });
   start(shared, { title: 'Standalone work' });
-  while ((await titles()).includes(undefined)) await settled();
+  await eventually(async () => !(await titles()).includes(undefined));
   // The older session has no store of its own and keeps reading its worktree's.
   assert.deepEqual(await titles(), ['Lead work', 'Lane work', 'Standalone work']);
 
@@ -49,7 +58,7 @@ test('sessions sharing one worktree never show each other, and proofs follow its
     const { work } = await observer.detail(lead.row, 'me');
     return [work?.summary.freshness, work?.proof?.targetMatch, work?.git?.headSha];
   };
-  while ((await proof())[0] !== 'verified') await settled();
+  await eventually(async () => (await proof())[0] === 'verified');
   assert.deepEqual(await proof(), ['verified', 'match', head(cwd)]);
   await settled();
   changed = nextChange();
