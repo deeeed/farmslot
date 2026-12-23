@@ -44,6 +44,23 @@ test('run metadata shares total and current-step wall time and freezes terminal 
   );
 });
 
+test('a replayed run counts from its latest replay, live and once finished', () => {
+  const replayed = {
+    status: 'monitoring',
+    createdAt: '2026-10-23T00:00:00Z',
+    startedAt: '2026-10-23T00:00:00Z',
+    replayStartedAt: '2026-10-23T02:30:00Z',
+    updatedAt: '2026-10-23T02:42:00Z',
+    steps: [{ name: 'monitor', status: 'running', startedAt: '2026-10-23T02:33:00Z' }],
+  } satisfies RunTiming;
+  const now = Date.parse('2026-10-23T02:42:00Z');
+  assert.equal(runElapsedTimeView(replayed, now).label, '12m total · monitor 9m');
+  assert.equal(
+    runElapsedTimeView({ ...replayed, status: 'done', completedAt: replayed.updatedAt }).label,
+    '12m total',
+  );
+});
+
 type RunTiming = Parameters<typeof runElapsedTimeView>[0];
 
 function runWith(steps: RunStep[], queuedAt?: string) {

@@ -90,7 +90,10 @@ export async function runSlotHistory(params: SlotRunHistoryParams): Promise<Slot
   const slotId = params?.slotId?.trim();
   if (!slotId) throw new Error('slotId is required');
   const slot = (await loadFleetStatus(true, true)).slots.find((s) => s.slot === slotId);
-  const { runs, totalCount } = listRunsForSlotHistory(slotId, { limit: params.limit });
+  const { runs, totalCount } = listRunsForSlotHistory(slotId, {
+    limit: params.limit,
+    currentRunId: slot?.currentRunId,
+  });
   return {
     slotId,
     slotExists: Boolean(slot),

@@ -11,6 +11,7 @@ import type {
 
 import { DECISION_EVIDENCE_RECIPE_RUN_PARAM } from '../../lib/artifact-url';
 
+import { decisionEvidenceRouteParams, resolveRunCardHref } from './run-card-href';
 import {
   availableSlotWorkspaceViewModes,
   buildUnifiedSlotHudModel,
@@ -19,7 +20,6 @@ import {
   hasDirectWorkerNativeTarget,
   mergeSlotInspectorArtifacts,
   parseSlotWorkspaceModeParam,
-  resolveRunCardHref,
   resolveSlotConversationMode,
   resolveSlotExecutionNodeId,
   resolveSlotWorkspaceViewMode,
@@ -499,48 +499,47 @@ test('blocked and human-gating runs emit a single-row blockedAlert with review/r
 });
 
 test('resolveRunCardHref opens unified slot view for active slot-bound runs and falls back to run workspace for completed or detached runs', () => {
-  assert.deepEqual(
-    resolveRunCardHref({ id: 'run-live', slotId: 'macwork-ff-1', status: 'monitoring' }),
-    {
-      pathname: '/workspace/slot/[slotId]/slot',
-      params: {
-        slotId: 'macwork-ff-1',
-        runId: 'run-live',
-        recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM,
-      },
-    },
-  );
-
-  assert.deepEqual(
-    resolveRunCardHref({ id: 'run-gate', slotId: 'macwork-ff-1', status: 'human-gating' }),
-    {
-      pathname: '/workspace/slot/[slotId]/slot',
-      params: {
-        slotId: 'macwork-ff-1',
-        runId: 'run-gate',
-        recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM,
-      },
-    },
-  );
-
-  assert.deepEqual(resolveRunCardHref({ id: 'run-done', slotId: 'macwork-ff-1', status: 'done' }), {
-    pathname: '/workspace/run/[runId]/evidence',
-    params: {
-      runId: 'run-done',
-      recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM,
-    },
+  assert.deepEqual(resolveRunCardHref(makeRun({ id: 'run-live' })), {
+    pathname: '/workspace/slot/[slotId]/slot',
+    params: { slotId: 'macwork-ff-1', runId: 'run-live' },
   });
-
+  assert.deepEqual(resolveRunCardHref(makeRun({ id: 'run-done', status: 'done' })), {
+    pathname: '/workspace/run/[runId]/evidence',
+    params: { runId: 'run-done' },
+  });
   assert.deepEqual(
-    resolveRunCardHref({ id: 'run-detached', slotId: null, status: 'slot-finding' }),
-    {
-      pathname: '/workspace/run/[runId]/timeline',
-      params: {
-        runId: 'run-detached',
-        recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM,
-      },
-    },
+    resolveRunCardHref(makeRun({ id: 'run-detached', slotId: null, status: 'slot-finding' })),
+    { pathname: '/workspace/run/[runId]/timeline', params: { runId: 'run-detached' } },
   );
+});
+
+test('a run link opens on decision evidence only when the run recorded some', () => {
+  const decision: RunDecision = {
+    id: 'gate',
+    type: 'engine_human_gate',
+    title: 'Gate',
+    description: 'Gate',
+    actions: [],
+    createdAt: '2026-12-03T08:10:00.000Z',
+  };
+  const artifacts = {
+    steps: [
+      {
+        name: 'complete',
+        status: 'done',
+        outputs: { artifactManifest: [{ path: 'evidence/after.png', purpose: 'screenshot' }] },
+      },
+    ],
+  } satisfies Partial<Run>;
+  for (const status of ['monitoring', 'done'] as const) {
+    assert.equal('recipeRun' in resolveRunCardHref(makeRun({ status })).params, false);
+    for (const recorded of [{ decisions: [decision] }, artifacts])
+      assert.equal(
+        resolveRunCardHref(makeRun({ status, ...recorded })).params.recipeRun,
+        DECISION_EVIDENCE_RECIPE_RUN_PARAM,
+      );
+  }
+  assert.deepEqual(decisionEvidenceRouteParams(null), {});
 });
 
 test('3-way view mode defaults active runs to timeline, honors explicit chat/native/terminal route params, and preserves idle defaults', () => {

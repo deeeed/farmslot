@@ -6,6 +6,7 @@ import type { ListRunsFilter, SlotRunHistoryFilter } from './types.js';
 const SLOT_RUN_HISTORY_DEFAULT_LIMIT = 25;
 const SLOT_RUN_HISTORY_MAX_LIMIT = 100;
 
+/** The slot's current run first, then the most recently updated. */
 export function listRunsForSlotHistory(
   slotId: string,
   filter?: SlotRunHistoryFilter,
@@ -14,7 +15,10 @@ export function listRunsForSlotHistory(
   let result = [...runs.values()]
     .filter((r) => r.slotId === trimmedSlotId)
     .sort((a, b) => {
-      return b.createdAt.localeCompare(a.createdAt);
+      const current = Number(b.id === filter?.currentRunId) - Number(a.id === filter?.currentRunId);
+      return (
+        current || b.updatedAt.localeCompare(a.updatedAt) || b.createdAt.localeCompare(a.createdAt)
+      );
     });
 
   const totalCount = result.length;

@@ -44,7 +44,6 @@ import {
   SLOT_RELEASING_SINCE,
   type SlotVars,
 } from '../core/index.js';
-import { lazyImport } from '../core/lazy-import.js';
 import { SLOT_RELEASE_GATEWAY_INSTANCE } from '../core/state.js';
 import {
   shellQuote,
@@ -90,6 +89,7 @@ import {
   markFailedWorkspacesUnverified,
   observedFleetWorkspaces,
 } from './slot/workspace.js';
+import { healthProbeCommand, readHealth } from './fleet-health-probe.js';
 import {
   type HostCheck,
   type PoolSlotEntry,
@@ -97,8 +97,6 @@ import {
   unmountedSlotCheck,
 } from './fleet-slot-check.js';
 import { runSlotProbeBatches, type SlotProbeOutcome } from './slot-probe-batch.js';
-
-const loadExec = lazyImport(() => import('../core/exec.js'));
 
 const SLOT_CHECK_CONCURRENCY = 4;
 const SLOT_CHECK_TIMEOUT_MS = 5_000;
@@ -544,6 +542,8 @@ export async function rebindRunSlot(
 export function withFollowUpRefresh<T>(run: () => Promise<T>): {
   refresh(): Promise<T>;
   join(): Promise<T>;
+  /** Resolves once the run in progress, if any, has ended either way. */
+  settled(): Promise<void>;
 } {
   let inFlight: Promise<T> | null = null;
   let followUp: Promise<T> | null = null;
@@ -569,6 +569,9 @@ export function withFollowUpRefresh<T>(run: () => Promise<T>): {
       return followUp;
     },
     join: () => inFlight ?? start(),
+    settled: async () => {
+      await Promise.allSettled([inFlight]);
+    },
   };
 }
 
@@ -585,6 +588,11 @@ export const fleetRefresh = fleetHealthRefresh;
 /** Re-probe the fleet, or share the refresh already running. */
 export function joinFleetRefresh(): Promise<FleetStatusResult> {
   return machineHealthRefreshes.join();
+}
+
+/** Waits out a running refresh, whose probes may predate what the caller wants observed. */
+export function fleetRefreshSettled(): Promise<void> {
+  return machineHealthRefreshes.settled();
 }
 
 async function runFleetHealthRefresh(): Promise<FleetStatusResult> {
@@ -1025,7 +1033,7 @@ export async function checkSSHPerMachine(
 
 // ─── Check all slots ───
 
-async function checkAllSlots(
+export async function checkAllSlots(
   entries: Array<{ pool: RawPoolJson; slotIdx: number }>,
   sshStatus: Map<string, HostCheck>,
 ): Promise<SlotCheckResult[]> {
@@ -1226,13 +1234,13 @@ async function checkSingleSlot(
     : undefined;
   const device = deviceProbe(vars, projectJson, projectVars);
   const devServerCommand = devServerProbe(vars, projectJson, projectVars);
-  const healthCommand = expandHook('health_check', projectJson, vars, projectVars);
+  const healthCommand = healthProbeCommand(vars, projectJson, projectVars);
   const probes = [
     gitHeadProbeCommand(vars.remoteRepo),
     `test -f ${shellQuote(path.join(vars.remoteRepo, '.git'))} && echo linked || echo primary`,
     device?.command,
     devServerCommand,
-    healthCommand ? `cd '${vars.remoteRepo}' && ${healthCommand} 2>/dev/null` : undefined,
+    healthCommand,
     defaultBranch === undefined
       ? undefined
       : defaultBranchProbeCommand(vars.remoteRepo, defaultBranch),
@@ -1250,7 +1258,7 @@ async function checkSingleSlot(
   const emuStr = device ? `${device.prefix}:${deviceResult?.exitCode === 0 ? 'OK' : 'OFF'}` : '-';
   const devserverStr = devServerCommand ? (devServerResult?.exitCode === 0 ? 'OK' : 'OFF') : '-';
   const [cdpStr, repoBlocker] = await Promise.all([
-    healthCommand ? readHealth(projectJson, healthResult) : '-',
+    healthCommand ? readHealth(sid, projectJson, healthResult) : '-',
     defaultBranch === undefined
       ? undefined
       : readSlotDefaultBranch(vars, defaultBranch, repoResult),
@@ -1506,23 +1514,6 @@ function devServerProbe(vars: SlotVars, pj: RawProjectJson, pv?: ProjectVars): s
   return port
     ? `ss -tln 2>/dev/null | grep -q ':${port} ' || lsof -nP -iTCP:${port} -sTCP:LISTEN -t >/dev/null 2>&1`
     : undefined;
-}
-
-async function readHealth(pj: RawProjectJson, result: SlotProbeOutcome): Promise<string> {
-  const raw = result?.stdout.trim();
-  if (!raw) return 'OFF';
-  const parseCmd = getProjectField(pj, 'health.parse_health');
-  if (!parseCmd) return 'OK';
-  try {
-    // Parse through project's parse command
-    const { execLocal } = await loadExec();
-    const parsed = await execLocal(`echo '${raw.replace(/'/g, "'\\''")}' | ${parseCmd}`, {
-      timeout: SLOT_CHECK_TIMEOUT_MS,
-    });
-    return parsed.stdout.trim() || 'Other';
-  } catch {
-    return 'OFF';
-  }
 }
 
 export async function checkFixtures(

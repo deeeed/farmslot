@@ -82,6 +82,8 @@ export interface ListRunsFilter {
 
 export interface SlotRunHistoryFilter {
   limit?: number;
+  /** The slot's current run: listed first, so a limit never drops it. */
+  currentRunId?: string | null;
 }
 
 export interface RunPublicationMutation {

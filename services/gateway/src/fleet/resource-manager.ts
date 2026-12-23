@@ -45,6 +45,7 @@ import { getAllNodes, getNode } from './machine-registry.js';
 import { getSlotLocality, sendNodeRequest } from './node-rpc.js';
 import { execResourceCommand, type ResourceCommandExec } from './resource-exec.js';
 import { probeResourceProcess } from './resource-process.js';
+import { slotResourceStarted } from './resource-start-events.js';
 import { getCachedFleet, loadFleetStatus } from './state.js';
 
 export function findUnresolvedPlaceholders(expanded: string): string[] {
@@ -72,8 +73,16 @@ const streamStatusCache = new Map<string, Map<string, ResourceStreamStatus>>();
 // dev-server cap restarts a window whose count moved, even between two sweeps.
 const observationLosses = new Map<string, number>();
 
-function noteResourceStatus(slotId: string, resourceId: string, status: ResourceStatus): void {
-  if (status === 'running' || status === 'stale') return;
+function noteResourceStatus(
+  slotId: string,
+  resourceId: string,
+  status: ResourceStatus,
+  previous: ResourceStatus | undefined,
+): void {
+  if (status === 'running' || status === 'stale') {
+    if (previous === 'stopped') slotResourceStarted(slotId);
+    return;
+  }
   const key = `${slotId}/${resourceId}`;
   observationLosses.set(key, (observationLosses.get(key) ?? 0) + 1);
 }
@@ -359,7 +368,7 @@ export function setCachedResourceStatus(
   const prev = slotCache.get(resourceId);
   if (prev === status) return;
   slotCache.set(resourceId, status);
-  noteResourceStatus(slotId, resourceId, status);
+  noteResourceStatus(slotId, resourceId, status, prev);
   if (status !== 'running') {
     resetStreamStateIfInactiveLifecycle(slotId, resourceId, status);
   }
@@ -824,7 +833,7 @@ export async function pollSlotResources(
     if (prev !== r.status) {
       changed = true;
       slotCache.set(r.id, r.status);
-      noteResourceStatus(slotId, r.id, r.status);
+      noteResourceStatus(slotId, r.id, r.status, prev);
     }
     changed = resetStreamStateIfInactiveLifecycle(slotId, r.id, r.status) || changed;
   }
@@ -1030,7 +1039,7 @@ export function handleNodeResourceChanged(payload: {
     const slotCache = statusCache.get(slotId)!;
     const prevStatus = slotCache.get(resourceId);
     slotCache.set(resourceId, effectiveStatus);
-    noteResourceStatus(slotId, resourceId, effectiveStatus);
+    noteResourceStatus(slotId, resourceId, effectiveStatus, prevStatus);
     console.log(
       `[resource-manager] relaunched: ${slotId}/${resourceId} oldPid=${oldPid} newPid=${newPid} status=${effectiveStatus}`,
     );
@@ -1093,7 +1102,7 @@ export function handleNodeResourceChanged(payload: {
   if (prev === effectiveStatus && !streamChanged) return; // no change
 
   slotCache.set(resourceId, effectiveStatus);
-  noteResourceStatus(slotId, resourceId, effectiveStatus);
+  noteResourceStatus(slotId, resourceId, effectiveStatus, prev);
   console.log(
     `[resource-manager] node push: ${slotId}/${resourceId} ${prev ?? 'unknown'} → ${effectiveStatus}`,
   );
@@ -1349,7 +1358,7 @@ export async function clearMachineResourceStatus(machine: string): Promise<void>
       for (const [resourceId, status] of slotCache) {
         if (status !== 'unknown') {
           slotCache.set(resourceId, 'unknown');
-          noteResourceStatus(slot.slot, resourceId, 'unknown');
+          noteResourceStatus(slot.slot, resourceId, 'unknown', status);
           changed = true;
         }
       }

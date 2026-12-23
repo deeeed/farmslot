@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import type { Run } from '@farmslot/protocol';
 
@@ -55,6 +56,39 @@ test('listRunsForSlotHistory filters by slot, sorts newest first, and reports pr
   assert.deepEqual(
     unbounded.runs.map((run) => run.id),
     [newer.id, older.id],
+  );
+});
+
+test('the current run leads the slot history past a page of newer runs, then latest update first', async (t) => {
+  const slotId = 'slot-history-replayed';
+  const created: string[] = [];
+  t.after(async () => {
+    for (const id of created) await deleteRun(id);
+  });
+  const addRun = (createdAt: string): string => {
+    const run = createRun({ flowType: 'fix-bug', project: 'demo', ticketOrPr: 'PROJ-256' });
+    created.push(run.id);
+    updateRun(run.id, { slotId, status: 'done', createdAt, completedAt: createdAt });
+    return run.id;
+  };
+  const replayed = addRun('2026-04-01T00:00:00.000Z');
+  const touched = addRun('2026-04-02T00:00:00.000Z');
+  const newer = Array.from({ length: 9 }, (_, day) =>
+    addRun(`2026-04-1${day}T00:00:00.000Z`),
+  ).reverse();
+  // The store stamps `updatedAt`; a later millisecond makes this the latest update.
+  await delay(5);
+  updateRun(touched, { summary: 'touched after the newer runs' });
+
+  const page = listRunsForSlotHistory(slotId, { limit: 8, currentRunId: replayed });
+  assert.equal(page.totalCount, 11);
+  assert.deepEqual(
+    page.runs.map((run) => run.id),
+    [replayed, touched, ...newer.slice(0, 6)],
+  );
+  assert.deepEqual(
+    listRunsForSlotHistory(slotId, { limit: 2 }).runs.map((run) => run.id),
+    [touched, newer[0]],
   );
 });
 

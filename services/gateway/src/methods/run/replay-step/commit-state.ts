@@ -343,6 +343,9 @@ export function commitReplayState(input: CommitReplayStateInput): void {
       : {}),
     error: undefined,
     completedAt: undefined,
+    replayStartedAt: attempt.startedAt,
+    // The earlier attempt's release does not describe the slot this replay holds.
+    slotRelease: undefined,
     taskFile: replayTaskFile,
     // An explicit replay of task generation is the operator's request to
     // render the currently configured template. Keeping the old selection

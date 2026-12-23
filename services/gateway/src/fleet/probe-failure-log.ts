@@ -1,6 +1,9 @@
+import { stripVTControlCharacters } from 'node:util';
+
 import type { ExecResult } from '@farmslot/protocol';
 
-import type { SlotProbeBatch } from '../methods/slot-probe-batch.js';
+import type { SlotProbeBatch, SlotProbeOutcome } from '../methods/slot-probe-batch.js';
+import { redactLogContent } from '../observability/log-redaction.js';
 
 /**
  * Why each slot's probe batches last did not run. A refresh logs a reason once, not on every
@@ -31,4 +34,25 @@ export async function runLoggedProbeBatch(
     if (!known) console.warn(`[fleet.refresh] ${slotId}: slot probes did not run`, reason);
     return undefined;
   }
+}
+
+const HEALTH_REASON_MAX_CHARS = 400;
+const lastHealthReasons = new Map<string, string>();
+
+/** Says once per change why a slot's health hook reported nothing, which its row shows as OFF. */
+export function logHealthProbe(slotId: string, result: SlotProbeOutcome): void {
+  if (result?.stdout.trim()) {
+    lastHealthReasons.delete(slotId);
+    return;
+  }
+  const stderr = redactLogContent(stripVTControlCharacters(result?.stderr ?? ''))
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, HEALTH_REASON_MAX_CHARS);
+  const reason = result
+    ? `exit ${result.exitCode}: ${stderr || 'no output'}`
+    : 'timed out or did not run';
+  if (lastHealthReasons.get(slotId) === reason) return;
+  lastHealthReasons.set(slotId, reason);
+  console.warn(`[fleet.refresh] ${slotId}: health check reported nothing: ${reason}`);
 }

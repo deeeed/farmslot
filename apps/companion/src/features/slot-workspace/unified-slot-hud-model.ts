@@ -7,7 +7,6 @@ import {
   type RecipeRunArtifactGroup,
   type Run,
   type RunDecision,
-  type RunListRow,
   type SlotStatus,
   type TaskProgressStructured,
   type TaskProgressSummary,
@@ -25,11 +24,9 @@ import { colors } from '@farmslot/theme';
 import {
   type ArtifactManifestEntry,
   artifactsForRecipeRun,
-  DECISION_EVIDENCE_RECIPE_RUN_PARAM,
   groupVisualArtifactPairs,
 } from '../../lib/artifact-url';
 import { presentDecision } from '../../lib/decision-presentation';
-import { runWorkspacePathnameForStatus } from '../../lib/legacy-run-route';
 import { buildCompanionNativeRunProgress } from '../../lib/native-run-progress';
 import { companionRunStatusColor, companionRunStatusLabel } from '../../lib/run-status-display';
 import { isCopilotNativeSession, isLiveNativeSession } from '../../lib/sessions-screen';
@@ -121,16 +118,6 @@ export interface BuildUnifiedSlotHudInput {
   standaloneSessions?: readonly NativeSessionInfo[];
   copilotNativeSession?: { sessionId: string; executionNodeId?: string } | null;
 }
-
-export type RunCardDestinationHref =
-  | {
-      pathname: '/workspace/slot/[slotId]/slot';
-      params: { slotId: string; runId: string; recipeRun: string };
-    }
-  | {
-      pathname: ReturnType<typeof runWorkspacePathnameForStatus>;
-      params: { runId: string; recipeRun: string };
-    };
 
 const DOLLAR_AMOUNT_RE = /\$([0-9]+(?:\.[0-9]+)?)/;
 
@@ -852,34 +839,4 @@ export function resolveSlotWorkspaceViewMode(
   }
 
   return model.defaultViewMode;
-}
-
-/**
- * Resolve where tapping a run card in Runs / Review lists should navigate:
- * - Slot-bound active/non-terminal runs (whose slot has not been freed via park) open the
- *   Unified Slot View seamlessly.
- * - Completed/terminal runs and detached runs without a slot open `/workspace/run/[runId]/*`.
- */
-export function resolveRunCardHref(
-  run: Pick<RunListRow, 'id' | 'slotId' | 'status'> & Partial<Pick<Run, 'park'>>,
-): RunCardDestinationHref {
-  const slotId = run.slotId?.trim();
-  const slotFreedByPark = liveGateParkView(run)?.slotState === 'freed';
-  if (slotId && !isTerminalRunStatus(run.status) && !slotFreedByPark) {
-    return {
-      pathname: '/workspace/slot/[slotId]/slot',
-      params: {
-        slotId,
-        runId: run.id,
-        recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM,
-      },
-    };
-  }
-  return {
-    pathname: runWorkspacePathnameForStatus(run.status),
-    params: {
-      runId: run.id,
-      recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM,
-    },
-  };
 }

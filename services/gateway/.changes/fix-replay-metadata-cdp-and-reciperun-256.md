@@ -1,0 +1,4 @@
+- Replaying a run clears the slot release recorded by its earlier attempt and records when the replay started.
+- Slot run history lists the current run of the slot first, then the most recently updated, so a replayed run no longer falls off a short page.
+- Fleet health checks run with the project and machine environment. A hook that finds its tools through it (MetaMask Extension) no longer reads `OFF` while its browser is live, and the log says why a health check reported nothing.
+- A slot is re-probed within seconds when one of its stopped resources comes up, instead of at the next fleet refresh.

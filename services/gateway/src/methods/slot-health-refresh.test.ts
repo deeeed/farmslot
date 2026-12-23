@@ -1,0 +1,146 @@
+// A slot whose health hook resolves its tools from the pool's machine environment, probed through
+// the real batch script and status file.
+import assert from 'node:assert/strict';
+import { execFile, execFileSync } from 'node:child_process';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { after, test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { promisify } from 'node:util';
+
+import { withSlotCommandExecutor } from '../core/exec-scope.js';
+
+const run = promisify(execFile);
+const root = await mkdtemp(path.join(os.tmpdir(), 'slot-health-refresh-'));
+after(() => rm(root, { recursive: true, force: true }));
+for (const dir of ['pool', 'projects/proof', 'scripts', 'services/gateway', 'runs', 'home', 'repo'])
+  await mkdir(path.join(root, dir), { recursive: true });
+Object.assign(process.env, {
+  NODE_TEST_CONTEXT: '1',
+  FARMSLOT_ROOT: root,
+  FARMSLOT_HOME: path.join(root, 'home'),
+  FARMSLOT_POOL_DIR: path.join(root, 'pool'),
+  FARMSLOT_PROJECTS_DIR: path.join(root, 'projects'),
+  FARMSLOT_RUNS_DIR: path.join(root, 'runs'),
+  FARMSLOT_TEST_STATUS_FILE: path.join(root, 'status.json'),
+});
+delete process.env.PROOF_TOOL_ROOT;
+await writeFile(path.join(root, 'CLAUDE.md'), '# Isolated health fixture\n');
+await writeFile(path.join(root, 'scripts/dev.sh'), 'exit 1\n');
+await writeFile(path.join(root, 'services/gateway/package.json'), '{}');
+const repo = path.join(root, 'repo');
+execFileSync('git', ['init', '-q', '-b', 'main', repo]);
+const hook = path.join(root, 'health.sh');
+await writeFile(
+  hook,
+  `#!/bin/sh
+[ -n "$PROOF_TOOL_ROOT" ] || { echo 'PROOF_TOOL_ROOT is required token=abc123' >&2; exit 1; }
+[ -f runtime-up ] || { echo 'runtime is not live' >&2; exit 1; }
+echo OK
+`,
+);
+await chmod(hook, 0o755);
+await writeFile(
+  path.join(root, 'projects/proof/project.json'),
+  JSON.stringify({ name: 'proof', default_branch: 'main', hooks: { health_check: hook } }),
+);
+const writePool = (env: Record<string, string>) =>
+  writeFile(
+    path.join(root, 'pool/box.json'),
+    JSON.stringify({
+      machine: os.hostname(),
+      host: 'localhost',
+      platform: 'cli',
+      project: 'proof',
+      env,
+      slots: ['proof-1', 'proof-2'].map((id) => ({ id, repo })),
+    }),
+  );
+await writePool({});
+const statusPath = path.join(root, 'status.json');
+await writeFile(
+  statusPath,
+  JSON.stringify({
+    checked_at: '2026-12-23T00:00:00Z',
+    slots: ['proof-1', 'proof-2'].map((slot) => ({ slot, cdp: 'OFF', lifecycle: 'ready' })),
+  }),
+);
+await import('../runtime/mock-pty.test-support.js');
+const { createSlotHealthRefresher, refreshSlotHealth } = await import('./slot-health-refresh.js');
+const resources = await import('../fleet/resource-manager.js');
+const { onSlotResourceStarted } = await import('../fleet/resource-start-events.js');
+
+const refresh = (slotId: string) =>
+  withSlotCommandExecutor(
+    async (_vars, command) => {
+      const { stdout } = await run('/bin/sh', ['-c', command], { cwd: repo });
+      return { exitCode: 0, stdout, stderr: '' };
+    },
+    () => refreshSlotHealth(slotId),
+  );
+const savedStatus = async (): Promise<{
+  checked_at: string;
+  slots: Array<{ slot: string; cdp: string }>;
+}> => JSON.parse(await readFile(statusPath, 'utf8'));
+
+test('the health hook gets the machine environment, and says once why it reports nothing', async (t) => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  const reasons = () =>
+    warn.mock.calls.map((call) => String(call.arguments[0])).filter((line) => /health/.test(line));
+  assert.equal(await refresh('proof-1'), 'OFF');
+  await refresh('proof-1');
+  assert.deepEqual(reasons(), [
+    '[fleet.refresh] proof-1: health check reported nothing: exit 1: PROOF_TOOL_ROOT is required token=[REDACTED]',
+  ]);
+
+  await writePool({ PROOF_TOOL_ROOT: '/opt/tool' });
+  assert.equal(await refresh('proof-1'), 'OFF');
+  assert.match(reasons()[1], /exit 1: runtime is not live$/);
+
+  await writeFile(path.join(repo, 'runtime-up'), '');
+  assert.equal(await refresh('proof-1'), 'OK');
+  const saved = await savedStatus();
+  assert.deepEqual(
+    saved.slots.map(({ slot, cdp }) => [slot, cdp]),
+    [
+      ['proof-1', 'OK'],
+      ['proof-2', 'OFF'],
+    ],
+    'only the asked slot is re-probed',
+  );
+  assert.equal(saved.checked_at, '2026-12-23T00:00:00Z');
+  assert.equal(await refresh('not-in-pool'), undefined);
+});
+
+test('a node push of a stopped resource coming up refreshes that slot until it is healthy', async (t) => {
+  const asked: string[] = [];
+  const health = ['OFF', 'OK', 'OK'];
+  const refresher = createSlotHealthRefresher(
+    async (slotId) => {
+      asked.push(slotId);
+      return health[asked.length - 1];
+    },
+    [5, 5, 5],
+  );
+  const stopListening = onSlotResourceStarted(refresher.slotStarted);
+  t.after(() => {
+    stopListening();
+    refresher.stop();
+  });
+  const push = (resourceId: string, status: string) =>
+    resources.handleNodeResourceChanged({ machine: 'box', slotId: 'proof-1', resourceId, status });
+
+  push('browser', 'running');
+  await delay(30);
+  assert.deepEqual(asked, [], 'a first observation is not a start');
+  push('browser', 'stopped');
+  push('dev-server', 'stopped');
+  push('browser', 'running');
+  push('dev-server', 'running');
+  await delay(60);
+  assert.deepEqual(asked, ['proof-1', 'proof-1'], 'one shared probe, then one recheck while OFF');
+  push('browser', 'running');
+  await delay(30);
+  assert.equal(asked.length, 2);
+});
