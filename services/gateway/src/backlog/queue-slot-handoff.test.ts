@@ -15,14 +15,18 @@ const REFUSED = 'Tmux session mm-1 uses the slot repository without verified slo
 
 const home = await mkdtemp(path.join(os.tmpdir(), 'queue-slot-handoff-'));
 Object.assign(process.env, {
+  FARMSLOT_ROOT: home,
   FARMSLOT_HOME: home,
   FARMSLOT_PROJECTS_DIR: path.join(home, 'projects'),
   FARMSLOT_POOL_DIR: path.join(home, 'pool'),
   FARMSLOT_RUNS_DIR: path.join(home, 'runs'),
   FARMSLOT_TEST_STATUS_FILE: path.join(home, 'farm-status.json'),
 });
-for (const dir of [`projects/${PROJECT}`, 'pool', 'runs'])
+for (const dir of [`projects/${PROJECT}`, 'pool', 'runs', 'scripts', 'services/gateway'])
   await mkdir(path.join(home, dir), { recursive: true });
+// The files a farm root is recognised by.
+for (const marker of ['CLAUDE.md', 'scripts/dev.sh', 'services/gateway/package.json'])
+  await writeFile(path.join(home, marker), '');
 await writeFile(
   path.join(home, 'projects', PROJECT, 'project.json'),
   JSON.stringify({ name: PROJECT, default_branch: 'main', hooks: {} }),
