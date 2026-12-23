@@ -22,6 +22,8 @@ export const headerIdentityStyles = StyleSheet.create({
     justifyContent: 'center',
     borderRadius: radii.pill,
   },
+  metrics: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md },
+  metric: { width: '45%' },
   sheetBody: { gap: spacing.lg, padding: spacing.xl, paddingBottom: spacing.xxl },
   detailRow: { gap: spacing.xs },
   detailLabel: { color: colors.textMuted, fontSize: fonts.sizeXs, textTransform: 'uppercase' },

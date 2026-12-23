@@ -95,6 +95,7 @@ import {
   DEFAULT_SIDEBAR_WIDTH,
   indexNativeSessions,
   SIDEBAR_PANEL_FIELD,
+  sidebarRunCounts,
 } from './app-shell-nav-model.js';
 import type { PairingAuthorityKind, PairingAuthorityRole } from './app-shell-pairing-model.js';
 import { renderAppShellStyles } from './app-shell-styles.js';
@@ -169,7 +170,8 @@ export class FarmApp extends LitElement implements AppShellHost {
   @state() quickAskConfig?: QuickAskConfig;
   @state() needsYouCount = 0;
   @state() private decisions: readonly PendingDecision[] = [];
-  /** The Runs Active tab's runs in the global filters, derived with `needsYouCount`. */
+  /** Badge counts exclude archived failures; attention keeps its combined feed. */
+  private runCounts = { activeCount: 0, failedCount: 0 };
   private shellActiveRuns: RunListRow[] = [];
   private stopDecisions?: () => void;
   @state() violationCount = 0;
@@ -351,6 +353,7 @@ export class FarmApp extends LitElement implements AppShellHost {
 
   protected override willUpdate(changed: Map<PropertyKey, unknown>): void {
     if (!NEEDS_YOU_INPUTS.some((key) => changed.has(key))) return;
+    this.runCounts = sidebarRunCounts(this.runs, this.globalFilters, this.fleetSlots);
     this.shellActiveRuns = activeSidebarRuns(
       this.runs,
       this.globalFilters,
@@ -437,7 +440,7 @@ export class FarmApp extends LitElement implements AppShellHost {
 
     return html`
       ${renderAppShellStyles(this._sidebarExpanded, this._sidebarWidth, this._sidebarResizing)}
-      ${renderShellSidebar(this, activeRuns.length)}
+      ${renderShellSidebar(this, this.runCounts)}
       <div class="fa-main">
         <farm-notification-tray
           ><div slot="update">${renderUpdateBanner(this)}</div></farm-notification-tray

@@ -192,7 +192,7 @@ test('formatRunsScopeSummary handles singular, plural, filter, and search suffix
       runFilterCount: 0,
       shownCount: 1,
     }),
-    '1 active package · 5 total',
+    '1 running · 0 failed · 5 total',
   );
   assert.equal(
     formatRunsScopeSummary({
@@ -202,11 +202,11 @@ test('formatRunsScopeSummary handles singular, plural, filter, and search suffix
       runFilterCount: 0,
       shownCount: 2,
     }),
-    '3 active packages · 10 total · filtered · 2 shown',
+    '3 running · 0 failed · 10 total · filtered · 2 shown',
   );
 });
 
-test('the active package count leaves out failed prepares collapsed behind a newer retry', () => {
+test('the scope summary counts failed prepares separately from running retries', () => {
   const trial = (index: number, retry: boolean) =>
     makeRun(`trial-${index}-${retry ? 'r1b' : 'r1'}`, {
       familyId: 'trials',
@@ -230,13 +230,13 @@ test('the active package count leaves out failed prepares collapsed behind a new
     sort: 'newest',
   });
   assert.equal(rows.length, 3);
-  assert.equal(summary(runs), '3 active packages · 6 total');
+  assert.equal(summary(runs), '3 running · 3 failed · 6 total');
   // A failed prepare no retry superseded is still a row, so it counts.
   const alone = makeRun('alone', {
     status: 'failed',
     steps: [{ name: 'prepare', status: 'failed' }],
   });
-  assert.equal(summary([...runs, alone]), '4 active packages · 7 total');
+  assert.equal(summary([...runs, alone]), '3 running · 4 failed · 7 total');
 });
 
 test('deriveRunsSyncMessage prioritizes historyLoading over activeLoading', () => {

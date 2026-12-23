@@ -71,7 +71,7 @@ interface ListFilters {
 }
 
 function commandCenter(
-  scope: 'active' | 'all',
+  scope: 'active' | 'failed' | 'all',
   filters: ListFilters,
   sourceRuns: readonly Run[] = runs,
 ): string[] {
@@ -95,7 +95,7 @@ function commandCenter(
 }
 
 function companion(
-  scope: 'active' | 'all',
+  scope: 'active' | 'failed' | 'all',
   filters: ListFilters,
   sourceRuns: readonly Run[] = runs,
 ): string[] {
@@ -117,16 +117,7 @@ function companion(
 
 test('Command Center and Companion list the same active runs', () => {
   assert.deepEqual(companion('active', {}), commandCenter('active', {}));
-  assert.deepEqual(commandCenter('active', {}), [
-    'blocked',
-    'created',
-    'demo',
-    'failed',
-    'failed-without-resources',
-    'found',
-    'held',
-    'review',
-  ]);
+  assert.deepEqual(commandCenter('active', {}), ['blocked', 'created', 'demo', 'found', 'review']);
 });
 
 test('Command Center and Companion apply the same filters to the run list', () => {
@@ -143,7 +134,7 @@ test('Command Center and Companion apply the same filters to the run list', () =
     { projects: ['mobile-farm'], machines: ['macwork'] },
   ];
   for (const filters of cases) {
-    for (const scope of ['active', 'all'] as const) {
+    for (const scope of ['active', 'failed', 'all'] as const) {
       assert.deepEqual(
         companion(scope, filters),
         commandCenter(scope, filters),
@@ -151,7 +142,7 @@ test('Command Center and Companion apply the same filters to the run list', () =
       );
     }
   }
-  assert.deepEqual(commandCenter('active', { machines: ['mini'] }), ['failed', 'found']);
+  assert.deepEqual(commandCenter('active', { machines: ['mini'] }), ['found']);
   assert.deepEqual(commandCenter('all', { machines: ['mini'] }), ['failed', 'found']);
 });
 
@@ -190,15 +181,21 @@ test('Command Center and Companion share superseded failed-prepare collapsing an
     }),
   ];
 
-  // Default Active & All collapse superseded-prep on both surfaces.
-  for (const scope of ['active', 'all'] as const) {
+  assert.deepEqual(commandCenter('active', {}, scenarioRuns), ['passing-sibling']);
+  assert.deepEqual(commandCenter('failed', {}, scenarioRuns), [
+    'post-prepare-fail',
+    'standalone-prep',
+    'superseded-prep',
+  ]);
+  for (const scope of ['active', 'failed', 'all'] as const) {
     assert.deepEqual(companion(scope, {}, scenarioRuns), commandCenter(scope, {}, scenarioRuns));
-    assert.deepEqual(commandCenter(scope, {}, scenarioRuns), [
-      'passing-sibling',
-      'post-prepare-fail',
-      'standalone-prep',
-    ]);
   }
+  // All collapses superseded attempts.
+  assert.deepEqual(commandCenter('all', {}, scenarioRuns), [
+    'passing-sibling',
+    'post-prepare-fail',
+    'standalone-prep',
+  ]);
 
   // status: 'failed' bypasses collapsing on both surfaces.
   assert.deepEqual(
@@ -212,7 +209,7 @@ test('Command Center and Companion share superseded failed-prepare collapsing an
   ]);
 
   // search bypasses collapsing on both surfaces.
-  for (const scope of ['active', 'all'] as const) {
+  for (const scope of ['failed', 'all'] as const) {
     assert.deepEqual(
       companion(scope, { search: 'prepare timeout' }, scenarioRuns),
       commandCenter(scope, { search: 'prepare timeout' }, scenarioRuns),
@@ -223,7 +220,7 @@ test('Command Center and Companion share superseded failed-prepare collapsing an
   }
 
   // When the retry finishes (monitoring -> done) and leaves Active, the unarchived failed prepare
-  // attempt stays visible in Active on both surfaces and collapses in All.
+  // attempt stays visible in Failed on both surfaces and collapses in All.
   const retryDoneRuns = [
     run('retry-done', {
       familyId: 'fam-finished',
@@ -239,10 +236,10 @@ test('Command Center and Companion share superseded failed-prepare collapsing an
     }),
   ];
   assert.deepEqual(
-    companion('active', {}, retryDoneRuns),
-    commandCenter('active', {}, retryDoneRuns),
+    companion('failed', {}, retryDoneRuns),
+    commandCenter('failed', {}, retryDoneRuns),
   );
-  assert.deepEqual(commandCenter('active', {}, retryDoneRuns), ['prep-left-active']);
+  assert.deepEqual(commandCenter('failed', {}, retryDoneRuns), ['prep-left-active']);
   assert.deepEqual(companion('all', {}, retryDoneRuns), commandCenter('all', {}, retryDoneRuns));
   assert.deepEqual(commandCenter('all', {}, retryDoneRuns), ['retry-done']);
 });

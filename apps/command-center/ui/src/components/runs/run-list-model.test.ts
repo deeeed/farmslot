@@ -2,6 +2,7 @@ import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 
 import {
+  countRunTabs,
   orderFamilyGroupsByRunList,
   type Run,
   runElapsedTimeView,
@@ -12,10 +13,8 @@ import {
 import { runActivityView } from '@farmslot/review-dispatch';
 
 import { colors } from '../../styles/theme-tokens.js';
-import { activeSidebarRuns } from '../app-shell-nav-model.js';
 
 import {
-  activeTabCount,
   countRunListProjections,
   filterRunList,
   type FilterRunListInput,
@@ -178,7 +177,7 @@ test('filterRunList applies family, project, tab, status, flow, lane, and search
   );
 });
 
-test('filterRunList active tab keeps unarchived failed runs; history keeps terminal runs', () => {
+test('filterRunList Running excludes failures; history keeps terminal runs', () => {
   const active = run('active', { status: 'monitoring' });
   const held = run('held', {
     status: 'failed',
@@ -191,7 +190,7 @@ test('filterRunList active tab keeps unarchived failed runs; history keeps termi
     filter({ runs: [active, held, failed, done], tab: 'active', statusFilter: 'done' }).map(
       (item) => item.id,
     ),
-    ['active', 'held', 'failed'],
+    ['active'],
   );
   assert.deepEqual(
     filter({ runs: [active, held, failed, done], tab: 'history' }).map((item) => item.id),
@@ -1056,7 +1055,7 @@ test('partitionFilteredRunList collapses superseded failed prepare attempts and 
     runs,
     globalFilters: { projects: [], machines: [] },
     slotMachines: new Map<string, string>(),
-    tab: 'active' as const,
+    tab: 'all' as const,
     statusFilter: 'all' as const,
     flowFilter: '' as const,
     laneFilter: '' as const,
@@ -1064,7 +1063,7 @@ test('partitionFilteredRunList collapses superseded failed prepare attempts and 
     sortBy: 'newest' as const,
   };
 
-  // Default active view collapses prep-fail under project-a::fam-rec while keeping post-prep & solo.
+  // Default All view collapses prep-fail under project-a::fam-rec while keeping post-prep & solo.
   const defaultView = partitionFilteredRunList(baseInput);
   assert.deepEqual(
     defaultView.visible.map((item) => item.id),
@@ -1087,9 +1086,7 @@ test('partitionFilteredRunList collapses superseded failed prepare attempts and 
   );
   assert.equal(failedView.collapsedByFamily.size, 0);
 
-  // Active lists no outcome, so an outcome chosen in All unfolds nothing here.
-  const activeFailed = partitionFilteredRunList({ ...baseInput, statusFilter: 'failed' });
-  assert.deepEqual(activeFailed, defaultView);
+  assert.deepEqual(partitionFilteredRunList({ ...baseInput, tab: 'failed' }), failedView);
 
   // Bypass 2: manageMode === true
   const manageView = partitionFilteredRunList({ ...baseInput, manageMode: true });
@@ -1116,7 +1113,7 @@ test('partitionFilteredRunList collapses superseded failed prepare attempts and 
   assert.equal(deepLinkView.collapsedByFamily.size, 0);
 });
 
-test('the Active badge and tab count the cards shown, not collapsed failed prepares', () => {
+test('Running and Failed counts are independent of All family folding', () => {
   const trial = (index: number, retry: boolean) =>
     run(`trial-${index}-${retry ? 'r1b' : 'r1'}`, {
       familyId: 'fam-trials',
@@ -1141,28 +1138,23 @@ test('the Active badge and tab count the cards shown, not collapsed failed prepa
     runs: [...running, ...superseded],
     globalFilters: { projects: [] as string[], machines: [] },
     slotMachines: new Map<string, string>(),
-    tab: 'active' as const,
+    tab: 'all' as const,
     statusFilter: 'all' as const,
     flowFilter: '' as const,
     laneFilter: '' as const,
     searchQuery: '',
     sortBy: 'newest' as const,
   };
-  const badge = (view: typeof input) =>
-    activeSidebarRuns(view.runs, view.globalFilters, [], Number.MAX_SAFE_INTEGER).length;
-
-  assert.equal(filterRunList(input).length, 3);
-  assert.equal(badge(input), 3);
-  assert.equal(activeTabCount(input), 3);
-
-  // A failed prepare that no retry superseded is a card, so it counts; filters apply to both.
+  const counts = (view: FilterRunListInput) => countRunTabs(view.runs, view.globalFilters);
   const withSolo = { ...input, runs: [...input.runs, solo] };
+  assert.deepEqual(counts(input), { activeCount: 3, failedCount: 3 });
+  assert.deepEqual(counts(withSolo), { activeCount: 3, failedCount: 4 });
   assert.deepEqual(
-    [filterRunList(withSolo).length, badge(withSolo), activeTabCount(withSolo)],
-    [4, 4, 4],
+    counts({ ...withSolo, globalFilters: { projects: ['project-b'], machines: [] } }),
+    { activeCount: 0, failedCount: 1 },
   );
-  const onlySolo = { ...withSolo, globalFilters: { projects: ['project-b'], machines: [] } };
-  assert.deepEqual([badge(onlySolo), activeTabCount(onlySolo)], [1, 1]);
+  assert.equal(filterRunList({ ...withSolo, tab: 'active' }).length, 3);
+  assert.equal(filterRunList({ ...withSolo, tab: 'failed' }).length, 4);
 
   // `Showing X of Y` counts the same cards, from held rows and from version-list projections.
   const showing = (view: FilterRunListInput, unfolded?: ReadonlySet<string>) => {
@@ -1191,11 +1183,11 @@ test('the Active badge and tab count the cards shown, not collapsed failed prepa
     filtered: 4,
   });
 
-  // Manage mode lists the collapsed cards and counts them; opening a hidden one moves no count.
+  // Manage mode and explicit selection reveal collapsed cards without changing Running.
   const managed = { ...input, manageMode: true };
-  assert.deepEqual([filterRunList(managed).length, activeTabCount(managed)], [6, 6]);
+  assert.deepEqual([filterRunList(managed).length, counts(managed).activeCount], [6, 3]);
   const selected = { ...input, selectedRunId: 'trial-1-r1' };
-  assert.deepEqual([filterRunList(selected).length, activeTabCount(selected)], [4, 3]);
+  assert.deepEqual([filterRunList(selected).length, counts(selected).activeCount], [4, 3]);
 
   // Search and the failed status still list superseded runs; local filters never move the count.
   const searched = { ...input, searchQuery: 'trial 2' };
@@ -1205,7 +1197,7 @@ test('the Active badge and tab count the cards shown, not collapsed failed prepa
   );
   const failed = { ...input, tab: 'all' as const, statusFilter: 'failed' as const };
   assert.equal(filterRunList(failed).length, 3);
-  assert.deepEqual([activeTabCount(searched), activeTabCount(failed)], [3, 3]);
+  assert.deepEqual([counts(searched).activeCount, counts(failed).activeCount], [3, 3]);
 });
 
 test('RUN_INVENTORY_COLUMNS exposes Created sort column alongside Updated and widens Runner / model', async () => {
@@ -1230,7 +1222,7 @@ test('RUN_INVENTORY_COLUMNS exposes Created sort column alongside Updated and wi
   assert.equal(runnerCol?.width, 'minmax(170px, 220px)');
 });
 
-test('failed prepare attempt stays visible in Active after its retry finishes monitoring -> done and collapses in All', () => {
+test('a failed prepare stays visible under Failed when its retry finishes and collapses in All', () => {
   const failedPrep = run('prep-fail', {
     familyId: 'fam-finish',
     status: 'failed',
@@ -1263,10 +1255,10 @@ test('failed prepare attempt stays visible in Active after its retry finishes mo
     sortBy: 'newest' as const,
   };
 
-  // While retry is monitoring in Active, failed prepare collapses under its passing family.
+  // While retry is monitoring in All, failed prepare collapses under its passing family.
   const whileMonitoring = partitionFilteredRunList({
     ...base,
-    tab: 'active',
+    tab: 'all',
     runs: [activeRetry, failedPrep],
   });
   assert.deepEqual(
@@ -1288,7 +1280,7 @@ test('failed prepare attempt stays visible in Active after its retry finishes mo
   );
 
   // Once retry transitions monitoring -> done and leaves Active, failed prepare stays visible
-  // in Active (never disappearing into an empty "No active runs" view) and collapses in All.
+  // in Failed and collapses in All.
   const doneRetry = {
     ...activeRetry,
     status: 'done' as const,
@@ -1299,7 +1291,7 @@ test('failed prepare attempt stays visible in Active after its retry finishes mo
   };
   const activeAfterDone = partitionFilteredRunList({
     ...base,
-    tab: 'active',
+    tab: 'failed',
     runs: [doneRetry, failedPrep],
   });
   assert.deepEqual(

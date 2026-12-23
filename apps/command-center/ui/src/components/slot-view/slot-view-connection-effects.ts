@@ -46,6 +46,7 @@ export function connectSlotView(view: SlotView): void {
 
   // Follow the same fleet projection as the rest of the application. subscribe() does not replay
   // the current state, so a view opened after fleet hydration starts from it.
+  view._queueItems = getState().queueItems;
   view._fleetSlots = getState().fleet?.slots ?? NO_SLOTS;
   view._unsubState = subscribe((state) => {
     if (state.fleetObservation !== draftFleet) {
@@ -62,6 +63,7 @@ export function connectSlotView(view: SlotView): void {
         if ((slot?.currentRunId ?? null) !== previousRunId) updateLinkedRun();
       }
     }
+    view._queueItems = state.queueItems;
     view._fleetSlots = state.fleet?.slots ?? NO_SLOTS;
     view._requestSlotSwitcherUpdate(view._fleetSlots);
   });

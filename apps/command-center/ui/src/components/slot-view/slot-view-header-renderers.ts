@@ -1,6 +1,7 @@
 import { html, nothing } from 'lit';
 
 import type { SlotStatus } from '@farmslot/protocol';
+import { pendingDispatches } from '@farmslot/protocol/client-cache';
 
 import '../shared/workspace-pin.js';
 
@@ -33,17 +34,31 @@ export interface SlotViewHeaderRenderContext {
   lcColor: string;
 }
 
+function renderUpNext(view: SlotView, slot: SlotStatus | null) {
+  const next = slot && pendingDispatches(view._queueItems, slot)[0];
+  return html`
+    ${next
+      ? html`<a
+          href="#sessions?kind=run"
+          data-testid="slot-up-next"
+          class="sv-up-next"
+          title=${next.waitingReason ?? next.ticketOrPr}
+          >Up Next · ${next.label || next.ticketOrPr} · ${next.status}</a
+        >`
+      : nothing}
+  `;
+}
+
 export function renderSlotViewHeader(
   view: SlotView,
   { slot, hasSlotData, hasResources, lcColor }: SlotViewHeaderRenderContext,
 ) {
   const pinned = view.slotId ? isSlotPinned(view.slotId) : false;
   return html`
-    <!-- Header -->
+    ${renderUpNext(view, slot)}
     <div class="sv-header">
       <button class="sv-back-btn" @click=${view._handleBack}>&larr;</button>
       <span class="sv-slot-title">${hasSlotData ? slot!.slot : view.slotId || 'workspace'}</span>
-      <!-- Keep permanent navigation before changing run state and actions. -->
       ${hasSlotData
         ? html`
             <button

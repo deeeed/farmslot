@@ -1,9 +1,6 @@
 /**
- * Runs Active count proof (MANUAL-000281): three running trials and the three failed prepares they
- * retried, in one family of the real run store behind an in-process gateway. At 1280x860 and
- * 375x812 the activity bar and the `Active (N)` tab equal the cards shown, and
- * the toggle for the hidden failures is inside the viewport and opens them. Manage mode shows and
- * counts all six. `Showing X of Y runs` always equals the cards on screen.
+ * Runs proof: three running trials and the three failed prepares they retried. Check both
+ * tab and sidebar counts, then exercise the disclosure and Manage mode under All.
  * Isolated: temp home, runs and ports; the run engine never starts.
  * Needs a headless CDP browser on FARMSLOT_CDP_PORT:
  *   FARMSLOT_CDP_PORT=9431 TSX_TSCONFIG_PATH=services/gateway/tsconfig.json node --import tsx \
@@ -77,6 +74,9 @@ interface Seen {
   bar: string;
   showing: string;
   tab: string;
+  running: string;
+  failed: string;
+  sidebar: string[];
   cards: number;
   toggle: { left: number; right: number; text: string; reachable: boolean } | null;
 }
@@ -90,7 +90,10 @@ const SEEN = `const d=document.documentElement;const one=s=>all.find(e=>e.matche
   return {width:innerWidth,overflow:Math.max(d.scrollWidth,document.body.scrollWidth)-innerWidth,
     bar:(one('fleet-summary-bar')?.shadowRoot.textContent.match(/Runs\\s*(\\d+)\\s*active/)??[])[1],
     showing:one('.result-count')?.textContent.trim(),
-    tab:one('[data-testid=runs-view-active]')?.textContent.trim(),
+    tab:one('run-list')?.tab,
+    running:one('[data-testid=runs-view-active]')?.textContent.trim(),
+    failed:one('[data-testid=runs-view-failed]')?.textContent.trim(),
+    sidebar:['running','failed'].map(k=>one('[data-testid=sidebar-'+k+']')?.textContent.trim()),
     cards:all.filter(e=>e.matches('.run-card')&&e.getBoundingClientRect().height>0).length,
     toggle:r?{left:r.left,right:r.right,text:t.textContent.trim(),reachable:hit===t}:null};`;
 
@@ -174,7 +177,10 @@ try {
     const seen = await settled();
     await shot(`${name}-${width}`);
     assert.ok(seen.overflow <= 0, `no horizontal overflow at ${width}`);
-    assert.equal(seen.showing, `Showing ${cards} of ${cards} runs`);
+    assert.equal(seen.showing, `Showing ${cards} of ${tab === 'all' ? cards : 6} runs`);
+    assert.equal(seen.running, 'Running (3)');
+    assert.equal(seen.failed, 'Failed (3)');
+    assert.deepEqual(seen.sidebar, ['3', '3']);
     assert.equal(seen.bar, '3', 'the activity bar counts the running trials');
     return seen;
   };
@@ -191,16 +197,18 @@ try {
     [375, 812],
   ] as const) {
     page.resize(width, height);
-    toggleInside(await shows('collapsed', width, 3, 'Active (3)'), '3 superseded prepare failures');
+    await shows('running', width, 3, 'active');
+    await cdp('click', 'sessions', '[data-testid=runs-view-failed]');
+    await shows('failed', width, 3, 'failed');
+    await cdp('click', 'sessions', '[data-testid=runs-view-all]');
+    toggleInside(await shows('collapsed', width, 3, 'all'), '3 superseded prepare failures');
     await toggle();
-    toggleInside(
-      await shows('expanded', width, 6, 'Active (3)'),
-      'Hide 3 superseded prepare failures',
-    );
+    toggleInside(await shows('expanded', width, 6, 'all'), 'Hide 3 superseded prepare failures');
     await toggle();
     await manage();
-    assert.equal((await shows('managed', width, 6, 'Active (6)')).toggle, null);
+    assert.equal((await shows('managed', width, 6, 'all')).toggle, null);
     await manage();
+    await cdp('click', 'sessions', '[data-testid=runs-view-active]');
   }
   results.pageErrors = page.errors;
   assert.deepEqual(page.errors, [], 'no console errors or page exceptions');

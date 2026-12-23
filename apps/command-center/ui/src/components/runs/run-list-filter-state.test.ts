@@ -73,6 +73,12 @@ test('Active is the default view and All or legacy History deep links still rest
   assert.equal(history.params().get('runsTab'), 'history');
 });
 
+test('the Failed link restores independently of the All status filter', async (t) => {
+  const { view } = await createState(t, '#sessions?kind=run&runsTab=failed&status=done');
+  assert.equal(view.tab, 'failed');
+  assert.equal(view.statusFilter, 'done');
+});
+
 test('a tag leaves Active for All in one step and a deep-linked tag opens All', async (t) => {
   const linked = await createState(t, '#sessions?kind=run&tag=perps');
   assert.equal(linked.view.tab, 'all');

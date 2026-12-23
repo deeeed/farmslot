@@ -53,15 +53,15 @@
       },
       "open-history": {
         "action": "ui.press",
-        "text": "History",
+        "text": "All",
         "intent": "Load completed runs so the stable evidence fixture can be selected from the real queue.",
         "next": "wait-history"
       },
       "wait-history": {
         "action": "ui.wait_for",
-        "text": "Active",
+        "selector": "label=\"Open run {{params.run_id}}\"",
         "expected": "visible",
-        "intent": "Confirm the queue switched from active runs to run history.",
+        "intent": "Confirm All includes the completed evidence run.",
         "next": "open-run"
       },
       "open-run": {
@@ -195,13 +195,13 @@
       },
       "open-family-history": {
         "action": "ui.press",
-        "text": "History",
+        "text": "All",
         "intent": "Return to completed families before selecting the fixture's family workspace.",
         "next": "wait-family-history"
       },
       "wait-family-history": {
         "action": "ui.wait_for",
-        "text": "Active",
+        "selector": "label=\"Open family {{params.family_id}}\"",
         "expected": "visible",
         "intent": "Confirm completed families are visible again.",
         "next": "open-family"

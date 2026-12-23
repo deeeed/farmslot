@@ -189,10 +189,10 @@ try {
   await open('/runs');
   const historyControl = await wait(
     snapshot,
-    (s) => s.nodes.some((n) => n.label === 'History' && n.rect),
-    'History control',
+    (s) => s.nodes.some((n) => n.label === 'All' && n.rect),
+    'All runs control',
   );
-  const historyNode = historyControl.nodes.find((n) => n.label === 'History' && n.rect);
+  const historyNode = historyControl.nodes.find((n) => n.label === 'All' && n.rect);
   await device.interactions.press({
     ...selection,
     x: historyNode.rect.x + historyNode.rect.width / 2,

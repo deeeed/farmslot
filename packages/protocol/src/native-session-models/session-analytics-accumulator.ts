@@ -10,6 +10,7 @@ import {
   recordAssistantTurn,
   turnKeyForEvent,
 } from './session-analytics-lifetime.js';
+import { estimateNativeSessionCostUsd } from './session-analytics-pricing.js';
 import {
   foldSubagentLifecycleEvent,
   foldSubagentToolEvent,
@@ -161,6 +162,66 @@ function applyParsedUsage(
   }
 }
 
+function turnReferenceCost(
+  event: NativeSessionEvent,
+  parsed: ReturnType<typeof parseTurnUsageValues>,
+) {
+  const models = Object.entries(event.usage?.modelUsage ?? {});
+  if (!models.length) {
+    const model = nonEmptyString(event.data?.model);
+    return model
+      ? estimateNativeSessionCostUsd(
+          model,
+          {
+            inputTokens: parsed.input,
+            outputTokens: parsed.output,
+            cacheReadTokens: parsed.cacheRead,
+            cacheWriteTokens: parsed.cacheWrite,
+          },
+          event.at,
+        )
+      : undefined;
+  }
+  let cost = 0;
+  let total = 0;
+  for (const [model, usage] of models) {
+    const estimate = estimateNativeSessionCostUsd(
+      model,
+      {
+        inputTokens: usage.inputTokens,
+        outputTokens: usage.outputTokens,
+        cacheReadTokens: usage.cacheRead ?? 0,
+        cacheWriteTokens: usage.cacheCreation ?? 0,
+      },
+      event.at,
+    );
+    if (estimate === undefined) return undefined;
+    cost += estimate;
+    total += usage.totalTokens;
+  }
+  return total === parsed.total ? cost : undefined;
+}
+
+function recordTurnReference(
+  next: NativeSessionAnalyticsAccumulator,
+  event: NativeSessionEvent,
+  parsed: ReturnType<typeof parseTurnUsageValues>,
+  alreadyRecorded: boolean,
+) {
+  if (
+    !alreadyRecorded &&
+    parsed.total > 0 &&
+    next.reportedCostUsd === undefined &&
+    !next.localFree
+  ) {
+    const estimate = turnReferenceCost(event, parsed);
+    if (estimate !== undefined) {
+      next.turnReferenceUsd = (next.turnReferenceUsd ?? 0) + estimate;
+      next.turnReferenceTokens = (next.turnReferenceTokens ?? 0) + parsed.total;
+    }
+  }
+}
+
 function foldUsageEvent(
   base: NativeSessionAnalyticsAccumulator,
   event: NativeSessionEvent,
@@ -196,6 +257,7 @@ function foldUsageEvent(
   };
   applyParsedUsage(next, parsed, usage, alreadyRecorded, costAlreadyRecorded);
 
+  recordTurnReference(next, event, parsed, alreadyRecorded);
   const hasTokens = parsed.total > 0 || parsed.explicitTotal !== undefined;
   if (event.type === 'turn.usage' && turnKey && hasTokens) {
     const existing = base.usageTurnKeys ?? [];

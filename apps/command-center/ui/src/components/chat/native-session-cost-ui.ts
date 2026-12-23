@@ -4,6 +4,7 @@ import {
   formatInlineLiveSessionCost,
   type NativeSessionAnalytics,
   type NativeSessionInfo,
+  sessionUsageDetails,
 } from '@farmslot/protocol';
 import {
   formatContextTokens,
@@ -85,27 +86,28 @@ export function renderSessionCostDetail(options: {
   analytics?: NativeSessionAnalytics | null;
 }): TemplateResult {
   const { session, analytics } = options;
-  const cost = formatInlineLiveSessionCost({
+  const { costText, costSource, rows } = sessionUsageDetails({
     analytics,
     liveUsage: session.liveUsage,
     model: session.observedModel ?? session.model,
   });
-  const localFree =
-    analytics?.costSource === 'local-free' || session.liveUsage?.costSource === 'local-free';
-  const costText = cost
-    ? `${cost.label}${cost.estimated ? ' est.' : ''}`
-    : localFree
-      ? '$0.00 local'
-      : 'unavailable';
   const tokens = sessionTokenTotal(session, analytics);
   const tokenText = tokens > 0 ? ` · ${formatContextTokens(tokens)} tokens` : '';
   return html`<span
-    class="session-cost-detail"
-    data-testid="native-session-cost-detail"
-    data-cost-source=${cost?.costSource ?? (localFree ? 'local-free' : 'unavailable')}
-    title=${cost?.description ?? (localFree ? 'Local model, no cost' : 'Cost unavailable')}
-    >Cost ${costText}${tokenText}</span
-  >`;
+      class="session-cost-detail"
+      data-testid="native-session-cost-detail"
+      data-cost-source=${costSource}
+      >Cost ${costText}${tokenText}</span
+    >
+    <dl class="session-token-grid">
+      ${rows.map(
+        ([label, value]) =>
+          html`<div>
+            <dt>${label}</dt>
+            <dd>${value?.toLocaleString('en-US') ?? '—'}</dd>
+          </div>`,
+      )}
+    </dl>`;
 }
 
 /** Render the paired inline live session cost pill and context-fill pill without duplicating cost. */

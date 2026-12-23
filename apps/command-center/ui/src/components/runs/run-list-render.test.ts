@@ -147,7 +147,7 @@ test('runs page omits the project analytics summary strip and renders the runs t
   assert.doesNotMatch(betweenFilterAndLayout, /analytics/i);
 });
 
-test('runs filters render as a 2-way view switch, lane pills, quick tags and Clear filters', async (t) => {
+test('runs filters render as a 3-way view switch, lane pills, quick tags and Clear filters', async (t) => {
   installFakeGateway(t);
   const { RunList } = await import('./run-list.js');
   const evalRun = makeRun('eval-1', {
@@ -161,7 +161,8 @@ test('runs filters render as a 2-way view switch, lane pills, quick tags and Cle
   const runs = [evalRun, productRun];
 
   const activeHtml = litText(createRunListView(RunList, { runs, tab: 'active' }).render());
-  assert.match(activeHtml, /data-testid="runs-view-active"[^>]*>\s*Active \(0\)/);
+  assert.match(activeHtml, /data-testid="runs-view-active"[^>]*>\s*Running \(0\)/);
+  assert.match(activeHtml, /data-testid="runs-view-failed"[^>]*>\s*Failed \(0\)/);
   assert.match(activeHtml, /data-testid="runs-view-all"[^>]*>\s*All\s*</);
   assert.doesNotMatch(activeHtml, />\s*History\s*</);
   for (const lane of ['all', 'product', 'comparison', 'production', 'validation'])
@@ -212,7 +213,7 @@ test('the family header offers the hidden failed prepares right after its run co
     }),
   ];
   const active = litText(createRunListView(RunList, { runs }).render());
-  assert.match(active, /data-testid="runs-view-active"[^>]*>\s*Active \(1\)/);
+  assert.match(active, /data-testid="runs-view-active"[^>]*>\s*Running \(1\)/);
   const [group] = groupRunsByFamily([runs[0]!]);
   // A private method of the element, reached by name so the header renders on its own.
   const view = createRunListView(RunList, { runs });
@@ -223,5 +224,6 @@ test('the family header offers the hidden failed prepares right after its run co
   assert.ok(!familyHeader([]).includes(toggle));
 
   const managed = litText(createRunListView(RunList, { runs, manageMode: true }).render());
-  assert.match(managed, /data-testid="runs-view-active"[^>]*>\s*Active \(2\)/);
+  assert.match(managed, /data-testid="runs-view-failed"[^>]*>\s*Failed \(1\)/);
+  assert.match(managed, /data-testid="runs-view-active"[^>]*>\s*Running \(1\)/);
 });

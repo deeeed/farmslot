@@ -259,6 +259,9 @@ export interface NativeSessionAnalyticsAccumulator {
   cacheWriteTokens: number;
   reasoningTokens: number;
   totalTokens: number;
+  /** Dated per-turn estimates are usable only when they cover every token-bearing event. */
+  turnReferenceUsd?: number;
+  turnReferenceTokens?: number;
   /** Runner-reported session cost in USD (summed per-turn or latest cumulative ACP reading). */
   reportedCostUsd?: number;
   reportedCostMode?: 'cumulative' | 'summed';

@@ -50,13 +50,13 @@ import {
   resolveTurnUsageByEntryKey,
 } from '../native-session-streaming.js';
 
+import { renderSessionIdentityBar } from './native-session-details.js';
 import { chatWorkspaceLayoutClass, chatWorkspaceSplitStyle } from './native-session-split.js';
 import {
   buildHeaderContext,
   HISTORY_NOTICE_STYLE,
   renderActiveSubagentsStripIfPresent,
   renderRunStripIfLinked,
-  renderSessionIdentityBar,
   renderSubagentsPopoverIfPresent,
   renderWorkspacePane,
   resolveCachedSessionAnalytics,

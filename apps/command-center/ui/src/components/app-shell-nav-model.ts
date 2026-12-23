@@ -8,7 +8,12 @@ import type {
   SlotStatus,
   TmuxWorkerListResult,
 } from '@farmslot/protocol';
-import { copilotDisplayName, taskTitleText } from '@farmslot/protocol';
+import {
+  copilotDisplayName,
+  countRunTabs,
+  slotMachineMap,
+  taskTitleText,
+} from '@farmslot/protocol';
 import type { ResourceQueryState } from '@farmslot/protocol/client-cache';
 
 import type { GlobalFilters } from '../state.js';
@@ -186,6 +191,14 @@ export function pinnedWorkerReadError(state: ResourceQueryState<TmuxWorkerListRe
 export function parseStoredSidebarWidth(value: string | null): number {
   if (!value) return DEFAULT_SIDEBAR_WIDTH;
   return clampSidebarWidth(Number(value));
+}
+
+export function sidebarRunCounts(
+  runs: readonly RunListRow[],
+  filters: GlobalFilters,
+  slots: readonly SlotStatus[],
+) {
+  return countRunTabs(runs, { ...filters, slotMachines: slotMachineMap(slots) });
 }
 
 export function activeSidebarRuns(

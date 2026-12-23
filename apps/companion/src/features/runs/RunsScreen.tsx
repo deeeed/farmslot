@@ -19,6 +19,7 @@ import { useShownMarker } from '../../hooks/useShownMarker';
 import { canArchiveCompanionRun } from '../../lib/run-archive';
 import { baseStyles } from '../../lib/theme';
 import { type WatchlistDestinationHref, type WatchlistItem } from '../../store/watchlist-model';
+import { PendingDispatchBanner } from '../planning/PendingDispatchBanner';
 
 import { FamilyHeader } from './components/FamilyHeader';
 import { RunCard } from './components/RunCard';
@@ -58,7 +59,6 @@ const RunsListHeader = React.memo(function RunsListHeader({
   watchlistStorageError,
   onPressWatchlistItem,
   onRemoveWatchlistItem,
-  showAllRuns,
   scopeSummary,
   scrollY,
   onTitleLayout,
@@ -72,14 +72,13 @@ const RunsListHeader = React.memo(function RunsListHeader({
   watchlistStorageError: string | null;
   onPressWatchlistItem: (href: WatchlistDestinationHref) => void;
   onRemoveWatchlistItem: (id: string) => void;
-  showAllRuns: boolean;
   scopeSummary: string;
   scrollY: SharedValue<number>;
 }) {
   return (
     <View>
       <CollapsibleLargeTitle
-        title={showAllRuns ? 'Review history' : 'Review'}
+        title="Runs"
         subtitle={scopeSummary}
         scrollY={scrollY}
         onLayout={onTitleLayout}
@@ -190,7 +189,6 @@ function RunsListSection({
         watchlistStorageError={controller.watchlistStorageError}
         onPressWatchlistItem={controller.handleOpenWatchlistItem}
         onRemoveWatchlistItem={controller.removeWatchItem}
-        showAllRuns={controller.showAllRuns}
         scopeSummary={controller.scopeSummary}
         scrollY={collapsibleScroll.scrollY}
         onTitleLayout={collapsibleScroll.onTitleLayout}
@@ -204,7 +202,6 @@ function RunsListSection({
       controller.measuredSubBarHeight,
       controller.removeWatchItem,
       controller.scopeSummary,
-      controller.showAllRuns,
       controller.showScopeBar,
       controller.showWatchlistRail,
       controller.watchlistItems,
@@ -258,7 +255,7 @@ export function RunsScreen() {
   return (
     <View testID="companion-screen-review" collapsable={false} style={baseStyles.container}>
       <CollapsibleHeaderBar
-        title={controller.showAllRuns ? 'History' : 'Review'}
+        title="Runs"
         scrollY={controller.collapsibleScroll.scrollY}
         alwaysShowTitle={isEmpty}
         rightSlot={<HeaderFilterButton />}
@@ -294,6 +291,7 @@ export function RunsScreen() {
               onChangeSearchQuery={controller.setSearchQuery}
               search={controller.collapsibleScroll.search}
             />
+            {controller.runsTab === 'active' ? <PendingDispatchBanner /> : null}
           </CollapsibleSubBar>
         ) : null}
         {isEmpty && controller.showWatchlistRail ? (

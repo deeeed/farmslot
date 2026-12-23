@@ -7,10 +7,7 @@ import {
 
 import type { GlobalFilters } from '../../state.js';
 
-/**
- * The Active tab's runs before its local filters, without the failed prepares a newer retry
- * superseded: the list collapses those, so the sidebar badge and activity bar leave them out.
- */
+/** Attention and activity keep the combined feed, collapsing superseded prepare failures. */
 export function activeRunsForGlobalFilters(
   runs: readonly RunListRow[],
   globalFilters: GlobalFilters,

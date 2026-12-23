@@ -96,10 +96,10 @@ test('selectCompanionRunList collapses superseded failed prepare attempts and by
   });
   const runs = [recovered, postPrepareFail, superseded, standalone];
 
-  // Active and All collapse superseded prep-fail while keeping standalone & post-prepare failures.
+  // All collapses superseded prep-fail while keeping standalone & post-prepare failures.
   assert.deepEqual(
     selectCompanionRunList(runs, { ...query, scope: 'active' }).map((run) => run.id),
-    ['dispatch-fail', 'solo-prep-fail'],
+    [],
   );
   assert.deepEqual(
     selectCompanionRunList(runs, { ...query, scope: 'all' }).map((run) => run.id),
@@ -114,7 +114,7 @@ test('selectCompanionRunList collapses superseded failed prepare attempts and by
 
   // Bypass: non-empty search
   assert.deepEqual(
-    selectCompanionRunList(runs, { ...query, scope: 'active', search: 'timed out' }).map(
+    selectCompanionRunList(runs, { ...query, scope: 'all', search: 'timed out' }).map(
       (run) => run.id,
     ),
     ['prep-fail'],
@@ -124,17 +124,17 @@ test('selectCompanionRunList collapses superseded failed prepare attempts and by
   assert.deepEqual(
     selectCompanionRunList(runs, {
       ...query,
-      scope: 'active',
+      scope: 'all',
       includeSupersededPrepare: true,
     }).map((run) => run.id),
-    ['dispatch-fail', 'prep-fail', 'solo-prep-fail'],
+    ['recovered', 'dispatch-fail', 'prep-fail', 'solo-prep-fail'],
   );
 
   // When the only passing sibling transitions monitoring -> done and leaves Active, the unarchived
-  // failed prepare attempt remains visible in Active and collapses in All.
+  // failed prepare attempt remains visible in Failed and collapses in All.
   const onlyDoneFamily = [recovered, superseded];
   assert.deepEqual(
-    selectCompanionRunList(onlyDoneFamily, { ...query, scope: 'active' }).map((run) => run.id),
+    selectCompanionRunList(onlyDoneFamily, { ...query, scope: 'failed' }).map((run) => run.id),
     ['prep-fail'],
   );
   assert.deepEqual(
@@ -156,10 +156,6 @@ test('a family or outcome from a Command Center link narrows the list', () => {
   assert.deepEqual(ids({ family: 'root', status: 'failed' }), ['child']);
   // Active keeps every run it lists, whatever outcome is chosen.
   const live = row('live', { status: 'monitoring' });
-  assert.deepEqual(ids({ scope: 'active', status: 'failed' }, [...runs, live]), [
-    'child',
-    'other',
-    'live',
-  ]);
+  assert.deepEqual(ids({ scope: 'active', status: 'failed' }, [...runs, live]), ['live']);
   assert.deepEqual(ids({ family: '', status: '' }), ['root', 'child', 'other']);
 });

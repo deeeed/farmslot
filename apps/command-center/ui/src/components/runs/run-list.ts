@@ -15,6 +15,7 @@ import type {
   TaskProgressResult,
 } from '@farmslot/protocol';
 import {
+  countRunTabs,
   isEvalRun,
   Methods,
   normalizeRunTags,
@@ -83,6 +84,7 @@ import {
   renderRunListManageBar,
   renderRunListSearchRow,
   renderRunListToolbar,
+  runListEmptyMessage,
 } from './run-list-filter-renderers.js';
 import {
   compactRunPipelineLabel,
@@ -90,7 +92,6 @@ import {
   type RunInventorySortKey,
 } from './run-list-inventory.js';
 import {
-  activeTabCount,
   type FilteredRunListView,
   type FilterRunListInput,
   hasRunListFilters,
@@ -703,7 +704,10 @@ export class RunList extends RunListState {
       ${renderRunListToolbar({
         totalCount: (projections ?? this.runs).length,
         tab: this.tab,
-        activeCount: activeTabCount(this.listInput),
+        ...countRunTabs(projections ?? this.runs, {
+          ...this.globalFilters,
+          slotMachines: this.listFilters.slotMachines,
+        }),
         manageMode: this.manageMode,
         actionsReady: this.canAct,
         setTab: (tab) => this.setTab(tab),
@@ -737,7 +741,7 @@ export class RunList extends RunListState {
       })}
       ${renderRunListFilterBar({
         history: this.tab === 'history',
-        showStatus: this.tab !== 'active',
+        showStatus: this.tab === 'all' || this.tab === 'history',
         statusFilter: this.statusFilter,
         statusPills: STATUS_PILLS,
         laneFilter: this.laneFilter,
@@ -793,13 +797,7 @@ export class RunList extends RunListState {
                   </div>`
                 : nothing}
               ${filtered.length === 0
-                ? html`<div class="empty">
-                    ${this.tab === 'active'
-                      ? 'No active runs'
-                      : this.tab === 'history'
-                        ? 'No completed runs'
-                        : 'No runs'}
-                  </div>`
+                ? html`<div class="empty">${runListEmptyMessage(this.tab)}</div>`
                 : renderWorkInventoryTable({
                     columns: RUN_INVENTORY_COLUMNS,
                     head: this.renderTableHead(showCheckboxes),

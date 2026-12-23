@@ -132,13 +132,6 @@ export const nativeSessionCompactStyles = css`
     padding: 1px 6px;
     font-size: 10px;
   }
-  .compact-details-menu {
-    position: static;
-    margin: 0;
-    padding: 0;
-    border: 0;
-    flex-shrink: 0;
-  }
   .compact-details-trigger {
     list-style: none;
     cursor: pointer;
@@ -150,48 +143,77 @@ export const nativeSessionCompactStyles = css`
       background 0.14s ease,
       color 0.14s ease;
   }
-  .compact-details-trigger::-webkit-details-marker {
-    display: none;
-  }
-  .compact-details-trigger:hover,
-  .compact-details-menu[open] > .compact-details-trigger {
+  .compact-details-trigger:hover {
     color: ${unsafeCSS(colors.textPrimary)};
-    background: ${unsafeCSS(colors.bgCardHover)};
     border-color: ${unsafeCSS(colors.accent)};
   }
-  .compact-details-popover {
-    position: absolute;
-    top: calc(100% + 4px);
-    right: 8px;
-    z-index: 30;
-    width: min(440px, calc(100% - 16px));
-    max-width: calc(100% - 16px);
-    max-height: min(320px, 60vh);
-    overflow: auto;
-    padding: 10px 12px;
-    border-radius: 8px;
+  dialog.session-details {
+    position: fixed;
+    inset: 0;
+    margin: auto;
+    box-sizing: border-box;
+    width: min(520px, calc(100vw - 28px));
+    max-height: 85dvh;
+    padding: 0;
+    border-radius: 12px;
     border: 1px solid #323252;
     background: ${unsafeCSS(colors.bgCard)};
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-  .compact-details-heading {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-  }
-  .compact-details-controls {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-start;
-    gap: 8px;
-  }
-  .compact-details-ids {
-    padding-top: 6px;
-    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    color: ${unsafeCSS(colors.textPrimary)};
+    box-shadow: 0 16px 60px #0008;
+    font-size: 13px;
     line-height: 1.45;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .session-details::backdrop {
+    background: #050712aa;
+  }
+  .session-details section {
+    display: grid;
+    gap: 12px;
+    padding: 20px;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .session-details form,
+  .session-id {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .session-details form {
+    font-size: 16px;
+  }
+  .session-details form button {
+    font-size: 20px;
+  }
+  .session-id {
+    flex-wrap: wrap;
+  }
+  .session-id code {
+    flex: 1;
+    min-width: 120px;
+    user-select: all;
+  }
+  .session-token-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+    gap: 10px;
+    margin: 0;
+  }
+  .session-token-grid div {
+    background: ${unsafeCSS(colors.bgCardHover)};
+    border-radius: 6px;
+    padding: 8px;
+  }
+  .session-token-grid dt,
+  .session-id span {
+    color: ${unsafeCSS(colors.textSecondary)};
+  }
+  .session-token-grid dd {
+    font-variant-numeric: tabular-nums;
+    margin: 0;
   }
   :host([compact]) native-read-status {
     flex: 0 0 auto;

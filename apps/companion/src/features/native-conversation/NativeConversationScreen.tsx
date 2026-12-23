@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { ConversationArtifactItem } from '../../lib/native-artifacts';
 
 import { NativeConversationBody } from './components/NativeConversationBody';
+import { NativeSessionInfoSheet } from './components/NativeHeaderIdentity';
 import { nativeStyles as styles } from './styles/native-conversation.styles';
 import type { RecentRecipeFrame } from './live-capture-sources-model';
 import type { NativeConversationScreenProps } from './native-conversation-screen.types';
@@ -107,6 +108,9 @@ export function NativeConversationScreen(props: NativeConversationScreenProps) {
       enabled={!(props.disableKeyboardAvoiding ?? false)}
       keyboardVerticalOffset={props.keyboardVerticalOffset ?? (embedded ? 90 : 100)}
     >
+      {props.details ? (
+        <NativeSessionInfoSheet {...props.details} analytics={meta.sessionAnalytics} />
+      ) : null}
       <NativeConversationBody
         screenProps={props}
         displayMode={displayModeController.mode}

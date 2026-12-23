@@ -18,6 +18,7 @@ import {
   isSettledBlockedRun,
   normalizeRunTags,
   runSlotQueueWait,
+  runTabQuery,
   selectRunList,
   slotQueueWaitLabel,
   sortRunListView,
@@ -208,11 +209,10 @@ export type RunListFilters = Omit<
 
 function runListQuery(input: RunListFilters): RunListQuery {
   return {
-    scope: input.tab,
+    ...runTabQuery(input.tab, input.statusFilter === 'all' ? undefined : input.statusFilter),
     projects: input.globalFilters.projects,
     machines: input.globalFilters.machines,
     slotMachines: input.slotMachines,
-    status: input.tab === 'active' || input.statusFilter === 'all' ? undefined : input.statusFilter,
     flow: input.flowFilter || undefined,
     lane: input.laneFilter || undefined,
     tag: input.tagFilter,
@@ -335,25 +335,6 @@ export function partitionFilteredRunList(input: FilterRunListInput): FilteredRun
 
 export function filterRunList(input: FilterRunListInput): readonly RunListRow[] {
   return partitionFilteredRunList(input).visible;
-}
-
-/**
- * The `Active (N)` tab count: the cards that tab shows before its local filters. Manage mode lists
- * collapsed runs, so it counts them; one revealed by selecting or expanding it stays uncounted.
- */
-export function activeTabCount(input: FilterRunListInput): number {
-  return filterRunList({
-    ...input,
-    tab: 'active',
-    statusFilter: 'all',
-    flowFilter: '',
-    laneFilter: '',
-    familyFilter: '',
-    tagFilter: '',
-    searchQuery: '',
-    sortBy: 'newest',
-    selectedRunId: undefined,
-  }).length;
 }
 
 export function shouldShowRunFamilyGroups(

@@ -9,6 +9,7 @@ import type {
   GitBranchDiffFile,
   NodesListResult,
   PRReviewThread,
+  QueueItem,
   RecipeRunArtifactGroup,
   ResourceListResult,
   Run,
@@ -60,6 +61,7 @@ export abstract class SlotViewState extends LitElement {
 
   // --- Slot detail state ---
   @state() _slot: SlotStatus | null = null;
+  @state() _queueItems: readonly QueueItem[] = [];
   /** Every fleet slot: a run loaded from another slot is synced from that slot. */
   @state() _fleetSlots: readonly SlotStatus[] = [];
   @state() _checks: CheckResult[] = [];

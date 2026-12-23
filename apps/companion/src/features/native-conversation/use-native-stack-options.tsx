@@ -1,10 +1,12 @@
 import { Ionicons } from '@expo/vector-icons';
 import type { useRouter } from 'expo-router';
-import { useMemo } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { Pressable } from 'react-native';
 
 import type { NativeSessionInfo } from '@farmslot/protocol';
+import { SESSION_OUTLINE_FIELDS } from '@farmslot/protocol/client-cache';
 
+import { useViewChoice } from '../../components/view-state';
 import { colors } from '../../lib/theme';
 
 import {
@@ -23,7 +25,6 @@ interface NativeStackOptionsInput {
     ReturnType<typeof useNativeConversationController>['viewModel'],
     'workerLabel' | 'historyObservation'
   >;
-  onOpenOutline: () => void;
   watched: boolean;
   onToggleWatch?: () => void;
 }
@@ -34,7 +35,6 @@ export function useNativeStackOptions({
   router,
   session,
   viewModel: { workerLabel, historyObservation },
-  onOpenOutline,
   watched,
   onToggleWatch,
 }: NativeStackOptionsInput) {
@@ -43,7 +43,11 @@ export function useNativeStackOptions({
     workerLabel,
     historyObservation.data?.openingPrompt,
   );
-  return useMemo(() => {
+  const [, setOutlineTab] = useViewChoice(SESSION_OUTLINE_FIELDS.tab);
+  const onOpenOutline = useCallback(() => setOutlineTab('bookmarks'), [setOutlineTab]);
+  const [openId, setOpenId] = useState<string>();
+  const onOpenDetails = useCallback(() => setOpenId(info?.id), [info?.id]);
+  const stackScreenOptions = useMemo(() => {
     const openConnection = () => router.push('/connection');
     return {
       title: 'Conversation',
@@ -53,6 +57,7 @@ export function useNativeStackOptions({
         info ? (
           <NativeHeaderActions
             info={info}
+            onOpenDetails={onOpenDetails}
             watched={watched}
             onToggleWatch={onToggleWatch}
             onOpenOutline={onOpenOutline}
@@ -70,5 +75,16 @@ export function useNativeStackOptions({
           </Pressable>
         ),
     };
-  }, [runId, router, info, watched, onToggleWatch, onOpenOutline]);
+  }, [runId, router, info, watched, onToggleWatch, onOpenOutline, onOpenDetails]);
+  return {
+    stackScreenOptions,
+    details:
+      info && openId === info.id
+        ? {
+            info,
+            onClose: () => setOpenId(undefined),
+            onOpenConnection: () => router.push('/connection'),
+          }
+        : undefined,
+  };
 }

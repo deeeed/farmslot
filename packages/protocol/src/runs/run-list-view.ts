@@ -22,7 +22,36 @@ import { resolveRunSlotId } from './slot-resolution.js';
 export type RunListLaneFilter = RunLane | 'product';
 
 /** `active` follows `isActiveListRun`, `history` keeps terminal runs, `all` keeps every run. */
-export type RunListScope = 'active' | 'history' | 'all';
+export type RunListScope = 'active' | 'running' | 'failed' | 'history' | 'all';
+
+/** Preserve active links and the gateway's combined active feed. Only the Runs UI splits it. */
+export type RunsTab = Exclude<RunListScope, 'running'>;
+
+export function runTabQuery(
+  tab: RunsTab,
+  status?: RunStatus,
+): Pick<RunListQuery, 'scope' | 'status'> {
+  if (tab === 'active') return { scope: 'running' };
+  if (tab === 'failed') return { scope: 'failed', status: 'failed' };
+  return { scope: tab, status };
+}
+
+export function countRunTabs(
+  runs: readonly (RunListRow | RunListProjection)[],
+  filters: Pick<RunListQuery, 'projects' | 'machines' | 'slotMachines'> = {},
+) {
+  let activeCount = 0;
+  let failedCount = 0;
+  for (const run of runs) {
+    if (!isActiveListRun(run)) continue;
+    if (filters.projects?.length && !filters.projects.includes(run.project)) continue;
+    if (filters.machines?.length && !onMachines(run, filters.machines, filters.slotMachines))
+      continue;
+    if (run.status === 'failed') failedCount++;
+    else activeCount++;
+  }
+  return { activeCount, failedCount };
+}
 
 export interface RunListQuery {
   scope: RunListScope;
@@ -202,6 +231,8 @@ function slotOf(run: Run | RunListRow | RunListProjection): string | null {
 }
 
 function inScope(run: Run | RunListRow | RunListProjection, scope: RunListScope): boolean {
+  if (scope === 'running') return !isTerminalRunStatus(run.status);
+  if (scope === 'failed') return run.status === 'failed' && !run.archivedAt;
   if (scope === 'active') return isActiveListRun(run);
   if (scope === 'history') return isTerminalRunStatus(run.status);
   return true;

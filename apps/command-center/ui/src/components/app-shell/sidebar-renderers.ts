@@ -52,7 +52,8 @@ export function loadSidebarWaitingModule(host?: Pick<AppShellHost, 'requestUpdat
 
 /** Live counts beside primary routes, computed once by the shell per render. */
 interface SidebarCounts {
-  activeRuns: number;
+  activeCount: number;
+  failedCount: number;
   /** Chats, decisions and gated runs waiting on a person; background reviews are not counted. */
   needsYou: number;
 }
@@ -76,8 +77,14 @@ function renderNavItemBadge(
   if (route === 'intelligence' && host.violationCount > 0) {
     return html`<span class="fa-badge-count">${host.violationCount}</span>`;
   }
-  if (route === 'runs' && counts.activeRuns > 0) {
-    return html`<span class="fa-badge-count">${counts.activeRuns}</span>`;
+  if (route === 'runs' && (counts.activeCount || counts.failedCount)) {
+    const label = `${counts.activeCount} running, ${counts.failedCount} failed`;
+    return html`<span class="fa-badge-count fa-run-counts" title=${label} aria-label=${label}>
+      <span data-testid="sidebar-running">${counts.activeCount}</span>
+      ${counts.failedCount
+        ? html`<span data-testid="sidebar-failed">${counts.failedCount}</span>`
+        : nothing}
+    </span>`;
   }
   return '';
 }
@@ -134,6 +141,22 @@ function renderSidebarNavItem(host: AppShellHost, nav: ShellNavItem, counts: Sid
     </a>
   `;
 }
+
+const runBadgeStyles = html`<style>
+  farm-app .fa-run-counts {
+    background: ${colors.accent};
+    color: ${colors.bgCard};
+    padding: 0;
+    overflow: hidden;
+  }
+  farm-app .fa-run-counts span {
+    padding: 0 4px;
+  }
+  farm-app .fa-run-counts span + span {
+    background: ${colors.statusFail};
+    color: white;
+  }
+</style>`;
 
 function renderSidebarSectionStyles(sidebarExpanded: boolean) {
   return html`<style>
@@ -281,12 +304,12 @@ function renderSecondaryShortcuts(host: AppShellHost, secondary: readonly ShellN
   </div>`;
 }
 
-export function renderShellSidebar(host: AppShellHost, activeRuns: number) {
-  const counts: SidebarCounts = { activeRuns, needsYou: host.needsYouCount };
+export function renderShellSidebar(host: AppShellHost, runs: Omit<SidebarCounts, 'needsYou'>) {
+  const counts: SidebarCounts = { ...runs, needsYou: host.needsYouCount };
   if (host.pinnedNativeSessionsByKey.size > 0 && !waitingMod) void loadSidebarWaitingModule(host);
   const { primary, secondary } = visibleShellNavSections(host.connection, host.featureFlags);
   return html`
-    ${renderSidebarSectionStyles(host._sidebarExpanded)}
+    ${renderSidebarSectionStyles(host._sidebarExpanded)}${runBadgeStyles}
     ${host._sidebarExpanded ? nothing : collapsedNav(host)?.collapsedNavStyles}
     <nav>
       <div

@@ -33,7 +33,7 @@ export function formatTabBadge(count: number): number | string | undefined {
 
 /**
  * Computes Review and Plan tab badge counts aligned with active global project/machine filters:
- * - `reviewBadgeCount`: active runs matching `selectRunList(..., { scope: 'active' })`.
+ * - `reviewBadgeCount`: active runs matching `selectRunList(..., { scope: 'running' })`.
  * - `planBadgeCount`: parked 0-slot runs from `buildSlotMultiplexerSummary` that await decision
  *   or are queued for restore.
  */
@@ -44,7 +44,7 @@ export function computeTabBadgeCounts({
   selectedMachines,
 }: TabBadgeInput): TabBadgeCounts {
   const reviewRuns = selectRunList(runs, {
-    scope: 'active',
+    scope: 'running',
     projects: selectedProjects,
     machines: selectedMachines,
     slotMachines: slotMachineMap(slots),

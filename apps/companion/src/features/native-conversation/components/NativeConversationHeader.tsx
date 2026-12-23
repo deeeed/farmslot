@@ -246,6 +246,7 @@ function SelectedConversationHeader(props: SelectedConversationHeaderProps) {
           <NativeHeaderTitle info={identity} />
           <NativeHeaderActions
             info={identity}
+            analytics={props.sessionAnalytics}
             watched={props.watched}
             onToggleWatch={props.onToggleWatch}
             onOpenOutline={props.onOpenOutline}

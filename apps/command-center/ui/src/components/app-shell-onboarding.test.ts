@@ -251,7 +251,7 @@ test('connected sidebar renders the primary routes, full-height Pinned Workspace
     },
   });
 
-  const rendered = litText(renderShellSidebar(host as never, 3));
+  const rendered = litText(renderShellSidebar(host as never, { activeCount: 3, failedCount: 2 }));
   const sections = [...rendered.matchAll(/data-sidebar-section="?([a-z-]+)/g)].map((m) => m[1]);
   assert.deepEqual(sections, [
     'home',
@@ -274,7 +274,10 @@ test('connected sidebar renders the primary routes, full-height Pinned Workspace
   assert.equal(rendered.match(/class="fa-nav-shortcut"/g)?.length, 7);
   assert.match(rendered, /Fleet · Alt\+1/);
   assert.doesNotMatch(rendered, /Home · Alt/);
-  assert.match(rendered, /data-sidebar-section="?runs[\s\S]*?fa-badge-count">3</);
+  assert.match(
+    rendered,
+    /data-sidebar-section="?runs[\s\S]*?sidebar-running">3<[\s\S]*?sidebar-failed">2</,
+  );
   // The sidebar badges the shell's Needs You count, the same one every other badge shows.
   assert.match(rendered, /data-testid="sidebar-needs-you-badge"[^>]*>2</);
   const dropsIndex = rendered.indexOf('data-sidebar-section=drops');
@@ -379,7 +382,7 @@ test('the shell rederives Needs You from each queue input and every badge shows 
   assert.equal(app.needsYouCount, -1, 'an unrelated change keeps the derived count');
   app.needsYouCount = 3;
 
-  const sidebar = litText(renderShellSidebar(app as never, 2));
+  const sidebar = litText(renderShellSidebar(app as never, { activeCount: 2, failedCount: 0 }));
   assert.match(sidebar, /data-testid="sidebar-needs-you-badge"[^>]*>3</);
   assert.equal(shellActivityForHost(app as never, []).needsYou, 3);
   assert.match(

@@ -204,7 +204,7 @@ export default function TabLayout() {
           <Tabs.Screen
             name="runs"
             options={{
-              title: 'Review',
+              title: 'Runs',
               ...farmTab(farmTabs),
               tabBarButtonTestID: 'companion-tab-review',
               tabBarBadge: reviewBadge,

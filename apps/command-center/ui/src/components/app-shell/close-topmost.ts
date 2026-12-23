@@ -12,7 +12,6 @@ const POPOVERS = [
   '[role="dialog"]:not([aria-modal])',
   '[role="listbox"]:not(#cc-command-palette-listbox)',
   '.fa-account-menu[open]',
-  '.compact-details-menu[open]',
   '.dispatch-guide--popover[open]',
   '.base-dropdown-input',
   '.panel[aria-label="Notifications"]',

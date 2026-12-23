@@ -106,15 +106,13 @@ if (mode === 'stage-browser-filters') {
   };
   if (mode === 'ensure-history') {
     let screen = await device.capture.snapshot({ ...selection, raw: true, depth: 50 });
-    const alreadySelected = screen.nodes.some(
-      (n) => n.label === 'Review history' || n.value === 'Review history',
-    );
+    const alreadySelected = screen.nodes.some((n) => n.label === 'All' && n.selected === true);
     if (!alreadySelected) {
-      const button = screen.nodes.find((n) => n.label === 'History' && n.visibleToUser !== false);
-      assert(button, 'The actual History control is unavailable');
+      const button = screen.nodes.find((n) => n.label === 'All' && n.visibleToUser !== false);
+      assert(button, 'The actual All runs control is unavailable');
       await device.interactions.press({
         ...selection,
-        selector: 'label="History"',
+        selector: 'label="All"',
         settle: true,
         verify: true,
       });
@@ -123,11 +121,9 @@ if (mode === 'stage-browser-filters') {
     let scopeObserved = false;
     do {
       screen = await device.capture.snapshot({ ...selection, raw: true, depth: 50 });
-      scopeObserved = screen.nodes.some(
-        (n) => n.label === 'Review history' || n.value === 'Review history',
-      );
+      scopeObserved = screen.nodes.some((n) => n.label === 'All' && n.selected === true);
       if (scopeObserved) break;
-      assert(Date.now() < until, 'The actual History scope did not become visible');
+      assert(Date.now() < until, 'The actual All runs scope did not become visible');
       await new Promise((r) => setTimeout(r, 150));
     } while (!scopeObserved);
     await save(mode, { screen, alreadySelected, actualScopeObserved: scopeObserved });
