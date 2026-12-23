@@ -62,7 +62,9 @@ MIT. See [LICENSE](LICENSE).
 
 Farm-generated recipe-writing tasks opt into a pre-completion advisory step. The
 installed helper reads the bound recipe, registered worker criteria and declared
-libraries, then prints short/composed/parameterized scores and exact fix hints.
+libraries, then prints one line of short/composed/parameterized scores plus any
+missing or unproven registered AC. Rewrite hints for the scores appear only in
+`--json` and the artifact, because a passing recipe needs no rewrite for them.
 Threshold warnings exit successfully. The helper adds optional `shape` feedback
 to `artifacts/recipe-quality.json` and keeps its catalog in the separate
 `artifacts/recipe-shape-catalog.json`; existing core fields remain unchanged.

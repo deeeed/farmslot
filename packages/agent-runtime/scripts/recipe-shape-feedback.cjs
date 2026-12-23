@@ -5,6 +5,7 @@ const shape = require('@farmslot/protocol/recipe-shape.mjs');
 const {
   workerAcceptanceCriteria,
   requireHandoffAcceptanceCriteria,
+  acceptanceStatusList,
 } = require('./acceptance-ledger.cjs');
 const { atomicWrite } = require('./mark-io.cjs');
 const CATALOG_FILE = 'recipe-shape-catalog.json';
@@ -164,4 +165,39 @@ function feedbackForTask(taskDir, { buildArtifact, isArtifact }) {
   writeIfChanged(outputPath, JSON.stringify(artifact, null, 2) + '\n');
   return feedback;
 }
-module.exports = { catalogForSources, collectShapeCatalog, feedbackForTask, CATALOG_FILE };
+const UNPROVEN_VERDICTS = new Set([null, 'missing', 'failed', 'weak']);
+
+/**
+ * Human stdout. Shape scores are advisory, so rewrite hints stay in the artifact and `--json`:
+ * printed here, they send workers back to rewrite recipes that already pass. Only AC gaps are
+ * loud, from static binding and from the engine's recorded verdicts (a bound node can still be
+ * refused as proof at run time).
+ */
+function formatFeedback(taskDir, feedback) {
+  const { expected, covered, reviewOnly, missing } = feedback.acCoverage;
+  const unbound = missing.filter((id) => !reviewOnly.includes(id));
+  const verdicts = new Map(acceptanceStatusList(taskDir).map((row) => [row.id, row.verdict]));
+  const unproven = covered.filter((id) => UNPROVEN_VERDICTS.has(verdicts.get(id) ?? null));
+  const lines = [
+    `Recipe shape (advisory): short ${feedback.short}, composed ${feedback.composed ?? 'unavailable'}, parameterized ${feedback.parameterized}; ACs ${covered.length}/${expected.length}`,
+    ...feedback.hints
+      .filter((hint) => hint.kind === 'acceptance')
+      .map(
+        (hint) => `- ${unbound.includes(hint.criterionId) ? 'MISSING AC: ' : ''}${hint.message}`,
+      ),
+    ...unproven.map(
+      (id) =>
+        `- UNPROVEN AC: ${id} is bound but its engine verdict is ${verdicts.get(id) ?? 'not recorded'}.`,
+    ),
+  ];
+  if (unbound.length || unproven.length)
+    lines.push('Fix the ACs above and rerun proof, or record why an AC cannot be proven.');
+  return lines.join('\n');
+}
+module.exports = {
+  catalogForSources,
+  collectShapeCatalog,
+  feedbackForTask,
+  formatFeedback,
+  CATALOG_FILE,
+};

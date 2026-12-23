@@ -328,7 +328,7 @@ test('Farm-only shape guidance uses its supplied task helper and never changes s
     acceptanceCriteria: ['State is observed'],
     hasTicketData: true,
   };
-  assert.doesNotMatch(buildTaskDocument(input), /advisory shape\/AC feedback/);
+  assert.doesNotMatch(buildTaskDocument(input), /recipe-quality feedback|advisory shape scores/);
   for (const flowType of ['review', 'review-pr', 'ci-fix', 'review-fix']) {
     assert.doesNotMatch(
       buildTaskDocument({
@@ -336,7 +336,7 @@ test('Farm-only shape guidance uses its supplied task helper and never changes s
         flowType,
         vars: { ...input.vars, FARM_RECIPE_SHAPE_FEEDBACK: '1' },
       }),
-      /advisory shape\/AC feedback/,
+      /recipe-quality feedback|advisory shape scores/,
     );
   }
   const document = buildTaskDocument({
@@ -353,6 +353,7 @@ test('Farm-only shape guidance uses its supplied task helper and never changes s
     /node \/retained\/runtime\/farmslot-agent\.mjs recipe-quality feedback --task "\.task\/proof"/,
   );
   assert.match(document, /Without that gate, completion still refuses/);
-  assert.match(document, /parameterized ≥0\.7/);
-  assert.match(document, /record which target cannot be reached and why/);
+  assert.match(document, /leave a passing recipe as it is, whatever those scores say/);
+  assert.match(document, /Rerun proof only for a registered worker AC it reports missing/);
+  assert.doesNotMatch(document, /≥0\.|Improve and rerun|which target cannot be reached/);
 });

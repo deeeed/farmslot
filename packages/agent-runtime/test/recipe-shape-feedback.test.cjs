@@ -155,3 +155,89 @@ test('Farm feedback teaches parameterization before completion and preserves cor
   assert.equal(result.status, 0, result.stderr);
   assert.equal(fs.statSync(output).ino, qualityBefore, 'identical feedback is not rewritten');
 });
+
+test('human feedback stays quiet about shape on a proven recipe and loud about AC gaps', (t) => {
+  const task = fs.mkdtempSync(path.join(os.tmpdir(), 'farm-shape-stdout-'));
+  t.after(() => fs.rmSync(task, { recursive: true, force: true }));
+  const json = (file, value) => {
+    fs.mkdirSync(path.dirname(path.join(task, file)), { recursive: true });
+    fs.writeFileSync(path.join(task, file), JSON.stringify(value));
+  };
+  const run = (...flags) => {
+    const result = spawnSync(
+      process.execPath,
+      [
+        path.join(__dirname, '../bin/farmslot-agent.mjs'),
+        'recipe-quality',
+        'feedback',
+        '--task',
+        task,
+        ...flags,
+      ],
+      { encoding: 'utf8' },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  };
+  json('inputs/handoff.json', {
+    schemaVersion: 1,
+    attemptId: 'shape-stdout',
+    surface: 'farmslot',
+    flow: 'dev',
+    task: { acceptanceCriteria: ['The banner is absent', 'The state is observed'] },
+  });
+  json('inputs/recipe-binding.json', { identity: { libraries: [] } });
+  // 40 nodes with literal params: short and parameterized both miss their targets.
+  const writeRecipe = (proves) => {
+    const nodes = {};
+    for (let index = 0; index < 38; index += 1)
+      nodes[`press${index}`] = {
+        action: 'ui.press',
+        test_id: `button-${index}`,
+        next: index === 37 ? 'read' : `press${index + 1}`,
+      };
+    nodes.read = { action: 'app.read', market: 'ETH', next: 'check' };
+    nodes.check = { action: 'assert_output', source: 'read', contains: 'ok', proves, next: 'done' };
+    nodes.done = { action: 'end', status: 'pass' };
+    json('artifacts/recipe.json', { workflow: { entry: 'press0', nodes } });
+  };
+  const verdicts = (first, second) =>
+    json('artifacts/acceptance-status.json', {
+      schemaVersion: 2,
+      criteria: [
+        { id: 'AC-1', verdict: first },
+        { id: 'AC-2', verdict: second },
+      ],
+    });
+
+  writeRecipe(['AC-1', 'AC-2']);
+  verdicts('proven', 'awaiting-review');
+  const quiet = run();
+  assert.match(quiet, /^Recipe shape \(advisory\): short 0[^\n]*; ACs 2\/2\n$/);
+  const feedback = JSON.parse(run('--json'));
+  const stored = JSON.parse(
+    fs.readFileSync(path.join(task, 'artifacts/recipe-quality.json'), 'utf8'),
+  );
+  assert.equal(feedback.status, 'warn');
+  for (const kind of ['shorten', 'parameterize'])
+    assert.ok(feedback.hints.some((hint) => hint.kind === kind));
+  assert.deepEqual(stored.shape, feedback);
+
+  // Bound, but the engine refused the node as proof (a wait before the first input).
+  verdicts('missing', 'proven');
+  const refused = run();
+  assert.match(refused, /UNPROVEN AC: AC-1 is bound but its engine verdict is missing/);
+  assert.match(refused, /rerun proof/);
+  assert.doesNotMatch(refused, /AC-2|Lift |shortness/);
+
+  fs.rmSync(path.join(task, 'artifacts/acceptance-status.json'));
+  assert.match(run(), /UNPROVEN AC: AC-2 is bound but its engine verdict is not recorded/);
+
+  verdicts('missing', 'proven');
+  writeRecipe(['AC-2']);
+  const missing = run();
+  assert.match(missing, /ACs 1\/2/);
+  assert.match(missing, /MISSING AC: Bind a reachable qualifying proving node to registered AC-1/);
+  assert.match(missing, /rerun proof/);
+  assert.doesNotMatch(missing, /Lift |shortness/);
+});
