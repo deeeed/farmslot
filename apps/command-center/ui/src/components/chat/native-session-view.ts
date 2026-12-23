@@ -128,6 +128,11 @@ import { NativeSessionViewState } from './native-session-view/native-session-vie
 import { handleSubagentSwitchKey } from './native-session-view/native-session-view-subagent-effects.js';
 import { renderNativeSessionView } from './native-session-view/native-session-view-timeline-renderers.js';
 import type { LocalCommand } from './native-session-view/native-session-view-types.js';
+import {
+  restoreWorkspaceOpen,
+  syncWorkspaceWithUrl,
+  visitWorkspaceForDrop,
+} from './native-session-view/native-workspace-open.js';
 import { timelineFrameStyles } from './session-outline/outline-styles.js';
 import { type ChatOpenDropDetail, handleOpenDrop, restoreDropDrawer } from './chat-drop-link.js';
 import type { ChatOpenFileDetail } from './chat-message.js';
@@ -198,13 +203,19 @@ export class NativeSessionView extends NativeSessionViewState {
   };
   private readonly openDrop = (event: CustomEvent<ChatOpenDropDetail>) => {
     if (!isOwnSessionEvent(this, event)) return;
+    const wasOpen = this.workspace;
     handleOpenDrop(this, event);
-    if (event.defaultPrevented) closeSessionPeek(this);
+    if (!event.defaultPrevented) return;
+    if (!wasOpen) visitWorkspaceForDrop(this);
+    closeSessionPeek(this);
   };
   private readonly openSession = (event: CustomEvent<ChatOpenSessionDetail>) => {
     handleOpenSession(this, event);
   };
-  private readonly restoreDrop = () => restoreDropDrawer(this);
+  private readonly restoreDrop = () => {
+    syncWorkspaceWithUrl(this);
+    restoreDropDrawer(this);
+  };
   private readonly onWindowKeyDown = (event: KeyboardEvent) => {
     const analytics = this.session ? resolveCachedSessionAnalytics(this, this.session) : null;
     if (handleSubagentSwitchKey(this, event, analytics)) return;
@@ -245,6 +256,7 @@ export class NativeSessionView extends NativeSessionViewState {
     return !isTypedDraftOnlyUpdate(this, changed);
   }
   protected override willUpdate(changed: PropertyValues) {
+    restoreWorkspaceOpen(this);
     leaveSessionPeekOnChange(this, changed);
     if (changed.has('selectedId') || changed.has('selectedNodeId')) resetComposerExtras(this);
     handleWillUpdate(this);

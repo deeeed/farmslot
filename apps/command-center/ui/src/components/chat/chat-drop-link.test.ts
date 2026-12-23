@@ -6,7 +6,7 @@ import {
   type ChatDropPreviewHost,
   type ChatOpenDropDetail,
   handleOpenDrop,
-  leaveDropOnSessionChange,
+  leaveWorkspaceItemOnSessionChange,
   openChatDropLink,
   restoreDropDrawer,
 } from './chat-drop-link.js';
@@ -157,11 +157,17 @@ test('the page address reopens the drawer for its drop in a full chat only', () 
   assert.equal(opens({ compact: true }), false);
 });
 
-test('a drop stays with its session', () => {
-  const after = (next: string) => {
-    const params = new URLSearchParams('sessionId=s1&nativeDrop=farm-board');
-    leaveDropOnSessionChange(params, next);
-    return params.has('nativeDrop');
+test('a file or drop stays with its session', () => {
+  const after = (next: string, node = 'local') => {
+    const params = new URLSearchParams(
+      'sessionId=s1&nativeDrop=farm-board&nativeFile=a.ts&nativeFileLine=4',
+    );
+    leaveWorkspaceItemOnSessionChange(params, next, node);
+    return params.toString();
   };
-  assert.deepEqual([after('s1'), after('s2'), after('')], [true, false, false]);
+  assert.equal(after('s1'), 'sessionId=s1&nativeDrop=farm-board&nativeFile=a.ts&nativeFileLine=4');
+  assert.deepEqual(
+    [after('s2'), after(''), after('s1', 'other-node')],
+    ['sessionId=s1', 'sessionId=s1', 'sessionId=s1'],
+  );
 });

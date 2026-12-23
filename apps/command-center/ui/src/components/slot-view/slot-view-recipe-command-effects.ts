@@ -5,12 +5,14 @@ import { gateway } from '../../gateway-client.js';
 import type { RecipeOutputPanel } from '../workspace/recipe-output-panel.js';
 import type { RecipeRunnerControls } from '../workspace/recipe-runner-controls.js';
 
+import { setSlotViewPanelOpen } from './slot-view-panel-state.js';
 import { completedSlotViewRecipeRunId } from './slot-view-recipe-execution-model.js';
 import {
   buildRecipeActionRequestParams,
   selectedRecipeRunRequestId,
 } from './slot-view-recipe-helpers.js';
 import type { SlotViewRecipePresenter } from './slot-view-recipe-presenter.js';
+import { clearLinkedRecipeSelection } from './slot-view-url-state.js';
 
 export async function copySlotViewRecipeCommand(
   view: SlotViewRecipePresenter,
@@ -63,9 +65,7 @@ export function startSlotViewRecipeExecution(
     : '';
   view._recipeExecutionOpen = false;
   view._reviewDrawerMode = 'recipe';
-  view._dismissedReviewDrawerKey = '';
-  view._reviewPanelOpen = true;
-  view._saveLayout();
+  setSlotViewPanelOpen(view, 'review', true);
   view._syncUrlState();
   requestAnimationFrame(async () => {
     await view.updateComplete;
@@ -91,6 +91,7 @@ export function handleSlotViewRecipeExecutionComplete(
   const completedRecipeRunId = completedSlotViewRecipeRunId(detail.requestId);
   if (!completedRecipeRunId) return;
   view._pendingRecipeRunSelectionId = completedRecipeRunId;
+  clearLinkedRecipeSelection(view.slotId, 'recipe');
   view._selectedRecipeRunId = completedRecipeRunId;
   view._selectedRecipeNodeId = '';
   view._recipeEvidenceMode = 'all';
@@ -98,7 +99,5 @@ export function handleSlotViewRecipeExecutionComplete(
   view._selectedRecipeDependencyPath = '';
   view._recipeEvidenceCache = null;
   view._reviewDrawerMode = 'recipe';
-  view._dismissedReviewDrawerKey = '';
-  view._reviewPanelOpen = true;
   view._syncUrlState();
 }

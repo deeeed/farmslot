@@ -27,8 +27,6 @@ export function loadSlotViewSlot(view: SlotView): void {
       );
       if (view._shouldShowTaskUI()) {
         bindSlotViewTaskProgress(view);
-        // Auto-open task panel when slot has active work (overrides stale localStorage)
-        view._taskPanelOpen = true;
       } else {
         view._structuredProgress = undefined;
       }
@@ -51,10 +49,7 @@ export async function fetchSlotViewRepoPath(view: SlotView, machine: string): Pr
   }
 }
 
-/** Binds the slot's resources; the next list may open the resource panel, as a slot load did. */
 function bindSlotViewResources(view: SlotView): void {
-  // The URL owns visibility; a late resource list must not open and then close it.
-  view._resourcesMayOpenPanel = Boolean(view._requestedResourceFromUrl());
   view._resourcesQuery.setQuery(
     resourceQuery<ResourceListResult>(Methods.RESOURCE_LIST, { slotId: view.slotId }),
   );
@@ -63,7 +58,6 @@ function bindSlotViewResources(view: SlotView): void {
 
 /** An action that changed the slot's resources rereads them once. */
 export async function refreshSlotViewResources(view: SlotView): Promise<void> {
-  view._resourcesMayOpenPanel = true;
   await view._resourcesQuery.retry();
   applySlotViewResources(view);
 }
@@ -75,10 +69,6 @@ export function applySlotViewResources(view: SlotView): void {
     view._resourcesSource = result;
     view._resources = result?.resources ?? [];
   }
-  if (!result || !view._resourcesMayOpenPanel) return;
-  view._resourcesMayOpenPanel = false;
-  // Auto-open resource panel when slot is working and has resources
-  if (view._shouldShowTaskUI() && result.resources.length > 0) view._resourcePanelOpen = true;
 }
 
 /** Bind one read for the active checklist; terminal/history tab choices do not retarget it. */

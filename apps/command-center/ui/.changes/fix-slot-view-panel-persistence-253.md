@@ -1,0 +1,3 @@
+- Slot View remembers which panels you left open or closed for each slot: Task, streams, run steps and the recipe drawer. They start closed.
+- Slot View no longer opens panels by itself. A waiting ready or review gate shows a count on the closed drawer.
+- A session remembers whether its Workspace was open. Closing Workspace keeps it closed after a reload.

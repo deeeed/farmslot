@@ -65,6 +65,8 @@ export abstract class SlotViewRecipePresenter extends SlotViewState {
   abstract _requestedRecipeRunFromUrl(): string | null;
   abstract _requestedRecipeArtifactFromUrl(): string | null;
   abstract _requestedRecipeDependencyFromUrl(): string | null;
+  abstract _requestedRecipeNodeFromUrl(): string | null;
+  abstract _requestedRecipeEvidenceModeFromUrl(): 'all' | 'node' | null;
 
   _selectedRecipeRun(): RecipeRunArtifactGroup | null {
     return selectedRecipeRun(this._recipeRuns, this._selectedRecipeRunId);

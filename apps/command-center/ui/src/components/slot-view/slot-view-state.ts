@@ -45,6 +45,7 @@ import { WorkspaceReads } from '../workspace/workspace-reads.js';
 
 import { slotViewWorkspaceReadRunId } from './slot-view-linked-run-model.js';
 import { type CheckResult, type EditorId, type GitData, type OpenFile } from './slot-view-model.js';
+import type { SlotViewPanel } from './slot-view-panel-state.js';
 import type { SlotViewRecipeEvidenceResult } from './slot-view-recipe-helpers.js';
 import type { SlotViewResizeType } from './slot-view-resize-effects.js';
 
@@ -186,14 +187,12 @@ export abstract class SlotViewState extends LitElement {
   @state() _resources: SlotResource[] = [];
   /** The stored resource list `_resources` was taken from. */
   _resourcesSource?: ResourceListResult;
-  /** A slot load or an action asked the next resource list to open the resource panel. */
-  _resourcesMayOpenPanel = false;
   @state() _slotActions: SlotActionSummary[] = [];
   @state() _runningSlotActionIds: string[] = [];
   @state() _resourcePanelOpen = false;
   @state() _activeResourceId = '';
   @state() _streamWidth = 320;
-  @state() _taskPanelOpen = true;
+  @state() _taskPanelOpen = false;
   @state() _taskPanelWidth = 280;
   @state() _prNumber: number | null = null;
   @state() _prRepo: string | null = null;
@@ -235,7 +234,10 @@ export abstract class SlotViewState extends LitElement {
   @state() _reviewPanelWidth = 480;
   @state() _reviewFullWidth = false;
   @state() _reviewDrawerMode: 'primary' | 'recipe' = 'primary';
-  _dismissedReviewDrawerKey = '';
+  /** Panels this visit's address opened; the saved state still has them closed. */
+  readonly _urlOpenedPanels = new Set<SlotViewPanel>();
+  /** Whose saved panels are shown. */
+  _panelScope?: string;
   @state() _slotRecipeView: 'graph' | 'json' = 'graph';
   @state() _recipeRuns: RecipeRunArtifactGroup[] = [];
   @state() _selectedRecipeRunId = '';
@@ -244,6 +246,8 @@ export abstract class SlotViewState extends LitElement {
   @state() _selectedRecipeDependencyLoading = false;
   @state() _selectedRecipeDependencyError = '';
   @state() _selectedRecipeEvidenceManifest: EvidenceManifestStandalone[] = [];
+  /** The run's current recipes have been shown; a saved copy may lack the one a link names. */
+  _recipeRunsHydrated = false;
   @state() _selectedRecipeNodeId = '';
   @state() _recipeEvidenceMode: 'all' | 'node' = 'all';
   @state() _recipeEvidenceKindFilter: 'all' | 'before' | 'after' | 'setup' = 'all';
@@ -303,6 +307,7 @@ export abstract class SlotViewState extends LitElement {
   _unsubConn?: () => void;
   _unsubResourceStatus?: () => void;
   _unsubPrepareTracker?: () => void;
+  _unsubPanelOwner?: () => void;
   _liveInitPending = false;
   _recoveryEpoch = 0;
   _confirmTimer = new ConfirmActionTimer({

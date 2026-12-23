@@ -458,6 +458,22 @@ export function renderSlotViewWorkspaceStyles(): string {
       slot-view .sv-stream-collapsed:hover {
         background: rgba(99, 102, 241, 0.08);
       }
+      slot-view .sv-review-collapsed {
+        flex-direction: column;
+        gap: 6px;
+      }
+      slot-view .sv-review-badge {
+        min-width: 14px;
+        height: 14px;
+        padding: 0 3px;
+        border-radius: 7px;
+        background: ${colors.statusWarn};
+        color: ${colors.bgCard};
+        font-size: 9px;
+        font-weight: 600;
+        line-height: 14px;
+        text-align: center;
+      }
       slot-view .sv-stream-collapsed-label {
         writing-mode: vertical-rl;
         font-family: ${fonts.mono};

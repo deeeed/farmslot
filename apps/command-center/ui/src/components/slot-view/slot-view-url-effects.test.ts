@@ -57,6 +57,16 @@ test('late slot work cannot overwrite another route or a replacement view', (t) 
   syncSlotViewUrlState(view);
   assert.equal(writtenParams().get('session'), 'host');
   assert.equal(writtenParams().get('contextId'), 'native-worker');
+
+  // A recipe link holds until its run's recipes load; then the selection decides.
+  const recipe = 'recipeRun=r&recipeNode=n7&recipeEvidenceMode=node&recipeArtifact=a.png';
+  location.hash = `#slot/runner-1?${recipe}`;
+  const drawer = { slotId: 'runner-1', isConnected: true, _reviewPanelOpen: true };
+  writes.length = 0;
+  syncSlotViewUrlState({ ...drawer, _recipeRunsHydrated: false });
+  assert.deepEqual(writes, []);
+  syncSlotViewUrlState({ ...drawer, _recipeRunsHydrated: true, _selectedRecipeRunId: 'r' });
+  assert.deepEqual(writes, ['#slot/runner-1?recipeRun=r']);
 });
 
 test('slot-view ?tab=diff restores Branch Changes without eager diff load and resets cleanly on Back', (t) => {

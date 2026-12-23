@@ -26,11 +26,10 @@ import { renderSlotRecipeDrawer } from './slot-recipe-drawer.js';
 import {
   isSlotViewPinnedLinkedRun,
   shouldHideTerminalSlotRecipePanel,
-  slotViewLoadedRunDrawerKey,
   slotViewNoRecipeReplayMessage,
   slotViewPendingReviewDecision,
-  slotViewReviewDrawerKey,
 } from './slot-view-model.js';
+import { setSlotViewPanelOpen } from './slot-view-panel-state.js';
 import { renderGeneratedVisualArtifacts } from './slot-view-recipe-artifact-renderers.js';
 import {
   canShowRecipeExecutionControls,
@@ -38,6 +37,12 @@ import {
   selectedRecipeRunRequestId,
 } from './slot-view-recipe-helpers.js';
 import type { SlotViewRecipePresenter } from './slot-view-recipe-presenter.js';
+import {
+  pickSlotViewRecipeDependency,
+  pickSlotViewRecipeEvidenceMode,
+  pickSlotViewRecipeNode,
+  toggleSlotViewRecipeArtifact,
+} from './slot-view-recipe-run-effects.js';
 import {
   selectedSlotViewRecipeDependencyLabel,
   slotViewRecipeRunHelpText,
@@ -77,15 +82,7 @@ export function renderRecipeDependenciesList(
                     : colors.bgSurface}; box-shadow:${view._selectedRecipeDependencyPath === ''
                     ? `inset 0 0 0 1px ${colors.accent}22`
                     : 'none'}; color:${colors.textPrimary}; padding:${spacing.sm}; cursor:pointer;"
-                  @click=${() => {
-                    view._selectedRecipeDependencyPath = '';
-                    view._selectedRecipeNodeId = '';
-                    view._selectedRecipeArtifactPath = null;
-                    view._recipeEvidenceCache = null;
-                    view._syncUrlState();
-                    void view._loadSelectedRecipeDependency(recipeHost);
-                    void view._loadSelectedRecipeArtifactPreview(recipeHost);
-                  }}
+                  @click=${() => pickSlotViewRecipeDependency(view, recipeHost, '')}
                 >
                   <div
                     style="display:flex; align-items:center; justify-content:space-between; gap:${spacing.sm};"
@@ -113,15 +110,7 @@ export function renderRecipeDependenciesList(
                       artifact.path
                         ? `inset 0 0 0 1px ${colors.accent}22`
                         : 'none'}; color:${colors.textPrimary}; padding:${spacing.sm}; cursor:pointer;"
-                      @click=${() => {
-                        view._selectedRecipeDependencyPath = artifact.path;
-                        view._selectedRecipeNodeId = '';
-                        view._selectedRecipeArtifactPath = null;
-                        view._recipeEvidenceCache = null;
-                        view._syncUrlState();
-                        void view._loadSelectedRecipeDependency(recipeHost);
-                        void view._loadSelectedRecipeArtifactPreview(recipeHost);
-                      }}
+                      @click=${() => pickSlotViewRecipeDependency(view, recipeHost, artifact.path)}
                     >
                       <div
                         style="display:flex; align-items:center; justify-content:space-between; gap:${spacing.sm};"
@@ -265,13 +254,7 @@ export function renderRecipeEvidenceSection(
                         'node'
                           ? `border-color:${colors.accent}; color:${colors.accent};`
                           : ''}"
-                        @click=${() => {
-                          view._recipeEvidenceMode = 'node';
-                          view._selectedRecipeArtifactPath = null;
-                          view._recipeEvidenceCache = null;
-                          view._syncUrlState();
-                          void view._loadSelectedRecipeArtifactPreview(recipeHost);
-                        }}
+                        @click=${() => pickSlotViewRecipeEvidenceMode(view, recipeHost, 'node')}
                       >
                         Node
                       </button>
@@ -282,13 +265,7 @@ export function renderRecipeEvidenceSection(
                         'all'
                           ? `border-color:${colors.accent}; color:${colors.accent};`
                           : ''}"
-                        @click=${() => {
-                          view._recipeEvidenceMode = 'all';
-                          view._selectedRecipeArtifactPath = null;
-                          view._recipeEvidenceCache = null;
-                          view._syncUrlState();
-                          void view._loadSelectedRecipeArtifactPreview(recipeHost);
-                        }}
+                        @click=${() => pickSlotViewRecipeEvidenceMode(view, recipeHost, 'all')}
                       >
                         All
                       </button>
@@ -400,9 +377,7 @@ export function renderRecipeEvidenceSection(
                   @artifact-open=${(event: CustomEvent<{ index: number }>) => {
                     const artifact = filteredArtifacts[event.detail.index];
                     if (!artifact) return;
-                    view._selectedRecipeArtifactPath =
-                      view._selectedRecipeArtifactPath === artifact.path ? null : artifact.path;
-                    view._syncUrlState();
+                    toggleSlotViewRecipeArtifact(view, artifact.path);
                     void view._loadSelectedRecipeArtifactPreview(recipeHost);
                   }}
                 ></artifact-browser>`}
@@ -571,14 +546,7 @@ function renderRecipeHostBody(
       ${renderRecipeQualityCockpit({
         recipeJson: effectiveRecipeJson,
         selectedNodeId: view._selectedRecipeNodeId || null,
-        onRecipeNodeSelect: (nodeId) => {
-          view._selectedRecipeNodeId = nodeId ?? '';
-          view._recipeEvidenceMode = view._selectedRecipeNodeId ? 'node' : 'all';
-          view._selectedRecipeArtifactPath = null;
-          view._recipeEvidenceCache = null;
-          view._syncUrlState();
-          void view._loadSelectedRecipeArtifactPreview(recipeHost);
-        },
+        onRecipeNodeSelect: (nodeId) => pickSlotViewRecipeNode(view, recipeHost, nodeId),
         recipeView: view._slotRecipeView,
         onRecipeViewChange: (recipeView) => {
           view._slotRecipeView = recipeView;
@@ -648,7 +616,6 @@ export function renderSlotRecipePanel(view: SlotViewRecipePresenter) {
   const requestedRunId = requestedRunFromHash();
   if (!view._linkedRun) {
     if (!requestedRunId) return nothing;
-    const drawerKey = slotViewLoadedRunDrawerKey(requestedRunId);
     return renderSlotRecipeDrawer({
       reviewPanelOpen: view._reviewPanelOpen,
       reviewFullWidth: view._reviewFullWidth,
@@ -675,15 +642,10 @@ export function renderSlotRecipePanel(view: SlotViewRecipePresenter) {
         view._saveLayout();
       },
       onClose: () => {
-        view._reviewFullWidth = false;
-        view._reviewPanelOpen = false;
-        view._dismissedReviewDrawerKey = drawerKey;
-        view._saveLayout();
+        setSlotViewPanelOpen(view, 'review', false);
       },
       onOpen: () => {
-        view._reviewPanelOpen = true;
-        if (drawerKey === view._dismissedReviewDrawerKey) view._dismissedReviewDrawerKey = '';
-        view._saveLayout();
+        setSlotViewPanelOpen(view, 'review', true);
       },
     });
   }
@@ -713,13 +675,6 @@ export function renderSlotRecipePanel(view: SlotViewRecipePresenter) {
   const drawerMode = canSwitchToRecipe ? view._reviewDrawerMode : 'primary';
   const primaryLabel = readyDecision ? 'READY' : reviewDecision ? 'REVIEW' : 'RECIPE';
   const drawerLabel = drawerMode === 'recipe' ? 'RECIPE' : primaryLabel;
-  const drawerKey =
-    slotViewReviewDrawerKey({
-      run: view._linkedRun,
-      readyDecision,
-      reviewDecision,
-      hasRecipeHost: !!recipeHost,
-    }) || (pinnedLinkedRun ? slotViewLoadedRunDrawerKey(view._linkedRun.id) : '');
   const collapsedTitle = readyDecision
     ? 'Open ready workspace'
     : reviewDecision
@@ -845,6 +800,9 @@ export function renderSlotRecipePanel(view: SlotViewRecipePresenter) {
     resizing: view._resizing,
     drawerLabel,
     collapsedTitle,
+    pendingGates: [readyDecision, reviewDecision].filter(
+      (decision) => decision && !decision.resolvedAt,
+    ).length,
     headerContent,
     recipeExecutionOverlay: view._renderRecipeExecutionOverlay(
       drawerMode === 'recipe' ? recipeHost : readyDecision || reviewDecision ? null : recipeHost,
@@ -861,15 +819,10 @@ export function renderSlotRecipePanel(view: SlotViewRecipePresenter) {
       view._saveLayout();
     },
     onClose: () => {
-      view._reviewFullWidth = false;
-      view._reviewPanelOpen = false;
-      view._dismissedReviewDrawerKey = drawerKey;
-      view._saveLayout();
+      setSlotViewPanelOpen(view, 'review', false);
     },
     onOpen: () => {
-      view._reviewPanelOpen = true;
-      if (drawerKey === view._dismissedReviewDrawerKey) view._dismissedReviewDrawerKey = '';
-      view._saveLayout();
+      setSlotViewPanelOpen(view, 'review', true);
     },
   });
 }

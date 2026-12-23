@@ -92,6 +92,7 @@ import type {
 } from './native-session-view-types.js';
 import { nativeSessionViewBindings } from './native-session-view-url-bindings.js';
 import { NativeSessionWatchesController } from './native-session-watches-controller.js';
+import { setWorkspaceOpen } from './native-workspace-open.js';
 
 export abstract class NativeSessionViewState extends LitElement {
   @property({ attribute: false }) api: NativeSessionApi = gateway;
@@ -186,7 +187,7 @@ export abstract class NativeSessionViewState extends LitElement {
   readonly toolbarReveal = new ToolbarRevealController(
     this,
     (control) => {
-      if (control === 'workspace') this.workspace = true;
+      if (control === 'workspace') setWorkspaceOpen(this, true);
       if (control === 'livePlan') browserViewState.set(LIVE_PLAN_PANEL_FIELD, 'open');
       if (control === 'skills') {
         void this.updateComplete.then(() => {

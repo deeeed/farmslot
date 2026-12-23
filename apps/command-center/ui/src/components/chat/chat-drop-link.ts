@@ -124,9 +124,19 @@ export function restoreDropDrawer(
   if (conversation && !host.compact && params.has(workspaceFields.drop.key)) host.workspace = true;
 }
 
-/** A drop previewed in one session does not follow the reader into another. */
-export function leaveDropOnSessionChange(params: URLSearchParams, nextSessionId: string): void {
-  if ((params.get('sessionId') ?? '') !== nextSessionId) params.delete(workspaceFields.drop.key);
+/** A file or drop shown in one session does not follow the reader into another. */
+export function leaveWorkspaceItemOnSessionChange(
+  params: URLSearchParams,
+  nextSessionId: string,
+  nextNodeId: string,
+): void {
+  if (
+    (params.get('sessionId') ?? '') === nextSessionId &&
+    (params.get('executionNodeId') || 'local') === nextNodeId
+  )
+    return;
+  for (const field of [workspaceFields.file, workspaceFields.line, workspaceFields.drop])
+    params.delete(field.key);
 }
 
 declare global {

@@ -211,28 +211,11 @@ export function slotViewPendingReviewSnapshot(
   return payload?.kind === 'review' ? payload.reviewSnapshot : undefined;
 }
 
-export function slotViewReviewDrawerKey(input: {
-  run: Pick<Run, 'id'> | null | undefined;
-  readyDecision: Run['decisions'][number] | null;
-  reviewDecision: Run['decisions'][number] | null;
-  hasRecipeHost: boolean;
-}): string {
-  if (input.readyDecision) return `ready:${input.readyDecision.id}`;
-  if (input.reviewDecision) return `review:${input.reviewDecision.id}`;
-  if (input.hasRecipeHost && input.run) return `recipe:${input.run.id}`;
-  return '';
-}
-
 export function isSlotViewPinnedLinkedRun(
   linkedRunId: string | null | undefined,
   requestedRunId: string | null | undefined,
 ): boolean {
   return Boolean(requestedRunId && linkedRunId && requestedRunId === linkedRunId);
-}
-
-/** Drawer dismiss key for a run loaded onto the slot without recipe artifacts yet. */
-export function slotViewLoadedRunDrawerKey(runId: string | null | undefined): string {
-  return runId ? `loaded:${runId}` : '';
 }
 
 /** Terminal runs hide the recipe drawer unless there is something to show. */

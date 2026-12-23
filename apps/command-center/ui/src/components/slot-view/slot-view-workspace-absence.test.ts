@@ -432,6 +432,7 @@ test('navigating back to ?runId= clears the unpinned workspace override and relo
     _activeFile: '',
     _activeResourceId: '',
     _resourcePanelOpen: false,
+    _urlOpenedPanels: new Set(),
     _linkedRun: { id: 'completed-run-9999', slotId: 'slot-alpha', status: 'done' },
     _unpinnedWorkspaceRunId: 'completed-run-9999',
     _workspaceReads: {

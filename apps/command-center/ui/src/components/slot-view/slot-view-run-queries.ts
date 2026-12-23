@@ -108,6 +108,20 @@ export class SlotViewRunQueries implements ReactiveController {
     await Promise.all(reads.filter((read) => read.state.error).map((read) => read.retry()));
   }
 
+  private applyRecipes(run: Run, data: RunRecipeRunsForRunResult): void {
+    const view = this.view;
+    // The same list read again as current settles a link the saved copy left open.
+    const settlesLink =
+      this.recipes.ready &&
+      !view._recipeRunsHydrated &&
+      !data.recipeRuns.some((group) => group.id === view._selectedRecipeRunId);
+    if (this.recipeData !== data || settlesLink) {
+      this.recipeData = data;
+      applySlotViewRecipeRunsResult(view, run, data);
+    }
+    if (this.recipes.ready) view._recipeRunsHydrated = true;
+  }
+
   sync(): string | null {
     const view = this.view;
     if (this.synchronizing || !view.isConnected || !view._isLive) return this.previousStatus;
@@ -169,10 +183,7 @@ export class SlotViewRunQueries implements ReactiveController {
       );
       view._recipeRunsError = readFailureText(this.recipes) ?? '';
       if (run && this.recipes.belongsToWorkspace && this.recipes.state.data) {
-        if (this.recipeData !== this.recipes.state.data) {
-          this.recipeData = this.recipes.state.data;
-          applySlotViewRecipeRunsResult(view, run, this.recipeData);
-        }
+        this.applyRecipes(run, this.recipes.state.data);
       } else {
         this.recipeData = undefined;
         clearSlotViewRecipeRuns(view);

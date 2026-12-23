@@ -3,19 +3,13 @@ import type { RecipeRunArtifactGroup, Run } from '@farmslot/protocol';
 import { createSlotViewRecipeHostEntry } from '../recipe/recipe-quality-hosts.js';
 import { refreshRunMirror } from '../shared/run-mirror-refresh.js';
 
-import {
-  isSlotViewPinnedLinkedRun,
-  slotViewLoadedRunDrawerKey,
-  slotViewPendingReviewDecision,
-  slotViewReviewDrawerKey,
-} from './slot-view-model.js';
 import type { SlotViewRecipePresenter } from './slot-view-recipe-presenter.js';
 import {
   slotViewDesiredRecipeRunId,
   slotViewSelectedRecipeArtifactPath,
   slotViewSelectedRecipeDependencyPath,
 } from './slot-view-recipe-view-model.js';
-import { requestedRunFromHash } from './slot-view-url-state.js';
+import { clearLinkedRecipeSelection } from './slot-view-url-state.js';
 
 export function resetSlotViewRecipePanelState(view: SlotViewRecipePresenter): void {
   view._linkedRun = null;
@@ -29,6 +23,7 @@ export function resetSlotViewRecipePanelState(view: SlotViewRecipePresenter): vo
   view._lastLinkedRunReviewProgress = null;
   resetSlotViewRecipeLoadTokens(view);
   view._recipeRuns = [];
+  view._recipeRunsHydrated = false;
   view._selectedRecipeRunId = '';
   view._selectedRecipeDependencyPath = '';
   view._selectedRecipeDependencyJson = '';
@@ -101,6 +96,7 @@ export async function refreshSlotViewArtifactMirror(view: SlotViewRecipePresente
 
 export function clearSlotViewRecipeRuns(view: SlotViewRecipePresenter): void {
   view._recipeRuns = [];
+  view._recipeRunsHydrated = false;
   view._selectedRecipeRunId = '';
   view._selectedRecipeArtifactPath = null;
   resetSlotViewRecipeLoadTokens(view);
@@ -118,11 +114,30 @@ export function applySlotViewRecipeRunsResult(
   run: Run,
   result: { recipeRuns: RecipeRunArtifactGroup[]; selectedRecipeRunId: string | null },
 ): void {
+  if (!view._recipeRunsHydrated && !view._selectedRecipeNodeId) {
+    // Loading the run cleared the node a link named.
+    view._selectedRecipeNodeId = view._requestedRecipeNodeFromUrl() ?? '';
+    view._recipeEvidenceMode = view._selectedRecipeNodeId
+      ? (view._requestedRecipeEvidenceModeFromUrl() ?? 'node')
+      : 'all';
+  }
   view._recipeRuns = result.recipeRuns;
   const pendingRecipeRunId = view._pendingRecipeRunSelectionId;
+  const requestedRecipeRunId = view._requestedRecipeRunFromUrl();
+  if (
+    requestedRecipeRunId &&
+    !view._recipeRunsHydrated &&
+    !view._recipeRunsCurrent &&
+    !result.recipeRuns.some((group) => group.id === requestedRecipeRunId)
+  ) {
+    // A saved list older than the linked run: leave the link's selection for the current list.
+    view._selectedRecipeRunId = requestedRecipeRunId;
+    view._selectedRecipeArtifactPath = view._requestedRecipeArtifactFromUrl();
+    return;
+  }
   const desiredId = slotViewDesiredRecipeRunId({
     recipeRuns: result.recipeRuns,
-    requestedRecipeRunId: view._requestedRecipeRunFromUrl(),
+    requestedRecipeRunId,
     pendingRecipeRunId,
     currentRecipeRunId: view._selectedRecipeRunId,
     gatewaySelectedRecipeRunId: result.selectedRecipeRunId,
@@ -138,26 +153,71 @@ export function applySlotViewRecipeRunsResult(
   const nextHost = createSlotViewRecipeHostEntry(run, view.slotId, selectedRun);
   view._selectedRecipeDependencyPath = slotViewSelectedRecipeDependencyPath({
     selectedRun,
-    requestedDependency: view._requestedRecipeDependencyFromUrl(),
+    requestedDependency:
+      view._requestedRecipeDependencyFromUrl() ??
+      // A closed drawer's selection is not in the address.
+      (view._reviewPanelOpen ? null : view._selectedRecipeDependencyPath),
   });
   view._selectedRecipeArtifactPath = slotViewSelectedRecipeArtifactPath({
     desiredRecipeArtifactPath,
     selectedRun,
     recipeHost: nextHost,
   });
-  const pinnedLinkedRun = isSlotViewPinnedLinkedRun(run.id, requestedRunFromHash());
-  const drawerKey =
-    slotViewReviewDrawerKey({
-      run,
-      readyDecision: view._readyGateDecision(),
-      reviewDecision: slotViewPendingReviewDecision(run),
-      hasRecipeHost: !!nextHost,
-    }) || (pinnedLinkedRun ? slotViewLoadedRunDrawerKey(run.id) : '');
-  const shouldAutoOpen = drawerKey !== '' && drawerKey !== view._dismissedReviewDrawerKey;
-  if (shouldAutoOpen && !view._reviewPanelOpen) {
-    view._reviewPanelOpen = true;
-  }
   void view._loadSelectedRecipeDependency(nextHost);
   void view._loadSelectedRecipeEvidenceManifest(nextHost);
   void view._loadSelectedRecipeArtifactPreview(nextHost);
+}
+
+type RecipeHost = ReturnType<typeof createSlotViewRecipeHostEntry>;
+
+/** The operator picked an included recipe, or the main one with an empty path. */
+export function pickSlotViewRecipeDependency(
+  view: SlotViewRecipePresenter,
+  recipeHost: RecipeHost,
+  path: string,
+): void {
+  clearLinkedRecipeSelection(view.slotId, 'recipe');
+  view._selectedRecipeDependencyPath = path;
+  view._selectedRecipeNodeId = '';
+  view._selectedRecipeArtifactPath = null;
+  view._recipeEvidenceCache = null;
+  view._syncUrlState();
+  void view._loadSelectedRecipeDependency(recipeHost);
+  void view._loadSelectedRecipeArtifactPreview(recipeHost);
+}
+
+/** The operator picked a recipe step, or cleared the picked one. */
+export function pickSlotViewRecipeNode(
+  view: SlotViewRecipePresenter,
+  recipeHost: RecipeHost,
+  nodeId: string | null | undefined,
+): void {
+  clearLinkedRecipeSelection(view.slotId, 'node');
+  view._selectedRecipeNodeId = nodeId ?? '';
+  view._recipeEvidenceMode = view._selectedRecipeNodeId ? 'node' : 'all';
+  view._selectedRecipeArtifactPath = null;
+  view._recipeEvidenceCache = null;
+  view._syncUrlState();
+  void view._loadSelectedRecipeArtifactPreview(recipeHost);
+}
+
+/** The operator chose evidence for the picked step, or for the whole run. */
+export function pickSlotViewRecipeEvidenceMode(
+  view: SlotViewRecipePresenter,
+  recipeHost: RecipeHost,
+  mode: 'all' | 'node',
+): void {
+  clearLinkedRecipeSelection(view.slotId, 'artifact');
+  view._recipeEvidenceMode = mode;
+  view._selectedRecipeArtifactPath = null;
+  view._recipeEvidenceCache = null;
+  view._syncUrlState();
+  void view._loadSelectedRecipeArtifactPreview(recipeHost);
+}
+
+/** The operator clicked an artifact: show it, or stop showing it. */
+export function toggleSlotViewRecipeArtifact(view: SlotViewRecipePresenter, path: string): void {
+  clearLinkedRecipeSelection(view.slotId, 'artifact');
+  view._selectedRecipeArtifactPath = view._selectedRecipeArtifactPath === path ? null : path;
+  view._syncUrlState();
 }
