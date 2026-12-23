@@ -128,7 +128,8 @@ class HistoryPages {
   stamp?: ResourceReadStamp;
   readCount: number;
   afters: number[];
-  private pages = 0;
+  private left = MAX_PAGES;
+  private answered = false;
 
   constructor(
     private readonly target: NativeSessionTargetParams,
@@ -146,9 +147,15 @@ class HistoryPages {
     return this.known?.scope;
   }
 
+  /** A read that starts over drains a whole history again; what was learned about it still binds. */
+  restart(): this {
+    this.left = MAX_PAGES;
+    return this;
+  }
+
   /** A page after `after`, or after wherever the host starts the window it was asked for. */
   async read(window: Pick<NativeSessionReadParams, 'after' | 'limit' | 'lastTurns'>) {
-    if (this.pages >= MAX_PAGES)
+    if (this.left-- <= 0)
       throw new Error('Native history exceeded the bounded page drain. Retry the read explicitly.');
     assertHistoryNotAborted(this.signal);
     const reply = await this.request({ ...this.target, ...window }, this.signal);
@@ -162,10 +169,10 @@ class HistoryPages {
       page.scope?.startAfter ??
       (page.events[0] ? page.events[0].sequence - 1 : page.cursor);
     const events = eventsAfter(this.target, page, after);
-    this.stamp = this.pages
+    this.stamp = this.answered
       ? intersectStamps(this.stamp, reply.resourceState)
       : reply.resourceState;
-    this.pages++;
+    this.answered = true;
     this.readCount++;
     this.afters = [...this.afters.slice(-19), after];
     return { page, after, events };
@@ -193,20 +200,31 @@ async function readLatest(pages: HistoryPages, worker: boolean): Promise<History
 const toolKey = (event: NativeSessionEvent): string =>
   [event.generation, event.commandId, event.nativeId].join('\0');
 
+/** A checklist or proposal is one card for its whole turn, wherever it is updated. */
+const planTurn = (event: NativeSessionEvent): string =>
+  [event.generation, event.commandId ?? event.turnId].join('\0');
+
 /**
- * Retention between the pages of a forward read. The start of a tool still running is kept even
- * when its card aged out: without it, its completion would come back as a new card.
+ * Retention between the pages of a forward read. What can still be updated, a running tool or the
+ * open turn's plan, is kept even when its card aged out: else the update would be a new card.
  */
 function foldEvents(events: NativeSessionEvent[]): NativeSessionEvent[] {
-  const running = new Map<string, NativeSessionEvent>();
+  const tools = new Map<string, NativeSessionEvent>();
+  const plans = new Map<string, NativeSessionEvent[]>();
   for (const event of events) {
-    if (!event.nativeId) continue;
-    if (event.type === 'tool.started') running.set(toolKey(event), event);
-    else if (event.type === 'tool.completed') running.delete(toolKey(event));
+    if (event.type === 'tool.started' && event.nativeId) tools.set(toolKey(event), event);
+    else if (event.type === 'tool.completed') tools.delete(toolKey(event));
+    else if (event.type === 'turn.completed') plans.delete(planTurn(event));
+    else if (event.type === 'plan.updated' && event.plan) {
+      const known = plans.get(planTurn(event)) ?? [];
+      if (known.every((item) => item.plan?.kind !== event.plan?.kind))
+        plans.set(planTurn(event), [...known, event]);
+    }
   }
   const kept = retainNativeMessages(events);
   const shown = new Set(kept.map((event) => event.sequence));
-  return [...[...running.values()].filter((event) => !shown.has(event.sequence)), ...kept];
+  const updatable = [...tools.values(), ...[...plans.values()].flat()];
+  return [...updatable.filter((event) => !shown.has(event.sequence)), ...kept];
 }
 
 /** Whether something retained from `oldest` on began before the first event held. */
@@ -303,14 +321,16 @@ async function readTail(pages: HistoryPages, worker: boolean): Promise<HistoryRe
   for (;;) {
     while (page.hasMore) {
       if (start <= floor) return readForward(pages, events, page.cursor);
-      if (events.length > MAX_TAIL_EVENTS) return undefined;
+      if (events.length + PAGE_EVENTS > MAX_TAIL_EVENTS) return undefined;
       const next = await pages.read({ after: page.cursor, limit: PAGE_EVENTS });
       page = next.page;
       events.push(...next.events);
     }
     while (start > floor && needsOlder(events)) {
-      if (events.length > MAX_TAIL_EVENTS) return undefined;
-      const from = Math.max(floor, start - Math.max(OLDER_PAGE_EVENTS, events.length));
+      const room = MAX_TAIL_EVENTS - events.length;
+      if (room < OLDER_PAGE_EVENTS) return undefined;
+      const step = Math.min(room, Math.max(OLDER_PAGE_EVENTS, events.length));
+      const from = Math.max(floor, start - step);
       events = [...(await readRange(pages, from, start)), ...events];
       start = from;
     }
@@ -345,7 +365,7 @@ export async function readNativeHistory(
   const { page, events } = held
     ? await readForward(pages, held.events, held.cursor)
     : ((await readTail(pages, Boolean(target.worker))) ??
-      (await readForward(pages, [], pages.scope?.startAfter ?? 0)));
+      (await readForward(pages.restart(), [], pages.scope?.startAfter ?? 0)));
   return {
     data: {
       ...page,

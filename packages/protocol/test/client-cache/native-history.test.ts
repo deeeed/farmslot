@@ -1465,8 +1465,8 @@ test('turns a runner starts itself each keep their own checklist, also in cached
 function journalHost(events: NativeSessionEvent[], scope?: { startAfter: number; endAt: number }) {
   const reads: Array<{ after?: number; limit?: number; lastTurns?: number; count: number }> = [];
   const end = scope?.endAt ?? events.length;
+  const turns = events.filter((item) => item.type === 'command.submitted');
   const request = async (params: { after?: number; limit?: number; lastTurns?: number }) => {
-    const turns = events.filter((item) => item.type === 'command.submitted');
     const from =
       params.after ??
       (params.lastTurns ? turns.at(-params.lastTurns)!.sequence - 1 : (scope?.startAfter ?? 0));
@@ -1690,4 +1690,37 @@ test('few messages in many events are found in a few steps back, not one project
   // Each step back at least doubles what is held.
   const steps = reads.filter((read, index) => index && read.after! < reads[index - 1]!.after!);
   assert.ok(steps.length <= 7, `${steps.length} steps back`);
+});
+
+test('a last turn too long to hold is read from the start, folded, within the page limit', async () => {
+  const plan = (sequence: number, done: boolean): NativeSessionEvent => ({
+    ...event(sequence, ''),
+    text: undefined,
+    type: 'plan.updated',
+    plan: { kind: 'checklist', steps: [{ text: 'Do it', status: done ? 'completed' : 'pending' }] },
+  });
+  // The checklist ages out behind 300 messages, then is updated: it is still no recent card.
+  const turn: NativeSessionEvent[] = [
+    { ...event(1, 'Prompt'), type: 'command.submitted' },
+    { ...event(2, ''), type: 'turn.started' },
+    plan(3, false),
+  ];
+  for (let index = 0; index < 300; index++) {
+    const tool = { nativeId: `tool-${index}`, tool: { name: 'Bash' } };
+    turn.push(event(0, `${index}`), { ...event(0, ''), type: 'tool.completed', ...tool });
+  }
+  turn.push(...Array.from({ length: 18_000 }, () => event(0, 'x')), plan(0, true));
+  const earlier = Array.from({ length: 175_000 }, () => ({
+    ...event(0, ''),
+    commandId: 'earlier',
+    type: 'thinking.delta' as const,
+  }));
+  const journal = [...earlier, ...turn].map((item, index) => ({ ...item, sequence: index + 1 }));
+  const { tail, whole, reads } = await readBothWays(journal);
+  assert.deepEqual(tail, whole);
+  assert.ok(!tail.some((item) => item.type === 'plan.updated'));
+  assert.ok(reads.length > 1_000 - 20, `${reads.length} reads`);
+  const restart = reads.findIndex((read) => read.after === 0);
+  const held = reads.slice(0, restart).reduce((total, read) => total + read.count, 0);
+  assert.ok(restart > 0 && held <= 16_000, `${held} events before starting over`);
 });
