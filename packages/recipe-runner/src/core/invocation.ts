@@ -8,6 +8,8 @@ import {
   type RecipeValidationFinding,
 } from '@farmslot/protocol';
 
+import { PROOF_INFERENCE_VERSION } from '../evidence/assertions.js';
+
 import type { RecipeRunSource } from './types.js';
 
 const SENSITIVE_KEY = RECIPE_REDACTED_PARAM_KEY_PATTERN;
@@ -15,6 +17,13 @@ const PUBLIC_KEY_INDEX = RECIPE_PUBLIC_PARAM_KEY_PATTERN;
 
 export interface RecipeInvocationDocument extends RecipeRunSource {
   version: 1;
+  /**
+   * The proof rules this run was judged under; Farmslot runs before 3 omit it. Without it, any UI
+   * action in a called subtree makes an undeclared proof mode visual; from 2, only the qualifying
+   * assertions and their sources do. Before 3, a ui.wait_for proved only after UI input; 3 also
+   * accepts navigation and, for absence, a presence check.
+   */
+  proofInferenceVersion?: 2 | typeof PROOF_INFERENCE_VERSION;
   recipeDigest: string;
   startedAt: string;
   params: Record<string, unknown>;
@@ -134,6 +143,7 @@ export function createRecipeInvocation(
 ): RecipeInvocationDocument {
   return {
     version: 1,
+    proofInferenceVersion: PROOF_INFERENCE_VERSION,
     ...(recipeRunId ? { recipeRunId } : {}),
     recipeDigest: digestRecipeDocument(recipe),
     startedAt,

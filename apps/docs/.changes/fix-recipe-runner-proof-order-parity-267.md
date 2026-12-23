@@ -1,0 +1,1 @@
+- Explain when a `ui.wait_for` counts as proof, how an undeclared `proofMode` is inferred, and which rule a saved package replays.

@@ -39,7 +39,7 @@ import {
   buildSlotFilterContextMap,
   selectInboxSlotFilterSignatures,
 } from '../inbox/use-inbox-list-data';
-import { roadmapPlanningQuery } from '../planning/planning-resources';
+import { dispatchQueuePlanningQuery, roadmapPlanningQuery } from '../planning/planning-resources';
 import { useHeldRead } from '../workers/use-held-read';
 
 import { type ActiveWorkRow, activeWorkRows, sessionRowKey } from './active-work-rows';
@@ -60,6 +60,7 @@ function useHomeReads() {
   const sessions = useHeldRead(active, sessionsQuery);
   const copilot = useHeldRead(active && copilotOn, INBOX_COPILOT_STATUS_QUERY);
   const ideas = useHeldRead(active, roadmapPlanningQuery);
+  const queue = useHeldRead(active, dispatchQueuePlanningQuery);
   const decisions = useDecisionStore((state) => state.observation);
   const runs = useRunStore((state) => state.observation);
   const retry = () => {
@@ -68,12 +69,13 @@ function useHomeReads() {
       retryNativeDecisions(),
       retryNativeRuns(),
       cache?.retry(roadmapPlanningQuery),
+      cache?.retry(dispatchQueuePlanningQuery),
       sessionsQuery && cache?.retry(sessionsQuery),
     ]);
   };
   // An account that owns no chats has no list to wait for.
   const sessionsLoaded = sessions.data !== undefined || !sessionsQuery;
-  return { sessions, sessionsLoaded, copilot, ideas, decisions, runs, retry };
+  return { sessions, sessionsLoaded, copilot, ideas, queue, decisions, runs, retry };
 }
 
 function useHomeLists(reads: ReturnType<typeof useHomeReads>) {

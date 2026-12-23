@@ -1,0 +1,2 @@
+- Home shows the dispatches still waiting for a slot and opens the dispatch queue.
+- Work Inspector tests wait for the sheet to load, so they no longer fail on a busy CI machine.
