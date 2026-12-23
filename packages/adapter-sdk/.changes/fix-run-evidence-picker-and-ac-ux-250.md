@@ -1,0 +1,2 @@
+- Show a criterion's own stills, and images its run manifest links to it, as that criterion's proof (`row.proof`, `captureLinks`) instead of leaving them Unassigned.
+- Add `evidenceRowLayout` and `evidenceFallbackMedia`, so every client lays out a pair, a single proof or a compact row by the same rules.

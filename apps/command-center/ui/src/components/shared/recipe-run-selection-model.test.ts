@@ -33,3 +33,15 @@ test('desiredRecipeRunId chooses the first existing candidate before defaulting 
   assert.equal(desiredRecipeRunId(recipeRuns, ['missing', undefined]), 'first');
   assert.equal(desiredRecipeRunId([], ['missing']), '');
 });
+
+test('with no usable pick the attempt the latest-valid pointer names wins over the first group', () => {
+  const recipeRuns = [
+    { id: 'recipe-baseline-run', promoted: false },
+    { id: 'recipe-runs/new', promoted: true },
+  ];
+
+  assert.equal(firstAvailableRecipeRunId(recipeRuns), 'recipe-runs/new');
+  assert.equal(desiredRecipeRunId(recipeRuns, ['', null]), 'recipe-runs/new');
+  assert.equal(selectedRecipeRun(recipeRuns, 'missing'), recipeRuns[1]);
+  assert.equal(desiredRecipeRunId(recipeRuns, ['recipe-baseline-run']), 'recipe-baseline-run');
+});

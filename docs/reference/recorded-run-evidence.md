@@ -435,7 +435,7 @@ migration. The engine is then the sole normal verdict writer; task copies are
 selected-execution transport. Task writes and current completion MUST reject
 schema 1; local normal verdict and override writing MUST be removed. Current
 coverage MUST come from structured engine claims, never manifest `covers` or a
-`recipe-coverage.md` fallback.
+`recipe-coverage.md` fallback ([display use](compare-by-ac-layout.md)).
 
 The one-time retained-data migration labels schema-1 ledgers as display only
 through the shared model's limitation caption and existing pre-cutover run version.
@@ -1169,7 +1169,7 @@ while the baseline package's verdict remains separate.
 
 The existing engine writer MUST derive `before_after_pairs.covers` and standalone
 `covers` from the capture bindings. PR evidence and both clients MUST consume the
-same result. Missing sides are shown explicitly. Multiple captures in one role
+same result. Multiple captures in one role
 stay available; do not silently overwrite or pair them by filename. When several
 pairs are possible, require explicit media selection through the existing review
 selection/curation authority. Identical bytes with different roles or executions
@@ -1192,12 +1192,12 @@ moves both without stretching their aspect ratios. Reset on pair change or model
 rebuild/input refresh. On narrow displays the pair may stack; keep the same
 selected pair and controls.
 Load only selected media. Rendering per platform is allowed; duplicate grouping,
-pair selection, transform state or verdict logic is not.
+pair selection, transform state or verdict logic is not. See [row layout](compare-by-ac-layout.md).
 
 At a gate, show one screen with each AC's text, verdict and proof kind. When both
 sides exist, show the matched before/after pair and source SHAs so the change
 relevant to that AC is visible; otherwise show the AC's available visual proof
-with the missing side stated. Unrelated captures MUST NOT fill a missing side.
+under its own role. Unrelated captures MUST NOT fill a missing side.
 The same factory exposes optional `gateSnapshot` facts from the existing `gateDecision`: recorded head, reviews, CI, prerequisite reasons and the existing next action. It grants no approval authority.
 
 Each capture opens its own measured

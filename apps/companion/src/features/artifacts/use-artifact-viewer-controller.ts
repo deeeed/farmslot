@@ -404,6 +404,7 @@ export function useArtifactViewerController() {
         comparisonSnapshot: recordedEvidence?.comparisonSnapshot,
         artifacts: manifest,
         package: recordedEvidence?.input,
+        captureLinks: recordedEvidence?.captureLinks,
         contractVersion: recordedEvidence?.contractVersion,
         visualReviewAuthority: recordedEvidence?.visualReviewAuthority,
         visualReviewContext: recordedEvidence?.visualReviewContext,

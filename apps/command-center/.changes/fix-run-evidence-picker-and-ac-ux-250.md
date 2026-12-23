@@ -1,0 +1,1 @@
+- Add a live browser proof for Compare by AC: the latest valid attempt over its baseline, one card or line per criterion, a bug fix side by side, and thumbnails for unlinked media.

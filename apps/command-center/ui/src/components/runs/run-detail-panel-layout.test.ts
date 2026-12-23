@@ -3,6 +3,7 @@ import { after, mock, test } from 'node:test';
 
 import { html, nothing } from 'lit';
 
+import { createEvidenceReviewModel } from '@farmslot/adapter-sdk/evidence';
 import type {
   AcceptanceStatusLedger,
   AgentContext,
@@ -872,4 +873,39 @@ test('an eval run mounts its reference strip and keeps the family hash readable'
   const view = renderRunDetailView({ ...context(), run: evalRun });
   assert.match(litText(view), /<run-eval-provenance/);
   assert.match(litText(view), />experiment-01234567</);
+});
+
+test('criteria start as a summary header while the output review compares them, and stay toggleable', () => {
+  const criteria = ledger.criteria.map(({ id, text }) => ({ id, text }));
+  const decision: RunDecision = {
+    id: 'output',
+    type: 'engine_output_review',
+    title: 'Review run output',
+    description: '',
+    actions: [],
+    createdAt: run.createdAt,
+    payload: { kind: 'output-review', manifestDigest: 'digest', reportPath: 'artifacts/report.md' },
+  };
+  const compared = (
+    decisions: RunDecision[],
+    evidenceModel = createEvidenceReviewModel({ criteria }),
+  ) =>
+    litBinding(
+      renderRunDetailView({ ...context(), run: { ...run, decisions }, evidenceModel }),
+      '.acceptanceCompared=',
+    );
+  assert.equal(compared([decision]), true);
+  assert.equal(compared([decision], createEvidenceReviewModel({})), false);
+  assert.equal(compared([{ ...decision, resolvedAt: run.updatedAt }]), false);
+  assert.equal(compared([]), false);
+
+  const element = pipeline();
+  element.acceptanceCompared = true;
+  const collapsed = litText(element.render());
+  assert.match(collapsed, /data-panel="run-acceptance"\s+data-open="false"/);
+  assert.match(collapsed, /5\/5 assessed · 3 proven/, 'the header still tells the tally');
+  assert.doesNotMatch(collapsed, /data-testid="acceptance-panel"/);
+  toggleRunDetailPanel('run-acceptance', false);
+  assert.match(litText(element.render()), /data-panel="run-acceptance"\s+data-open="true"/);
+  toggleRunDetailPanel('run-acceptance', false);
 });

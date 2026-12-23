@@ -8,7 +8,6 @@ import type {
   DevInteractiveCompletionAction,
   FamilyObservabilityArtifact,
   PRStatus,
-  RecipeRunArtifactGroup,
   Run,
   RunDecision,
   RunListRow,
@@ -32,7 +31,7 @@ import { colors } from '../../styles/theme-tokens.js';
 import { readFailureText } from '../../utils/resource-read-status.js';
 import { artifactLightboxItem } from '../shared/artifact-lightbox-model.js';
 import type { LightboxItem } from '../shared/media-lightbox-types.js';
-import { desiredRecipeRunId } from '../shared/recipe-run-selection-model.js';
+import { desiredRecipeRunId, type RecipeRunIdLike } from '../shared/recipe-run-selection-model.js';
 import type { ResourceQueryController } from '../shared/resource-query-controller.js';
 
 import { resolveRunDispositionBadge } from './run-blocked-model.js';
@@ -524,7 +523,7 @@ export function buildRerunAlongsideHref(run: RunListRow, hash?: string): string 
 export { canLaunchComparisonSibling } from './run-selector-model.js';
 
 export function runDetailDesiredRecipeRunId(input: {
-  recipeRuns: readonly Pick<RecipeRunArtifactGroup, 'id'>[];
+  recipeRuns: readonly RecipeRunIdLike[];
   pendingRecipeRunId: string;
   currentRecipeRunId: string;
   gatewaySelectedRecipeRunId: string | null;

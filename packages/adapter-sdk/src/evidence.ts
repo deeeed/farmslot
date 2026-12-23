@@ -29,6 +29,11 @@ export {
   planEvidenceReviewCases,
 } from './evidence-review-bundle.js';
 export type {
+  EvidenceReviewComparisonViewRow,
+  EvidenceRowLayout,
+} from './evidence-review-layout.js';
+export { evidenceFallbackMedia, evidenceRowLayout } from './evidence-review-layout.js';
+export type {
   EvidenceReviewArtifact,
   EvidenceReviewClaim,
   EvidenceReviewClaimDisplay,
@@ -39,7 +44,6 @@ export type {
   EvidenceReviewComparisonMedia,
   EvidenceReviewComparisonRow,
   EvidenceReviewComparisonTransform,
-  EvidenceReviewComparisonViewRow,
   EvidenceReviewContext,
   EvidenceReviewGateSnapshot,
   EvidenceReviewInput,

@@ -103,6 +103,7 @@ export class RunDetail extends RunDetailState implements RunDetailHost {
   @state() _visualReviewMessage = '';
   _visualReviewScope = '';
   _evidenceGroupId: string | null = null;
+  _evidenceServedGroupId: string | null = null;
   _evidenceTaskRelative = true;
   _sharedPanelFocusKey = '';
   _artifactBrowserFocusedRun = '';

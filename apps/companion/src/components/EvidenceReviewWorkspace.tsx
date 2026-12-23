@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import {
-  Linking,
   Pressable,
   ScrollView,
   type ScrollViewInstance,
@@ -11,14 +10,13 @@ import {
 } from 'react-native';
 
 import {
-  evidenceClaimHeading,
+  evidenceFallbackMedia,
   evidenceInlineClipForRow,
   type EvidenceReviewComparisonFilter,
-  type EvidenceReviewComparisonMedia,
   type EvidenceReviewModel,
 } from '@farmslot/adapter-sdk/evidence';
 import { type SelfPrincipalSummary, viewChoiceField, viewIntegerField } from '@farmslot/protocol';
-import { acceptanceClaimLabel, acceptanceClaimRows } from '@farmslot/review-dispatch';
+import { acceptanceClaimRows } from '@farmslot/review-dispatch';
 
 import {
   type ArtifactHttpHeaders,
@@ -42,18 +40,13 @@ import type { UniversalImageTarget } from '../lib/universal-visual-feedback';
 import { ArtifactImage } from './ArtifactImage';
 import { BeforeAfterPreview } from './BeforeAfterPreview';
 import { buildAcStoryStripModel } from './evidence-ac-strip-model';
-import {
-  inlineClipKey,
-  inlineMediaKey,
-  pairVideoSide,
-  reduceActiveInlineClip,
-} from './evidence-inline-clip-model';
+import { inlineClipKey, reduceActiveInlineClip } from './evidence-inline-clip-model';
 import { EvidenceAcStoryStrip } from './EvidenceAcStoryStrip';
-import { comparisonArtifact, EvidenceComparisonSlots } from './EvidenceComparisonSlots';
+import { EvidenceComparisonRow } from './EvidenceComparisonRow';
+import { EvidenceFallbackStrip } from './EvidenceFallbackStrip';
 import { EvidenceReviewSkeleton } from './EvidenceReviewSkeleton';
 import { SkeletonError } from './Skeleton';
 import { useViewChoice, useViewToggle } from './view-state';
-import { VisualClaimJudgment } from './VisualClaimJudgment';
 
 interface EvidenceReviewWorkspaceProps {
   loading?: boolean;
@@ -253,7 +246,11 @@ export function EvidenceReviewWorkspace({
           [...row.before, ...row.after, ...row.review].some((media) => media.clips.length > 0),
         ),
         mediaCount:
-          row.before.length + row.after.length + row.review.length + row.primaryFiles.length,
+          row.before.length +
+          row.after.length +
+          row.review.length +
+          row.proof.length +
+          row.primaryFiles.length,
       })),
     );
   }, [comparisonRevision, evidenceModel, reviewer]);
@@ -357,241 +354,45 @@ export function EvidenceReviewWorkspace({
               </Pressable>
             ))}
           </View>
-          {evidenceModel.comparisonView.rows.map((row) => {
-            const primaryClip = row.primaryClip;
-            const convert = (media: EvidenceReviewComparisonMedia) =>
-              comparisonArtifact(media, artifactUrl(media.artifactPath));
-            const before =
-              row.selectedBefore &&
-              row.before.some((media) => media.identity === row.selectedBefore?.identity)
-                ? convert(row.selectedBefore)
-                : undefined;
-            const after =
-              row.selectedAfter &&
-              row.after.some((media) => media.identity === row.selectedAfter?.identity)
-                ? convert(row.selectedAfter)
-                : undefined;
-            return (
-              <View
-                key={row.claim.id}
-                style={[styles.largeCard, activeClaimId === row.claim.id && styles.largeCardActive]}
-                onLayout={(event) => {
-                  layouts.current.rows[row.claim.id] = event.nativeEvent.layout.y;
-                  if (layouts.current.pending === row.claim.id) {
-                    layouts.current.pending = undefined;
-                    focusRow(layouts.current.rail + event.nativeEvent.layout.y);
-                  }
-                }}
-              >
-                <Text style={styles.railTitle}>{evidenceClaimHeading(row.claim)}</Text>
-                {row.primaryFiles.map((file, index) => (
-                  <Pressable
-                    key={file.artifactPath}
-                    testID={`companion-selected-proof-file-${row.claim.id}-${index}`}
-                    onPress={() => {
-                      evidenceModel.selectClaim(row.claim.id, file.artifactPath);
-                      open(file.artifactPath);
-                    }}
-                  >
-                    <Text style={styles.deltaActionText}>Selected file · {file.name}</Text>
-                  </Pressable>
-                ))}
-                <Text style={styles.railSubtitle}>
-                  {acceptanceClaimLabel(
-                    acceptanceClaimRows({
-                      claims: [row.claim],
-                      recording: evidenceModel?.recording,
-                    })[0],
-                  )}
-                </Text>
-                {row.claim.reviewLabels?.length ? (
-                  <Text style={styles.railSubtitle}>{row.claim.reviewLabels.join(' · ')}</Text>
-                ) : null}
-                {row.sourceUrl ? (
-                  <Pressable onPress={() => Linking.openURL(row.sourceUrl!)}>
-                    <Text style={styles.deltaActionText}>Original Jira AC</Text>
-                  </Pressable>
-                ) : null}
-                {(() => {
-                  const judgment = evidenceModel
-                    .judgmentRows(reviewer ?? null)
-                    .find((entry) => entry.claim.id === row.claim.id);
-                  return judgment ? (
-                    <VisualClaimJudgment row={judgment} onRecord={onRecordVisualReview} />
-                  ) : null;
-                })()}
-                {(['before', 'after'] as const).map((role) =>
-                  row[role].length > 1 ? (
-                    <View key={role}>
-                      <Text style={styles.railSubtitle}>Choose {role}</Text>
-                      {row[role].map((media) => (
-                        <Pressable
-                          key={media.identity}
-                          onPress={() => {
-                            evidenceModel.chooseComparisonMedia(row.claim.id, role, media.identity);
-                            refreshComparisons((value) => value + 1);
-                          }}
-                        >
-                          <Text style={styles.deltaActionText}>{media.name}</Text>
-                        </Pressable>
-                      ))}
-                    </View>
-                  ) : null,
-                )}
-                {before && after ? (
-                  <>
-                    <BeforeAfterPreview
-                      evidenceModel={evidenceModel}
-                      testIdPrefix={`companion-evidence-comparison-${row.claim.id}`}
-                      pair={{ before, after, stem: row.claim.id }}
-                      authHeaders={authHeaders}
-                      title={row.claim.text}
-                      allowFullscreen={false}
-                      inlineVideo={{
-                        activeSide: pairVideoSide(activeInlineKey, row.claim.id),
-                        activate: (role) =>
-                          dispatchInlineClip({
-                            type: 'activate',
-                            key: inlineMediaKey(row.claim.id, role),
-                          }),
-                      }}
-                      onOpenArtifact={(path) => {
-                        const media = [row.selectedBefore, row.selectedAfter].find(
-                          (entry) => entry?.artifactPath === path,
-                        );
-                        if (media) evidenceModel.selectComparisonMedia(media.identity);
-                        open(path);
-                      }}
-                    />
-                    {onAnnotateVisual &&
-                    (before.mediaType === 'image' || after.mediaType === 'image') ? (
-                      <View style={styles.deltaActionRow}>
-                        {before.mediaType === 'image' ? (
-                          <Pressable
-                            testID={`companion-evidence-annotate-${row.claim.id}-before`}
-                            accessibilityRole="button"
-                            style={styles.deltaAction}
-                            onPress={() =>
-                              onAnnotateVisual({
-                                uri: before.url,
-                                label: `${row.claim.id} · Before`,
-                                artifactPath: before.artifactPath,
-                                runId,
-                                recipeRunId:
-                                  before.recipeRunId ??
-                                  artifactMetaByPath.get(before.artifactPath)?.recipeRunId,
-                                bundleDigest: artifactMetaByPath.get(before.artifactPath)
-                                  ?.bundleDigest,
-                                headers: authHeaders,
-                                sha256: artifactMetaByPath.get(before.artifactPath)?.sha256,
-                              })
-                            }
-                          >
-                            <Text style={styles.deltaActionText}>Annotate before</Text>
-                          </Pressable>
-                        ) : null}
-                        {after.mediaType === 'image' ? (
-                          <Pressable
-                            testID={`companion-evidence-annotate-${row.claim.id}-after`}
-                            accessibilityRole="button"
-                            style={styles.deltaAction}
-                            onPress={() =>
-                              onAnnotateVisual({
-                                uri: after.url,
-                                label: `${row.claim.id} · After`,
-                                artifactPath: after.artifactPath,
-                                runId,
-                                recipeRunId:
-                                  after.recipeRunId ??
-                                  artifactMetaByPath.get(after.artifactPath)?.recipeRunId,
-                                bundleDigest: artifactMetaByPath.get(after.artifactPath)
-                                  ?.bundleDigest,
-                                headers: authHeaders,
-                                sha256: artifactMetaByPath.get(after.artifactPath)?.sha256,
-                              })
-                            }
-                          >
-                            <Text style={styles.deltaActionText}>Annotate after</Text>
-                          </Pressable>
-                        ) : null}
-                      </View>
-                    ) : null}
-                  </>
-                ) : (
-                  <EvidenceComparisonSlots
-                    row={row}
-                    evidenceModel={evidenceModel}
-                    runId={runId}
-                    authHeaders={authHeaders}
-                    artifactMetaByPath={artifactMetaByPath}
-                    artifactUrl={artifactUrl}
-                    open={open}
-                    onAnnotateVisual={onAnnotateVisual}
-                    activeInlineKey={activeInlineKey}
-                    onInlineClip={dispatchInlineClip}
-                  />
-                )}
-                {[...row.before, ...row.after]
-                  .filter((media) => !media.eligible)
-                  .map((media) => (
-                    <Pressable
-                      key={media.identity}
-                      onPress={() => {
-                        evidenceModel.selectComparisonMedia(media.identity);
-                        open(media.artifactPath);
-                      }}
-                    >
-                      <Text style={styles.deltaActionText}>
-                        {media.name} · {media.limitation ?? 'Unavailable for comparison'}
-                      </Text>
-                    </Pressable>
-                  ))}
-                {row.review.map((media) => (
-                  <Pressable
-                    key={media.identity}
-                    onPress={() => {
-                      evidenceModel.selectComparisonMedia(media.identity);
-                      open(media.artifactPath);
-                    }}
-                  >
-                    <Text style={styles.deltaActionText}>
-                      {media.name} · {media.limitation ?? 'Review'}
-                    </Text>
-                  </Pressable>
-                ))}
-                {[...row.before, ...row.after, ...row.review].flatMap((media) =>
-                  media.clips.map((clip, index) => (
-                    <Pressable
-                      key={`${media.identity}:${index}`}
-                      onPress={() => {
-                        evidenceModel.selectComparisonMedia(media.identity);
-                        evidenceModel.cueClip(index);
-                        open(evidenceModel.artifactPath(clip.videoPath));
-                      }}
-                    >
-                      <Text style={styles.deltaActionText}>
-                        Video {((clip.momentMs ?? clip.startMs) / 1000).toFixed(3)}s · {media.name}
-                      </Text>
-                    </Pressable>
-                  )),
-                )}
-                {(primaryClip ? [primaryClip] : []).map((clip, index) => (
-                  <Pressable
-                    key={`${clip.videoDigest}:${clip.traceIndex}`}
-                    onPress={() => {
-                      evidenceModel.selectClaim(row.claim.id);
-                      evidenceModel.cueClip(index);
-                      open(evidenceModel.artifactPath(clip.videoPath));
-                    }}
-                  >
-                    <Text style={styles.deltaActionText}>
-                      Video {((clip.momentMs ?? clip.startMs) / 1000).toFixed(3)}s · {clip.caption}
-                    </Text>
-                  </Pressable>
-                ))}
-              </View>
-            );
-          })}
+          {evidenceModel.comparisonView.rows.map((row) => (
+            <EvidenceComparisonRow
+              key={row.claim.id}
+              row={row}
+              reviewer={reviewer}
+              active={activeClaimId === row.claim.id}
+              evidenceModel={evidenceModel}
+              runId={runId}
+              authHeaders={authHeaders}
+              artifactMetaByPath={artifactMetaByPath}
+              artifactUrl={artifactUrl}
+              open={open}
+              onAnnotateVisual={onAnnotateVisual}
+              onRecordVisualReview={onRecordVisualReview}
+              activeInlineKey={activeInlineKey}
+              onInlineClip={dispatchInlineClip}
+              onChanged={() => refreshComparisons((value) => value + 1)}
+              onRowLayout={(offset) => {
+                layouts.current.rows[row.claim.id] = offset;
+                if (layouts.current.pending === row.claim.id) {
+                  layouts.current.pending = undefined;
+                  focusRow(layouts.current.rail + offset);
+                }
+              }}
+            />
+          ))}
+          <EvidenceFallbackStrip
+            media={evidenceFallbackMedia(evidenceModel)}
+            authHeaders={authHeaders}
+            artifactUrl={artifactUrl}
+            onOpen={(media) => {
+              evidenceModel.selectComparisonMedia(media.identity);
+              open(media.artifactPath);
+            }}
+            onShowAll={() => {
+              evidenceModel.setComparisonFilter('unassigned');
+              refreshComparisons((value) => value + 1);
+            }}
+          />
           {evidenceModel.comparisonFilter !== 'all' &&
           evidenceModel.comparisonView.unassigned.length > 0 ? (
             <View>

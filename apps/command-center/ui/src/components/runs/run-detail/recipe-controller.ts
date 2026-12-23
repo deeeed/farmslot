@@ -8,6 +8,7 @@ import { resourceQuery, type ResourceQueryState } from '@farmslot/protocol/clien
 import { pendingOutputReview } from '@farmslot/review-dispatch';
 
 import { evidenceReviewerViewFromHash } from '../../shared/evidence-reviewer-url-state.js';
+import { firstAvailableRecipeRunId } from '../../shared/recipe-run-selection-model.js';
 import { readFailureText } from '../../shared/resource-query-controller.js';
 import type { RecipeCompleteDetail } from '../../workspace/recipe-output-panel.js';
 import {
@@ -35,6 +36,7 @@ export function resetRecipeRuns(host: RunDetailHost): void {
   host._recordedEvidence = undefined;
   host._evidenceTaskRelative = true;
   host._evidenceGroupId = null;
+  host._evidenceServedGroupId = null;
   host._selectedRecipeRunId = '';
 }
 
@@ -100,6 +102,7 @@ function clearStaleLinkRecipeOverride(host: RunDetailHost, run: Run): boolean {
   host._recipeRequestedId = '';
   host._selectedRecipeRunId = '';
   host._evidenceGroupId = null;
+  host._evidenceServedGroupId = null;
   host._recordedEvidence = undefined;
   host._bindRecipeRuns(run);
   return true;
@@ -160,6 +163,7 @@ function clearMissingRecipeObservation(
         }
       : undefined;
   host._evidenceGroupId = null;
+  host._evidenceServedGroupId = null;
   host._evidenceTaskRelative = true;
 }
 
@@ -174,6 +178,22 @@ function shouldFallbackSelectedRecipe(
     selectedRecipeRunId &&
     host._recipeRequestedId !== selectedRecipeRunId,
   );
+}
+
+/**
+ * The attempt this read's evidence came from. A decision read names no selection, because its
+ * media is task-relative, so ask for no other attempt than the one it already served.
+ */
+function servedRecipeGroupId(
+  host: RunDetailHost,
+  { recipeRuns, recordedEvidence, selectedRecipeRunId }: RunRecipeRunsForRunResult,
+): string | null {
+  if (selectedRecipeRunId || !recordedEvidence) return selectedRecipeRunId;
+  const attempt = recordedEvidence.input?.claims?.recipeRunId;
+  const served =
+    (attempt && recipeRuns.find((group) => group.recipeRunId === attempt)?.id) ||
+    recipeRuns.find((group) => group.id === host._recipeRequestedId)?.id;
+  return served || firstAvailableRecipeRunId(recipeRuns) || null;
 }
 
 export function acceptRecipeObservation(
@@ -207,16 +227,19 @@ export function acceptRecipeObservation(
   }
   host._recordedEvidence = result.recordedEvidence;
   host._evidenceGroupId = result.selectedRecipeRunId;
+  const served = servedRecipeGroupId(host, result);
+  host._evidenceServedGroupId = served;
   host._evidenceTaskRelative = Boolean(outputDecision) || !result.recordedEvidence?.input;
   const desired = runDetailDesiredRecipeRunId({
     recipeRuns: result.recipeRuns,
     pendingRecipeRunId: host._pendingRecipeRunSelectionId,
-    currentRecipeRunId: host._selectedRecipeRunId,
-    gatewaySelectedRecipeRunId: result.selectedRecipeRunId,
+    // Only an attempt someone asked for outlives a read; the automatic one follows the pointer.
+    currentRecipeRunId: host._recipeRequestedId,
+    gatewaySelectedRecipeRunId: served,
   });
   host._selectedRecipeRunId = desired;
   if (desired === host._pendingRecipeRunSelectionId) host._pendingRecipeRunSelectionId = '';
-  if (desired && desired !== result.selectedRecipeRunId) {
+  if (desired && desired !== served) {
     host._recipeRequestedId = desired;
     host._bindRecipeRuns(run);
   }
