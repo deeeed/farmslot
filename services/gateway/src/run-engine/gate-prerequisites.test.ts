@@ -15,6 +15,7 @@ import {
   digestRecipeDocument,
   gateActionsForReadiness,
   isEvidencePolicyReason,
+  NodeLinkFailure,
   type ReadyGatePayload,
   type RecipeClaimDeclaration,
   type RecipeClaimEvidence,
@@ -2485,6 +2486,24 @@ for (const verdict of ['issues', 'pass'] as const)
       ),
     );
     assert.ok(staleCi.reasons.some(({ code }) => code === 'deterministic-not-passed'));
+    assert.match(
+      staleCi.reasons.find(({ code }) => code === 'deterministic-not-passed')!.message,
+      /could not be read: Stale CI receipt$/,
+    );
+    let linkReads = 0;
+    const recovered = await collectRunGateReadiness(run, prepared, {
+      ...readers,
+      deterministic: async () => {
+        linkReads += 1;
+        if (linkReads === 1)
+          throw new NodeLinkFailure(
+            'STALE_AUTHORITY',
+            'Workspace or enrolled node changed before execution.',
+          );
+      },
+    });
+    assert.equal(linkReads, 2, 'the gate reads its checks again after a node link refusal');
+    assert.deepEqual(recovered.reasons, readiness.reasons);
     // 961d55d3: a refusal that names its checks keeps them, so the hold says what to rerun.
     const owed = {
       code: 'deterministic-stale',

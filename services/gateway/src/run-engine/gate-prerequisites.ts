@@ -88,7 +88,6 @@ import {
 } from '../tasks/acceptance-status.js';
 import { isNoCodeTerminalDisposition } from '../tasks/worker-signals.js';
 import {
-  DeterministicGateBlockedError,
   readFrozenWorkerTerminalContractForRun,
   validateDeterministicChecksForRun,
 } from '../tasks/worker-terminal-contract.js';
@@ -96,6 +95,7 @@ import {
 import { assessRecordedAcceptance } from './acceptance-proof.js';
 import { baseMergeConflictMessage } from './branch-freshness.js';
 import { readVisualReviewPolicy } from './claim-reviews.js';
+import { readDeterministicGateChecks } from './deterministic-gate-read.js';
 import { readReviewInputSnapshot } from './diff-artifacts.js';
 import {
   APPROVE_PUBLISH_EVIDENCE_REFRESH_ACTION,
@@ -738,22 +738,9 @@ export async function collectRunGateAssessment(
         actionId: 'dismiss',
       });
   }
-  let deterministicChecks: DeterministicChecklistCheck[] | void = undefined;
-  try {
-    deterministicChecks = await source.deterministic(artifactRun);
-  } catch (error) {
-    // The owner validator rejects absent/stale/failed receipts. Preserve that refusal,
-    // naming each owed check when it can so the worker knows which mark to rerun.
-    if (error instanceof DeterministicGateBlockedError && error.reasons.length)
-      reasons.push(...error.reasons);
-    else
-      reasons.push({
-        code: 'deterministic-not-passed',
-        prerequisite: 'deterministic',
-        message: 'A declared deterministic check has no current passing receipt.',
-        actionId: 'hold',
-      });
-  }
+  const { checks: deterministicChecks, reasons: deterministicReasons } =
+    await readDeterministicGateChecks(() => source.deterministic(artifactRun));
+  reasons.push(...deterministicReasons);
   // A clean no-change result is adjudicated from its report. There is no fix
   // package or new acceptance claim to prove when the worker recorded no ledger.
   const cleanNoChange =
