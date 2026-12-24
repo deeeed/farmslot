@@ -5,21 +5,21 @@ const LAYERS = [
   {
     tone: 'where',
     title: 'Where work runs',
-    question: 'Which machine, which checkout?',
+    question: 'Isolated places for agents',
     parts: ['Gateway', 'Nodes', 'Project packs', 'Slots', 'Workspaces'],
     next: 'a run claims a slot',
   },
   {
     tone: 'proof',
     title: 'How work gets proven',
-    question: 'What shows the change works?',
+    question: 'The trust layer for agent code',
     parts: ['Runs', 'Recipes', 'Evidence', 'Review', 'Human gate', 'Work graphs'],
     next: 'results wait for you',
   },
   {
     tone: 'steer',
     title: 'How you steer and measure it',
-    question: 'How do you talk to it and compare?',
+    question: 'Talk, share and compare',
     parts: ['Chat', 'Drops', 'Evals', 'Command Center', 'Companion', 'CLI'],
   },
 ];

@@ -14,7 +14,7 @@
 </rect>
 <text class="eyebrow" x="18" y="27">Layer 1</text>
 <text class="title" x="18" y="49">Where work runs</text>
-<text class="body" x="18" y="70">Which machine, which checkout?</text>
+<text class="body" x="18" y="70">Isolated places for agents</text>
 <g>
 <rect class="area" x="18" y="87" width="77" height="30" rx="8">
 </rect>
@@ -51,7 +51,7 @@
 </rect>
 <text class="eyebrow" x="18" y="239">Layer 2</text>
 <text class="title" x="18" y="261">How work gets proven</text>
-<text class="body" x="18" y="282">What shows the change works?</text>
+<text class="body" x="18" y="282">The trust layer for agent code</text>
 <g>
 <rect class="area" x="18" y="299" width="54" height="30" rx="8">
 </rect>
@@ -93,7 +93,7 @@
 </rect>
 <text class="eyebrow" x="18" y="451">Layer 3</text>
 <text class="title" x="18" y="473">How you steer and measure it</text>
-<text class="body" x="18" y="494">How do you talk to it and compare?</text>
+<text class="body" x="18" y="494">Talk, share and compare</text>
 <g>
 <rect class="area" x="18" y="511" width="54" height="30" rx="8">
 </rect>
