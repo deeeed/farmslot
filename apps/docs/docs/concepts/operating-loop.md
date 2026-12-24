@@ -40,7 +40,7 @@ Sometimes Farmslot knows the earlier reviewer but cannot reopen its session. It 
 | Pull request completion | Updates to a pull request that already exists |
 | Branch update           | An existing branch brought up to date         |
 
-A run can also stop at its report and publish nothing, if you ask for that. Pull request completion and branch update runs work on a pull request that is already open, so they have no separate approval step.
+A run can also stop at its report and publish nothing, if you ask for that. Pull request completion, called `pr-complete`, and `update-branch` have no separate approval step. A development or bug fix run that works on its own still needs your approval, even when it updates a pull request that is already open. A review that only reads the diff can run without a slot.
 
 You drive an interactive development run yourself, and it can open its own draft pull request. The [run states reference](../reference/run-states-and-gate.generated.md#flows-and-publication) lists the exact steps for each kind.
 

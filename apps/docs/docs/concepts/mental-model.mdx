@@ -60,7 +60,7 @@ A **run** is one attempt at one task. These are the usual steps for a developmen
 5. **Human gate.** You look at the diff, the evidence, and the review. This run publishes only after you approve.
 6. **Publish and CI watch.** The gateway opens or updates the pull request and follows its checks. Failing checks can start a fix run on the same branch.
 
-Not every run takes all six. A QA run ends with a report, a run that updates an open pull request has no separate human gate, and your project's policy can skip or defer steps. [How a run works](./operating-loop.md#kinds-of-run) covers the differences.
+Not every run takes all six. A QA run ends with a report, the `pr-complete` and `update-branch` runs have no separate human gate, and your project's policy can skip or defer steps. [How a run works](./operating-loop.md#kinds-of-run) covers the differences.
 
 ### Recipes and evidence
 

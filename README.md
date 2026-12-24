@@ -38,7 +38,7 @@ Your attention is limited. Farmslot helps you get more agent work done without l
 
 [Why Farmslot?](https://farmslot.io/docs/concepts/why-farmslot) explains each one and says when you do not need it.
 
-Farmslot runs on your own machines, with no hosted service in between. Runs, evidence, and credentials stay there until you publish something. Your agents still send what they read to the model providers you choose.
+Farmslot runs on your own machines, with no hosted service in between. Runs, evidence, and credentials are stored there by default. Agents still send what they read to your model providers, and runs can push code and evidence to GitHub or to storage that you configure.
 
 ## What it does
 

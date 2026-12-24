@@ -33,11 +33,11 @@ Farmslot helps you get more agent work done without lowering your guard.
 
 [Why Farmslot?](./concepts/why-farmslot.md) explains each one and says when you do not need it.
 
-Farmslot runs on your own machines, with no hosted service in between. Runs, evidence, and credentials stay there until you publish something. Your agents still send what they read to the model providers you choose.
+Farmslot runs on your own machines, with no hosted service in between. Runs, evidence, and credentials are stored there by default. Agents still send what they read to your model providers, and runs can push code and evidence to GitHub or to storage that you configure.
 
 ## What you get
 
-**Runs with proof.** A run takes one task from a clean checkout to a pull request. The agent writes a [recipe](./concepts/recipe-evidence-loop.md), Farmslot runs it, and you review the evidence. [How a run works](./concepts/operating-loop.md) covers every step.
+**Runs with proof.** A development run usually takes one task from a clean checkout to a pull request. The agent writes a [recipe](./concepts/recipe-evidence-loop.md), Farmslot runs it, and you review the evidence. [How a run works](./concepts/operating-loop.md) covers every step.
 
 **Native Chat.** Talk to Claude, Codex, Cursor, OpenCode, or Pi in one place, and to Gemini models through Antigravity. Each runner keeps its own login and tools.
 

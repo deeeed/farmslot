@@ -12,7 +12,7 @@ You want as much agent work as possible running at once, and you want to trust w
 
 **Your attention is limited.** Farmslot lists the runs that need you and leaves the rest alone. A finished run brings its evidence with it. You can judge a verdict and, where the project supports it, a recording before you open the diff.
 
-**Agents get in each other's way.** Each run gets a slot with its own checkout and ports. You can add slots on other machines when one is full. A work graph runs independent tasks side by side and holds back the ones that must wait.
+**Agents get in each other's way.** A development run gets a slot with its own checkout and ports. You can add slots on other machines when one is full. A work graph runs independent tasks side by side and holds back the ones that must wait.
 
 **"I tested it" is not proof.** A recipe runs the app and stores what happened. The recipe engine decides the verdict, not the agent. A separate session can review the change before you do.
 
@@ -38,7 +38,7 @@ You can also keep your own tools and use only the specs. [The framework](./agent
 
 ## Where your data lives
 
-Farmslot runs on your own machines, with no hosted service in between. Runs, evidence, and credentials stay there until you publish something. Your agents still send what they read to the model providers you choose.
+Farmslot runs on your own machines, with no hosted service in between. Runs, evidence, and credentials are stored there by default. Data leaves in the ways you set up. Agents send what they read to your model providers, and runs can push code and evidence to GitHub or to storage that you configure. A review run can upload its evidence before you decide whether to post the review.
 
 ## What it costs
 
