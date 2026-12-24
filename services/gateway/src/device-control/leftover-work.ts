@@ -2,6 +2,7 @@ import { loadSlotVars } from '../core/config.js';
 import { getActiveResources } from '../fleet/resource-manager.js';
 import { readSlotProcessTable, readWorkingDirectories } from '../host-services/slot-process-ops.js';
 import {
+  isSshMuxMaster,
   isTmuxProcess,
   isWithinPath,
   type ProcessCensusRow,
@@ -85,6 +86,7 @@ export function leftoverCommands({ repo, rows, cwds, residents }: SlotProcesses)
       return (
         !tree.some((row) => residents.has(Number(row.pid)) || residents.has(row.group)) &&
         !DEVICE_OR_SHARED_DAEMON.test(programName(tree[0]!)) &&
+        !isSshMuxMaster(tree[0]!.command) &&
         !(programs.length > 0 && programs.every((name) => name === 'git'))
       );
     })

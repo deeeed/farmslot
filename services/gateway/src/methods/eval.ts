@@ -57,11 +57,13 @@ import {
   sha256Text,
   syntheticEvalTicket,
   unavailableDiff,
+  updateEvalExperimentManifest,
   visualEvidenceFromArtifacts,
   writeEvalExperimentManifest,
   writeJsonFile,
   writeResultPackageManifest,
 } from '../evals/package-store.js';
+import { settlePreWorkerTrial } from '../evals/pre-worker-trial.js';
 import { resolveProofInput } from '../evals/proof-profile.js';
 import {
   effectiveProofCommits,
@@ -79,6 +81,7 @@ import {
   trialCreateGuards,
   type TrialStartCaller,
 } from '../evals/trial-admission.js';
+import { FIRST_OUTPUT_PENDING } from '../evals/trial-comparison-eligibility.js';
 import { EVAL_TRIAL_START_VALIDATION_PREFIX } from '../evals/trial-validation.js';
 import { resolveSkillsSourceOverrideForPlacement } from '../host-services/skills-override-placement.js';
 import { buildSmartBranch, ticketSlug } from '../intelligence/engine.js';
@@ -287,7 +290,10 @@ function validateExperimentInput(params: EvalExperimentCreateParams) {
     throw new Error('acceptanceCriteria and QA selection are only valid for proof evals.');
 }
 
-/** The experiment an earlier create froze under this key, with this request's dataset labels. */
+/**
+ * The experiment an earlier create froze under this key, with this request's dataset labels. The
+ * caller holds the experiment's write lease: trials may be starting in it.
+ */
 async function reuseExperiment(
   experimentManifestPath: string,
   experimentKey: string,
@@ -471,26 +477,21 @@ export async function evalExperimentCreate(
     REFERENCE_PACKAGE_FILENAME,
   );
 
-  // Eval creation currently runs through a single gateway writer. If eval
-  // dispatch becomes distributed, replace this read path with an atomic
-  // create-or-read primitive.
-  if (await fileExists(experimentManifestPath))
-    return reuseExperiment(experimentManifestPath, experimentKey, params);
-
-  await assertCaseNativeCoverage({
-    project: params.project,
-    baseSha: existingPackage
-      ? packagedReferenceBase(existingPackage)
-      : (sourceBaseSha(resolved.source) ?? resolved.diff.baseSha),
-    taskProfile: params.taskProfile,
-    nativeCoverage: params.nativeCoverage,
-  });
+  // Eval creation currently runs through a single gateway writer. If eval dispatch becomes
+  // distributed, replace this lease with an atomic create-or-read primitive.
   const writes = candidateWriteLease();
   try {
     await writes.acquire(evalRoot, undefined);
-    // Another create may have frozen it, and started trials, while the hosts were asked.
     if (await fileExists(experimentManifestPath))
       return await reuseExperiment(experimentManifestPath, experimentKey, params);
+    await assertCaseNativeCoverage({
+      project: params.project,
+      baseSha: existingPackage
+        ? packagedReferenceBase(existingPackage)
+        : (sourceBaseSha(resolved.source) ?? resolved.diff.baseSha),
+      taskProfile: params.taskProfile,
+      nativeCoverage: params.nativeCoverage,
+    });
     return await freezeExperiment({
       params,
       resolved,
@@ -865,7 +866,7 @@ async function startTrial(
     }),
     packageHash: '',
     status: 'draft',
-    comparisonEligibility: { status: 'pending', reason: 'First output has not been captured.' },
+    comparisonEligibility: FIRST_OUTPUT_PENDING,
     createdAt: new Date().toISOString(),
     project: params.project,
     familyId: experimentManifest.familyId,
@@ -1053,17 +1054,15 @@ async function startTrial(
     ...(blind.exposed ? { exposed: true as const } : {}),
     missingData: candidatePackage.missingData,
   };
-  const updatedEvalExperimentManifest: EvalExperimentManifest = {
-    ...experimentManifest,
-    updatedAt: new Date().toISOString(),
-    candidateStrategies: experimentManifest.candidateStrategies.some(
-      (strategy) => strategy.strategyId === strategyId,
-    )
-      ? experimentManifest.candidateStrategies
-      : [...experimentManifest.candidateStrategies, candidateStrategy],
-    trials: [...experimentManifest.trials, trial],
-  };
-  await writeEvalExperimentManifest(params.experimentManifestPath, updatedEvalExperimentManifest);
+  const updatedEvalExperimentManifest = await updateEvalExperimentManifest(
+    params.experimentManifestPath,
+    ({ candidateStrategies, trials }) => ({
+      candidateStrategies: candidateStrategies.some((known) => known.strategyId === strategyId)
+        ? candidateStrategies
+        : [...candidateStrategies, candidateStrategy],
+      trials: [...trials, trial],
+    }),
+  );
   await writeEvalExperimentManifest(
     path.join(artifactsDir, EXPERIMENT_MANIFEST_FILENAME),
     updatedEvalExperimentManifest,
@@ -1095,6 +1094,8 @@ export async function evalTrialResultGet(
   if (!run) throw new Error(`Eval trial run not found: ${runId}`);
   const link = run.engineState?.evalExperiment;
   if (!link) throw new Error(`Run ${runId} is not linked to an eval experiment`);
+  // Also ends trials whose run failed before the engine did this, or while it was down.
+  await settlePreWorkerTrial(runId);
   const candidatePackage = await readResultPackageManifest(link.packagePath);
   const experimentManifest = await readEvalExperimentManifest(link.experimentManifestPath);
   return {

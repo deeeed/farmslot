@@ -31,6 +31,7 @@ import { assertTrialNativeHosts } from './native-host-guard.js';
 import { sha256Text } from './package-store.js';
 import { effectiveProofCommits } from './proof-scrubbed-commits.js';
 import { EVAL_TRIAL_START_VALIDATION_PREFIX } from './trial-validation.js';
+import { directoryLease } from './write-lease.js';
 
 /**
  * The storage fence gives up this long before the caller's deadline, so a held reclamation is
@@ -94,28 +95,19 @@ function assertCallerWaiting(caller: TrialStartCaller | undefined): void {
   if (caller.answered?.()) throw trialStartTimeout(caller.deadlineMs);
 }
 
-const candidateWriters = new Map<string, Promise<void>>();
-
 /**
  * One writer at a time per candidate or experiment directory, held until it settles. An abandoned
  * start that resumes after a retry finished is refused before it rewrites the retry's inputs;
  * one that is still writing makes the retry wait, then the retry rewrites every input.
  */
 export function candidateWriteLease() {
-  let release = () => {};
+  const lease = directoryLease();
   return {
     async acquire(candidateDir: string, caller: TrialStartCaller | undefined): Promise<void> {
-      const prior = candidateWriters.get(candidateDir);
-      const held = new Promise<void>((resolve) => (release = resolve));
-      const tail = (prior ?? Promise.resolve()).then(() => held);
-      candidateWriters.set(candidateDir, tail);
-      void tail.then(() => {
-        if (candidateWriters.get(candidateDir) === tail) candidateWriters.delete(candidateDir);
-      });
-      await prior;
+      await lease.acquire(candidateDir);
       assertCallerWaiting(caller);
     },
-    release: () => release(),
+    release: lease.release,
   };
 }
 
