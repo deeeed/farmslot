@@ -1,90 +1,62 @@
 ---
-title: Recursive feedback loop proposal
-description: How Farmslot turns runs, reviews, retrospectives, and learnings into a supervised improvement loop.
+title: The feedback loop
+description: How the lessons from one run can improve the next one, and which parts exist today.
 ---
 
-# Recursive feedback loop proposal
+# The feedback loop
 
-This page describes [ADR-026](https://github.com/deeeed/farmslot/blob/main/docs/adr/026-self-improvement-recursive-loop.md), which remains Proposed. Run artifacts, reviews and retrospective foundations exist; the full grading, curation and automatic improvement loop is not shipped. The diagram and requirements below are design intent.
+A run that fails for a reason you have seen before is a waste. The feedback loop turns that reason into a fix that lasts.
 
-Farmslot is designed around a supervised loop: every run should leave behind enough evidence for the human operator to understand what happened, and enough learning for the next run to be better.
+:::note Partly built
 
-This is not uncontrolled self-modification. A run can propose improvements, but humans still choose what becomes durable: code changes, recipe changes, prompt guidance, documentation, or project configuration.
+Today you can grade a run, write a retrospective, sort lessons, and ask for improvement proposals. A loop that does all of this on its own is a design, not a shipped feature. The [proposal](https://github.com/deeeed/farmslot/blob/main/docs/adr/026-self-improvement-recursive-loop.md) has the details.
 
-## The loop
+:::
 
 ```mermaid
 flowchart LR
-  A[Run] --> B[Observe]
-  B --> C[Review]
-  C --> D[Retrospect]
-  D --> E[Curate learnings]
-  E --> F[Improve recipes, prompts, docs, adapters]
-  F --> A
+  A[Run] --> B[Review]
+  B --> C[Retrospective]
+  C --> D[You pick the lessons]
+  D --> E[Fix a recipe, prompt, doc or hook]
+  E --> A
 ```
 
-| Stage      | Purpose                                                    | Durable output                                                     |
-| ---------- | ---------------------------------------------------------- | ------------------------------------------------------------------ |
-| Run        | Execute work in an isolated slot or project runtime.       | Terminal logs, artifacts, branch state, decision history.          |
-| Observe    | Capture what the agent and target app actually did.        | Screenshots, videos, traces, summaries, health checks.             |
-| Review     | Compare the result against intent and acceptance criteria. | Human comments, independent model review findings, approval gates. |
-| Retrospect | Explain why failures, flakes, or confusion happened.       | Retrospective notes with root cause and next-best fix.             |
-| Curate     | Keep only lessons that are reusable and actionable.        | Learnings, checklist updates, recipe quality guidance.             |
-| Improve    | Update the system under human control.                     | Better recipes, prompts, docs, adapters, tests, and project setup. |
+The step in the middle matters most. Agents can propose lessons, but you choose which ones last.
 
-## What gets fed back
+## What a useful lesson looks like
 
-Good feedback is concrete and reusable. Examples:
+A useful lesson changes a file. If you cannot name the file, the lesson is not ready.
 
-- A recipe failed because it asserted too early, so the domain recipe gains a better wait condition.
-- A reviewer found the same missing validation twice, so the prompt checklist gets an explicit reminder.
-- A run produced unclear evidence, so the recipe adds a better screenshot target or HUD intent.
-- A project setup step was fragile, so the project hook or onboarding guide is fixed at the source.
+| What happened                                 | What you change                         |
+| --------------------------------------------- | --------------------------------------- |
+| A recipe asserted before the screen was ready | The recipe waits for a specific element |
+| Reviewers asked for the same check twice      | The task template requires that check   |
+| A screenshot did not show the change          | The recipe captures the right screen    |
+| Setup failed on a fresh slot                  | The hook in the project pack            |
 
-Bad feedback is vague or self-serving. Avoid saving lessons like “be more careful” unless they are turned into a specific check, command, doc, or recipe pattern.
+"Be more careful" changes nothing, so leave it out.
 
-## Retrospectives and bulk processing
+## Recipes make the best fixes
 
-A single retrospective is useful after a difficult run. Bulk retro processing is useful when many small lessons accumulate faster than the operator can curate them one by one.
+A note asks the next agent to remember. A recipe fails when the next agent forgets. After a failed run, ask these questions.
 
-The bulk flow should:
+- Could a precondition catch this before the work starts?
+- Is the assertion precise enough to fail when the feature breaks?
+- Would a screenshot or a log have shown the problem sooner?
 
-1. collect pending retrospectives;
-2. summarize repeated themes;
-3. deduplicate overlapping lessons;
-4. keep only durable, project-agnostic guidance when possible;
-5. route project-specific lessons to the relevant adapter, recipe, or guide;
-6. leave an auditable trail of what was accepted, rejected, or deferred.
+## Many lessons at once
 
-The goal is to improve the framework without letting raw agent output silently rewrite the framework.
+After a busy week you may have dozens of retrospectives that repeat each other. Group the ones that share a cause and keep one lesson per cause. Put project lessons in the project pack and general ones in Farmslot. Write down what you rejected, so that nobody proposes it again.
 
-## Relationship to recipes
+## Limits
 
-Recipes are one of the strongest feedback targets because they convert a lesson into repeatable validation.
-
-When a run fails, ask:
-
-- Can the failure become a setup precondition?
-- Can the assertion be more precise?
-- Should a screenshot, log capture, or trace event become mandatory evidence?
-- Is the flow too specific, or should it be parameterized for reuse?
-- Does the recipe intent clearly tell a human what is happening?
-
-If the answer is yes, update the recipe or recipe guidance instead of relying on memory.
-
-## Guardrails
-
-The loop stays safe because Farmslot keeps humans and evidence in the path:
-
-- **No hidden mutation:** durable changes happen through reviewed files, commits, and PRs.
-- **No private leakage:** retrospectives and demo artifacts must be sanitized before becoming docs.
-- **No vague learning:** a learning must map to a future check, command, recipe, prompt, or doc.
-- **No bypassed validation:** behavior should be proven through the same user-facing path a reviewer cares about.
-- **No single-reviewer trust:** important changes should get independent review before merge.
+- Every lasting change goes through a commit and a review.
+- Remove private names and data before a lesson becomes documentation.
+- Test the improvement the way you would test a feature.
 
 ## Where to go next
 
-- [Recipe evidence loop](./recipe-evidence-loop.md)
-- [Recipe Protocol v1](../reference/recipe-protocol-v1.md)
+- [Recipes and evidence](./recipe-evidence-loop.md)
+- [Learning package](../guides/learning-package.md)
 - [Recipe composition quality](../reference/recipe-composition-quality.md)
-- [Adoption path](../guides/adoption-path.md)

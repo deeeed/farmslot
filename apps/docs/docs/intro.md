@@ -4,52 +4,71 @@ title: What is Farmslot?
 
 # What is Farmslot?
 
-Farmslot is a local framework for supervised agentic engineering: a way to scale one engineer's judgment across many agent workers, projects, machines, and review loops.
+Farmslot lets one person run many coding agents and trust what they deliver. Each agent gets an isolated checkout on your own machines. It proves its work, and you decide what ships.
 
-It is the control plane around coding agents, combining current and emerging capabilities for roadmap memory, backlog refinement, dispatch, isolated slots, runner orchestration, live observability, recipe evidence, PR review, and human approval.
+Farmslot is a framework. It defines open specs for agent work, and it ships the implementation we recommend. You can use all of it, or build your own client on the specs.
 
-> Why the name? I know. It stuck: agentic dev farming across many isolated slots. Naming is harder than scheduling the agents.
+New here? Read [the mental model](./concepts/mental-model.mdx). It explains the whole system with six pictures.
 
-## One sentence
+> Why the name? I know. It stuck because it means farming out agent work across many isolated slots. Naming is harder than scheduling the agents.
 
-Farmslot turns many coding agents and project worktrees into an observable, evidence-backed engineering workflow that a human operator can still control.
+:::caution Active development
+
+Farmslot changes every day. Expect rough edges and changing APIs. Run `farmslot update` often.
+
+:::
 
 ## The core problem
 
-AI can generate code faster than teams can verify behavior. The next bottleneck is not typing; it is coordination, memory, validation, and trust.
+Your attention is limited, and agents write code faster than you can check it. A diff can look right while the app is broken, and "I tested it" is only a sentence.
 
-A diff can look right while the app is still wrong. Farmslot changes the review question from:
+Farmslot helps you get more agent work done without lowering your guard.
 
-> Did the agent say it tested this?
+- **Run more at once.** Isolated slots let agents work side by side, on one machine or several.
+- **Trust the output.** You can review the running app, the assertions that passed, and a second agent's findings.
+- **Work with many models in one place.** One model writes, another reviews, and you compare them on the same task.
+- **Use what you pay for.** Spread work across your subscriptions before their limits reset.
+- **Spend less.** Agents reuse recipes from a library instead of working out your app again, and a replay needs no model.
+- **Unblock from anywhere.** Approve, answer, or redirect an agent from your phone.
 
-To:
+[Why Farmslot?](./concepts/why-farmslot.md) explains each one and says when you do not need it.
 
-> Can I inspect the exact run, evidence, reviewer findings, and approval gate?
+Farmslot runs on your own machines, with no hosted service in between. Runs, evidence, and credentials are stored there by default. Agents still send what they read to your model providers, and runs can push code and evidence to GitHub or to storage that you configure.
+
+## What you get
+
+**Runs with proof.** A development run usually takes one task from a clean checkout to a pull request. The agent writes a [recipe](./concepts/recipe-evidence-loop.md), Farmslot runs it, and you review the evidence. [How a run works](./concepts/operating-loop.md) covers every step.
+
+**Native Chat.** Talk to Claude, Codex, Cursor, OpenCode, or Pi in one place, and to Gemini models through Antigravity. Each runner keeps its own login and tools.
+
+**Drops.** Agents publish pages, notes, and images to a link that stays the same across versions. You open it on your desktop or your phone.
+
+**Work graphs.** Split a large change into tasks with dependencies. The gateway starts each task when the ones before it allow it. See [Roadmap to work graph](./guides/roadmap-to-work-graph.md).
+
+**Evals.** Give the same task to different models, prompts, or runners and compare the results. Save good tasks in a dataset and run them again.
+
+**Command Center.** Watch runs, review evidence, and approve from a browser or the Mac app. See [Command Center](./products/command-center.md).
+
+**Companion.** Keep agents moving while you are away from your desk. Review evidence, approve, and chat from your phone. See [Mobile Companion](./products/mobile-companion.md).
 
 ## The operating loop
 
-The canonical loop runs from intent and memory, through backlog refinement, dispatch, isolated execution, observation, validation, review, human approval, and back into improvement data.
+This is the usual path for a development run. You describe the change. An agent makes it and proves it. A separate session reviews it. You decide, and the gateway publishes and watches CI.
 
-See [Operating loop](./concepts/operating-loop.md) for the source-of-truth model. A team can adopt the loop incrementally: recipes and evidence can be useful before the full fleet harness; the full product scales the same trust loop across projects, machines, models, and operators.
-
-A key design goal is low-friction project import. Today that means a small amount of pool/project configuration; over time, Farmslot should provide prompt-assisted import flows that inspect a repository, propose hooks, and make a new project dispatchable with minimal manual setup.
+You can adopt this in pieces. A single recipe is useful before you install a gateway, and the [adoption path](./guides/adoption-path.md) starts there.
 
 ## Reference integrations
 
-Farmslot intentionally keeps project-specific behavior outside core. A project integrates by declaring pool slots, project hooks, fixtures, runner commands, and optional Recipe v1 actions.
+Your project keeps its own commands, fixtures, and recipes. Farmslot reads them from a project pack. Two public projects show how that looks.
 
-Current reference examples:
-
-- **AudioLab** — [github.com/deeeed/audiolab](https://github.com/deeeed/audiolab) is a public Expo/React Native monorepo using Recipe Protocol v1 for app navigation, screenshots, and AudioLab-specific native audio probes. It shows how a real app can keep its existing bridge while emitting standard Farmslot recipe artifacts.
-- **Farmslot self-integration** — this repository defines itself as `farmslot-farm` through `projects/farmslot-farm/project.json`, with a local demo slot in `pool/farmslot-demo.json` (hidden unless `FARMSLOT_DEMO_POOL=1`). See [Farmslot monorepo example](./guides/farmslot-monorepo-example.md) for how pool slots, worktrees, prepare profiles, and optional companion proof fit together in practice.
+- [AudioLab](https://github.com/deeeed/audiolab) is an Expo and React Native monorepo. Its recipes navigate the app, take screenshots, and check native audio.
+- Farmslot runs on itself. The [Farmslot monorepo example](./guides/farmslot-monorepo-example.md) explains its slots, worktrees, and prepare profiles. An installed gateway hides the demo pool until you set `FARMSLOT_DEMO_POOL=1`.
 
 ## What to read next
 
-- [Why Farmslot?](./concepts/why-farmslot.md)
-- [Operating loop](./concepts/operating-loop.md)
-- [Product vision](./concepts/vision.md)
-- [Gateway control plane](./architecture/gateway.md)
-- [Configurable farm flows](./architecture/configurable-flows.md)
-- [Import a project](./guides/import-a-project.md)
-- [Gateway API capability surface](./reference/gateway-api.md)
-- [Adoption path](./guides/adoption-path.md)
+- [The mental model](./concepts/mental-model.mdx) for the ideas
+- [Getting started](./guides/getting-started.generated.md) to install Farmslot
+- [Import a project](./guides/import-a-project.md) to connect your own repository
+- [Write a recipe](./guides/write-a-recipe.md) to prove your first change
+- [Gateway control plane](./architecture/gateway.md) for the internals
+- [The framework](./concepts/agentic-engineering-framework.mdx) to build on the specs

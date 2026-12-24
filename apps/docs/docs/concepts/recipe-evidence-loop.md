@@ -1,36 +1,16 @@
 ---
-title: Recipe evidence loop
+title: Recipes and evidence
 ---
 
-# Recipe evidence loop
+# Recipes and evidence
 
-A recipe connects a claim to an executed expectation and its retained evidence.
-The engine owns trace and verdict derivation. The timeline owns measured recording
-ranges, the artifact manifest owns file identity, and the evidence selection
-manifest owns publication choices. An artifact's presence proves neither claim
-coverage nor a recording timeline.
+A recipe is a JSON file that proves a claim about your app. It names the claim, performs the actions a user would, and asserts the result. Farmslot runs it and keeps the evidence.
 
-[ADR-062](https://github.com/deeeed/farmslot/blob/main/docs/adr/062-recorded-run-evidence.md)
-and its [recorded-evidence specification](https://github.com/deeeed/farmslot/blob/main/docs/reference/recorded-run-evidence.md)
-own the contract. The [operating loop](./operating-loop.md) explains where recipes
-fit into a run.
+This page explains what counts as proof. [Write a recipe](../guides/write-a-recipe.md) is the hands-on guide, and [How a run works](./operating-loop.md) shows where the recipe fits.
 
-## What establishes proof
+## A complete example
 
-Declare `proofTargets` and attach `proves` to an eligible assertion. The engine
-uses what actually ran, including required occurrences, composition paths and
-retry results. A command, screenshot, HUD caption or successful action alone is
-not semantic proof. Visual criteria stay awaiting review until an engineer judges
-the recording or still. Missing and failed expectations remain explicit.
-
-The HUD is on by default and recommended where supported. Its absence alone does
-not invalidate evidence or require a rerun.
-
-## Non-UI proof
-
-Run the relevant test through a recipe command, then assert on its result. This
-example checks a project-owned script that must emit the stated success token
-only when the test passes. Adjust the command and expectation to the actual claim.
+This recipe proves that a contract test passes. The test script prints `contract test passed` only when it succeeds.
 
 ```json
 {
@@ -59,63 +39,79 @@ only when the test passes. Adjust the command and expectation to the actual clai
 }
 ```
 
-A command alone is not proof. `assert_file` with a non-empty `contains` can prove
-file content from its retained expectation and match result, without an indexed
-artifact; existence-only checks remain ineligible. `assert_json` claim proof
-requires an artifact whose path exactly matches the literal assertion path and
-whose category is `proof`. String entries passed to `index_artifacts` leave that
-category unset. See [JSON artifact proof](../guides/write-a-recipe.md#json-artifact-proof)
-for path resolution and a complete node example. `assert_output` and eligible
-`ui.wait_for` assertions also supply observation-bound expectations.
+Read it from the claim down.
 
-A proving `ui.wait_for` counts only after a passing `ui.navigate` or UI input
-action (`ui.press`, `ui.key_press`, `ui.set_input`, `ui.swipe`, `ui.drag`,
-`ui.long_press`). An absence check also counts after a passing `ui.wait_for`
-that checks presence, so to prove a banner is absent on the starting screen,
-first wait for something that screen always shows. That pairing needs both
-polarities to be known at plan time: the default (presence), a literal
-`expected`, or `visible`/`hidden`. A value such as `{{params.state}}` is not, so
-it neither anchors an absence check nor counts as one; after navigation or input
-it still proves. Planning
-follows the graph, its `call` nodes and teardown, and refuses a proving
-`ui.wait_for` that no path reaches after one of these.
+- `proofTargets` lists what you want to prove. Each entry usually matches one acceptance criterion.
+- The `test` node does the work. It proves nothing yet.
+- The `check` node looks at the result. Its `proves` field ties the assertion to the claim.
+- `intent` says what each step is for. Reviewers see it on the recording.
 
-A claim without a `proofMode` is visual when a qualifying assertion, or the
-observation it reads, runs on the UI. If the task registers that claim as
-`state`, declare `proofMode: "state"` in the recipe too, or planning refuses it.
-Each run records these rules as
-`proofInferenceVersion` in `recipe-invocation.json`, and a saved package is
-always judged under the version it recorded.
+## What counts as proof
 
-## Reading a recorded package
+An assertion that ran and passed counts. These things do not count on their own.
 
-The review-model helpers are experimental source exports. Published adapter-sdk
-0.9.1 includes the reader and validator, but not this new model. Use the approved
-merged source or wait for a release that includes it; no new package pin is implied.
+- A command that exited without an error
+- A screenshot or a video file
+- A caption on the recording
+- An agent's report
 
-Use `readRecordedEvidencePackage(artifactDir)` from `@farmslot/adapter-sdk` in
-Node. Reject failed `checks` before passing the canonical package to
-`createEvidenceReviewModel` from `@farmslot/adapter-sdk/evidence`. The portable
-model validates package facts and projects claims, occurrences, moments, errors
-and warnings. Consumers use the existing artifact transport and player; they do
-not parse a second package or infer validity from file extensions.
+The recipe engine derives the verdict from what ran, and it includes retries and called recipes. The agent that wrote the recipe cannot edit that verdict.
 
-Recorded recipe claims require schema 2. A schema-1 task ledger has no measured
-moments and is not a recorded package. Legacy task criteria, ledger and links can
-remain visible without fabricated timing. Invalid or missing data stays visible
-as a caption, and summary totals do not become verified proof merely because a
-ledger was supplied.
+Some claims depend on how something looks. The engine records the moment and leaves the claim open until somebody qualified judges the picture. That can be you or an independent reviewer session. You can inspect its judgment and reject it.
 
-## Review and retained results
+## Rules for each assertion
 
-The gateway freezes the approved package inventory and selection. Reports retain
-path, digest and manifest identity; report prose cannot derive claim verdicts.
-Selected measured clips use the canonical segment ranges and padding. Untimed or
-partly covered claims remain visible without invented seeks.
+Most recipes need one of these four.
 
-Shared review curation and saved results shipped in PRs
-[#963](https://github.com/deeeed/farmslot/pull/963) and
-[#985](https://github.com/deeeed/farmslot/pull/985). The accepted completed-evidence,
-chapters and storage-footprint design remains pending implementation. Its target
-is a read-only final decision snapshot, with media availability separate from the
-historical verdict and lightweight metadata retained for the run's history.
+| Assertion       | It proves a claim when                                                                                   |
+| --------------- | -------------------------------------------------------------------------------------------------------- |
+| `assert_output` | The output of an earlier step matches, and that step observed something, such as a command or a UI query |
+| `assert_file`   | The file holds the text in a `contains` value that is not empty                                          |
+| `assert_json`   | The file is indexed at that exact path with the category `proof`                                         |
+| `ui.wait_for`   | The screen reaches the expected state after the recipe did something                                     |
+
+For `assert_file`, checking that a file exists is not enough. For `assert_json`, a plain string passed to `index_artifacts` leaves the category empty, so write the full entry. [JSON artifact proof](../guides/write-a-recipe.md#json-artifact-proof) has an example.
+
+### When `ui.wait_for` counts
+
+The screen might already show what you expect, and then the wait proves nothing about your change. So the engine asks for a step earlier in the run.
+
+- A passing `ui.navigate` or input action makes a later `ui.wait_for` count. The input actions are `ui.press`, `ui.key_press`, `ui.set_input`, `ui.swipe`, `ui.drag`, and `ui.long_press`.
+- To prove that something is absent on the first screen, first wait for something that screen always shows. An absence check later in the recipe then counts.
+- That second case needs values the engine can read before the run. Leave the default, use a literal `expected`, or use `visible` and `hidden`. A value such as `{{params.state}}` works only after navigation or input.
+
+Farmslot checks this before it runs anything. If no path through the recipe reaches the wait after one of these steps, planning refuses the recipe.
+
+### Visual claims and state claims
+
+If you leave out `proofMode`, a claim is visual when its assertion runs on the UI. It is also visual when the assertion reads the result of a UI step, such as `assert_output` on a UI query. If your task registers the claim as `state`, set `proofMode: "state"` in the recipe too. Planning refuses a mismatch. For a criterion that only a code review can settle, use `proofMode: "review"`.
+
+Each run saves the rule version it used as `proofInferenceVersion` in `recipe-invocation.json`. Farmslot always judges saved evidence by that version, so a later rule change does not alter an old result.
+
+## Reuse recipes to save time and tokens
+
+An agent that explores your app from scratch pays for each step in tokens. A recipe library keeps the working path. The next agent finds the recipe, calls it with new parameters, and adds only the assertion it needs. The recipe engine replays it without a model. Only a command that you put in the recipe can add one.
+
+`farmslot recipe run --list` shows what your libraries offer, and [Recipe discovery](../reference/recipe-discovery.md) explains how to search them.
+
+## What the evidence contains
+
+| Part      | What it tells you                                          |
+| --------- | ---------------------------------------------------------- |
+| Trace     | Every step that ran, with its result                       |
+| Recording | What the screen showed, where the project supports video   |
+| Timeline  | Which part of the recording belongs to which claim         |
+| Manifest  | Which files belong to the run, with their digests          |
+| Verdicts  | Whether each claim passed, failed, or waits for a judgment |
+
+The recording shows each step's intent on the screen. That overlay is on by default. Evidence without it is still valid.
+
+A claim with no measured moment still appears, without a link into the video. Farmslot does not guess a time.
+
+## From evidence to approval
+
+The gateway freezes the evidence you approve and publishes that exact selection. If a file changes after your approval, publication refuses. A rerun creates a new attempt and keeps the old one.
+
+## Read evidence from your own code
+
+`readRecordedEvidencePackage(artifactDir)` in `@farmslot/adapter-sdk` reads and checks a saved package in Node. Stop if its `checks` failed. The [adapter SDK README](https://github.com/deeeed/farmslot/blob/main/packages/adapter-sdk/README.md) covers the review model, and the [evidence specification](https://github.com/deeeed/farmslot/blob/main/docs/reference/recorded-run-evidence.md) has the full contract.
