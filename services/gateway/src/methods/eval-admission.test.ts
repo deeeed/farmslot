@@ -12,7 +12,11 @@ import type {
   RunCreateParams,
 } from '@farmslot/protocol';
 
-import { writeEvalExperimentManifest, writeResultPackageManifest } from '../evals/package-store.js';
+import {
+  readEvalExperimentManifest,
+  writeEvalExperimentManifest,
+  writeResultPackageManifest,
+} from '../evals/package-store.js';
 import {
   reclaimReviewWorkspaceStorage,
   useReviewWorkspaceStorage,
@@ -551,6 +555,22 @@ test('reviewMaxRetries opts one trial in to a fix turn and is off by default', a
       /reviewMaxRetries must be 0 or 1/u,
     );
   }
+});
+
+test('trials of one experiment started together are all recorded', async (t) => {
+  const { experimentManifestPath } = await mergedPrExperiment(t);
+  const trialIds = ['one', 'two', 'three'];
+  const started = await Promise.all(
+    trialIds.map((trialId) =>
+      evalTrialStart({ ...trialParams(experimentManifestPath), trialId }, () => {}),
+    ),
+  );
+  const { trials } = await readEvalExperimentManifest(experimentManifestPath);
+  assert.deepEqual(
+    trials.map((trial) => trial.trialId).sort(),
+    started.map((result) => result.trialId).sort(),
+  );
+  assert.equal(trials.length, trialIds.length);
 });
 
 test('a start abandoned before its writes cannot overwrite the retry that finished first', async (t) => {

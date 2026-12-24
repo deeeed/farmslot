@@ -57,6 +57,7 @@ import {
   sha256Text,
   syntheticEvalTicket,
   unavailableDiff,
+  updateEvalExperimentManifest,
   visualEvidenceFromArtifacts,
   writeEvalExperimentManifest,
   writeJsonFile,
@@ -80,6 +81,7 @@ import {
   trialCreateGuards,
   type TrialStartCaller,
 } from '../evals/trial-admission.js';
+import { FIRST_OUTPUT_PENDING } from '../evals/trial-comparison-eligibility.js';
 import { EVAL_TRIAL_START_VALIDATION_PREFIX } from '../evals/trial-validation.js';
 import { resolveSkillsSourceOverrideForPlacement } from '../host-services/skills-override-placement.js';
 import { buildSmartBranch, ticketSlug } from '../intelligence/engine.js';
@@ -866,7 +868,7 @@ async function startTrial(
     }),
     packageHash: '',
     status: 'draft',
-    comparisonEligibility: { status: 'pending', reason: 'First output has not been captured.' },
+    comparisonEligibility: FIRST_OUTPUT_PENDING,
     createdAt: new Date().toISOString(),
     project: params.project,
     familyId: experimentManifest.familyId,
@@ -1054,17 +1056,15 @@ async function startTrial(
     ...(blind.exposed ? { exposed: true as const } : {}),
     missingData: candidatePackage.missingData,
   };
-  const updatedEvalExperimentManifest: EvalExperimentManifest = {
-    ...experimentManifest,
-    updatedAt: new Date().toISOString(),
-    candidateStrategies: experimentManifest.candidateStrategies.some(
-      (strategy) => strategy.strategyId === strategyId,
-    )
-      ? experimentManifest.candidateStrategies
-      : [...experimentManifest.candidateStrategies, candidateStrategy],
-    trials: [...experimentManifest.trials, trial],
-  };
-  await writeEvalExperimentManifest(params.experimentManifestPath, updatedEvalExperimentManifest);
+  const updatedEvalExperimentManifest = await updateEvalExperimentManifest(
+    params.experimentManifestPath,
+    ({ candidateStrategies, trials }) => ({
+      candidateStrategies: candidateStrategies.some((known) => known.strategyId === strategyId)
+        ? candidateStrategies
+        : [...candidateStrategies, candidateStrategy],
+      trials: [...trials, trial],
+    }),
+  );
   await writeEvalExperimentManifest(
     path.join(artifactsDir, EXPERIMENT_MANIFEST_FILENAME),
     updatedEvalExperimentManifest,

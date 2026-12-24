@@ -11,26 +11,6 @@ export function evalWorkerBlockedReason(run: Pick<Run, 'steps'>): string | undef
   return typeof reason === 'string' ? reason : undefined;
 }
 
-const UNPROVEN = new Set(['acceptance-incomplete', 'evidence-policy-unsatisfied']);
-
-/**
- * Whether a COMPLETE refusal only names what a self-blocked worker never got to. Its verdicts and
- * proof always are. A missing CI receipt is while its frozen first output is still the trial's
- * base: the worker stopped ahead of the step that records one. A failed, stale or interrupted
- * receipt still refuses, and so does a missing one once there is a contribution.
- */
-export function neverOwedByBlockedWorker(run: Pick<Run, 'engineState'>, code: string): boolean {
-  if (UNPROVEN.has(code)) return true;
-  const blind = run.engineState?.evalExperiment?.blind;
-  const first = blind?.firstOutput;
-  return (
-    code === 'deterministic-missing' &&
-    first !== undefined &&
-    !first.patchId &&
-    first.headSha === blind?.baseSha
-  );
-}
-
 /** A judged trial, or one whose project disabled the judge, within the fix turns it opted in to. */
 export function evalJudgeCompleted(
   run: Pick<Run, 'engineState'>,

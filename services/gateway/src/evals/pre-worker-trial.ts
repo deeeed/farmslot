@@ -7,13 +7,15 @@ import { getRun } from '../runs/store.js';
 
 import {
   fileExists,
-  readEvalExperimentManifest,
   readResultPackageManifest,
-  writeEvalExperimentManifest,
+  updateEvalExperimentManifest,
   writeResultPackageManifest,
 } from './package-store.js';
-import { candidateWriteLease } from './trial-admission.js';
-import { trialComparisonEligibility } from './trial-comparison-eligibility.js';
+import {
+  FIRST_OUTPUT_PENDING,
+  trialComparisonEligibility,
+} from './trial-comparison-eligibility.js';
+import { directoryLease } from './write-lease.js';
 
 /** Marks a final package whose run failed before any worker got the task. A replay reopens it. */
 const WORKER_NEVER_STARTED = 'worker-never-started';
@@ -36,39 +38,32 @@ function renameMissing(
   };
 }
 
-/** Change the trial's package and its experiment row together, one writer at a time. */
+/** Change the trial's package and its experiment row together, after any earlier writer. */
 async function rewriteTrial(
   runId: string,
   applies: (run: Run) => boolean,
   change: (
     run: Run,
     pkg: ResultPackageManifest,
-  ) => { pkg: ResultPackageManifest | null; trial: Partial<ExperimentTrial> },
+  ) => { pkg: ResultPackageManifest | null; trial: Partial<ExperimentTrial> } | null,
 ): Promise<void> {
   const link = getRun(runId)?.engineState?.evalExperiment;
   if (!link) return;
-  const candidate = candidateWriteLease();
-  const experiment = candidateWriteLease();
+  const candidate = directoryLease();
   try {
-    // eval.trial.start holds the first lease until it has recorded the trial, and a run can
-    // fail before that. Both directories hold their manifests under `artifacts/`.
-    await candidate.acquire(path.resolve(path.dirname(link.packagePath), '../..'), undefined);
-    await experiment.acquire(
-      path.resolve(path.dirname(link.experimentManifestPath), '..'),
-      undefined,
-    );
+    // eval.trial.start holds this directory, the one above `artifacts/`, until it has recorded
+    // the trial, and a run can fail before that.
+    await candidate.acquire(path.resolve(path.dirname(link.packagePath), '../..'));
+    if (!(await fileExists(link.packagePath))) return;
     const current = await readResultPackageManifest(link.packagePath);
-    const manifest = await readEvalExperimentManifest(link.experimentManifestPath);
     // A replay or another settlement may have taken the run while this one waited.
     const run = getRun(runId);
-    if (!run || !applies(run)) return;
-    const next = change(run, current);
+    const next = run && applies(run) ? change(run, current) : null;
+    if (!next) return;
     const pkg = next.pkg ? await writeResultPackageManifest(link.packagePath, next.pkg) : current;
-    await writeEvalExperimentManifest(link.experimentManifestPath, {
-      ...manifest,
-      updatedAt: new Date().toISOString(),
-      trials: manifest.trials.map((trial) =>
-        trial.trialId === link.trialId && trial.runId === run.id
+    await updateEvalExperimentManifest(link.experimentManifestPath, ({ trials }) => ({
+      trials: trials.map((trial) =>
+        trial.trialId === link.trialId && trial.runId === runId
           ? {
               ...trial,
               packageHash: pkg.packageHash,
@@ -78,9 +73,8 @@ async function rewriteTrial(
             }
           : trial,
       ),
-    });
+    }));
   } finally {
-    experiment.release();
     candidate.release();
   }
 }
@@ -113,33 +107,27 @@ export async function settlePreWorkerTrial(runId: string): Promise<void> {
   });
 }
 
-/** A replay starts the run again, so a trial settled above goes back to waiting for its worker. */
+/**
+ * A replay starts the run again, so a trial settled above goes back to waiting for its worker. It
+ * takes the lease before it looks: a settlement that saw the failed run may still be writing.
+ */
 export async function reopenPreWorkerTrial(runId: string): Promise<void> {
-  const packagePath = getRun(runId)?.engineState?.evalExperiment?.packagePath;
-  if (!packagePath || !(await fileExists(packagePath))) return;
-  // Read before the lease: a first start still holds it while it waits for this run to begin.
-  if (!neverStarted(await readResultPackageManifest(packagePath))) return;
   await rewriteTrial(
     runId,
     (run) => run.status !== 'failed',
     (_run, pkg) => {
-      const { finalizedAt: _finalizedAt, comparisonEligibility: _eligibility, ...rest } = pkg;
+      if (pkg.status !== 'final' || !pkg.missingData.includes(WORKER_NEVER_STARTED)) return null;
+      const { finalizedAt: _finalizedAt, ...rest } = pkg;
+      const pending = NEVER_PRODUCED.map(([from, to]) => [to, from] as const);
       return {
-        pkg: neverStarted(pkg)
-          ? {
-              ...rest,
-              status: 'draft',
-              ...renameMissing(
-                pkg,
-                NEVER_PRODUCED.map(([pending, missing]) => [missing, pending] as const),
-              ),
-            }
-          : null,
+        pkg: {
+          ...rest,
+          status: 'draft',
+          comparisonEligibility: FIRST_OUTPUT_PENDING,
+          ...renameMissing(pkg, pending),
+        },
         trial: { status: 'running', completedAt: undefined },
       };
     },
   );
 }
-
-const neverStarted = (pkg: ResultPackageManifest): boolean =>
-  pkg.status === 'final' && pkg.missingData.includes(WORKER_NEVER_STARTED);

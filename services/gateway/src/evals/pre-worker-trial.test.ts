@@ -5,21 +5,27 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import type { EvalBlindTrial } from '@farmslot/protocol';
+
 import { evalTrialResultGet } from '../methods/eval.js';
 import { startRun } from '../run-engine/orchestrator.js';
 import { deleteTestRunIfPresent } from '../run-engine/test-fixtures.js';
 import { BEFORE_WORKER_LAUNCH, WORKER_LAUNCH } from '../run-lifecycle/pre-worker-failure.js';
-import { createRun, getRun, updateRun } from '../runs/store.js';
+import { createRun, getRun, updateRun, updateRunStep } from '../runs/store.js';
 
 import { firstOutputFixture } from './first-output.test-support.js';
 import {
+  finalizeEvalResultPackageForRun,
+  freezeEvalFirstOutputPackage,
   readEvalExperimentManifest,
   readResultPackageManifest,
   unavailableDiff,
+  updateEvalExperimentManifest,
   writeResultPackageManifest,
 } from './package-store.js';
 import { reopenPreWorkerTrial, settlePreWorkerTrial } from './pre-worker-trial.js';
 import { candidateWriteLease } from './trial-admission.js';
+import { FIRST_OUTPUT_PENDING } from './trial-comparison-eligibility.js';
 
 /** A started trial as eval.trial.start leaves it: a running row and a draft package. */
 async function startedTrial(t: test.TestContext) {
@@ -37,11 +43,17 @@ async function startedTrial(t: test.TestContext) {
   t.after(() => deleteTestRunIfPresent(run.id));
   const fixture = await firstOutputFixture(root, run);
   const experiment = fixture.engineState!.evalExperiment!;
-  delete experiment.blind!.firstOutput;
-  updateRun(run.id, { engineState: fixture.engineState });
+  const { firstOutput, ...blind } = experiment.blind!;
+  const setBlind = (value: EvalBlindTrial) =>
+    updateRun(run.id, {
+      engineState: { ...fixture.engineState, evalExperiment: { ...experiment, blind: value } },
+    });
+  setBlind(blind);
+  updateRun(run.id, { taskFile: fixture.taskFile });
   const draft = await readResultPackageManifest(experiment.packagePath);
   await writeResultPackageManifest(experiment.packagePath, {
     ...draft,
+    comparisonEligibility: FIRST_OUTPUT_PENDING,
     diff: unavailableDiff('eval-diff-pending'),
     missingData: ['candidate-run-pending', 'eval-diff-pending', 'rubric-unreviewed'],
   });
@@ -49,7 +61,16 @@ async function startedTrial(t: test.TestContext) {
     pkg: await readResultPackageManifest(experiment.packagePath),
     trial: (await readEvalExperimentManifest(experiment.experimentManifestPath)).trials[0]!,
   });
-  return { runId: run.id, experiment, stored };
+  /** The worker finishes, in a project that has no judge: ready for COMPLETE to finalize. */
+  const workerFinishes = async () => {
+    setBlind({ ...blind, firstOutput });
+    updateRunStep(run.id, 'review', {
+      status: 'done',
+      outputs: { skipped: true, reason: 'disabled-for-project' },
+    });
+    await freezeEvalFirstOutputPackage(getRun(run.id)!, {});
+  };
+  return { runId: run.id, experiment, stored, workerFinishes };
 }
 
 const failAt = (runId: string, name: string, failedPhase?: string) =>
@@ -82,24 +103,25 @@ test('the engine ends the trial of a run that fails before its worker starts', a
   ]);
 });
 
-test('eval.trial.result.get ends a trial that failed before this was recorded', async (t) => {
-  const { runId, stored } = await startedTrial(t);
-  failAt(runId, 'prepare');
-  assert.equal((await stored()).trial.status, 'running');
-  const [first, second] = await Promise.all([
-    evalTrialResultGet({ runId }),
-    evalTrialResultGet({ runId }),
-  ]);
-  for (const result of [first, second]) {
-    assert.equal(result.candidatePackage.status, 'final');
-    assert.equal(result.comparisonEligibility?.status, 'invalid');
-    assert.equal(result.experimentManifest?.trials[0]?.status, 'failed');
-  }
-  assert.equal(first.candidatePackage.packageHash, second.candidatePackage.packageHash);
-});
+for (const step of ['grade', 'prepare'])
+  test(`eval.trial.result.get ends a trial left open by a failed ${step}`, async (t) => {
+    const { runId, stored } = await startedTrial(t);
+    failAt(runId, step);
+    assert.equal((await stored()).trial.status, 'running');
+    const [first, second] = await Promise.all([
+      evalTrialResultGet({ runId }),
+      evalTrialResultGet({ runId }),
+    ]);
+    for (const result of [first, second]) {
+      assert.equal(result.candidatePackage.status, 'final');
+      assert.equal(result.comparisonEligibility?.status, 'invalid');
+      assert.equal(result.experimentManifest?.trials[0]?.status, 'failed');
+    }
+    assert.equal(first.candidatePackage.packageHash, second.candidatePackage.packageHash);
+  });
 
-test('a replay reopens the trial, so its worker output can still be finalized', async (t) => {
-  const { runId, experiment, stored } = await startedTrial(t);
+test('a replay reopens the trial, and its worker output is then finalized', async (t) => {
+  const { runId, stored, workerFinishes } = await startedTrial(t);
   const before = await stored();
   failAt(runId, 'dispatch', BEFORE_WORKER_LAUNCH);
   await settlePreWorkerTrial(runId);
@@ -119,14 +141,57 @@ test('a replay reopens the trial, so its worker output can still be finalized', 
   assert.equal(reopened.pkg.finalizedAt, undefined);
   assert.deepEqual(reopened.pkg.missingData, before.pkg.missingData);
   assert.deepEqual(reopened.pkg.diff, before.pkg.diff);
+  assert.deepEqual(reopened.pkg.comparisonEligibility, FIRST_OUTPUT_PENDING);
+  // The replay's worker finishes: its output is frozen and COMPLETE finalizes the package.
+  await workerFinishes();
+  await finalizeEvalResultPackageForRun(getRun(runId)!);
+  const finished = await stored();
+  assert.deepEqual([finished.pkg.status, finished.trial.status], ['final', 'final']);
+  assert.equal(finished.trial.packageHash, finished.pkg.packageHash);
+  assert.equal(finished.pkg.diff.available, true);
   // A package some worker produced is never reopened.
-  await writeResultPackageManifest(experiment.packagePath, {
-    ...reopened.pkg,
-    status: 'final',
-    finalizedAt: '2026-12-24T06:00:00.000Z',
-  });
   await reopenPreWorkerTrial(runId);
-  assert.equal((await stored()).pkg.status, 'final');
+  assert.deepEqual((await stored()).pkg, finished.pkg);
+});
+
+test('a replay that begins while the failure is being recorded still reopens the trial', async (t) => {
+  // Each round lets the settlement run a little further before the replay takes the run.
+  for (let ticks = 0; ticks < 12; ticks += 1) {
+    const { runId, stored } = await startedTrial(t);
+    failAt(runId, 'prepare');
+    const settled = settlePreWorkerTrial(runId);
+    for (let tick = 0; tick < ticks; tick += 1) await new Promise(setImmediate);
+    updateRun(runId, { status: 'preparing', completedAt: undefined });
+    await Promise.all([settled, reopenPreWorkerTrial(runId)]);
+    const { pkg, trial } = await stored();
+    assert.deepEqual([pkg.status, trial.status], ['draft', 'running'], `after ${ticks} ticks`);
+  }
+});
+
+test('trials that end while others are recorded keep every row of the experiment', async (t) => {
+  const { runId, experiment, stored, workerFinishes } = await startedTrial(t);
+  const { trial } = await stored();
+  const file = experiment.experimentManifestPath;
+  const record = (trialId: string) =>
+    updateEvalExperimentManifest(file, ({ trials }) => ({
+      trials: [...trials, { ...trial, trialId, runId: trialId }],
+    }));
+  const ids = async () =>
+    (await readEvalExperimentManifest(file)).trials.map((row) => `${row.trialId}:${row.status}`);
+  failAt(runId, 'prepare');
+  await Promise.all([record('b'), settlePreWorkerTrial(runId), record('c')]);
+  assert.deepEqual((await ids()).sort(), ['b:running', 'c:running', 'trial:failed']);
+  updateRun(runId, { status: 'completing', completedAt: undefined });
+  await reopenPreWorkerTrial(runId);
+  await workerFinishes();
+  await Promise.all([record('d'), finalizeEvalResultPackageForRun(getRun(runId)!), record('e')]);
+  assert.deepEqual((await ids()).sort(), [
+    'b:running',
+    'c:running',
+    'd:running',
+    'e:running',
+    'trial:final',
+  ]);
 });
 
 test('a failure after the worker launched, or a live run, keeps its trial open', async (t) => {

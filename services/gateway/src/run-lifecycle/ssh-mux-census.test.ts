@@ -150,3 +150,24 @@ test('only the title of a mux master, detached and leading its group, is exempt'
   ])
     assert.equal(isSshMuxMaster(args), false, args);
 });
+
+test('Linux names every ssh process alike, so its arguments decide', async () => {
+  const row = (pid: string, parent = '1') => ({
+    pid,
+    parent,
+    group: Number(pid),
+    identity: 'Thu Dec 24 05:00:00 2026',
+    command: 'ssh',
+  });
+  const args: Record<string, string> = {
+    '90': 'ssh: /home/u/.ssh/cm/github.com-5d06 [mux]',
+    '91': 'ssh -N -L 8080:localhost:80 host',
+  };
+  const asked: string[] = [];
+  const exempt = await checkoutlessPids([row('90'), row('91'), row('92', '40')], async (pids) => {
+    asked.push(...pids);
+    return pids.map((pid) => `${pid} ${args[pid]}`).join('\n');
+  });
+  assert.deepEqual([...exempt], ['90']);
+  assert.deepEqual(asked, ['90', '91']);
+});

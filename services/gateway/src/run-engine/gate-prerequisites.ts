@@ -43,10 +43,7 @@ import { findingsDigest } from '../core/findings-digest.js';
 import { lazyImport } from '../core/lazy-import.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import { ORCHESTRATOR_LOCALITY } from '../core/slot-io.js';
-import {
-  evalWorkerBlockedReason,
-  neverOwedByBlockedWorker,
-} from '../evals/blocked-first-output.js';
+import { evalWorkerBlockedReason } from '../evals/blocked-first-output.js';
 import { assertQaCompletion } from '../qa/completion.js';
 import { loadReviewApprovalPolicy, reviewPolicyFindings } from '../review/approval-policy.js';
 import { parseStructuredReviewFeedback } from '../review/feedback.js';
@@ -96,6 +93,7 @@ import {
 } from '../tasks/worker-terminal-contract.js';
 
 import { assessRecordedAcceptance } from './acceptance-proof.js';
+import { reasonsBlockedWorkerOwes } from './blocked-output-reasons.js';
 import { baseMergeConflictMessage } from './branch-freshness.js';
 import { readVisualReviewPolicy } from './claim-reviews.js';
 import { heldGateCheckout, readDeterministicGateChecks } from './deterministic-gate-read.js';
@@ -1115,14 +1113,15 @@ export async function assertRunGateReady(
   // Its missing verdicts and proof, under every evidence policy, are the measured
   // outcome, not prerequisites.
   const blockedOutput = outputCompletion && isSelfBlockedEvalOutput(run);
-  const reasons = gateReasonsForAction(readiness, actionId).filter(
+  const unmet = gateReasonsForAction(readiness, actionId).filter(
     (reason) =>
       !(
         outputCompletion &&
         reason.code === 'evidence-policy-unsatisfied' &&
         reason.evidencePolicy === 'claim-verdict'
-      ) && !(blockedOutput && neverOwedByBlockedWorker(run, reason.code)),
+      ),
   );
+  const reasons = blockedOutput ? await reasonsBlockedWorkerOwes(run, unmet) : unmet;
   if (
     reasons.length ||
     readiness.state === 'collecting' ||

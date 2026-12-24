@@ -212,9 +212,41 @@ test('the missing receipt still refuses once the worker edited, committed or did
   assert.deepEqual(await refusal(), ['deterministic-missing']);
   setBlind(blind({ headSha: 'e'.repeat(40) }));
   assert.deepEqual(await refusal(), ['deterministic-missing']);
+  // Its own commits cancel out, and the checkout still holds them.
+  setBlind({ ...blind(), baseSha: 'e'.repeat(40) });
+  assert.deepEqual(await refusal(), ['deterministic-missing']);
   setBlind(blind());
   updateRunStep(runId, 'monitor', { status: 'done', outputs: {} });
   assert.deepEqual(await refusal(), ['deterministic-missing']);
+});
+
+test('an uncommitted change the source diff leaves out still refuses', async (t) => {
+  const { refusal } = await blockedTrial(t);
+  const lockfile = path.join(repo, 'yarn.lock');
+  await writeFile(lockfile, '# changed\n');
+  try {
+    assert.deepEqual(await refusal(), ['deterministic-missing']);
+  } finally {
+    await rm(lockfile);
+  }
+  assert.deepEqual(await refusal(), []);
+});
+
+test('only the unreached local CI step is let go, and only with its frozen command', async (t) => {
+  const { taskDir, refusal } = await blockedTrial(t);
+  const contract = path.join(taskDir, 'inputs/worker-terminal-contract.json');
+  const check = { checklist: 'CHECKLIST.md', stepNumber: 1, command: 'true' };
+  for (const declared of [
+    { ...check, reference: 'ci.local_check', command: null },
+    { ...check, reference: 'ci.other_check' },
+  ]) {
+    await writeFile(contract, JSON.stringify({ deterministicChecks: [declared] }));
+    await writeFile(
+      path.join(taskDir, 'CHECKLIST.md'),
+      `- [ ] 1. Check [DETERMINISTIC: ${declared.reference}]\n`,
+    );
+    assert.deepEqual(await refusal(), ['deterministic-missing'], JSON.stringify(declared));
+  }
 });
 
 test('a CI check the blocked worker ran and failed still refuses', async (t) => {
