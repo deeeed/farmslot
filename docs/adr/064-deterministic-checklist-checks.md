@@ -175,6 +175,19 @@ run's `engineState.evalExperiment.review === false`. On such a run a refused
 scored as a refusal naming its cause. Runs with a human gate keep today's
 behaviour, including the untestable override recorded by an authorized person.
 
+**Correction (2026-12-24, #3219):** The refusal ends the run only when every step
+is checked and at least one reason is something the worker cannot refresh. Two
+reasons are stale proof, and a refusal that names only those leaves the run open:
+
+- a declared proof was written after its step was last marked;
+- a clean recipe attempt was recorded at another commit.
+
+The refusal still stands. It names the step to mark again or the recipe to rerun,
+and the worker then runs `mark complete` again. Marking a completion row again
+restates its claim. Missing, empty, mismatched, dirty or unreadable proof still
+ends the run as `blocked`. A worker that stops instead of refreshing its proof is
+ended by the gateway's idle handling.
+
 ## Amendment 7 (2026-11-15): Checklist order, and optional steps
 
 **Status:** Accepted, directed by Arthur on 2026-11-15 after blind trial 40d98f79.

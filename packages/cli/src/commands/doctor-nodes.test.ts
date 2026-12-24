@@ -373,7 +373,12 @@ test('a process reports its exit code and stderr, and a missing program fails', 
     exitCode: 3,
     stderr: 'why\n',
   });
+  const timers = () => process.getActiveResourcesInfo().filter((type) => type === 'Timeout').length;
+  const before = timers();
   assert.equal((await runProcess('/nonexistent/tool', [])).exitCode, null);
+  assert.equal(timers(), before, 'the time limit of a program that never started is cleared');
+  const endless = ['-e', 'setInterval(() => {}, 1000)'];
+  assert.equal((await runProcess(process.execPath, endless, 50)).exitCode, null);
 });
 
 test('flags that do not belong together are refused before the gateway is called', async (t) => {
