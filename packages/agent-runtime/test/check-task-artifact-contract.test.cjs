@@ -841,6 +841,18 @@ function runCheckerAsync(scriptPath, targetTaskDir) {
 
     // Fast in-process evaluation of all guard cases (avoids per-case Node startup overhead).
     const { evaluateArtifactContractGuards } = await import(pathToFileURL(checker).href);
+    // A blind eval trial never commits: a dirty run at HEAD is its final evidence.
+    const uncommitted = { headSha, uncommittedOutput: true };
+    assert.deepEqual(
+      evaluateArtifactContractGuards(summaryDir('clean at HEAD'), uncommitted),
+      [],
+      'an unchanged tree keeps its clean evidence',
+    );
+    assert.match(
+      evaluateArtifactContractGuards(summaryDir('dirty at an older commit'), uncommitted).join(),
+      /does not match current HEAD/,
+      'uncommitted output still binds evidence to its base commit',
+    );
     const staleIssues = evaluateArtifactContractGuards(staleAndDriftDir, { headSha });
     assert.ok(
       staleIssues.some((msg) => /stale evidence provenance.*git_ref=/i.test(msg)),
@@ -969,6 +981,35 @@ function runCheckerAsync(scriptPath, targetTaskDir) {
       [],
       'a clean run at the bound checkout HEAD passes although the task checkout has another HEAD',
     );
+    // Uncommitted output: a clean run is current until a tracked file changes after it.
+    const cleanRun = boundCase('bound-target-uncommitted', {
+      sourceCommit: targetSha,
+      sourceDirty: false,
+      sourceRoot: targetRepo,
+    });
+    assert.deepEqual(evaluateArtifactContractGuards(cleanRun, { uncommittedOutput: true }), []);
+    const trackedFile = path.join(targetRepo, targetGit(['ls-files']).split('\n')[0]);
+    const trackedBytes = readFileSync(trackedFile);
+    writeFileSync(trackedFile, 'edited after the run\n');
+    assert.match(
+      evaluateArtifactContractGuards(cleanRun, { uncommittedOutput: true }).join(),
+      /records a run at sourceCommit=.* predates the working tree's latest tracked change/,
+    );
+    // A dirty run is current until a later edit, or until its change is reverted.
+    const dirtyRun = (name, endedAt) =>
+      evaluateArtifactContractGuards(
+        boundCase(name, {
+          sourceCommit: targetSha,
+          sourceDirty: true,
+          sourceRoot: targetRepo,
+          endedAt: new Date(endedAt).toISOString(),
+        }),
+        { uncommittedOutput: true },
+      );
+    assert.deepEqual(dirtyRun('uncommitted-after-edit', Date.now() + 1000), []);
+    assert.match(dirtyRun('uncommitted-then-edited', Date.now() - 60_000).join(), /predates/);
+    writeFileSync(trackedFile, trackedBytes);
+    assert.match(dirtyRun('uncommitted-reverted', Date.now() + 1000).join(), /predates/);
     const boundStale = evaluateArtifactContractGuards(
       boundCase('bound-target-stale', {
         sourceCommit: headSha,

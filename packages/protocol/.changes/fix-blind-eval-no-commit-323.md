@@ -1,0 +1,1 @@
+- The worker terminal contract can carry `uncommittedOutput` for runs whose output is their working-tree diff.

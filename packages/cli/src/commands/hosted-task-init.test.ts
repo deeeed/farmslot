@@ -430,15 +430,24 @@ test('hosted tasks without derived acceptance keep their configured policies', a
 test('an unattended run projection launches and keeps its stamp', async () => {
   const { builtinTerminalContract } = await import('@farmslot/agent-runtime');
   const { hostedTerminalPolicy } = await import('./hosted-task-init.js');
+  const stamped = (uncommittedOutput: unknown) => {
+    const valid = request();
+    const terminalContract = { ...builtinTerminalContract('dev'), uncommittedOutput };
+    return () =>
+      parseHostedTaskInitRequest({ ...valid, task: { ...valid.task, terminalContract } });
+  };
+  assert.doesNotThrow(stamped(true));
+  assert.throws(stamped('false'), /invalid or forbidden/, 'a stamp is a boolean');
   for (const flow of ['dev', 'fix-bug', 'review', 'ci-fix', 'pr-complete']) {
     const configured = builtinTerminalContract(flow);
     const task = {
       ...request().task,
       flow,
-      terminalContract: { ...configured, unattendedCompletion: true },
+      terminalContract: { ...configured, unattendedCompletion: true, uncommittedOutput: true },
     };
     const projected = hostedTerminalPolicy(task, configured);
     assert.equal(projected.unattendedCompletion, true, `${flow}: the stamp must survive`);
+    assert.equal(projected.uncommittedOutput, true, `${flow}: the stamp must survive`);
     assert.equal(projected.requireSignal, configured.requireSignal);
     assert.deepEqual(projected.commands, configured.commands);
   }
@@ -449,6 +458,7 @@ test('an unattended run projection launches and keeps its stamp', async () => {
     configured,
   );
   assert.equal('unattendedCompletion' in attended, false);
+  assert.equal('uncommittedOutput' in attended, false);
   // The field is still not a door into the node's gates: a weakened policy
   // alongside the stamp is refused exactly as before.
   assert.throws(

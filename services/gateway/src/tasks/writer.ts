@@ -421,6 +421,7 @@ export function artifactOnlyReplayForRun(
         ? run.engineState?.evalExperiment?.blind?.baseSha
         : undefined) ??
       undefined,
+    ...(run.engineState?.evalExperiment?.blind ? { uncommittedOutput: true } : {}),
     ...(run.engineState?.evalExperiment
       ? {
           ignoredPaths: [
@@ -1525,6 +1526,8 @@ export async function writeTaskFile(
   // the refusal instead, and the trial stays scorable.
   if (run.engineState?.evalExperiment?.review === false)
     terminalContract.unattendedCompletion = true;
+  const artifactOnlyReplay = artifactOnlyReplayForRun(run);
+  if (artifactOnlyReplay?.uncommittedOutput) terminalContract.uncommittedOutput = true;
 
   const taskData: Omit<TaskInitSpec, 'execution' | 'markCommand' | 'template'> = {
     taskDir: path.posix.join(slotVars.remoteRepo, vars.TASK_DIR),
@@ -1570,7 +1573,7 @@ export async function writeTaskFile(
       : {
           operatorPlan: await readFile(path.join(taskAbsDir, EXECUTION_CHECKLIST_DOCUMENT), 'utf8'),
         }),
-    artifactOnlyReplay: artifactOnlyReplayForRun(run),
+    artifactOnlyReplay,
   };
   if (run.acceptanceContractVersion === 1) await assertAcceptanceContractVersion1(slotVars);
   // The node producer imports project tooling from the slot checkout, which prepare

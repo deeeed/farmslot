@@ -29,7 +29,11 @@ import type {
   SelectedExecutionTemplate,
 } from '../execution-template/types.js';
 
-import { applyArtifactOnlyTaskPolicy, type ArtifactOnlyReplay } from './artifact-only.js';
+import {
+  applyArtifactOnlyChecklistPolicy,
+  applyArtifactOnlyTaskPolicy,
+  type ArtifactOnlyReplay,
+} from './artifact-only.js';
 import {
   completeInterruptedRepin,
   repinTaskExecution,
@@ -82,6 +86,7 @@ export {
 export * from './required-skills.js';
 export * from './review-rules.js';
 export * from './task-document.js';
+export * from './uncommitted-output.js';
 export * from './write.js';
 // The renderer lives in protocol; re-exported so CLI wrappers reach it through the runtime entry.
 export { renderTemplatePlaceholders } from '@farmslot/protocol';
@@ -344,7 +349,7 @@ export async function taskInit(spec: TaskInitSpec): Promise<TaskInitResult> {
   if (requiredSkillsSection) taskMarkdown = `${taskMarkdown.trimEnd()}\n\n${requiredSkillsSection}`;
   if (spec.artifactOnlyReplay) {
     if (checklistMarkdown !== null)
-      checklistMarkdown = applyArtifactOnlyTaskPolicy(
+      checklistMarkdown = applyArtifactOnlyChecklistPolicy(
         checklistMarkdown,
         spec.artifactOnlyReplay,
         taskMarkdown,

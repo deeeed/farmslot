@@ -25,7 +25,8 @@ export function shouldApplyArtifactOnlyTaskPolicy(run: RunContractRun): boolean 
 /**
  * The `## Run contract` section for an autonomous dev or fix-bug run, or `null`.
  * Interactive and validation runs get none: their checklist owns pauses and pushes.
- * Comparison replays get none either: their replay guardrails commit locally and never publish.
+ * Comparison replays get none either: their replay guardrails never publish, and state whether to
+ * commit locally (ordinary replays) or never commit (blind eval trials).
  * Other artifact-only runs never publish, but the engine still requires their
  * work committed, so their contract asks for a local commit and no push.
  */

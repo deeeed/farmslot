@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
+import { adaptToUncommittedOutput } from '@farmslot/agent-runtime';
 import { GIT_DIFF_COMMAND } from '@farmslot/agent-runtime/scripts/git-diff.cjs';
 import { buildDiffScopePacket } from '@farmslot/agent-runtime/scripts/review-diff-scope.cjs';
 import {
@@ -260,15 +261,18 @@ async function diffScopeSection(
   run: Run,
   defaultBranch: string | undefined,
 ): Promise<string> {
-  const base = await publicationBaseForRun(run, defaultBranch);
+  // A blind trial never commits: its change is the working tree against its prepared base.
+  const blindBase = run.engineState?.evalExperiment?.blind?.baseSha;
+  const namesCommand = blindBase
+    ? `git diff --no-ext-diff --no-renames --name-only -z ${shellQuote(blindBase)} -- && git ls-files --others --exclude-standard -z`
+    : `git diff --no-ext-diff --no-renames --name-only -z ${shellQuote(`origin/${await publicationBaseForRun(run, defaultBranch)}...HEAD`)} --`;
   let files: string[] = [];
   let unavailable: string | undefined;
   try {
-    const paths = await execOnSlot(
-      vars,
-      `git diff --no-ext-diff --no-renames --name-only -z ${shellQuote(`origin/${base}...HEAD`)} --`,
-      { cwd: vars.remoteRepo, timeout: 30_000 },
-    );
+    const paths = await execOnSlot(vars, namesCommand, {
+      cwd: vars.remoteRepo,
+      timeout: 30_000,
+    });
     if (paths.exitCode !== 0) throw new Error('Cannot read the publication-base diff');
     files = paths.stdout.split('\0').filter(Boolean);
   } catch (error) {
@@ -499,6 +503,8 @@ export async function expandReviewFixTemplate(
     DEFAULT_BRANCH: getProjectField(pv.projectJson, 'default_branch') || DEFAULT_BRANCH,
   };
 
+  // A blind trial's fix stays in the working tree, like its first output.
+  if (run.engineState?.evalExperiment?.blind) template = adaptToUncommittedOutput(template);
   template = expandSourceBindings(template, pv.sourceContext);
   // Hooks pass covers {{farmslot_dir}}, {{SLOT_ID}}, {{recipe_*}} beyond the
   // explicit set; explicit values land last so reviewer-authored ISSUES text
