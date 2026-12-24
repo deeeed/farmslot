@@ -313,7 +313,7 @@ test('installs on one host take turns, and a held lock is reported', async (t) =
   // asdf's loose match would answer 24.1 with 24.19.0.
   assert.equal((await slot.provision('24.1')).version, '24.1.0');
 
-  const lock = path.join(slot.asdf, '.farmslot-nodejs.lock');
+  const lock = path.join(slot.asdf, '.asdf-nodejs-install.lock');
   appendFileSync(lock, '');
   const holder = spawn('python3', [
     '-c',
@@ -324,5 +324,5 @@ test('installs on one host take turns, and a held lock is reported', async (t) =
   const blocked = await slot.provision('24.11', 0.3);
   holder.stdin.end();
   await once(holder, 'close');
-  assert.match(blocked.error, /another Node install still holds .*\.farmslot-nodejs\.lock/);
+  assert.match(blocked.error, /another Node install still holds .*\.asdf-nodejs-install\.lock/);
 });
