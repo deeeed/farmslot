@@ -390,7 +390,7 @@ test('a blind trial fix brief carries the isolation rules and no reference path'
       file: '../fixture-reference-ref/src/parser.ts',
       line: 3,
       description:
-        'Compare against `/nonexistent/fixture-reference-ref/src/parser.ts:3` and /srv/other-ref/a.ts, not /nonexistent/repo/src/parser.ts or src/git-ref/a.ts',
+        'Compare against `/nonexistent/fixture-reference-ref/src/parser.ts:3` and /srv/other-ref/a.ts, not /nonexistent/repo/src/parser.ts or src/git-ref/a.ts. See file:///srv/other-ref/a.ts#L17, --from=/srv/other-ref/a.ts and fixture-reference-ref/b.ts, not file:///nonexistent/repo/src/a.ts',
     },
   ]);
   assert.doesNotMatch(quoted, /fixture-reference-ref|other-ref|review-feedback/);
@@ -398,6 +398,20 @@ test('a blind trial fix brief carries the isolation rules and no reference path'
     quoted,
     /Compare against `\[path outside this checkout\]` and \[path outside this checkout\], not \/nonexistent\/repo\/src\/parser\.ts or src\/git-ref\/a\.ts/,
   );
+  assert.match(
+    quoted,
+    /, --from=\[path outside this checkout\] and \[path outside this checkout\], not file:\/\/\/nonexistent\/repo\/src\/a\.ts/,
+  );
+  // A template that relied on the feedback files gets the findings themselves, once.
+  for (const template of [
+    'Read {{REVIEW_FEEDBACK_FILES}}\n',
+    'Read {{TASK_DIR}}/artifacts/review-feedback.md\n',
+  ]) {
+    await writeFile(path.join(root, 'templates/worker/review-fix.md'), template);
+    const brief = await expandReviewFixTemplate(vars, 'tasks/fix', run, issues);
+    assert.equal(brief.split('- **module.ts:7** — Wrong value').length, 2, template);
+    assert.doesNotMatch(brief, /review-feedback/);
+  }
   assert.match(blind, /## Blind eval isolation/);
   // Its judge's findings are quoted in that brief, so the judge gets no reference path either.
   await writeFile(

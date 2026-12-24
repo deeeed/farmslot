@@ -57,20 +57,27 @@ export function workerFindings(
     )
     .join('\n');
   if (!run.engineState?.evalExperiment?.blind) return text;
-  const names = new Set(
-    Object.values(referenceRepos ?? {}).flatMap((entry) => entry.local_name || []),
-  );
-  return text.replace(/[^\s`'"()<>[\],;|*]+/gu, (token) => {
-    const file = path.posix.normalize(token);
-    if (`${file}/`.startsWith(`${repo}/`)) return token;
-    const segments = file.split('/').map((segment) => segment.replace(/[^\w-]+\d*$/u, ''));
-    const outside = /^(?:\/|~|\.\.\/)/u.test(file);
-    const reference = segments.some(
-      (segment) => names.has(segment) || (outside && /.-ref$/u.test(segment)),
-    );
-    return reference ? '[path outside this checkout]' : token;
+  const names = Object.values(referenceRepos ?? {}).flatMap((entry) => entry.local_name || []);
+  const masked = '[path outside this checkout]';
+  // Wherever a path starts, also inside `file://` or `--from=`, it is judged without its prefix.
+  const paths = text.replace(/(?<![\w.-])(?:~|\.\.)?\/[^\s`'"()<>[\],;|*]+/gu, (found) => {
+    const file = path.posix.normalize(found);
+    if (`${file}/`.startsWith(`${repo}/`)) return found;
+    const parts = file.split('/').map((part) => part.replace(/(?:[^\w.-].*|\.+)$/u, ''));
+    return parts.some((part) => names.includes(part) || /.-ref$/u.test(part)) ? masked : found;
   });
+  // A declared reference is also known by its bare name.
+  return paths.replace(/(?<![\w./-])[\w.-]+(?:\/[^\s`'"()<>[\],;|*]*)?/gu, (found) =>
+    names.includes(found.split('/')[0]!.replace(/\.+$/u, '')) ? masked : found,
+  );
 }
+
+/**
+ * A blind fix brief lists its findings once and never points at the judge's feedback files, which
+ * hold its unmasked words. Templates without `{{ISSUES}}` relied on those files alone.
+ */
+export const blindFeedback = (template: string, findings: string) =>
+  template.includes('{{ISSUES}}') ? 'Every finding is listed in this brief.' : findings;
 
 /** The isolation section of a brief: empty unless the run is a blind trial. */
 export const blindIsolation = (run: Run) =>

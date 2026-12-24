@@ -105,6 +105,9 @@ mock.module('../core/exec.js', {
           stderr: '',
           stdout: '## Findings\n\n- **a.ts:1** — fix the finding\n- **b.ts:2** — fix the other\n',
         };
+      // The liveness walk under the pane: exit 1 is a certain absence.
+      if (command.includes('FARMSLOT_RUNNER_PATTERN'))
+        return { exitCode: 1, stderr: '', stdout: '' };
       if (relaunchPaneId && command.includes("-F '#{pane_id}'")) {
         if (paneIdMisses > 0) {
           paneIdMisses -= 1;
@@ -253,6 +256,7 @@ const {
   resumeReviewFixPromptDelivery,
   ReviewFixDeliveryError,
 } = await reloadReviewOrchestratorForTest('restart-fix-signal');
+const { recoverReviewFixPass } = await import('./orchestrator/fix-recovery.js');
 
 async function flush() {
   for (let i = 0; i < 8; i++) await new Promise((resolve) => setImmediate(resolve));
@@ -536,7 +540,7 @@ async function until(done: () => boolean, tickMs = 0, t?: TestContext) {
 }
 
 /** Settles a recovered review step under mocked timers, to its result or its error. */
-async function settled(t: TestContext, reviewing: ReturnType<typeof executeReview>) {
+async function settled(t: TestContext, reviewing: Promise<unknown>) {
   let done = false;
   const outcome = reviewing.then(
     (result) => {
@@ -723,6 +727,57 @@ for (const runner of ['scripted', 'pi'] as const)
       failure instanceof ReviewFixDeliveryError,
       `the new send has no proof yet, and no Replay answered it: ${JSON.stringify(failure)}`,
     );
+  });
+
+for (const delivered of [true, false])
+  test(`an eval fix worker that disappeared ${delivered ? 'after' : 'before'} taking its fix ${delivered ? 'gets no second send' : 'is relaunched'}`, async (t) => {
+    const run = await reviewFixRunAtReload(t, 'tmux', 'pi');
+    withPrimaryWorker(run.id);
+    fixSignal = {};
+    paneCommand = 'zsh';
+    updateRun(run.id, {
+      engineState: {
+        ...getRun(run.id)!.engineState,
+        evalExperiment: {
+          experimentId: 'e',
+          experimentKey: 'k',
+          candidateStrategyFingerprint: 'f',
+          experimentManifestPath: '/gateway/experiment.json',
+          trialId: 't',
+          packagePath: '/gateway/package.json',
+        },
+      },
+      agentContexts: getRun(run.id)!.agentContexts!.map((context) =>
+        context.role === 'review-fix'
+          ? {
+              ...context,
+              promptDeliveryStartedAt: undefined,
+              ...(delivered ? { promptDeliveredAt: '2026-11-01T17:01:12.000Z' } : {}),
+            }
+          : context,
+      ),
+    });
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.parse('2026-11-01T17:26:42Z') });
+    await settled(
+      t,
+      recoverReviewFixPass({
+        vars,
+        taskDir: 'tasks/review',
+        slotId: vars.slotId,
+        runId: run.id,
+        start: Date.now(),
+        reviewRunner: 'codex',
+        model: 'gpt-6.2-sol',
+        workerRunner: 'pi',
+        maxRetries: 1,
+        reviewTimeoutMs: 60_000,
+        validationDepth: 'static-code',
+        findingsArtifactScope: null,
+      }),
+    );
+    const relaunches = tmuxInput.filter((command) => command.includes('respawn-window')).length;
+    assert.equal(relaunches > 0, !delivered);
+    assert.equal(fixContext(run.id)?.status, 'blocked', 'the fix pass is settled either way');
   });
 
 test('the replaced worker signal cannot confirm a relaunch, however late and whatever its clock', async (t) => {

@@ -1,10 +1,11 @@
-// The opted-in fix turn on a real checkout, run store and review entry; no module is mocked.
+// The opted-in fix turn on a real checkout, run store and review entry. Only the reviewer's model
+// process has a stand-in.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { after, test, type TestContext } from 'node:test';
+import { after, mock, test, type TestContext } from 'node:test';
 
 import type { AgentContext, ReviewIssue } from '@farmslot/protocol';
 
@@ -43,6 +44,17 @@ process.env.NODE_TEST_CONTEXT = '1';
 process.env.FARMSLOT_TEST_STATUS_FILE = path.join(root, 'fix-turn-status.json');
 
 await import('../runtime/mock-pty.test-support.js');
+let reReview: (loopNumber: number) => void = () => assert.fail('no reviewer may start');
+const reviewAgent = await import('../review/native-review-agent.js');
+mock.module('../review/native-review-agent.js', {
+  namedExports: {
+    ...reviewAgent,
+    runNativeReviewAgent: async ({ loopNumber }: { loopNumber: number }) => {
+      reReview(loopNumber);
+      return { verdict: 'pass' as const, issues: [] };
+    },
+  },
+});
 const { executeReview } = await import('../review/orchestrator.js');
 const { getOrchestratorTaskRoot } = await import('../core/config.js');
 const { rewriteStatusFile } = await import('../core/state.js');
@@ -158,6 +170,21 @@ function recordFixContext(
   });
 }
 
+/** The worker's own terminal fix signal, on disk as the gateway reads it after a restart. */
+async function endFix(status: 'complete' | 'failed' | 'blocked'): Promise<string> {
+  const taskDir = 'tasks/restarted';
+  await mkdir(path.join(repo, taskDir), { recursive: true });
+  await writeFile(
+    path.join(repo, taskDir, REVIEW_FIX_CHECKLIST_TARGET.signal),
+    JSON.stringify({
+      status,
+      timestamp: new Date(Date.now() + 1_000).toISOString(),
+      reason: 'needs credentials',
+    }),
+  );
+  return `${taskDir}/REVIEW-FIX.md`;
+}
+
 test('an opted-in trial records its post-fix output beside the untouched first output', async (t) => {
   const { runId, first, gatewayDir, blindNow } = await judgedTrial(t, 1);
   const frozen = structuredClone(blindNow().firstOutput);
@@ -271,21 +298,7 @@ test('an acknowledged fix that never ends counts as the retry and says why', asy
 for (const fix of ['complete', 'failed', 'blocked'] as const)
   test(`a restart after the re-review settled reviews nothing again; worker ${fix}`, async (t) => {
     const { runId, first, blindNow } = await judgedTrial(t, 1);
-    recordFixContext(runId, fix);
-    const signal = {
-      status: fix,
-      timestamp: new Date(Date.now() + 1_000).toISOString(),
-      reason: 'needs credentials',
-    };
-    const taskFile = 'tasks/restarted/REVIEW-FIX.md';
-    await mkdir(path.join(repo, 'tasks/restarted'), { recursive: true });
-    await writeFile(
-      path.join(repo, 'tasks/restarted', REVIEW_FIX_CHECKLIST_TARGET.signal),
-      JSON.stringify(signal),
-    );
-    updateRun(runId, {
-      agentContexts: getRun(runId)!.agentContexts!.map((context) => ({ ...context, taskFile })),
-    });
+    recordFixContext(runId, fix, { taskFile: await endFix(fix) });
     const attempt = {
       loopNumber: 2,
       mode: 'warm' as const,
@@ -326,7 +339,7 @@ for (const fix of ['complete', 'failed', 'blocked'] as const)
     const result = await executeReview(runId, slotId, { validationDepth: 'static-code' });
     // The same as without a restart: only a block overrides the re-review, with its own reason.
     const expected = fix === 'blocked' ? 'issues' : 'pass';
-    const reason = fix === 'blocked' ? signal.reason : undefined;
+    const reason = fix === 'blocked' ? 'needs credentials' : undefined;
     assert.equal(result.verdict, expected);
     assert.equal(result.reason, reason);
     assert.deepEqual(
@@ -359,4 +372,24 @@ for (const status of ['failed', 'blocked'] as const)
     assert.equal(result.retryCount, 0);
     assert.equal(blindNow().fixTurn?.finalOutput, undefined);
     assert.match(blindNow().fixTurn?.reason ?? '', /did not reach the worker/);
+  });
+
+// The gateway stopped after the worker ended its fix and before its re-review settled.
+for (const fix of ['complete', 'failed', 'blocked'] as const)
+  test(`a restart during the re-review finishes it; worker ${fix}`, async (t) => {
+    const { runId, blindNow } = await judgedTrial(t, 1);
+    recordFixContext(runId, fix, { taskFile: await endFix(fix) });
+    const loops: number[] = [];
+    reReview = (loop) => loops.push(loop);
+    t.after(() => (reReview = () => assert.fail('no reviewer may start')));
+    const result = await executeReview(runId, slotId, { validationDepth: 'static-code' });
+    assert.deepEqual(loops, [2], 'the re-review continues at its own loop');
+    assert.equal(result.verdict, fix === 'blocked' ? 'issues' : 'pass');
+    assert.equal(result.reason, fix === 'blocked' ? 'needs credentials' : undefined);
+    assert.equal(result.retryCount, 1);
+    assert.deepEqual(
+      result.attempts?.map(({ verdict }) => verdict),
+      ['issues', fix === 'blocked' ? 'failed' : 'pass'],
+    );
+    assert.ok(blindNow().fixTurn?.finalOutput);
   });

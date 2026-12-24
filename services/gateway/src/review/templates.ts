@@ -41,6 +41,7 @@ import { GatewayMethodError } from '../core/method-error.js';
 import { shellQuote } from '../core/tmux.js';
 import { projectWorkerTemplatePath } from '../core/worker-templates.js';
 import {
+  blindFeedback,
   blindIsolation,
   blindReferences,
   judgeReferences,
@@ -519,21 +520,21 @@ export async function expandReviewFixTemplate(
   const pv = await loadProjectVars(run.project);
 
   const isolation = blindIsolation(run);
+  const findings = workerFindings(run, issues, vars.remoteRepo, pv.projectJson.reference_repos);
+  template = expandSourceBindings(template, pv.sourceContext);
   const replacements: Record<string, string> = {
     CI_PARITY_CHECKLIST: REVIEW_FIX_CHECKLIST_TARGET.checklist,
     TASK_DIR: taskDir,
     REPO: vars.remoteRepo,
     TICKET: run?.ticketOrPr ?? '',
-    ISSUES: workerFindings(run, issues, vars.remoteRepo, pv.projectJson.reference_repos),
-    // The files hold the judge's unmasked words; a blind brief already lists every finding.
+    ISSUES: findings,
     REVIEW_FEEDBACK_FILES: isolation
-      ? '- The findings listed in this brief.'
+      ? blindFeedback(template, findings)
       : reviewFeedbackFileList(taskDir, reviewFeedbackPathsForFix(run, taskDir)),
     RUNTIME_DIR: runtimeDir,
     DEFAULT_BRANCH: getProjectField(pv.projectJson, 'default_branch') || DEFAULT_BRANCH,
   };
 
-  template = expandSourceBindings(template, pv.sourceContext);
   // Hooks pass covers {{farmslot_dir}}, {{SLOT_ID}}, {{recipe_*}} beyond the
   // explicit set; explicit values land last so reviewer-authored ISSUES text
   // is never re-expanded and a colliding var cannot consume the placeholder.

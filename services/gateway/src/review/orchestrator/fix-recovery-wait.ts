@@ -31,7 +31,7 @@ import {
   reconcileRecoveredFixPromptDelivery,
   resumeReviewFixPromptDelivery,
 } from './fix-prompt-recovery.js';
-import { recordReviewFixDelivered } from './fix-session.js';
+import { recordReviewFixDelivered, reviewFixWasDelivered } from './fix-session.js';
 import {
   readOptionalReviewFixSignal,
   reviewFixHasActivity,
@@ -202,6 +202,13 @@ async function resolveRecoveredFixDelivery(opts: {
       }
     }
     if (delivery.status !== 'relaunch-required' || replacement > 0) break;
+    // An eval worker gets its findings once, even if it took them and then disappeared.
+    const current = getRun(runId);
+    const taken = current?.agentContexts?.find(({ id }) => id === fixContext.id) ?? fixContext;
+    if (current?.engineState?.evalExperiment && reviewFixWasDelivered(taken)) {
+      delivery = { status: 'blocked', reason: 'The eval fix worker ended without a signal' };
+      break;
+    }
     if (!(await relaunchWorkerForFix(vars, workerRunner, model, runId))) {
       delivery = { status: 'blocked', reason: 'Review-fix worker relaunch failed' };
       break;
@@ -389,7 +396,8 @@ export async function reconcileAndAwaitRecoveredFixSignal(opts: {
   const { delivery, fixSignal } = await resolveRecoveredFixDelivery(opts);
   if (fixSignal) return { outcome: 'signal', fixSignal };
 
-  if (delivery.status === 'delivered')
+  // Without a turn token only the prompt's submission is known; the worker's signal proves the rest.
+  if (delivery.status === 'delivered' && delivery.turnToken)
     await withNativeReviewMutation(() => recordReviewFixDelivered(opts.runId));
   if (delivery.status !== 'delivered' && delivery.status !== 'deferred') {
     return handleUndeliveredRecoveredFix({ ...opts, delivery });

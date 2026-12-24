@@ -8,6 +8,7 @@ import type {
   EvalFixTurn,
   EvalFixTurnRecord,
   Run,
+  WorkerSignal,
 } from '@farmslot/protocol';
 
 import { loadSlotVars } from '../core/config.js';
@@ -15,6 +16,7 @@ import { withNativeReviewMutation } from '../review/native-review-operation.js';
 import type { ReviewResult } from '../review/orchestrator.js';
 import { blockedReviewAttempt } from '../review/orchestrator/fix-completion.js';
 import { matchingRecoveredFixSignal } from '../review/orchestrator/fix-recovery-wait.js';
+import { reviewFixWasDelivered } from '../review/orchestrator/fix-session.js';
 import { readOptionalReviewFixSignal } from '../review/orchestrator/fix-signals.js';
 import { sha256Text } from '../run-engine/diff-artifact-utils.js';
 import { captureRunDiffSnapshot } from '../run-engine/diff-artifacts.js';
@@ -57,14 +59,25 @@ function resultOfFixTurn(first: ReviewResult, turn: EvalFixTurnRecord): ReviewRe
   };
 }
 
-/** The reason in the worker's own fix signal, which outlives the gateway. */
-async function workerBlockReason(run: Run, fix: AgentContext): Promise<string> {
-  if (!run.slotId || !fix.taskFile) return FIX_TURN_BLOCKED;
+/** How the worker itself ended its fix. Its signal file outlives the gateway. */
+export async function endedFixSignal(
+  run: Run,
+  fix: AgentContext,
+): Promise<WorkerSignal | undefined> {
+  if (!run.slotId || !fix.taskFile) return undefined;
   const vars = await loadSlotVars(run.slotId);
   const taskDir = path.posix.dirname(fix.taskFile);
   const signalPath = slotTaskRelPath(vars, taskDir, REVIEW_FIX_CHECKLIST_TARGET.signal);
   const raw = await readOptionalReviewFixSignal(vars, signalPath);
-  return matchingRecoveredFixSignal(run.id, fix, raw)?.reason ?? FIX_TURN_BLOCKED;
+  return matchingRecoveredFixSignal(run.id, fix, raw);
+}
+
+/** As without a restart, a re-review never clears the block of the worker it followed. */
+export function keepWorkerBlock(reviewed: ReviewResult, reason = FIX_TURN_BLOCKED): ReviewResult {
+  const attempts = [...(reviewed.attempts ?? [])];
+  const last = attempts.pop();
+  if (last) attempts.push(blockedReviewAttempt(last, reason));
+  return { ...reviewed, verdict: 'blocked', reason, attempts };
 }
 
 /** The turn's re-review when a restart lost everything after its reviewer settled. */
@@ -78,20 +91,15 @@ async function settledReReview(run: Run, first: ReviewResult): Promise<ReviewRes
       context.reviewResultValidatedAt,
   );
   if (!attempt || !settled) return undefined;
-  const earlier = first.attempts ?? [];
-  // As without a restart: a review never clears the worker's own block, and only a block counts.
-  const fix = evalFixContext(run);
-  if (fix?.status === 'blocked') {
-    const reason = await workerBlockReason(run, fix);
-    const attempts = [...earlier, blockedReviewAttempt(attempt, reason)];
-    return { ...first, verdict: 'blocked', reason, attempts };
-  }
-  return {
+  const reviewed: ReviewResult = {
     ...first,
     verdict: attempt.verdict === 'pass' ? 'pass' : 'issues',
     issues: attempt.issues ?? [],
-    attempts: [...earlier, attempt],
+    attempts: [...(first.attempts ?? []), attempt],
   };
+  const fix = evalFixContext(run);
+  if (fix?.status !== 'blocked') return reviewed;
+  return keepWorkerBlock(reviewed, (await endedFixSignal(run, fix))?.reason);
 }
 
 async function captureFinalOutput(
@@ -132,9 +140,9 @@ async function captureFinalOutput(
 /** The fix context exists before its send, so a turn a restart lost needs proof of acceptance. */
 function fixReachedWorker(run: Run, result: ReviewResult): boolean {
   const fix = evalFixContext(run);
-  if (!fix || result.fixDeliveryFailure) return false;
-  if (result.reason !== FIX_TURN_LOST) return true;
-  return Boolean(fix.promptDeliveredAt ?? fix.promptAcceptance ?? fix.lastSignalAt);
+  if (!fix) return false;
+  if (reviewFixWasDelivered(fix)) return true;
+  return !result.fixDeliveryFailure && result.reason !== FIX_TURN_LOST;
 }
 
 /**
@@ -164,7 +172,9 @@ export async function runEvalFixTurn(
   const captured = delivered
     ? await captureFinalOutput(run, blind, link.packagePath)
     : { reason: 'The findings did not reach the worker.' };
-  const ended = result.reason ?? (delivered && !reviewed ? FIX_TURN_LOST : undefined);
+  // A worker that took its fix and then disappeared did not miss a delivery.
+  const lost = delivered && !reviewed && (result.fixDeliveryFailure || !result.reason);
+  const ended = lost ? FIX_TURN_LOST : result.reason;
   const reason = [ended, captured.reason].filter(Boolean).join('; ');
   const turn: EvalFixTurnRecord = {
     completedAt: new Date().toISOString(),

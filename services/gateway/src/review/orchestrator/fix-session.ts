@@ -1,4 +1,4 @@
-import { isTerminalRunStatus, primaryRoleForFlow } from '@farmslot/protocol';
+import { type AgentContext, isTerminalRunStatus, primaryRoleForFlow } from '@farmslot/protocol';
 
 import { selectAgentContext, upsertAgentContext } from '../../agents/contexts.js';
 import { resolveExactTmuxWindowPane } from '../../core/tmux.js';
@@ -63,6 +63,10 @@ export async function recordReviewFixDelivered(runId: string): Promise<void> {
       promptDeliveredAt: new Date().toISOString(),
     });
 }
+
+/** Whether anything proves the worker took this attempt's prompt. */
+export const reviewFixWasDelivered = (fix: AgentContext): boolean =>
+  Boolean(fix.promptDeliveredAt ?? fix.promptAcceptance ?? fix.lastSignalAt);
 
 /** Retain the existing delivery receipt so later gate reads can bind the same turn. */
 export async function rememberReviewFixTurn(
