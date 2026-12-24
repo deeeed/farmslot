@@ -18,7 +18,6 @@ import {
   isRunInventoryView,
   nameWorkbenchFacet,
   normalizeViewAliasRoute,
-  RECIPE_EVIDENCE_PARAMS,
   resolvePlanTabFromParams,
   sanitizeShareableViewRoute,
 } from './view-links-schema.js';
@@ -112,13 +111,17 @@ export function mapWorkspaceRunTab(
   const pins = companionSnapshotPins(one);
   if (tab === 'evidence' && isRecipeAttempt(recipeRun) && !Object.values(pins).some(Boolean))
     return route(run, recipeFileParams(recipeRun, one('artifact'), false), new Set(['artifact']));
-  return route(run, {
-    panel: tab,
-    tab: tab === 'evidence' ? 'evidence' : '',
-    recipeRun,
-    artifact: one('artifact'),
-    ...pins,
-  });
+  return route(
+    run,
+    {
+      panel: tab,
+      tab: tab === 'evidence' ? 'evidence' : '',
+      recipeRun: isRecipeAttempt(recipeRun) ? recipeRun : '',
+      artifact: one('artifact'),
+      ...pins,
+    },
+    new Set(['recipeRun']),
+  );
 }
 
 function mapCompanionNativeFile(
@@ -274,7 +277,7 @@ function mapRunViewToCompanion(runId: string, params: URLSearchParams): string |
     appendRemainingParams(
       params,
       out,
-      new Set([...pins, 'run', 'panel', 'tab', 'artifact', ...RECIPE_EVIDENCE_PARAMS]),
+      new Set([...pins, 'run', 'panel', 'tab', 'artifact', 'recipeArtifact', 'recipeViewer']),
     );
     return formatCompanionPath(
       viewer ? `/evidence/${runId}` : `/workspace/run/${runId}/evidence`,
@@ -447,7 +450,8 @@ function mapEntityRouteToCompanion(path: string, params: URLSearchParams): strin
     const slotId = slotMatch[1] ?? '';
     if (!VIEW_ID_RE.test(slotId)) return null;
     const out = new URLSearchParams();
-    appendRemainingParams(params, out, new Set(RECIPE_EVIDENCE_PARAMS));
+    // The recipe evidence a link names waits for the slot's run, which only Command Center looks up.
+    appendRemainingParams(params, out, new Set());
     return formatCompanionPath(`/workspace/slot/${slotId}/slot`, out);
   }
 

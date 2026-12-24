@@ -187,3 +187,19 @@ test('the package shows its own files, not those of the attempts inside its fold
   ]);
   assert.equal(shown(recipeRun({ id: 'attempt', groupKind: 'latest-valid' })).length, 2);
 });
+
+test('a file the run no longer has is named but never previewed by default or put in the viewer', () => {
+  const gone = { path: 'gone.png', purpose: 'screenshot', availability: 'pruned' as const };
+  const kept = { path: 'kept.png', purpose: 'screenshot', availability: 'available' as const };
+  const evidence = [gone, kept];
+  const shown = (requested: string) =>
+    shownRecipeArtifact({ requested, evidence, manifest: evidence }).artifact?.path;
+  assert.equal(shown(''), 'kept.png');
+  assert.equal(shown('gone.png'), 'gone.png');
+  const viewer = recipeViewerFiles({ evidence, selected: gone, artifactUrl: ({ path }) => path });
+  assert.deepEqual(
+    viewer.items.map((item) => item.path),
+    ['kept.png'],
+  );
+  assert.equal(viewer.index, -1);
+});

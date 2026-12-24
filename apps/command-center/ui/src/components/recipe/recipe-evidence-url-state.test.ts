@@ -49,3 +49,8 @@ test('a pick ends what was picked within the former one', () => {
   assert.equal(after({ recipe: '' }), 'recipeRun=r');
   assert.equal(after({ attempt: 's' }), 'recipeRun=s');
 });
+
+test("a decision's own file names no attempt", () => {
+  const read = readRecipeEvidence(new URLSearchParams('recipeRun=decision-evidence'));
+  assert.equal(read.attempt, '');
+});

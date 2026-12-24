@@ -47,6 +47,7 @@ const STATE = `const recipe=all.find(e=>e.tagName==='RUN-RECIPE-EVIDENCE'&&shown
     definition:text(id('run-recipe-definition')),graph:all.some(e=>e.tagName==='RECIPE-GRAPH'&&shown(e)),
     log:text(all.find(e=>e.tagName==='RECIPE-OUTPUT-PANEL'&&shown(e))),body:text(recipe).length,
     top:recipe?Math.round(recipe.getBoundingClientRect().top):-1,
+    recipe:recipe?.shown?.recipeJson??'',
     awaited:Boolean(id('run-recipe-awaited'))};`;
 
 /** The evidence an address names is brought to the top part of the page. */
@@ -124,18 +125,30 @@ async function proveEvidence({ page, drive, runs }) {
     "[...all].filter(e=>shown(e)&&/quality/i.test(e.textContent)&&e.tagName==='BUTTON').at(0)",
   );
   await click("ids('run-recipe-included-option').at(-1)");
-  await reach((s) => s.hash.includes('recipeDependency='), 'an included recipe');
+  await reach(
+    (s) => s.hash.includes('recipeDependency=') && /sign-in/.test(s.recipe) && s.graph,
+    'an included recipe',
+  );
   await click("ids('run-recipe-included-option')[0]");
   await reach((s) => !s.hash.includes('recipeDependency='), 'the main recipe');
   await shot('4-package');
   log('evidence');
 }
 
-async function proveReplay({ page, drive }) {
+async function proveReplay({ page, drive, runs }) {
   const { reach, click, shot } = drive;
-  const before = await reach((s) => s.replay && !s.blocked, 'replay is offered');
+  // Started from the attempt on show by default, which the address does not name.
+  await open({ page }, `#run/${runs.run}?panel=evidence&tab=evidence&panels=run-recipe`);
+  const before = await reach((s) => s.replay && !s.blocked && s.preview, 'replay is offered');
+  assert.ok(!before.hash.includes('recipeRun'), before.hash);
   await click(button('Replay live recipe'));
-  await reach((s) => /proof runner: open/.test(s.log), "the runner's output", 60_000);
+  const running = await reach(
+    (s) => /proof runner: open/.test(s.log),
+    "the runner's output",
+    60_000,
+  );
+  // Saving it can change the default, so the address names the source as soon as it runs.
+  assert.ok(running.hash.includes(encodeURIComponent(before.attempt)), running.hash);
   await shot('5-replaying');
   const replayed = await reach(
     (s) => s.attempt.startsWith('artifacts/recipe-runs/recipe-') && s.preview,

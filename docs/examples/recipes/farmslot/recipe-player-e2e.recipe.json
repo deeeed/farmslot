@@ -25,9 +25,16 @@
     "nodes": {
       "open-run-recipe-evidence": {
         "action": "ui.navigate",
-        "next": "start-live-replay",
+        "next": "assert-no-passing-attempt",
         "target": "#run/{{params.run_id}}?panel=evidence&tab=evidence&panels=run-recipe",
         "intent": "Open the recipe evidence of a run whose slot is warm."
+      },
+      "assert-no-passing-attempt": {
+        "action": "ui.wait_for",
+        "next": "start-live-replay",
+        "selector": "[data-testid=\"run-recipe-attempt\"][data-kind=\"latest-valid\"]",
+        "expected": "absent",
+        "intent": "Start from a run without a passing attempt, so the one below can only be new."
       },
       "start-live-replay": {
         "action": "ui.press",
@@ -45,7 +52,7 @@
       "assert-new-attempt": {
         "action": "ui.wait_for",
         "next": "capture-replay-result",
-        "selector": "[data-testid=\"run-recipe-attempt\"][aria-pressed=\"true\"]",
+        "selector": "[data-testid=\"run-recipe-attempt\"][data-kind=\"latest-valid\"][aria-pressed=\"true\"]",
         "text_contains": ["Latest passing evidence"],
         "intent": "The new attempt opens by itself once the run has saved it."
       },

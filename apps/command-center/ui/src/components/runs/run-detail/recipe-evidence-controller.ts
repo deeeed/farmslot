@@ -12,7 +12,7 @@ import { linkedRunEvidencePin } from '../run-detail-decision-renderers.js';
 import { runDetailPanelOpen, toggleRunDetailPanel } from '../run-detail-panels.js';
 import { isRunDetailHashForRun, runDetailRecipeEvidenceHash } from '../run-detail-url-state.js';
 
-import { isPinnedToHistoricalSnapshot } from './pinned-snapshot.js';
+import { evaluatePinnedSnapshot, isPinnedToHistoricalSnapshot } from './pinned-snapshot.js';
 import type { RunDetailHost } from './types.js';
 
 function addressNamesRecipe(runId: string): boolean {
@@ -34,8 +34,15 @@ function toggleRecipePanel(host: RunDetailHost, run: Run): void {
 
 /** Recipe attempts, their evidence and replay. A run without any says so only when asked. */
 export function renderRunDetailRecipePanel(host: RunDetailHost, run: Run) {
-  // The attempts are the run's current ones, not those of a saved snapshot.
-  if (isPinnedToHistoricalSnapshot(run, linkedRunEvidencePin(run))) return nothing;
+  // These are the run's current attempts. A link to a saved snapshot shows them, and their replay,
+  // only once that snapshot is known to be the current one.
+  const pin = linkedRunEvidencePin(run);
+  if (
+    pin &&
+    (isPinnedToHistoricalSnapshot(run, pin) ||
+      evaluatePinnedSnapshot(host, pin, '').status !== 'ready')
+  )
+    return nothing;
   const attempts = host._recipeRuns.length;
   const open = recipePanelOpen(run.id);
   if (!open && !attempts && !createRunRecipeHostEntry(run, run.slotId ?? '')) return nothing;

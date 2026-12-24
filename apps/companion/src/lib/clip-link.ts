@@ -6,7 +6,7 @@ import {
   LIVE_PLAN_PANEL_FIELD,
   WORK_PANEL_FIELD,
 } from '@farmslot/protocol';
-import { isRunInventoryView } from '@farmslot/protocol/surfaces/view-links';
+import { isRecipeRunViewId, isRunInventoryView } from '@farmslot/protocol/surfaces/view-links';
 
 import { PLAIN_SCREENS } from './clip-link-screens';
 import { capCompanionDraft, copilotHandoffRoute } from './copilot-handoff';
@@ -17,7 +17,7 @@ export const NOT_A_WEB_LINK_MESSAGE = 'Not a web link; copy it instead.';
 export const UNSUPPORTED_FARMSLOT_LINK_MESSAGE = 'Unsupported Farmslot link; copy it instead.';
 
 const SAFE_ID = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
-const SAFE_RECIPE_RUN = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,255}$/;
+const SAFE_MODEL = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,255}$/;
 const SAFE_DIGEST = /^(?:sha256:)?[a-f0-9]{16,128}$/i;
 const SAFE_PR_NUMBER = /^[1-9]\d{0,9}$/;
 const SAFE_REPO = /^[a-zA-Z0-9._-]{1,100}\/[a-zA-Z0-9._-]{1,100}$/;
@@ -110,7 +110,7 @@ function safeId(value: string | null | undefined): string | undefined {
 function safeRecipeRun(value: string | null | undefined): string | undefined {
   if (!value) return undefined;
   const trimmed = value.trim();
-  return SAFE_RECIPE_RUN.test(trimmed) ? trimmed : undefined;
+  return isRecipeRunViewId(trimmed) ? trimmed : undefined;
 }
 
 function safeDigest(value: string | null | undefined): string | undefined {
@@ -302,8 +302,8 @@ function resolveNativeLink(href: string, params: URLSearchParams): ResolvedClipL
     const value = safeId(params.get(key));
     if (value) nativeParams[key] = value;
   }
-  const prefillModel = safeRecipeRun(params.get('prefillModel'));
-  if (prefillModel) nativeParams.prefillModel = prefillModel;
+  const prefillModel = params.get('prefillModel')?.trim();
+  if (prefillModel && SAFE_MODEL.test(prefillModel)) nativeParams.prefillModel = prefillModel;
   // The registered Live Plan view state survives a copied link (only the non-default value).
   if (LIVE_PLAN_PANEL_FIELD.read(params) === 'open') nativeParams.livePlan = 'open';
   const workPanel = WORK_PANEL_FIELD.read(params);

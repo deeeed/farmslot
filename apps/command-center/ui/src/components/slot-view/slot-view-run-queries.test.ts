@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import type { ReactiveController } from 'lit';
 
-import type { Run } from '@farmslot/protocol';
+import type { Run, RunDecision } from '@farmslot/protocol';
 import { resourceQuery, type ResourceReadMethod } from '@farmslot/protocol/client-cache';
 
 import { installFakeGateway } from '../../testing/fake-gateway.js';
@@ -161,11 +161,27 @@ test('slot observations preserve exact native pins and reject stale, previous-vi
     'A previous view acknowledgement cannot act on its replacement',
   );
 
+  const gate: RunDecision = {
+    id: 'gate',
+    type: 'engine_human_gate',
+    title: 'Ready',
+    description: '',
+    actions: [],
+    createdAt: next.createdAt,
+    payload: {
+      kind: 'ready',
+      prNumber: null,
+      repo: null,
+      diffStat: { files: 0, additions: 0, deletions: 0 },
+      workerReport: '',
+      branch: 'proof',
+    },
+  };
   // A ready gate shows the run's attempts: the gateway's choice, then the one its replay made.
   selected = {
     ...next,
-    decisions: [{ id: 'gate', payload: { kind: 'ready' } }],
-  } as unknown as Run;
+    decisions: [gate],
+  };
   records.set('next', selected);
   revision++;
   for (const key of [

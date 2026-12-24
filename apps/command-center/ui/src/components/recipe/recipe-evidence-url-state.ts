@@ -1,3 +1,4 @@
+import { DECISION_EVIDENCE_RECIPE_RUN_PARAM } from '@farmslot/protocol';
 import { RECIPE_EVIDENCE_PARAMS } from '@farmslot/protocol/surfaces/view-links';
 
 /** What is picked in a run's recipe evidence. An empty text is the default choice. */
@@ -17,9 +18,11 @@ export interface RecipeEvidenceSelection {
 export function readRecipeEvidence(params: URLSearchParams): RecipeEvidenceSelection {
   const text = (key: (typeof RECIPE_EVIDENCE_PARAMS)[number]) => params.get(key) ?? '';
   const node = text('recipeNode');
+  const attempt = text('recipeRun');
   const pair = Number(text('recipeViewerPair'));
   return {
-    attempt: text('recipeRun'),
+    // A Companion link says so when its file belongs to a decision and not to an attempt.
+    attempt: attempt === DECISION_EVIDENCE_RECIPE_RUN_PARAM ? '' : attempt,
     recipe: text('recipeDependency'),
     node,
     mode: node && text('recipeEvidenceMode') !== 'all' ? 'node' : 'all',

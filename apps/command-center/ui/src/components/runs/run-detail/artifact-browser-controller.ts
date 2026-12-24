@@ -150,7 +150,8 @@ export function focusSharedPanel(host: RunDetailHost): void {
   if (panel !== 'timeline' && panel !== 'evidence') return;
   const key = `${host.run.id}:${panel}`;
   if (key === host._sharedPanelFocusKey) return;
-  const recipe = panel === 'evidence' && recipePanelOpen(host.run.id);
+  const recipe =
+    panel === 'evidence' && recipePanelOpen(host.run.id) && !linkedRunEvidencePin(host.run);
   const target = host.renderRoot.querySelector(
     `[data-shared-run-panel="${recipe ? 'recipe' : panel}"]`,
   );

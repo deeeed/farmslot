@@ -14,6 +14,7 @@ import { recipeNodeExists, selectedRecipeRunRequestId } from '../recipe/recipe-e
 import {
   includedRecipeLabel,
   includedRecipes,
+  recipeFileKept,
   recipeJsonFallbackWarning,
   recipeRunHelpText,
   recipeRunKindLabel,
@@ -112,7 +113,7 @@ export function renderRecipeReplay(
     .recordVideo=${view.runnerOptions.recordVideo}
     .showPlayback=${view.runnerOptions.showPlayback}
     .showArtifactAction=${view.runnerOptions.showArtifactAction}
-    @running-change=${(event: CustomEvent<boolean>) => (view.replaying = event.detail)}
+    @running-change=${(event: CustomEvent<boolean>) => view.followReplay(event.detail)}
     @recipe-complete=${complete}
     @recipe-artifacts-request=${complete}
   ></recipe-runner-controls>`;
@@ -126,6 +127,7 @@ function renderAttempt(view: RunRecipeEvidence, group: RecipeRunArtifactGroup) {
     class="option"
     data-testid="run-recipe-attempt"
     data-attempt=${group.id}
+    data-kind=${group.groupKind}
     aria-pressed=${group.id === view.shown?.attempt?.id}
     @click=${() => view.pick({ attempt: group.id })}
   >
@@ -183,7 +185,9 @@ function renderIncludedRecipes(view: RunRecipeEvidence, { host, included }: Show
 
 function renderThumbnails(view: RunRecipeEvidence, { evidence, artifact }: ShownRecipe) {
   const visual = dedupeWorkspaceEvidenceArtifacts(
-    evidence.effectiveArtifacts.filter(isVisualRecipeArtifact),
+    evidence.effectiveArtifacts.filter(
+      (file) => isVisualRecipeArtifact(file) && recipeFileKept(file),
+    ),
   );
   if (!visual.length)
     return html`<p class="note">No screenshots or videos in this selection. Logs are below.</p>`;
@@ -202,7 +206,14 @@ function renderThumbnails(view: RunRecipeEvidence, { evidence, artifact }: Shown
 }
 
 function renderArtifactBody(view: RunRecipeEvidence, { host }: ShownRecipe, artifact: ArtifactRef) {
+  if (!recipeFileKept(artifact))
+    return html`<p class="body warn" role="status" data-testid="run-recipe-file-not-kept">
+      The run no longer has this file.
+    </p>`;
   const url = view.artifactUrl(artifact);
+  if (view.brokenMedia === url)
+    return html`<p class="body warn" role="alert">Could not load this file.</p>`;
+  const onError = () => (view.brokenMedia = url);
   const path = artifact.path.toLowerCase();
   const media = `display:block; width:100%; max-height:280px; object-fit:contain; background:${colors.bgBase};`;
   if (isImageRecipeArtifact(artifact))
@@ -210,6 +221,7 @@ function renderArtifactBody(view: RunRecipeEvidence, { host }: ShownRecipe, arti
       kind: 'image',
       src: gatewayMediaSrc(url),
       alt: artifact.path,
+      onError,
       style: media,
     });
   if (isVideoRecipeArtifact(artifact))
@@ -217,6 +229,7 @@ function renderArtifactBody(view: RunRecipeEvidence, { host }: ShownRecipe, arti
       kind: 'video',
       src: gatewayVideoSrc(url),
       alt: artifact.path,
+      onError,
       style: media,
     });
   if (isAudioPath(path))
@@ -224,6 +237,7 @@ function renderArtifactBody(view: RunRecipeEvidence, { host }: ShownRecipe, arti
       kind: 'audio',
       src: gatewayMediaSrc(url),
       alt: artifact.path,
+      onError,
       style: 'display:block; width:100%;',
     });
   const { text, error, loading } = view.artifactFile;
@@ -260,7 +274,9 @@ function renderPreview(view: RunRecipeEvidence, shown: ShownRecipe) {
             : 'This attempt’s recipe does not have this step.'}
         </p>`
       : nothing;
-  const viewable = isVisualRecipeArtifact(artifact) || MARKDOWN_EXTS.test(artifact.path);
+  const viewable =
+    recipeFileKept(artifact) &&
+    (isVisualRecipeArtifact(artifact) || MARKDOWN_EXTS.test(artifact.path));
   return html`<div class="preview" data-testid="run-recipe-preview" data-path=${artifact.path}>
     <div class="row spread">
       <span class="path">${artifact.path}</span>

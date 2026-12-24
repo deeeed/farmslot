@@ -68,6 +68,16 @@ test('resolves Command Center view hash deep links including snapshot pins, sele
     },
   );
 
+  // A replay without a recorded id is named by its folder.
+  const replayed = resolveClipLink(
+    'farmslot://view/#run/run-42?panel=evidence&recipeRun=artifacts%2Frecipe-runs%2Frecipe-1&recipeArtifact=a.png',
+  );
+  assert.ok(replayed?.kind === 'in-app' && replayed.target.kind === 'route');
+  assert.deepEqual(replayed.target.route, {
+    pathname: '/workspace/run/[runId]/evidence',
+    params: { runId: 'run-42', recipeRun: 'artifacts/recipe-runs/recipe-1', artifact: 'a.png' },
+  });
+
   const digest = 'a'.repeat(64);
   assert.deepEqual(
     resolveClipLink(

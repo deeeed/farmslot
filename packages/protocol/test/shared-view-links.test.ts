@@ -1229,6 +1229,44 @@ test('a run link keeps its meaning in Companion', () => {
     companionRouteFromViewRoute('#run/r1?panel=evidence&recipeRun=a/../b&recipeArtifact=a.png'),
     null,
   );
+  // The step and the comparison on show survive the way to Companion and back.
+  const step =
+    '#run/r1?panel=evidence&tab=evidence&recipeRun=rr-1&recipeArtifact=a.png&recipeViewer=1&recipeNode=check&recipeViewerMode=compare&recipeViewerPair=2';
+  const inApp = new URL(companionRouteFromViewRoute(step) ?? '', 'x://app');
+  const back = share(
+    {
+      pathname: '/evidence/[runId]',
+      params: { runId: 'r1', ...Object.fromEntries(inApp.searchParams) },
+    },
+    base,
+  );
+  assert.deepEqual(
+    [...new URLSearchParams(back.split('?')[1])].sort(),
+    [...new URLSearchParams(step.split('?')[1])].sort(),
+  );
+  // A decision's own file is no recipe attempt.
+  const decided = share(
+    {
+      pathname: '/workspace/run/[runId]/evidence',
+      params: { runId: 'r1', recipeRun: 'decision-evidence', artifact: 'a.png' },
+    },
+    base,
+  );
+  assert.match(decided, /^#run\/r1\?/);
+  assert.ok(!decided.includes('recipe'), decided);
+  assert.equal(
+    normalizeViewAliasRoute('#slot/s1?runId=r1&recipeRun=decision-evidence'),
+    '#slot/s1?runId=r1&recipeRun=decision-evidence',
+  );
+  // A link to a saved snapshot keeps naming it.
+  assert.ok(
+    normalizeViewAliasRoute(`#slot/s1?runId=r1&recipeRun=rr-1&${snapshot}`).includes(snapshot),
+  );
+  // Without a run, the slot link keeps what it names for Command Center to look up.
+  assert.equal(
+    companionRouteFromViewRoute('#slot/s1?recipeRun=rr-1&recipeArtifact=a.png'),
+    '/workspace/slot/s1/slot?recipeRun=rr-1&recipeArtifact=a.png',
+  );
   // A diff opens with its snapshot, but is not shared back: it may show one attempt's changes.
   const diff = { pathname: '/workspace/run/[runId]/diff', params: pinned };
   assert.equal(

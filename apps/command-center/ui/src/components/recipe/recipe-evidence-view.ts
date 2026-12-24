@@ -154,6 +154,11 @@ export function ownRecipeFiles(
     : files;
 }
 
+/** The run lists a file it no longer has: it was never saved, or cleaned up since. */
+export function recipeFileKept({ availability }: Pick<ArtifactRef, 'availability'>): boolean {
+  return !availability || availability === 'available';
+}
+
 /**
  * The file to preview: the one the address names, else the first on show. A named file the
  * evidence manifest leaves out still opens; one the attempt does not have is reported missing.
@@ -163,14 +168,18 @@ export function shownRecipeArtifact(input: {
   evidence: readonly ArtifactRef[];
   manifest: readonly ArtifactRef[] | null | undefined;
 }): { artifact: ArtifactRef | null; missing: boolean } {
-  if (!input.requested) return { artifact: input.evidence[0] ?? null, missing: false };
+  if (!input.requested)
+    return { artifact: input.evidence.find(recipeFileKept) ?? null, missing: false };
   const named = (artifact: ArtifactRef) => artifact.path === input.requested;
   const artifact = input.evidence.find(named) ?? input.manifest?.find(named) ?? null;
   return { artifact, missing: !artifact };
 }
 
 function opensInViewer(artifact: ArtifactRef): boolean {
-  return isVisualRecipeArtifact(artifact) || /\.(md|markdown)$/i.test(artifact.path);
+  return (
+    recipeFileKept(artifact) &&
+    (isVisualRecipeArtifact(artifact) || /\.(md|markdown)$/i.test(artifact.path))
+  );
 }
 
 /** What the full-screen viewer steps through. The previewed file is in it even if left out. */
@@ -186,7 +195,7 @@ export function recipeViewerFiles(input: {
   return {
     items,
     pairs: artifactLightboxPairs(
-      input.evidence,
+      input.evidence.filter(recipeFileKept),
       input.artifactUrl,
       isVisualRecipeArtifact,
       isVideoRecipeArtifact,

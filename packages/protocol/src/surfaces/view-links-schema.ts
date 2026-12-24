@@ -9,7 +9,11 @@ import {
   EVAL_PACKAGE_GROUP,
   EVAL_PACKAGE_HARNESS,
 } from './eval-view-state.js';
-import { RUN_VIEW_FIELDS, runDetailPanelField } from './run-view-state.js';
+import {
+  DECISION_EVIDENCE_RECIPE_RUN_PARAM,
+  RUN_VIEW_FIELDS,
+  runDetailPanelField,
+} from './run-view-state.js';
 import { VIEW_STATE_PARAMETERS } from './view-state.js';
 import { WORKBENCH_POSITION_VIEW } from './workbench-view-state.js';
 
@@ -128,9 +132,11 @@ export const RECIPE_EVIDENCE_PARAMS = [
 
 /** Whether an address points at something in a run's recipe evidence. */
 export function namesRecipeEvidence(params: URLSearchParams): boolean {
+  const attempt = params.get('recipeRun');
   return (
     params.get('recipeViewer') === '1' ||
-    ['recipeRun', 'recipeDependency', 'recipeNode', 'recipeArtifact'].some((key) => params.get(key))
+    Boolean(attempt && attempt !== DECISION_EVIDENCE_RECIPE_RUN_PARAM) ||
+    ['recipeDependency', 'recipeNode', 'recipeArtifact'].some((key) => params.get(key))
   );
 }
 
@@ -141,7 +147,14 @@ function retiredRecipeDrawerRoute(path: string, params: URLSearchParams): string
   const namesItem = namesRecipeEvidence(params);
   if (!namesItem && params.get('reviewDrawer') !== 'recipe') return;
   const next = new URLSearchParams({ panel: 'evidence', tab: 'evidence' });
-  for (const key of ['projects', 'machines', 'sharedView', ...RECIPE_EVIDENCE_PARAMS]) {
+  for (const key of [
+    'projects',
+    'machines',
+    'sharedView',
+    'snapshotDecision',
+    'snapshotBundle',
+    ...RECIPE_EVIDENCE_PARAMS,
+  ]) {
     const value = params.get(key);
     if (value) next.set(key, value);
   }

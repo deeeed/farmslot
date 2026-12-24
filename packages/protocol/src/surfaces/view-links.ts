@@ -48,6 +48,7 @@ export {
   companionRouteFromViewRoute,
   DEFAULT_EXECUTION_PLAN_TAB,
   hasLegacyPlanBacklogParams,
+  isRecipeRunViewId,
   isRunInventoryView,
   namesRecipeEvidence,
   nameWorkbenchFacet,

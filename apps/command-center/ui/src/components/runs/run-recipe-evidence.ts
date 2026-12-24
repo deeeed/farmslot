@@ -30,6 +30,7 @@ import {
 import {
   ownRecipeFiles,
   recipeArtifactUrl,
+  recipeFileKept,
   recipeViewerFiles,
   selectedIncludedRecipe,
   shownRecipeArtifact,
@@ -94,12 +95,15 @@ export class RunRecipeEvidence extends LitElement {
   @state() runnerOptions = recipeRunnerUiOptions(null);
   /** A replay is running from what is on screen. */
   @state() replaying = false;
+  /** The address of an image, video or sound that did not load. */
+  @state() brokenMedia = '';
   /** The replay that passed, until the run lists the attempt it made. */
   @state() awaitedReplay = '';
 
   readonly recipes = new ResourceQueryController<RunRecipeRunsForRunResult>(this, () => {
     // A file that could not be read may have arrived with these attempts.
     this.retryFiles = true;
+    this.brokenMedia = '';
     this.showReplayedAttempt();
   });
   private retryFiles = false;
@@ -230,7 +234,8 @@ export class RunRecipeEvidence extends LitElement {
       evidence: evidence.effectiveArtifacts,
       manifest: files,
     });
-    read(this.artifactFile, artifact && !isVisualRecipeArtifact(artifact) ? artifact : null);
+    const text = artifact && recipeFileKept(artifact) && !isVisualRecipeArtifact(artifact);
+    read(this.artifactFile, text ? artifact : null);
     return {
       attempt,
       host,
@@ -265,6 +270,12 @@ export class RunRecipeEvidence extends LitElement {
   requireReplayable(): void {
     this.requireCurrentRun?.();
     this.recipes.requireReady();
+  }
+
+  /** A replay keeps the attempt it started from, even if that was only the default one. */
+  followReplay(running: boolean): void {
+    this.replaying = running;
+    if (running) this.select(this.selection);
   }
 
   /** The run saves a replay that passed; its next list of attempts then has it. */
