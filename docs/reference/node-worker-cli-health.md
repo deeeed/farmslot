@@ -6,7 +6,7 @@ The existing CLI-body deadline remains 120 seconds by default. Probe cleanup has
 
 Every deployment that installs the CLI atomically records its worker verification result in the target farm home, `node-worker-cli-health.json`, whatever the instance is named (a layout 2 home has its own name). The recorded reason is the probe's own error line; it names the gateway URL and profile, never a credential. Cleanup failure overrides an otherwise successful result. The next node metrics sample carries `workerCliHealth` outside the system gauges. A failed result makes machine headroom red and appears as a critical resource-pressure concern. Only a subsequent successful verification clears it. A deployment that finds the gateway unreachable warns and leaves the last receipt as it was. An absent receipt means no deployment has published a result; it does not invent a failure or a pass. Unreadable or invalid receipts report a failure.
 
-`farmslot doctor --nodes` reports the same result as `Worker CLI gateway login`: a failed receipt fails the node, and a connected node without a receipt warns. A node that reconnects starts without a result until its first metrics sample, so it never shows the one of the node before it. Its fix, `deploy-node.sh <machine> --home <home> --cli-only`, repeats the check and never touches the node service.
+`farmslot doctor --nodes` reports the same result as `Worker CLI gateway login`: a failed receipt fails the node, and a connected node without a receipt warns. Each metrics sample replaces the result, so a node that moved to a home without a receipt stops showing the old one at its next sample. Its fix, `deploy-node.sh <machine> --home <home> --cli-only`, repeats the check and never touches the node service.
 
 ## Worker login
 

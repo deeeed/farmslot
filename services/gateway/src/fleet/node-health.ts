@@ -114,11 +114,11 @@ export function updateMachineMetrics(machine: string, metrics: NodeMetricsSample
   const {
     processInventory: _processInventory,
     providerCliHealth,
-    workerCliHealth,
+    // Authoritative, absence included: a node never keeps the receipt of the home before it.
+    workerCliHealth: worker,
     ...system
   } = metrics;
   const providers = providerCliHealth ?? existing?.providerCliHealth;
-  const worker = workerCliHealth ?? existing?.workerCliHealth;
   const headroom = computeHeadroom(metrics.cpuPercent, metrics.memoryPercent, metrics.diskPercent);
   const next: MachineHealth = {
     machine,
@@ -345,8 +345,6 @@ export function markMachineOnline(
     // A node that declares none must not inherit what the node before it declared.
     if (capabilities) existing.capabilities = capabilities;
     else delete existing.capabilities;
-    // The next sample carries this node's own receipt, if its home has one.
-    delete existing.workerCliHealth;
   } else {
     healthMap.set(machine, {
       machine,
@@ -513,7 +511,9 @@ export function startLocalCollection(
     void collectLocalMetrics()
       .then(
         (metrics) => {
-          updateMachineMetrics(localMachine, metrics);
+          // The gateway's own sampler reads no receipt; keep the one the local node reported.
+          const workerCliHealth = healthMap.get(localMachine)?.workerCliHealth;
+          updateMachineMetrics(localMachine, { ...metrics, workerCliHealth });
           if (onLocalUpdate) onLocalUpdate(localMachine);
         },
         (error: unknown) => {

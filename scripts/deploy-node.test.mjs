@@ -1815,44 +1815,24 @@ test('an ordinary deploy leaves projects/ alone unless the node dials this host 
   assert.match(fixture.deploy({ gatewayIp: os.hostname() }), synced);
 });
 
-test('a deploy from the gateway host knows itself by its MagicDNS name, and by no other resolved name', (t) => {
+test('a deploy from the gateway host knows itself by its own Tailscale name only', (t) => {
   const fixture = cliFixture(t);
   fixture.write('projects/example/project.json', '{"name":"example"}\n');
-  // Only this host's network identity is replaced: a CI runner has no Tailscale address.
-  const addresses = ['100.64.0.7', '192.168.7.7'];
-  const names = {
-    'gateway.tailnet.test': ['100.64.0.7'],
-    'laptop.tailnet.test': ['100.64.0.8'],
-    'shared.tailnet.test': ['100.64.0.7', '100.64.0.8'],
-    // A gateway on another LAN that uses the private address this host has here.
-    'overlap.lan.test': ['192.168.7.7'],
-    'tunnel.lan.test': ['127.0.0.1'],
-  };
-  fixture.write(
-    'dns.cjs',
-    `const names = ${JSON.stringify(names)};
-require('node:os').networkInterfaces = () => ({
-  test0: ${JSON.stringify(addresses)}.map((address) => ({ address, family: 'IPv4', internal: false })),
-});
-require('node:dns').lookup = (host, options, done) => {
-  const found = names[host];
-  if (!found) return done(Object.assign(new Error('unknown host'), { code: 'ENOTFOUND' }));
-  done(null, found.map((address) => ({ address, family: 4 })));
-};
-`,
-  );
-  const env = { NODE_OPTIONS: `--require=${path.join(fixture.root, 'dns.cjs')}` };
+  const tailscale = (state) =>
+    fixture.write(
+      'bin/tailscale',
+      `#!/bin/sh\necho '${JSON.stringify({ BackendState: state, Self: { DNSName: 'Gateway.tailnet.test.' } })}'\n`,
+      true,
+    );
   const decision = (gatewayIp) =>
-    /^(skip|sync) projects /m.exec(fixture.deploy({ gatewayIp, args: ['--dry-run'], env }))?.[1];
+    /^(skip|sync) projects /m.exec(fixture.deploy({ gatewayIp, args: ['--dry-run'] }))?.[1];
+  tailscale('Running');
   assert.equal(decision('gateway.tailnet.test'), 'sync');
-  for (const other of [
-    'laptop.tailnet.test',
-    'shared.tailnet.test',
-    'overlap.lan.test',
-    'tunnel.lan.test',
-    'missing.test',
-  ])
-    assert.equal(decision(other), 'skip', other);
+  assert.equal(decision('laptop.tailnet.test'), 'skip');
+  // A name this host resolves to itself is still not proven to be this host for the node.
+  assert.equal(decision('gateway.localhost'), 'skip');
+  tailscale('Stopped');
+  assert.equal(decision('gateway.tailnet.test'), 'skip');
 });
 
 test('a pack sync refuses a dirty or behind-upstream pack repo unless --allow-stale-packs', (t) => {
