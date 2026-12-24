@@ -31,6 +31,8 @@ export interface ConnectedNode extends PeerVersionDeclaration, NodeRegistrationP
   pid: number;
   nodeLink?: NodeLinkCapabilities;
   nodePrincipal?: NodeLinkPrincipal;
+  /** The credential this connection registered with; none for the solo-mode local node. */
+  credentialId?: string;
   connectedAt: string;
   versionMatch?: boolean;
   compatibilityReason?: string;
@@ -60,6 +62,8 @@ setNodeFarmPathsLookup((machine) => nodes.get(machine)?.farmPaths);
 const nodeConnectListeners = new Set<(machine: string) => void>();
 /** Machines with a node.connect admission probe in progress. */
 const admissions = new Set<string>();
+/** Sockets another connection for their machine replaced: they only finish what they accepted. */
+const replacedSockets = new WeakSet<WebSocket>();
 /** When each node socket last sent the gateway a frame: a busy node is alive even if a probe is slow. */
 const lastFrameAt = new WeakMap<WebSocket, number>();
 const REFUSAL_WARN_INTERVAL_MS = 60_000;
@@ -100,7 +104,7 @@ export type NodeAdmission =
 /**
  * One live node per machine. A second process for a connected machine is refused while the
  * connected one still answers, or each would evict the other on every reconnect. The same process
- * reconnecting, a connected node whose socket is closed or that is shutting down, and one that
+ * reconnecting (its pid is self-reported, so it must also hold the same credential), a connected node whose socket is closed or that is shutting down, and one that
  * stays silent are replaced as before; only a silent one's socket is closed afterwards. The caller
  * registers the node and then calls `release`.
  */
@@ -109,13 +113,14 @@ export async function admitNodeConnection(
   pid: number,
   ws: WebSocket,
   deps: NodeAdmissionDeps,
+  credentialId?: string,
 ): Promise<NodeAdmission> {
   const none = () => undefined;
   const existing = nodes.get(machine);
   if (
     !existing ||
     existing.ws === ws ||
-    existing.pid === pid ||
+    (existing.pid === pid && existing.credentialId === credentialId) ||
     existing.ws.readyState !== existing.ws.OPEN ||
     deps.isStopping(existing.ws)
   )
@@ -226,6 +231,7 @@ export function registerNode(
     gateway?: PeerVersionDeclaration;
     nodeLink?: NodeLinkCapabilities;
     nodePrincipal?: NodeLinkPrincipal;
+    credentialId?: string;
     taskRuntime?: 1;
     farmPaths?: NodeFarmPaths;
   },
@@ -239,6 +245,7 @@ export function registerNode(
   );
   const previous = nodes.get(machine);
   if (previous) revokeNodeFileObservations(previous.ws);
+  if (previous && previous.ws !== ws) replacedSockets.add(previous.ws);
   clearMachineDrainForNodeProcess(machine, pid);
   // The same process reconnecting keeps the record of the duplicates it refused.
   const refusals =
@@ -256,6 +263,7 @@ export function registerNode(
     ...refusals,
     ...(versions?.nodeLink ? { nodeLink: versions.nodeLink } : {}),
     ...(versions?.nodePrincipal ? { nodePrincipal: versions.nodePrincipal } : {}),
+    ...(versions?.credentialId ? { credentialId: versions.credentialId } : {}),
     ...(versions?.taskRuntime === 1 ? { taskRuntime: 1 } : {}),
     ...(versions?.farmPaths ? { farmPaths: versions.farmPaths } : {}),
     connectedAt: new Date().toISOString(),
@@ -300,6 +308,16 @@ export function getNode(machine: string): ConnectedNode | undefined {
   return nodes.get(machine);
 }
 
+/** The node registered on this socket; a replaced or unregistered socket has none. */
+export function nodeOnSocket(ws: WebSocket): ConnectedNode | undefined {
+  for (const node of nodes.values()) if (node.ws === ws) return node;
+  return undefined;
+}
+
+export function isReplacedNodeSocket(ws: WebSocket): boolean {
+  return replacedSockets.has(ws);
+}
+
 /** The latest native-host refresh state a node reported (on connect or a native metadata read). */
 export function noteNativeHostState(machine: string, state: NodeNativeHostState): void {
   const node = nodes.get(machine);
@@ -320,7 +338,7 @@ export function noteNativeHostState(machine: string, state: NodeNativeHostState)
 
 /** `node.native.host`: the node pushes its host's state when it goes stale or refreshes. */
 export function acceptNodeHostState(ws: WebSocket, payload: unknown): void {
-  const node = [...nodes.values()].find((entry) => entry.ws === ws);
+  const node = nodeOnSocket(ws);
   if (node) noteNativeHostState(node.machine, nodeNativeHostFacts(payload));
 }
 

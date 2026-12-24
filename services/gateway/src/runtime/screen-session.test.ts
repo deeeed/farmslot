@@ -160,9 +160,32 @@ const {
 } = await import('./screen-session.js');
 const { activateStreamSubscription, subscribeStreamFeed } =
   await import('../server/routes/stream.js');
+const { bindSlotCheckouts } = await import('../fleet/slot-storage.js');
 const { streamUnsubscribe } = await import('../methods/stream-feed.js');
 
+function placeSlots(machine: string, slots: MockSlot[]): void {
+  bindSlotCheckouts([
+    {
+      machine,
+      project: 'fixture',
+      platform: 'ios',
+      os: 'macos',
+      host: machine,
+      sshUser: 'fixture',
+      slots: slots.map(({ slot }) => ({
+        id: slot,
+        enabled: true,
+        mode: 'dispatch' as const,
+        project: 'fixture',
+        repo: `/fixture/${slot}`,
+        session: slot,
+      })),
+    },
+  ]);
+}
+
 function resetMocks(slots: MockSlot[]): void {
+  placeSlots('macpro', slots);
   sentRequests.length = 0;
   mockStreamInfoByCall = [];
   mockFleet = { slots };
@@ -513,6 +536,63 @@ test('0xAE frames from a socket that is not the session node are dropped; v2 nev
     ws.sent.map((bytes) => decodeStreamFrameV2(bytes).seq),
     [3],
   );
+
+  // The pools moved the slot: the session's node no longer speaks for it.
+  placeSlots('mini', [{ slot: 'macpro-id', platform: 'ios' }]);
+  ingestNodeFrameV2(nodeFrame(key, true, 4), nodeSocket);
+  assert.equal(ws.sent.length, 1);
+
+  // The next viewer gets a session on the new machine, with none of the old one's frames.
+  const miniSocket = { id: 'mini-node-socket' };
+  mockLocality = { machine: 'mini', isLocal: false };
+  mockNode = { machine: 'mini', ws: miniSocket };
+  const movedWs = new FakeSocket();
+  const moved = await subscribeScreen({
+    slotId: 'macpro-id',
+    resourceId: 'ios-sim',
+    ws: movedWs,
+    resourceIndex: 0,
+    protocolVersion: 2,
+  });
+  t.after(() => unsubscribeScreen(moved.handler));
+  admitScreenSubscription(moved.handler);
+  assert.equal(requests('screen.subscribe').length, 2);
+  ingestNodeFrameV2(nodeFrame(key, true, 5), miniSocket);
+  assert.deepEqual(
+    movedWs.sent.map((bytes) => decodeStreamFrameV2(bytes).seq),
+    [5],
+  );
+});
+
+test('viewers that subscribe while the slot moves get one session on its new machine', async (t) => {
+  resetMocks([{ slot: 'macpro-move', platform: 'ios' }]);
+  const miniSocket = { id: 'mini-node-socket' };
+  onResolveStream = () => {
+    // The first viewer's session is starting on macpro when the pools move the slot.
+    onResolveStream = undefined;
+    placeSlots('mini', [{ slot: 'macpro-move', platform: 'ios' }]);
+    mockLocality = { machine: 'mini', isLocal: false };
+    mockNode = { machine: 'mini', ws: miniSocket };
+  };
+  const sockets = [new FakeSocket(), new FakeSocket()];
+  const subs = await Promise.all(
+    sockets.map((ws) =>
+      subscribeScreen({
+        slotId: 'macpro-move',
+        resourceId: 'ios-sim',
+        ws,
+        resourceIndex: 0,
+        protocolVersion: 2,
+      }),
+    ),
+  );
+  for (const { handler } of subs) {
+    t.after(() => unsubscribeScreen(handler));
+    admitScreenSubscription(handler);
+  }
+  assert.equal(requests('screen.subscribe').length, 2, 'the abandoned start, then one on mini');
+  ingestNodeFrameV2(nodeFrame('macpro-move:ios-sim', true, 1), miniSocket);
+  for (const ws of sockets) assert.equal(ws.sent.length, 1);
 });
 
 test('a v1 (0xAF) node feeds v2 viewers as 0xDE with gateway seq/pts and keeps legacy bare-slot routing', async (t) => {

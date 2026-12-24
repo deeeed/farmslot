@@ -56,8 +56,8 @@ import {
   commandRpcTimeoutMs,
   NODE_LINK_CANCEL_RPC_TIMEOUT_MS,
 } from './node-link-timeouts.js';
+import { awaitOwedCloseout } from './node-owed-closeouts.js';
 import {
-  awaitOwedCloseout,
   NodeExecUnconfirmedError,
   NodeTransportUnavailableError,
   retireBoundNodeRequest,

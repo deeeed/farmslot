@@ -130,7 +130,15 @@ const seeded = (() => {
     { type: 'node', displayName: 'proof-orphan', machine: 'proof-orphan' },
     [],
   );
+  // Two plain nodes: no native owner, so only the credential's machine separates them.
+  const plain = (machine: string) =>
+    writer.issueCredential(
+      writer.createPrincipal({ type: 'node', displayName: machine, machine }, []).id,
+      machine,
+    ).secret;
   return {
+    plainA: plain('plain-a'),
+    plainB: plain('plain-b'),
     ownerId: owner.id,
     adminSecret: writer.issueCredential(admin.id, 'proof-admin').secret,
     nodeSecret: writer.issueCredential(node.id, 'proof-node').secret,
@@ -183,6 +191,7 @@ process.once('exit', terminate);
 // --- Proof nodes --------------------------------------------------------------
 interface NodeInfo {
   machine: string;
+  pid?: number;
   protocolVersion?: string;
   versionMatch?: boolean;
 }
@@ -331,6 +340,60 @@ try {
         !after.includes('proof-node'),
         { machines: after },
       ) && allOk;
+  }
+
+  // 4. ADR-084 slice 1: machine A's credential cannot take machine B's name while B is offline,
+  //    nor displace B with B's pid while it is connected. B itself reconnects with that pid.
+  {
+    const openPlain = async (machine: string, token: string) => {
+      const socket = await openSocket();
+      await authenticateNode(socket, { machine, credential: { token } });
+      return socket;
+    };
+    const register = (socket: WebSocket, machine: string, pid: number) =>
+      registerNode(socket, { machine, pid, capabilities: [] });
+    const listedB = async () => (await listNodes()).find((node) => node.machine === 'plain-b');
+
+    const spoof = await openPlain('plain-b', seeded.plainA);
+    const offline = await failure(register(spoof, 'plain-b', 7001));
+    allOk =
+      record(
+        'offline-machine-not-spoofed',
+        "machine A's credential is refused AUTH_FORBIDDEN as offline machine B, naming the machine it was issued for",
+        offline?.code === 'AUTH_FORBIDDEN' &&
+          /issued for machine "plain-a"/u.test(offline.message) &&
+          isDeterministicHandshakeRejection(offline) &&
+          (await listedB()) === undefined,
+        { refusal: offline && { code: offline.code, message: offline.message } },
+      ) && allOk;
+
+    const live = await openPlain('plain-b', seeded.plainB);
+    await register(live, 'plain-b', 7002);
+    const displaced = await failure(register(spoof, 'plain-b', 7002));
+    allOk =
+      record(
+        'forged-pid-does-not-displace',
+        "machine A's credential with B's own pid is refused and B stays registered",
+        displaced?.code === 'AUTH_FORBIDDEN' &&
+          (await listedB())?.pid === 7002 &&
+          live.readyState === WebSocket.OPEN,
+        { refusal: displaced && { code: displaced.code, message: displaced.message } },
+      ) && allOk;
+
+    const again = await openPlain('plain-b', seeded.plainB);
+    const started = Date.now();
+    const reconnect = await register(again, 'plain-b', 7002);
+    const waited = Date.now() - started;
+    await closeSocket(live);
+    allOk =
+      record(
+        'genuine-reconnect-admitted',
+        'machine B reconnects with its credential and pid before its old socket closes, without the 3 s probe',
+        reconnect.registered === true && waited < 3_000 && (await listedB())?.pid === 7002,
+        { registered: reconnect.registered, waited },
+      ) && allOk;
+    await closeSocket(again);
+    await closeSocket(spoof);
   }
 } catch (error) {
   allOk = false;

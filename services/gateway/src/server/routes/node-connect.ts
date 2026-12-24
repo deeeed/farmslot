@@ -29,6 +29,7 @@ import {
   assertNativeMachineAssignment,
   nativeNodeDeclaration,
 } from '../../security/native-node.js';
+import { assertNodeMachineBinding } from '../../security/node-identity.js';
 
 import {
   assertNodeVersionCompatibility,
@@ -75,6 +76,10 @@ function nodeRegistrationFacts(params: NodeConnectParams): NodeRegistrationParam
   };
 }
 
+function nodeCredentialId({ authentication }: RouteMethodContext['state']): string | undefined {
+  return authentication?.kind === 'credential' ? authentication.credentialId : undefined;
+}
+
 function completeNodeRegistration(
   params: NodeConnectParams,
   peerVersions: PeerVersionDeclaration,
@@ -86,6 +91,7 @@ function completeNodeRegistration(
   const { authRuntime, broadcast, nextEventSeq, state } = context;
   const { machine, pid, capabilities, gatewayUrl, execCancellation, taskRuntime } = params;
   requireNodeSession(authRuntime, state);
+  assertNodeMachineBinding(authRuntime, state, machine);
   const resolved = authRuntime.resolver.resolveSessionPrincipal(state);
   assertNativeMachineAssignment(
     machine,
@@ -140,6 +146,7 @@ function completeNodeRegistration(
       gateway: gatewayPeerVersions,
       nodeLink,
       nodePrincipal,
+      credentialId: nodeCredentialId(state),
       ...(taskRuntime === 1 ? { taskRuntime: 1 as const } : {}),
     },
   );
@@ -197,6 +204,7 @@ export async function handleNodeConnect(p: unknown, context: RouteMethodContext)
   requireNodeSession(authRuntime, state);
   const params = p as NodeConnectParams;
   const { machine, pid } = params;
+  assertNodeMachineBinding(authRuntime, state, machine);
   const peerVersions: PeerVersionDeclaration = {
     protocolVersion: params.protocolVersion,
     minimumProtocolVersion: params.minimumProtocolVersion,
@@ -226,11 +234,17 @@ export async function handleNodeConnect(p: unknown, context: RouteMethodContext)
   if (params.farmPaths !== undefined && !isNodeFarmPaths(params.farmPaths))
     throw new Error('Invalid node FarmPaths report');
 
-  const admission = await admitNodeConnection(machine, pid, state.ws, {
-    probe: probeConnectedNode,
-    isStopping: isNodeSocketStopping,
-    budgetMs: nodeAdmissionProbeMs(),
-  });
+  const admission = await admitNodeConnection(
+    machine,
+    pid,
+    state.ws,
+    {
+      probe: probeConnectedNode,
+      isStopping: isNodeSocketStopping,
+      budgetMs: nodeAdmissionProbeMs(),
+    },
+    nodeCredentialId(state),
+  );
   if (admission.kind === 'refused')
     throw new GatewayMethodError(admission.code, admission.message, {
       userAction:

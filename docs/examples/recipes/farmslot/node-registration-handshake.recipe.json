@@ -1,7 +1,7 @@
 {
   "$schema": "https://farmslot.io/schemas/recipe-v1.schema.json",
   "title": "Node registration handshake",
-  "description": "Boot a real isolated gateway with an offline-seeded credential store and drive the node daemon's own transport helper over a plain websocket. Proves a refused node.connect surfaces its gateway code and message instead of hanging on an open socket, a non-node credential is refused at auth.connect, and a correctly owned node is listed by nodes.list at the gateway protocol version only after its registration ACK, then unlisted when its socket closes.",
+  "description": "Boot a real isolated gateway with an offline-seeded credential store and drive the node daemon's own transport helper over a plain websocket. Proves a refused node.connect surfaces its gateway code and message instead of hanging on an open socket, a non-node credential is refused at auth.connect, and a correctly owned node is listed by nodes.list at the gateway protocol version only after its registration ACK, then unlisted when its socket closes. A node credential issued for one machine cannot register as another machine, offline or connected, even with the connected node's pid, while the real node reconnects at once.",
   "workflow": {
     "entry": "handshake",
     "nodes": {

@@ -18,6 +18,11 @@ import { executionKind, measureManagedOperation } from '../observability/perform
 import { type ConnectedNode, getNode } from './machine-registry.js';
 import { usesNodeLink } from './node-link-policy.js';
 import {
+  awaitOwedCloseout,
+  confirmOwedCloseout,
+  forgetOwedCloseouts,
+} from './node-owed-closeouts.js';
+import {
   isNodeTransportUnavailableError,
   NodeExecUnconfirmedError,
   NodeRequestNotAcceptedError,
@@ -54,21 +59,6 @@ const stoppingNodes = new WeakSet<WebSocket>();
 // Per-request output listeners for streaming exec output
 const outputListeners = new Map<string, (stream: string, data: string) => void>();
 
-/**
- * Executions that failed unconfirmed after a timeout: the node still owes their result on the
- * original connection. It replies only once the process closed (or never spawned), so that late
- * result confirms closeout.
- */
-interface OwedCloseout {
-  socket: WebSocket;
-  confirm: () => void;
-}
-const owedCloseouts = new Map<string, OwedCloseout>();
-
-export function awaitOwedCloseout(id: string, socket: WebSocket): Promise<void> {
-  return new Promise((confirm) => owedCloseouts.set(id, { socket, confirm }));
-}
-
 function takePendingRequest(id: string): PendingNodeRequest | undefined {
   const request = pending.get(id);
   if (!request) return;
@@ -77,6 +67,11 @@ function takePendingRequest(id: string): PendingNodeRequest | undefined {
   if (request.timer) clearTimeout(request.timer);
   request.cleanup?.();
   return request;
+}
+
+/** The node a request that is still open was sent to. */
+export function pendingNodeRequestTarget(id: string): ConnectedNode | undefined {
+  return pending.get(id)?.node;
 }
 
 /**
@@ -94,11 +89,7 @@ export function handleNodeResponse(
 ): void {
   const entry = pending.get(id);
   if (!entry) {
-    const owed = owedCloseouts.get(id);
-    if (owed && owed.socket === source) {
-      owedCloseouts.delete(id);
-      owed.confirm();
-    }
+    confirmOwedCloseout(id, source);
     return;
   }
   // Native mutations cannot accept replies from another node or a replacement connection.
@@ -132,8 +123,7 @@ export function retireBoundNodeRequest(id: string, socket: WebSocket, reason: Er
  * its timeout. Streaming exec requests settle through their own close handling.
  */
 export function failRequestsBoundTo(ws: WebSocket): void {
-  // A closed connection can no longer deliver what it owed; readers re-probe on its replacement.
-  for (const [id, owed] of owedCloseouts) if (owed.socket === ws) owedCloseouts.delete(id);
+  forgetOwedCloseouts(ws);
   for (const [id, entry] of pending) {
     if (entry.responseSocket === ws && entry.connectionClosed)
       takePendingRequest(id)?.reject(entry.connectionClosed());

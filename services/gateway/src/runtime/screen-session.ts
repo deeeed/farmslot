@@ -18,6 +18,7 @@ import { getNode } from '../fleet/machine-registry.js';
 import { usesNodeLink } from '../fleet/node-link-policy.js';
 import { sendNodeRequest } from '../fleet/node-rpc.js';
 import { onResourceRelaunched } from '../fleet/resource-manager.js';
+import { slotMachine } from '../fleet/slot-storage.js';
 import { getCachedFleet } from '../fleet/state.js';
 
 import { GopCache } from './screen-gop-cache.js';
@@ -254,17 +255,24 @@ async function sessionFor(
   resourceId: string | undefined,
   platformOverride: string | undefined,
   tier: ScreenStreamTier,
+  retried = false,
 ): Promise<ScreenSession> {
   const key = screenSessionKey(slotId, resourceId, platformOverride);
-  const existing = sessions.get(key) ?? startingSessions.get(key);
-  if (existing) return existing;
-  const start = startSession(slotId, resourceId, platformOverride, tier);
-  startingSessions.set(key, start);
-  try {
-    return await start;
-  } finally {
-    startingSessions.delete(key);
+  let pending = sessions.get(key) ?? startingSessions.get(key);
+  if (!pending) {
+    pending = startSession(slotId, resourceId, platformOverride, tier);
+    startingSessions.set(key, pending);
   }
+  let ss: ScreenSession;
+  try {
+    ss = await pending;
+  } finally {
+    if (startingSessions.get(key) === pending) startingSessions.delete(key);
+  }
+  if (retried || slotMachine(slotId) === ss.machine) return ss;
+  // The pools moved the slot, perhaps while the session started: its new machine needs its own.
+  if (sessions.get(key) === ss) killSession(key);
+  return sessionFor(slotId, resourceId, platformOverride, tier, true);
 }
 
 function tierPayload(ss: ScreenSession, sub: ScreenSubscriber): StreamTierChangedPayload {
@@ -498,14 +506,15 @@ export function hasScreenSession(key: string): boolean {
   return !!ss && ss.subscribers.size > 0;
 }
 
-/** True when `source` is the socket of the node registered for the session's machine. */
+/** True when `source` is the socket of the node registered for the session's machine, and the pools
+ *  still place the slot there. */
 function fromOwningNode(ss: ScreenSession, source: unknown, envelope: string): boolean {
-  if (getNode(ss.machine)?.ws === source) return true;
+  if (getNode(ss.machine)?.ws === source && slotMachine(ss.slotId) === ss.machine) return true;
   const now = Date.now();
   if (now - (identityWarnedAt.get(ss.sessionKey) ?? 0) > IDENTITY_WARN_INTERVAL_MS) {
     identityWarnedAt.set(ss.sessionKey, now);
     console.warn(
-      `[screen] dropped ${envelope} frame for ${ss.sessionKey}: sender is not the node for ${ss.machine}`,
+      `[screen] dropped ${envelope} frame for ${ss.sessionKey}: sender is not the node for its slot (${ss.machine})`,
     );
   }
   return false;

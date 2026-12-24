@@ -1,0 +1,4 @@
+- A node credential works only for the machine it was issued for. Before, a node without native sessions could register as any machine that was offline. A node whose `MACHINE_NAME` (by default its hostname) differs from its credential's machine is now refused, and the error names both and says how to fix it. Nodes whose names already match need no change.
+- A copied pid no longer displaces a connected node: only a reconnect with the same credential skips the liveness check.
+- Metrics and slot resource reports are accepted only from the machine's current connection, and only for slots the pools place on that machine. A node can no longer answer, or add output to, a request sent to another machine.
+- When the pools move a slot to another machine, its next screen viewer gets a stream from the new machine instead of the old one.
