@@ -146,7 +146,6 @@ import {
   requestProtectsPassword,
   requireAuthenticatedSession,
   resolveRequestIp,
-  sanitizeAuthFailureReason,
 } from './security/auth.js';
 import {
   authorizeGatewayMethod,
@@ -154,12 +153,17 @@ import {
   gatewayWorkspaceAccess,
   isNodeSubjectSession,
 } from './security/authorization.js';
-import { type CredentialStoreChange, gatewaySignInMethods } from './security/credential-store.js';
+import type { CredentialStoreChange } from './security/credential-store.js';
 import { nativeOwnerCanUseWorkers } from './security/native-owner.js';
 import { mayAnswerNodeRequest } from './security/node-identity.js';
 import { isGatewayOriginAllowed } from './security/origin.js';
 import { personSessionMethods, routePersonSessionMethod } from './security/person-sessions.js';
 import { principalOwnerGeneration } from './security/work-originator.js';
+import {
+  authConnectRefusal,
+  personCapabilities,
+  selfPrincipalSummary,
+} from './server/auth-connect-reply.js';
 import type { ClientState } from './server/client-state.js';
 import {
   type EventEmitter,
@@ -747,6 +751,7 @@ async function dispatchMessage(
         sendResponse(state.ws, frame.id, false, undefined, {
           code: error.code,
           message: error.message,
+          details: error.details,
         });
     }
     return;
@@ -794,24 +799,8 @@ async function dispatchMessage(
       return;
     }
     if (!result.ok) {
-      const retry = result.retryAfterMs
-        ? ` Retry after ${Math.ceil(result.retryAfterMs / 1000)}s.`
-        : '';
-      sendResponse(state.ws, frame.id, false, undefined, {
-        code: result.rateLimited
-          ? 'AUTH_RATE_LIMITED'
-          : result.reason === 'person_session_required'
-            ? 'AUTH_PERSON_SESSION_REQUIRED'
-            : result.reason === 'session_ended'
-              ? 'AUTH_SESSION_ENDED'
-              : 'AUTH_FAILED',
-        message:
-          result.reason === 'person_session_required'
-            ? 'Sign in again using a current Farmslot client.'
-            : `Gateway authentication failed: ${sanitizeAuthFailureReason(result.reason)}.${retry}`,
-        // Clients choose their sign-in field from this; it names no principal.
-        details: { signIn: gatewaySignInMethods(authRuntime.store.snapshot()) },
-      });
+      const refusal = authConnectRefusal(result, authRuntime.store.snapshot());
+      sendResponse(state.ws, frame.id, false, undefined, refusal);
       return;
     }
     if (clientKind === 'node' && result.principal?.subject.type !== 'node') {
@@ -857,6 +846,7 @@ async function dispatchMessage(
       capabilities: {
         httpBearerAuth: !authRuntime.resolver.isSoloMode(),
         personSessions: true,
+        ...personCapabilities(authRuntime.store.snapshot()),
         voiceInstructionFormatting: true,
         voiceStt: getGatewayVoiceSttCapability(),
         gatewayPing,
@@ -883,15 +873,7 @@ async function dispatchMessage(
           authRuntime.store.snapshot().principals,
         ),
       },
-      principal: result.principal
-        ? {
-            id: result.principal.id,
-            generation: result.principal.generation ?? 0,
-            displayName: result.principal.subject.displayName,
-            subjectKind: result.principal.subject.type,
-            roles: result.principal.roles,
-          }
-        : undefined,
+      principal: selfPrincipalSummary(result.principal, authRuntime.store.snapshot()),
     });
     const changes = currentSourceResourceChanges();
     if (changes) await broadcastResourceChanges(changes, state.ws);
@@ -1403,7 +1385,9 @@ function reconcileAuthenticationSessions(
   closeSessions((state) => {
     // New sockets have no authority to withdraw. Their authentication must receive its own result.
     if (!state.authenticated && !state.authentication) return false;
-    if (!change && state.authentication?.kind !== 'person-session') return false;
+    // Time alone ends an access token, and pauses a person or their node after a long GitHub outage.
+    if (!change && state.authentication?.kind !== 'person-session' && state.clientKind !== 'node')
+      return false;
     try {
       const resolved = runtime.resolver.resolveSessionPrincipal(state);
       if (!resolved.ok) return true;

@@ -78,7 +78,7 @@ function webhookOriginatorOrReject(
   const authority = resolveWebhookWorkOriginator(project, provider, resolvePrincipal);
   if (authority.ok) return authority.originator;
   console.warn(`[webhook/${provider}] refusing queue persistence: ${authority.message}`);
-  json(res, 503, {
+  sendWebhookJson(res, 503, {
     error: 'Webhook service authority is not configured',
     detail: authority.message,
   });
@@ -211,7 +211,7 @@ async function readWebhookBody(
   }
 }
 
-async function readWebhookJson(
+export async function readWebhookJson(
   req: IncomingMessage,
   res: ServerResponse,
   maxBytes: number = MAX_WEBHOOK_BODY_BYTES,
@@ -221,12 +221,12 @@ async function readWebhookJson(
   try {
     return { body, payload: JSON.parse(body.toString()) };
   } catch {
-    json(res, 400, { error: 'Invalid JSON' });
+    sendWebhookJson(res, 400, { error: 'Invalid JSON' });
     return null;
   }
 }
 
-function json(res: ServerResponse, status: number, body: unknown): void {
+export function sendWebhookJson(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify(body));
 }
@@ -238,7 +238,7 @@ function constantTimeEqualStrings(expected: string, actual: string): boolean {
   return timingSafeEqual(expectedBuf, actualBuf);
 }
 
-function verifyGitHubSignature(body: Buffer, secret: string, signature: string): boolean {
+export function verifyGitHubSignature(body: Buffer, secret: string, signature: string): boolean {
   const expected = 'sha256=' + createHmac('sha256', secret).update(body).digest('hex');
   return constantTimeEqualStrings(expected, signature);
 }
@@ -284,10 +284,9 @@ export async function handleGitHubWebhook(
   const { body, payload } = parsed;
 
   // Match project by repo
-  const repoObj = payload.repository as { full_name?: string } | undefined;
-  const repoFullName = repoObj?.full_name;
+  const repoFullName = (payload.repository as { full_name?: string } | undefined)?.full_name;
   if (!repoFullName) {
-    json(res, 400, { error: 'Missing repository.full_name' });
+    sendWebhookJson(res, 400, { error: 'Missing repository.full_name' });
     return;
   }
 
@@ -295,7 +294,7 @@ export async function handleGitHubWebhook(
   const project = matchProjectByRepo(projects, repoFullName);
   if (!project) {
     console.log(`[webhook/github] no project matches repo ${repoFullName}`);
-    json(res, 200, { ignored: true, reason: `no project for repo ${repoFullName}` });
+    sendWebhookJson(res, 200, { ignored: true, reason: `no project for repo ${repoFullName}` });
     return;
   }
 
@@ -303,13 +302,13 @@ export async function handleGitHubWebhook(
   const secret = project.webhooks?.github_secret;
   if (!secret || secret.trim().length === 0) {
     console.warn(`[webhook/github] github_secret not configured for ${project.name}`);
-    json(res, 401, { error: 'Webhook secret not configured' });
+    sendWebhookJson(res, 401, { error: 'Webhook secret not configured' });
     return;
   }
   const sigHeader = req.headers['x-hub-signature-256'];
   if (typeof sigHeader !== 'string' || !verifyGitHubSignature(body, secret, sigHeader)) {
     console.warn(`[webhook/github] signature verification failed for ${repoFullName}`);
-    json(res, 401, { error: 'Invalid signature' });
+    sendWebhookJson(res, 401, { error: 'Invalid signature' });
     return;
   }
 
@@ -319,13 +318,13 @@ export async function handleGitHubWebhook(
   const pr = payload.pull_request as GitHubPullRequestPayload | undefined;
 
   if (!pr || !['opened', 'reopened', 'ready_for_review'].includes(action)) {
-    json(res, 200, { ignored: true, reason: `unhandled action: ${action}` });
+    sendWebhookJson(res, 200, { ignored: true, reason: `unhandled action: ${action}` });
     return;
   }
 
   const prNumber = pr.number;
   if (typeof prNumber !== 'number' || !Number.isSafeInteger(prNumber) || prNumber < 1) {
-    json(res, 400, { error: 'Invalid pull_request.number' });
+    sendWebhookJson(res, 400, { error: 'Invalid pull_request.number' });
     return;
   }
   const prTitle = pr.title || '';
@@ -343,19 +342,19 @@ export async function handleGitHubWebhook(
     number: prNumber,
   });
   if (route === 'rules') {
-    json(res, 200, { routed: 'rules', repository: repoFullName });
+    sendWebhookJson(res, 200, { routed: 'rules', repository: repoFullName });
     return;
   }
   if (route === 'unknown') {
     res.setHeader('Retry-After', '60');
-    json(res, 503, { error: 'Rule source membership is unavailable', retry: true });
+    sendWebhookJson(res, 503, { error: 'Rule source membership is unavailable', retry: true });
     return;
   }
 
   // Check auto_dispatch (default true) for sources still using legacy dispatch.
   if (project.webhooks?.auto_dispatch === false) {
     console.log(`[webhook/github] auto_dispatch disabled for ${project.name}, skipping queue`);
-    json(res, 200, { ignored: true, reason: 'auto_dispatch disabled' });
+    sendWebhookJson(res, 200, { ignored: true, reason: 'auto_dispatch disabled' });
     return;
   }
 
@@ -365,7 +364,7 @@ export async function handleGitHubWebhook(
     console.log(
       `[webhook/github] ignoring external fork PR #${prNumber} on ${repoFullName} (allow_fork_prs not enabled)`,
     );
-    json(res, 200, { ignored: true, reason: 'external fork PRs are disabled' });
+    sendWebhookJson(res, 200, { ignored: true, reason: 'external fork PRs are disabled' });
     return;
   }
   const originator = webhookOriginatorOrReject(project, 'github', resolvePrincipal, res);
@@ -387,7 +386,13 @@ export async function handleGitHubWebhook(
   console.log(
     `[webhook/github] queued ${flowType} for ${ticketOrPr} (queue item ${item.id.slice(0, 8)})`,
   );
-  json(res, 200, { queued: true, itemId: item.id, flowType, project: project.name, ticketOrPr });
+  sendWebhookJson(res, 200, {
+    queued: true,
+    itemId: item.id,
+    flowType,
+    project: project.name,
+    ticketOrPr,
+  });
 }
 
 // ─── Jira webhook ───
@@ -406,7 +411,7 @@ export async function handleJiraWebhook(
     | { key?: string; fields?: { issuetype?: { name?: string }; summary?: string } }
     | undefined;
   if (!issue?.key) {
-    json(res, 400, { error: 'Missing issue.key' });
+    sendWebhookJson(res, 400, { error: 'Missing issue.key' });
     return;
   }
 
@@ -419,7 +424,7 @@ export async function handleJiraWebhook(
   const project = matchProjectByJiraKey(projects, issueKey);
   if (!project) {
     console.log(`[webhook/jira] no project matches issue ${issueKey}`);
-    json(res, 200, { ignored: true, reason: `no project for issue ${issueKey}` });
+    sendWebhookJson(res, 200, { ignored: true, reason: `no project for issue ${issueKey}` });
     return;
   }
 
@@ -427,13 +432,13 @@ export async function handleJiraWebhook(
   const secret = project.webhooks?.jira_secret;
   if (!secret || secret.trim().length === 0) {
     console.warn(`[webhook/jira] jira_secret not configured for ${project.name}`);
-    json(res, 401, { error: 'Webhook secret not configured' });
+    sendWebhookJson(res, 401, { error: 'Webhook secret not configured' });
     return;
   }
   const authHeader = req.headers['authorization'];
   if (typeof authHeader !== 'string' || !constantTimeEqualStrings(`Bearer ${secret}`, authHeader)) {
     console.warn(`[webhook/jira] auth failed for ${issueKey}`);
-    json(res, 401, { error: 'Invalid authorization' });
+    sendWebhookJson(res, 401, { error: 'Invalid authorization' });
     return;
   }
 
@@ -443,7 +448,7 @@ export async function handleJiraWebhook(
     | undefined;
   const statusChange = changelog?.items?.find((item) => item.field === 'status');
   if (!statusChange) {
-    json(res, 200, { ignored: true, reason: 'no status change' });
+    sendWebhookJson(res, 200, { ignored: true, reason: 'no status change' });
     return;
   }
 
@@ -454,14 +459,14 @@ export async function handleJiraWebhook(
 
   // Only dispatch for Bug issue types
   if (issueType !== 'Bug') {
-    json(res, 200, { ignored: true, reason: `issue type "${issueType}" is not Bug` });
+    sendWebhookJson(res, 200, { ignored: true, reason: `issue type "${issueType}" is not Bug` });
     return;
   }
 
   // Check auto_dispatch (default true)
   if (project.webhooks?.auto_dispatch === false) {
     console.log(`[webhook/jira] auto_dispatch disabled for ${project.name}, skipping queue`);
-    json(res, 200, { ignored: true, reason: 'auto_dispatch disabled' });
+    sendWebhookJson(res, 200, { ignored: true, reason: 'auto_dispatch disabled' });
     return;
   }
   const originator = webhookOriginatorOrReject(project, 'jira', resolvePrincipal, res);
@@ -476,7 +481,7 @@ export async function handleJiraWebhook(
   console.log(
     `[webhook/jira] queued ${flowType} for ${issueKey} (queue item ${item.id.slice(0, 8)})`,
   );
-  json(res, 200, {
+  sendWebhookJson(res, 200, {
     queued: true,
     itemId: item.id,
     flowType,

@@ -109,6 +109,7 @@ export function gatewaySignInMethods(store: CredentialStore): GatewaySignInMetho
     passwordEnabled: passwords > 0,
     passwordRequiresUsername: passwords > 1,
     pairingEnabled: store.activatedAt !== null,
+    ...(store.organization ? { githubOrganization: store.organization.login } : {}),
   };
 }
 
@@ -212,7 +213,7 @@ export function exchangePersonPassword(
     candidate.principalGeneration,
     request.device,
     now,
-    undefined,
+    {},
     secrets,
   );
 }
@@ -253,7 +254,7 @@ export function commitVerifiedPersonPassword(
     current.principalGeneration,
     device,
     now,
-    undefined,
+    {},
     secrets,
   );
   return { next: issued.next, result: { status: 'issued', grant: issued.result } };

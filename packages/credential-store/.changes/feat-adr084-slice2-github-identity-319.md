@@ -1,0 +1,3 @@
+- Bind one GitHub organization and link people to their GitHub accounts (store format 3). A store changes format only when `farmslot org init` runs; every other store keeps format 2.
+- Require one admin person with a usable credential and no GitHub link before binding, linking or revoking.
+- Keep the GitHub App's private key, client secret and webhook secret in private files beside the store.

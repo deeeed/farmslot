@@ -23,6 +23,7 @@ import { registerInitCommand } from './commands/init.js';
 import { registerInternalCommand } from './commands/internal.js';
 import { registerMachineCommand } from './commands/machine.js';
 import { registerNodeCommand } from './commands/node.js';
+import { registerOrgCommand } from './commands/org.js';
 import { registerPairCommand } from './commands/pair.js';
 import { registerPathsCommand } from './commands/paths.js';
 import { registerPinsCommand } from './commands/pins.js';
@@ -90,6 +91,7 @@ export function registerCommands(program: Command): void {
   registerUpdateCommand(program);
   registerUninstallCommand(program);
   registerAuthCommands(program);
+  registerOrgCommand(program);
   registerAnalyticsCommand(program);
   registerCertsCommand(program);
   registerBugCommand(program);

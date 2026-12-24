@@ -1,4 +1,9 @@
-import { activePersonAccess, parsePersonSessionToken } from '@farmslot/credential-store';
+import {
+  type AuthorityBlock,
+  authorityBlock,
+  parsePersonSessionToken,
+  unendedPersonAccess,
+} from '@farmslot/credential-store';
 import type { AuthenticationRef, GatewayAuthClientKind, Principal } from '@farmslot/protocol';
 
 import type { GatewayAuthSession } from './auth.js';
@@ -17,7 +22,9 @@ export type PrincipalResolution =
         | 'secret_mismatch'
         | 'generation_mismatch'
         | 'person_session_required'
-        | 'session_ended';
+        | 'session_ended'
+        // ADR-084: the GitHub account behind this identity has no current membership.
+        | AuthorityBlock;
     };
 
 /**
@@ -85,7 +92,7 @@ export class PrincipalResolver {
       reference = { kind: 'credential', credentialId: credential.id };
       verified = credential.secret;
     } else if (accessWire) {
-      const active = activePersonAccess(store, accessWire.id, this.now());
+      const active = unendedPersonAccess(store, accessWire.id, this.now());
       if (!active) return { ok: false, reason: 'session_ended' };
       if (!(await verifySecretAsync(accessWire.secret, active.access.secret)))
         return { ok: false, reason: 'secret_mismatch' };
@@ -135,20 +142,27 @@ export class PrincipalResolver {
     // not adopt replacement authority after an explicit retired-id reuse.
     if (principal && (principal.generation ?? 0) !== generation)
       return { ok: false, reason: 'generation_mismatch' };
-    return principal ? { ok: true, principal } : { ok: false, reason: 'missing_principal' };
+    return principal ? this.authorized(principal) : { ok: false, reason: 'missing_principal' };
+  }
+
+  /** Every stored identity passes here, so losing membership stops all its authority at once. */
+  private authorized(
+    principal: Principal,
+    authentication?: AuthenticationRef,
+  ): PrincipalResolution {
+    const block = authorityBlock(this.store.snapshot(), principal, this.now());
+    if (block) return { ok: false, reason: block };
+    return { ok: true, principal, ...(authentication ? { authentication } : {}) };
   }
 
   private resolveAuthenticationReference(reference: AuthenticationRef): PrincipalResolution {
     // Resolve identity and authority from one projection, including across id reuse.
     const store = this.store.snapshot();
     if (reference.kind === 'person-session') {
-      const active = activePersonAccess(store, reference.accessId, this.now());
+      const active = unendedPersonAccess(store, reference.accessId, this.now());
       if (!active || active.session.id !== reference.sessionId)
         return { ok: false, reason: 'session_ended' };
-      const principal = store.principals.find((record) => record.id === active.session.principalId);
-      return principal
-        ? { ok: true, principal, authentication: reference }
-        : { ok: false, reason: 'missing_principal' };
+      return this.authorized(active.principal, reference);
     }
     const credential = store.credentials.find((record) => record.id === reference.credentialId);
     if (!credential) return { ok: false, reason: 'secret_mismatch' };
@@ -157,7 +171,7 @@ export class PrincipalResolver {
     if (!principal) return { ok: false, reason: 'missing_principal' };
     if (principal.subject.type === 'person')
       return { ok: false, reason: 'person_session_required' };
-    return { ok: true, principal, authentication: reference };
+    return this.authorized(principal, reference);
   }
 
   private virtualPrincipal(clientKind: GatewayAuthClientKind): Principal {

@@ -1,0 +1,2 @@
+- Add `farmslot org init <organization>` to register a private GitHub App and bind the gateway to one organization.
+- Add `farmslot login --github`.

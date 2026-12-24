@@ -357,6 +357,7 @@ const GATEWAY_SERIAL_INVENTORY = [
   'src/agents/runtime-recovery.test.ts', //           real tmux sessions + repo pool/
   'src/ci-monitor/inline-fix.test.ts', //             real template dirs under repo projects/
   'src/core/state.test.ts', //                        rewrites the root .farm-status.json
+  'src/github-identity/github-identity.rpc.test.ts', // whole gateways on a private farm root
   'src/live-recipe/context.test.ts', //               writes fixtures into the repo pool/
   'src/methods/config.test.ts', //                    real dirs under repo projects/
   'src/methods/filesystem-conditional.test.ts', // isolation pragma reviewed with its fixture

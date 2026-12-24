@@ -1,0 +1,2 @@
+- Offer **Sign in with GitHub** first when the gateway supports it, and link a GitHub account from the account menu or Settings.
+- Show each person's own pull requests under **Mine** on a gateway with GitHub sign-in. PRs you took over now follow you to every browser; the page asks whose they are when a browser kept some from before.

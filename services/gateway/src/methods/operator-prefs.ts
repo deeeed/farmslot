@@ -1,13 +1,17 @@
 // Personal UI preferences, kept per exact principal generation (ADR-051).
 import {
   applyOperatorPrefs,
+  applyPRTakeovers,
   isOperatorPrefs,
+  isPRTakeoverChange,
   isRecord,
+  MAX_ADOPTED_PRS,
   OPERATOR_PREF_KEYS,
   type OperatorPrefsRecord,
   type OperatorPrefsSetParams,
   type OperatorUiPreferences,
   type Principal,
+  type PRTakeoverChange,
   resolveOperatorPrefs,
 } from '@farmslot/protocol';
 
@@ -35,19 +39,39 @@ const store = new OwnerRecordStore<SavedPrefs>({
   empty: {},
 });
 
-function parseSetParams(params: unknown): OperatorPrefsSetParams {
-  if (
-    !isRecord(params) ||
-    Object.keys(params).some((key) => key !== 'preferences' && key !== 'onlyIfUnset') ||
-    !(params.onlyIfUnset === undefined || typeof params.onlyIfUnset === 'boolean') ||
-    !isOperatorPrefs(params.preferences) ||
-    Object.keys(params.preferences).length === 0
-  )
-    throw new GatewayMethodError(
+const SET_FIELDS: ReadonlySet<string> = new Set(['preferences', 'onlyIfUnset', 'takeovers']);
+
+function parseSetParams(params: unknown): OperatorPrefsSetParams & { preferences: SavedPrefs } {
+  const refuse = () =>
+    new GatewayMethodError(
       'INVALID_PARAMS',
       `operator.prefs.set accepts only your own ${OPERATOR_PREF_KEYS.join(', ')} with a listed value`,
     );
-  return { preferences: params.preferences, onlyIfUnset: params.onlyIfUnset };
+  if (!isRecord(params) || Object.keys(params).some((key) => !SET_FIELDS.has(key))) throw refuse();
+  const { preferences = {}, onlyIfUnset, takeovers } = params;
+  if (
+    !(onlyIfUnset === undefined || typeof onlyIfUnset === 'boolean') ||
+    !(takeovers === undefined || isPRTakeoverChange(takeovers)) ||
+    !isOperatorPrefs(preferences) ||
+    (Object.keys(preferences).length === 0 && !takeovers)
+  )
+    throw refuse();
+  // A whole list would drop what another device took over since this one last read it.
+  if (!onlyIfUnset && Object.hasOwn(preferences, 'pr.mine.adopted'))
+    throw new GatewayMethodError('INVALID_PARAMS', 'Change pr.mine.adopted with takeovers');
+  return { preferences, onlyIfUnset, takeovers };
+}
+
+/** The saved preferences with a takeover change. Nothing is dropped to make room. */
+function withTakeovers(saved: SavedPrefs, change: PRTakeoverChange): SavedPrefs {
+  const adopted = applyPRTakeovers(saved['pr.mine.adopted'] ?? [], change);
+  if (adopted.length > MAX_ADOPTED_PRS)
+    throw new GatewayMethodError(
+      'INVALID_PARAMS',
+      `You can take over at most ${MAX_ADOPTED_PRS} PRs`,
+      { userAction: 'release some PRs you took over, then try again' },
+    );
+  return { ...saved, 'pr.mine.adopted': adopted };
 }
 
 function toRecord(owner: RecordOwner, saved: SavedPrefs): OperatorPrefsRecord {
@@ -75,13 +99,14 @@ export async function setOperatorPrefs(
   params: unknown,
   publish: (record: OperatorPrefsRecord) => void,
 ): Promise<OperatorPrefsRecord> {
-  const { preferences, onlyIfUnset } = parseSetParams(params);
+  const { preferences, onlyIfUnset, takeovers } = parseSetParams(params);
   const owner = recordOwnerOf(principal);
   return store.inOrder(async () => {
     const saved = await store.read(owner);
-    const next: SavedPrefs = onlyIfUnset
+    const changed: SavedPrefs = onlyIfUnset
       ? { ...preferences, ...saved }
       : applyOperatorPrefs(saved, preferences);
+    const next = takeovers ? withTakeovers(changed, takeovers) : changed;
     const record = toRecord(owner, next);
     if (OPERATOR_PREF_KEYS.every((key) => saved[key] === next[key])) return record;
     await store.write(owner, next);

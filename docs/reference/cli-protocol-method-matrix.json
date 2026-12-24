@@ -53,6 +53,19 @@
       "command": "farmslot login",
       "note": "Also the implicit transport handshake on every authenticated client connection."
     },
+    "auth.github.link.complete": {
+      "surface": "na",
+      "note": "Browser half of linking: Command Center's account menu redeems the code GitHub sign-in returned."
+    },
+    "auth.github.link.start": {
+      "surface": "na",
+      "note": "Command Center's account menu links a GitHub account after a fresh password or credential."
+    },
+    "auth.github.start": {
+      "surface": "typed-command",
+      "command": "farmslot login --github",
+      "note": "Starts a GitHub sign-in; auth.session.exchange redeems its one-use code and verifier."
+    },
     "auth.session.exchange": {
       "surface": "typed-command",
       "command": "farmslot login",

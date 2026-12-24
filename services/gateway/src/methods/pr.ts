@@ -42,7 +42,11 @@ import {
 import { isLocal } from '../core/exec.js';
 import { lazyImport } from '../core/lazy-import.js';
 import { GatewayMethodError } from '../core/method-error.js';
-import { findFamilyStateSummaryForPR, sortRunsByFreshness } from '../family-observability/state.js';
+import {
+  findFamilyStateSummaryForPR,
+  prFamilyStatus,
+  sortRunsByFreshness,
+} from '../family-observability/state.js';
 import {
   farmslotRoot,
   loadFleetStatus,
@@ -900,7 +904,6 @@ export function projectPRData(
     allPassed,
     approved,
   });
-  const workflowState = ownedFamilyContext?.workflowState;
 
   return {
     pr: prNum,
@@ -959,14 +962,8 @@ export function projectPRData(
     pushedAfterChangesRequested: reviewMeta.pushedAfterChangesRequested,
     recommendation,
     workerActive: Boolean(workerActive),
-    ownedFamily: Boolean(ownedFamilyContext),
-    familyId: ownedFamilyContext?.familyId ?? null,
-    familyRootTicketOrPr: ownedFamilyContext?.familyRootTicketOrPr ?? null,
-    familyRunCount: ownedFamilyContext?.familyRunCount,
-    activeFamilyRunCount: ownedFamilyContext?.activeRunCount,
-    workflowState,
+    ...prFamilyStatus(runs, ownedFamilyContext, { prNumber: prNum, project: resolvedProject }),
     mergeState,
-    latestRunId: ownedFamilyContext?.latestRunId ?? null,
   };
 }
 

@@ -57,6 +57,39 @@ exists, rerunning `farmslot auth password` with every gateway stopped resumes se
 revokes only the credentials the record names. Without it, the command only changes a
 password.
 
+### Sign in with GitHub
+
+A gateway can serve one GitHub organization ([ADR-084](../adr/084-org-central-gateway-github-login.md)).
+Set `FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID`, stop every gateway on this home and run:
+
+```bash
+farmslot org init <organization> --public-url https://<gateway address> \
+  [--return-target https://<other Command Center page>/]
+```
+
+The command opens GitHub, where an organization owner confirms a private App with read-only
+permissions, then installs it. Running it again reuses that App. The private key, client secret
+and webhook secret go into 0600 files beside the store, never into `credentials.json`.
+
+GitHub never creates a person or grants a role. Each person signs in the way they do today and
+links their account from the account menu or Settings, confirming their password or credential.
+After that, **Sign in with GitHub** and `farmslot login --github` work. One GitHub account
+belongs to one person, and there is no self-service unlink, because unlinking would escape the
+membership check.
+
+| GitHub says                               | The gateway                                                                                                                       |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Active member                             | Renews the check time. It asks every hour and at refresh                                                                          |
+| Not a member                              | Ends every session, whichever way the person signed in, refuses new ones, and pauses their rules, monitors, nodes and queued work |
+| Nothing usable, or the App is uninstalled | Changes nothing until 24 hours after the last confirmation, then refuses the person until GitHub confirms them again              |
+
+A person who rejoins the organization signs in with GitHub once to lift the suspension.
+Keep one admin person with a password or credential who never links GitHub. The gateway refuses a
+change that would remove the last one, so a GitHub outage cannot lock everybody out.
+
+`org init` moves the store to format 3, which older releases cannot open. Every other store
+stays on format 2.
+
 ### Pair a device
 
 An admin pairs a device to an existing person principal:

@@ -95,10 +95,14 @@ export class OperatorPrefsClient {
     if (record) this.show(record);
   }
 
-  async save(preferences: Partial<OperatorUiPreferences>): Promise<void> {
+  save(preferences: Partial<OperatorUiPreferences>): Promise<void> {
+    return this.change({ preferences });
+  }
+
+  async change(params: OperatorPrefsSetParams): Promise<void> {
     const connection = this.host.connection();
     if (!connection) throw new Error('Connect to the gateway to change this setting.');
-    const record = this.accept(await connection.set({ preferences }));
+    const record = this.accept(await connection.set(params));
     if (!record) throw new Error('The signed-in account changed. Check the setting and try again.');
     this.show(record);
   }

@@ -115,6 +115,22 @@ export function renderOnboardingScreen(host: AppShellHost, embedded = false) {
   `;
 }
 
+let askedGateway = '';
+
+/** Once per gateway: a page opened signed out never heard which ways to sign in it offers. */
+function askSignInMethods(host: AppShellHost): void {
+  if (askedGateway === gateway.gatewayUrl) return;
+  askedGateway = gateway.gatewayUrl;
+  void import('../../utils/signed-out-request.js')
+    .then(({ discoverSignInMethods }) => discoverSignInMethods())
+    .then(() => host.requestUpdate())
+    .catch((error: unknown) => {
+      // The other sign-in fields still work, and submitting one reports an unreachable gateway.
+      console.warn('Could not read the sign-in methods of this gateway', error);
+      askedGateway = '';
+    });
+}
+
 export function renderAuthScreen(host: AppShellHost) {
   const gatewayError = gateway.authError;
   const authError = visibleSignInError({
@@ -123,6 +139,7 @@ export function renderAuthScreen(host: AppShellHost) {
     localError: host.authSaveError,
     gatewayError,
   });
+  if (host.connection === 'auth_required' && !gateway.signInMethods) askSignInMethods(host);
   const showUsername = showSignInUsername(
     gateway.signInMethods,
     host.authUsernameRequested,
@@ -147,6 +164,14 @@ export function renderAuthScreen(host: AppShellHost) {
           : 'Passwords and pairing codes start an expiring device session; the password itself is never saved.'}
       </div>
       ${authError ? html`<div class="auth-error">${authError}</div>` : nothing}
+      ${gateway.gitHubOrganization && !isDesktopClient()
+        ? renderLazyView(
+            shellLazyPanels,
+            'github-sign-in',
+            () => html`<github-sign-in></github-sign-in>`,
+            host,
+          )
+        : nothing}
       ${showUsername
         ? html`<input
             class="auth-username"

@@ -19,6 +19,7 @@ import {
   GatewayRecovery,
   gatewaySignInSubmissionRefused,
   hasAuthErrorCode,
+  isRecord,
   Methods,
   parseGatewaySignInMethods,
   parsePersonSessionToken,
@@ -331,6 +332,7 @@ export class GatewayClient {
    */
   private activeExplicitSignInTargetUrl: string | null = null;
   private signInHint: GatewaySignInMethods | null = null;
+  private signInOrganization?: string;
   private authBlocked = false;
   private lastAuthPresentedProof = false;
 
@@ -590,12 +592,28 @@ export class GatewayClient {
     return this.signInHint;
   }
 
+  /** The organization whose members can sign in with GitHub, also after signing out here. */
+  get gitHubOrganization(): string | undefined {
+    return this.signInOrganization;
+  }
+
+  acceptSignInHint(refusal: unknown): void {
+    const hint = isRecord(refusal) ? parseGatewaySignInMethods(refusal.details) : null;
+    if (!hint) return;
+    this.signInHint = hint;
+    this.signInOrganization = hint.githubOrganization;
+  }
+
   /**
-   * The one sign-in field. A token keeps the saved-credential path; a password or pairing code is
-   * exchanged once for a device session, and only that session is saved.
+   * The one sign-in field, or a finished GitHub sign-in. A token keeps the saved-credential path;
+   * a password or pairing code is exchanged once for a device session, and only that is saved.
    */
-  async signIn(secret: string, principalId?: string, rememberMe?: boolean): Promise<void> {
-    const reading = readSignInSecret(secret, principalId);
+  async signIn(
+    secret: string | PersonSignInSecret,
+    principalId?: string,
+    rememberMe?: boolean,
+  ): Promise<void> {
+    const reading = typeof secret === 'string' ? readSignInSecret(secret, principalId) : secret;
     if ('credential' in reading) {
       await this.setAuthCredentials({ token: reading.credential }, rememberMe);
       return;
@@ -793,7 +811,7 @@ export class GatewayClient {
           this.authBlocked = true;
           this.recovery.reset();
           this.lastAuthError = authError;
-          this.signInHint = parseGatewaySignInMethods(authError.details) ?? this.signInHint;
+          this.acceptSignInHint(err);
           const reason: ResourceConnectionReason = hasAuthErrorCode(authError, 'AUTH_SESSION_ENDED')
             ? 'session-ended'
             : this.auth.token && hasAuthErrorCode(authError, 'AUTH_FAILED')
@@ -1038,6 +1056,7 @@ export class GatewayClient {
   }
 
   private failPersonRefresh(error: unknown): void {
+    this.acceptSignInHint(error);
     this.lastAuthError = new GatewayRequestError(
       error instanceof Error ? error.message : 'Device sign-in refresh failed.',
       hasAuthErrorCode(error, 'AUTH_SESSION_ENDED') ? 'AUTH_SESSION_ENDED' : 'AUTH_REFRESH_FAILED',
@@ -1059,6 +1078,7 @@ export class GatewayClient {
 
   private acceptAuthentication(result: GatewayAuthConnectResult): void {
     this.lastAuthentication = result;
+    this.signInOrganization = result.capabilities.githubSignIn?.organization;
     this.principal = result.principal ?? null;
     this.adminRole =
       result.principal?.roles.some(

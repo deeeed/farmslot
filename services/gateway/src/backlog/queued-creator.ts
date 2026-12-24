@@ -12,6 +12,22 @@ export function setQueuedCreatorAuthorizer(runtime: GatewayAuthRuntime | undefin
 }
 
 /**
+ * Why an item waits: its creator has no authority right now because of their GitHub membership.
+ * That can come back, so the item is held where a permanent loss of authority would cancel it.
+ */
+export function queuedCreatorPause(originator: WorkOriginator | undefined): string | undefined {
+  if (!authRuntime || originator?.kind !== 'principal') return undefined;
+  const { principalId, principalGeneration } = originator;
+  const creator = authRuntime.resolver.resolvePrincipalId(principalId, principalGeneration);
+  if (creator.ok) return undefined;
+  if (creator.reason === 'suspended')
+    return `Paused: ${principalId} is not an active member of the GitHub organization.`;
+  return creator.reason === 'membership_unverified'
+    ? `Paused: GitHub has not confirmed ${principalId}'s membership for 24 hours.`
+    : undefined;
+}
+
+/**
  * Source planning for a queued item as run creation will do it: under its authorized stored
  * creator, with its stored delegation and PR work, not the dispatcher's system context. Creation
  * still re-authorizes the creator at its safety tier and holds the claim before the durable write.

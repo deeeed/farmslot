@@ -48,6 +48,7 @@ export type ShellLazyPanelKey =
   | 'pairing'
   | 'version-details'
   | 'account-menu'
+  | 'github-sign-in'
   | 'quick-actions-menu'
   | 'copilot-overlay-drawer'
   | 'update-banner'
@@ -222,6 +223,11 @@ export const shellLazyPanels = createLazyViewRegistry<ShellLazyPanelKey>({
       const mod = await import('./account-menu.js');
       setLoadedAccountMenuModule({ renderAccountMenu: mod.renderAccountMenu });
     },
+  },
+  'github-sign-in': {
+    label: 'GitHub sign-in',
+    tagName: 'github-sign-in',
+    load: () => import('./github-sign-in.js'),
   },
   'quick-actions-menu': {
     label: 'Quick Actions',

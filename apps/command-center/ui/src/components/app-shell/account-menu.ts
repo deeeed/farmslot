@@ -9,6 +9,8 @@ import {
 } from '@farmslot/protocol';
 import { accountSignOutConfirmation, confirmAccountSignOut } from '@farmslot/review-dispatch';
 
+import './github-account-link.js';
+
 import { retireDraftScope } from '../../draft-scopes.js';
 import { gateway } from '../../gateway-client.js';
 import { getEditorDrafts, getEditorDraftScopeId } from '../../resource-cache.js';
@@ -240,6 +242,7 @@ export function renderAccountMenu(host: AppShellHost) {
       >
         Sign out…
       </button>
+      <github-account-link></github-account-link>
       ${renderSignedInDevicesSection(host)}
       ${host.authSaveError ? html`<p role="alert">${host.authSaveError}</p>` : nothing}
     </div>

@@ -2,8 +2,12 @@ import {
   hasUnsettledRunExecution,
   isActiveListRun,
   isSuccessfulRun,
+  type PrincipalRef,
+  type PRStatus,
   type Run,
 } from '@farmslot/protocol';
+
+import { runPrincipalOwner } from '../security/work-originator.js';
 
 export interface FamilyStateSummary {
   familyId: string;
@@ -81,6 +85,78 @@ export function findFamilyStateSummaryForPR(
   const latestRun = sortRunsByFreshness(candidateRuns)[0];
   const familyRuns = runs.filter((run) => familyKey(run) === familyKey(latestRun));
   return buildFamilyStateSummary(familyRuns);
+}
+
+interface RunPeopleIndex {
+  /** The first run of each project's family. */
+  roots: Map<string, Run>;
+  /** Whose request was accepted, per project and PR. */
+  requesters: Map<string, Map<string, PrincipalRef>>;
+}
+
+/** One pass per run list: a board refresh asks about every PR with the same list. */
+const peopleIndexes = new WeakMap<Run[], RunPeopleIndex>();
+
+const indexKey = (project: string, id: string | number) => JSON.stringify([project, id]);
+
+function indexRunPeople(runs: Run[]): RunPeopleIndex {
+  const known = peopleIndexes.get(runs);
+  if (known) return known;
+  const index: RunPeopleIndex = { roots: new Map(), requesters: new Map() };
+  for (const run of runs) {
+    const family = indexKey(run.project, familyKey(run));
+    const root = index.roots.get(family);
+    if (!root || run.createdAt < root.createdAt) index.roots.set(family, run);
+    if (run.prNumber == null || !run.requestedByPrincipalId) continue;
+    const requester = {
+      principalId: run.requestedByPrincipalId,
+      generation: run.requestedByPrincipalGeneration ?? 0,
+    };
+    const pr = indexKey(run.project, run.prNumber);
+    const people = index.requesters.get(pr) ?? new Map<string, PrincipalRef>();
+    people.set(`${requester.principalId}:${requester.generation}`, requester);
+    index.requesters.set(pr, people);
+  }
+  peopleIndexes.set(runs, index);
+  return index;
+}
+
+/** The people behind a PR's runs: who created its family's root, and whose request was accepted. */
+function familyPeople(
+  runs: Run[],
+  params: { prNumber: number; project: string; familyId?: string },
+): { familyCreatedBy?: PrincipalRef; familyRequestedBy?: PrincipalRef[] } {
+  const index = indexRunPeople(runs);
+  const root =
+    params.familyId === undefined
+      ? undefined
+      : index.roots.get(indexKey(params.project, params.familyId));
+  const requesters = index.requesters.get(indexKey(params.project, params.prNumber));
+  const owner = root && runPrincipalOwner(root);
+  return {
+    ...(owner
+      ? { familyCreatedBy: { principalId: owner.ownerId, generation: owner.ownerGeneration ?? 0 } }
+      : {}),
+    ...(requesters ? { familyRequestedBy: [...requesters.values()] } : {}),
+  };
+}
+
+/** The run-family fields of one PR's status. Only a family farmslot owns has a merge projection. */
+export function prFamilyStatus(
+  runs: Run[],
+  owned: FamilyStateSummary | null,
+  params: { prNumber: number; project: string },
+) {
+  return {
+    ownedFamily: Boolean(owned),
+    familyId: owned?.familyId ?? null,
+    familyRootTicketOrPr: owned?.familyRootTicketOrPr ?? null,
+    ...familyPeople(runs, { ...params, familyId: owned?.familyId }),
+    familyRunCount: owned?.familyRunCount,
+    activeFamilyRunCount: owned?.activeRunCount,
+    workflowState: owned?.workflowState,
+    latestRunId: owned?.latestRunId ?? null,
+  } satisfies Partial<PRStatus>;
 }
 
 const ROOT_FLOW_TYPES = new Set<Run['flowType']>(['fix-bug', 'dev']);

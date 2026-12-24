@@ -37,10 +37,16 @@ test('only personal preferences validate', () => {
     'ui.keyboardShortcuts',
     'launch.memory',
     'lead.mode',
+    'pr.mine.adopted',
   ]);
-  // Shortcuts have their own Settings tab, launching updates the launch memory, and the top bar
-  // sets the Lead Mode: no row to link.
-  const rowless: string[] = ['ui.keyboardShortcuts', 'launch.memory', 'lead.mode'];
+  // Shortcuts have their own Settings tab, launching updates the launch memory, the top bar sets
+  // the Lead Mode, and the PRs page keeps the PRs taken over: no row to link.
+  const rowless: string[] = [
+    'ui.keyboardShortcuts',
+    'launch.memory',
+    'lead.mode',
+    'pr.mine.adopted',
+  ];
   assert.ok(OPERATOR_PREF_KEYS.every((key) => rowless.includes(key) || SETTING_KEYS.includes(key)));
   assert.ok(isOperatorPrefs({ 'chat.composer.delivery': 'steer', 'ui.showAccountProfiles': true }));
   for (const key of PRIVILEGED) {

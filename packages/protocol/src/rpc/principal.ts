@@ -11,9 +11,17 @@ export type PrincipalSubject =
   | { type: 'service'; displayName: string }
   | { type: 'node'; displayName: string; machine: string; nativeOwnerPrincipalId?: string };
 
+/** One stored identity, exactly: a reused id is another person. */
+export interface PrincipalRef {
+  principalId: string;
+  generation: number;
+}
+
 export interface RoleBinding {
   role: Role;
   scope: RoleScope;
+  /** Who grants it. Absent for a grant made by hand; GitHub never grants `admin` (ADR-084). */
+  source?: 'github';
 }
 
 export type Role = 'admin' | 'operator';
@@ -32,6 +40,8 @@ export interface SelfPrincipalSummary {
   displayName: string;
   subjectKind: PrincipalSubject['type'];
   roles: RoleBinding[];
+  /** The GitHub account this person linked, when the gateway offers GitHub sign-in. */
+  github?: { login: string };
 }
 
 export interface CredentialSummary {

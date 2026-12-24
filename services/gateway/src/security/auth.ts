@@ -16,6 +16,8 @@ import { isConfiguredTrustedProxyPeer, shouldTrustProxyHeaders } from '../core/l
 
 export { shouldTrustProxyHeaders };
 
+import { GitHubIdentityService, startMembershipMonitor } from '../github-identity/service.js';
+
 import { CredentialStoreRuntime } from './credential-store.js';
 import { CredentialStoreWriter } from './credential-store-writer.js';
 import { PrincipalResolver } from './principal-resolver.js';
@@ -41,6 +43,7 @@ export interface GatewayAuthRuntime {
   store: CredentialStoreRuntime;
   writer: CredentialStoreWriter;
   resolver: PrincipalResolver;
+  github: GitHubIdentityService;
   onAuthenticationPoll?: () => void;
   /** Maximum concurrent password scrypt verifications admitted gateway-wide across all clients. */
   maxConcurrentPasswordVerifications?: number;
@@ -165,6 +168,7 @@ export function createGatewayAuthRuntime(
     store,
     writer: new CredentialStoreWriter(store, false, now),
     resolver,
+    github: new GitHubIdentityService(store, now),
   };
 }
 
@@ -179,7 +183,9 @@ export function initializeGatewayIdentity(
   });
 }
 
+/** Keeps stored authority current: the store file every two seconds, GitHub membership hourly. */
 export function startCredentialFreshnessPolling(runtime: GatewayAuthRuntime): () => void {
+  const stopMembershipMonitor = startMembershipMonitor(runtime.github);
   const timer = setInterval(() => {
     try {
       runtime.store.ensureFresh();
@@ -191,7 +197,10 @@ export function startCredentialFreshnessPolling(runtime: GatewayAuthRuntime): ()
     }
   }, 2_000);
   timer.unref();
-  return () => clearInterval(timer);
+  return () => {
+    clearInterval(timer);
+    stopMembershipMonitor();
+  };
 }
 
 export function latchActivationForExposure(
@@ -270,7 +279,9 @@ export async function authenticateGatewayClient(params: {
     return {
       ok: false,
       reason:
-        resolution.reason === 'person_session_required' || resolution.reason === 'session_ended'
+        resolution.reason === 'person_session_required' ||
+        resolution.reason === 'session_ended' ||
+        resolution.reason === 'membership_unverified'
           ? resolution.reason
           : 'credential_mismatch',
     };

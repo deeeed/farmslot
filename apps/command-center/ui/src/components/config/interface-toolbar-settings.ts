@@ -1,6 +1,8 @@
 import { css, html, LitElement, unsafeCSS } from 'lit';
 import { customElement } from 'lit/decorators.js';
 
+import '../app-shell/github-account-link.js';
+
 import { colors, fonts } from '../../styles/theme-tokens.js';
 import { currentUiPreferenceScope, UiDensityController } from '../../utils/ui-density.js';
 import {
@@ -136,6 +138,7 @@ export class InterfaceToolbarSettings extends LitElement {
             </button>`,
         )}
       </div>
+      <github-account-link></github-account-link>
       <h3>Controls</h3>
       ${UI_TOOLBAR_CONTROLS.map(
         (control) =>

@@ -1,15 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type { PRStatus } from '@farmslot/protocol';
+import { applyPRTakeovers, isMineEntry, prRefKey, type PRStatus } from '@farmslot/protocol';
 
-import {
-  describeMineScope,
-  isMineEntry,
-  normalizeLogins,
-  parseLoginList,
-  withAdoption,
-} from './pr-scope-mine.js';
+import { describeMineScope, normalizeLogins, parseLoginList } from './pr-scope-mine.js';
 import type { PRWorkspaceEntry } from './pr-workspace.js';
 
 function entry(
@@ -61,17 +55,45 @@ test('taking a PR over makes it mine regardless of author; releasing undoes it',
   const base = { logins: ['arthur'], includeRunOwned: false, adopted: [] };
   const theirs = entry('bob');
   assert.equal(isMineEntry(theirs, base), false);
-  const taken = withAdoption(base, { repo: 'Org/App', pr: 1 }, true);
+  const taken = { ...base, adopted: [prRefKey({ repo: 'Org/App', pr: 1 })] };
   assert.deepEqual(taken.adopted, ['github.com/org/app#1'], 'host-qualified, case-folded');
   assert.equal(
-    isMineEntry(
-      theirs,
-      withAdoption(base, { repo: 'org/app', pr: 1, host: 'git.example.com' }, true),
-    ),
+    isMineEntry(theirs, {
+      ...base,
+      adopted: [prRefKey({ repo: 'org/app', pr: 1, host: 'git.example.com' })],
+    }),
     false,
     'adopting the same number on another host does not adopt this one',
   );
   assert.equal(isMineEntry(theirs, taken), true);
   assert.equal(describeMineScope(taken), '@arthur + 1 taken over');
-  assert.equal(isMineEntry(theirs, withAdoption(taken, { repo: 'org/app', pr: 1 }, false)), false);
+  assert.equal(
+    isMineEntry(theirs, {
+      ...taken,
+      adopted: applyPRTakeovers(taken.adopted, {
+        remove: [prRefKey({ repo: 'org/app', pr: 1 })],
+      }),
+    }),
+    false,
+  );
+});
+
+test("on a gateway that knows its people, only the viewer's own runs and requests count", () => {
+  const viewer = { principalId: 'ada', generation: 0 };
+  const other = { principalId: 'bob', generation: 0 };
+  const scope = { logins: ['ada-gh'], includeRunOwned: true, adopted: [], viewer };
+  const run = (extra: Partial<PRStatus>, root?: string): PRWorkspaceEntry => {
+    const base = entry('bot', true, root);
+    return { ...base, status: base.status && { ...base.status, ...extra } };
+  };
+  assert.equal(isMineEntry(run({ familyCreatedBy: viewer }), scope), true);
+  assert.equal(isMineEntry(run({ familyCreatedBy: other }), scope), false);
+  assert.equal(isMineEntry(run({}), scope), false, 'a run nobody is recorded for is not theirs');
+  assert.equal(
+    isMineEntry(run({ familyCreatedBy: { ...viewer, generation: 1 } }), scope),
+    false,
+    'a reissued principal id is another person',
+  );
+  assert.equal(isMineEntry(run({ familyRequestedBy: [viewer] }, 'org/app#1'), scope), true);
+  assert.equal(isMineEntry(entry('ada-gh'), scope), true);
 });

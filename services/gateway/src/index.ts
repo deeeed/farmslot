@@ -185,6 +185,7 @@ import { applyGatewayCors } from './security/origin.js';
 import { runWithSessionOriginator, runWithWorkOriginator } from './security/work-originator.js';
 import { isDropHttpRoute, serveDropHttpRequest } from './server/clip-http.js';
 import { serveHealth } from './server/health-http.js';
+import { inboundRoute } from './server/inbound-routes.js';
 import { acquireGatewaySingletonLock } from './server/singleton-lock.js';
 import { initializeSources, stopSourceReconciliation } from './sources/runtime.js';
 import { onTaskProgress, onWorkerSignal, startWatchingActiveSlots } from './tasks/watcher.js';
@@ -205,7 +206,7 @@ import {
   hasConnectedViewers,
   initServerGlobals,
 } from './server.js';
-import { handleGitHubWebhook, handleJiraWebhook, setGitHubRuleEventRouter } from './webhook.js';
+import { setGitHubRuleEventRouter } from './webhook.js';
 
 const PORT = Number(process.env.GATEWAY_PORT) || 7777;
 
@@ -783,12 +784,9 @@ async function main(): Promise<void> {
   // Shared request handler for the plaintext HTTP server and (when TLS is
   // configured) the HTTPS server — identical health/file/artifact/webhook/
   // static-UI routing regardless of transport.
-  const resolveWebhookPrincipal = (principalId: string) =>
-    gatewayAuthRuntime.resolver.resolvePrincipalId(principalId);
-
   const serveHttpResource = (
     res: ServerResponse,
-    resource: 'file' | 'native-workspace-file' | 'run-artifact' | 'voice-transcribe' | 'clip',
+    resource: string,
     serve: () => Promise<void>,
   ): void => {
     void serve().catch((err: unknown) => {
@@ -865,23 +863,11 @@ async function main(): Promise<void> {
       });
       return;
     }
-    // Webhook endpoints
-    if (req.method === 'POST' && req.url === '/webhook/github') {
-      recordGatewayHttpRoute('http.webhook-github');
-      handleGitHubWebhook(req, res, resolveWebhookPrincipal).catch((err) => {
-        console.error(`[webhook/github] error: ${(err as Error).message}`);
-        res.writeHead(500, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: 'Internal error' }));
-      });
-      return;
-    }
-    if (req.method === 'POST' && req.url === '/webhook/jira') {
-      recordGatewayHttpRoute('http.webhook-jira');
-      handleJiraWebhook(req, res, resolveWebhookPrincipal).catch((err) => {
-        console.error(`[webhook/jira] error: ${(err as Error).message}`);
-        res.writeHead(500, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: 'Internal error' }));
-      });
+    // Webhook endpoints and GitHub's sign-in callback
+    const inbound = inboundRoute(req, res, gatewayAuthRuntime);
+    if (inbound) {
+      recordGatewayHttpRoute(inbound.metric);
+      serveHttpResource(res, inbound.label, inbound.serve);
       return;
     }
     // Serve read-only UI bundle manifest and verified static assets for Desktop sync.

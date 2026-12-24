@@ -11,8 +11,18 @@ import {
 } from '@farmslot/protocol';
 
 import {
-  formatCredentialWire,
-  generateCredentialId,
+  buildCredential,
+  buildOwnerPrincipal,
+  cloneRoles,
+  type IssuedCredential,
+  replacePrincipal,
+  requiredPrincipal,
+  sameBinding,
+  uniquePrincipalId,
+  validateNativeOwner,
+  validateNodeRoles,
+} from './credential-records.js';
+import {
   generateCredentialSecret,
   hashSecret,
   parseCredentialWire,
@@ -27,6 +37,7 @@ import {
   VIRTUAL_PRINCIPAL_IDS,
 } from './credential-store.js';
 import { CredentialStoreRefusalError, withCredentialStoreLock } from './credential-store-lock.js';
+import { assertBreakGlassAdminRemains } from './external-identities.js';
 import { assertNoLiveGatewaysUnlocked } from './gateway-presence.js';
 import {
   assertPersonPassword,
@@ -43,18 +54,15 @@ import {
   issuePersonSession,
   listPersonSessions,
   type PersonSessionAuthority,
+  type PersonSessionRecord,
   refreshPersonSession,
   revokePersonSession,
 } from './person-sessions.js';
 import { prepareSecretWork, type SecretWork } from './secret-work.js';
 
+export type { IssuedCredential } from './credential-records.js';
 export { VIRTUAL_PRINCIPAL_IDS } from './credential-store.js';
 import { type PrincipalRetirement, retireSelectedPrincipals } from './credential-retirement.js';
-
-export interface IssuedCredential {
-  record: CredentialRecord;
-  secret: string;
-}
 
 export interface CredentialIssue {
   record: CredentialRecord;
@@ -68,6 +76,20 @@ export function readCredentialStoreOffline(env: NodeJS.ProcessEnv = process.env)
     env,
     beforeRead: () => assertNoLiveGatewaysUnlocked(env),
   });
+}
+
+/** One locked read-modify-write; the runtime sees the new state before this returns. */
+export function mutateCredentialStore<T>(
+  runtime: CredentialStoreRuntime,
+  offline: boolean,
+  fn: (store: CredentialStore) => { next: CredentialStore; result: T },
+): T {
+  const result = withCredentialStoreLock(fn, {
+    env: runtime.env,
+    ...(offline ? { beforeRead: () => assertNoLiveGatewaysUnlocked(runtime.env) } : {}),
+  });
+  runtime.reloadAfterWrite();
+  return result;
 }
 
 export class CredentialStoreWriter {
@@ -494,9 +516,12 @@ export class CredentialStoreWriter {
   }
 
   clearPersonPassword(principalId: string, expectedPrincipalGeneration?: number): boolean {
-    return this.mutate((store) =>
-      clearPersonPassword(store, principalId, expectedPrincipalGeneration),
-    );
+    return this.mutate((store) => {
+      const cleared = clearPersonPassword(store, principalId, expectedPrincipalGeneration);
+      if (!this.offline)
+        assertBreakGlassAdminRemains(store, cleared.next, `clear the password of '${principalId}'`);
+      return cleared;
+    });
   }
 
   async exchangePersonPassword(request: PersonPasswordExchange): Promise<PersonSessionGrant> {
@@ -534,11 +559,15 @@ export class CredentialStoreWriter {
   ): Promise<PersonSessionGrant> {
     const secrets = await prepareSecretWork([], 2);
     return this.mutate((store) =>
-      issuePersonSession(store, principalId, generation, device, this.now(), undefined, secrets),
+      issuePersonSession(store, principalId, generation, device, this.now(), {}, secrets),
     );
   }
 
-  async refreshPersonSession(refreshToken: string): Promise<PersonSessionGrant> {
+  /** `beforeCommit` runs only for a caller that proved it holds the refresh token. */
+  async refreshPersonSession(
+    refreshToken: string,
+    beforeCommit?: (session: PersonSessionRecord) => Promise<void>,
+  ): Promise<PersonSessionGrant> {
     const parsed = parsePersonSessionToken(refreshToken, 'fsr');
     const record =
       parsed && this.runtime.snapshot().personSessions.find((item) => item.id === parsed.id);
@@ -546,6 +575,8 @@ export class CredentialStoreWriter {
       parsed && record ? [[parsed.secret, record.refreshSecret]] : [],
       parsed && record ? 1 : 0,
     );
+    if (beforeCommit && parsed && record && secrets.verify(parsed.secret, record.refreshSecret))
+      await beforeCommit(record);
     return this.mutate((store) => refreshPersonSession(store, refreshToken, this.now(), secrets));
   }
 
@@ -572,12 +603,7 @@ export class CredentialStoreWriter {
   }
 
   private mutate<T>(fn: (store: CredentialStore) => { next: CredentialStore; result: T }): T {
-    const result = withCredentialStoreLock(fn, {
-      env: this.runtime.env,
-      ...(this.offline ? { beforeRead: () => assertNoLiveGatewaysUnlocked(this.runtime.env) } : {}),
-    });
-    this.runtime.reloadAfterWrite();
-    return result;
+    return mutateCredentialStore(this.runtime, this.offline, fn);
   }
 
   private assertAdminRemains(
@@ -585,6 +611,7 @@ export class CredentialStoreWriter {
     next: CredentialStore,
     target: string,
   ): void {
+    if (!this.offline) assertBreakGlassAdminRemains(previous, next, `revoke ${target}`);
     if (
       this.offline ||
       activeAdminCredentialCount(previous) === 0 ||
@@ -604,133 +631,4 @@ export class CredentialStoreWriter {
         'and start them again.',
     );
   }
-}
-
-function validateNativeOwner(store: CredentialStore, principal: Principal): void {
-  if (principal.subject.type !== 'node' || principal.subject.nativeOwnerPrincipalId === undefined)
-    return;
-  const { nativeOwnerPrincipalId: ownerId, machine } = principal.subject;
-  const owner = store.principals.find((candidate) => candidate.id === ownerId);
-  if (!owner || owner.subject.type === 'node' || machine === 'local')
-    throw new CredentialStoreRefusalError(
-      'Native ownership requires a stored person or service and a distinct execution node',
-    );
-  if (
-    store.principals.some(
-      (candidate) =>
-        candidate.id !== principal.id &&
-        candidate.subject.type === 'node' &&
-        candidate.subject.machine === machine &&
-        candidate.subject.nativeOwnerPrincipalId !== undefined,
-    )
-  )
-    throw new CredentialStoreRefusalError(
-      'This native execution machine is already assigned to another node principal',
-    );
-}
-
-function buildCredential(
-  store: CredentialStore,
-  principalId: string,
-  displayName: string,
-  origin: CredentialRecord['origin'],
-  rawSecret: string,
-  now: string,
-  requestedId?: string,
-): IssuedCredential {
-  let id: string;
-  if (requestedId !== undefined) {
-    if (!/^[a-f0-9]{32}$/u.test(requestedId)) {
-      throw new CredentialStoreRefusalError(`Invalid credential id '${requestedId}'`);
-    }
-    if (
-      store.credentials.some((record) => record.id === requestedId) ||
-      store.retiredCredentialIds?.includes(requestedId)
-    ) {
-      throw new CredentialStoreRefusalError(`Credential id '${requestedId}' is already reserved`);
-    }
-    id = requestedId;
-  } else {
-    id = generateCredentialId();
-    while (
-      store.credentials.some((record) => record.id === id) ||
-      store.retiredCredentialIds?.includes(id)
-    ) {
-      id = generateCredentialId();
-    }
-  }
-  return {
-    record: {
-      id,
-      principalId,
-      displayName,
-      secret: hashSecret(rawSecret),
-      origin,
-      createdAt: now,
-      revokedAt: null,
-    },
-    secret: formatCredentialWire(id, rawSecret),
-  };
-}
-
-function buildOwnerPrincipal(store: CredentialStore): Principal {
-  const subject: PrincipalSubject = { type: 'person', displayName: 'owner' };
-  return {
-    id: uniquePrincipalId(store, subject.displayName),
-    subject,
-    roles: [{ role: 'admin', scope: { kind: 'global' } }],
-  };
-}
-
-function requiredPrincipal(store: CredentialStore, id: string): Principal {
-  const principal = store.principals.find((candidate) => candidate.id === id);
-  if (!principal) throw new CredentialStoreRefusalError(`Principal '${id}' does not exist`);
-  return principal;
-}
-
-function replacePrincipal(store: CredentialStore, principal: Principal): CredentialStore {
-  return {
-    ...store,
-    principals: store.principals.map((candidate) =>
-      candidate.id === principal.id ? principal : candidate,
-    ),
-  };
-}
-
-function uniquePrincipalId(store: CredentialStore, displayName: string): string {
-  const base =
-    displayName
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/gu, '-')
-      .replace(/^-|-$/gu, '') || 'principal';
-  if ((VIRTUAL_PRINCIPAL_IDS as readonly string[]).includes(base)) {
-    throw new CredentialStoreRefusalError(
-      `Principal id '${base}' is reserved for a virtual principal`,
-    );
-  }
-  let candidate = base;
-  let suffix = 2;
-  while (
-    store.principals.some((principal) => principal.id === candidate) ||
-    store.retiredPrincipalIds?.includes(candidate)
-  ) {
-    candidate = `${base}-${suffix}`;
-    suffix += 1;
-  }
-  return candidate;
-}
-
-function validateNodeRoles(subject: PrincipalSubject, roles: RoleBinding[]): void {
-  if (subject.type === 'node' && roles.length > 0) {
-    throw new CredentialStoreRefusalError('Node principals must be created with roles: []');
-  }
-}
-
-function sameBinding(a: RoleBinding, b: RoleBinding): boolean {
-  return a.role === b.role && a.scope.kind === b.scope.kind;
-}
-
-function cloneRoles(roles: RoleBinding[]): RoleBinding[] {
-  return roles.map((binding) => ({ role: binding.role, scope: { kind: binding.scope.kind } }));
 }

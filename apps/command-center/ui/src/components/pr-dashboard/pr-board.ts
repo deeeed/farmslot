@@ -3,9 +3,11 @@ import { customElement, state } from 'lit/decorators.js';
 
 import { viewTextField } from '@farmslot/protocol';
 import {
-  type ConfigGitHubAccountsResult,
+  isAdopted,
+  isMineEntry,
   Methods,
   type PRListResult,
+  prRefKey,
   type PRRulePreview,
   type PRRuleSubject,
   type PRStatus,
@@ -53,20 +55,11 @@ import {
   type PRLayout,
 } from './pr-board-url-state.js';
 import { buildPRDashboardScopeSummary } from './pr-filters.js';
+import { MineScopeController } from './pr-mine-controller.js';
 import { RECOMMENDATION_LABEL, recommendationColor } from './pr-monitor-form.js';
 import { PR_REVIEW_QUEUE_GROUPS, prReviewQueue } from './pr-review-queue.js';
 import { prReviewReadiness, reviewRunLabel } from './pr-review-status.js';
-import {
-  describeMineScope,
-  isAdopted,
-  isMineEntry,
-  loadMineScope,
-  type MineScope,
-  normalizeLogins,
-  parseLoginList,
-  saveMineScope,
-  withAdoption,
-} from './pr-scope-mine.js';
+import { describeMineScope } from './pr-scope-mine.js';
 import {
   buildPRWorkspaceEntries,
   isTerminalPREntry,
@@ -74,7 +67,6 @@ import {
   type PRScope,
   type PRSection,
   type PRWorkspaceEntry,
-  prWorkspaceKey,
   prWorkspaceNavigation,
 } from './pr-workspace.js';
 import { prWorkspaceStyles } from './pr-workspace-styles.js';
@@ -161,15 +153,7 @@ export class PRBoard extends LitElement {
   };
   @state() private _section: PRSection = 'prs';
   @state() private _scope: PRScope = 'mine';
-  /** Viewer-declared "Mine" definition; null until loaded or prefilled from configured accounts. */
-  @state() private _mine: MineScope | null = loadMineScope();
-  @state() private _mineEditing = false;
-  @state() private _mineNotice = '';
-  private readonly _mineAccounts = new ResourceQueryController<ConfigGitHubAccountsResult>(
-    this,
-    (state) => this._prefillMineScope(state),
-  );
-  private _mineLoginsDraft = '';
+  private readonly _mine = new MineScopeController(this);
   @state() private _pane: PRPane = 'overview';
   @state() private _showHistory = false;
   @state() private _details = new Map<string, PRStatus>();
@@ -653,10 +637,6 @@ export class PRBoard extends LitElement {
     const initial = getState();
     this._syncState(initial);
     this._unsubState = subscribe((s) => this._syncState(s));
-    if (!this._mine)
-      this._mineAccounts.setQuery(
-        resourceQuery<ConfigGitHubAccountsResult>(Methods.CONFIG_GITHUB_ACCOUNTS),
-      );
     // Render source age locally. The gateway's admitted collector owns all passive sampling.
     this._tickInterval = window.setInterval(() => this.requestUpdate(), 15_000);
   }
@@ -700,7 +680,7 @@ export class PRBoard extends LitElement {
       } else {
         const previous = changed.get('_selectedPr') as PRKey | null;
         const row = [...this.renderRoot.querySelectorAll<HTMLElement>('[data-pr-key]')].find(
-          (el) => previous && el.dataset.prKey === prWorkspaceKey(previous),
+          (el) => previous && el.dataset.prKey === prRefKey(previous),
         );
         const trigger = this.renderRoot.querySelector<HTMLElement>(
           this._section === 'reviews'
@@ -809,7 +789,7 @@ export class PRBoard extends LitElement {
       [...this._details.values()],
     );
     for (const entry of entries) {
-      const cached = this._reviewLookups.get(prWorkspaceKey(entry.key));
+      const cached = this._reviewLookups.get(prRefKey(entry.key));
       if (cached?.context !== this._reviewContext(entry)?.key || !cached?.subject) continue;
       const subject = cached.subject;
       if (
@@ -841,7 +821,7 @@ export class PRBoard extends LitElement {
           : this._scope === 'monitored'
             ? entry.monitors.length > 0
             : this._scope === 'mine'
-              ? isMineEntry(entry, this._mineScope)
+              ? isMineEntry(entry, this._mine.scope)
               : true;
       // An explicit selection (detail link, or a PR that merged while open)
       // stays visible whatever the scope, so its detail pane does not go blank.
@@ -869,102 +849,6 @@ export class PRBoard extends LitElement {
   private get _columns(): KanbanColumn[] {
     return this._showHistory ? [...ACTIVE_COLUMNS, ...TERMINAL_COLUMNS] : ACTIVE_COLUMNS;
   }
-  /**
-   * First visit on this browser: seed "Mine" with the gateway's verified
-   * GitHub logins so the default view is useful before anyone edits it.
-   */
-  private _prefillMineScope(state: ResourceQueryState<ConfigGitHubAccountsResult>) {
-    if (this._mine) return this._mineAccounts.setQuery(undefined);
-    // Operators cannot read configured accounts (admin-only method), and an
-    // unverified inventory is not an empty one. Say so where the scope is
-    // edited instead of silently narrowing "Mine" to run-created PRs.
-    const failure =
-      state.error?.message ??
-      (state.sourceObservation?.observedAt === undefined ? state.data?.error : undefined);
-    if (failure) {
-      this._mineNotice = `Could not read the gateway's configured GitHub accounts (${failure}); add your logins here.`;
-      this._mine = { logins: [], includeRunOwned: true, adopted: [] };
-    } else if (state.data) {
-      const next: MineScope = {
-        logins: normalizeLogins(state.data.accounts.map((account) => account.login)),
-        includeRunOwned: true,
-        adopted: [],
-      };
-      // Persist so later loads are deterministic and skip the read.
-      saveMineScope(next);
-      this._mine = next;
-    } else return;
-    this._mineAccounts.setQuery(undefined);
-  }
-  private get _mineScope(): MineScope {
-    return this._mine ?? { logins: [], includeRunOwned: true, adopted: [] };
-  }
-  private _setAdopted(key: PRKey, adopted: boolean) {
-    const next = withAdoption(this._mineScope, key, adopted);
-    saveMineScope(next);
-    this._mine = next;
-  }
-  private _openMineEditor() {
-    this._mineLoginsDraft = (this._mine?.logins ?? []).join(', ');
-    this._mineEditing = true;
-  }
-  private _saveMineScope(includeRunOwned: boolean) {
-    const next: MineScope = {
-      logins: parseLoginList(this._mineLoginsDraft),
-      includeRunOwned,
-      adopted: this._mineScope.adopted,
-    };
-    saveMineScope(next);
-    this._mine = next;
-    this._mineNotice = '';
-    this._mineEditing = false;
-  }
-  private _renderMineEditor() {
-    const mine = this._mineScope;
-    return html`<form
-      class="mine-editor"
-      data-testid="pr-mine-editor"
-      @submit=${(event: Event) => {
-        event.preventDefault();
-        const form = event.currentTarget as HTMLFormElement;
-        const runOwned = form.querySelector<HTMLInputElement>('input[name=runOwned]')!.checked;
-        this._saveMineScope(runOwned);
-      }}
-    >
-      ${this._mineNotice
-        ? html`<span class="mine-editor-notice" data-testid="pr-mine-notice"
-            >${this._mineNotice}</span
-          >`
-        : nothing}
-      <label
-        >GitHub logins that count as mine
-        <input
-          name="logins"
-          data-testid="pr-mine-logins"
-          .value=${this._mineLoginsDraft}
-          placeholder="login, login"
-          @input=${(event: Event) => {
-            this._mineLoginsDraft = (event.target as HTMLInputElement).value;
-          }}
-        />
-      </label>
-      <label
-        ><input type="checkbox" name="runOwned" .checked=${mine.includeRunOwned} /> Include PRs a
-        farmslot run created (not PRs a run only worked on)</label
-      >
-      <span class="mine-editor-actions">
-        <button type="submit" data-testid="pr-mine-save">Save</button>
-        <button
-          type="button"
-          @click=${() => {
-            this._mineEditing = false;
-          }}
-        >
-          Cancel
-        </button>
-      </span>
-    </form>`;
-  }
   private _selectFromCard(event: CustomEvent<{ repo: string; pr: number }>) {
     event.preventDefault(); // claimed: the card must not also toggle inline
     const key = { repo: event.detail.repo, pr: event.detail.pr };
@@ -974,7 +858,7 @@ export class PRBoard extends LitElement {
     });
   }
   private _closeSelectedPr() {
-    const id = this._selectedPr ? prWorkspaceKey(this._selectedPr) : '';
+    const id = this._selectedPr ? prRefKey(this._selectedPr) : '';
     this._navigate({ selected: null });
     void this.updateComplete.then(() => focusWorkInventoryRow(this.renderRoot, id));
   }
@@ -1040,7 +924,7 @@ export class PRBoard extends LitElement {
   }
   private _reviewLoading(entry: PRWorkspaceEntry) {
     const context = this._reviewContext(entry);
-    const lookup = this._reviewLookups.get(prWorkspaceKey(entry.key));
+    const lookup = this._reviewLookups.get(prRefKey(entry.key));
     return !!context && (lookup?.context !== context.key || lookup.loading);
   }
   private async _ensureReviewObservation(entry = this._selectedEntry) {
@@ -1053,7 +937,7 @@ export class PRBoard extends LitElement {
       return;
     const context = this._reviewContext(entry);
     if (!context) return;
-    const key = prWorkspaceKey(entry.key);
+    const key = prRefKey(entry.key);
     if (this._reviewLookups.get(key)?.context === context.key) return;
     if ([...this._reviewLookups.values()].filter((item) => item.loading).length >= 2) return;
     const pending = { context: context.key, loading: true };
@@ -1071,7 +955,7 @@ export class PRBoard extends LitElement {
       if (epoch !== gateway.connectionEpoch || this._reviewLookups.get(key) !== pending) return;
       const subject = result.preview.items.find(
         (item) =>
-          prWorkspaceKey({
+          prRefKey({
             host: item.subject.pr.host,
             repo: item.subject.pr.repo,
             pr: item.subject.pr.number,
@@ -1097,7 +981,7 @@ export class PRBoard extends LitElement {
   }
   private _renderReviewStatus(entry: PRWorkspaceEntry) {
     const status = prReviewReadiness(entry);
-    const lookup = this._reviewLookups.get(prWorkspaceKey(entry.key));
+    const lookup = this._reviewLookups.get(prRefKey(entry.key));
     const pending = this._reviewLoading(entry);
     return html`<div
       class="review-status-summary"
@@ -1119,7 +1003,7 @@ export class PRBoard extends LitElement {
             ?disabled=${pending}
             @click=${() => {
               const next = new Map(this._reviewLookups);
-              next.delete(prWorkspaceKey(entry.key));
+              next.delete(prRefKey(entry.key));
               this._reviewLookups = next;
               void this._ensureReviewObservation();
             }}
@@ -1133,7 +1017,7 @@ export class PRBoard extends LitElement {
     // The list may still cover this PR, or an explicit check is about to replace it.
     if (this._hydrating || this._loading) return;
     const entry = this._selectedEntry;
-    const key = entry ? prWorkspaceKey(entry.key) : '';
+    const key = entry ? prRefKey(entry.key) : '';
     if (key && key === this._detailTarget?.key) return;
     const wanted = Boolean(
       entry &&
@@ -1213,8 +1097,8 @@ export class PRBoard extends LitElement {
     return html`<button
       class="list-row work-inventory-row ${selected ? 'selected' : ''}"
       data-testid="pr-workspace-row"
-      data-pr-key=${prWorkspaceKey(entry.key)}
-      data-row-id=${prWorkspaceKey(entry.key)}
+      data-pr-key=${prRefKey(entry.key)}
+      data-row-id=${prRefKey(entry.key)}
       data-monitor-ids=${entry.monitors.map((monitor) => monitor.id).join(' ')}
       data-review-ids=${entry.reviews.map((review) => review.id).join(' ')}
       aria-pressed=${String(selected)}
@@ -1343,7 +1227,7 @@ export class PRBoard extends LitElement {
                       (pr) =>
                         html`<pr-card
                           .pr=${pr}
-                          .adopted=${isAdopted(this._mineScope, { repo: pr.repo, pr: pr.pr })}
+                          .adopted=${isAdopted(this._mine.scope, { repo: pr.repo, pr: pr.pr })}
                         ></pr-card>`,
                     )
                   : html`<div class="empty-col">None</div>`}
@@ -1494,7 +1378,7 @@ export class PRBoard extends LitElement {
                   <button
                     data-testid="pr-scope-mine"
                     aria-pressed=${String(this._scope === 'mine')}
-                    title=${`Mine: ${describeMineScope(this._mineScope)}`}
+                    title=${`Mine: ${describeMineScope(this._mine.scope)}`}
                     @click=${() => this._navigate({ scope: 'mine' })}
                   >
                     Mine
@@ -1503,10 +1387,9 @@ export class PRBoard extends LitElement {
                     class="mine-edit"
                     data-testid="pr-scope-mine-edit"
                     title="Choose which GitHub logins and farmslot runs count as mine"
-                    aria-pressed=${String(this._mineEditing)}
+                    aria-pressed=${String(this._mine.editing)}
                     @click=${() => {
-                      if (this._mineEditing) this._mineEditing = false;
-                      else this._openMineEditor();
+                      this._mine.toggleEditor();
                     }}
                   >
                     ⚙
@@ -1570,9 +1453,7 @@ export class PRBoard extends LitElement {
                 </span>`
               : nothing}
           </div>`}
-      ${!management && this._section === 'prs' && this._mineEditing
-        ? this._renderMineEditor()
-        : nothing}
+      ${!management && this._section === 'prs' ? this._mine.renderEditor() : nothing}
       <div
         class="workspace ${management ? 'management' : ''} ${this._selectedPr ||
         this._automationEditing
@@ -1661,20 +1542,20 @@ export class PRBoard extends LitElement {
                             ? 'Loading author…'
                             : 'Author unavailable'}
                       </p>
-                      ${!isMineEntry(selected, { ...this._mineScope, adopted: [] })
+                      ${!isMineEntry(selected, { ...this._mine.scope, adopted: [] })
                         ? html`<button
                             class="guard-toggle"
                             data-testid="pr-guard-toggle"
-                            title=${isAdopted(this._mineScope, selected.key)
+                            title=${isAdopted(this._mine.scope, selected.key)
                               ? 'Stop counting this PR as yours'
                               : 'Count this PR as yours on the Mine board even though you did not author it'}
                             @click=${() =>
-                              this._setAdopted(
+                              void this._mine.setAdopted(
                                 selected.key,
-                                !isAdopted(this._mineScope, selected.key),
+                                !isAdopted(this._mine.scope, selected.key),
                               )}
                           >
-                            ${isAdopted(this._mineScope, selected.key)
+                            ${isAdopted(this._mine.scope, selected.key)
                               ? 'Release from my guard'
                               : 'Take over (under my guard)'}
                           </button>`
@@ -1704,7 +1585,7 @@ export class PRBoard extends LitElement {
               ? html`<pr-card
                   .pr=${selected.status}
                   .forceExpanded=${true}
-                  .adopted=${isAdopted(this._mineScope, selected.key)}
+                  .adopted=${isAdopted(this._mine.scope, selected.key)}
                 ></pr-card>`
               : html`<p class="pr-count">
                     ${this._detailLoading
@@ -1738,7 +1619,7 @@ export class PRBoard extends LitElement {
             .selectedPr=${this._selectedPr}
             .selectedProject=${selected?.project ?? ''}
             .reviewBlockedReason=${selected
-              ? this._reviewLookups.get(prWorkspaceKey(selected.key))?.error
+              ? this._reviewLookups.get(prRefKey(selected.key))?.error
                 ? 'Review status could not be checked; refresh before starting.'
                 : (prReviewReadiness(selected).blockedReason ?? '')
               : this._selectedPr

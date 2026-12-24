@@ -10,6 +10,7 @@ import {
   VIRTUAL_PRINCIPAL_IDS,
 } from './credential-store.js';
 import { CredentialStoreRefusalError, withCredentialLock } from './credential-store-lock.js';
+import { assertBreakGlassAdmin } from './external-identities.js';
 import { assertNoLiveGatewaysUnlocked } from './gateway-presence.js';
 
 export interface PrincipalRetirement {
@@ -60,7 +61,7 @@ export function retireSelectedPrincipals(
     throw new CredentialStoreRefusalError('Virtual principals cannot be retired');
   if (
     !isRecord(input) ||
-    (input.schemaVersion !== 1 && input.schemaVersion !== 2) ||
+    ![1, 2, 3].some((version) => version === input.schemaVersion) ||
     !Array.isArray(input.principals) ||
     !Array.isArray(input.credentials)
   )
@@ -119,6 +120,13 @@ export function retireSelectedPrincipals(
           ),
         }
       : {}),
+    ...(Array.isArray(input.externalIdentities)
+      ? {
+          externalIdentities: input.externalIdentities.filter(
+            (record) => !isRecord(record) || !selected.has(String(record.principalId)),
+          ),
+        }
+      : {}),
     retiredPrincipalIds: [...retiredIds(input.retiredPrincipalIds), ...principalIds],
     retiredCredentialIds: [...retiredIds(input.retiredCredentialIds), ...credentialIds],
   };
@@ -127,6 +135,7 @@ export function retireSelectedPrincipals(
     throw new CredentialStoreRefusalError(
       'Retirement requires an active surviving admin credential',
     );
+  if (next.organization) assertBreakGlassAdmin(next, 'retire these principals');
   return { next, result: { principalIds: [...principalIds], credentialIds } };
 }
 
