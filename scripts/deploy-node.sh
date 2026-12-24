@@ -48,6 +48,11 @@
 # An explicit caller value (including empty) controls enrollment;
 # ordinary updates retain the target instance's installed native owner.
 #
+# A home that `farmslot node join` prepared (member-node/enrollment.json) is a member's own
+# machine: its name, gateway address, owner and credential come from there, and nothing of this
+# checkout's pool/ or projects/ is synced to it. --remove-service stops and removes the service of
+# the selected home, and leaves its files; `farmslot node leave` runs it.
+#
 # One-time prerequisites:
 #   macOS: node installed + Screen Recording permission for `node` binary
 #   Linux: node installed + loginctl enable-linger (for user services without login)
@@ -74,6 +79,7 @@ PACKS_ONLY=false
 SYNC_PACKS=false
 ALLOW_STALE_PACKS=false
 DRAIN=false
+REMOVE_SERVICE=false
 DRAIN_TIMEOUT=300
 CAPTURE_HELPER_OVERRIDE=""
 ARGS=()
@@ -124,6 +130,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --drain)
       DRAIN=true
+      shift
+      ;;
+    --remove-service)
+      REMOVE_SERVICE=true
       shift
       ;;
     --drain-timeout)
@@ -381,6 +391,8 @@ sync_project_files() {
 # Pool configs and pack files (project.json, hook scripts, task templates) that
 # hooks read on the node. --packs-only runs this alone: no restart, safe with live runs.
 sync_pack_files() {
+  # A member's machine keeps the one pool file it was given, and never the farm's own files.
+  if [[ "$MEMBER_MACHINE" == true ]]; then return 0; fi
   sync_pool_files
   if [[ "$SYNC_PROJECTS" == true ]]; then
     sync_project_files
@@ -482,6 +494,8 @@ if [[ "$MACHINE" == "$LOCAL_HOSTNAME" || "$DRY_RUN" == true ]]; then
   run() { eval "$@"; }
   RSYNC_PREFIX=""
 else
+  source "$SCRIPT_DIR/lib/node-member-machine.sh"
+  refuse_registered_machine "$MACHINE"
   # ConnectTimeout: without it macOS ssh can fail outright on a host name whose
   # first address is a link-local IPv6 one instead of trying the next (F56).
   run() { ssh -o ConnectTimeout=10 "$MACHINE.local" "$@"; }
@@ -553,11 +567,22 @@ DEPLOY_PATH_VALUES=$(
 eval "$DEPLOY_PATH_VALUES"
 export FARMSLOT_POOL_DIR="$SOURCE_POOL_DIR" FARMSLOT_PROJECTS_DIR="$SOURCE_PROJECTS_DIR" FARMSLOT_HOME="$SOURCE_HOME"
 
+if [[ "$REMOVE_SERVICE" == true ]]; then
+  source "$SCRIPT_DIR/lib/node-member-machine.sh"
+  remove_node_service
+  exit 0
+fi
+MEMBER_MACHINE=false
+if [[ "$TARGET_IS_LOCAL" == true && -f "$TARGET_HOME/member-node/enrollment.json" ]]; then
+  source "$SCRIPT_DIR/lib/node-member-machine.sh"
+  use_member_enrollment "$TARGET_HOME/member-node"
+fi
+
 if [[ "$DRY_RUN" == true && -z "$GATEWAY_IP" ]]; then GATEWAY_IP=127.0.0.1; fi
 # The URL the node dials, and so the GW_URL its workers get from the gateway. An update
 # without [gateway-ip] keeps the one the installed node already dials.
-NODE_GATEWAY_URL=""
-if [[ -z "$GATEWAY_IP" && "$PACKS_ONLY" != true ]]; then
+NODE_GATEWAY_URL="${MEMBER_GATEWAY_URL:-}"
+if [[ -z "$NODE_GATEWAY_URL" && -z "$GATEWAY_IP" && "$PACKS_ONLY" != true ]]; then
   source "$SCRIPT_DIR/lib/node-gateway-url.sh"
   if ! NODE_GATEWAY_URL=$(installed_gateway_url); then
     echo "[deploy] ERROR: kept no gateway URL for $MACHINE; see above" >&2
@@ -589,7 +614,7 @@ DRAIN_GATEWAY_URL="$NODE_GATEWAY_URL"
 echo "[deploy] target=$MACHINE instance=$INSTANCE os=$REMOTE_OS gateway=$NODE_GATEWAY_URL dir=$REMOTE_DIR"
 
 SYNC_PROJECTS=false
-if [[ "$PACKS_ONLY" == true || "$SYNC_PACKS" == true ]] || gateway_is_this_host; then SYNC_PROJECTS=true; fi
+if [[ "$MEMBER_MACHINE" != true ]] && { [[ "$PACKS_ONLY" == true || "$SYNC_PACKS" == true ]] || gateway_is_this_host; }; then SYNC_PROJECTS=true; fi
 if [[ "$SYNC_PROJECTS" == true && "$CLI_ONLY" != true && "$DRY_RUN" != true ]]; then check_pack_repos; fi
 
 # Pack files only: the running node and its install are left as they are.
@@ -838,7 +863,11 @@ systemd_instance_env_lines() {
 # service invocation used below. It never builds, syncs, opens credentials or starts services.
 if [[ "$DRY_RUN" == true ]]; then
   printf '%s\n' "$DEPLOY_PATH_VALUES"
-  printf 'sync pool %q -> %q\n' "$FARMSLOT_POOL_DIR" "$TARGET_POOL_DIR"
+  if [[ "$MEMBER_MACHINE" == true ]]; then
+    printf 'member machine %q via %q: pool and projects are not synced\n' "$NODE_MACHINE_NAME" "$NODE_GATEWAY_URL"
+  else
+    printf 'sync pool %q -> %q\n' "$FARMSLOT_POOL_DIR" "$TARGET_POOL_DIR"
+  fi
   if [[ "$SYNC_PROJECTS" == true ]]; then
     printf 'sync projects %q -> %q\n' "$FARMSLOT_PROJECTS_DIR" "$TARGET_PROJECTS_DIR"
   else

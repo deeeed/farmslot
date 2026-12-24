@@ -1429,6 +1429,7 @@ export async function loadPoolConfigs(directory = poolDirectory()): Promise<Pool
           ...(tmuxWorkers ? { tmuxWorkers } : {}),
           ...(reviewWorkspaces ? { reviewWorkspaces } : {}),
           ...(dispatch ? { dispatch } : {}),
+          ...(raw.registration ? { registration: raw.registration } : {}),
           slots: (raw.slots || []).map((s: any) => ({
             id: s.id,
             enabled: s.enabled,

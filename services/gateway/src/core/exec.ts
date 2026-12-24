@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { createNodeExecCloseout, type ExecResult, observeNodeExecAbort } from '@farmslot/protocol';
+import { assertNoLinkOnlySsh } from '@farmslot/protocol/node/slot-by-repo';
 import { spawnWithStdin } from '@farmslot/protocol/node/spawn-with-stdin';
 import { currentProjectSources, sourceExecutionEnvironment } from '@farmslot/slot-config';
 
@@ -253,6 +254,7 @@ async function execSpawn(
   argv: string[],
   opts?: ExecOptions,
 ): Promise<ExecResult> {
+  assertNoLinkOnlySsh(argv);
   assertCleanupCurrent();
   opts = { ...opts, signal: cleanupSignal(opts?.signal) };
   if (opts?.signal?.aborted)

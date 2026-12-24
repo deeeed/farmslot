@@ -54,6 +54,10 @@ import { type RawPoolSlot, readSlotRow, updateSlotStatus } from '../core/index.j
 import { GatewayMethodError } from '../core/method-error.js';
 import { invalidateMachinePoolSnapshot } from '../fleet/machine-pool-snapshot.js';
 import {
+  assertMachineTakesFarmWork,
+  assertSlotTakesFarmWork,
+} from '../fleet/registered-machines.js';
+import {
   loadFleetStatus,
   loadPoolConfig,
   loadPoolConfigs,
@@ -71,6 +75,8 @@ import {
 } from '../tasks/execution-template-catalog.js';
 import { listWorkerTemplateOptions } from '../tasks/worker-template-options.js';
 import { FLOW_TO_TEMPLATE, generateTaskSchema } from '../tasks/writer.js';
+
+import { normalizeAutoRecoveryUpdate } from './config-auto-recovery.js';
 
 /** Only client-facing configuration replies omit credentials; webhook owners keep the source config. */
 function clientProjectConfig(project: ProjectConfig): ProjectConfig {
@@ -406,6 +412,7 @@ export async function configSlotUpdate(
   // Find slot in pool JSON
   const resolved = await resolveSlot(slotId);
   const poolFilePath = resolved.poolFile;
+  assertSlotTakesFarmWork(slotId);
   // The supplied maps are checked as maps before an empty one can mean "remove the field".
   assertSlotOverridesValid({
     id: slotId,
@@ -515,6 +522,13 @@ export async function configPoolUpdate(
     throw new Error('Invalid JSON');
   }
 
+  if (parsed.registration !== undefined)
+    throw new GatewayMethodError(
+      'INVALID_PARAMS',
+      'Only enrollment writes the registration block of a pool.',
+    );
+  assertMachineTakesFarmWork(machine);
+
   // Structural validation
   if (parsed.machine !== machine) {
     throw new Error(`Machine name mismatch: expected "${machine}", got "${parsed.machine}"`);
@@ -570,25 +584,6 @@ export async function configPoolUpdate(
   publishConfigurationResources();
   console.log(`[config] pool ${machine} updated, backup: ${backupPath}`);
   return { ok: true, backup: backupPath };
-}
-
-function normalizeAutoRecoveryUpdate(
-  update: ConfigProjectAutoRecoveryUpdateParams['autoRecovery'],
-): Record<string, unknown> {
-  const raw: Record<string, unknown> = {};
-  if (typeof update.enabled === 'boolean') raw.enabled = update.enabled;
-  if (update.maxAttempts !== undefined) raw.maxAttempts = update.maxAttempts;
-  if (update.allowedSteps !== undefined) raw.allowedSteps = update.allowedSteps;
-  if (update.allowedCategories !== undefined) raw.allowedCategories = update.allowedCategories;
-  if (update.disabledPatterns !== undefined) raw.disabled_patterns = update.disabledPatterns;
-  if (update.llm !== undefined) {
-    raw.llm = {
-      ...(typeof update.llm.enabled === 'boolean' ? { enabled: update.llm.enabled } : {}),
-      ...(update.llm.dailyUsdCap !== undefined ? { dailyUsdCap: update.llm.dailyUsdCap } : {}),
-      ...(update.llm.timeoutMs !== undefined ? { timeoutMs: update.llm.timeoutMs } : {}),
-    };
-  }
-  return raw;
 }
 
 export async function configProjectAutoRecoveryUpdate(

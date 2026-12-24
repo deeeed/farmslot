@@ -7,6 +7,7 @@ import { type FileHandle, open, readFile, rename, rm, stat } from 'node:fs/promi
 
 import { deepFreeze } from '@farmslot/protocol';
 
+import { assertSlotTakesFarmWork } from '../fleet/registered-machines.js';
 import { assertStatusFileWritable, resolveStatusFilePath } from '../projects/repo-root.js';
 
 import { assertCleanupCurrent, withoutCleanupSignal } from './cleanup-scope.js';
@@ -247,6 +248,7 @@ export async function claimSlotStatusIf(
   ) => boolean,
   fields: FarmStatusSlotUpdate,
 ): Promise<{ claimed: boolean; epoch: number | null }> {
+  assertSlotTakesFarmWork(slotId);
   let claimed = false;
   let epoch: number | null = null;
   const next = writeChain.then(async () => {

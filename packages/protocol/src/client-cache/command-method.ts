@@ -121,6 +121,11 @@ export const GATEWAY_COMMAND_METHODS = [
   Methods.NATIVE_SESSION_WATCH_CANCEL,
   Methods.NATIVE_SESSION_WATCH_CREATE,
   Methods.NATIVE_SESSION_WORKSPACE_RESOLVE,
+  Methods.NODE_ENROLLMENT_APPROVE,
+  Methods.NODE_ENROLLMENT_CREATE,
+  Methods.NODE_ENROLLMENT_LEAVE,
+  Methods.NODE_ENROLLMENT_REDEEM,
+  Methods.NODE_ENROLLMENT_REVOKE,
   Methods.OPERATOR_PINS_SET,
   Methods.OPERATOR_PREFS_SET,
   Methods.OPERATOR_QUICK_ASKS_SET,
@@ -321,6 +326,8 @@ export const GATEWAY_READ_EXCEPTIONS = {
     Methods.MEMBER_REVIEW_LIST,
     Methods.MEMBER_NODE_LIST,
     Methods.PR_REVIEW_HELD_LIST,
+    // An administrator lets a machine in from this list, so it is never a saved one.
+    Methods.NODE_ENROLLMENT_LIST,
   ],
 } as const satisfies Record<
   string,

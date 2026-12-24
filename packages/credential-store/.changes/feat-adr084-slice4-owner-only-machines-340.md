@@ -1,0 +1,1 @@
+- Add `NodeEnrollmentWriter`, which reserves a member's machine, issues its credential and removes both in one locked write.

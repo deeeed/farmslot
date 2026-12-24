@@ -6,6 +6,7 @@ import { isLocal } from '../core/locality.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import { poolConfigId } from '../fleet/machine-pool.js';
 import { getMachineHealth } from '../fleet/node-health.js';
+import { assertMachineTakesFarmWork } from '../fleet/registered-machines.js';
 
 type ReviewEnabledPool = PoolConfig & {
   reviewWorkspaces: NonNullable<PoolConfig['reviewWorkspaces']>;
@@ -63,6 +64,7 @@ export function admittedReviewWorkspacePool(
   machine: string,
   project: string,
 ): ReviewEnabledPool {
+  assertMachineTakesFarmWork(machine);
   const pool = resolveReviewWorkspacePool(pools, machine, project);
   if (pool.reviewWorkspaces.maxConcurrent === 0)
     throw new GatewayMethodError(

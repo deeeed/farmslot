@@ -14,6 +14,7 @@ import {
   gitHubProof,
   routeGitHubIdentityMethod,
 } from '../github-identity/methods.js';
+import { redeemNodeEnrollment } from '../node-enrollment/service.js';
 
 import { authRateLimitApplies, type GatewayAuthRuntime, type GatewayAuthSession } from './auth.js';
 import {
@@ -32,6 +33,7 @@ export const personSessionMethods = new Set<string>([
   Methods.AUTH_SESSION_REFRESH,
   Methods.AUTH_SESSION_LIST,
   Methods.AUTH_SESSION_REVOKE,
+  Methods.NODE_ENROLLMENT_REDEEM,
   ...gitHubIdentityMethods,
 ]);
 
@@ -45,6 +47,8 @@ export async function routePersonSessionMethod(
   passwordTransportProtected: boolean,
 ): Promise<unknown> {
   if (!isRecord(value)) throw invalid();
+  if (method === Methods.NODE_ENROLLMENT_REDEEM)
+    return redeemNodeEnrollment(value, runtime, passwordTransportProtected);
   if (gitHubIdentityMethods.has(method))
     return routeGitHubIdentityMethod(method, value, {
       runtime,

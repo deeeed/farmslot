@@ -75,6 +75,8 @@ export interface PRReviewHoldResult {
 export interface MemberNode {
   machine: string;
   online: boolean;
+  /** Set while the machine waits: it opens no chat before an administrator approves it. */
+  waiting?: true;
 }
 
 export interface MemberNodeListResult {

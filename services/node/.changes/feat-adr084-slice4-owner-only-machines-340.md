@@ -1,0 +1,1 @@
+- Wait without starting anything while an administrator has not approved this machine.

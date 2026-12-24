@@ -281,6 +281,12 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `native.session.workspace.read`         | native           | read-only     | —                                  | —                                  | Native Session Workspace Read gateway method.         |
 | `native.session.workspace.resolve`      | native           | high-impact   | —                                  | —                                  | Native Session Workspace Resolve gateway method.      |
 | `node.drain`                            | node             | bounded-write | —                                  | —                                  | Node Drain gateway method.                            |
+| `node.enrollment.approve`               | node             | bounded-write | —                                  | —                                  | Node Enrollment Approve gateway method.               |
+| `node.enrollment.create`                | node             | bounded-write | —                                  | —                                  | Node Enrollment Create gateway method.                |
+| `node.enrollment.leave`                 | node             | bounded-write | —                                  | —                                  | Node Enrollment Leave gateway method.                 |
+| `node.enrollment.list`                  | node             | read-only     | —                                  | —                                  | Node Enrollment List gateway method.                  |
+| `node.enrollment.redeem`                | node             | bounded-write | —                                  | —                                  | Node Enrollment Redeem gateway method.                |
+| `node.enrollment.revoke`                | node             | bounded-write | —                                  | —                                  | Node Enrollment Revoke gateway method.                |
 | `node.health`                           | node             | bounded-write | —                                  | —                                  | Node Health gateway method.                           |
 | `node.health.all`                       | node             | bounded-write | —                                  | —                                  | Node Health All gateway method.                       |
 | `nodes.deploy`                          | nodes            | bounded-write | —                                  | —                                  | Nodes Deploy gateway method.                          |
@@ -646,6 +652,7 @@ Source: `packages/protocol/src/rpc/slot.ts`
 | `native.session.watches.changed`      | native    | Native Session Watches Changed gateway event.      |
 | `node.connected`                      | node      | Node Connected gateway event.                      |
 | `node.disconnected`                   | node      | Node Disconnected gateway event.                   |
+| `node.enrollment.updated`             | node      | Node Enrollment Updated gateway event.             |
 | `node.health.updated`                 | node      | Node Health Updated gateway event.                 |
 | `node.version.mismatch`               | node      | Node Version Mismatch gateway event.               |
 | `operator.pins.updated`               | operator  | Operator Pins Updated gateway event.               |

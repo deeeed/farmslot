@@ -19,6 +19,7 @@ import {
   isManualReservationActive,
   manualReservationFromRow,
 } from '../../fleet/manual-reservation.js';
+import { registeredSlotRefusal } from '../../fleet/registered-machines.js';
 
 type SlotClaimStatus = Readonly<
   Partial<Pick<SlotStatus, 'manualReservation'>> & {
@@ -212,16 +213,19 @@ export function assertAllowedSlotSelection(run: Pick<Run, 'allowedSlots'>, slotI
  */
 export function pickedSlotIneligibility(
   slot:
-    | Pick<
+    | (Pick<
         SlotStatus,
         'enabled' | 'lifecycle' | 'missingFromPool' | 'project' | 'manualReservation'
-      >
+      > &
+        Partial<Pick<SlotStatus, 'slot'>>)
     | undefined,
   project: string,
 ): string | null {
   if (!slot) return 'not in the fleet';
   if (slot.missingFromPool) return 'missing from the pool';
   if (slot.project !== project) return `belongs to project '${slot.project}'`;
+  const ownerOnly = slot.slot ? registeredSlotRefusal(slot.slot) : null;
+  if (ownerOnly) return ownerOnly;
   if (!slot.enabled) return 'disabled in the pool';
   if (slot.manualReservation)
     return `reserved by manual session '${slot.manualReservation.sessionId}'`;

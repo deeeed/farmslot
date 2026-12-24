@@ -1,0 +1,1 @@
+- Document the `node.enrollment.*` gateway methods and event.

@@ -163,6 +163,8 @@ export const Events = {
   MEMBER_WORKSPACE_UPDATED: 'member.workspace.updated',
   /** The review requests waiting for a team changed. Administrators only, without rows. */
   PR_REVIEW_HELD_UPDATED: 'prReview.held.updated',
+  /** A member's machine joined, waits, was answered or left. Administrators only, without rows. */
+  NODE_ENROLLMENT_UPDATED: 'node.enrollment.updated',
 } as const;
 
 // ─── Event payload types ───

@@ -1,0 +1,3 @@
+- Let an organization member add their own machine. An administrator approves each one, and until then the gateway sends it nothing.
+- Keep farm work, reviews and SSH off members' machines. Only the owner sees and uses standalone chats there.
+- Leaving, a refusal, a removal or 24 hours without an answer revokes the machine's credential.

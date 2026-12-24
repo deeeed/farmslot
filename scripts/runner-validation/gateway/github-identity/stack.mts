@@ -37,7 +37,11 @@ export const pass = (check: string, detail: unknown = true) => {
 };
 
 for (const name of Object.keys(process.env))
-  if (/^(VITE_)?FARMSLOT_|^(TMUX|TMUX_PANE|GH_TOKEN|GITHUB_TOKEN|GW_URL|GATEWAY_.*)$/.test(name))
+  if (
+    /^(VITE_)?FARMSLOT_|^(TSX_TSCONFIG_PATH|TMUX|TMUX_PANE|GH_TOKEN|GITHUB_TOKEN|GW_URL|GATEWAY_.*)$/.test(
+      name,
+    )
+  )
     delete process.env[name];
 
 async function freePort(): Promise<number> {
@@ -106,11 +110,11 @@ export const sha = (file: string) =>
 export const readStore = (file = storeFile): CredentialStore =>
   JSON.parse(fs.readFileSync(file, 'utf8'));
 
-function start(name: string, entry: string, childEnv: NodeJS.ProcessEnv): ChildProcess {
+export function start(name: string, entry: string, childEnv: NodeJS.ProcessEnv): ChildProcess {
   const fd = fs.openSync(path.join(output, `${name}.log`), 'a');
   const child = spawn(process.execPath, ['--import', 'tsx', entry], {
     cwd: source,
-    env: { ...childEnv, TSX_TSCONFIG_PATH: path.join(source, 'services/gateway/tsconfig.json') },
+    env: { TSX_TSCONFIG_PATH: path.join(source, 'services/gateway/tsconfig.json'), ...childEnv },
     stdio: ['ignore', fd, fd],
   });
   fs.closeSync(fd);
@@ -175,6 +179,7 @@ export async function cli(
   args: string[],
   extra: NodeJS.ProcessEnv = {},
   onUrl?: (url: string) => void,
+  stdin?: string,
 ) {
   const child = spawn(process.execPath, ['--import', 'tsx', 'packages/cli/src/entry.ts', ...args], {
     cwd: source,
@@ -183,8 +188,9 @@ export async function cli(
       TSX_TSCONFIG_PATH: path.join(source, 'packages/cli/tsconfig.json'),
       ...extra,
     },
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: ['pipe', 'pipe', 'pipe'],
   });
+  child.stdin.end(stdin);
   children.push(child);
   const result: Cli = { code: null, stdout: '', stderr: '' };
   let seen = 0;

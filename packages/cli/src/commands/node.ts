@@ -23,6 +23,7 @@ import {
   parseDrainTimeout,
   waitForDrain,
 } from './drain.js';
+import { registerNodeMembershipCommands } from './node-membership.js';
 
 const FRESHNESS_LABEL: Record<NodeFreshness, string> = {
   current: '✓ CURRENT',
@@ -119,6 +120,7 @@ function formatUptime(seconds: number): string {
 
 export function registerNodeCommand(program: Command): void {
   const node = program.command('node').description('Node management');
+  registerNodeMembershipCommands(node);
 
   node
     .command('status')

@@ -17,6 +17,7 @@ import { GatewayMethodError } from '../core/method-error.js';
 import { getNode } from '../fleet/machine-registry.js';
 import type { RepositoryRef } from '../github-identity/repository-access.js';
 import { peekServedPRList, prListResourceKey } from '../methods/pr/list-cache.js';
+import { liveEnrollment } from '../node-enrollment/records.js';
 import {
   addHeldRequest,
   type HeldRequestRecord,
@@ -128,9 +129,14 @@ export function ownRequest(record: HeldRequestRecord): MemberReviewRequest {
 
 function nodesOf(reader: MemberReader | undefined): MemberNodeListResult {
   return {
-    nodes: [...(reader?.machines ?? [])]
-      .sort()
-      .map((machine) => ({ machine, online: getNode(machine) !== undefined })),
+    nodes: [...(reader?.machines ?? [])].sort().map((machine) => {
+      const enrollment = liveEnrollment({ machine });
+      return {
+        machine,
+        online: getNode(machine) !== undefined,
+        ...(enrollment && enrollment.state !== 'active' ? { waiting: true as const } : {}),
+      };
+    }),
   };
 }
 

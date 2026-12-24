@@ -45,3 +45,6 @@ export const authenticatedClientMethods = new Set([
     `operator.${name}.set`,
   ]),
 ]);
+
+// A machine's own credential may call these and nothing else: to connect, and to leave for good.
+export const nodeSubjectMethods = new Set(['node.connect', 'node.enrollment.leave']);

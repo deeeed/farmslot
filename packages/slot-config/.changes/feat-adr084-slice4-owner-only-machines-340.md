@@ -1,0 +1,1 @@
+- Read a pool with a `registration` block as link-only: no SSH target, no review capacity and disabled slots, whatever the file says.

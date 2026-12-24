@@ -49,6 +49,7 @@ import '../shared/progress-read-status.js';
 import './fleet-health-pill.js';
 import './machine-group.js';
 import './slot-capacity-strip.js';
+import '../member/node-enrollments.js';
 import '../shared/hydrating-placeholder.js';
 
 import { gateway } from '../../gateway-client.js';
@@ -1376,6 +1377,7 @@ export class FleetCanvas extends LitElement {
               </span>`
             : ''}
         </div>
+        <node-enrollments></node-enrollments>
         <div class="canvas">
           ${this.groupBy === 'resource' ? this.renderResourceView() : this.renderGroupView()}
         </div>

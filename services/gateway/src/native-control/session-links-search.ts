@@ -282,7 +282,7 @@ function searchScopes(principal: Principal, executionNodeId?: string): SessionSe
     return [{ executionNodeId, owner: nativeRouteOwner(principal, executionNodeId) }];
   if (!isStandaloneAdmin(principal)) return [{ owner: nativeRouteOwner(principal, 'local') }];
   assertStandaloneAdmin(principal);
-  return [...standaloneWaitTargets()].map(([node, { owner }]) => ({
+  return [...standaloneWaitTargets(undefined, principal.id)].map(([node, { owner }]) => ({
     executionNodeId: node,
     owner,
   }));

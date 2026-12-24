@@ -60,6 +60,8 @@ for f in "$POOL_DIR"/*.json; do
   if is_local "$host" "$machine"; then
     continue
   fi
+  # A member's own machine is never reached over SSH, whatever host its file names.
+  if grep -Eq '"registration"[[:space:]]*:' "$f"; then continue; fi
 
   if [ -n "$ssh_user" ]; then
     ssh_target="${ssh_user}@${host}"

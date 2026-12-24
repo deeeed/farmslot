@@ -174,7 +174,7 @@
     "count": 1
   },
   {
-    "file": "services/node/src/index.ts",
+    "file": "services/node/src/gateway-handshake.ts",
     "literal": "For farmdev use $HOME/.farmslot-automation/",
     "reason": "Operator diagnostic names an existing credential wrapper; provisioning is outside this selector switch.",
     "count": 1
@@ -471,6 +471,24 @@
     "file": "services/gateway/src/runtime-capabilities/shared-devices/host-adapter-common.ts",
     "literal": ".farmslot-isolation-marker",
     "reason": "Marker file name written inside a borrower's app container on a shared device, not a farm storage root.",
+    "count": 1
+  },
+  {
+    "file": "services/gateway/src/node-enrollment/pool-file.ts",
+    "literal": "../schemas/pool.schema.json",
+    "reason": "JSON schema reference written into the pool file for editors, as in the example pool; never opened.",
+    "count": 1
+  },
+  {
+    "file": "services/gateway/src/node-enrollment/service.ts",
+    "literal": "./pool-file.js",
+    "reason": "Module import, not a farm path.",
+    "count": 1
+  },
+  {
+    "file": "packages/protocol/src/node/farmslot-home.ts",
+    "literal": ".farmslot-member",
+    "reason": "Default home of a member's own node; the resolver derives every path below it.",
     "count": 1
   }
 ]

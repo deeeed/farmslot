@@ -310,3 +310,32 @@ export function describeHandshakeFailure(error: unknown): {
   }
   return { code: 'UNKNOWN', message: error instanceof Error ? error.message : String(error) };
 }
+
+/**
+ * True for a member's machine that an administrator has not approved yet: nothing starts on it. The
+ * gateway closes this connection when it approves, and the next one registers.
+ */
+export function waitsForApproval(result: NodeRegistrationResult, machine: string): boolean {
+  if (!result.pending) return false;
+  // The deploy matches this line by pid, like the registered one (scripts/lib/launchd-reload.sh).
+  console.log(
+    `Registered with gateway as "${machine}", waiting for an administrator (protocol ${PROTOCOL_VERSION}, pid ${process.pid})`,
+  );
+  return true;
+}
+
+/** Prints the credential-issue hint once per process, and returns the last hint printed. */
+export function hintNodeSubject(
+  message: string,
+  machine: string,
+  lastHint: string | null,
+): string | null {
+  if (!/node-subject principal/i.test(message) || lastHint === 'node-subject') return lastHint;
+  console.error(
+    `This gateway requires a node-subject credential for "${machine}". ` +
+      `Fix: farmslot credential issue --principal <node-principal> --subject node --machine ${machine} --secret-file <private-node-file>. ` +
+      `For farmdev use $HOME/.farmslot-automation/${machine}-node-automation.secret and restart farmdev; ` +
+      `for another local stack use <FARMSLOT_HOME>/node.secret and restart it; for a remote node use deploy-node.sh --node-token-file <private-node-file>.`,
+  );
+  return 'node-subject';
+}

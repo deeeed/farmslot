@@ -849,6 +849,35 @@
     },
     "operator.quickAsks.get": { "surface": "rpc-only", "note": "Own synced Quick Asks." },
     "operator.quickAsks.set": { "surface": "rpc-only", "note": "Own synced Quick Asks." },
+    "node.enrollment.approve": {
+      "surface": "rpc-only",
+      "command": "farmslot rpc node.enrollment.approve",
+      "note": "Lets a member's waiting machine join; Command Center shows it on the fleet page."
+    },
+    "node.enrollment.create": {
+      "surface": "rpc-only",
+      "command": "farmslot rpc node.enrollment.create",
+      "note": "One-use code that adds the caller's own machine; Command Center shows it under My machines."
+    },
+    "node.enrollment.leave": {
+      "surface": "typed-command",
+      "command": "farmslot node leave"
+    },
+    "node.enrollment.list": {
+      "surface": "rpc-only",
+      "command": "farmslot rpc node.enrollment.list",
+      "note": "Members' machines, waiting and approved."
+    },
+    "node.enrollment.redeem": {
+      "surface": "typed-command",
+      "command": "farmslot node join",
+      "note": "Exchanges the one-use code for the machine's name and credential."
+    },
+    "node.enrollment.revoke": {
+      "surface": "rpc-only",
+      "command": "farmslot rpc node.enrollment.revoke",
+      "note": "Refuses a waiting machine or removes an approved one."
+    },
     "node.health": {
       "surface": "rpc-only",
       "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."

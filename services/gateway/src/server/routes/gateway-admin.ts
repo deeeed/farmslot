@@ -28,6 +28,7 @@ import { isClientPerformanceReport } from '@farmslot/protocol/performance';
 
 import { GatewayMethodError } from '../../core/method-error.js';
 import { pairingCandidates, pairingCreate } from '../../fleet/pairing.js';
+import { assertMachineTakesFarmWork } from '../../fleet/registered-machines.js';
 import {
   packAutoUpdateDoctorChecks,
   packsAutoUpdateStatus,
@@ -57,6 +58,11 @@ import {
 } from '../../methods/runner-models.js';
 import { sourcesPin, sourcesStatus, sourcesSync, sourcesUnpin } from '../../methods/sources.js';
 import { attributedDropPush } from '../../native-control/session-links.js';
+import {
+  approveNodeEnrollment,
+  listNodeEnrollments,
+  revokeNodeEnrollment,
+} from '../../node-enrollment/service.js';
 import { gatewayPerformance } from '../../observability/performance.js';
 import { farmslotRoot } from '../../projects/repo-root.js';
 import { upstreamObservers } from '../../resources/upstream-observers.js';
@@ -67,6 +73,8 @@ import { type DomainRouteTable, sourceRpcCaller } from './types.js';
 async function handleNodeDeploy(p: unknown): Promise<unknown> {
   const args = await nodeDeployArgs(p);
   const machine = args[0];
+  // The deploy connects over SSH, and a member's machine is updated by its owner.
+  assertMachineTakesFarmWork(machine);
   const { execFile } = await import('node:child_process');
   const { resolve } = await import('node:path');
   const scriptPath = resolve(farmslotRoot(), 'scripts/deploy-node.sh');
@@ -132,6 +140,16 @@ export const gatewayAdminRoutes: DomainRouteTable = {
     authorizeGatewayMethod(authRuntime, state, Methods.DROP_LIST);
     return dropCompare(p);
   },
+
+  // Members' machines (ADR-084)
+  [Methods.NODE_ENROLLMENT_LIST]: (_p, { authRuntime }) => listNodeEnrollments(authRuntime),
+  [Methods.NODE_ENROLLMENT_APPROVE]: (p, { authRuntime, state }) =>
+    approveNodeEnrollment(
+      p,
+      authRuntime,
+      authorizeGatewayMethod(authRuntime, state, Methods.NODE_ENROLLMENT_APPROVE),
+    ),
+  [Methods.NODE_ENROLLMENT_REVOKE]: (p, { authRuntime }) => revokeNodeEnrollment(p, authRuntime),
 
   // Principal and credential management
   [Methods.PRINCIPAL_CREATE]: (p, { authRuntime }) =>
