@@ -389,20 +389,42 @@ sync_pack_files() {
   fi
 }
 
-# True when the gateway URL the node dials names this host (its host names or interface
-# addresses, or loopback on a local target): then the local projects/ is the gateway's own pack
-# set. Loopback on a remote target names that node's own gateway.
+# This machine's own Tailscale MagicDNS name, empty without a running Tailscale.
+own_tailscale_name() {
+  local binary
+  for binary in tailscale /opt/homebrew/bin/tailscale /usr/local/bin/tailscale /Applications/Tailscale.app/Contents/MacOS/Tailscale; do
+    command -v "$binary" > /dev/null 2>&1 || continue
+    "$binary" status --json --peers=false 2> /dev/null | node -e '
+      let input = "";
+      process.stdin.on("data", (chunk) => (input += chunk)).on("end", () => {
+        let status = {};
+        // No JSON means no running Tailscale: there is no name to report.
+        try { status = JSON.parse(input); } catch {}
+        const name = status.BackendState === "Running" ? status.Self?.DNSName : "";
+        process.stdout.write(String(name ?? "").replace(/\.$/, ""));
+      });
+    ' || true
+    return 0
+  done
+}
+
+# True when the gateway URL the node dials names this host (its host names, interface addresses
+# or own Tailscale name, or loopback on a local target): then the local projects/ is the gateway's
+# own pack set. Loopback on a remote target names that node's own gateway. Neither the addresses a
+# name resolves to nor /health prove it: a laptop can hold the gateway's private address, and
+# through an SSH tunnel it reaches the gateway on its own loopback.
 gateway_is_this_host() {
-  node - "$NODE_GATEWAY_URL" "$TARGET_IS_LOCAL" "$(scutil --get LocalHostName 2>/dev/null || true)" <<'GWHOST'
+  node - "$NODE_GATEWAY_URL" "$TARGET_IS_LOCAL" "$(scutil --get LocalHostName 2>/dev/null || true)" "$(own_tailscale_name)" <<'GWHOST'
 const os = require('node:os');
-const [url, isLocal, localHostName] = process.argv.slice(2);
+const [url, isLocal, localHostName, tailscaleName] = process.argv.slice(2);
 let host;
-try { host = new URL(url).hostname.replace(/^\[|\]$/g, '').toLowerCase(); } catch { process.exit(1); }
+try { host = new URL(url).hostname.replace(/^\[|\]$|\.$/g, '').toLowerCase(); } catch { process.exit(1); }
 const fqdn = os.hostname().toLowerCase();
 const loopback = host === 'localhost' || host === '::1' || host.startsWith('127.');
 if (loopback) process.exit(isLocal === 'true' ? 0 : 1);
 const names = new Set([fqdn, fqdn.split('.')[0], `${fqdn.split('.')[0]}.local`]);
 if (localHostName) names.add(`${localHostName.toLowerCase()}.local`);
+if (tailscaleName) names.add(tailscaleName.toLowerCase());
 const addresses = Object.values(os.networkInterfaces()).flat()
   .filter((entry) => !entry.internal).map((entry) => entry.address.toLowerCase());
 process.exit(names.has(host) || addresses.includes(host) ? 0 : 1);

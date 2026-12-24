@@ -1,4 +1,7 @@
+import { readFileSync } from 'node:fs';
 import { StringDecoder } from 'node:string_decoder';
+
+import { InvalidArgumentError } from 'commander';
 
 import { assertPersonPassword } from '@farmslot/credential-store';
 
@@ -59,6 +62,17 @@ export async function readExistingPassword(opts: {
   const password = await promptHidden('Password: ', { output });
   if (!password) throw new Error('Password cannot be empty.');
   return password;
+}
+
+/**
+ * The `--token` value, or the token piped to `--token -`: a value in argv is readable in the
+ * process list and kept in shell history.
+ */
+export function readTokenArgument(value: string): string {
+  if (value !== '-') return value;
+  const token = readFileSync(0, 'utf8').trim();
+  if (!token) throw new InvalidArgumentError('No token on stdin.');
+  return token;
 }
 
 /** Asks twice on a terminal; never takes a password from argv, where shell history keeps it. */

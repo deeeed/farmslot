@@ -171,7 +171,7 @@ async function runNodeFix(
     },
     {
       inspect: async () =>
-        parityView(ownWarnings(await nodeParitySection(cmd, output), flags.machine), flags.machine),
+        parityView(ownChecks(await nodeParitySection(cmd, output), flags.machine), flags.machine),
       run: fixes.runProcess,
       deployNode: (params) => client.call<NodeDeployResult>('nodes.deploy', params),
       deployGateway: fixes.runGatewayDeploy,
@@ -205,14 +205,14 @@ async function nodeParitySection(
   return section;
 }
 
-/** Warnings about one node each, which name it in their id. */
-const NODE_WARNINGS = ['native-host-skew:', 'capture-stream:'];
+/** Checks about one node each, which name it in their id. */
+const NODE_CHECKS = ['native-host-skew:', 'capture-stream:', 'worker-cli:'];
 
-/** A report about one machine leaves out the warnings of the others. */
-function ownWarnings(section: GatewayDoctorSection, machine?: string): GatewayDoctorSection {
+/** A report about one machine leaves out such checks of the others. */
+function ownChecks(section: GatewayDoctorSection, machine?: string): GatewayDoctorSection {
   if (machine === undefined) return section;
   const checks = section.checks.filter(({ id }) => {
-    const prefix = NODE_WARNINGS.find((warning) => id.startsWith(warning));
+    const prefix = NODE_CHECKS.find((check) => id.startsWith(check));
     return prefix === undefined || id === `${prefix}${machine}`;
   });
   return { ...section, checks };
@@ -220,7 +220,7 @@ function ownWarnings(section: GatewayDoctorSection, machine?: string): GatewayDo
 
 async function machineView(section: GatewayDoctorSection, machine: string) {
   const { assertMachineCovered, parityView } = await import('./doctor-nodes-plan.js');
-  const view = parityView(ownWarnings(section, machine), machine);
+  const view = parityView(ownChecks(section, machine), machine);
   assertMachineCovered(view, machine);
   return view;
 }

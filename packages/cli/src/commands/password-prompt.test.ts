@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { PassThrough, Readable } from 'node:stream';
 import test from 'node:test';
 
@@ -147,4 +148,20 @@ test('promptHidden handles terminal escape sequences, Ctrl-U/Ctrl-W editing keys
 
   // Standalone Esc followed immediately by Enter still submits cleanly.
   assert.equal(await runHidden([Buffer.from('ok\x1b\r', 'utf8')]), 'ok');
+});
+
+test('--token - takes the token from stdin, and an empty stdin is refused', () => {
+  const module = new URL('./password-prompt.ts', import.meta.url).href;
+  const script = `const { readTokenArgument } = await import(${JSON.stringify(module)});
+process.stdout.write(readTokenArgument('-') + '|' + readTokenArgument('typed'));`;
+  const read = (input: string) =>
+    spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script], {
+      input,
+      encoding: 'utf8',
+      timeout: 20_000,
+    });
+  assert.equal(read('piped-token\n').stdout, 'piped-token|typed');
+  const empty = read('\n');
+  assert.notEqual(empty.status, 0);
+  assert.match(empty.stderr, /No token on stdin/);
 });
