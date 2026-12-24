@@ -1,4 +1,8 @@
-import type { Run } from '@farmslot/protocol';
+import path from 'node:path';
+
+import type { ReviewIssue, Run } from '@farmslot/protocol';
+
+import type { RawProjectJson } from '../core/index.js';
 
 /** Machine-owned rules every blind eval worker's brief carries, whatever its execution policy. */
 const BLIND_EVAL_ISOLATION = `
@@ -34,6 +38,38 @@ export function judgeReferences(
 ): Record<string, string> {
   if (!run?.engineState?.evalExperiment?.reviewMaxRetries) return {};
   return { MOBILE_REPO: '', ...blindReferences(run, referenceRepos) };
+}
+
+/**
+ * A fix brief's findings, one bullet each. For a blind worker, whose judge can name a
+ * reference checkout it found itself, any path into one is masked; the judge's own receipt and
+ * feedback files keep the original text.
+ */
+export function workerFindings(
+  run: Run,
+  issues: ReviewIssue[],
+  repo: string,
+  referenceRepos: RawProjectJson['reference_repos'],
+): string {
+  const text = issues
+    .map(
+      ({ file, line, description }) => `- **${line ? `${file}:${line}` : file}** — ${description}`,
+    )
+    .join('\n');
+  if (!run.engineState?.evalExperiment?.blind) return text;
+  const names = new Set(
+    Object.values(referenceRepos ?? {}).flatMap((entry) => entry.local_name || []),
+  );
+  return text.replace(/[^\s`'"()<>[\],;|*]+/gu, (token) => {
+    const file = path.posix.normalize(token);
+    if (`${file}/`.startsWith(`${repo}/`)) return token;
+    const segments = file.split('/').map((segment) => segment.replace(/[^\w-]+\d*$/u, ''));
+    const outside = /^(?:\/|~|\.\.\/)/u.test(file);
+    const reference = segments.some(
+      (segment) => names.has(segment) || (outside && /.-ref$/u.test(segment)),
+    );
+    return reference ? '[path outside this checkout]' : token;
+  });
 }
 
 /** The isolation section of a brief: empty unless the run is a blind trial. */

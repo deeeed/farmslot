@@ -10,11 +10,16 @@ import type {
   Run,
 } from '@farmslot/protocol';
 
+import { loadSlotVars } from '../core/config.js';
 import { withNativeReviewMutation } from '../review/native-review-operation.js';
 import type { ReviewResult } from '../review/orchestrator.js';
+import { blockedReviewAttempt } from '../review/orchestrator/fix-completion.js';
+import { matchingRecoveredFixSignal } from '../review/orchestrator/fix-recovery-wait.js';
+import { readOptionalReviewFixSignal } from '../review/orchestrator/fix-signals.js';
 import { sha256Text } from '../run-engine/diff-artifact-utils.js';
 import { captureRunDiffSnapshot } from '../run-engine/diff-artifacts.js';
 import { getRun, persistRunNow } from '../runs/store.js';
+import { REVIEW_FIX_CHECKLIST_TARGET, slotTaskRelPath } from '../tasks/checklist-target.js';
 
 import { stablePatchId } from './blind-inputs.js';
 import { ownedEpoch, updateBlind, verifyBlindTrialGit } from './blind-trial.js';
@@ -52,8 +57,18 @@ function resultOfFixTurn(first: ReviewResult, turn: EvalFixTurnRecord): ReviewRe
   };
 }
 
+/** The reason in the worker's own fix signal, which outlives the gateway. */
+async function workerBlockReason(run: Run, fix: AgentContext): Promise<string> {
+  if (!run.slotId || !fix.taskFile) return FIX_TURN_BLOCKED;
+  const vars = await loadSlotVars(run.slotId);
+  const taskDir = path.posix.dirname(fix.taskFile);
+  const signalPath = slotTaskRelPath(vars, taskDir, REVIEW_FIX_CHECKLIST_TARGET.signal);
+  const raw = await readOptionalReviewFixSignal(vars, signalPath);
+  return matchingRecoveredFixSignal(run.id, fix, raw)?.reason ?? FIX_TURN_BLOCKED;
+}
+
 /** The turn's re-review when a restart lost everything after its reviewer settled. */
-function settledReReview(run: Run, first: ReviewResult): ReviewResult | undefined {
+async function settledReReview(run: Run, first: ReviewResult): Promise<ReviewResult | undefined> {
   const attempt = run.engineState?.evalExperiment?.blind?.fixReview;
   const settled = run.agentContexts?.some(
     (context) =>
@@ -63,15 +78,19 @@ function settledReReview(run: Run, first: ReviewResult): ReviewResult | undefine
       context.reviewResultValidatedAt,
   );
   if (!attempt || !settled) return undefined;
-  const attempts = [...(first.attempts ?? []), attempt];
-  // As without a restart, a review never clears the worker's own block.
-  if (evalFixContext(run)?.status !== 'complete')
-    return { ...first, verdict: 'blocked', reason: FIX_TURN_BLOCKED, attempts };
+  const earlier = first.attempts ?? [];
+  // As without a restart: a review never clears the worker's own block, and only a block counts.
+  const fix = evalFixContext(run);
+  if (fix?.status === 'blocked') {
+    const reason = await workerBlockReason(run, fix);
+    const attempts = [...earlier, blockedReviewAttempt(attempt, reason)];
+    return { ...first, verdict: 'blocked', reason, attempts };
+  }
   return {
     ...first,
     verdict: attempt.verdict === 'pass' ? 'pass' : 'issues',
     issues: attempt.issues ?? [],
-    attempts,
+    attempts: [...earlier, attempt],
   };
 }
 
@@ -114,8 +133,8 @@ async function captureFinalOutput(
 function fixReachedWorker(run: Run, result: ReviewResult): boolean {
   const fix = evalFixContext(run);
   if (!fix || result.fixDeliveryFailure) return false;
-  if (result.reason !== FIX_TURN_LOST || fix.status !== 'failed') return true;
-  return Boolean(fix.promptAcceptance ?? fix.nativeCommandId);
+  if (result.reason !== FIX_TURN_LOST) return true;
+  return Boolean(fix.promptDeliveredAt ?? fix.promptAcceptance ?? fix.lastSignalAt);
 }
 
 /**
@@ -134,7 +153,7 @@ export async function runEvalFixTurn(
   if (first.verdict !== 'issues' || !first.issues?.length) return first;
   if (link.blind.fixTurn) return resultOfFixTurn(first, link.blind.fixTurn);
 
-  const result = settledReReview(before, first) ?? (await runTurn());
+  const result = (await settledReReview(before, first)) ?? (await runTurn());
   const run = getRun(runId);
   const blind = run?.engineState?.evalExperiment?.blind;
   if (!run || !blind) throw new Error('Blind trial disappeared during its fix turn.');

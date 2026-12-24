@@ -14,6 +14,7 @@ import {
   type ParsedLockMarker,
   parsePsEtimeMs,
   probeBrokerSocket,
+  PROCESS_INSPECT_TIMEOUT_MS,
   type ProcessObservation,
   readLockMarker,
   resolveProcessAgeMs,
@@ -54,7 +55,7 @@ export interface CaptureHelperLockDiagnostic {
 }
 
 export interface CaptureSlotWait {
-  /** Bounds the wait for the slot. An attempt that already started keeps its own limits. */
+  /** Bounds the wait for the slot: no attempt starts after it. One already started keeps its own limits. */
   waitMs: number;
   pollMs: number;
 }
@@ -86,7 +87,6 @@ export async function whenCaptureSlotFree<T>(
   const inspect = preflight !== false && wait.waitMs > 0 ? preflight : undefined;
   let inspectedBusyLock = false;
   for (;;) {
-    const last = Date.now() >= deadline;
     try {
       return await attempt();
     } catch (error) {
@@ -94,20 +94,24 @@ export async function whenCaptureSlotFree<T>(
     }
     if (inspect && !inspectedBusyLock) {
       inspectedBusyLock = true;
-      const lockIssue = await inspectCaptureLockOnBusy(inspect);
+      const lockIssue = await inspectCaptureLockOnBusy(inspect, inspectionMs(deadline));
       if (lockIssue) throw new CaptureSlotBusy(`${lockIssue.message} ${lockIssue.suggestedFix}`);
     }
     const outdated = inspect && (await findOutdatedBroker(inspect, deadline));
     if (inspect && outdated) await outdatedBrokerExit(outdated, inspect, wait, deadline, signal);
-    if (last)
-      throw new CaptureSlotBusy(
-        `${wait.waitMs > 0 ? `Waited ${Math.round(wait.waitMs / 1000)} s for this host's capture slot; a` : 'A'}nother capture-helper command, likely a recording in another slot, holds it (capture_busy). ${SHARED_HOLDER_ADVICE}`,
-      );
     // Jitter keeps slots refused together from retrying together.
     const pauseMs = wait.pollMs * (outdated ? Math.random() : 0.5 + Math.random());
     await delay(Math.max(0, Math.min(pauseMs, deadline - Date.now())), undefined, { signal });
+    if (Date.now() >= deadline)
+      throw new CaptureSlotBusy(
+        `${wait.waitMs > 0 ? `Waited ${Math.round(wait.waitMs / 1000)} s for this host's capture slot; a` : 'A'}nother capture-helper command, likely a recording in another slot, holds it (capture_busy). ${SHARED_HOLDER_ADVICE}`,
+      );
   }
 }
+
+/** What a process lookup may take of the wait; `execFile` reads 0 as no limit. */
+const inspectionMs = (deadline: number) =>
+  Math.max(1, Math.min(PROCESS_INSPECT_TIMEOUT_MS, deadline - Date.now()));
 
 interface OutdatedBroker {
   pid: number;
@@ -142,7 +146,7 @@ async function findOutdatedBroker(
     ? capabilities?.includes('output_roots_v1')
     : capabilities || markerTargetsSocket(marker, paths.socketPath);
   if (serves) return null;
-  const command = (await inspectProcess(pid))?.command ?? '';
+  const command = (await inspectProcess(pid, inspectionMs(deadline)))?.command ?? '';
   const idleTimeout = /\s--idle-timeout\s+(\S+)/u.exec(command)?.[1];
   return { pid, version, persistent: /\sdaemon\b/u.test(command) && !(Number(idleTimeout) > 0) };
 }
@@ -326,6 +330,7 @@ async function probeBrokerWithoutSocket(
  */
 export async function inspectCaptureLockOnBusy(
   options: CaptureHelperPreflightOptions = {},
+  timeoutMs = PROCESS_INSPECT_TIMEOUT_MS,
 ): Promise<CaptureHelperLockDiagnostic | null> {
   const paths = resolveCaptureHelperPaths(options);
   const maxForeignLockAgeMs = options.maxForeignLockAgeMs ?? DEFAULT_MAX_FOREIGN_LOCK_AGE_MS;
@@ -339,9 +344,10 @@ export async function inspectCaptureLockOnBusy(
       startedAtMs: marker.startedAtMs,
       maxForeignLockAgeMs,
       now,
+      timeoutMs,
     });
   }
-  const holders = await findLegacyCaptureHelperHolders(paths.lockPath);
+  const holders = await findLegacyCaptureHelperHolders(paths.lockPath, timeoutMs);
   for (const holder of holders) {
     if (holder.pid === process.pid || !isPidAlive(holder.pid)) continue;
     const diagnostic = await classifyDirectLockHolder({
@@ -405,9 +411,10 @@ async function classifyDirectLockHolder(input: {
   maxForeignLockAgeMs: number;
   now: () => number;
   observedProcess?: ProcessObservation;
+  timeoutMs?: number;
 }): Promise<CaptureHelperLockDiagnostic | null> {
   const { pid, commandHint, startedAtMs, maxForeignLockAgeMs, now, observedProcess } = input;
-  const info = observedProcess ?? (await inspectProcess(pid));
+  const info = observedProcess ?? (await inspectProcess(pid, input.timeoutMs));
   const ageMs = startedAtMs !== undefined ? Math.max(0, now() - startedAtMs) : info?.ageMs;
   const command = commandHint ?? extractCaptureCommand(info?.command);
   const ageLabel = ageMs !== undefined ? ` (age ${formatDuration(ageMs)})` : '';

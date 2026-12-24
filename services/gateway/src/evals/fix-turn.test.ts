@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, test, type TestContext } from 'node:test';
 
-import type { ReviewIssue } from '@farmslot/protocol';
+import type { AgentContext, ReviewIssue } from '@farmslot/protocol';
 
 import type { ReviewResult } from '../review/orchestrator.js';
 
@@ -49,8 +49,8 @@ const { rewriteStatusFile } = await import('../core/state.js');
 const { deleteTestRunIfPresent } = await import('../run-engine/test-fixtures.js');
 const { createRun, getRun, updateRun } = await import('../runs/store.js');
 const { firstOutputFixture } = await import('./first-output.test-support.js');
-const { EVAL_REVIEW_SCOPE, FIX_TURN_BLOCKED, FIX_TURN_LOST, runEvalFixTurn } =
-  await import('./fix-turn.js');
+const { EVAL_REVIEW_SCOPE, FIX_TURN_LOST, runEvalFixTurn } = await import('./fix-turn.js');
+const { REVIEW_FIX_CHECKLIST_TARGET } = await import('../tasks/checklist-target.js');
 const { FINAL_OUTPUT_DIFF_COPY } = await import('./output-diff-files.js');
 const { readEvalJudgeReceipt, recordEvalJudgeResult } = await import('./judge.js');
 const { freezeEvalFirstOutputPackage, sha256Text } = await import('./package-store.js');
@@ -134,7 +134,11 @@ async function judgedTrial(t: TestContext, reviewMaxRetries?: 1) {
   return { runId: run.id, first, gatewayDir: path.dirname(link.packagePath), blindNow };
 }
 
-function recordFixContext(runId: string, status: 'working' | 'complete' | 'failed' | 'blocked') {
+function recordFixContext(
+  runId: string,
+  status: 'working' | 'complete' | 'failed' | 'blocked',
+  delivery: Partial<AgentContext> = {},
+) {
   const now = new Date().toISOString();
   updateRun(runId, {
     agentContexts: [
@@ -148,6 +152,7 @@ function recordFixContext(runId: string, status: 'working' | 'complete' | 'faile
         artifactScope: EVAL_REVIEW_SCOPE,
         attemptStartedAt: now,
         updatedAt: now,
+        ...delivery,
       },
     ],
   });
@@ -263,10 +268,24 @@ test('an acknowledged fix that never ends counts as the retry and says why', asy
   assert.equal(blindNow().fixTurn?.verdict, 'issues');
 });
 
-for (const fix of ['complete', 'blocked'] as const)
+for (const fix of ['complete', 'failed', 'blocked'] as const)
   test(`a restart after the re-review settled reviews nothing again; worker ${fix}`, async (t) => {
     const { runId, first, blindNow } = await judgedTrial(t, 1);
     recordFixContext(runId, fix);
+    const signal = {
+      status: fix,
+      timestamp: new Date(Date.now() + 1_000).toISOString(),
+      reason: 'needs credentials',
+    };
+    const taskFile = 'tasks/restarted/REVIEW-FIX.md';
+    await mkdir(path.join(repo, 'tasks/restarted'), { recursive: true });
+    await writeFile(
+      path.join(repo, 'tasks/restarted', REVIEW_FIX_CHECKLIST_TARGET.signal),
+      JSON.stringify(signal),
+    );
+    updateRun(runId, {
+      agentContexts: getRun(runId)!.agentContexts!.map((context) => ({ ...context, taskFile })),
+    });
     const attempt = {
       loopNumber: 2,
       mode: 'warm' as const,
@@ -305,12 +324,17 @@ for (const fix of ['complete', 'blocked'] as const)
     );
     reviewer(new Date().toISOString());
     const result = await executeReview(runId, slotId, { validationDepth: 'static-code' });
-    const expected = fix === 'complete' ? 'pass' : 'issues';
+    // The same as without a restart: only a block overrides the re-review, with its own reason.
+    const expected = fix === 'blocked' ? 'issues' : 'pass';
+    const reason = fix === 'blocked' ? signal.reason : undefined;
     assert.equal(result.verdict, expected);
-    assert.equal(result.reason, fix === 'complete' ? undefined : FIX_TURN_BLOCKED);
+    assert.equal(result.reason, reason);
     assert.deepEqual(
-      result.attempts?.map(({ verdict }) => verdict),
-      ['issues', 'pass'],
+      result.attempts?.map((entry) => [entry.verdict, entry.reason]),
+      [
+        ['issues', undefined],
+        [fix === 'blocked' ? 'failed' : 'pass', reason],
+      ],
     );
     assert.equal(blindNow().fixTurn?.verdict, expected);
     assert.equal(blindNow().fixReview, undefined);
@@ -318,21 +342,7 @@ for (const fix of ['complete', 'blocked'] as const)
 
 test('a restarted review never sends a second fix once the first send ended', async (t) => {
   const { runId, blindNow } = await judgedTrial(t, 1);
-  recordFixContext(runId, 'failed');
-  const at = new Date().toISOString();
-  updateRun(runId, {
-    agentContexts: getRun(runId)!.agentContexts!.map((context) => ({
-      ...context,
-      promptAcceptance: {
-        runner: 'claude',
-        sessionId: 's',
-        sessionPath: '/s.jsonl',
-        turnToken: 'turn',
-        deliveryStartedAt: at,
-        observedAt: Date.now(),
-      },
-    })),
-  });
+  recordFixContext(runId, 'failed', { promptDeliveredAt: new Date().toISOString() });
   const result = await executeReview(runId, slotId, { validationDepth: 'static-code' });
   assert.equal(result.verdict, 'issues');
   assert.equal(result.reason, FIX_TURN_LOST);
@@ -340,11 +350,13 @@ test('a restarted review never sends a second fix once the first send ended', as
   assert.equal(blindNow().fixTurn?.reason, FIX_TURN_LOST);
 });
 
-test('a send that failed before the restart is no retry', async (t) => {
-  const { runId, blindNow } = await judgedTrial(t, 1);
-  recordFixContext(runId, 'failed');
-  const result = await executeReview(runId, slotId, { validationDepth: 'static-code' });
-  assert.equal(result.retryCount, 0);
-  assert.equal(blindNow().fixTurn?.finalOutput, undefined);
-  assert.match(blindNow().fixTurn?.reason ?? '', /did not reach the worker/);
-});
+// A native command id is stored before the send, and a send recovery gave up on is `blocked`.
+for (const status of ['failed', 'blocked'] as const)
+  test(`a send that ended ${status} before the restart is no retry`, async (t) => {
+    const { runId, blindNow } = await judgedTrial(t, 1);
+    recordFixContext(runId, status, { nativeCommandId: 'allocated-before-the-send' });
+    const result = await executeReview(runId, slotId, { validationDepth: 'static-code' });
+    assert.equal(result.retryCount, 0);
+    assert.equal(blindNow().fixTurn?.finalOutput, undefined);
+    assert.match(blindNow().fixTurn?.reason ?? '', /did not reach the worker/);
+  });

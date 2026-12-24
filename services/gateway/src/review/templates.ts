@@ -40,7 +40,12 @@ import {
 import { GatewayMethodError } from '../core/method-error.js';
 import { shellQuote } from '../core/tmux.js';
 import { projectWorkerTemplatePath } from '../core/worker-templates.js';
-import { blindIsolation, blindReferences, judgeReferences } from '../evals/worker-isolation.js';
+import {
+  blindIsolation,
+  blindReferences,
+  judgeReferences,
+  workerFindings,
+} from '../evals/worker-isolation.js';
 import { remoteBranchRefspec } from '../methods/slot/slot-tracking.js';
 import { PUBLISH_PACKAGE_MAX_DEPTH } from '../run-completion/publish-package-scope.js';
 import { buildReviewPlanningBrief } from '../run-engine/review-artifacts.js';
@@ -499,14 +504,6 @@ export async function expandReviewFixTemplate(
   run: Run,
   issues: ReviewIssue[],
 ): Promise<string> {
-  // Format issues as bullet list for template insertion
-  const issueLines = issues
-    .map((i) => {
-      const loc = i.line ? `${i.file}:${i.line}` : i.file;
-      return `- **${loc}** — ${i.description}`;
-    })
-    .join('\n');
-
   // Read and expand the review-fix template
   let template: string;
   try {
@@ -521,13 +518,17 @@ export async function expandReviewFixTemplate(
   const runtimeDir = await resolveProjectRuntimeDir(run.project);
   const pv = await loadProjectVars(run.project);
 
+  const isolation = blindIsolation(run);
   const replacements: Record<string, string> = {
     CI_PARITY_CHECKLIST: REVIEW_FIX_CHECKLIST_TARGET.checklist,
     TASK_DIR: taskDir,
     REPO: vars.remoteRepo,
     TICKET: run?.ticketOrPr ?? '',
-    ISSUES: issueLines,
-    REVIEW_FEEDBACK_FILES: reviewFeedbackFileList(taskDir, reviewFeedbackPathsForFix(run, taskDir)),
+    ISSUES: workerFindings(run, issues, vars.remoteRepo, pv.projectJson.reference_repos),
+    // The files hold the judge's unmasked words; a blind brief already lists every finding.
+    REVIEW_FEEDBACK_FILES: isolation
+      ? '- The findings listed in this brief.'
+      : reviewFeedbackFileList(taskDir, reviewFeedbackPathsForFix(run, taskDir)),
     RUNTIME_DIR: runtimeDir,
     DEFAULT_BRANCH: getProjectField(pv.projectJson, 'default_branch') || DEFAULT_BRANCH,
   };
@@ -539,7 +540,7 @@ export async function expandReviewFixTemplate(
   const hasFeedbackList = template.includes('{{REVIEW_FEEDBACK_FILES}}');
   template = template.replaceAll(
     '{{TASK_DIR}}/artifacts/review-feedback.md',
-    'the reviewer lane feedback files',
+    isolation ? 'the findings in this brief' : 'the reviewer lane feedback files',
   );
   const feedbackSection = hasFeedbackList
     ? ''
@@ -547,7 +548,7 @@ export async function expandReviewFixTemplate(
   const source = `Review fix template for ${run.project}`;
   const bindings = blindReferences(run, pv.projectJson.reference_repos);
   const brief = await renderRoleTemplate(template, vars, pv, replacements, source, bindings);
-  return `${feedbackSection}${brief}${blindIsolation(run)}`;
+  return `${feedbackSection}${brief}${isolation}`;
 }
 
 export async function getReviewConfig(project: string): Promise<ReviewConfig> {

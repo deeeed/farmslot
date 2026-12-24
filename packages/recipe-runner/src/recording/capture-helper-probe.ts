@@ -177,6 +177,8 @@ export function isPidAlive(pid: number): boolean {
   }
 }
 
+export const PROCESS_INSPECT_TIMEOUT_MS = 2_000;
+
 export async function resolveProcessAgeMs(
   pid: number,
   startedAtMs: number | undefined,
@@ -187,10 +189,13 @@ export async function resolveProcessAgeMs(
   return info?.ageMs;
 }
 
-export async function inspectProcess(pid: number): Promise<ProcessObservation | null> {
+export async function inspectProcess(
+  pid: number,
+  timeoutMs = PROCESS_INSPECT_TIMEOUT_MS,
+): Promise<ProcessObservation | null> {
   try {
     const { stdout } = await execFileAsync('ps', ['-p', String(pid), '-o', 'etime=,command='], {
-      timeout: 2_000,
+      timeout: timeoutMs,
     });
     const line = stdout.trim();
     if (!line) return null;
@@ -209,11 +214,12 @@ export async function inspectProcess(pid: number): Promise<ProcessObservation | 
 
 export async function findLegacyCaptureHelperHolders(
   lockPath: string,
+  timeoutMs = PROCESS_INSPECT_TIMEOUT_MS,
 ): Promise<ProcessObservation[]> {
   if (!(await lstatIfPresent(lockPath))) return [];
   try {
     const { stdout } = await execFileAsync('ps', ['-eo', 'pid=,etime=,command='], {
-      timeout: 2_000,
+      timeout: timeoutMs,
     });
     const results: ProcessObservation[] = [];
     for (const rawLine of stdout.split('\n')) {

@@ -20,7 +20,7 @@ const arm=()=>{clearTimeout(timer);if(idle&&!open)timer=setTimeout(()=>{fs.rmSyn
 net.createServer((socket)=>{
   open++;clearTimeout(timer);
   socket.on('error',()=>{});
-  socket.on('close',()=>{open--;arm()});
+  socket.on('close',()=>{open--;fs.appendFileSync(lockPath+'.closed','x');arm()});
   const body=Buffer.from(JSON.stringify({protocolVersion:1,brokerVersion:'2.1.0',brokerPid:process.pid,capabilities:JSON.parse(capabilities)??undefined}));
   const frame=Buffer.alloc(5+body.length);frame[0]=0x13;frame.writeUInt32BE(body.length,1);body.copy(frame,5);socket.write(frame);
 }).listen(socketPath,()=>{fs.writeFileSync(lockPath,'broker pid='+process.pid+' started='+Math.floor(Date.now()/1000)+' socket='+socketPath+'\\n');arm()});
@@ -150,16 +150,15 @@ test('a replacement broker is used while the old process is still alive', { skip
     'serve_ndjson_v1',
   ]);
   const recording = record('a', 5_000);
-  // Replace the broker only once the recorder was refused and is waiting on it.
-  const refused = path.join(path.dirname(lockPath), 'attempts');
+  // The broker logs each connection it closed: the preflight, the refused attempt, then the probe.
+  const closed = async () => (await readFile(`${lockPath}.closed`, 'utf8').catch(() => '')).length;
   await Promise.race([
     recording,
     (async () => {
-      for (let left = 200; left > 0 && !existsSync(refused); left--) await delay(20);
+      for (let left = 200; left > 0 && (await closed()) < 3; left--) await delay(20);
     })(),
   ]);
-  assert.ok(existsSync(refused), 'the recorder was refused once');
-  await delay(1_000);
+  assert.equal(await closed(), 3, 'the recorder was refused and then probed the broker');
   assert.equal(await attempts(), 1, 'waiting does not reconnect to the old broker');
   await rm(socketPath);
   await writeFile(lockPath, `broker pid=${process.pid}\n`);
@@ -196,5 +195,5 @@ test('the wait ends at its bound against a socket that never answers', { skip },
     /capture_busy/,
   );
   assert.ok(Date.now() - startedAt < 1_500, 'the 2 s handshake timeout is cut to what is left');
-  assert.equal(attempts, 2, 'a last retry lands on the bound');
+  assert.equal(attempts, 1, 'the probe used the whole wait, so no attempt starts after it');
 });

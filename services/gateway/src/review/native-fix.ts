@@ -49,6 +49,7 @@ export async function prepareNativeFix(input: {
       artifactScope: input.artifactScope,
       signalAttemptId: undefined,
       promptDeliveryStartedAt: undefined,
+      promptDeliveredAt: undefined,
       deliveryBaselineRef: input.fixBaseSha ?? undefined,
       taskFile: input.taskFile,
       signalFile: input.signalFile,

@@ -53,6 +53,17 @@ export async function recordReviewFixDeliveryBoundary(
     throw new Error('Review fix attempt changed before delivery');
 }
 
+/** Kept apart from the send boundary and command id, which exist before anything is sent. */
+export async function recordReviewFixDelivered(runId: string): Promise<void> {
+  const run = getRun(runId);
+  const fix = run && selectAgentContext(run, { role: 'review-fix' });
+  if (fix)
+    await upsertAgentContext(runId, 'review-fix', {
+      id: fix.id,
+      promptDeliveredAt: new Date().toISOString(),
+    });
+}
+
 /** Retain the existing delivery receipt so later gate reads can bind the same turn. */
 export async function rememberReviewFixTurn(
   runId: string,

@@ -117,6 +117,8 @@ export async function runScenario(c) {
   );
   assert.equal(reviewsOf(reviewed).length, 2, 'one judge and one re-review');
   const { firstOutput, fixTurn } = reviewed.engineState.evalExperiment.blind;
+  const fix = reviewed.agentContexts.find(({ role }) => role === 'review-fix');
+  assert.ok(fix?.promptDeliveredAt, 'the confirmed delivery is recorded on the fix context');
   assert.deepEqual(firstOutput, frozen, 'the first output did not move');
   assert.ok(fixTurn.finalOutput, fixTurn.reason);
   assert.notEqual(fixTurn.finalOutput.headSha, firstOutput.headSha);

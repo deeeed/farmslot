@@ -181,6 +181,7 @@ export async function setupTmuxFixContext(opts: {
     artifactScope: findingsArtifactScope,
     signalAttemptId: undefined,
     promptDeliveryStartedAt: undefined,
+    promptDeliveredAt: undefined,
     promptAcceptance: undefined,
     deliveryBaselineRef: fixBaseSha ?? undefined,
     taskFile: fixTaskRel,

@@ -31,6 +31,7 @@ import {
   reconcileRecoveredFixPromptDelivery,
   resumeReviewFixPromptDelivery,
 } from './fix-prompt-recovery.js';
+import { recordReviewFixDelivered } from './fix-session.js';
 import {
   readOptionalReviewFixSignal,
   reviewFixHasActivity,
@@ -388,6 +389,8 @@ export async function reconcileAndAwaitRecoveredFixSignal(opts: {
   const { delivery, fixSignal } = await resolveRecoveredFixDelivery(opts);
   if (fixSignal) return { outcome: 'signal', fixSignal };
 
+  if (delivery.status === 'delivered')
+    await withNativeReviewMutation(() => recordReviewFixDelivered(opts.runId));
   if (delivery.status !== 'delivered' && delivery.status !== 'deferred') {
     return handleUndeliveredRecoveredFix({ ...opts, delivery });
   }
