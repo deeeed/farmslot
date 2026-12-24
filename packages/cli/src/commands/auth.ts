@@ -35,7 +35,7 @@ import { OutputContext } from '../output.js';
 import { withProgress } from '../progress.js';
 
 import { registerAuthPasswordCommand } from './auth-password.js';
-import { readExistingPassword } from './password-prompt.js';
+import { readExistingPassword, readTokenArgument } from './password-prompt.js';
 
 function requireProfile(
   profiles: GatewayProfilesFile,
@@ -107,7 +107,7 @@ export function registerAuthCommands(program: Command): void {
     .description('Authenticate a gateway profile (pairing code, token, or password)')
     .argument('[profile]', 'profile name; defaults to the active profile')
     .option('--code <pairing-code>', 'pairing code from Command Center / pairing.create')
-    .option('--token <token>', 'gateway token credential')
+    .option('--token <token>', 'gateway token, or - to read it from stdin', readTokenArgument)
     .option(
       '--password',
       'prompt interactively for a person password (exchanged for a device session)',

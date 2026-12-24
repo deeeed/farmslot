@@ -73,10 +73,7 @@ import {
   type StartRefResolution,
 } from '../../projects/start-ref-resolution.js';
 import { executeEvalHarnessLifecycle } from '../../run-engine/eval-harness-lifecycle.js';
-import {
-  restoreParkedBranch,
-  slotGitMutations,
-} from '../../run-lifecycle/validation-run-commits.js';
+import { restoreParkedBranch } from '../../run-lifecycle/validation-run-commits.js';
 import {
   assertNativeSlotReplacementOwner,
   retireNativeWorkersForSlot,
@@ -132,6 +129,7 @@ import {
 } from './prepare-command.js';
 import { checkPrepareDevice } from './prepare-device.js';
 import { openDevServerLogTailWindow, resolveDevServerLogPath } from './prepare-devserver-log.js';
+import { createPrepareGitMutations } from './prepare-git-mutations.js';
 import { createPrepareGitTimer } from './prepare-git-timing.js';
 import { verifyPrepareHealth } from './prepare-health.js';
 import { prepareHookEnvExports } from './prepare-hook-env.js';
@@ -143,6 +141,7 @@ import {
   lockfileRewrittenCommand,
   readLogTail,
 } from './prepare-lockfile-drift.js';
+import { nestedCheckoutRetention } from './prepare-nested-checkouts.js';
 import {
   buildDepsSentinelWriteCommand,
   checkPrepareRequirement,
@@ -929,6 +928,7 @@ async function slotPrepareInner(
   // off it. A start-ref prepare keeps HEAD, and any changes on it, until its
   // reset to its own head, after every refusal below; other prepares go back
   // to the idle branch first.
+  const retainNested = nestedCheckoutRetention({ vars, runId: params.runId, step, checkAborted });
   if (!phaseEnabled('git')) {
     // Profiles without the git phase reuse the slot's current checkout. Branch,
     // start-ref and mergeMain runs never reach here — selection forces git on for them.
@@ -938,9 +938,9 @@ async function slotPrepareInner(
     );
   } else {
     if (!branch && !opts?.startRef) {
-      const idle = await resetSlotRepoToIdle(vars, projectJson, projectVars, defaultBranch, {
-        time: timeGit,
-      });
+      const idle = await retainNested('idle-reset', () =>
+        resetSlotRepoToIdle(vars, projectJson, projectVars, defaultBranch, { time: timeGit }),
+      );
       current = idle.linkedWorktree ? idle.trackingBranch : defaultBranch;
       step('branch', idle.unchanged ? `Already idle on ${current}` : `Returned to idle ${current}`);
     }
@@ -977,36 +977,17 @@ async function slotPrepareInner(
     }
   }
 
-  const gitOperationKey = params.runId ?? params.requestId ?? randomUUID();
-  // One capture for the prepare's guarded commands: the first parks the threatened work, covering
-  // the trees the prepare can move to; later ones only check nothing else wrote in between.
-  const guardedGit = slotGitMutations(
+  const mutateGit = createPrepareGitMutations({
     vars,
     projectJson,
-    () => ({
-      defaultBranch,
-      runId: params.runId,
-      operationKey: gitOperationKey,
-      blindBaseSha: opts?.blindBaseSha,
-      blindRepoKey: opts?.blindRepoKey,
-      targetBranches: [defaultBranch, ...(branch ? [branch] : [])],
-      verifyWork: async () => {
-        checkAborted();
-      },
-    }),
-    () => [
-      ...new Set(
-        [
-          opts?.blindBaseSha ?? `origin/${defaultBranch}`,
-          resolvedStartRef?.resolvedSha,
-          resolvedStackBase?.resolvedSha,
-        ].filter((tree): tree is string => Boolean(tree)),
-      ),
-    ],
-    execOnSlot,
-  );
-  const mutateGit = (op: string, cmd: string, trees: string[] = []) =>
-    timeGit(op, () => guardedGit(cmd, trees), 'guarded-mutation');
+    params,
+    opts,
+    defaultBranch,
+    targetShas: () => [resolvedStartRef?.resolvedSha, resolvedStackBase?.resolvedSha],
+    timeGit,
+    retainNested,
+    checkAborted,
+  });
   const { unlockReset, sweepIndexFlags } = createUnlockIndexHelpers(
     mutateGit,
     shellQuote(vars.remoteRepo),
@@ -1250,10 +1231,12 @@ async function slotPrepareInner(
     // its replay gets the branch back from the parked head.
     const parked =
       !localExists && params.runId
-        ? await restoreParkedBranch(getRun(params.runId), vars, branch, execOnSlot, {
-            project: projectJson,
-            defaultBranch,
-          })
+        ? await retainNested('restore-parked-branch', () =>
+            restoreParkedBranch(getRun(params.runId!), vars, branch, execOnSlot, {
+              project: projectJson,
+              defaultBranch,
+            }),
+          )
         : null;
     if (parked) {
       localExists = true;

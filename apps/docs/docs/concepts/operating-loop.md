@@ -1,84 +1,57 @@
 ---
-title: How Farmslot works
+title: How a run works
 ---
 
-# How Farmslot works
+# How a run works
 
-Each piece of work is a run. The gateway owns its state, slot assignment,
-approval gate and publication. Project packs declare policy and preparation
-requirements. Workers write code and recipes; the recipe engine records execution
-and derives claim evidence. Command Center, Companion and the CLI read the same
-gateway facts. See the [introduction](../intro.md) for the product overview.
+A run is one attempt at one task. This page follows a typical development run from request to pull request, then covers other kinds of run and what happens when something stops one. Your project's policy can skip or defer some steps. For the wider picture, start with [the mental model](./mental-model.mdx).
 
 ## From request to publication
 
-1. Dispatch creates a run from a backlog item, work graph or direct request and
-   chooses its flow.
-2. The gateway claims a slot, an isolated project checkout on a configured node.
-   Prepare syncs sources, copies configured fixtures and checks required resources.
-   The pack declares those needs; Farmslot performs the preparation.
-3. The worker follows the generated task folder's brief, acceptance criteria and
-   checklist. The `mark` helper records progress and completion. The worker does
-   not hand-write the signal file.
-4. A recipe exercises the behavior and asserts the expected result. The engine
-   retains the trace, recording where supported, and claim verdicts and moments.
-   A successful action alone proves no claim. Visual claims await review of the
-   pixels. Non-UI claims use executed assertions, such as a test command followed
-   by an assertion on its output.
-5. A separate reviewer session checks the change. COLD starts fresh for the whole
-   diff. WARM resumes an identified reviewer session for the delta since its last
-   reviewed head. A reviewer may use the same runner as the worker. An explicit
-   WARM request refuses unavailable lineage; a policy that permits either mode
-   can use COLD when no prior session exists.
-6. The gateway checks deterministic receipts, review results, CI decision checks
-   and evidence before the publish gate can advance. A person approves or rejects.
-   Frozen evidence and validation identity must still match at publication.
-   Title and description edits are re-rendered at approval.
-7. Publication opens or updates the pull request using the approved selection.
-   The gateway then monitors CI; a failure can dispatch a fix run on that branch.
-8. For stacked work, a configured work-graph rebase edge can retarget the child
-   after its parent merges. Branch updates wait until conflicting family work
-   settles. Without that edge, the operator owns retargeting.
+1. **Dispatch.** You start a run from a backlog item, a work graph, or a direct request. The kind of run you pick sets its steps.
+2. **Prepare.** The gateway claims a slot on a node. Farmslot syncs the checkout, copies the fixtures your project pack names, and checks that the required devices and ports are ready.
+3. **Work.** The agent gets a task folder with the brief, the acceptance criteria, and a checklist. It reports progress with the `mark` command. You can watch it and send instructions at any point.
+4. **Prove.** The agent runs a recipe that exercises the change and asserts the result. [Recipes and evidence](./recipe-evidence-loop.md) explains what counts as proof.
+5. **Review.** A separate session checks the change. It can use the same runner as the worker or a different one.
+6. **Decide.** The gateway checks the evidence, the review, and the required receipts. If anything is missing, the gate stays closed and shows the reason. Once it opens, you approve or send the work back.
+7. **Publish.** The gateway opens or updates the pull request with the evidence you approved. It refuses if the code or the evidence changed after your approval. The title and description are different. You can edit those until the last moment, and the gateway publishes the current text.
+8. **Watch CI.** The gateway follows the checks. A failure can start a fix run on the same branch.
 
-```mermaid
-flowchart TD
-  Request[Backlog, work graph or request] --> Prepare[Slot and prepare]
-  Prepare --> Worker[Worker]
-  Worker --> Recipe[Recipe and evidence]
-  Recipe --> Review[Review session: COLD or WARM]
-  Review --> Checks[Gateway readiness checks]
-  Review -->|Changes requested| Worker
-  Checks --> Gate[Human publish gate]
-  Gate --> Publish[Publication]
-  Publish --> CI[CI monitoring]
-  CI -->|Checks fail| Worker
-  CI --> Retarget[Configured stacked retarget]
-```
+## COLD and WARM reviews
 
-This diagram describes autonomous development and bug-fix runs. The
-[generated flow table](../reference/run-states-and-gate.generated.md#flows-and-publication)
-shows the actual steps for every flow. QA and review flows end with a report or
-posted review and open no new PR. Maintenance flows update an existing PR.
-Interactive development is operator-driven and may create its own draft PR.
+The two words say whether the reviewer remembers an earlier review. They say nothing about which model it uses.
 
-## Evidence and the current transition
+| Mode | The reviewer                                         | It usually reads                   |
+| ---- | ---------------------------------------------------- | ---------------------------------- |
+| COLD | Starts a new session                                 | The whole diff                     |
+| WARM | Resumes the session that reviewed an earlier version | What changed since its last review |
 
-ADR-062 assigns normal verdicts to the recipe engine. Task ledgers transfer one
-selected schema-2 execution; `farmslot-agent ac` only lists and renders those
-claims. Current writes and completion reject schema 1. Retained schema-1 rows
-remain display only, with a limitation caption and no inferred recording timeline.
+The first review is COLD unless you or the project choose otherwise. After a fix, the next review is WARM, so you do not pay for a full read twice. Farmslot can skip the second review when a fix is small and every finding was minor, and the gate shows that it did. Ask for COLD when you want an opinion with no history.
 
-The engine also produces the selected attempt's evidence inventory, which the
-gateway freezes with its execution closure. Each attempt is immutable, with reruns
-retaining earlier attempts. Package immutability and single-writer migration
-remain pending work; do not treat the target as a guarantee of current outputs.
-See [Recipe evidence loop](./recipe-evidence-loop.md) for the proof contract.
+Sometimes Farmslot knows the earlier reviewer but cannot reopen its session. It then starts a new session, usually on the changes only, and shows you why. If it cannot tell which earlier review you mean, it refuses the WARM request.
+
+## Kinds of run
+
+| Kind                    | Ends with                                     |
+| ----------------------- | --------------------------------------------- |
+| Development, bug fix    | A new or updated pull request                 |
+| QA                      | A report                                      |
+| Pull request review     | A review that you post or dismiss             |
+| Pull request completion | Updates to a pull request that already exists |
+| Branch update           | An existing branch brought up to date         |
+
+A run can also stop at its report and publish nothing, if you ask for that. Pull request completion, called `pr-complete`, and `update-branch` have no separate approval step. A development or bug fix run that works on its own still needs your approval, even when it updates a pull request that is already open. A review that only reads the diff can run without a slot.
+
+You drive an interactive development run yourself, and it can open its own draft pull request. The [run states reference](../reference/run-states-and-gate.generated.md#flows-and-publication) lists the exact steps for each kind.
+
+## Stacked work
+
+Sometimes one pull request builds on another. In a [work graph](../guides/roadmap-to-work-graph.md) you can record that link. The link must be a completion edge that waits for the parent to merge and uses `rebase-onto`. When the parent merges, the gateway then points the child at the main branch. An ordinary dependency does not do that, so you retarget the child yourself.
 
 ## Stops and recovery
 
-Missing or failed prerequisites keep advancement closed with a reason. Review
-change requests send work back for a fix round. Uncertain delivery requires
-reconciliation rather than an assumption that the worker stopped. Recovery uses
-recorded state and existing resource ownership; it does not silently repeat an
-external action. A run state alone is not a success verdict. See
-[Run states and the gate](../reference/run-states-and-gate.generated.md).
+A run stops when it needs you, when a check fails, or when the gateway cannot tell what happened. Each stop shows a reason.
+
+The last case deserves care. If the gateway loses contact while it hands work to an agent, it does not assume the agent stopped, and it does not send the work again. It first compares its records with what the agent did.
+
+The state `done` means that the run is closed. It does not promise a good result, so read the evidence. The [run states reference](../reference/run-states-and-gate.generated.md) defines every state.

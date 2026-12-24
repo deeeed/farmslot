@@ -4,11 +4,34 @@ Node deployment verifies the deployed CLI in a worker shell. Every tmux client u
 
 The existing CLI-body deadline remains 120 seconds by default. Probe cleanup has its own bounded tmux call. No tmux operation may execute outside that wrapper.
 
-A dev deployment atomically records its worker verification result at the dev node's selected home, `node-worker-cli-health.json`. Cleanup failure overrides an otherwise successful result. The next node metrics sample carries `workerCliHealth` outside the system gauges. A failed result makes machine headroom red and appears as a critical resource-pressure concern. Only a subsequent successful verification clears it. An absent receipt means this deployment has not published a result; it does not invent a failure or a pass. Unreadable or invalid receipts report a failure.
+Every deployment that installs the CLI atomically records its worker verification result in the target farm home, `node-worker-cli-health.json`, whatever the instance is named (a layout 2 home has its own name). The recorded reason is the probe's own error line; it names the gateway URL and profile, never a credential. Cleanup failure overrides an otherwise successful result. The next node metrics sample carries `workerCliHealth` outside the system gauges. A failed result makes machine headroom red and appears as a critical resource-pressure concern. Only a subsequent successful verification clears it. A deployment that finds the gateway unreachable warns and leaves the last receipt as it was. An absent receipt means no deployment has published a result; it does not invent a failure or a pass. Unreadable or invalid receipts report a failure.
+
+`farmslot doctor --nodes` reports the same result as `Worker CLI gateway login`: a failed receipt fails the node, and a connected node without a receipt warns. Each metrics sample replaces the result, and a reconnect drops an earlier pass until that sample arrives, but keeps a failure. Its fix, `deploy-node.sh <machine> --home <home> --cli-only`, repeats the check and never touches the node service.
+
+## Worker login
+
+The probe authenticates as a slot worker does: only with the stored profile whose URL is exactly the one the node dials. Worker shells carry no gateway token, and a node token does not count. The CLI reads that profile from `<home>/config/gateways.json` in a layout 2 home and from `<home>/gateways.json` in a legacy one, so add it with the CLI instead of writing the file.
+
+A gateway admin issues the credential to a private file and copies it to the node:
+
+```bash
+farmslot credential issue --principal farm-automation --name <machine>-workers --secret-file <private-file>
+scp -p <private-file> <machine>.local:<private-file>
+```
+
+Then on the node, with the home the node was deployed to:
+
+```bash
+export FARMSLOT_HOME=<home>
+farmslot gateway add <name> <gateway-url>
+farmslot login <name> --token - < <private-file> && rm <private-file>
+```
+
+Delete the admin's copy too, then run the `--cli-only` deploy to verify the login and record the result.
 
 ## Public surface
 
-Existing `node.health`, `node.health.all` and `fleet.status` responses gain optional `WorkerCliHealth` diagnostics through `@farmslot/protocol` types. The private node sampler produces them; gateway fleet and pressure readers consume them. No new RPC, provider contract or harness flag is introduced. `scripts/deploy-node.sh --instance dev` writes the receipt using the dev instance's existing home selection.
+Existing `node.health`, `node.health.all` and `fleet.status` responses gain optional `WorkerCliHealth` diagnostics through `@farmslot/protocol` types. The private node sampler produces them; gateway fleet and pressure readers consume them. No new RPC, provider contract or harness flag is introduced. `scripts/deploy-node.sh` writes the receipt to the target home it resolved.
 
 ## Peer version compatibility
 
