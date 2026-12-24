@@ -1,0 +1,1 @@
+- List the GitHub sign-in and account-link methods in the gateway API reference.
