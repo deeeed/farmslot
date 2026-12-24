@@ -122,6 +122,7 @@ mock.module('../native-conversation/components/NativeWorkInspectorSheet', {
       tab: string;
       onTab: (tab: string) => void;
       onClose: () => void;
+      onOpenChat?: () => void;
     }) =>
       props.visible
         ? React.createElement(
@@ -132,6 +133,7 @@ mock.module('../native-conversation/components/NativeWorkInspectorSheet', {
               { testID: 'inspector-git', onPress: () => props.onTab('git') },
               `${props.work.title} / ${props.tab}`,
             ),
+            React.createElement(Box, { testID: 'inspector-open-chat', onPress: props.onOpenChat }),
           )
         : null,
   },

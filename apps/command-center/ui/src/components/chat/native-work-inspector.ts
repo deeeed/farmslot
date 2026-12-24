@@ -32,6 +32,7 @@ import {
   workTabs,
 } from '@farmslot/protocol/native-session-models';
 
+import { isPrimaryUnmodifiedClick } from '../app-shell/anchor-navigation.js';
 import { readFailureText, ResourceQueryController } from '../shared/resource-query-controller.js';
 
 import { workInspectorStyles } from './native-work-inspector-styles.js';
@@ -57,6 +58,8 @@ export class NativeWorkInspector extends LitElement {
   @property({ attribute: false }) analytics?: NativeSessionAnalytics | null;
   @property() activeToolName?: string;
   @property({ attribute: false }) rollOver?: () => void;
+  /** Where the unit's chat opens. Absent where that chat is already on screen. */
+  @property() chatHref?: string;
   @property() tab: WorkPanelTab = 'steps';
 
   /** Kept while the next revision loads, so an update never blanks the drawer. */
@@ -156,6 +159,18 @@ export class NativeWorkInspector extends LitElement {
     return html`<header>
       <div class="row">
         <h2>${header.title}</h2>
+        ${this.chatHref
+          ? html`<a
+              class="open"
+              href=${this.chatHref}
+              data-testid="work-inspector-open-chat"
+              @click=${(event: MouseEvent) => {
+                // Opened in another tab, this page keeps its drawer.
+                if (isPrimaryUnmodifiedClick(event)) this.dispatchEvent(new CustomEvent('close'));
+              }}
+              >Open chat</a
+            >`
+          : nothing}
         <button
           type="button"
           data-testid="work-inspector-close"

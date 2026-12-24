@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import {
@@ -35,7 +35,7 @@ import {
 } from '../../../components/BottomSheet';
 import { SegmentedControl } from '../../../components/ui/SegmentedControl';
 import { useResourceQuery } from '../../../hooks/useResourceQuery';
-import { colors, radii, spacing } from '../../../lib/theme';
+import { colors, fonts, radii, spacing } from '../../../lib/theme';
 import { useWorkspaceRenderAccess } from '../../../lib/use-workspace-render-access';
 
 import type { NativeWorkInspectorButtonProps } from './NativeWorkInspectorButton';
@@ -56,6 +56,8 @@ interface SheetProps extends NativeWorkInspectorButtonProps {
   tab: WorkPanelTab;
   onTab: (tab: WorkPanelTab) => void;
   onClose: () => void;
+  /** Opens the unit's chat. Absent where that chat is already on screen. */
+  onOpenChat?: () => void;
 }
 
 /**
@@ -149,7 +151,7 @@ function HistoryPicker({
   );
 }
 
-function WorkInspectorBody(props: SheetProps & { onRollOverAfterClose?: () => void }) {
+function WorkInspectorBody(props: SheetProps) {
   const { session, analytics, activeToolName, tab, onTab, onClose } = props;
   const [picked, setPicked] = useState<WorkPick>();
   const { shown: work, pick, detail, history, links, problem } = useWorkDetail(props, tab, picked);
@@ -166,18 +168,32 @@ function WorkInspectorBody(props: SheetProps & { onRollOverAfterClose?: () => vo
     activeToolName,
     now: Date.now(),
     onClose,
-    onRollOver: props.onRollOverAfterClose,
+    onRollOver: props.onRollOver,
   };
   return (
     <>
       {/* The sheet's title names the current unit. */}
       {pick ? <Text style={shared.strong}>{work.title}</Text> : null}
-      <View style={shared.row}>
-        <Pill testID="companion-work-state" tone={header.stateTone} label={header.stateLabel} />
-        {proof ? (
-          <Pill testID="companion-work-proof" tone={proof.tone} label={proof.label} />
+      <View style={styles.status}>
+        <View style={[shared.row, shared.grow]}>
+          <Pill testID="companion-work-state" tone={header.stateTone} label={header.stateLabel} />
+          {proof ? (
+            <Pill testID="companion-work-proof" tone={proof.tone} label={proof.label} />
+          ) : null}
+          <Text style={shared.muted}>{header.place}</Text>
+        </View>
+        {props.onOpenChat ? (
+          <Pressable
+            testID="companion-work-open-chat"
+            accessibilityRole="button"
+            accessibilityLabel="Open chat"
+            hitSlop={spacing.sm}
+            style={styles.openChat}
+            onPress={props.onOpenChat}
+          >
+            <Text style={styles.openChatText}>Open chat</Text>
+          </Pressable>
         ) : null}
-        <Text style={shared.muted}>{header.place}</Text>
       </View>
       {segments ? (
         <View style={styles.segments}>
@@ -235,18 +251,28 @@ function WorkInspectorBody(props: SheetProps & { onRollOverAfterClose?: () => vo
 }
 
 export function NativeWorkInspectorSheet(props: SheetProps) {
-  const { work, visible, onClose, onRollOver } = props;
+  const { work, visible, onClose, onRollOver, onOpenChat } = props;
   const { counts, label } = nativeSessionObservableWorkView(work);
   // iOS refuses a second modal while this one is still up.
-  const rollOverOnDismiss = useRef(false);
+  const onceDismissed = useRef<() => void>(undefined);
+  // Reopened before it had left: what was to follow that close no longer applies.
+  useEffect(() => {
+    if (visible) onceDismissed.current = undefined;
+  }, [visible]);
+  const afterClose = (action?: () => void) =>
+    action &&
+    (() => {
+      onceDismissed.current = action;
+      onClose();
+    });
   return (
     <BottomSheet
       visible={visible}
       onClose={onClose}
       onDismiss={() => {
-        if (!rollOverOnDismiss.current) return;
-        rollOverOnDismiss.current = false;
-        onRollOver?.();
+        const action = onceDismissed.current;
+        onceDismissed.current = undefined;
+        action?.();
       }}
       detents={BOTTOM_SHEET_DEFAULT_DETENTS}
       testID="companion-work-inspector-sheet"
@@ -264,13 +290,8 @@ export function NativeWorkInspectorSheet(props: SheetProps) {
     >
       <WorkInspectorBody
         {...props}
-        onRollOverAfterClose={
-          onRollOver &&
-          (() => {
-            rollOverOnDismiss.current = true;
-            onClose();
-          })
-        }
+        onRollOver={afterClose(onRollOver)}
+        onOpenChat={afterClose(onOpenChat)}
       />
     </BottomSheet>
   );
@@ -294,6 +315,17 @@ const styles = StyleSheet.create({
   },
   unitSelected: { borderColor: colors.accent },
   unitTitle: { flex: 1 },
+  status: { alignItems: 'center', flexDirection: 'row', gap: spacing.md },
+  openChat: {
+    alignItems: 'center',
+    backgroundColor: colors.accent,
+    borderRadius: radii.pill,
+    flexShrink: 0,
+    justifyContent: 'center',
+    minHeight: 36,
+    paddingHorizontal: spacing.lg,
+  },
+  openChatText: { color: colors.bgBase, fontSize: fonts.sizeSm, fontWeight: '700' },
   segments: { flexDirection: 'row', gap: 3 },
   segment: { borderRadius: 3, flex: 1, height: 5 },
   // The longest question scrolls in place, so the tabs below it stay in reach.

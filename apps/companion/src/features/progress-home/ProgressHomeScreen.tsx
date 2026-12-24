@@ -85,6 +85,7 @@ function HomeSheets({ home }: { home: Home }) {
             tab={tab}
             onTab={inspector.setTab}
             onClose={inspector.close}
+            onOpenChat={() => actions.openChat(session)}
           />
         </Suspense>
       ) : null}

@@ -11,6 +11,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import { BLUR, closes } from './lib/close-key-stacks.mjs';
+import { openChatBreak, proveInspector } from './lib/front-door-inspector.mjs';
 import { CONFIRM, FRONT_DOOR_STATE, unconfirm } from './lib/front-door-page.mjs';
 import { enqueue, proveQueue } from './lib/front-door-queue.mjs';
 import { FOLDERS, proveShell, seedLaunches, START } from './lib/front-door-shell.mjs';
@@ -64,17 +65,7 @@ async function proveHome(ctx, before) {
   await visit(ctx, '#home');
   await reach((s) => s.home && s.units.length === 1, 'Home again');
 
-  await click("id('active-work-unit').querySelector('.name')");
-  await reach((s) => s.inspector && /workPanel=steps/.test(s.hash), 'the Work Inspector');
-  await shot('2-inspector');
-  for (const tab of ['proofs', 'git', 'health']) {
-    await click(`id('work-inspector')?.shadowRoot.querySelector('#tab-${tab}')`);
-    await reach((s) => s.hash.includes(`workPanel=${tab}`), `the ${tab} tab`);
-  }
-  await reload({ page });
-  await reach((s) => s.inspector && s.hash.includes('workPanel=health'), 'drawer after a reload');
-  await page.evaluate(BLUR);
-  await closes(ctx, 'Alt+w', 'the Work Inspector', (s) => !s.inspector && s.home);
+  await proveInspector(ctx);
   await keys.press('Alt+1');
   await reach((s) => s.hash.startsWith('#fleet'), 'Option+1 stays Fleet');
   await page.evaluate("document.querySelector('.fa-brand-link').click()");
@@ -415,6 +406,7 @@ async function breakChecks(ctx) {
       (s) => s.inspector,
       '#home',
     ],
+    openChatBreak(ctx),
     [
       'queue banner',
       noop('progress-home', 'renderPendingDispatches'),
