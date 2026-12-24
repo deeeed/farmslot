@@ -228,3 +228,9 @@ test('changing a tool keeps the file a link opened', () => {
   arrive('a', '#slot/a?file=a.ts&tab=gate').open(slotTool('search'));
   assert.equal(seen(arrive()), 'file:a.ts gate search');
 });
+
+test('an address names Branch Changes beside a tool of the panel', () => {
+  const layout = arrive('a', '#slot/a?activity=changes&tab=gate');
+  assert.equal(seen(layout), 'gate branch');
+  assert.equal(seen(arrive('a', link(layout))), 'gate branch');
+});

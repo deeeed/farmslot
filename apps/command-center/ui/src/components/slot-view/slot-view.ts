@@ -104,7 +104,6 @@ import {
   requestedSlotViewRunFromUrl,
 } from './slot-view-linked-run-effects.js';
 import {
-  createSlotViewFile,
   handleSlotViewChangeSelect,
   handleSlotViewFileSelect,
   handleSlotViewTreeAction,
@@ -125,6 +124,7 @@ import {
   slotViewPendingReviewDecision,
   slotViewReadyGateDecision,
 } from './slot-view-model.js';
+import { createSlotViewFile } from './slot-view-new-file.js';
 import {
   renderSlotViewChangesPanel,
   renderSlotViewExplorerPanel,

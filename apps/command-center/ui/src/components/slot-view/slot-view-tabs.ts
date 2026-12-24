@@ -99,6 +99,8 @@ export function writeSlotTabParams(params: URLSearchParams, tabs: readonly Workb
       set(ITEM_PARAMS[kind], ref);
     else if (kind === 'host-terminal') slotSessionField.write(params, 'host');
     else if (kind === 'info') set('activity', 'info');
+    // A tool of the IDE's panel has taken `tab`.
+    else if (kind === 'branch' && params.has('tab')) set('activity', 'changes');
     else set('tab', kind === 'branch' ? 'diff' : kind);
   }
 }

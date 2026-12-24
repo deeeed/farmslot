@@ -77,7 +77,6 @@ mock.module('../../state.js', {
 
 const { withSlotWorkbench } = await import('../../testing/slot-workbench.js');
 const {
-  createSlotViewFile,
   handleSlotViewChangeSelect,
   handleSlotViewFileSelect,
   handleSlotViewTreeAction,
@@ -86,6 +85,7 @@ const {
   openSlotViewFile,
   teardownSlotViewLive,
 } = await import('./slot-view-live-effects.js');
+const { createSlotViewFile } = await import('./slot-view-new-file.js');
 const { editSlotViewFile, saveSlotViewDraft, slotViewEditable } =
   await import('./slot-view-edit-effects.js');
 type View = Parameters<typeof loadSlotViewDiffContent>[0];

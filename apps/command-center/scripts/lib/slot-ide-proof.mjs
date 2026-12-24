@@ -137,6 +137,14 @@ export async function proveIde(ctx, { visit, reloaded, settled, askForLinks, goT
       );
     assert.ok(panel.left + panel.width <= 1024 - 40 && !tight.overflow, JSON.stringify(panel));
     await drive.shot('ide-2-streams-1024');
+    // A wide app sidebar leaves no room for all of it, so one part has the width.
+    const hash = await page.evaluate('location.hash');
+    await goTo(`${hash}&panels=sidebar&sidebarWidth=420`);
+    const cramped = await ide((s) => s.area, 'one part at a time');
+    assert.equal(cramped.overflow, 0, 'and nothing is cut off');
+    await drive.shot('ide-2-cramped');
+    await goTo(hash);
+    await ide((s) => !s.area, 'all of it again');
     await resize(page, 1600, 1000, false);
     await drive.click(testid('slot-rail-streams'));
     await ide((s) => !s.streams, 'and away');
@@ -199,6 +207,10 @@ export async function proveIde(ctx, { visit, reloaded, settled, askForLinks, goT
     );
     await keys.press('w', META);
     await ide((s) => s.editors === '', 'Cmd+W closes the file on screen');
+    await until(
+      () => drive.read(`return document.activeElement===${testid('slot-new-file-tab')}`),
+      'the focus stays in the editor',
+    );
     await drive.click(testid('slot-new-file-tab'));
     await until(() => drive.read(`return document.activeElement?.matches('.sv-new-file-input')`));
     await keys.type('missing/new.md');

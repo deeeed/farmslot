@@ -23,6 +23,7 @@ import {
 import type { NamedWorkbench, WorkbenchOptions } from '../workbench/workbench-options.js';
 import { WorkbenchPanes } from '../workbench/workbench-panes.js';
 
+import { keepEditorFocus } from './slot-view-ide-focus.js';
 import {
   clampIdeSize,
   IDE_SIZES,
@@ -44,6 +45,8 @@ import { slotTool } from './slot-view-tabs.js';
 const IDE_ROUTE = 'slot-ide';
 /** At this width and below, one part of the layout is shown at a time. */
 const NARROW = '(max-width: 1000px)';
+/** So it is where a wide app sidebar leaves less than every part needs at its smallest. */
+const LEAST_WIDTH = 740;
 const DESKTOP_WIDTH = 1024;
 
 /** What an address names for the layout it was written in. The other one keeps the files only. */
@@ -65,6 +68,9 @@ export class SlotLayout extends WorkbenchPanes {
   private dragged?: { name: IdeSize; size: number };
   private readonly media =
     typeof matchMedia === 'function' ? matchMedia(NARROW) : { matches: false };
+  private observer?: ResizeObserver;
+  /** The room the slot has, once measured. */
+  private width = 0;
   /** The part a narrow screen shows. */
   area: IdeArea = 'panel';
   /** Tools shown since the slot arrived: those keep what was typed in them while hidden. */
@@ -79,10 +85,18 @@ export class SlotLayout extends WorkbenchPanes {
 
   hostConnected(): void {
     if (this.media instanceof EventTarget) this.media.addEventListener('change', this.resized);
+    if (typeof ResizeObserver === 'undefined' || !(this.view instanceof Element)) return;
+    this.observer = new ResizeObserver(([entry]) => {
+      const { narrow } = this;
+      this.width = entry?.contentRect.width ?? 0;
+      if (narrow !== this.narrow) this.resized();
+    });
+    this.observer.observe(this.view);
   }
 
   hostDisconnected(): void {
     if (this.media instanceof EventTarget) this.media.removeEventListener('change', this.resized);
+    this.observer?.disconnect();
   }
 
   private readonly resized = () => this.show(this.panes);
@@ -174,7 +188,7 @@ export class SlotLayout extends WorkbenchPanes {
   }
 
   get narrow(): boolean {
-    return this.media.matches;
+    return this.media.matches || (this.width > 0 && this.width < LEAST_WIDTH);
   }
 
   sees(area: IdeArea): boolean {
@@ -333,6 +347,8 @@ export class SlotLayout extends WorkbenchPanes {
       this.change(toolHidden(tab), area === 'panel' ? area : this.home);
       return;
     }
+    if (this.ide && typeof HTMLElement !== 'undefined' && this.view instanceof HTMLElement)
+      keepEditorFocus(this.view);
     super.close(tab);
     if (this.ide && this.area === 'editor') this.area = this.home;
   }
