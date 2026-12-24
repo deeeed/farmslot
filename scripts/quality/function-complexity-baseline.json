@@ -3249,10 +3249,6 @@
       "lines": 203,
       "complexity": 45
     },
-    "services/gateway/src/fleet/slot-scaffolding.ts::inventoryRebuildableScaffolding": {
-      "lines": 69,
-      "complexity": 29
-    },
     "services/gateway/src/fleet/slot-storage-cleanup.ts::buildSlotStorageCleanupCommand": {
       "lines": 150,
       "complexity": 3
@@ -3754,7 +3750,7 @@
       "complexity": 32
     },
     "services/gateway/src/methods/slot/prepare.ts::slotPrepareInner": {
-      "lines": 1934,
+      "lines": 1916,
       "complexity": 271
     },
     "services/gateway/src/methods/slot/prepare.ts::slotPrepareWithSources": {

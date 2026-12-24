@@ -135,7 +135,8 @@ function snapshot(full) {
   if (collisionPaths.size) git(['--literal-pathspecs','add','--force','--pathspec-from-file=-','--pathspec-file-nul'], {index:working,input:Buffer.from([...collisionPaths].join('\0')+'\0')});
   const savedEntries = stageEntries(git(['ls-files','--stage','-z'], {index:working}).stdout);
   const originalLinks = new Set(entries.filter(e => e.mode === '160000').map(e => e.file));
-  if (savedEntries.some(e => e.mode === '160000' && !originalLinks.has(e.file))) fail('NESTED_WORKSPACE','Retain the nested checkout through the existing workspace collector before retrying');
+  const nestedCheckouts = savedEntries.filter(e => e.mode === '160000' && !originalLinks.has(e.file)).map(e => e.file);
+  if (nestedCheckouts.length) fail('NESTED_WORKSPACE','Retain the nested checkout through the existing workspace collector before retrying: '+nestedCheckouts.join(', '),{nestedCheckouts});
   const worktreeTreeSha = text(['write-tree'], {index:working});
   const fingerprint = hash(JSON.stringify({head,branch:currentBranch,stages:hash(stages),flags:hash(flags),tree:worktreeTreeSha,extra,targets}));
   const staged = git(['diff','--cached','--quiet','HEAD','--'], {index:normalized,allow:[1]}).status !== 0;
@@ -430,7 +431,7 @@ try {
   else fail('INVALID_OPERATION','Unknown parked-work operation');
   process.stdout.write(JSON.stringify({ok:true,value})+'\n');
 } catch(error) {
-  process.stdout.write(JSON.stringify({ok:false,code:error.code||'PARK_FAILED',message:error.code?error.message:'Parked-work operation failed'})+'\n');
+  process.stdout.write(JSON.stringify({ok:false,code:error.code||'PARK_FAILED',message:error.code?error.message:'Parked-work operation failed',nestedCheckouts:error.nestedCheckouts})+'\n');
   process.exitCode=error.code==='WORK_CHANGED'?42:1;
 } finally { if(temporary) fs.rmSync(temporary,{recursive:true,force:true}); }
 `;

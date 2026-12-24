@@ -1,0 +1,1 @@
+- The prepare lifecycle page explains how prepare handles an older commit: installing a missing pinned Node with `asdf`, and moving aside a nested Git checkout the commit does not ignore.
