@@ -4,7 +4,7 @@ import {
   assertArtifactOnlyTaskGuard,
   evaluateArtifactOnlyTaskGuard,
 } from './artifact-only-guard.js';
-import { BLIND_EVAL_NO_COMMIT_RULE, removeCommitInstructions } from './uncommitted-output.js';
+import { adaptToUncommittedOutput, BLIND_EVAL_NO_COMMIT_RULE } from './uncommitted-output.js';
 
 export interface ArtifactOnlyReplay {
   /**
@@ -193,17 +193,14 @@ export function applyArtifactOnlyTaskPolicy(
 }
 
 /**
- * The same policy for the template's own checklist, whose commit steps a blind eval drops. TASK.md
- * quotes the ticket, so its wording is never rewritten for commits.
+ * The same policy for the template's own checklist, whose steps a blind eval adapts to uncommitted
+ * output. TASK.md quotes the ticket, so its wording is never adapted.
  */
 export function applyArtifactOnlyChecklistPolicy(
   checklist: string,
   replay: ArtifactOnlyReplay,
   taskMarkdown: string,
 ): string {
-  return applyArtifactOnlyTaskPolicy(
-    replay.uncommittedOutput ? removeCommitInstructions(checklist) : checklist,
-    replay,
-    taskMarkdown,
-  );
+  const rendered = applyArtifactOnlyTaskPolicy(checklist, replay, taskMarkdown);
+  return replay.uncommittedOutput ? adaptToUncommittedOutput(rendered) : rendered;
 }

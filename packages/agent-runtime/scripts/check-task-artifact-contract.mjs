@@ -6,8 +6,8 @@ import { fileURLToPath } from 'node:url';
 
 import {
   gitCheckoutIdentity,
-  hasTrackedChanges,
   sameRepository,
+  trackedChangesSince,
 } from './git-checkout-identity.mjs';
 
 const require = createRequire(import.meta.url);
@@ -710,6 +710,7 @@ function runnerSourceSha(packageRoot) {
       field: 'sourceCommit',
       recordedSha,
       dirty: summary.sourceDirty !== false,
+      endedAtMs: Date.parse(summary.endedAt) || statSync(path.join(taskDir, summaryRel)).mtimeMs,
       sourceRoot,
     },
   ];
@@ -763,10 +764,11 @@ function validateEvidenceProvenanceFreshness(overrideHeadSha, uncommittedOutput 
   // Runner provenance at HEAD binds the attempt only when its tracked tree was clean.
   const atHead = checked.filter((entry) => !mismatched.includes(entry));
   const dirtyAtHead = uncommittedOutput ? [] : atHead.filter((entry) => entry.dirty);
-  // Output that stays uncommitted is dirty by design; there a clean run predates the change.
+  // Output that stays uncommitted is dirty by design; there the run must follow the last edit.
   const beforeEdit = uncommittedOutput
     ? atHead.filter(
-        (entry) => entry.dirty === false && hasTrackedChanges(entry.sourceRoot ?? taskDir),
+        ({ dirty, sourceRoot: root, endedAtMs }) =>
+          dirty !== undefined && trackedChangesSince(root ?? taskDir, dirty, endedAtMs),
       )
     : [];
   const stale = mismatched.length + dirtyAtHead.length + beforeEdit.length + unreadable.length;
@@ -783,7 +785,7 @@ function validateEvidenceProvenanceFreshness(overrideHeadSha, uncommittedOutput 
       if (!dirty) recoverableIssues.add(issue);
     }
     for (const { file, recordedSha } of beforeEdit) {
-      const issue = `stale evidence provenance: ${file} records a clean tree at sourceCommit=${recordedSha}, but the working tree now has tracked changes; re-run the recipe on the final working tree or record an explicit no-rerun decision (e.g. artifacts/no-rerun.md).`;
+      const issue = `stale evidence provenance: ${file} records a run at sourceCommit=${recordedSha} that predates the working tree's latest tracked change; re-run the recipe on the final working tree or record an explicit no-rerun decision (e.g. artifacts/no-rerun.md).`;
       issues.push(issue);
       recoverableIssues.add(issue);
     }

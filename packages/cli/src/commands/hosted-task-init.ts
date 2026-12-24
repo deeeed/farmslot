@@ -86,6 +86,7 @@ const selectionReasons = [
   'single-general-candidate',
 ];
 const string = (value: unknown): value is string => typeof value === 'string';
+const flag = (value: unknown): value is boolean => typeof value === 'boolean';
 const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every(string);
 const optional = (value: unknown, check: (entry: unknown) => boolean) =>
   value === undefined || check(value);
@@ -98,7 +99,7 @@ function artifactOnlyReplay(value: unknown): boolean {
     isRecord(value) &&
     optional(value.base, string) &&
     optional(value.ignoredPaths, strings) &&
-    optional(value.uncommittedOutput, (flag) => typeof flag === 'boolean')
+    optional(value.uncommittedOutput, flag)
   );
 }
 
@@ -111,7 +112,8 @@ function terminalContract(value: unknown): value is WorkerTerminalContractDocume
     !string(value.resolvedAt) ||
     !['builtin', 'project'].includes(String(value.source)) ||
     !isRecord(value.commands) ||
-    !Array.isArray(value.whenPresent)
+    !Array.isArray(value.whenPresent) ||
+    ![value.unattendedCompletion, value.uncommittedOutput].every((stamp) => optional(stamp, flag))
   )
     return false;
   const commands = value.commands;
@@ -315,8 +317,7 @@ export function hostedTerminalPolicy(
     publicationReview: _review,
     recordedEvidenceContractVersion: _version,
     acceptanceContractVersion: _acceptanceVersion,
-    // Properties of the run, not of this node's gates: the gateway stamps them
-    // from the trial, so comparing them as policy refuses the run at prepare.
+    // Stamped by the gateway from the trial; comparing them as policy refuses the run.
     unattendedCompletion: _unattended,
     uncommittedOutput: _uncommitted,
     ...policy
@@ -335,7 +336,6 @@ export function hostedTerminalPolicy(
     publicationReview: task.terminalContract?.publicationReview,
     recordedEvidenceContractVersion: task.terminalContract?.recordedEvidenceContractVersion,
     acceptanceContractVersion: task.terminalContract?.acceptanceContractVersion,
-    // Carried, not dropped: the worker's completion checks read both stamps.
     ...(task.terminalContract?.unattendedCompletion ? { unattendedCompletion: true } : {}),
     ...(task.terminalContract?.uncommittedOutput ? { uncommittedOutput: true } : {}),
   };

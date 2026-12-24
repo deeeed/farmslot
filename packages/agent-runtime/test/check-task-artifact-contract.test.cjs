@@ -844,9 +844,9 @@ function runCheckerAsync(scriptPath, targetTaskDir) {
     // A blind eval trial never commits: a dirty run at HEAD is its final evidence.
     const uncommitted = { headSha, uncommittedOutput: true };
     assert.deepEqual(
-      evaluateArtifactContractGuards(summaryDir('dirty at HEAD'), uncommitted),
+      evaluateArtifactContractGuards(summaryDir('clean at HEAD'), uncommitted),
       [],
-      'uncommitted output accepts evidence from its working tree',
+      'an unchanged tree keeps its clean evidence',
     );
     assert.match(
       evaluateArtifactContractGuards(summaryDir('dirty at an older commit'), uncommitted).join(),
@@ -993,9 +993,23 @@ function runCheckerAsync(scriptPath, targetTaskDir) {
     writeFileSync(trackedFile, 'edited after the run\n');
     assert.match(
       evaluateArtifactContractGuards(cleanRun, { uncommittedOutput: true }).join(),
-      /records a clean tree at sourceCommit=.* now has tracked changes/,
+      /records a run at sourceCommit=.* predates the working tree's latest tracked change/,
     );
+    // A dirty run is current until a later edit, or until its change is reverted.
+    const dirtyRun = (name, endedAt) =>
+      evaluateArtifactContractGuards(
+        boundCase(name, {
+          sourceCommit: targetSha,
+          sourceDirty: true,
+          sourceRoot: targetRepo,
+          endedAt: new Date(endedAt).toISOString(),
+        }),
+        { uncommittedOutput: true },
+      );
+    assert.deepEqual(dirtyRun('uncommitted-after-edit', Date.now() + 1000), []);
+    assert.match(dirtyRun('uncommitted-then-edited', Date.now() - 60_000).join(), /predates/);
     writeFileSync(trackedFile, trackedBytes);
+    assert.match(dirtyRun('uncommitted-reverted', Date.now() + 1000).join(), /predates/);
     const boundStale = evaluateArtifactContractGuards(
       boundCase('bound-target-stale', {
         sourceCommit: headSha,

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -11,6 +12,7 @@ import { BLIND_EVAL_NO_COMMIT_RULE } from '@farmslot/agent-runtime';
 import { isRecord, type RequestFrame } from '@farmslot/protocol';
 import { invalidateProjectVarsCache } from '@farmslot/slot-config';
 
+import { withSlotCommandExecutor } from '../core/exec-scope.js';
 import { registerNode, unregisterByWs } from '../fleet/machine-registry.js';
 import { handleNodeResponse } from '../fleet/node-rpc.js';
 import { farmslotRoot } from '../fleet/state.js';
@@ -410,4 +412,27 @@ test('a blind trial fix brief carries the isolation rules and no reference path'
     assert.equal(judge.includes('fixture-reference-ref'), !opted);
     if (opted) assert.match(judge, /^JUDGE: diff \/src src \[\]$/mu);
   }
+  // The judge's scope lists uncommitted and new files: the trial has no commit to compare.
+  const repo = path.join(root, 'repo');
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-c', 'commit.gpgsign=false', '-C', repo, ...args], { encoding: 'utf8' });
+  await mkdir(repo);
+  git('init', '-q');
+  await writeFile(path.join(repo, 'edited.ts'), 'export const value = 0;\n');
+  git('add', '.');
+  git('-c', 'user.name=F', '-c', 'user.email=f@example.invalid', 'commit', '-qm', 'test: base');
+  const evalExperiment = structuredClone(run.engineState.evalExperiment!);
+  evalExperiment.blind!.baseSha = git('rev-parse', 'HEAD').trim();
+  updateRun(judged.id, { engineState: { evalExperiment } });
+  await writeFile(path.join(repo, 'edited.ts'), 'export const value = 1;\n');
+  await writeFile(path.join(repo, 'added.ts'), 'export const added = 1;\n');
+  const scoped = await withSlotCommandExecutor(
+    async (_vars, command) => {
+      const result = spawnSync('bash', ['-c', command], { cwd: repo, encoding: 'utf8' });
+      return { stdout: result.stdout, stderr: result.stderr, exitCode: result.status ?? 1 };
+    },
+    () => expandReviewTemplate({ ...vars, remoteRepo: repo }, 'tasks/x', judged.id, 'static-code'),
+  );
+  assert.match(scoped, /edited\.ts/);
+  assert.match(scoped, /added\.ts/);
 });

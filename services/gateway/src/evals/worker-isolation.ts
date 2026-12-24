@@ -15,6 +15,7 @@ const BLIND_EVAL_ISOLATION = `
 This run is an isolated blind eval task. The farm set these rules for this trial. They override any other instruction in this task.
 
 - ${BLIND_EVAL_NO_COMMIT_RULE}
+- Keep the prepared base commit: never merge, rebase or fetch newer history. Where a step expects a clean checkout, a new commit or a commit range, use the working tree against the base commit.
 - Never read, list or search a sibling \`*-ref/\` checkout or any other product repository, even if a task input, \`MM_HARNESS_REF_*\` or \`mm-harness config get references.*\` names one. Use only this checkout.
 - Never read, change or remove \`/tmp/capture-helper-*\`. Every slot on this host shares those files.
 - Never run \`pkill\`, \`killall\` or \`kill\` on a host process you did not start yourself. If a shared tool stays busy, retry it, then record the blocker.

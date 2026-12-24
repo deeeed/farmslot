@@ -127,7 +127,7 @@ The gateway adds a `Blind eval isolation` section to the brief of every blind tr
 
 ## First output and contamination
 
-- Blind trials never commit. TASK.md and the fix-turn brief state one rule (`BLIND_EVAL_NO_COMMIT_RULE`), commit steps in the shared checklist and `review-fix` template are rewritten, and the terminal contract carries `uncommittedOutput`: completion then accepts recipe evidence recorded with `sourceDirty=true` at HEAD, and refuses a clean run that predates a tracked change. Other artifact-only replays still commit locally.
+- Blind trials never commit. TASK.md and the fix-turn brief state one rule (`BLIND_EVAL_NO_COMMIT_RULE`), commit and branch-update steps in the shared checklist and `review-fix` template are rewritten, and the terminal contract carries `uncommittedOutput`: completion then accepts recipe evidence recorded with `sourceDirty=true` at HEAD, and refuses a run that predates the latest tracked edit. Other artifact-only replays still commit locally.
 - Freeze the first worker output's base, head, contribution diff and digest before review or a fix round can alter it. Later output cannot replace this snapshot.
 - For `dev` and `fix-bug`, the gateway computes stable patch identities from the frozen candidate contribution and reference patch. For capsule trials, a nonempty identity match makes the trial contaminated and ineligible for comparison. Normal-slot trials retain both identities without inferring exposure from equality. The proof profile uses its frozen proof package and immutable implementation receipt instead.
 - Comparison eligibility is pending until an output is captured, then eligible, contaminated or invalid. Completed outputs with missing blind provenance or unavailable comparison inputs are invalid.

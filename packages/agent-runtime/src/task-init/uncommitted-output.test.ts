@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { applyArtifactOnlyTaskPolicy } from './artifact-only.js';
-import { BLIND_EVAL_NO_COMMIT_RULE, removeCommitInstructions } from './uncommitted-output.js';
+import { adaptToUncommittedOutput, BLIND_EVAL_NO_COMMIT_RULE } from './uncommitted-output.js';
 
 // Commit wording taken from the shared Recipe Cook and farm templates.
 const REWRITTEN: Array<[string, string]> = [
@@ -32,7 +32,7 @@ const REWRITTEN: Array<[string, string]> = [
   ],
   [
     '- [ ] 4. Commit cleanly (dirty=0), write `artifacts/report.md`, and mark complete.',
-    '- [ ] 4. Leave the change uncommitted (dirty=0), write `artifacts/report.md`, and mark complete.',
+    '- [ ] 4. Leave the change uncommitted, write `artifacts/report.md`, and mark complete.',
   ],
   [
     '- [ ] **4. Commit the fixes locally:** [PROOF: artifacts/a.md]',
@@ -47,6 +47,28 @@ const REWRITTEN: Array<[string, string]> = [
     'Stage only files in scope (never `git add -A`) and leave the change uncommitted. Do not push.',
   ],
   [
+    '- [ ] 5. Commit the fix [DETERMINISTIC: ci.local_check]',
+    '- [ ] 5. Leave the change uncommitted [DETERMINISTIC: ci.local_check]',
+  ],
+  [
+    '- [ ] 6. Commit changes and rerun the recipe [PROOF: artifacts/proof.md]',
+    '- [ ] 6. Leave the change uncommitted and rerun the recipe [PROOF: artifacts/proof.md]',
+  ],
+  [
+    '- [ ] **7. Commit** — atomic commits. Then rerun. [PROOF: artifacts/proof.md]',
+    '- [ ] **7. Leave the change uncommitted** Then rerun. [PROOF: artifacts/proof.md]',
+  ],
+  [
+    'Implement the change to a local commit.',
+    'Implement the change and leave the change uncommitted.',
+  ],
+  ['Commit and signal completion.', 'Leave the change uncommitted and signal completion.'],
+  ['Run `git commit -m "fix: x" && yarn test` once.', 'Run `true && yarn test` once.'],
+  [
+    'Re-run when `git diff --name-only <base>..HEAD` changes behavior.',
+    'Re-run when `git diff --name-only <base>` changes behavior.',
+  ],
+  [
     'Record the after proof from the clean local commit.',
     'Record the after proof from the final working tree.',
   ],
@@ -59,18 +81,32 @@ const UNCHANGED = [
   'When commits are forbidden, capture the uncommitted working tree with `git stash create`.',
   'Compare with the commit the run started on, then the merge commit.',
   'Start with `## Description`: no `**Branch:**` or `**Commit:**` header above it.',
+  'Use the base commit to verify the regression.',
+  'Make sure the merge commit is in the base.',
   'Run `git log --oneline` and `node check-conventional-commits.mjs`.',
 ];
 
 test('blind checklists keep their steps but ask for no commit', () => {
-  for (const [from, to] of REWRITTEN) assert.equal(removeCommitInstructions(from), to);
-  for (const line of UNCHANGED) assert.equal(removeCommitInstructions(line), line);
+  for (const [from, to] of REWRITTEN) assert.equal(adaptToUncommittedOutput(from), to);
+  for (const line of UNCHANGED) assert.equal(adaptToUncommittedOutput(line), line);
   assert.equal(
-    removeCommitInstructions(
-      '```bash\ngit status\n  git add -A && git commit \\\n    -m "fix: x"\ngit diff\n```',
+    adaptToUncommittedOutput(
+      '```bash\n  git add -A && git commit \\\n    -m "fix: x"\ncd r && git commit -m "a && b" && yarn test\n```',
     ),
-    '```bash\ngit status\n  # Blind eval: commit command removed.\ngit diff\n```',
+    '```bash\n  git add -A && true\ncd r && true && yarn test\n```',
   );
+});
+
+test('a step that updates the branch keeps its row but not its commands', () => {
+  const update =
+    '- [ ] **5. Freshness** [PROOF: artifacts/a.md]\n  ```bash\n  # probe\n  git fetch origin main\n  ```\n  Behind: run `git merge origin/main`.\n\n### Verify\n- [ ] 6. Check `git merge-base origin/main HEAD`\n  Done.';
+  const adapted = adaptToUncommittedOutput(update);
+  assert.match(
+    adapted,
+    /^- \[ \] \*\*5\. Freshness\*\* \[PROOF: artifacts\/a\.md\]\n {2}Blind eval: keep/,
+  );
+  assert.doesNotMatch(adapted, /git (?:merge|fetch) origin/);
+  assert.ok(adapted.endsWith(update.slice(update.indexOf('### Verify'))));
 });
 
 const TEMPLATE = [

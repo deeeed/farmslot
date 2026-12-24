@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { realpathSync } from 'node:fs';
+import { lstatSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 
 function normalizeRemoteIdentity(raw, cwd) {
@@ -51,15 +51,25 @@ export function gitCheckoutIdentity(cwd) {
   return { commonDir, toplevel, origin, head: sha };
 }
 
-/** Whether tracked files differ from HEAD, as the recipe runner records `sourceDirty`. */
-export function hasTrackedChanges(cwd) {
+/**
+ * Whether tracked files changed after a run that ended at `endedAtMs` on a clean or `dirty` tree:
+ * edited since, or, for a dirty run, restored to HEAD. A tracked file deleted since is not seen.
+ */
+export function trackedChangesSince(cwd, dirty, endedAtMs) {
+  const toplevel = gitCheckoutIdentity(cwd)?.toplevel;
+  if (!toplevel) throw new Error(`Not a readable Git checkout: ${cwd}`);
   const status = spawnSync(
     'git',
-    ['status', '--porcelain', '--untracked-files=no', '--ignore-submodules=none'],
-    { cwd, encoding: 'utf8', maxBuffer: 128 * 1024 * 1024 },
+    ['status', '--porcelain', '-z', '--no-renames', '--untracked-files=no'],
+    { cwd: toplevel, encoding: 'utf8', maxBuffer: 128 * 1024 * 1024 },
   );
   if (status.status !== 0) throw new Error(`git status failed in ${cwd}: ${status.stderr}`);
-  return status.stdout.length > 0;
+  const changed = status.stdout.split('\0').filter(Boolean);
+  if (!dirty || changed.length === 0) return dirty !== changed.length > 0;
+  return changed.some((entry) => {
+    const file = lstatSync(path.join(toplevel, entry.slice(3)), { throwIfNoEntry: false });
+    return file !== undefined && file.mtimeMs > endedAtMs;
+  });
 }
 
 /** Any clone or worktree of one repository, by common git dir or origin. */
