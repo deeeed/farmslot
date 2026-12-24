@@ -5,9 +5,11 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 
 import {
   DROP_GRANT_PARAM,
+  DROP_LINKS_PARAM,
   type DropArtifactGrant,
   dropArtifactShortBadge,
   type DropItem,
+  dropLinksUrl,
   dropViewerPath,
 } from '@farmslot/protocol';
 
@@ -19,6 +21,7 @@ import {
 import { authorizeHttpRequest, type GatewayAuthRuntime } from '../security/auth.js';
 import { allowedGatewayFrameAncestors } from '../security/origin.js';
 
+import { withDropLinks } from './drop-links.js';
 import {
   type DropReviewGrants,
   dropReviewGrants,
@@ -171,7 +174,7 @@ function renderViewerHtml(drop: DropItem, contentSrc: string, markdownText?: str
   ) {
     bodyHtml = `<main class="img-wrap"><img class="img-view" src="${escapeHtml(contentSrc)}" alt="${escapeHtml(title)}" /></main>`;
   } else {
-    bodyHtml = `<iframe class="frame" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" src="${escapeHtml(contentSrc)}" title="${escapeHtml(title)}"></iframe>`;
+    bodyHtml = `<iframe class="frame" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" src="${escapeHtml(dropLinksUrl(contentSrc))}" title="${escapeHtml(title)}"></iframe>`;
   }
 
   return `<!doctype html>
@@ -382,7 +385,8 @@ export async function serveDropHttpRequest(
     return;
   }
 
-  const grantValues = new URL(req.url!, 'http://gateway').searchParams.getAll(DROP_GRANT_PARAM);
+  const { searchParams } = new URL(req.url!, 'http://gateway');
+  const grantValues = searchParams.getAll(DROP_GRANT_PARAM);
   const hasGrant = grantValues.length > 0;
   let drop: DropItem | undefined;
 
@@ -410,17 +414,21 @@ export async function serveDropHttpRequest(
   if (!bytes) return;
 
   if (route.kind === 'content') {
+    // Only a preview frame asks for the link script; every other reader gets the exact bytes.
+    const linked =
+      drop.artifact.contentType === 'text/html' && searchParams.get(DROP_LINKS_PARAM) === '1';
+    const body = linked ? withDropLinks(bytes) : bytes;
     res.writeHead(200, {
       'Content-Type': responseContentType(drop.artifact.contentType),
-      'Content-Length': String(bytes.byteLength),
+      'Content-Length': String(body.byteLength),
       'Content-Security-Policy': dropArtifactContentCsp(),
       'X-Content-Type-Options': 'nosniff',
       'Cache-Control': 'private, no-store',
       'Referrer-Policy': 'no-referrer',
-      ETag: `"${drop.artifact.sha256}"`,
+      ...(linked ? {} : { ETag: `"${drop.artifact.sha256}"` }),
     });
     if (req.method === 'HEAD') res.end();
-    else res.end(bytes);
+    else res.end(body);
     return;
   }
 
