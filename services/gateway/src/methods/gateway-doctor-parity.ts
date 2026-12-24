@@ -40,6 +40,7 @@ import {
 } from './gateway-doctor-deploy-parity.js';
 
 const PROBE_TIMEOUT_MS = 30_000;
+const ANSWER_TIMEOUT_MS = 10_000;
 const probeProgram = loadNodeProgram(
   new URL('../../../../scripts/lib/node-parity-probe.mjs', import.meta.url),
 );
@@ -371,8 +372,10 @@ async function readProviderRoots(
 
 /** A node without slots has no slot setup to read, but it still has to answer a command. */
 async function assertNodeAnswers(machine: string): Promise<void> {
+  // One attempt: a silent node must fail on its own before the doctor's caller gives up on them all.
   const { exitCode, stderr } = await nodeExecArgv(machine, ['/bin/sh', '-c', ':'], '/', {
-    timeout: PROBE_TIMEOUT_MS,
+    timeout: ANSWER_TIMEOUT_MS,
+    noRetry: true,
   });
   if (exitCode !== 0)
     throw new Error(`${machine} cannot run commands (exit ${exitCode}): ${stderr.trim()}`);

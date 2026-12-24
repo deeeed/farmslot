@@ -115,6 +115,32 @@ for (const flags of [[], ['--fix', '--dry-run']])
     assert.equal(failed.exitCode, 1);
   });
 
+test('a node without slots shows only what was checked on it, next to a node with slots', async (t) => {
+  const slotless = { ...same, id: 'slotless:b', detail: 'b: connected; no pool slots' };
+  const setup: GatewayDoctorCheck = {
+    ...different,
+    id: 'claude-auth',
+    label: 'Claude CLI sign-in',
+    detail: 'a: missing',
+    fixes: [{ machine: 'a', detail: 'missing', hint: 'log in on a', manualReason: 'by hand' }],
+  };
+  const login = { ...unverified, warn: undefined, detail: 'b: verified' };
+
+  const onB = await doctor(t, [setup, slotless, login], '--machine', 'b');
+  assert.match(onB.text, /no pool slots/);
+  assert.match(onB.text, /b: verified/);
+  assert.doesNotMatch(onB.text, /Claude CLI sign-in/, 'b was never compared on it');
+  assert.equal(onB.exitCode, undefined);
+
+  const onA = await doctor(t, [setup, slotless, login], '--machine', 'a');
+  assert.doesNotMatch(onA.text, /no pool slots/, 'that check is about b');
+  assert.equal(onA.exitCode, 1);
+
+  const drifted = await doctor(t, [setup, slotless, login, different], '--machine', 'b');
+  assert.match(drifted.text, /older/);
+  assert.equal(drifted.exitCode, 1, 'a stale build still fails a node without slots');
+});
+
 test('a failed parity probe does not hide what the node said about itself', () => {
   const unprobed = { ...different, id: 'probe:b', label: 'Parity probe', detail: 'b: timed out' };
   const login = { ...different, id: 'worker-cli:b' };

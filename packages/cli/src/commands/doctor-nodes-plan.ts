@@ -94,6 +94,17 @@ export function parityView(
   if (machine === undefined) return view(machines, section.checks);
   if (!machines.includes(machine)) return view([], []);
   const probe = section.checks.find((check) => check.id === `probe:${machine}`);
+  // A node without slots has its build, CLI login and own reports checked, but no slot setup.
+  if (section.checks.some(({ id }) => id === `slotless:${machine}`)) {
+    const own = ['slotless', 'worker-cli', 'native-host-skew', 'capture-stream'];
+    const covered = ['build-sha', ...own.map((name) => `${name}:${machine}`)];
+    return view(
+      [machine],
+      section.checks
+        .filter(({ id }) => covered.includes(id))
+        .map((check) => checkFor(check, machine)),
+    );
+  }
   // An unprobed node was never compared, so nothing else may be reported about it, except what it
   // said about its own captures and its worker CLI login.
   const checks = probe

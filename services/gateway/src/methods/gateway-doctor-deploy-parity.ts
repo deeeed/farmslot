@@ -65,15 +65,17 @@ export function buildShaChecks(
   ];
 }
 
-/**
- * The nodes whose pool config has no slots. One check for all of them, not a `probe:<machine>` one:
- * the CLI reads that id as a node it could not check, and leaves out its build.
- */
+/** One passing check per node whose pool config has no slots: its slot setup is not compared. */
 export function slotlessNodeChecks(reports: readonly NodeParityReport[]): GatewayDoctorCheck[] {
-  const machines = reports.filter(({ slotless }) => slotless).map(({ machine }) => machine);
-  if (!machines.length) return [];
-  const detail = `${machines.join(', ')}: connected; no pool slots, so slot setup is not compared`;
-  return [{ id: 'slotless-nodes', label: 'Nodes without slots', ok: true, detail }];
+  return reports
+    .filter(({ slotless }) => slotless)
+    .map(({ machine }) => ({
+      // The CLI reads the machine from the id. Not `probe:`, which means it could not be checked.
+      id: `slotless:${machine}`,
+      label: 'Node without slots',
+      ok: true,
+      detail: `${machine}: connected; no pool slots, so slot setup is not compared`,
+    }));
 }
 
 /** One warning per node whose detached native/host.js outlived a deploy; it refreshes when idle. */

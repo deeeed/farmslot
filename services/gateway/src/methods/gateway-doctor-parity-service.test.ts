@@ -158,7 +158,7 @@ test('the doctor reports the helper the node service on the gateway host runs', 
   const { checks } = await nodeParitySection();
   const detail = (id: string) => checks.find((check) => check.id === id)?.detail;
   assert.equal(detail('capture-helper'), '0.4.7 on 1 node(s)');
-  assert.equal(detail('slotless-nodes'), undefined, 'a node with slots is fully compared');
+  assert.equal(detail(`slotless:${machine}`), undefined, 'a node with slots is fully compared');
   assert.equal(
     detail(`native-host-skew:${machine}`),
     `${machine}: native/host.js still runs runtime 0.53.0`,
@@ -197,7 +197,7 @@ test('a connected node without slots passes, and still has its build and CLI log
   // No pool config names it: it may be a slotted node that connected under another name.
   const unnamed = await section();
   assert.equal(unnamed.get(`probe:${slotless}`)?.detail, 'no pool config names this machine');
-  assert.equal(unnamed.has('slotless-nodes'), false);
+  assert.equal(unnamed.has(`slotless:${slotless}`), false);
 
   const pool = { machine: slotless, host: `${slotless}.invalid`, ssh_user: 'fixture', slots: [] };
   await writeFile(poolFile, JSON.stringify(pool));
@@ -207,7 +207,7 @@ test('a connected node without slots passes, and still has its build and CLI log
     [],
   );
   assert.equal(
-    matching.get('slotless-nodes')?.detail,
+    matching.get(`slotless:${slotless}`)?.detail,
     `${slotless}: connected; no pool slots, so slot setup is not compared`,
   );
   assert.equal(matching.get('build-sha')?.detail, 'aaaaaaa on 1 node(s)');
@@ -236,5 +236,5 @@ test('a connected node without slots passes, and still has its build and CLI log
   const lost = await section();
   assert.equal(lost.get(`probe:${slotless}`)?.ok, false);
   assert.match(lost.get(`probe:${slotless}`)!.detail, /exec is broken/);
-  assert.equal(lost.has('slotless-nodes'), false);
+  assert.equal(lost.has(`slotless:${slotless}`), false);
 });
