@@ -1,6 +1,7 @@
 import type { WebSocket } from 'ws';
 
 import { GatewayMethodError } from '../core/method-error.js';
+import { isReplacedNodeSocket } from '../fleet/machine-registry.js';
 
 import type { GatewayAuthRuntime, GatewayAuthSession } from './auth.js';
 
@@ -39,18 +40,19 @@ export function assertNodeMachineBinding(
 
 /**
  * Whether a session may answer a request the gateway sent to `target`. Request ids are guessable,
- * so another machine's node must not settle it. The target's own next connection may, also before
- * it has registered.
+ * so another machine's node must not settle it. The connection that accepted the request may, also
+ * once replaced: a stopping node still closes out its commands. So may the machine's next
+ * connection, also before it has registered. `claimed` is the machine the frame names, if any.
  */
 export function mayAnswerNodeRequest(
   runtime: GatewayAuthRuntime,
   session: GatewayAuthSession & { ws: WebSocket },
   target: { machine: string; ws: WebSocket } | undefined,
+  claimed?: string,
 ): boolean {
-  return (
-    !target ||
-    target.ws === session.ws ||
-    !session.authentication ||
-    credentialMachine(runtime, session) === target.machine
-  );
+  if (!target) return true;
+  if (claimed !== undefined && claimed !== target.machine) return false;
+  if (target.ws === session.ws) return true;
+  if (isReplacedNodeSocket(session.ws)) return false;
+  return !session.authentication || credentialMachine(runtime, session) === target.machine;
 }

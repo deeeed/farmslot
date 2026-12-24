@@ -62,6 +62,8 @@ setNodeFarmPathsLookup((machine) => nodes.get(machine)?.farmPaths);
 const nodeConnectListeners = new Set<(machine: string) => void>();
 /** Machines with a node.connect admission probe in progress. */
 const admissions = new Set<string>();
+/** Sockets another connection for their machine replaced: they only finish what they accepted. */
+const replacedSockets = new WeakSet<WebSocket>();
 /** When each node socket last sent the gateway a frame: a busy node is alive even if a probe is slow. */
 const lastFrameAt = new WeakMap<WebSocket, number>();
 const REFUSAL_WARN_INTERVAL_MS = 60_000;
@@ -243,6 +245,7 @@ export function registerNode(
   );
   const previous = nodes.get(machine);
   if (previous) revokeNodeFileObservations(previous.ws);
+  if (previous && previous.ws !== ws) replacedSockets.add(previous.ws);
   clearMachineDrainForNodeProcess(machine, pid);
   // The same process reconnecting keeps the record of the duplicates it refused.
   const refusals =
@@ -309,6 +312,10 @@ export function getNode(machine: string): ConnectedNode | undefined {
 export function nodeOnSocket(ws: WebSocket): ConnectedNode | undefined {
   for (const node of nodes.values()) if (node.ws === ws) return node;
   return undefined;
+}
+
+export function isReplacedNodeSocket(ws: WebSocket): boolean {
+  return replacedSockets.has(ws);
 }
 
 /** The latest native-host refresh state a node reported (on connect or a native metadata read). */

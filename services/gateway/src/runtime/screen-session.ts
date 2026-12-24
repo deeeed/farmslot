@@ -18,6 +18,7 @@ import { getNode } from '../fleet/machine-registry.js';
 import { usesNodeLink } from '../fleet/node-link-policy.js';
 import { sendNodeRequest } from '../fleet/node-rpc.js';
 import { onResourceRelaunched } from '../fleet/resource-manager.js';
+import { slotMachine } from '../fleet/slot-storage.js';
 import { getCachedFleet } from '../fleet/state.js';
 
 import { GopCache } from './screen-gop-cache.js';
@@ -498,14 +499,15 @@ export function hasScreenSession(key: string): boolean {
   return !!ss && ss.subscribers.size > 0;
 }
 
-/** True when `source` is the socket of the node registered for the session's machine. */
+/** True when `source` is the socket of the node registered for the session's machine, and the pools
+ *  still place the slot there. */
 function fromOwningNode(ss: ScreenSession, source: unknown, envelope: string): boolean {
-  if (getNode(ss.machine)?.ws === source) return true;
+  if (getNode(ss.machine)?.ws === source && slotMachine(ss.slotId) === ss.machine) return true;
   const now = Date.now();
   if (now - (identityWarnedAt.get(ss.sessionKey) ?? 0) > IDENTITY_WARN_INTERVAL_MS) {
     identityWarnedAt.set(ss.sessionKey, now);
     console.warn(
-      `[screen] dropped ${envelope} frame for ${ss.sessionKey}: sender is not the node for ${ss.machine}`,
+      `[screen] dropped ${envelope} frame for ${ss.sessionKey}: sender is not the node for its slot (${ss.machine})`,
     );
   }
   return false;

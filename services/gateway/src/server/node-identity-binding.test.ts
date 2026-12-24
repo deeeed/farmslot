@@ -28,6 +28,7 @@ const { getMachineHealth } = await import('../fleet/node-health.js');
 const { nodeExec, sendNodeRequest } = await import('../fleet/node-rpc.js');
 const { getCachedResourceStatus } = await import('../fleet/resource-manager.js');
 const { loadFleetStatus } = await import('../fleet/state.js');
+const { requireWorkerObservation } = await import('../resources/worker-observations.js');
 const { createGatewayAuthRuntime, initializeGatewayIdentity } = await import('../security/auth.js');
 const { createWebSocketServer } = await import('../server.js');
 
@@ -169,6 +170,53 @@ test('a node cannot answer a request sent to another machine', async (t) => {
   assert.equal(await reply, 'genuine');
 });
 
+test('a replaced socket finishes only the commands it accepted', async (t) => {
+  const farm = await startFarm(t);
+  const first = await farm.node(SECRET_B, 'silent');
+  await connectAs(first, farm.b, 1);
+  const send = () => {
+    let id = '';
+    const reply = sendNodeRequest(
+      getNode(farm.b)!,
+      'health.check',
+      {},
+      {
+        timeout: 2_000,
+        onRequestId: (value) => (id = value),
+      },
+    );
+    return { id, reply };
+  };
+  const accepted = send();
+  const second = await farm.node(SECRET_B, 'silent');
+  await connectAs(second, farm.b, 1);
+  const later = send();
+  const answer = (ws: WebSocket, id: string, payload: string) =>
+    ws.send(JSON.stringify({ type: 'res', id, ok: true, payload }));
+  answer(first, later.id, 'replaced');
+  answer(first, accepted.id, 'closed out');
+  await handled(first);
+  answer(second, later.id, 'current');
+  assert.equal(await accepted.reply, 'closed out');
+  assert.equal(await later.reply, 'current');
+});
+
+test('a pushed event that names another machine is dropped', async (t) => {
+  const farm = await startFarm(t);
+  const a = await farm.node(SECRET_A);
+  await request(a, 'node.connect', {
+    machine: farm.a,
+    pid: 1,
+    observationCapabilities: { workers: 1 },
+  });
+  const workers = (machine: string, observedAt: number) =>
+    push(a, 'node.tmux.workers.changed', { machine, status: 'ready', observedAt, panes: [] });
+  workers(farm.a, 1);
+  workers(farm.b, 2);
+  await handled(a);
+  assert.equal(requireWorkerObservation(farm.a).revision, 1, 'only the first is recorded');
+});
+
 test("a node cannot add output to another machine's command", async (t) => {
   const farm = await startFarm(t);
   const a = await farm.node(SECRET_A);
@@ -188,8 +236,9 @@ test("a node cannot add output to another machine's command", async (t) => {
   });
   const requestId = await sent;
   push(a, 'node.exec.output', { requestId, stream: 'stdout', data: 'forged' });
+  push(b, 'node.exec.output', { requestId, machine: farm.a, stream: 'stdout', data: 'mislabeled' });
   await handled(a);
-  push(b, 'node.exec.output', { requestId, stream: 'stdout', data: 'genuine' });
+  push(b, 'node.exec.output', { requestId, machine: farm.b, stream: 'stdout', data: 'genuine' });
   b.send(
     JSON.stringify({
       type: 'res',

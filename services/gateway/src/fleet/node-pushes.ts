@@ -1,3 +1,5 @@
+// State a node pushes about its own machine (ADR-084 slice 1). The machine is the one registered
+// on the socket, never the one the frame names.
 import type { WebSocket } from 'ws';
 
 import type { NodeMetricsSample } from '@farmslot/protocol';
@@ -7,21 +9,18 @@ import { updateMachineMetrics } from './node-health.js';
 import { handleNodeResourceChanged } from './resource-manager.js';
 import { slotMachine } from './slot-storage.js';
 
-/**
- * State a node pushes about its own machine (ADR-084 slice 1). The name comes from the registered
- * socket: a frame that names another machine, or comes from a replaced socket, is dropped.
- */
-function pushingMachine(ws: WebSocket, claimed: unknown): string | undefined {
-  const machine = nodeOnSocket(ws)?.machine;
-  return machine === claimed ? machine : undefined;
+/** Whether an event names a machine other than the one registered on its socket; it is dropped. */
+export function claimsOtherMachine(ws: WebSocket, payload: unknown): boolean {
+  if (!payload || typeof payload !== 'object' || !('machine' in payload)) return false;
+  return nodeOnSocket(ws)?.machine !== payload.machine;
 }
 
 /** Record a node's metrics sample; the machine it was accepted for. */
 export function acceptNodeMetrics(
   ws: WebSocket,
-  payload: { machine: string; metrics: NodeMetricsSample },
+  payload: { metrics: NodeMetricsSample },
 ): string | undefined {
-  const machine = pushingMachine(ws, payload.machine);
+  const machine = nodeOnSocket(ws)?.machine;
   if (machine !== undefined) updateMachineMetrics(machine, payload.metrics);
   return machine;
 }
@@ -29,7 +28,7 @@ export function acceptNodeMetrics(
 /** A resource status, for a slot the pools place on the node's machine. */
 export function acceptNodeResourceChange(ws: WebSocket, payload: unknown): void {
   const change = payload as Parameters<typeof handleNodeResourceChanged>[0];
-  const machine = pushingMachine(ws, change.machine);
+  const machine = nodeOnSocket(ws)?.machine;
   if (machine !== undefined && slotMachine(change.slotId) === machine)
     handleNodeResourceChanged(change);
 }

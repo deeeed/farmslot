@@ -4698,16 +4698,16 @@
       "complexity": 40
     },
     "services/gateway/src/server.ts::createWebSocketServer": {
-      "lines": 344,
+      "lines": 300,
       "complexity": 2
     },
     "services/gateway/src/server.ts::createWebSocketServer.cb:wss.on(connection)": {
-      "lines": 318,
+      "lines": 274,
       "complexity": 7
     },
     "services/gateway/src/server.ts::createWebSocketServer.cb:wss.on(connection).cb:ws.on(message)": {
-      "lines": 159,
-      "complexity": 41
+      "lines": 115,
+      "complexity": 40
     },
     "services/gateway/src/server.ts::dispatchMessage": {
       "lines": 441,

@@ -50,7 +50,11 @@ import { acceptNodeHostState, noteNodeFrame, unregisterByWs } from './fleet/mach
 import { nodeClosedLine } from './fleet/node-close-log.js';
 import { getMachineHealth, markMachineOffline } from './fleet/node-health.js';
 import { acceptNodeLinkStream } from './fleet/node-link.js';
-import { acceptNodeMetrics, acceptNodeResourceChange } from './fleet/node-pushes.js';
+import {
+  acceptNodeMetrics,
+  acceptNodeResourceChange,
+  claimsOtherMachine,
+} from './fleet/node-pushes.js';
 import {
   failRequestsBoundTo,
   handleNodeExecOutput,
@@ -353,7 +357,7 @@ export function createWebSocketServer(
         }
         // Route node fs.changed events to task watcher or branch watcher
         if (peek.type === 'event' && peek.event === 'node.fs.changed') {
-          if (!admitNodeFrame(authRuntime, state, 'event')) return;
+          if (!admitNodeFrame(authRuntime, state, 'event', peek.payload)) return;
           if (legacySessionAppends.accept(ws, peek.payload)) return;
           if (acceptWorkspaceSourceEvent(ws, peek.payload)) return;
           const accepted = acceptNodeFileObservation(ws, peek.payload);
@@ -370,7 +374,7 @@ export function createWebSocketServer(
         if (peek.type === 'event' && peek.event === 'node.exec.output') {
           if (!admitNodeFrame(authRuntime, state, 'event')) return;
           const target = pendingNodeRequestTarget(peek.payload.requestId);
-          if (!mayAnswerNodeRequest(authRuntime, state, target)) return;
+          if (!mayAnswerNodeRequest(authRuntime, state, target, peek.payload.machine)) return;
           handleNodeExecOutput(peek.payload.requestId, peek.payload.stream, peek.payload.data, ws);
           return;
         }
@@ -401,7 +405,7 @@ export function createWebSocketServer(
         // State the node owns and pushes: it samples, so the gateway never polls for these.
         const acceptPush = peek.type === 'event' ? nodePushEvents.get(peek.event) : undefined;
         if (acceptPush) {
-          if (!admitNodeFrame(authRuntime, state, 'event')) return;
+          if (!admitNodeFrame(authRuntime, state, 'event', peek.payload)) return;
           acceptPush(ws, peek.payload);
           return;
         }
@@ -651,9 +655,17 @@ export function resetServerGlobalsForTests(): void {
   }
 }
 
-/** Only a node-subject session may send node frames; any other session is closed. */
-function admitNodeFrame(runtime: GatewayAuthRuntime, state: ClientState, kind: string): boolean {
-  if (isNodeSubjectSession(runtime, state)) return true;
+/**
+ * Only a node-subject session may send node frames; any other session is closed. A pushed payload
+ * that names another machine is dropped.
+ */
+function admitNodeFrame(
+  runtime: GatewayAuthRuntime,
+  state: ClientState,
+  kind: string,
+  pushed?: unknown,
+): boolean {
+  if (isNodeSubjectSession(runtime, state)) return !claimsOtherMachine(state.ws, pushed);
   console.warn(`[auth] rejected pre-auth node ${kind} from ${state.id}`);
   state.ws.close(1008, 'node authentication required');
   return false;

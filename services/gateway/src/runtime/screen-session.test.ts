@@ -160,9 +160,32 @@ const {
 } = await import('./screen-session.js');
 const { activateStreamSubscription, subscribeStreamFeed } =
   await import('../server/routes/stream.js');
+const { bindSlotCheckouts } = await import('../fleet/slot-storage.js');
 const { streamUnsubscribe } = await import('../methods/stream-feed.js');
 
+function placeSlots(machine: string, slots: MockSlot[]): void {
+  bindSlotCheckouts([
+    {
+      machine,
+      project: 'fixture',
+      platform: 'ios',
+      os: 'macos',
+      host: machine,
+      sshUser: 'fixture',
+      slots: slots.map(({ slot }) => ({
+        id: slot,
+        enabled: true,
+        mode: 'dispatch' as const,
+        project: 'fixture',
+        repo: `/fixture/${slot}`,
+        session: slot,
+      })),
+    },
+  ]);
+}
+
 function resetMocks(slots: MockSlot[]): void {
+  placeSlots('macpro', slots);
   sentRequests.length = 0;
   mockStreamInfoByCall = [];
   mockFleet = { slots };
@@ -513,6 +536,11 @@ test('0xAE frames from a socket that is not the session node are dropped; v2 nev
     ws.sent.map((bytes) => decodeStreamFrameV2(bytes).seq),
     [3],
   );
+
+  // The pools moved the slot: the session's node no longer speaks for it.
+  placeSlots('mini', [{ slot: 'macpro-id', platform: 'ios' }]);
+  ingestNodeFrameV2(nodeFrame(key, true, 4), nodeSocket);
+  assert.equal(ws.sent.length, 1);
 });
 
 test('a v1 (0xAF) node feeds v2 viewers as 0xDE with gateway seq/pts and keeps legacy bare-slot routing', async (t) => {
