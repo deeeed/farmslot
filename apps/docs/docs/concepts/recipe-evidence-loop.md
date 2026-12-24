@@ -88,6 +88,12 @@ If you leave out `proofMode`, a claim is visual when its assertion runs on the U
 
 Each run saves the rule version it used as `proofInferenceVersion` in `recipe-invocation.json`. Farmslot always judges saved evidence by that version, so a later rule change does not alter an old result.
 
+## Reuse recipes to save time and tokens
+
+An agent that explores your app from scratch pays for each step in tokens. A recipe library keeps the working path. The next agent finds the recipe, calls it with new parameters, and adds only the assertion it needs. Replaying a recipe uses no model at all.
+
+`farmslot recipe run --list` shows what your libraries offer, and [Recipe discovery](../reference/recipe-discovery.md) explains how to search them.
+
 ## What the evidence contains
 
 | Part      | What it tells you                                        |

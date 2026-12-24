@@ -8,7 +8,9 @@
 
 [![GitHub stars](https://img.shields.io/github/stars/deeeed/farmslot?style=flat&color=yellow)](https://github.com/deeeed/farmslot/stargazers)
 
-Farmslot runs coding agents on your own machines and makes them prove their work. Each agent gets an isolated checkout. You approve the result before it publishes.
+Run many coding agents at once and trust what they deliver. Each agent gets an isolated checkout on your own machines, proves its work, and waits for your approval.
+
+Farmslot is a framework. It defines open specs for agent work and ships the implementation we recommend.
 
 **Install with one command.**
 
@@ -22,6 +24,19 @@ The installer checks your tools, sets up `~/farmslot/`, and ends with a green `f
 > **Active development preview.** Expect experimental features, rough edges, and changing APIs. Some docs may run ahead of the code. Use Farmslot as an early developer tool, not as a stable production dependency.
 
 > Why the name? I know. It stuck because it means farming out agent work across many isolated slots. Naming is harder than scheduling the agents.
+
+## Why use it
+
+Your attention is limited. Farmslot helps you get more agent work done without lowering your guard.
+
+- **Run more at once.** Slots keep agents out of each other's way, on one machine or several.
+- **Trust the output.** Recipes run the real app and store the evidence. A separate session reviews the change.
+- **Work with many models in one place.** One model writes, another reviews, and you compare them on the same task.
+- **Use what you pay for.** Spread work across your model subscriptions before their limits reset.
+- **Spend less.** Agents reuse recipes from a library instead of working out your app again. A replay needs no model.
+- **Unblock from anywhere.** Approve, answer, or redirect an agent from the Companion phone app.
+
+[Why Farmslot?](https://farmslot.io/docs/concepts/why-farmslot) explains each one and says when you do not need it.
 
 ## What it does
 
@@ -41,6 +56,10 @@ You ask for a change. Farmslot gives an agent its own checkout, makes it prove t
 3. **How you steer and measure it.** Native Chat talks to Claude, Codex, Cursor, Pi, and to Gemini models through Antigravity. Drops share pages and images at a stable link. Evals compare setups on the same task. You work from Command Center, the Companion phone app, or the CLI.
 
 [The mental model](https://farmslot.io/docs/concepts/mental-model) explains each part with a picture.
+
+### Specs first
+
+Recipes, task folders, worker signals, and the gateway API are documented specs. You can implement them in any client, worker, or runner. Each part reports its state as data, so you can observe a run without reading terminal text. The gateway, Command Center, Companion, and CLI in this repo are the recommended implementation. [The framework](https://farmslot.io/docs/concepts/agentic-engineering-framework) lists the specs.
 
 ## Try it
 

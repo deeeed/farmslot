@@ -4,7 +4,9 @@ title: What is Farmslot?
 
 # What is Farmslot?
 
-Farmslot runs coding agents on your own machines and makes them prove their work. Each agent gets an isolated checkout. You see what it does while it works, and you approve the result before it publishes.
+Farmslot lets one person run many coding agents and trust what they deliver. Each agent gets an isolated checkout on your own machines. It proves its work, and you approve the result before it publishes.
+
+Farmslot is a framework. It defines open specs for agent work, and it ships the implementation we recommend. You can use all of it, or build your own client on the specs.
 
 New here? Read [the mental model](./concepts/mental-model.mdx). It explains the whole system with six pictures.
 
@@ -18,9 +20,18 @@ Farmslot changes every day. Expect rough edges and changing APIs. Run `farmslot 
 
 ## The core problem
 
-Agents write code faster than you can check it. A diff can look right while the app is broken, and "I tested it" is only a sentence.
+Your attention is limited, and agents write code faster than you can check it. A diff can look right while the app is broken, and "I tested it" is only a sentence.
 
-So Farmslot changes what you review. You get the running app on video, the assertions that passed, a second agent's findings, and a gate that stays closed until you decide.
+Farmslot helps you get more agent work done without lowering your guard.
+
+- **Run more at once.** Isolated slots let agents work side by side, on one machine or several.
+- **Trust the output.** You review the running app, the assertions that passed, and a second agent's findings.
+- **Work with many models in one place.** One model writes, another reviews, and you compare them on the same task.
+- **Use what you pay for.** Spread work across your subscriptions before their limits reset.
+- **Spend less.** Agents reuse recipes from a library instead of working out your app again, and a replay needs no model.
+- **Unblock from anywhere.** Approve, answer, or redirect an agent from your phone.
+
+[Why Farmslot?](./concepts/why-farmslot.md) explains each one and says when you do not need it.
 
 ## What you get
 
@@ -36,7 +47,7 @@ So Farmslot changes what you review. You get the running app on video, the asser
 
 **Command Center.** Watch runs, review evidence, and approve from a browser or the Mac app. See [Command Center](./products/command-center.md).
 
-**Companion.** Approve, chat, and check on a run from your phone. See [Mobile Companion](./products/mobile-companion.md).
+**Companion.** Keep agents moving while you are away from your desk. Review evidence, approve, and chat from your phone. See [Mobile Companion](./products/mobile-companion.md).
 
 ## The operating loop
 
@@ -58,4 +69,4 @@ Your project keeps its own commands, fixtures, and recipes. Farmslot reads them 
 - [Import a project](./guides/import-a-project.md) to connect your own repository
 - [Write a recipe](./guides/write-a-recipe.md) to prove your first change
 - [Gateway control plane](./architecture/gateway.md) for the internals
-- [Gateway API](./reference/gateway-api.md) for scripts and tools
+- [The framework](./concepts/agentic-engineering-framework.mdx) to build on the specs

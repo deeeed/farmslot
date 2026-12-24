@@ -16,7 +16,9 @@ import {
 
 You ask for a change. Farmslot gives an agent its own checkout, makes it prove the change, and waits for your decision before it publishes.
 
-Everything else is detail, and the detail sorts into three layers. When you meet a new term, ask which layer it belongs to.
+It exists because your attention is limited. You want many agents working at once, and you want to trust what they hand back without reading every line. [Why Farmslot?](./why-farmslot.md) lists the problems in full.
+
+The system sorts into three layers. When you meet a new term, ask which layer it belongs to.
 
 <LayersDiagram />
 
@@ -80,7 +82,7 @@ The gateway starts each task when its arrows allow it, so independent tasks run 
 
 <SteerAndMeasure />
 
-**Native Chat.** Talk to an agent in a Farmslot conversation instead of a terminal. Claude, Codex, Cursor, and Pi each keep their own login and tools. Gemini models run through the Antigravity runner. You see tool calls and file changes, answer permission requests, and send new instructions while the agent works. You can start on your desktop and continue on your phone.
+**Native Chat.** Talk to an agent in a Farmslot conversation instead of a terminal. Claude, Codex, Cursor, and Pi each keep their own login and tools. Gemini models run through the Antigravity runner. You see tool calls and file changes, answer permission requests, and send new instructions while the agent works. You can start on your desktop and continue on your phone. Because every model sits in one interface, you can have one check another's work.
 
 **Drops.** An agent often has something to show you that is not a pull request, such as a report or a design. It publishes that file as a Drop. Give the Drop a name, called a slug, and each new version replaces the old one at the same link. For HTML and Markdown, Farmslot keeps the previous version so you can compare the two. This command publishes one.
 
@@ -90,7 +92,11 @@ farmslot drop --file report.html --slug weekly-report --label "Weekly report"
 
 **Evals.** Should you change the model, the prompt, or the runner? Give several setups the same task and compare what each one produced. A **dataset** is a saved set of those tasks, so you can ask the same question again next month.
 
-**Your screens.** Command Center runs in a browser or as a Mac app, and it is where you review diffs and evidence. Companion is the phone app for approvals, chats, and a quick look at a run. The CLI does the same work from a terminal or a script.
+**Your screens.** Command Center runs in a browser or as a Mac app, and it is where you review diffs and evidence. Companion is the phone app. It lets you approve, answer a waiting agent, or redirect one while you are away from your desk, so work does not stop until you return. The CLI does the same work from a terminal or a script.
+
+## The specs underneath
+
+Recipes, task folders, worker signals, and the gateway API are documented specs. Farmslot is the implementation we recommend. You can write a client, a worker, or a recipe runner of your own, and the rest still understands it. Because each part reports its state in a defined format, you can watch any run from any client. [The framework](./agentic-engineering-framework.mdx) lists the specs.
 
 ## Follow one change
 
@@ -100,19 +106,19 @@ Say you want a Pause button in an audio recorder.
 2. The gateway finds a free slot on your laptop and prepares it.
 3. The agent adds the button. Its recipe presses Record, presses Pause, and checks that the clock shows the same time twice.
 4. The reviewer notices that Pause does nothing before recording starts. The agent fixes it and proves the change again.
-5. Your phone buzzes. You watch the recording and approve.
+5. You are on a train. The decision is on your phone, so you watch the recording and approve.
 6. The pull request opens, and the gateway follows its checks.
 
 You wrote one task and made one decision.
 
 ## Where to go next
 
-| You want to                   | Read                                                      |
-| ----------------------------- | --------------------------------------------------------- |
-| Decide whether Farmslot fits  | [Why Farmslot?](./why-farmslot.md)                        |
-| Install it                    | [Getting started](../guides/getting-started.generated.md) |
-| Try proof without the rest    | [Adoption path](../guides/adoption-path.md)               |
-| Understand a run step by step | [How a run works](./operating-loop.md)                    |
-| Connect your own project      | [Import a project](../guides/import-a-project.md)         |
-| See which component owns what | [Who owns what](./agentic-engineering-framework.md)       |
-| Learn what is planned         | [Product direction](./vision.md)                          |
+| You want to                              | Read                                                      |
+| ---------------------------------------- | --------------------------------------------------------- |
+| Decide whether Farmslot fits             | [Why Farmslot?](./why-farmslot.md)                        |
+| Install it                               | [Getting started](../guides/getting-started.generated.md) |
+| Try proof without the rest               | [Adoption path](../guides/adoption-path.md)               |
+| Understand a run step by step            | [How a run works](./operating-loop.md)                    |
+| Connect your own project                 | [Import a project](../guides/import-a-project.md)         |
+| Build on the specs, or see who owns what | [The framework](./agentic-engineering-framework.mdx)      |
+| Learn what is planned                    | [Product direction](./vision.md)                          |

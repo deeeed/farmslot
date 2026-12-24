@@ -4,19 +4,25 @@ title: Why Farmslot?
 
 # Why Farmslot?
 
-One agent in one terminal works well. You read what it does, run the app yourself, and commit.
+You can start ten agents in a minute. You cannot read ten diffs in a minute. Your attention is the limit now, and Farmslot is built around that limit.
 
-Three agents break that routine. They fight over the same checkout and the same ports. You lose track of which one is waiting for you. Each one says it tested its change, and you cannot check them all.
+You want as much agent work as possible running at once, and you want to trust what comes back. Those goals pull against each other. More agents mean more output to check, more questions waiting for you, and more ways to step on the same files.
 
-Farmslot takes over the parts that stop scaling.
+## The problems it solves
 
-| When you run agents by hand            | With Farmslot                                          |
-| -------------------------------------- | ------------------------------------------------------ |
-| Agents share one checkout              | Each run gets a slot with its own checkout and ports   |
-| You scan terminals to see who is stuck | Command Center and your phone list what waits for you  |
-| "I tested it" is the proof             | A recipe runs the app and stores the result            |
-| You are the only reviewer              | A separate agent session reviews before you do         |
-| You watch CI yourself                  | The gateway follows the checks and can start a fix run |
+**Your attention is limited.** Farmslot lists the runs that need you and leaves the rest alone. Each result arrives with its evidence and a review, so you judge a short recording and a verdict before you open the diff.
+
+**Agents get in each other's way.** Each run gets a slot with its own checkout and ports. You can add slots on other machines when one is full. A work graph runs independent tasks side by side and holds back the ones that must wait.
+
+**"I tested it" is not proof.** A recipe runs the app and stores what happened. The recipe engine decides the verdict, not the agent. A separate session reviews the change before you do.
+
+**Every model lives in its own app.** Farmslot puts them in one interface, and this is where it saves you the most. Let one model write the change and another review it. Ask for several reviews from different models when the change is risky. Give the same task to several models and compare the results side by side. You see all of them in the same chat view, with the same evidence, so you judge the work and not the tool.
+
+**Subscriptions sit unused.** Many plans reset every five hours or every week, and what you did not use is gone. Queue work across Claude, Codex, and the other runners you pay for. `farmslot quota` shows what each account has left. [Runners and token-maxing](../deep-dives/runner-token-maxing.md) goes further.
+
+**Agents pay twice to learn the same thing.** Without a recipe, each agent spends tokens to work out how to open your app and reach a screen. A recipe library stores those steps. The next agent calls the recipe, and replaying it needs no model. You can also send simple work to a cheaper model and use evals to check that the quality holds.
+
+**A blocked agent waits until you are back at your desk.** The [Companion phone app](../products/mobile-companion.md) shows the decision, the evidence, and the chat. You can approve, answer a question, or redirect an agent from anywhere your phone can reach the gateway. The other agents keep working in the meantime.
 
 ## What stays with you
 
@@ -27,6 +33,8 @@ You choose the work and its priority. You judge anything that depends on how it 
 Skip Farmslot if you run one agent at a time and you enjoy reading its terminal. The setup would cost you more than it saves.
 
 You might still want recipes on their own. They need no gateway and no slots. Level 0 of the [adoption path](../guides/adoption-path.md) asks an agent to write one proof plan, and you can stop there.
+
+You can also keep your own tools and use only the specs. [The framework](./agentic-engineering-framework.mdx) explains how.
 
 ## What it costs
 

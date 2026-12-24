@@ -1,0 +1,74 @@
+---
+title: The framework
+description: Farmslot defines open specs for agent work, then ships one recommended implementation of them.
+---
+
+import { SpecsDiagram } from '@site/src/components/MentalModel';
+
+# The framework
+
+Farmslot is two things. It is a set of specs for supervised agent work, and it is one implementation of those specs. We recommend the implementation, but nothing in the specs requires it.
+
+<SpecsDiagram />
+
+## The specs
+
+Each spec is a file format or an API that another tool can read or write.
+
+| Spec                                                    | What it defines                                                  | What you can build on it                  |
+| ------------------------------------------------------- | ---------------------------------------------------------------- | ----------------------------------------- |
+| [Recipe Protocol](../reference/recipe-protocol-v1.md)   | How to write a claim, its actions, and its assertions            | A recipe editor, or your own runner       |
+| [Recipe runner](../reference/recipe-runner-protocol.md) | How a runner finds actions, runs a recipe, and packages evidence | An adapter for a new kind of app          |
+| [Task folder](../reference/task-directory-contract.md)  | What a worker receives and what it must leave behind             | A worker that no Farmslot gateway started |
+| [Worker signal](../reference/worker-signal-protocol.md) | How a worker reports progress, blockers, and completion          | A monitor for any agent                   |
+| [Gateway API](../reference/gateway-api.md)              | How clients read state, follow live events, and send decisions   | Your own dashboard, bot, or phone app     |
+
+The code form of these contracts is `@farmslot/protocol`, an MIT package with types and validators. The recipe schema is also a public JSON Schema, so you can use it from any language.
+
+You can adopt one spec without the others. A recipe runs in a plain repository with no gateway, and its evidence opens in a browser as a [static page](../reference/evidence-viewer.md).
+
+## Observability comes with the specs
+
+A worker that follows the specs reports its state as data. Nobody has to guess from terminal text whether an agent is busy, blocked, or done. That holds for every runner, and it gives each client the same facts.
+
+- The worker signal says which step the agent is on and why it stopped.
+- The recipe trace says what ran against the app and what each assertion saw.
+- The gateway API streams runs, slots, decisions, and chats as they change.
+
+[Observability and interoperability](../deep-dives/observability-interoperability.md) covers what you can watch and how you can step in.
+
+## Who owns what in the recommended implementation
+
+Farmslot ships a gateway, a node, a recipe engine, and three clients. Each fact has one owner. Use this table when you wonder where a behavior lives. For the order of events, read [How a run works](./operating-loop.md).
+
+| Component                         | Owns                                                              |
+| --------------------------------- | ----------------------------------------------------------------- |
+| Gateway                           | Runs, slot claims, approvals, and publication                     |
+| Node                              | Agent processes, files, and devices on one machine                |
+| Pool file                         | The slots on one machine, with their paths, ports, and devices    |
+| Project pack                      | Install and health commands, fixtures, task templates, and policy |
+| Worker                            | The code, the recipe, and the task report                         |
+| Recipe engine                     | Running a recipe, recording it, and deriving each verdict         |
+| Command Center, Companion and CLI | Showing gateway state and sending your decisions back             |
+
+### Three rules follow
+
+**Screens do not decide.** Command Center and Companion show whether a gate can open. The gateway works that out. Two screens can lag, but they cannot approve the same run in two different ways.
+
+**Workers do not grade themselves.** An agent writes the recipe, and the engine derives the verdict from what ran. An agent cannot mark its own claim as proven.
+
+**Projects stay out of the core.** If a command only makes sense for your app, it goes in your pack. You can then update Farmslot without merging your own changes into it.
+
+### Where to change things
+
+| You want to change                | Edit                                                             |
+| --------------------------------- | ---------------------------------------------------------------- |
+| How your app installs or starts   | The hooks in your project pack                                   |
+| How many slots a machine has      | Its pool file                                                    |
+| What an agent is told             | [Worker templates](../guides/customize-worker-prompts.md)        |
+| Which steps and checks a run uses | [Flows](../architecture/configurable-flows.md)                   |
+| What a recipe can do in your app  | Your project's [recipe actions](../reference/recipe-concepts.md) |
+
+If you replace a part, keep these rules. They are the reason you can trust the result.
+
+[Protocol boundaries](../architecture/protocol-boundaries.md) describes the packages behind these components.
