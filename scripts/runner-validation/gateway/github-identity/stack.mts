@@ -144,6 +144,26 @@ export async function startGateway(extra: NodeJS.ProcessEnv = {}): Promise<Child
   return gateway;
 }
 
+/** The checkout's Command Center on its own port, pointed at the proof's gateway. */
+export async function startCommandCenter() {
+  Object.assign(process.env, { GATEWAY_PORT: String(port), FARMSLOT_DEV_UI_HMR: '0' });
+  const vite = await import('vite');
+  const server = await vite.createServer({
+    configFile: path.join(source, 'apps/command-center/ui/vite.config.ts'),
+    logLevel: 'error',
+    cacheDir: path.join(root, 'vite-cache'),
+    define: { 'import.meta.env.VITE_FARMSLOT_DEV_GATEWAY_PORT': JSON.stringify('') },
+    server: { host: '127.0.0.1', port: uiPort, strictPort: true, hmr: false },
+  });
+  await server.listen();
+  server.httpServer?.on('connection', (socket) =>
+    socket.on('error', (error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ECONNRESET' && error.code !== 'EPIPE') throw error;
+    }),
+  );
+  return server;
+}
+
 interface Cli {
   code: number | null;
   stdout: string;

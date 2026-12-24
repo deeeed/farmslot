@@ -1,6 +1,6 @@
 import { isRecord, type Principal } from '@farmslot/protocol';
 
-import { GITHUB_HOST } from './external-identities.js';
+import { GITHUB_HOST, isGitHubTeamSlug } from './external-identities.js';
 import { isGitHubAppKeySet } from './github-app-secrets.js';
 
 const RECORD_ID = /^[a-f0-9]{32}$/u;
@@ -40,7 +40,11 @@ function validOrganization(value: unknown): boolean {
     isGitHubAppKeySet(value.app.keySet) &&
     text(value.publicOrigin) &&
     Array.isArray(value.returnTargets) &&
-    value.returnTargets.every(text)
+    value.returnTargets.every(text) &&
+    (value.memberTeams === undefined ||
+      (Array.isArray(value.memberTeams) &&
+        value.memberTeams.length > 0 &&
+        value.memberTeams.every(isGitHubTeamSlug)))
   );
 }
 
@@ -76,6 +80,8 @@ export function validateGitHubIdentityState(
     if (field) refuse(`${field} requires schemaVersion 3`);
     if (principals.some((principal) => principal.roles.some((binding) => binding.source)))
       refuse('a role binding source requires schemaVersion 3');
+    if (principals.some(({ roles }) => roles.some((binding) => binding.role === 'member')))
+      refuse('the member role requires schemaVersion 3');
     return;
   }
   if (!validOrganization(store.organization)) refuse('organization is invalid');

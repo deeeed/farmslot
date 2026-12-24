@@ -3,6 +3,7 @@ import { html, nothing, type ReactiveController, type ReactiveControllerHost } f
 import {
   type CopilotRuntimeSession,
   type CopilotStatusResult,
+  type GatewayWorkspaceAccess,
   Methods,
   type NativeSessionInfo,
   type NativeSessionListResult,
@@ -50,7 +51,7 @@ export class WaitingNativeSessionsController implements ReactiveController {
   private copilotNativeSession: NativeSessionTargetRef | null = null;
   private filterMachines: readonly string[] = [];
   private localGatewayMachine?: string;
-  private workspaceAccess: 'farm' | 'native' | 'none' = 'none';
+  private workspaceAccess: GatewayWorkspaceAccess = 'none';
 
   constructor(private readonly host: ReactiveControllerHost) {
     this.host.addController(this);
@@ -76,7 +77,7 @@ export class WaitingNativeSessionsController implements ReactiveController {
   syncContext(
     filterMachines: readonly string[],
     slots?: readonly SlotStatus[],
-    workspaceAccess: 'farm' | 'native' | 'none' = 'none',
+    workspaceAccess: GatewayWorkspaceAccess = 'none',
   ): void {
     this.filterMachines = filterMachines;
     this.localGatewayMachine = resolveLocalGatewayMachine(slots ?? []);

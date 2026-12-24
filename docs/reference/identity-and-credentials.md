@@ -64,16 +64,15 @@ Set `FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID`, stop every gateway on this home and ru
 
 ```bash
 farmslot org init <organization> --public-url https://<gateway address> \
-  [--return-target https://<other Command Center page>/]
+  [--return-target https://<other Command Center page>/] [--member-team <GitHub team>]
 ```
 
 The command opens GitHub, where an organization owner confirms a private App with read-only
 permissions, then installs it. Running it again reuses that App. The private key, client secret
 and webhook secret go into 0600 files beside the store, never into `credentials.json`.
 
-GitHub never creates a person or grants a role. Each person signs in the way they do today and
-links their account from the account menu or Settings, confirming their password or credential.
-After that, **Sign in with GitHub** and `farmslot login --github` work. One GitHub account
+A person who already has an account signs in the way they do today and links GitHub from the
+account menu or Settings, confirming their password or credential. After that, **Sign in with GitHub** and `farmslot login --github` work. One GitHub account
 belongs to one person, and there is no self-service unlink, because unlinking would escape the
 membership check.
 
@@ -86,6 +85,29 @@ membership check.
 A person who rejoins the organization signs in with GitHub once to lift the suspension.
 Keep one admin person with a password or credential who never links GitHub. The gateway refuses a
 change that would remove the last one, so a GitHub outage cannot lock everybody out.
+
+#### Members
+
+Anybody else in the organization gets an account, `gh-<GitHub user number>`, at their first
+GitHub sign-in, with the `member` role and nothing more. People who already have an account should
+link it first. Otherwise their GitHub sign-in makes a second, member-only account.
+`--member-team <team>` limits this to people in the named GitHub teams, `--member-team everyone`
+lifts the limit, and the gateway refuses to reuse a retired id. An administrator can grant more with
+`farmslot principal grant`. Each role records who granted it, so GitHub never removes a manual one.
+
+A member sees three pages in Command Center:
+
+- **PRs**: the pull requests the farm tracks through runs, slots and monitors, limited to
+  repositories the person can read on GitHub. The gateway asks GitHub again every 10 minutes.
+  Without an answer, a repository disappears after 15 minutes.
+- **My requests**: the reviews they asked for. A request waits, outside the rule engine, until an
+  administrator with a team for that repository accepts it on the Pull Requests page. Acceptance
+  covers the commit and team policy shown there. If either changes before the review starts, it
+  does not start. The member's note reaches the reviewer only when the owner ticks it. A
+  member can have 10 requests waiting and make 30 in 24 hours.
+- **My machines**: machines linked to them, and pairing for their own devices.
+
+Members cannot start runs, list the farm's PRs or pair a device for anybody else.
 
 `org init` moves the store to format 3, which older releases cannot open. Every other store
 stays on format 2.

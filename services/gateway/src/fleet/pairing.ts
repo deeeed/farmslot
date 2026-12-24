@@ -1,5 +1,4 @@
 import { execFile } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
 import net from 'node:net';
 import { hostname, type NetworkInterfaceInfo, networkInterfaces } from 'node:os';
 import { promisify } from 'node:util';
@@ -7,7 +6,6 @@ import { promisify } from 'node:util';
 import { CredentialStoreRefusalError } from '@farmslot/credential-store';
 import {
   isTailscaleMagicDnsHostname,
-  type PairingAuthority,
   type PairingCandidate,
   type PairingCandidatesParams,
   type PairingCandidatesResult,
@@ -30,14 +28,7 @@ import { type GatewayListenSnapshot, getGatewayListenSnapshot } from '../core/li
 import { GatewayMethodError } from '../core/method-error.js';
 import type { GatewayAuthRuntime } from '../security/auth.js';
 
-interface PairingRecord {
-  code: string;
-  gatewayUrl: string;
-  profileName: string;
-  expiresAtMs: number;
-  authority: PairingAuthority;
-  principalGeneration?: number;
-}
+import { forgetPairing, issuePairing, livePairingRecord, restorePairing } from './pairing-codes.js';
 
 export interface TailscaleServeRoute {
   gatewayUrl: string;
@@ -81,9 +72,6 @@ export interface PairingCandidatesDependencies {
   execTailscale?: TailscaleExec;
 }
 
-const pairings = new Map<string, PairingRecord>();
-const DEFAULT_TTL_SECONDS = 120;
-const MAX_TTL_SECONDS = 600;
 const execFileAsync = promisify(execFile);
 
 const defaultTailscaleExec: TailscaleExec = async (command, args, options) => {
@@ -541,14 +529,7 @@ export function pairingCreate(
   params: PairingCreateParams,
   runtime: GatewayAuthRuntime,
 ): PairingCreateResult {
-  if (typeof params?.gatewayUrl !== 'string') {
-    throw new Error('pairing.create requires gatewayUrl');
-  }
-  const gatewayUrl = params.gatewayUrl.trim();
-  if (!gatewayUrl.startsWith('ws://') && !gatewayUrl.startsWith('wss://')) {
-    throw new Error('pairing.create requires gatewayUrl starting with ws:// or wss://');
-  }
-  if (!params.authority || typeof params.authority !== 'object') {
+  if (!params?.authority || typeof params.authority !== 'object') {
     throw new Error('pairing.create requires authority');
   }
   if (runtime.resolver.isSoloMode()) {
@@ -577,28 +558,7 @@ export function pairingCreate(
   } else {
     throw new Error('pairing.create authority kind is invalid');
   }
-
-  const requestedTtl = Number(params.ttlSeconds ?? DEFAULT_TTL_SECONDS);
-  if (!Number.isFinite(requestedTtl)) throw new Error('pairing.create ttlSeconds must be numeric');
-  const ttlSeconds = Math.min(Math.max(requestedTtl, 30), MAX_TTL_SECONDS);
-  const code = randomBytes(24).toString('base64url');
-  const expiresAtMs = Date.now() + ttlSeconds * 1000;
-  const profileName = params.profileName?.trim() || 'Farmslot Remote';
-  pairings.set(code, {
-    code,
-    gatewayUrl,
-    profileName,
-    expiresAtMs,
-    authority: structuredClone(params.authority),
-    ...(principalGeneration !== undefined ? { principalGeneration } : {}),
-  });
-  pruneExpiredPairings();
-  return {
-    url: gatewayUrl,
-    code,
-    profileName,
-    expiresAt: new Date(expiresAtMs).toISOString(),
-  };
+  return issuePairing(params, structuredClone(params.authority), principalGeneration);
 }
 
 function validPairingRoles(value: unknown): boolean {
@@ -648,10 +608,10 @@ export function pairingExchange(
     if (!(error instanceof CredentialStoreRefusalError)) throw error;
     // An invalid grant cannot become valid later. Infrastructure failures keep
     // the code available for retry and still propagate to the caller.
-    pairings.delete(code);
+    forgetPairing(code);
     throw new GatewayMethodError('PAIRING_FAILED', 'Pairing authority is no longer valid');
   }
-  pairings.delete(code);
+  forgetPairing(code);
   return {
     profile: {
       name: record.profileName,
@@ -679,7 +639,7 @@ export async function pairingExchangePersonSession(
     );
   // The code is single-use: claim it before the session's secrets are derived, so a second
   // exchange during that wait finds it gone. Infrastructure failures give it back for retry.
-  pairings.delete(record.code);
+  forgetPairing(record.code);
   try {
     return await runtime.writer.issuePersonSession(
       record.authority.principalId,
@@ -688,28 +648,9 @@ export async function pairingExchangePersonSession(
     );
   } catch (error) {
     if (!(error instanceof CredentialStoreRefusalError)) {
-      pairings.set(record.code, record);
+      restorePairing(record);
       throw error;
     }
     throw new GatewayMethodError('PAIRING_FAILED', 'Pairing authority is no longer valid');
-  }
-}
-
-function livePairingRecord(value: unknown): PairingRecord {
-  if (typeof value !== 'string' || !value.trim())
-    throw new GatewayMethodError('PAIRING_FAILED', 'Pairing requires a code.');
-  const code = value.trim();
-  const record = pairings.get(code);
-  if (!record || record.expiresAtMs <= Date.now()) {
-    pairings.delete(code);
-    throw new GatewayMethodError('PAIRING_FAILED', 'Pairing code is invalid or expired');
-  }
-  return record;
-}
-
-function pruneExpiredPairings(): void {
-  const now = Date.now();
-  for (const [code, record] of pairings) {
-    if (record.expiresAtMs <= now) pairings.delete(code);
   }
 }

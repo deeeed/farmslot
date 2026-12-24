@@ -15,6 +15,15 @@ import {
 import { ownerGenerationSchema, samePrincipalOwner } from '../security/work-originator.js';
 
 import type { PRRuleStoreData } from './store.js';
+import {
+  accepted,
+  requestedBy,
+  reviewObservation,
+  revision,
+  strings,
+  text,
+  timestamp,
+} from './store-schema-parts.js';
 
 const sourceReview = {
   type: 'object',
@@ -26,51 +35,6 @@ const sourceReview = {
   },
 };
 
-const text = { type: 'string', minLength: 1 };
-const strings = { type: 'array', items: text };
-const revision = { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER };
-const timestamp = {
-  type: 'string',
-  pattern: '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$',
-};
-const reviewObservation = {
-  type: 'object',
-  additionalProperties: false,
-  required: [
-    'observedAt',
-    'headSha',
-    'state',
-    'draft',
-    'decision',
-    'reviewer',
-    'requested',
-    'review',
-  ],
-  properties: {
-    observedAt: timestamp,
-    headSha: text,
-    state: { enum: ['open', 'closed', 'merged'] },
-    draft: { type: 'boolean' },
-    decision: { type: ['string', 'null'] },
-    reviewer: text,
-    requested: { type: 'boolean' },
-    review: {
-      anyOf: [
-        { type: 'null' },
-        {
-          type: 'object',
-          additionalProperties: false,
-          required: ['state', 'commit', 'submittedAt'],
-          properties: {
-            state: text,
-            commit: { type: ['string', 'null'] },
-            submittedAt: { type: ['string', 'null'] },
-          },
-        },
-      ],
-    },
-  },
-};
 const common = {
   id: text,
   ownerId: text,
@@ -189,6 +153,7 @@ const validate = ajv.compile<PRRuleStoreData>({
           revision,
           request: { type: 'object' },
           sourceReview,
+          accepted,
           intentId: text,
           priorExecutionIds: { type: 'array', items: text, uniqueItems: true },
           checkedAt: timestamp,
@@ -357,6 +322,8 @@ const validate = ajv.compile<PRRuleStoreData>({
                 ruleRevision: revision,
                 submissionId: text,
                 submissionRevision: revision,
+                requestedBy,
+                requesterNote: text,
                 teamId: text,
                 teamRevision: revision,
                 ownerId: text,

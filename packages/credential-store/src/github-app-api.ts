@@ -14,9 +14,11 @@ const INSTALLATION_CACHE_MS = 5 * 60_000;
 const TOKEN_MARGIN_MS = 5 * 60_000;
 
 export type MembershipAnswer =
-  | { state: 'member'; login: string }
+  | { state: 'member'; login: string; eligible: boolean | undefined }
   | { state: 'not-member' }
   | { state: 'unknown'; reason: string };
+
+type InstallationPermission = 'members' | 'metadata';
 
 /** GitHub did not give a usable answer. It says nothing about anybody's membership. */
 export class GitHubUnavailableError extends Error {
@@ -207,7 +209,8 @@ export async function findGitHubInstallation(
 /** Calls GitHub as the App bound to this gateway. */
 export class GitHubAppApi {
   private installation?: { value: GitHubInstallation; readAt: number };
-  private token?: { value: string; expiresAt: number };
+  /** One token per permission, so an App without one of them keeps the other. */
+  private readonly tokens = new Map<InstallationPermission, { value: string; expiresAt: number }>();
 
   constructor(
     private readonly organization: GitHubOrganizationBinding,
@@ -301,7 +304,12 @@ export class GitHubAppApi {
         parseUser(body.user)?.id !== userId
       )
         return unknown('GitHub answered about another account or organization.');
-      if (body.state === 'active') return { state: 'member', login };
+      if (body.state === 'active')
+        return {
+          state: 'member',
+          login,
+          eligible: await this.inMemberTeam(organization.account.login, login),
+        };
       return body.state === 'pending'
         ? { state: 'not-member' }
         : unknown('GitHub sent an unknown membership state.');
@@ -317,6 +325,39 @@ export class GitHubAppApi {
     return current.account.login === organization.account.login && sameLogin === login
       ? { state: 'not-member' }
       : unknown('The account or organization was renamed during the check.');
+  }
+
+  /** Undefined when GitHub did not answer about every team it was asked for. */
+  private async inMemberTeam(organization: string, login: string): Promise<boolean | undefined> {
+    const teams = this.organization.memberTeams;
+    if (!teams) return true;
+    let answered = true;
+    for (const team of teams) {
+      const { status, body } = await this.asInstallation(
+        `/orgs/${encodeURIComponent(organization)}/teams/${encodeURIComponent(team)}/memberships/${encodeURIComponent(login)}`,
+      );
+      if (status === 200 && isRecord(body) && body.state === 'active') return true;
+      // 404: not in this team. A pending invitation is not a membership yet.
+      answered &&= status === 200 || status === 404;
+    }
+    return answered ? false : undefined;
+  }
+
+  /** A repository's number, or undefined without a clear answer. A redirect means it was renamed. */
+  async repositoryId(repo: string): Promise<number | undefined> {
+    const { status, body } = await this.asInstallation(repositoryPath(repo), 'metadata');
+    return status === 200 && isRecord(body) && typeof body.id === 'number' ? body.id : undefined;
+  }
+
+  /** Whether an account may read a repository, or undefined without a clear answer about both. */
+  async canReadRepository(repo: string, user: GitHubUser): Promise<boolean | undefined> {
+    const { status, body } = await this.asInstallation(
+      `${repositoryPath(repo)}/collaborators/${encodeURIComponent(user.login)}/permission`,
+      'metadata',
+    );
+    if (status === 404) return false;
+    if (status !== 200 || !isRecord(body) || parseUser(body.user)?.id !== user.id) return undefined;
+    return ['admin', 'write', 'read'].some((permission) => permission === body.permission);
   }
 
   /** The bound organization's installation, or why it cannot answer about members. */
@@ -338,7 +379,8 @@ export class GitHubAppApi {
     return value;
   }
 
-  private async currentLogin(userId: number): Promise<string | null> {
+  /** The login an account has now: a stored one may have been handed to somebody else. */
+  async currentLogin(userId: number): Promise<string | null> {
     const { status, body } = await this.asInstallation(`/user/${userId}`);
     const user = status === 200 ? parseUser(body) : null;
     return user?.id === userId ? user.login : null;
@@ -348,23 +390,27 @@ export class GitHubAppApi {
     return `Bearer ${gitHubAppJwt(this.organization.app.id, this.readSecret('privateKey'), this.now())}`;
   }
 
-  private async asInstallation(path: string): Promise<GitHubReply> {
+  private async asInstallation(
+    path: string,
+    permission: InstallationPermission = 'members',
+  ): Promise<GitHubReply> {
     const reply = await send(`${gitHubOrigins(this.env).api}${path}`, {
-      authorization: `Bearer ${await this.installationToken()}`,
+      authorization: `Bearer ${await this.installationToken(permission)}`,
     });
-    if (reply.status === 401) this.token = undefined;
+    if (reply.status === 401) this.tokens.delete(permission);
     return reply;
   }
 
-  private async installationToken(): Promise<string> {
-    if (this.token && this.now() < this.token.expiresAt - TOKEN_MARGIN_MS) return this.token.value;
-    this.token = undefined;
+  private async installationToken(permission: InstallationPermission): Promise<string> {
+    const held = this.tokens.get(permission);
+    if (held && this.now() < held.expiresAt - TOKEN_MARGIN_MS) return held.value;
+    this.tokens.delete(permission);
     const { status, body } = await send(
       `${gitHubOrigins(this.env).api}/app/installations/${this.organization.app.installationId}/access_tokens`,
       {
         method: 'POST',
         authorization: this.appAuthorization(),
-        body: { permissions: { members: 'read' } },
+        body: { permissions: { [permission]: 'read' } },
       },
     );
     if (
@@ -374,10 +420,13 @@ export class GitHubAppApi {
       typeof body.expires_at !== 'string'
     )
       throw new GitHubUnavailableError(`GitHub issued no installation token (${status}).`);
-    this.token = { value: body.token, expiresAt: Date.parse(body.expires_at) };
+    this.tokens.set(permission, { value: body.token, expiresAt: Date.parse(body.expires_at) });
     return body.token;
   }
 }
+
+const repositoryPath = (repo: string) =>
+  `/repos/${repo.split('/').map(encodeURIComponent).join('/')}`;
 
 function unknown(reason: string): MembershipAnswer {
   return { state: 'unknown', reason };

@@ -107,14 +107,20 @@ function indexRunPeople(runs: Run[]): RunPeopleIndex {
     const family = indexKey(run.project, familyKey(run));
     const root = index.roots.get(family);
     if (!root || run.createdAt < root.createdAt) index.roots.set(family, run);
-    if (run.prNumber == null || !run.requestedByPrincipalId) continue;
-    const requester = {
-      principalId: run.requestedByPrincipalId,
-      generation: run.requestedByPrincipalGeneration ?? 0,
-    };
+    const requesters = (run.prWork?.requestedBy ?? []).map(({ principalId, generation }) => ({
+      principalId,
+      generation,
+    }));
+    if (run.requestedByPrincipalId)
+      requesters.push({
+        principalId: run.requestedByPrincipalId,
+        generation: run.requestedByPrincipalGeneration ?? 0,
+      });
+    if (run.prNumber == null || !requesters.length) continue;
     const pr = indexKey(run.project, run.prNumber);
     const people = index.requesters.get(pr) ?? new Map<string, PrincipalRef>();
-    people.set(`${requester.principalId}:${requester.generation}`, requester);
+    for (const requester of requesters)
+      people.set(`${requester.principalId}:${requester.generation}`, requester);
     index.requesters.set(pr, people);
   }
   peopleIndexes.set(runs, index);

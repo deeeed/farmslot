@@ -128,6 +128,24 @@ test('an old recipe drawer address opens that evidence in its run', () => {
   }
 });
 
+test('a member has two pages, their pull requests and Chat', () => {
+  for (const [currentHash, route, replaceHash] of [
+    ['', 'prs', '#prs'],
+    ['#prs?memberTab=requests', 'prs', undefined],
+    ['#fleet', 'prs', '#prs'],
+    ['#native?sessionId=s1', 'native', undefined],
+  ] as const) {
+    const state = resolveShellHashState({
+      currentHash,
+      access: 'member',
+      connection: 'connected',
+      featureFlags: ALL_ENABLED_FLAGS,
+      defaultRoute: 'home',
+    });
+    assert.deepEqual([state.route, state.replaceHash], [route, replaceHash], currentHash);
+  }
+});
+
 test('an empty address becomes #home and keeps its view fields', () => {
   for (const [currentHash, replaceHash] of [
     ['', '#home'],

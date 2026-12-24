@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 
 import {
+  type AcceptedReviewRequest,
   assertPRMonitorConfig,
   type MonitoredPRIdentity,
   monitoredPRKey,
@@ -73,7 +74,7 @@ import { buildPRReviewPreviewItem, buildPRRulePreview, type PRSourceScan } from 
 import { hasPublicationAuthorityConflict } from './publication-policy.js';
 import { resolvePreviewQaPreset } from './qa-preset.js';
 import type { PRSourceCheckpoints } from './source-checkpoints.js';
-import { validateQaSourceReview } from './source-review.js';
+import { requestedSourceReview, validateQaSourceReview } from './source-review.js';
 import type { PRRuleStore } from './store.js';
 
 export class PRRuleService {
@@ -1016,25 +1017,21 @@ export class PRRuleService {
     this.notifyChanges();
   }
 
-  async submit(ownerId: string, request: PRReviewRequest): Promise<PRReviewSubmission> {
+  async submit(
+    ownerId: string,
+    request: PRReviewRequest,
+    accepted?: AcceptedReviewRequest,
+  ): Promise<PRReviewSubmission> {
     this.assertAuthorized(ownerId);
     const existing = this.store
       .list(ownerId)
       .submissions?.find((entry) => entry.request.idempotencyKey === request.idempotencyKey);
-    let sourceReview: import('@farmslot/protocol').PRQaSourceReview | undefined;
-    if (request.sourceReviewRunId && !existing) {
-      const team = this.store.team(request.teamId, ownerId);
-      const project = team.config.repositories.find(
-        (policy) => policy.repo.toLowerCase() === request.pr.repo.toLowerCase(),
-      )?.project;
-      sourceReview = await validateQaSourceReview({
-        runId: request.sourceReviewRunId,
-        ownerId,
-        project,
-        pr: request.pr,
-      });
-    }
-    const submission = await this.store.submit(ownerId, request, sourceReview);
+    const sourceReview = existing
+      ? undefined
+      : await requestedSourceReview(request, ownerId, () =>
+          this.store.team(request.teamId, ownerId),
+        );
+    const submission = await this.store.submit(ownerId, request, sourceReview, accepted);
     this.notifyChanges();
     void this.refreshSubmission(ownerId, submission.id).catch((error: unknown) => {
       // The receipt is durable. Expose persistence/policy races while the scheduled sweep retries.

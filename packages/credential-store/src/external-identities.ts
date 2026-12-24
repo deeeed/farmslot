@@ -1,8 +1,9 @@
 // GitHub identities linked to stored people (ADR-084). Pure store reads and mutations: the caller
 // holds the lock. A record beside `principals` names one GitHub account by host and numeric user id;
 // logins change hands, so a login is display text and never a key.
-import type { PersonSessionGrant, Principal } from '@farmslot/protocol';
+import type { PersonSessionGrant, Principal, RoleBinding } from '@farmslot/protocol';
 
+import { replacePrincipal, sameBinding } from './credential-records.js';
 import { generateCredentialId } from './credential-secret.js';
 import type { CredentialStore } from './credential-store.js';
 import { CredentialStoreRefusalError } from './credential-store-lock.js';
@@ -32,6 +33,12 @@ export interface GitHubOrganizationBinding {
   publicOrigin: string;
   /** Exact pages a finished browser sign-in may return to. */
   returnTargets: string[];
+  /** Slugs of the GitHub teams whose people become members. Absent: everybody in the organization. */
+  memberTeams?: string[];
+}
+
+export function isGitHubTeamSlug(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-z0-9][a-z0-9_-]{0,99}$/u.test(value);
 }
 
 export interface ExternalIdentityRecord {
@@ -53,10 +60,12 @@ export interface ConfirmedGitHubMember {
   userId: number;
   login: string;
   checkedAt: number;
+  /** Whether the organization's settings make this person a member; undefined when unanswered. */
+  eligible?: boolean;
 }
 
 export type MembershipCheckResult = { identityId: string; checkedAt: number } & (
-  | { outcome: 'member'; login: string }
+  | { outcome: 'member'; login: string; eligible?: boolean }
   | { outcome: 'not-member' }
 );
 
@@ -222,6 +231,25 @@ function replaceIdentity(store: CredentialStore, record: ExternalIdentityRecord)
   };
 }
 
+function newIdentity(
+  principal: Pick<Principal, 'id' | 'generation'>,
+  member: ConfirmedGitHubMember,
+  now: number,
+): ExternalIdentityRecord {
+  return {
+    id: generateCredentialId(),
+    principalId: principal.id,
+    principalGeneration: principal.generation ?? 0,
+    host: GITHUB_HOST,
+    userId: member.userId,
+    login: member.login,
+    status: 'active',
+    linkedAt: iso(now),
+    lastCheckedAt: iso(member.checkedAt),
+    suspendedAt: null,
+  };
+}
+
 /** Links one GitHub account to one existing person. Nothing here compares names or addresses. */
 export function linkGitHubIdentity(
   store: CredentialStore,
@@ -247,7 +275,8 @@ export function linkGitHubIdentity(
   const own = externalIdentityOf(store, principal);
   if (account && account !== own)
     throw new CredentialStoreRefusalError(
-      'This GitHub account is already linked to another person on this gateway.',
+      `This GitHub account already belongs to '${account.principalId}' on this gateway. ` +
+        'An administrator can retire that identity, then you can link the account here.',
       'GITHUB_ACCOUNT_IN_USE',
     );
   if (own && !account)
@@ -259,44 +288,109 @@ export function linkGitHubIdentity(
     const record = confirmed(own, member);
     return { next: replaceIdentity(store, record), result: record };
   }
-  const record: ExternalIdentityRecord = {
-    id: generateCredentialId(),
-    principalId: principal.id,
-    principalGeneration: principal.generation ?? 0,
-    host: GITHUB_HOST,
-    userId: member.userId,
-    login: member.login,
-    status: 'active',
-    linkedAt: iso(now),
-    lastCheckedAt: iso(member.checkedAt),
-    suspendedAt: null,
-  };
+  const record = newIdentity(principal, member, now);
   const next = { ...store, externalIdentities: [...(store.externalIdentities ?? []), record] };
   assertBreakGlassAdmin(next, 'link this account');
   return { next, result: record };
 }
 
+const MEMBER_GRANT: RoleBinding = {
+  role: 'member',
+  scope: { kind: 'global' },
+  source: 'github',
+};
+
+const memberPrincipalId = (userId: number) => `gh-${userId}`;
+
 /**
- * A device session for the person a confirmed GitHub account belongs to. A returning member gets the
- * same identity back, but only on a confirmation newer than the suspension.
+ * Creates the person behind a GitHub account that signs in for the first time. The id comes from the
+ * account's number, so nobody is matched by name, and a retired person does not come back this way.
+ */
+function provisionMember(
+  store: CredentialStore,
+  organization: GitHubOrganizationBinding,
+  member: ConfirmedGitHubMember,
+  now: number,
+): PersonSessionMutation<ExternalIdentityRecord> {
+  if (member.eligible === undefined)
+    throw new CredentialStoreRefusalError(
+      'GitHub did not say which teams you are in. Try again in a moment.',
+      'GITHUB_UNAVAILABLE',
+    );
+  if (!member.eligible)
+    throw new CredentialStoreRefusalError(
+      `This gateway is open to these ${organization.login} teams: ${(organization.memberTeams ?? []).join(', ')}. ` +
+        'Ask an organization owner to add you to one.',
+      'GITHUB_TEAM_REQUIRED',
+    );
+  const id = memberPrincipalId(member.userId);
+  if (
+    store.principals.some((principal) => principal.id === id) ||
+    store.retiredPrincipalIds?.includes(id)
+  )
+    throw new CredentialStoreRefusalError(
+      `The identity ${id} on this gateway was retired or belongs to somebody else. Ask an administrator.`,
+      'GITHUB_IDENTITY_TAKEN',
+    );
+  const principal: Principal = {
+    id,
+    subject: { type: 'person', displayName: member.login },
+    roles: [MEMBER_GRANT],
+  };
+  const record = newIdentity(principal, member, now);
+  return {
+    next: {
+      ...store,
+      principals: [...store.principals, principal],
+      externalIdentities: [...(store.externalIdentities ?? []), record],
+    },
+    result: record,
+  };
+}
+
+/**
+ * Follows GitHub's team answer for a person GitHub created. Only the grant GitHub made changes: one
+ * given by hand has no source, and people who existed before they linked keep what they were given.
+ */
+function syncMemberGrant(
+  store: CredentialStore,
+  record: ExternalIdentityRecord,
+  eligible: boolean | undefined,
+): CredentialStore {
+  const principal = store.principals.find((entry) => entry.id === record.principalId);
+  if (eligible === undefined || principal?.id !== memberPrincipalId(record.userId)) return store;
+  const granted = principal.roles.some((binding) => sameBinding(binding, MEMBER_GRANT));
+  if (granted === eligible) return store;
+  return replacePrincipal(store, {
+    ...principal,
+    roles: eligible
+      ? [...principal.roles, MEMBER_GRANT]
+      : principal.roles.filter((binding) => !sameBinding(binding, MEMBER_GRANT)),
+  });
+}
+
+/**
+ * A device session for the person a confirmed GitHub account belongs to, created on the first
+ * sign-in. A returning member gets the same identity back, but only on a confirmation newer than the
+ * suspension.
  */
 export function signInGitHubIdentity(
   store: CredentialStore,
   member: ConfirmedGitHubMember,
+  now: number,
   issue: (
     store: CredentialStore,
     identity: ExternalIdentityRecord,
   ) => PersonSessionMutation<PersonSessionGrant>,
 ): PersonSessionMutation<PersonSessionGrant> {
-  requiredOrganization(store);
+  const organization = requiredOrganization(store);
   const identity = store.externalIdentities?.find(
     (record) => record.host === GITHUB_HOST && record.userId === member.userId,
   );
-  if (!identity)
-    throw new CredentialStoreRefusalError(
-      `The GitHub account ${member.login} is not linked to a person on this gateway. Sign in another way, then link GitHub from your account menu.`,
-      'GITHUB_NOT_LINKED',
-    );
+  if (!identity) {
+    const created = provisionMember(store, organization, member, now);
+    return issue(created.next, created.result);
+  }
   if (identity.suspendedAt && member.checkedAt <= Date.parse(identity.suspendedAt))
     throw authorityBlockError('suspended');
   const record: ExternalIdentityRecord = {
@@ -304,7 +398,8 @@ export function signInGitHubIdentity(
     status: 'active',
     suspendedAt: null,
   };
-  return issue(replaceIdentity(store, record), record);
+  const next = syncMemberGrant(replaceIdentity(store, record), record, member.eligible);
+  return issue(next, record);
 }
 
 /** Suspension covers the person: every device session they hold ends, whoever issued it. */
@@ -346,7 +441,12 @@ export function applyMembershipChecks(
       check.checkedAt < Date.parse(record.lastCheckedAt)
     )
       continue;
-    if (check.outcome === 'member') next = replaceIdentity(next, confirmed(record, check));
+    if (check.outcome === 'member')
+      next = syncMemberGrant(
+        replaceIdentity(next, confirmed(record, check)),
+        record,
+        check.eligible,
+      );
     else {
       next = suspend(next, record, now);
       suspended.push(record);

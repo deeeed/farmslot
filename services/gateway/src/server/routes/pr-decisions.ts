@@ -38,6 +38,7 @@ import {
   prSubmitReview,
 } from '../../methods/pr/review-comments.js';
 import { prPushMethod } from '../../methods/pr-push.js';
+import { prReviewHeldMethod } from '../../methods/pr-review-held.js';
 import { prRulesMethod } from '../../methods/pr-rules.js';
 import { routePRWatchMethod } from '../../methods/pr-watch.js';
 import { upstreamObservers } from '../../resources/upstream-observers.js';
@@ -62,6 +63,8 @@ function prListEntityScope(view: Record<string, unknown>): string | undefined {
 
 const delegatePrPush: DomainRouteHandler = (p, { method }) => prPushMethod(method, p);
 const delegatePrRules: DomainRouteHandler = (p, { method }) => prRulesMethod(method, p);
+const delegateHeldReviews: DomainRouteHandler = (p, { method, authRuntime }) =>
+  prReviewHeldMethod(method, p, authRuntime);
 const delegatePrWatch: DomainRouteHandler = async (p, { method }) =>
   (await routePRWatchMethod(method, p)).value;
 
@@ -87,6 +90,9 @@ export const prDecisionsRoutes: DomainRouteTable = {
   [Methods.PR_REVIEW_REQUEST]: delegatePrRules,
   [Methods.PR_REVIEW_REQUEST_GET]: delegatePrRules,
   [Methods.PR_REVIEW_REQUEST_CANCEL]: delegatePrRules,
+  [Methods.PR_REVIEW_HELD_LIST]: delegateHeldReviews,
+  [Methods.PR_REVIEW_HELD_ACCEPT]: delegateHeldReviews,
+  [Methods.PR_REVIEW_HELD_DECLINE]: delegateHeldReviews,
 
   // PR watch
   [Methods.PR_WATCH_LIST]: delegatePrWatch,

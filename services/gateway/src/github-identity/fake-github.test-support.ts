@@ -18,6 +18,15 @@ export interface FakeGitHubUser {
   membership: 'active' | 'pending' | 'none';
 }
 
+export interface FakePullRequest {
+  number: number;
+  title: string;
+  author: string;
+  /** `acme/app` when absent. */
+  repo?: string;
+  headSha?: string;
+}
+
 interface Reply {
   status: number;
   body?: unknown;
@@ -42,9 +51,17 @@ export class FakeGitHub {
   signedInAs: number | undefined;
   installed = true;
   outage = false;
+  /** GitHub answers everything except who may read a repository. */
+  permissionsDown = false;
   /** Every App manifest an owner confirmed. */
   readonly manifests: unknown[] = [];
-  readonly pullRequests: Array<{ number: number; title: string; author: string }> = [];
+  readonly pullRequests: FakePullRequest[] = [];
+  /** Repositories by name; everybody in the organization reads one without a reader list. */
+  readonly repositories = new Map<string, { id: number; readers?: Set<number> }>([
+    ['acme/app', { id: 7001 }],
+  ]);
+  /** Team slugs and the user ids in them. */
+  readonly teams = new Map<string, Set<number>>();
   /** How often each repository's open PRs were listed, which is what a rule scan does. */
   readonly listed = new Map<string, number>();
   readonly requests: string[] = [];
@@ -207,7 +224,14 @@ export class FakeGitHub {
   private pullRequestReply({ query, variables }: Record<string, unknown>): Reply {
     const text = String(query);
     const asked = isRecord(variables) ? variables : {};
-    const nodes = this.pullRequests.map((pr) => pullRequestNode(pr));
+    const nodes = this.pullRequests
+      .filter((pr) => (pr.repo ?? 'acme/app') === `${String(asked.owner)}/${String(asked.name)}`)
+      .map((pr) => pullRequestNode(pr));
+    // The rule engine reads the head again before it uses a PR.
+    if (text.includes('node(id:')) {
+      const node = this.pullRequests.map(pullRequestNode).find(({ id }) => id === asked.id);
+      return { status: 200, body: { data: { node: node ?? null } } };
+    }
     const pageInfo = { hasNextPage: false, endCursor: null };
     if (text.includes('pullRequests(')) {
       const repo = `${String(asked.owner)}/${String(asked.name)}`;
@@ -288,8 +312,16 @@ export class FakeGitHub {
       const user = this.users.get(Number(byId[1]));
       return user ? { status: 200, body: { id: user.id, login: user.login } } : NOT_FOUND;
     }
+    if (pathname.startsWith('/repos/')) return this.repositoryReply(pathname);
+    const team = /^\/orgs\/[^/]+\/teams\/([^/]+)\/memberships\/([^/]+)$/u.exec(pathname);
+    if (team) {
+      const person = this.userNamed(team[2]);
+      return person && this.teams.get(team[1])?.has(person.id)
+        ? { status: 200, body: { state: 'active', role: 'member' } }
+        : NOT_FOUND;
+    }
     const member = /^\/orgs\/([^/]+)\/memberships\/([^/]+)$/u.exec(pathname);
-    const user = [...this.users.values()].find((entry) => entry.login === member?.[2]);
+    const user = this.userNamed(member?.[2]);
     if (!user || member?.[1] !== this.organization.login || user.membership === 'none')
       return NOT_FOUND;
     return {
@@ -299,6 +331,28 @@ export class FakeGitHub {
         organization: this.organization,
         user: { id: user.id, login: user.login },
       },
+    };
+  }
+
+  private userNamed(login: string | undefined): FakeGitHubUser | undefined {
+    return [...this.users.values()].find((entry) => entry.login === login);
+  }
+
+  /** A repository's number, and the permission one account has on it. */
+  private repositoryReply(pathname: string): Reply {
+    const [, , owner, name, collaborators, login] = pathname.split('/');
+    const repository = this.repositories.get(`${owner}/${name}`);
+    if (!repository) return NOT_FOUND;
+    if (collaborators === undefined) return { status: 200, body: { id: repository.id } };
+    if (this.permissionsDown) return { status: 502 };
+    const user = this.userNamed(login);
+    if (!user) return NOT_FOUND;
+    const reads = repository.readers
+      ? repository.readers.has(user.id)
+      : user.membership === 'active';
+    return {
+      status: 200,
+      body: { permission: reads ? 'read' : 'none', user: { id: user.id, login: user.login } },
     };
   }
 
@@ -318,7 +372,7 @@ export class FakeGitHub {
   }
 }
 
-function pullRequestNode(pr: { number: number; title: string; author: string }) {
+function pullRequestNode(pr: FakePullRequest) {
   const empty = { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } };
   return {
     id: `PR_${pr.number}`,
@@ -332,7 +386,7 @@ function pullRequestNode(pr: { number: number; title: string; author: string }) 
     viewerLatestReviewRequest: null,
     isDraft: false,
     headRefName: `proof-${pr.number}`,
-    headRefOid: String(pr.number).padStart(40, 'a'),
+    headRefOid: pr.headSha ?? String(pr.number).padStart(40, 'a'),
     baseRefName: 'main',
     baseRefOid: 'c'.repeat(40),
     createdAt: '2026-01-01T00:00:00Z',
@@ -340,7 +394,7 @@ function pullRequestNode(pr: { number: number; title: string; author: string }) 
     closedAt: null,
     mergedAt: null,
     author: { login: pr.author, __typename: 'User' },
-    repository: { nameWithOwner: 'acme/app' },
+    repository: { nameWithOwner: pr.repo ?? 'acme/app' },
     statusCheckRollup: { contexts: empty },
     labels: empty,
     comments: empty,

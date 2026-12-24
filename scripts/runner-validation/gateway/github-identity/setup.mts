@@ -1,7 +1,7 @@
 // What exists before anybody uses GitHub: an ordinary store from before the upgrade, then the
 // organization bound with `farmslot org init`.
 import assert from 'node:assert/strict';
-import type { ChildProcess } from 'node:child_process';
+import { type ChildProcess, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -22,6 +22,7 @@ import {
   refusal,
   root,
   sha,
+  source,
   startGateway,
   stop,
   storeFile,
@@ -115,6 +116,45 @@ export async function existingStore() {
     schemaVersion: after.schemaVersion,
   });
   return { people, secrets, adaSession };
+}
+
+// ── Runs that put pull requests on the farm's board ─────────────────────────────────────────────
+
+interface SeededRun {
+  project: string;
+  pr: number;
+  owner: string;
+  /** Makes it a review this person asked for instead of a run that created the PR. */
+  reviewAskedBy?: string;
+}
+
+/** Finished runs, one PR each. The board lists PRs that runs, slots or monitors name. */
+export function seedRuns(runs: readonly SeededRun[]): void {
+  const seed = path.join(root, 'seed.mts');
+  const gatewaySource = (file: string) =>
+    JSON.stringify(path.join(source, 'services/gateway/src', file));
+  fs.writeFileSync(
+    seed,
+    `const { createRun, persistRunNow, updateRun, getRun } = await import(${gatewaySource('runs/store.ts')});
+     const { runWithPrincipalOwner } = await import(${gatewaySource('security/work-originator.ts')});
+     for (const { project, pr, owner, reviewAskedBy } of ${JSON.stringify(runs)}) {
+       const run = runWithPrincipalOwner({ ownerId: owner }, () => createRun({
+         project, mode: 'autonomous', transport: 'tmux',
+         ...(reviewAskedBy ? { flowType: 'review-pr', ticketOrPr: 'acme/' + project + '#' + pr } : { flowType: 'dev', ticketOrPr: 'APP-' + pr }),
+       }));
+       updateRun(run.id, {
+         prNumber: pr, status: 'done', completedAt: new Date().toISOString(),
+         ...(reviewAskedBy ? { requestedByPrincipalId: reviewAskedBy } : {}),
+       });
+       await persistRunNow(getRun(run.id));
+     }
+     process.exit(0);`,
+  );
+  execFileSync(process.execPath, ['--import', 'tsx', seed], {
+    cwd: source,
+    env: { ...env, TSX_TSCONFIG_PATH: path.join(source, 'services/gateway/tsconfig.json') },
+    stdio: 'inherit',
+  });
 }
 
 // ── farmslot org init ───────────────────────────────────────────────────────────────────────────

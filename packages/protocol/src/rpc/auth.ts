@@ -24,7 +24,8 @@ export const AuthMethods = {
 
 export type GatewayAuthClientKind = 'ui' | 'companion' | 'node';
 export type GatewayAuthMode = 'none' | 'token' | 'password';
-export type GatewayWorkspaceAccess = 'farm' | 'native' | 'none';
+/** `member`: the caller's PRs, review requests and machines, and native chat if they own a node. */
+export type GatewayWorkspaceAccess = 'farm' | 'member' | 'native' | 'none';
 
 /** Experimental ADR-071 notification capability, present on every new gateway connect reply. */
 export interface GatewayResourceChangesCapability {
@@ -98,7 +99,7 @@ export interface GatewayAuthConnectResult {
 export function workspaceAccessFromAuth(result: GatewayAuthConnectResult): GatewayWorkspaceAccess {
   const explicit = result.capabilities.workspaceAccess;
   if (explicit !== undefined)
-    return explicit === 'farm' || explicit === 'native' ? explicit : 'none';
+    return ['farm', 'member', 'native'].some((access) => access === explicit) ? explicit : 'none';
   if (!result.principal) return 'farm';
   if (result.principal.subjectKind === 'node') return 'none';
   return result.principal.roles.some(
@@ -117,6 +118,19 @@ export interface PairingCreateParams {
   profileName?: string;
   ttlSeconds?: number;
   authority: PairingAuthority;
+}
+
+/** Pairs one more device of the caller. The gateway takes the person from the connection. */
+export type PairingCreateSelfParams = Omit<PairingCreateParams, 'authority'>;
+
+export function isPairingCreateSelfParams(value: unknown): value is PairingCreateSelfParams {
+  return (
+    isRecord(value) &&
+    Object.keys(value).every((key) => ['gatewayUrl', 'profileName', 'ttlSeconds'].includes(key)) &&
+    typeof value.gatewayUrl === 'string' &&
+    (value.profileName === undefined || typeof value.profileName === 'string') &&
+    (value.ttlSeconds === undefined || typeof value.ttlSeconds === 'number')
+  );
 }
 
 export interface PairingCreateResult {

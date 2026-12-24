@@ -14,7 +14,7 @@ import { isStoreScreenshotMode } from '../../lib/store-screenshot-mode';
 import { computeTabBadgeCounts, formatTabBadge } from '../../lib/tab-badges';
 import { colors, tabularNums } from '../../lib/theme';
 import { useWorkspaceRenderAccess } from '../../lib/use-workspace-render-access';
-import { workspaceHome } from '../../lib/workspace-access';
+import { opensOnlyOwnChat, workspaceHome } from '../../lib/workspace-access';
 import { resolveSettingsTabBadge } from '../../store/app-updates-model';
 import { useFeatureFlagsStore } from '../../store/feature-flags';
 import { useFilterStore } from '../../store/filters';
@@ -153,7 +153,7 @@ export default function TabLayout() {
   const settingsBadge = isStoreScreenshotMode ? null : resolveSettingsTabBadge(updateStatus);
   const farmTabs = isStoreScreenshotMode || access === 'farm';
   const { reviewBadge, planBadge } = useTabBadges(farmTabs);
-  if (!isStoreScreenshotMode && access === 'native') {
+  if (!isStoreScreenshotMode && opensOnlyOwnChat(access)) {
     return <Redirect href={workspaceHome(access)} />;
   }
   const connectedHeader = (

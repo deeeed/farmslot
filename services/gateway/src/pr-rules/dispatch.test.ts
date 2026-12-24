@@ -16,6 +16,7 @@ import { executionModelFromSelection } from '@farmslot/review-dispatch';
 
 import {
   getQueueSnapshot,
+  queuedRunCreateParams,
   queueRecordOriginator,
   removeQueueItemInternalNow,
 } from '../backlog/dispatch-queue.js';
@@ -156,6 +157,51 @@ test('review admission reuses one durable queue entry across concurrent ticks an
   await next.dispatcher.reconcile();
   assert.equal(getQueueSnapshot().filter((item) => item.prWork?.sourceId === intent.id).length, 1);
   assert.equal(next.store.intent(intent.id)?.queueItemId, queued[0].id);
+});
+
+test('a queued review names who asked for it and passes on an included note only', async (t) => {
+  const { store, intent, team, preview, dispatcher } = await fixture(t);
+  await dispatcher.reconcile();
+  const queued = () => getQueueSnapshot().find((item) => item.prWork?.sourceId === intent.id)!;
+  assert.equal(queued().prWork?.requestedBy, undefined);
+  const file = async (principalId: string, note?: string) => {
+    const submission = await store.submit(
+      'owner',
+      {
+        teamId: team.id,
+        pr: intent.pr,
+        idempotencyKey: principalId,
+        autoStart: true,
+        source: { client: 'member-request' },
+      },
+      undefined,
+      {
+        requestId: principalId,
+        requestedBy: { principalId, generation: 0, login: `${principalId}-login` },
+        headSha: intent.headSha,
+        teamRevision: team.revision,
+        ...(note ? { note } : {}),
+      },
+    );
+    await store.applySubmission('owner', submission.id, submission.revision, team.revision, {
+      item: preview.items[0],
+    });
+    await dispatcher.reconcile();
+  };
+  await file('gh-1');
+  assert.deepEqual(queued().prWork?.requestedBy, [
+    { principalId: 'gh-1', generation: 0, login: 'gh-1-login' },
+  ]);
+  assert.equal(queuedRunCreateParams(queued(), undefined).taskNote, undefined);
+  await file('gh-2', 'Look at the parser');
+  assert.deepEqual(
+    queued().prWork?.requestedBy?.map(({ principalId }) => principalId),
+    ['gh-1', 'gh-2'],
+  );
+  assert.equal(
+    queuedRunCreateParams(queued(), undefined).taskNote,
+    'Note from gh-2-login, who asked for this review:\nLook at the parser',
+  );
 });
 
 test('runner-default review model and effort remain authorized at final admission', async (t) => {

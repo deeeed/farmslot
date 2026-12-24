@@ -11,16 +11,18 @@ import {
 } from '@farmslot/protocol';
 
 import {
+  assertMemberRoleUsable,
   buildCredential,
   buildOwnerPrincipal,
   cloneRoles,
   type IssuedCredential,
   replacePrincipal,
   requiredPrincipal,
-  sameBinding,
   uniquePrincipalId,
   validateNativeOwner,
   validateNodeRoles,
+  withManualRole,
+  withoutManualRole,
 } from './credential-records.js';
 import {
   generateCredentialSecret,
@@ -107,6 +109,7 @@ export class CredentialStoreWriter {
   ): Principal {
     validateNodeRoles(subject, roles);
     const result = this.mutate((store) => {
+      assertMemberRoleUsable(store, roles);
       const id = requestedId ?? uniquePrincipalId(store, subject.displayName);
       if (options.reuseRetiredId && !requestedId) {
         throw new CredentialStoreRefusalError('Reuse requires an explicit retired principal id');
@@ -181,30 +184,14 @@ export class CredentialStoreWriter {
   grantRole(principalId: string, role: Role, scope: RoleScope): Principal {
     return this.mutate((store) => {
       const principal = requiredPrincipal(store, principalId);
-      if (principal.subject.type === 'node') {
-        throw new CredentialStoreRefusalError(
-          `Node principal '${principalId}' cannot hold role bindings`,
-        );
-      }
-      const binding = { role, scope } satisfies RoleBinding;
-      const roles = principal.roles.some((existing) => sameBinding(existing, binding))
-        ? principal.roles
-        : [...principal.roles, binding];
-      const updated = { ...principal, roles };
-      return {
-        next: replacePrincipal(store, updated),
-        result: updated,
-      };
+      const updated = withManualRole(store, principal, role, scope);
+      return { next: replacePrincipal(store, updated), result: updated };
     });
   }
 
   revokeRole(principalId: string, role: Role, scope: RoleScope): Principal {
     return this.mutate((store) => {
-      const principal = requiredPrincipal(store, principalId);
-      const updated = {
-        ...principal,
-        roles: principal.roles.filter((binding) => !sameBinding(binding, { role, scope })),
-      };
+      const updated = withoutManualRole(requiredPrincipal(store, principalId), role, scope);
       const next = replacePrincipal(store, updated);
       this.assertAdminRemains(store, next, `principal '${principalId}'`);
       return { next, result: updated };

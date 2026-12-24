@@ -359,6 +359,7 @@ const GATEWAY_SERIAL_INVENTORY = [
   'src/core/state.test.ts', //                        rewrites the root .farm-status.json
   'src/github-identity/github-identity.rpc.test.ts', // whole gateways on a private farm root
   'src/live-recipe/context.test.ts', //               writes fixtures into the repo pool/
+  'src/member/member.rpc.test.ts', //                 whole gateways on a private farm root
   'src/methods/config.test.ts', //                    real dirs under repo projects/
   'src/methods/filesystem-conditional.test.ts', // isolation pragma reviewed with its fixture
   'src/methods/filesystem.test.ts', //                writes fixtures into the repo pool/

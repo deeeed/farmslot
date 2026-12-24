@@ -1,0 +1,1 @@
+- Document the member and held review request methods in the gateway API reference.

@@ -1,3 +1,5 @@
+import type { GatewayWorkspaceAccess } from '@farmslot/protocol';
+
 import {
   sectionForHash,
   type SectionRouteMemory,
@@ -39,7 +41,7 @@ export function applyWorkspaceAnchorNavigation<TLink extends WorkspaceAnchorLike
   navigationLinks: WeakMap<TLink, NavigationLinkState>;
   currentHash: string;
   currentHref: string;
-  workspaceAccess: 'farm' | 'native' | 'none';
+  workspaceAccess: GatewayWorkspaceAccess;
   scope: string;
   memory?: SectionRouteMemory;
 }): void {

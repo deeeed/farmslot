@@ -13,6 +13,7 @@ import {
   GitHubIdentityWriter,
   type GitHubInstallation,
   type GitHubOrganizationBinding,
+  isGitHubTeamSlug,
   preparedGitHubAppKeySet,
   readCredentialStoreOffline,
   readGitHubApp,
@@ -34,6 +35,7 @@ const INSTALL_POLL_MS = 3_000;
 interface OrgInitOptions {
   publicUrl?: string;
   returnTarget: string[];
+  memberTeam: string[];
   appId?: string;
   privateKeyFile?: string;
   clientSecretFile?: string;
@@ -58,6 +60,23 @@ export function parseReturnTarget(value: string): string {
     throw new Error(`A return target is a plain page address: ${value}`);
   parsePublicOrigin(url.origin);
   return url.toString();
+}
+
+/** `everyone` lifts a limit set by an earlier run. */
+export function parseMemberTeams(values: string[]): string[] {
+  if (values.includes('everyone')) {
+    if (values.length > 1) throw new Error('Pass either --member-team everyone or team names.');
+    return [];
+  }
+  return [
+    ...new Set(
+      values.map((value) => {
+        if (!isGitHubTeamSlug(value))
+          throw new Error(`Use the team's name as it appears in its GitHub address: ${value}`);
+        return value;
+      }),
+    ),
+  ];
 }
 
 function refuseWithoutNativeOwner(): void {
@@ -137,6 +156,9 @@ async function initOrganization(
         : (bound?.returnTargets ?? []).filter((target) => target !== `${bound?.publicOrigin}/`)),
     ]),
   ];
+  const memberTeams = opts.memberTeam.length
+    ? parseMemberTeams(opts.memberTeam)
+    : bound?.memberTeams;
   const open = (url: string) => {
     say(`  ${url}`);
     if (opts.browser !== false) openUrl(url);
@@ -172,6 +194,7 @@ async function initOrganization(
       app: { id: app.id, clientId: app.clientId, slug: app.slug, installationId: installation.id },
       publicOrigin,
       returnTargets,
+      ...(memberTeams?.length ? { memberTeams } : {}),
     },
     secrets,
   );
@@ -187,6 +210,12 @@ export function registerOrgCommand(program: Command): void {
     .option(
       '--return-target <url>',
       'another Command Center page that may finish a sign-in (repeatable)',
+      collect,
+      [],
+    )
+    .option(
+      '--member-team <team>',
+      'only people in this GitHub team become members; "everyone" lifts the limit (repeatable)',
       collect,
       [],
     )
@@ -218,7 +247,8 @@ export function registerOrgCommand(program: Command): void {
           `${green('[OK]')} This gateway serves the GitHub organization ${binding.login}.\n` +
             `${dim(`App callback: ${callback}`)}\n` +
             `${dim(`App webhook:  ${binding.publicOrigin}${GITHUB_APP_WEBHOOK_PATH}`)}\n` +
-            'Next: start the gateway, sign in, then link your GitHub account from the account menu.\n' +
+            `Members: ${binding.memberTeams ? `people in ${binding.memberTeams.join(', ')}` : 'everybody in the organization'}, from their first sign-in.\n` +
+            'Next: start the gateway, sign in another way, then link your GitHub account from the account menu.\n' +
             'Keep one admin person who never links GitHub, for when GitHub is down.\n',
         );
       } catch (error) {

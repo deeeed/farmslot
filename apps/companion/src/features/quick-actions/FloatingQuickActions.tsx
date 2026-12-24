@@ -23,6 +23,7 @@ import {
 import { showConfirm, toast } from '../../lib/feedback';
 import { quickVoiceLocation } from '../../lib/quick-actions';
 import { colors } from '../../lib/theme';
+import { opensOnlyOwnChat } from '../../lib/workspace-access';
 import { buildWorkspaceCopilotDraftForRoute } from '../../lib/workspace-copilot';
 import { useConnectionStore } from '../../store/connection';
 import { useFeatureFlagsStore } from '../../store/feature-flags';
@@ -240,7 +241,7 @@ export function FloatingQuickActions({
       return;
     }
     const context = buildWorkspaceCopilotDraftForRoute(voiceSource.pathname, voiceSource.params);
-    if (access === 'native') {
+    if (opensOnlyOwnChat(access)) {
       showConfirm(
         'Voice unavailable',
         `Co-Pilot voice requires a farm gateway.\n\nPending instruction\n${context}`,

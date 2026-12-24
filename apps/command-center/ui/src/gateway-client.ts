@@ -1,23 +1,14 @@
 // WebSocket client for Farmslot gateway — request/response + event subscription
-import type {
-  EventFrame,
-  Frame,
-  GatewayAuthConnectResult,
-  GatewaySignInMethods,
-  PersonDeviceSession,
-  PersonSessionGrant,
-  PersonSignInSecret,
-  RequestFrame,
-  ResourceObserversReplaceParams,
-  ResourceObserversReplaceResult,
-  ResponseFrame,
-  SelfPrincipalSummary,
-} from '@farmslot/protocol';
 import {
+  type EventFrame,
   exchangeSignInSecret,
+  type Frame,
+  type GatewayAuthConnectResult,
   gatewayAuthenticationRefused,
   GatewayRecovery,
+  type GatewaySignInMethods,
   gatewaySignInSubmissionRefused,
+  type GatewayWorkspaceAccess,
   hasAuthErrorCode,
   isRecord,
   Methods,
@@ -25,10 +16,18 @@ import {
   parsePersonSessionToken,
   PASSWORD_TRANSPORT_INSECURE,
   passwordProtectedHost,
+  type PersonDeviceSession,
   PersonSessionClient,
   PersonSessionCommittedError,
   PersonSessionEndedError,
+  type PersonSessionGrant,
+  type PersonSignInSecret,
   readSignInSecret,
+  type RequestFrame,
+  type ResourceObserversReplaceParams,
+  type ResourceObserversReplaceResult,
+  type ResponseFrame,
+  type SelfPrincipalSummary,
   signOutAccount,
   workspaceAccessFromAuth,
 } from '@farmslot/protocol';
@@ -278,7 +277,7 @@ export class GatewayClient {
   /** Moves on every explicit sign-in or sign-out, never on a token refresh or reconnect. */
   private credentialRevision = 0;
   private adminRole = false;
-  private access: 'farm' | 'native' | 'none' = 'none';
+  private access: GatewayWorkspaceAccess = 'none';
   private reqId = 0;
   private pending = new Map<string, PendingRequest>();
   private eventSubs = new Map<string, Set<EventCallback>>();
@@ -562,7 +561,7 @@ export class GatewayClient {
     return this.credentialRevision;
   }
 
-  get workspaceAccess(): 'farm' | 'native' | 'none' {
+  get workspaceAccess(): GatewayWorkspaceAccess {
     return this.state === 'connected' ? this.access : 'none';
   }
 

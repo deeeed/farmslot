@@ -49,6 +49,7 @@ import {
   runWithSystemOriginator,
 } from '../security/work-originator.js';
 
+import { acceptedRequests, queuedForSameReview } from './accepted-requests.js';
 import { reviewIntentAuthorized } from './intents.js';
 import { publicationForIntent } from './publication-policy.js';
 import { preferRetainedReviewer } from './reviewer-continuity.js';
@@ -291,6 +292,7 @@ export class PRReviewDispatcher implements PRQueueAdmissionHooks {
         headSha: intent.headSha,
         review,
         ...(publication ? { publication } : {}),
+        ...acceptedRequests(intent),
       };
       const reviewHistory =
         flowType === 'review-pr' && !review.options.reviewContext?.freshChain
@@ -363,10 +365,7 @@ export class PRReviewDispatcher implements PRQueueAdmissionHooks {
           (parent && queued.familyId !== parent.familyId) ||
           queued.flowType !== flowType ||
           queued.domain !== domain ||
-          !isDeepStrictEqual(queued.qaProfileId, review.options.qaProfileId) ||
-          !isDeepStrictEqual(queued.qaInputs, review.options.qaInputs) ||
-          !isDeepStrictEqual(queued.prWork?.review, review) ||
-          !isDeepStrictEqual(queued.prWork?.publication, publication) ||
+          !queuedForSameReview(queued, prWork) ||
           originator?.kind !== 'principal' ||
           originator.principalId !== source.ownerId ||
           (originator.principalGeneration ?? 0) !== (source.ownerGeneration ?? 0))

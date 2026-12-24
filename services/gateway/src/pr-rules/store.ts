@@ -460,11 +460,11 @@ export class PRRuleStore {
     ownerId: string,
     request: PRReviewRequest,
     sourceReview?: import('@farmslot/protocol').PRQaSourceReview,
+    accepted?: import('@farmslot/protocol').AcceptedReviewRequest,
   ): Promise<PRReviewSubmission> {
     assertPRReviewRequest(request);
-    const copy = structuredClone(request);
-    const frozenSource = sourceReview ? structuredClone(sourceReview) : undefined;
-    return this.change((data) => createReviewSubmission(data, ownerId, copy, frozenSource));
+    const frozen = structuredClone([request, sourceReview, accepted] as const);
+    return this.change((data) => createReviewSubmission(data, ownerId, ...frozen));
   }
   cancelSubmission(
     ownerId: string,

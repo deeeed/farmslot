@@ -16,6 +16,7 @@ import {
 } from '@farmslot/protocol';
 import { resourceQuery, type ResourceQueryState } from '@farmslot/protocol/client-cache';
 
+import './held-review-requests.js';
 import './pr-card.js';
 import './pr-automation-panel.js';
 import '../shared/hydrating-placeholder.js';
@@ -54,6 +55,7 @@ import {
   prKeyEqual,
   type PRLayout,
 } from './pr-board-url-state.js';
+import { renderPRDetailLinks } from './pr-detail-links.js';
 import { buildPRDashboardScopeSummary } from './pr-filters.js';
 import { MineScopeController } from './pr-mine-controller.js';
 import { RECOMMENDATION_LABEL, recommendationColor } from './pr-monitor-form.js';
@@ -1366,6 +1368,7 @@ export class PRBoard extends LitElement {
           Automation
         </button>
       </nav>
+      <held-review-requests></held-review-requests>
       ${management
         ? nothing
         : html`<div
@@ -1513,22 +1516,7 @@ export class PRBoard extends LitElement {
                 })}
                 ${selected
                   ? html`<h2 title=${selected.title}>${selected.title}</h2>
-                      <p class="pr-count">
-                        <a
-                          href=${`https://${selected.key.host ?? 'github.com'}/${selected.key.repo}/pull/${selected.key.pr}`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          >${selected.key.repo}#${selected.key.pr}</a
-                        >
-                        <a
-                          href=${`#intelligence?tab=assessments&suggestion=static-review-checklist&host=${encodeURIComponent(selected.key.host ?? 'github.com')}&repo=${encodeURIComponent(selected.key.repo)}&pr=${selected.key.pr}`}
-                          >Assess checklist</a
-                        >
-                        <a
-                          href=${`#intelligence?tab=assessments&suggestion=review-routing&host=${encodeURIComponent(selected.key.host ?? 'github.com')}&repo=${encodeURIComponent(selected.key.repo)}&pr=${selected.key.pr}`}
-                          >Suggest validation depth</a
-                        >
-                      </p>
+                      ${renderPRDetailLinks(selected.key)}
                       <p class="pr-author" data-testid="pr-detail-author">
                         ${selected.author
                           ? html`Author

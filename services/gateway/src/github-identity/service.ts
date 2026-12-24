@@ -11,6 +11,7 @@ import {
 
 import { GatewayMethodError } from '../core/method-error.js';
 
+import { RepositoryAccess } from './repository-access.js';
 import { GitHubSignInAttempts } from './sign-in.js';
 
 /** How recent a confirmation must be for a session refresh to rely on it. */
@@ -24,6 +25,10 @@ const CONCURRENT_CHECKS = 5;
 export class GitHubIdentityService {
   readonly writer: GitHubIdentityWriter;
   readonly attempts: GitHubSignInAttempts;
+  /** What each member may read, for their board. */
+  readonly repositories = new RepositoryAccess(() =>
+    this.organization() ? this.api() : undefined,
+  );
   private client?: { key: string; api: GitHubAppApi };
   private pass?: Promise<void>;
 
@@ -81,7 +86,13 @@ export class GitHubIdentityService {
         }
         results.push(
           answer.state === 'member'
-            ? { identityId: identity.id, checkedAt, outcome: 'member', login: answer.login }
+            ? {
+                identityId: identity.id,
+                checkedAt,
+                outcome: 'member',
+                login: answer.login,
+                eligible: answer.eligible,
+              }
             : { identityId: identity.id, checkedAt, outcome: 'not-member' },
         );
       }

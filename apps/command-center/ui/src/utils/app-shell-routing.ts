@@ -1,4 +1,4 @@
-import type { FeatureFlagsMap } from '@farmslot/protocol';
+import type { FeatureFlagsMap, GatewayWorkspaceAccess } from '@farmslot/protocol';
 import {
   hasLegacyPlanBacklogParams,
   isRunInventoryView,
@@ -71,7 +71,7 @@ export interface ParsedShellHashResult {
 
 export interface ResolveShellHashInput {
   currentHash: string;
-  access: 'farm' | 'native' | 'none';
+  access: GatewayWorkspaceAccess;
   connection: ConnectionState;
   featureFlags: FeatureFlagsMap;
   defaultRoute: ShellRoute;
@@ -191,16 +191,22 @@ function parsePrefixedShellRoute(
 function resolveNonFarmHashState(
   base: ParsedShellHashResult,
   currentHash: string,
-  access: 'native' | 'none',
+  access: Exclude<GatewayWorkspaceAccess, 'farm'>,
   selection: URLSearchParams,
 ): ParsedShellHashResult {
+  const path = currentHash.replace('#', '').split('?')[0];
+  // A member has two pages: their pull requests, and Chat on a machine of theirs.
+  const route: ShellRoute | undefined =
+    access === 'member' && path !== 'native' ? 'prs' : access === 'none' ? undefined : 'native';
   const replaceHash =
-    access === 'native' && isEmptyHash(currentHash) ? buildHash('native', selection) : undefined;
+    route && (access === 'member' ? path !== route : isEmptyHash(currentHash))
+      ? buildHash(route, selection)
+      : undefined;
   return {
     ...base,
     closeCommandPalette: true,
     closeCopilotOverlay: true,
-    ...(access === 'native' ? { route: 'native' as ShellRoute } : {}),
+    ...(route ? { route } : {}),
     ...(replaceHash ? { replaceHash } : {}),
   };
 }

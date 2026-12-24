@@ -1,7 +1,9 @@
+import type { GatewayWorkspaceAccess } from '@farmslot/protocol';
+
 import type { ShellRoute } from '../app-shell-nav-model.js';
 
 export interface CopilotOverlayVisibilityInput {
-  workspaceAccess: 'farm' | 'native' | 'none';
+  workspaceAccess: GatewayWorkspaceAccess;
   route: ShellRoute;
   devCaptureMode?: boolean;
   copilotOverlayEnabled?: boolean;

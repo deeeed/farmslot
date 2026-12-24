@@ -4,7 +4,7 @@ import {
   type ResourceStoreIdentity,
   resourceStoreScopeId,
 } from '@farmslot/protocol/client-cache';
-import type { RoleBinding } from '@farmslot/protocol/rpc/principal';
+import { isRole, type RoleBinding } from '@farmslot/protocol/rpc/principal';
 
 export function resourceIdentityStorageKey(gatewayUrl: string, profileId?: string): string {
   return `farmslot-resource-identity:${resourceStoreScopeId({ gatewayUrl, profileId })}`;
@@ -78,18 +78,13 @@ export function parseResourceStoreIdentity(
     typeof scope.gatewayUrl !== 'string' ||
     (scope.profileId !== undefined && typeof scope.profileId !== 'string') ||
     !record(authority) ||
-    !['farm', 'native', 'none'].includes(String(authority.workspaceAccess)) ||
+    !['farm', 'member', 'native', 'none'].includes(String(authority.workspaceAccess)) ||
     !Array.isArray(authority.roles)
   )
     return undefined;
   const roles: RoleBinding[] = [];
   for (const role of authority.roles) {
-    if (
-      !record(role) ||
-      (role.role !== 'admin' && role.role !== 'operator') ||
-      !record(role.scope) ||
-      role.scope.kind !== 'global'
-    )
+    if (!record(role) || !isRole(role.role) || !record(role.scope) || role.scope.kind !== 'global')
       return undefined;
     roles.push({ role: role.role, scope: { kind: 'global' } });
   }

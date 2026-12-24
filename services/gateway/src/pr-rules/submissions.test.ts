@@ -204,6 +204,43 @@ test('provider failure withdraws stale admission and a profile change rejects th
   assert.equal(store.intent(submission.intentId!)?.status, 'held');
 });
 
+test('an accepted request reviews only the commit and team policy it was accepted for', async (t) => {
+  const { store, file, team, request, item } = await fixture(t);
+  const accepted = {
+    requestId: 'held-one',
+    requestedBy: { principalId: 'gh-7', generation: 0, login: 'member-gh' },
+    headSha: 'head-a',
+    teamRevision: team.revision,
+    note: 'Look at the parser',
+  };
+  const admit = async (key: string, observed: PRRulePreviewItem, revision = team.revision) => {
+    const filed = await store.submit(
+      'owner',
+      { ...request, idempotencyKey: key },
+      undefined,
+      accepted,
+    );
+    return store.applySubmission('owner', filed.id, filed.revision, revision, { item: observed });
+  };
+  const current = await admit('current', item);
+  const [source] = store.intent(current.intentId!)!.contributions;
+  assert.deepEqual(source.requestedBy, accepted.requestedBy);
+  assert.equal(source.requesterNote, accepted.note);
+
+  const pushed = await store.applySubmission('owner', current.id, current.revision, team.revision, {
+    item: { ...item, subject: { ...item.subject, headSha: 'head-b' } },
+  });
+  assert.match(pushed.error ?? '', /changed after this review request was accepted/u);
+  assert.equal(store.intent(current.intentId!)?.status, 'withdrawn');
+  assert.ok(!store.snapshot().intents.some((intent) => intent.headSha === 'head-b'));
+
+  const changed = await store.saveTeam('owner', team.config, team.id, team.revision);
+  const outdated = await admit('policy', item, changed.revision);
+  assert.match(outdated.error ?? '', /team policy changed/u);
+  const restarted = await PRRuleStore.load(file);
+  assert.deepEqual(restarted.submission(current.id, 'owner').accepted, accepted);
+});
+
 test('owners have independent replay keys and private provenance on deduplicated work', async (t) => {
   const { store, team, request, item } = await fixture(t);
   const otherTeam = await teamFor(store, 'other-owner');

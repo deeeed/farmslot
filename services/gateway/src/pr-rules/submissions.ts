@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 
 import {
+  type AcceptedReviewRequest,
   monitoredPRKey,
   type PRQaSourceReview,
   type PRReviewContribution,
@@ -29,6 +30,7 @@ export function createReviewSubmission(
   ownerId: string,
   request: PRReviewRequest,
   sourceReview?: PRQaSourceReview,
+  accepted?: AcceptedReviewRequest,
 ): PRReviewSubmission {
   const normalized = structuredClone(request);
   normalized.pr = {
@@ -62,6 +64,7 @@ export function createReviewSubmission(
     revision: 1,
     request: normalized,
     ...(sourceReview ? { sourceReview: structuredClone(sourceReview) } : {}),
+    ...(accepted ? { accepted: structuredClone(accepted) } : {}),
     priorExecutionIds: data.intents
       .filter(
         (intent) =>
@@ -75,6 +78,29 @@ export function createReviewSubmission(
   };
   (data.submissions ??= []).push(submission);
   return submission;
+}
+
+/** Why this PR may not be reviewed now. An acceptance covers one commit under one team revision. */
+function submissionProblem(
+  accepted: AcceptedReviewRequest | undefined,
+  item: PRRulePreviewItem,
+  teamRevision: number,
+): string | undefined {
+  if (accepted && accepted.headSha !== item.subject.headSha)
+    return 'The pull request changed after this review request was accepted; it needs a new request';
+  if (accepted && accepted.teamRevision !== teamRevision)
+    return 'The team policy changed after this review request was accepted; it needs a new request';
+  if (item.match.state === 'match') return undefined;
+  return item.match.reasons.join('; ') || 'PR does not match the team review policy';
+}
+
+/** Who asked, and the note their team owner chose to pass on. */
+function requesterOf(
+  accepted: AcceptedReviewRequest | undefined,
+): Pick<PRReviewContribution, 'requestedBy' | 'requesterNote'> {
+  if (!accepted) return {};
+  const { requestedBy, note } = accepted;
+  return { requestedBy, ...(note ? { requesterNote: note } : {}) };
 }
 
 /** Updates the same intent collection used by rules; submission receipts retain replay identity. */
@@ -120,9 +146,8 @@ export async function applyReviewSubmission(
     if (monitoredPRKey(item.subject.pr) !== monitoredPRKey(submission.request.pr))
       throw new Error('Review observation returned a different PR');
     delete submission.error;
-    if (item.match.state !== 'match')
-      submission.error =
-        item.match.reasons.join('; ') || 'PR does not match the team review policy';
+    const problem = submissionProblem(submission.accepted, item, team.revision);
+    if (problem) submission.error = problem;
     else {
       const allRounds = data.intents.filter(
         (entry) =>
@@ -184,6 +209,7 @@ export async function applyReviewSubmission(
         ...(submission.ownerGeneration !== undefined
           ? { ownerGeneration: submission.ownerGeneration }
           : {}),
+        ...requesterOf(submission.accepted),
         teamId: team.id,
         teamRevision: team.revision,
         reasons: item.match.reasons,

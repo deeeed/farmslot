@@ -1,6 +1,7 @@
 import { resolve } from 'node:path';
 
 import {
+  type AcceptedReviewRequest,
   assertMonitoredPRIdentity,
   assertPRReviewRequest,
   assertPRSourceAccount,
@@ -9,6 +10,9 @@ import {
   Events,
   Methods,
   type MonitoredPRIdentity,
+  type PRReviewRequest,
+  type PRReviewSubmission,
+  type PRTeamProfile,
   type Run,
   type RunRereviewLatestHeadResult,
 } from '@farmslot/protocol';
@@ -20,6 +24,7 @@ import { verifyPRSourceAccountChange } from '../pr-monitoring/github-account.js'
 import type { PRMonitoringService } from '../pr-monitoring/service.js';
 import { PRReviewDispatcher } from '../pr-rules/dispatch.js';
 import { collectPRRuleSources } from '../pr-rules/github-sources.js';
+import { loadHeldRequests } from '../pr-rules/held-requests.js';
 import { importPRProject } from '../pr-rules/project-import.js';
 import { buildRereviewRequest } from '../pr-rules/rereview-request.js';
 import { PRRuleService } from '../pr-rules/service.js';
@@ -102,6 +107,7 @@ export async function initPRRules(
       return principal ? (principal.generation ?? 0) : undefined;
     },
   );
+  loadHeldRequests();
   setDirectPublicationAuthority({
     teams: (ownerId) => store.list(ownerId).teams,
     authorize: (ownerId, generation) => {
@@ -174,6 +180,24 @@ export async function submitRereviewRequest(
     intent: service.store.list(ownerId).intents.find((item) => item.id === submission.intentId),
     schedulerError: service.schedulerError,
   };
+}
+
+export function teamsOf(ownerId: string): PRTeamProfile[] {
+  if (!service) throw new Error('PR rules are not initialized');
+  return service.store.list(ownerId).teams;
+}
+
+/** The normal submission of a member's request, which the gateway alone marks as accepted. */
+export async function submitAcceptedReview(
+  ownerId: string,
+  request: PRReviewRequest,
+  accepted: AcceptedReviewRequest,
+): Promise<{ submission: PRReviewSubmission }> {
+  if (!service) throw new Error('PR rules are not initialized');
+  assertPRReviewRequest(request);
+  const submission = await service.submit(ownerId, request, accepted);
+  dispatcher?.wake();
+  return { submission };
 }
 
 export async function prRulesMethod(method: string, value: unknown): Promise<unknown> {

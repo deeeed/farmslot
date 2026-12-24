@@ -80,7 +80,7 @@ export class GitHubIdentityWriter {
   ): Promise<PersonSessionGrant> {
     const secrets = await prepareSecretWork([], 2);
     return mutateCredentialStore(this.runtime, false, (store) =>
-      signInGitHubIdentity(store, member, (current, identity) =>
+      signInGitHubIdentity(store, member, this.now(), (current, identity) =>
         issuePersonSession(
           current,
           identity.principalId,

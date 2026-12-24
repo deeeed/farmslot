@@ -16,6 +16,7 @@ import {
   getResourceCache,
   getResourceStoreMetadata,
   getResourceStoreNotice,
+  getResourceWorkspaceAccess,
   getResourceWorkspaceKey,
   subscribeResourceCache,
 } from '../resource-cache.js';
@@ -46,7 +47,10 @@ export class ResourceStoreNotice extends LitElement {
   @state() private syncState: ResourceSyncState = { status: 'syncing' };
   private cache?: GatewayResourceCache;
   private route?: string;
-  private readonly routeChanged = () => this.bindSync();
+  private readonly routeChanged = () => {
+    this.bindSync();
+    this.requestUpdate();
+  };
   private stopSync?: () => void;
   private stop?: () => void;
   private bindSync(): void {
@@ -111,6 +115,7 @@ export class ResourceStoreNotice extends LitElement {
     this.stop = subscribeResourceCache(() => {
       this.notice = getResourceStoreNotice();
       this.bindSync();
+      this.requestUpdate();
     });
     this.notice = getResourceStoreNotice();
     this.bindSync();
@@ -123,11 +128,15 @@ export class ResourceStoreNotice extends LitElement {
     super.disconnectedCallback();
   }
   render() {
-    return html` <div class="sync" role="status" data-testid="resource-sync-status">
-        ${resourceSyncLabel(this.syncState)}
-      </div>
-      ${this.notice
-        ? html`<div role="status" data-testid="resource-store-notice">${this.notice}</div>`
-        : nothing}`;
+    // A member's pages read the gateway directly, so no saved data has a state to report.
+    const direct = getResourceWorkspaceAccess() === 'member' && hashRoute() !== 'native';
+    return html` ${direct
+      ? nothing
+      : html`<div class="sync" role="status" data-testid="resource-sync-status">
+          ${resourceSyncLabel(this.syncState)}
+        </div>`}
+    ${this.notice
+      ? html`<div role="status" data-testid="resource-store-notice">${this.notice}</div>`
+      : nothing}`;
   }
 }

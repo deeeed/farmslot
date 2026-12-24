@@ -40,6 +40,7 @@ import { isStoreScreenshotMode, seedStoreScreenshotMode } from '../lib/store-scr
 import { colors } from '../lib/theme';
 import { StartupRunDestinationProvider } from '../lib/use-startup-run-destination';
 import { useWorkspaceRenderAccess } from '../lib/use-workspace-render-access';
+import { opensOnlyOwnChat } from '../lib/workspace-access';
 import { useAttentionPrefsStore } from '../store/attention-prefs';
 import { useConnectionStore } from '../store/connection';
 import { useFeatureFlagsStore } from '../store/feature-flags';
@@ -113,8 +114,8 @@ function CompanionRootLayout() {
           {farm ? <GlobalFilterCoordinator /> : null}
           {!isStoreScreenshotMode ? (
             <AppUpdatesMonitor
-              coldLaunchReady={!initializing || access === 'farm' || access === 'native'}
-              allowColdLaunchAutoReload={access === 'farm' || access === 'native'}
+              coldLaunchReady={!initializing || access !== 'none'}
+              allowColdLaunchAutoReload={access !== 'none'}
             />
           ) : null}
           {access === 'farm' && !isStoreScreenshotMode ? (
@@ -145,7 +146,7 @@ function CompanionRootLayout() {
                 options={{ headerShown: false }}
               />
             </Stack.Protected>
-            <Stack.Protected guard={farm || renderAccess === 'native'}>
+            <Stack.Protected guard={farm || opensOnlyOwnChat(renderAccess)}>
               <Stack.Screen name="native" options={{ title: 'Conversations' }} />
               <Stack.Screen name="native-file" options={{ title: 'File' }} />
             </Stack.Protected>

@@ -98,6 +98,7 @@ import {
 } from '../security/work-originator.js';
 import { beginGoalAdmissionPass } from '../work-graph/goal-policy.js';
 
+import { assertAllowedSlots, normalizeAllowedSlots } from './allowed-slots.js';
 import { holdCoverage, withoutHeldCoverage } from './coverage-holds.js';
 import { isQueueCapHeld } from './dispatch-caps.js';
 import {
@@ -737,16 +738,6 @@ export async function loadQueue(): Promise<void> {
 }
 
 // ─── Public API ───
-
-function assertAllowedSlots(allowedSlots: string[] | null | undefined, action: string): void {
-  if (Array.isArray(allowedSlots) && allowedSlots.length === 0) {
-    throw new Error(`Cannot ${action}: active slot filters resolved to no matching slots`);
-  }
-}
-
-function normalizeAllowedSlots(allowedSlots: string[] | null | undefined): string[] | null {
-  return Array.isArray(allowedSlots) && allowedSlots.length > 0 ? [...allowedSlots] : null;
-}
 
 /** Rule, submission and repair work (prWork) never delegates authorship. */
 function delegatesStaticReview(
@@ -1507,6 +1498,7 @@ export function queuedRunCreateParams(
     devInteractiveProfile: item.devInteractiveProfile,
     tags: item.tags,
     initialContext: item.initialContext,
+    taskNote: item.prWork?.requesterNote,
     ticketData: item.ticketData,
     backlogItemId: item.backlogItemId,
     workGraphId: item.workGraphId,

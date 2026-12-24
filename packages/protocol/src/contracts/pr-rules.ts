@@ -338,6 +338,8 @@ export interface PRReviewRequest {
 
 export interface PRReviewSubmission {
   sourceReview?: PRQaSourceReview;
+  /** The held request this submission accepted; absent for the owner's own submissions. */
+  accepted?: import('./member.js').AcceptedReviewRequest;
   id: string;
   ownerId: string;
   ownerGeneration?: number;
@@ -369,6 +371,10 @@ export type PRReviewContribution = {
   policySources?: import('./config.js').PRWorkflowDefaultSources;
   sourceReview?: PRQaSourceReview;
   reviewObservation?: PRReviewObservation;
+  /** Gateway-derived: whose held request this contribution serves. */
+  requestedBy?: import('./member.js').PRReviewRequester;
+  /** The requester's note, only when the owner included it. */
+  requesterNote?: string;
   teamId: string;
   teamRevision: number;
   ownerId: string;

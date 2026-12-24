@@ -159,6 +159,10 @@ export const Events = {
   OPERATOR_PREFS_UPDATED: 'operator.prefs.updated',
   OPERATOR_PINS_UPDATED: 'operator.pins.updated',
   OPERATOR_QUICK_ASKS_UPDATED: 'operator.quickAsks.updated',
+  /** A member's own board, requests or machines changed. It carries no rows: the member reads them. */
+  MEMBER_WORKSPACE_UPDATED: 'member.workspace.updated',
+  /** The review requests waiting for a team changed. Administrators only, without rows. */
+  PR_REVIEW_HELD_UPDATED: 'prReview.held.updated',
 } as const;
 
 // ─── Event payload types ───
