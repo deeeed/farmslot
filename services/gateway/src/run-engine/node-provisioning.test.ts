@@ -76,6 +76,7 @@ echo "$*" >> '${calls}'
 case "$1" in
 latest) printf '24.1.0\\n24.11.0\\n24.11.1\\n24.19.0\\n' | awk -v q="$3" 'index($0, q) == 1' | tail -n 1 | grep . || { echo "No compatible versions available (nodejs $3)" >&2; exit 1; } ;;
 install) [ ! -e '${root}/broken' ] || { echo 'node-build: definition not found' >&2; exit 2; }
+  [ ! -e '${root}/hang' ] || { sleep 60 & echo $! > '${root}/hung'; exit 0; }
   sleep 0.2; mkdir -p '${installs}'/"$3" && cp -R '${template}' '${installs}'/"$3"/bin ;;
 reshim) : ;;
 *) exit 9 ;;
@@ -86,6 +87,7 @@ esac
     script(
       path.join(shims, tool),
       `#!/bin/sh
+[ "$1" != -e ] || echo probe >> '${root}/probes'
 pin=$(awk '$1 == "nodejs" { print $2; exit }' .tool-versions 2>/dev/null)
 if [ -z "$pin" ]; then
   pin=$(cat .nvmrc 2>/dev/null || cat .node-version); pin=\${pin#v}
@@ -194,7 +196,7 @@ test('a missing minor that an older base pins is installed beside the others', a
   assert.deepEqual(slot.asdfCalls(), [
     'latest nodejs 24.11.',
     'install nodejs 24.11.1',
-    'reshim nodejs',
+    'reshim nodejs 24.11.1',
   ]);
   assert.deepEqual(readdirSync(slot.installs).sort(), ['24.11.1', '24.16.0']);
   assert.ok(existsSync(path.join(slot.installs, '24.11.1/bin/yarn')), 'Corepack is enabled');
@@ -209,7 +211,7 @@ test('a missing minor that an older base pins is installed beside the others', a
 test('an exact .node-version pin is installed as written', async (t) => {
   const slot = asdfFixture(t);
   await slot.admit(slot.pinned({ '.node-version': '24.11.0\n' }));
-  assert.deepEqual(slot.asdfCalls(), ['install nodejs 24.11.0', 'reshim nodejs']);
+  assert.deepEqual(slot.asdfCalls(), ['install nodejs 24.11.0', 'reshim nodejs 24.11.0']);
 });
 
 test('the pin installed is the one asdf obeys: .tool-versions over .nvmrc', async (t) => {
@@ -218,7 +220,7 @@ test('the pin installed is the one asdf obeys: .tool-versions over .nvmrc', asyn
     both.admit(both.pinned({ '.tool-versions': 'nodejs 24.11.0\n', '.nvmrc': 'v24.19.0\n' })),
     refusal(/resolved v24\.11\.0; expected v24\.19\.0 from \.nvmrc/),
   );
-  assert.deepEqual(both.asdfCalls(), ['install nodejs 24.11.0', 'reshim nodejs']);
+  assert.deepEqual(both.asdfCalls(), ['install nodejs 24.11.0', 'reshim nodejs 24.11.0']);
 });
 
 test('a pin that names no installable version is refused without calling asdf', async (t) => {
@@ -230,6 +232,26 @@ test('a pin that names no installable version is refused without calling asdf', 
   assert.deepEqual(slot.asdfCalls(), []);
   for (const pin of ['24', '>=24.11', '24.x', '24.11; id', '24.11.1-rc.1', '', '../24.11'])
     assert.equal(installableNodeVersion(pin), undefined, pin);
+});
+
+test('a pin is read as written, and another blocker leaves asdf alone', async (t) => {
+  const slot = asdfFixture(t);
+  await assert.rejects(
+    slot.admit(slot.pinned({ '.nvmrc': 'v24.1 1\n' })),
+    refusal(/24\.1 1 from \.nvmrc is neither/),
+  );
+  const target = slot.pinned({ '.nvmrc': 'v24.11\n' });
+  writeFileSync(path.join(slot.repo, '.git/index.lock'), '');
+  await assert.rejects(slot.admit(target), refusal(/Git index lock/, /v24\.11 pinned by/));
+  assert.deepEqual(slot.asdfCalls(), []);
+});
+
+test('a .node-version minor that another installed minor only resembles is refused', async (t) => {
+  const slot = asdfFixture(t);
+  await assert.rejects(
+    slot.admit(slot.pinned({ '.node-version': '24.1\n' })),
+    refusal(/resolved v24\.16\.0; expected 24\.1 from \.node-version/),
+  );
 });
 
 test('an unresolvable pin refuses the run with the reason', async (t) => {
@@ -264,6 +286,16 @@ test('an install the worker shell still does not select refuses after one more p
     refusal(/Node 24\.11\.1 is installed, but .*DYNAMIC_STRATEGY=latest_installed/),
   );
   assert.equal(slot.asdfCalls().length, 3, 'one attempt');
+  const probes = readFileSync(path.join(slot.root, 'probes'), 'utf8').trim().split('\n');
+  assert.equal(probes.length, 4, 'both commits, before and after');
+});
+
+test('an install that hangs is stopped with everything it started', async (t) => {
+  const slot = asdfFixture(t);
+  writeFileSync(path.join(slot.root, 'hang'), '');
+  assert.match((await slot.provision('24.11.0', 1)).error, /did not finish within the time limit/);
+  const pid = Number(readFileSync(path.join(slot.root, 'hung'), 'utf8'));
+  assert.throws(() => process.kill(pid, 0), /ESRCH/);
 });
 
 test('installs on one host take turns, and a held lock is reported', async (t) => {
@@ -271,6 +303,11 @@ test('installs on one host take turns, and a held lock is reported', async (t) =
   const results = await Promise.all([slot.provision('24.11'), slot.provision('24.11')]);
   assert.deepEqual(results.map((fact) => fact.installed).sort(), [false, true]);
   assert.equal(slot.asdfCalls().filter((call) => call.startsWith('install')).length, 1);
+  // An install that was there first keeps the package managers it has.
+  const yarn = path.join(slot.installs, '24.16.0/bin/yarn');
+  rmSync(yarn);
+  assert.equal((await slot.provision('24.16.0')).installed, false);
+  assert.equal(existsSync(yarn), false);
   // asdf's loose match would answer 24.1 with 24.19.0.
   assert.equal((await slot.provision('24.1')).version, '24.1.0');
 

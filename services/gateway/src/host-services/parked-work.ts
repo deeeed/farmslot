@@ -30,7 +30,7 @@ export class ParkedWorkError extends GatewayMethodError {
   constructor(
     code: string,
     message: string,
-    /** NESTED_WORKSPACE only: the checkouts in the way, relative to the slot repository. */
+    /** NESTED_WORKSPACE before any change: the checkouts in the way, relative to the slot repository. */
     readonly nestedCheckouts: readonly string[] = [],
   ) {
     super(`PARKED_WORK_${code}`, message, {

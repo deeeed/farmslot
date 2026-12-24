@@ -15,7 +15,7 @@ export type RetainNestedCheckouts = <T>(operation: string, attempt: () => Promis
 /**
  * A guarded Git command refuses to run while a nested checkout stands where the target's ignore
  * rules would hand it to `git clean`: an older base may not ignore a cache directory the current
- * one does (7f0496ff). That refusal comes before the command, so the checkouts it names are moved
+ * one does (7f0496ff). The refusal names checkouts only when nothing has changed yet, so they are moved
  * aside as a release does (F310) and the operation runs once more. A second refusal stands.
  */
 export function nestedCheckoutRetention(context: NestedCheckoutContext): RetainNestedCheckouts {
@@ -39,6 +39,7 @@ export function nestedCheckoutRetention(context: NestedCheckoutContext): RetainN
           `Moved nested checkout ${path} aside to ${retainedAt}; nothing was deleted. Retrying ${operation}`,
         );
       await recordRetention(context);
+      checkAborted();
       return attempt();
     }
   };

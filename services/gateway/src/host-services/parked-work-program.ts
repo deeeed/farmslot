@@ -11,6 +11,8 @@ const crypto = require('node:crypto');
 const cp = require('node:child_process');
 const UNLOCK_STALE_INDEX_LOCK = ${JSON.stringify(UNLOCK_STALE_INDEX_LOCK_COMMAND)};
 const input = JSON.parse(process.argv[1]);
+// Set before the first change to the checkout: only a refusal before it may be retried.
+let mutated = false;
 const repo = input.repo.startsWith('~/') ? path.join(os.homedir(), input.repo.slice(2)) : input.repo;
 const temporary = input.op==='waitIndex' ? null : fs.mkdtempSync(path.join(os.tmpdir(), 'farm-park-'));
 const env = { ...process.env };
@@ -299,6 +301,7 @@ function retryLocked(attempt, unchanged) {
 function runCommand(unchanged) {
   const commandEnv={...env,GIT_CONFIG_PARAMETERS:(env.GIT_CONFIG_PARAMETERS?env.GIT_CONFIG_PARAMETERS+' ':'')+"'core.hooksPath=/dev/null' 'submodule.recurse=false'"};
   let again=false;
+  mutated=true;
   const {r}=retryLocked(() => {
     // The first attempt has the caller's limit; a later one stops in time to report itself.
     const timeout=again ? Math.max(1,deadline-Date.now()) : undefined;
@@ -350,6 +353,7 @@ function restore() {
   let name=input.restoreBranch || 'restored/parked-'+hash(saved.ref).slice(0,12);
   if(input.restoreBranch && refSha('refs/heads/'+name)) fail('BRANCH_EXISTS','The replay branch already exists');
   if(!input.restoreBranch && refSha('refs/heads/'+name)) name+='-'+crypto.randomBytes(4).toString('hex');
+  mutated=true;
   git(['clean','-fd']);
   restoreStep(trees, () => git(['reset','--hard','--no-recurse-submodules','HEAD']));
   restoreStep(trees, () => git(['checkout','-b',name,original]));
@@ -431,7 +435,7 @@ try {
   else fail('INVALID_OPERATION','Unknown parked-work operation');
   process.stdout.write(JSON.stringify({ok:true,value})+'\n');
 } catch(error) {
-  process.stdout.write(JSON.stringify({ok:false,code:error.code||'PARK_FAILED',message:error.code?error.message:'Parked-work operation failed',nestedCheckouts:error.nestedCheckouts})+'\n');
+  process.stdout.write(JSON.stringify({ok:false,code:error.code||'PARK_FAILED',message:error.code?error.message:'Parked-work operation failed',nestedCheckouts:mutated?undefined:error.nestedCheckouts})+'\n');
   process.exitCode=error.code==='WORK_CHANGED'?42:1;
 } finally { if(temporary) fs.rmSync(temporary,{recursive:true,force:true}); }
 `;

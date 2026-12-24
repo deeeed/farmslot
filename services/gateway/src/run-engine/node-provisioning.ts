@@ -13,6 +13,8 @@ export interface NodePin {
   pin: string;
   /** The version file that declares it. */
   source: string;
+  /** The declaration holds characters the diagnostic dropped, so `pin` is not what it says. */
+  altered?: true;
 }
 
 /** `major.minor` or an exact version, without its `v`; aliases, ranges and bare majors are not installed. */
@@ -39,9 +41,10 @@ def finish(**fact):
  sys.exit(0)
 def fail(message): finish(error=message)
 def stop():
- if child is None or child.poll() is not None: return
+ if child is None: return
+ # The group can outlive its leader. No group left, or only a zombie (EPERM on macOS), is stopped.
  try: os.killpg(child.pid,signal.SIGKILL)
- except ProcessLookupError: pass # It exited between the check and the signal.
+ except (ProcessLookupError,PermissionError): pass
 def cancelled(*_):
  stop()
  sys.exit(143)
@@ -57,7 +60,8 @@ def run(args,path=None):
  try: out,err=child.communicate(timeout=left)
  except subprocess.TimeoutExpired:
   stop()
-  child.communicate()
+  try: child.communicate(timeout=5)
+  except subprocess.TimeoutExpired: pass # A process that left the group holds the pipe; do not wait for it.
   fail(name+' did not finish within the time limit')
  out,err=(re.sub(r'\x1b\[[0-9;]*m','',part.decode(errors='replace')).strip() for part in (out,err))
  if child.returncode: fail('%s exited %d: %s'%(name,child.returncode,' '.join((err or out).split())[-400:]))
@@ -89,8 +93,9 @@ def provision():
  if not os.path.exists(node) or run([node,'--version'])!='v'+version: fail('the install at '+os.path.dirname(bin)+' has no working Node '+version+'; remove it with: asdf uninstall nodejs '+version)
  # Node 25 and later ship no Corepack; the probe that follows decides whether that matters.
  corepack=os.path.join(bin,'corepack')
- if os.path.exists(corepack) and not os.path.lexists(os.path.join(bin,'yarn')): run([corepack,'enable','--install-directory',bin],bin)
- run([asdf,'reshim','nodejs'])
+ # An install that was already there may have its own package managers, which Corepack replaces.
+ if not present and os.path.exists(corepack): run([corepack,'enable','--install-directory',bin],bin)
+ run([asdf,'reshim','nodejs',version])
  finish(version=version,installed=not present)
 try: provision()
 except OSError as error: fail(str(error))
@@ -122,8 +127,8 @@ export async function provisionNodePins({
   onStep,
 }: NodeProvisionInput): Promise<{ versions: string[] } | { failure: string }> {
   const wanted = new Set<string>();
-  for (const { pin, source } of pins) {
-    const version = installableNodeVersion(pin);
+  for (const { pin, source, altered } of pins) {
+    const version = altered ? undefined : installableNodeVersion(pin);
     if (!version)
       return {
         failure: `Node was not installed automatically: ${pin} from ${source} is neither major.minor nor an exact version.`,

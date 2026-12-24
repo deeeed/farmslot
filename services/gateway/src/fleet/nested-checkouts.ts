@@ -9,6 +9,8 @@ import { withFarmGitConfig } from '../core/farm-git.js';
 import { execOnSlot, type SlotVars } from '../core/index.js';
 import { shellQuote } from '../core/tmux.js';
 
+import { checkoutMoveCommand } from './nested-checkout-move.js';
+
 /**
  * Directories an install or build recreates. The archive lists them instead of packing them:
  * macpro-audiolab-4's task held a worker's 14 GB baseline checkout, mostly node_modules and
@@ -28,10 +30,11 @@ export interface SkippedScaffolding {
   commonDir?: string;
   /** A clone's registered linked worktrees, by absolute path before the move. */
   worktrees?: string[];
-  /** Its `.git` file belongs to a submodule, or to no repository: a move would break it. */
+  /** A submodule, a worktree that holds some, or no repository: a move would break it. */
   unmovable?: true;
-  /** Checkouts only: where the directory really is. */
+  /** Checkouts only: where the directory really is, and which directory that was. */
   realpath?: string;
+  inode?: string;
   dirtyFiles?: number;
   stashes?: number;
   remote?: string;
@@ -81,15 +84,18 @@ async function inventoryDirectories(
     `cd ${shellQuote(vars.remoteRepo)} || exit 1`,
     `{ ${listing}`,
     '} | while IFS= read -r dir; do',
+    // Nothing outside the repository is inspected, let alone moved.
+    '  real="$(cd "$dir" 2>/dev/null && pwd -P)"; case "$real/" in "$(pwd -P)"/*) ;; *) printf "X\\t%s\\n" "$dir"; continue ;; esac',
     '  size="$(du -sk "$dir" 2>/dev/null | cut -f1)"',
     '  if [ ! -e "$dir/.git" ]; then printf "R\\t%s\\t%s\\n" "$dir" "$size"; continue; fi',
     '  linked=0; [ -f "$dir/.git" ] && linked=1',
     '  dirty="$(git -C "$dir" status --porcelain --untracked-files=all --ignore-submodules=none 2>/dev/null | wc -l | tr -d " ")"',
     '  stashes="$(git -C "$dir" stash list 2>/dev/null | wc -l | tr -d " ")"',
-    '  common="$(cd "$(git -C "$dir" rev-parse --git-common-dir)" 2>/dev/null && pwd -P)"',
-    // A linked worktree's Git directory names its repository; a submodule's does not.
-    '  movable=1; [ "$linked" = 0 ] || [ -f "$(git -C "$dir" rev-parse --absolute-git-dir 2>/dev/null)/commondir" ] || movable=0',
-    '  printf "C\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n" "$dir" "$size" "$linked" "$dirty" "$stashes" "$(git -C "$dir" remote get-url origin 2>/dev/null)" "$(git -C "$dir" rev-parse HEAD 2>/dev/null)" "$(df -P "$dir" | awk \'NR==2{print $1}\')" "$common" "$movable" "$(cd "$dir" && pwd -P)"',
+    '  common="$(cd "$dir" && cd "$(git rev-parse --git-common-dir)" 2>/dev/null && pwd -P)"',
+    // A linked worktree's Git directory names its repository; a submodule's does not. Git itself
+    // refuses to move a worktree with submodules.
+    '  movable=1; [ "$linked" = 0 ] || { own="$(git -C "$dir" rev-parse --absolute-git-dir 2>/dev/null)"; [ -f "$own/commondir" ] && [ ! -e "$own/modules" ]; } || movable=0',
+    '  printf "C\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n" "$dir" "$size" "$linked" "$dirty" "$stashes" "$(git -C "$dir" remote get-url origin 2>/dev/null)" "$(git -C "$dir" rev-parse HEAD 2>/dev/null)" "$(df -P "$dir" | awk \'NR==2{print $1}\')" "$common" "$movable" "$real" "$(ls -di "$dir" | awk \'{print $1}\')"',
     '  [ "$linked" = 1 ] || git -C "$dir" worktree list --porcelain 2>/dev/null | sed -n "s/^worktree //p" | while IFS= read -r tree; do printf "W\\t%s\\t%s\\n" "$dir" "$(cd "$tree" 2>/dev/null && pwd -P || printf %s "$tree")"; done',
     'done',
     `base=${retainedBase ? shellQuote(retainedBase) : '"$HOME/slot-retained"'}`,
@@ -119,6 +125,8 @@ function readInventory(stdout: string) {
     const [kind, ...fields] = line.split('\t');
     const [dir, size] = fields;
     if (kind === 'V') volume = fields;
+    else if (kind === 'X')
+      throw new Error(`Refusing to inspect ${dir}: it is missing or resolves outside the checkout`);
     else if (kind === 'W') {
       const checkout = skipped.find((entry) => entry.path === dir);
       if (checkout && fields[1]) (checkout.worktrees ??= []).push(fields[1]);
@@ -137,7 +145,8 @@ function kilobytes(size: string | undefined): number | null {
 }
 
 function readCheckout(dir: string, fields: string[]): SkippedScaffolding {
-  const [, size, linked, dirty, stashes, remote, head, , commonDir, movable, realpath] = fields;
+  const [, size, linked, dirty, stashes, remote, head, , commonDir, movable, realpath, inode] =
+    fields;
   return {
     path: dir,
     kind: 'checkout',
@@ -150,14 +159,15 @@ function readCheckout(dir: string, fields: string[]): SkippedScaffolding {
     ...(head ? { head } : {}),
     ...(movable === '0' ? { unmovable: true } : {}),
     ...(realpath ? { realpath } : {}),
+    ...(inode ? { inode } : {}),
   };
 }
 
 /**
- * Move nested checkouts into the slot's retention directory and repair their
- * worktree links: a clone repairs all of its worktrees, those that moved too at their new paths; a
- * linked worktree of a repository that stayed repairs its own link back. `manifest` is written
- * beside them before anything moves.
+ * Move nested checkouts into the slot's retention directory, all or none, and repair their
+ * worktree links from the repository that owns them: a clone names all of its worktrees, those
+ * that moved too at their new paths; a repository that stayed names the worktree that moved.
+ * `manifest` is written beside them before anything moves.
  */
 export async function retainNestedCheckouts(
   vars: SlotVars,
@@ -166,49 +176,42 @@ export async function retainNestedCheckouts(
   repoRealpath: string,
   manifest?: object,
 ): Promise<void> {
-  const moved = checkouts.map((entry) => ({
-    entry,
-    from: path.posix.join(repoRealpath, entry.path),
-    to: path.posix.join(retainedDir, entry.path),
-  }));
+  const moved = checkouts.map((entry) => {
+    const from = entry.realpath ?? path.posix.join(repoRealpath, entry.path);
+    return { entry, from, to: path.posix.join(retainedDir, entry.path) };
+  });
   const relocate = (target: string) => {
     const owner = moved.find(({ from }) => target === from || target.startsWith(`${from}/`));
     return owner && `${owner.to}${target.slice(owner.from.length)}`;
   };
-  const repairs = moved.flatMap(({ entry, to }) => {
-    if (!entry.linkedWorktree) {
-      const trees = (entry.worktrees ?? []).filter((tree) => relocate(tree) !== to);
-      const relocated = trees.flatMap((tree) => relocate(tree) ?? []);
-      return trees.length
-        ? [['git -C', shellQuote(to), 'worktree repair', ...relocated.map(shellQuote)].join(' ')]
-        : [];
-    }
-    // Its repository moved too, so that clone's repair above covers it.
-    if (entry.commonDir && relocate(entry.commonDir)) return [];
-    return [`git -C ${shellQuote(to)} worktree repair`];
+  const undo = moved.flatMap(({ entry, from }) => {
+    const { commonDir } = entry;
+    if (!entry.linkedWorktree)
+      return [{ at: from, trees: (entry.worktrees ?? []).filter((tree) => tree !== from) }];
+    // Its repository moves too, so that clone's repair covers it.
+    return commonDir && !relocate(commonDir) ? [{ at: commonDir, trees: [from] }] : [];
   });
-  const result = await execOnSlot(
-    vars,
-    withFarmGitConfig(
-      [
-        'set -e',
-        `cd ${shellQuote(vars.remoteRepo)}`,
-        ...(manifest
-          ? [
-              `mkdir -p ${shellQuote(retainedDir)}`,
-              `printf '%s\\n' ${shellQuote(JSON.stringify(manifest, null, 2))} > ${shellQuote(path.posix.join(retainedDir, 'manifest.json'))}`,
-            ]
-          : []),
-        ...moved.flatMap(({ entry, to }) => [
-          `mkdir -p ${shellQuote(path.posix.dirname(to))}`,
-          `mv ${shellQuote(entry.path)} ${shellQuote(to)}`,
-          `printf '%s\\t%s\\n' ${shellQuote(entry.path)} ${shellQuote(to)} >> ${shellQuote(path.posix.join(retainedDir, 'RETAINED.tsv'))}`,
-        ]),
-        ...repairs,
-      ].join('\n'),
-    ),
-    { timeout: 120_000 },
-  );
+  const repairs = undo.map(({ at, trees }) => ({
+    at: relocate(at) ?? at,
+    trees: trees.map((tree) => relocate(tree) ?? tree),
+  }));
+  const command = checkoutMoveCommand({
+    repo: repoRealpath,
+    retainedDir,
+    moves: moved.map(({ entry, from }) => ({
+      from: path.posix.relative(repoRealpath, from),
+      path: entry.path,
+      to: entry.path,
+      inode: entry.inode ?? '',
+    })),
+    repairs,
+    undo,
+    ...(manifest ? { manifest } : {}),
+  });
+  const result = await execOnSlot(vars, withFarmGitConfig(command), {
+    timeout: 120_000,
+    noRetry: true,
+  });
   if (result.exitCode !== 0)
     throw new Error(`Cannot move nested checkouts aside: ${result.stderr}`);
 }
@@ -247,7 +250,7 @@ export async function retainWorkspaceCheckouts(
       );
     if (entry.unmovable)
       throw new Error(
-        `Refusing to move ${relative}: its Git directory is a submodule's or missing, and a move would break it`,
+        `Refusing to move ${relative}: it is a submodule, holds submodules of a linked worktree, or has no repository, and a move would break it`,
       );
   }
   if (!retainedRoot) throw new Error('No nested checkout was found to move aside');

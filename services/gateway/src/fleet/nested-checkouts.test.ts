@@ -1,6 +1,6 @@
 // Real Git repositories and a real move: what a prepare may take out of a slot checkout.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -9,7 +9,9 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -31,6 +33,7 @@ process.env.PATH = `${dfStub}:${process.env.PATH}`;
 test.after(() => rmSync(dfStub, { recursive: true, force: true }));
 
 await import('../runtime/mock-pty.test-support.js');
+const { checkoutMoveCommand } = await import('./nested-checkout-move.js');
 const { measureSlotRetention, retainWorkspaceCheckouts } = await import('./nested-checkouts.js');
 
 function git(cwd: string, ...args: string[]) {
@@ -114,6 +117,87 @@ test('worktree links survive the move on both sides', async (t) => {
   assert.doesNotMatch(git(f.source, 'worktree', 'list', '--porcelain'), /prunable/);
 });
 
+test('relative worktree links survive a move to another depth', async (t) => {
+  const f = fixture(t);
+  const add = (repo: string, at: string) =>
+    git(repo, '-c', 'worktree.useRelativePaths=true', 'worktree', 'add', '-q', '--detach', at);
+  const clone = f.clone('cache/clone');
+  const outside = path.join(f.root, 'outside');
+  add(clone, outside);
+  add(f.source, path.join(f.repo, 'cache/linked'));
+  const [, linked] = await f.retain('cache/clone', 'cache/linked');
+  const head = git(f.source, 'rev-parse', 'HEAD');
+  assert.equal(git(outside, 'rev-parse', 'HEAD'), head);
+  assert.equal(git(linked!.retainedAt, 'rev-parse', 'HEAD'), head);
+});
+
+test('a slot directory on another volume is refused by the move itself', async (t) => {
+  const f = fixture(t);
+  const clone = f.clone('cache/clone');
+  mkdirSync(f.retainedBase);
+  // `df` sees the base directory; only the slot's own entry leads to another device.
+  symlinkSync('/dev', path.join(f.retainedBase, 'fixture-slot'));
+  await assert.rejects(f.retain('cache/clone'), /is not on the volume of cache\/clone/);
+  assert.ok(existsSync(path.join(clone, 'README.md')));
+});
+
+test('a parent replaced by a link, or another directory, after the inspection stays', async (t) => {
+  const f = fixture(t);
+  const clone = f.clone('cache/clone');
+  const elsewhere = path.join(f.root, 'elsewhere');
+  const move = (inode: string) =>
+    spawnSync(
+      '/bin/sh',
+      [
+        '-c',
+        checkoutMoveCommand({
+          repo: f.repo,
+          retainedDir: path.join(f.retainedBase, 'fixture-slot/batch'),
+          moves: [{ from: 'cache/clone', path: 'cache/clone', to: 'cache/clone', inode }],
+          repairs: [],
+          undo: [],
+        }),
+      ],
+      { encoding: 'utf8' },
+    );
+  assert.match(move('1').stderr, /cache\/clone changed since it was inspected/);
+  const inode = String(statSync(clone).ino);
+  renameSync(path.join(f.repo, 'cache'), elsewhere);
+  symlinkSync(elsewhere, path.join(f.repo, 'cache'));
+  assert.notEqual(move(inode).status, 0);
+  assert.ok(existsSync(path.join(elsewhere, 'clone/README.md')));
+  assert.equal(existsSync(f.retainedBase), false);
+});
+
+test('a failed link repair puts every checkout back', async (t) => {
+  const f = fixture(t);
+  const clone = f.clone('cache/clone');
+  const result = spawnSync(
+    '/bin/sh',
+    [
+      '-c',
+      checkoutMoveCommand({
+        repo: f.repo,
+        retainedDir: path.join(f.retainedBase, 'batch'),
+        moves: [
+          {
+            from: 'cache/clone',
+            path: 'cache/clone',
+            to: 'cache/clone',
+            inode: String(statSync(clone).ino),
+          },
+        ],
+        repairs: [{ at: f.root, trees: [f.root] }],
+        undo: [],
+      }),
+    ],
+    { encoding: 'utf8' },
+  );
+  assert.match(result.stderr, /worktree links could not be repaired/);
+  assert.ok(existsSync(path.join(clone, 'README.md')));
+  assert.equal(existsSync(path.join(f.retainedBase, 'batch/RETAINED.tsv')), false);
+});
+
 test('a path that leaves the checkout is refused and nothing moves', async (t) => {
   const f = fixture(t);
   const elsewhere = path.join(f.root, 'elsewhere');
@@ -131,7 +215,7 @@ test('a path that leaves the checkout is refused and nothing moves', async (t) =
     await assert.rejects(f.retain('cache/good', escape), /not a path in the checkout/, escape);
   await assert.rejects(
     f.retain('cache/good', 'link/skills'),
-    /link\/skills: it resolves outside its place in the checkout/,
+    /link\/skills: it is missing or resolves outside the checkout/,
   );
   await assert.rejects(f.retain('cache/good', 'cache'), /cache: it is not a Git checkout/);
   assert.ok(existsSync(path.join(f.repo, 'cache/good/README.md')));
@@ -154,6 +238,13 @@ test('a submodule left by another branch is refused before its Git link would br
   const f = fixture(t);
   git(f.repo, 'submodule', 'add', '-q', f.source, 'vendor/sub');
   git(f.repo, 'rm', '-q', '--cached', 'vendor/sub');
-  await assert.rejects(f.retain('vendor/sub'), /its Git directory is a submodule's or missing/);
+  await assert.rejects(f.retain('vendor/sub'), /vendor\/sub: it is a submodule/);
+  // A linked worktree whose own submodules are checked out.
+  git(f.source, 'submodule', 'add', '-q', f.repo, 'inner');
+  git(f.source, 'commit', '-q', '-m', 'inner');
+  const linked = path.join(f.repo, 'cache/linked');
+  git(f.source, 'worktree', 'add', '-q', '--detach', linked);
+  git(linked, 'submodule', 'update', '-q', '--init');
+  await assert.rejects(f.retain('cache/linked'), /holds submodules of a linked worktree/);
   assert.equal(git(path.join(f.repo, 'vendor/sub'), 'status', '--porcelain'), '');
 });
