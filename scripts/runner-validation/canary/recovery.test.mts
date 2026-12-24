@@ -58,7 +58,7 @@ for (const cases of [undefined, ['node-timeout'], ['interrupted-teardown']] as c
       namedExports: {
         async startRemoteNodeStack(options: (typeof allocated)[number]) {
           allocated.push(options);
-          if (allocated.length === (cases ? 1 : 2)) rejectAllocation(stop);
+          if (allocated.length === (cases ? 1 : 3)) rejectAllocation(stop);
           return allocation;
         },
       },
@@ -83,7 +83,7 @@ for (const cases of [undefined, ['node-timeout'], ['interrupted-teardown']] as c
       }),
       stop,
     );
-    assert.equal(allocated.length, cases ? 1 : 2);
+    assert.equal(allocated.length, cases ? 1 : 3);
     assert.deepEqual(
       allocated.flatMap((stack) => stack.slots).sort(),
       (
@@ -95,6 +95,7 @@ for (const cases of [undefined, ['node-timeout'], ['interrupted-teardown']] as c
           'node-timeout',
           'fixer-scope',
           'eval-fix-turn',
+          'eval-fix-restart',
           'interrupted-teardown',
         ]
       )

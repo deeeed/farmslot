@@ -1,6 +1,6 @@
 import path from 'node:path';
 
-import type { ReviewIssue, Run } from '@farmslot/protocol';
+import type { Run } from '@farmslot/protocol';
 
 import type { RawProjectJson } from '../core/index.js';
 
@@ -44,43 +44,27 @@ export function judgeReferences(
 }
 
 /**
- * A fix brief's findings, one bullet each. For a blind worker, whose judge can name a
- * reference checkout it found itself, any path into one is masked; the judge's own receipt and
- * feedback files keep the original text.
+ * Whether text may point outside the checkout at a reference or sibling repository. It fails closed:
+ * any `-ref` name, `../` or home path counts, since free text cannot be masked reliably.
  */
-export function workerFindings(
-  run: Run,
-  issues: ReviewIssue[],
+export function mentionsReference(
+  text: string,
   repo: string,
   referenceRepos: RawProjectJson['reference_repos'],
-): string {
-  const text = issues
-    .map(
-      ({ file, line, description }) => `- **${line ? `${file}:${line}` : file}** — ${description}`,
-    )
-    .join('\n');
-  if (!run.engineState?.evalExperiment?.blind) return text;
-  const names = Object.values(referenceRepos ?? {}).flatMap((entry) => entry.local_name || []);
-  const masked = '[path outside this checkout]';
-  // Wherever a path starts, also inside `file://` or `--from=`, it is judged without its prefix.
-  const paths = text.replace(/(?<![\w.-])(?:~|\.\.)?\/[^\s`'"()<>[\],;|*]+/gu, (found) => {
-    const file = path.posix.normalize(found);
-    if (`${file}/`.startsWith(`${repo}/`)) return found;
-    const parts = file.split('/').map((part) => part.replace(/(?:[^\w.-].*|\.+)$/u, ''));
-    return parts.some((part) => names.includes(part) || /.-ref$/u.test(part)) ? masked : found;
+): boolean {
+  const found = text.toLowerCase();
+  const own = repo.toLowerCase();
+  const ownName = path.posix.basename(own);
+  if (/\w-ref(?![\w-])|\.\.\/|~\/|\$\{?home\b/u.test(found)) return true;
+  const besideCheckout = found.split(`${path.posix.dirname(own)}/`).slice(1);
+  if (besideCheckout.some((rest) => /^[\w.-]*/u.exec(rest)![0].replace(/\.+$/u, '') !== ownName))
+    return true;
+  const outsideOwn = found.replaceAll(own, '');
+  return Object.values(referenceRepos ?? {}).some(({ local_name: name }) => {
+    const reference = name?.trim().toLowerCase();
+    return Boolean(reference) && reference !== ownName && outsideOwn.includes(reference!);
   });
-  // A declared reference is also known by its bare name.
-  return paths.replace(/(?<![\w./-])[\w.-]+(?:\/[^\s`'"()<>[\],;|*]*)?/gu, (found) =>
-    names.includes(found.split('/')[0]!.replace(/\.+$/u, '')) ? masked : found,
-  );
 }
-
-/**
- * A blind fix brief lists its findings once and never points at the judge's feedback files, which
- * hold its unmasked words. Templates without `{{ISSUES}}` relied on those files alone.
- */
-export const blindFeedback = (template: string, findings: string) =>
-  template.includes('{{ISSUES}}') ? 'Every finding is listed in this brief.' : findings;
 
 /** The isolation section of a brief: empty unless the run is a blind trial. */
 export const blindIsolation = (run: Run) =>

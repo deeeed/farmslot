@@ -2,23 +2,12 @@ import { type ReviewAttempt, type Run } from '@farmslot/protocol';
 
 import { upsertAgentContext } from '../../agents/contexts.js';
 import { onSlotReset } from '../../core/state.js';
-import {
-  endedFixSignal,
-  evalFixContext,
-  FIX_TURN_LOST,
-  keepWorkerBlock,
-  runEvalFixTurn,
-} from '../../evals/fix-turn.js';
+import { runEvalFixTurn } from '../../evals/fix-turn.js';
 import { readEvalJudgeReceipt, recordEvalJudgeResult } from '../../evals/judge.js';
 import { getRun, persistRunNow } from '../../runs/store.js';
 import { withNativeReviewMutation, withNativeReviewOperation } from '../native-review-operation.js';
 import { initReviewProgress } from '../progress.js';
-import {
-  liveNativeReviewer,
-  reReviewContinuation,
-  type ReviewAgentResult,
-  runReviewAgent,
-} from '../review-agent.js';
+import { liveNativeReviewer, type ReviewAgentResult, runReviewAgent } from '../review-agent.js';
 import { recordReviewedInputs } from '../reviewed-inputs.js';
 import {
   invalidateWarmReviewerSessions,
@@ -31,7 +20,6 @@ import {
   isRecoverableReviewStartupError,
   isReviewerCapacityError,
 } from '../terminal-result.js';
-import { UncommittedReviewFixError } from '../uncommitted-fix-error.js';
 
 import {
   prepareReviewExecutionPlan,
@@ -256,39 +244,6 @@ async function runFirstReviewPass(
   };
 }
 
-/**
- * A restarted eval fix turn whose send already left. Its worker gets no second turn: a fix the
- * worker ended, however it did, continues at its re-review, reattaching to a live reviewer. One
- * that has no end keeps the findings.
- */
-async function resumeSpentEvalFixTurn(
-  plan: ReviewExecutionPlan,
-  run: Run,
-  options: ReviewOptions,
-  onReusableResult: () => void,
-): Promise<ReviewResult | undefined> {
-  const first = options.resumeFromResult;
-  const spent = plan.evalJudge && first ? evalFixContext(getRun(plan.runId) ?? run) : undefined;
-  if (!first || !spent) return undefined;
-  const ended = spent.status === 'complete' ? undefined : await endedFixSignal(run, spent);
-  if (spent.status !== 'complete' && !ended)
-    return { ...first, retryCount: 1, reason: FIX_TURN_LOST };
-  let reviewed: ReviewResult;
-  try {
-    reviewed = await runFirstReviewPass(
-      { ...plan, mode: 'warm' },
-      run,
-      { ...options, rereview: reReviewContinuation(first) },
-      onReusableResult,
-    );
-  } catch (error) {
-    if (!(error instanceof UncommittedReviewFixError)) throw error;
-    // As without a restart: an uncommitted fix cannot be re-reviewed, so it ends blocked.
-    return { ...first, verdict: 'blocked', reason: ended?.reason ?? error.message };
-  }
-  return ended?.status === 'blocked' ? keepWorkerBlock(reviewed, ended.reason) : reviewed;
-}
-
 async function executeOwnedReview(
   runId: string,
   slotId: string,
@@ -346,11 +301,6 @@ async function executeOwnedReview(
         effort: plan.effort,
       };
     }
-
-    const resumed = await resumeSpentEvalFixTurn(plan, run, options, () => {
-      hasReusableReviewResult = true;
-    });
-    if (resumed) return resumed;
 
     if (options.resumeFromResult && !plan.refunded) {
       return await resumeReviewFromRecordedResult(plan, options);

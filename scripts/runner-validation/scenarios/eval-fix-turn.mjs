@@ -9,7 +9,8 @@ import { writeResultPackageManifest } from '../../../services/gateway/src/evals/
 
 const sha256 = (text) => createHash('sha256').update(text).digest('hex');
 
-export async function runScenario(c) {
+/** Admits a trial with `reviewMaxRetries: 1` and starts its scripted run. */
+export async function startOptedTrial(c, scripted) {
   const project = `recovery-${c.name}`;
   const baseSha = c.git('rev-parse', 'HEAD');
   const reference = path.join(c.stack.fixture, 'node-home', 'eval-fix-reference');
@@ -93,9 +94,14 @@ export async function runScenario(c) {
     reviewMode: undefined,
     reviewValidationDepth: undefined,
     reviewSequence: undefined,
+    ...(scripted ? { scripted } : {}),
   });
+}
 
-  const reviewsOf = (run) => run.agentContexts?.filter(({ role }) => role === 'review') ?? [];
+export const reviewsOf = (run) => run.agentContexts?.filter(({ role }) => role === 'review') ?? [];
+
+export async function runScenario(c) {
+  await startOptedTrial(c);
   let frozen;
   const reviewed = await c.wait(
     'the judge, one fix turn and the re-review complete',
@@ -117,8 +123,6 @@ export async function runScenario(c) {
   );
   assert.equal(reviewsOf(reviewed).length, 2, 'one judge and one re-review');
   const { firstOutput, fixTurn } = reviewed.engineState.evalExperiment.blind;
-  const fix = reviewed.agentContexts.find(({ role }) => role === 'review-fix');
-  assert.ok(fix?.promptDeliveredAt, 'the confirmed delivery is recorded on the fix context');
   assert.deepEqual(firstOutput, frozen, 'the first output did not move');
   assert.ok(fixTurn.finalOutput, fixTurn.reason);
   assert.notEqual(fixTurn.finalOutput.headSha, firstOutput.headSha);

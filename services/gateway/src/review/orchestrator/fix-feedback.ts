@@ -41,7 +41,6 @@ import {
   type TmuxFixDeliveryState,
 } from './fix-feedback-setup.js';
 import {
-  recordReviewFixDelivered,
   recordReviewFixDeliveryBoundary,
   recordReviewFixRunnerSession,
   rememberReviewFixTurn,
@@ -412,16 +411,7 @@ export async function sendFeedbackToWorker(
   fixBaseSha: string | null,
   findingsArtifactScope?: string | null,
 ): Promise<FixDeliveryAcceptance> {
-  return withNativeReviewMutation(async () => {
-    const accepted = await sendOwnedFeedbackToWorker(
-      vars,
-      issues,
-      taskDir,
-      runId,
-      fixBaseSha,
-      findingsArtifactScope,
-    );
-    await recordReviewFixDelivered(runId);
-    return accepted;
-  });
+  return withNativeReviewMutation(() =>
+    sendOwnedFeedbackToWorker(vars, issues, taskDir, runId, fixBaseSha, findingsArtifactScope),
+  );
 }

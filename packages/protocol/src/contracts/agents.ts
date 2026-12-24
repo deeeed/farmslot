@@ -225,8 +225,6 @@ export interface AgentContext {
   reviewFixAttempt?: number;
   /** Durable boundary recorded immediately before a task prompt may mutate the runner. */
   promptDeliveryStartedAt?: string;
-  /** When this attempt's fix prompt was confirmed to have reached the worker. */
-  promptDeliveredAt?: string;
   /** Exact CI fix prompt for duplicate-safe delivery recovery across gateway restarts. */
   ciFixPrompt?: string;
   /** Exact prompt acceptance from the runner's native protocol, not a model-written mark. */

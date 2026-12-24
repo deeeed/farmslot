@@ -1195,7 +1195,7 @@ async function runNativeReviewAttempt(
             usage,
             attempts: [
               {
-                mode: (fallbackRecord ?? context?.reviewFallback) ? 'cold' : input.mode,
+                mode: 'cold',
                 loopNumber,
                 verdict: feedback.verdict,
                 issues: feedback.issues,

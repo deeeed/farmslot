@@ -1,4 +1,4 @@
-// Recovery cases use disposable slots; teardown owns a separate restartable stack.
+// Recovery cases use disposable slots; each restarting case owns a separate stack.
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import { existsSync, watch, writeFileSync } from 'node:fs';
@@ -25,6 +25,7 @@ export const RECOVERY_CASES = [
   'node-timeout',
   'fixer-scope',
   'eval-fix-turn',
+  'eval-fix-restart',
   'interrupted-teardown',
 ] as const;
 type RecoveryCase = (typeof RECOVERY_CASES)[number];
@@ -86,6 +87,7 @@ export async function runRecoveryMatrix(options: {
                   'silent-reviewer',
                   'out-of-band-commit',
                   'eval-fix-turn',
+                  'eval-fix-restart',
                 ].includes(name),
                 ...REVIEWER,
                 mode: 'cold',
@@ -93,8 +95,8 @@ export async function runRecoveryMatrix(options: {
                 review_timeout_min: 0.5,
                 review_inactivity_timeout_min: 0.5,
               },
-              // The scripted worker edits a .txt file; the eval case scores it as source.
-              ...(name === 'eval-fix-turn'
+              // The scripted worker edits a .txt file; the eval cases score it as source.
+              ...(name.startsWith('eval-fix-')
                 ? { diff_analysis: { source_filter: { allowlist: { extensions: ['.txt'] } } } }
                 : {}),
               ci: { enabled: true, repo: 'fixture/recovery' },
@@ -130,18 +132,19 @@ export async function runRecoveryMatrix(options: {
     await writeFile(path.join(stack.holds, 'review'), 'swallow\n');
     return stack;
   };
-  // Restarting a shared gateway interrupts unrelated cases. The teardown case owns
-  // its restartable stack; all other jobs can now finish without a cross-case barrier.
+  // Restarting a shared gateway interrupts unrelated cases. Each restarting case owns
+  // its stack; all other jobs can now finish without a cross-case barrier.
+  const restarting: readonly RecoveryCase[] = ['eval-fix-restart', 'interrupted-teardown'];
   const groups: RecoveryCase[][] = [
-    cases.filter((name) => name !== 'interrupted-teardown'),
-    cases.filter((name) => name === 'interrupted-teardown'),
+    cases.filter((name) => !restarting.includes(name)),
+    ...restarting.map((own) => cases.filter((name) => name === own)),
   ].filter((names) => names.length);
   const stacks = await Promise.all(
     groups.map((names) =>
       startStack(
         names,
-        names.includes('interrupted-teardown')
-          ? path.join(options.evidence, 'teardown-stack')
+        restarting.includes(names[0]!)
+          ? path.join(options.evidence, `${names[0]}-stack`)
           : options.evidence,
       ),
     ),

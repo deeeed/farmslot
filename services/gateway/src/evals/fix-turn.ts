@@ -8,32 +8,35 @@ import type {
   EvalFixTurn,
   EvalFixTurnRecord,
   Run,
-  WorkerSignal,
 } from '@farmslot/protocol';
 
-import { loadSlotVars } from '../core/config.js';
+import { upsertAgentContext } from '../agents/contexts.js';
+import { loadProjectVars, loadSlotVars } from '../core/config.js';
+import { readReviewFeedbackFiles } from '../host-services/review-slot-ops.js';
 import { withNativeReviewMutation } from '../review/native-review-operation.js';
 import type { ReviewResult } from '../review/orchestrator.js';
-import { blockedReviewAttempt } from '../review/orchestrator/fix-completion.js';
-import { matchingRecoveredFixSignal } from '../review/orchestrator/fix-recovery-wait.js';
-import { reviewFixWasDelivered } from '../review/orchestrator/fix-session.js';
-import { readOptionalReviewFixSignal } from '../review/orchestrator/fix-signals.js';
+import { reviewFeedbackPathsForFix } from '../review/template-paths.js';
+import { resolveWorkerTaskDir } from '../review/templates.js';
 import { sha256Text } from '../run-engine/diff-artifact-utils.js';
 import { captureRunDiffSnapshot } from '../run-engine/diff-artifacts.js';
 import { getRun, persistRunNow } from '../runs/store.js';
-import { REVIEW_FIX_CHECKLIST_TARGET, slotTaskRelPath } from '../tasks/checklist-target.js';
+import { slotTaskRelPath } from '../tasks/checklist-target.js';
 
 import { stablePatchId } from './blind-inputs.js';
 import { ownedEpoch, updateBlind, verifyBlindTrialGit } from './blind-trial.js';
 import { FINAL_OUTPUT_DIFF_COPY, writeOutputDiff } from './output-diff-files.js';
 import { usesEvalTrialCapsule } from './trial-policy.js';
+import { mentionsReference } from './worker-isolation.js';
 
 export const EVAL_REVIEW_SCOPE = 'eval-first-output';
 export const FIX_TURN_LOST = 'The worker fix turn did not finish; the first findings stand.';
-export const FIX_TURN_BLOCKED = 'The worker blocked its fix; the first findings stand.';
+export const FIX_TURN_INTERRUPTED =
+  'A gateway restart or a failed review step interrupted the fix turn; the first findings stand.';
+export const FIX_TURN_SKIPPED =
+  'The findings mention a reference or sibling checkout, so they were not sent to the worker; the first findings stand.';
 
-/** The trial's fix pass once its send was recorded, whatever became of it. */
-export function evalFixContext(run: Run): AgentContext | undefined {
+/** The trial's fix pass once its context exists. */
+function evalFixContext(run: Run): AgentContext | undefined {
   return run.agentContexts?.find(
     (context) => context.role === 'review-fix' && context.artifactScope === EVAL_REVIEW_SCOPE,
   );
@@ -57,49 +60,6 @@ function resultOfFixTurn(first: ReviewResult, turn: EvalFixTurnRecord): ReviewRe
     retryCount: turn.delivered ? 1 : 0,
     maxRetries: 1,
   };
-}
-
-/** How the worker itself ended its fix. Its signal file outlives the gateway. */
-export async function endedFixSignal(
-  run: Run,
-  fix: AgentContext,
-): Promise<WorkerSignal | undefined> {
-  if (!run.slotId || !fix.taskFile) return undefined;
-  const vars = await loadSlotVars(run.slotId);
-  const taskDir = path.posix.dirname(fix.taskFile);
-  const signalPath = slotTaskRelPath(vars, taskDir, REVIEW_FIX_CHECKLIST_TARGET.signal);
-  const raw = await readOptionalReviewFixSignal(vars, signalPath);
-  return matchingRecoveredFixSignal(run.id, fix, raw);
-}
-
-/** As without a restart, a re-review never clears the block of the worker it followed. */
-export function keepWorkerBlock(reviewed: ReviewResult, reason = FIX_TURN_BLOCKED): ReviewResult {
-  const attempts = [...(reviewed.attempts ?? [])];
-  const last = attempts.pop();
-  if (last) attempts.push(blockedReviewAttempt(last, reason));
-  return { ...reviewed, verdict: 'blocked', reason, attempts };
-}
-
-/** The turn's re-review when a restart lost everything after its reviewer settled. */
-async function settledReReview(run: Run, first: ReviewResult): Promise<ReviewResult | undefined> {
-  const attempt = run.engineState?.evalExperiment?.blind?.fixReview;
-  const settled = run.agentContexts?.some(
-    (context) =>
-      context.role === 'review' &&
-      context.artifactScope === EVAL_REVIEW_SCOPE &&
-      context.reviewLoopNumber === attempt?.loopNumber &&
-      context.reviewResultValidatedAt,
-  );
-  if (!attempt || !settled) return undefined;
-  const reviewed: ReviewResult = {
-    ...first,
-    verdict: attempt.verdict === 'pass' ? 'pass' : 'issues',
-    issues: attempt.issues ?? [],
-    attempts: [...(first.attempts ?? []), attempt],
-  };
-  const fix = evalFixContext(run);
-  if (fix?.status !== 'blocked') return reviewed;
-  return keepWorkerBlock(reviewed, (await endedFixSignal(run, fix))?.reason);
 }
 
 async function captureFinalOutput(
@@ -137,18 +97,71 @@ async function captureFinalOutput(
   };
 }
 
-/** The fix context exists before its send, so a turn a restart lost needs proof of acceptance. */
-function fixReachedWorker(run: Run, result: ReviewResult): boolean {
-  const fix = evalFixContext(run);
-  if (!fix) return false;
-  if (reviewFixWasDelivered(fix)) return true;
-  return !result.fixDeliveryFailure && result.reason !== FIX_TURN_LOST;
+async function saveBlind(runId: string, patch: Partial<EvalBlindTrial>, reason: string) {
+  await withNativeReviewMutation(() => {
+    const blind = getRun(runId)?.engineState?.evalExperiment?.blind;
+    if (!blind) throw new Error('Blind trial disappeared during its fix turn.');
+    return persistRunNow(updateBlind(runId, { ...blind, ...patch }), reason);
+  });
+}
+
+async function recordFixTurn(
+  runId: string,
+  first: ReviewResult,
+  outcome: Omit<EvalFixTurnRecord, 'completedAt'>,
+): Promise<ReviewResult> {
+  const turn = { completedAt: new Date().toISOString(), ...outcome };
+  await saveBlind(runId, { fixTurn: turn }, 'eval fix turn recorded');
+  return resultOfFixTurn(first, turn);
+}
+
+/** The first findings stand: nothing the worker may have done is captured or judged. */
+const endWithFirstFindings = (runId: string, first: ReviewResult, reason: string) =>
+  recordFixTurn(runId, first, {
+    verdict: 'issues',
+    reason,
+    attempts: first.attempts ?? [],
+    delivered: false,
+  });
+
+/** Closes what the interrupted turn left open, so no later recovery or resume continues it. */
+async function settleInterruptedContexts(run: Run): Promise<void> {
+  const { stopSettledReviewer } = await import('../review/native-review-agent.js');
+  for (const context of run.agentContexts ?? []) {
+    const ofTurn =
+      context.role === 'review-fix' ||
+      (context.role === 'review' && (context.reviewLoopNumber ?? 1) > 1);
+    if (!ofTurn || context.artifactScope !== EVAL_REVIEW_SCOPE) continue;
+    if (!['launching', 'working', 'waiting'].includes(context.status)) continue;
+    if (context.role === 'review') await stopSettledReviewer(run.id, context.id);
+    await upsertAgentContext(run.id, context.role, { id: context.id, status: 'failed' });
+  }
+}
+
+/** Whether anything the fix brief gives the worker, inline or as a file, names a reference. */
+async function findingsMentionReference(run: Run, first: ReviewResult): Promise<boolean> {
+  if (!run.slotId) throw new Error('Blind trial has no assigned slot.');
+  const vars = await loadSlotVars(run.slotId);
+  const { projectJson } = await loadProjectVars(run.project);
+  const taskDir = await resolveWorkerTaskDir(vars, run.project, run.taskFile);
+  if (!taskDir) throw new Error('Blind trial has no worker task directory.');
+  const files = reviewFeedbackPathsForFix(run, taskDir);
+  const feedback = await readReviewFeedbackFiles(
+    vars,
+    files.map((file) => slotTaskRelPath(vars, taskDir, file)),
+  );
+  const findings = (first.issues ?? []).map(({ file, description }) => `${file}\n${description}`);
+  return mentionsReference(
+    [...findings, feedback].join('\n'),
+    vars.remoteRepo,
+    projectJson.reference_repos,
+  );
 }
 
 /**
- * Gives an opted-in trial its fix turn once the judge's first verdict is `issues`, records what it
- * left, and returns the review step's result. `runTurn` delivers the findings and re-reviews, or
- * continues a turn a restart interrupted. A recorded turn is returned as is.
+ * Gives an opted-in trial its one fix turn once the judge's first verdict is `issues`, records what
+ * it left, and returns the review step's result. `runTurn` delivers the findings and re-reviews. A
+ * recorded turn is returned as is; one that was interrupted ends without another send or review.
  */
 export async function runEvalFixTurn(
   runId: string,
@@ -160,38 +173,32 @@ export async function runEvalFixTurn(
   if (!before || !link?.reviewMaxRetries || !link.blind?.firstOutput) return first;
   if (first.verdict !== 'issues' || !first.issues?.length) return first;
   if (link.blind.fixTurn) return resultOfFixTurn(first, link.blind.fixTurn);
+  if (link.blind.fixTurnStartedAt) {
+    await settleInterruptedContexts(before);
+    return endWithFirstFindings(runId, first, FIX_TURN_INTERRUPTED);
+  }
+  if (await findingsMentionReference(before, first))
+    return endWithFirstFindings(runId, first, FIX_TURN_SKIPPED);
+  await saveBlind(runId, { fixTurnStartedAt: new Date().toISOString() }, 'eval fix turn started');
 
-  const result = (await settledReReview(before, first)) ?? (await runTurn());
+  const result = await runTurn();
   const run = getRun(runId);
   const blind = run?.engineState?.evalExperiment?.blind;
   if (!run || !blind) throw new Error('Blind trial disappeared during its fix turn.');
   const attempts = result.attempts ?? first.attempts ?? [];
   // A blocked, lost or unreviewed fix leaves no new verdict: the first findings stand.
   const reviewed = attempts.length > 1 && !result.skipped && result.verdict !== 'blocked';
-  const delivered = fixReachedWorker(run, result);
-  const captured = delivered
+  const delivered = Boolean(evalFixContext(run)) && !result.fixDeliveryFailure;
+  const captured: Pick<EvalFixTurn, 'finalOutput' | 'reason'> = delivered
     ? await captureFinalOutput(run, blind, link.packagePath)
     : { reason: 'The findings did not reach the worker.' };
-  // A worker that took its fix and then disappeared did not miss a delivery.
-  const lost = delivered && !reviewed && (result.fixDeliveryFailure || !result.reason);
-  const ended = lost ? FIX_TURN_LOST : result.reason;
+  const ended = result.reason ?? (delivered && !reviewed ? FIX_TURN_LOST : undefined);
   const reason = [ended, captured.reason].filter(Boolean).join('; ');
-  const turn: EvalFixTurnRecord = {
-    completedAt: new Date().toISOString(),
+  return recordFixTurn(runId, first, {
     verdict: reviewed && result.verdict === 'pass' ? 'pass' : 'issues',
     ...(reason ? { reason } : {}),
-    ...('finalOutput' in captured && captured.finalOutput
-      ? { finalOutput: captured.finalOutput }
-      : {}),
+    ...(captured.finalOutput ? { finalOutput: captured.finalOutput } : {}),
     attempts,
     delivered,
-  };
-  await withNativeReviewMutation(() => {
-    const current = getRun(runId)?.engineState?.evalExperiment?.blind ?? blind;
-    return persistRunNow(
-      updateBlind(runId, { ...current, fixTurn: turn, fixReview: undefined }),
-      'eval fix turn recorded',
-    );
   });
-  return resultOfFixTurn(first, turn);
 }
