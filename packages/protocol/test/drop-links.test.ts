@@ -10,8 +10,9 @@ import {
 
 const base = { type: DROP_LINKS_MESSAGE, v: 1 };
 
-test('a drop frame may only report ready or one bounded link to open', () => {
+test('a drop frame may only report its load or one bounded link to open', () => {
   assert.deepEqual(parseDropLinksFrameMessage({ ...base, kind: 'ready' }), { kind: 'ready' });
+  assert.deepEqual(parseDropLinksFrameMessage({ ...base, kind: 'loaded' }), { kind: 'loaded' });
   assert.deepEqual(parseDropLinksFrameMessage({ ...base, kind: 'open', href: '/drops/a' }), {
     kind: 'open',
     href: '/drops/a',

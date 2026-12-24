@@ -1,8 +1,8 @@
 // Links inside an HTML drop, on the Drops page and beside Chat, end to end on the built bundle: a
 // private gateway and real clicks in the sandboxed frame. None of the links has a target. Farmslot
 // and same-gateway `/drops/` links go there in Command Center, with Back; a web link opens a tab;
-// an `#anchor` scrolls. A script without a click, a forged address and another frame open nothing,
-// and a frame that did leave the drop offers it again.
+// an `#anchor` scrolls. A drop's own scripts, forged addresses and other frames open nothing, also
+// right after a click elsewhere on the page, and a frame that did leave the drop offers it again.
 // Run: yarn --cwd apps/command-center/ui build
 //      FARMSLOT_CDP_PORT=<port> node --import tsx apps/command-center/scripts/prove-drop-links.mjs
 // WORKBENCH_PROOF_OUTPUT keeps screenshots and results; DROP_LINKS_PROOF_SOURCES=1 serves the UI
@@ -17,10 +17,12 @@ import { cdpPort, log, open, resize, runProof, ui, until } from './lib/sessions-
 
 const SANDBOX = 'allow-scripts allow-popups allow-popups-to-escape-sandbox';
 const WEB = 'https://example.com/';
+/** The in-app links. */
 const LINKS = {
   view: 'farmslot://view/#drops?drop=links-target',
   gateway: `${ui}/drops/links-target`,
   path: '/drops/links-target',
+  fleet: 'farmslot://view/#fleet',
 };
 
 const BOARD = `<!doctype html><html><head><meta name="viewport" content="width=device-width"><style>
@@ -31,12 +33,22 @@ ${Object.entries(LINKS)
 <a id="web" href="${WEB}">web</a><a id="anchor" href="#section">anchor</a>
 <a id="handled" href="${WEB}" onclick="event.preventDefault();document.title='handled'">handled</a>
 <a id="unknown" href="farmslot://view/#no-such-view">unknown view</a>
-<button id="forge">forge</button><button id="leave" onclick="location='${WEB}'">leave</button>
+<button id="forge">forge</button><button id="own" onclick="view.click()">own button</button><button id="leave" onclick="location='${WEB}'">leave</button>
 <div style="height:3000px"></div><p id="section">Section</p>
 <script>document.body.dataset.origin=origin;
 addEventListener('click',(e)=>{document.body.dataset.clicked=e.target.id||e.target.textContent},true);
 forge.onclick=()=>{for(const href of ['javascript:alert(1)','${WEB}','${WEB}drops/links-target','#fleet','farmslot://view/#no-such-view'])
 parent.postMessage({type:'farmslot.drop-links',v:1,kind:'open',href},'*')};</script></body></html>`;
+/** Asks for a view in every way a script can, on every load. The page it comes from was clicked. */
+const HOSTILE = `<!doctype html><base target="_blank"><a id="a" href="${LINKS.view}">a</a>
+<a id="anchor" href="#section">anchor</a><div style="height:3000px"></div><p id="section">Section</p><script>
+UserActivation.prototype.__defineGetter__('isActive',()=>true);
+const open={type:'farmslot.drop-links',v:1,kind:'open',href:'${LINKS.view}'};
+const ask=()=>{const c=new MessageChannel();parent.postMessage({...open,kind:'ready',href:undefined},'*',[c.port2]);
+const d=new MessageChannel();parent.postMessage({type:open.type,v:1,kind:'ready'},'*',[d.port2]);
+for(const p of [c.port1,d.port1])p.postMessage(open);parent.postMessage(open,'*');a.click();document.body.dataset.asked=1;};
+ask();onload=()=>{ask();setTimeout(ask,100)};</script>`;
+const REDIRECT = `<!doctype html><script>location='${WEB}'</script>`;
 const TARGET = '<!doctype html><title>t</title><h1 id="arrived">Target drop</h1>';
 
 const STATE = `const host=all.find(e=>/^(CLIPBOARD-PANEL|WORKSPACE-DROP-PREVIEW)$/.test(e.tagName)&&shown(e));
@@ -133,6 +145,14 @@ async function linksOn(ctx, name, route) {
   await still(at, 'handled, unknown and forged links');
   assert.equal((await tabs()).length, 1, 'and no tab');
 
+  await keys.tap(await frame.point('own'));
+  await drive.reach((s) => s.title === 'links-target', `${name} link clicked by the drop's button`);
+  await drive.click("id('drops-back')");
+  await drive.reach((s) => s.title === 'links-board' && s.src, `${name} Back from it`);
+  frame.close();
+  ({ at, frame } = await visit());
+  await keys.tap(await frame.point('forge'));
+
   // The same request from a frame that is not the drop's, while the click is fresh.
   await page.evaluate(`(()=>{const f=document.createElement('iframe');f.id='other';f.sandbox='allow-scripts';
     f.srcdoc=${JSON.stringify(`<script>parent.postMessage({type:'farmslot.drop-links',v:1,kind:'open',href:'${LINKS.view}'},'*')</script>`)};
@@ -147,6 +167,7 @@ async function linksOn(ctx, name, route) {
     `${name} web tab`,
   );
   assert.equal(tab.canAccessOpener, false);
+  assert.equal(await frame.read(`document.getElementById('web').rel`), 'noopener noreferrer');
   await ctx.closeTab(tab);
   await page.session.call('Page.bringToFront');
   await still(at, 'web link');
@@ -155,7 +176,7 @@ async function linksOn(ctx, name, route) {
 
   // Links to another drop go there in this page, and Back returns to the board.
   const arrived = {};
-  for (const id of Object.keys(LINKS)) {
+  for (const id of ['view', 'gateway', 'path']) {
     ({ at, frame } = await visit());
     await keys.tap(await frame.point(id));
     const there = await drive
@@ -182,7 +203,14 @@ async function linksOn(ctx, name, route) {
     assert.equal(back.hash, at.hash);
     arrived[id] = there.hash;
   }
-  assert.equal((await tabs()).length, 1, 'drop links open no tab');
+  // So does any other view.
+  ({ at, frame } = await visit());
+  await keys.tap(await frame.point('fleet'));
+  frame.close();
+  arrived.fleet = (await drive.reach((s) => /^#fleet\b/.test(s.hash), `${name} fleet link`)).hash;
+  await page.evaluate('history.back()');
+  await drive.reach((s) => s.hash === at.hash && s.title === 'links-board', `${name} fleet Back`);
+  assert.equal((await tabs()).length, 1, 'in-app links open no tab');
 
   // A script can still take the frame elsewhere; the drop is one click away.
   ({ at, frame } = await visit());
@@ -201,6 +229,32 @@ async function linksOn(ctx, name, route) {
   return arrived;
 }
 
+/** Clicking a drop in the list lets the page act, but not the drop that click opens. */
+async function hostile({ page, drive, keys, errors, tabs }) {
+  await open({ page }, '#drops?drop=links-target');
+  const item = (slug) => `all.find(e=>e.classList?.contains('item')&&text(e).includes('/${slug}'))`;
+  await drive.click(item('links-hostile'));
+  const at = await drive.reach((s) => s.title === 'links-hostile' && s.src, 'hostile drop');
+  const frame = await dropFrame(drive, []); // Its blocked popups are logged.
+  assert.equal(await frame.read('document.body.dataset.asked'), '1');
+  await delay(600);
+  assert.deepEqual([(await drive.state()).hash, (await drive.state()).left], [at.hash, false]);
+  await keys.tap(await frame.point('anchor'));
+  await until(() => frame.read('scrollY>1000'), 'anchor under <base target>');
+  assert.equal((await tabs()).length, 1, 'no tab');
+  frame.close();
+
+  await drive.click(item('links-redirect'));
+  await drive.reach((s) => s.title === 'links-redirect' && s.left, 'left before its first load');
+  await drive.click(item('links-target'));
+  await drive.reach((s) => s.title === 'links-target' && s.src && !s.left, 'next drop');
+  await delay(700);
+  assert.equal((await drive.state()).left, false, 'next drop is itself');
+  const next = await dropFrame(drive, errors);
+  next.close();
+  log('hostile and redirecting drops');
+}
+
 async function prove({ page, drive, call, create }) {
   const { session } = await until(() => create({ name: 'drop-links' }), 'chat', 60_000);
   const push = async (slug, body) =>
@@ -216,6 +270,8 @@ async function prove({ page, drive, call, create }) {
       })
     ).drop;
   await push('links-target', TARGET);
+  await push('links-hostile', HOSTILE);
+  await push('links-redirect', REDIRECT);
   const { id } = await push('links-board', BOARD);
 
   const errors = [];
@@ -242,6 +298,7 @@ async function prove({ page, drive, call, create }) {
       'chat',
       `#native?sessionId=${session.id}&executionNodeId=local&nativeDrop=${id}`,
     );
+    await hostile(ctx);
     assert.deepEqual(errors, [], 'no logged errors');
     return { drops, chat };
   } finally {

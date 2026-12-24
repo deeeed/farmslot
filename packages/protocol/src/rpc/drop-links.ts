@@ -1,5 +1,6 @@
 // Links in a previewed HTML drop: the messages its frame and the page around it exchange. The frame
-// has an opaque origin and any script in it can post these, so the host checks every one.
+// has an opaque origin and any script in it can post to the window, so only the port that came with
+// the first `ready` opens links: the link script made it before any script of the drop could run.
 import { strictFields } from './drop-review.js';
 
 /** On a drop's content URL: serve an HTML drop with the script that handles its links. */
@@ -9,13 +10,13 @@ export const DROP_LINKS_VERSION = 1;
 const HREF_MAX_LENGTH = 4096;
 
 /**
- * `ready` once per load of the drop, before the frame's `load` event, and `open` for a clicked link
- * that names a Command Center view: a `farmslot://` address, or the `/drops/<key>` path of the
- * frame's gateway.
+ * On the window: `ready`, with the port, when the drop starts loading, and `loaded` when it has. On
+ * the port: `open`, for a clicked link that names a Command Center view, by its `farmslot://` address
+ * or the `/drops/<key>` path of the frame's gateway.
  */
-export type DropLinksFrameMessage = { kind: 'ready' } | { kind: 'open'; href: string };
+export type DropLinksFrameMessage = { kind: 'ready' | 'loaded' } | { kind: 'open'; href: string };
 
-/** The host's answer to `ready`: from now on it opens in-app links. */
+/** The host's answer on the port: from now on it opens in-app links. */
 export interface DropLinksHostMessage {
   type: typeof DROP_LINKS_MESSAGE;
   v: typeof DROP_LINKS_VERSION;
@@ -37,7 +38,7 @@ export function parseDropLinksFrameMessage(data: unknown): DropLinksFrameMessage
   const fields = strictFields(data, ['type', 'v', 'kind'], ['href']);
   if (fields?.type !== DROP_LINKS_MESSAGE || fields.v !== DROP_LINKS_VERSION) return undefined;
   const { kind, href } = fields;
-  if (kind === 'ready') return 'href' in fields ? undefined : { kind };
+  if (kind === 'ready' || kind === 'loaded') return 'href' in fields ? undefined : { kind };
   if (kind !== 'open' || typeof href !== 'string' || !href || href.length > HREF_MAX_LENGTH)
     return undefined;
   return { kind, href };

@@ -8,6 +8,9 @@ import { navigateHash } from '../../utils/url-state.js';
 
 import { DROP_FRAME_SANDBOX } from './clipboard-panel-model.js';
 
+/** How long after the frame's `load` event the drop's own report of it may arrive. */
+const LOADED_MS = 500;
+
 export interface DropFrameLinksHost extends EventTarget {
   readonly renderRoot: ParentNode;
   addController(controller: ReactiveController): void;
@@ -16,16 +19,20 @@ export interface DropFrameLinksHost extends EventTarget {
 
 /**
  * The live frame of a previewed drop, and the links clicked in it. The frame asks for a view; this
- * goes there only for a `farmslot://` view or `/drops/` address that Chat would link too, and only
- * while the reader's own click or key press is still fresh. When the frame shows another page, it
- * offers to load the drop again.
+ * goes there only for a `farmslot://` view or `/drops/` address that Chat would link too, asked on
+ * the port of the link script, while the reader's own click or key press is still fresh. When the
+ * frame shows another page, it offers to load the drop again.
  */
 export class DropFrameLinks implements ReactiveController {
   private url = '';
   private frame: EventTarget | null = null;
+  private port?: MessagePort;
+  /** The page in the frame has the link script; an SVG or an older gateway's page does not. */
+  private scripted = false;
+  /** The drop reported that it loaded, and the frame's own `load` event is still to come. */
+  private loaded = false;
+  private leftTimer?: ReturnType<typeof setTimeout>;
   private loads = 0;
-  /** The drop announced itself since the last load; any other page in the frame does not. */
-  private ready = false;
   private left = false;
 
   constructor(
@@ -42,6 +49,7 @@ export class DropFrameLinks implements ReactiveController {
 
   hostDisconnected(): void {
     window.removeEventListener('message', this.onMessage);
+    this.forget();
   }
 
   /** `stage` places the frame, so the bar above it never moves the notes on it. */
@@ -75,9 +83,20 @@ export class DropFrameLinks implements ReactiveController {
   }
 
   private forget(): void {
+    clearTimeout(this.leftTimer);
+    this.leftTimer = undefined;
+    this.port?.close();
+    this.port = undefined;
+    this.scripted = false;
+    this.loaded = false;
     this.loads = 0;
-    this.ready = false;
     this.left = false;
+  }
+
+  private follow(frame: EventTarget | null): void {
+    if (this.frame === frame) return;
+    this.frame = frame;
+    this.forget();
   }
 
   private setLeft(left: boolean): void {
@@ -87,30 +106,49 @@ export class DropFrameLinks implements ReactiveController {
   }
 
   private readonly onLoad = ({ target }: Event): void => {
-    if (this.frame !== target) {
-      this.frame = target;
-      this.loads = 0;
-    }
+    this.follow(target);
     this.loads += 1;
-    // The first load is the drop, also when it is an SVG or from a gateway without the link script.
-    this.setLeft(this.loads > 1 && !this.ready);
-    this.ready = false;
+    clearTimeout(this.leftTimer);
+    if (this.loaded) this.loaded = false;
+    else if (this.scripted || this.loads > 1)
+      this.leftTimer = setTimeout(() => {
+        this.leftTimer = undefined;
+        this.setLeft(true);
+      }, LOADED_MS);
   };
 
-  private readonly onMessage = ({ source, origin, data }: MessageEvent): void => {
+  private readonly onMessage = ({ source, origin, data, ports }: MessageEvent): void => {
     const frame = this.host.renderRoot.querySelector<HTMLIFrameElement>('iframe.frame');
     if (!frame?.contentWindow || source !== frame.contentWindow || origin !== 'null') return;
     const message = parseDropLinksFrameMessage(data);
     if (!message) return;
-    if (message.kind === 'open') return this.open(message.href);
-    this.ready = true;
+    this.follow(frame);
+    if (message.kind === 'ready') this.accept(ports);
+    if (message.kind !== 'loaded') return;
+    if (this.leftTimer) {
+      clearTimeout(this.leftTimer);
+      this.leftTimer = undefined;
+    } else this.loaded = true;
     this.setLeft(false);
-    // An opaque origin can only be addressed as `*`; the answer holds nothing private.
-    frame.contentWindow.postMessage(dropLinksHostMessage(gatewayHttpOrigin()), '*');
   };
 
+  /** Only the first port of a frame: a later one can come from a script of the drop. */
+  private accept(ports: readonly MessagePort[]): void {
+    this.scripted = true;
+    const [port] = ports;
+    if (this.port || ports.length !== 1) {
+      for (const refused of ports) refused.close();
+      return;
+    }
+    this.port = port;
+    port.onmessage = ({ data }) => {
+      const message = parseDropLinksFrameMessage(data);
+      if (message?.kind === 'open') this.open(message.href);
+    };
+    port.postMessage(dropLinksHostMessage(gatewayHttpOrigin()));
+  }
+
   private open(href: string): void {
-    // A click in the frame activates this page too; a script alone does not.
     if (!navigator.userActivation?.isActive) return;
     const hash = chatViewHash(href, gatewayHttpOrigin());
     if (hash) navigateHash(hash);

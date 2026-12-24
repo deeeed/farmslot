@@ -4,8 +4,12 @@ import { readFileSync } from 'node:fs';
 
 import { DROP_LINKS_MESSAGE, DROP_LINKS_VERSION } from '@farmslot/protocol';
 
-const BOM = Buffer.from([0xef, 0xbb, 0xbf]);
-const BLANK = new Set([0x09, 0x0a, 0x0c, 0x0d, 0x20]);
+/** What may stand before a doctype: a byte order mark (as latin1), blanks, comments, `<?…>`. */
+const BOM = '\u00ef\u00bb\u00bf';
+const PRELUDE = /[\t\n\f\r ]+|<!--(?:-?>|[\s\S]*?--!?>)|<\?[^>]*>/y;
+const DOCTYPE = /<!doctype[^>]*>/iy;
+/** Far more than any page has; past it, the page counts as having no doctype. */
+const PRELUDE_MAX = 200;
 
 let script: Buffer | undefined;
 
@@ -22,18 +26,17 @@ function linkScript(): Buffer {
 
 /** Offset after the doctype, which must stay first to keep standards mode; else the start. */
 function scriptOffset(html: Buffer): number {
-  const start = html.subarray(0, BOM.length).equals(BOM) ? BOM.length : 0;
+  // One character per byte, so an index is an offset.
+  const text = html.toString('latin1');
+  const start = text.startsWith(BOM) ? BOM.length : 0;
   let at = start;
-  for (;;) {
-    while (BLANK.has(html[at] ?? 0)) at += 1;
-    const opening = html.toString('latin1', at, at + 9).toLowerCase();
-    const comment = opening.startsWith('<!--');
-    if (!comment && !opening.startsWith('<?') && opening !== '<!doctype') return start;
-    const end = html.indexOf(comment ? '-->' : '>', at + 2);
-    if (end < 0) return start;
-    at = end + (comment ? 3 : 1);
-    if (opening === '<!doctype') return at;
+  for (let count = 0; count < PRELUDE_MAX; count += 1) {
+    PRELUDE.lastIndex = at;
+    if (!PRELUDE.test(text)) break;
+    at = PRELUDE.lastIndex;
   }
+  DOCTYPE.lastIndex = at;
+  return DOCTYPE.test(text) ? DOCTYPE.lastIndex : start;
 }
 
 export function withDropLinks(html: Buffer): Buffer {
