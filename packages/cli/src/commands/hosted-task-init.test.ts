@@ -435,10 +435,11 @@ test('an unattended run projection launches and keeps its stamp', async () => {
     const task = {
       ...request().task,
       flow,
-      terminalContract: { ...configured, unattendedCompletion: true },
+      terminalContract: { ...configured, unattendedCompletion: true, uncommittedOutput: true },
     };
     const projected = hostedTerminalPolicy(task, configured);
     assert.equal(projected.unattendedCompletion, true, `${flow}: the stamp must survive`);
+    assert.equal(projected.uncommittedOutput, true, `${flow}: the stamp must survive`);
     assert.equal(projected.requireSignal, configured.requireSignal);
     assert.deepEqual(projected.commands, configured.commands);
   }
@@ -449,6 +450,7 @@ test('an unattended run projection launches and keeps its stamp', async () => {
     configured,
   );
   assert.equal('unattendedCompletion' in attended, false);
+  assert.equal('uncommittedOutput' in attended, false);
   // The field is still not a door into the node's gates: a weakened policy
   // alongside the stamp is refused exactly as before.
   assert.throws(

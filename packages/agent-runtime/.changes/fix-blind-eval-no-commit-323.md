@@ -1,0 +1,1 @@
+- Blind eval trials get one no-commit rule: replay guardrails and shared checklist steps no longer ask for a local commit, and completion accepts recipe evidence recorded on the uncommitted working tree. Other artifact-only replays still commit locally.

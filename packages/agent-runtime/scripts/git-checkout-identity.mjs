@@ -51,6 +51,17 @@ export function gitCheckoutIdentity(cwd) {
   return { commonDir, toplevel, origin, head: sha };
 }
 
+/** Whether tracked files differ from HEAD, as the recipe runner records `sourceDirty`. */
+export function hasTrackedChanges(cwd) {
+  const status = spawnSync(
+    'git',
+    ['status', '--porcelain', '--untracked-files=no', '--ignore-submodules=none'],
+    { cwd, encoding: 'utf8', maxBuffer: 128 * 1024 * 1024 },
+  );
+  if (status.status !== 0) throw new Error(`git status failed in ${cwd}: ${status.stderr}`);
+  return status.stdout.length > 0;
+}
+
 /** Any clone or worktree of one repository, by common git dir or origin. */
 export function sameRepository(left, right) {
   if (left.commonDir === right.commonDir) return true;

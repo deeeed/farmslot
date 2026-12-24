@@ -490,6 +490,7 @@ export async function syncTerminalContractForFlowOnSlot(
       // hands down nothing: the worker tests `=== true`, and writing `false`
       // would be a claim the parent never made.
       ...(parent.unattendedCompletion === true ? { unattendedCompletion: true } : {}),
+      ...(parent.uncommittedOutput === true ? { uncommittedOutput: true } : {}),
       ...(parent.acceptanceContractVersion === 1
         ? {
             acceptanceContractVersion: 1,

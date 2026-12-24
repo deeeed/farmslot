@@ -1,0 +1,1 @@
+- Hosted task initialization accepts and keeps the `uncommittedOutput` stamp of a blind eval trial.

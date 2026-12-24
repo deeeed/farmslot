@@ -7,6 +7,7 @@ import test from 'node:test';
 
 import { WebSocket } from 'ws';
 
+import { BLIND_EVAL_NO_COMMIT_RULE } from '@farmslot/agent-runtime';
 import { isRecord, type RequestFrame } from '@farmslot/protocol';
 import { invalidateProjectVarsCache } from '@farmslot/slot-config';
 
@@ -353,7 +354,7 @@ test('a blind trial fix brief carries the isolation rules and no reference path'
   );
   await writeFile(
     path.join(root, 'templates/worker/review-fix.md'),
-    '{{compare_command}}\n{{MOBILE_REPO}}\n{{ISSUES}}\n{{REVIEW_FEEDBACK_FILES}}\n',
+    '{{compare_command}}\n{{MOBILE_REPO}}\n{{ISSUES}}\n{{REVIEW_FEEDBACK_FILES}}\n- [ ] 7. Commit locally\n  `git add <files>`, `git commit -m "fix: address findings"`. Do not push.\n',
   );
   invalidateProjectVarsCache(project);
   const vars = makeVars({ projectName: project, remoteRepo: '/nonexistent/repo' });
@@ -385,6 +386,10 @@ test('a blind trial fix brief carries the isolation rules and no reference path'
   assert.doesNotMatch(blind, /fixture-reference-ref/);
   assert.match(blind, /^diff \/src src$/mu);
   assert.match(blind, /## Blind eval isolation/);
+  assert.match(plain, /7\. Commit locally\n.*git commit -m/);
+  assert.match(blind, /7\. Leave the change uncommitted\n/);
+  assert.doesNotMatch(blind, /git commit|commit locally/i);
+  assert.equal(blind.split(BLIND_EVAL_NO_COMMIT_RULE).length, 2, 'one no-commit rule');
   // Its judge's findings are quoted in that brief, so the judge gets no reference path either.
   await writeFile(
     path.join(root, 'templates/worker/review.md'),

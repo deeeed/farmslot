@@ -4,7 +4,11 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { gitCheckoutIdentity, sameRepository } from './git-checkout-identity.mjs';
+import {
+  gitCheckoutIdentity,
+  hasTrackedChanges,
+  sameRepository,
+} from './git-checkout-identity.mjs';
 
 const require = createRequire(import.meta.url);
 const { evidenceManifestArtifacts, normalizeArtifactPath } = require('./evidence-manifest.cjs');
@@ -711,7 +715,7 @@ function runnerSourceSha(packageRoot) {
   ];
 }
 
-function validateEvidenceProvenanceFreshness(overrideHeadSha) {
+function validateEvidenceProvenanceFreshness(overrideHeadSha, uncommittedOutput = false) {
   const packageRoot = resolveSelectedRecipeRootFromPointer();
   if (!packageRoot) return;
   const runner = runnerSourceSha(packageRoot);
@@ -757,8 +761,15 @@ function validateEvidenceProvenanceFreshness(overrideHeadSha) {
       : !headSha.startsWith(recordedSha),
   );
   // Runner provenance at HEAD binds the attempt only when its tracked tree was clean.
-  const dirtyAtHead = checked.filter((entry) => entry.dirty && !mismatched.includes(entry));
-  const stale = mismatched.length + dirtyAtHead.length + unreadable.length;
+  const atHead = checked.filter((entry) => !mismatched.includes(entry));
+  const dirtyAtHead = uncommittedOutput ? [] : atHead.filter((entry) => entry.dirty);
+  // Output that stays uncommitted is dirty by design; there a clean run predates the change.
+  const beforeEdit = uncommittedOutput
+    ? atHead.filter(
+        (entry) => entry.dirty === false && hasTrackedChanges(entry.sourceRoot ?? taskDir),
+      )
+    : [];
+  const stale = mismatched.length + dirtyAtHead.length + beforeEdit.length + unreadable.length;
   if (stale > 0 && !hasExplicitNoRerunDecision()) {
     for (const { file, sourceRoot } of unreadable) {
       issues.push(
@@ -770,6 +781,11 @@ function validateEvidenceProvenanceFreshness(overrideHeadSha) {
       issues.push(issue);
       // A dirty attempt names no code at all, whichever commit it started from.
       if (!dirty) recoverableIssues.add(issue);
+    }
+    for (const { file, recordedSha } of beforeEdit) {
+      const issue = `stale evidence provenance: ${file} records a clean tree at sourceCommit=${recordedSha}, but the working tree now has tracked changes; re-run the recipe on the final working tree or record an explicit no-rerun decision (e.g. artifacts/no-rerun.md).`;
+      issues.push(issue);
+      recoverableIssues.add(issue);
     }
     for (const { file, recordedSha } of dirtyAtHead) {
       issues.push(
@@ -1115,7 +1131,7 @@ export function evaluateArtifactContractGuards(targetTaskDir, options = {}) {
   taskDir = targetTaskDir;
   issues = [];
   try {
-    validateEvidenceProvenanceFreshness(options.headSha);
+    validateEvidenceProvenanceFreshness(options.headSha, options.uncommittedOutput);
     validatePrDescriptionDeterministicCounts(options.evaluatedChecks ?? []);
     return [...issues];
   } finally {
@@ -1198,7 +1214,7 @@ if (isMain) {
     }
     validateRecipeDocumentArtifact();
     if (terminalCommand !== 'blocked' && terminalCommand !== 'no-change') {
-      validateEvidenceProvenanceFreshness();
+      validateEvidenceProvenanceFreshness(undefined, terminalContract?.uncommittedOutput === true);
     }
     if (
       hasRecipe &&

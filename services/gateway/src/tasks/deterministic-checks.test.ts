@@ -359,9 +359,15 @@ test('a role checklist inherits whether anyone attends the run', async (t) => {
   // The gateway stamps the parent from the trial's `review: false`.
   await writeFile(
     path.join(root, 'inputs', 'worker-terminal-contract.json'),
-    JSON.stringify({ ...resolveWorkerTerminalContract(null, 'dev'), unattendedCompletion: true }),
+    JSON.stringify({
+      ...resolveWorkerTerminalContract(null, 'dev'),
+      unattendedCompletion: true,
+      uncommittedOutput: true,
+    }),
   );
-  assert.equal((await sync()).unattendedCompletion, true, 'the role inherits the stamp');
+  const inherited = await sync();
+  assert.equal(inherited.unattendedCompletion, true, 'the role inherits the stamp');
+  assert.equal(inherited.uncommittedOutput, true, 'the role inherits the stamp');
 
   // An attended run must not gain one: absent stays absent, never false, since
   // the worker tests `=== true`.

@@ -841,6 +841,18 @@ function runCheckerAsync(scriptPath, targetTaskDir) {
 
     // Fast in-process evaluation of all guard cases (avoids per-case Node startup overhead).
     const { evaluateArtifactContractGuards } = await import(pathToFileURL(checker).href);
+    // A blind eval trial never commits: a dirty run at HEAD is its final evidence.
+    const uncommitted = { headSha, uncommittedOutput: true };
+    assert.deepEqual(
+      evaluateArtifactContractGuards(summaryDir('dirty at HEAD'), uncommitted),
+      [],
+      'uncommitted output accepts evidence from its working tree',
+    );
+    assert.match(
+      evaluateArtifactContractGuards(summaryDir('dirty at an older commit'), uncommitted).join(),
+      /does not match current HEAD/,
+      'uncommitted output still binds evidence to its base commit',
+    );
     const staleIssues = evaluateArtifactContractGuards(staleAndDriftDir, { headSha });
     assert.ok(
       staleIssues.some((msg) => /stale evidence provenance.*git_ref=/i.test(msg)),
@@ -969,6 +981,21 @@ function runCheckerAsync(scriptPath, targetTaskDir) {
       [],
       'a clean run at the bound checkout HEAD passes although the task checkout has another HEAD',
     );
+    // Uncommitted output: a clean run is current until a tracked file changes after it.
+    const cleanRun = boundCase('bound-target-uncommitted', {
+      sourceCommit: targetSha,
+      sourceDirty: false,
+      sourceRoot: targetRepo,
+    });
+    assert.deepEqual(evaluateArtifactContractGuards(cleanRun, { uncommittedOutput: true }), []);
+    const trackedFile = path.join(targetRepo, targetGit(['ls-files']).split('\n')[0]);
+    const trackedBytes = readFileSync(trackedFile);
+    writeFileSync(trackedFile, 'edited after the run\n');
+    assert.match(
+      evaluateArtifactContractGuards(cleanRun, { uncommittedOutput: true }).join(),
+      /records a clean tree at sourceCommit=.* now has tracked changes/,
+    );
+    writeFileSync(trackedFile, trackedBytes);
     const boundStale = evaluateArtifactContractGuards(
       boundCase('bound-target-stale', {
         sourceCommit: headSha,

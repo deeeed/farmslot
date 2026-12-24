@@ -124,3 +124,27 @@ test('stacked diff capture suppresses both base fetches and preserves the child 
   assert.doesNotMatch(result.diffText ?? '', /diff --git a\/upstream.ts/);
   await f.assertSettings(2);
 });
+
+test('an artifact-only capture with zero commits holds staged, unstaged and new files', async (t) => {
+  const f = fixture(t);
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
+  const baseSha = git('rev-parse', 'HEAD');
+  writeFileSync(path.join(repo, 'base.ts'), 'export const base = 42;\n');
+  writeFileSync(path.join(repo, 'child.ts'), 'export const child = 42;\n');
+  git('add', 'child.ts');
+  writeFileSync(path.join(repo, 'added.ts'), 'export const added = 42;\n');
+  const result = await f.run(() =>
+    captureRunDiffSnapshot({
+      ...makeRun({ slotId: f.vars.slotId, branch: 'feature' }),
+      completionPolicy: 'artifact-only',
+      startRef: { requestedRef: baseSha, resolvedSha: baseSha, source: { kind: 'manual' } },
+    }),
+  );
+  assert.equal(git('rev-parse', 'HEAD'), baseSha, 'the worker made no commit');
+  assert.equal(result.baseSha, baseSha);
+  assert.equal(result.headSha, baseSha);
+  assert.equal(result.files, 3);
+  for (const file of ['base', 'child', 'added'])
+    assert.match(result.diffText ?? '', new RegExp(`\\+export const ${file} = 42;`));
+});

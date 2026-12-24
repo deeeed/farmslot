@@ -19,13 +19,18 @@ import os from 'node:os';
 import path from 'node:path';
 import test, { after, before } from 'node:test';
 
-import { applyArtifactOnlyTaskPolicy, assertArtifactOnlyTaskGuard } from '@farmslot/agent-runtime';
+import {
+  applyArtifactOnlyTaskPolicy,
+  assertArtifactOnlyTaskGuard,
+  BLIND_EVAL_NO_COMMIT_RULE,
+} from '@farmslot/agent-runtime';
 import {
   DEFAULT_DEV_INTERACTIVE_PROFILE,
   enumerateChecklistCheckboxes,
   PLANNING_CONTEXT_MAX_RELATIONS,
   type PlanningContextProjection,
   type Run,
+  type WorkerTerminalContractDocument,
 } from '@farmslot/protocol';
 import { normalizeRawRuntimeCapabilities } from '@farmslot/slot-config';
 
@@ -1039,6 +1044,61 @@ test('blind task generation publishes the contained browser CDP port', async (t)
   ])
     assert.ok(task.includes(rule), rule);
 });
+
+// L18: the brief said "No commits" while the guardrails and checklist asked for a local commit.
+for (const flowType of ['dev', 'fix-bug'] as const) {
+  test(`a blind ${flowType} trial is written with one no-commit rule and no commit step`, async (t) => {
+    const taskPaths: string[] = [];
+    t.after(async () => {
+      for (const file of taskPaths) await rm(path.dirname(file), { recursive: true, force: true });
+    });
+    const problem = 'Users commit the draft twice. No commits, pushes or publication.';
+    const write = async (blind: boolean) => {
+      const run = makeRun(`NO-COMMIT-${flowType}-${blind}`, `no-commit-${blind}`);
+      Object.assign(run, makeArtifactOnlyReplayRun(), {
+        project: legacyProject,
+        flowType,
+        mode: 'autonomous',
+        ticketData: { ...run.ticketData!, description: problem },
+      });
+      if (blind)
+        run.engineState!.evalExperiment!.blind = {
+          version: 1,
+          executionPolicy: 'normal-slot',
+          baseSha: 'a'.repeat(40),
+          problemDigest: 'problem',
+          referenceCommits: [],
+          referencePatchId: 'reference',
+          forbiddenInputs: [],
+        };
+      const file = await writeTaskFixture(run, { skipCollisionCheck: true });
+      taskPaths.push(file);
+      const read = (name: string) => readFile(path.join(path.dirname(file), name), 'utf8');
+      const contract: WorkerTerminalContractDocument = JSON.parse(
+        await read('inputs/worker-terminal-contract.json'),
+      );
+      return { task: await read('TASK.md'), checklist: await read('CHECKLIST.md'), contract };
+    };
+
+    const blind = await write(true);
+    assert.ok(blind.task.includes(problem), 'the problem text is quoted unchanged');
+    assert.equal(blind.contract.uncommittedOutput, true);
+    assert.ok(blind.task.includes(BLIND_EVAL_NO_COMMIT_RULE));
+    assert.match(blind.checklist, /\*\*\d+\. Leave the change uncommitted\*\*/);
+    for (const text of [blind.task.replace(problem, ''), blind.checklist]) {
+      assert.doesNotMatch(
+        text.replaceAll(BLIND_EVAL_NO_COMMIT_RULE, ''),
+        /conventional commit|git commit|\bcommit\*\*|commit (?:the|your|all|it)\b|commit (?:\w+ )?locally|local commit|sourceDirty=false/i,
+      );
+    }
+
+    // Other artifact-only comparison replays still commit locally.
+    const replay = await write(false);
+    assert.match(replay.task, /Commit your changes locally .* Conventional Commit/);
+    assert.match(replay.checklist, /\*\*\d+\. Commit\*\*/);
+    assert.equal('uncommittedOutput' in replay.contract, false);
+  });
+}
 
 test('a project variable cannot carry a reference checkout into a blind brief', async (t) => {
   const { invalidateProjectVarsCache } = await import('@farmslot/slot-config');

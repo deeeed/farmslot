@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
+import { removeCommitInstructions } from '@farmslot/agent-runtime';
 import { GIT_DIFF_COMMAND } from '@farmslot/agent-runtime/scripts/git-diff.cjs';
 import { buildDiffScopePacket } from '@farmslot/agent-runtime/scripts/review-diff-scope.cjs';
 import {
@@ -499,6 +500,8 @@ export async function expandReviewFixTemplate(
     DEFAULT_BRANCH: getProjectField(pv.projectJson, 'default_branch') || DEFAULT_BRANCH,
   };
 
+  // A blind trial's fix stays in the working tree, like its first output.
+  if (run.engineState?.evalExperiment?.blind) template = removeCommitInstructions(template);
   template = expandSourceBindings(template, pv.sourceContext);
   // Hooks pass covers {{farmslot_dir}}, {{SLOT_ID}}, {{recipe_*}} beyond the
   // explicit set; explicit values land last so reviewer-authored ISSUES text

@@ -32,6 +32,19 @@ export interface ArtifactOnlyTaskGuardResult {
   reason?: string;
 }
 
+/** Whether the instruction at `index` is forbidden by its own clause ("never …", "do not …"). */
+export function isNegatedInstruction(line: string, index: number, length: number): boolean {
+  const clausePrefix = line
+    .slice(0, index)
+    .replace(/^.*[.;!?]\s*/u, '')
+    .replace(ARTIFACT_ONLY_TASK_CLAUSE_BOUNDARY, '');
+  return (
+    (ARTIFACT_ONLY_TASK_DIRECT_NEGATION_PATTERN.test(clausePrefix) ||
+      ARTIFACT_ONLY_TASK_FORBIDDEN_WORD_NEGATION_PATTERN.test(clausePrefix)) &&
+    !ARTIFACT_ONLY_TASK_NEGATION_REVERSAL_PATTERN.test(line.slice(index + length))
+  );
+}
+
 export function evaluateArtifactOnlyTaskGuard(markdown: string): ArtifactOnlyTaskGuardResult {
   for (const line of markdown.split('\n')) {
     const normalized = line.trim();
@@ -41,16 +54,7 @@ export function evaluateArtifactOnlyTaskGuard(markdown: string): ArtifactOnlyTas
       let match: RegExpExecArray | null;
       while ((match = pattern.exec(normalized)) !== null) {
         if (match[0].length === 0) pattern.lastIndex += 1;
-        const currentClauseSuffix = normalized.slice(match.index + match[0].length);
-        const currentClausePrefix = normalized
-          .slice(0, match.index)
-          .replace(/^.*[.;!?]\s*/u, '')
-          .replace(ARTIFACT_ONLY_TASK_CLAUSE_BOUNDARY, '');
-        const negated =
-          ARTIFACT_ONLY_TASK_DIRECT_NEGATION_PATTERN.test(currentClausePrefix) ||
-          ARTIFACT_ONLY_TASK_FORBIDDEN_WORD_NEGATION_PATTERN.test(currentClausePrefix);
-        if (negated && !ARTIFACT_ONLY_TASK_NEGATION_REVERSAL_PATTERN.test(currentClauseSuffix))
-          continue;
+        if (isNegatedInstruction(normalized, match.index, match[0].length)) continue;
         return { allowed: false, reason: rule.reason };
       }
     }

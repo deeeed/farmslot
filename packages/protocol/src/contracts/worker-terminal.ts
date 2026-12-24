@@ -100,6 +100,11 @@ export interface WorkerTerminalContractDocument {
    * batch is unattended and a parked refusal is a lost trial.
    */
   unattendedCompletion?: boolean;
+  /**
+   * Gateway-derived: the run's output is its uncommitted working tree (a blind eval trial), so recipe
+   * evidence recorded on a dirty tree at HEAD is current rather than stale.
+   */
+  uncommittedOutput?: boolean;
 }
 
 /** Shared gate projection of a task-owned command execution receipt. */

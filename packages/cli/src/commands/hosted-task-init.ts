@@ -92,6 +92,16 @@ const optional = (value: unknown, check: (entry: unknown) => boolean) =>
 const stringFields = (value: Record<string, unknown>, keys: readonly string[]) =>
   keys.every((key) => optional(value[key], string));
 
+/** A replay whose run recorded no base declares none; a present base must still be a string. */
+function artifactOnlyReplay(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    optional(value.base, string) &&
+    optional(value.ignoredPaths, strings) &&
+    optional(value.uncommittedOutput, (flag) => typeof flag === 'boolean')
+  );
+}
+
 function terminalContract(value: unknown): value is WorkerTerminalContractDocument {
   if (
     !isRecord(value) ||
@@ -247,14 +257,7 @@ function isHostedRequest(value: unknown): value is HostedTaskInitRequest {
     ) ||
     !optional(task.vars, (entry) => isRecord(entry) && Object.values(entry).every(string)) ||
     !optional(task.terminalContract, terminalContract) ||
-    !optional(
-      task.artifactOnlyReplay,
-      // A replay whose run recorded no base declares none: the guardrails say
-      // so rather than naming a ref the worker cannot resolve. A present base
-      // must still be a string.
-      (entry) =>
-        isRecord(entry) && optional(entry.base, string) && optional(entry.ignoredPaths, strings),
-    ) ||
+    !optional(task.artifactOnlyReplay, artifactOnlyReplay) ||
     !optional(
       task.authored,
       (entry) =>
@@ -312,11 +315,10 @@ export function hostedTerminalPolicy(
     publicationReview: _review,
     recordedEvidenceContractVersion: _version,
     acceptanceContractVersion: _acceptanceVersion,
-    // Whether anyone attends the run is a property of the run, not of this
-    // node's gates: the gateway stamps it from the trial's `review: false`, so
-    // it can never be in the configured contract and comparing it as policy
-    // refuses every unattended run at prepare.
+    // Properties of the run, not of this node's gates: the gateway stamps them
+    // from the trial, so comparing them as policy refuses the run at prepare.
     unattendedCompletion: _unattended,
+    uncommittedOutput: _uncommitted,
     ...policy
   }: WorkerTerminalContractDocument): unknown => JSON.parse(JSON.stringify(policy));
   if (
@@ -333,11 +335,9 @@ export function hostedTerminalPolicy(
     publicationReview: task.terminalContract?.publicationReview,
     recordedEvidenceContractVersion: task.terminalContract?.recordedEvidenceContractVersion,
     acceptanceContractVersion: task.terminalContract?.acceptanceContractVersion,
-    // Carried, not dropped: without the stamp the worker prints completion
-    // advice no operator will read instead of ending the run with the refusal.
-    ...(task.terminalContract?.unattendedCompletion === undefined
-      ? {}
-      : { unattendedCompletion: task.terminalContract.unattendedCompletion }),
+    // Carried, not dropped: the worker's completion checks read both stamps.
+    ...(task.terminalContract?.unattendedCompletion ? { unattendedCompletion: true } : {}),
+    ...(task.terminalContract?.uncommittedOutput ? { uncommittedOutput: true } : {}),
   };
 }
 

@@ -4,6 +4,7 @@ import {
   assertArtifactOnlyTaskGuard,
   evaluateArtifactOnlyTaskGuard,
 } from './artifact-only-guard.js';
+import { BLIND_EVAL_NO_COMMIT_RULE, removeCommitInstructions } from './uncommitted-output.js';
 
 export interface ArtifactOnlyReplay {
   /**
@@ -13,6 +14,8 @@ export interface ArtifactOnlyReplay {
    */
   base?: string;
   ignoredPaths?: readonly string[];
+  /** Blind eval: the working-tree diff is the output, so the worker never commits. */
+  uncommittedOutput?: boolean;
 }
 
 function taskBlockValue(markdown: string, key: string): string {
@@ -56,10 +59,14 @@ function buildArtifactOnlyPreamble(replay: ArtifactOnlyReplay): string {
       : 'The local `main` branch may already contain the original fix; do not use `main` as the comparison baseline.',
     hasBase
       ? `When inspecting candidate changes, compare against the replay base: \`git diff ${replayBase}\` (or \`git diff ${replayBase} -- <paths>\`).`
-      : 'Before editing, record the starting commit (`git rev-parse HEAD`). Before committing, inspect candidate changes with `git status --short` and `git diff`; after making your local commit, compare against that recorded starting commit (`git diff <starting-head>..HEAD`) so committed changes remain visible.',
+      : replay.uncommittedOutput
+        ? 'Inspect candidate changes with `git status --short` and `git diff HEAD`.'
+        : 'Before editing, record the starting commit (`git rev-parse HEAD`). Before committing, inspect candidate changes with `git status --short` and `git diff`; after making your local commit, compare against that recorded starting commit (`git diff <starting-head>..HEAD`) so committed changes remain visible.',
     harnessOverlayGuardrail,
     'Avoid every publication action: no remote pushes, no GitHub PR CLI mutations, no ready/merge/publication state changes.',
-    'Commit your changes locally on the work branch with a Conventional Commit before final validation and evidence capture so recipe provenance records a clean HEAD (`sourceDirty=false`), and never push. The local commit, validation evidence, and artifacts are the output. Stop after writing `artifacts/report.md` and the completion signal.',
+    replay.uncommittedOutput
+      ? `${BLIND_EVAL_NO_COMMIT_RULE} Capture final validation evidence after your last edit; recording \`sourceDirty=true\` is expected. Stop after writing \`artifacts/report.md\` and the completion signal.`
+      : 'Commit your changes locally on the work branch with a Conventional Commit before final validation and evidence capture so recipe provenance records a clean HEAD (`sourceDirty=false`), and never push. The local commit, validation evidence, and artifacts are the output. Stop after writing `artifacts/report.md` and the completion signal.',
     '',
   ]
     .filter(Boolean)
@@ -99,7 +106,9 @@ export function applyArtifactOnlyTaskPolicy(
         '    fi',
         '    git status --short',
         '    ```',
-        '    Leave `PR_NUMBER:` empty. Commit changes locally on this branch (never push); this run ends with local commits and artifacts only.',
+        replay.uncommittedOutput
+          ? '    Leave `PR_NUMBER:` empty. This run ends with uncommitted working-tree changes and artifacts only.'
+          : '    Leave `PR_NUMBER:` empty. Commit changes locally on this branch (never push); this run ends with local commits and artifacts only.',
         '',
       ].join('\n'),
     ),
@@ -162,16 +171,39 @@ export function applyArtifactOnlyTaskPolicy(
   result = result.replace(/commit\/push approval/g, 'artifact-only completion approval');
   result = result.replace(
     /- \[ \] \*\*(\d+)\. On approval — commit, push, update PR:\*\*[\s\S]*?(?=\s*Write completion signal:|\n- \[ \] \*\*\d+\.)/g,
-    [
-      '- [ ] **$1. Artifact-only completion — commit locally and leave local evidence only:**',
-      '  - Commit your changes locally on the work branch with a Conventional Commit before final evidence capture so the tracked working tree is clean (`sourceDirty=false`).',
-      '  - Do not push to any remote, use GitHub PR CLI mutation commands, edit/comment on PRs, mark ready, merge, or publish this replay.',
-      '  - Leave the local commit, `artifacts/report.md`, and validation artifacts as the comparison output.',
-      '',
-    ].join('\n'),
+    (replay.uncommittedOutput
+      ? [
+          '- [ ] **$1. Blind eval completion — leave the working-tree diff and local evidence:**',
+          `  - ${BLIND_EVAL_NO_COMMIT_RULE}`,
+          '',
+        ]
+      : [
+          '- [ ] **$1. Artifact-only completion — commit locally and leave local evidence only:**',
+          '  - Commit your changes locally on the work branch with a Conventional Commit before final evidence capture so the tracked working tree is clean (`sourceDirty=false`).',
+          '  - Do not push to any remote, use GitHub PR CLI mutation commands, edit/comment on PRs, mark ready, merge, or publish this replay.',
+          '  - Leave the local commit, `artifacts/report.md`, and validation artifacts as the comparison output.',
+          '',
+        ]
+    ).join('\n'),
   );
 
   result = stripPublicationLines(result);
   assertArtifactOnlyTaskGuard(result);
   return result;
+}
+
+/**
+ * The same policy for the template's own checklist, whose commit steps a blind eval drops. TASK.md
+ * quotes the ticket, so its wording is never rewritten for commits.
+ */
+export function applyArtifactOnlyChecklistPolicy(
+  checklist: string,
+  replay: ArtifactOnlyReplay,
+  taskMarkdown: string,
+): string {
+  return applyArtifactOnlyTaskPolicy(
+    replay.uncommittedOutput ? removeCommitInstructions(checklist) : checklist,
+    replay,
+    taskMarkdown,
+  );
 }
