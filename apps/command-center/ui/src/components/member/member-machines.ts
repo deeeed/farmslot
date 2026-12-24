@@ -1,4 +1,4 @@
-import { css, html, LitElement, nothing } from 'lit';
+import { css, html, LitElement, nothing, type PropertyValues } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 
 import {
@@ -63,6 +63,17 @@ export class MemberMachines extends LitElement {
     this.created = null;
   }
 
+  /** The machine appears once its code was used, so the code and its expiry are done. */
+  willUpdate(changed: PropertyValues<this>): void {
+    const { created } = this;
+    if (!created || !changed.has('nodes')) return;
+    const has = (nodes: MemberNode[] | undefined) =>
+      nodes?.some(({ machine }) => machine === created.machine) ?? false;
+    if (!has(this.nodes) || has(changed.get('nodes'))) return;
+    clearTimeout(this.expiry);
+    this.created = null;
+  }
+
   private async add(event: Event): Promise<void> {
     event.preventDefault();
     if (!(event.currentTarget instanceof HTMLFormElement)) return;
@@ -113,7 +124,7 @@ export class MemberMachines extends LitElement {
   private renderCode(created: NodeEnrollmentCreateResult) {
     return html`<div role="status" data-testid="member-machine-code">
       <p>On the machine, run this from its Farmslot checkout:</p>
-      <p><code>yarn farmslot node join ${created.url}</code></p>
+      <p><code>yarn --cwd apps/command-center farmslot node join ${created.url}</code></p>
       <p>Then paste this code when it asks:</p>
       <p><code data-testid="member-machine-code-value">${created.code}</code></p>
       <p class="muted">

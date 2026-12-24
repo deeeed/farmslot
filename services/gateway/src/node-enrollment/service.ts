@@ -57,8 +57,13 @@ function nameTaken(machine: string): GatewayMethodError {
   );
 }
 
-/** Compares in one spelling against pool files, node credentials and other enrollments. */
-function assertNamesFree(machine: string, slotIds: readonly string[], store: CredentialStore) {
+/** Compares in one spelling against pool files, node credentials and enrollments other than `own`. */
+function assertNamesFree(
+  machine: string,
+  slotIds: readonly string[],
+  store: CredentialStore,
+  own?: EnrollmentRecord,
+) {
   // `isLocal` decides whether a command runs on the gateway itself, so no member may own such a name.
   if (isLocal(machine, machine) || isLocal(`${machine}.local`, machine)) throw nameTaken(machine);
   if (isIgnoredPoolFile(`${machine}.json`)) throw nameTaken(machine);
@@ -78,9 +83,11 @@ function assertNamesFree(machine: string, slotIds: readonly string[], store: Cre
       if (typeof name === 'string') names.add(normalizeLocalName(name));
     for (const slot of pool.slots ?? []) slots.add(String(slot.id).toLowerCase());
   }
-  for (const { subject } of store.principals)
-    if (subject.type === 'node') names.add(normalizeLocalName(subject.machine));
+  for (const { id, subject } of store.principals)
+    if (subject.type === 'node' && id !== own?.nodePrincipalId)
+      names.add(normalizeLocalName(subject.machine));
   for (const record of liveEnrollments()) {
+    if (record.nodePrincipalId === own?.nodePrincipalId) continue;
     names.add(record.machine);
     for (const id of record.slotIds) slots.add(id);
   }
@@ -188,6 +195,11 @@ function endEnrollment(
   nodeEnrollmentsChanged();
 }
 
+/** Closes an approved machine's waiting connection: it comes back and registers like any node. */
+function registerNow(record: EnrollmentRecord): void {
+  waiting.get(record.nodePrincipalId)?.ws.close(1012, 'approved');
+}
+
 function hasCredential(store: CredentialStore, record: EnrollmentRecord): boolean {
   return (
     store.principals.some(({ id }) => id === record.nodePrincipalId) &&
@@ -210,7 +222,10 @@ export function reconcileEnrollments(
     else if (record.state !== 'active') {
       if (now - Date.parse(record.requestedAt) >= ANSWER_LIMIT_MS)
         endEnrollment(runtime, record, 'expired');
-    } else if (poolFileOwner(record.machine) === undefined) writeRegisteredPool(record);
+    } else {
+      if (poolFileOwner(record.machine) === undefined) writeRegisteredPool(record);
+      registerNow(record);
+    }
   }
   if (!starting) return;
   for (const record of enrollmentRecords())
@@ -319,15 +334,14 @@ export function approveNodeEnrollment(
   const store = runtime.store.snapshot();
   if (!hasCredential(store, record) || describe(record, store).state === 'suspended')
     throw new GatewayMethodError('CONFLICT', `The owner of ${record.machine} has no access now.`);
-  // An operator may have added a pool with this name while the machine waited.
-  if (poolFileOwner(record.machine) !== undefined) throw nameTaken(record.machine);
+  // An operator may have added a pool or slot with one of these names while the machine waited.
+  assertNamesFree(record.machine, record.slotIds, store, record);
   const approved = updateEnrollment(record.nodePrincipalId, {
     state: 'active',
     approvedByPrincipalId: admin.id,
   });
   writeRegisteredPool(approved);
-  // The machine comes back and registers like any other node.
-  waiting.get(record.nodePrincipalId)?.ws.close(1012, 'approved');
+  registerNow(approved);
   nodeEnrollmentsChanged();
   return { machine: record.machine };
 }

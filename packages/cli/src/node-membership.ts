@@ -1,6 +1,6 @@
 // This machine as a member's own node (ADR-084): what `farmslot node join` stores and `leave` removes.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, hostname, platform } from 'node:os';
 import path from 'node:path';
 
@@ -14,6 +14,7 @@ import {
   parseNodeEnrollmentGrant,
 } from '@farmslot/protocol';
 import { resolveFarmPaths } from '@farmslot/protocol/node/farm-paths';
+import { MEMBER_NODE_HOME } from '@farmslot/protocol/node/farmslot-home';
 import { isLoopbackHost } from '@farmslot/protocol/node/loopback-host';
 import { linkOnlyTarget, NODE_LINK_FLAG } from '@farmslot/protocol/node/slot-by-repo';
 
@@ -30,7 +31,7 @@ export interface NodeMembership {
 
 /** Its own home, so joining never replaces a node or gateway this person already runs here. */
 export function memberNodeHome(selected?: string): string {
-  return path.resolve(selected ?? path.join(homedir(), '.farmslot-member'));
+  return path.resolve(selected ?? path.join(homedir(), MEMBER_NODE_HOME));
 }
 
 const membershipFile = (home: string) => path.join(home, 'member-node', 'enrollment.json');
@@ -67,8 +68,11 @@ function thisOs(): NodeEnrollmentOs {
   throw new Error('A Farmslot node runs on macOS or Linux.');
 }
 
-/** Refuses before the code is used up. */
-export function assertCanJoin(home: string, installs: boolean): NodeEnrollmentOs {
+/**
+ * Refuses before the code is used up, and marks the home as a member's. Without that mark a home
+ * with anything in it is somebody's node or gateway, and joining would replace its service.
+ */
+export function prepareMemberHome(home: string, installs: boolean): NodeEnrollmentOs {
   const joined = readMembership(home);
   if (joined)
     throw new Error(
@@ -78,7 +82,12 @@ export function assertCanJoin(home: string, installs: boolean): NodeEnrollmentOs
     throw new Error(
       `The node installs from a Farmslot checkout, and ${deployScript()} is missing.`,
     );
-  return thisOs();
+  const os = thisOs();
+  const owned = path.dirname(membershipFile(home));
+  if (!existsSync(owned) && existsSync(home) && readdirSync(home).length > 0)
+    throw new Error(`${home} is already in use. Pass --home with a new or empty folder.`);
+  mkdirSync(owned, { recursive: true, mode: 0o700 });
+  return os;
 }
 
 export async function redeemCode(
@@ -134,6 +143,8 @@ function deployScript(): string {
 /** The deploy reads the machine's name, owner and credential from the home, never from arguments. */
 export function runNodeService(home: string, action: 'install' | 'remove'): void {
   const { FARMSLOT_NODE_TOKEN: _token, ...env } = process.env;
+  // Otherwise the deploy looks for Node through zsh, which a Linux machine may not have.
+  env.FARMSLOT_NODE_PATH ??= process.execPath;
   const result = spawnSync(
     'bash',
     [
@@ -143,7 +154,8 @@ export function runNodeService(home: string, action: 'install' | 'remove'): void
       home,
       ...(action === 'remove' ? ['--remove-service'] : []),
     ],
-    { stdio: ['ignore', 'inherit', 'inherit'], env },
+    // Its log goes to stderr: stdout is the command's own answer.
+    { stdio: ['ignore', process.stderr.fd, 'inherit'], env },
   );
   if (result.error) throw result.error;
   if (result.status !== 0)
@@ -175,6 +187,8 @@ export async function leaveGateway(home: string, membership: NodeMembership): Pr
 }
 
 export function forgetMembership(home: string, membership: NodeMembership): void {
-  rmSync(path.join(home, 'member-node'), { recursive: true, force: true });
+  // The empty folder stays: it says that this home may be joined again.
+  rmSync(membershipFile(home), { force: true });
+  rmSync(credentialFile(home), { force: true });
   rmSync(poolFile(home, membership.machine), { force: true });
 }

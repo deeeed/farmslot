@@ -494,6 +494,8 @@ if [[ "$MACHINE" == "$LOCAL_HOSTNAME" || "$DRY_RUN" == true ]]; then
   run() { eval "$@"; }
   RSYNC_PREFIX=""
 else
+  source "$SCRIPT_DIR/lib/node-member-machine.sh"
+  refuse_registered_machine "$MACHINE"
   # ConnectTimeout: without it macOS ssh can fail outright on a host name whose
   # first address is a link-local IPv6 one instead of trying the next (F56).
   run() { ssh -o ConnectTimeout=10 "$MACHINE.local" "$@"; }

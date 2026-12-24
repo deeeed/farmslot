@@ -29,6 +29,8 @@ copilot/notified-decisions.json
 /.pr-monitors.json.*.tmp
 /.pr-review-requests.json
 /.pr-review-requests.json.tmp
+/.node-enrollments.json
+/.node-enrollments.json.tmp
 /.pr-rules.json
 /.pr-rules.archive.jsonl
 /.pr-rules.json.*.tmp

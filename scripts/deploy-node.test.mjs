@@ -80,6 +80,7 @@ const deployFixture = (t, prefix) => {
     'scripts/lib/node-cli-refresh.sh',
     'scripts/lib/node-token.sh',
     'scripts/lib/node-gateway-url.sh',
+    'scripts/lib/node-member-machine.sh',
     'scripts/lib/systemd-unit-env.sh',
     'scripts/lib/launchd-reload.sh',
     'scripts/deploy-node-drain.sh',
@@ -1275,6 +1276,62 @@ test('a local deploy keeps the node token the existing service definition carrie
   assert.equal(unitToken(fixture), 'fixture-kept-token');
   assert.match(output, /keeping the node token the existing service definition carries/);
   assert.doesNotMatch(output, /fixture-kept-token/, 'the token is never printed');
+});
+
+test("a member's node installs and leaves beside the nodes already on the machine", (t) => {
+  const fixture = cliFixture(t);
+  const units = path.join(fixture.home, '.config/systemd/user');
+  const kept = ['farmslot-agent/keep.txt', '.config/systemd/user/farmslot-node.service'];
+  for (const file of kept) fixture.write(`home/${file}`, 'not the member node\n');
+  const memberHome = path.join(fixture.home, 'member');
+  const file = (name, content) => fixture.write(`home/member/${name}`, content);
+  file('config/instance.json', JSON.stringify({ layout: 2, name: 'member' }));
+  file('member-node/credential', 'fixture-member-secret\n');
+  file(
+    'member-node/enrollment.json',
+    JSON.stringify({
+      machine: 'sam-mbp',
+      gatewayUrl: 'wss://farm.example',
+      ownerPrincipalId: 'gh-1',
+    }),
+  );
+  const deploy = (home, ...args) =>
+    fixture.deploy({
+      machine: localMachine(),
+      nodeTokenFile: false,
+      gatewayIp: '',
+      args: ['--home', home, ...args],
+    });
+  const before = fs.readdirSync(units);
+  file('code/node/dist/check-node-token.js', nodeTokenCheck);
+  const output = deploy(memberHome);
+  assert.doesNotMatch(output, /fixture-member-secret/);
+  const [unit] = fs.readdirSync(units).filter((name) => !before.includes(name));
+  const definition = fs.readFileSync(path.join(units, unit), 'utf8');
+  for (const value of ['sam-mbp', 'wss://farm.example', 'gh-1', 'fixture-member-secret'])
+    assert.ok(definition.includes(value), value);
+
+  const operatorHome = path.join(fixture.home, 'operator');
+  fixture.write('home/operator/config/instance.json', '{"layout":2,"name":"ops"}');
+  assert.throws(() => deploy(operatorHome, '--remove-service'), /not set up by farmslot node join/);
+  deploy(memberHome, '--remove-service', '--dry-run');
+  assert.ok(fs.existsSync(path.join(units, unit)), 'a dry run removes nothing');
+  deploy(memberHome, '--remove-service');
+  assert.deepEqual(fs.readdirSync(units), before);
+  for (const name of kept)
+    assert.equal(
+      fs.readFileSync(path.join(fixture.home, name), 'utf8'),
+      'not the member node\n',
+      name,
+    );
+});
+
+test("deploy-node never connects to a member's machine", (t) => {
+  const fixture = cliFixture(t);
+  fixture.write('pool/sam-mbp.json', '{"machine":"sam-mbp","registration": {"state":"active"}}');
+  fixture.write('bin/ssh', '#!/bin/sh\necho ssh >> "$HOME/ssh.log"\nexit 1\n', true);
+  assert.throws(() => fixture.deploy({ machine: 'sam-mbp' }), /is a member's own machine/);
+  assert.equal(fs.existsSync(path.join(fixture.home, 'ssh.log')), false);
 });
 
 test('a local deploy refuses to write a service definition without a node token', (t) => {

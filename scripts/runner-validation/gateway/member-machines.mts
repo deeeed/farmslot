@@ -13,7 +13,6 @@ import { setTimeout as delay } from 'node:timers/promises';
 import WebSocket from 'ws';
 
 import {
-  isRecord,
   type MemberNodeListResult,
   Methods,
   type NativeSessionInfo,
@@ -37,7 +36,6 @@ import {
   cli,
   client,
   env,
-  farm,
   github,
   output,
   pass,
@@ -62,7 +60,6 @@ import {
   poolFile,
   lastEnrollment,
   replaceRemoteShells,
-  sshStarts,
   gitHubToken,
   rawNode,
   joinRaw,
@@ -71,6 +68,7 @@ import {
   assertGone,
 } from './member-machines/machines.mjs';
 import { proveEndings } from './member-machines/endings.mjs';
+import { proveNoFarmWork } from './member-machines/farm-work.mjs';
 
 async function prove() {
   const bin = replaceRemoteShells();
@@ -131,6 +129,12 @@ async function prove() {
     );
     assert.match(await unprotected, /TRANSPORT_NOT_PROTECTED/u);
     proxied.close();
+    // A home that already holds a node or gateway is left alone, and the code stays unused.
+    const occupied = path.join(laptop, 'operator-home');
+    fs.mkdirSync(path.join(occupied, 'config'), { recursive: true });
+    fs.writeFileSync(path.join(occupied, 'config/instance.json'), '{"layout":2,"name":"ops"}');
+    const taken = await cli(['node', 'join', url, '--home', occupied], joinEnv, undefined, code);
+    assert.match(taken.stderr, /already in use/u);
     const joined = await cli(
       ['node', 'join', url, '--home', laptopHome, '--no-service'],
       joinEnv,
@@ -231,6 +235,20 @@ async function prove() {
     pass('refusal closes the machine and its credential', {
       ...(await assertGone(probe.machine, probe.credential, probe.code)),
     });
+
+    // ── A slot taken while the machine waited ──
+    const clash = {
+      ...JSON.parse(fs.readFileSync(poolFile('opbox'), 'utf8')),
+      machine: 'clash',
+      host: 'clash.invalid',
+      slots: [{ id: `${MACHINE}-1`, project: 'app', repo: '/srv/clash', session: 'clash' }],
+    };
+    fs.writeFileSync(poolFile('clash'), JSON.stringify(clash));
+    assert.equal(
+      await refusal(admin.call(Methods.NODE_ENROLLMENT_APPROVE, { machine: MACHINE })),
+      'MACHINE_NAME_TAKEN',
+    );
+    fs.rmSync(poolFile('clash'));
 
     // ── Approval, in the page ──
     assert.equal(
@@ -352,107 +370,17 @@ async function prove() {
       others,
     });
 
-    // ── Farm work ──
-    const slotId = `${MACHINE}-1`;
-    const attempt = (method: string, params: unknown) =>
-      admin.call(method, params).then(
-        (value) => `accepted ${JSON.stringify(value)}`,
-        (error: unknown) => `${isRecord(error) ? error.code : ''}: ${String(error)}`,
-      );
-    const farmWork = {
-      claim: await attempt(Methods.SLOT_CLAIM_MANUAL, { slotId }),
-      enable: await attempt(Methods.CONFIG_SLOT_UPDATE, { slotId, update: { enabled: true } }),
-      replacePool: await attempt(Methods.CONFIG_POOL_UPDATE, {
-        machine: MACHINE,
-        content: JSON.stringify({ ...pool, registration: undefined, host: 'laptop.local' }),
-      }),
-      candidates: await attempt(Methods.DISPATCH_CANDIDATES, { project: 'app', flowType: 'dev' }),
-    };
-    // Even an edit on the gateway's own disk opens neither SSH, reviews nor the slot.
-    fs.writeFileSync(
-      poolFile(MACHINE),
-      JSON.stringify({
-        ...pool,
-        host: 'laptop.example',
-        ssh_user: 'cam',
-        env: {},
-        review_workspaces: { max_concurrent: 4 },
-        slots: pool.slots.map((slot: object) => ({ ...slot, enabled: true, mode: 'dispatch' })),
-      }),
-    );
-    const inGateway = execFileSync(
-      process.execPath,
-      [
-        '--import',
-        'tsx',
-        path.join(source, 'scripts/runner-validation/fixtures/registered-machine-gates.mts'),
-        MACHINE,
-      ],
-      {
-        cwd: source,
-        encoding: 'utf8',
-        env: {
-          ...env,
-          ...gatewayEnv,
-          TSX_TSCONFIG_PATH: path.join(source, 'services/gateway/tsconfig.json'),
-        },
-      },
-    );
-    const gates: Record<string, string> = JSON.parse(inGateway.trim().split('\n').at(-1) ?? '');
-    fs.writeFileSync(poolFile(MACHINE), JSON.stringify(pool, null, 2));
-    console.log(JSON.stringify({ farmWork, gates }, null, 2));
-    assert.match(farmWork.claim, /MACHINE_OWNER_ONLY|member's own machine|disabled/iu);
-    assert.match(farmWork.enable, /MACHINE_OWNER_ONLY/u);
-    assert.match(farmWork.replacePool, /MACHINE_OWNER_ONLY/u);
-    assert.ok(
-      !farmWork.candidates.includes(`"${slotId}"`) || /disabled/u.test(farmWork.candidates),
-    );
-    for (const gate of ['claim', 'pickedSlot', 'validateSlot', 'review'])
-      assert.match(gates[gate], /member's own machine/u, gate);
-    for (const gate of ['ssh', 'terminal']) assert.match(gates[gate], /never over SSH/u, gate);
-    pass('5 farm work aimed at the machine is refused', { ...farmWork, ...gates });
-
-    // ── SSH ──
-    const touch = async () => {
-      await attempt(Methods.FLEET_REFRESH, {});
-      await attempt(Methods.SLOT_REFRESH, { slotId });
-      await attempt(Methods.SLOT_CHECK, { slotId });
-      await attempt(Methods.SLOT_SHOW, { slotId });
-      await attempt(Methods.SLOT_PREPARE, { slotId });
-      await attempt(Methods.TERMINAL_SNAPSHOT, { slotId });
-      await attempt(Methods.TERMINAL_SUBSCRIBE, { slotId, interactive: true, cols: 80, rows: 24 });
-      await attempt(Methods.TMUX_LIST, { machine: MACHINE });
-      await attempt(Methods.SLOT_REFRESH, { slotId: 'opbox-1' });
-      await attempt(Methods.SLOT_CHECK, { slotId: 'opbox-1' });
-      const terminal = { slotId: 'opbox-1', interactive: true, cols: 80, rows: 24 };
-      await attempt(Methods.TERMINAL_SUBSCRIBE, terminal);
-      await delay(3_000);
-    };
-    await touch();
-    await stop(laptopNode);
-    await until(async () => !(await enrolled(admin, MACHINE))?.online, 'the laptop is offline');
-    await touch();
-    const starts = sshStarts();
-    assert.ok(
-      starts.some((line) => line.includes('opbox.invalid')),
-      'the log sees SSH to an operator machine',
-    );
-    assert.deepEqual(
-      starts.filter((line) => line.includes(MACHINE) || line.includes('link-only')),
-      [],
-    );
-    pass('2 no SSH process starts for the registered node, online or offline', {
-      operatorMachineStarts: starts.length,
-      registeredMachineStarts: 0,
-    });
-    laptopNode = startLaptopNode(`gh-${CAM}`);
-    await until(async () => (await enrolled(admin, MACHINE))?.online, 'the laptop returns');
+    laptopNode = await proveNoFarmWork(admin, pool, gatewayEnv, laptopNode);
 
     // ── Leave ──
     const left = await cli(['node', 'leave', '--home', laptopHome, '--no-service'], joinEnv);
     assert.equal(left.code, 0, left.stderr);
     const gone = await assertGone(MACHINE, credential, code);
-    assert.ok(!fs.existsSync(path.join(laptopHome, 'member-node')));
+    assert.deepEqual(
+      fs.readdirSync(path.join(laptopHome, 'member-node')),
+      [],
+      'no credential left',
+    );
     assert.notEqual(await refusal(camClient.call('native.session.create', chat)), 'accepted');
     assert.equal(lastEnrollment(MACHINE)?.endedBecause, 'left');
     await stop(laptopNode);

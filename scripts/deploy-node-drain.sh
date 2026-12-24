@@ -92,5 +92,6 @@ remove_legacy_agent_service() {
 
 prepare_service_replacement() {
   if [[ "$1" == true ]]; then drain_node_before_restart "$2"; fi
-  remove_legacy_agent_service
+  # A member's node is a second one on that machine: the older install there is not its to migrate.
+  if [[ "${MEMBER_MACHINE:-false}" != true ]]; then remove_legacy_agent_service; fi
 }

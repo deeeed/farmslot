@@ -82,3 +82,6 @@ export function readPackAutoUpdateJson<T>(
     return null;
   }
 }
+
+/** The home of a member's own machine (ADR-084), beside any other node or gateway there. */
+export const MEMBER_NODE_HOME = '.farmslot-member';

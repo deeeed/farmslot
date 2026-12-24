@@ -1,20 +1,24 @@
 // `farmslot node join` and `farmslot node leave`: a member's own machine (ADR-084).
 import type { Command } from 'commander';
 
-import { resolveContext } from '../context.js';
+import { MEMBER_NODE_HOME } from '@farmslot/protocol/node/farmslot-home';
+
 import {
-  assertCanJoin,
   forgetMembership,
   joinAddress,
   leaveGateway,
   memberNodeHome,
+  prepareMemberHome,
   readMembership,
   redeemCode,
   runNodeService,
   saveMembership,
 } from '../node-membership.js';
+import { OutputContext } from '../output.js';
 
 import { promptHidden, readStreamUtf8 } from './password-prompt.js';
+
+const HOME_HELP = `Where this node lives (default: ~/${MEMBER_NODE_HOME})`;
 
 interface MembershipFlags {
   home?: string;
@@ -35,14 +39,14 @@ export function registerNodeMembershipCommands(node: Command): void {
     .description(
       'Add this machine as your own. It asks for the code from Command Center, My machines.',
     )
-    .option('--home <dir>', 'Where this node lives (default: ~/.farmslot-member)')
+    .option('--home <dir>', HOME_HELP)
     .option('--no-service', 'Save the configuration without installing the service')
     .action(async (address: string, flags: MembershipFlags, cmd: Command) => {
-      const { output } = resolveContext(cmd);
+      const output = new OutputContext(cmd.optsWithGlobals().json ?? false);
       try {
         const url = joinAddress(address);
         const home = memberNodeHome(flags.home);
-        const os = assertCanJoin(home, flags.service);
+        const os = prepareMemberHome(home, flags.service);
         process.stderr.write(
           'Every administrator of this gateway will be able to run commands here as your account,\n' +
             'and agents that work here can read its SSH keys, browser profiles, cloud tokens and AI logins.\n' +
@@ -52,10 +56,12 @@ export function registerNodeMembershipCommands(node: Command): void {
         saveMembership(home, url, grant);
         if (flags.service) runNodeService(home, 'install');
         const { machine } = grant;
-        if (output.json) output.writeJson({ machine, home, state: 'pending' });
+        // Without the service nothing has connected yet, and only a connected machine can be approved.
+        const state = flags.service ? 'pending' : 'joining';
+        if (output.json) output.writeJson({ machine, home, state });
         else
           output.write(
-            `This machine is ${machine}. An administrator has 24 hours to approve it; until then it does nothing.\n`,
+            `This machine is ${machine}. An administrator has 24 hours to approve it${flags.service ? '' : ' once its node connects'}; until then it does nothing.\n`,
           );
       } catch (error) {
         output.error(error instanceof Error ? error.message : String(error));
@@ -66,10 +72,10 @@ export function registerNodeMembershipCommands(node: Command): void {
   node
     .command('leave')
     .description('Remove this machine from its gateway and delete its credential')
-    .option('--home <dir>', 'Where this node lives (default: ~/.farmslot-member)')
+    .option('--home <dir>', HOME_HELP)
     .option('--no-service', 'Leave a service you manage yourself alone')
     .action(async (flags: MembershipFlags, cmd: Command) => {
-      const { output } = resolveContext(cmd);
+      const output = new OutputContext(cmd.optsWithGlobals().json ?? false);
       try {
         const home = memberNodeHome(flags.home);
         const membership = readMembership(home);

@@ -21,6 +21,7 @@ import {
   staleFleet,
 } from '@farmslot/protocol';
 import { RESOURCE_REREAD_INTERVAL_MS } from '@farmslot/protocol/client-cache';
+import { linkOnlyPool } from '@farmslot/protocol/node/slot-by-repo';
 import { effectiveSlotMode, poolDirectory } from '@farmslot/slot-config';
 
 import {
@@ -934,7 +935,7 @@ export async function loadAllPools(
   for (const file of files.sort()) {
     if (isIgnoredPoolFile(file)) continue;
     const filePath = path.join(directory, file);
-    const parse = async () => JSON.parse(await read(filePath)) as RawPoolJson;
+    const parse = async () => linkOnlyPool(JSON.parse(await read(filePath))) as RawPoolJson;
     let pool: RawPoolJson;
     try {
       pool = await parse();

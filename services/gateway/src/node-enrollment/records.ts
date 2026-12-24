@@ -85,6 +85,20 @@ const ENDED_KEPT = 200;
 
 let file: string | undefined;
 let records: readonly EnrollmentRecord[] = [];
+/** Live records by machine and by node principal; a member's page looks one up per machine. */
+let live = new Map<string, EnrollmentRecord>();
+
+function hold(next: readonly EnrollmentRecord[]): void {
+  records = next;
+  live = new Map(
+    next
+      .filter(({ state }) => state !== 'ended')
+      .flatMap((record) => [
+        [`machine ${record.machine}`, record] as const,
+        [`principal ${record.nodePrincipalId}`, record] as const,
+      ]),
+  );
+}
 
 /** A file that cannot be read as enrollments stops the start: guessing could keep a credential. */
 export function loadEnrollmentRecords(): void {
@@ -95,12 +109,12 @@ export function loadEnrollmentRecords(): void {
   } catch (error) {
     if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
     // No machine has joined this gateway yet.
-    records = [];
+    hold([]);
     return;
   }
   const value: unknown = JSON.parse(source);
   if (!validate(value)) throw new Error(`${file} does not hold valid machine enrollments.`);
-  records = value.enrollments;
+  hold(value.enrollments);
 }
 
 function save(next: readonly EnrollmentRecord[]): void {
@@ -109,7 +123,7 @@ function save(next: readonly EnrollmentRecord[]): void {
   const kept = next.filter((record) => record.state !== 'ended' || ended.includes(record));
   writeFileSync(`${file}.tmp`, JSON.stringify({ version: 1, enrollments: kept }), { mode: 0o600 });
   renameSync(`${file}.tmp`, file);
-  records = kept;
+  hold(kept);
 }
 
 export function addEnrollment(record: EnrollmentRecord): void {
@@ -138,9 +152,7 @@ export function liveEnrollments(): EnrollmentRecord[] {
 export function liveEnrollment(
   match: { machine: string } | { nodePrincipalId: string },
 ): EnrollmentRecord | undefined {
-  return liveEnrollments().find((record) =>
-    'machine' in match
-      ? record.machine === match.machine
-      : record.nodePrincipalId === match.nodePrincipalId,
+  return live.get(
+    'machine' in match ? `machine ${match.machine}` : `principal ${match.nodePrincipalId}`,
   );
 }

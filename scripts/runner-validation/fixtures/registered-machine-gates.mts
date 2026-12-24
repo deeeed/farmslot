@@ -21,13 +21,24 @@ const answer = async (attempt: () => unknown): Promise<string> => {
   }
 };
 const pools = await loadPoolConfigs();
-const slot = { slot: slotId, enabled: false, lifecycle: 'disabled', project: 'app' } as const;
+const { loadAllPools } = await import(`${gateway}/methods/fleet.ts`);
+const { effectiveSlotMode } = await import('@farmslot/slot-config');
+// The rows a fleet refresh would write from the edited file, and a stale one that is still enabled.
+const refreshed = (await loadAllPools()).pools.find(
+  (pool: { machine: string }) => pool.machine === machine,
+);
+const off = { slot: slotId, enabled: false, lifecycle: 'disabled', project: 'app' } as const;
+const stale = { slot: slotId, enabled: true, lifecycle: 'ready', project: 'app' } as const;
 const { sshTarget } = await loadSlotVars(slotId);
 console.log(
   JSON.stringify({
     claim: await answer(() => claimSlotStatusIf(slotId, () => true, { lifecycle: 'busy' })),
-    pickedSlot: String(pickedSlotIneligibility(slot, 'app')),
-    validateSlot: String(validateSlot(slot satisfies Partial<SlotStatus>)),
+    pickedSlot: String(pickedSlotIneligibility(off, 'app')),
+    pickedStaleSlot: String(pickedSlotIneligibility(stale, 'app')),
+    validateSlot: String(validateSlot(off satisfies Partial<SlotStatus>)),
+    validateStaleSlot: String(validateSlot(stale satisfies Partial<SlotStatus>)),
+    refreshedMode: refreshed.slots.map(effectiveSlotMode).join(),
+    refreshedHost: refreshed.host,
     review: await answer(() => admittedReviewWorkspacePool(pools, machine, 'app')),
     ssh: await answer(() => execFileArgv(['ssh', sshTarget, 'true'])),
     terminal: await answer(() => terminalSshArgs(['-t', sshTarget])),

@@ -2,8 +2,10 @@
 // or count. The member then reads it through the filtered methods (ADR-084).
 import { Events } from '@farmslot/protocol';
 
+import { getNode } from '../fleet/machine-registry.js';
 import type { AccessWanted, RepositoryAccess } from '../github-identity/repository-access.js';
 import { notifyPRListInterest } from '../methods/pr/list-cache.js';
+import { liveEnrollments } from '../node-enrollment/records.js';
 import { hasOpenHeldRequests, requestedRepositories } from '../pr-rules/held-requests.js';
 import { resourceRevisions } from '../resources/revisions.js';
 import type { GatewayAuthRuntime } from '../security/auth.js';
@@ -111,6 +113,19 @@ export function heldRequestsChanged(): void {
   send(Events.PR_REVIEW_HELD_UPDATED);
 }
 
+let onlineMachines = '';
+
+/** Administrators see which approved machines are connected; other node changes do not matter there. */
+function enrolledMachinesChanged(): void {
+  const online = liveEnrollments()
+    .filter(({ machine }) => getNode(machine))
+    .map(({ machine }) => machine)
+    .join(' ');
+  if (online === onlineMachines) return;
+  onlineMachines = online;
+  send(Events.NODE_ENROLLMENT_UPDATED);
+}
+
 /** A machine joined, waits, was answered or left. */
 export function nodeEnrollmentsChanged(): void {
   refreshMemberMachines();
@@ -124,7 +139,9 @@ export function startMemberNotices(sender: Send, passMs = PASS_MS): () => void {
     const board = changes.some(
       ({ key }) => key.family === 'upstream' && key.queryId === BOARD_QUERY_ID,
     );
-    if (board || changes.some(({ key }) => key.family === 'node')) checkSoon();
+    const nodes = changes.some(({ key }) => key.family === 'node');
+    if (nodes) enrolledMachinesChanged();
+    if (board || nodes) checkSoon();
     if (board || changes.some(({ key }) => key.family === 'pr-automation')) heldListChangedSoon();
   });
   const timer = setInterval(() => void checkMemberWorkspaces(), passMs);

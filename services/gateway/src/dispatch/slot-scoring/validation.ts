@@ -242,8 +242,10 @@ export function validateSlot(
   slot: SlotStatus,
   options?: { allowWorking?: boolean },
 ): string | null {
+  const ownerOnly = registeredSlotRefusal(slot.slot);
+  if (ownerOnly) return ownerOnly;
   if (slot.lifecycle === 'disabled' || slot.enabled === false)
-    return slot.repoBlocker ?? registeredSlotRefusal(slot.slot) ?? 'Slot is disabled';
+    return slot.repoBlocker ?? 'Slot is disabled';
   if (slot.manualReservation)
     return `Slot is reserved by manual session ${slot.manualReservation.sessionId}`;
   if (slot.lifecycle === 'manual') return 'Slot is in manual mode';

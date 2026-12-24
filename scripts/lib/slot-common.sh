@@ -77,6 +77,7 @@ load_slot_vars() {
   local _slot_shell_vars
   _slot_shell_vars=$("$FARMSLOT_CLI" internal slot-vars "$slot_id" --shell) || return 1
   eval "$_slot_shell_vars"
+  refuse_link_only "$HOST" "$MACHINE" || return 1
 }
 
 # ── check_slot_enabled ───────────────────────────────────────────

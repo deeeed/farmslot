@@ -28,6 +28,7 @@ import { isClientPerformanceReport } from '@farmslot/protocol/performance';
 
 import { GatewayMethodError } from '../../core/method-error.js';
 import { pairingCandidates, pairingCreate } from '../../fleet/pairing.js';
+import { assertMachineTakesFarmWork } from '../../fleet/registered-machines.js';
 import {
   packAutoUpdateDoctorChecks,
   packsAutoUpdateStatus,
@@ -72,6 +73,8 @@ import { type DomainRouteTable, sourceRpcCaller } from './types.js';
 async function handleNodeDeploy(p: unknown): Promise<unknown> {
   const args = await nodeDeployArgs(p);
   const machine = args[0];
+  // The deploy connects over SSH, and a member's machine is updated by its owner.
+  assertMachineTakesFarmWork(machine);
   const { execFile } = await import('node:child_process');
   const { resolve } = await import('node:path');
   const scriptPath = resolve(farmslotRoot(), 'scripts/deploy-node.sh');

@@ -28,11 +28,30 @@ use_member_enrollment() {
   MEMBER_MACHINE=true
 }
 
+# A registered machine is reached only through its node connection, so nothing here may SSH to it.
+refuse_registered_machine() {
+  local dir
+  for dir in "${FARMSLOT_POOL_DIR:-}" "${FARMSLOT_HOME:+$FARMSLOT_HOME/pool}" "$REPO_ROOT/pool"; do
+    if [[ -n "$dir" ]] && grep -Eqs '"registration"[[:space:]]*:' "$dir/$1.json"; then
+      echo "[deploy] ERROR: $1 is a member's own machine; its owner updates it there" >&2
+      exit 1
+    fi
+  done
+}
+
 # Stops the selected home's service and removes its definition, which carries the credential.
 remove_node_service() {
   if [[ "$TARGET_IS_LOCAL" != true ]]; then
     echo '[deploy] ERROR: --remove-service works on this machine only' >&2
     exit 1
+  fi
+  if [[ ! -f "$TARGET_HOME/member-node/enrollment.json" ]]; then
+    echo "[deploy] ERROR: $TARGET_HOME was not set up by farmslot node join; its service stays" >&2
+    exit 1
+  fi
+  if [[ "$DRY_RUN" == true ]]; then
+    echo "[deploy] would remove the node service of $TARGET_HOME"
+    return 0
   fi
   if [[ "$REMOTE_OS" == Darwin ]]; then
     local plist="$REMOTE_HOME/Library/LaunchAgents/${PLIST_NAME}.plist"

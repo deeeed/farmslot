@@ -224,8 +224,9 @@ export function pickedSlotIneligibility(
   if (!slot) return 'not in the fleet';
   if (slot.missingFromPool) return 'missing from the pool';
   if (slot.project !== project) return `belongs to project '${slot.project}'`;
-  if (!slot.enabled)
-    return (slot.slot && registeredSlotRefusal(slot.slot)) || 'disabled in the pool';
+  const ownerOnly = slot.slot ? registeredSlotRefusal(slot.slot) : null;
+  if (ownerOnly) return ownerOnly;
+  if (!slot.enabled) return 'disabled in the pool';
   if (slot.manualReservation)
     return `reserved by manual session '${slot.manualReservation.sessionId}'`;
   if (slot.lifecycle === SLOT_LIFECYCLE.disabled || slot.lifecycle === SLOT_LIFECYCLE.manual) {
