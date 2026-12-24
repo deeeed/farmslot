@@ -1,0 +1,1 @@
+- Fix a race in the real tmux terminal input test, which could read a pane's output file before it was written.

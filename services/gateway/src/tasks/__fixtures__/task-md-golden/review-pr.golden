@@ -119,6 +119,9 @@ alone does not authorize starting or installing a resource.
 
 If a required prepared resource is missing or unhealthy, report the resource and failed check
 through the task's blocked signal. Do not launch, install, or repair long-lived resources yourself.
+One exception: when the project harness itself reports that the browser extension build is stale and
+prints a `launch --verify` recovery command, run that exact command on your assigned slot, then
+repeat the check that failed. If it still reports a stale build, report the check as blocked.
 Review and QA runs use the same boundary.
 
 ### Configured capability ids

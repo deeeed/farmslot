@@ -29,6 +29,6 @@ This is the public roadmap view. It uses the same operating loop as the rest of 
 
 ## Strategic direction
 
-Farmslot should become the repeatable supervised engineering loop described in [Operating loop](./concepts/operating-loop.md). That page owns the canonical stage names and sequence.
+Farmslot should become the repeatable supervised engineering loop described in [How a run works](./concepts/operating-loop.md). That page owns the canonical stage names and sequence.
 
 The long-term value is not only running more agents. It is building a system where raw intent can be refined with the human, external planning data can be centralized into one supervised backlog, and every useful run leaves behind evidence and memory that make the next run safer, cheaper, and easier to review.

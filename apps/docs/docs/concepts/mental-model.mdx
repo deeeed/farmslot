@@ -32,7 +32,7 @@ The system sorts into three layers. When you meet a new term, ask which layer it
 
 **Project pack.** A folder or Git repository that tells Farmslot how your project installs, starts, and reports that it is healthy. Farmslot itself knows nothing about your app. [AudioLab](https://github.com/deeeed/audiolab), a public audio project, keeps its audio checks in its own repository.
 
-**Slot.** A complete working environment on a node. Each slot has its own checkout, ports, runtime files, and evidence, plus its own browser or simulator when the project needs one. That lets you run several copies of the same app in parallel, each with a different change. Think of it as a sandbox for the work. It keeps agents out of each other's way, but it is not a security sandbox. An agent still runs with the permissions you give it.
+**Slot.** A complete working environment on a node. Each slot has its own checkout, ports, runtime files, and evidence, plus its own browser or simulator when the project needs one. That lets you run several copies of the same app in parallel, each with a different change. Slots can also be set up to share one simulator, and then they take turns using it. Think of it as a sandbox for the work. It keeps agents out of each other's way, but it is not a security sandbox. An agent still runs with the permissions you give it.
 
 **Standalone workspace.** Any other folder on a node where you open a chat with an agent.
 
@@ -49,7 +49,7 @@ You can also open a chat inside a free slot. Farmslot then holds the slot for yo
 
 ## Layer 2. How work gets proven
 
-This is the trust layer. Agents now write more good code than anyone can review line by line. So Farmslot asks for proof of each claim and keeps the evidence, and you decide from that. You can still open the diff whenever you want to.
+This is the trust layer. Agents now write more good code than anyone can review line by line. So Farmslot asks for proof of each claim and keeps the evidence, and you decide from that. You can still open the diff during review. Farmslot also keeps a copy of the final diff, but for a very large one it may keep only the hash.
 
 A **run** is one attempt at one task. These are the usual steps for a development run or a bug fix that works on its own.
 

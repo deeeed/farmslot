@@ -44,6 +44,7 @@ import {
 } from '../core/state.js';
 import { isSlotClaimRefusedError } from '../dispatch/slot-scoring.js';
 import { completedRunOutcome } from '../evals/blocked-first-output.js';
+import { reopenPreWorkerTrial, settlePreWorkerTrial } from '../evals/pre-worker-trial.js';
 import {
   isNodeConnected,
   waitForNode,
@@ -424,7 +425,13 @@ function terminalCollaborators(
   return {
     settleBacklog: (run) => markBacklogRunObserved(run),
     tickWorkGraph: (graphId) => schedulerTick({ graphId }),
-    cleanupEvalHarness: (run) => cleanupEvalHarnessForTerminalRun(run),
+    cleanupEvalHarness: async (run) => {
+      try {
+        await cleanupEvalHarnessForTerminalRun(run);
+      } finally {
+        await settlePreWorkerTrial(run.id);
+      }
+    },
     cleanupSlot,
     cleanupWorkspace: (run) => teardownReviewWorkspace(run.id, { preserveInvalidOutput: true }),
     emit: (run) => {
@@ -732,6 +739,7 @@ async function driveRun(runId: string, options: StartRunOptions): Promise<void> 
   // cover explicit reruns after reference metadata changes; the helper is
   // idempotent and returns early when no rewrite is needed.
   const run = await normalizeEvalReplayForTaskWrite(runId, initialRun);
+  await reopenPreWorkerTrial(runId);
 
   const steps = pipelineStepsForRun(run);
   if (!steps) throw new Error(`Unknown flow type: ${run.flowType}`);

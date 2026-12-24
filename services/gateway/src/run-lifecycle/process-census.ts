@@ -42,7 +42,7 @@ export function isWithinPath(root: string, file: string): boolean {
 
 /**
  * A daemon every slot of the host shares, which keeps the working directory of whichever command
- * happened to start it (adb and watchman both do). It never occupies that checkout, no slot may
+ * happened to start it (adb, watchman and an OpenSSH `ControlPersist` master all do). It never occupies that checkout, no slot may
  * stop it, and it outlives every run. Only the server's own command line qualifies, detached and
  * leading its group: a detached client such as `adb logcat -f` still works in the checkout. The
  * browser reap alone decides agent-browser, so that one is not listed.
@@ -51,8 +51,17 @@ function isSharedHostDaemon(row: ProcessCensusRow, args: string): boolean {
   return (
     leadsDetachedGroup(row) &&
     (/^(?:\S*\/)?adb\s(?:.*\s)?fork-server server(?:\s|$)/.test(args) ||
-      /^(?:\S*\/)?watchman\s(?:.*\s)?--foreground(?:\s|$)/.test(args))
+      /^(?:\S*\/)?watchman\s(?:.*\s)?--foreground(?:\s|$)/.test(args) ||
+      isSshMuxMaster(args))
   );
+}
+
+/**
+ * The title OpenSSH gives a backgrounded `ControlPersist` master: `ssh: <control path> [mux]`.
+ * Other checkouts' Git and SSH commands share its connection, and each keeps its own process.
+ */
+export function isSshMuxMaster(args: string): boolean {
+  return /^ssh: \S.* \[mux\]\s*$/.test(args);
 }
 
 function leadsDetachedGroup(row: ProcessCensusRow): boolean {
@@ -78,8 +87,9 @@ export async function checkoutlessPids(
   rows: readonly ProcessCensusRow[],
   readArgs: (pids: string[]) => Promise<string>,
 ): Promise<Set<string>> {
+  // A process that retitles itself shows the title as its `comm` on macOS, and `ssh` on Linux.
   const candidates = rows.filter(
-    (row) => leadsDetachedGroup(row) && /(?:^|\/)(?:adb|watchman)$/.test(row.command),
+    (row) => leadsDetachedGroup(row) && /(?:^|\/)(?:adb|watchman|ssh)$/.test(row.command),
   );
   const args = new Map<string, string>();
   if (candidates.length)

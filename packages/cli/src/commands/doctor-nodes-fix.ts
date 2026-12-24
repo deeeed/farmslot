@@ -90,12 +90,19 @@ export function runProcess(
   timeout = REMOTE_TIMEOUT_MS,
 ): Promise<ProcessResult> {
   return new Promise((resolve) => {
-    const child = spawn(command, args, { stdio: ['ignore', 'ignore', 'pipe'], timeout });
+    const child = spawn(command, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+    // Not spawn's `timeout`: Node clears that timer on exit only, so a program that never started
+    // would keep this process alive for the whole limit.
+    const limit = setTimeout(() => child.kill(), timeout);
+    const settle = (result: ProcessResult) => {
+      clearTimeout(limit);
+      resolve(result);
+    };
     let stderr = '';
     child.stderr.setEncoding('utf8');
     child.stderr.on('data', (chunk: string) => (stderr = (stderr + chunk).slice(-4_000)));
-    child.on('error', (error) => resolve({ exitCode: null, stderr: error.message }));
-    child.on('close', (exitCode) => resolve({ exitCode, stderr }));
+    child.on('error', (error) => settle({ exitCode: null, stderr: error.message }));
+    child.on('close', (exitCode) => settle({ exitCode, stderr }));
   });
 }
 

@@ -694,9 +694,13 @@ function owedCheckReason(
   };
 }
 
-/** Revalidate task-owned receipts on the selected checkout before publication. */
+/**
+ * Revalidate task-owned receipts on the selected checkout before publication. A run that changed
+ * nothing since `unchangedFrom` owes no local CI receipt; the checker verifies that it did not.
+ */
 export async function validateDeterministicChecksForRun(
   run: Run,
+  unchangedFrom?: string,
 ): Promise<DeterministicChecklistCheck[]> {
   // A scripted command run executes no checklist, so it owes no checklist receipt, even
   // when an older worker contract and CHECKLIST.md were frozen for it (ADR-043 Amendment 2).
@@ -753,13 +757,17 @@ export async function validateDeterministicChecksForRun(
     throw new Error(
       'Deterministic CI checks require the run checkout; slot is missing or unavailable',
     );
-  const noCodeExit = isNoCodeTerminalDisposition(run.metrics?.disposition);
+  const noCodeExit =
+    unchangedFrom !== undefined || isNoCodeTerminalDisposition(run.metrics?.disposition);
   // CI receipts belong to this checkout. Acceptance has its own gate and may
   // come from a verified parent; re-running the entire terminal contract here
   // would incorrectly demand a second task-bound acceptance ledger.
   const checklists = [...new Set(declaredChecks.map((check) => check.checklist))];
   const options = noCodeExit
-    ? { noChange: true as const, baseSha: run.worktreeHeadAtDispatch ?? run.preWorkBaseSha ?? null }
+    ? {
+        noChange: true as const,
+        baseSha: unchangedFrom ?? run.worktreeHeadAtDispatch ?? run.preWorkBaseSha ?? null,
+      }
     : {};
   const result = await withParentCiFallback(
     vars,

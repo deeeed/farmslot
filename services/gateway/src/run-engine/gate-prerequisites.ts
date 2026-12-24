@@ -93,6 +93,7 @@ import {
 } from '../tasks/worker-terminal-contract.js';
 
 import { assessRecordedAcceptance } from './acceptance-proof.js';
+import { reasonsBlockedWorkerOwes } from './blocked-output-reasons.js';
 import { baseMergeConflictMessage } from './branch-freshness.js';
 import { readVisualReviewPolicy } from './claim-reviews.js';
 import { heldGateCheckout, readDeterministicGateChecks } from './deterministic-gate-read.js';
@@ -1082,8 +1083,6 @@ export class RunGateNotReadyError extends GatewayMethodError {
   }
 }
 
-const BLOCKED_OUTPUT_UNPROVEN = new Set(['acceptance-incomplete', 'evidence-policy-unsatisfied']);
-
 /** A worker that blocked its artifact-only eval output proved nothing (ADR-030 Amendment 2). */
 function isSelfBlockedEvalOutput(run: Run): boolean {
   return (
@@ -1114,14 +1113,15 @@ export async function assertRunGateReady(
   // Its missing verdicts and proof, under every evidence policy, are the measured
   // outcome, not prerequisites.
   const blockedOutput = outputCompletion && isSelfBlockedEvalOutput(run);
-  const reasons = gateReasonsForAction(readiness, actionId).filter(
+  const unmet = gateReasonsForAction(readiness, actionId).filter(
     (reason) =>
       !(
         outputCompletion &&
         reason.code === 'evidence-policy-unsatisfied' &&
         reason.evidencePolicy === 'claim-verdict'
-      ) && !(blockedOutput && BLOCKED_OUTPUT_UNPROVEN.has(reason.code)),
+      ),
   );
+  const reasons = blockedOutput ? await reasonsBlockedWorkerOwes(run, unmet) : unmet;
   if (
     reasons.length ||
     readiness.state === 'collecting' ||
