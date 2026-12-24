@@ -8,7 +8,7 @@ import { DROP_LINKS_MESSAGE, DROP_LINKS_VERSION } from '@farmslot/protocol';
 const BOM = '\u00ef\u00bb\u00bf';
 const PRELUDE = /[\t\n\f\r ]+|<!--(?:-?>|[\s\S]*?--!?>)|<\?[^>]*>/y;
 const DOCTYPE = /<!doctype[^>]*>/iy;
-/** Where the search for a doctype stops: a hostile 5 MiB page could be nothing but comments. */
+/** No further comment is read past this: a hostile 5 MiB page could be nothing but comments. */
 const PRELUDE_MAX = 256 * 1024;
 
 let script: Buffer | undefined;

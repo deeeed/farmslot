@@ -26,7 +26,7 @@ const LINKS = {
 };
 
 const BOARD = `<!doctype html><html><head><meta name="viewport" content="width=device-width"><style>
-body{margin:0;font:16px/1.5 system-ui;color:#222;background:#eef6ee}a,button{display:block;margin:6px;padding:6px}</style></head><body>
+body{margin:0;font:16px/1.5 system-ui;color:#222;background:#eef6ee}a,button{margin:6px;padding:6px}a{display:block}</style></head><body>
 ${Object.entries(LINKS)
   .map(([id, href]) => `<a id="${id}" href="${href}"><b>${id}</b></a>`)
   .join('')}
@@ -88,7 +88,7 @@ async function dropFrame(drive, errors) {
   await until(() => read(`document.readyState==='complete'`), 'drop loaded');
   const measure = async (id) => {
     const at = await read(
-      `(()=>{const b=document.getElementById('${id}').getBoundingClientRect();return {x:b.left+30,y:b.top+b.height/2}})()`,
+      `(()=>{const e=document.getElementById('${id}');e.scrollIntoView({block:'nearest'});const b=e.getBoundingClientRect();return {x:b.left+30,y:b.top+b.height/2}})()`,
     );
     const frame = await drive.read(
       `const h=all.find(e=>e.shadowRoot?.querySelector('iframe.frame')&&shown(e));
@@ -203,22 +203,6 @@ async function linksOn(ctx, name, route) {
     assert.equal(back.hash, at.hash);
     arrived[id] = there.hash;
   }
-  // A drop that reloads itself is still the drop, and its links still work.
-  ({ at, frame } = await visit());
-  await keys.tap(await frame.point('reload'));
-  await until(
-    () =>
-      frame.read(
-        `performance.getEntriesByType('navigation')[0].type==='reload'&&document.readyState==='complete'`,
-      ),
-    `${name} drop reloaded`,
-  );
-  await delay(700);
-  assert.equal((await drive.state()).left, false, 'a reloaded drop has not left');
-  await keys.tap(await frame.point('view'));
-  frame.close();
-  await drive.reach((s) => s.title === 'links-target' && s.src, `${name} link after a reload`);
-
   // Any other view opens the same way.
   ({ at, frame } = await visit());
   await keys.tap(await frame.point('fleet'));
@@ -228,19 +212,21 @@ async function linksOn(ctx, name, route) {
   await drive.reach((s) => s.hash === at.hash && s.title === 'links-board', `${name} fleet Back`);
   assert.equal((await tabs()).length, 1, 'in-app links open no tab');
 
-  // A script can still take the frame elsewhere; the drop is one click away.
-  ({ at, frame } = await visit());
-  await keys.tap(await frame.point('leave'));
-  frame.close();
-  await drive.reach((s) => s.left, `${name} frame left`);
-  await drive.shot(`${name}-3-left`);
-  await drive.click("id('drop-frame-reload')");
-  await drive.reach((s) => s.src && !s.left, `${name} drop again`);
-  frame = await dropFrame(drive, errors);
-  await keys.tap(await frame.point('anchor'));
-  await until(() => frame.read('scrollY>1000'), `${name} works again`);
-  frame.close();
-  assert.equal((await drive.state()).hash, at.hash);
+  // A script can still reload the frame or take it elsewhere; the drop is one click away.
+  for (const id of ['reload', 'leave']) {
+    ({ at, frame } = await visit());
+    await keys.tap(await frame.point(id));
+    frame.close();
+    await drive.reach((s) => s.left, `${name} ${id}`);
+    await drive.shot(`${name}-3-${id}`);
+    const { src } = await drive.state();
+    await drive.click("id('drop-frame-reload')");
+    await drive.reach((s) => s.src && s.src !== src && !s.left, `${name} drop after ${id}`);
+    frame = await dropFrame(drive, errors);
+    await keys.tap(await frame.point('view'));
+    frame.close();
+    await drive.reach((s) => s.title === 'links-target' && s.src, `${name} works after ${id}`);
+  }
   log(`${name} links`, JSON.stringify(arrived));
   return arrived;
 }

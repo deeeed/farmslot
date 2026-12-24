@@ -8,7 +8,7 @@ import { navigateHash } from '../../utils/url-state.js';
 
 import { DROP_FRAME_SANDBOX } from './clipboard-panel-model.js';
 
-/** How long after the frame's `load` event the drop's own report of it may arrive. */
+/** How long after the frame's first `load` event the drop's own report of it may arrive. */
 const LOADED_MS = 500;
 
 export interface DropFrameLinksHost extends EventTarget {
@@ -21,7 +21,7 @@ export interface DropFrameLinksHost extends EventTarget {
  * The live frame of a previewed drop, and the links clicked in it. The frame asks for a view; this
  * goes there only for a `farmslot://` view or `/drops/` address that Chat would link too, asked on
  * the port of the link script, while the reader's own click or key press is still fresh. When the
- * frame shows another page, it offers to load the drop again.
+ * frame loads anything else, it offers the drop again.
  */
 export class DropFrameLinks implements ReactiveController {
   private url = '';
@@ -29,7 +29,7 @@ export class DropFrameLinks implements ReactiveController {
   private port?: MessagePort;
   /** The page in the frame has the link script; an SVG or an older gateway's page does not. */
   private scripted = false;
-  /** The drop reported that it loaded, and the frame's own `load` event is still to come. */
+  /** The drop reported that it loaded. */
   private loaded = false;
   private leftTimer?: ReturnType<typeof setTimeout>;
   private loads = 0;
@@ -65,7 +65,7 @@ export class DropFrameLinks implements ReactiveController {
     }
     return html`${this.left
       ? html`<div class="frame-left" role="status" data-testid="drop-frame-left">
-          This preview left the drop.
+          This preview reloaded or went to another page.
           <button class="btn" data-testid="drop-frame-reload" @click=${this.reload}>
             Back to the drop
           </button>
@@ -84,7 +84,6 @@ export class DropFrameLinks implements ReactiveController {
 
   private forget(): void {
     clearTimeout(this.leftTimer);
-    this.leftTimer = undefined;
     this.port?.close();
     this.port = undefined;
     this.scripted = false;
@@ -105,16 +104,17 @@ export class DropFrameLinks implements ReactiveController {
     this.host.requestUpdate();
   }
 
+  /**
+   * Only the first load is known to be the drop. After another one, a reload included, nothing tells
+   * the page's own link script from the drop's scripts, so the reader is offered a new frame.
+   */
   private readonly onLoad = ({ target }: Event): void => {
     this.follow(target);
     this.loads += 1;
     clearTimeout(this.leftTimer);
-    if (this.loaded) this.loaded = false;
-    else
-      this.leftTimer = setTimeout(() => {
-        this.leftTimer = undefined;
-        if (this.scripted || this.loads > 1) this.setLeft(true);
-      }, LOADED_MS);
+    if (this.loads > 1) this.setLeft(true);
+    else if (!this.loaded)
+      this.leftTimer = setTimeout(() => this.setLeft(this.scripted), LOADED_MS);
   };
 
   private readonly onMessage = ({ source, origin, data, ports }: MessageEvent): void => {
@@ -124,18 +124,13 @@ export class DropFrameLinks implements ReactiveController {
     if (!message) return;
     this.follow(frame);
     if (message.kind === 'ready') this.accept(ports);
-    if (message.kind !== 'loaded') return;
-    if (this.leftTimer) {
-      clearTimeout(this.leftTimer);
-      this.leftTimer = undefined;
-    } else this.loaded = true;
+    if (message.kind !== 'loaded' || this.loads > 1) return;
+    this.loaded = true;
+    clearTimeout(this.leftTimer);
     this.setLeft(false);
   };
 
-  /**
-   * Only the first port of a page: a later one can come from a script of the drop. The port closes
-   * with its page, so a drop that reloads itself can offer the next.
-   */
+  /** Only the first port of a frame: a later one can come from a script of the drop. */
   private accept(ports: readonly MessagePort[]): void {
     this.scripted = true;
     const [port] = ports;
@@ -148,9 +143,6 @@ export class DropFrameLinks implements ReactiveController {
       const message = parseDropLinksFrameMessage(data);
       if (message?.kind === 'open') this.open(message.href);
     };
-    port.addEventListener('close', () => {
-      if (this.port === port) this.port = undefined;
-    });
     port.postMessage(dropLinksHostMessage(gatewayHttpOrigin()));
   }
 
