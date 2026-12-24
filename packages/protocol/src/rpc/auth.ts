@@ -111,7 +111,9 @@ export function workspaceAccessFromAuth(result: GatewayAuthConnectResult): Gatew
 
 export type PairingAuthority =
   | { kind: 'existing-principal'; principalId: string }
-  | { kind: 'new-service-principal'; displayName: string; roles: RoleBinding[] };
+  | { kind: 'new-service-principal'; displayName: string; roles: RoleBinding[] }
+  /** Issued by `node.enrollment.create` only, and redeemed by `node.enrollment.redeem` only. */
+  | { kind: 'node-enrollment'; ownerPrincipalId: string; ownerGeneration: number };
 
 export interface PairingCreateParams {
   gatewayUrl: string;

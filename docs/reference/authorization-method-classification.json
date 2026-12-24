@@ -124,7 +124,7 @@
       "I6": true,
       "I7": true
     },
-    "reachabilityHash": "6c5e5e81965b636ede85e19861deb2988b7cba4333b60d538f8e6f36fe92cb83"
+    "reachabilityHash": "4d9b49abbe8257a54b3a1123496cc369f1e50d38f6ef1f3fe9c541276b1cf484"
   },
   {
     "method": "member.review.list",
@@ -139,7 +139,7 @@
       "I6": true,
       "I7": true
     },
-    "reachabilityHash": "a31aac197163b38ed9bfa59d0fd139ee339945cf33c207b42a0b94a5527cbd41"
+    "reachabilityHash": "4127aa4044477d7b2b54750935fbf4279be4c4c748de055705ba42590a6c60af"
   },
   {
     "method": "member.node.list",
@@ -154,7 +154,22 @@
       "I6": true,
       "I7": true
     },
-    "reachabilityHash": "eaf96093deafa78a91b837a9bc94684262f69624b39192bd34931f7f4602b533"
+    "reachabilityHash": "357cba7cdde0124962b7602d03ac57c1655270447d5fb4d0cd3d1fa5c6b52714"
+  },
+  {
+    "method": "node.enrollment.create",
+    "class": "member",
+    "handler": "services/gateway/src/server/routes/member.ts",
+    "assertions": {
+      "I1": true,
+      "I2": true,
+      "I3": true,
+      "I4": true,
+      "I5": true,
+      "I6": true,
+      "I7": true
+    },
+    "reachabilityHash": "c1b9ef874ff406506b10b196bc04362e319e750af4b5db3134c2c0c936f706a5"
   },
   {
     "method": "pairing.createSelf",

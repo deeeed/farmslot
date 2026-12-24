@@ -1,0 +1,1 @@
+- Add member machines: `node.enrollment.create/redeem/list/approve/revoke/leave`, the pool `registration` block and link-only pools, which no reader can turn back into an SSH target.

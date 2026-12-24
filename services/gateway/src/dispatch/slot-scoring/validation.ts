@@ -1,5 +1,6 @@
 import type { DispatchPreviewParams, PriorQaReference, SlotStatus } from '@farmslot/protocol';
 
+import { registeredSlotRefusal } from '../../fleet/registered-machines.js';
 import {
   slotCapabilityBlocker,
   type SlotCapabilityCatalogs,
@@ -242,7 +243,7 @@ export function validateSlot(
   options?: { allowWorking?: boolean },
 ): string | null {
   if (slot.lifecycle === 'disabled' || slot.enabled === false)
-    return slot.repoBlocker ?? 'Slot is disabled';
+    return slot.repoBlocker ?? registeredSlotRefusal(slot.slot) ?? 'Slot is disabled';
   if (slot.manualReservation)
     return `Slot is reserved by manual session ${slot.manualReservation.sessionId}`;
   if (slot.lifecycle === 'manual') return 'Slot is in manual mode';

@@ -123,6 +123,36 @@
         "max_concurrent": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 }
       }
     },
+    "registration": {
+      "type": "object",
+      "description": "A member's own machine (ADR-084). Only enrollment writes it. The machine is reached through its node connection alone, and its slots and review capacity stay off.",
+      "additionalProperties": false,
+      "required": ["nodePrincipalId", "owner", "state", "lease"],
+      "properties": {
+        "nodePrincipalId": { "type": "string" },
+        "owner": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["principalId", "generation"],
+          "properties": {
+            "principalId": { "type": "string" },
+            "generation": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "state": { "enum": ["pending", "active", "draining", "suspended"] },
+        "lease": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["audience", "projects", "work", "maxConcurrentRuns"],
+          "properties": {
+            "audience": { "enum": ["owner", "org"] },
+            "projects": { "type": "array", "items": { "type": "string" } },
+            "work": { "type": "array", "items": { "enum": ["qa"] } },
+            "maxConcurrentRuns": { "type": "integer", "minimum": 0 }
+          }
+        }
+      }
+    },
     "dispatch_priority": {
       "type": "integer",
       "minimum": -9007199254740991,

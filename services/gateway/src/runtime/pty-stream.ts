@@ -8,7 +8,7 @@ import * as pty from 'node-pty';
 import type { NodeLinkLease, TerminalInputSequence } from '@farmslot/protocol';
 import { ensureNodePtySpawnHelpersExecutable } from '@farmslot/protocol/node/node-pty-helper';
 
-import { SSH_INTERACTIVE_CONNECT_OPTIONS } from '../core/ssh-options.js';
+import { SSH_INTERACTIVE_CONNECT_OPTIONS, terminalSshArgs } from '../core/ssh-options.js';
 import {
   shellQuote,
   tmuxAttachCommandForTarget,
@@ -74,7 +74,7 @@ try {
 
 const tmuxBootstrapRunner: TmuxBootstrapRunner = {
   execSsh: async (args) => {
-    await execFileAsync('ssh', args);
+    await execFileAsync('ssh', terminalSshArgs(args));
   },
   execTmuxSync: (args) => {
     execFileSync(tmuxPath, args, { stdio: 'ignore' });
@@ -346,12 +346,12 @@ function attachPty(
   if (sshTarget) {
     cmd = 'ssh';
     const remoteScript = `exec ${attachCommand()}`;
-    args = [
+    args = terminalSshArgs([
       '-t',
       ...SSH_INTERACTIVE_CONNECT_OPTIONS,
       sshTarget,
       `zsh -lc ${shellQuote(remoteScript)}`,
-    ];
+    ]);
     log(
       'attach',
       key,

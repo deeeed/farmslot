@@ -57,6 +57,11 @@ import {
 } from '../../methods/runner-models.js';
 import { sourcesPin, sourcesStatus, sourcesSync, sourcesUnpin } from '../../methods/sources.js';
 import { attributedDropPush } from '../../native-control/session-links.js';
+import {
+  approveNodeEnrollment,
+  listNodeEnrollments,
+  revokeNodeEnrollment,
+} from '../../node-enrollment/service.js';
 import { gatewayPerformance } from '../../observability/performance.js';
 import { farmslotRoot } from '../../projects/repo-root.js';
 import { upstreamObservers } from '../../resources/upstream-observers.js';
@@ -132,6 +137,16 @@ export const gatewayAdminRoutes: DomainRouteTable = {
     authorizeGatewayMethod(authRuntime, state, Methods.DROP_LIST);
     return dropCompare(p);
   },
+
+  // Members' machines (ADR-084)
+  [Methods.NODE_ENROLLMENT_LIST]: (_p, { authRuntime }) => listNodeEnrollments(authRuntime),
+  [Methods.NODE_ENROLLMENT_APPROVE]: (p, { authRuntime, state }) =>
+    approveNodeEnrollment(
+      p,
+      authRuntime,
+      authorizeGatewayMethod(authRuntime, state, Methods.NODE_ENROLLMENT_APPROVE),
+    ),
+  [Methods.NODE_ENROLLMENT_REVOKE]: (p, { authRuntime }) => revokeNodeEnrollment(p, authRuntime),
 
   // Principal and credential management
   [Methods.PRINCIPAL_CREATE]: (p, { authRuntime }) =>

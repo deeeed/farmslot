@@ -1,6 +1,7 @@
 import {
   Events,
   type GatewayWorkspaceAccess,
+  Methods,
   type Principal,
   type Role,
   type SafetyTier,
@@ -109,7 +110,7 @@ function authorizeGatewayIngress(
   }
   const { method } = request;
   if (principal.subject.type === 'node') {
-    if (method === 'node.connect') return principal;
+    if (NODE_METHODS.has(method)) return principal;
     throw denial(
       runtime,
       session,
@@ -269,6 +270,9 @@ export function ownerAdminAuthority(
     return resolution.ok && isAdminPrincipal(resolution.principal);
   };
 }
+
+/** What a machine may ask with its own credential: to connect, and to leave for good. */
+const NODE_METHODS: ReadonlySet<string> = new Set(['node.connect', Methods.NODE_ENROLLMENT_LEAVE]);
 
 const PERSONAL_EVENTS: ReadonlySet<string> = new Set([
   Events.OPERATOR_PREFS_UPDATED,

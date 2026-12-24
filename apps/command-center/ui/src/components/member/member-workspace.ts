@@ -18,6 +18,7 @@ import {
 } from '@farmslot/protocol';
 
 import './member-device-pairing.js';
+import './member-machines.js';
 
 import { gateway } from '../../gateway-client.js';
 import { browserViewState } from '../../utils/view-state.js';
@@ -277,17 +278,7 @@ export class MemberWorkspace extends LitElement {
 
   private renderMachines(nodes: MemberNodeListResult['nodes']) {
     return html`
-      ${nodes.length
-        ? html`<ul>
-            ${nodes.map(
-              (node) =>
-                html`<li class="row" data-testid="member-machine">
-                  <span class="main">${node.machine}</span>
-                  <span class="muted">${node.online ? 'Online' : 'Offline'}</span>
-                </li>`,
-            )}
-          </ul>`
-        : html`<p>No machine is linked to you. An administrator can add one.</p>`}
+      <member-machines .nodes=${nodes}></member-machines>
       <member-device-pairing></member-device-pairing>
     `;
   }
@@ -308,7 +299,7 @@ export class MemberWorkspace extends LitElement {
               ${TAB_LABELS[value]}
             </button>`,
         )}
-        ${this.nodes?.length ? html`<a href="#native">Chat</a>` : nothing}
+        ${this.nodes?.some(({ waiting }) => !waiting) ? html`<a href="#native">Chat</a>` : nothing}
       </nav>
       <main>
         ${gateway.connectionState === 'connected'

@@ -144,12 +144,21 @@ is_local() {
 SSH_CONNECT_OPTS=(-o ConnectTimeout=10 -o BatchMode=yes)
 RSYNC_SSH="ssh ${SSH_CONNECT_OPTS[*]}"
 
+# A member's own machine (ADR-084) is reached only through its node connection.
+refuse_link_only() {
+  [[ "$1" != *.link-only.invalid ]] || {
+    echo "$2 is a member's machine; the farm never connects to it over SSH." >&2
+    return 1
+  }
+}
+
 # ── run_on <host> <machine> <ssh_user> <cmd...> ───────────────────
 run_on() {
   local host="$1" machine="$2" ssh_user="$3"; shift 3
   if is_local "$host" "$machine"; then
     bash -c "$*" 2>/dev/null
   else
+    refuse_link_only "$host" "$machine" || return 1
     ssh -n "${SSH_CONNECT_OPTS[@]}" -o StrictHostKeyChecking=accept-new \
         "${ssh_user}@${host}" "$@" 2>/dev/null
   fi
@@ -161,6 +170,7 @@ remote() {
   if is_local "$HOST" "$MACHINE"; then
     bash -c "$*" 2>/dev/null
   else
+    refuse_link_only "$HOST" "$MACHINE" || return 1
     ssh -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new "${SSH_TARGET}" "$@"
   fi
 }

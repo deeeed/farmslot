@@ -182,6 +182,11 @@ function validateSubject(
       (typeof value.nativeOwnerPrincipalId !== 'string' || !value.nativeOwnerPrincipalId.trim())
     )
       fail(path, `principal[${index}].subject native owner is invalid`);
+    if (
+      value.registered !== undefined &&
+      (value.registered !== true || value.nativeOwnerPrincipalId === undefined)
+    )
+      fail(path, `principal[${index}].subject registration is invalid`);
     return;
   }
   fail(path, `principal[${index}].subject has an unknown or incomplete type`);

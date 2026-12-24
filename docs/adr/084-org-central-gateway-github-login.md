@@ -342,6 +342,20 @@ I would stop after slice 3 and see whether people use it. It delivers a real "Mi
 - A member's page clears its pull requests and requests when it loses the gateway.
 - Companion opens Chat for a member. It has no member board yet.
 
+### Slice 4 as built
+
+- The person creates the code while signed in through GitHub, because the machine name starts with their login. Label, checkouts and code stay in gateway memory for the ten minutes.
+- `farmslot node join` runs from a Farmslot checkout and keeps this node in its own home, `~/.farmslot-member`, with its own service. A node or gateway the person already runs is not replaced. It sends the machine's home folder with the code, so the gateway can store `~/` checkouts as full paths. That folder may not contain spaces or shell characters.
+- The enrollment records are the authority, in `.node-enrollments.json` in the farm root. A record is `joining` until the machine first connects, then `pending`, `active` and `ended`. The pool file is written from the record at approval and has only `active` or no file at all. A paused owner shows as `suspended`, and nothing on the machine works until they are back.
+- Every start ends all `joining` records, including one whose credential reached the machine just before the crash. That person adds the machine again. A record older than 24 hours without an answer ends at start or in the check that runs every minute.
+- A machine without approval is answered with `pending`, and the gateway sends it nothing else. Approval closes its connection, and the next one registers normally.
+- A pool with a `registration` block is made link-only on every read, in the gateway, in slot-config and in the shell scripts, whatever the file says. Its SSH target ends in `.invalid`, because an empty target means "run here". The functions that start commands and terminals also refuse that target.
+- A gate on each path that takes a slot or a review workspace refuses a registered machine, and so do the slot and pool editors. There is no single placement function yet. Slice 5 needs one for leases.
+- Standalone chats on a registered machine are visible to its owner only. An administrator cannot list, read or open them. An administrator can still open a terminal there, as section 4 says.
+- `farmslot node leave` authenticates with the machine's own credential, which is why it is a node method. Leave, revoke, refusal and expiry all delete the credential and the pool file. The name can be used again, with a new code, a new credential and a new approval.
+- No run can be active on a registered machine in this slice, so nothing drains. Chats the owner started may keep running on their machine after it leaves.
+- Companion shows no enrollment screens.
+
 ### Security risks
 
 | Risk                                                                 | Mitigation                                                                                | What remains                                            |

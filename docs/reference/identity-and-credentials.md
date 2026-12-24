@@ -105,9 +105,33 @@ A member sees three pages in Command Center:
   covers the commit and team policy shown there. If either changes before the review starts, it
   does not start. The member's note reaches the reviewer only when the owner ticks it. A
   member can have 10 requests waiting and make 30 in 24 hours.
-- **My machines**: machines linked to them, and pairing for their own devices.
+- **My machines**: machines linked to them, adding their own machine, and pairing for their own
+  devices.
 
 Members cannot start runs, list the farm's PRs or pair a device for anybody else.
+
+#### A member's own machine
+
+On **My machines** the person names the machine, lists checkouts if they want, and gets a code that
+works once within ten minutes. On the machine, from a Farmslot checkout:
+
+```bash
+farmslot node join <wss-url>     # asks for the code
+farmslot node leave              # removes the machine again
+```
+
+The node lives in `~/.farmslot-member` (`--home` changes it) with its own service, next to any node
+or gateway already there. The machine is named after the GitHub login, for example `sam-mbp`. It does
+nothing until an administrator approves it on the Fleet page, and its credential ends after 24 hours
+without an answer.
+
+Every administrator of the gateway can run commands on an approved machine as the account the node
+runs under. Agents working there can read that account's keys, browser profiles and AI logins. Use a
+separate OS account if that matters.
+
+An approved machine serves its owner's chats and takes no farm work. The gateway never uses SSH for
+it. An administrator refuses or removes a machine on the Fleet page. That revokes its credential, but
+cannot delete code already on it.
 
 `org init` moves the store to format 3, which older releases cannot open. Every other store
 stays on format 2.

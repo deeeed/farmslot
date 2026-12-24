@@ -1,0 +1,1 @@
+- Add your own machine from My machines. Administrators approve, refuse or remove members' machines on the Fleet page.

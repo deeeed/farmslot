@@ -581,9 +581,15 @@ export function pairingExchange(
 ): PairingExchangeResult {
   const record = livePairingRecord(params?.code);
   const code = record.code;
+  const { authority } = record;
+  if (authority.kind === 'node-enrollment')
+    throw new GatewayMethodError(
+      'PAIRING_FAILED',
+      'This code adds a machine. Run farmslot node join on that machine.',
+    );
   if (
-    record.authority.kind === 'existing-principal' &&
-    runtime.store.findPrincipal(record.authority.principalId)?.subject.type === 'person'
+    authority.kind === 'existing-principal' &&
+    runtime.store.findPrincipal(authority.principalId)?.subject.type === 'person'
   )
     throw new GatewayMethodError(
       'AUTH_PERSON_SESSION_REQUIRED',
@@ -592,16 +598,16 @@ export function pairingExchange(
   let issue;
   try {
     issue =
-      record.authority.kind === 'existing-principal'
+      authority.kind === 'existing-principal'
         ? runtime.writer.issueCredential(
-            record.authority.principalId,
+            authority.principalId,
             record.profileName,
             'paired',
             record.principalGeneration,
           )
         : runtime.writer.provisionPairedServicePrincipal(
-            record.authority.displayName,
-            record.authority.roles,
+            authority.displayName,
+            authority.roles,
             record.profileName,
           );
   } catch (error) {

@@ -32,6 +32,7 @@ import { nativeSessionOutlineRoute } from '../native-control/session-outline-rou
 import { attachNativeSessionTask } from '../native-control/session-task.js';
 import { updateNativeSessionTmuxLinks } from '../native-control/session-tmux-links.js';
 import { nativeSessionWatchRoute } from '../native-control/session-watches-route.js';
+import { leaveNodeEnrollment } from '../node-enrollment/service.js';
 import { nativeConversations } from '../resources/native-conversations.js';
 import { readWorkspaceIndexRoute } from '../resources/workspace-index-read.js';
 import { withRunSessionUsageContext } from '../runtime/run-session-usage-context.js';
@@ -248,6 +249,8 @@ function routeOperatorAndNodeMethod(
   switch (method) {
     case 'node.connect':
       return { handled: true, value: handleNodeConnect(p, context) };
+    case Methods.NODE_ENROLLMENT_LEAVE:
+      return { handled: true, value: leaveNodeEnrollment(actingPrincipal, context.authRuntime) };
     case Methods.NODES_LIST:
       return {
         handled: true,

@@ -134,6 +134,7 @@ import { reconcileStalePrepareLocks } from './methods/slot.js';
 import { isUiBundleRoute, serveStaticUi, serveUiBundleRoute } from './methods/static-ui.js';
 import { wireGatewayDomainPorts } from './methods/wire-domain-ports.js';
 import { startNativeControl } from './native-control/start.js';
+import { startNodeEnrollments } from './node-enrollment/service.js';
 import { startMonitor } from './observability/fleet-monitor.js';
 import { measureGatewayHttpRequest, recordGatewayHttpRoute } from './observability/performance.js';
 import { servePerformanceMetrics } from './observability/performance-http.js';
@@ -896,6 +897,7 @@ async function main(): Promise<void> {
 
   // Create HTTP server (health check endpoint) + attach WebSocket server.
   const httpServer = createServer(requestHandler);
+  startNodeEnrollments(gatewayAuthRuntime);
   createWebSocketServer(httpServer, gatewayAuthRuntime);
 
   // Register process-global side effects ONCE — not per server. The optional TLS

@@ -9,7 +9,14 @@ export interface Principal {
 export type PrincipalSubject =
   | { type: 'person'; displayName: string }
   | { type: 'service'; displayName: string }
-  | { type: 'node'; displayName: string; machine: string; nativeOwnerPrincipalId?: string };
+  | {
+      type: 'node';
+      displayName: string;
+      machine: string;
+      nativeOwnerPrincipalId?: string;
+      /** A member's own machine (ADR-084): only its owner may use it. Set by enrollment alone. */
+      registered?: true;
+    };
 
 /** One stored identity, exactly: a reused id is another person. */
 export interface PrincipalRef {

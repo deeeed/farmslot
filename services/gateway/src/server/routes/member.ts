@@ -11,6 +11,7 @@ import {
   memberPRList,
   memberReviewList,
 } from '../../member/workspace.js';
+import { createNodeEnrollment } from '../../node-enrollment/codes.js';
 
 import { type RouteDispatchResult, UNHANDLED_ROUTE } from './types.js';
 
@@ -22,6 +23,8 @@ function routeMemberCase(method: string, p: unknown, caller: Principal): RouteDi
       return { handled: true, value: memberReviewList(caller) };
     case Methods.MEMBER_NODE_LIST:
       return { handled: true, value: memberNodeList(caller) };
+    case Methods.NODE_ENROLLMENT_CREATE:
+      return { handled: true, value: createNodeEnrollment(p, caller) };
     case Methods.PAIRING_CREATE_SELF:
       return { handled: true, value: pairingCreateSelf(p, caller) };
     case Methods.PR_REVIEW_HOLD:

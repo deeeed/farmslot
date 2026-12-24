@@ -4,6 +4,7 @@ import path from 'node:path';
 import {
   findSlotByRepo,
   isIgnoredPoolFile,
+  linkOnlyPool,
   type PoolFileEntry,
   readPoolFiles,
 } from '@farmslot/protocol/node/slot-by-repo';
@@ -149,7 +150,7 @@ async function readMachinePoolEntryFile(file: string): Promise<PoolFileEntry<Raw
     return null;
   }
   if (!pool || typeof pool !== 'object' || Array.isArray(pool)) return null;
-  return { file, pool: pool as RawPoolJson };
+  return { file, pool: linkOnlyPool(pool) as RawPoolJson };
 }
 
 async function readMachinePoolFiles(files?: string[]): Promise<PoolFileEntry<RawPoolJson>[]> {

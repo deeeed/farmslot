@@ -6,7 +6,11 @@ import { fileURLToPath } from 'node:url';
 
 import ts from 'typescript';
 
-import { authenticatedClientMethods, nativeOwnerMethods } from './authorization-caller-methods.mjs';
+import {
+  authenticatedClientMethods,
+  nativeOwnerMethods,
+  nodeSubjectMethods,
+} from './authorization-caller-methods.mjs';
 import { renderMarkdown, renderRuntime } from './authorization-classification-output.mjs';
 import {
   calledName,
@@ -39,7 +43,7 @@ const routePaths = [
   'services/gateway/src/server/routes/member.ts',
 ];
 /** Entries per class. A new one is a reviewed decision, not a side effect of adding a method. */
-const allowlistSizes = { operator: 8, member: 5 };
+const allowlistSizes = { operator: 8, member: 6 };
 const invariants = ['I1', 'I2', 'I3', 'I4', 'I5', 'I6', 'I7'];
 const forbiddenCallNames = new Set([
   'spawn',
@@ -194,11 +198,9 @@ problems.push(
   ),
 );
 
-for (const method of routed) {
+for (const method of [...routed, ...nodeSubjectMethods]) {
   if (!allMethods.includes(method)) problems.push(`routed method is unclassified: ${method}`);
 }
-if (!allMethods.includes('node.connect'))
-  problems.push('node.connect is missing from routed methods');
 
 for (const method of nativeOwnerMethods) {
   if (!registrySet.has(method) || !routed.has(method))
@@ -215,7 +217,7 @@ const classifications = allMethods.map((method) => ({
   method,
   classification: authenticatedClientMethods.has(method)
     ? 'authenticated-client'
-    : method === 'node.connect'
+    : nodeSubjectMethods.has(method)
       ? 'node-subject'
       : nativeOwnerMethods.has(method)
         ? 'native-owner'

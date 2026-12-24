@@ -111,6 +111,13 @@ export function heldRequestsChanged(): void {
   send(Events.PR_REVIEW_HELD_UPDATED);
 }
 
+/** A machine joined, waits, was answered or left. */
+export function nodeEnrollmentsChanged(): void {
+  refreshMemberMachines();
+  announceChanges();
+  send(Events.NODE_ENROLLMENT_UPDATED);
+}
+
 export function startMemberNotices(sender: Send, passMs = PASS_MS): () => void {
   send = sender;
   const unsubscribe = resourceRevisions.subscribe(({ changes }) => {

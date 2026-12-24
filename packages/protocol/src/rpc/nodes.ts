@@ -57,6 +57,8 @@ export type NodeRegistrationParams = NodeBuildProvenance &
 
 export interface NodeRegistrationResult extends PeerVersionDeclaration, NodeBuildProvenance {
   registered: boolean;
+  /** A member's machine waiting for an administrator. It gets no command until it reconnects. */
+  pending?: true;
   /** Gateway-owned executable overrides. An empty map explicitly clears overrides. */
   nativeObservationExecutables?: Record<string, string>;
   nodeLink?: NodeLinkCapabilities;

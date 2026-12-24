@@ -8,6 +8,7 @@ import type { ProjectBacklogConfig } from './backlog.js';
 import type { FailureCategory } from './chat.js';
 import type { ProjectExecutionTemplatesConfig } from './execution-templates.js';
 import { invalidRecipeLibraryRoutingField } from './knowledge-destination.js';
+import type { PoolRegistration } from './node-enrollment.js';
 import type {
   PRExecutionProfile,
   PRSlotExecutionProfile,
@@ -62,6 +63,8 @@ export interface PoolConfig {
   /** Static review capacity without slots; omitted uses a host-memory default, 0 disables. */
   reviewWorkspaces?: { maxConcurrent: number };
   allowedRoots?: string[];
+  /** A member's own machine: reached only through its node connection, and never for farm work. */
+  registration?: PoolRegistration;
   /** Automatic slot selection policy; omitted keeps priority 0 and no run cap. */
   dispatch?: MachineDispatchPolicy;
   slots: Array<{

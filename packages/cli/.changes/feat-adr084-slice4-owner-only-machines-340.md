@@ -1,0 +1,1 @@
+- Add `farmslot node join <wss-url>` and `farmslot node leave`, so an organization member can add their own machine with a code from Command Center and remove it again.

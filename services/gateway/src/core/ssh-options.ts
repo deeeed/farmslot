@@ -7,6 +7,14 @@
 // F56). BatchMode makes a missing key fail at once instead of waiting on a
 // prompt nobody sees.
 
+import { assertNoLinkOnlySsh } from '@farmslot/protocol/node/slot-by-repo';
+
+/** Every ssh a terminal starts takes its arguments from here, so none can name a member's machine. */
+export function terminalSshArgs(args: string[]): string[] {
+  assertNoLinkOnlySsh(args);
+  return args;
+}
+
 /** argv form, for execFile/spawn of a non-interactive ssh or scp. */
 export const SSH_CONNECT_OPTIONS: readonly string[] = [
   '-o',

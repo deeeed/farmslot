@@ -1,4 +1,5 @@
 import {
+  type PoolRegistration,
   type PoolSlotMode,
   type SlotFixtureOverrides,
   type SlotSharedDevice,
@@ -45,6 +46,8 @@ export interface RawPoolJson {
   max_concurrent_runs?: number;
   /** ADR-080 Part B: dedicated devices several slots borrow through `$shared`. */
   shared_resources?: Record<string, unknown>;
+  /** A member's own machine (ADR-084). Its presence makes the pool link-only when it is read. */
+  registration?: PoolRegistration;
   slots: RawPoolSlot[];
 }
 

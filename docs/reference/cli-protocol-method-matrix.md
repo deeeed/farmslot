@@ -380,11 +380,17 @@ CI fails when a registry method is missing from the matrix or this file is stale
 
 ## node.\*
 
-| Method            | Surface       | CLI command     | TUI | Note                                                                                           |
-| ----------------- | ------------- | --------------- | --- | ---------------------------------------------------------------------------------------------- |
-| `node.drain`      | typed-command | `farmslot node` |     |                                                                                                |
-| `node.health`     | rpc-only      |                 |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted. |
-| `node.health.all` | rpc-only      |                 |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted. |
+| Method                    | Surface       | CLI command                            | TUI | Note                                                                                           |
+| ------------------------- | ------------- | -------------------------------------- | --- | ---------------------------------------------------------------------------------------------- |
+| `node.enrollment.create`  | rpc-only      | `farmslot rpc node.enrollment.create`  |     | One-use code that adds the caller's own machine; Command Center shows it under My machines.    |
+| `node.enrollment.redeem`  | typed-command | `farmslot node join`                   |     | Exchanges the one-use code for the machine's name and credential.                              |
+| `node.enrollment.list`    | rpc-only      | `farmslot rpc node.enrollment.list`    |     | Members' machines, waiting and approved.                                                       |
+| `node.enrollment.approve` | rpc-only      | `farmslot rpc node.enrollment.approve` |     | Lets a member's waiting machine join; Command Center shows it on the fleet page.               |
+| `node.enrollment.revoke`  | rpc-only      | `farmslot rpc node.enrollment.revoke`  |     | Refuses a waiting machine or removes an approved one.                                          |
+| `node.enrollment.leave`   | typed-command | `farmslot node leave`                  |     |                                                                                                |
+| `node.drain`              | typed-command | `farmslot node`                        |     |                                                                                                |
+| `node.health`             | rpc-only      |                                        |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted. |
+| `node.health.all`         | rpc-only      |                                        |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted. |
 
 ## nodes.\*
 

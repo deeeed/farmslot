@@ -236,6 +236,12 @@ The table is normative; unlisted or unproven methods are admin-only. Operators m
 | `native.session.workspace.resolve`      | native-owner         |                                                                                    |
 | `node.connect`                          | node-subject         |                                                                                    |
 | `node.drain`                            | admin                |                                                                                    |
+| `node.enrollment.approve`               | admin                |                                                                                    |
+| `node.enrollment.create`                | member               |                                                                                    |
+| `node.enrollment.leave`                 | node-subject         |                                                                                    |
+| `node.enrollment.list`                  | admin                |                                                                                    |
+| `node.enrollment.redeem`                | admin                |                                                                                    |
+| `node.enrollment.revoke`                | admin                |                                                                                    |
 | `node.health`                           | operator             |                                                                                    |
 | `node.health.all`                       | operator             |                                                                                    |
 | `nodes.deploy`                          | admin                |                                                                                    |

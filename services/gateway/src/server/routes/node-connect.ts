@@ -21,6 +21,7 @@ import { markMachineOnline } from '../../fleet/node-health.js';
 import { isNodeSocketStopping } from '../../fleet/node-rpc.js';
 import { gatewayBuild, gatewayPeerVersions } from '../../fleet/peer-versions.js';
 import { noteFleetNodeConnected } from '../../health/fleet-health.js';
+import { holdUnapprovedNode } from '../../node-enrollment/service.js';
 import { nativeConversations } from '../../resources/native-conversations.js';
 import { nativeObservations } from '../../resources/native-observations.js';
 import { rememberNativeExecutionNode } from '../../runners/native/execution-nodes.js';
@@ -223,6 +224,14 @@ export async function handleNodeConnect(p: unknown, context: RouteMethodContext)
     broadcast,
     nextEventSeq,
   );
+  if (
+    holdUnapprovedNode(
+      resolved.ok ? resolved.principal : undefined,
+      state.ws,
+      params.runtimeVersion,
+    )
+  )
+    return { registered: false, pending: true, ...gatewayPeerVersions, ...gatewayBuild };
   if (params.nativeSessions !== undefined && state.authentication?.kind !== 'credential')
     console.warn('[native node] declaration ignored: issued node credential required');
   nativeNodeDeclaration(

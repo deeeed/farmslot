@@ -7,6 +7,14 @@ import { deepFreeze } from '../deep-freeze.js';
 import { isRacyStamp } from '../file-stamp.js';
 
 import { currentFarmPaths, legacyRemoteFarmPaths } from './farm-paths.js';
+import { linkOnlyPool, NODE_LINK_FLAG } from './link-only-pool.js';
+
+export {
+  assertNoLinkOnlySsh,
+  linkOnlyPool,
+  linkOnlyTarget,
+  NODE_LINK_FLAG,
+} from './link-only-pool.js';
 
 /** The fields of a pool file the reverse lookup reads; the rest pass through. */
 export interface SlotPoolFile {
@@ -153,7 +161,7 @@ function readPoolFile(fullPath: string): PoolFileEntry<unknown> | undefined {
     throw error;
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined;
-  return { file: fullPath, pool: deepFreeze(parsed) };
+  return { file: fullPath, pool: deepFreeze(linkOnlyPool(parsed)) };
 }
 
 /**
@@ -277,8 +285,6 @@ export async function findSlotByRepo<P extends SlotPoolFile = SlotPoolFile>(
 }
 
 /** One default-off setting, read by gateway routing and the existing node service. */
-export const NODE_LINK_FLAG = 'FARMSLOT_NODE_LINK_ENABLED';
-
 export function configuredNodeLinkEnabled(machine: string, poolDirectory: string): boolean {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(machine))
     throw new Error('Invalid node machine identity');
