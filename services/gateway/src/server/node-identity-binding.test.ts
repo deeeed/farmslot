@@ -18,8 +18,18 @@ import { Methods, type RequestFrame, type ResponseFrame } from '@farmslot/protoc
 // The slots come from real pool files, as every fleet read binds them.
 const root = mkdtempSync(join(tmpdir(), 'farmslot-node-binding-'));
 const poolDir = join(root, 'pool');
-mkdirSync(poolDir);
+for (const name of ['scripts', 'services/gateway', 'pool', 'projects', 'runs'])
+  mkdirSync(join(root, name), { recursive: true });
+writeFileSync(join(root, 'CLAUDE.md'), '# Node identity fixture\n');
+writeFileSync(join(root, 'scripts/dev.sh'), '#!/bin/sh\n');
+writeFileSync(join(root, 'services/gateway/package.json'), '{}');
+process.env.FARMSLOT_ROOT = root;
+process.env.FARMSLOT_HOME = join(root, 'home');
 process.env.FARMSLOT_POOL_DIR = poolDir;
+process.env.FARMSLOT_PROJECTS_DIR = join(root, 'projects');
+process.env.FARMSLOT_RUNS_DIR = join(root, 'runs');
+process.env.FARMSLOT_TEST_STATUS_FILE = join(root, 'fleet-status.json');
+writeFileSync(process.env.FARMSLOT_TEST_STATUS_FILE, '{"slots":[]}');
 after(() => rmSync(root, { recursive: true, force: true }));
 
 await import('../runtime/mock-pty.test-support.js');
