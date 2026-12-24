@@ -16,6 +16,7 @@ mock.module('../resource-cache.js', {
     getResourceCache: () => undefined,
     getResourceStoreMetadata: () => undefined,
     getResourceStoreNotice: () => '',
+    getResourceWorkspaceAccess: () => 'farm',
     getResourceWorkspaceKey: () => '',
     subscribeResourceCache: () => () => undefined,
   },
