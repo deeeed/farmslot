@@ -4,29 +4,24 @@ title: Product direction
 
 # Product direction
 
-The [introduction](../intro.md) explains the product and
-[How Farmslot works](./operating-loop.md) describes current execution. This page
-separates the operator's responsibilities from longer-term proposals.
+Farmslot should let one person direct many agents without lowering the bar for what ships. This page separates what works today from what is still an idea. The [roadmap](../roadmap.md) has the longer list.
 
-## Operator role
+## Works today
 
-The operator chooses intent and priority, approves architecture and risk policy,
-judges visual evidence and decides when work may publish. Runs supply inspectable
-changes, reports and evidence for those decisions.
+- You connect a project with a pack and a pool file.
+- The gateway runs the whole path from a task to a pull request.
+- You supervise from Command Center, Companion, or the CLI.
+- Recipes run against real apps and store their evidence.
+- Work graphs start tasks in order, and evals compare setups on the same task.
 
-## Current boundaries
+## Planned
 
-Projects enter through explicit pack, project and pool configuration. The gateway
-runs the lifecycle and exposes it through the CLI, Command Center and Companion.
-QA and review produce reports or reviews; development and bug-fix flows can
-publish pull requests. Recipes provide executed expectations and retained
-artifacts, subject to the transition limits in the evidence guide.
+**Easier project import.** An agent would read your repository, propose the pack, and ask you to confirm. Today you write the pack yourself or ask an agent to help.
 
-## Planned direction
+**Ideas from anywhere.** You would speak an idea into your phone or link an issue, and Farmslot would help you turn it into a task. Importing an idea would never start work on its own.
 
-Prompt-assisted project import and richer roadmap refinement remain proposals
-until their owning designs and implementations land. External issues, notes or
-voice input can supply intent; importing them does not authorize dispatch or
-mutation. The [roadmap](../roadmap.md) tracks the direction, and the
-[recursive feedback proposal](./recursive-feedback-loop.md) remains distinct from
-the shipped run and retrospective foundations.
+**Learning from past runs.** Farmslot would propose better prompts and recipes based on what went wrong. [The feedback loop](./recursive-feedback-loop.md) describes that design and how much of it exists.
+
+## What will not change
+
+You choose the work, you judge the evidence, and you decide what publishes. More automation should mean fewer interruptions. It should not mean that decisions happen without you.

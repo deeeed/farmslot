@@ -1,0 +1,118 @@
+---
+title: The mental model
+description: Farmslot in three layers. Where work runs, how it gets proven, and how you steer and measure it.
+---
+
+import {
+  LayersDiagram,
+  RecipeProof,
+  RunLifecycle,
+  SteerAndMeasure,
+  WhereWorkRuns,
+  WorkGraph,
+} from '@site/src/components/MentalModel';
+
+# The mental model
+
+You ask for a change. Farmslot gives an agent its own checkout, makes it prove the change, and waits for your decision before it publishes.
+
+Everything else is detail, and the detail sorts into three layers. When you meet a new term, ask which layer it belongs to.
+
+<LayersDiagram />
+
+## Layer 1. Where work runs
+
+<WhereWorkRuns />
+
+**Gateway.** One process that holds the state of your farm. It knows which runs exist, which slot each one uses, and what waits for your approval. When a screen and the gateway disagree, the gateway is right.
+
+**Node.** The process on each machine that does the local work. It starts agents, reads files, and reports back. Your laptop can host the gateway and a node together.
+
+**Project pack.** A folder or Git repository that tells Farmslot how your project installs, starts, and reports that it is healthy. Farmslot itself knows nothing about your app. [AudioLab](https://github.com/deeeed/audiolab), a public audio project, keeps its audio checks in its own repository.
+
+**Slot.** A checkout on a node with its own ports and, when the project needs one, its own browser or simulator. Two agents in two slots cannot overwrite each other's files.
+
+**Workspace.** Any other folder on a node where you open a chat with an agent.
+
+The last two look alike, so here is the difference that matters.
+
+|                         | Slot                                  | Workspace                           |
+| ----------------------- | ------------------------------------- | ----------------------------------- |
+| Who puts work there?    | The scheduler, or you                 | Only you                            |
+| Does it need a pack?    | Yes                                   | No                                  |
+| Is it prepared for you? | Yes, before each run                  | No, you get the folder as it is     |
+| Good for                | Changes you want proven and published | Questions, experiments, quick edits |
+
+You can also open a chat inside a free slot. Farmslot then holds the slot for you, and the scheduler skips it until you release it.
+
+## Layer 2. How work gets proven
+
+A **run** is one attempt at one task. A development run or a bug fix takes these six steps.
+
+<RunLifecycle />
+
+1. **Prepare.** The gateway claims a slot. Farmslot syncs the checkout and runs the checks from the project pack.
+2. **Worker.** An agent reads the task and its acceptance criteria, then writes the code.
+3. **Recipe proof.** The agent also writes a recipe. Farmslot runs it against the real app and stores what happened.
+4. **Independent review.** A separate agent session reads the change. A COLD review starts fresh and reads the whole diff. A WARM review resumes an earlier reviewer and reads only what changed since.
+5. **Human gate.** You look at the diff, the evidence, and the review. Nothing publishes until you approve.
+6. **Publish and CI watch.** The gateway opens or updates the pull request and follows its checks. Failing checks can start a fix run on the same branch.
+
+Other kinds of run are shorter. A QA run ends with a report, and a review run ends with a posted review. [How a run works](./operating-loop.md) covers the details.
+
+### Recipes and evidence
+
+An agent that says "I tested it" has given you a sentence. A **recipe** gives you something to check. It is a JSON file that names a claim, performs the actions, and asserts the result.
+
+<RecipeProof />
+
+The output is the **evidence**. It holds a trace of every step, the screenshots or video, and a verdict for each claim. Some claims depend on how things look, and no assertion can settle those. They stay open until a person looks at the picture. [Recipes and evidence](./recipe-evidence-loop.md) shows a complete recipe.
+
+### Work graphs
+
+Some work is too big for one run. A **work graph** splits it into tasks and records which task waits for which.
+
+<WorkGraph />
+
+The gateway starts each task when its arrows allow it, so independent tasks run at the same time. A graph can also wait for something outside Farmslot, such as a package release or a design decision. [Roadmap to work graph](../guides/roadmap-to-work-graph.md) walks through one.
+
+## Layer 3. How you steer and measure it
+
+<SteerAndMeasure />
+
+**Native Chat.** Talk to an agent in a Farmslot conversation instead of a terminal. Claude, Codex, Cursor, and Pi each keep their own login and tools. Gemini models run through the Antigravity runner. You see tool calls and file changes, answer permission requests, and send new instructions while the agent works. You can start on your desktop and continue on your phone.
+
+**Drops.** An agent often has something to show you that is not a pull request, such as a report or a design. It publishes that file as a Drop. Give the Drop a name, called a slug, and each new version replaces the old one at the same link. For HTML and Markdown, Farmslot keeps the previous version so you can compare the two. This command publishes one.
+
+```bash
+farmslot drop --file report.html --slug weekly-report --label "Weekly report"
+```
+
+**Evals.** Should you change the model, the prompt, or the runner? Give several setups the same task and compare what each one produced. A **dataset** is a saved set of those tasks, so you can ask the same question again next month.
+
+**Your screens.** Command Center runs in a browser or as a Mac app, and it is where you review diffs and evidence. Companion is the phone app for approvals, chats, and a quick look at a run. The CLI does the same work from a terminal or a script.
+
+## Follow one change
+
+Say you want a Pause button in an audio recorder.
+
+1. You write the task in Command Center with one acceptance criterion, "Pause stops the recording clock."
+2. The gateway finds a free slot on your laptop and prepares it.
+3. The agent adds the button. Its recipe presses Record, presses Pause, and checks that the clock shows the same time twice.
+4. The reviewer notices that Pause does nothing before recording starts. The agent fixes it and proves the change again.
+5. Your phone buzzes. You watch the recording and approve.
+6. The pull request opens, and the gateway follows its checks.
+
+You wrote one task and made one decision.
+
+## Where to go next
+
+| You want to                   | Read                                                      |
+| ----------------------------- | --------------------------------------------------------- |
+| Decide whether Farmslot fits  | [Why Farmslot?](./why-farmslot.md)                        |
+| Install it                    | [Getting started](../guides/getting-started.generated.md) |
+| Try proof without the rest    | [Adoption path](../guides/adoption-path.md)               |
+| Understand a run step by step | [How a run works](./operating-loop.md)                    |
+| Connect your own project      | [Import a project](../guides/import-a-project.md)         |
+| See which component owns what | [Who owns what](./agentic-engineering-framework.md)       |
+| Learn what is planned         | [Product direction](./vision.md)                          |

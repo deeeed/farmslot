@@ -1,30 +1,37 @@
 ---
-title: Framework responsibilities
+title: Who owns what
 ---
 
-# Framework responsibilities
+# Who owns what
 
-[How Farmslot works](./operating-loop.md) describes the sequence. The division of
-responsibility lets different projects use that sequence without copying its
-implementation.
+Farmslot has several components, and each fact has one owner. Use this page when you wonder where a behavior lives or where to change it. For the order of events, read [How a run works](./operating-loop.md).
 
-| Component                    | Owns                                                                |
-| ---------------------------- | ------------------------------------------------------------------- |
-| Gateway                      | Run state, slot/resource admission, decisions and publication       |
-| Project pack                 | Project policy, fixtures, hooks and execution templates             |
-| Recipe provider              | Project runtime and action bindings, domain authorization           |
-| Recipe engine                | Graph execution, trace, capture lifecycle and claim derivation      |
-| Agent runtime                | Task materialization, checklist events and terminal artifact checks |
-| Command Center and Companion | Render shared gateway and review models; transport user actions     |
-| Worker                       | Code, recipe authoring and task outputs                             |
+| Component                         | Owns                                                              |
+| --------------------------------- | ----------------------------------------------------------------- |
+| Gateway                           | Runs, slot claims, approvals, and publication                     |
+| Node                              | Agent processes, files, and devices on one machine                |
+| Pool file                         | The slots on one machine, with their paths, ports, and devices    |
+| Project pack                      | Install and health commands, fixtures, task templates, and policy |
+| Worker                            | The code, the recipe, and the task report                         |
+| Recipe engine                     | Running a recipe, recording it, and deriving each verdict         |
+| Command Center, Companion and CLI | Showing gateway state and sending your decisions back             |
 
-Pool and slot configuration supplies machine paths, ports and device identity.
-Project providers implement their domain behavior and inherit the shared engine,
-CLI handlers and artifact validator. Clients render shared facts rather than
-recomputing gate eligibility or proof from file presence.
+## Three rules follow
 
-The recipe engine is the sole normal verdict authority. Workers execute eligible
-assertions; task ledgers transfer the selected schema-2 engine claims and `ac`
-only reads them. Retained schema-1 ledgers stay display only. See [Recipe evidence loop](./recipe-evidence-loop.md) for that boundary
-and [Protocol boundaries](../architecture/protocol-boundaries.md) for the package
-contracts.
+**Screens do not decide.** Command Center and Companion show whether a gate can open. The gateway works that out. Two screens can lag, but they cannot approve the same run in two different ways.
+
+**Workers do not grade themselves.** An agent writes the recipe, and the engine derives the verdict from what ran. An agent cannot mark its own claim as proven.
+
+**Projects stay out of the core.** If a command only makes sense for your app, it goes in your pack. You can then update Farmslot without merging your own changes into it.
+
+## Where to change things
+
+| You want to change                | Edit                                                             |
+| --------------------------------- | ---------------------------------------------------------------- |
+| How your app installs or starts   | The hooks in your project pack                                   |
+| How many slots a machine has      | Its pool file                                                    |
+| What an agent is told             | [Worker templates](../guides/customize-worker-prompts.md)        |
+| Which steps and checks a run uses | [Flows](../architecture/configurable-flows.md)                   |
+| What a recipe can do in your app  | Your project's [recipe actions](../reference/recipe-concepts.md) |
+
+[Protocol boundaries](../architecture/protocol-boundaries.md) describes the packages behind these components.
