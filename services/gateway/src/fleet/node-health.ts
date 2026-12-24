@@ -341,7 +341,7 @@ export function markMachineOnline(
   const existing = healthMap.get(machine);
   if (existing) {
     existing.online = true;
-    // Nothing the node before it declared or passed carries over; only a known login failure stays.
+    // Capabilities and a passed worker login are not inherited from the node before it.
     if (capabilities) existing.capabilities = capabilities;
     else delete existing.capabilities;
     if (existing.workerCliHealth?.ok) delete existing.workerCliHealth;
