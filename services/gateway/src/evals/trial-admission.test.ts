@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { mock, test } from 'node:test';
 
 import type { EvalCase, EvalTrialStartParams } from '@farmslot/protocol';
@@ -157,4 +160,22 @@ test('a start answered with a timeout is refused its candidate writes when it re
   } finally {
     mock.timers.reset();
   }
+});
+
+test('a write lease covers its directory under any symlink, also before it exists', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'write-lease-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(path.join(root, 'evals'));
+  symlinkSync('evals', path.join(root, 'alias'));
+  const [first, second] = [candidateWriteLease(), candidateWriteLease()];
+  await first.acquire(path.join(root, 'evals/new'), undefined);
+  let entered = false;
+  const waiting = second.acquire(path.join(root, 'alias/new'), undefined).then(() => {
+    entered = true;
+  });
+  await new Promise(setImmediate);
+  assert.equal(entered, false);
+  first.release();
+  await waiting;
+  second.release();
 });

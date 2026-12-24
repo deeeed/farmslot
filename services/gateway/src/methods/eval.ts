@@ -290,7 +290,10 @@ function validateExperimentInput(params: EvalExperimentCreateParams) {
     throw new Error('acceptanceCriteria and QA selection are only valid for proof evals.');
 }
 
-/** The experiment an earlier create froze under this key, with this request's dataset labels. */
+/**
+ * The experiment an earlier create froze under this key, with this request's dataset labels. The
+ * caller holds the experiment's write lease: trials may be starting in it.
+ */
 async function reuseExperiment(
   experimentManifestPath: string,
   experimentKey: string,
@@ -474,26 +477,21 @@ export async function evalExperimentCreate(
     REFERENCE_PACKAGE_FILENAME,
   );
 
-  // Eval creation currently runs through a single gateway writer. If eval
-  // dispatch becomes distributed, replace this read path with an atomic
-  // create-or-read primitive.
-  if (await fileExists(experimentManifestPath))
-    return reuseExperiment(experimentManifestPath, experimentKey, params);
-
-  await assertCaseNativeCoverage({
-    project: params.project,
-    baseSha: existingPackage
-      ? packagedReferenceBase(existingPackage)
-      : (sourceBaseSha(resolved.source) ?? resolved.diff.baseSha),
-    taskProfile: params.taskProfile,
-    nativeCoverage: params.nativeCoverage,
-  });
+  // Eval creation currently runs through a single gateway writer. If eval dispatch becomes
+  // distributed, replace this lease with an atomic create-or-read primitive.
   const writes = candidateWriteLease();
   try {
     await writes.acquire(evalRoot, undefined);
-    // Another create may have frozen it, and started trials, while the hosts were asked.
     if (await fileExists(experimentManifestPath))
       return await reuseExperiment(experimentManifestPath, experimentKey, params);
+    await assertCaseNativeCoverage({
+      project: params.project,
+      baseSha: existingPackage
+        ? packagedReferenceBase(existingPackage)
+        : (sourceBaseSha(resolved.source) ?? resolved.diff.baseSha),
+      taskProfile: params.taskProfile,
+      nativeCoverage: params.nativeCoverage,
+    });
     return await freezeExperiment({
       params,
       resolved,

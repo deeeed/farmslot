@@ -1,10 +1,11 @@
-import type { Run } from '@farmslot/protocol';
+import type { Run, RunGatePrerequisiteReason } from '@farmslot/protocol';
 
 import {
   DeterministicGateBlockedError,
   validateDeterministicChecksForRun,
 } from '../tasks/worker-terminal-contract.js';
 
+const LOCAL_CI = 'ci.local_check';
 const UNPROVEN = new Set(['acceptance-incomplete', 'evidence-policy-unsatisfied']);
 
 /**
@@ -12,22 +13,30 @@ const UNPROVEN = new Set(['acceptance-incomplete', 'evidence-policy-unsatisfied'
  * got to do not. A missing receipt for the local CI step does not either, while its frozen first
  * output and its checkout are both still the trial's base: it stopped ahead of that step.
  */
-export async function reasonsBlockedWorkerOwes<T extends { code: string }>(
+export async function reasonsBlockedWorkerOwes(
   run: Run,
-  reasons: readonly T[],
-): Promise<T[]> {
+  reasons: readonly RunGatePrerequisiteReason[],
+): Promise<RunGatePrerequisiteReason[]> {
   const owed = reasons.filter(({ code }) => !UNPROVEN.has(code));
+  const missing = owed.filter(({ code }) => code === 'deterministic-missing');
   const blind = run.engineState?.evalExperiment?.blind;
   const first = blind?.firstOutput;
   if (
-    !owed.some(({ code }) => code === 'deterministic-missing') ||
+    !missing.length ||
+    missing.some(({ reference }) => reference !== LOCAL_CI) ||
     !first ||
     first.patchId ||
     first.headSha !== blind.baseSha
   )
     return owed;
   try {
-    await validateDeterministicChecksForRun(run, first.headSha);
+    const checks = await validateDeterministicChecksForRun(run, first.headSha);
+    // A slot reconfigured since those reasons were read may hold no task files and so report no
+    // checks: only the same unreached steps, found again, are let go.
+    const unreached = checks.filter(
+      ({ reference, status }) => reference === LOCAL_CI && status === 'missing',
+    );
+    if (unreached.length !== missing.length) return owed;
   } catch (error) {
     // The checkout changed, or a check other than the unreached one is owed: every reason stands.
     if (error instanceof DeterministicGateBlockedError) return owed;

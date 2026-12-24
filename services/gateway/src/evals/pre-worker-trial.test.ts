@@ -4,6 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import type { EvalBlindTrial } from '@farmslot/protocol';
 
@@ -155,17 +156,23 @@ test('a replay reopens the trial, and its worker output is then finalized', asyn
 });
 
 test('a replay that begins while the failure is being recorded still reopens the trial', async (t) => {
-  // Each round lets the settlement run a little further before the replay takes the run.
-  for (let ticks = 0; ticks < 12; ticks += 1) {
-    const { runId, stored } = await startedTrial(t);
-    failAt(runId, 'prepare');
-    const settled = settlePreWorkerTrial(runId);
-    for (let tick = 0; tick < ticks; tick += 1) await new Promise(setImmediate);
-    updateRun(runId, { status: 'preparing', completedAt: undefined });
-    await Promise.all([settled, reopenPreWorkerTrial(runId)]);
-    const { pkg, trial } = await stored();
-    assert.deepEqual([pkg.status, trial.status], ['draft', 'running'], `after ${ticks} ticks`);
-  }
+  const { runId, experiment, stored } = await startedTrial(t);
+  const draft = (await stored()).pkg;
+  failAt(runId, 'prepare');
+  await settlePreWorkerTrial(runId);
+  const settled = (await stored()).pkg;
+  // Back to the moment before that settlement wrote the package, still holding its lease.
+  await writeResultPackageManifest(experiment.packagePath, draft);
+  const settling = candidateWriteLease();
+  await settling.acquire(path.resolve(path.dirname(experiment.packagePath), '../..'), undefined);
+  updateRun(runId, { status: 'preparing', completedAt: undefined });
+  const reopened = reopenPreWorkerTrial(runId);
+  await Promise.race([reopened, delay(100)]);
+  await writeResultPackageManifest(experiment.packagePath, settled);
+  settling.release();
+  await reopened;
+  const { pkg, trial } = await stored();
+  assert.deepEqual([pkg.status, trial.status], ['draft', 'running']);
 });
 
 test('trials that end while others are recorded keep every row of the experiment', async (t) => {

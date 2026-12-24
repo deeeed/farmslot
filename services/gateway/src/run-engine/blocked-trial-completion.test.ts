@@ -24,6 +24,7 @@ const { firstOutputFixture } = await import('../evals/first-output.test-support.
 const { freezeEvalFirstOutputPackage, readEvalExperimentManifest, readResultPackageManifest } =
   await import('../evals/package-store.js');
 const { captureRunOutput } = await import('../run-completion/output.js');
+const { reasonsBlockedWorkerOwes } = await import('./blocked-output-reasons.js');
 const { assertRunGateReady, RunGateNotReadyError } = await import('./gate-prerequisites.js');
 const { executeCompleteStep } = await import('./post-dispatch-steps.js');
 const { getDiffStat } = await import('./task-artifacts.js');
@@ -220,7 +221,7 @@ test('the missing receipt still refuses once the worker edited, committed or did
   assert.deepEqual(await refusal(), ['deterministic-missing']);
 });
 
-test('an uncommitted change the source diff leaves out still refuses', async (t) => {
+test('a checkout that changed outside the frozen output still refuses', async (t) => {
   const { refusal } = await blockedTrial(t);
   const lockfile = path.join(repo, 'yarn.lock');
   await writeFile(lockfile, '# changed\n');
@@ -229,7 +230,30 @@ test('an uncommitted change the source diff leaves out still refuses', async (t)
   } finally {
     await rm(lockfile);
   }
+  // A commit made after the output was frozen moves the checkout, not the record.
+  git('commit', '-q', '--allow-empty', '-m', 'test: late');
+  try {
+    assert.deepEqual(await refusal(), ['deterministic-missing']);
+  } finally {
+    git('reset', '-q', '--hard', baseSha);
+  }
   assert.deepEqual(await refusal(), []);
+});
+
+test('a second read that finds no checks lets nothing go', async (t) => {
+  const { runId, taskDir } = await blockedTrial(t);
+  const local = {
+    code: 'deterministic-missing',
+    prerequisite: 'deterministic' as const,
+    message: 'missing',
+    reference: 'ci.local_check',
+  };
+  const other = { ...local, reference: 'ci.other_check' };
+  assert.deepEqual(await reasonsBlockedWorkerOwes(getRun(runId)!, [local]), []);
+  assert.deepEqual(await reasonsBlockedWorkerOwes(getRun(runId)!, [other]), [other]);
+  // The slot now holds none of the run's task files.
+  await rm(taskDir, { recursive: true });
+  assert.deepEqual(await reasonsBlockedWorkerOwes(getRun(runId)!, [local]), [local]);
 });
 
 test('only the unreached local CI step is let go, and only with its frozen command', async (t) => {
