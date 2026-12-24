@@ -212,6 +212,7 @@ test('the active step opens the sheet, which follows the unit and its tab', asyn
   assert.match(text(), /1\/2.*Write tests.*Running/);
   assert.doesNotMatch(text(), /feat\/x/);
   await openInspector();
+  assert.doesNotMatch(text(), /Open chat/, 'its chat is already on screen');
   assert.match(text(), /local · feat\/x.*✓PlanDone · 1 file.*●Write testsIn progress/);
   press('companion-work-step-a');
   assert.match(text(), /Agreed on it.*src\/plan\.ts/);
@@ -248,6 +249,33 @@ test('the active step opens the sheet, which follows the unit and its tab', asyn
   assert.equal(rolled, 1);
   act(() => dismissed?.());
   assert.equal(rolled, 1, 'a plain close rolls nothing over');
+});
+
+test('outside its chat the sheet offers Open chat, which waits until the sheet has left', async (t) => {
+  const { NativeWorkInspectorSheet } = await import('./NativeWorkInspectorSheet');
+  reads.clear();
+  const { root, text } = mountDom(t);
+  const calls: string[] = [];
+  const blocked = { ...work, state: 'blocked' as const, ask: { text: 'Keep rows?' } };
+  await act(async () =>
+    root.render(
+      React.createElement(NativeWorkInspectorSheet, {
+        session,
+        work: blocked,
+        visible: true,
+        tab: 'steps',
+        onTab: () => undefined,
+        onClose: () => void calls.push('close'),
+        onOpenChat: () => void calls.push('open chat'),
+      }),
+    ),
+  );
+  assert.match(text(), /Blocked.*Open chat.*Needs decision/, 'above the question');
+  press('companion-work-open-chat');
+  assert.deepEqual(calls, ['close']);
+  act(() => dismissed?.());
+  act(() => dismissed?.());
+  assert.deepEqual(calls, ['close', 'open chat']);
 });
 
 test('a finished unit collapses once a newer turn runs, and past units open with buttons', async (t) => {

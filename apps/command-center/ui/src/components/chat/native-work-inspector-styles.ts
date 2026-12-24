@@ -58,7 +58,13 @@ export const workInspectorStyles = css`
     font: inherit;
     cursor: pointer;
   }
-  button:hover {
+  header .open {
+    display: inline-flex;
+    align-items: center;
+    box-sizing: border-box;
+    text-decoration: none;
+  }
+  :is(button, .open):hover {
     background: ${unsafeCSS(colors.bgCardHover)};
   }
   :is(button, a):focus-visible {

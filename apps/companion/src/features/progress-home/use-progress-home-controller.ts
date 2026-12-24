@@ -207,6 +207,10 @@ export function useProgressHomeController() {
     },
     [arrive, inspect],
   );
+  const openChat = useCallback(
+    (session: NativeSessionInfo) => void arrive(nativeSessionHref(session)),
+    [arrive],
+  );
   const openInbox = useCallback(() => void arrive('/(tabs)/inbox'), [arrive]);
 
   return {
@@ -220,7 +224,7 @@ export function useProgressHomeController() {
       workLoaded: reads.runs.data !== undefined && reads.sessionsLoaded,
       canEditIdeas: canActOn(reads.ideas, connected),
     },
-    actions: { openSheet: setSheet, closeSheet, openCall, openWork, openInbox, arrive },
+    actions: { openSheet: setSheet, closeSheet, openCall, openWork, openChat, openInbox, arrive },
     inspector,
     bar,
   };

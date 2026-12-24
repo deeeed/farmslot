@@ -349,6 +349,7 @@ export class ProgressHome extends LitElement {
             data-testid="work-inspector"
             .session=${inspected}
             .work=${work}
+            .chatHref=${nativeSessionHref(inspected)}
             .tab=${panel}
             @tab-change=${(event: CustomEvent<WorkPanelTab>) => {
               this.panel = event.detail;

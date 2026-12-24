@@ -16,7 +16,7 @@ import { workHistoryItems } from '@farmslot/protocol/native-session-models';
 import '../../testing/page-globals.js';
 
 import { installFakeGateway } from '../../testing/fake-gateway.js';
-import { litBindings, litButtonClick, litText } from '../../testing/lit-text.js';
+import { litBinding, litBindings, litButtonClick, litText } from '../../testing/lit-text.js';
 import { ObservableWorkStrip } from '../shared/observable-work-strip.js';
 
 import { NativeWorkBar } from './native-work-bar.js';
@@ -218,6 +218,24 @@ test('health offers Replace session only for a large log that may be rolled over
 test('a chat without a unit gets no bar and no drawer', () => {
   assert.equal(new NativeWorkBar().render(), nothing);
   assert.equal(new NativeWorkInspector().render(), nothing);
+});
+
+test('Open chat links to the chat only where one is given, and closes the drawer', () => {
+  const inspector = new NativeWorkInspector();
+  inspector.session = session;
+  inspector.work = work;
+  assert.doesNotMatch(flat(inspector.render()), /work-inspector-open-chat/);
+  inspector.chatHref = '#native?sessionId=lane';
+  let closed = 0;
+  inspector.addEventListener('close', () => void closed++);
+  const link = inspector.render();
+  assert.match(flat(link), /href=#native\?sessionId=lane.*Open chat.*work-inspector-close/);
+  const click = litBinding(link, /work-inspector-open-chat"\s+@click=$/);
+  assert.ok(typeof click === 'function');
+  click({ metaKey: true });
+  assert.equal(closed, 0, 'another tab leaves this drawer open');
+  click({});
+  assert.equal(closed, 1);
 });
 
 test('the header shows the bar for live work and a chip once the chat has moved on', () => {

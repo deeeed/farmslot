@@ -121,6 +121,10 @@ test('active work opens the Work Inspector in place, and its tab is part of the 
   assert.equal(viewParams(), '', 'a closed inspector leaves nothing in the link');
   await press('home-work-run:run-1');
   assert.deepEqual(visited, [{ pathname: '/run/[id]', params: { id: 'run-1' } }]);
+  await press(`home-work-${sessionRowKey(chat('lane'))}`);
+  await press('inspector-open-chat');
+  const { nativeSessionHref } = await import('../../lib/sessions-screen');
+  assert.deepEqual(visited[1], nativeSessionHref(chat('lane')));
 });
 
 const queued = (id: string, extra: Partial<QueueItem> = {}): QueueItem => ({
