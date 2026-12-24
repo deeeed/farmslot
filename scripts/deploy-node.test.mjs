@@ -1815,6 +1815,27 @@ test('an ordinary deploy leaves projects/ alone unless the node dials this host 
   assert.match(fixture.deploy({ gatewayIp: os.hostname() }), synced);
 });
 
+test('a deploy from the gateway host knows itself by its own Tailscale name only', (t) => {
+  const fixture = cliFixture(t);
+  fixture.write('projects/example/project.json', '{"name":"example"}\n');
+  const tailscale = (state) =>
+    fixture.write(
+      'bin/tailscale',
+      `#!/bin/sh\necho '${JSON.stringify({ BackendState: state, Self: { DNSName: 'Gateway.tailnet.test.' } })}'\n`,
+      true,
+    );
+  const decision = (gatewayIp) =>
+    /^(skip|sync) projects /m.exec(fixture.deploy({ gatewayIp, args: ['--dry-run'] }))?.[1];
+  tailscale('Running');
+  assert.equal(decision('gateway.tailnet.test'), 'sync');
+  assert.equal(decision('gateway.tailnet.test.'), 'sync', 'a fully qualified name');
+  assert.equal(decision('laptop.tailnet.test'), 'skip');
+  // A name this host resolves to itself is still not proven to be this host for the node.
+  assert.equal(decision('gateway.localhost'), 'skip');
+  tailscale('Stopped');
+  assert.equal(decision('gateway.tailnet.test'), 'skip');
+});
+
 test('a pack sync refuses a dirty or behind-upstream pack repo unless --allow-stale-packs', (t) => {
   const fixture = cliFixture(t);
   fs.rmSync(path.join(fixture.root, 'bin/rsync'));
@@ -2501,6 +2522,73 @@ test('the worker verify never suggests a ws:// redeploy for a wss:// gateway', a
   );
 });
 
+// A layout 2 home carries its own instance name (never "dev"), and its CLI reads config/gateways.json.
+const layout2Fixture = (t) => {
+  const fixture = cliFixture(t);
+  const home = path.join(fixture.home, 'fleet-child');
+  fixture.write(
+    'home/fleet-child/config/instance.json',
+    JSON.stringify({ layout: 2, name: 'fleet-dev' }),
+  );
+  const receipt = path.join(home, 'node-worker-cli-health.json');
+  return {
+    fixture,
+    home,
+    readReceipt: () => JSON.parse(fs.readFileSync(receipt, 'utf8')),
+    deploy: (port) =>
+      fixture.deploy({ args: ['--cli-only', '--home', home], env: { GATEWAY_PORT: port } }),
+  };
+};
+
+test('a layout 2 deploy records a missing worker login with its reason, and a later pass clears it', async (t) => {
+  const { fixture, home, readReceipt, deploy } = layout2Fixture(t);
+  const port = await loopbackPort(t, { listening: true });
+  fixture.write('home/gw-url-unmatched', '');
+  assert.throws(
+    () => deploy(port),
+    (error) => {
+      const stderr = String(error.stderr);
+      assert.match(
+        stderr,
+        new RegExp(
+          `store a service gateway profile for that URL in ${home}/config/gateways\\.json:$`,
+          'm',
+        ),
+      );
+      assert.match(
+        stderr,
+        /farmslot credential issue --principal farm-automation --name fixture-machine-workers --secret-file <private-file>/,
+      );
+      return true;
+    },
+  );
+  const failed = readReceipt();
+  assert.equal(failed.ok, false);
+  assert.equal(
+    failed.reason,
+    `farmslot rpc gateway.status failed against ws://127.0.0.1:${port}, which has no profile in ${home}/config/gateways.json`,
+  );
+  fs.rmSync(path.join(fixture.home, 'gw-url-unmatched'));
+  deploy(port);
+  assert.equal(readReceipt().ok, true);
+});
+
+test('a deploy that cannot reach the gateway leaves the recorded worker login result alone', async (t) => {
+  const fixture = cliFixture(t);
+  const receipt = 'home/.farmslot-dev/node-worker-cli-health.json';
+  const earlier = { ok: false, checkedAt: '2026-12-24T00:00:00.000Z', reason: 'no profile' };
+  fixture.write(receipt, JSON.stringify(earlier));
+  fixture.write('home/gateway-down', '');
+  const port = await loopbackPort(t, { listening: false });
+  const output = fixture.deploy({
+    instance: 'dev',
+    args: ['--cli-only'],
+    env: { GATEWAY_PORT: port },
+  });
+  assert.match(output, /WARNING: dev gateway unreachable/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(fixture.root, receipt), 'utf8')), earlier);
+});
+
 test('the worker verify sends a failing exact profile to login, never to an alias', async (t) => {
   const fixture = cliFixture(t);
   const port = await loopbackPort(t, { listening: true });
@@ -2513,7 +2601,10 @@ test('the worker verify sends a failing exact profile to login, never to an alia
         stderr,
         /fix: profile 'exact-gw' stores that URL but its credential failed; log in again:/,
       );
-      assert.match(stderr, /^ {4}FARMSLOT_HOME=.+ farmslot login exact-gw$/m);
+      assert.match(
+        stderr,
+        /^ {4}FARMSLOT_HOME=.+ farmslot login exact-gw --token - < <private-file>$/m,
+      );
       assert.doesNotMatch(stderr, /answers gateway\.status|deploy-node\.sh fixture-machine/);
       return true;
     },

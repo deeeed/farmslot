@@ -54,12 +54,12 @@ import {
 } from '../../core/tmux.js';
 import { readBlindTrialMarker } from '../../evals/blind-restore-state.js';
 import { restoreBlindTrialGit } from '../../evals/blind-trial.js';
+import { measureSlotRetention } from '../../fleet/nested-checkouts.js';
 import { closeoutRunCommands } from '../../fleet/slot-command-closeout.js';
 import {
   archiveSlotScaffolding,
   cleanupSlotOwnedPaths,
   excludeSlotScaffolding,
-  measureSlotRetention,
   retainTaskCheckouts,
 } from '../../fleet/slot-scaffolding.js';
 import {

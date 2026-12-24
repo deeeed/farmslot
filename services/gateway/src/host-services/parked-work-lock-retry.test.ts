@@ -309,3 +309,25 @@ test('a retry gets the time left after its checks, not the time left before them
   assert.ok(runs[1]!.now - runs[0]!.now > 1_000, 'the checks before the retry took time');
   assert.equal(runs[1]!.timeout, 110_000 - runs[1]!.now);
 });
+
+test('a nested checkout is offered for moving only while nothing has changed', async (t) => {
+  const { repo, vars, options, raced, attempts } = fixture(t);
+  const capture = await parkGitWork(vars, options, exec);
+  const clone = `git clone -q ${shellQuote(repo)} nested`;
+  // It appears during the command, so the refusal comes after a first attempt.
+  await assert.rejects(
+    executeParkedGitMutation(
+      vars,
+      { slotId: 'proof' },
+      capture,
+      raced(`${clone}; git checkout -q main`, 0.3),
+      exec,
+    ),
+    { code: 'PARKED_WORK_NESTED_WORKSPACE', nestedCheckouts: [] },
+  );
+  assert.equal(attempts(), 1);
+  await assert.rejects(parkGitWork(vars, options, exec), {
+    code: 'PARKED_WORK_NESTED_WORKSPACE',
+    nestedCheckouts: ['nested'],
+  });
+});

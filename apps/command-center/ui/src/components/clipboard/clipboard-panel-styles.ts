@@ -227,6 +227,15 @@ export const clipboardPanelStyles = css`
     border: 0;
     background: #ffffff;
   }
+  .frame-left {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: ${unsafeCSS(spacing.sm)};
+    padding: ${unsafeCSS(spacing.sm)} ${unsafeCSS(spacing.md)};
+    color: ${unsafeCSS(colors.textSecondary)};
+    font-size: 12px;
+  }
   .img-preview {
     flex: 1;
     display: flex;

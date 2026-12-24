@@ -17,7 +17,6 @@ import { copyTextToClipboard } from '../../../utils/clipboard.js';
 import { gatewayHttpOrigin } from '../../../utils/gateway-origin.js';
 import { DropMarkdownLoader } from '../../clipboard/clipboard-markdown-loader.js';
 import {
-  DROP_FRAME_SANDBOX,
   dropArtifactKey,
   dropPreviewNotice,
   dropTitle,
@@ -38,6 +37,7 @@ import {
   renderOverlayStage,
 } from '../../clipboard/drop-annotations-renderers.js';
 import { dropAnnotationsStyles } from '../../clipboard/drop-annotations-styles.js';
+import { DropFrameLinks } from '../../clipboard/drop-frame-links.js';
 import { DropToolsController } from '../../clipboard/drop-tools-controller.js';
 import { renderDropActions, renderDropBody } from '../../clipboard/drop-tools-renderers.js';
 import { loadDropArtifactGrant } from '../../shared/gateway-media-src.js';
@@ -129,6 +129,10 @@ export class WorkspaceDropPreview extends LitElement {
   );
   private readonly tools = new DropToolsController(this, readVerifiedArtifactPreview);
   private readonly notes = new DropAnnotationsController(this);
+  private readonly frameLinks = new DropFrameLinks(this, () => {
+    this.artifactKey = '';
+    this.requestUpdate();
+  });
   private artifactKey = '';
   private grantAbort?: AbortController;
   private copiedTimer?: ReturnType<typeof setTimeout>;
@@ -262,16 +266,11 @@ export class WorkspaceDropPreview extends LitElement {
         instead.
       </div>`;
     }
-    return renderOverlayStage(
-      this.notes,
-      html`<iframe
-        class="frame"
-        data-testid="workspace-drop-frame"
-        sandbox=${DROP_FRAME_SANDBOX}
-        src=${this.grant.contentUrl}
-        title=${title}
-      ></iframe>`,
-      'frame',
+    return this.frameLinks.render(
+      this.grant.contentUrl,
+      title,
+      (frame) => renderOverlayStage(this.notes, frame, 'frame'),
+      'workspace-drop-frame',
     );
   }
 

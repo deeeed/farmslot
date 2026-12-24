@@ -20,8 +20,10 @@ import { UNLOCK_STALE_INDEX_LOCK_COMMAND } from '../prepare/stale-index-lock.js'
 import { wrapWorkerShellCommand } from '../runners/launch-command.js';
 
 import { declaredRunCapabilityIds } from './declared-capabilities.js';
+import { type NodePin, provisionNodePins } from './node-provisioning.js';
 import { slotCapabilityBlocker, slotCapabilityCatalogs } from './slot-capability-requirements.js';
 import {
+  failedNodePin,
   inspectToolchain,
   readLaunchPackPins,
   toolchainProbeCommand,
@@ -155,6 +157,8 @@ const COMMIT_USE: Record<string, string> = {
 export interface ReadinessReport {
   blockers: string[];
   notes: string[];
+  /** Pins of the blockers where Node itself could not start: an install may clear those. */
+  failedNodePins: NodePin[];
 }
 
 export function readReadinessReport(
@@ -163,6 +167,7 @@ export function readReadinessReport(
 ): ReadinessReport {
   const blockers: string[] = [];
   const notes: string[] = [];
+  const failedNodePins: NodePin[] = [];
   const lines = stdout.split('\n').filter(Boolean);
   if (lines.at(-1) !== 'done') blockers.push('The readiness check stopped before it finished.');
   for (const line of lines) {
@@ -196,12 +201,14 @@ export function readReadinessReport(
         continue;
       }
       const result = inspectToolchain(observed, context.slotId);
-      if (result.status === 'mismatch')
+      if (result.status === 'mismatch') {
         blockers.push(`On ${context.machine}, for ${commit}: ${result.detail}`);
-      else if (result.status === 'unverified') notes.push(`${commit}: ${result.detail}`);
+        const pin = failedNodePin(observed);
+        if (pin) failedNodePins.push(pin);
+      } else if (result.status === 'unverified') notes.push(`${commit}: ${result.detail}`);
     }
   }
-  return { blockers, notes };
+  return { blockers, notes, failedNodePins };
 }
 
 export interface ExecutionReadinessInput {
@@ -240,7 +247,8 @@ function resolveTargetCommand(repo: string, defaultBranch: string, target?: Read
  * or model starts: an index lock left behind, a Node, package manager or program the worker shell
  * cannot run, a recipe provider its root does not load (PROVIDER_MISSING), or a
  * browser or device the run requires and the slot does not offer. Apart from an
- * index lock whose Git command is provably gone, it repairs and retries nothing. Prepare may be
+ * index lock whose Git command is provably gone, and a pinned Node that asdf can add beside the
+ * installed ones when nothing else blocks the run, it repairs nothing. Prepare may be
  * what starts a browser or app, so live health is not read here:
  * dispatch checks it, still before the worker starts, when it acquires what the template declares.
  * A run told to skip prepare skips this too; no health gate is attached to that choice (ADR-037).
@@ -275,32 +283,37 @@ export async function assertExecutionReadiness(input: ExecutionReadinessInput): 
     packPins: packPins ?? '',
     lockWaitSeconds: input.lockWaitSeconds,
   });
-  const [result, providerRoots] = await Promise.all([
-    runReadinessProbe(
+  const inWorkerShell = (script: string) =>
+    wrapWorkerShellCommand(withMachineEnv(`/bin/sh -c ${shellQuote(script)}`, vars), {
       vars,
-      wrapWorkerShellCommand(withMachineEnv(`/bin/sh -c ${shellQuote(probe)}`, vars), {
-        vars,
-        projectVars,
-        projectJson: projectVars?.projectJson ?? {},
-        runDomain: run.domain,
-      }),
-      signal,
-    ),
+      projectVars,
+      projectJson: projectVars?.projectJson ?? {},
+      runDomain: run.domain,
+    });
+  const readReport = async () => {
+    const result = await runReadinessProbe(vars, inWorkerShell(probe), signal);
+    if (signal?.aborted) throw new Error('Prepare cancelled');
+    if ('failure' in result) throw new ExecutionReadinessRefusal(vars.slotId, [result.failure]);
+    return readReadinessReport(result.stdout, vars);
+  };
+  const [observed, providerRoots] = await Promise.all([
+    readReport(),
     probeProviderRoots(vars, providers),
   ]);
-  if (signal?.aborted) throw new Error('Prepare cancelled');
-  if ('failure' in result) throw new ExecutionReadinessRefusal(vars.slotId, [result.failure]);
-  const { blockers, notes } = readReadinessReport(result.stdout, vars);
-  for (const probed of providerRoots) {
-    const blocker = providerRootBlocker(probed, vars.machine);
-    if (blocker) blockers.push(blocker);
-  }
+  const slotBlockers = providerRoots.flatMap(
+    (probed) => providerRootBlocker(probed, vars.machine) ?? [],
+  );
   const capabilityIds = await declaredRunCapabilityIds(run, vars, projectVars);
   if (capabilityIds.length) {
     const catalogs = await slotCapabilityCatalogs([vars.slotId], capabilityIds);
     const blocker = slotCapabilityBlocker(vars.slotId, capabilityIds, catalogs);
-    if (blocker) blockers.push(`${blocker}.`);
+    if (blocker) slotBlockers.push(`${blocker}.`);
   }
+  // An install cannot admit a run that something else already refuses.
+  const { blockers, notes } = slotBlockers.length
+    ? observed
+    : await provisionMissingNode(observed, input, inWorkerShell, readReport);
+  blockers.push(...slotBlockers);
   if (blockers.length) throw new ExecutionReadinessRefusal(vars.slotId, blockers);
   input.onStep(
     [
@@ -309,4 +322,25 @@ export async function assertExecutionReadiness(input: ExecutionReadinessInput): 
       ...(capabilityIds.length ? [`capabilities available: ${capabilityIds.join(', ')}`] : []),
     ].join('; '),
   );
+}
+
+/** Installs the Node pins that are a report's only blockers, then reads the slot once more. */
+async function provisionMissingNode(
+  observed: ReadinessReport,
+  { vars, signal, onStep }: ExecutionReadinessInput,
+  inWorkerShell: (script: string) => string,
+  readReport: () => Promise<ReadinessReport>,
+): Promise<ReadinessReport> {
+  const pins = observed.failedNodePins;
+  if (!pins.length || pins.length !== observed.blockers.length) return observed;
+  const provisioned = await provisionNodePins({ vars, pins, inWorkerShell, signal, onStep });
+  if (signal?.aborted) throw new Error('Prepare cancelled');
+  if ('failure' in provisioned)
+    return { ...observed, blockers: [...observed.blockers, provisioned.failure] };
+  const report = await readReport();
+  if (report.failedNodePins.length)
+    report.blockers.push(
+      `Node ${provisioned.versions.join(', ')} is installed, but the worker shell still does not select it. A major.minor pin needs ASDF_NODEJS_LEGACY_FILE_DYNAMIC_STRATEGY=latest_installed in the project command_env and legacy_version_file = yes in ~/.asdfrc; asdf reads .tool-versions literally.`,
+    );
+  return report;
 }

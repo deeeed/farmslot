@@ -25,7 +25,6 @@ import { ResourceQueryController } from '../shared/resource-query-controller.js'
 
 import { DropMarkdownLoader } from './clipboard-markdown-loader.js';
 import {
-  DROP_FRAME_SANDBOX,
   DROP_KIND_FILTERS,
   dropArtifactKey,
   type DropKindFilter,
@@ -46,6 +45,7 @@ import { dropAnnotationSubject } from './drop-annotations-model.js';
 import { renderMarkdownAnnotations, renderOverlayStage } from './drop-annotations-renderers.js';
 import { dropAnnotationsStyles } from './drop-annotations-styles.js';
 import { confirmDropDelete, deleteDrop } from './drop-delete.js';
+import { DropFrameLinks } from './drop-frame-links.js';
 import { DropToolsController } from './drop-tools-controller.js';
 import { renderDropActions, renderDropBody } from './drop-tools-renderers.js';
 
@@ -71,6 +71,10 @@ export class ClipboardPanel extends LitElement {
   );
   private readonly tools = new DropToolsController(this, readVerifiedArtifactPreview);
   private readonly notes = new DropAnnotationsController(this);
+  private readonly frameLinks = new DropFrameLinks(this, () => {
+    this.grantKey = '';
+    this.requestUpdate();
+  });
 
   @state() private kindFilter: DropKindFilter = 'all';
   @state() private sourceFilter = '';
@@ -280,15 +284,8 @@ export class ClipboardPanel extends LitElement {
           Too large to format inline (${formatDropBytes(drop.artifact?.byteLength ?? 0)} &gt;
           ${formatDropBytes(MAX_PREVIEW_BYTES)}); showing the raw file.
         </div>`
-      : nothing}${renderOverlayStage(
-      this.notes,
-      html`<iframe
-        class="frame"
-        sandbox=${DROP_FRAME_SANDBOX}
-        src=${grant.contentUrl}
-        title=${title}
-      ></iframe>`,
-      'frame',
+      : nothing}${this.frameLinks.render(grant.contentUrl, title, (frame) =>
+      renderOverlayStage(this.notes, frame, 'frame'),
     )}`;
   }
 

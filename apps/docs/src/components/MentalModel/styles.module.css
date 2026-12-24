@@ -1,0 +1,141 @@
+.figure {
+  --mm-ink: #16182b;
+  --mm-muted: #4b5069;
+  --mm-line: #b9bed4;
+  --mm-panel: #ffffff;
+  --mm-sunken: #f4f5fb;
+  --mm-where: #4338ca;
+  --mm-proof: #0f766e;
+  --mm-steer: #a34a07;
+
+  container-type: inline-size;
+  margin: 1.75rem 0 2rem;
+}
+
+:global(html[data-theme='dark']) .figure {
+  --mm-ink: #eceefb;
+  --mm-muted: #b4b9d1;
+  --mm-line: #454a66;
+  --mm-panel: #171926;
+  --mm-sunken: #0f111a;
+  --mm-where: #a5b4fc;
+  --mm-proof: #5eead4;
+  --mm-steer: #fbbf24;
+}
+
+.figure svg {
+  display: block;
+  font-family: var(--ifm-font-family-base);
+  height: auto;
+  margin: 0 auto;
+  overflow: visible;
+  width: 100%;
+}
+
+.figure figcaption {
+  color: var(--ifm-color-emphasis-700);
+  font-size: 0.9rem;
+  margin-top: 0.75rem;
+}
+
+.figure .wide {
+  display: none;
+  max-width: 860px;
+}
+
+.figure .narrow {
+  max-width: 440px;
+}
+
+@container (min-width: 600px) {
+  .figure .wide {
+    display: block;
+  }
+
+  .figure .narrow {
+    display: none;
+  }
+}
+
+.plain {
+  --mm-accent: var(--mm-ink);
+}
+
+.where {
+  --mm-accent: var(--mm-where);
+}
+
+.proof {
+  --mm-accent: var(--mm-proof);
+}
+
+.steer {
+  --mm-accent: var(--mm-steer);
+}
+
+.box,
+.boxDashed {
+  fill: var(--mm-panel);
+  stroke: var(--mm-accent);
+  stroke-width: 1.5;
+}
+
+.plain .box {
+  stroke: var(--mm-line);
+}
+
+.plain .boxDashed {
+  stroke: var(--mm-muted);
+}
+
+.boxDashed {
+  stroke-dasharray: 5 4;
+}
+
+.area {
+  fill: var(--mm-sunken);
+  stroke: var(--mm-line);
+  stroke-width: 1.25;
+}
+
+.title {
+  fill: var(--mm-ink);
+  font-size: 15.5px;
+  font-weight: 650;
+}
+
+.eyebrow {
+  fill: var(--mm-accent);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.body {
+  fill: var(--mm-muted);
+  font-size: 13.5px;
+}
+
+.label {
+  fill: var(--mm-muted);
+  font-size: 13px;
+}
+
+.arrow,
+.arrowBack {
+  fill: none;
+  stroke: var(--mm-muted);
+  stroke-width: 1.5;
+}
+
+.arrowBack {
+  stroke: var(--mm-steer);
+  stroke-dasharray: 5 4;
+}
+
+.head {
+  fill: var(--mm-muted);
+}
+
+.headBack {
+  fill: var(--mm-steer);
+}

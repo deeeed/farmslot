@@ -95,9 +95,14 @@ export function parityView(
   if (!machines.includes(machine)) return view([], []);
   const probe = section.checks.find((check) => check.id === `probe:${machine}`);
   // An unprobed node was never compared, so nothing else may be reported about it, except what it
-  // said about its own captures when it connected.
+  // said about its own captures and its worker CLI login.
   const checks = probe
-    ? [probe, ...section.checks.filter(({ id }) => id === `capture-stream:${machine}`)]
+    ? [
+        probe,
+        ...section.checks.filter(({ id }) =>
+          [`capture-stream:${machine}`, `worker-cli:${machine}`].includes(id),
+        ),
+      ]
     : section.checks
         .filter(({ id }) => !id.startsWith('probe:'))
         .map((check) => checkFor(check, machine));

@@ -1,0 +1,5 @@
+- A run on an older `--start-ref` no longer stops at readiness when the commit pins a Node version the host lacks. When that is the only blocker and the worker shell has `asdf` with its `nodejs` plugin, prepare installs the pinned `major.minor` or exact version beside the others, enables Corepack for it and checks once more. Global versions and the checkout stay as they are.
+- Prepare no longer leaves a slot held with `NESTED_WORKSPACE` when an older commit does not ignore a nested Git checkout. It moves the checkout to `~/slot-retained/<slot>/` with a manifest, deletes nothing, and retries the Git step once. A move to another volume, a path outside the checkout and a submodule are refused.
+- A clone that a release or prepare moves aside stays connected to linked worktrees that were not moved.
+- A Node that cannot start is reported with the pin `asdf` obeys: `.tool-versions`, then `.nvmrc`, then `.node-version`.
+- Readiness and worker launch check the running Node against `.node-version` when no other file pins Node.

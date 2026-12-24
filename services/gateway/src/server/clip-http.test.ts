@@ -8,6 +8,7 @@ import test from 'node:test';
 
 import {
   DROP_GRANT_PARAM,
+  dropLinksUrl,
   dropViewerPath,
   parseDropReviewGrant,
   type Principal,
@@ -35,6 +36,9 @@ const adminPrincipal: Principal = {
   subject: { type: 'service', displayName: 'farm-automation' },
   roles: [{ role: 'admin', scope: { kind: 'global' } }],
 };
+
+/** What a preview frame adds to an HTML drop: the first script in the page. */
+const LINK_SCRIPT = /<script>[\s\S]*?<\/script>/;
 
 function setupAuthenticatedGateway(t: test.TestContext) {
   const home = mkdtempSync(path.join(tmpdir(), 'farmslot-clip-http-home-'));
@@ -180,7 +184,7 @@ test('enforces admin auth, strict sandbox CSP headers, grant expiry, and XSS esc
   const iframeRes = await fetch(`${baseUrl}${srcMatch[1]!.replaceAll('&amp;', '&')}`);
   assert.equal(iframeRes.status, 200);
   assert.equal(iframeRes.headers.get('content-security-policy'), dropArtifactContentCsp());
-  assert.equal(await iframeRes.text(), htmlPayload);
+  assert.equal((await iframeRes.text()).replace(LINK_SCRIPT, ''), htmlPayload);
 
   // POST /api/drops/:id/grant issues short-lived signed contentUrl + viewerUrl.
   const grantRes = await fetch(`${baseUrl}/api/drops/farm-board/grant`, {
@@ -309,6 +313,17 @@ test('canonical /drops/* and /api/drops/* routes serve artifacts and scoped gran
   const grant = (await grantRes.json()) as { contentUrl: string; viewerUrl: string };
   assert.ok(grant.contentUrl.startsWith(`/api/drops/${drop.id}/content?${DROP_GRANT_PARAM}=`));
   assert.ok(grant.viewerUrl.startsWith(`/drops/live-drop-board?${DROP_GRANT_PARAM}=`));
+
+  // Only a preview frame gets the link script, after the doctype and under the same policy.
+  const framed = await fetch(`${baseUrl}${dropLinksUrl(grant.contentUrl)}`);
+  assert.equal(framed.status, 200);
+  assert.equal(framed.headers.get('content-security-policy'), dropArtifactContentCsp());
+  assert.equal(framed.headers.get('etag'), null);
+  const framedHtml = await framed.text();
+  assert.match(framedHtml, /^<!doctype html><script>[^<]*farmslot\.drop-links/);
+  assert.equal(framedHtml.replace(LINK_SCRIPT, ''), htmlPayload);
+  assert.ok(viewerHtml.includes('&amp;links=1"'));
+  assert.equal(await (await fetch(`${baseUrl}${grant.contentUrl}`)).text(), htmlPayload);
 
   // Granted URLs work without auth headers, and scope isolation holds.
   assert.equal((await fetch(`${baseUrl}${grant.contentUrl}`)).status, 200);

@@ -58,6 +58,27 @@ hook overrides, `FARMSLOT_PREPARE_PROFILE` and `FARMSLOT_FLOW_TYPE` do not
 apply. Keep the check under ten seconds; it must not install dependencies or
 change slot state.
 
+### Preparing an older commit
+
+A run whose `--start-ref` is an older commit can need things the current default branch does not.
+Prepare handles two of them itself:
+
+- **A Node version that is not installed.** Before prepare changes the checkout, the readiness
+  check starts the Node that the target commit pins in `.tool-versions`, `.nvmrc` or
+  `.node-version`. If that version is missing, nothing else blocks the run, and the worker shell
+  has `asdf` with its `nodejs` plugin, Farmslot installs it, enables Corepack for it, and checks
+  once more. The pin must be `major.minor` or an exact version. One install runs at a time per
+  asdf data directory, for up to ten minutes. Installed versions, global version files and the
+  checkout are not changed. A `major.minor` pin resolves only when the project's `command_env`
+  sets `ASDF_NODEJS_LEGACY_FILE_DYNAMIC_STRATEGY=latest_installed`.
+- **A nested Git checkout the older commit does not ignore**, such as a cache directory added to
+  `.gitignore` later. Prepare moves it to `~/slot-retained/<slot>/` on the slot host with a
+  `manifest.json`, repairs its worktree links, and retries the Git step once. It deletes nothing,
+  and the prepare log and the slot's retained count show the move.
+
+Prepare still refuses the run, with the reason, when the install fails, when the checkout would
+move to another volume or is a submodule, or when the retry fails.
+
 ## Bundled phases
 
 Prepare phases are bundled into the Farmslot flow. A project can select a subset

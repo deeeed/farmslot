@@ -1,0 +1,1 @@
+- Links in an HTML drop open a new tab instead of replacing the drop, in Command Center and in the `/drops/<slug>` viewer. The raw content, its policy and the sandbox are unchanged.

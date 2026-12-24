@@ -4,8 +4,10 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import type { WorkerCliHealth } from '@farmslot/protocol';
+
 import { main as probeProviderRoots } from '../../../../scripts/lib/provider-root-probe.mjs';
-import { markMachineOnline } from '../fleet/node-health.js';
+import { markMachineOnline, updateMachineMetrics } from '../fleet/node-health.js';
 import type { ProviderRootFact, ProviderRootRequest } from '../host-services/provider-roots.js';
 
 import { nodeRedeployCommand } from './gateway-doctor-deploy-parity.js';
@@ -265,6 +267,63 @@ test('the node probe tells an installed provider from a source checkout and a mi
     ambient.map((fact) => Boolean(fact.resolved)),
     [true, false],
   );
+});
+
+test('a worker CLI that cannot log in fails its node, and an unverified one warns', async () => {
+  const checkedAt = '2026-12-24T01:00:00.000Z';
+  const report = (machine: string, workerCliHealth?: WorkerCliHealth) =>
+    updateMachineMetrics(machine, {
+      cpuPercent: 1,
+      memoryPercent: 1,
+      memoryUsedGb: 1,
+      memoryTotalGb: 2,
+      diskPercent: 1,
+      loadAvg1: 0,
+      loadAvg5: 0,
+      collectedAt: checkedAt,
+      workerCliHealth,
+    });
+  report('wc-good', { ok: true, checkedAt });
+  report('wc-bad', { ok: false, checkedAt, reason: 'no profile in /h/config/gateways.json' });
+  report('wc-new');
+
+  const checks = await section([
+    node('wc-good'),
+    node('wc-bad', { home: '/Users/me/.farmslot-fleet-child', gatewayUrl: 'ws://gw.test:7801' }),
+    node('wc-new'),
+  ]);
+  const label = 'Worker CLI gateway login';
+  assert.deepEqual(checks.get('worker-cli:wc-good'), {
+    id: 'worker-cli:wc-good',
+    label,
+    ok: true,
+    detail: `wc-good: verified ${checkedAt}`,
+  });
+  const failure = {
+    detail: `wc-bad: no profile in /h/config/gateways.json (checked ${checkedAt})`,
+    hint: "GATEWAY_PORT=7801 bash scripts/deploy-node.sh wc-bad --home '/Users/me/.farmslot-fleet-child' --cli-only",
+  };
+  assert.deepEqual(checks.get('worker-cli:wc-bad'), {
+    id: 'worker-cli:wc-bad',
+    label,
+    ok: false,
+    ...failure,
+    fixes: [
+      {
+        machine: 'wc-bad',
+        ...failure,
+        manualReason: 'a worker login needs a credential from a gateway admin',
+      },
+    ],
+  });
+  assert.deepEqual(checks.get('worker-cli:wc-new'), {
+    id: 'worker-cli:wc-new',
+    label,
+    ok: true,
+    warn: true,
+    detail: 'wc-new: no verified result reported',
+    hint: 'bash scripts/deploy-node.sh wc-new --instance prod --cli-only',
+  });
 });
 
 test('a node that cannot crop simulators warns with its own reason and still passes', async () => {

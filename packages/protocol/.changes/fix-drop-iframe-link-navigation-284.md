@@ -1,0 +1,1 @@
+- Add the drop link messages (`parseDropLinksFrameMessage`, `dropLinksUrl`): what the frame of a previewed HTML drop may ask of the page around it.
