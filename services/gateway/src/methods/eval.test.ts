@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import {
   DEFAULT_CURSOR_MODEL,
@@ -17,10 +18,12 @@ import {
   computeCandidateStrategyFingerprint,
   computeExperimentKey,
   packageIdFor,
+  readEvalExperimentManifest,
   unavailableDiff,
   writeEvalExperimentManifest,
   writeResultPackageManifest,
 } from '../evals/package-store.js';
+import { candidateWriteLease } from '../evals/trial-admission.js';
 import { resolveReviewRunnerModel } from '../review/orchestrator.js';
 import { normalizeEvalReplayForTaskWrite } from '../run-engine/eval-replay-normalization.js';
 import {
@@ -194,6 +197,28 @@ test('evalExperimentCreate persists dataset hooks and separates experiment keys 
       datasetItemId: 'bugfix-pr-456',
     });
     evalRoots.add(path.dirname(path.dirname(otherDatasetItem.experimentManifestPath)));
+
+    // Relabelling waits for a trial that is being recorded, and keeps what it wrote.
+    const file = first.experimentManifestPath;
+    const recording = candidateWriteLease();
+    await recording.acquire(path.dirname(path.dirname(file)), undefined);
+    const latest = await readEvalExperimentManifest(file);
+    const relabelled = evalExperimentCreate({
+      project: 'farmslot-farm',
+      taskProfile: 'fix-bug',
+      source,
+      datasetId: 'relabelled',
+      datasetItemId: 'bugfix-pr-123',
+    });
+    await Promise.race([relabelled, delay(300)]);
+    const strategy = { strategyId: 's', label: 's', axes: {}, candidateStrategyFingerprint: 'f' };
+    await writeEvalExperimentManifest(file, { ...latest, candidateStrategies: [strategy] });
+    recording.release();
+    const { experimentManifest } = await relabelled;
+    assert.deepEqual(
+      [experimentManifest.datasetId, experimentManifest.candidateStrategies.length],
+      ['relabelled', 1],
+    );
 
     assert.equal(first.experimentKey, repeat.experimentKey);
     assert.equal(first.experimentKey, differentDataset.experimentKey);

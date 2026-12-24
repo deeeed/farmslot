@@ -6,7 +6,6 @@ import path from 'node:path';
 import { readTaskProvenance } from '@farmslot/agent-runtime';
 import {
   type EvalEvidenceRequirement,
-  type EvalExperimentManifest,
   evalFixTurnForPackage,
   type EvalPackageAxes,
   type EvalPackageSource,
@@ -14,7 +13,6 @@ import {
   type EvalTaskProfile,
   type FamilyDiffProvenance,
   type FamilyObservabilityArtifact,
-  isEvalExperimentManifest,
   isFamilyDiffProvenance,
   isRecord,
   isResultPackageManifest,
@@ -29,6 +27,11 @@ import {
 import { writeAtomicText } from '../core/atomic-json.js';
 import { resolveHarnessProfile } from '../runners/registry.js';
 
+import {
+  readEvalExperimentManifest,
+  updateEvalExperimentManifest,
+  writeEvalExperimentManifest,
+} from './experiment-manifest.js';
 import {
   firstOutputAfterFixTurn,
   pinJudgeSharedWorkerEvidence,
@@ -61,10 +64,13 @@ export {
   EXPERIMENT_MANIFEST_FILENAME,
   MAX_RESULT_PACKAGE_ARTIFACT_SCAN_DEPTH,
   MAX_RESULT_PACKAGE_ARTIFACT_SCAN_FILES,
+  readEvalExperimentManifest,
   REFERENCE_PACKAGE_FILENAME,
   RESULT_PACKAGE_DIR,
   scanResultPackageArtifacts,
+  updateEvalExperimentManifest,
   visualEvidenceFromArtifacts,
+  writeEvalExperimentManifest,
 };
 
 export function stableJson(value: unknown): string {
@@ -302,23 +308,6 @@ export async function fileExists(filePath: string): Promise<boolean> {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return false;
     throw err;
   }
-}
-
-export async function readEvalExperimentManifest(
-  filePath: string,
-): Promise<EvalExperimentManifest> {
-  const parsed = JSON.parse(await readFile(filePath, 'utf-8')) as unknown;
-  if (!isEvalExperimentManifest(parsed)) throw new Error(`Invalid eval manifest: ${filePath}`);
-  return parsed;
-}
-
-export async function writeEvalExperimentManifest(
-  filePath: string,
-  manifest: EvalExperimentManifest,
-): Promise<void> {
-  if (!isEvalExperimentManifest(manifest))
-    throw new Error(`Refusing to write invalid eval manifest: ${filePath}`);
-  await writeJsonFile(filePath, manifest);
 }
 
 export async function readResultPackageManifest(filePath: string): Promise<ResultPackageManifest> {
@@ -817,30 +806,26 @@ export async function finalizeEvalResultPackageForRun(
     });
   }
 
-  const experimentManifest = await readEvalExperimentManifest(link.experimentManifestPath);
-  const updatedTrials = experimentManifest.trials.map((trial) => {
-    if (trial.trialId !== link.trialId || trial.runId !== run.id) return trial;
-    return {
-      ...trial,
-      status:
-        run.status === 'failed' || run.status === 'cancelled'
-          ? ('failed' as const)
-          : ('final' as const),
-      packageHash: finalized.packageHash,
-      comparisonEligibility: finalized.comparisonEligibility,
-      packagePath: link.packagePath,
-      completedAt: new Date().toISOString(),
-      ...((finalized.harnessProfile ?? trial.harnessProfile)
-        ? { harnessProfile: finalized.harnessProfile ?? trial.harnessProfile }
-        : {}),
-      missingData: finalized.missingData,
-    };
-  });
-  await writeEvalExperimentManifest(link.experimentManifestPath, {
-    ...experimentManifest,
-    updatedAt: new Date().toISOString(),
-    trials: updatedTrials,
-  });
+  await updateEvalExperimentManifest(link.experimentManifestPath, ({ trials }) => ({
+    trials: trials.map((trial) => {
+      if (trial.trialId !== link.trialId || trial.runId !== run.id) return trial;
+      return {
+        ...trial,
+        status:
+          run.status === 'failed' || run.status === 'cancelled'
+            ? ('failed' as const)
+            : ('final' as const),
+        packageHash: finalized.packageHash,
+        comparisonEligibility: finalized.comparisonEligibility,
+        packagePath: link.packagePath,
+        completedAt: new Date().toISOString(),
+        ...((finalized.harnessProfile ?? trial.harnessProfile)
+          ? { harnessProfile: finalized.harnessProfile ?? trial.harnessProfile }
+          : {}),
+        missingData: finalized.missingData,
+      };
+    }),
+  }));
 
   return finalized;
 }

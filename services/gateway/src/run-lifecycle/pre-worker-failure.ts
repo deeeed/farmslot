@@ -95,7 +95,8 @@ export function failedBeforeWorkerLaunch(run: Run): boolean {
   const failed = run.steps.find((step) => step.status === 'failed');
   return Boolean(
     failed &&
-    ((['find-slot', 'write-task', 'prepare'].includes(failed.name) && !workerMayHaveStarted(run)) ||
+    ((['find-slot', 'grade', 'write-task', 'prepare'].includes(failed.name) &&
+      !workerMayHaveStarted(run)) ||
       (failed.name === 'dispatch' &&
         (failed.outputs?.failedPhase === BEFORE_WORKER_LAUNCH ||
           (failed.outputs?.failedPhase === FIRST_WORKER_LAUNCH && capsuleTrialUnprompted(run))))),
