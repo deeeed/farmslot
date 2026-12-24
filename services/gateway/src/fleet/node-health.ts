@@ -345,6 +345,8 @@ export function markMachineOnline(
     // A node that declares none must not inherit what the node before it declared.
     if (capabilities) existing.capabilities = capabilities;
     else delete existing.capabilities;
+    // Nor its worker login: a pass waits for this node's own sample, a known failure stays until then.
+    if (existing.workerCliHealth?.ok) delete existing.workerCliHealth;
   } else {
     healthMap.set(machine, {
       machine,

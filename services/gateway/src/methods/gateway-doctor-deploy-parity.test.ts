@@ -321,7 +321,7 @@ test('a worker CLI that cannot log in fails its node, and an unverified one warn
     label,
     ok: true,
     warn: true,
-    detail: 'wc-new: no deploy has verified it',
+    detail: 'wc-new: no verified result reported',
     hint: 'bash scripts/deploy-node.sh wc-new --instance prod --cli-only',
   });
 });

@@ -305,7 +305,9 @@ test('failed dev worker verification is a fleet health failure until a successfu
   updateMachineMetrics(machine, metrics);
   assert.equal(getMachineHealth(machine)?.headroom, 'green');
 
-  // A reconnect alone neither clears nor confirms it; the node's next sample decides.
+  // A reconnect drops a pass and keeps a failure; the node's next sample decides.
+  markMachineOnline(machine);
+  assert.equal(getMachineHealth(machine)?.workerCliHealth, undefined);
   metrics.workerCliHealth!.ok = false;
   updateMachineMetrics(machine, metrics);
   markMachineOnline(machine);

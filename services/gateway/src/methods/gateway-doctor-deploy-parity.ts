@@ -100,7 +100,7 @@ export function workerCliChecks(reports: readonly NodeParityReport[]): GatewayDo
         ...check,
         ok: true,
         warn: true,
-        detail: `${machine}: no deploy has verified it`,
+        detail: `${machine}: no verified result reported`,
         hint,
       };
     const detail = `${machine}: ${health.reason ?? 'verification failed'} (checked ${health.checkedAt})`;

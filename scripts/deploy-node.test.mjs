@@ -1828,6 +1828,7 @@ test('a deploy from the gateway host knows itself by its own Tailscale name only
     /^(skip|sync) projects /m.exec(fixture.deploy({ gatewayIp, args: ['--dry-run'] }))?.[1];
   tailscale('Running');
   assert.equal(decision('gateway.tailnet.test'), 'sync');
+  assert.equal(decision('gateway.tailnet.test.'), 'sync', 'a fully qualified name');
   assert.equal(decision('laptop.tailnet.test'), 'skip');
   // A name this host resolves to itself is still not proven to be this host for the node.
   assert.equal(decision('gateway.localhost'), 'skip');

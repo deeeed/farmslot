@@ -418,7 +418,7 @@ gateway_is_this_host() {
 const os = require('node:os');
 const [url, isLocal, localHostName, tailscaleName] = process.argv.slice(2);
 let host;
-try { host = new URL(url).hostname.replace(/^\[|\]$/g, '').toLowerCase(); } catch { process.exit(1); }
+try { host = new URL(url).hostname.replace(/^\[|\]$|\.$/g, '').toLowerCase(); } catch { process.exit(1); }
 const fqdn = os.hostname().toLowerCase();
 const loopback = host === 'localhost' || host === '::1' || host.startsWith('127.');
 if (loopback) process.exit(isLocal === 'true' ? 0 : 1);

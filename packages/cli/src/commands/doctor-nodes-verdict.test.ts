@@ -83,7 +83,7 @@ const unverified: GatewayDoctorCheck = {
   label: 'Worker CLI gateway login',
   ok: true,
   warn: true,
-  detail: 'b: no deploy has verified it',
+  detail: 'b: no verified result reported',
 };
 const different: GatewayDoctorCheck = {
   id: 'build-sha',
@@ -105,7 +105,7 @@ for (const flags of [[], ['--fix', '--dry-run']])
 
     const other = await doctor(t, [same, stale, denied, unverified], '--machine', 'a', ...flags);
     assert.ok(other.text.endsWith(`\n${green('nodes match')}\n`), other.text);
-    assert.doesNotMatch(other.text, /0\.53\.0|no deploy has/u, 'the warnings are about b');
+    assert.doesNotMatch(other.text, /0\.53\.0|no verified result/u, 'the warnings are about b');
     const own = await doctor(t, [same, stale], '--machine', 'b', ...flags);
     assert.ok(own.text.endsWith(`\n${yellow('nodes match (with warnings)')}\n`), own.text);
 
