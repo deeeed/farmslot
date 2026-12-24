@@ -68,7 +68,7 @@ def run(args,path=None):
  return out
 def acquire():
  global lock
- file=os.path.join(data,'.farmslot-nodejs.lock')
+ file=os.path.join(data,'.asdf-nodejs-install.lock')
  lock=os.open(file,os.O_RDWR|os.O_CREAT,0o600)
  while True:
   try: return fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
