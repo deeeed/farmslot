@@ -1,0 +1,1 @@
+- `farmslot doctor --nodes --fix` no longer stays open for up to 10 minutes after a program it needs, such as `ssh`, is missing.

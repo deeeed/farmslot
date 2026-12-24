@@ -1,0 +1,1 @@
+- Name the "How a run works" page consistently, and say that slots can take turns on a shared simulator and that a very large diff may be kept only as a hash.

@@ -454,7 +454,9 @@ test('real tmux writeLiteralTerminalInput delivers raw keys and sanitized pastes
       'const finish = () => {',
       '  if (done) return;',
       '  done = true;',
-      `  fs.writeFileSync(${JSON.stringify(outputFile)}, Buffer.concat(chunks));`,
+      // Renamed into place: the test waits for this name, and a plain write shows it while empty.
+      `  fs.writeFileSync(${JSON.stringify(`${outputFile}.partial`)}, Buffer.concat(chunks));`,
+      `  fs.renameSync(${JSON.stringify(`${outputFile}.partial`)}, ${JSON.stringify(outputFile)});`,
       '  process.exit(0);',
       '};',
       'process.stdin.on("data", (chunk) => {',

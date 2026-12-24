@@ -12,7 +12,7 @@ You want as much agent work as possible running at once, and you want to trust w
 
 **Your attention is limited.** Farmslot lists the runs that need you and leaves the rest alone. A finished run brings its evidence with it. You can judge a verdict and, where the project supports it, a recording before you open the diff.
 
-**Agents get in each other's way.** Agents that share a checkout, a dev server, or a simulator break each other's work. A development run gets a slot, which is a complete working environment of its own. It has its own checkout, ports, runtime files, and evidence, plus its own browser or simulator when the project needs one. So several copies of your app can run at once, each with a different change, and each agent tests its own copy. You can add slots on other machines when one is full. A work graph runs independent tasks side by side and holds back the ones that must wait.
+**Agents get in each other's way.** Agents that share a checkout, a dev server, or a simulator break each other's work. A development run gets a slot, which is a complete working environment of its own. It has its own checkout, ports, runtime files, and evidence, plus its own browser or simulator when the project needs one. So several copies of your app can run at once, each with a different change, and each agent tests its own copy. Slots that share a simulator take turns using it. You can add slots on other machines when one is full. A work graph runs independent tasks side by side and holds back the ones that must wait.
 
 **You cannot review everything.** Reading every line stops working when agents write most of them. Farmslot adds a trust layer between the agent and you. Each claim about the change needs clean proof. For behavior, a recipe runs the real app, asserts the result, and stores the evidence. The recipe engine decides the verdict, not the agent. A separate session can review the change too. You start from the claims and their evidence, and you read code where the risk is high or the proof is thin.
 
@@ -42,6 +42,6 @@ Farmslot runs on your own machines, with no hosted service in between. Runs, evi
 
 ## What it costs
 
-You describe your project once, in a project pack. You need a machine with room for each slot you want to run at the same time. A web project needs little, while a mobile project needs memory for a simulator per slot.
+You describe your project once, in a project pack. You need a machine with room for each slot you want to run at the same time. A web project needs little, while a mobile project needs memory for each simulator that runs at the same time.
 
 Farmslot also moves fast, and some of it is unfinished. [Product direction](./vision.md) separates what works today from what is planned.

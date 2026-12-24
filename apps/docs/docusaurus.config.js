@@ -74,7 +74,7 @@ const config = {
             items: [
               { label: 'Introduction', to: '/docs/intro' },
               { label: 'Why Farmslot?', to: '/docs/concepts/why-farmslot' },
-              { label: 'Operating loop', to: '/docs/concepts/operating-loop' },
+              { label: 'How a run works', to: '/docs/concepts/operating-loop' },
               { label: 'Gateway architecture', to: '/docs/architecture/gateway' },
             ],
           },
