@@ -706,6 +706,10 @@ test('only the code review proves a review claim; it is never missing and no nod
     'awaiting-review',
   );
   assert.equal(
+    deriveRecipeClaims({ ...base, declarations: reviewParent })[0]?.evidenceClass,
+    undefined,
+  );
+  assert.equal(
     deriveRecipeClaims({ ...base, declarations: reviewParent, codeReviewCertified: true })[0]
       ?.verdict,
     'proven',

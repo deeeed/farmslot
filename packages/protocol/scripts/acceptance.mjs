@@ -29,6 +29,15 @@ function weakestEvidenceClass(classes) {
   return RECIPE_EVIDENCE_CLASSES.findLast((entry) => classes.includes(entry));
 }
 
+/**
+ * A task row that names several case traces covers all of them, so its own class stands; the
+ * `derived` class of one retained package speaks only for that case.
+ */
+function acceptanceRowEvidenceClass(row, derived) {
+  const traces = (row?.evidence ?? []).filter((file) => file.split('/').at(-1) === 'trace.json');
+  return traces.length > 1 ? row.evidenceClass : derived;
+}
+
 function acceptanceCriterionId(index) {
   return `AC-${index + 1}`;
 }
@@ -331,14 +340,14 @@ function renderAcceptanceCoverage(ledger, criteria = ledger.criteria) {
   const lines = [
     '## Recipe coverage',
     '',
-    '| AC | Criterion | Verdict | Proof mode | Evidence class | Recipe nodes | Evidence | Note |',
-    '| --- | --- | --- | --- | --- | --- | --- | --- |',
+    '| AC | Criterion | Verdict | Proof mode | Recipe nodes | Evidence | Note |',
+    '| --- | --- | --- | --- | --- | --- | --- |',
   ];
   for (const row of rows) {
     const status = row.status;
     lines.push(
       `| ${row.id} | ${cell(row.text)} | ${status ? acceptanceVerdictLabel(status).toUpperCase() : 'NO VERDICT'} | ` +
-        `${status?.proofMode ?? '-'} | ${status?.evidenceClass ?? '-'} | ${list(status?.recipeNodes ?? [])} | ` +
+        `${status?.proofMode ?? '-'}${status?.evidenceClass ? ` (${status.evidenceClass})` : ''} | ${list(status?.recipeNodes ?? [])} | ` +
         `${list(status?.evidence ?? [])} | ${cell(status?.note ?? '')} |`,
     );
   }
@@ -368,6 +377,7 @@ export {
   acceptanceCriteriaMatch,
   acceptanceCriteriaView,
   acceptanceCriterionId,
+  acceptanceRowEvidenceClass,
   acceptanceRowExecution,
   acceptanceVerdictLabel,
   filterWorkerAcceptanceCriteria,

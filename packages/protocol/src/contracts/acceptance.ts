@@ -120,6 +120,9 @@ export interface AcceptanceStatusLedger {
 /** The execution whose retained package a task-ledger row binds to. */
 export const acceptanceRowExecution = contract.acceptanceRowExecution;
 
+/** The class of a task row, which for a QA criterion covers every case and not one package. */
+export const acceptanceRowEvidenceClass = contract.acceptanceRowEvidenceClass;
+
 /** One verdict label for every surface; a `review` claim never reads `missing`. */
 export const acceptanceVerdictLabel = contract.acceptanceVerdictLabel;
 

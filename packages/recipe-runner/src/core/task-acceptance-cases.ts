@@ -145,12 +145,30 @@ function storedCases(
       evidence,
       recipeRunId: execution,
       note: engine?.note,
-      evidenceClass: row.retainedFrom ? row.evidenceClass : engine?.evidenceClass,
+      evidenceClass: row.retainedFrom
+        ? retainedClass(taskDir, source.dir, row)
+        : engine?.evidenceClass,
     };
     source.rows.set(row.id, kept);
     own.set(row.id, kept);
   }
   return { cases: [...cases.values()], own };
+}
+
+/** A repair keeps a retained original beside it; the class comes from there, never an aggregate. */
+function retainedClass(taskDir: string, dir: string, row: QaClaimRow) {
+  const original = readOptionalJson(
+    path.join(
+      taskDir,
+      dir,
+      'comparison-dependencies',
+      String(row.retainedFrom),
+      'acceptance-status.json',
+    ),
+  );
+  return isRecipeClaimLedger(original)
+    ? original.criteria.find(({ id }) => id === row.id)?.evidenceClass
+    : undefined;
 }
 
 /** The new execution's own case, keyed by the package its trace sits in. */
@@ -249,9 +267,12 @@ function aggregateRow(
     ]),
   ];
   // Every case counts, so a test-only case is never shown with another case's class. A case
-  // recorded before evidence classes leaves the criterion without one.
+  // recorded before evidence classes could be anything, so the criterion then never reads as
+  // observed behavior.
   const classes = addressed.map(({ row }) => row.evidenceClass);
-  const evidenceClass = classes.includes(undefined) ? undefined : weakestEvidenceClass(classes);
+  const weakest = weakestEvidenceClass(classes);
+  const evidenceClass =
+    weakest === 'observed_behavior' && classes.includes(undefined) ? undefined : weakest;
   if (worst.outcome === 'proven') return { ...worst.row, evidence, evidenceClass };
   const label = ({ outcome, row }: (typeof addressed)[number]) =>
     row.verdict === 'awaiting-review' && outcome === 'incomplete'

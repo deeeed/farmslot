@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import type { RecipeClaimDeclaration } from '@farmslot/protocol';
 
+import { traceNodeMetadata } from '../src/core/trace.js';
 import type { ProofDocument, ProofNode, ProofTraceEntry } from '../src/evidence/assertions.js';
 import { deriveRecipeClaims } from '../src/evidence/claims.js';
 import { assertClaimsObserveBehavior, planRecipeEvidence } from '../src/evidence/plan.js';
@@ -90,6 +91,82 @@ test('app.status alone is refused as proof in every proof mode, through re-reads
   );
 });
 
+test('a run that ends up on app.status alone is missing; an older recording keeps its verdict', () => {
+  // Planning accepts the switch: the other branch has a real check.
+  const branches: ProofDocument = {
+    proofTargets: [claim({ proofMode: 'state' })],
+    workflow: {
+      entry: 'open',
+      nodes: {
+        open: { ...press, next: 'pick' },
+        pick: { action: 'switch', cases: { live: 'shown', down: 'status' } },
+        shown: { ...shown, next: 'done' },
+        status: { ...status, next: 'check' },
+        check: { ...read('status'), next: 'done' },
+        done: { action: 'end', status: 'pass' },
+      },
+    },
+  };
+  const plan = planRecipeEvidence(branches, new Map());
+  assertClaimsObserveBehavior(plan);
+  const input = {
+    recipeRunId: 'run',
+    ...plan,
+    trace: [
+      { nodeId: 'open', action: 'ui.press', ok: true, output: {}, next: 'pick' },
+      { nodeId: 'pick', action: 'switch', ok: true, output: {}, next: 'status' },
+      { nodeId: 'status', action: 'app.status', ok: true, output: {}, next: 'check' },
+      { nodeId: 'check', action: 'assert_output', ok: true, output: {}, next: 'done' },
+    ],
+    artifacts: [],
+    segments: [],
+  };
+  const [row] = deriveRecipeClaims(input);
+  assert.equal(row!.verdict, 'missing');
+  assert.equal(row!.evidenceClass, 'unverified');
+  assert.match(row!.note ?? '', /^Only app\.status backs this claim/);
+  for (const proofRule of [0, 2, 3])
+    assert.equal(deriveRecipeClaims({ ...input, proofRule })[0]!.verdict, 'proven');
+});
+
+test('a retried call keeps every assertion of its last run', () => {
+  const child = document(
+    [
+      ['tests', jest],
+      ['check', { ...read('tests'), proves: undefined }],
+      ['open', press],
+      ['shown', { ...shown, proves: undefined }],
+    ],
+    [],
+  );
+  delete child.proofTargets;
+  const plan = planRecipeEvidence(
+    document(
+      [['step', { action: 'call', ref: 'child', retryGroup: 'pay', proves: ['AC-1'] }]],
+      [claim({ proofMode: 'state' })],
+    ),
+    new Map([['child', child]]),
+  );
+  const run = (['tests', 'check', 'open', 'shown'] as const).map((id) => ({
+    nodeId: `step/${id}`,
+    action: child.workflow.nodes[id]!.action,
+    ok: true,
+    output: {},
+  }));
+  const call = { nodeId: 'step', action: 'call', ok: true, output: {} };
+  const input = {
+    recipeRunId: 'run',
+    ...plan,
+    trace: [...run, call, ...run, call],
+    artifacts: [],
+    segments: [],
+  };
+  const [row] = deriveRecipeClaims(input);
+  assert.equal(row!.evidenceClass, 'tests_only');
+  assert.deepEqual(row!.assertionIndices, [6, 8]);
+  assert.deepEqual(deriveRecipeClaims({ ...input, proofRule: 3 })[0]!.assertionIndices, [8]);
+});
+
 test('app.status beside a real observation, or proving nothing, is accepted', () => {
   const accept = (steps: readonly Step[]) =>
     assertClaimsObserveBehavior(
@@ -148,7 +225,11 @@ test('the evidence class comes from what the executed assertions observed', () =
     ),
     'tests_only',
   );
-  assert.equal(classOf(['status', status], ['check', read('status')]), 'unverified');
+  const [alive] = derive([
+    ['status', status],
+    ['check', read('status')],
+  ]);
+  assert.equal(alive!.evidenceClass, 'unverified');
 });
 
 test('a test or shell fallback never takes the class of the UI check beside it', () => {
@@ -189,7 +270,33 @@ test('a test or shell fallback never takes the class of the UI check beside it',
   assert.equal(missing!.evidenceClass, 'unverified');
 });
 
-test('a file check is test output when only tests could have written it', () => {
+test('a parameterized command is classified from the resolved command the run recorded', () => {
+  const templated: ProofNode = { action: 'command', cmd: '{{params.cmd}}' };
+  const plan = planRecipeEvidence(
+    document(
+      [
+        ['run', templated],
+        ['check', read('run')],
+      ],
+      [claim({ proofMode: 'state' })],
+    ),
+    new Map(),
+  );
+  const { runsTests } = traceNodeMetadata({ ...templated, cmd: 'yarn jest' });
+  const [row] = deriveRecipeClaims({
+    recipeRunId: 'run',
+    ...plan,
+    trace: [
+      { nodeId: 'run', action: 'command', ok: true, output: {}, runsTests },
+      { nodeId: 'check', action: 'assert_output', ok: true, output: {} },
+    ],
+    artifacts: [],
+    segments: [],
+  });
+  assert.equal(row!.evidenceClass, 'tests_only');
+});
+
+test('a file check is test output when a test names it or only tests ran', () => {
   const report: ProofNode = {
     action: 'assert_json',
     path: 'out/report.json',
@@ -199,6 +306,9 @@ test('a file check is test output when only tests could have written it', () => 
   const writes: ProofNode = { action: 'command', cmd: 'npx jest --outputFile out/report.json' };
   assert.equal(classOf(['tests', jest], ['check', report]), 'tests_only');
   assert.equal(classOf(['run', shell], ['tests', writes], ['check', report]), 'tests_only');
+  // Another command that names the file does not hide the test that wrote it.
+  const clean: ProofNode = { action: 'command', cmd: 'rm -f out/report.json' };
+  assert.equal(classOf(['clean', clean], ['tests', writes], ['check', report]), 'tests_only');
   assert.equal(classOf(['run', shell], ['check', report]), 'controlled_probe');
   assert.equal(classOf(['open', press], ['check', report]), 'controlled_probe');
 });

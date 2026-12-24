@@ -112,6 +112,7 @@ After any new commit, repeat all three steps and replace the section. Old eviden
 - Cite the trace for every criterion: the `trace.json` entry (node id and action) and the observed value that matches the criterion's words. A criterion with no such entry is unproven.
 - Do not assert a proxy. `app.status` only shows that the app is running, and a run refuses a claim that rests on it alone. A field that merely exists, such as `hasTotals`, does not prove the total is right.
 - Never swap a failed live check for Jest or another test suite, or switch the claim to `proofMode: "state"` to get past it. Leave the criterion unproven and give the real blocker. A passing suite is `tests_only` evidence, never observed behavior.
+- Treat a proven criterion with no trace citation, a proxy check or a silent fallback as a `major` finding: fix it before publishing. A `proofMode: "review"` criterion, and one you report as unproven with its blocker, need no citation.
 - Images are not scanned for secrets. Look at each one before you share the evidence.
 
 ## Output

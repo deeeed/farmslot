@@ -222,8 +222,7 @@ function claimFamily(plan: RecipeEvidencePlan, id: string): Set<string> {
   return claims;
 }
 
-function provingNodes(plan: RecipeEvidencePlan, claimId: string): string[] {
-  const claims = claimFamily(plan, claimId);
+function provingNodes(plan: RecipeEvidencePlan, claims: ReadonlySet<string>): string[] {
   return [...plan.nodes]
     .filter(
       ([, node]) =>
@@ -240,7 +239,8 @@ export function assertClaimsObserveBehavior(plan: RecipeEvidencePlan): void {
 
 /**
  * `app.status` answers whether the app is up, so a claim whose every assertion reads it has no
- * proof of the feature. Follows only the qualifying assertions: an unasserted UI step beside the
+ * proof of the feature. A child claim's proof does not cover its parent's own check, which the
+ * verdict requires too. Follows only the qualifying assertions: an unasserted UI step beside the
  * status read, inside a call or not, backs nothing.
  */
 function assertClaimsExceedLiveness(plan: RecipeEvidencePlan): void {
@@ -257,7 +257,7 @@ function assertClaimsExceedLiveness(plan: RecipeEvidencePlan): void {
     return false;
   };
   const refused = plan.declarations.filter((claim) => {
-    const assertions = provingNodes(plan, claim.id).flatMap((id) =>
+    const assertions = provingNodes(plan, new Set([claim.id])).flatMap((id) =>
       plan.nodes.get(id)?.action === 'call' ? [...childAssertions(id, plan.nodes)] : [id],
     );
     return assertions.length > 0 && assertions.every(readsLiveness);
@@ -291,7 +291,7 @@ export function assertVisualClaimsObserveUi(plan: RecipeEvidencePlan): void {
       if (node?.action === 'assert_output' || node?.action === 'state_read')
         add(proofAssertionSource(id, node));
     };
-    for (const id of provingNodes(plan, claim.id)) add(id);
+    for (const id of provingNodes(plan, claimFamily(plan, claim.id))) add(id);
     // A claim nothing proves is reported as missing by claim derivation, not here.
     if (!closure.size) continue;
     const onScreen = [...closure].some((id) => {

@@ -14,7 +14,8 @@ executed, so a verdict never hides what kind of proof it rests on:
 
 The weakest required check decides, a parent takes the weakest class of its children, and a
 QA criterion the weakest of its cases. A shell or test fallback therefore never reads as
-`observed_behavior`. `review` claims have no class. The class does not change the verdict.
-Packages recorded without the field stay valid; one that states a class must match the
-derivation. A run refuses, before it starts, a claim that only `app.status` backs, in any
+`observed_behavior`. `review` claims have no class. `unverified` proof is `missing`, never `proven`; the other classes do not change the verdict.
+Runs record `proofInferenceVersion` 4 from this rule on, and must state the derived class.
+Older packages keep their verdicts and stay valid without one. A criterion with no class reads
+"Proven", not "Proven in app". A run refuses, before it starts, a claim that only `app.status` backs, in any
 proof mode. A visual or mixed claim the UI cannot show stays unverified with its real blocker.

@@ -43,6 +43,7 @@ import {
   classifyAcceptanceClaimState,
   classifyAcceptanceClaimTone,
   isProvenClaimState,
+  provenClaimLabel,
 } from './acceptance-claim-state.js';
 import {
   canDraftCriterion,
@@ -243,7 +244,7 @@ export function acceptanceClaimRows(
           ? 'Skipped'
           : draft.codeReview
             ? 'Verified in code'
-            : 'Proven in app';
+            : provenClaimLabel(row.source.status ?? {});
       row.tone = draft.choice === 'skip' ? 'untestable' : 'proven';
       row.detail = `${draft.note} · Pending gate approval`;
     }

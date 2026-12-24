@@ -1,5 +1,6 @@
 import { selectedRecipeClaims } from '@farmslot/adapter-sdk/evidence';
 import {
+  acceptanceRowEvidenceClass,
   acceptanceRowExecution,
   type ClaimOverrideAuthority,
   projectClaimUntestableOverride,
@@ -113,6 +114,7 @@ export function projectGateAcceptance(
           // A receipt or code review changed the verdict; the engine verdict stays visible.
           ...(current && current.verdict !== row.verdict ? { engineVerdict: row.verdict } : {}),
           evidence: row.evidence,
+          evidenceClass: acceptanceRowEvidenceClass(row, current?.evidenceClass),
         };
       }),
     },

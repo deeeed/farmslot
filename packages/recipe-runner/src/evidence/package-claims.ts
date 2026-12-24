@@ -11,6 +11,7 @@ import {
 } from '@farmslot/protocol';
 
 import {
+  PROOF_INFERENCE_VERSION,
   type ProofDocument,
   type ProofTraceEntry,
   recordedProofRule,
@@ -60,6 +61,7 @@ export function deriveClaimsFromInput(
       judgments,
       timelines: indexRecordingTimelines(Object.values(input.timelines)),
       codeReviewCertified,
+      proofRule,
     },
     qualifiedJudgments,
   );
@@ -89,11 +91,15 @@ export function compareStoredClaims(
         `claims.${claim.id}.proofMode`,
         `Stored proof mode ${claim.proofMode} differs from derived mode ${actual.proofMode}. Verify the original package or rerun the recipe.`,
       );
-    // Packages recorded before evidence classes state none, so they still open.
-    if (claim.evidenceClass !== undefined && actual.evidenceClass !== claim.evidenceClass)
+    // Packages recorded before rule 4 state no class, so they still open.
+    if (
+      (claim.evidenceClass !== undefined ||
+        recordedProofRule(input.invocation) === PROOF_INFERENCE_VERSION) &&
+      actual.evidenceClass !== claim.evidenceClass
+    )
       issue(
         `claims.${claim.id}.evidenceClass`,
-        `Stored evidence class ${claim.evidenceClass} differs from derived class ${actual.evidenceClass ?? 'none'}. Verify the original package or rerun the recipe.`,
+        `Stored evidence class ${claim.evidenceClass ?? 'none'} differs from derived class ${actual.evidenceClass ?? 'none'}. Verify the original package or rerun the recipe.`,
       );
     if (
       digestRecipeDocument(actual.assertionIndices) !==

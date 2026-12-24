@@ -262,7 +262,43 @@ test('a criterion takes the weakest evidence class of its cases until that case 
   // The same case rerun on the UI replaces the test-only attempt.
   prove('suite-rerun', 'observed_behavior', 'suite');
   assert.equal(row(taskDir, 'AC-1').evidenceClass, 'observed_behavior');
-  // A case recorded before evidence classes leaves the class unknown.
+  // A case recorded before evidence classes never reads as observed, and hides no weaker class.
   prove('older');
   assert.equal(row(taskDir, 'AC-1').evidenceClass, undefined);
+  prove('probe', 'controlled_probe');
+  assert.equal(row(taskDir, 'AC-1').evidenceClass, 'controlled_probe');
+});
+
+test('a repair recovers its retained class once a weaker case is superseded', (t) => {
+  const taskDir = createTask(t);
+  const prove = (name: string, evidenceClass: RecipeEvidenceClass, recipe = name) =>
+    runCase(taskDir, name, { verdicts: { 'AC-1': 'proven' }, evidenceClass, recipe });
+  prove('suite', 'tests_only');
+  // The repair keeps AC-1 from an original it retains beside its own package.
+  prove('original', 'observed_behavior', 'live');
+  const repair = path.join(taskDir, 'artifacts/recipe-runs/repair');
+  fs.cpSync(path.join(taskDir, 'artifacts/recipe-runs/original'), repair, { recursive: true });
+  fs.cpSync(
+    path.join(taskDir, 'artifacts/recipe-runs/original'),
+    path.join(repair, 'comparison-dependencies/original'),
+    { recursive: true },
+  );
+  const claimsPath = path.join(repair, 'acceptance-status.json');
+  const claims = JSON.parse(fs.readFileSync(claimsPath, 'utf8')) as RecipeClaimLedger;
+  claims.recipeRunId = 'repair';
+  const selectedClaims = claims.criteria.map((claim) =>
+    claim.id === 'AC-1' ? { ...claim, retainedFrom: 'original' } : claim,
+  );
+  fs.writeFileSync(claimsPath, JSON.stringify(claims));
+  syncTaskAcceptanceLedger(taskDir, {
+    status: 'pass',
+    claims,
+    selectedClaims,
+    claimsPath,
+    tracePath: path.join(repair, 'trace.json'),
+  });
+  assert.equal(row(taskDir, 'AC-1').retainedFrom, 'original');
+  assert.equal(row(taskDir, 'AC-1').evidenceClass, 'tests_only');
+  prove('suite-rerun', 'observed_behavior', 'suite');
+  assert.equal(row(taskDir, 'AC-1').evidenceClass, 'observed_behavior');
 });

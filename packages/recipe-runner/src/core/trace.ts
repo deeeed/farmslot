@@ -1,5 +1,7 @@
 import type { RecipeFailureCause } from '@farmslot/protocol';
 
+import { isTestCommand } from '../evidence/test-command.js';
+
 import { recipeFailureTraceFields } from './failure.js';
 import type { ActionResult, TraceEntry, TraceWriter } from './types.js';
 
@@ -28,8 +30,10 @@ export function recordSyntheticFailure(
 export function traceNodeMetadata(
   node: Record<string, unknown>,
   result?: ActionResult,
-): Pick<TraceEntry, 'intent' | 'proves' | 'artifacts'> {
-  const metadata: Pick<TraceEntry, 'intent' | 'proves' | 'artifacts'> = {};
+): Pick<TraceEntry, 'intent' | 'proves' | 'artifacts' | 'runsTests'> {
+  const metadata: ReturnType<typeof traceNodeMetadata> = {};
+  if (node.action === 'command')
+    metadata.runsTests = isTestCommand(String(node.cmd ?? node.command));
   if (typeof node.intent === 'string' && node.intent.trim()) metadata.intent = node.intent;
   if (Array.isArray(node.proves)) {
     metadata.proves = node.proves.filter(

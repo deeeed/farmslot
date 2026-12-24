@@ -1,6 +1,9 @@
 import {
+  type AcceptanceCriterionView,
+  acceptanceRowEvidenceClass,
   type AcceptanceStatusLedger,
   isRecord,
+  type RecipeClaimEvidence,
   type RecordedEvidencePackageInput,
 } from '@farmslot/protocol';
 
@@ -219,4 +222,27 @@ export function evidenceReviewPackageStatus(
       : {}),
     issues: [...grouped.values()],
   };
+}
+
+export function claimCaption(claim: AcceptanceCriterionView): string {
+  const status = claim.status;
+  return status
+    ? [
+        claim.id,
+        status.verdict,
+        ...(status.engineVerdict ? [`engine: ${status.engineVerdict}`, status.note ?? ''] : []),
+        [status.proofMode ?? 'no proof mode', status.evidenceClass ?? []].flat().join(' · '),
+        status.recipeNodes.length ? `node ${status.recipeNodes.join(', ')}` : 'no recipe node',
+      ].join(' · ')
+    : `${claim.id} · not assessed`;
+}
+
+/** One package holds one case of a QA criterion; the task row carries the class of them all. */
+export function withRowEvidenceClass(
+  claim: RecipeClaimEvidence,
+  ledger: AcceptanceStatusLedger | null | undefined,
+): RecipeClaimEvidence {
+  const row = ledger?.criteria.find(({ id }) => id === claim.id);
+  if (!row) return claim;
+  return { ...claim, evidenceClass: acceptanceRowEvidenceClass(row, claim.evidenceClass) };
 }

@@ -15,21 +15,29 @@ type Trace = readonly ProofTraceEntry[];
 /** The runner's own UI actions, and an app's namespaced ones such as `echobridge.ui.query`. */
 const isUiAction = (action: string) => /(?:^|\.)ui\./u.test(action);
 
-const commandText = (node: ProofNode | undefined) => String(node?.cmd ?? node?.command ?? '');
+const entryNode = (entry: ProofTraceEntry, nodes: Nodes) =>
+  nodes.get(entry.nodeId ?? entry.id ?? '');
+const commandText = (entry: ProofTraceEntry, nodes: Nodes) => {
+  const node = entryNode(entry, nodes);
+  return String(node?.cmd ?? node?.command ?? '');
+};
+/** The run records this from the resolved command; an older trace leaves the authored one. */
+const runsTests = (entry: ProofTraceEntry, nodes: Nodes) =>
+  entry.runsTests ?? isTestCommand(commandText(entry, nodes));
 
 /**
- * A file or log says nothing about what wrote it. It is test output when the commands that name
- * it, or else every command that ran before the read, run tests.
+ * The trace does not record what wrote a file or log, so this errs toward test output. Any
+ * earlier test command that names the file, or, when no command names it, only test commands
+ * having run before the read.
  */
 function fileClass(file: unknown, readIndex: number, nodes: Nodes, trace: Trace) {
-  const commands = trace
-    .slice(0, readIndex)
-    .filter((entry) => entry.action === 'command')
-    .map((entry) => commandText(nodes.get(entry.nodeId ?? entry.id ?? '')));
+  const commands = trace.slice(0, readIndex).filter((entry) => entry.action === 'command');
   const name = typeof file === 'string' ? file.split('/').at(-1) : undefined;
-  const naming = name ? commands.filter((command) => command.includes(name)) : [];
-  const writers = naming.length ? naming : commands;
-  return writers.length && writers.every(isTestCommand) ? 'tests_only' : 'controlled_probe';
+  const naming = name ? commands.filter((entry) => commandText(entry, nodes).includes(name)) : [];
+  const fromTests = naming.length
+    ? naming.some((entry) => runsTests(entry, nodes))
+    : commands.length > 0 && commands.every((entry) => runsTests(entry, nodes));
+  return fromTests ? 'tests_only' : 'controlled_probe';
 }
 
 /** What one executed assertion observed; undefined for a bare liveness check, which adds nothing. */
@@ -39,24 +47,28 @@ function assertionClass(
   trace: Trace,
 ): RecipeEvidenceClass | undefined {
   const entry = trace[index]!;
-  const id = entry.nodeId ?? entry.id ?? '';
-  const node = nodes.get(id);
+  const node = entryNode(entry, nodes);
   if (!node) return 'unverified';
   if (isUiAction(entry.action)) return 'observed_behavior';
   if (entry.action === 'assert_file' || entry.action === 'assert_json')
     return fileClass(node.path, index, nodes, trace);
   // A failed call is its own result: which observation it rests on is unknown.
   if (entry.action !== 'assert_output') return 'unverified';
-  const sourceIndex = observedSourceIndex(id, node, nodes, trace, index);
+  const sourceIndex = observedSourceIndex(
+    entry.nodeId ?? entry.id ?? '',
+    node,
+    nodes,
+    trace,
+    index,
+  );
   const source = sourceIndex === null ? undefined : trace[sourceIndex];
-  if (!source || source.action === 'state_read') return 'unverified';
+  if (!source) return 'unverified';
   if (isTargetLivenessCheck(source.action)) return undefined;
   if (isUiAction(source.action)) return 'observed_behavior';
-  const sourceNode = nodes.get(source.nodeId ?? source.id ?? '');
   if (source.action === 'command')
-    return isTestCommand(commandText(sourceNode)) ? 'tests_only' : 'controlled_probe';
+    return runsTests(source, nodes) ? 'tests_only' : 'controlled_probe';
   if (source.action === 'watch_logs')
-    return fileClass(sourceNode?.path, sourceIndex!, nodes, trace);
+    return fileClass(entryNode(source, nodes)?.path, sourceIndex!, nodes, trace);
   return 'controlled_probe';
 }
 

@@ -32,7 +32,7 @@ Review whether a recipe proves the claims it says it proves.
 - Do not accept hidden UI or store mutation as proof of a user flow.
 - Do not mark visual claims as proven without visual evidence or an explicit non-visual contract.
 - Do not mark state claims as proven by screenshots alone when structured state proof is available.
-- Report a criterion with no trace citation as a `major` finding.
+- Report a criterion claimed as proven with no trace citation as a `major` finding. A `proofMode: "review"` criterion, and one reported as unverified with its blocker, need none.
 - Report a proxy check as a `major` finding: `app.status` or another liveness read, or a presence-only field such as `hasTotals`, where the criterion names a value or a behavior.
 - Report a silent fallback as a `major` finding: Jest or another suite, or a shell command, standing in for a live check that failed, or a claim switched to `proofMode: "state"` to pass. The honest result is an unverified claim with its real blocker.
 - Read each claim's `evidenceClass` in `acceptance-status.json`. Only `observed_behavior` shows the behavior on the UI; `controlled_probe` is a scripted read, `tests_only` is a test run, and `unverified` proves nothing.

@@ -25,6 +25,7 @@ await import('../../runtime/mock-pty.test-support.js');
 const { resourceRevisions } = await import('../../resources/revisions.js');
 const { createRun, updateRun, getRun, runsDirectory } = await import('../../runs/store.js');
 const { runOverrideClaim } = await import('./claim-overrides.js');
+const { projectGateAcceptance } = await import('../../run-engine/claim-overrides.js');
 const { collectRunGateReadiness } = await import('../../run-engine/gate-prerequisites.js');
 const { deleteTestRunIfPresent, makeReadyGatePackage, retainRunFixture } =
   await import('../../run-engine/test-fixtures.js');
@@ -423,6 +424,31 @@ test('a QA case row binds the override to the case execution it came from', asyn
     acceptance: caseRow(f.params.recipeRunId),
   });
   assert.equal(result.receipt.recipeRunId, f.params.recipeRunId);
+});
+
+test('the gate keeps the evidence class of a QA row that covers several cases', async (t) => {
+  const f = await fixture(t);
+  const read = await f.dependencies.acceptance();
+  const project = (evidence: string[]) =>
+    projectGateAcceptance(
+      {
+        ...read,
+        ledger: {
+          ...read.ledger,
+          criteria: read.ledger.criteria.map((row) => ({
+            ...row,
+            evidence,
+            evidenceClass: 'tests_only' as const,
+          })),
+        },
+      },
+      f.run,
+      [f.input],
+    ).ledger!.criteria[0]!.evidenceClass;
+  const trace = 'artifacts/recipe-runs/attempt/trace.json';
+  assert.equal(project([trace, 'artifacts/recipe-runs/suite/trace.json']), 'tests_only');
+  // One case: the class derived from its own package stands.
+  assert.equal(project([trace]), 'unverified');
 });
 
 test('failed durable receipt storage exposes no effective override', async (t) => {

@@ -27,6 +27,6 @@ test('a proven criterion reads "Proven in app" only when its proof observed the 
   assert.deepEqual(label({ evidenceClass: 'tests_only' }), ['Proven by tests only', 'proven']);
   assert.deepEqual(label({ evidenceClass: 'unverified' }), ['Unverified', 'issue']);
   assert.deepEqual(label({ proofMode: 'review' }), ['Verified in code', 'proven']);
-  // A ledger recorded before evidence classes keeps its label.
-  assert.deepEqual(label({}), ['Proven in app', 'proven']);
+  // Older ledgers state no class, so nothing says the app was observed.
+  assert.deepEqual(label({}), ['Proven', 'proven']);
 });

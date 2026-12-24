@@ -20,6 +20,10 @@ export const RECIPE_EVIDENCE_CLASSES: readonly [
 export function weakestEvidenceClass(
   classes: readonly ((typeof RECIPE_EVIDENCE_CLASSES)[number] | undefined)[],
 ): (typeof RECIPE_EVIDENCE_CLASSES)[number] | undefined;
+export function acceptanceRowEvidenceClass(
+  row: { evidence: readonly string[]; evidenceClass?: (typeof RECIPE_EVIDENCE_CLASSES)[number] },
+  derived: (typeof RECIPE_EVIDENCE_CLASSES)[number] | undefined,
+): (typeof RECIPE_EVIDENCE_CLASSES)[number] | undefined;
 export const ACCEPTANCE_CRITERION_ID_PATTERN: RegExp;
 export function acceptanceCriterionId(index: number): string;
 export function normalizeAcceptanceCriteria(items: readonly string[]): string[];

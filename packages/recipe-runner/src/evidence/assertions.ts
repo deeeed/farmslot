@@ -56,6 +56,8 @@ export interface ProofTraceEntry {
   next?: string;
   cause_class?: string;
   error_details?: unknown;
+  /** Commands only, from the resolved command line; absent before proof rule 4. */
+  runsTests?: boolean;
 }
 
 const assertionActions = RECIPE_ASSERTION_ACTIONS;
@@ -82,7 +84,10 @@ export const PROOF_INPUT_ACTIONS: ReadonlySet<string> = new Set([
 ]);
 
 /** Recorded in each invocation; a package replays the eligibility rule it ran under. */
-export const PROOF_INFERENCE_VERSION = 3;
+export const PROOF_INFERENCE_VERSION = 4;
+
+/** Rules from 3 on count what ran before a ui.wait_for, not only UI input. */
+const ORDERED_PROOF_RULES: ReadonlySet<unknown> = new Set([3, PROOF_INFERENCE_VERSION]);
 
 /** The rule a saved package ran under; 0 when its invocation names none. */
 export function recordedProofRule(invocation: unknown): unknown {
@@ -93,7 +98,7 @@ export function recordedProofRule(invocation: unknown): unknown {
 export function supportedProofRule(invocation: unknown): unknown {
   // The raw value: an explicit 0 or null is not an absent version.
   const version = isRecord(invocation) ? invocation.proofInferenceVersion : undefined;
-  if (version !== undefined && version !== 2 && version !== PROOF_INFERENCE_VERSION)
+  if (version !== undefined && version !== 2 && !ORDERED_PROOF_RULES.has(version))
     throw new Error('Unsupported proof inference version.');
   return recordedProofRule(invocation);
 }
@@ -234,7 +239,7 @@ export function collectProofNodes(
     return passed.length ? cleaned : passed;
   }
   collect(recipe);
-  return proofRule === PROOF_INFERENCE_VERSION ? nodes : new Map(nodes);
+  return ORDERED_PROOF_RULES.has(proofRule) ? nodes : new Map(nodes);
 }
 
 /** A value only a parameter decides has no polarity here, so it never anchors an absence check. */

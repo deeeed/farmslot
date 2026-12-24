@@ -76,6 +76,7 @@ import {
   projectComparisonView,
 } from './evidence-review-layout.js';
 import {
+  claimCaption,
   dedupeEvidenceReviewErrors,
   type EvidenceReviewPackageStatus,
   evidenceReviewPackageStatus,
@@ -83,6 +84,7 @@ import {
   REPLACED_RECORDING_MESSAGE,
   resolveVerdictRecording,
   shouldShowNoRecipeStatus,
+  withRowEvidenceClass,
 } from './evidence-review-status.js';
 import {
   type EvidenceReviewTimelineGroup,
@@ -550,7 +552,7 @@ export function createEvidenceReviewModel(input: EvidenceReviewInput): EvidenceR
           const override = authority
             ? projectClaimUntestableOverride(original, authority)
             : original;
-          return override !== original ? override : claim;
+          return override !== original ? override : withRowEvidenceClass(claim, input.ledger);
         }),
       }
     : (input.ledger ?? null);
@@ -1805,17 +1807,4 @@ function artifacts(paths: readonly string[], prefix = ''): EvidenceReviewArtifac
         ? 'video'
         : 'document',
   }));
-}
-
-function claimCaption(claim: AcceptanceCriterionView): string {
-  const status = claim.status;
-  return status
-    ? [
-        claim.id,
-        status.verdict,
-        ...(status.engineVerdict ? [`engine: ${status.engineVerdict}`, status.note ?? ''] : []),
-        [status.proofMode ?? 'no proof mode', status.evidenceClass ?? []].flat().join(' · '),
-        status.recipeNodes.length ? `node ${status.recipeNodes.join(', ')}` : 'no recipe node',
-      ].join(' · ')
-    : `${claim.id} · not assessed`;
 }
