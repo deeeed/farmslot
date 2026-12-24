@@ -69,6 +69,8 @@ const managers={'package-lock.json':'npm','yarn.lock':'yarn','pnpm-lock.yaml':'p
 const lock=Object.keys(managers).find(file=>fs.existsSync(file));
 const packageManager=declared?declared.split('@')[0]:(managers[lock]||null);
 add('node',read('.nvmrc'),'.nvmrc');
+// asdf reads .node-version only when neither other file pins Node.
+if(!read('.nvmrc') && !/^\s*nodejs\s/m.test(read('.tool-versions')))add('node',read('.node-version'),'.node-version');
 add('node',pkg.engines?.node,'package.json engines.node');
 if(packageManager){add(packageManager,declared?declared.slice(packageManager.length+1).split('+')[0]:'*',declared?'package.json packageManager':lock);add(packageManager,pkg.engines?.[packageManager],'package.json engines.'+packageManager)}
 pins(read('.tool-versions'),'.tool-versions');
@@ -92,8 +94,9 @@ process.stdout.write(JSON.stringify({packageManager,requirements,tools}));`;
   // The shell can prove a missing interpreter before JavaScript can read declarations. A version
   // manager's shim is on PATH even when the pinned version is not installed, so a failed probe
   // asks Node for its version: if that fails too, Node itself cannot start.
+  // The pin it names is the one asdf obeys: .tool-versions, then .nvmrc, then .node-version.
   const run = `node -e ${shellQuote(program)} ${shellQuote(packPins)}${options.beforeSetup ? ' before-setup' : ''}`;
-  return `if command -v node >/dev/null 2>&1; then observed=$(${run}); probe_status=$?; if [ "$probe_status" -eq 0 ]; then printf '%s' "$observed"; elif node_error=$(node --version 2>&1); then (exit "$probe_status"); else node_status=$?; node_pin=$(tr -d '[:space:]' < .nvmrc 2>/dev/null); pin_source=.nvmrc; if [ -z "$node_pin" ]; then node_pin=$(awk '$1 == "nodejs" { print $2; exit }' .tool-versions 2>/dev/null); pin_source=.tool-versions; fi; clean() { printf '%s' "$1" | sed -n 1p | tr -cd '[:alnum:] .,:;/_@+*^~<>=()-' | cut -c1-200; }; printf '{"nodeFailed":{"exitCode":%s,"error":"%s","pin":"%s","source":"%s"}}' "$node_status" "$(clean "$node_error")" "$(clean "$node_pin")" "$pin_source"; fi; else printf '%s' '{"nodeMissing":true}'; fi`;
+  return `if command -v node >/dev/null 2>&1; then observed=$(${run}); probe_status=$?; if [ "$probe_status" -eq 0 ]; then printf '%s' "$observed"; elif node_error=$(node --version 2>&1); then (exit "$probe_status"); else node_status=$?; node_pin=$(awk '$1 == "nodejs" { print $2; exit }' .tool-versions 2>/dev/null); pin_source=.tool-versions; for pin_file in .nvmrc .node-version; do if [ -z "$node_pin" ]; then node_pin=$(sed 's/^[[:space:]]*//; s/[[:space:]]*$//' "$pin_file" 2>/dev/null); pin_source=$pin_file; fi; done; clean() { printf '%s' "$1" | sed -n 1p | tr -cd '[:alnum:] .,:;/_@+*^~<>=()-' | cut -c1-200; }; altered=; [ "$(clean "$node_pin")" = "$node_pin" ] || altered=',"pinAltered":true'; printf '{"nodeFailed":{"exitCode":%s,"error":"%s","pin":"%s","source":"%s"%s}}' "$node_status" "$(clean "$node_error")" "$(clean "$node_pin")" "$pin_source" "$altered"; fi; else printf '%s' '{"nodeMissing":true}'; fi`;
 }
 
 function toolVersion(value: unknown): ToolVersion | undefined {
@@ -242,6 +245,25 @@ export function checkToolchainObservation(
             deferredDetail
           : 'No toolchain versions declared.',
       };
+}
+
+/** The pin of a Node that could not start; undefined for any other observation. */
+export function failedNodePin(
+  raw: string,
+): { pin: string; source: string; altered?: true } | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch (error) {
+    // Output that is not JSON names no pin; inspectToolchain reports it as unreadable.
+    if (error instanceof SyntaxError) return undefined;
+    throw error;
+  }
+  if (!isRecord(value) || !isRecord(value.nodeFailed)) return undefined;
+  const { pin, source, pinAltered } = value.nodeFailed;
+  return typeof pin === 'string' && pin && typeof source === 'string'
+    ? { pin, source, ...(pinAltered === true ? { altered: true } : {}) }
+    : undefined;
 }
 
 /** Judges one probe's output, including a Node that is absent or whose pinned version cannot start. */

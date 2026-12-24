@@ -47,9 +47,9 @@ const {
   cleanupSlotOwnedPaths,
   excludeSlotScaffolding,
   hasUserSlotChanges,
-  measureSlotRetention,
   SCAFFOLDING_TEXT_MAX_FILE_BYTES,
 } = await import('./slot-scaffolding.js');
+const { measureSlotRetention } = await import('./nested-checkouts.js');
 
 function fixture(t: test.TestContext) {
   const root = mkdtempSync(path.join(tmpdir(), 'slot-scaffolding-'));
