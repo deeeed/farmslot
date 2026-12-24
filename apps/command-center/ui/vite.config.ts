@@ -67,6 +67,8 @@ const LAZY_CLIENT_CACHE_MODULES = [
   'index.ts',
   'live-plan-field.ts',
   'live-plan-panel.ts',
+  'native-card-keys.ts',
+  'native-card-receipt-sync.ts',
   'cache.ts',
   'cache/conversations.ts',
   'delta-coalescer.ts',
