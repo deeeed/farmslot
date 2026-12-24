@@ -122,6 +122,8 @@ export const acceptanceRowExecution = contract.acceptanceRowExecution;
 
 /** The class of a task row, which for a QA criterion covers every case and not one package. */
 export const acceptanceRowEvidenceClass = contract.acceptanceRowEvidenceClass;
+/** The weakest of several classes, which decides a claim backed by more than one check. */
+export const weakestEvidenceClass = contract.weakestEvidenceClass;
 
 /** One verdict label for every surface; a `review` claim never reads `missing`. */
 export const acceptanceVerdictLabel = contract.acceptanceVerdictLabel;

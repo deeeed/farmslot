@@ -11,8 +11,8 @@ import {
   type RecordingSegmentRef,
   validateRecipeClaimDeclarations,
   validVisualJudgmentReason,
+  weakestEvidenceClass,
 } from '@farmslot/protocol';
-import { weakestEvidenceClass } from '@farmslot/protocol/scripts/acceptance.mjs';
 
 import { reachableNodes } from '../core/graph.js';
 
