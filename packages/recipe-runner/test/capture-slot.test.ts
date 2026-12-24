@@ -123,7 +123,7 @@ test('a slot held past the bound fails with the capture-slot reason', async (t) 
   const recorder = recorderFor(fixture.dir, fixture.helper, 1_000);
   await assert.rejects(
     recorder.start(request(fixture.dir)),
-    /Waited 1 s for this host's capture slot; another capture-helper command, likely a recording in another slot, holds it \(capture_busy; lock \/tmp\/capture-helper-<uid>\.lock\)/,
+    /Waited 1 s for this host's capture slot; another capture-helper command, likely a recording in another slot, holds it \(capture_busy\)\. .*do not stop its process/,
   );
   const doctor = await recorder.doctor!();
   assert.equal(doctor.ok, false);

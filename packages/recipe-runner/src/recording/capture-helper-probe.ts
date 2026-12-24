@@ -20,6 +20,8 @@ export interface BrokerHelloDocument {
   brokerPid: number;
   brokerStartedAtUnixSeconds?: number;
   activeSessionCount?: number;
+  /** Absent on brokers older than `serve_ndjson_v1`. */
+  capabilities?: string[];
 }
 
 export type BrokerProbeOutcome =
@@ -248,6 +250,9 @@ function parseBrokerHelloDocument(value: unknown): BrokerHelloDocument | undefin
       : {}),
     ...(typeof record.activeSessionCount === 'number'
       ? { activeSessionCount: record.activeSessionCount }
+      : {}),
+    ...(Array.isArray(record.capabilities)
+      ? { capabilities: record.capabilities.filter((entry) => typeof entry === 'string') }
       : {}),
   };
 }

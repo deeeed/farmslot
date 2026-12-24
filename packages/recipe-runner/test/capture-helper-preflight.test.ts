@@ -277,6 +277,8 @@ test('unresponsive wedged broker socket fails fast within probeTimeoutMs instead
   if (!result.ok) {
     assert.equal(result.code, 'capture_helper_unhealthy_daemon');
     assert.match(result.message, /timed out after 250ms/);
+    assert.match(result.suggestedFix, /do not stop its process/);
+    assert.doesNotMatch(result.suggestedFix, /\bkill\b/);
   }
 });
 
