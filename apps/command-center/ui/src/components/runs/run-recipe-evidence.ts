@@ -192,11 +192,16 @@ export class RunRecipeEvidence extends LitElement {
 
   private resolveShown(): ShownRecipe | null {
     const { selection } = this;
-    const attempt = selectedRecipeRun(
-      this.attempts,
-      selection.attempt || this.recipes.state.data?.selectedRecipeRunId || '',
-    );
-    const host = createRunRecipeHostEntry(this.run, this.replaySlotId, attempt);
+    // A replay of a recipe that no attempt holds, such as a decision's, has no id to keep in the
+    // address. Its source stays all the same when the run lists its first attempt meanwhile.
+    const source = this.replaying && !selection.attempt && !this.shown?.attempt ? this.shown : null;
+    const attempt = source
+      ? source.attempt
+      : selectedRecipeRun(
+          this.attempts,
+          selection.attempt || this.recipes.state.data?.selectedRecipeRunId || '',
+        );
+    const host = source?.host ?? createRunRecipeHostEntry(this.run, this.replaySlotId, attempt);
     if (!host) return null;
     const files = host.artifactManifest ?? [];
     const read = (file: StoredTextFile, artifact: ArtifactRef | null | undefined) =>

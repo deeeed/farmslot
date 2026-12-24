@@ -21,6 +21,7 @@ import {
 } from './lib/sessions-proof-stack.mjs';
 
 const SLOT = 'recipe-slot';
+const DECIDED_SLOT = 'decided-slot';
 const FIRST = 'artifacts/recipe-runs/first';
 const CHECK = 'artifacts/screenshots/check.png';
 // Slot status and the project live in the farm root; this one is thrown away with the proof.
@@ -165,6 +166,25 @@ async function proveReplay({ page, drive, runs }) {
   return replayed.attempt;
 }
 
+/** The first replay of a run whose recipe only its review decision has: no attempt to start from. */
+async function proveFirstReplay({ page, drive, runs }) {
+  const { reach, click, shot } = drive;
+  await open({ page }, `#run/${runs.decided}?panel=evidence&tab=evidence&panels=run-recipe`);
+  const before = await reach((s) => s.run === runs.decided && s.replay, 'its replay is offered');
+  assert.deepEqual([before.attempts, before.blocked], [[], '']);
+  await click(button('Replay live recipe'));
+  await reach((s) => /proof runner: open/.test(s.log), "the first replay's output", 60_000);
+  const replayed = await reach(
+    (s) => s.attempt.startsWith('artifacts/recipe-runs/recipe-') && s.preview,
+    'the first attempt',
+    60_000,
+  );
+  // Its link names it, which only a replay followed to its end does.
+  assert.ok(replayed.hash.includes(encodeURIComponent(replayed.attempt)), replayed.hash);
+  await shot('10-first-replay');
+  log('first replay');
+}
+
 async function provePhone({ page, drive, runs }, attempt) {
   const { reach, click, shot } = drive;
   await resize(page, 390, 844, true);
@@ -202,8 +222,8 @@ async function provePhone({ page, drive, runs }, attempt) {
 }
 
 async function prove(context) {
-  // The slot is warm: its tmux session is there.
-  tmux('new-session', '-d', '-s', SLOT, 'sleep 900');
+  // The slots are warm: their tmux sessions are there.
+  for (const slot of [SLOT, DECIDED_SLOT]) tmux('new-session', '-d', '-s', slot, 'sleep 900');
   // Files are read through the machine's node, which joins after the gateway.
   const { call, runs } = context;
   await until(
@@ -215,18 +235,17 @@ async function prove(context) {
   await proveLinks(context);
   await proveEvidence(context);
   const attempt = await proveReplay(context);
+  await proveFirstReplay(context);
   await provePhone(context, attempt);
-  return { checked: ['links', 'evidence', 'replay', 'phone'] };
+  return { checked: ['links', 'evidence', 'replay', 'first replay', 'phone'] };
 }
 
 await runProof('apps/command-center/scripts/run-recipe-evidence-proof-fixture.mts', STATE, prove, {
-  slots: [
-    {
-      id: SLOT,
-      enabled: true,
-      session: SLOT,
-      project: 'recipe-proof',
-      repo: path.join(temporary, SLOT),
-    },
-  ],
+  slots: [SLOT, DECIDED_SLOT].map((slot) => ({
+    id: slot,
+    enabled: true,
+    session: slot,
+    project: 'recipe-proof',
+    repo: path.join(temporary, slot),
+  })),
 });

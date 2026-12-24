@@ -4,16 +4,10 @@ import { readFailureText } from '../../shared/resource-query-controller.js';
 import { frozenGateArtifactUrl } from '../../workspace/workspace-artifacts.js';
 import { linkedRunEvidencePin } from '../run-detail-decision-renderers.js';
 
+import { normalizeBundleDigest } from './bundle-digest.js';
 import type { RunDetailHost } from './types.js';
 
 export type LinkedEvidencePin = ReturnType<typeof linkedRunEvidencePin>;
-
-export function normalizeBundleDigest(digest: string | null | undefined): string | undefined {
-  return digest
-    ?.trim()
-    .toLowerCase()
-    .replace(/^sha256:/, '');
-}
 
 export function snapshotPinKey(pin: LinkedEvidencePin): string {
   if (!pin) return '';

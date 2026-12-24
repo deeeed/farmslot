@@ -11,7 +11,7 @@ import { isRecipeRunViewId, isRunInventoryView } from '@farmslot/protocol/surfac
 import { PLAIN_SCREENS } from './clip-link-screens';
 import { capCompanionDraft, copilotHandoffRoute } from './copilot-handoff';
 import { queueCompanionCopilotDraft as queueNativeConversationDraft } from './copilot-ops-dock';
-import { sharedEvidenceRoute, sharedListRoute } from './shared-list-route';
+import { sharedEvidenceRoute, sharedListRoute, slotRecipeRunLink } from './shared-list-route';
 
 export const NOT_A_WEB_LINK_MESSAGE = 'Not a web link; copy it instead.';
 export const UNSUPPORTED_FARMSLOT_LINK_MESSAGE = 'Unsupported Farmslot link; copy it instead.';
@@ -193,6 +193,20 @@ function firstNonEmptyParam(params: URLSearchParams, keys: readonly string[]): s
   return undefined;
 }
 
+/** What else a recipe link selects. Companion does not show it, but a link shared from there keeps it. */
+function copyRecipeSelectors(params: URLSearchParams, result: Record<string, string>): void {
+  for (const key of [
+    'recipeDependency',
+    'recipeNode',
+    'recipeViewer',
+    'recipeViewerMode',
+    'recipeViewerPair',
+  ]) {
+    const value = params.get(key);
+    if (value && value.length <= 512 && !CONTROL_CHARS.test(value)) result[key] = value;
+  }
+}
+
 function safeRunParams(runId: string, params: URLSearchParams): Record<string, string> | undefined {
   const result: Record<string, string> = { runId };
   const rawRecipeRun = firstNonEmptyParam(params, ['recipeRun']);
@@ -207,6 +221,7 @@ function safeRunParams(runId: string, params: URLSearchParams): Record<string, s
     if (!artifact) return undefined;
     result.artifact = artifact;
   }
+  copyRecipeSelectors(params, result);
   // Translate Command Center historical snapshot pins (`snapshotDecision` / `snapshotBundle`)
   // into Companion's explicit pin params; reject malformed pins rather than showing live evidence.
   const rawEvidenceDecision = firstNonEmptyParam(params, [
@@ -258,6 +273,7 @@ function safeSlotParams(
     if (!artifact) return undefined;
     result.artifact = artifact;
   }
+  copyRecipeSelectors(params, result);
   return result;
 }
 
@@ -383,6 +399,8 @@ function resolveFarmslotRoute(
     if (segments.length !== 2 && !isWorkspaceSuffix) return unsupported(href);
     const slotId = safeId(segments[1]);
     if (!slotId) return unsupported(href);
+    const recipe = isHashView ? slotRecipeRunLink(slotId, params) : undefined;
+    if (recipe) return resolveRunLink(href, recipe.runId, recipe.params, true);
     const routeParams = safeSlotParams(slotId, params);
     if (!routeParams) return unsupported(href);
     const subtitle = routeParams.runId

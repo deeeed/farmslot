@@ -1233,7 +1233,7 @@ test('a run link keeps its meaning in Companion', () => {
   const step =
     '#run/r1?panel=evidence&tab=evidence&recipeRun=rr-1&recipeArtifact=a.png&recipeViewer=1&recipeNode=check&recipeViewerMode=compare&recipeViewerPair=2';
   const inApp = new URL(companionRouteFromViewRoute(step) ?? '', 'x://app');
-  const back = share(
+  const stepBack = share(
     {
       pathname: '/evidence/[runId]',
       params: { runId: 'r1', ...Object.fromEntries(inApp.searchParams) },
@@ -1241,7 +1241,7 @@ test('a run link keeps its meaning in Companion', () => {
     base,
   );
   assert.deepEqual(
-    [...new URLSearchParams(back.split('?')[1])].sort(),
+    [...new URLSearchParams(stepBack.split('?')[1])].sort(),
     [...new URLSearchParams(step.split('?')[1])].sort(),
   );
   // A decision's own file is no recipe attempt.

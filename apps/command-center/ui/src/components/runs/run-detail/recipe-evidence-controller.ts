@@ -12,6 +12,7 @@ import { linkedRunEvidencePin } from '../run-detail-decision-renderers.js';
 import { runDetailPanelOpen, toggleRunDetailPanel } from '../run-detail-panels.js';
 import { isRunDetailHashForRun, runDetailRecipeEvidenceHash } from '../run-detail-url-state.js';
 
+import { isCurrentBundle } from './bundle-digest.js';
 import { evaluatePinnedSnapshot, isPinnedToHistoricalSnapshot } from './pinned-snapshot.js';
 import type { RunDetailHost } from './types.js';
 
@@ -37,12 +38,15 @@ export function renderRunDetailRecipePanel(host: RunDetailHost, run: Run) {
   // These are the run's current attempts. A link to a saved snapshot shows them, and their replay,
   // only once that snapshot is known to be the current one.
   const pin = linkedRunEvidencePin(run);
-  if (
-    pin &&
-    (isPinnedToHistoricalSnapshot(run, pin) ||
-      evaluatePinnedSnapshot(host, pin, '').status !== 'ready')
-  )
-    return nothing;
+  if (pin) {
+    const snapshot = evaluatePinnedSnapshot(host, pin, '');
+    if (
+      snapshot.status !== 'ready' ||
+      isPinnedToHistoricalSnapshot(run, pin) ||
+      !isCurrentBundle(run, snapshot.pinnedDigest)
+    )
+      return nothing;
+  }
   const attempts = host._recipeRuns.length;
   const open = recipePanelOpen(run.id);
   if (!open && !attempts && !createRunRecipeHostEntry(run, run.slotId ?? '')) return nothing;

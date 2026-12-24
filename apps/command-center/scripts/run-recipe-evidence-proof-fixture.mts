@@ -1,11 +1,12 @@
 // Seeds the private gateway of prove-run-recipe-evidence.mjs before it boots: a run at a gate on its
 // idle slot, with a retained recipe package and failed attempt, and a project whose `recipe_run`
-// hook really runs a script. Run in the gateway's environment.
+// hook really runs a script. A second run has no attempt yet: only its review decision has a recipe.
+// Run in the gateway's environment.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { digestRecipeDocument, type LiveRecipeContext } from '@farmslot/protocol';
+import { digestRecipeDocument, type LiveRecipeContext, type Run } from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
 import { getOrchestratorTaskRoot } from '../../../services/gateway/src/core/config.js';
@@ -20,6 +21,7 @@ import {
 import { png } from './lib/proof-png.mjs';
 
 const SLOT = 'recipe-slot';
+const DECIDED_SLOT = 'decided-slot';
 const PROJECT = 'recipe-proof';
 const TASK = 'dev/proof';
 const output = process.argv[2]!;
@@ -28,9 +30,8 @@ const { statusFile } = currentFarmPaths('gateway').state;
 if (!statusFile.startsWith(`${root}${path.sep}`))
   throw new Error(`Refusing to seed slot status outside the proof: ${statusFile}`);
 
-const repo = path.join(root, SLOT);
-const taskDir = path.join(repo, '.task', TASK);
-const artifacts = path.join(taskDir, 'artifacts');
+const taskDirOf = (slot: string) => path.join(root, slot, '.task', TASK);
+const artifacts = path.join(taskDirOf(SLOT), 'artifacts');
 const write = (file: string, content: string | Buffer | object) => {
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(
@@ -135,32 +136,52 @@ const projectJson = {
   hooks: { recipe_run: `node ${runner} {{recipe_path}} {{artifacts_dir}}` },
 };
 write(path.join(process.env.FARMSLOT_ROOT!, 'projects', PROJECT, 'project.json'), projectJson);
-const taskFile = path.join(getOrchestratorTaskRoot(PROJECT, projectJson), TASK, 'TASK.md');
-// The slot has the task's files, and the gateway its copy, which the run retains.
-for (const directory of [path.dirname(taskFile), taskDir]) {
-  const files = path.join(directory, 'artifacts');
-  write(path.join(directory, 'TASK.md'), '# Recipe evidence proof\n\n- [ ] Inspect\n');
-  writeAttempt(files, 'package', [50, 50, 90], 'pass');
-  writeAttempt(path.join(files, 'recipe-runs/first'), 'first', [120, 50, 50], 'fail');
-  write(path.join(files, 'learnings.md'), '# Worker learnings\n\nWait for the list to settle.\n');
+const taskRoot = getOrchestratorTaskRoot(PROJECT, projectJson);
+
+/** A run on its own slot. The slot has the task's files, and the gateway its copy, which is retained. */
+async function seed(slot: string, files: (artifacts: string) => void, change: Partial<Run>) {
+  const taskFile = path.join(taskRoot, slot, 'TASK.md');
+  for (const directory of [path.dirname(taskFile), taskDirOf(slot)]) {
+    write(path.join(directory, 'TASK.md'), '# Recipe evidence proof\n\n- [ ] Inspect\n');
+    files(path.join(directory, 'artifacts'));
+  }
+  const repo = path.join(root, slot);
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });
+  write(path.join(repo, 'README.md'), '# Recipe evidence proof\n');
+  git('init', '-q', '-b', 'main');
+  write(path.join(repo, '.git/info/exclude'), '.task/\n');
+  git('add', 'README.md');
+  git(
+    ...['-c', 'user.name=p', '-c', 'user.email=p@example.org', '-c', 'commit.gpgsign=false'],
+    ...['commit', '-q', '-m', 'first'],
+  );
+  const { id } = createRun({
+    flowType: 'dev',
+    project: PROJECT,
+    ticketOrPr: `Recipe evidence proof ${slot}`,
+    mode: 'interactive',
+  });
+  updateRun(id, { slotId: slot, status: 'human-gating', branch: 'main', taskFile, ...change });
+  await retainRunFixture(getRun(id)!);
+  await persistRunNow(getRun(id)!, 'run recipe evidence proof seed');
+  return {
+    id,
+    status: {
+      slot,
+      machine: process.env.RECIPE_PROOF_MACHINE,
+      project: PROJECT,
+      repo,
+      session: slot,
+      current_run_id: id,
+      task_file: `${TASK}/TASK.md`,
+      current_flow_type: 'dev',
+      lifecycle: 'held',
+      phase: 'review-gate',
+      agent: 'idle',
+    },
+  };
 }
 
-const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });
-write(path.join(repo, 'README.md'), '# Recipe evidence proof\n');
-git('init', '-q', '-b', 'main');
-write(path.join(repo, '.git/info/exclude'), '.task/\n');
-git('add', 'README.md');
-git(
-  ...['-c', 'user.name=p', '-c', 'user.email=p@example.org', '-c', 'commit.gpgsign=false'],
-  ...['commit', '-q', '-m', 'first'],
-);
-
-const { id } = createRun({
-  flowType: 'dev',
-  project: PROJECT,
-  ticketOrPr: 'Recipe evidence proof',
-  mode: 'interactive',
-});
 const liveRecipeContext: LiveRecipeContext = {
   source: 'recipe-run-live',
   recipeRunId: 'first',
@@ -173,31 +194,40 @@ const liveRecipeContext: LiveRecipeContext = {
   isStale: false,
   selectionReason: 'latest-run',
 };
-updateRun(id, {
-  slotId: SLOT,
-  status: 'human-gating',
-  branch: 'main',
-  taskFile,
-  liveRecipeContext,
-});
-await retainRunFixture(getRun(id)!);
-await persistRunNow(getRun(id)!, 'run recipe evidence proof seed');
-write(statusFile, {
-  slots: [
-    {
-      slot: SLOT,
-      machine: process.env.RECIPE_PROOF_MACHINE,
-      project: PROJECT,
-      repo,
-      session: SLOT,
-      current_run_id: id,
-      task_file: `${TASK}/TASK.md`,
-      current_flow_type: 'dev',
-      lifecycle: 'held',
-      phase: 'review-gate',
-      agent: 'idle',
-    },
-  ],
-});
-writeFileSync(output, JSON.stringify({ run: id }));
+const run = await seed(
+  SLOT,
+  (files) => {
+    writeAttempt(files, 'package', [50, 50, 90], 'pass');
+    writeAttempt(path.join(files, 'recipe-runs/first'), 'first', [120, 50, 50], 'fail');
+    write(path.join(files, 'learnings.md'), '# Worker learnings\n\nWait for the list to settle.\n');
+  },
+  { liveRecipeContext },
+);
+const decided = await seed(
+  DECIDED_SLOT,
+  (files) => write(path.join(files, 'recipe.json'), recipe),
+  {
+    decisions: [
+      {
+        id: 'proof-review',
+        type: 'engine_review_gate',
+        title: 'Review ready',
+        description: '',
+        actions: [{ id: 'dismiss', label: 'Dismiss', style: 'secondary' }],
+        createdAt: new Date().toISOString(),
+        payload: {
+          kind: 'review',
+          prNumber: null,
+          repo: null,
+          recommendation: 'COMMENT',
+          reviewMd: 'Recipe evidence proof review',
+          lineComments: [],
+          recipeJson: JSON.stringify(recipe),
+        },
+      },
+    ],
+  },
+);
+write(statusFile, { slots: [run.status, decided.status] });
+writeFileSync(output, JSON.stringify({ run: run.id, decided: decided.id }));
 process.exit(0);

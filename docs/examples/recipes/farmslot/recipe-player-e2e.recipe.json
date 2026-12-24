@@ -25,9 +25,16 @@
     "nodes": {
       "open-run-recipe-evidence": {
         "action": "ui.navigate",
-        "next": "assert-no-passing-attempt",
+        "next": "wait-for-attempts",
         "target": "#run/{{params.run_id}}?panel=evidence&tab=evidence&panels=run-recipe",
         "intent": "Open the recipe evidence of a run whose slot is warm."
+      },
+      "wait-for-attempts": {
+        "action": "ui.wait_for",
+        "next": "assert-no-passing-attempt",
+        "selector": "[data-testid=\"run-recipe-attempt\"]",
+        "expected": "visible",
+        "intent": "The run's attempts have loaded, so a missing one is really missing."
       },
       "assert-no-passing-attempt": {
         "action": "ui.wait_for",
@@ -39,7 +46,7 @@
       "start-live-replay": {
         "action": "ui.press",
         "next": "watch-stream-and-logs",
-        "selector": "recipe-runner-controls button",
+        "selector": "[data-testid=\"run-recipe-replay\"] [data-testid=\"recipe-replay-run\"]",
         "intent": "Start the live recipe replay with the default 2 second visualization delay."
       },
       "watch-stream-and-logs": {
