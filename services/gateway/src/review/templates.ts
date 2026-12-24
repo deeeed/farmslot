@@ -278,6 +278,10 @@ async function diffScopeSection(
   return buildDiffScopePacket(files, unavailable, await loadReviewApprovalPolicy(run.project));
 }
 
+const taskFileReader =
+  (vars: Awaited<ReturnType<typeof loadSlotVars>>, taskDir: string) => (file: string) =>
+    readReviewArtifact(vars, path.posix.join(vars.remoteRepo, taskDir, file));
+
 export async function expandReviewTemplate(
   vars: Awaited<ReturnType<typeof loadSlotVars>>,
   taskDir: string,
@@ -446,10 +450,7 @@ Use the task's mark wrapper for this reviewer checklist. Preserve the parent wor
   const [check, scope, criteria, taskActions] = await Promise.all([
     descriptionCheckSection(vars, taskDir, run, pv?.projectJson, comparison),
     diffScopeSection(vars, run, pv ? getProjectField(pv.projectJson, 'default_branch') : undefined),
-    acceptanceSections(
-      (file) => readReviewArtifact(vars, path.posix.join(vars.remoteRepo, taskDir, file)),
-      run,
-    ),
+    acceptanceSections(taskFileReader(vars, taskDir), run),
     taskActionsSection(vars, taskDir),
   ]);
   const extra = [criteria, taskActions]
