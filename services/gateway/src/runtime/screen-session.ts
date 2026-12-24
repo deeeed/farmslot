@@ -257,6 +257,9 @@ async function sessionFor(
   tier: ScreenStreamTier,
 ): Promise<ScreenSession> {
   const key = screenSessionKey(slotId, resourceId, platformOverride);
+  const open = sessions.get(key);
+  // The pools moved the slot: its new machine needs a session of its own.
+  if (open && slotMachine(slotId) !== open.machine) killSession(key);
   const existing = sessions.get(key) ?? startingSessions.get(key);
   if (existing) return existing;
   const start = startSession(slotId, resourceId, platformOverride, tier);
