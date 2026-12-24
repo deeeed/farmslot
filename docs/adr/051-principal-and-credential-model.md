@@ -850,10 +850,10 @@ frame paths require the same. An operator credential cannot reach the node surfa
 credential cannot reach the operator surface. (`auth.connect` itself remains open pre-auth for every
 subject kind — it is how any session is established.)
 
-This ADR does **not** check that a node is the machine it claims; `node.connect` still accepts the
-`machine` string on the connection's word and `registerNode()` overwrites by name
-(`machine-registry.ts:12`). **v2 verifies that a principal may act as a node; verifying which node it
-is requires the machine binding and belongs with it.**
+This ADR checked only that a principal may act as a node, not which one. ADR-084 slice 1 closed that:
+a credential-authenticated node may only use the machine its principal names, when it registers and on
+every later frame (`security/node-identity.ts`, `fleet/node-pushes.ts`). The solo-mode `local-node`
+presents no credential and stays unbound.
 
 **Local-node lifecycle, in one story.** In solo mode the co-launched node resolves to the virtual
 `local-node` principal — a node subject bound to the local machine — so

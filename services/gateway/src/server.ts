@@ -48,15 +48,17 @@ import { setSlotUpdateHook } from './core/state.js';
 import { endControlOfSocket } from './device-control/control-sessions.js';
 import { acceptNodeHostState, noteNodeFrame, unregisterByWs } from './fleet/machine-registry.js';
 import { nodeClosedLine } from './fleet/node-close-log.js';
-import { getMachineHealth, markMachineOffline, updateMachineMetrics } from './fleet/node-health.js';
+import { getMachineHealth, markMachineOffline } from './fleet/node-health.js';
 import { acceptNodeLinkStream } from './fleet/node-link.js';
-import { failRequestsBoundTo, handleNodeExecOutput, handleNodeResponse } from './fleet/node-rpc.js';
-import { pairingExchange } from './fleet/pairing.js';
+import { acceptNodeMetrics, acceptNodeResourceChange } from './fleet/node-pushes.js';
 import {
-  clearMachineResourceStatus,
-  handleNodeResourceChanged,
-  startResourcePolling,
-} from './fleet/resource-manager.js';
+  failRequestsBoundTo,
+  handleNodeExecOutput,
+  handleNodeResponse,
+  pendingNodeRequestTarget,
+} from './fleet/node-rpc.js';
+import { pairingExchange } from './fleet/pairing.js';
+import { clearMachineResourceStatus, startResourcePolling } from './fleet/resource-manager.js';
 import { stopSlotEntityExpiries } from './fleet/slot-entities.js';
 import { acceptNodeStorageEvent } from './fleet/slot-storage.js';
 import { loadFleetStatus, onStateChange } from './fleet/state.js';
@@ -150,6 +152,7 @@ import {
 } from './security/authorization.js';
 import { type CredentialStoreChange, gatewaySignInMethods } from './security/credential-store.js';
 import { nativeOwnerCanUseWorkers } from './security/native-owner.js';
+import { mayAnswerNodeRequest } from './security/node-identity.js';
 import { isGatewayOriginAllowed } from './security/origin.js';
 import { personSessionMethods, routePersonSessionMethod } from './security/person-sessions.js';
 import { principalOwnerGeneration } from './security/work-originator.js';
@@ -187,11 +190,8 @@ const ENABLE_RESOURCE_POLL_ALL =
 let clientSeq = 0;
 const clients = new Map<WebSocket, ClientState>();
 const nodePushEvents = new Map<string, (ws: WebSocket, payload: unknown) => void>([
-  [
-    'node.resource.changed',
-    (_ws, payload) =>
-      handleNodeResourceChanged(payload as Parameters<typeof handleNodeResourceChanged>[0]),
-  ],
+  ['node.metrics', acceptMetricsPush],
+  ['node.resource.changed', acceptNodeResourceChange],
   ['node.tmux.workers.changed', acceptWorkerObservation],
   ['node.storage.changed', acceptNodeStorageEvent],
   ['node.native.host', acceptNodeHostState],
@@ -314,11 +314,7 @@ export function createWebSocketServer(
           raw.length > 7 &&
           (raw[0] === NODE_FRAME_MAGIC || raw[0] === NODE_FRAME_V2_MAGIC)
         ) {
-          if (!isNodeSubjectSession(authRuntime, state)) {
-            console.warn(`[auth] rejected pre-auth node binary frame from ${state.id}`);
-            ws.close(1008, 'node authentication required');
-            return;
-          }
+          if (!admitNodeFrame(authRuntime, state, 'binary frame')) return;
           handleNodeBinaryFrame(raw, ws);
           return;
         }
@@ -342,11 +338,8 @@ export function createWebSocketServer(
           return;
         }
         if (peek.type === 'res' && typeof peek.id === 'string') {
-          if (!isNodeSubjectSession(authRuntime, state)) {
-            console.warn(`[auth] rejected pre-auth node response from ${state.id}`);
-            ws.close(1008, 'node authentication required');
-            return;
-          }
+          if (!admitNodeFrame(authRuntime, state, 'response')) return;
+          if (!mayAnswerNodeRequest(authRuntime, state, pendingNodeRequestTarget(peek.id))) return;
           handleNodeResponse(
             peek.id,
             peek.ok,
@@ -360,11 +353,7 @@ export function createWebSocketServer(
         }
         // Route node fs.changed events to task watcher or branch watcher
         if (peek.type === 'event' && peek.event === 'node.fs.changed') {
-          if (!isNodeSubjectSession(authRuntime, state)) {
-            console.warn(`[auth] rejected pre-auth node event from ${state.id}`);
-            ws.close(1008, 'node authentication required');
-            return;
-          }
+          if (!admitNodeFrame(authRuntime, state, 'event')) return;
           if (legacySessionAppends.accept(ws, peek.payload)) return;
           if (acceptWorkspaceSourceEvent(ws, peek.payload)) return;
           const accepted = acceptNodeFileObservation(ws, peek.payload);
@@ -379,35 +368,24 @@ export function createWebSocketServer(
         }
         // Route node exec output events to per-request streaming callbacks
         if (peek.type === 'event' && peek.event === 'node.exec.output') {
-          if (!isNodeSubjectSession(authRuntime, state)) {
-            console.warn(`[auth] rejected pre-auth node event from ${state.id}`);
-            ws.close(1008, 'node authentication required');
-            return;
-          }
+          if (!admitNodeFrame(authRuntime, state, 'event')) return;
+          const target = pendingNodeRequestTarget(peek.payload.requestId);
+          if (!mayAnswerNodeRequest(authRuntime, state, target)) return;
           handleNodeExecOutput(peek.payload.requestId, peek.payload.stream, peek.payload.data, ws);
           return;
         }
         if (peek.type === 'event' && peek.event === 'node.link.stream') {
-          if (!isNodeSubjectSession(authRuntime, state)) {
-            ws.close(1008, 'node authentication required');
-            return;
-          }
+          if (!admitNodeFrame(authRuntime, state, 'event')) return;
           void acceptNodeLinkStream(ws, peek.payload, raw.length);
           return;
         }
         if (peek.type === 'event' && peek.event === 'node.native.conversation') {
-          if (!isNodeSubjectSession(authRuntime, state)) {
-            ws.close(1008, 'node authentication required');
-            return;
-          }
+          if (!admitNodeFrame(authRuntime, state, 'event')) return;
           nativeConversations.accept(ws, peek.payload);
           return;
         }
         if (peek.type === 'event' && peek.event === 'node.native.observation') {
-          if (!isNodeSubjectSession(authRuntime, state)) {
-            ws.close(1008, 'node authentication required');
-            return;
-          }
+          if (!admitNodeFrame(authRuntime, state, 'event')) return;
           const receipt = peek.payload as NativeSourceReceipt;
           const registered = resolveNativeExecutionNode(receipt.ownerId, receipt.nodeId);
           if (registered.ws !== ws) {
@@ -423,30 +401,8 @@ export function createWebSocketServer(
         // State the node owns and pushes: it samples, so the gateway never polls for these.
         const acceptPush = peek.type === 'event' ? nodePushEvents.get(peek.event) : undefined;
         if (acceptPush) {
-          if (!isNodeSubjectSession(authRuntime, state)) {
-            console.warn(`[auth] rejected pre-auth node event from ${state.id}`);
-            ws.close(1008, 'node authentication required');
-            return;
-          }
+          if (!admitNodeFrame(authRuntime, state, 'event')) return;
           acceptPush(ws, peek.payload);
-          return;
-        }
-
-        // Route node metrics events to node health
-        if (peek.type === 'event' && peek.event === 'node.metrics') {
-          if (!isNodeSubjectSession(authRuntime, state)) {
-            console.warn(`[auth] rejected pre-auth node event from ${state.id}`);
-            ws.close(1008, 'node authentication required');
-            return;
-          }
-          const { machine, metrics } = peek.payload;
-          updateMachineMetrics(machine, metrics);
-          broadcast({
-            type: 'event',
-            event: Events.NODE_HEALTH_UPDATED,
-            payload: { machine, health: getMachineHealth(machine) },
-            seq: ++eventSeq,
-          });
           return;
         }
       } catch (err) {
@@ -693,6 +649,25 @@ export function resetServerGlobalsForTests(): void {
     clearInterval(backlogAutoDispatchInterval);
     backlogAutoDispatchInterval = null;
   }
+}
+
+/** Only a node-subject session may send node frames; any other session is closed. */
+function admitNodeFrame(runtime: GatewayAuthRuntime, state: ClientState, kind: string): boolean {
+  if (isNodeSubjectSession(runtime, state)) return true;
+  console.warn(`[auth] rejected pre-auth node ${kind} from ${state.id}`);
+  state.ws.close(1008, 'node authentication required');
+  return false;
+}
+
+function acceptMetricsPush(ws: WebSocket, payload: unknown): void {
+  const machine = acceptNodeMetrics(ws, payload as Parameters<typeof acceptNodeMetrics>[1]);
+  if (machine === undefined) return;
+  broadcast({
+    type: 'event',
+    event: Events.NODE_HEALTH_UPDATED,
+    payload: { machine, health: getMachineHealth(machine) },
+    seq: ++eventSeq,
+  });
 }
 
 function handleNodeBinaryFrame(raw: Buffer, source: WebSocket): void {

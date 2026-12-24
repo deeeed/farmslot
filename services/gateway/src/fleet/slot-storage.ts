@@ -68,6 +68,11 @@ export function slotMountConfirmed(slotId: string): boolean {
   return losses !== undefined && !losses.has(checkout.repo);
 }
 
+/** The machine the pools place `slotId` on. */
+export function slotMachine(slotId: string): string | undefined {
+  return checkouts.get(slotId)?.machine;
+}
+
 /** Why `slotId`'s checkout is unavailable, while its volume is not mounted. */
 export function slotStorageError(slotId: string): string | undefined {
   return slotStorageLoss(slotId)?.error;

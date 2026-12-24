@@ -93,6 +93,9 @@ farmslot credential issue --principal <node-id> --subject node \
   --machine <machine> --name <machine> --secret-file <private-node-file>
 ```
 
+The node must register under exactly that `<machine>`: its `MACHINE_NAME`, or its
+hostname when unset. The gateway refuses any other name with `AUTH_FORBIDDEN`.
+
 Install the private node file with `deploy-node.sh --node-token-file <private-node-file>`,
 or use the private machine secret for a co-launched development node, as described
 in [Worktree operator model](../operations/worktree-operator-model.md). Node requests and remote
