@@ -7,6 +7,7 @@ import {
   OperatorPrefsClient,
   type OperatorPrefsConnection,
   type OperatorUiPreferences,
+  type PRTakeoverChange,
   resolveOperatorPrefs,
 } from '@farmslot/protocol';
 
@@ -135,6 +136,15 @@ export async function saveOperatorPrefs(changes: Partial<OperatorUiPreferences>)
     return;
   }
   await operatorPrefs.save(changes);
+}
+
+/** Whether the signed-in gateway keeps the PRs a person took over. */
+export function gatewayKeepsTakeovers(): boolean {
+  return gateway.authenticatedConnection?.capabilities.prTakeovers === 1;
+}
+
+export function changeTakeovers(takeovers: PRTakeoverChange): Promise<void> {
+  return operatorPrefs.change({ takeovers });
 }
 
 /** Why the last sync failed, while the browser's own copy is shown instead. */

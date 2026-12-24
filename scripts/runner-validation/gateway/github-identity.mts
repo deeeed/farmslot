@@ -9,7 +9,6 @@ import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { CredentialStoreRuntime, CredentialStoreWriter } from '@farmslot/credential-store';
 import {
   isGitHubSignInStartResult,
   isRecord,
@@ -20,6 +19,7 @@ import {
 import type { GatewayConnection } from '../../../packages/cli/src/gateway-client.js';
 
 import {
+  type Browser,
   click,
   dismissNews,
   linkAccount,
@@ -27,11 +27,13 @@ import {
   openBrowser,
   openMine,
   read,
+  reload,
   shot,
   shows,
   signInWithGitHub,
   startChrome,
 } from './github-identity/browser.mjs';
+import { bindOrganization, existingStore, PASSWORD } from './github-identity/setup.mjs';
 import {
   anonymous,
   capabilities,
@@ -48,7 +50,6 @@ import {
   refusal,
   results,
   root,
-  sha,
   source,
   startGateway,
   stop,
@@ -60,120 +61,8 @@ import {
 } from './github-identity/stack.mjs';
 
 const DAY = 24 * 60 * 60_000;
-const PASSWORD = { ada: 'ada proof password', ben: 'ben proof password' };
 const ADA = 101;
 const BEN = 102;
-
-// ── Existing single-operator store, GitHub sign-in off ──────────────────────────────────────────
-
-async function existingStore() {
-  const copy = process.env.GITHUB_IDENTITY_PROOF_STORE;
-  if (copy) {
-    fs.copyFileSync(copy, storeFile);
-    fs.chmodSync(storeFile, 0o600);
-  }
-  const writer = new CredentialStoreWriter(new CredentialStoreRuntime(env), !copy);
-  const person = (name: string, id: string) =>
-    writer.createPrincipal(
-      { type: 'person', displayName: name },
-      [{ role: 'admin', scope: { kind: 'global' } }],
-      id,
-    ).id;
-  const people = {
-    root: person('Proof root', 'proof-root'),
-    ada: person('Ada', 'proof-ada'),
-    ben: person('Ben', 'proof-ben'),
-  };
-  const secrets = {
-    root: writer.issueCredential(people.root, 'root').secret,
-    ada: writer.issueCredential(people.ada, 'ada').secret,
-    ben: writer.issueCredential(people.ben, 'ben').secret,
-  };
-  writer.setPersonPassword(people.ada, PASSWORD.ada);
-  writer.setPersonPassword(people.ben, PASSWORD.ben);
-  env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID = people.root;
-  assert.equal(
-    readStore().schemaVersion,
-    2,
-    'an unbound store keeps the format older releases read',
-  );
-  const before = readStore();
-
-  const gateway = await startGateway();
-  const session = await tokenOf({ credential: secrets.root });
-  assert.ok(session);
-  const byPassword = await tokenOf({ password: PASSWORD.ada, principalId: people.ada });
-  assert.ok(byPassword);
-  assert.equal((await capabilities(session.accessToken)).githubSignIn, undefined);
-  assert.match(
-    await refusal(
-      anonymous().call(Methods.AUTH_GITHUB_START, { challenge: 'a'.repeat(43), returnTarget: ui }),
-    ),
-    /GITHUB|INVALID|NOT/u,
-  );
-  await stop(gateway);
-  const again = await startGateway();
-  const kept = await client(byPassword.accessToken);
-  kept.close();
-  await stop(again);
-  const after = readStore();
-  assert.equal(after.schemaVersion, 2);
-  assert.deepEqual(after.credentials.length, before.credentials.length);
-  assert.equal(after.externalIdentities, undefined);
-  assert.equal(github.requests.length, 0, 'GitHub was never asked');
-  pass('6 existing v2 store: credential, password and live session work across a restart', {
-    copiedStore: Boolean(copy),
-    principals: after.principals.length,
-    schemaVersion: after.schemaVersion,
-  });
-  return { people, secrets, adaSession: byPassword };
-}
-
-// ── farmslot org init ───────────────────────────────────────────────────────────────────────────
-
-async function bindOrganization() {
-  const args = ['org', 'init', 'acme', '--public-url', http, '--return-target', ui, '--no-browser'];
-  const before = sha(storeFile);
-  const refused = await cli(args, { FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID: '' });
-  assert.equal(refused.code, 1);
-  assert.match(refused.stderr + refused.stdout, /FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID/u);
-  assert.equal(sha(storeFile), before);
-  assert.equal(github.requests.length, 0, 'the refusal came before anything was created');
-
-  // The two pages an organization owner confirms, answered as their browser would.
-  const visit = async (address: string) => {
-    const page = await fetch(address);
-    const action = /action="([^"]+)"/u.exec(await page.text())?.[1];
-    if (!action) return;
-    const plain = (value: string) =>
-      value.replace(/&#(\d+);/gu, (_, code) => String.fromCharCode(Number(code)));
-    const html = await (await fetch(address)).text();
-    const manifest = /name="manifest" value="([^"]+)"/u.exec(html)?.[1] ?? '';
-    await fetch(plain(action), {
-      method: 'POST',
-      body: new URLSearchParams({ manifest: plain(manifest) }),
-    });
-  };
-  const failures: unknown[] = [];
-  const bound = await cli(
-    args,
-    {},
-    (url) => void visit(url).catch((error) => failures.push(error)),
-  );
-  assert.deepEqual(failures, []);
-  assert.equal(bound.code, 0, bound.stderr);
-  const store = readStore();
-  assert.equal(store.schemaVersion, 3);
-  assert.equal(store.organization?.login, 'acme');
-  const text = fs.readFileSync(storeFile, 'utf8') + bound.stdout + bound.stderr;
-  for (const secret of [github.clientSecret, github.webhookSecret, 'PRIVATE KEY'])
-    assert.ok(!text.includes(secret), 'App secrets stay out of the store and the output');
-  pass('org init refuses without a native owner, then registers and binds the App', {
-    manifest: github.manifests[0],
-  });
-}
-
-// ── The proof ───────────────────────────────────────────────────────────────────────────────────
 
 /** Finished runs that created one PR each: two for Ada's and Ben's own PRs, one started by each. */
 function seedRuns(people: Record<'root' | 'ada' | 'ben', string>): void {
@@ -192,6 +81,10 @@ function seedRuns(people: Record<'root' | 'ada' | 'ben', string>): void {
        updateRun(run.id, { prNumber: number, status: 'done', completedAt: new Date().toISOString() });
        await persistRunNow(getRun(run.id));
      }
+     // A review Ada asked for on somebody else's PR: farmslot does not own that PR's family.
+     const asked = runWithPrincipalOwner({ ownerId: ${JSON.stringify(people.root)} }, () => createRun({ project: 'app', flowType: 'review-pr', mode: 'autonomous', ticketOrPr: 'acme/app#5', transport: 'tmux' }));
+     updateRun(asked.id, { prNumber: 5, requestedByPrincipalId: ${JSON.stringify(people.ada)}, status: 'done', completedAt: new Date().toISOString() });
+     await persistRunNow(getRun(asked.id));
      process.exit(0);`,
   );
   execFileSync(process.execPath, ['--import', 'tsx', seed], {
@@ -199,6 +92,36 @@ function seedRuns(people: Record<'root' | 'ada' | 'ben', string>): void {
     env: { ...env, TSX_TSCONFIG_PATH: path.join(source, 'services/gateway/tsconfig.json') },
     stdio: 'inherit',
   });
+}
+
+/** PRs taken over in this browser before the upgrade: nobody gets them without saying so. */
+async function browserTakeovers(browser: Browser) {
+  const legacy = JSON.stringify({ logins: [], adopted: ['github.com/acme/app#4'] });
+  await browser.page.evaluate(
+    `localStorage.setItem('farmslot:pr-mine-scope', ${JSON.stringify(legacy)})`,
+  );
+  await reload(browser);
+  await shows(browser, "return !!id('pr-mine-claim')", 'asked whose they are');
+  await minePRs(browser, [1, 2, 3, 5]);
+  await shot(browser, 'claim-browser-prs');
+  await click(browser, "id('pr-mine-claim-add')");
+  await minePRs(browser, [1, 2, 3, 4, 5]);
+  await shows(browser, "return !id('pr-mine-claim')", 'asked once');
+  pass('PRs taken over in a browser before the upgrade move only when the person says so');
+}
+
+/** The page opens signed out, so it has to ask the gateway which ways to sign in it offers. */
+async function signOutAndReload(browser: Browser) {
+  await click(browser, "id('account-menu')");
+  await click(browser, "id('account-sign-out')");
+  await click(browser, "id('account-sign-out-confirm')");
+  await shows(browser, "return !!id('github-sign-in')", 'signed out');
+  await reload(browser);
+  await shows(browser, "return !!id('github-sign-in')", 'GitHub offered after a reload');
+  await shot(browser, 'signed-out-reloaded');
+  github.signedInAs = ADA;
+  await signInWithGitHub(browser);
+  pass('Sign in with GitHub is still offered after signing out and reloading');
 }
 
 async function refusedSignIns() {
@@ -306,6 +229,7 @@ async function prove() {
     { number: 2, title: 'Written by Ben', author: 'ben-gh' },
     { number: 3, title: 'Created by a run Ada started', author: 'farm-bot' },
     { number: 4, title: 'Created by a run Ben started', author: 'farm-bot' },
+    { number: 5, title: 'Ada asked for a review', author: 'someone-else' },
   );
   seedRuns(people);
 
@@ -342,11 +266,11 @@ async function prove() {
 
     await openMine(ada);
     await openMine(ben);
-    await minePRs(ada, [1, 3]);
+    await minePRs(ada, [1, 3, 5]);
     await minePRs(ben, [2, 4]);
     await shot(ada, 'mine-ada');
     await shot(ben, 'mine-ben');
-    pass('1 two GitHub accounts see different Mine lists', { ada: [1, 3], ben: [2, 4] });
+    pass('1 two GitHub accounts see different Mine lists', { ada: [1, 3, 5], ben: [2, 4] });
 
     // Ada takes over Ben's PR; the choice follows Ada to another browser and never reaches Ben.
     await ada.page.evaluate("location.hash='#prs?prScope=all'");
@@ -358,10 +282,13 @@ async function prove() {
     await signInWithGitHub(second);
     await dismissNews(second);
     await openMine(second);
-    await minePRs(second, [1, 2, 3]);
+    await minePRs(second, [1, 2, 3, 5]);
     await shot(second, 'mine-ada-second-device');
     await minePRs(ben, [2, 4]);
-    pass('GitHub sign-in on a second browser, with the PR Ada took over', [1, 2, 3]);
+    pass('GitHub sign-in on a second browser, with the PR Ada took over', [1, 2, 3, 5]);
+
+    await browserTakeovers(second);
+    await signOutAndReload(second);
 
     await refusedSignIns();
     await cliSignIn();
@@ -435,7 +362,7 @@ async function prove() {
     connected.close();
     for (const [attempt, code] of Object.entries(over)) assert.notEqual(code, 'accepted', attempt);
     assert.equal(over.password, 'AUTH_MEMBERSHIP_UNVERIFIED');
-    await ada.page.session.call('Page.reload', {});
+    await reload(ada);
     await shows(ada, "return !!id('github-sign-in')", 'Ada is asked to sign in');
     assert.match(String(await read(ada, "return css('.auth-error')?.textContent")), /24 hours/u);
     await shot(ada, 'outage-ada');
@@ -470,7 +397,11 @@ async function prove() {
       deadline: new Date(deadline).toISOString(),
       ...over,
     });
-    assert.deepEqual([...ada.errors, ...ben.errors, ...second.errors], [], 'no page errors');
+    // Signing out disposes the shared observers after the socket closed, on `main` too.
+    const errors = [...ada.errors, ...ben.errors, ...second.errors].filter(
+      (error) => !(error.includes('Not connected') && error.includes('replaceResourceObservers')),
+    );
+    assert.deepEqual(errors, [], 'no page errors');
     assert.equal(github.liveUserTokens.size, 0, 'no GitHub user token outlived its sign-in');
   } finally {
     await server.close();

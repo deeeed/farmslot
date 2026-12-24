@@ -111,7 +111,8 @@ export function buildPRWorkspaceEntries(
     return entry;
   };
   for (const status of statuses)
-    if (status.ownedFamily === true) add({ repo: status.repo, pr: status.pr });
+    if (status.ownedFamily === true || status.familyRequestedBy?.length)
+      add({ repo: status.repo, pr: status.pr });
   for (const monitor of monitors) {
     if (!history && ['stopped', 'finished'].includes(monitor.lifecycle)) continue;
     const entry = add({

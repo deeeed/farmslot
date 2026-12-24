@@ -242,3 +242,15 @@ test('isTerminalPREntry hides merged and closed PRs but keeps open and status-le
     true,
   );
 });
+
+test('a PR somebody requested work on is listed although farmslot does not own its family', () => {
+  const requested = {
+    ...status,
+    ownedFamily: false,
+    familyRequestedBy: [{ principalId: 'ada', generation: 0 }],
+  };
+  const listed = (item: PRStatus) =>
+    buildPRWorkspaceEntries([item], [], [], [], [], filters, false).length;
+  assert.equal(listed(requested), 1);
+  assert.equal(listed({ ...requested, familyRequestedBy: undefined }), 0);
+});

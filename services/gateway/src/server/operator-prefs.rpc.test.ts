@@ -9,6 +9,7 @@ import {
   isLaunchMemory,
   isRecord,
   Methods,
+  parseOperatorPrefsRecord,
 } from '@farmslot/protocol';
 
 import '../runtime/mock-pty.test-support.js';
@@ -232,4 +233,35 @@ test('a solo gateway keeps the local admin record and never loses a concurrent c
     const { error } = await tab.call(method, params);
     assert.ok(isRecord(error) && error.code === 'INVALID_STATE', JSON.stringify(error));
   }
+});
+
+test('two devices taking PRs over at once keep both, and a full list refuses instead of dropping', async (t) => {
+  const gateway = await startGateway(t);
+  const desktop = await signIn(gateway);
+  const phone = await signIn(gateway);
+  assert.equal(desktop.connected.capabilities.prTakeovers, 1);
+  const pr = (number: number) => `github.com/acme/app#${number}`;
+  const change = (device: typeof desktop, takeovers: unknown) =>
+    device.call(Methods.OPERATOR_PREFS_SET, { takeovers });
+  const kept = async () => {
+    const record = parseOperatorPrefsRecord(await desktop.get());
+    assert.ok(record);
+    return record.preferences['pr.mine.adopted'];
+  };
+  await Promise.all([change(desktop, { add: [pr(1)] }), change(phone, { add: [pr(2)] })]);
+  assert.deepEqual((await kept()).sort(), [pr(1), pr(2)]);
+  await Promise.all([change(desktop, { remove: [pr(1)] }), change(phone, { add: [pr(3)] })]);
+  assert.deepEqual(await kept(), [pr(2), pr(3)]);
+
+  const many = Array.from({ length: 499 }, (_, index) => pr(index + 10));
+  for (const refused of [
+    { takeovers: { add: many } },
+    { takeovers: {} },
+    { takeovers: { add: ['not a pr'] } },
+    { preferences: { 'pr.mine.adopted': [] } },
+  ]) {
+    const { error } = await desktop.call(Methods.OPERATOR_PREFS_SET, refused);
+    assert.ok(isRecord(error) && error.code === 'INVALID_PARAMS', JSON.stringify(error));
+  }
+  assert.deepEqual(await kept(), [pr(2), pr(3)]);
 });

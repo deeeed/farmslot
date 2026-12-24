@@ -16,7 +16,7 @@ const PAGE = `const walk=r=>[...r.querySelectorAll('*')].flatMap(e=>e.shadowRoot
   const id=n=>all.find(e=>e.dataset?.testid===n&&shown(e));
   const css=s=>all.find(e=>e.matches(s)&&shown(e));`;
 
-interface Browser {
+export interface Browser {
   page: CdpWebPage;
   errors: string[];
 }
@@ -32,6 +32,9 @@ export async function startChrome(): Promise<void> {
       `--remote-debugging-port=${cdpPort}`,
       `--user-data-dir=${path.join(root, 'chrome')}`,
       '--no-first-run',
+      // Every person's window covers the others, and Command Center loads nothing while hidden.
+      '--disable-features=MacWebContentsOcclusion,CalculateNativeWinOcclusion',
+      '--disable-backgrounding-occluded-windows',
       'about:blank',
     ],
     { stdio: 'ignore' },
@@ -117,6 +120,10 @@ export const shows = (browser: Browser, body: string, label: string, timeout = 3
   });
 
 const inShell = (browser: Browser) => shows(browser, "return !!css('.fa-main')", 'signed-in shell');
+
+export async function reload({ page }: Browser): Promise<void> {
+  await page.session.call('Page.reload', {});
+}
 
 export async function dismissNews(browser: Browser): Promise<void> {
   // A new profile gets What's New once, over the whole page.

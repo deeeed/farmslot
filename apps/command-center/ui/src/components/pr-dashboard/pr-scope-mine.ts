@@ -1,9 +1,12 @@
-import type { MineScope } from '@farmslot/protocol';
+import { isAdoptedPRList, type MineScope } from '@farmslot/protocol';
 
 import { safeLsGet, safeLsSet } from '../../utils/storage.js';
 
 /** The part of "Mine" this browser keeps; the taken-over PRs live with the person's preferences. */
-export type SavedMineScope = Pick<MineScope, 'logins' | 'includeRunOwned'>;
+export interface SavedMineScope extends Pick<MineScope, 'logins' | 'includeRunOwned'> {
+  /** This person said the PRs this browser kept are not theirs, so the page stops asking. */
+  declinedBrowserPRs?: boolean;
+}
 
 const MINE_SCOPE_KEY = 'farmslot:pr-mine-scope';
 
@@ -25,7 +28,7 @@ export function mineScopeKey(person?: string): string {
   return person ? `${MINE_SCOPE_KEY}:${person}` : MINE_SCOPE_KEY;
 }
 
-function readSaved(key: string): Partial<Record<keyof MineScope, unknown>> | null {
+function readSaved(key: string): Partial<Record<'adopted' | keyof SavedMineScope, unknown>> | null {
   const raw = safeLsGet(key);
   if (!raw) return null;
   try {
@@ -45,32 +48,35 @@ export function loadMineScope(key: string): SavedMineScope | null {
   return {
     logins: Array.isArray(value.logins) ? normalizeLogins(value.logins.map(String)) : [],
     includeRunOwned: value.includeRunOwned !== false,
+    ...(value.declinedBrowserPRs === true ? { declinedBrowserPRs: true } : {}),
   };
 }
 
 export function saveMineScope(key: string, scope: SavedMineScope): void {
-  // Taken-over PRs that were not handed to the gateway yet must survive this write.
+  // The taken-over PRs this browser still keeps must survive this write.
   const adopted = key === MINE_SCOPE_KEY ? browserAdopted() : [];
   safeLsSet(
     key,
     JSON.stringify({
       logins: normalizeLogins(scope.logins),
       includeRunOwned: scope.includeRunOwned,
+      ...(scope.declinedBrowserPRs ? { declinedBrowserPRs: true } : {}),
       ...(adopted.length ? { adopted } : {}),
     }),
   );
 }
 
-/** Taken-over PRs this browser kept before the gateway did. */
+/** Taken-over PRs this browser keeps for whoever uses it: the gateway names no person for them. */
 export function browserAdopted(): string[] {
   const adopted = readSaved(MINE_SCOPE_KEY)?.adopted;
-  return Array.isArray(adopted) ? adopted.map((item) => String(item).toLowerCase()) : [];
+  return Array.isArray(adopted)
+    ? adopted.map((item) => String(item).toLowerCase()).filter((item) => isAdoptedPRList([item]))
+    : [];
 }
 
-/** The gateway has them now. */
-export function forgetBrowserAdopted(): void {
-  const { adopted, ...rest } = readSaved(MINE_SCOPE_KEY) ?? {};
-  if (adopted !== undefined) safeLsSet(MINE_SCOPE_KEY, JSON.stringify(rest));
+export function saveBrowserAdopted(adopted: readonly string[]): void {
+  const { adopted: _, ...rest } = readSaved(MINE_SCOPE_KEY) ?? {};
+  safeLsSet(MINE_SCOPE_KEY, JSON.stringify({ ...rest, ...(adopted.length ? { adopted } : {}) }));
 }
 
 export function describeMineScope(scope: MineScope): string {

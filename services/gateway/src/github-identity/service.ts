@@ -57,7 +57,7 @@ export class GitHubIdentityService {
         key,
         api: new GitHubAppApi(
           organization,
-          (name) => readGitHubAppSecret(name, this.store.env),
+          (name) => readGitHubAppSecret(organization.app.id, name, this.store.env),
           this.store.env,
           this.now,
         ),
@@ -93,20 +93,25 @@ export class GitHubIdentityService {
       );
   }
 
-  checkUser(userId: number): Promise<void> {
+  async checkUser(userId: number): Promise<void> {
     return this.check(this.active().filter((identity) => identity.userId === userId));
   }
 
   /** One pass over everybody whose last confirmation is about an hour old. */
   checkDue(): Promise<void> {
-    this.pass ??= this.check(
-      this.active().filter(
-        (identity) => this.now() - Date.parse(identity.lastCheckedAt) >= HOURLY_DUE_MS,
-      ),
-    ).finally(() => {
+    this.pass ??= this.checkOverdue().finally(() => {
       this.pass = undefined;
     });
     return this.pass;
+  }
+
+  /** Async so that an unreadable store rejects like any failed check instead of throwing. */
+  private async checkOverdue(): Promise<void> {
+    await this.check(
+      this.active().filter(
+        (identity) => this.now() - Date.parse(identity.lastCheckedAt) >= HOURLY_DUE_MS,
+      ),
+    );
   }
 
   /** Runs before a device session is refreshed; a late answer still counts when it arrives. */

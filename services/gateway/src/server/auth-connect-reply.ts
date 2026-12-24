@@ -54,6 +54,10 @@ export function selfPrincipalSummary(
   };
 }
 
-export function gitHubSignInCapability(store: CredentialStore) {
-  return store.organization ? { githubSignIn: { organization: store.organization.login } } : {};
+/** What this gateway keeps and offers for the people who sign in to it. */
+export function personCapabilities(store: CredentialStore) {
+  return {
+    prTakeovers: 1 as const,
+    ...(store.organization ? { githubSignIn: { organization: store.organization.login } } : {}),
+  };
 }

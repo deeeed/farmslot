@@ -161,7 +161,7 @@ import { personSessionMethods, routePersonSessionMethod } from './security/perso
 import { principalOwnerGeneration } from './security/work-originator.js';
 import {
   authConnectRefusal,
-  gitHubSignInCapability,
+  personCapabilities,
   selfPrincipalSummary,
 } from './server/auth-connect-reply.js';
 import type { ClientState } from './server/client-state.js';
@@ -846,7 +846,7 @@ async function dispatchMessage(
       capabilities: {
         httpBearerAuth: !authRuntime.resolver.isSoloMode(),
         personSessions: true,
-        ...gitHubSignInCapability(authRuntime.store.snapshot()),
+        ...personCapabilities(authRuntime.store.snapshot()),
         voiceInstructionFormatting: true,
         voiceStt: getGatewayVoiceSttCapability(),
         gatewayPing,

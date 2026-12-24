@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { isMineEntry, type PRStatus, withAdoption } from '@farmslot/protocol';
+import { applyPRTakeovers, isMineEntry, prRefKey, type PRStatus } from '@farmslot/protocol';
 
 import { describeMineScope, normalizeLogins, parseLoginList } from './pr-scope-mine.js';
 import type { PRWorkspaceEntry } from './pr-workspace.js';
@@ -55,12 +55,12 @@ test('taking a PR over makes it mine regardless of author; releasing undoes it',
   const base = { logins: ['arthur'], includeRunOwned: false, adopted: [] };
   const theirs = entry('bob');
   assert.equal(isMineEntry(theirs, base), false);
-  const taken = { ...base, adopted: withAdoption([], { repo: 'Org/App', pr: 1 }, true) };
+  const taken = { ...base, adopted: [prRefKey({ repo: 'Org/App', pr: 1 })] };
   assert.deepEqual(taken.adopted, ['github.com/org/app#1'], 'host-qualified, case-folded');
   assert.equal(
     isMineEntry(theirs, {
       ...base,
-      adopted: withAdoption([], { repo: 'org/app', pr: 1, host: 'git.example.com' }, true),
+      adopted: [prRefKey({ repo: 'org/app', pr: 1, host: 'git.example.com' })],
     }),
     false,
     'adopting the same number on another host does not adopt this one',
@@ -70,7 +70,9 @@ test('taking a PR over makes it mine regardless of author; releasing undoes it',
   assert.equal(
     isMineEntry(theirs, {
       ...taken,
-      adopted: withAdoption(taken.adopted, { repo: 'org/app', pr: 1 }, false),
+      adopted: applyPRTakeovers(taken.adopted, {
+        remove: [prRefKey({ repo: 'org/app', pr: 1 })],
+      }),
     }),
     false,
   );

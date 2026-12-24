@@ -14,6 +14,7 @@ import {
   type MembershipCheckResult,
   signInGitHubIdentity,
 } from './external-identities.js';
+import { type GitHubAppSecrets, writeGitHubAppSecrets } from './github-app-secrets.js';
 import { issuePersonSession } from './person-sessions.js';
 import { prepareSecretWork } from './secret-work.js';
 
@@ -23,13 +24,19 @@ export class GitHubIdentityWriter {
     private readonly now = Date.now,
   ) {}
 
-  /** Upgrades the store to version 3, so it refuses while any gateway runs on this home. */
+  /**
+   * Upgrades the store to version 3, so it refuses while any gateway runs on this home. The App's
+   * keys are written only once nothing can refuse the binding any more: a refusal changes no file.
+   */
   bindOrganizationOffline(
     binding: Omit<GitHubOrganizationBinding, 'boundAt'>,
+    secrets: GitHubAppSecrets,
   ): GitHubOrganizationBinding {
-    return mutateCredentialStore(this.runtime, true, (store) =>
-      bindGitHubOrganization(store, binding, this.now()),
-    );
+    return mutateCredentialStore(this.runtime, true, (store) => {
+      const bound = bindGitHubOrganization(store, binding, this.now());
+      writeGitHubAppSecrets(binding.app.id, secrets, this.runtime.env);
+      return bound;
+    });
   }
 
   link(

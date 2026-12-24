@@ -1,4 +1,5 @@
 import { parseGitHubRef } from '../integrations/github-ref.js';
+import { isRecord } from '../recipe/common.js';
 import type { PrincipalRef } from '../rpc/principal.js';
 
 import type { PRStatus } from './reviews.js';
@@ -40,11 +41,28 @@ export function isAdopted(scope: Pick<MineScope, 'adopted'>, key: PRRef): boolea
   return scope.adopted.includes(prRefKey(key));
 }
 
-/** The taken-over list with one PR added or removed; the newest is last. */
-export function withAdoption(adopted: readonly string[], key: PRRef, take: boolean): string[] {
-  const id = prRefKey(key);
-  const rest = adopted.filter((item) => item !== id);
-  return take ? [...rest, id].slice(-MAX_ADOPTED_PRS) : rest;
+/** PRs one person takes over or releases, as `prRefKey` values. */
+export interface PRTakeoverChange {
+  add?: string[];
+  remove?: string[];
+}
+
+export function isPRTakeoverChange(value: unknown): value is PRTakeoverChange {
+  if (!isRecord(value)) return false;
+  const { add = [], remove = [], ...rest } = value;
+  return (
+    Object.keys(rest).length === 0 &&
+    isAdoptedPRList(add) &&
+    isAdoptedPRList(remove) &&
+    add.length + remove.length > 0
+  );
+}
+
+/** The taken-over list after a change; the newest is last. */
+export function applyPRTakeovers(adopted: readonly string[], change: PRTakeoverChange): string[] {
+  const { add = [], remove = [] } = change;
+  const moved = new Set([...add, ...remove]);
+  return [...adopted.filter((item) => !moved.has(item)), ...new Set(add)];
 }
 
 /** Most PRs one identity keeps under its guard. */

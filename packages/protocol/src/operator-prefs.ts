@@ -1,4 +1,4 @@
-import { isAdoptedPRList } from './contracts/pr-mine.js';
+import { isAdoptedPRList, type PRTakeoverChange } from './contracts/pr-mine.js';
 import type { SettingKey } from './surfaces/settings-view-state.js';
 import {
   EMPTY_LAUNCH_MEMORY,
@@ -104,9 +104,15 @@ export interface OperatorPrefsRecord {
 export type OperatorPrefsGetResult = OperatorPrefsRecord;
 
 export interface OperatorPrefsSetParams {
-  preferences: Partial<OperatorUiPreferences>;
+  /** May be left out when `takeovers` is given. */
+  preferences?: Partial<OperatorUiPreferences>;
   /** Keep every preference already saved, so moving an old device choice never replaces one. */
   onlyIfUnset?: boolean;
+  /**
+   * Adds to and removes from the saved `pr.mine.adopted`, so two devices never lose each other's
+   * PRs. Only for a gateway with the `prTakeovers` capability.
+   */
+  takeovers?: PRTakeoverChange;
 }
 
 export type OperatorPrefsSetResult = OperatorPrefsRecord;

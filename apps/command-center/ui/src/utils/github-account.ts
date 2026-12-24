@@ -13,13 +13,13 @@ import {
 
 import { gateway } from '../gateway-client.js';
 
+import { requestSignedOut } from './signed-out-request.js';
 import { navigateHash } from './url-state.js';
 
 /** Survives the trip to GitHub in this tab only; the verifier never leaves this page otherwise. */
 const ATTEMPT_KEY = 'farmslot:github-attempt';
 const CHANGED = 'farmslot:github-account-changed';
 const LINK_ROUTE = '#config/interface';
-const START_TIMEOUT_MS = 15_000;
 
 interface Attempt {
   purpose: 'sign-in' | 'link';
@@ -83,38 +83,6 @@ async function leaveForGitHub(
     throw new Error('The gateway did not start a GitHub sign-in.');
   sessionStorage.setItem(ATTEMPT_KEY, JSON.stringify(attempt));
   location.assign(started.authorizeUrl);
-}
-
-/** One request on its own socket: a signed-out client keeps its main one closed. */
-function requestSignedOut(method: string, params: unknown): Promise<unknown> {
-  return new Promise((resolve, reject) => {
-    const socket = new WebSocket(gateway.gatewayUrl);
-    const settle = (finish: () => void) => {
-      clearTimeout(timer);
-      socket.close();
-      finish();
-    };
-    const timer = setTimeout(
-      () => settle(() => reject(new Error('The gateway did not answer in time.'))),
-      START_TIMEOUT_MS,
-    );
-    socket.addEventListener('open', () =>
-      socket.send(JSON.stringify({ type: 'req', id: 'github', method, params })),
-    );
-    socket.addEventListener('close', () =>
-      settle(() => reject(new Error('The gateway closed the connection.'))),
-    );
-    socket.addEventListener('message', (event) => {
-      const frame: unknown = JSON.parse(String(event.data));
-      if (!isRecord(frame) || frame.id !== 'github') return;
-      const message = isRecord(frame.error) ? frame.error.message : undefined;
-      settle(() =>
-        frame.ok === true
-          ? resolve(frame.payload)
-          : reject(new Error(typeof message === 'string' ? message : 'GitHub sign-in failed.')),
-      );
-    });
-  });
 }
 
 export async function startGitHubSignIn(): Promise<void> {

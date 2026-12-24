@@ -8,10 +8,10 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import WebSocket from 'ws';
 
-import { writeGitHubAppSecrets } from '@farmslot/credential-store';
 import {
   type GatewayAuthConnectResult,
   GITHUB_CLI_RETURN_PATH,
@@ -109,21 +109,20 @@ async function fixture(t: TestContext) {
   };
   const people = { alice: person('alice'), bob: person('bob'), breakGlass: person('break-glass') };
   writer.setPersonPassword(people.alice.id, PASSWORD);
-  writeGitHubAppSecrets(
+  gateway.runtime.github.writer.bindOrganizationOffline(
+    {
+      host: 'github.com',
+      ...github.organization,
+      app: github.app,
+      publicOrigin: gateway.http,
+      returnTargets: [`${gateway.http}/`],
+    },
     {
       privateKey: github.privateKey,
       clientSecret: github.clientSecret,
       webhookSecret: github.webhookSecret,
     },
-    { FARMSLOT_HOME: home },
   );
-  gateway.runtime.github.writer.bindOrganizationOffline({
-    host: 'github.com',
-    ...github.organization,
-    app: github.app,
-    publicOrigin: gateway.http,
-    returnTargets: [`${gateway.http}/`],
-  });
   return { github, home, clock, gateway, people };
 }
 
@@ -486,4 +485,14 @@ test('an outage pauses a person 24 hours after the last answer, across a restart
   f.github.outage = false;
   assert.equal((await refresh(restarted.http)).code, undefined, 'the kept session comes back');
   assert.equal(authorized(f.people.alice.id), true);
+});
+
+test('an unreadable store fails the membership pass and does not throw into the timer', async (t) => {
+  const { gateway } = await fixture(t);
+  writeFileSync(gateway.runtime.store.path, '{broken');
+  // The store looks at its file again 100 ms after the last read.
+  await delay(120);
+  let pass: Promise<void> | undefined;
+  assert.doesNotThrow(() => (pass = gateway.runtime.github.checkDue()));
+  await assert.rejects(async () => pass);
 });

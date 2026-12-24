@@ -78,6 +78,8 @@ export interface GatewayAuthConnectResult {
     conditionalFileWrites?: boolean;
     /** Personal preferences kept per identity; absent on gateways predating them. */
     operatorPrefs?: 1;
+    /** `takeovers` in `operator.prefs.set`; absent on gateways predating it. */
+    prTakeovers?: 1;
     /** Sidebar pins and Quick Asks kept per identity; absent on gateways predating them. */
     operatorLists?: 1;
     /**

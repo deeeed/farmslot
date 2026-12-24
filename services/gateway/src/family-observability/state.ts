@@ -87,29 +87,57 @@ export function findFamilyStateSummaryForPR(
   return buildFamilyStateSummary(familyRuns);
 }
 
+interface RunPeopleIndex {
+  /** The first run of each project's family. */
+  roots: Map<string, Run>;
+  /** Whose request was accepted, per project and PR. */
+  requesters: Map<string, Map<string, PrincipalRef>>;
+}
+
+/** One pass per run list: a board refresh asks about every PR with the same list. */
+const peopleIndexes = new WeakMap<Run[], RunPeopleIndex>();
+
+const indexKey = (project: string, id: string | number) => JSON.stringify([project, id]);
+
+function indexRunPeople(runs: Run[]): RunPeopleIndex {
+  const known = peopleIndexes.get(runs);
+  if (known) return known;
+  const index: RunPeopleIndex = { roots: new Map(), requesters: new Map() };
+  for (const run of runs) {
+    const family = indexKey(run.project, familyKey(run));
+    const root = index.roots.get(family);
+    if (!root || run.createdAt < root.createdAt) index.roots.set(family, run);
+    if (run.prNumber == null || !run.requestedByPrincipalId) continue;
+    const requester = {
+      principalId: run.requestedByPrincipalId,
+      generation: run.requestedByPrincipalGeneration ?? 0,
+    };
+    const pr = indexKey(run.project, run.prNumber);
+    const people = index.requesters.get(pr) ?? new Map<string, PrincipalRef>();
+    people.set(`${requester.principalId}:${requester.generation}`, requester);
+    index.requesters.set(pr, people);
+  }
+  peopleIndexes.set(runs, index);
+  return index;
+}
+
 /** The people behind a PR's runs: who created its family's root, and whose request was accepted. */
 function familyPeople(
   runs: Run[],
   params: { prNumber: number; project: string; familyId?: string },
 ): { familyCreatedBy?: PrincipalRef; familyRequestedBy?: PrincipalRef[] } {
-  let root: Run | undefined;
-  const requesters = new Map<string, PrincipalRef>();
-  for (const run of runs) {
-    if (run.project !== params.project) continue;
-    if (familyKey(run) === params.familyId && (!root || run.createdAt < root.createdAt)) root = run;
-    if (run.prNumber !== params.prNumber || !run.requestedByPrincipalId) continue;
-    const requester = {
-      principalId: run.requestedByPrincipalId,
-      generation: run.requestedByPrincipalGeneration ?? 0,
-    };
-    requesters.set(`${requester.principalId}:${requester.generation}`, requester);
-  }
+  const index = indexRunPeople(runs);
+  const root =
+    params.familyId === undefined
+      ? undefined
+      : index.roots.get(indexKey(params.project, params.familyId));
+  const requesters = index.requesters.get(indexKey(params.project, params.prNumber));
   const owner = root && runPrincipalOwner(root);
   return {
     ...(owner
       ? { familyCreatedBy: { principalId: owner.ownerId, generation: owner.ownerGeneration ?? 0 } }
       : {}),
-    ...(requesters.size ? { familyRequestedBy: [...requesters.values()] } : {}),
+    ...(requesters ? { familyRequestedBy: [...requesters.values()] } : {}),
   };
 }
 

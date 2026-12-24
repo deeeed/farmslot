@@ -28,6 +28,16 @@ const BINDING = {
   returnTargets: ['https://farm.example/'],
 };
 
+const SECRETS = {
+  privateKey: generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+    privateKeyEncoding: { type: 'pkcs1', format: 'pem' },
+  }).privateKey,
+  clientSecret: 'client-secret-value',
+  webhookSecret: 'w'.repeat(20),
+};
+
 /** A single operator as every install has today: one admin person, a credential, a live session. */
 async function singleOperator(t: { after(fn: () => void): void }) {
   const home = mkdtempSync(join(tmpdir(), 'github-identity-store-'));
@@ -63,7 +73,7 @@ test('a version 2 store keeps working unchanged until an organization is bound',
   assert.equal(gatewaySignInMethods(runtime.snapshot()).githubOrganization, undefined);
 
   // Binding upgrades the same store in place; every earlier way in still works.
-  new GitHubIdentityWriter(runtime).bindOrganizationOffline(BINDING);
+  new GitHubIdentityWriter(runtime).bindOrganizationOffline(BINDING, SECRETS);
   assert.equal(loadCredentialStore(runtime.path).schemaVersion, 3);
   await writer.refreshPersonSession(f.session.refreshToken);
   await writer.exchangePersonCredential(f.credential.secret, DEVICE);
@@ -71,7 +81,7 @@ test('a version 2 store keeps working unchanged until an organization is bound',
 
 test('GitHub state in a version 2 store, or GitHub granting admin, is refused', async (t) => {
   const f = await singleOperator(t);
-  new GitHubIdentityWriter(f.runtime).bindOrganizationOffline(BINDING);
+  new GitHubIdentityWriter(f.runtime).bindOrganizationOffline(BINDING, SECRETS);
   const good = readFileSync(f.runtime.path, 'utf8');
   const refuses = (edit: (store: Record<string, unknown>) => void) => {
     const store: Record<string, unknown> = JSON.parse(good);
@@ -95,7 +105,7 @@ test('an admin who never links GitHub always remains', async (t) => {
   const owner = { principalId: f.owner.id, principalGeneration: 0 };
   const member = (userId: number) => ({ userId, login: `user-${userId}`, checkedAt: Date.now() });
   assert.throws(() => github.link(owner, member(1)), refused('GITHUB_NOT_CONFIGURED'));
-  github.bindOrganizationOffline(BINDING);
+  github.bindOrganizationOffline(BINDING, SECRETS);
   assert.throws(() => github.link(owner, member(1)), refused('BREAK_GLASS_ADMIN_REQUIRED'));
 
   const spare = f.writer.createPrincipal({ type: 'person', displayName: 'spare' }, ADMIN);
@@ -110,7 +120,7 @@ test('an admin who never links GitHub always remains', async (t) => {
     refused('BREAK_GLASS_ADMIN_REQUIRED'),
   );
   assert.throws(
-    () => github.bindOrganizationOffline({ ...BINDING, id: 9002, login: 'other' }),
+    () => github.bindOrganizationOffline({ ...BINDING, id: 9002, login: 'other' }, SECRETS),
     refused('ORGANIZATION_ALREADY_BOUND'),
   );
 });
@@ -120,7 +130,7 @@ test('a suspended admin does not count as the admin that must remain', async (t)
   const github = new GitHubIdentityWriter(f.runtime);
   const spare = f.writer.createPrincipal({ type: 'person', displayName: 'spare' }, ADMIN);
   const spareKey = f.writer.issueCredential(spare.id, 'spare');
-  github.bindOrganizationOffline(BINDING);
+  github.bindOrganizationOffline(BINDING, SECRETS);
   const linked = github.link(
     { principalId: f.owner.id, principalGeneration: 0 },
     { userId: 1, login: 'owner-gh', checkedAt: Date.now() },
@@ -145,24 +155,27 @@ test('a suspended admin does not count as the admin that must remain', async (t)
 test('App secrets live in private files outside the store', async (t) => {
   const f = await singleOperator(t);
   const env = { FARMSLOT_HOME: f.home };
-  const { privateKey } = generateKeyPairSync('rsa', {
-    modulusLength: 2048,
-    publicKeyEncoding: { type: 'spki', format: 'pem' },
-    privateKeyEncoding: { type: 'pkcs1', format: 'pem' },
-  });
-  const secrets = {
-    privateKey,
-    clientSecret: 'client-secret-value',
-    webhookSecret: 'w'.repeat(20),
-  };
-  assert.throws(() => writeGitHubAppSecrets({ ...secrets, privateKey: 'not a key' }, env));
-  assert.throws(() => readGitHubAppSecret('clientSecret', env), /missing/u);
-  writeGitHubAppSecrets(secrets, env);
+  const app = BINDING.app.id;
+  assert.throws(() => writeGitHubAppSecrets(app, { ...SECRETS, privateKey: 'not a key' }, env));
+  assert.throws(() => readGitHubAppSecret(app, 'clientSecret', env), /missing/u);
+  const github = new GitHubIdentityWriter(f.runtime);
+  github.bindOrganizationOffline(BINDING, SECRETS);
   for (const name of ['privateKey', 'clientSecret', 'webhookSecret'] as const) {
-    assert.equal(readGitHubAppSecret(name, env), secrets[name].trim());
-    assert.equal(statSync(gitHubAppSecretPath(name, env)).mode & 0o777, 0o600);
-    assert.equal(dirname(gitHubAppSecretPath(name, env)), dirname(f.runtime.path));
+    assert.equal(readGitHubAppSecret(app, name, env), SECRETS[name].trim());
+    assert.equal(statSync(gitHubAppSecretPath(app, name, env)).mode & 0o777, 0o600);
+    assert.equal(dirname(gitHubAppSecretPath(app, name, env)), dirname(f.runtime.path));
   }
-  new GitHubIdentityWriter(f.runtime).bindOrganizationOffline(BINDING);
   assert.equal(readFileSync(f.runtime.path, 'utf8').includes('client-secret-value'), false);
+
+  // Neither preparing another App nor a refused binding touches the keys in use.
+  writeGitHubAppSecrets(app + 1, { ...SECRETS, clientSecret: 'next-app' }, env);
+  assert.throws(
+    () =>
+      github.bindOrganizationOffline(
+        { ...BINDING, id: BINDING.id + 1 },
+        { ...SECRETS, clientSecret: 'refused' },
+      ),
+    refused('ORGANIZATION_ALREADY_BOUND'),
+  );
+  assert.equal(readGitHubAppSecret(app, 'clientSecret', env), SECRETS.clientSecret);
 });

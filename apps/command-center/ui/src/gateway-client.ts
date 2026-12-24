@@ -597,7 +597,7 @@ export class GatewayClient {
     return this.signInOrganization;
   }
 
-  private acceptSignInHint(refusal: unknown): void {
+  acceptSignInHint(refusal: unknown): void {
     const hint = isRecord(refusal) ? parseGatewaySignInMethods(refusal.details) : null;
     if (!hint) return;
     this.signInHint = hint;

@@ -8,6 +8,7 @@ import {
   buildLatestRunByPrNumber,
   findFamilyStateSummaryForPR,
   findFollowUpParentRun,
+  prFamilyStatus,
   sortRunsByFreshness,
 } from './state.js';
 
@@ -393,4 +394,24 @@ test('unjudged eval completion is neither family success nor failure', () => {
   const successful = makeRun({ id: 'successful' });
   successful.metrics.outcome = 'success';
   assert.equal(buildFamilyStateSummary([run, successful])?.workflowState, 'complete');
+});
+
+test('a PR names who created its family and whose request was accepted, per project', () => {
+  const runs = [
+    makeRun({ id: 'later', prNumber: 7, familyId: 'f', createdAt: '2026-01-02T00:00:00.000Z' }),
+    makeRun({ id: 'other', prNumber: 7, familyId: 'f', project: 'other' }),
+    makeRun({
+      id: 'root',
+      familyId: 'f',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      createdByPrincipalId: 'ada',
+      requestedByPrincipalId: 'nobody-without-a-pr',
+    }),
+    makeRun({ id: 'request', prNumber: 7, familyId: 'g', requestedByPrincipalId: 'ben' }),
+  ];
+  const project = runs[0]?.project ?? '';
+  const owned = findFamilyStateSummaryForPR(runs.slice(0, 1), { prNumber: 7, project });
+  const status = prFamilyStatus(runs, owned, { prNumber: 7, project });
+  assert.deepEqual(status.familyCreatedBy, { principalId: 'ada', generation: 0 });
+  assert.deepEqual(status.familyRequestedBy, [{ principalId: 'ben', generation: 0 }]);
 });

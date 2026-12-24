@@ -1,2 +1,2 @@
 - Add the GitHub sign-in and account-link contract (`auth.github.start`, `auth.github.link.start`, `auth.github.link.complete`), the signed-in person's GitHub login, and the `githubSignIn` capability.
-- Share the "Mine" rule for pull requests and add the `pr.mine.adopted` preference, so PRs you took over follow you to every device.
+- Share the "Mine" rule for pull requests and add the `pr.mine.adopted` preference, so PRs you took over follow you to every device. `operator.prefs.set` changes it with `takeovers`, on gateways with the `prTakeovers` capability.

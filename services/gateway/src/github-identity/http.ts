@@ -66,12 +66,12 @@ async function receiveAppWebhook(
   if (!parsed) return;
   const { body, payload } = parsed;
   const signature = req.headers['x-hub-signature-256'];
-  const secret = readGitHubAppSecret('webhookSecret', runtime.store.env);
+  const { id, app } = runtime.github.requireOrganization();
+  const secret = readGitHubAppSecret(app.id, 'webhookSecret', runtime.store.env);
   if (typeof signature !== 'string' || !verifyGitHubSignature(body, secret, signature)) {
     sendWebhookJson(res, 401, { error: 'Invalid signature' });
     return;
   }
-  const { id, app } = runtime.github.requireOrganization();
   const { organization, installation, membership, action } = payload;
   if (!isRecord(installation) || installation.id !== app.installationId) {
     sendWebhookJson(res, 202, { ignored: true });

@@ -1,34 +1,33 @@
 import { html, nothing, type ReactiveController, type ReactiveControllerHost } from 'lit';
 
 import {
+  applyPRTakeovers,
   type ConfigGitHubAccountsResult,
-  isAdoptedPRList,
   MAX_ADOPTED_PRS,
   Methods,
   type MineScope,
   type PRRef,
-  withAdoption,
+  prRefKey,
 } from '@farmslot/protocol';
 import { resourceQuery, type ResourceQueryState } from '@farmslot/protocol/client-cache';
 
 import { gateway } from '../../gateway-client.js';
 import { getResourceWorkspaceKey } from '../../resource-cache.js';
 import {
-  operatorPrefs,
-  operatorPrefsSyncError,
+  changeTakeovers,
+  gatewayKeepsTakeovers,
   readOperatorPrefs,
-  saveOperatorPrefs,
   subscribeOperatorPrefs,
 } from '../../utils/operator-prefs.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 
 import {
   browserAdopted,
-  forgetBrowserAdopted,
   loadMineScope,
   mineScopeKey,
   normalizeLogins,
   parseLoginList,
+  saveBrowserAdopted,
   type SavedMineScope,
   saveMineScope,
 } from './pr-scope-mine.js';
@@ -42,7 +41,8 @@ export class MineScopeController implements ReactiveController {
   private saved: SavedMineScope | null = loadMineScope(this.key);
   /** The last identity this page saw, kept through a brief disconnect. */
   private identity?: { login?: string; viewer: NonNullable<MineScope['viewer']> };
-  private handingOver = false;
+  /** Rows ask once each, so the answer is kept until the next render. */
+  private current?: MineScope;
   private stops: Array<() => void> = [];
   private readonly accounts: ResourceQueryController<ConfigGitHubAccountsResult>;
 
@@ -61,11 +61,19 @@ export class MineScopeController implements ReactiveController {
     this.refresh();
   }
 
+  hostUpdate(): void {
+    this.current = undefined;
+  }
+
   hostDisconnected(): void {
     for (const stop of this.stops) stop();
   }
 
   get scope(): MineScope {
+    return (this.current ??= this.readScope());
+  }
+
+  private readScope(): MineScope {
     const { login, viewer } = this.identity ?? {};
     return {
       logins: normalizeLogins([...(login ? [login] : []), ...(this.saved?.logins ?? [])]),
@@ -82,25 +90,59 @@ export class MineScopeController implements ReactiveController {
   }
 
   async setAdopted(key: PRRef, adopted: boolean): Promise<void> {
+    const change = { [adopted ? 'add' : 'remove']: [prRefKey(key)] };
+    await this.attempt(async () => {
+      // A gateway that predates taken-over PRs leaves them in this browser, as before.
+      const keeps = !gateway.authenticatedConnection || gatewayKeepsTakeovers();
+      if (keeps) await changeTakeovers(change);
+      if (!keeps || (!adopted && !this.identity))
+        saveBrowserAdopted(applyPRTakeovers(browserAdopted(), change));
+    });
+  }
+
+  /** The browser's own list counts for everybody only where people have no list of their own. */
+  private adopted(): string[] {
+    const kept = readOperatorPrefs()['pr.mine.adopted'];
+    return this.identity ? kept : applyPRTakeovers(browserAdopted(), { add: kept });
+  }
+
+  /** PRs somebody took over in this browser before the gateway could tell its people apart. */
+  private unclaimed(): string[] {
+    if (!this.identity || this.saved?.declinedBrowserPRs || !gatewayKeepsTakeovers()) return [];
+    return browserAdopted();
+  }
+
+  /** Moves them to the signed-in person's list. Those that do not fit stay in this browser. */
+  private async claim(): Promise<void> {
+    const kept = readOperatorPrefs()['pr.mine.adopted'];
+    await this.attempt(async () => {
+      const all = browserAdopted();
+      const missing = all.filter((item) => !kept.includes(item));
+      const room = MAX_ADOPTED_PRS - kept.length;
+      if (missing.length > 0 && room <= 0)
+        throw new Error(`you can take over at most ${MAX_ADOPTED_PRS} PRs; release some first`);
+      const add = missing.slice(-room);
+      if (add.length > 0) await changeTakeovers({ add });
+      saveBrowserAdopted(applyPRTakeovers(browserAdopted(), { remove: [...kept, ...add] }));
+    });
+  }
+
+  private decline(): void {
+    this.save({
+      ...(this.saved ?? { logins: [], includeRunOwned: true }),
+      declinedBrowserPRs: true,
+    });
+    this.host.requestUpdate();
+  }
+
+  private async attempt(save: () => Promise<void>): Promise<void> {
     try {
-      await this.saveAdopted(withAdoption(this.adopted(), key, adopted));
+      await save();
       this.notice = '';
     } catch (error) {
       this.fail(error);
     }
     this.host.requestUpdate();
-  }
-
-  private adopted(): string[] {
-    const kept = readOperatorPrefs()['pr.mine.adopted'];
-    const local = browserAdopted().filter((item) => !kept.includes(item));
-    return [...local, ...kept];
-  }
-
-  private async saveAdopted(adopted: string[]): Promise<void> {
-    const list = adopted.slice(-MAX_ADOPTED_PRS).filter((item) => isAdoptedPRList([item]));
-    await saveOperatorPrefs({ 'pr.mine.adopted': list });
-    forgetBrowserAdopted();
   }
 
   private fail(error: unknown): void {
@@ -132,25 +174,8 @@ export class MineScopeController implements ReactiveController {
           ? undefined
           : resourceQuery<ConfigGitHubAccountsResult>(Methods.CONFIG_GITHUB_ACCOUNTS),
       );
-      void this.handOver();
     }
     this.host.requestUpdate();
-  }
-
-  /** Moves the taken-over PRs of this browser to the signed-in person's preferences, once. */
-  private async handOver(): Promise<void> {
-    if (this.handingOver || browserAdopted().length === 0) return;
-    this.handingOver = true;
-    try {
-      await operatorPrefs.sync();
-      // Without the gateway's list a save would replace what other devices added.
-      if (!operatorPrefsSyncError()) await this.saveAdopted(this.adopted());
-    } catch (error) {
-      this.fail(error);
-    } finally {
-      this.handingOver = false;
-      this.host.requestUpdate();
-    }
   }
 
   /**
@@ -188,6 +213,7 @@ export class MineScopeController implements ReactiveController {
     if (!(event.currentTarget instanceof HTMLFormElement)) return;
     const runOwned = event.currentTarget.querySelector<HTMLInputElement>('input[name=runOwned]');
     this.save({
+      ...this.saved,
       logins: parseLoginList(this.draft),
       includeRunOwned: runOwned?.checked === true,
     });
@@ -197,6 +223,29 @@ export class MineScopeController implements ReactiveController {
   }
 
   renderEditor() {
+    return html`${this.renderClaim()}${this.renderForm()}`;
+  }
+
+  private renderClaim() {
+    const { length } = this.unclaimed();
+    if (length === 0) return nothing;
+    return html`<div class="mine-editor" data-testid="pr-mine-claim">
+      <span
+        >${length === 1 ? '1 PR was' : `${length} PRs were`} taken over in this browser before
+        people here had their own list.</span
+      >
+      <span class="mine-editor-actions">
+        <button type="button" data-testid="pr-mine-claim-add" @click=${() => void this.claim()}>
+          Add to my PRs
+        </button>
+        <button type="button" data-testid="pr-mine-claim-decline" @click=${() => this.decline()}>
+          Not mine
+        </button>
+      </span>
+    </div>`;
+  }
+
+  private renderForm() {
     if (!this.editing) return nothing;
     const { login, viewer } = this.identity ?? {};
     return html`<form
