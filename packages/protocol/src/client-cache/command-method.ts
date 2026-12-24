@@ -326,6 +326,8 @@ export const GATEWAY_READ_EXCEPTIONS = {
     Methods.MEMBER_REVIEW_LIST,
     Methods.MEMBER_NODE_LIST,
     Methods.PR_REVIEW_HELD_LIST,
+    // An administrator lets a machine in from this list, so it is never a saved one.
+    Methods.NODE_ENROLLMENT_LIST,
   ],
 } as const satisfies Record<
   string,
