@@ -13,7 +13,7 @@ function Node({ x, y, w, h, title, children }) {
   );
 }
 
-const SLOT_LINES = ['Own checkout, ports', 'and browser'];
+const SLOT_LINES = ['Isolated copy of the app', 'with its own ports'];
 const WORKSPACE_LINES = ['Any folder you open', 'a chat in'];
 const PACK_LINES = ['Install steps', 'Health checks', 'Task templates', 'Recipes'];
 

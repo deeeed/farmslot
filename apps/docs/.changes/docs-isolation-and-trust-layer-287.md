@@ -1,0 +1,1 @@
+- Explain slots as isolated environments that run several copies of an app in parallel, and name the trust layer that lets you review evidence before code.

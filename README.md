@@ -27,10 +27,10 @@ The installer checks your tools, sets up `~/farmslot/`, and ends with a green `f
 
 ## Why use it
 
-Your attention is limited. Farmslot helps you get more agent work done without lowering your guard.
+Agents write good code, and they write more of it than you can review. Your attention is the limit. Farmslot helps you get more agent work done without lowering your guard.
 
-- **Run more at once.** Slots keep agents out of each other's way, on one machine or several.
-- **Trust the output.** Recipes run the real app and store the evidence. A separate session can review the change before you do.
+- **Run more at once.** Each slot is an isolated environment with its own checkout, ports, and running app. Agents work side by side, on one machine or several.
+- **Trust the output.** A trust layer sits between the agent and you. Recipes prove each claim against the real app and store the evidence. A separate session can review the change before you do.
 - **Work with many models in one place.** One model writes, another reviews, and you compare them on the same task.
 - **Use what you pay for.** Spread work across your model subscriptions before their limits reset.
 - **Spend less.** Agents reuse recipes from a library instead of working out your app again. A replay needs no model.
@@ -54,7 +54,7 @@ You ask for a change. Farmslot gives an agent its own checkout, makes it prove t
 </p>
 
 1. **Where work runs.** One gateway holds the state. A node on each machine does the work. A project pack describes your app. Scheduled runs use prepared **slots**, and a **standalone workspace** is any other folder where you chat with an agent.
-2. **How work gets proven.** A development run prepares a slot, lets the agent work, and runs a recipe against the real app. A separate session reviews the change. You approve it, and then the gateway publishes and follows CI. Your project's policy can change these steps. A work graph orders several tasks.
+2. **How work gets proven.** This is the trust layer. A development run prepares a slot, lets the agent work, and runs a recipe against the real app. A separate session reviews the change. You approve it, and then the gateway publishes and follows CI. Your project's policy can change these steps. A work graph orders several tasks.
 3. **How you steer and measure it.** Native Chat talks to Claude, Codex, Cursor, OpenCode, and Pi, and to Gemini models through Antigravity. Drops share pages and images at a stable link. Evals compare setups on the same task. You work from Command Center, the Companion phone app, or the CLI.
 
 [The mental model](https://farmslot.io/docs/concepts/mental-model) explains each part with a picture.

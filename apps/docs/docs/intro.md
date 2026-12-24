@@ -20,12 +20,12 @@ Farmslot changes every day. Expect rough edges and changing APIs. Run `farmslot 
 
 ## The core problem
 
-Your attention is limited, and agents write code faster than you can check it. A diff can look right while the app is broken, and "I tested it" is only a sentence.
+Agents write good code, and they write more of it than you can review. Your attention is the limit. A diff can look right while the app is broken, and "I tested it" is only a sentence. You need clean proof that you can check in a minute.
 
 Farmslot helps you get more agent work done without lowering your guard.
 
-- **Run more at once.** Isolated slots let agents work side by side, on one machine or several.
-- **Trust the output.** You can review the running app, the assertions that passed, and a second agent's findings.
+- **Run more at once.** Each slot is an isolated environment with its own checkout, ports, and running app. Agents work side by side, on one machine or several.
+- **Trust the output.** A trust layer sits between the agent and you. Recipes prove each claim against the real app, and you review the evidence first.
 - **Work with many models in one place.** One model writes, another reviews, and you compare them on the same task.
 - **Use what you pay for.** Spread work across your subscriptions before their limits reset.
 - **Spend less.** Agents reuse recipes from a library instead of working out your app again, and a replay needs no model.
