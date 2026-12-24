@@ -88,7 +88,12 @@ mock.module('./theme', {
   },
 });
 // The real module loads the whole protocol index for one string; the layout only redirects with it.
-mock.module('./workspace-access', { namedExports: { workspaceHome: () => '/native' } });
+mock.module('./workspace-access', {
+  namedExports: {
+    opensOnlyOwnChat: (value: unknown) => value === 'native' || value === 'member',
+    workspaceHome: () => '/native',
+  },
+});
 mock.module('./use-workspace-render-access', {
   namedExports: { useWorkspaceRenderAccess: () => access },
 });

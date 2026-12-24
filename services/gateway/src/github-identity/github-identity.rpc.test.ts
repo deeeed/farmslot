@@ -17,6 +17,9 @@ import {
   parsePersonSessionGrant,
 } from '@farmslot/protocol';
 
+// The runner turns on module mocks only for a test file that names this import itself.
+import '../runtime/mock-pty.test-support.js';
+
 import {
   ALICE,
   BOB,
