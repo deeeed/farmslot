@@ -68,8 +68,8 @@ export class PRCommentsPanel extends LitElement {
   @state() private _reviewSubmitting = false;
   @state() private _showReviewForm = false;
 
-  connectedCallback() {
-    super.connectedCallback();
+  constructor() {
+    super();
     this.addEventListener('start-new-comment', ((e: CustomEvent) => {
       this._newCommentPath = e.detail.path;
       this._newCommentLine = e.detail.line;
@@ -108,7 +108,7 @@ export class PRCommentsPanel extends LitElement {
       viewTextField('commentThread'),
       () => this._expandedThread ?? '',
       (value) => {
-        this._expandedThread = value || null;
+        this._expandedThread = value || this._replyingTo; // Never fold a reply being typed.
       },
     ),
   ]);

@@ -2,9 +2,10 @@ import type { PanelOwner } from '../../utils/panel-state-storage.js';
 import { hashParams } from '../../utils/url-state.js';
 import type { WorkbenchTab } from '../workbench/workbench-model.js';
 import type { NamedWorkbench } from '../workbench/workbench-options.js';
-import { namedWorkbenchPosition, WorkbenchPanes } from '../workbench/workbench-panes.js';
+import { namedWorkbenchPosition } from '../workbench/workbench-panes.js';
 
 import type { SlotView } from './slot-view.js';
+import { SlotLayout } from './slot-view-ide.js';
 import { basename, realPath } from './slot-view-model.js';
 import {
   isFileTab,
@@ -51,6 +52,8 @@ const KEPT: ReadonlySet<string> = new Set([
   'host-terminal',
 ]);
 
+export const isKeptSlotTab = ({ kind }: Pick<WorkbenchTab, 'kind'>) => KEPT.has(kind);
+
 /** Panels saved before the workbench held them, as the tabs they became. */
 function tabsFromPanels(open: Record<string, boolean>): WorkbenchTab[] {
   return [
@@ -69,8 +72,8 @@ function slotWorkbenchOwner(view: SlotView): PanelOwner | undefined {
   return runId ? { kind: 'run', runId } : { kind: 'slot', slotId: view.slotId };
 }
 
-export function createSlotViewWorkbench(view: SlotView): WorkbenchPanes {
-  return new WorkbenchPanes(view, {
+export function createSlotViewWorkbench(view: SlotView): SlotLayout {
+  return new SlotLayout(view, {
     route: 'slot',
     owner: () => slotWorkbenchOwner(view),
     named(): NamedWorkbench {
@@ -82,9 +85,9 @@ export function createSlotViewWorkbench(view: SlotView): WorkbenchPanes {
     label: (tab) => slotTabLabel(view, tab),
     title: (tab) => (isFileTab(tab) ? realPath(tab.ref) : slotTabLabel(view, tab)),
     render: (tab) => renderSlotViewTab(view, tab),
-    keep: ({ kind }) => KEPT.has(kind),
+    keep: isKeptSlotTab,
     home: () => slotTool('files'),
-    seed: tabsFromPanels,
+    seed: (open) => (view._workbench.ide ? [] : tabsFromPanels(open)),
     changed: () => view.requestUpdate('_workbench'),
   });
 }

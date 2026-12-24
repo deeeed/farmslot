@@ -9,11 +9,16 @@ export type PanelOwner =
   | { kind: 'native'; executionNodeId: string; sessionId: string }
   | { kind: 'run'; runId: string };
 
+/** The layouts of a screen that keep their own tabs. */
+export type WorkbenchLayout = 'workbench' | 'ide';
+
 /** What one screen shows for an owner. An absent part was never chosen. */
 interface PanelChoices {
   open: Record<string, boolean>;
   /** The tabs of the workbench, checked by its own reader. */
   workbench?: unknown;
+  /** The same for the IDE layout of a slot. */
+  ide?: unknown;
   /** The agent context a slot shows; empty for its first one. */
   contextId?: string;
 }
@@ -46,10 +51,12 @@ function merged(
   changes: Partial<PanelChoices> | undefined,
 ): PanelChoices {
   const workbench = changes?.workbench ?? base?.workbench;
+  const ide = changes?.ide ?? base?.ide;
   const contextId = changes?.contextId ?? base?.contextId;
   return {
     open: { ...base?.open, ...changes?.open },
     ...(workbench === undefined ? {} : { workbench }),
+    ...(ide === undefined ? {} : { ide }),
     ...(contextId === undefined ? {} : { contextId }),
   };
 }
@@ -87,6 +94,7 @@ function readEntry(key: string): SavedPanels | undefined {
       ),
     ),
     ...('workbench' in value ? { workbench: value.workbench } : {}),
+    ...('ide' in value ? { ide: value.ide } : {}),
     ...('contextId' in value && typeof value.contextId === 'string'
       ? { contextId: value.contextId }
       : {}),
@@ -132,16 +140,21 @@ export function savePanelState(
 }
 
 /** The workbench the operator left for this owner, as stored. */
-export function readSavedWorkbench(owner: PanelOwner, scope: string | undefined): unknown {
-  return readChoices(owner, scope).workbench;
+export function readSavedWorkbench(
+  owner: PanelOwner,
+  scope: string | undefined,
+  layout: WorkbenchLayout = 'workbench',
+): unknown {
+  return readChoices(owner, scope)[layout];
 }
 
 export function saveWorkbench(
   owner: PanelOwner,
   workbench: object,
   scope: string | undefined,
+  layout: WorkbenchLayout = 'workbench',
 ): void {
-  saveChoices(owner, { workbench }, scope);
+  saveChoices(owner, { [layout]: workbench }, scope);
 }
 
 /** The agent context the operator chose for a slot, or empty. */

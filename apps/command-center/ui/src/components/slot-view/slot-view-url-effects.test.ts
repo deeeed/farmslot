@@ -61,10 +61,10 @@ test('late slot work cannot overwrite another route or a replacement view', (t) 
   syncSlotViewUrlState({ ...view, isConnected: false });
   assert.deepEqual(writes, []);
   syncSlotViewUrlState(view);
-  assert.deepEqual(writes, ['#slot/runner-1?file=new.ts']);
+  assert.deepEqual(writes, ['#slot/runner-1?layout=chat&file=new.ts']);
   location.hash = '#slot/runner-1/workspace';
   syncSlotViewUrlState(view);
-  assert.equal(writes.at(-1), '#slot/runner-1?file=new.ts');
+  assert.equal(writes.at(-1), '#slot/runner-1?layout=chat&file=new.ts');
   assert.equal(writes.length, 2);
   location.hash = '#slot/runner-1?contextId=native-worker';
   workbench.open(slotTool('host-terminal'));
@@ -130,7 +130,7 @@ test('?tab=diff shows the Branch tab for that visit, also before the first files
   // The address keeps naming the tab while it is on screen.
   location.hash = '#slot/runner-1?file=a.ts';
   syncSlotViewUrlState({ slotId: 'runner-1', isConnected: true, _workbench });
-  assert.equal(writes.at(-1), '#slot/runner-1?tab=diff');
+  assert.equal(writes.at(-1), '#slot/runner-1?layout=chat&tab=diff');
 
   // Back returns to what the operator had open.
   location.hash = '#slot/runner-1';

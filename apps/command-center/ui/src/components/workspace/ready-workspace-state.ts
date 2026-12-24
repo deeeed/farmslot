@@ -50,6 +50,8 @@ export abstract class ReadyWorkspaceState extends LitElement {
   @property({ attribute: false }) decision!: RunDecision;
   @property({ attribute: false }) run: Run | null = null;
   @property() slotId = '';
+  /** The page around it owns the address: read what a link names, and write nothing. */
+  @property({ type: Boolean }) sharedAddress = false;
   @property() branch = '';
   @property() runner = '';
   @property({ type: Boolean, attribute: 'mock-data' }) mockData = false;

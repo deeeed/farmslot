@@ -3,8 +3,14 @@ export const STATE = `const view=all.find(e=>e.tagName==='SLOT-VIEW');
   const dialog=id('file-quick-open');
   const menu=id('file-mention-list');
   const rowsOf=e=>e?[...e.querySelectorAll('.row')].map(r=>r.dataset.path):[];
-  // What each pane of the workbench shows: its tab, its editor and its message.
+  // What each editor of the slot, or pane of a session's workbench, shows: its tab, its editor and its message.
   const at=(pane)=>{
+    const editor=ids('slot-editor-pane').find(e=>e.dataset.pane===pane&&shown(e));
+    if(editor){
+      const open=[...editor.querySelector('tab-bar').shadowRoot.querySelectorAll('.active[data-path]')][0];
+      const inside=walk(editor);
+      return {path:open?.dataset.path??'',viewer:inside.find(e=>e.tagName==='CODE-VIEWER'),
+        message:text(inside.find(e=>e.matches('.message')))};}
     const tab=ids('workbench-tab').find(e=>e.closest('[data-pane]').dataset.pane===pane&&e.getAttribute('aria-selected')==='true');
     const body=ids('workbench-body').find(e=>e.dataset.pane===pane&&shown(e));
     const inside=body?walk(body):[];

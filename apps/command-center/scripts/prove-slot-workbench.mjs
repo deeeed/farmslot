@@ -1,8 +1,9 @@
-// Slot View end to end: the chat fills the page until the operator opens something, every kind of
-// link in it opens a tab, and both gates are decided from the workbench. A private gateway, real
-// native workers, real clicks and real reloads.
+// Slot View end to end. IDE mode, which every operator starts in: files, lists and the chat side by
+// side. Then Chat mode, chosen in the header: the chat fills the page until the operator opens
+// something, every kind of link in it opens a tab, and both gates are decided from the workbench.
+// A private gateway, real native workers, real clicks and real reloads.
 // Run: FARMSLOT_CDP_PORT=<port> node --import tsx apps/command-center/scripts/prove-slot-workbench.mjs
-// WORKBENCH_PROOF_OUTPUT keeps screenshots and results. WORKBENCH_PROOF_ONLY=links,gates,… runs parts.
+// WORKBENCH_PROOF_OUTPUT keeps screenshots and results. WORKBENCH_PROOF_ONLY=ide,links,gates,… runs parts.
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
@@ -21,6 +22,7 @@ import {
   tmux,
   until,
 } from './lib/sessions-proof-stack.mjs';
+import { proveIde, STATE } from './lib/slot-ide-proof.mjs';
 import {
   changedFile,
   chatText,
@@ -29,7 +31,6 @@ import {
   drag,
   inChat,
   quickOpen,
-  STATE,
   tabButton,
   testid,
 } from './lib/slot-workbench-page.mjs';
@@ -97,7 +98,7 @@ async function settled(slot) {
   let last;
   let since = 0;
   return ctx.drive.reach((s) => {
-    const seen = [s.position, s.tabs, s.shows, s.badge, s.drawer, s.hash].join('|');
+    const seen = [s.position, s.tabs, s.shows, s.badge, s.hash, JSON.stringify(s.ide)].join('|');
     if (s.slot !== slot || s.run !== ctx.runs[slot] || !s.live) return false;
     if (seen !== last) since = Date.now();
     last = seen;
@@ -136,7 +137,7 @@ async function firstLook() {
 const DIFF_COMMITTED = /^diff:.*committed\.ts/;
 
 /** Asks the worker for a message with one link of every kind. */
-async function askForLinks() {
+async function askForLinks(query = '?sidebarWidth=300&projects=workbench-proof') {
   const { drive, keys, runs, drops } = ctx;
   put(
     path.join(temporary, 'wb-chat', '.reply.md'),
@@ -154,7 +155,7 @@ async function askForLinks() {
     ].join('\n'),
   );
   // Shell state that every link inherits: a resized sidebar and a project filter.
-  await visit('wb-chat', '?sidebarWidth=300&projects=workbench-proof');
+  await visit('wb-chat', query);
   await drive.reach((s) => s.composer, 'the composer');
   await drive.click(testid('native-message'));
   await keys.type('links please');
@@ -454,7 +455,18 @@ async function linkKinds() {
   log('phone links');
 }
 
-const PARTS = { firstLook, links, positions, addresses, otherWays, editing, gates, phone };
+/** The layout an operator who chose nothing sees. The other parts are about Chat mode. */
+async function ide() {
+  await proveIde(ctx, { visit, reloaded, settled, askForLinks, goTo, log });
+}
+
+async function chooseChatMode() {
+  await visit('wb-tmux');
+  await ctx.drive.click(testid('slot-mode-chat'));
+  await ctx.drive.reach((s) => !s.ide, 'Chat mode');
+}
+
+const PARTS = { ide, firstLook, links, positions, addresses, otherWays, editing, gates, phone };
 
 async function prove({ client, call, page, drive, runs }) {
   const sent = [];
@@ -469,7 +481,9 @@ async function prove({ client, call, page, drive, runs }) {
   const drops = await pushDrops(client);
   ctx = { call, page, drive, runs, sent, drops, keys: keyboard(page) };
   const only = process.env.WORKBENCH_PROOF_ONLY?.split(',') ?? Object.keys(PARTS);
-  for (const part of only) await PARTS[part]();
+  if (only.includes('ide')) await ide();
+  if (only.some((part) => part !== 'ide')) await chooseChatMode();
+  for (const part of only) if (part !== 'ide') await PARTS[part]();
   return { checked: only };
 }
 

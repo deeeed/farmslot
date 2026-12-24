@@ -19,7 +19,7 @@ import { requestedRunFromHash } from './slot-view-url-state.js';
 import { slotViewGate } from './slot-view-workbench.js';
 
 /** Chat, or the terminal of a slot without one, with the workbench beside or above it. */
-export function renderSlotViewBody(view: SlotView) {
+export function renderSlotViewChat(view: SlotView) {
   return html`${renderFileNotice(view)}${renderNewFilePrompt(view)}${renderToolbar(view)}
     <div class="sv-body">
       ${view._workbench.render(
@@ -29,7 +29,7 @@ export function renderSlotViewBody(view: SlotView) {
     </div>`;
 }
 
-function renderFileNotice(view: SlotView) {
+export function renderFileNotice(view: SlotView) {
   const connected = gateway.connectionState === 'connected';
   const error = connected ? view._workspaceReads.error : '';
   const text = connected ? view._workspaceReads.status : 'Showing saved files';
@@ -49,8 +49,14 @@ function renderFileNotice(view: SlotView) {
   ></progress-read-status>`;
 }
 
+export interface ToolButton {
+  tool: SlotTool;
+  count: number;
+  hint?: string;
+}
+
 /** The tools of this slot, with what each one has waiting. */
-function toolButtons(view: SlotView): { tool: SlotTool; count: number; hint?: string }[] {
+export function toolButtons(view: SlotView): ToolButton[] {
   const { chat, chats } = slotViewSession(view);
   const drafts = view._slotDrafts.filter((draft) => draft.state !== 'hidden').length;
   const has = (tool: SlotTool) => view._workbench.has(slotTool(tool));
@@ -113,7 +119,7 @@ function renderToolbar(view: SlotView) {
 }
 
 /** A gate asks for a decision here and opens nothing by itself. */
-function renderGateCard(view: SlotView) {
+export function renderGateCard(view: SlotView) {
   const gate = slotViewGate(view);
   if (!gate) return nothing;
   const shown = view._workbench.isShown(slotTool('gate'));
@@ -136,7 +142,7 @@ function renderGateCard(view: SlotView) {
   </div>`;
 }
 
-function renderSession(view: SlotView) {
+export function renderSession(view: SlotView) {
   if (!view.slotId) return nothing;
   const session = slotViewSession(view);
   if (session.unavailable)
@@ -168,7 +174,7 @@ function renderSession(view: SlotView) {
   ></terminal-view>`;
 }
 
-function renderRecoveryOverlay(view: SlotView) {
+export function renderRecoveryOverlay(view: SlotView) {
   return html`${view._isRecoveryBlocked &&
   (view._recoveryPhase === 'error' || view._recoveryNotice.visible)
     ? html`
@@ -208,7 +214,7 @@ function renderRecoveryOverlay(view: SlotView) {
     : nothing}`;
 }
 
-function renderNewFilePrompt(view: SlotView) {
+export function renderNewFilePrompt(view: SlotView) {
   return html`${view._newFilePrompt
     ? html`
         <div class="sv-new-file-bar">
@@ -220,6 +226,7 @@ function renderNewFilePrompt(view: SlotView) {
             .value=${view._newFilePath}
             @input=${(e: InputEvent) => {
               view._newFilePath = (e.target as HTMLInputElement).value;
+              view._newFileError = '';
             }}
             @keydown=${(e: KeyboardEvent) => {
               if (e.key === 'Enter') view._createNewFile();
@@ -238,12 +245,15 @@ function renderNewFilePrompt(view: SlotView) {
             Cancel
           </button>
         </div>
+        ${view._newFileError
+          ? html`<div class="sv-new-file-error" role="alert">${view._newFileError}</div>`
+          : nothing}
       `
     : nothing}`;
 }
 
 /** The run's steps. Choosing one opens its output in the workbench. */
-function renderRunPanel(view: SlotView) {
+export function renderRunPanel(view: SlotView) {
   const selected = view._selectedAgentContext();
   return html`${view._linkedRun
     ? html`

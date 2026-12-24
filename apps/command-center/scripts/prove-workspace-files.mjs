@@ -172,6 +172,8 @@ async function budgets() {
     const [first, ...rest] = ['module 4', 'svdata', 'part-77', 'guide', 'nine.ts', 'src md'][round];
     await Promise.all([keys.press('p', META), keys.type(first)]);
     await drive.reach((s) => s.open && s.query === first && s.rows.length > 0, 'a first result');
+    // Closed before the page drew it, this open would be timed until the next one.
+    await until(() => page.evaluate(`window.__files.open.length>${round}`), 'the open is timed');
     await keys.type(rest.join(''));
     await close();
   }

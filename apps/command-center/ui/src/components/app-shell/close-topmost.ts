@@ -163,7 +163,7 @@ function closeDrawer(host: AppShellHost, from: readonly EventTarget[]): boolean 
       ? deepQueryAll('native-session-view').find(isShown)?.workbench
       : undefined);
   if (!workbench?.isOpen) return false;
-  workbench.setPosition('closed');
+  workbench.closeTop();
   return true;
 }
 

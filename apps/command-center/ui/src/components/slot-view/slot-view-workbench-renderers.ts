@@ -1,5 +1,4 @@
-import { html, nothing } from 'lit';
-import { keyed } from 'lit/directives/keyed.js';
+import { html, nothing, render, type TemplateResult } from 'lit';
 
 import { checklistProgressView } from '@farmslot/review-dispatch';
 
@@ -122,7 +121,8 @@ function renderTool(view: SlotView, tool: SlotTool): unknown {
       ></problems-panel>`;
     case 'comments':
       // Text typed for one pull request must not be sent to another.
-      return keyed(
+      return keptPrPanel(
+        view,
         `${view._prRepo}#${view._prNumber}`,
         html`<pr-comments-panel
           class="sv-tab-fill"
@@ -173,6 +173,21 @@ function renderHistoryTab(view: SlotView) {
     ></worker-session-history>`;
 }
 
+const prPanels = new WeakMap<SlotView, { pr: string; place: HTMLElement }>();
+
+/** One panel for each pull request: changing the layout moves it, with a reply half typed in it. */
+function keptPrPanel(view: SlotView, pr: string, panel: TemplateResult): HTMLElement {
+  let held = prPanels.get(view);
+  if (held?.pr !== pr) {
+    const place = document.createElement('div');
+    place.style.display = 'contents';
+    held = { pr, place };
+    prPanels.set(view, held);
+  }
+  render(panel, held.place, { host: view });
+  return held.place;
+}
+
 /** The slot's own tmux session, whatever worker the main column shows. */
 function renderHostTerminalTab(view: SlotView) {
   return html`<terminal-view
@@ -205,6 +220,7 @@ function renderGateTab(view: SlotView) {
           .runId=${run.id}
           .decision=${review}
           slotId=${view._isLive ? view.slotId : ''}
+          sharedAddress
           branch=${run.branch ?? ''}
           slotBranch=${view._liveGitData?.branch ?? ''}
           @recipe-complete=${recipeChanged}
@@ -217,6 +233,7 @@ function renderGateTab(view: SlotView) {
           .recipeRuns=${recipes.runs}
           selectedRecipeRunId=${recipes.selectedId}
           slotId=${view._isLive ? view.slotId : ''}
+          sharedAddress
           branch=${run.branch ?? ''}
           runner=${run.metrics.runner ?? ''}
           @recipe-complete=${recipeChanged}

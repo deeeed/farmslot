@@ -31,6 +31,12 @@ export function revealSlotViewPosition(
   );
 }
 
+/** A tab that shows the file's changes shows the file instead, which has the line asked for. */
+export function showSlotViewFileText(view: SlotView, path: string): void {
+  const tab = view._openFiles.find((file) => file.path === path);
+  if (tab?.type === 'diff') view._workbench.open(slotItem('file', path, !tab.pinned));
+}
+
 export async function navigateSlotViewComment(
   view: SlotView,
   detail: { path: string; line: number | null },
@@ -38,6 +44,7 @@ export async function navigateSlotViewComment(
   // Auto-enable inline comments when navigating from comments panel.
   view._showInlineComments = true;
   view._revealLine = 0;
+  showSlotViewFileText(view, detail.path);
   if (await view._handleFileSelect(detail.path))
     revealSlotViewPosition(view, detail.path, detail.line);
 }
@@ -51,9 +58,7 @@ export async function openSlotViewIndexedFile(
 ): Promise<void> {
   const resolvedPath = resolveSlotViewOpenFilePath(view._workspaceFiles.index.paths, path);
   view._revealLine = 0;
-  // A tab that shows the file's changes shows the file instead.
-  const tab = view._openFiles.find((file) => file.path === resolvedPath);
-  if (tab?.type === 'diff') view._workbench.open(slotItem('file', resolvedPath, !tab.pinned));
+  showSlotViewFileText(view, resolvedPath);
   // Another slot or read took over meanwhile.
   if (!(await view._handleFileSelect(resolvedPath, other))) return;
   revealSlotViewPosition(view, resolvedPath, line, column);

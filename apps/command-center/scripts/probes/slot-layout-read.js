@@ -9,9 +9,11 @@ const selectors = [
   '[data-testid="slot-load-run"]',
   '[data-testid="slot-history"]',
   '.sv-body',
-  '.sv-toolbar',
-  '[data-testid="workbench-layout"]',
-  '[data-testid="workbench"]',
+  '.sv-activity-bar',
+  '.sv-sidebar',
+  '.sv-ide-editors',
+  '.sv-panel',
+  '.sv-rail',
   '.sv-run-panel',
   'terminal-view',
 ];
@@ -73,7 +75,7 @@ return {
   runId: view?._linkedRun?.id,
   recovery: view?._recoveryPhase,
   workspaceStatus: view?._workspaceReads?.status,
-  workbench: view?._workbench?.position,
+  mode: view?._workbench?.mode,
   topRows: [...(view?.children ?? [])]
     .map((node) => {
       const rect = node.getBoundingClientRect();

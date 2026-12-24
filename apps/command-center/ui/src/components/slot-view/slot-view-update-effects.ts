@@ -19,6 +19,7 @@ export function prepareSlotViewSlotChange(view: SlotView): void {
   enterSlotViewWorkbench(view);
   forgetSlotViewTabReads(view);
   view._media = new Map();
+  view._repoPath = '';
   view._pinnedFolder = '';
   view._pinnedEntries = [];
   view._branchDiffBase = 'main';

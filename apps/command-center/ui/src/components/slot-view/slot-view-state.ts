@@ -28,10 +28,10 @@ import { CopyFeedbackTimer } from '../shared/copy-feedback-model.js';
 import type { PrepareProgressState } from '../shared/prepare-progress-model.js';
 import { ReadNoticeDelay } from '../shared/read-notice-delay.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
-import type { WorkbenchPanes } from '../workbench/workbench-panes.js';
 import type { FileEntry } from '../workspace/file-tree.js';
 import { WorkspaceReads } from '../workspace/workspace-reads.js';
 
+import type { SlotLayout } from './slot-view-ide.js';
 import { slotViewWorkspaceReadRunId } from './slot-view-linked-run-model.js';
 import type { SlotMediaView } from './slot-view-media-renderer.js';
 import { type CheckResult, type EditorId, type GitData } from './slot-view-model.js';
@@ -74,7 +74,7 @@ export abstract class SlotViewState extends LitElement {
 
   // --- Workspace state ---
   /** Tabs, panes and position of the workbench. Files, tools and gates are its tabs. */
-  abstract readonly _workbench: WorkbenchPanes;
+  abstract readonly _workbench: SlotLayout;
   /** The run whose tabs are shown in place of the slot's, or empty. */
   _workbenchRunId = '';
   /** Whether the slot's own run was known when the operator arrived. */
@@ -163,6 +163,8 @@ export abstract class SlotViewState extends LitElement {
   );
   @state() _newFilePrompt = false;
   @state() _newFilePath = '';
+  /** Why the file could not be created. */
+  @state() _newFileError = '';
   @state() _showIgnored = true;
   @state() _pinnedFolder = '';
   // Cache the taskRelPath that auto-pin already probed so re-renders don't
@@ -267,6 +269,14 @@ export abstract class SlotViewState extends LitElement {
   _prevSlotId = '';
   _slotSwitcherSignature = '';
   _boundKeyHandler = this._handleGlobalKey.bind(this);
+
+  /** Asks for the path of a new file, in `folder` when one is given. */
+  _promptNewFile(folder = ''): void {
+    if (this._workbench.ide && this._workbench.narrow) this._workbench.showEditor();
+    this._newFilePath = folder && `${folder}/`;
+    this._newFileError = '';
+    this._newFilePrompt = true;
+  }
 
   // Light DOM so Monaco and diff2html CSS from document.head works
   protected override createRenderRoot() {

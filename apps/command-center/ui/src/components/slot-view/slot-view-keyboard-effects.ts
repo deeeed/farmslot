@@ -3,7 +3,7 @@ import { liveShortcutBindings } from '../../utils/keyboard-shortcuts-live.js';
 
 import type { SlotView } from './slot-view.js';
 import { slotViewKeyboardAction } from './slot-view-keyboard-model.js';
-import { slotItem, slotTool } from './slot-view-tabs.js';
+import { slotItem } from './slot-view-tabs.js';
 
 export function handleSlotViewGlobalKey(view: SlotView, event: KeyboardEvent): void {
   const target = event.target as HTMLElement;
@@ -34,11 +34,16 @@ export function handleSlotViewGlobalKey(view: SlotView, event: KeyboardEvent): v
   switch (action.kind) {
     case 'toggle-sidebar':
       event.preventDefault();
-      view._workbench.toggleTab(slotTool('files'));
+      view._workbench.toggleFiles();
       return;
     case 'toggle-resource-panel':
       event.preventDefault();
-      view._workbench.toggleTab(slotItem('device', view._resources[0]?.id ?? ''));
+      if (view._workbench.ide) view._workbench.toggleStreams();
+      else view._workbench.toggleTab(slotItem('device', view._resources[0]?.id ?? ''));
+      return;
+    case 'new-file':
+      event.preventDefault();
+      view._promptNewFile();
       return;
     case 'save-file':
       event.preventDefault();

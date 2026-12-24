@@ -2,6 +2,7 @@ import { html, nothing } from 'lit';
 
 import { gateway } from '../../gateway-client.js';
 import { colors, fonts } from '../../styles/theme-tokens.js';
+import { buildEditorUrl, getEditorOption, openEditorUrl } from '../../utils/editor-links.js';
 import { gatewayMediaSrc } from '../shared/gateway-media-src.js';
 import { renderMediaFallbackPane } from '../shared/media-preview-pane.js';
 import {
@@ -219,6 +220,28 @@ export function renderSourcePanel(view: SlotView) {
 /** A file tab as the editor shows it. */
 type EditorTab = Pick<OpenFile, 'path' | 'type'>;
 
+/** Opens the file itself where the operator edits: the header of the slot opens its checkout. */
+function renderOpenInEditor(view: SlotView, path: string, line: number) {
+  if (!view._repoPath || !view._slot || !view._workbench.ide) return nothing;
+  const url = buildEditorUrl({
+    editor: view._editor,
+    cwd: view._repoPath,
+    relativePath: path,
+    line,
+    host: view._isLocal ? '' : view._slot.machine,
+  });
+  const { label } = getEditorOption(view._editor);
+  return html`<button
+    type="button"
+    class="sv-mode-toggle"
+    data-testid="slot-file-open-editor"
+    title="Open this file in ${label}"
+    @click=${() => openEditorUrl(url)}
+  >
+    Open in ${label}
+  </button>`;
+}
+
 export function renderEditorHeader(view: SlotView, tab: EditorTab) {
   const filePath = realPath(tab.path);
   const isBranchDiff = tab.path.startsWith('branch:');
@@ -285,6 +308,7 @@ export function renderEditorHeader(view: SlotView, tab: EditorTab) {
         ${tab.type === 'file' && !isBranchDiff && !nonText
           ? renderSlotViewSaveControl(view, tab.path)
           : ''}
+        ${renderOpenInEditor(view, filePath, slotViewRevealLine(view, tab.path))}
       </div>
     </div>
   `;

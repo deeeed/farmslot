@@ -274,7 +274,8 @@ async function proveTerminal(ctx) {
 async function proveSlotAndDrops(ctx) {
   const { page, drive, keys, client } = ctx;
   const { reach } = drive;
-  await open({ page }, '#slot/proof-1');
+  // Chat mode has the workbench; prove-slot-workbench.mjs has these keys in IDE mode.
+  await open({ page }, '#slot/proof-1?layout=chat');
   // Option+W is not for terminals, and the slot's terminal takes the focus when it connects.
   await reach(
     (s) => s.slot === false && s.live && s.focus === 'terminal',
@@ -324,7 +325,7 @@ async function breakChecks({ page, drive, keys }, [alpha]) {
     ],
     [
       'slot workbench',
-      '#slot/proof-1',
+      '#slot/proof-1?layout=chat',
       (s) => s.slot !== null,
       "document.querySelector('farm-app').querySelector('slot-view')._workbench.setPosition=()=>{};",
       async () => {

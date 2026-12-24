@@ -14,6 +14,7 @@ import { ConfirmActionTimer } from '../shared/confirm-action-model.js';
 import { VerticalSplitResizer } from './vertical-split-resizer.js';
 import {
   parseReviewWorkspaceHashState,
+  type ReviewWorkspaceHashWriteState,
   type ReviewWorkspaceTab,
   writeReviewWorkspaceHashState,
 } from './workspace-url-state.js';
@@ -31,6 +32,8 @@ export abstract class ReviewWorkspaceState extends LitElement {
   @property({ type: Boolean }) workspaceView = false;
   @property({ attribute: false }) decision!: RunDecision;
   @property() slotId = '';
+  /** The page around it owns the address: read what a link names, and write nothing. */
+  @property({ type: Boolean }) sharedAddress = false;
   @property() branch = ''; // expected branch from the run
   /**
    * Operator resource-posture choice for this wait (ADR-054), supplied by the
@@ -87,8 +90,12 @@ export abstract class ReviewWorkspaceState extends LitElement {
 
   @state() _activeTab: ReviewWorkspaceTab = 'review';
 
+  _writeHashState(state: ReviewWorkspaceHashWriteState) {
+    if (!this.sharedAddress) writeReviewWorkspaceHashState(state);
+  }
+
   _syncTabToHash() {
-    writeReviewWorkspaceHashState({ tab: this._activeTab });
+    this._writeHashState({ tab: this._activeTab });
   }
 
   _readTabFromHash() {
