@@ -16,19 +16,16 @@ import {
 } from './view-links-companion-link.js';
 import { isRecipeRunViewId, recipeFileParams } from './view-links-companion-path.js';
 import {
-  ARTIFACT_BROWSER_PARAMS,
   CANONICAL_VIEW_ROUTES,
   DEFAULT_EXECUTION_PLAN_TAB,
   hasLegacyPlanBacklogParams,
   isRunInventoryView,
-  namesRecipeEvidence,
   nameWorkbenchFacet,
   normalizeViewAliasRoute,
   normalizeViewRoutePath,
   PLAN_ALIAS_ROUTE_TABS,
   type PlanViewTab,
   PRIVATE_VIEW_QUERY_PARAMETERS,
-  RECIPE_EVIDENCE_PARAMS,
   resolvePlanTabFromParams,
   sanitizeShareableViewRoute,
   type SanitizeViewRouteOptions,
@@ -43,6 +40,11 @@ import { viewListField, viewStateSearchParams } from './view-state.js';
 
 export {
   ARTIFACT_BROWSER_PARAMS,
+  namesRecipeEvidence,
+  opensSlotRecipe,
+  RECIPE_EVIDENCE_PARAMS,
+} from './view-links-schema.js';
+export {
   CANONICAL_VIEW_ROUTES,
   COMPANION_NATIVE_QUERY_PARAMETERS,
   companionRouteFromViewRoute,
@@ -50,14 +52,12 @@ export {
   hasLegacyPlanBacklogParams,
   isRecipeRunViewId,
   isRunInventoryView,
-  namesRecipeEvidence,
   nameWorkbenchFacet,
   normalizeViewAliasRoute,
   normalizeViewRoutePath,
   PLAN_ALIAS_ROUTE_TABS,
   type PlanViewTab,
   PRIVATE_VIEW_QUERY_PARAMETERS,
-  RECIPE_EVIDENCE_PARAMS,
   resolvePlanTabFromParams,
   sanitizeShareableViewRoute,
   type SanitizeViewRouteOptions,

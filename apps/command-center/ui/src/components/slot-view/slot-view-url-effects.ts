@@ -1,7 +1,4 @@
-import {
-  namesRecipeEvidence,
-  normalizeViewAliasRoute,
-} from '@farmslot/protocol/surfaces/view-links';
+import { normalizeViewAliasRoute, opensSlotRecipe } from '@farmslot/protocol/surfaces/view-links';
 
 import { buildHash, hashParams, hashRoute, navigateHash } from '../../utils/url-state.js';
 
@@ -106,7 +103,7 @@ export type SlotViewUrlSyncTarget = Pick<SlotView, 'slotId' | 'isConnected'> &
  */
 function followsRecipeLink(view: SlotViewUrlSyncTarget): boolean {
   const params = hashParams();
-  if (!namesRecipeEvidence(params) && params.get('reviewDrawer') !== 'recipe') return false;
+  if (!opensSlotRecipe(params)) return false;
   if (!view._linkedRunCurrent) return true;
   if (!view._linkedRun) return false;
   params.set('runId', view._linkedRun.id);

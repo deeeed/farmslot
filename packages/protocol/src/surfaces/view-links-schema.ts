@@ -140,12 +140,16 @@ export function namesRecipeEvidence(params: URLSearchParams): boolean {
   );
 }
 
+/** Whether a slot address asks for the recipe evidence its drawer showed. */
+export function opensSlotRecipe(params: URLSearchParams): boolean {
+  return namesRecipeEvidence(params) || params.get('reviewDrawer') === 'recipe';
+}
+
 /** Slot View showed recipe evidence in a drawer. Its addresses open the same evidence in the run. */
 function retiredRecipeDrawerRoute(path: string, params: URLSearchParams): string | undefined {
   const runId = params.get('runId');
   if (!path.startsWith('slot/') || !runId || !ENTITY_ROUTE_RE.test(`run/${runId}`)) return;
-  const namesItem = namesRecipeEvidence(params);
-  if (!namesItem && params.get('reviewDrawer') !== 'recipe') return;
+  if (!opensSlotRecipe(params)) return;
   const next = new URLSearchParams({ panel: 'evidence', tab: 'evidence' });
   for (const key of [
     'projects',
@@ -158,7 +162,7 @@ function retiredRecipeDrawerRoute(path: string, params: URLSearchParams): string
     const value = params.get(key);
     if (value) next.set(key, value);
   }
-  if (!namesItem) runDetailPanelField('run-recipe').write(next, true);
+  if (!namesRecipeEvidence(params)) runDetailPanelField('run-recipe').write(next, true);
   return `#run/${runId}?${next}`;
 }
 

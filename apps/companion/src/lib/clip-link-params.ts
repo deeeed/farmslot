@@ -1,5 +1,9 @@
 /** The parameters of a link from outside the app, each checked before a screen gets it. */
-import { isRecipeRunViewId, RECIPE_EVIDENCE_PARAMS } from '@farmslot/protocol/surfaces/view-links';
+import {
+  isRecipeRunViewId,
+  opensSlotRecipe,
+  RECIPE_EVIDENCE_PARAMS,
+} from '@farmslot/protocol/surfaces/view-links';
 
 const SAFE_ID = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
 const SAFE_DIGEST = /^(?:sha256:)?[a-f0-9]{16,128}$/i;
@@ -132,7 +136,8 @@ export function safeSlotParams(
   }
   // A slot shows its run's current evidence. A link to a saved snapshot of it never opens that.
   const pinned = ['snapshotDecision', 'snapshotBundle', 'evidenceDecision', 'bundleDigest'];
-  if ((rawRecipeRun || rawArtifact) && firstNonEmptyParam(params, pinned)) return undefined;
+  const evidence = rawRecipeRun || rawArtifact || opensSlotRecipe(params);
+  if (evidence && firstNonEmptyParam(params, pinned)) return undefined;
   copyRecipeSelectors(params, result);
   return result;
 }

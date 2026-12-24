@@ -88,7 +88,15 @@ test('opens a former slot recipe drawer link on the evidence it names', () => {
   });
   // It would show that run's current evidence, so a saved snapshot is not opened there.
   for (const pin of [pins, `snapshotBundle=${digest}`, 'snapshotBundle=nope'])
-    assert.equal(slotLink(`${selection}&${pin}`), 'unsupported-deeplink', pin);
+    for (const selector of [
+      'recipeRun=rr-1',
+      'recipeArtifact=a.png',
+      'recipeViewer=1',
+      'recipeNode=check',
+      'recipeDependency=d',
+      'reviewDrawer=recipe',
+    ])
+      assert.equal(slotLink(`${selector}&${pin}`), 'unsupported-deeplink', `${selector}&${pin}`);
 });
 
 test('resolves Command Center view hash deep links including snapshot pins, selected runs, and recipe artifacts', () => {

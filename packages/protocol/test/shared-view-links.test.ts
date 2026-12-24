@@ -1189,10 +1189,17 @@ test('a run link keeps its meaning in Companion', () => {
       companion,
     );
   }
-  assert.equal(
-    companionRouteFromViewRoute(`#slot/s1?recipeRun=rr-1&recipeArtifact=a.png&${snapshot}`),
-    null,
-  );
+  for (const selector of [
+    'recipeRun=rr-1',
+    'recipeArtifact=a.png',
+    'recipeViewer=1',
+    'recipeNode=check',
+    'recipeDependency=d',
+    'reviewDrawer=recipe',
+  ])
+    for (const pin of [snapshot, 'snapshotDecision=dec-1', 'snapshotBundle=nope'])
+      assert.equal(companionRouteFromViewRoute(`#slot/s1?${selector}&${pin}`), null, selector);
+  assert.ok(companionRouteFromViewRoute(`#slot/s1?${snapshot}`), 'a gate link stays in the slot');
   const pinned = { runId: 'r1', evidenceDecision: 'dec-1', bundleDigest: bundle };
   const file = { pathname: '/evidence/[runId]', params: pinned };
   const share = (companion: CompanionViewLocation, web?: string) => {

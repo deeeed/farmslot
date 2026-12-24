@@ -17,9 +17,9 @@ import {
 } from './view-links-companion-path.js';
 import {
   isRunInventoryView,
-  namesRecipeEvidence,
   nameWorkbenchFacet,
   normalizeViewAliasRoute,
+  opensSlotRecipe,
   resolvePlanTabFromParams,
   sanitizeShareableViewRoute,
 } from './view-links-schema.js';
@@ -446,8 +446,7 @@ function mapEntityRouteToCompanion(path: string, params: URLSearchParams): strin
     const slotId = slotMatch[1] ?? '';
     if (!VIEW_ID_RE.test(slotId)) return null;
     // A slot shows its run's current evidence. A saved snapshot of it opens in the run only.
-    if (namesRecipeEvidence(params) && SNAPSHOT_PINS.some(([view]) => params.get(view)))
-      return null;
+    if (opensSlotRecipe(params) && SNAPSHOT_PINS.some(([view]) => params.get(view))) return null;
     const out = new URLSearchParams();
     // The recipe evidence a link names waits for the slot's run, which only Command Center looks up.
     appendRemainingParams(params, out, new Set());
