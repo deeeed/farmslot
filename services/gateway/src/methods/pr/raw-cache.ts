@@ -224,6 +224,7 @@ const PR_VIEW_FIELDS = [
   'reviewDecision',
   'headRefName',
   'headRefOid',
+  'baseRepository',
   'createdAt',
   'updatedAt',
   'closedAt',
@@ -246,7 +247,7 @@ const PR_STATE_COLUMNS = [
 /** `gh pr view --json … --jq '([...] | @tsv), (.author.login // ""), .headRefOid'`. */
 function formatPRState(pr: Record<string, unknown>): string {
   const login = jqField(pr.author, 'login');
-  return `${PR_STATE_COLUMNS.map((column) => tsvCell(pr[column])).join('\t')}\n${typeof login === 'string' ? login : ''}\n${tsvCell(pr.headRefOid)}\n`;
+  return `${PR_STATE_COLUMNS.map((column) => tsvCell(pr[column])).join('\t')}\n${typeof login === 'string' ? login : ''}\n${tsvCell(pr.headRefOid)}\n${isRecord(pr.baseRepository) ? tsvCell(pr.baseRepository.databaseId) : ''}\n`;
 }
 
 /** `gh api --paginate repos/R/issues/N/comments --jq '.[] | {id, author, user_type, body, created_at, html_url}'`. */
@@ -305,7 +306,7 @@ const PR_REVIEW_THREADS_QUERY =
   'query($owner: String!, $name: String!, $pr: Int!, $endCursor: String) { repository(owner: $owner, name: $name) { pullRequest(number: $pr) { reviewThreads(first: 100, after: $endCursor) { pageInfo { hasNextPage endCursor } nodes { isResolved isOutdated comments(first: 50) { nodes { databaseId author { login __typename } body path line createdAt url replyTo { databaseId } } } } } } } }';
 
 const PR_REVIEW_META_QUERY =
-  'query($owner: String!, $name: String!, $pr: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $pr) { baseRepository { databaseId } latestOpinionatedReviews(first: 20) { nodes { author { login } state submittedAt } } reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { slug } } } } } } }';
+  'query($owner: String!, $name: String!, $pr: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $pr) { latestOpinionatedReviews(first: 20) { nodes { author { login } state submittedAt } } reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { slug } } } } } } }';
 
 interface StatusChecksPageData {
   repository?: {
@@ -321,10 +322,7 @@ interface ReviewThreadsData {
 
 interface ReviewMetaData {
   repository?: {
-    pullRequest?: Pick<
-      GqlPullRequestNode,
-      'baseRepository' | 'latestOpinionatedReviews' | 'reviewRequests'
-    > | null;
+    pullRequest?: Pick<GqlPullRequestNode, 'latestOpinionatedReviews' | 'reviewRequests'> | null;
   } | null;
 }
 
@@ -404,19 +402,16 @@ export async function getPRRawData(
               )
               .then((data) => ({
                 stdout: formatReviewMeta(data.repository?.pullRequest),
-                repositoryId: data.repository?.pullRequest?.baseRepository?.databaseId ?? undefined,
                 stderr: '',
               }))
         ).catch(swallowGh(`pr.reviews#${prNum}`)),
       ],
     );
-    const [stateLine, author, headSha] = prState.stdout.trimEnd().split('\n');
+    const [stateLine, author, headSha, repositoryId] = prState.stdout.trimEnd().split('\n');
     const snap: PRRawSnapshot = {
       author: author || undefined,
       ...(headSha ? { headSha } : {}),
-      ...('repositoryId' in reviewMeta && typeof reviewMeta.repositoryId === 'number'
-        ? { repositoryId: reviewMeta.repositoryId }
-        : {}),
+      ...(Number(repositoryId) ? { repositoryId: Number(repositoryId) } : {}),
       checksStdout: checks.stdout,
       checksAvailable: !checks.stderr,
       prStateStdout: stateLine ?? '',

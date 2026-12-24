@@ -24,7 +24,11 @@ import { verifyPRSourceAccountChange } from '../pr-monitoring/github-account.js'
 import type { PRMonitoringService } from '../pr-monitoring/service.js';
 import { PRReviewDispatcher } from '../pr-rules/dispatch.js';
 import { collectPRRuleSources } from '../pr-rules/github-sources.js';
-import { loadHeldRequests, settleAcceptedRequests } from '../pr-rules/held-requests.js';
+import {
+  hasOpenHeldRequests,
+  loadHeldRequests,
+  settleAcceptedRequests,
+} from '../pr-rules/held-requests.js';
 import { importPRProject } from '../pr-rules/project-import.js';
 import { buildRereviewRequest } from '../pr-rules/rereview-request.js';
 import { PRRuleService } from '../pr-rules/service.js';
@@ -79,6 +83,9 @@ export async function initPRRules(
 ): Promise<PRRuleService> {
   service?.stop();
   const store = await PRRuleStore.load(resolve(farmslotRoot(), '.pr-rules.json'));
+  loadHeldRequests();
+  // Ordinary reads are refused while a review workspace is being cleaned up; starting must not be.
+  if (hasOpenHeldRequests()) settleAcceptedRequests(store.snapshotForRetention().submissions ?? []);
   const checkpoints = await PRSourceCheckpoints.load(
     resolve(farmslotRoot(), '.pr-source-checkpoints.json'),
   );
@@ -107,8 +114,6 @@ export async function initPRRules(
       return principal ? (principal.generation ?? 0) : undefined;
     },
   );
-  loadHeldRequests();
-  settleAcceptedRequests(allSubmissions());
   setDirectPublicationAuthority({
     teams: (ownerId) => store.list(ownerId).teams,
     authorize: (ownerId, generation) => {

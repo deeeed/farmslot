@@ -231,19 +231,23 @@ async function prove() {
     await shows(cam, status('open'), 'the request waits');
 
     const admin = await client((await tokenOf({ credential: secrets.root }))?.accessToken ?? '');
-    const { team } = await admin.call<{ team: { id: string } }>(Methods.PR_TEAM_SAVE, {
-      config: {
-        name: 'App reviewers',
-        account: { host: 'github.com', login: 'fixture' },
-        sources: [{ kind: 'repository', repo: 'acme/app' }],
-        predicate: { kind: 'compare', field: 'state', operator: 'equals', value: 'open' },
-        repositories: [
-          { repo: 'acme/app', project: 'app', reviewProfile: 'standard', excludedLabels: [] },
-        ],
-        githubTeams: [],
-        notificationPrincipalIds: [],
-      },
-    });
+    const saveTeam = (name: string, saved?: { id: string; revision: number }) =>
+      admin.call<{ team: { id: string; revision: number } }>(Methods.PR_TEAM_SAVE, {
+        ...saved,
+        config: {
+          name,
+          account: { host: 'github.com', login: 'fixture' },
+          sources: [{ kind: 'repository', repo: 'acme/app' }],
+          predicate: { kind: 'compare', field: 'state', operator: 'equals', value: 'open' },
+          repositories: [
+            { repo: 'acme/app', project: 'app', reviewProfile: 'standard', excludedLabels: [] },
+          ],
+          githubTeams: [],
+          notificationPrincipalIds: [],
+        },
+      });
+    const { team } = await saveTeam('App reviewers');
+    await saveTeam('Second team');
 
     const forged = { principalId: people.root, generation: 0, login: 'root' };
     const held = await admin.call<PRReviewHeldListResult>(Methods.PR_REVIEW_HELD_LIST, {});
@@ -308,7 +312,27 @@ async function prove() {
       `return ${inRequest(waiting.id, 'held-include-note')}?.checked===false`,
       'consent for one note does not move to the next request',
     );
+    // Two teams fit, so the owner chooses. Saving that team again moves it to the end of the list.
+    const select = inRequest(waiting.id, 'held-team');
+    const selected = `${select}?.selectedOptions[0]?.text`;
+    assert.equal(await read(owner, `return ${selected}`), 'Choose a team');
+    await read(owner, `${select}.focus()`);
+    await owner.page.session.call('Input.dispatchKeyEvent', { type: 'char', text: 'A' });
+    await shows(owner, `return ${selected}==='App reviewers'`, 'the chosen team');
     await click(owner, inRequest(waiting.id, 'held-include-note'));
+    const { team: saved } = await saveTeam('App reviewers', { id: team.id, revision: 1 });
+    assert.equal(saved.revision, 2);
+    await shows(
+      owner,
+      `return ${select}?.options[2]?.value==='${team.id}'`,
+      'teams in a new order',
+    );
+    assert.equal(await read(owner, `return ${selected}`), 'App reviewers');
+    assert.equal(
+      await read(owner, `return ${inRequest(waiting.id, 'held-include-note')}.checked`),
+      true,
+    );
+    await shot(owner, 'held-team-chosen');
     await click(owner, inRequest(waiting.id, 'held-accept'));
     await shows(cam, status('accepted'), 'Cam is told', 30_000);
     await shot(cam, 'member-request-accepted');
@@ -321,6 +345,8 @@ async function prove() {
     assert.equal(contribution.requestedBy?.principalId, `gh-${CAM}`);
     assert.equal(contribution.requestedBy?.login, 'cam-gh');
     assert.equal(contribution.requesterNote, NOTE);
+    assert.equal(contribution.teamId, team.id);
+    assert.equal(contribution.teamRevision, 2);
     assert.equal(contribution.ownerId, people.root);
     const { submissions = [] } = await rules();
     assert.equal(submissions.length, 1);

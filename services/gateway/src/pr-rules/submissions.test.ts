@@ -257,6 +257,20 @@ test('an accepted request reviews only the commit and team policy it was accepte
   const changed = await store.saveTeam('owner', team.config, team.id, team.revision);
   const outdated = await admit('policy', item, changed.revision);
   assert.match(outdated.error ?? '', /team policy changed/u);
+  assert.ok(outdated.supersededAt);
+  const unread = await store.submit('owner', { ...request, idempotencyKey: 'unread' }, undefined, {
+    ...accepted,
+    requestId: 'unread',
+  });
+  const failed = await store.applySubmission(
+    'owner',
+    unread.id,
+    unread.revision,
+    changed.revision,
+    { error: 'GitHub is unavailable' },
+  );
+  assert.match(failed.error ?? '', /team policy changed/u);
+  assert.ok(failed.supersededAt, 'an outage does not keep an outdated acceptance alive');
   const restarted = await PRRuleStore.load(file);
   assert.deepEqual(restarted.submission(current.id, 'owner').accepted, {
     ...accepted,

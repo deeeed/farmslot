@@ -1,6 +1,6 @@
 // Which repositories each member may read on GitHub (ADR-084). Members see a repository only after a
 // clear "yes" that is less than 15 minutes old: no answer, or an outage that lasts longer, hides it.
-import type { GitHubAppApi } from '@farmslot/credential-store';
+import type { GitHubAppApi, GitHubUser } from '@farmslot/credential-store';
 
 export const REPOSITORY_ACCESS_MS = 15 * 60_000;
 /** Asked again early, so an answer is replaced before it runs out. */
@@ -66,7 +66,10 @@ export class RepositoryAccess {
     return this.logins.get(userId);
   }
 
-  /** Asks about the pairs whose answer is missing or old. The cost is repositories times members. */
+  /**
+   * Asks about the pairs whose answer is missing or old. The cost is repositories times members, plus
+   * two reads for each repository asked about.
+   */
   async refresh(wanted: readonly AccessWanted[]): Promise<void> {
     const api = this.api();
     if (!api) return;
@@ -88,25 +91,34 @@ export class RepositoryAccess {
         ? []
         : asked.map((repo) => ({ repo, user: { id: userId, login } }));
     });
-    await eachOf([...new Set(pairs.map(({ repo }) => repo))], (repo) => this.identify(api, repo));
-    await eachOf(pairs, async ({ repo, user }) => {
-      const repository = this.repositories.get(repo.toLowerCase());
-      const at = Date.now();
-      const allowed = repository && (await api.canReadRepository(repo, user).catch(noAnswer));
-      this.attempted(repo, user.id);
-      // Without an answer the earlier one keeps its own 15 minutes.
-      if (repository && allowed !== undefined)
-        this.answers.set(`${repository.id}:${user.id}`, { allowed, at });
-    });
+    await eachOf([...new Set(pairs.map(({ repo }) => repo))], (repo) =>
+      this.askRepository(
+        api,
+        repo,
+        pairs.filter((pair) => pair.repo === repo).map(({ user }) => user),
+      ),
+    );
   }
 
-  private async identify(api: GitHubAppApi, repo: string): Promise<void> {
-    const name = repo.toLowerCase();
-    const known = this.repositories.get(name);
+  /**
+   * GitHub answers permissions by name, so the name is resolved before and after the questions: the
+   * answers count only when it was the same repository throughout.
+   */
+  private async askRepository(api: GitHubAppApi, repo: string, users: GitHubUser[]): Promise<void> {
     const at = Date.now();
-    if (known && at - known.at < REFRESH_MS) return;
     const id = await api.repositoryId(repo).catch(noAnswer);
-    if (id !== undefined) this.repositories.set(name, { id, at });
+    const answers: { userId: number; allowed: boolean }[] = [];
+    if (id !== undefined)
+      await eachOf(users, async (user) => {
+        const allowed = await api.canReadRepository(repo, user).catch(noAnswer);
+        if (allowed !== undefined) answers.push({ userId: user.id, allowed });
+      });
+    const same = answers.length > 0 && (await api.repositoryId(repo).catch(noAnswer)) === id;
+    for (const user of users) this.attempted(repo, user.id);
+    // Without an answer the earlier one keeps its own 15 minutes.
+    if (id === undefined || !same) return;
+    this.repositories.set(repo.toLowerCase(), { id, at });
+    for (const { userId, allowed } of answers) this.answers.set(`${id}:${userId}`, { allowed, at });
   }
 
   private isDue(repo: string, userId: number): boolean {

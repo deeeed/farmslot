@@ -76,7 +76,7 @@ import { resolvePreviewQaPreset } from './qa-preset.js';
 import type { PRSourceCheckpoints } from './source-checkpoints.js';
 import { requestedSourceReview, validateQaSourceReview } from './source-review.js';
 import type { PRRuleStore } from './store.js';
-import { submissionEnded } from './submissions.js';
+import { acceptedPolicyChanged, submissionEnded } from './submissions.js';
 
 export class PRRuleService {
   private timer?: ReturnType<typeof setInterval>;
@@ -1076,6 +1076,8 @@ export class PRRuleService {
     let result: Parameters<PRRuleStore['applySubmission']>[4];
     try {
       this.assertAuthorized(ownerId);
+      const outdated = acceptedPolicyChanged(submission.accepted, team.revision);
+      if (outdated) throw new Error(outdated);
       const projectName = team.config.repositories.find(
         (policy) => policy.repo.toLowerCase() === submission.request.pr.repo.toLowerCase(),
       )?.project;

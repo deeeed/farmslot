@@ -82,17 +82,29 @@ export function createReviewSubmission(
   return submission;
 }
 
-/** An acceptance covers one commit under one team revision. */
-function supersededReason(
+/** An acceptance covers one team revision, which is known without asking GitHub. */
+export function acceptedPolicyChanged(
   accepted: AcceptedReviewRequest | undefined,
-  item: PRRulePreviewItem,
   teamRevision: number,
 ): string | undefined {
-  if (accepted && accepted.headSha !== item.subject.headSha)
-    return 'The pull request changed after this review request was accepted; it needs a new request';
-  if (accepted && accepted.teamRevision !== teamRevision)
-    return 'The team policy changed after this review request was accepted; it needs a new request';
-  return undefined;
+  return accepted && accepted.teamRevision !== teamRevision
+    ? 'The team policy changed after this review request was accepted; it needs a new request'
+    : undefined;
+}
+
+/** Ends an acceptance whose team policy or commit changed. The commit is unknown if a read failed. */
+function supersede(
+  submission: PRReviewSubmission,
+  teamRevision: number,
+  headSha?: string,
+): string | undefined {
+  const { accepted } = submission;
+  const reason =
+    accepted && headSha && accepted.headSha !== headSha
+      ? 'The pull request changed after this review request was accepted; it needs a new request'
+      : acceptedPolicyChanged(accepted, teamRevision);
+  if (reason) submission.supersededAt = submission.checkedAt;
+  return reason;
 }
 
 /** Why this PR may not be reviewed now. A superseded acceptance is over; anything else may pass. */
@@ -101,11 +113,8 @@ function submissionProblem(
   item: PRRulePreviewItem,
   teamRevision: number,
 ): string | undefined {
-  const superseded = supersededReason(submission.accepted, item, teamRevision);
-  if (superseded) {
-    submission.supersededAt = submission.checkedAt;
-    return superseded;
-  }
+  const superseded = supersede(submission, teamRevision, item.subject.headSha);
+  if (superseded) return superseded;
   if (item.match.state === 'match') return undefined;
   return item.match.reasons.join('; ') || 'PR does not match the team review policy';
 }
@@ -154,7 +163,7 @@ export async function applyReviewSubmission(
   submission.revision += 1;
   submission.checkedAt = new Date().toISOString();
   submission.updatedAt = submission.checkedAt;
-  if ('error' in result) submission.error = result.error;
+  if ('error' in result) submission.error = supersede(submission, team.revision) ?? result.error;
   else {
     const { item } = result;
     if (!isDeepStrictEqual(item.sourceReview, submission.sourceReview))

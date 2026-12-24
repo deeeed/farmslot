@@ -18,6 +18,8 @@ import { memberStyles } from '../member/member-workspace-styles.js';
 @customElement('held-review-requests')
 export class HeldReviewRequests extends LitElement {
   @state() private requests: HeldReviewRequest[] = [];
+  /** The team shown for each request, by id: a refresh may list the teams in another order. */
+  @state() private chosen: Readonly<Record<string, string>> = {};
   @state() private busy = '';
   @state() private failure: { id: string; text: string } | null = null;
   private reads = 0;
@@ -53,6 +55,13 @@ export class HeldReviewRequests extends LitElement {
         Methods.PR_REVIEW_HELD_LIST,
       );
       if (read !== this.reads) return;
+      // The only team is the obvious choice, but it does not pass to a team that replaces it later.
+      this.chosen = Object.fromEntries(
+        requests.flatMap(({ id, teams }) => {
+          const team = this.chosen[id] ?? (teams.length === 1 ? teams[0].id : undefined);
+          return team ? [[id, team]] : [];
+        }),
+      );
       this.requests = requests;
       if (this.failure && !requests.some(({ id }) => id === this.failure?.id)) this.failure = null;
     } catch (error) {
@@ -82,7 +91,7 @@ export class HeldReviewRequests extends LitElement {
     event.preventDefault();
     if (!(event.currentTarget instanceof HTMLFormElement) || !request.currentHeadSha) return;
     const chosen = new FormData(event.currentTarget);
-    const team = request.teams.find(({ id }) => id === chosen.get('team'));
+    const team = request.teams.find(({ id }) => id === this.chosen[request.id]);
     if (!team) return;
     void this.decide(request.id, Methods.PR_REVIEW_HELD_ACCEPT, {
       id: request.id,
@@ -98,9 +107,21 @@ export class HeldReviewRequests extends LitElement {
       return html`<span class="muted">The board no longer lists this pull request.</span>`;
     if (!request.teams.length)
       return html`<span class="muted">None of your teams reviews this repository.</span>`;
+    const team = request.teams.find(({ id }) => id === this.chosen[request.id]);
     return html`
-      <select name="team" aria-label="Review team">
-        ${request.teams.map((team) => html`<option value=${team.id}>${team.name}</option>`)}
+      <select
+        required
+        aria-label="Review team"
+        data-testid="held-team"
+        @change=${(event: Event) => {
+          if (event.target instanceof HTMLSelectElement)
+            this.chosen = { ...this.chosen, [request.id]: event.target.value };
+        }}
+      >
+        <option value="" .selected=${!team}>Choose a team</option>
+        ${request.teams.map(
+          ({ id, name }) => html`<option value=${id} .selected=${id === team?.id}>${name}</option>`,
+        )}
       </select>
       ${request.note
         ? html`<label

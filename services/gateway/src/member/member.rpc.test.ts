@@ -42,6 +42,7 @@ const { resetPRListCacheForTests, servePRList, startPRListRefresher } =
 const { loadHeldRequests, openHeldRequests } = await import('../pr-rules/held-requests.js');
 const { initPRMonitoring } = await import('../methods/pr-watch.js');
 const { initPRRules } = await import('../methods/pr-rules.js');
+const { noteReviewWorkspaceRetirement } = await import('../review-workspaces/storage-use.js');
 
 const HEAD = 'a'.repeat(40);
 const OPEN = 'acme/app';
@@ -264,9 +265,22 @@ test('a reused repository name does not show the rows of the repository that had
   f.board.rows[2] = { ...f.board.rows[2], repositoryId: 9003 };
   await f.collect();
   assert.deepEqual(numbers(await board(client)), [1, 2, 3]);
+  // The name moves again while a mapping and answers for it are already held.
+  f.github.repositories.set(PRIVATE, { id: 9004 });
+  mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  t.after(() => mock.timers.reset());
+  mock.timers.tick(61_000);
+  const { client: carol } = await f.signInMember(CAROL);
+  await settled(carol);
+  await checkMemberWorkspaces();
+  assert.deepEqual(
+    numbers(await board(carol)),
+    [1, 2],
+    'an answer about 9004 is not one about 9003',
+  );
   f.board.rows[0] = { ...f.board.rows[0], repositoryId: undefined };
   await f.collect();
-  assert.deepEqual(numbers(await board(client)), [2, 3], 'an unidentified row is nobody’s');
+  assert.deepEqual(numbers(await board(client)), [2], 'an unidentified row is nobody’s');
 });
 
 test('coming back within minutes asks GitHub nothing again', async (t) => {
@@ -480,4 +494,52 @@ test('request limits hold, and a refused one leaves nothing behind', async (t) =
   assert.equal(f.github.requests.length, asked, 'no request reached GitHub');
   const { payload } = await client.call(Methods.MEMBER_REVIEW_LIST, {});
   assert.equal((payload as MemberReviewListResult).requests.length, 10);
+});
+
+test('the gateway starts with a request waiting while a review workspace is cleaned up', async (t) => {
+  const f = await members(t);
+  const createdAt = new Date().toISOString();
+  const pr = { host: 'github.com', repo: OPEN, number: 7 };
+  const rulesFile = join(farm, '.pr-rules.json');
+  const intent = { id: 'old', pr, headSha: HEAD, reviewProfile: 'standard', status: 'queued' };
+  writeFileSync(
+    rulesFile,
+    JSON.stringify({
+      version: 1,
+      teams: [],
+      rules: [],
+      intents: [{ ...intent, contributions: [], createdAt, updatedAt: createdAt }],
+    }),
+  );
+  const { client } = await f.signInMember(ALICE);
+  await settled(client);
+  await client.call(Methods.PR_REVIEW_HOLD, { repo: OPEN, pr: 1 });
+  const retiring = {
+    id: 'retiring',
+    ticketOrPr: `${OPEN}#7`,
+    reviewWorkspace: {
+      workspaceId: 'workspace',
+      machine: 'node',
+      executionNodeId: 'node',
+      checkoutPath: '/owned/source',
+      taskPath: '/owned/task',
+      artifactPath: '/owned/task/artifacts',
+      retirement: { id: 'retirement', startedAt: createdAt, pr },
+    },
+  };
+  noteReviewWorkspaceRetirement(retiring);
+  const auth = f.gateway.runtime;
+  const monitors = await initPRMonitoring(auth, broadcastPrincipalEvent, false);
+  const rules = await initPRRules(auth, broadcastPrincipalEvent, false, monitors);
+  t.after(() => {
+    rules.stop();
+    monitors.stop();
+    rmSync(rulesFile, { force: true });
+  });
+  assert.throws(() => rules.store.snapshot(), /cleanup/u);
+  assert.equal(openHeldRequests().length, 1);
+  noteReviewWorkspaceRetirement(
+    { ...retiring, reviewWorkspace: { ...retiring.reviewWorkspace, cleanedAt: createdAt } },
+    true,
+  );
 });

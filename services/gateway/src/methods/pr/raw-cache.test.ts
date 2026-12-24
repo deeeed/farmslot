@@ -216,6 +216,7 @@ test('synthesizeRawSnapshotFromGraphQL emits a single TSV line for prState with 
     reviewDecision: '',
     headRefName: 'feat/y',
     headRefOid: 'c'.repeat(40),
+    baseRepository: { databaseId: 7001 },
     title: 'PR with\ttab in title',
     statusCheckRollup: { contexts: { nodes: [] } },
     comments: { nodes: [] },
@@ -235,6 +236,7 @@ test('synthesizeRawSnapshotFromGraphQL emits a single TSV line for prState with 
   // Title may contain tabs; consumers slice(9).join('\t') to recover it.
   assert.equal(parts.slice(9).join('\t'), 'PR with\ttab in title');
   assert.equal(snap.headSha, 'c'.repeat(40), 'the batched read carries the PR head');
+  assert.equal(snap.repositoryId, 7001);
 });
 
 test('synthesizeRawSnapshotFromGraphQL → parseJsonLines truncates body and tags Bot authors with [bot] suffix', () => {
