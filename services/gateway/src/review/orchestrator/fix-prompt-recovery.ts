@@ -5,6 +5,7 @@ import { type AgentContext, primaryRoleForFlow } from '@farmslot/protocol';
 import { selectAgentContext, upsertAgentContext } from '../../agents/contexts.js';
 import { signalFromAttempt } from '../../agents/runtime-recovery.js';
 import { resolveProjectRuntimeDir } from '../../core/config.js';
+import { blindTrialWorkerBoundary } from '../../evals/blind-git.js';
 import { prepareRetainedRunCapabilities } from '../../run-engine/declared-capabilities.js';
 import { RUNNER_LAUNCH_READY_TIMEOUT_MS } from '../../runners/launch-command.js';
 import { readLaunchAckSignalSnapshot } from '../../runners/prompt-delivery-evidence.js';
@@ -227,6 +228,7 @@ async function deliverRecoveredTmuxFixPrompt(opts: {
     promptMarker: REVIEW_FIX_CHECKLIST_TARGET.checklist,
     safetyTier: run.safetyTier,
     runtimeDir,
+    blindTrialBoundary: blindTrialWorkerBoundary(run),
     taskDir,
     taskFile,
     replacementReadySignalPath: primaryContext?.signalFile,

@@ -2,6 +2,7 @@ import { type ReviewAttempt, type Run } from '@farmslot/protocol';
 
 import { upsertAgentContext } from '../../agents/contexts.js';
 import { onSlotReset } from '../../core/state.js';
+import { runEvalFixTurn } from '../../evals/fix-turn.js';
 import { readEvalJudgeReceipt, recordEvalJudgeResult } from '../../evals/judge.js';
 import { getRun, persistRunNow } from '../../runs/store.js';
 import { withNativeReviewMutation, withNativeReviewOperation } from '../native-review-operation.js';
@@ -53,6 +54,10 @@ export async function executeReview(
   const result = await withNativeReviewOperation(run, async () => {
     const { reconcileUnconfirmedReviewStops } = await import('../reconcile-unconfirmed-stops.js');
     await reconcileUnconfirmedReviewStops(runId);
+    const withFixTurn = (first: ReviewResult) =>
+      runEvalFixTurn(runId, first, () =>
+        executeOwnedReview(runId, slotId, { ...options, resumeFromResult: first }),
+      );
     const cached = await readEvalJudgeReceipt(getRun(runId) ?? run);
     if (cached) {
       if (cached.contextId) {
@@ -68,12 +73,12 @@ export async function executeReview(
         const { stopSettledReviewer } = await import('../native-review-agent.js');
         await stopSettledReviewer(runId, cached.contextId);
       }
-      return cached.result;
+      return withFixTurn(cached.result);
     }
     const completed = await executeOwnedReview(runId, slotId, options);
     if (run.engineState?.evalExperiment)
       await withNativeReviewMutation(() => recordEvalJudgeResult(getRun(runId) ?? run, completed));
-    return completed;
+    return withFixTurn(completed);
   });
   // Pipeline and publication reviews both end here: a pass is what was reviewed.
   if (result.verdict === 'pass' && !result.skipped) {

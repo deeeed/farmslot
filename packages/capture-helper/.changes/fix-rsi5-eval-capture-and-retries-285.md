@@ -1,0 +1,1 @@
+- An outdated-broker error asks the caller to wait for the shared broker to exit when idle, instead of suggesting to stop it.

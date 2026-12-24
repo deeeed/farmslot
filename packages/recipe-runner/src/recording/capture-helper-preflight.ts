@@ -14,6 +14,7 @@ import {
   type ParsedLockMarker,
   parsePsEtimeMs,
   probeBrokerSocket,
+  PROCESS_INSPECT_TIMEOUT_MS,
   type ProcessObservation,
   readLockMarker,
   resolveProcessAgeMs,
@@ -54,6 +55,7 @@ export interface CaptureHelperLockDiagnostic {
 }
 
 export interface CaptureSlotWait {
+  /** Bounds the wait for the slot: no attempt starts after it. One already started keeps its own limits. */
   waitMs: number;
   pollMs: number;
 }
@@ -63,6 +65,13 @@ export interface CaptureSlotWait {
  * host user's capture lock.
  */
 export class CaptureSlotBusy extends Error {}
+
+/**
+ * Every slot on the host records through one broker, so a worker that stops it ends the other
+ * slots' recordings. Busy and unhealthy reports leave the holder to the operator.
+ */
+const SHARED_HOLDER_ADVICE =
+  'Every slot on this host shares it: do not stop its process or touch its lock or socket files. Retry later, report it to the operator, or pass --record-video=off.';
 
 /**
  * Retries `attempt` while another finite recording holds the capture slot, or
@@ -75,23 +84,97 @@ export async function whenCaptureSlotFree<T>(
   preflight: CaptureHelperPreflightOptions | false,
 ): Promise<T> {
   const deadline = Date.now() + wait.waitMs;
+  const inspect = preflight !== false && wait.waitMs > 0 ? preflight : undefined;
   let inspectedBusyLock = false;
   for (;;) {
     try {
       return await attempt();
     } catch (error) {
       if (!(error instanceof CaptureSlotBusy)) throw error;
-      if (!inspectedBusyLock && preflight !== false && wait.waitMs > 0) {
-        inspectedBusyLock = true;
-        const lockIssue = await inspectCaptureLockOnBusy(preflight);
-        if (lockIssue) throw new CaptureSlotBusy(`${lockIssue.message} ${lockIssue.suggestedFix}`);
-      }
-      if (Date.now() + wait.pollMs > deadline)
-        throw new CaptureSlotBusy(
-          `${wait.waitMs > 0 ? `Waited ${Math.round(wait.waitMs / 1000)} s for this host's capture slot; a` : 'A'}nother capture-helper command, likely a recording in another slot, holds it (capture_busy; lock /tmp/capture-helper-<uid>.lock).`,
-        );
     }
-    await delay(wait.pollMs, undefined, { signal });
+    if (inspect && !inspectedBusyLock) {
+      inspectedBusyLock = true;
+      const lockIssue = await inspectCaptureLockOnBusy(inspect, inspectionMs(deadline));
+      if (lockIssue) throw new CaptureSlotBusy(`${lockIssue.message} ${lockIssue.suggestedFix}`);
+    }
+    const outdated = inspect && (await findOutdatedBroker(inspect, deadline));
+    if (inspect && outdated) await outdatedBrokerExit(outdated, inspect, wait, deadline, signal);
+    // Jitter keeps slots refused together from retrying together.
+    const pauseMs = wait.pollMs * (outdated ? Math.random() : 0.5 + Math.random());
+    await delay(Math.max(0, Math.min(pauseMs, deadline - Date.now())), undefined, { signal });
+    if (Date.now() >= deadline)
+      throw new CaptureSlotBusy(
+        `${wait.waitMs > 0 ? `Waited ${Math.round(wait.waitMs / 1000)} s for this host's capture slot; a` : 'A'}nother capture-helper command, likely a recording in another slot, holds it (capture_busy). ${SHARED_HOLDER_ADVICE}`,
+      );
+  }
+}
+
+/** What a process lookup may take of the wait; `execFile` reads 0 as no limit. */
+const inspectionMs = (deadline: number) =>
+  Math.max(1, Math.min(PROCESS_INSPECT_TIMEOUT_MS, deadline - Date.now()));
+
+interface OutdatedBroker {
+  pid: number;
+  version: string;
+  /** Started without an idle timeout, so waiting never ends it. */
+  persistent: boolean;
+}
+
+/**
+ * The live broker, when it is too old for this caller and refuses it with `capture_busy` until
+ * it exits. As in capture-helper, output roots need the capability, and a broker without any
+ * capabilities serves only callers of its own socket.
+ */
+async function findOutdatedBroker(
+  options: CaptureHelperPreflightOptions,
+  deadline: number,
+): Promise<OutdatedBroker | null> {
+  const leftMs = deadline - Date.now();
+  if (leftMs <= 0) return null;
+  const paths = resolveCaptureHelperPaths(options);
+  const marker = await readLockMarker(paths.lockPath);
+  if (marker?.kind !== 'broker' || !marker.pid || !isPidAlive(marker.pid)) return null;
+  const probe = await probeBrokerSocket(
+    marker.socketPath ?? paths.socketPath,
+    Math.min(options.probeTimeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS, leftMs),
+  );
+  if (probe.kind !== 'hello') return null;
+  const pid = marker.pid;
+  const { brokerVersion: version, capabilities } = probe.hello;
+  const needsOutputRoots = (options.env ?? process.env).CAPTURE_HELPER_OUTPUT_ROOTS !== undefined;
+  const serves = needsOutputRoots
+    ? capabilities?.includes('output_roots_v1')
+    : capabilities || markerTargetsSocket(marker, paths.socketPath);
+  if (serves) return null;
+  const command = (await inspectProcess(pid, inspectionMs(deadline)))?.command ?? '';
+  const idleTimeout = /\s--idle-timeout\s+(\S+)/u.exec(command)?.[1];
+  return { pid, version, persistent: /\sdaemon\b/u.test(command) && !(Number(idleTimeout) > 0) };
+}
+
+/**
+ * Waits for an outdated broker to give up the lock without connecting to it. Each connection restarts its
+ * idle timeout, so slots that keep retrying hold it open and never record.
+ */
+async function outdatedBrokerExit(
+  broker: OutdatedBroker,
+  options: CaptureHelperPreflightOptions,
+  wait: CaptureSlotWait,
+  deadline: number,
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  const holder = `an older capture-helper broker (${broker.version || 'unknown version'}, pid ${broker.pid}) that cannot serve this recording`;
+  if (broker.persistent)
+    throw new CaptureSlotBusy(
+      `This host's capture slot is held by ${holder} and has no idle timeout, so waiting will not free it (capture_busy). ${SHARED_HOLDER_ADVICE}`,
+    );
+  const { lockPath } = resolveCaptureHelperPaths(options);
+  while (isPidAlive(broker.pid) && (await readLockMarker(lockPath))?.pid === broker.pid) {
+    const leftMs = deadline - Date.now();
+    if (leftMs <= 0)
+      throw new CaptureSlotBusy(
+        `Waited ${Math.round(wait.waitMs / 1000)} s for this host's capture slot, held by ${holder} and still in use by other commands (capture_busy). ${SHARED_HOLDER_ADVICE}`,
+      );
+    await delay(Math.min(wait.pollMs, leftMs), undefined, { signal });
   }
 }
 
@@ -156,7 +239,6 @@ export async function preflightCaptureHelper(
       pid: marker.pid,
       commandHint: marker.command,
       startedAtMs: marker.startedAtMs,
-      lockPath: paths.lockPath,
       maxForeignLockAgeMs: config.maxForeignLockAgeMs,
       now: config.now,
     });
@@ -248,6 +330,7 @@ async function probeBrokerWithoutSocket(
  */
 export async function inspectCaptureLockOnBusy(
   options: CaptureHelperPreflightOptions = {},
+  timeoutMs = PROCESS_INSPECT_TIMEOUT_MS,
 ): Promise<CaptureHelperLockDiagnostic | null> {
   const paths = resolveCaptureHelperPaths(options);
   const maxForeignLockAgeMs = options.maxForeignLockAgeMs ?? DEFAULT_MAX_FOREIGN_LOCK_AGE_MS;
@@ -259,17 +342,16 @@ export async function inspectCaptureLockOnBusy(
       pid: marker.pid,
       commandHint: marker.command,
       startedAtMs: marker.startedAtMs,
-      lockPath: paths.lockPath,
       maxForeignLockAgeMs,
       now,
+      timeoutMs,
     });
   }
-  const holders = await findLegacyCaptureHelperHolders(paths.lockPath);
+  const holders = await findLegacyCaptureHelperHolders(paths.lockPath, timeoutMs);
   for (const holder of holders) {
     if (holder.pid === process.pid || !isPidAlive(holder.pid)) continue;
     const diagnostic = await classifyDirectLockHolder({
       pid: holder.pid,
-      lockPath: paths.lockPath,
       maxForeignLockAgeMs,
       now,
       observedProcess: holder,
@@ -314,15 +396,11 @@ function unhealthyDaemonResult(
   reason: string,
 ): CaptureHelperPreflightResult {
   const pidText = pid !== undefined ? ` pid ${pid}` : '';
-  const killHint =
-    pid !== undefined
-      ? `Stop the unresponsive daemon (\`kill ${pid}\`) and retry`
-      : `Inspect processes holding ${socketPath} and retry`;
   return {
     ok: false,
     code: 'capture_helper_unhealthy_daemon',
     message: `capture-helper daemon${pidText} at ${socketPath} failed preflight health probe (${reason}).`,
-    suggestedFix: `${killHint}, or pass --record-video=off.`,
+    suggestedFix: SHARED_HOLDER_ADVICE,
   };
 }
 
@@ -330,14 +408,13 @@ async function classifyDirectLockHolder(input: {
   pid: number;
   commandHint?: string;
   startedAtMs?: number;
-  lockPath: string;
   maxForeignLockAgeMs: number;
   now: () => number;
   observedProcess?: ProcessObservation;
+  timeoutMs?: number;
 }): Promise<CaptureHelperLockDiagnostic | null> {
-  const { pid, commandHint, startedAtMs, lockPath, maxForeignLockAgeMs, now, observedProcess } =
-    input;
-  const info = observedProcess ?? (await inspectProcess(pid));
+  const { pid, commandHint, startedAtMs, maxForeignLockAgeMs, now, observedProcess } = input;
+  const info = observedProcess ?? (await inspectProcess(pid, input.timeoutMs));
   const ageMs = startedAtMs !== undefined ? Math.max(0, now() - startedAtMs) : info?.ageMs;
   const command = commandHint ?? extractCaptureCommand(info?.command);
   const ageLabel = ageMs !== undefined ? ` (age ${formatDuration(ageMs)})` : '';
@@ -345,16 +422,16 @@ async function classifyDirectLockHolder(input: {
   if (command === 'stream' || command === 'capture') {
     return {
       code: 'capture_busy',
-      message: `Host capture lock (${lockPath}) is held by persistent capture-helper ${command} pid ${pid}${ageLabel}; waiting 600 s will not clear an active live stream.`,
-      suggestedFix: `Stop the live stream holding pid ${pid} or run with --record-video=off.`,
+      message: `Host capture lock is held by persistent capture-helper ${command} pid ${pid}${ageLabel}; waiting 600 s will not clear an active live stream.`,
+      suggestedFix: SHARED_HOLDER_ADVICE,
     };
   }
   if (ageMs !== undefined && ageMs > maxForeignLockAgeMs) {
     const label = command ? `capture-helper ${command}` : info?.command || 'unknown process';
     return {
       code: 'capture_busy',
-      message: `Host capture lock (${lockPath}) has been held by pid ${pid} (${label}) for ${formatDuration(ageMs)}, exceeding the ${formatDuration(maxForeignLockAgeMs)} stale lock bound.`,
-      suggestedFix: `Inspect pid ${pid} (\`ps -p ${pid} -o pid,etime,command\`) and terminate it if stuck, or pass --record-video=off.`,
+      message: `Host capture lock has been held by pid ${pid} (${label}) for ${formatDuration(ageMs)}, exceeding the ${formatDuration(maxForeignLockAgeMs)} stale lock bound.`,
+      suggestedFix: SHARED_HOLDER_ADVICE,
     };
   }
   return null;

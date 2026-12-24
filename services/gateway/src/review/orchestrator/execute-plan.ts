@@ -13,6 +13,7 @@ import {
 } from '@farmslot/review-dispatch';
 
 import { loadSlotVars } from '../../core/config.js';
+import { EVAL_REVIEW_SCOPE } from '../../evals/fix-turn.js';
 import { normalizeRunner } from '../../runners/registry.js';
 import { getRun } from '../../runs/store.js';
 import {
@@ -151,7 +152,10 @@ export async function prepareReviewExecutionPlan(
 ): Promise<{ plan: ReviewExecutionPlan } | { skipped: ReviewResult }> {
   const evalJudge = Boolean(run.engineState?.evalExperiment);
   if (evalJudge) {
-    if (options.resumeFromResult || options.reservedFixPass)
+    if (
+      options.reservedFixPass ||
+      (options.resumeFromResult && !run.engineState?.evalExperiment?.reviewMaxRetries)
+    )
       throw new Error('Eval first-output judging has no worker-fix continuation');
     const { readFrozenEvalFirstOutputPackage } = await import('../../evals/package-store.js');
     if (!(await readFrozenEvalFirstOutputPackage(run)))
@@ -183,13 +187,14 @@ export async function prepareReviewExecutionPlan(
     configuredMaxRetries: config.max_retries,
     requestedMaxRetries: options.maxRetries,
     evalJudge,
+    evalMaxRetries: trial?.reviewMaxRetries,
   });
   // Callers own the review contract: base review records its depth on the step,
   // publication reviews carry theirs on the plan. There is no implicit live default.
   const validationDepth = options.validationDepth ?? options.resumeFromResult?.validationDepth;
   if (!validationDepth)
     throw new Error(`Review for run ${runId} requires an explicit validation depth`);
-  const artifactScope = evalJudge ? 'eval-first-output' : (options.artifactScope ?? null);
+  const artifactScope = evalJudge ? EVAL_REVIEW_SCOPE : (options.artifactScope ?? null);
   const mode = evalJudge
     ? 'cold'
     : resolveReviewMode({ explicitMode: options.mode, defaultMode: config.mode });

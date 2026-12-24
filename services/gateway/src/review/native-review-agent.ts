@@ -1196,7 +1196,7 @@ async function runNativeReviewAttempt(
             attempts: [
               {
                 mode: 'cold',
-                loopNumber: 1,
+                loopNumber,
                 verdict: feedback.verdict,
                 issues: feedback.issues,
                 unresolvedCount: feedback.issues.length,

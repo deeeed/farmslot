@@ -5,6 +5,7 @@ import {
   selectAgentContext,
   upsertAgentContext,
 } from '../../agents/contexts.js';
+import { blindTrialWorkerBoundary } from '../../evals/blind-git.js';
 import { prepareRetainedRunCapabilities } from '../../run-engine/declared-capabilities.js';
 import {
   explicitPiHarnessProfileForRun,
@@ -102,6 +103,7 @@ function createTmuxFixPromptDeliverer(opts: {
       safetyTier: latestRun?.safetyTier,
       modelQuestions: modelQuestionsForRun(latestRun),
       harnessProfileId: explicitPiHarnessProfileForRun(latestRun, runner),
+      blindTrialBoundary: blindTrialWorkerBoundary(latestRun),
       runtimeDir: artifacts.runtimeDir,
       taskDir,
       taskFile: fixTaskFile,

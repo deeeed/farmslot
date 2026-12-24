@@ -194,7 +194,7 @@ func runServeClient(_ config: Config) -> Never {
               (hello.capabilities ?? []).contains(ServeProtocol.capability) else {
             failServeStartup(
                 code: "unsupported_capability",
-                message: "running capture-helper broker \(hello.brokerVersion) (pid \(hello.brokerPid)) does not support \(ServeProtocol.capability); it exits after its idle timeout, or stop it and retry"
+                message: "running capture-helper broker \(hello.brokerVersion) (pid \(hello.brokerPid)) does not support \(ServeProtocol.capability); other slots may be using it, so wait for it to exit when idle and retry"
             )
         }
         if let error = missingOutputRootsError(config, hello: hello, environment: environment) {
