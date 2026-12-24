@@ -1,1 +1,2 @@
 - Links in an HTML drop open a new tab instead of replacing the drop, in Command Center and in the `/drops/<slug>` viewer. The raw content, its policy and the sandbox are unchanged.
+- The link script of a previewed drop asks Command Center for the gateway's own `/#...` views too, and ignores addresses with a login in them.
