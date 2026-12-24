@@ -188,6 +188,12 @@ async function prove() {
     const camClient = await client(await gitHubToken(CAM));
     const danClient = await client(await gitHubToken(DAN));
     const probe = await joinRaw(camClient, 'probe');
+    // It comes back once: a machine that already waits is held like a new one.
+    (await rawNode(probe.machine, probe.credential)).close();
+    await until(
+      async () => (await enrolled(admin, probe.machine))?.online === false,
+      'the probe is offline',
+    );
     const silent = await rawNode(probe.machine, probe.credential);
     // What the fleet does to a registered node: refreshes, chats, commands, and false reports back.
     silent.send({
@@ -335,6 +341,12 @@ async function prove() {
       };
       assert.ok(!JSON.stringify(others[name]).includes('accepted'), JSON.stringify(others));
     }
+    const search = async (person: typeof admin, scope: object) =>
+      JSON.stringify(
+        await person.call(Methods.NATIVE_SESSION_SEARCH, { query: 'On my own machine', ...scope }),
+      ).includes(session.id);
+    await until(() => search(camClient, { executionNodeId: MACHINE }), 'the owner finds the chat');
+    assert.equal(await search(admin, {}), false, 'an administrator does not find it');
     pass('1c its owner opens a chat there, and nobody else can', {
       executionNodeId: answered.executionNodeId,
       others,
