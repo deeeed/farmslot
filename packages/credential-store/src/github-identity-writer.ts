@@ -14,9 +14,23 @@ import {
   type MembershipCheckResult,
   signInGitHubIdentity,
 } from './external-identities.js';
-import { type GitHubAppSecrets, writeGitHubAppSecrets } from './github-app-secrets.js';
+import {
+  type GitHubAppSecrets,
+  newGitHubAppKeySet,
+  preparedGitHubAppKeySet,
+  removeGitHubAppSecrets,
+  writeGitHubAppSecrets,
+} from './github-app-secrets.js';
 import { issuePersonSession } from './person-sessions.js';
 import { prepareSecretWork } from './secret-work.js';
+
+/** What `farmslot org init` learned from GitHub. */
+export interface GitHubOrganizationDraft extends Omit<
+  GitHubOrganizationBinding,
+  'boundAt' | 'app'
+> {
+  app: Omit<GitHubOrganizationBinding['app'], 'keySet'>;
+}
 
 export class GitHubIdentityWriter {
   constructor(
@@ -25,18 +39,30 @@ export class GitHubIdentityWriter {
   ) {}
 
   /**
-   * Upgrades the store to version 3, so it refuses while any gateway runs on this home. The App's
-   * keys are written only once nothing can refuse the binding any more: a refusal changes no file.
+   * Upgrades the store to version 3, so it refuses while any gateway runs on this home. The keys go
+   * into new files that only a saved binding names: whatever fails, the ones in use stay as they are.
    */
   bindOrganizationOffline(
-    binding: Omit<GitHubOrganizationBinding, 'boundAt'>,
+    { app, ...binding }: GitHubOrganizationDraft,
     secrets: GitHubAppSecrets,
   ): GitHubOrganizationBinding {
-    return mutateCredentialStore(this.runtime, true, (store) => {
-      const bound = bindGitHubOrganization(store, binding, this.now());
-      writeGitHubAppSecrets(binding.app.id, secrets, this.runtime.env);
-      return bound;
+    const { env } = this.runtime;
+    const keySet = newGitHubAppKeySet(app.id);
+    let replaced: string | undefined;
+    const bound = mutateCredentialStore(this.runtime, true, (store) => {
+      const change = bindGitHubOrganization(
+        store,
+        { ...binding, app: { ...app, keySet } },
+        this.now(),
+      );
+      replaced = store.organization?.app.keySet;
+      writeGitHubAppSecrets(keySet, secrets, env);
+      return change;
     });
+    // The lock is free again, but no later binding can have picked one of these names.
+    if (replaced) removeGitHubAppSecrets(replaced, env);
+    removeGitHubAppSecrets(preparedGitHubAppKeySet(app.id), env);
+    return bound;
   }
 
   link(

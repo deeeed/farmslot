@@ -1,6 +1,7 @@
 // What exists before anybody uses GitHub: an ordinary store from before the upgrade, then the
 // organization bound with `farmslot org init`.
 import assert from 'node:assert/strict';
+import type { ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -157,18 +158,29 @@ export async function bindOrganization() {
     assert.ok(!text.includes(secret), 'App secrets stay out of the store and the output');
 
   // A gateway that came up during the setup refuses the binding and keeps the keys in use.
-  const clientSecret = path.join(
-    farmHome,
-    `github-app-${store.organization?.app.id}-client.secret`,
-  );
+  const keySet = store.organization?.app.keySet;
+  const clientSecret = path.join(farmHome, `github-app-${keySet}-client.secret`);
   const kept = [sha(storeFile), sha(clientSecret)];
   const replacement = path.join(root, 'replacement.secret');
   fs.writeFileSync(replacement, 'replacement-client-secret');
-  const running = await startGateway();
-  const refusedBinding = await cli([...args, '--client-secret-file', replacement]);
+  github.installed = false;
+  const {
+    promise: running,
+    resolve: started,
+    reject: failed,
+  } = Promise.withResolvers<ChildProcess>();
+  // The command prints the install page after its first read of the store, and then waits.
+  const refusedBinding = await cli([...args, '--client-secret-file', replacement], {}, () => {
+    startGateway().then((gateway) => {
+      github.installed = true;
+      started(gateway);
+    }, failed);
+  });
+  const gateway = await running;
   assert.equal(refusedBinding.code, 1, refusedBinding.stdout);
+  assert.match(refusedBinding.stderr + refusedBinding.stdout, /stop them/u);
   assert.deepEqual([sha(storeFile), sha(clientSecret)], kept);
-  await stop(running);
+  await stop(gateway);
   pass('org init refuses without a native owner, then registers and binds the App', {
     manifest: github.manifests[0],
   });

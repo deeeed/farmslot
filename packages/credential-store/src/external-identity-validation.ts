@@ -1,6 +1,7 @@
 import { isRecord, type Principal } from '@farmslot/protocol';
 
 import { GITHUB_HOST } from './external-identities.js';
+import { isGitHubAppKeySet } from './github-app-secrets.js';
 
 const RECORD_ID = /^[a-f0-9]{32}$/u;
 /** GitHub's own rule for user and organization logins, with room for managed-user suffixes. */
@@ -36,6 +37,7 @@ function validOrganization(value: unknown): boolean {
     positiveId(value.app.installationId) &&
     text(value.app.clientId) &&
     text(value.app.slug) &&
+    isGitHubAppKeySet(value.app.keySet) &&
     text(value.publicOrigin) &&
     Array.isArray(value.returnTargets) &&
     value.returnTargets.every(text)

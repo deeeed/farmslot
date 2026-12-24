@@ -116,14 +116,14 @@ export class MineScopeController implements ReactiveController {
   private async claim(): Promise<void> {
     const kept = readOperatorPrefs()['pr.mine.adopted'];
     await this.attempt(async () => {
-      const all = browserAdopted();
-      const missing = all.filter((item) => !kept.includes(item));
-      const room = MAX_ADOPTED_PRS - kept.length;
-      if (missing.length > 0 && room <= 0)
+      let room = MAX_ADOPTED_PRS - kept.length;
+      // `kept` may be old, so it only sizes the request: even a PR it names is sent again, and only
+      // what the gateway confirmed leaves this browser.
+      const add = browserAdopted().filter((item) => kept.includes(item) || room-- > 0);
+      if (add.length === 0)
         throw new Error(`you can take over at most ${MAX_ADOPTED_PRS} PRs; release some first`);
-      const add = missing.slice(-room);
-      if (add.length > 0) await changeTakeovers({ add });
-      saveBrowserAdopted(applyPRTakeovers(browserAdopted(), { remove: [...kept, ...add] }));
+      await changeTakeovers({ add });
+      saveBrowserAdopted(applyPRTakeovers(browserAdopted(), { remove: add }));
     });
   }
 

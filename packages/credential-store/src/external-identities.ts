@@ -20,7 +20,14 @@ export interface GitHubOrganizationBinding {
   id: number;
   login: string;
   boundAt: string;
-  app: { id: number; clientId: string; slug: string; installationId: number };
+  app: {
+    id: number;
+    clientId: string;
+    slug: string;
+    installationId: number;
+    /** Names the App's private key files. Every binding writes new ones. */
+    keySet: string;
+  };
   /** Where a browser reaches this gateway; GitHub returns to `/auth/github/callback` under it. */
   publicOrigin: string;
   /** Exact pages a finished browser sign-in may return to. */

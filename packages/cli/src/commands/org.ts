@@ -13,10 +13,10 @@ import {
   GitHubIdentityWriter,
   type GitHubInstallation,
   type GitHubOrganizationBinding,
+  preparedGitHubAppKeySet,
   readCredentialStoreOffline,
   readGitHubApp,
   readGitHubAppSecret,
-  removeGitHubAppSecrets,
   writeGitHubAppSecrets,
 } from '@farmslot/credential-store';
 import { GITHUB_APP_WEBHOOK_PATH, GITHUB_CALLBACK_PATH } from '@farmslot/protocol';
@@ -84,12 +84,12 @@ function givenSecrets(opts: OrgInitOptions): Partial<GitHubAppSecrets> {
 }
 
 /** Flags win over the files an earlier run stored, so a re-run can replace a single key. */
-function resolveSecrets(appId: number, opts: OrgInitOptions): GitHubAppSecrets {
+function resolveSecrets(keySet: string, opts: OrgInitOptions): GitHubAppSecrets {
   const given = givenSecrets(opts);
   return {
-    privateKey: given.privateKey ?? readGitHubAppSecret(appId, 'privateKey'),
-    clientSecret: given.clientSecret ?? readGitHubAppSecret(appId, 'clientSecret'),
-    webhookSecret: given.webhookSecret ?? readGitHubAppSecret(appId, 'webhookSecret'),
+    privateKey: given.privateKey ?? readGitHubAppSecret(keySet, 'privateKey'),
+    clientSecret: given.clientSecret ?? readGitHubAppSecret(keySet, 'clientSecret'),
+    webhookSecret: given.webhookSecret ?? readGitHubAppSecret(keySet, 'webhookSecret'),
   };
 }
 
@@ -149,10 +149,12 @@ async function initOrganization(
     say(`Create the GitHub App for ${organization} in your browser:`);
     const app = await registerGitHubApp({ organization, publicOrigin, open });
     // Kept at once: GitHub shows these keys only here, and the install may need another person.
-    // They are files of the new App, so an App already in use keeps working until the binding.
-    writeGitHubAppSecrets(app.id, app.secrets);
+    writeGitHubAppSecrets(preparedGitHubAppKeySet(app.id), app.secrets);
     ({ secrets, id: appId } = app);
-  } else secrets = resolveSecrets(appId, opts);
+  } else {
+    const keySet = bound?.app.id === appId ? bound.app.keySet : preparedGitHubAppKeySet(appId);
+    secrets = resolveSecrets(keySet, opts);
+  }
   const app = await readGitHubApp(appId, secrets.privateKey);
   const installation = await waitForInstallation(appId, secrets.privateKey, organization, () => {
     say(`Install the App on ${organization}. An organization owner approves it:`);
@@ -162,7 +164,7 @@ async function initOrganization(
     throw new Error(
       `This gateway already serves ${bound.login}. One gateway serves one organization.`,
     );
-  const binding = new GitHubIdentityWriter(new CredentialStoreRuntime()).bindOrganizationOffline(
+  return new GitHubIdentityWriter(new CredentialStoreRuntime()).bindOrganizationOffline(
     {
       host: 'github.com',
       id: installation.account.id,
@@ -173,8 +175,6 @@ async function initOrganization(
     },
     secrets,
   );
-  if (bound && bound.app.id !== app.id) removeGitHubAppSecrets(bound.app.id);
-  return binding;
 }
 
 export function registerOrgCommand(program: Command): void {

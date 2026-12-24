@@ -76,7 +76,8 @@ export function browserAdopted(): string[] {
 
 export function saveBrowserAdopted(adopted: readonly string[]): void {
   const { adopted: _, ...rest } = readSaved(MINE_SCOPE_KEY) ?? {};
-  safeLsSet(MINE_SCOPE_KEY, JSON.stringify({ ...rest, ...(adopted.length ? { adopted } : {}) }));
+  const next = JSON.stringify({ ...rest, ...(adopted.length ? { adopted } : {}) });
+  if (!safeLsSet(MINE_SCOPE_KEY, next)) throw new Error('this browser refused to store them');
 }
 
 export function describeMineScope(scope: MineScope): string {

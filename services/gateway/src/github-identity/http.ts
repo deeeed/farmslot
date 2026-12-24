@@ -67,7 +67,7 @@ async function receiveAppWebhook(
   const { body, payload } = parsed;
   const signature = req.headers['x-hub-signature-256'];
   const { id, app } = runtime.github.requireOrganization();
-  const secret = readGitHubAppSecret(app.id, 'webhookSecret', runtime.store.env);
+  const secret = readGitHubAppSecret(app.keySet, 'webhookSecret', runtime.store.env);
   if (typeof signature !== 'string' || !verifyGitHubSignature(body, secret, signature)) {
     sendWebhookJson(res, 401, { error: 'Invalid signature' });
     return;

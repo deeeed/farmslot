@@ -11,6 +11,7 @@ import { CredentialStoreWriter } from './credential-store-writer.js';
 import { authorityBlock } from './external-identities.js';
 import {
   gitHubAppSecretPath,
+  preparedGitHubAppKeySet,
   readGitHubAppSecret,
   writeGitHubAppSecrets,
 } from './github-app-secrets.js';
@@ -152,30 +153,50 @@ test('a suspended admin does not count as the admin that must remain', async (t)
   assert.equal(f.runtime.snapshot().externalIdentities?.[0]?.status, 'suspended');
 });
 
-test('App secrets live in private files outside the store', async (t) => {
+test('App secrets live in private files outside the store, and only a saved binding replaces them', async (t) => {
   const f = await singleOperator(t);
   const env = { FARMSLOT_HOME: f.home };
-  const app = BINDING.app.id;
-  assert.throws(() => writeGitHubAppSecrets(app, { ...SECRETS, privateKey: 'not a key' }, env));
-  assert.throws(() => readGitHubAppSecret(app, 'clientSecret', env), /missing/u);
   const github = new GitHubIdentityWriter(f.runtime);
-  github.bindOrganizationOffline(BINDING, SECRETS);
+  const prepared = preparedGitHubAppKeySet(BINDING.app.id);
+  assert.throws(() => writeGitHubAppSecrets(prepared, { ...SECRETS, privateKey: 'no key' }, env));
+  assert.throws(() => readGitHubAppSecret(prepared, 'clientSecret', env), /missing/u);
+  writeGitHubAppSecrets(prepared, SECRETS, env);
+
+  const { keySet } = github.bindOrganizationOffline(BINDING, SECRETS).app;
+  assert.throws(() => readGitHubAppSecret(prepared, 'clientSecret', env), /missing/u);
   for (const name of ['privateKey', 'clientSecret', 'webhookSecret'] as const) {
-    assert.equal(readGitHubAppSecret(app, name, env), SECRETS[name].trim());
-    assert.equal(statSync(gitHubAppSecretPath(app, name, env)).mode & 0o777, 0o600);
-    assert.equal(dirname(gitHubAppSecretPath(app, name, env)), dirname(f.runtime.path));
+    assert.equal(readGitHubAppSecret(keySet, name, env), SECRETS[name].trim());
+    assert.equal(statSync(gitHubAppSecretPath(keySet, name, env)).mode & 0o777, 0o600);
+    assert.equal(dirname(gitHubAppSecretPath(keySet, name, env)), dirname(f.runtime.path));
   }
   assert.equal(readFileSync(f.runtime.path, 'utf8').includes('client-secret-value'), false);
 
-  // Neither preparing another App nor a refused binding touches the keys in use.
-  writeGitHubAppSecrets(app + 1, { ...SECRETS, clientSecret: 'next-app' }, env);
+  const rotated = { ...SECRETS, clientSecret: 'rotated' };
+  const inUse = () => {
+    const app = loadCredentialStore(f.runtime.path).organization?.app;
+    assert.ok(app);
+    return readGitHubAppSecret(app.keySet, 'clientSecret', env);
+  };
+  const other = { ...BINDING, id: BINDING.id + 1 };
   assert.throws(
-    () =>
-      github.bindOrganizationOffline(
-        { ...BINDING, id: BINDING.id + 1 },
-        { ...SECRETS, clientSecret: 'refused' },
-      ),
+    () => github.bindOrganizationOffline(other, rotated),
     refused('ORGANIZATION_ALREADY_BOUND'),
   );
-  assert.equal(readGitHubAppSecret(app, 'clientSecret', env), SECRETS.clientSecret);
+  assert.equal(inUse(), SECRETS.clientSecret);
+
+  // The keys are written, then saving the store fails: a store field that JSON cannot hold.
+  assert.throws(() =>
+    github.bindOrganizationOffline(
+      // @ts-expect-error JSON has no bigint
+      { ...BINDING, returnTargets: [1n] },
+      rotated,
+    ),
+  );
+  assert.equal(inUse(), SECRETS.clientSecret);
+
+  // Two setups in a row: tidying up after the first cannot remove the keys of the second.
+  github.bindOrganizationOffline({ ...BINDING, app: { ...BINDING.app, id: 78 } }, rotated);
+  github.bindOrganizationOffline(BINDING, rotated);
+  assert.equal(inUse(), 'rotated');
+  assert.throws(() => readGitHubAppSecret(keySet, 'clientSecret', env), /missing/u);
 });

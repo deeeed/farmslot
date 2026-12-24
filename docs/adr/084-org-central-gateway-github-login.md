@@ -324,7 +324,7 @@ I would stop after slice 3 and see whether people use it. It delivers a real "Mi
 - People cannot unlink themselves, because that would escape offboarding.
 - Queued work of a paused person waits with a reason instead of being cancelled.
 - "Mine" counts a run-created PR for the person who started the run, and any PR with a review the person requested. Slice 3 adds `requestedBy`.
-- The App's key files carry its id, and the binding decides which App is used. Preparing another App, or a refused binding, leaves the App in use working.
+- Every binding writes its own App key files, and the store names the ones in use. Preparing another App, or a binding that fails, leaves the App in use working.
 - PRs taken over in a browser before GitHub sign-in belong to no known person. The page asks the signed-in person whether they are theirs, and nobody gets them otherwise.
 - `requireSso` is not built, because nobody has tested it against a real SAML org. Companion has no GitHub button yet; it still needs a verified app link.
 

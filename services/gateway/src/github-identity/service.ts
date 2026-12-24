@@ -57,7 +57,7 @@ export class GitHubIdentityService {
         key,
         api: new GitHubAppApi(
           organization,
-          (name) => readGitHubAppSecret(organization.app.id, name, this.store.env),
+          (name) => readGitHubAppSecret(organization.app.keySet, name, this.store.env),
           this.store.env,
           this.now,
         ),
