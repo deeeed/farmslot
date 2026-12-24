@@ -20,6 +20,7 @@ import type {
 import { loadProjectVars, loadSlotVars, type SlotVars } from '../core/config.js';
 import { shellQuote } from '../core/tmux.js';
 import { getAllNodes, getNode } from '../fleet/machine-registry.js';
+import { nodeExecArgv } from '../fleet/node-rpc.js';
 import { gatewayBuild } from '../fleet/peer-versions.js';
 import { loadPoolConfigs } from '../fleet/state.js';
 import { loadNodeProgram, runNodeProgram } from '../host-services/node-program.js';
@@ -34,6 +35,7 @@ import {
   captureStreamChecks,
   nativeHostSkewChecks,
   providerRootChecks,
+  slotlessNodeChecks,
   workerCliChecks,
 } from './gateway-doctor-deploy-parity.js';
 
@@ -50,6 +52,8 @@ export interface NodeParityReport {
   /** What `nodes.deploy` needs to update this node, or why it cannot. */
   deploy: { instance: 'dev' | 'prod' } | { refusal: string };
   facts?: NodeParityFacts;
+  /** Its pool config has no slots, so it has no slot setup to compare; it answered a command. */
+  slotless?: boolean;
   error?: string;
   /** The farm home the node reports, for its deploy command. */
   home?: string;
@@ -365,6 +369,15 @@ async function readProviderRoots(
   return { providers, ...(reasons.length ? { providerError: reasons.join(' | ') } : {}) };
 }
 
+/** A node without slots has no slot setup to read, but it still has to answer a command. */
+async function assertNodeAnswers(machine: string): Promise<void> {
+  const { exitCode, stderr } = await nodeExecArgv(machine, ['/bin/sh', '-c', ':'], '/', {
+    timeout: PROBE_TIMEOUT_MS,
+  });
+  if (exitCode !== 0)
+    throw new Error(`${machine} cannot run commands (exit ${exitCode}): ${stderr.trim()}`);
+}
+
 /**
  * Probe every connected node, or only these `machines`. `providers` also reads the recipe provider
  * roots of each node's projects; only the doctor asks for them.
@@ -379,7 +392,8 @@ export async function probeConnectedNodes(
     .sort((left, right) => left.machine.localeCompare(right.machine));
   return Promise.all(
     nodes.map(async ({ machine, farmPaths, ...node }): Promise<NodeParityReport> => {
-      const slots = pools.filter((pool) => pool.machine === machine).flatMap((pool) => pool.slots);
+      const machinePools = pools.filter((pool) => pool.machine === machine);
+      const slots = machinePools.flatMap((pool) => pool.slots);
       const deploy = nodeDeployTarget(machine, farmPaths?.home);
       const { buildSha, freshnessReason, nativeHostSkew, nativeHostRuntimeVersion } = node;
       const known = {
@@ -387,16 +401,14 @@ export async function probeConnectedNodes(
         gatewayUrl: getNode(machine)?.gatewayUrl,
         build: { buildSha, freshnessReason, nativeHostSkew, nativeHostRuntimeVersion },
       };
-      if (!slots[0])
-        return {
-          machine,
-          host: machine,
-          deploy,
-          ...known,
-          error: 'no pool slot names this machine',
-        };
       let report: NodeParityReport = { machine, host: machine, deploy, ...known };
+      // Without a pool config it may be a slotted node that connected under another name.
+      if (!machinePools.length) return { ...report, error: 'no pool config names this machine' };
       try {
+        if (!slots[0]) {
+          await assertNodeAnswers(machine);
+          return { ...report, slotless: true };
+        }
         const vars = await loadSlotVars(slots[0].id);
         const env = vars.machineEnv ?? {};
         const skillsDir = env.METAMASK_SKILLS_DIR;
@@ -449,6 +461,7 @@ export async function nodeParitySection(
     checks: reports.length
       ? [
           ...nodeParityChecks(reports),
+          ...slotlessNodeChecks(reports),
           ...providerRootChecks(reports),
           ...buildShaChecks(reports, gateway),
           ...workerCliChecks(reports),

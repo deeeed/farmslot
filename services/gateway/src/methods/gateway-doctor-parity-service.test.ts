@@ -10,7 +10,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import test, { after } from 'node:test';
+import test, { after, type TestContext } from 'node:test';
 
 import { WebSocketServer } from 'ws';
 
@@ -32,8 +32,83 @@ process.env.LITELLM_API_KEY = 'gateway-only-key';
 process.env.FARMSLOT_PROJECTS_DIR = path.join(root, 'projects');
 const { noteNativeHostState, registerNode, unregisterByWs } =
   await import('../fleet/machine-registry.js');
+const { updateMachineMetrics } = await import('../fleet/node-health.js');
 const { handleNodeResponse } = await import('../fleet/node-rpc.js');
 const { nodeParitySection } = await import('./gateway-doctor-parity.js');
+
+/** Connect a loopback node running the production exec handler, and register it as `machine`. */
+async function connectNode(t: TestContext, machine: string, install: string, buildSha?: string) {
+  const link: { refuses?: string } = {};
+  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const farmPaths = currentFarmPaths('node', { FARMSLOT_HOME: path.join(root, 'home') }, install);
+  const node = fork(
+    new URL('../host-services/workspace-metadata-node.test-support.ts', import.meta.url),
+    [`ws://127.0.0.1:${address.port}`, machine],
+    {
+      env: {
+        ...process.env,
+        HOME: path.join(root, 'home'),
+        CAPTURE_HELPER_PATH: path.join(root, 'service/capture-helper'),
+        LITELLM_API_KEY: '',
+      },
+    },
+  );
+
+  t.after(async () => {
+    if (node.exitCode !== null || node.signalCode !== null) return;
+    node.kill();
+    await once(node, 'exit');
+  });
+  await new Promise<void>((resolve, reject) => {
+    node.once('exit', (code) =>
+      reject(new Error(`proof node exited (${code}) before registering`)),
+    );
+    setTimeout(() => reject(new Error('proof node did not register within 10s')), 10_000).unref();
+    server.on('connection', (socket) => {
+      t.after(() => unregisterByWs(socket));
+      socket.on('message', (raw) => {
+        const frame: unknown = JSON.parse(String(raw));
+        assert.ok(isRecord(frame));
+        if (typeof frame.machine !== 'string') {
+          const error = link.refuses ?? (typeof frame.error === 'string' ? frame.error : undefined);
+          handleNodeResponse(
+            String(frame.id),
+            frame.ok === true && !link.refuses,
+            frame.result,
+            error,
+            undefined,
+            socket,
+          );
+          return;
+        }
+        const [none, versions] = [undefined, { node: { buildSha }, farmPaths }];
+        const pid = Number(frame.pid);
+        registerNode(
+          machine,
+          pid,
+          socket,
+          none,
+          none,
+          none,
+          none,
+          none,
+          true,
+          none,
+          none,
+          none,
+          none,
+          versions,
+        );
+        resolve();
+      });
+    });
+  });
+  return link;
+}
 
 test('the doctor reports the helper the node service on the gateway host runs', async (t) => {
   const install = path.join(root, 'install');
@@ -76,80 +151,14 @@ test('the doctor reports the helper the node service on the gateway host runs', 
   const pool = { machine, host: 'localhost', ssh_user: 'fixture', platform: 'cli', env, slots };
   await writeFile(path.join(privatePool, `${machine}.json`), JSON.stringify(pool));
 
-  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
-  await once(server, 'listening');
-  t.after(() => server.close());
-  const address = server.address();
-  assert.ok(address && typeof address === 'object');
-  const farmPaths = currentFarmPaths('node', { FARMSLOT_HOME: path.join(root, 'home') }, install);
-  const node = fork(
-    new URL('../host-services/workspace-metadata-node.test-support.ts', import.meta.url),
-    [`ws://127.0.0.1:${address.port}`, machine],
-    {
-      env: {
-        ...process.env,
-        HOME: path.join(root, 'home'),
-        CAPTURE_HELPER_PATH: path.join(root, 'service/capture-helper'),
-        LITELLM_API_KEY: '',
-      },
-    },
-  );
-
-  t.after(async () => {
-    if (node.exitCode !== null || node.signalCode !== null) return;
-    node.kill();
-    await once(node, 'exit');
-  });
-  await new Promise<void>((resolve, reject) => {
-    node.once('exit', (code) =>
-      reject(new Error(`proof node exited (${code}) before registering`)),
-    );
-    setTimeout(() => reject(new Error('proof node did not register within 10s')), 10_000).unref();
-    server.on('connection', (socket) => {
-      t.after(() => unregisterByWs(socket));
-      socket.on('message', (raw) => {
-        const frame: unknown = JSON.parse(String(raw));
-        assert.ok(isRecord(frame));
-        if (typeof frame.machine !== 'string') {
-          const error = typeof frame.error === 'string' ? frame.error : undefined;
-          handleNodeResponse(
-            String(frame.id),
-            frame.ok === true,
-            frame.result,
-            error,
-            undefined,
-            socket,
-          );
-          return;
-        }
-        const [none, versions] = [undefined, { node: {}, farmPaths }];
-        const pid = Number(frame.pid);
-        registerNode(
-          machine,
-          pid,
-          socket,
-          none,
-          none,
-          none,
-          none,
-          none,
-          true,
-          none,
-          none,
-          none,
-          none,
-          versions,
-        );
-        resolve();
-      });
-    });
-  });
+  await connectNode(t, machine, install);
 
   // The node reports its detached native host as older than its deploy.
   noteNativeHostState(machine, { nativeHostSkew: true, nativeHostRuntimeVersion: '0.53.0' });
   const { checks } = await nodeParitySection();
   const detail = (id: string) => checks.find((check) => check.id === id)?.detail;
   assert.equal(detail('capture-helper'), '0.4.7 on 1 node(s)');
+  assert.equal(detail('slotless-nodes'), undefined, 'a node with slots is fully compared');
   assert.equal(
     detail(`native-host-skew:${machine}`),
     `${machine}: native/host.js still runs runtime 0.53.0`,
@@ -173,4 +182,59 @@ test('the doctor reports the helper the node service on the gateway host runs', 
     providerRoot,
   );
   assert.equal(existsSync(ran), false, 'the gateway environment never runs a capture-helper');
+});
+
+test('a connected node without slots passes, and still has its build and CLI login checked', async (t) => {
+  const slotless = 'parity-slotless';
+  const install = path.join(root, 'slotless-install');
+  const poolFile = path.join(privatePool, `${slotless}.json`);
+  t.after(() => rm(poolFile, { force: true }));
+  const gateway = { buildSha: 'a'.repeat(40) };
+  const link = await connectNode(t, slotless, install, gateway.buildSha);
+  const section = async (build = gateway) =>
+    new Map((await nodeParitySection(undefined, build)).checks.map((check) => [check.id, check]));
+
+  // No pool config names it: it may be a slotted node that connected under another name.
+  const unnamed = await section();
+  assert.equal(unnamed.get(`probe:${slotless}`)?.detail, 'no pool config names this machine');
+  assert.equal(unnamed.has('slotless-nodes'), false);
+
+  const pool = { machine: slotless, host: `${slotless}.invalid`, ssh_user: 'fixture', slots: [] };
+  await writeFile(poolFile, JSON.stringify(pool));
+  const matching = await section();
+  assert.deepEqual(
+    [...matching.values()].filter(({ ok }) => !ok),
+    [],
+  );
+  assert.equal(
+    matching.get('slotless-nodes')?.detail,
+    `${slotless}: connected; no pool slots, so slot setup is not compared`,
+  );
+  assert.equal(matching.get('build-sha')?.detail, 'aaaaaaa on 1 node(s)');
+  assert.equal(matching.get(`worker-cli:${slotless}`)?.warn, true, 'no login result yet');
+
+  // A stale build and a rejected CLI login fail as they do on a node with slots.
+  const checkedAt = '2026-12-24T00:00:00.000Z';
+  updateMachineMetrics(slotless, {
+    cpuPercent: 1,
+    memoryPercent: 1,
+    memoryUsedGb: 1,
+    memoryTotalGb: 2,
+    diskPercent: 1,
+    loadAvg1: 0,
+    loadAvg5: 0,
+    collectedAt: checkedAt,
+    workerCliHealth: { ok: false, reason: 'login rejected', checkedAt },
+  });
+  const drifted = await section({ buildSha: 'b'.repeat(40) });
+  assert.equal(drifted.get('build-sha')?.ok, false);
+  assert.equal(drifted.get('build-sha')?.fixes?.[0]?.machine, slotless);
+  assert.equal(drifted.get(`worker-cli:${slotless}`)?.ok, false);
+
+  // Registered but not running commands: the connection itself is checked.
+  link.refuses = 'exec is broken';
+  const lost = await section();
+  assert.equal(lost.get(`probe:${slotless}`)?.ok, false);
+  assert.match(lost.get(`probe:${slotless}`)!.detail, /exec is broken/);
+  assert.equal(lost.has('slotless-nodes'), false);
 });
