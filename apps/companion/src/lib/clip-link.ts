@@ -6,8 +6,18 @@ import {
   LIVE_PLAN_PANEL_FIELD,
   WORK_PANEL_FIELD,
 } from '@farmslot/protocol';
-import { isRecipeRunViewId, isRunInventoryView } from '@farmslot/protocol/surfaces/view-links';
+import { isRunInventoryView } from '@farmslot/protocol/surfaces/view-links';
 
+import {
+  CONTROL_CHARS,
+  firstNonEmptyParam,
+  safeDigest,
+  safeId,
+  safeRecipeRun,
+  safeRelativeArtifactPath,
+  safeRunParams,
+  safeSlotParams,
+} from './clip-link-params';
 import { PLAIN_SCREENS } from './clip-link-screens';
 import { capCompanionDraft, copilotHandoffRoute } from './copilot-handoff';
 import { queueCompanionCopilotDraft as queueNativeConversationDraft } from './copilot-ops-dock';
@@ -16,12 +26,9 @@ import { sharedEvidenceRoute, sharedListRoute, slotRecipeRunLink } from './share
 export const NOT_A_WEB_LINK_MESSAGE = 'Not a web link; copy it instead.';
 export const UNSUPPORTED_FARMSLOT_LINK_MESSAGE = 'Unsupported Farmslot link; copy it instead.';
 
-const SAFE_ID = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
 const SAFE_MODEL = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,255}$/;
-const SAFE_DIGEST = /^(?:sha256:)?[a-f0-9]{16,128}$/i;
 const SAFE_PR_NUMBER = /^[1-9]\d{0,9}$/;
 const SAFE_REPO = /^[a-zA-Z0-9._-]{1,100}\/[a-zA-Z0-9._-]{1,100}$/;
-const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
 const NON_TEXT_CONTROL_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 const MAX_CLIP_DRAFT_INPUT_LENGTH = 2048;
 const MAX_PAIRING_PAYLOAD_LENGTH = 8192;
@@ -101,41 +108,6 @@ function inAppRoute(href: string, route: Href, subtitle: string): ResolvedClipLi
   };
 }
 
-function safeId(value: string | null | undefined): string | undefined {
-  if (!value) return undefined;
-  const trimmed = value.trim();
-  return SAFE_ID.test(trimmed) ? trimmed : undefined;
-}
-
-function safeRecipeRun(value: string | null | undefined): string | undefined {
-  if (!value) return undefined;
-  const trimmed = value.trim();
-  return isRecipeRunViewId(trimmed) ? trimmed : undefined;
-}
-
-function safeDigest(value: string | null | undefined): string | undefined {
-  if (!value) return undefined;
-  const trimmed = value.trim();
-  return SAFE_DIGEST.test(trimmed) ? trimmed : undefined;
-}
-
-function safeRelativeArtifactPath(value: string | null | undefined): string | undefined {
-  if (!value) return undefined;
-  const trimmed = value.trim();
-  if (
-    !trimmed ||
-    trimmed.length > 512 ||
-    trimmed.startsWith('/') ||
-    trimmed.includes('\\') ||
-    CONTROL_CHARS.test(trimmed) ||
-    /^[a-z][a-z0-9+.-]*:/i.test(trimmed) ||
-    trimmed.split('/').includes('..')
-  ) {
-    return undefined;
-  }
-  return trimmed;
-}
-
 function decodeSegments(rawSegments: readonly string[]): string[] | undefined {
   const decoded: string[] = [];
   for (const segment of rawSegments) {
@@ -183,98 +155,6 @@ function runTabPathname(
     return RUN_WORKSPACE_PATHNAMES[normalized];
   }
   return RUN_WORKSPACE_PATHNAMES.evidence;
-}
-
-function firstNonEmptyParam(params: URLSearchParams, keys: readonly string[]): string | undefined {
-  for (const key of keys) {
-    const value = params.get(key)?.trim();
-    if (value) return value;
-  }
-  return undefined;
-}
-
-/** What else a recipe link selects. Companion does not show it, but a link shared from there keeps it. */
-function copyRecipeSelectors(params: URLSearchParams, result: Record<string, string>): void {
-  for (const key of [
-    'recipeDependency',
-    'recipeNode',
-    'recipeViewer',
-    'recipeViewerMode',
-    'recipeViewerPair',
-  ]) {
-    const value = params.get(key);
-    if (value && value.length <= 512 && !CONTROL_CHARS.test(value)) result[key] = value;
-  }
-}
-
-function safeRunParams(runId: string, params: URLSearchParams): Record<string, string> | undefined {
-  const result: Record<string, string> = { runId };
-  const rawRecipeRun = firstNonEmptyParam(params, ['recipeRun']);
-  if (rawRecipeRun) {
-    const recipeRun = safeRecipeRun(rawRecipeRun);
-    if (!recipeRun) return undefined;
-    result.recipeRun = recipeRun;
-  }
-  const rawArtifact = firstNonEmptyParam(params, ['artifact', 'recipeArtifact']);
-  if (rawArtifact) {
-    const artifact = safeRelativeArtifactPath(rawArtifact);
-    if (!artifact) return undefined;
-    result.artifact = artifact;
-  }
-  copyRecipeSelectors(params, result);
-  // Translate Command Center historical snapshot pins (`snapshotDecision` / `snapshotBundle`)
-  // into Companion's explicit pin params; reject malformed pins rather than showing live evidence.
-  const rawEvidenceDecision = firstNonEmptyParam(params, [
-    'evidenceDecision',
-    'snapshotDecision',
-    'reviewDecision',
-  ]);
-  if (rawEvidenceDecision) {
-    const evidenceDecision = safeId(rawEvidenceDecision);
-    if (!evidenceDecision) return undefined;
-    result.evidenceDecision = evidenceDecision;
-  }
-  const rawBundleDigest = firstNonEmptyParam(params, ['bundleDigest', 'snapshotBundle']);
-  if (rawBundleDigest) {
-    const bundleDigest = safeDigest(rawBundleDigest);
-    if (!bundleDigest) return undefined;
-    result.bundleDigest = bundleDigest;
-  }
-  const rawDecisionId = firstNonEmptyParam(params, ['decisionId', 'gate']);
-  if (rawDecisionId) {
-    const decisionId = safeId(rawDecisionId);
-    if (!decisionId) return undefined;
-    result.decisionId = decisionId;
-  }
-  return result;
-}
-
-function safeSlotParams(
-  slotId: string,
-  params: URLSearchParams,
-): Record<string, string> | undefined {
-  const result: Record<string, string> = { slotId };
-  const rawRunId = firstNonEmptyParam(params, ['runId']);
-  if (rawRunId) {
-    const runId = safeId(rawRunId);
-    if (!runId) return undefined;
-    result.runId = runId;
-  }
-  const rawRecipeRun = firstNonEmptyParam(params, ['recipeRun']);
-  if (rawRecipeRun) {
-    const recipeRun = safeRecipeRun(rawRecipeRun);
-    if (!recipeRun) return undefined;
-    result.recipeRun = recipeRun;
-  }
-  // Command Center's slot recipe viewer writes `recipeArtifact`; Companion reads `artifact`.
-  const rawArtifact = firstNonEmptyParam(params, ['artifact', 'recipeArtifact']);
-  if (rawArtifact) {
-    const artifact = safeRelativeArtifactPath(rawArtifact);
-    if (!artifact) return undefined;
-    result.artifact = artifact;
-  }
-  copyRecipeSelectors(params, result);
-  return result;
 }
 
 /**

@@ -46,13 +46,15 @@ test('resolves external http(s) URLs with host label and rejects unsafe schemes'
 test('opens a former slot recipe drawer link on the evidence it names', () => {
   const digest = 'a'.repeat(64);
   const selection =
-    'recipeRun=artifacts%2Frecipe-runs%2Frecipe-1&recipeArtifact=a.png&recipeNode=setup:check';
+    'recipeRun=artifacts%2Frecipe-runs%2Frecipe-1&recipeArtifact=a.png&recipeNode=setup:check&recipeEvidenceMode=all';
   const pins = `snapshotDecision=dec-1&snapshotBundle=${digest}`;
   const slotLink = (query: string) => {
     const link = resolveClipLink(`farmslot://view/#slot/slot-1?${query}`);
     return link?.kind === 'in-app' && link.target.kind === 'route' ? link.target.route : link?.kind;
   };
+  const filter = { recipeEvidenceMode: 'all' };
   const kept = {
+    ...filter,
     runId: 'run-42',
     recipeRun: 'artifacts/recipe-runs/recipe-1',
     recipeNode: 'setup:check',
@@ -80,9 +82,13 @@ test('opens a former slot recipe drawer link on the evidence it names', () => {
       recipeRun: kept.recipeRun,
       artifact: 'a.png',
       recipeNode: 'setup:check',
+      ...filter,
       recipeViewer: '1',
     },
   });
+  // It would show that run's current evidence, so a saved snapshot is not opened there.
+  for (const pin of [pins, `snapshotBundle=${digest}`, 'snapshotBundle=nope'])
+    assert.equal(slotLink(`${selection}&${pin}`), 'unsupported-deeplink', pin);
 });
 
 test('resolves Command Center view hash deep links including snapshot pins, selected runs, and recipe artifacts', () => {

@@ -12,10 +12,12 @@ import {
   isSafeNativeFileViewPath,
   isSafeRelativeViewPath,
   recipeFileParams,
+  SNAPSHOT_PINS,
   VIEW_ID_RE,
 } from './view-links-companion-path.js';
 import {
   isRunInventoryView,
+  namesRecipeEvidence,
   nameWorkbenchFacet,
   normalizeViewAliasRoute,
   resolvePlanTabFromParams,
@@ -78,12 +80,6 @@ const DIRECT_CC_TO_COMPANION: Readonly<Record<string, string>> = {
 
 /** What opens the terminals, not the workbench, in Command Center. */
 const TERMINAL_TARGET_KEYS = ['nativePanes', 'run', 'slot', 'worker'];
-
-/** A saved snapshot of a run's evidence: Command Center's parameter, then Companion's. */
-const SNAPSHOT_PINS = [
-  ['snapshotDecision', 'evidenceDecision'],
-  ['snapshotBundle', 'bundleDigest'],
-] as const;
 
 /** Companion's snapshot pins under Command Center's names. */
 export function companionSnapshotPins(one: (key: string) => string): Record<string, string> {
@@ -449,6 +445,9 @@ function mapEntityRouteToCompanion(path: string, params: URLSearchParams): strin
   if (slotMatch) {
     const slotId = slotMatch[1] ?? '';
     if (!VIEW_ID_RE.test(slotId)) return null;
+    // A slot shows its run's current evidence. A saved snapshot of it opens in the run only.
+    if (namesRecipeEvidence(params) && SNAPSHOT_PINS.some(([view]) => params.get(view)))
+      return null;
     const out = new URLSearchParams();
     // The recipe evidence a link names waits for the slot's run, which only Command Center looks up.
     appendRemainingParams(params, out, new Set());

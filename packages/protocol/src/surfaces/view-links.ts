@@ -290,8 +290,7 @@ function companionViewRoute(location: CompanionViewLocation): string | null {
     }
     const snapshot = location.artifactSelection.bundleDigest;
     if (recipeRunId && !snapshot) {
-      if (criterionId || traceIndex !== undefined) return null;
-      if (!isRecipeRunViewId(recipeRunId)) return null;
+      if (criterionId || traceIndex !== undefined || !isRecipeRunViewId(recipeRunId)) return null;
       return route(`run/${runId}`, recipeFileParams(recipeRunId, artifact, true));
     }
     if (traceIndex !== undefined && (!Number.isSafeInteger(traceIndex) || traceIndex < 0))

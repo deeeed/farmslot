@@ -192,7 +192,7 @@
     "apps/companion/src/features/slot-workspace/use-slot-workspace-controller.ts": 729,
     "apps/companion/src/features/terminal/WorkerTerminalScreen.tsx": 1235,
     "apps/companion/src/features/visual-review/components/ImageAnnotatorModal.tsx": 1138,
-    "apps/companion/src/lib/clip-link.ts": 946,
+    "apps/companion/src/lib/clip-link.ts": 837,
     "apps/companion/src/lib/decision-presentation.ts": 580,
     "apps/companion/src/lib/gateway-client.ts": 856,
     "apps/companion/src/lib/slot-workspace.ts": 719,

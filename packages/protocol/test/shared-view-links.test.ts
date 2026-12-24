@@ -1189,6 +1189,10 @@ test('a run link keeps its meaning in Companion', () => {
       companion,
     );
   }
+  assert.equal(
+    companionRouteFromViewRoute(`#slot/s1?recipeRun=rr-1&recipeArtifact=a.png&${snapshot}`),
+    null,
+  );
   const pinned = { runId: 'r1', evidenceDecision: 'dec-1', bundleDigest: bundle };
   const file = { pathname: '/evidence/[runId]', params: pinned };
   const share = (companion: CompanionViewLocation, web?: string) => {

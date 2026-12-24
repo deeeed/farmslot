@@ -60,3 +60,9 @@ export function formatCompanionPath(pathname: string, params: URLSearchParams): 
   const query = params.toString();
   return query ? `${pathname}?${query}` : pathname;
 }
+
+/** A saved snapshot of a run's evidence: Command Center's parameter, then Companion's. */
+export const SNAPSHOT_PINS = [
+  ['snapshotDecision', 'evidenceDecision'],
+  ['snapshotBundle', 'bundleDigest'],
+] as const;

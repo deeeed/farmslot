@@ -4,7 +4,7 @@ import { readFailureText } from '../../shared/resource-query-controller.js';
 import { frozenGateArtifactUrl } from '../../workspace/workspace-artifacts.js';
 import { linkedRunEvidencePin } from '../run-detail-decision-renderers.js';
 
-import { normalizeBundleDigest } from './bundle-digest.js';
+import { normalizeBundleDigest, pinsSettledDecision } from './bundle-digest.js';
 import type { RunDetailHost } from './types.js';
 
 export type LinkedEvidencePin = ReturnType<typeof linkedRunEvidencePin>;
@@ -77,8 +77,7 @@ export function isPinnedToHistoricalSnapshot(run: Run, pin: LinkedEvidencePin): 
   const currentOutputBundle = normalizeBundleDigest(run.output?.artifactBundle?.bundleDigest);
   return Boolean(
     (pin.bundleDigest && currentOutputBundle && pin.bundleDigest !== currentOutputBundle) ||
-    ((pin.status === 'ready' || pin.status === 'output-review' || pin.status === 'review') &&
-      Boolean(pin.decision.resolvedAt)),
+    pinsSettledDecision(pin),
   );
 }
 
