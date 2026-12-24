@@ -12,7 +12,7 @@ const HREF_MAX_LENGTH = 4096;
 /**
  * On the window: `ready`, with the port, when the drop starts loading, and `loaded` when it has. On
  * the port: `open`, for a clicked link that names a Command Center view, by its `farmslot://` address
- * or the `/drops/<key>` path of the frame's gateway.
+ * or the `/drops/<key>` path of the frame's gateway (its own `/#…` addresses arrive as `farmslot://`).
  */
 export type DropLinksFrameMessage = { kind: 'ready' | 'loaded' } | { kind: 'open'; href: string };
 
@@ -21,7 +21,7 @@ export interface DropLinksHostMessage {
   type: typeof DROP_LINKS_MESSAGE;
   v: typeof DROP_LINKS_VERSION;
   kind: 'host';
-  /** HTTP origin of the connected gateway, whose `/drops/` links open in the app. */
+  /** HTTP origin of the connected gateway, whose `/#…` and `/drops/` links open in the app. */
   gateway: string;
 }
 

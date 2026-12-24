@@ -1,2 +1,2 @@
-- Links in an HTML drop no longer leave a blank preview: `farmslot://view/` links and `/drops/` links to the same gateway open in Command Center, with Back; other links open a new tab; `#anchors` still scroll.
+- Links in an HTML drop no longer leave a blank preview: `farmslot://view/` links and the gateway's own `/#...` and `/drops/<slug>` links open in Command Center, with Back; other links open a new tab; `#anchors` still scroll.
 - When a preview reloads itself or ends up on another page, **Back to the drop** opens the drop again.

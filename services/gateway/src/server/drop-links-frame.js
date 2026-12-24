@@ -38,7 +38,12 @@ function viewHref(url) {
   if (gateway === undefined) return undefined;
   if (FARMSLOT.test(url.protocol)) return VIEW_HOSTS.has(url.hostname) ? url.href : undefined;
   const sameGateway = url.origin === location.origin || url.origin === gateway;
-  return sameGateway && DROP_PATH.test(url.pathname) ? url.pathname : undefined;
+  if (!sameGateway || url.username || url.password) return undefined;
+  if (DROP_PATH.test(url.pathname)) return url.pathname;
+  // Command Center itself, at a view: the host takes that view's `farmslot://` address.
+  return url.pathname === '/' && !url.search && url.hash
+    ? `farmslot://view/${url.hash}`
+    : undefined;
 }
 
 // First of all listeners: whatever the drop's own do, the frame itself is no longer the target.

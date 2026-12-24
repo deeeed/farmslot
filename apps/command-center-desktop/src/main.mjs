@@ -24,7 +24,7 @@ import { buildAppMenuItem, buildEditMenuItem, buildViewMenuItem } from './app-me
 import { createAppUpdater, validateReleaseUrl } from './app-updater.mjs';
 import { formatBuildLabel, readBuildInfo, shortCommitSha } from './build-info.mjs';
 import { createConnectionStore, validateConnection } from './connection.mjs';
-import { routeFromDeepLink } from './deep-links.mjs';
+import { routeFromProfileLink } from './deep-links.mjs';
 import { menuAccelerators, parseMenuShortcuts } from './menu-shortcuts.mjs';
 import { attachHistoryNavigation, buildHistoryMenuItem } from './navigation-history.mjs';
 import {
@@ -43,6 +43,7 @@ import {
   allowsPermission,
   assertTrustedSender,
   contentSecurityPolicyForConnection,
+  gatewayViewRoute,
   isAppPage,
   isUiPage,
   linkAction,
@@ -179,11 +180,7 @@ async function loadUi(route) {
   }
 }
 
-function profileRoute(value) {
-  if (typeof value !== 'string' || !value.toLowerCase().startsWith(`${profile.scheme}:`))
-    return null;
-  return routeFromDeepLink('farmslot:' + value.slice(profile.scheme.length + 1));
-}
+const profileRoute = (value) => routeFromProfileLink(value, profile.scheme);
 
 function receiveDeepLink(value) {
   if (quitController.isQuitting()) return;
@@ -192,6 +189,11 @@ function receiveDeepLink(value) {
     console.warn('Ignored unsupported Farmslot link.');
     return;
   }
+  openRoute(route);
+}
+
+function openRoute(route) {
+  if (quitController.isQuitting()) return;
   pendingRoute = route;
   flushDeepLink().catch((error) => reportError('Could not open Farmslot link', error));
 }
@@ -758,6 +760,9 @@ async function openLink(url) {
   switch (linkAction(url, server.origin, connection, developmentUrl())) {
     case 'internal':
       await window.loadURL(url);
+      break;
+    case 'view':
+      openRoute(gatewayViewRoute(url, connection));
       break;
     case 'download':
       window.webContents.downloadURL(url);

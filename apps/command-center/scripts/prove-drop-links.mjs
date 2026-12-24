@@ -1,8 +1,9 @@
 // Links inside an HTML drop, on the Drops page and beside Chat, end to end on the built bundle: a
-// private gateway and real clicks in the sandboxed frame. None of the links has a target. Farmslot
-// and same-gateway `/drops/` links go there in Command Center, with Back; a web link opens a tab;
-// an `#anchor` scrolls. A drop's own scripts, forged addresses and other frames open nothing, also
-// right after a click elsewhere on the page, and a frame that did leave the drop offers it again.
+// private gateway and real clicks in the sandboxed frame. Farmslot links and same-gateway `/#…` and
+// `/drops/` links, also with a `_blank` target, go there in Command Center, with Back; a web link
+// opens a tab; an `#anchor` scrolls. A drop's own scripts, forged addresses and other frames open
+// nothing, also right after a click elsewhere on the page, and a frame that did leave the drop
+// offers it again. `prove-desktop-drop-links.mjs` covers the Desktop app.
 // Run: yarn --cwd apps/command-center/ui build
 //      FARMSLOT_CDP_PORT=<port> node --import tsx apps/command-center/scripts/prove-drop-links.mjs
 // WORKBENCH_PROOF_OUTPUT keeps screenshots and results; DROP_LINKS_PROOF_SOURCES=1 serves the UI
@@ -12,6 +13,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 import { CdpSession } from '../../../packages/recipe-runner/src/runtime/cdp.ts';
 
+import { dropFrame, STATE } from './lib/drop-proof-frame.mjs';
 import { input } from './lib/drop-proof-input.mjs';
 import { cdpPort, log, open, resize, runProof, ui, until } from './lib/sessions-proof-stack.mjs';
 
@@ -22,7 +24,11 @@ const LINKS = {
   view: 'farmslot://view/#drops?drop=links-target',
   gateway: `${ui}/drops/links-target`,
   path: '/drops/links-target',
+  route: `${ui}/#drops?drop=links-target`,
+  routePath: '/#drops?drop=links-target',
+  filtered: `${ui}/#drops?drop=links-target&q=links`,
   fleet: 'farmslot://view/#fleet',
+  gatewayFleet: `${ui}/#fleet`,
 };
 
 const BOARD = `<!doctype html><html><head><meta name="viewport" content="width=device-width"><style>
@@ -30,6 +36,8 @@ body{margin:0;font:16px/1.5 system-ui;color:#222;background:#eef6ee}a,button{mar
 ${Object.entries(LINKS)
   .map(([id, href]) => `<a id="${id}" href="${href}"><b>${id}</b></a>`)
   .join('')}
+${['gateway', 'route'].map((id) => `<a id="${id}Blank" target="_blank" href="${LINKS[id]}"><b>${id}Blank</b></a>`).join('')}
+<a id="user" href="${ui.replace('//', '//user:pass@')}/#fleet">user</a>
 <a id="web" href="${WEB}">web</a><a id="anchor" href="#section">anchor</a>
 <a id="handled" href="${WEB}" onclick="event.preventDefault();document.title='handled'">handled</a>
 <a id="unknown" href="farmslot://view/#no-such-view">unknown view</a>
@@ -51,67 +59,8 @@ ask();onload=()=>{ask();setTimeout(ask,100)};</script>`;
 const REDIRECT = `<!doctype html><script>location='${WEB}'</script>`;
 const TARGET = '<!doctype html><title>t</title><h1 id="arrived">Target drop</h1>';
 
-const STATE = `const host=all.find(e=>/^(CLIPBOARD-PANEL|WORKSPACE-DROP-PREVIEW)$/.test(e.tagName)&&shown(e));
-  const r=host?.shadowRoot;const f=r?.querySelector('iframe.frame');
-  return {host:host?.tagName??'',title:text(r?.querySelector('.preview-title')),src:f?.src??'',
-    sandbox:f?.getAttribute('sandbox')??'',left:Boolean(id('drop-frame-left')),back:Boolean(id('drops-back')),
-    path:location.pathname};`;
-
-const targets = async () => (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json();
-
-/** A session inside the previewed drop, which is a process of its own. */
-async function dropFrame(drive, errors) {
-  const { src } = await drive.reach((s) => s.src, 'drop frame');
-  const target = await until(
-    async () => (await targets()).find((entry) => entry.type === 'iframe' && entry.url === src),
-    'drop frame target',
-  );
-  const session = await CdpSession.connect(target.webSocketDebuggerUrl);
-  session.on('Log.entryAdded', ({ entry }) => {
-    // The drop's policy lists IPv6 hosts, which Chrome does not support and logs on every load.
-    if (entry.level === 'error' && !/frame-ancestors.*\[::1\]/.test(entry.text))
-      errors.push(`frame: ${entry.text}`);
-  });
-  session.on('Runtime.exceptionThrown', ({ exceptionDetails }) =>
-    errors.push(`frame: ${exceptionDetails.exception?.description ?? exceptionDetails.text}`),
-  );
-  await session.call('Log.enable');
-  await session.call('Runtime.enable');
-  const read = async (expression) => {
-    const { result, exceptionDetails } = await session.call('Runtime.evaluate', {
-      expression,
-      returnByValue: true,
-    });
-    assert.equal(exceptionDetails, undefined, expression);
-    return result.value;
-  };
-  await until(() => read(`document.readyState==='complete'`), 'drop loaded');
-  const measure = async (id) => {
-    const at = await read(
-      `(()=>{const e=document.getElementById('${id}');e.scrollIntoView({block:'nearest'});const b=e.getBoundingClientRect();return {x:b.left+30,y:b.top+b.height/2}})()`,
-    );
-    const frame = await drive.read(
-      `const h=all.find(e=>e.shadowRoot?.querySelector('iframe.frame')&&shown(e));
-       const b=h.shadowRoot.querySelector('iframe.frame').getBoundingClientRect();return {x:b.left,y:b.top};`,
-    );
-    return { x: Math.round(frame.x + at.x), y: Math.round(frame.y + at.y) };
-  };
-  /** Where the link is, once the page around the frame holds still. */
-  const point = async (id) => {
-    let last = await measure(id);
-    return until(async () => {
-      await delay(150);
-      const next = await measure(id);
-      const still = next.x === last.x && next.y === last.y;
-      last = next;
-      return still && next;
-    }, `${id} holds still`);
-  };
-  return { read, point, close: () => session.close() };
-}
-
 async function linksOn(ctx, name, route) {
-  const { page, drive, keys, errors, tabs } = ctx;
+  const { page, drive, keys, errors, tabs, own } = ctx;
   const visit = async () => {
     await open({ page }, route);
     const at = await drive.reach((s) => s.src && s.title === 'links-board', `${name} board`);
@@ -133,25 +82,25 @@ async function linksOn(ctx, name, route) {
   await still(at, 'script without a click');
 
   // An anchor scrolls the frame, and the rest of the page stays.
-  await keys.tap(await frame.point('anchor'));
+  await frame.tap(keys, 'anchor');
   await until(() => frame.read('scrollY>1000'), `${name} anchor scrolled`);
   await still(at, 'anchor');
   await frame.read('scrollTo(0,0)');
 
-  await keys.tap(await frame.point('handled'));
+  await frame.tap(keys, 'handled');
   await until(() => frame.read(`document.title==='handled'`), 'own handler');
-  await keys.tap(await frame.point('unknown'));
-  await keys.tap(await frame.point('forge'));
+  await frame.tap(keys, 'unknown');
+  await frame.tap(keys, 'forge');
   await still(at, 'handled, unknown and forged links');
   assert.equal((await tabs()).length, 1, 'and no tab');
 
-  await keys.tap(await frame.point('own'));
+  await frame.tap(keys, 'own');
   await drive.reach((s) => s.title === 'links-target', `${name} link clicked by the drop's button`);
   await drive.click("id('drops-back')");
   await drive.reach((s) => s.title === 'links-board' && s.src, `${name} Back from it`);
   frame.close();
   ({ at, frame } = await visit());
-  await keys.tap(await frame.point('forge'));
+  await frame.tap(keys, 'forge');
 
   // The same request from a frame that is not the drop's, while the click is fresh.
   await page.evaluate(`(()=>{const f=document.createElement('iframe');f.id='other';f.sandbox='allow-scripts';
@@ -161,7 +110,7 @@ async function linksOn(ctx, name, route) {
   await page.evaluate(`document.getElementById('other').remove()`);
 
   // A web link opens a tab that cannot reach back, and leaves the drop where it was.
-  await keys.tap(await frame.point('web'));
+  await frame.tap(keys, 'web');
   const tab = await until(
     async () => (await tabs()).find((entry) => entry.url === WEB),
     `${name} web tab`,
@@ -169,6 +118,12 @@ async function linksOn(ctx, name, route) {
   assert.equal(tab.canAccessOpener, false);
   assert.equal(await frame.read(`document.getElementById('web').rel`), 'noopener noreferrer');
   await ctx.closeTab(tab);
+  // An address with a login in it is not taken for the gateway's own.
+  await page.session.call('Page.bringToFront');
+  await frame.tap(keys, 'user');
+  await ctx.closeTab(
+    await until(async () => (await tabs()).find((entry) => entry.targetId !== own), 'login tab'),
+  );
   await page.session.call('Page.bringToFront');
   await still(at, 'web link');
   await drive.shot(`${name}-1-board`);
@@ -176,9 +131,18 @@ async function linksOn(ctx, name, route) {
 
   // Links to another drop go there in this page, and Back returns to the board.
   const arrived = {};
-  for (const id of ['view', 'gateway', 'path']) {
+  for (const id of [
+    'view',
+    'gateway',
+    'path',
+    'route',
+    'routePath',
+    'filtered',
+    'gatewayBlank',
+    'routeBlank',
+  ]) {
     ({ at, frame } = await visit());
-    await keys.tap(await frame.point(id));
+    await frame.tap(keys, id);
     const there = await drive
       .reach(
         (s) => s.hash.startsWith('#drops?') && s.title === 'links-target' && s.src,
@@ -190,6 +154,7 @@ async function linksOn(ctx, name, route) {
       });
     frame.close();
     assert.match(there.hash, /[?&]drop=links-target(?:&|$)/);
+    if (id === 'filtered') assert.match(there.hash, /[?&]q=links(?:&|$)/);
     assert.deepEqual([there.path, there.back, there.left], ['/', true, false]);
     const landed = await dropFrame(drive, errors);
     assert.equal(
@@ -204,18 +169,20 @@ async function linksOn(ctx, name, route) {
     arrived[id] = there.hash;
   }
   // Any other view opens the same way.
-  ({ at, frame } = await visit());
-  await keys.tap(await frame.point('fleet'));
-  frame.close();
-  arrived.fleet = (await drive.reach((s) => /^#fleet\b/.test(s.hash), `${name} fleet link`)).hash;
-  await page.evaluate('history.back()');
-  await drive.reach((s) => s.hash === at.hash && s.title === 'links-board', `${name} fleet Back`);
+  for (const id of ['fleet', 'gatewayFleet']) {
+    ({ at, frame } = await visit());
+    await frame.tap(keys, id);
+    frame.close();
+    arrived[id] = (await drive.reach((s) => /^#fleet\b/.test(s.hash), `${name} ${id} link`)).hash;
+    await page.evaluate('history.back()');
+    await drive.reach((s) => s.hash === at.hash && s.title === 'links-board', `${name} ${id} Back`);
+  }
   assert.equal((await tabs()).length, 1, 'in-app links open no tab');
 
   // A script can still reload the frame or take it elsewhere; the drop is one click away.
   for (const id of ['reload', 'leave']) {
     ({ at, frame } = await visit());
-    await keys.tap(await frame.point(id));
+    await frame.tap(keys, id);
     frame.close();
     await drive.reach((s) => s.left, `${name} ${id}`);
     await drive.shot(`${name}-3-${id}`);
@@ -223,7 +190,7 @@ async function linksOn(ctx, name, route) {
     await drive.click("id('drop-frame-reload')");
     await drive.reach((s) => s.src && s.src !== src && !s.left, `${name} drop after ${id}`);
     frame = await dropFrame(drive, errors);
-    await keys.tap(await frame.point('view'));
+    await frame.tap(keys, 'view');
     frame.close();
     await drive.reach((s) => s.title === 'links-target' && s.src, `${name} works after ${id}`);
   }
@@ -241,7 +208,7 @@ async function hostile({ page, drive, keys, errors, tabs }) {
   assert.equal(await frame.read('document.body.dataset.asked'), '1');
   await delay(600);
   assert.deepEqual([(await drive.state()).hash, (await drive.state()).left], [at.hash, false]);
-  await keys.tap(await frame.point('anchor'));
+  await frame.tap(keys, 'anchor');
   await until(() => frame.read('scrollY>1000'), 'anchor under <base target>');
   assert.equal((await tabs()).length, 1, 'no tab');
   frame.close();
@@ -292,7 +259,7 @@ async function prove({ page, drive, call, create }) {
       (entry) => entry.type === 'page' && entry.browserContextId === targetInfo.browserContextId,
     );
   const closeTab = ({ targetId }) => browser.call('Target.closeTarget', { targetId });
-  const ctx = { page, drive, errors, tabs, closeTab, keys: input(page) };
+  const ctx = { own: targetInfo.targetId, page, drive, errors, tabs, closeTab, keys: input(page) };
   try {
     await resize(page, 1280, 860, false);
     const drops = await linksOn(ctx, 'drops', `#drops?drop=${id}`);

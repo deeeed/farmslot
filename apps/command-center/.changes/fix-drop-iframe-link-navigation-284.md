@@ -1,1 +1,1 @@
-- Add `prove-drop-links.mjs`, a browser proof of every kind of link in an HTML drop, on the Drops page and beside Chat.
+- Add `prove-drop-links.mjs`, a browser proof of every kind of link in an HTML drop, on the Drops page and beside Chat, and `prove-desktop-drop-links.mjs`, the same in the Desktop app.

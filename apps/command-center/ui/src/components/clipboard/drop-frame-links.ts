@@ -1,6 +1,10 @@
 import { html, nothing, type ReactiveController, type TemplateResult } from 'lit';
 
 import { dropLinksHostMessage, dropLinksUrl, parseDropLinksFrameMessage } from '@farmslot/protocol';
+import {
+  sanitizeShareableViewRoute,
+  viewRouteFromLink,
+} from '@farmslot/protocol/surfaces/view-links';
 
 import { gatewayHttpOrigin } from '../../utils/gateway-origin.js';
 import { chatViewHash } from '../../utils/markdown.js';
@@ -148,7 +152,10 @@ export class DropFrameLinks implements ReactiveController {
 
   private open(href: string): void {
     if (!navigator.userActivation?.isActive) return;
-    const hash = chatViewHash(href, gatewayHttpOrigin());
+    // A view keeps its filters, and loses what a link must not set, such as an open draft.
+    const hash = href.startsWith('farmslot://view/')
+      ? sanitizeShareableViewRoute(viewRouteFromLink(href) ?? '')
+      : chatViewHash(href, gatewayHttpOrigin());
     if (hash) navigateHash(hash);
   }
 }
