@@ -1,7 +1,7 @@
 {
   "$schema": "https://farmslot.io/schemas/recipe-v1.schema.json",
   "title": "Farmslot live recipe player and output artifacts smoke",
-  "description": "Replays a UI-class recipe on a warm slot, watches the stream stay visible, follows runner logs, and inspects newly created artifacts.",
+  "description": "Replays a run's UI-class recipe on its warm slot from the run's evidence, follows runner logs, and inspects the new attempt.",
   "paramsSchema": {
     "type": "object",
     "additionalProperties": false,
@@ -10,9 +10,9 @@
         "type": "string",
         "default": "http://localhost:5174"
       },
-      "slot_id": {
+      "run_id": {
         "type": "string",
-        "default": "<slot-id>"
+        "default": "<run-id>"
       },
       "source_recipe": {
         "type": "string",
@@ -21,13 +21,13 @@
     }
   },
   "workflow": {
-    "entry": "open-slot-recipe-panel",
+    "entry": "open-run-recipe-evidence",
     "nodes": {
-      "open-slot-recipe-panel": {
+      "open-run-recipe-evidence": {
         "action": "ui.navigate",
         "next": "start-live-replay",
-        "target": "#slot/{{params.slot_id}}?reviewDrawer=recipe",
-        "intent": "Open the slot Recipe panel for a warm slot without placing a modal over the live stream."
+        "target": "#run/{{params.run_id}}?panel=evidence&tab=evidence&panels=run-recipe",
+        "intent": "Open the recipe evidence of a run whose slot is warm."
       },
       "start-live-replay": {
         "action": "ui.press",
@@ -37,22 +37,23 @@
       },
       "watch-stream-and-logs": {
         "action": "ui.wait_for",
-        "next": "open-new-artifacts",
+        "next": "assert-new-attempt",
         "event": "recipe-complete",
         "timeout_ms": 180000,
-        "intent": "Watch the streaming panel and recipe runner logs until the replay completes or fails."
+        "intent": "Watch the recipe runner logs until the replay completes or fails."
       },
-      "open-new-artifacts": {
-        "action": "ui.press",
+      "assert-new-attempt": {
+        "action": "ui.wait_for",
         "next": "capture-replay-result",
-        "text": "Open artifacts",
-        "intent": "Open the newly generated attempted-run artifacts from the same Recipe panel."
+        "selector": "[data-testid=\"run-recipe-attempt\"][aria-pressed=\"true\"]",
+        "text_contains": ["Latest passing evidence"],
+        "intent": "The new attempt opens by itself once the run has saved it."
       },
       "capture-replay-result": {
         "action": "ui.screenshot",
         "path": "screenshots/live-replay-result.svg",
         "next": "index-artifacts",
-        "intent": "Record the live replay result with stream, logs, and generated artifacts visible."
+        "intent": "Record the new attempt with its generated files visible."
       },
       "index-artifacts": {
         "action": "index_artifacts",

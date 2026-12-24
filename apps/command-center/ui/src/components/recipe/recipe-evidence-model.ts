@@ -3,39 +3,8 @@ import type {
   EvidenceManifestStandalone,
   RecipeRunArtifactGroup,
 } from '@farmslot/protocol';
-import { isRunArtifactImagePath } from '@farmslot/protocol';
 
-function artifactMimeType(artifact: ArtifactRef): string {
-  return artifact.mimeType?.toLowerCase().trim() ?? '';
-}
-
-function artifactType(artifact: ArtifactRef): string {
-  return artifact.type?.toLowerCase().trim() ?? '';
-}
-
-export function isVideoRecipeArtifact(artifact: ArtifactRef): boolean {
-  const mimeType = artifactMimeType(artifact);
-  return (
-    artifactType(artifact) === 'video' ||
-    mimeType.startsWith('video/') ||
-    /\.(mp4|mov|webm)$/i.test(artifact.path)
-  );
-}
-
-export function isImageRecipeArtifact(artifact: ArtifactRef): boolean {
-  const mimeType = artifactMimeType(artifact);
-  return (
-    artifactType(artifact) === 'screenshot' ||
-    mimeType.startsWith('image/') ||
-    isRunArtifactImagePath(artifact.path)
-  );
-}
-
-export function isVisualRecipeArtifact(artifact: ArtifactRef): boolean {
-  return isImageRecipeArtifact(artifact) || isVideoRecipeArtifact(artifact);
-}
-
-export interface SlotViewRecipeEvidenceResult {
+export interface RecipeEvidenceResult {
   allArtifacts: ArtifactRef[];
   effectiveArtifacts: ArtifactRef[];
   hiddenDiagnosticCount: number;
@@ -48,31 +17,6 @@ export function selectedRecipeRunRequestId(
 ): string | undefined {
   if (!selectedRun || selectedRun.groupKind === 'current-artifacts') return undefined;
   return selectedRun.id;
-}
-
-export function buildRecipeActionRequestParams(args: {
-  runId: string;
-  slotId: string;
-  recipeArtifactPath?: string;
-  selectedRun: Pick<RecipeRunArtifactGroup, 'id' | 'groupKind'> | null | undefined;
-}): { runId: string; slotId: string; recipeArtifactPath?: string; recipeRunId?: string } {
-  const params: {
-    runId: string;
-    slotId: string;
-    recipeArtifactPath?: string;
-    recipeRunId?: string;
-  } = {
-    runId: args.runId,
-    slotId: args.slotId,
-  };
-  if (args.recipeArtifactPath) params.recipeArtifactPath = args.recipeArtifactPath;
-  const recipeRunId = selectedRecipeRunRequestId(args.selectedRun);
-  if (recipeRunId) params.recipeRunId = recipeRunId;
-  return params;
-}
-
-export function canShowRecipeExecutionControls(canRerun: boolean): boolean {
-  return canRerun;
 }
 
 export function effectiveRecipeJsonForSelection({
@@ -121,7 +65,6 @@ const MANIFEST_EVIDENCE_FILE_EXTENSIONS = [
   '.json',
   '.md',
 ] as const;
-const MANIFEST_VIDEO_FILE_EXTENSION = /\.(mp4|mov|webm)$/i;
 
 function matchesArtifactCandidateWithKnownExtension(
   artifactPath: string,
@@ -143,86 +86,6 @@ function matchesManifestEvidenceFile(entryFile: string, filename: string): boole
   // Keep manifest-entry matching named separately from artifact-path matching:
   // callers compare manifest files against recipe node filenames that often omit extensions.
   return matchesArtifactCandidateWithKnownExtension(entryFile, filename);
-}
-
-function labelForManifestVideoKey(key: string): string {
-  const label = key.replace(/[_-]+/g, ' ').replace(/\b\w/g, (char) => char.toUpperCase());
-  return `${label || 'Video'} recording`;
-}
-
-export interface EvidenceManifestParseResult {
-  entries: EvidenceManifestStandalone[];
-  droppedVideoEntryCount: number;
-}
-
-export function parseEvidenceManifestEntriesWithDiagnostics(
-  json: unknown,
-): EvidenceManifestParseResult {
-  if (!json || typeof json !== 'object') return { entries: [], droppedVideoEntryCount: 0 };
-  const root = json as {
-    before_after_pairs?: unknown;
-    standalone?: unknown;
-    videos?: unknown;
-  };
-  const entries: EvidenceManifestStandalone[] = [];
-  let droppedVideoEntryCount = 0;
-  if (Array.isArray(root.before_after_pairs)) {
-    for (const entry of root.before_after_pairs) {
-      if (!entry || typeof entry !== 'object') continue;
-      const row = entry as { label?: unknown; before?: unknown; after?: unknown; note?: unknown };
-      const label = typeof row.label === 'string' ? row.label : 'Before/after evidence';
-      const note = typeof row.note === 'string' ? row.note : undefined;
-      if (typeof row.before === 'string') {
-        entries.push({ label: `${label} — before`, file: row.before, ...(note ? { note } : {}) });
-      }
-      if (typeof row.after === 'string') {
-        entries.push({ label: `${label} — after`, file: row.after, ...(note ? { note } : {}) });
-      }
-    }
-  }
-  if (Array.isArray(root.standalone)) {
-    for (const entry of root.standalone) {
-      if (!entry || typeof entry !== 'object') continue;
-      const row = entry as { label?: unknown; file?: unknown; note?: unknown };
-      if (typeof row.label !== 'string' || typeof row.file !== 'string') continue;
-      entries.push({
-        label: row.label,
-        file: row.file,
-        ...(typeof row.note === 'string' ? { note: row.note } : {}),
-      });
-    }
-  }
-  if (root.videos && typeof root.videos === 'object') {
-    const videos = root.videos as Record<string, unknown>;
-    for (const key of Object.keys(videos)) {
-      if (key === 'note' || key === 'preferred') continue;
-      const file = videos[key];
-      if (typeof file !== 'string' || !file.trim() || !MANIFEST_VIDEO_FILE_EXTENSION.test(file)) {
-        droppedVideoEntryCount += 1;
-        continue;
-      }
-      entries.push({
-        label: labelForManifestVideoKey(key),
-        file,
-        // The manifest schema has one note for the recording group, so each
-        // emitted before/after/video entry intentionally shares it.
-        ...(typeof videos.note === 'string' ? { note: videos.note } : {}),
-      });
-    }
-  }
-  const seenFiles = new Set<string>();
-  return {
-    entries: entries.filter((entry) => {
-      if (seenFiles.has(entry.file)) return false;
-      seenFiles.add(entry.file);
-      return true;
-    }),
-    droppedVideoEntryCount,
-  };
-}
-
-export function parseEvidenceManifestEntries(json: unknown): EvidenceManifestStandalone[] {
-  return parseEvidenceManifestEntriesWithDiagnostics(json).entries;
 }
 
 export function parseRecipeWorkflow(
@@ -516,7 +379,7 @@ export function computeRecipeEvidenceArtifacts({
   mode: 'all' | 'node';
   usedTypedArtifactManifest?: boolean;
   allowNamespacedNodeIds?: boolean;
-}): SlotViewRecipeEvidenceResult {
+}): RecipeEvidenceResult {
   const reviewable = normalizeRecipeEvidenceArtifacts(artifactManifest).filter((artifact) =>
     isRecipeRuntimeEvidenceArtifact(artifact),
   );
@@ -549,4 +412,39 @@ export function computeRecipeEvidenceArtifacts({
     usedCuratedManifest: false,
     usedTypedManifest,
   };
+}
+
+/** The evidence a trace names, for an attempt without its own evidence manifest. */
+export function traceEntriesToEvidenceManifest(json: unknown) {
+  const entries = Array.isArray(json)
+    ? json
+    : json && typeof json === 'object' && Array.isArray((json as { entries?: unknown }).entries)
+      ? (json as { entries: unknown[] }).entries
+      : [];
+  const manifest: EvidenceManifestStandalone[] = [];
+  for (const entry of entries) {
+    if (!entry || typeof entry !== 'object') continue;
+    const row = entry as {
+      nodeId?: unknown;
+      id?: unknown;
+      evidence?: unknown;
+      file?: unknown;
+      note?: unknown;
+    };
+    const label =
+      typeof row.nodeId === 'string' ? row.nodeId : typeof row.id === 'string' ? row.id : '';
+    const file =
+      typeof row.evidence === 'string'
+        ? row.evidence
+        : typeof row.file === 'string'
+          ? row.file
+          : '';
+    if (!label || !file) continue;
+    manifest.push({
+      label,
+      file,
+      ...(typeof row.note === 'string' ? { note: row.note } : {}),
+    });
+  }
+  return manifest;
 }

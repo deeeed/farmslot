@@ -8,7 +8,10 @@ import { resourceQuery, type ResourceQueryState } from '@farmslot/protocol/clien
 import { pendingOutputReview } from '@farmslot/review-dispatch';
 
 import { evidenceReviewerViewFromHash } from '../../shared/evidence-reviewer-url-state.js';
-import { firstAvailableRecipeRunId } from '../../shared/recipe-run-selection-model.js';
+import {
+  firstAvailableRecipeRunId,
+  replayedRecipeRunId,
+} from '../../shared/recipe-run-selection-model.js';
 import { readFailureText } from '../../shared/resource-query-controller.js';
 import type { RecipeCompleteDetail } from '../../workspace/recipe-output-panel.js';
 import {
@@ -29,7 +32,7 @@ export function resetRecipeRuns(host: RunDetailHost): void {
   host._recipeRequestedId = '';
   host._restoredRecipeCall = '';
   host._linkRecipeOverride = '';
-  host._pendingRecipeRunSelectionId = '';
+  host._pendingRecipeReplay = '';
   host.recipeQuery.setQuery(undefined);
   host._recipeRuns = [];
   host.evidenceModel = null;
@@ -230,15 +233,16 @@ export function acceptRecipeObservation(
   const served = servedRecipeGroupId(host, result);
   host._evidenceServedGroupId = served;
   host._evidenceTaskRelative = Boolean(outputDecision) || !result.recordedEvidence?.input;
+  const replayed = replayedRecipeRunId(result.recipeRuns, host._pendingRecipeReplay);
   const desired = runDetailDesiredRecipeRunId({
     recipeRuns: result.recipeRuns,
-    pendingRecipeRunId: host._pendingRecipeRunSelectionId,
+    pendingRecipeRunId: replayed ?? '',
     // Only an attempt someone asked for outlives a read; the automatic one follows the pointer.
     currentRecipeRunId: host._recipeRequestedId,
     gatewaySelectedRecipeRunId: served,
   });
   host._selectedRecipeRunId = desired;
-  if (desired === host._pendingRecipeRunSelectionId) host._pendingRecipeRunSelectionId = '';
+  if (replayed) host._pendingRecipeReplay = '';
   if (desired && desired !== served) {
     host._recipeRequestedId = desired;
     host._bindRecipeRuns(run);
@@ -250,7 +254,7 @@ export function handleRecipeRunArtifacts(
   run: Run,
   detail: RecipeCompleteDetail,
 ): void {
-  if (detail.requestId) host._pendingRecipeRunSelectionId = `live-run:${detail.requestId}`;
+  if (detail.requestId) host._pendingRecipeReplay = detail.requestId;
   // Acquisition publishes the artifacts key. Keep the requested selection until
   // that query observes the new group instead of guessing a mirror delay.
   host._bindRecipeRuns(run);

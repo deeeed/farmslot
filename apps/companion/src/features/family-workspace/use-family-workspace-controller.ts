@@ -377,7 +377,6 @@ export function useFamilyWorkspaceController() {
           sharedArtifact: selectedRun
             ? {
                 runId: selectedRun.runId,
-                slotId: selectedRun.slotId ?? undefined,
                 recipeRunId: artifact.recipeRunId,
                 path: artifact.path,
               }

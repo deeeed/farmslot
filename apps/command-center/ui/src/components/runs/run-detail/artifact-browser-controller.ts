@@ -30,6 +30,7 @@ import { runWorkerPanelOpen } from '../run-worker-panel-preferences.js';
 
 import { applyEvidenceArtifactFromHash } from './evidence-hash-controller.js';
 import { readyReviewSnapshotOf } from './pinned-snapshot.js';
+import { recipePanelOpen } from './recipe-evidence-controller.js';
 import { loadSelectedStepProgress } from './sync-controller.js';
 import type { RunDetailHost } from './types.js';
 
@@ -149,8 +150,13 @@ export function focusSharedPanel(host: RunDetailHost): void {
   if (panel !== 'timeline' && panel !== 'evidence') return;
   const key = `${host.run.id}:${panel}`;
   if (key === host._sharedPanelFocusKey) return;
-  const target = host.renderRoot.querySelector(`[data-shared-run-panel="${panel}"]`);
+  const recipe = panel === 'evidence' && recipePanelOpen(host.run.id);
+  const target = host.renderRoot.querySelector(
+    `[data-shared-run-panel="${recipe ? 'recipe' : panel}"]`,
+  );
   if (!(target instanceof HTMLElement) || !target.getBoundingClientRect().height) return;
+  // Before it has its content, the page is too short to bring the last panel to the top.
+  if (recipe && !target.querySelector('run-recipe-evidence')?.settled) return;
   host._sharedPanelFocusKey = key;
   target.scrollIntoView({ block: 'start' });
   target.focus({ preventScroll: true });

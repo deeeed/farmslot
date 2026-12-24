@@ -200,7 +200,6 @@ export function useArtifactViewerController() {
   const resolvedPinnedBundleDigest = pinnedBundleDigest ?? loadedReportBundleDigest;
   const sharedOwner = useSharedOwner(
     runId,
-    run?.slotId,
     pinnedActive,
     frozenDecisionId,
     resolvedPinnedBundleDigest,

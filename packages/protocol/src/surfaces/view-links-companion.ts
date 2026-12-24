@@ -5,15 +5,24 @@ import {
   settingsSectionRoute,
 } from './settings-view-state.js';
 import {
+  appendRemainingParams,
+  formatCompanionPath,
+  isRecipeAttempt,
+  isRecipeRunViewId,
+  isSafeNativeFileViewPath,
+  isSafeRelativeViewPath,
+  recipeFileParams,
+  VIEW_ID_RE,
+} from './view-links-companion-path.js';
+import {
   isRunInventoryView,
   nameWorkbenchFacet,
-  PRIVATE_VIEW_QUERY_PARAMETERS,
+  normalizeViewAliasRoute,
+  RECIPE_EVIDENCE_PARAMS,
   resolvePlanTabFromParams,
   sanitizeShareableViewRoute,
 } from './view-links-schema.js';
 
-export const VIEW_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
-const RECIPE_RUN_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,255}$/;
 const VIEW_LINK_EXTRACT_RE = /^(?:farmslot(?:-[a-z0-9-]+)?:\/\/)?\/?view\/(#.*)$/i;
 
 /** Companion-only query selectors permitted on native deep links. */
@@ -35,23 +44,6 @@ export const COMPANION_NATIVE_QUERY_PARAMETERS: ReadonlySet<string> = new Set([
 
 const RUN_WORKSPACE_TABS = new Set(['timeline', 'evidence', 'files', 'diff', 'gate']);
 const PR_AUTOMATION_TABS = new Set(['rules', 'policies', 'attention']);
-
-export function isSafeRelativeViewPath(value: string | null | undefined): value is string {
-  return Boolean(
-    value &&
-    value.length <= 512 &&
-    !value.startsWith('/') &&
-    !/[\\\u0000-\u001f]/.test(value) &&
-    !/^[a-z][a-z0-9+.-]*:/i.test(value) &&
-    !value.split('/').includes('..'),
-  );
-}
-
-export function isSafeNativeFileViewPath(value: string | null | undefined): value is string {
-  if (!value || value.length > 512) return false;
-  const path = value.startsWith('~/') ? value.slice(2) : value.replace(/^\//, '');
-  return isSafeRelativeViewPath(path);
-}
 
 export function nativeFileHasWorkerPin(params: URLSearchParams): boolean {
   return (
@@ -116,12 +108,16 @@ export function mapWorkspaceRunTab(
   if (tab === 'files' || tab === 'diff') return null;
   if (tab === 'gate')
     return one('decisionId') ? route('decisions', { gate: one('decisionId') }) : null;
+  const recipeRun = one('recipeRun');
+  const pins = companionSnapshotPins(one);
+  if (tab === 'evidence' && isRecipeAttempt(recipeRun) && !Object.values(pins).some(Boolean))
+    return route(run, recipeFileParams(recipeRun, one('artifact'), false), new Set(['artifact']));
   return route(run, {
     panel: tab,
     tab: tab === 'evidence' ? 'evidence' : '',
-    recipeRun: one('recipeRun'),
+    recipeRun,
     artifact: one('artifact'),
-    ...companionSnapshotPins(one),
+    ...pins,
   });
 }
 
@@ -161,7 +157,15 @@ function mapCompanionEvidencePath(
   if (!runId || !VIEW_ID_RE.test(runId) || !isSafeRelativeViewPath(artifact)) return null;
   const ac = one('ac');
   const recipeRun = one('recipeRun');
-  if (recipeRun && !RECIPE_RUN_RE.test(recipeRun)) return null;
+  if (recipeRun && !isRecipeRunViewId(recipeRun)) return null;
+  const pins = companionSnapshotPins(one);
+  // A criterion's file and a saved snapshot open in the run's own evidence viewer.
+  if (isRecipeAttempt(recipeRun) && !ac && !Object.values(pins).some(Boolean))
+    return route(
+      `run/${runId}`,
+      recipeFileParams(recipeRun, artifact, true),
+      new Set(['evidence']),
+    );
   return route(
     `run/${runId}`,
     {
@@ -170,8 +174,8 @@ function mapCompanionEvidencePath(
       artifactRun: runId,
       artifact,
       artifactAc: ac && VIEW_ID_RE.test(ac) ? ac : '',
-      recipeRun: recipeRun && recipeRun !== DECISION_EVIDENCE_RECIPE_RUN_PARAM ? recipeRun : '',
-      ...companionSnapshotPins(one),
+      recipeRun: isRecipeAttempt(recipeRun) ? recipeRun : '',
+      ...pins,
     },
     new Set(['evidence', 'recipeRun']),
   );
@@ -224,22 +228,6 @@ export function mapCompanionSimplePathToViewRoute(
   return collection ? route(collection) : null;
 }
 
-function appendRemainingParams(
-  source: URLSearchParams,
-  target: URLSearchParams,
-  consumed: ReadonlySet<string>,
-): void {
-  for (const [key] of source) {
-    if (consumed.has(key) || PRIVATE_VIEW_QUERY_PARAMETERS.has(key) || target.has(key)) continue;
-    for (const entry of source.getAll(key)) target.append(key, entry);
-  }
-}
-
-function formatCompanionPath(pathname: string, params: URLSearchParams): string {
-  const query = params.toString();
-  return query ? `${pathname}?${query}` : pathname;
-}
-
 function mapRunViewToCompanion(runId: string, params: URLSearchParams): string | null {
   if (!VIEW_ID_RE.test(runId)) return null;
   const out = new URLSearchParams();
@@ -258,7 +246,7 @@ function mapRunViewToCompanion(runId: string, params: URLSearchParams): string |
     const ac = params.get('artifactAc');
     if (ac && VIEW_ID_RE.test(ac)) out.set('ac', ac);
     const recipeRun = params.get('recipeRun');
-    if (recipeRun && !RECIPE_RUN_RE.test(recipeRun)) return null;
+    if (recipeRun && !isRecipeRunViewId(recipeRun)) return null;
     out.set('recipeRun', recipeRun || DECISION_EVIDENCE_RECIPE_RUN_PARAM);
     appendRemainingParams(
       params,
@@ -275,6 +263,23 @@ function mapRunViewToCompanion(runId: string, params: URLSearchParams): string |
       ]),
     );
     return formatCompanionPath(`/evidence/${runId}`, out);
+  }
+  const recipeFile = params.get('recipeArtifact');
+  const recipeRun = params.get('recipeRun');
+  if (recipeRun && recipeFile) {
+    if (!isSafeRelativeViewPath(recipeFile) || !isRecipeRunViewId(recipeRun)) return null;
+    const viewer = params.get('recipeViewer') === '1';
+    out.set(viewer ? 'evidence' : 'artifact', recipeFile);
+    out.set('recipeRun', recipeRun);
+    appendRemainingParams(
+      params,
+      out,
+      new Set([...pins, 'run', 'panel', 'tab', 'artifact', ...RECIPE_EVIDENCE_PARAMS]),
+    );
+    return formatCompanionPath(
+      viewer ? `/evidence/${runId}` : `/workspace/run/${runId}/evidence`,
+      out,
+    );
   }
   const requested = (params.get('panel') ?? params.get('tab') ?? '').toLowerCase();
   const tab = RUN_WORKSPACE_TABS.has(requested) ? requested : 'evidence';
@@ -442,12 +447,7 @@ function mapEntityRouteToCompanion(path: string, params: URLSearchParams): strin
     const slotId = slotMatch[1] ?? '';
     if (!VIEW_ID_RE.test(slotId)) return null;
     const out = new URLSearchParams();
-    const recipeArtifact = params.get('recipeArtifact');
-    if (recipeArtifact && !params.has('artifact')) {
-      if (!isSafeRelativeViewPath(recipeArtifact)) return null;
-      out.set('artifact', recipeArtifact);
-    }
-    appendRemainingParams(params, out, new Set(['recipeArtifact']));
+    appendRemainingParams(params, out, new Set(RECIPE_EVIDENCE_PARAMS));
     return formatCompanionPath(`/workspace/slot/${slotId}/slot`, out);
   }
 
@@ -488,7 +488,8 @@ export function companionRouteFromViewRoute(value: unknown): string | null {
   if (!rawRoute) return null;
   const sanitized = sanitizeShareableViewRoute(rawRoute);
   if (!sanitized) return null;
-  const [hashPath, query = ''] = sanitized.split('?');
+  const route = sanitized.startsWith('#slot/') ? normalizeViewAliasRoute(sanitized) : sanitized;
+  const [hashPath, query = ''] = route.split('?');
   const path = hashPath.slice(1);
   const params = new URLSearchParams(query);
   return mapCollectionRouteToCompanion(path, params) ?? mapEntityRouteToCompanion(path, params);

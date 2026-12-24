@@ -1,5 +1,8 @@
 import { viewListField } from '@farmslot/protocol';
-import { ARTIFACT_BROWSER_PARAMS } from '@farmslot/protocol/surfaces/view-links';
+import {
+  ARTIFACT_BROWSER_PARAMS,
+  RECIPE_EVIDENCE_PARAMS,
+} from '@farmslot/protocol/surfaces/view-links';
 
 import { EVIDENCE_REVIEWER_PARAMS } from './components/shared/evidence-reviewer-url-state.js';
 import { isRunInventoryHash, runInventoryHash } from './utils/run-inventory-hash.js';
@@ -54,6 +57,7 @@ const RUN_DETAIL_PARAMS = [
   'snapshotDecision',
   'snapshotBundle',
   ...ARTIFACT_BROWSER_PARAMS,
+  ...RECIPE_EVIDENCE_PARAMS,
   ...EVIDENCE_REVIEWER_PARAMS,
 ] as const;
 

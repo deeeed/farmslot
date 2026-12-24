@@ -15,7 +15,7 @@
       "examples": [
         {
           "action": "ui.navigate",
-          "target": "#slot/{{slot_id}}?reviewDrawer=recipe",
+          "target": "#run/{{run_id}}?panel=evidence&tab=evidence&panels=run-recipe",
           "next": "wait-for-panel",
           "intent": "Open the requested application surface."
         }

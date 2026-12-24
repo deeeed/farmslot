@@ -146,10 +146,12 @@ The activity bar and sidebar of B are gone with them: Files, Search, Changes, In
 
 **Only the operator or an address opens a panel.** A waiting ready or review gate shows a card in the chat and a badge. An address opens what it names for that visit, and is saved once the operator changes the workbench.
 
+**Recipe evidence lives in Run Detail.** The Recipe drawer is gone: attempts, their files, the viewer, the quality report, learnings and replay are the Recipe panel of a run's evidence. A run keeps them after its slot moves on, and one screen shows them on every width. Old `#slot/<id>` addresses that name recipe evidence open the same evidence in the run. The ready gate keeps its own short recipe view.
+
 **Storage** replaces the single key of E:
 
 - `farmslot:workbench:v1:<scope>:slot:<slotId>`, `…:run:<runId>` and `…:native:<nodeId>:<sessionId>`: open state and tabs.
-- `farmslot:workbench-prefs:v1:<scope>`: position and sizes per route. Sizes of the former layout move here once: those of the drawer, the pinned folder and the terminal. The widths of the file sidebar and the terminal column have no counterpart and are dropped.
+- `farmslot:workbench-prefs:v1:<scope>`: position and sizes per route. Sizes of the former layout move here once: the drawer's width becomes the workbench's, and the pinned folder and terminal keep theirs. The widths of the file sidebar and the terminal column have no counterpart and are dropped.
 
 The single `slot-view` component, its one route and light DOM (A, F) stand.
 

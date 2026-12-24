@@ -3,14 +3,11 @@ import { property, state } from 'lit/decorators.js';
 
 import type { Draft, DraftStore } from '@farmslot/local-store/drafts';
 import type {
-  ArtifactRef,
   Diagnostic,
-  EvidenceManifestStandalone,
   GitBranchDiffFile,
   NodesListResult,
   PRReviewThread,
   QueueItem,
-  RecipeRunArtifactGroup,
   ResourceListResult,
   Run,
   SlotActionSummary,
@@ -33,18 +30,11 @@ import { ReadNoticeDelay } from '../shared/read-notice-delay.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 import type { WorkbenchPanes } from '../workbench/workbench-panes.js';
 import type { FileEntry } from '../workspace/file-tree.js';
-import {
-  type RecipeRunnerUiOptions,
-  recipeRunnerUiOptions,
-} from '../workspace/recipe-runner-options-model.js';
 import { WorkspaceReads } from '../workspace/workspace-reads.js';
 
 import { slotViewWorkspaceReadRunId } from './slot-view-linked-run-model.js';
 import type { SlotMediaView } from './slot-view-media-renderer.js';
 import { type CheckResult, type EditorId, type GitData } from './slot-view-model.js';
-import type { SlotViewPanel } from './slot-view-panel-state.js';
-import type { SlotViewRecipeEvidenceResult } from './slot-view-recipe-helpers.js';
-import type { SlotViewResizeType } from './slot-view-resize-effects.js';
 
 export abstract class SlotViewState extends LitElement {
   abstract _handleGlobalKey(event: KeyboardEvent): void;
@@ -60,8 +50,6 @@ export abstract class SlotViewState extends LitElement {
   // --- Slot detail state ---
   @state() _slot: SlotStatus | null = null;
   @state() _queueItems: readonly QueueItem[] = [];
-  /** Every fleet slot: a run loaded from another slot is synced from that slot. */
-  @state() _fleetSlots: readonly SlotStatus[] = [];
   @state() _checks: CheckResult[] = [];
   @state() _loading = false;
   // _pendingConfirm gates the 3s double-click confirmation flow used by the
@@ -206,12 +194,10 @@ export abstract class SlotViewState extends LitElement {
   @state() _linkedRunCurrent = false;
   @state() _linkedRunReadError = '';
   @state() _runCommandError = '';
-  @state() _recipeRunsCurrent = false;
   @state() _tmuxRestoreRunning = false;
   _tmuxRestoreRequest?: symbol;
   @state() _tmuxRestoreFeedback = '';
   @state() _tmuxRestoreError = '';
-  @state() _recipeRunnerUiOptions: RecipeRunnerUiOptions = recipeRunnerUiOptions(null);
   @state() _historyOpen = false;
   @state() _historyRunId = '';
   @state() _loadRunOpen = false;
@@ -219,73 +205,13 @@ export abstract class SlotViewState extends LitElement {
   @state() _activePrepare: PrepareProgressState | null = null;
   @state() _manualToggling = false;
   @state() _pinnedHeight = 200;
-  @state() _reviewPanelOpen = false;
-  @state() _reviewPanelWidth = 480;
-  @state() _reviewFullWidth = false;
-  /** Panels this visit's address opened; the saved state still has them closed. */
-  readonly _urlOpenedPanels = new Set<SlotViewPanel>();
   /** Whose saved panels are shown. */
   _panelScope?: string;
-  @state() _slotRecipeView: 'graph' | 'json' = 'graph';
-  @state() _recipeRuns: RecipeRunArtifactGroup[] = [];
-  @state() _selectedRecipeRunId = '';
-  @state() _selectedRecipeDependencyPath = '';
-  @state() _selectedRecipeDependencyJson = '';
-  @state() _selectedRecipeDependencyLoading = false;
-  @state() _selectedRecipeDependencyError = '';
-  @state() _selectedRecipeEvidenceManifest: EvidenceManifestStandalone[] = [];
-  /** The run's current recipes have been shown; a saved copy may lack the one a link names. */
-  _recipeRunsHydrated = false;
-  @state() _selectedRecipeNodeId = '';
-  @state() _recipeEvidenceMode: 'all' | 'node' = 'all';
-  @state() _recipeEvidenceKindFilter: 'all' | 'before' | 'after' | 'setup' = 'all';
-  @state() _selectedRecipeArtifactPath: string | null = null;
-  @state() _recipeRunsLoading = false;
-  @state() _recipeRunsError = '';
-  @state() _recipeRunsCollapsed = false;
-  @state() _recipeDependenciesCollapsed = false;
-  @state() _recipeEvidenceCollapsed = false;
-  @state() _recipeQualityCollapsed = true;
-  @state() _recipeDefinitionCollapsed = false;
-  @state() _recipeCommandFeedback: '' | 'copied' = '';
   @state() _copiedSlotActionId = '';
   /** Inline error feedback for configured slot_actions failures in the slot-header strip. */
   @state() _failedSlotActionId = '';
   @state() _failedSlotActionMsg = '';
-  @state() _recipeExecutionOpen = false;
-  @state() _recipeExecutionLabel = '';
-  @state() _recipeExecutionArtifactPath = '';
-  @state() _recipeExecutionRecipeRunId = '';
-  _pendingRecipeRunSelectionId = '';
-  @state() _selectedRecipeArtifactText = '';
-  @state() _selectedRecipeArtifactLoading = false;
-  @state() _selectedRecipeArtifactError = '';
-  @state() _recipeLightboxOpen = false;
-  @state() _recipeLightboxIndex = 0;
-  @state() _recipeLightboxMode: 'single' | 'compare' = 'single';
-  @state() _recipeLightboxPairIndex = 0;
-  @state() _recipeLightboxScopePaths: string[] | null = null;
-  @state() _recipeLightboxScopeLabel = '';
-  @state() _selectedRecipeEvidenceManifestDroppedVideoCount = 0;
-  @state() _mirrorRefreshing = false;
-  _mirrorRequest?: symbol;
-  @state() _mirrorRefreshFeedback = '';
-  @state() _artifactMirrorEpoch = 0;
-  _selectedRecipeDependencyLoadToken = Symbol('recipe-library-load');
-  _selectedRecipeEvidenceManifestLoadToken = Symbol('recipe-evidence-manifest-load');
-  _selectedRecipeArtifactPreviewLoadToken = Symbol('recipe-artifact-preview-load');
-  _recipeEvidenceCache: {
-    artifactManifest: ArtifactRef[] | null;
-    evidenceManifest: EvidenceManifestStandalone[];
-    recipeRunId: string | null;
-    recipeJson: string | null;
-    selectedNodeId: string;
-    mode: 'all' | 'node';
-    usedTypedArtifactManifest: boolean;
-    result: SlotViewRecipeEvidenceResult;
-  } | null = null;
-  _resizing: SlotViewResizeType | null = null;
-  _resizeStartX = 0;
+  _resizing = false;
   _resizeStartY = 0;
   _resizeStartValue = 0;
 

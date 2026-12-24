@@ -12,7 +12,7 @@ import { AVAILABLE_AFTER_REFRESH } from '../shared/read-notice-delay.js';
 import { renderRunTitle } from '../shared/run-title.js';
 
 import type { SlotView } from './slot-view.js';
-import { setSlotViewPanelOpen } from './slot-view-panel-state.js';
+import { setSlotViewRunPanelOpen } from './slot-view-panel-state.js';
 import { slotViewSession, terminalFailedKey } from './slot-view-session-model.js';
 import { SLOT_TOOLS, slotItem, type SlotTool, slotTool } from './slot-view-tabs.js';
 import { requestedRunFromHash } from './slot-view-url-state.js';
@@ -21,11 +21,11 @@ import { slotViewGate } from './slot-view-workbench.js';
 /** Chat, or the terminal of a slot without one, with the workbench beside or above it. */
 export function renderSlotViewBody(view: SlotView) {
   return html`${renderFileNotice(view)}${renderNewFilePrompt(view)}${renderToolbar(view)}
-    <div class="sv-body ${view._reviewFullWidth ? 'maximized' : ''}">
+    <div class="sv-body">
       ${view._workbench.render(
         html`${renderRunPanel(view)}${renderGateCard(view)}${renderSession(view)}`,
       )}
-      ${view._renderSlotRecipePanel()}${renderRecoveryOverlay(view)}
+      ${renderRecoveryOverlay(view)}
     </div>`;
 }
 
@@ -251,7 +251,7 @@ function renderRunPanel(view: SlotView) {
           <div
             class="sv-run-bar"
             @click=${() => {
-              setSlotViewPanelOpen(view, 'run', !view._runPanelOpen);
+              setSlotViewRunPanelOpen(view, !view._runPanelOpen);
             }}
           >
             <span style="font-weight:600;color:${colors.textPrimary}">RUN</span>

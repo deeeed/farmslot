@@ -246,17 +246,10 @@ const editorWidth = (target) =>
     target,
     `const all=(root,found=[])=>{found.push(...root.querySelectorAll('.monaco-editor'));for(const node of root.querySelectorAll('*'))if(node.shadowRoot)all(node.shadowRoot,found);return found;};return Math.max(0,...all(document).filter((node)=>node.getClientRects().length>0).map((node)=>node.getBoundingClientRect().width))`,
   ]);
-/**
- * An open recipe drawer narrows the editor, and on a loaded host it can open late. For up to 20 s,
- * every 500 ms, close it while it is visible until the editor has room.
- */
+/** On a loaded host the editor can take a while to get its width. */
 async function ensureEditorRoom(target) {
-  const drawerClose = '.sv-review-header button.sv-task-panel-close:not([title])';
   const end = Date.now() + 20000;
-  while ((await editorWidth(target)) < 300 && Date.now() < end) {
-    if (await visible(target, drawerClose)) await clickElement(target, drawerClose);
-    await delay(500);
-  }
+  while ((await editorWidth(target)) < 300 && Date.now() < end) await delay(500);
   assert((await editorWidth(target)) >= 300, 'The editor has room to type');
 }
 /** Append a line at the end of the open file, as a user typing in the editor. */

@@ -418,20 +418,20 @@
       "complexity": 22
     },
     "apps/command-center/ui/src/components/runs/run-detail-renderers.ts::renderRunDetailHeader": {
-      "lines": 226,
-      "complexity": 38
+      "lines": 212,
+      "complexity": 34
     },
     "apps/command-center/ui/src/components/runs/run-detail-renderers.ts::renderRunDetailView": {
-      "lines": 837,
+      "lines": 785,
       "complexity": 126
     },
     "apps/command-center/ui/src/components/runs/run-detail-renderers.ts::renderRunDetailView.body#4": {
-      "lines": 172,
-      "complexity": 29
+      "lines": 117,
+      "complexity": 27
     },
     "apps/command-center/ui/src/components/runs/run-detail-renderers.ts::renderRunEvidenceContent": {
-      "lines": 138,
-      "complexity": 33
+      "lines": 137,
+      "complexity": 31
     },
     "apps/command-center/ui/src/components/runs/run-detail-session-renderers.ts::renderRunAgentSessions": {
       "lines": 292,
@@ -614,55 +614,31 @@
       "complexity": 33
     },
     "apps/command-center/ui/src/components/slot-view/slot-view-linked-run-effects.ts::applySlotViewLinkedRun": {
-      "lines": 136,
-      "complexity": 39
+      "lines": 104,
+      "complexity": 31
     },
     "apps/command-center/ui/src/components/slot-view/slot-view-live-effects.ts::handleSlotViewTreeAction": {
-      "lines": 122,
-      "complexity": 44
+      "lines": 118,
+      "complexity": 42
     },
     "apps/command-center/ui/src/components/slot-view/slot-view-panel-renderers.ts::renderSlotViewBody": {
       "lines": 697,
       "complexity": 105
     },
     "apps/command-center/ui/src/components/slot-view/slot-view-panel-styles.ts::renderSlotViewPanelStyles": {
-      "lines": 399,
+      "lines": 365,
       "complexity": 2
     },
     "apps/command-center/ui/src/components/slot-view/slot-view-pinned-effects.ts::autoPinSlotViewTaskFolder": {
       "lines": 112,
       "complexity": 26
     },
-    "apps/command-center/ui/src/components/slot-view/slot-view-recipe-helpers.ts::parseEvidenceManifestEntriesWithDiagnostics": {
-      "lines": 65,
-      "complexity": 29
-    },
-    "apps/command-center/ui/src/components/slot-view/slot-view-recipe-renderers.ts::renderRecipeDependenciesList": {
-      "lines": 149,
-      "complexity": 13
-    },
-    "apps/command-center/ui/src/components/slot-view/slot-view-recipe-renderers.ts::renderRecipeEvidenceSection": {
-      "lines": 216,
-      "complexity": 33
-    },
-    "apps/command-center/ui/src/components/slot-view/slot-view-recipe-renderers.ts::renderRecipeHostBody": {
-      "lines": 224,
-      "complexity": 33
-    },
-    "apps/command-center/ui/src/components/slot-view/slot-view-recipe-renderers.ts::renderSlotRecipePanel": {
-      "lines": 237,
-      "complexity": 41
-    },
     "apps/command-center/ui/src/components/slot-view/slot-view-shell-styles.ts::renderSlotViewShellStyles": {
-      "lines": 572,
+      "lines": 509,
       "complexity": 1
     },
-    "apps/command-center/ui/src/components/slot-view/slot-view-update-effects.ts::handleSlotViewUpdated": {
-      "lines": 106,
-      "complexity": 54
-    },
     "apps/command-center/ui/src/components/slot-view/slot-view-workspace-styles.ts::renderSlotViewWorkspaceStyles": {
-      "lines": 488,
+      "lines": 418,
       "complexity": 1
     },
     "apps/command-center/ui/src/components/slot-view/worker-session-history.ts::WorkerSessionHistoryElement.resubscribe": {
@@ -926,7 +902,7 @@
       "complexity": 13
     },
     "apps/companion/src/features/artifacts/use-artifact-viewer-controller.ts::useArtifactViewerController": {
-      "lines": 698,
+      "lines": 697,
       "complexity": 50
     },
     "apps/companion/src/features/clipboard/ClipboardScreen.tsx::ClipboardScreen": {
@@ -970,7 +946,7 @@
       "complexity": 28
     },
     "apps/companion/src/features/decision-workspace/use-decision-media-viewers.ts::useDecisionMediaViewers": {
-      "lines": 190,
+      "lines": 176,
       "complexity": 2
     },
     "apps/companion/src/features/decision-workspace/use-decision-navigation.ts::useDecisionNavigation": {
@@ -1014,7 +990,7 @@
       "complexity": 43
     },
     "apps/companion/src/features/family-workspace/use-family-workspace-controller.ts::useFamilyWorkspaceController": {
-      "lines": 700,
+      "lines": 699,
       "complexity": 46
     },
     "apps/companion/src/features/fleet/FleetRecoveryControl.tsx::FleetRecoveryDialog": {
@@ -2430,16 +2406,12 @@
       "complexity": 26
     },
     "packages/protocol/src/surfaces/view-links.ts::companionViewRoute": {
-      "lines": 235,
-      "complexity": 96
-    },
-    "packages/protocol/src/surfaces/view-links.ts::nativeViewUrl": {
-      "lines": 67,
-      "complexity": 26
+      "lines": 205,
+      "complexity": 85
     },
     "packages/protocol/src/surfaces/view-links.ts::resolveSharedViewLink": {
-      "lines": 133,
-      "complexity": 59
+      "lines": 128,
+      "complexity": 55
     },
     "packages/protocol/src/transport/password-transport.ts::parsePasswordTransportUrl": {
       "lines": 60,

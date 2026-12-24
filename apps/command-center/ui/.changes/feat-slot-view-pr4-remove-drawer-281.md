@@ -1,0 +1,3 @@
+- Run Detail shows a run's recipe evidence in one Recipe panel: attempts, their files, the viewer, the quality report, learnings and replay. A replay opens its new attempt once the run has saved it.
+- The Recipe drawer of Slot View is gone. Old slot links to a recipe, an attempt or a file open the same evidence in the run.
+- A recipe link to an attempt or file the run no longer has says so instead of showing another one.

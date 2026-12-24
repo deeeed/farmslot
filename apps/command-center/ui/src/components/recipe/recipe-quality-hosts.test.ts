@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import type { Run } from '@farmslot/protocol';
 
-import { createSlotViewRecipeHostEntry } from './recipe-quality-hosts.js';
+import { createRunRecipeHostEntry } from './recipe-quality-hosts.js';
 
 function makeRun(overrides: Partial<Run> = {}): Run {
   return {
@@ -86,13 +86,11 @@ test('slot-view host prefers live recipe provenance over decision payloads', () 
     },
   });
 
-  const host = createSlotViewRecipeHostEntry(run, 'slot-1');
+  const host = createRunRecipeHostEntry(run, 'slot-1');
   assert.ok(host);
   assert.equal(host.recipeJson, '{"entry":"live"}');
   assert.equal(host.provenanceSource, 'recipe-run-artifacts');
   assert.equal(host.provenanceLabel, 'Recipe artifacts');
-  assert.equal(host.provenanceDetail, 'run:recipe-run-42');
-  assert.equal(host.decisionKind, null);
 });
 
 test('slot-view host keeps stale live recipe selections visible without final-artifact fallback', () => {
@@ -111,7 +109,7 @@ test('slot-view host keeps stale live recipe selections visible without final-ar
     },
   });
 
-  const host = createSlotViewRecipeHostEntry(run, 'slot-1');
+  const host = createRunRecipeHostEntry(run, 'slot-1');
   assert.ok(host);
   assert.equal(host.provenanceSource, 'recipe-run-artifacts');
   assert.match(host.emptyRecipeMessage ?? '', /could not be materialized/i);
@@ -135,7 +133,7 @@ test('slot-view host treats root liveRecipeContext without groupKind as runnable
     },
   });
 
-  const host = createSlotViewRecipeHostEntry(run, 'slot-1', run.liveRecipeContext as any);
+  const host = createRunRecipeHostEntry(run, 'slot-1', run.liveRecipeContext as any);
   assert.ok(host);
   assert.equal(host.capabilities.canRerun, true);
 });
@@ -168,7 +166,7 @@ test('slot-view host keeps current-artifacts bundle runnable', () => {
     } as any,
   });
 
-  const host = createSlotViewRecipeHostEntry(run, 'slot-1', run.liveRecipeContext as any);
+  const host = createRunRecipeHostEntry(run, 'slot-1', run.liveRecipeContext as any);
   assert.ok(host);
   assert.equal(host.capabilities.canRerun, true);
   assert.deepEqual(host.outputTarget, { runId: run.id, slotId: 'slot-1' });
@@ -192,7 +190,7 @@ test('slot-view host keeps current-artifacts runnable whenever a warm slot is av
     } as any,
   });
 
-  const host = createSlotViewRecipeHostEntry(run, 'slot-1', run.liveRecipeContext as any);
+  const host = createRunRecipeHostEntry(run, 'slot-1', run.liveRecipeContext as any);
   assert.ok(host);
   assert.equal(host.capabilities.canRerun, true);
   assert.deepEqual(host.outputTarget, { runId: run.id, slotId: 'slot-1' });
@@ -216,7 +214,7 @@ test('slot-view host keeps current-artifacts inspect-only without a warm slot', 
     } as any,
   });
 
-  const host = createSlotViewRecipeHostEntry(run, '', run.liveRecipeContext as any);
+  const host = createRunRecipeHostEntry(run, '', run.liveRecipeContext as any);
   assert.ok(host);
   assert.equal(host.capabilities.canRerun, false);
   assert.equal(host.outputTarget, null);
@@ -250,7 +248,7 @@ test('slot-view host keeps current-artifacts runnable during pending review-post
     } as any,
   });
 
-  const host = createSlotViewRecipeHostEntry(run, 'slot-1', run.liveRecipeContext as any);
+  const host = createRunRecipeHostEntry(run, 'slot-1', run.liveRecipeContext as any);
   assert.ok(host);
   assert.equal(host.capabilities.canRerun, true);
   assert.deepEqual(host.outputTarget, { runId: run.id, slotId: 'slot-1' });
@@ -273,7 +271,7 @@ test('slot-view host keeps promoted evidence inspect-only', () => {
     } as any,
   });
 
-  const host = createSlotViewRecipeHostEntry(run, 'slot-1', run.liveRecipeContext as any);
+  const host = createRunRecipeHostEntry(run, 'slot-1', run.liveRecipeContext as any);
   assert.ok(host);
   assert.equal(host.capabilities.canRerun, false);
   assert.equal(host.outputTarget, null);

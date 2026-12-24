@@ -1,10 +1,9 @@
 import { gateway } from '../../gateway-client.js';
-import { createSlotViewRecipeHostEntry } from '../recipe/recipe-quality-hosts.js';
 
 import type { SlotView } from './slot-view.js';
 import { refreshSlotViewDrafts } from './slot-view-edit-effects.js';
+import { resetSlotViewLinkedRun } from './slot-view-linked-run-effects.js';
 import { restoreSlotViewPanels } from './slot-view-panel-state.js';
-import { refreshSlotViewRecipeRunnerOptions } from './slot-view-recipe-runner-effects.js';
 import { clearSlotViewPR } from './slot-view-review-effects.js';
 import { clearSlotViewSearch } from './slot-view-search-effects.js';
 import { loadShownSlotViewTabs } from './slot-view-tab-content.js';
@@ -15,8 +14,7 @@ import { enterSlotViewWorkbench } from './slot-view-url-effects.js';
 export function prepareSlotViewSlotChange(view: SlotView): void {
   view._fileUrlReady = false;
   view._unpinnedWorkspaceRunId = null;
-  view._resetRecipePanelState();
-  view._reviewFullWidth = false;
+  resetSlotViewLinkedRun(view);
   view._workbenchEntered = false;
   enterSlotViewWorkbench(view);
   forgetSlotViewTabReads(view);
@@ -104,43 +102,9 @@ export function handleSlotViewUpdated(view: SlotView, changed: Map<string, unkno
   }
   syncSlotViewLinkedRunWorkspace(view, changed);
   if (changed.has('_workbench')) void loadShownSlotViewTabs(view);
-  // Sync URL-backed local state
   if (
-    (changed.has('_workbench') ||
-      changed.has('_reviewPanelOpen') ||
-      changed.has('_selectedRecipeRunId') ||
-      changed.has('_selectedRecipeDependencyPath') ||
-      changed.has('_selectedRecipeNodeId') ||
-      changed.has('_selectedRecipeArtifactPath') ||
-      changed.has('_recipeLightboxOpen') ||
-      changed.has('_recipeLightboxMode') ||
-      changed.has('_recipeLightboxPairIndex')) &&
-    view._fileUrlReady
-  ) {
+    view._fileUrlReady &&
+    ['_workbench', '_linkedRun', '_linkedRunCurrent'].some((name) => changed.has(name))
+  )
     view._syncUrlState();
-  }
-  // Keep lightbox index aligned with selected artifact path so URL-restored
-  // state (recipeViewer=1 + recipeArtifact=…) lands on the right item.
-  if (
-    view._recipeLightboxOpen &&
-    (changed.has('_selectedRecipeArtifactPath') ||
-      changed.has('_recipeLightboxOpen') ||
-      changed.has('_linkedRun') ||
-      changed.has('_selectedRecipeRunId'))
-  ) {
-    const recipeHost = createSlotViewRecipeHostEntry(
-      view._linkedRun,
-      view.slotId,
-      view._selectedRecipeRun(),
-    );
-    if (recipeHost && view._selectedRecipeArtifactPath) {
-      const items = view._recipeLightboxItems(recipeHost);
-      const idx = items.findIndex((item) => item.path === view._selectedRecipeArtifactPath);
-      if (idx >= 0 && idx !== view._recipeLightboxIndex) view._recipeLightboxIndex = idx;
-    }
-  }
-  if (changed.has('_linkedRun') || changed.has('_slot')) {
-    void refreshSlotViewRecipeRunnerOptions(view);
-  }
-  if (changed.has('_linkedRun') && view._fileUrlReady) view._syncUrlState();
 }

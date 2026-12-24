@@ -13,13 +13,11 @@ export const SLOT_WORKBENCH_ROUTE = 'slot';
 export const RETIRED_LAYOUT_KEYS = ['farmslot:slot-view-prefs:v2', 'farmslot:slot-view-layout'];
 
 export interface SlotViewSizes {
-  /** Width of the recipe drawer. */
-  drawer: number;
   /** Height of the pinned folder in Changes. */
   pinned: number;
 }
 
-const DEFAULT_SIZES: SlotViewSizes = { drawer: 480, pinned: 200 };
+const DEFAULT_SIZES: SlotViewSizes = { pinned: 200 };
 
 export function readSlotViewSizes(scope: string | undefined): SlotViewSizes {
   return { ...DEFAULT_SIZES, ...readWorkbenchPrefs(SLOT_WORKBENCH_ROUTE, scope).sizes };
@@ -62,7 +60,7 @@ export function importRetiredSlotViewLayout(
       const value = old[name];
       return typeof value === 'number' && value > 0 && value !== initial ? value : undefined;
     };
-    const drawer = changed('reviewPanelWidth', DEFAULT_SIZES.drawer);
+    const drawer = changed('reviewPanelWidth', 480);
     const pinned = changed('pinnedHeight', DEFAULT_SIZES.pinned);
     // The gates were read in the drawer, and chat had the terminal's height below the editor.
     const chat = changed('terminalHeight', 250);
@@ -73,7 +71,7 @@ export function importRetiredSlotViewLayout(
         {
           ...(drawer ? { side: clampWorkbenchShare(drawer / screen.width) } : {}),
           ...(chat ? { top: clampWorkbenchShare(1 - chat / screen.height) } : {}),
-          sizes: { ...(drawer ? { drawer } : {}), ...(pinned ? { pinned } : {}) },
+          ...(pinned ? { sizes: { pinned } } : {}),
         },
         scope,
       );

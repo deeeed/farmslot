@@ -175,14 +175,8 @@ export function loadProtocolSchemaFromSource(repoRoot) {
   );
 
   const queryParams = new Set();
-  collectStringTokensFromExpression(
-    findVariableInitializer(schemaSf, 'ARTIFACT_BROWSER_PARAMS'),
-    queryParams,
-  );
-  collectStringTokensFromExpression(
-    findVariableInitializer(schemaSf, 'VIEW_QUERY_PARAMETERS'),
-    queryParams,
-  );
+  for (const name of ['ARTIFACT_BROWSER_PARAMS', 'RECIPE_EVIDENCE_PARAMS', 'VIEW_QUERY_PARAMETERS'])
+    collectStringTokensFromExpression(findVariableInitializer(schemaSf, name), queryParams);
 
   const viewStatePath = path.join(surfacesDir, 'view-state.ts');
   if (existsSync(viewStatePath)) {

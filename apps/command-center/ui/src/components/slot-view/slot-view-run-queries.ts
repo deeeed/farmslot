@@ -11,26 +11,29 @@ import { resourceQuery } from '@farmslot/protocol/client-cache';
 
 import { gateway } from '../../gateway-client.js';
 import { getResourceWorkspaceKey } from '../../resource-cache.js';
+import { desiredRecipeRunId, replayedRecipeRunId } from '../shared/recipe-run-selection-model.js';
 import { readFailureText, ResourceQueryController } from '../shared/resource-query-controller.js';
+import type { RecipeCompleteDetail } from '../workspace/recipe-output-panel.js';
 
 import type { SlotView } from './slot-view.js';
-import { selectSlotViewLinkedRun } from './slot-view-linked-run-model.js';
-import { slotBoundRunIdForSlot } from './slot-view-model.js';
 import {
-  applySlotViewRecipeRunsResult,
-  clearSlotViewRecipeRuns,
+  resetSlotViewLinkedRun,
   retireSlotViewRunCommands,
-} from './slot-view-recipe-run-effects.js';
+} from './slot-view-linked-run-effects.js';
+import { selectSlotViewLinkedRun } from './slot-view-linked-run-model.js';
+import { slotBoundRunIdForSlot, slotViewReadyGateDecision } from './slot-view-model.js';
 import { getSlotViewHashParam, requestedRunFromHash } from './slot-view-url-state.js';
 
 /** Shared queries own run selection and inventory; this controller owns their view transitions. */
 export class SlotViewRunQueries implements ReactiveController {
   readonly slot: ResourceQueryController<RunForSlotResult>;
   readonly pinned: ResourceQueryController<RunGetResult>;
+  /** The attempts the ready gate shows; read while the run has such a gate. */
   readonly recipes: ResourceQueryController<RunRecipeRunsForRunResult>;
+  /** The last replay in the gate; the gate shows the attempt it made. */
+  private replayRequest = '';
   private scope?: string;
   private previousStatus: string | null = null;
-  private recipeData?: RunRecipeRunsForRunResult;
   private synchronizing = false;
   private generation = 0;
 
@@ -48,7 +51,6 @@ export class SlotViewRunQueries implements ReactiveController {
     this.generation++;
     this.scope = undefined;
     this.previousStatus = null;
-    this.recipeData = undefined;
   }
 
   get ready(): boolean {
@@ -83,10 +85,21 @@ export class SlotViewRunQueries implements ReactiveController {
     return run;
   }
 
-  requireRecipes(): Run {
-    const run = this.requireRun();
-    this.recipes.requireReady();
-    return run;
+  get gateRecipes(): { runs: RunRecipeRunsForRunResult['recipeRuns']; selectedId: string } {
+    const data = this.recipes.belongsToWorkspace ? this.recipes.state.data : undefined;
+    const runs = data?.recipeRuns ?? [];
+    return {
+      runs,
+      selectedId: desiredRecipeRunId(runs, [
+        replayedRecipeRunId(runs, this.replayRequest),
+        data?.selectedRecipeRunId,
+      ]),
+    };
+  }
+
+  showReplayedRecipe({ requestId }: RecipeCompleteDetail): void {
+    this.replayRequest = requestId;
+    this.view.requestUpdate();
   }
 
   capture(): () => boolean {
@@ -108,20 +121,6 @@ export class SlotViewRunQueries implements ReactiveController {
     await Promise.all(reads.filter((read) => read.state.error).map((read) => read.retry()));
   }
 
-  private applyRecipes(run: Run, data: RunRecipeRunsForRunResult): void {
-    const view = this.view;
-    // The same list read again as current settles a link the saved copy left open.
-    const settlesLink =
-      this.recipes.ready &&
-      !view._recipeRunsHydrated &&
-      !data.recipeRuns.some((group) => group.id === view._selectedRecipeRunId);
-    if (this.recipeData !== data || settlesLink) {
-      this.recipeData = data;
-      applySlotViewRecipeRunsResult(view, run, data);
-    }
-    if (this.recipes.ready) view._recipeRunsHydrated = true;
-  }
-
   sync(): string | null {
     const view = this.view;
     if (this.synchronizing || !view.isConnected || !view._isLive) return this.previousStatus;
@@ -138,8 +137,7 @@ export class SlotViewRunQueries implements ReactiveController {
         this.generation++;
         this.scope = scope;
         this.previousStatus = null;
-        this.recipeData = undefined;
-        view._resetRecipePanelState();
+        resetSlotViewLinkedRun(view);
       }
       this.slot.setQuery(
         view.slotId
@@ -160,6 +158,7 @@ export class SlotViewRunQueries implements ReactiveController {
       if (run !== view._linkedRun) {
         if (run?.id !== view._linkedRun?.id) {
           this.generation++;
+          this.replayRequest = '';
           retireSlotViewRunCommands(view);
         }
         if (run || this.ready)
@@ -168,26 +167,15 @@ export class SlotViewRunQueries implements ReactiveController {
             this.previousStatus,
             this.ready ? 'rpc' : 'cache',
           );
-        else view._resetRecipePanelState();
+        else resetSlotViewLinkedRun(view);
       }
       this.recipes.setQuery(
-        run
+        run && slotViewReadyGateDecision(run)
           ? resourceQuery<RunRecipeRunsForRunResult>(Methods.RUN_RECIPE_RUNS_FOR_RUN, {
               runId: run.id,
             })
           : undefined,
       );
-      view._recipeRunsCurrent = this.recipes.ready;
-      view._recipeRunsLoading = Boolean(
-        run && !this.recipes.state.data && this.recipes.state.status === 'loading',
-      );
-      view._recipeRunsError = readFailureText(this.recipes) ?? '';
-      if (run && this.recipes.belongsToWorkspace && this.recipes.state.data) {
-        this.applyRecipes(run, this.recipes.state.data);
-      } else {
-        this.recipeData = undefined;
-        clearSlotViewRecipeRuns(view);
-      }
       return this.previousStatus;
     } finally {
       this.synchronizing = false;

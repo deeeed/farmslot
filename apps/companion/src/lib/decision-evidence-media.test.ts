@@ -6,7 +6,6 @@ import { decisionDocumentSelection, decisionEvidenceMediaItems } from './decisio
 test('decision media keeps task artifacts and recipe artifacts in their separate source identities', () => {
   const [task, before, after] = decisionEvidenceMediaItems({
     runId: 'historical-run',
-    slotId: 'historical-slot',
     gatewayUrl: 'ws://127.0.0.1:12345',
     artifacts: [{ path: 'artifacts/result.png', purpose: 'evidence' }],
     authHeaders: {},
@@ -30,13 +29,11 @@ test('decision media keeps task artifacts and recipe artifacts in their separate
   });
   assert.deepEqual(task?.sharedArtifact, {
     runId: 'historical-run',
-    slotId: 'historical-slot',
     path: 'artifacts/result.png',
     recipeRunId: undefined,
   });
   assert.deepEqual(before?.sharedArtifact, {
     runId: 'historical-run',
-    slotId: 'historical-slot',
     path: 'before.png',
     recipeRunId: 'recorded-recipe',
   });
@@ -56,15 +53,15 @@ test('decision media keeps task artifacts and recipe artifacts in their separate
 
 test('decision documents preserve recipe ownership and keep current artifacts in run storage', () => {
   assert.deepEqual(
-    decisionDocumentSelection('run-A', 'slot-A', {
+    decisionDocumentSelection('run-A', {
       path: 'report.md',
       purpose: 'evidence',
       recipeRunId: 'recipe-A',
     }),
-    { runId: 'run-A', slotId: 'slot-A', path: 'report.md', recipeRunId: 'recipe-A' },
+    { runId: 'run-A', path: 'report.md', recipeRunId: 'recipe-A' },
   );
   assert.equal(
-    decisionDocumentSelection('run-A', 'slot-A', {
+    decisionDocumentSelection('run-A', {
       path: 'current.md',
       purpose: 'evidence',
       recipeRunId: 'current-artifacts',

@@ -9,7 +9,7 @@ import {
   EVAL_PACKAGE_GROUP,
   EVAL_PACKAGE_HARNESS,
 } from './eval-view-state.js';
-import { RUN_VIEW_FIELDS } from './run-view-state.js';
+import { RUN_VIEW_FIELDS, runDetailPanelField } from './run-view-state.js';
 import { VIEW_STATE_PARAMETERS } from './view-state.js';
 import { WORKBENCH_POSITION_VIEW } from './workbench-view-state.js';
 
@@ -114,6 +114,41 @@ export function resolvePlanTabFromParams(
   return fallback;
 }
 
+/** What a link opens in a run's recipe evidence: the attempt, and the step or file within it. */
+export const RECIPE_EVIDENCE_PARAMS = [
+  'recipeRun',
+  'recipeDependency',
+  'recipeNode',
+  'recipeEvidenceMode',
+  'recipeArtifact',
+  'recipeViewer',
+  'recipeViewerMode',
+  'recipeViewerPair',
+] as const;
+
+/** Whether an address points at something in a run's recipe evidence. */
+export function namesRecipeEvidence(params: URLSearchParams): boolean {
+  return (
+    params.get('recipeViewer') === '1' ||
+    ['recipeRun', 'recipeDependency', 'recipeNode', 'recipeArtifact'].some((key) => params.get(key))
+  );
+}
+
+/** Slot View showed recipe evidence in a drawer. Its addresses open the same evidence in the run. */
+function retiredRecipeDrawerRoute(path: string, params: URLSearchParams): string | undefined {
+  const runId = params.get('runId');
+  if (!path.startsWith('slot/') || !runId || !ENTITY_ROUTE_RE.test(`run/${runId}`)) return;
+  const namesItem = namesRecipeEvidence(params);
+  if (!namesItem && params.get('reviewDrawer') !== 'recipe') return;
+  const next = new URLSearchParams({ panel: 'evidence', tab: 'evidence' });
+  for (const key of ['projects', 'machines', 'sharedView', ...RECIPE_EVIDENCE_PARAMS]) {
+    const value = params.get(key);
+    if (value) next.set(key, value);
+  }
+  if (!namesItem) runDetailPanelField('run-recipe').write(next, true);
+  return `#run/${runId}?${next}`;
+}
+
 const ENTITY_ROUTE_RE =
   /^(run|family|slot|terminal|config)\/[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}(?:\/workspace)?$/;
 // Config uses nested paths such as config/pool/macwork and
@@ -137,11 +172,17 @@ export function normalizeViewRoutePath(path: string): string {
   return path;
 }
 
-/** Normalize aliases that imply a parameter (`#roadmap`, `#backlog`, `#work-graphs`, `#runs`) and tabless legacy backlog bookmarks onto their canonical route while retaining all query parameters. */
+/**
+ * Normalize aliases that imply a parameter (`#roadmap`, `#backlog`, `#work-graphs`, `#runs`) and
+ * tabless legacy backlog bookmarks onto their canonical route while retaining all query parameters.
+ * Addresses of the former Slot View recipe drawer become the run's recipe evidence.
+ */
 export function normalizeViewAliasRoute(route: string): string {
   const parsed = parseRawViewRoute(route);
   if (!parsed) return route;
   const incoming = new URLSearchParams(parsed.query);
+  const recipeRoute = retiredRecipeDrawerRoute(parsed.path, incoming);
+  if (recipeRoute) return recipeRoute;
   const alias =
     viewAliasParam(parsed.path) ??
     (parsed.path === 'plan' && !incoming.get('tab') && hasLegacyPlanBacklogParams(incoming)
@@ -197,8 +238,8 @@ export const PRIVATE_VIEW_QUERY_PARAMETERS: ReadonlySet<string> = new Set([
 
 export const VIEW_QUERY_PARAMETERS: ReadonlySet<string> = new Set([
   ...(
-    'cwd custom effort approvalMode a b activity artifact artifactAc artifactRun artifactTrace artifactPhase artifactView assessment backlogProject backlogStatus capture create demo dispatchConfig draft draftMode drop file item resource runId contextId history historyRun host recipeRun recipeDependency ' +
-    'recipeNode recipeArtifact recipeEvidenceMode recipeViewer recipeViewerMode recipeViewerPair review reviewAt reviewCheck reviewDecision reviewDrawer reviewFile reviewRecipe reviewRecording reviewRevision reviewSequence reviewSequenceContext reviewTimeline comment commentFile commentLine commentHead ' +
+    'cwd custom effort approvalMode a b activity artifact artifactAc artifactRun artifactTrace artifactPhase artifactView assessment backlogProject backlogStatus capture create demo dispatchConfig draft draftMode drop file item resource runId contextId history historyRun host ' +
+    'review reviewAt reviewCheck reviewDecision reviewDrawer reviewFile reviewRecipe reviewRecording reviewRevision reviewSequence reviewSequenceContext reviewTimeline comment commentFile commentLine commentHead ' +
     'cmpSort cmpTab diffArtifact diffRun direction evidence evidencePreview family familyId flow flowType focus gate graph guide intent lane ' +
     'layout lightboxIndex lightboxRecipeRunId machines modal mode model monitorId node panel parentRunId pr prDraft prEditor prHistory prHost project projects ' +
     'prPane prScope prSection prSort prTab prTarget publicationReviews q refresh qaInputs qaProfileId repo reviewMachine ' +
@@ -206,6 +247,7 @@ export const VIEW_QUERY_PARAMETERS: ReadonlySet<string> = new Set([
     'validationDepth variant view window range metric from to worker group promote runnerPicker slotSelector spec workGraphProject wgSort wgDirection sharedView setting sessionId executionNodeId sessionGroup sessionQuery livePlan workPanel outline outlineKinds outlineTerm kind facet sel pane'
   ).split(' '),
   ...ARTIFACT_BROWSER_PARAMS,
+  ...RECIPE_EVIDENCE_PARAMS,
   EVAL_BENCH_VIEW.key,
   ...Object.values(EVAL_DATASET_VIEW).map((field) => field.key),
   EVAL_BENCH_GROUP_BY.key,
