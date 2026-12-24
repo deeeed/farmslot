@@ -1,6 +1,8 @@
 // eval.trial.start wire validation: known keys, value shapes and the normalized selections.
 import {
+  type EvalTrialReviewChoice,
   type EvalTrialStartParams,
+  type ExperimentTrial,
   isEvalPackageAxes,
   isNativeProfileReference,
   isValidDomainName,
@@ -28,6 +30,7 @@ const EVAL_TRIAL_START_PARAMS: Record<keyof EvalTrialStartParams, true> = {
   review: true,
   reviewRunner: true,
   reviewModel: true,
+  reviewMaxRetries: true,
   effort: true,
   app: true,
   domain: true,
@@ -71,6 +74,7 @@ export function assertEvalTrialStartParams(params: EvalTrialStartParams): void {
     throw new Error(
       `${EVAL_TRIAL_START_VALIDATION_PREFIX} review:false cannot be combined with reviewRunner or reviewModel`,
     );
+  assertReviewMaxRetries(params);
   if (!params.project?.trim())
     throw new Error(`${EVAL_TRIAL_START_VALIDATION_PREFIX} missing project`);
   if (!params.experimentManifestPath?.trim())
@@ -94,6 +98,47 @@ export function assertEvalTrialStartParams(params: EvalTrialStartParams): void {
   trialPrepareProfile(params);
   trialDomain(params);
   trialSkillsSource(params);
+}
+
+function assertReviewMaxRetries(params: EvalTrialStartParams): void {
+  const value: unknown = params.reviewMaxRetries;
+  if (value !== undefined && value !== 0 && value !== 1)
+    throw new Error(`${EVAL_TRIAL_START_VALIDATION_PREFIX} reviewMaxRetries must be 0 or 1`);
+  if (value === 1 && params.review === false)
+    throw new Error(
+      `${EVAL_TRIAL_START_VALIDATION_PREFIX} review:false cannot be combined with reviewMaxRetries: 1`,
+    );
+}
+
+/** The judge choice frozen on the trial and its run; the fix budget only when opted in. */
+export function trialReviewChoice(
+  params: EvalTrialStartParams,
+  reviewer: { reviewRunner: string; model?: string } | undefined,
+): EvalTrialReviewChoice {
+  return {
+    ...(reviewer
+      ? { reviewRunner: reviewer.reviewRunner, reviewModel: reviewer.model }
+      : params.review === false
+        ? { review: false as const }
+        : {}),
+    ...(params.reviewMaxRetries === 1 ? { reviewMaxRetries: 1 as const } : {}),
+  };
+}
+
+/** A proof trial has no fix turn, and a retained trial keeps the budget it started with. */
+export function assertTrialReviewRetries(
+  requested: EvalTrialStartParams['reviewMaxRetries'],
+  proof: boolean,
+  retained: ExperimentTrial | undefined,
+): void {
+  if (requested === 1 && proof)
+    throw new Error(
+      `${EVAL_TRIAL_START_VALIDATION_PREFIX} reviewMaxRetries: 1 needs a dev or fix-bug trial`,
+    );
+  if (retained && requested !== undefined && requested !== (retained.reviewMaxRetries ?? 0))
+    throw new Error(
+      `reviewMaxRetries conflicts with retained trial ${retained.trialId}; start a new trial to change it.`,
+    );
 }
 
 function assertPostFreezeDebrief(value: unknown): void {

@@ -139,7 +139,8 @@ class CaptureHelperVideoRecorder implements VideoRecorder {
         ok: false,
         code: 'capture_busy',
         message: error.message,
-        suggestedFix: 'Retry once the other recording on this host has finished.',
+        suggestedFix:
+          'Retry once the other recording on this host has finished. Leave its process alone.',
       };
     }
   }

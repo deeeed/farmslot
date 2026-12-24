@@ -37,7 +37,7 @@ func runBrokerClient(_ config: Config) -> Never {
     if config.isStreamV2 && !(hello.streamProtocolVersions ?? []).contains(StreamProtocol.v2) {
         Darwin.close(fd)
         handleBrokerUnavailable(config, error: CaptureError.setupFailed(
-            "running capture-helper broker \(hello.brokerVersion) (pid \(hello.brokerPid)) does not support --protocol-version 2; it exits after its idle timeout, or stop it and retry"
+            "running capture-helper broker \(hello.brokerVersion) (pid \(hello.brokerPid)) does not support --protocol-version 2; other slots may be using it, so wait for it to exit when idle and retry"
         ))
     }
 
@@ -168,7 +168,7 @@ func missingOutputRootsError(_ config: Config, hello: BrokerHello, environment: 
           [.record, .snapshot, .serve].contains(config.command),
           !(hello.capabilities ?? []).contains(OutputRoots.capability) else { return nil }
     return .captureBusy(
-        "running capture-helper broker \(hello.brokerVersion) (pid \(hello.brokerPid)) does not support \(OutputRoots.capability); it exits after its idle timeout, or stop it and retry"
+        "running capture-helper broker \(hello.brokerVersion) (pid \(hello.brokerPid)) does not support \(OutputRoots.capability); other slots may be using it, so wait for it to exit when idle and retry"
     )
 }
 

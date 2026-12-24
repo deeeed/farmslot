@@ -1,7 +1,11 @@
 import { copyFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 
-import type { FamilyObservabilityArtifact } from '@farmslot/protocol';
+import type {
+  EvalMedia,
+  FamilyObservabilityArtifact,
+  ResultPackageManifest,
+} from '@farmslot/protocol';
 
 import { EVAL_WORKER_EVIDENCE_DIR } from '../core/artifact-copy-policy.js';
 
@@ -34,17 +38,19 @@ export async function pinJudgeSharedWorkerEvidence(
  * Throws unless every frozen entry still names its bytes, and returns the entries that do. A
  * package frozen before the copies existed names the shared files, whose worker bytes the judge
  * may have replaced; those entries are dropped and reported missing rather than advertised with
- * digests nothing serves.
+ * digests nothing serves. A worker fix turn can rewrite any task file, so after one an entry the
+ * frozen bundle cannot serve is dropped the same way.
  */
 export function verifyFrozenEvidence(
   frozen: { validationEvidence: FamilyObservabilityArtifact[]; missingData: string[] },
   actual: FamilyObservabilityArtifact[],
+  afterFixTurn = false,
 ): { validationEvidence: FamilyObservabilityArtifact[]; missingData: string[] } {
   const validationEvidence = frozen.validationEvidence.filter((expected) => {
     const found = actual.find(({ path: file }) => file === expected.path);
     const same =
       !!found && found.sha256 === expected.sha256 && found.sizeBytes === expected.sizeBytes;
-    if (!same && !JUDGE_SHARED.has(expected.path))
+    if (!same && !afterFixTurn && !JUDGE_SHARED.has(expected.path))
       throw new Error(`Frozen eval worker evidence changed: ${expected.path}`);
     return same;
   });
@@ -54,5 +60,36 @@ export function verifyFrozenEvidence(
     missingData: dropped
       ? [...new Set([...frozen.missingData, 'frozen-worker-evidence-unavailable'])]
       : frozen.missingData,
+  };
+}
+
+/**
+ * The first output's package once a fix turn ran: no visual or requirement names a dropped entry.
+ */
+export function firstOutputAfterFixTurn(
+  frozen: ResultPackageManifest,
+  kept: FamilyObservabilityArtifact[],
+): ResultPackageManifest {
+  const dropped = new Set(frozen.validationEvidence.map(({ path: file }) => file));
+  for (const { path: file } of kept) dropped.delete(file);
+  const served = ({ artifact }: EvalMedia) => !dropped.has(artifact.path);
+  const { rejectedVisualEvidence, ...rest } = frozen;
+  const rejected = rejectedVisualEvidence?.filter(served);
+  return {
+    ...rest,
+    visualEvidence: frozen.visualEvidence.filter(served),
+    ...(rejected?.length ? { rejectedVisualEvidence: rejected } : {}),
+    evidenceRequirements: frozen.evidenceRequirements?.map((requirement) => {
+      if (!requirement.artifactPaths) return requirement;
+      const artifactPaths = requirement.artifactPaths.filter((file) => !dropped.has(file));
+      if (artifactPaths.length || !requirement.artifactPaths.length)
+        return { ...requirement, artifactPaths };
+      return {
+        ...requirement,
+        artifactPaths,
+        state: 'missing',
+        note: 'The fix turn rewrote this evidence and no frozen copy is retained.',
+      };
+    }),
   };
 }

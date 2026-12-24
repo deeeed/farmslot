@@ -20,10 +20,13 @@ import {
   shellQuote,
   TMUX_WINDOW_RESPAWN_SETTLE_MS,
 } from '../../core/tmux.js';
+import { blindTrialWorkerBoundary } from '../../evals/blind-git.js';
 import { ensureNodeSupportBundle } from '../../node-support/ensure.js';
 import { prepareRetainedRunCapabilities } from '../../run-engine/declared-capabilities.js';
 import {
+  blindLaunchEnvironment,
   buildLaunchCommand,
+  type BuildLaunchOptions,
   explicitPiHarnessProfileForRun,
   modelQuestionsForRun,
   RUNNER_LAUNCH_READY_TIMEOUT_MS,
@@ -49,6 +52,22 @@ import {
   type SlotVars,
   windowNameFromTmuxTarget,
 } from './types.js';
+
+/** The replacement worker's launch. In a capsule trial it stays inside the trial's boundary. */
+export function fixWorkerLaunch(
+  vars: SlotVars,
+  run: Run | undefined,
+  runner: string,
+  model: string | null | undefined,
+  prompt: string,
+  options: BuildLaunchOptions,
+) {
+  const blindTrialBoundary = blindTrialWorkerBoundary(run);
+  return {
+    command: buildLaunchCommand(vars, runner, model, prompt, { ...options, blindTrialBoundary }),
+    blindEnvironment: blindTrialBoundary ? blindLaunchEnvironment(vars, runner, model) : undefined,
+  };
+}
 
 async function resolveRelaunchPromptAndBoundary(
   vars: SlotVars,
@@ -274,7 +293,7 @@ export async function relaunchWorkerForFix(
   const taskDir = parentRun
     ? await resolveWorkerTaskDir(vars, parentRun.project, parentRun.taskFile)
     : null;
-  const rawLaunchCmd = buildLaunchCommand(vars, runner, effectiveModel, prompt, {
+  const launch = fixWorkerLaunch(vars, parentRun, runner, effectiveModel, prompt, {
     effort: parentRun?.effort,
     safetyTier: parentRun?.safetyTier,
     runtimeDir,
@@ -285,7 +304,7 @@ export async function relaunchWorkerForFix(
     modelQuestions: modelQuestionsForRun(parentRun),
     harnessProfileId: explicitPiHarnessProfileForRun(parentRun, runner),
   });
-  const launchCmd = workerShell(`${clearReplacedSignal}${rawLaunchCmd}`);
+  const launchCmd = workerShell(`${clearReplacedSignal}${launch.command}`);
   // Restart recovery reads this to tell what the worker holds: a send reaches disk before the
   // respawn, and the old worker's stays until the respawn has replaced it. The old worker's mark
   // start can have moved the attempt since the snapshot above.
@@ -301,6 +320,7 @@ export async function relaunchWorkerForFix(
   };
   await respawnTmuxWindowWithCommand(vars, workerTarget, launchCmd, {
     preserveWindowAfterExit: true,
+    blindEnvironment: launch.blindEnvironment,
     beforeRespawn: async () => {
       await assertPreflightCurrent();
       if (launchDeliveryStartedAt) await recordLaunchBoundary();

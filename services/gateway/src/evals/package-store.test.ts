@@ -20,6 +20,7 @@ import { resolveHarnessProfile } from '../runners/registry.js';
 import { TEMPLATE_PROVENANCE_INPUT } from '../tasks/writer.js';
 
 import { firstOutputFixture } from './first-output.test-support.js';
+import { FINAL_OUTPUT_DIFF_COPY, FIRST_OUTPUT_DIFF_COPY } from './output-diff-files.js';
 import {
   computeCandidateStrategyFingerprint,
   computeExperimentKey,
@@ -715,6 +716,101 @@ for (const verdict of ['pass', 'issues'] as const) {
     assert.equal(finalized.comparisonEligibility?.status, 'eligible');
     assert.equal(finalized.packageHash, computePackageHash(finalized));
     assert.equal((await readFrozenEvalFirstOutputPackage(run))?.packageHash, first.packageHash);
+  });
+}
+
+for (const retained of [true, false]) {
+  test(`a fix turn is packaged beside the first output; frozen bundle retained: ${retained}`, async (t) => {
+    const root = await mkdtemp(path.join(tmpdir(), 'eval-fix-turn-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const run = await firstOutputFixture(root, makeRun(root));
+    const taskDir = path.join(root, 'task');
+    const link = run.engineState!.evalExperiment!;
+    const blind = link.blind!;
+    blind.firstOutput!.diff = { ...blind.firstOutput!.diff, artifactPath: FIRST_OUTPUT_DIFF_COPY };
+    const draft = await readResultPackageManifest(link.packagePath);
+    await writeResultPackageManifest(link.packagePath, {
+      ...draft,
+      evidenceRequirements: [
+        { id: 'diff', label: 'Diff', state: 'missing' },
+        { id: 'report', label: 'Report', state: 'missing' },
+        { id: 'visuals', label: 'Visuals', state: 'missing' },
+      ],
+    });
+    const shot = 'artifacts/recipe-runs/run-1/screenshots/after-home.png';
+    await mkdir(path.join(taskDir, path.dirname(shot)), { recursive: true });
+    await writeFile(path.join(taskDir, shot), distinctPng('after'));
+    await writeFile(path.join(taskDir, 'artifacts/untouched.md'), 'Kept by the fix\n');
+    if (retained) {
+      const { materializeRunBundle, openRunBundleStore } = await import('@farmslot/run-bundle');
+      const { runBundleHome, runBundleStore } =
+        await import('../run-completion/retained-artifacts.js');
+      const { runsDirectory } = await import('../runs/store.js');
+      const artifacts = await scanResultPackageArtifacts(taskDir, run);
+      await openRunBundleStore({ runsDir: runsDirectory(), home: runBundleHome(), create: true });
+      const bundle = await materializeRunBundle({
+        store: await runBundleStore(),
+        farmslotRoot: root,
+        run,
+        taskDir,
+        artifacts,
+        manifestDigest: createHash('sha256').update(JSON.stringify(artifacts)).digest('hex'),
+        captureKey: 'eval-fix-turn-first-output',
+        commit: async () => {},
+      });
+      run.artifactBundle = bundle.ref;
+    }
+    const metrics = { costEstimate: 0.25, durationMs: 60_000 };
+    const first = await freezeEvalFirstOutputPackage(run, metrics);
+    assert.equal(first.visualEvidence.length, 1);
+    // The fix turn rewrote worker files the judge had already read.
+    await writeFile(path.join(taskDir, 'artifacts/report.md'), 'Report after the fix\n');
+    await writeFile(path.join(taskDir, shot), distinctPng('fixed'));
+    const fixTurn = {
+      completedAt: '2026-10-30T00:05:00Z',
+      verdict: 'pass' as const,
+      finalOutput: {
+        headSha: 'a'.repeat(40),
+        capturedAt: '2026-10-30T00:05:00Z',
+        diffSha256: 'd'.repeat(64),
+        patchId: 'fixed-patch',
+        diff: { ...blind.firstOutput!.diff, additions: 2, artifactPath: FINAL_OUTPUT_DIFF_COPY },
+      },
+    };
+    blind.fixTurn = { ...fixTurn, attempts: [], delivered: true };
+    run.steps = [
+      { name: 'review', status: 'done', outputs: { verdict: 'pass', retryCount: 1, attempts: [] } },
+    ];
+    const finalized = await finalizeEvalResultPackageForRun(run);
+    assert.ok(finalized);
+    assert.deepEqual(finalized.fixTurn, fixTurn, 'without what only the run keeps');
+    assert.deepEqual(finalized.diff, first.diff);
+    assert.deepEqual(finalized.head, first.head);
+    assert.deepEqual(finalized.metrics, metrics);
+    const kept = new Map(finalized.validationEvidence.map((entry) => [entry.path, entry.sha256]));
+    assert.ok(kept.has('artifacts/untouched.md'));
+    for (const file of ['artifacts/report.md', shot])
+      assert.equal(
+        kept.get(file),
+        retained
+          ? first.validationEvidence.find((entry) => entry.path === file)?.sha256
+          : undefined,
+      );
+    assert.deepEqual(finalized.visualEvidence, retained ? first.visualEvidence : []);
+    assert.equal(finalized.missingData.includes('frozen-worker-evidence-unavailable'), !retained);
+    assert.deepEqual(
+      finalized.evidenceRequirements?.map(({ id, state, artifactPaths }) => [
+        id,
+        state,
+        artifactPaths,
+      ]),
+      [
+        ['diff', 'present', [FIRST_OUTPUT_DIFF_COPY]],
+        ['report', ...(retained ? ['present', ['artifacts/report.md']] : ['missing', []])],
+        ['visuals', ...(retained ? ['present', [shot]] : ['missing', []])],
+      ],
+    );
+    assert.deepEqual(await readResultPackageManifest(link.packagePath), finalized);
   });
 }
 

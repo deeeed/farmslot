@@ -88,7 +88,10 @@ function isEligibleForSmallFixAcceptance(
   result: ReviewAgentResult,
   fixDelta: FixDeltaCapture,
   noSourceChanges: boolean,
+  run: Run | undefined,
 ): boolean {
+  // An eval trial records a judge's verdict, never the gateway's acceptance of a small fix.
+  if (run?.engineState?.evalExperiment) return false;
   const prior = result.reviewSnapshot;
   const delta = fixDelta.snapshot;
   // An open blocker or major, or a finding without a severity, needs a reviewer's verdict.
@@ -170,7 +173,7 @@ export async function completeReviewFix(
       );
     }
   }
-  if (!isEligibleForSmallFixAcceptance(result, fixDelta, noSourceChanges)) return undefined;
+  if (!isEligibleForSmallFixAcceptance(result, fixDelta, noSourceChanges, run)) return undefined;
   const { snapshot } = await deps.captureFixedSnapshot(vars, {
     mode: 'cold',
     baseRef: prior?.baseRef ?? undefined,

@@ -21,6 +21,21 @@ async function readOptionalReviewSlotFile(
   return result.stdout.trim();
 }
 
+/** Reviewer feedback files as one text. An absent file adds nothing; an unreadable one throws. */
+export async function readReviewFeedbackFiles(
+  vars: SlotVars,
+  filePaths: readonly string[],
+): Promise<string> {
+  const read = filePaths
+    .map(shellQuote)
+    .map((file) => `{ [ ! -e ${file} ] || cat ${file}; }`)
+    .join(' && ');
+  const { exitCode, stdout, stderr } = await execOnSlot(vars, read);
+  if (exitCode !== 0)
+    throw new Error(`The reviewer's feedback could not be read: ${stderr.trim()}`);
+  return stdout;
+}
+
 /** Read a materialized REVIEW-FIX.md checklist file on the slot, or null if absent. */
 export async function readReviewFixChecklistFile(
   vars: SlotVars,

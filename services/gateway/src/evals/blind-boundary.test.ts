@@ -6,6 +6,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { makeRun } from '../run-engine/test-fixtures.js';
+
 import { withBlindTrialBoundary } from './blind-git.js';
 
 test('malformed gateway discovery fails closed without exposing credential bytes', (t) => {
@@ -178,4 +180,48 @@ test('blind workers receive the core Node location and harness pin, and no unlis
   assert.match(command, /CORE_NODE_BIN=/u);
   assert.match(command, /MM_HARNESS_BIN=/u);
   assert.doesNotMatch(command, /UNLISTED_POOL_SETTING/u);
+});
+
+test('a relaunched fix worker stays inside its capsule trial boundary', async () => {
+  const { makeVars } = await import('../runners/test-fixtures.js');
+  const { fixWorkerLaunch } = await import('../review/orchestrator/worker-relaunch.js');
+  const vars = makeVars({
+    remoteRepo: '/work/product',
+    dispatchCmd: '',
+    machineEnv: { GH_TOKEN: 'pool-token' },
+  });
+  const run = makeRun({ flowType: 'dev', project: 'fixture', slotId: vars.slotId });
+  const launch = () =>
+    fixWorkerLaunch(vars, run, 'claude', 'sonnet', 'Fix', { taskDir: '/work/product/task' });
+  assert.equal(launch().blindEnvironment, undefined);
+  assert.doesNotMatch(launch().command, /\/usr\/bin\/env -i/u);
+  run.engineState = {
+    evalExperiment: {
+      experimentId: 'e',
+      experimentKey: 'k',
+      candidateStrategyFingerprint: 'f',
+      experimentManifestPath: '/gateway/experiment.json',
+      trialId: 't',
+      packagePath: '/gateway/package.json',
+      blind: {
+        version: 1,
+        baseSha: 'a'.repeat(40),
+        problemDigest: 'problem',
+        referenceCommits: [],
+        referencePatchId: 'reference',
+        forbiddenInputs: [],
+        isolation: {
+          slotId: vars.slotId,
+          slotEpoch: 1,
+          capsulePath: '/work/capsule',
+          verifiedAt: '2026-11-12T00:00:00Z',
+        },
+      },
+    },
+  };
+  const blind = launch();
+  assert.ok(blind.blindEnvironment);
+  assert.match(blind.command, /\/usr\/bin\/env -i/u);
+  assert.match(blind.command, /GH_CONFIG_DIR='\/work\/capsule\/boundary\/gh-config'/u);
+  assert.ok(blind.command.includes('a'.repeat(40)));
 });

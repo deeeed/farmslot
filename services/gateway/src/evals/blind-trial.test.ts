@@ -168,6 +168,7 @@ mock.module('../run-engine/diff-artifacts.js', {
         source: 'artifact',
         kind: 'contribution',
         available: true,
+        artifactPath: 'artifacts/diff.txt',
         files: 1,
         additions: 1,
         deletions: 1,
@@ -220,6 +221,7 @@ const {
   restoreFinishedBlindTrialGit,
   verifyBlindTrialForDispatch,
 } = await import('./blind-trial.js');
+const { FIRST_OUTPUT_DIFF_COPY } = await import('./output-diff-files.js');
 
 async function fixture(t: TestContext) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'blind-first-output-'));
@@ -743,6 +745,29 @@ test('normal-slot first output is frozen without isolation or a benchmark ref-ch
   await freezeBlindTrialFirstOutput(run.id);
   assert.equal(captures, 1);
 });
+
+for (const opted of [false, true])
+  test(`the first output names a diff path a fix turn cannot rewrite; opted in: ${opted}`, async (t) => {
+    const root = await normalSlotFixture(t);
+    if (opted) run.engineState!.evalExperiment!.reviewMaxRetries = 1;
+    run.taskFile = path.join(root, 'task/TASK.md');
+    await prepareBlindTrialGit(run.id);
+    const before = structuredClone(run.engineState!.evalExperiment!.blind!);
+    failPersist = true;
+    await assert.rejects(freezeBlindTrialFirstOutput(run.id), /simulated restart/);
+    const copy = path.join(root, 'task', FIRST_OUTPUT_DIFF_COPY);
+    await rm(copy, { force: true });
+    run.engineState!.evalExperiment!.blind = before;
+    failPersist = false;
+    await freezeBlindTrialFirstOutput(run.id);
+    const { firstOutput } = run.engineState!.evalExperiment!.blind!;
+    assert.equal(
+      firstOutput?.diff.artifactPath,
+      opted ? FIRST_OUTPUT_DIFF_COPY : 'artifacts/diff.txt',
+    );
+    if (opted) assert.equal(await readFile(copy, 'utf8'), diffText);
+    else await assert.rejects(readFile(copy), { code: 'ENOENT' });
+  });
 
 test('normal-slot capture recovers its checkpoint and refuses ownership changes', async (t) => {
   const root = await normalSlotFixture(t);

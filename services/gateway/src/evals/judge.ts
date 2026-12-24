@@ -201,6 +201,9 @@ export async function recordEvalJudgeResult(
     (result.verdict !== 'pass' && result.verdict !== 'issues')
   )
     return;
+  const attempt = result.attempts?.at(-1);
+  // A fix turn's re-review is a later loop; the receipt keeps the first verdict.
+  if ((attempt?.loopNumber ?? 1) > 1) return;
   const first = run.engineState.evalExperiment.blind?.firstOutput;
   if (
     !first ||
@@ -227,7 +230,6 @@ export async function recordEvalJudgeResult(
       throw new Error('The first eval judge outcome changed');
     return;
   }
-  const attempt = result.attempts?.at(-1);
   await atomicWriteTextFile(
     receiptPath(run),
     JSON.stringify({

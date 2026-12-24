@@ -1,0 +1,2 @@
+- Recordings waiting for the host's capture slot no longer keep an outdated capture-helper broker alive. They wait for it to exit when idle, without connecting, and other retries are jittered so parallel slots do not poll in step.
+- A capture-helper broker that is outdated and has no idle timeout fails the recording at once instead of after the full wait. Capture-slot messages no longer point at the shared lock file or suggest stopping the process that holds it.

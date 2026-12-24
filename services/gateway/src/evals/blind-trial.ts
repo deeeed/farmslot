@@ -48,6 +48,7 @@ import {
   rethrowRestoreFailure,
 } from './blind-restore-state.js';
 import { recordBoundaryReceipt, verifiedIsolation } from './isolation-probe.js';
+import { FIRST_OUTPUT_DIFF_COPY, readCheckpoint, writeOutputDiff } from './output-diff-files.js';
 import { sha256Text } from './package-store.js';
 import { proofBundleRefFromProofJson } from './proof-bundle-ref.js';
 import { freezeProofOutput, readProofOutput } from './proof-output.js';
@@ -62,7 +63,7 @@ function blindFor(run: Run): EvalBlindTrial {
   return blind;
 }
 
-async function ownedEpoch(run: Run, expected?: number): Promise<number> {
+export async function ownedEpoch(run: Run, expected?: number): Promise<number> {
   if (!run.slotId) throw new Error('Blind trial has no assigned slot.');
   const row = await readSlotRow(run.slotId);
   const epoch = Number(row?.slot_epoch);
@@ -108,7 +109,7 @@ async function executeGit(
   return value;
 }
 
-function updateBlind(runId: string, blind: EvalBlindTrial): Run {
+export function updateBlind(runId: string, blind: EvalBlindTrial): Run {
   const run = getRun(runId);
   const link = run?.engineState?.evalExperiment;
   if (!run || !link) throw new Error('Blind trial disappeared during its operation.');
@@ -313,7 +314,7 @@ export async function auditBlindTrialTask(
 }
 
 /** Resolves to the worker's first recorded GitHub access attempt, if any. */
-async function verifyBlindTrialGit(run: Run): Promise<string | undefined> {
+export async function verifyBlindTrialGit(run: Run): Promise<string | undefined> {
   if (!run.engineState?.evalExperiment) return;
   const blind = blindFor(run);
   const isolation = verifiedIsolation(blind);
@@ -441,12 +442,7 @@ async function captureFirstOutput(runId: string): Promise<void> {
   await assertOwner();
   const diffPath = path.join(path.dirname(link.packagePath), 'first-output.diff');
   const checkpointPath = path.join(path.dirname(link.packagePath), 'first-output.json');
-  let checkpoint: unknown;
-  try {
-    checkpoint = JSON.parse(await readFile(checkpointPath, 'utf8'));
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-  }
+  const checkpoint = await readCheckpoint(checkpointPath);
   let firstOutput: NonNullable<EvalBlindTrial['firstOutput']>;
   let diffText: string;
   let invalidReason: string | undefined;
@@ -521,6 +517,7 @@ async function captureFirstOutput(runId: string): Promise<void> {
     if (!snapshot.headSha || snapshot.baseSha !== blind.baseSha || snapshot.diffText === undefined)
       throw new Error('First-output contribution could not be captured against the blind base.');
     const { diffText: capturedDiff, ...diff } = snapshot;
+    if (link.reviewMaxRetries && diff.artifactPath) diff.artifactPath = FIRST_OUTPUT_DIFF_COPY;
     diffText = capturedDiff;
     firstOutput = {
       headSha: snapshot.headSha,
@@ -549,7 +546,7 @@ async function captureFirstOutput(runId: string): Promise<void> {
     );
   }
   await assertOwner();
-  await atomicWriteTextFile(diffPath, diffText);
+  await writeOutputDiff(run, diffPath, diffText, firstOutput.diff.artifactPath);
   await assertOwner();
   await persistRunNow(
     updateBlind(runId, { ...blind, invalidReason, firstOutput }),
