@@ -83,6 +83,7 @@ export async function fixture(t: TestContext, minimumReviews = 0) {
         kind: 'acceptance',
         proofMode: 'state',
         verdict: 'missing',
+        evidenceClass: 'unverified',
         recipeNodes: [],
         assertionIndices: [],
         moments: [],
@@ -429,7 +430,7 @@ test('a QA case row binds the override to the case execution it came from', asyn
 test('the gate keeps the evidence class of a QA row that covers several cases', async (t) => {
   const f = await fixture(t);
   const read = await f.dependencies.acceptance();
-  const project = (evidence: string[]) =>
+  const projectRow = (evidence: string[], run = f.run) =>
     projectGateAcceptance(
       {
         ...read,
@@ -442,13 +443,20 @@ test('the gate keeps the evidence class of a QA row that covers several cases', 
           })),
         },
       },
-      f.run,
+      run,
       [f.input],
-    ).ledger!.criteria[0]!.evidenceClass;
+    ).ledger!.criteria[0]!;
+  const project = (evidence: string[]) => projectRow(evidence).evidenceClass;
   const trace = 'artifacts/recipe-runs/attempt/trace.json';
-  assert.equal(project([trace, 'artifacts/recipe-runs/suite/trace.json']), 'tests_only');
+  const cases = [trace, 'artifacts/recipe-runs/suite/trace.json'];
+  assert.equal(project(cases), 'tests_only');
   // One case: the class derived from its own package stands.
   assert.equal(project([trace]), 'unverified');
+  // An override changes the verdict, not what the cases observed.
+  const { run } = await runOverrideClaim(f.params, () => {}, f.dependencies);
+  const overridden = projectRow(cases, run);
+  assert.equal(overridden.verdict, 'untestable');
+  assert.equal(overridden.evidenceClass, 'tests_only');
 });
 
 test('failed durable receipt storage exposes no effective override', async (t) => {

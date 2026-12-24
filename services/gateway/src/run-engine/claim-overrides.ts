@@ -106,7 +106,12 @@ export function projectGateAcceptance(
           claimOverrideAuthority(run, claimSourceInput(input, row.id) ?? input),
         );
         if (projected.verdict === 'untestable')
-          return { ...row, ...projected, evidence: row.evidence };
+          return {
+            ...row,
+            ...projected,
+            evidence: row.evidence,
+            evidenceClass: acceptanceRowEvidenceClass(row, projected.evidenceClass),
+          };
         const current = reviewed.find(({ id }) => id === row.id);
         return {
           ...row,

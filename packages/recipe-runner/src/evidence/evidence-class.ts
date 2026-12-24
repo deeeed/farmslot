@@ -25,19 +25,13 @@ const runsTests = (entry: ProofTraceEntry, nodes: Nodes) =>
   entry.runsTests ?? isTestCommand(commandText(entry, nodes));
 
 /**
- * The trace does not record what wrote a file or log, so this errs toward test output. Any
- * earlier test command that names the file, or, when no command names it, only test commands
- * having run before the read.
+ * The trace does not record what wrote a file or log, and a test can write one its command never
+ * names. Any test command that ran before the read therefore makes it test output.
  */
-function fileClass(file: unknown, readIndex: number, nodes: Nodes, trace: Trace) {
-  const commands = trace.slice(0, readIndex).filter((entry) => entry.action === 'command');
-  const name = typeof file === 'string' ? file.split('/').at(-1) : undefined;
-  const naming = name ? commands.filter((entry) => commandText(entry, nodes).includes(name)) : [];
-  const fromTests = naming.length
-    ? naming.some((entry) => runsTests(entry, nodes))
-    : commands.length > 0 && commands.every((entry) => runsTests(entry, nodes));
-  return fromTests ? 'tests_only' : 'controlled_probe';
-}
+const fileClass = (readIndex: number, nodes: Nodes, trace: Trace): RecipeEvidenceClass =>
+  trace.slice(0, readIndex).some((entry) => entry.action === 'command' && runsTests(entry, nodes))
+    ? 'tests_only'
+    : 'controlled_probe';
 
 /** What one executed assertion observed; undefined for a bare liveness check, which adds nothing. */
 function assertionClass(
@@ -50,7 +44,7 @@ function assertionClass(
   if (!node) return 'unverified';
   if (isUiAction(entry.action)) return 'observed_behavior';
   if (entry.action === 'assert_file' || entry.action === 'assert_json')
-    return fileClass(node.path, index, nodes, trace);
+    return fileClass(index, nodes, trace);
   // A failed call is its own result: which observation it rests on is unknown.
   if (entry.action !== 'assert_output') return 'unverified';
   const sourceIndex = observedSourceIndex(
@@ -66,8 +60,7 @@ function assertionClass(
   if (isUiAction(source.action)) return 'observed_behavior';
   if (source.action === 'command')
     return runsTests(source, nodes) ? 'tests_only' : 'controlled_probe';
-  if (source.action === 'watch_logs')
-    return fileClass(entryNode(source, nodes)?.path, sourceIndex!, nodes, trace);
+  if (source.action === 'watch_logs') return fileClass(sourceIndex!, nodes, trace);
   return 'controlled_probe';
 }
 

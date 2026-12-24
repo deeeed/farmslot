@@ -187,6 +187,8 @@ export function deriveRecipeClaims(
   });
   const byId = new Map(claims.map((claim) => [claim.id, claim]));
   const resolved = new Set<string>();
+  /** What a review claim's children observed: the claim states no class, but its parent counts it. */
+  const reviewed = new Map<string, RecipeClaimEvidence['evidenceClass']>();
   function aggregate(id: string): RecipeClaimEvidence {
     const claim = byId.get(id)!;
     if (resolved.has(id)) return claim;
@@ -197,13 +199,14 @@ export function deriveRecipeClaims(
       const verdicts = children.map((child) => child.verdict);
       if (claim.recipeNodes.length || claim.proofMode === 'review') verdicts.push(claim.verdict);
       claim.verdict = parentVerdictOrder.find((verdict) => verdicts.includes(verdict)) ?? 'proven';
+      const weakest = weakestEvidenceClass(
+        [...(claim.recipeNodes.length ? [claim] : []), ...children].map(
+          (row) => row.evidenceClass ?? reviewed.get(row.id),
+        ),
+      );
       // The contract gives a review claim no class, whatever its children observed.
-      if (claim.proofMode !== 'review')
-        claim.evidenceClass = weakestEvidenceClass(
-          [...(claim.recipeNodes.length ? [claim] : []), ...children].map(
-            (row) => row.evidenceClass,
-          ),
-        );
+      if (claim.proofMode === 'review') reviewed.set(id, weakest);
+      else claim.evidenceClass = weakest;
       claim.recipeNodes = [
         ...new Set([...claim.recipeNodes, ...children.flatMap((child) => child.recipeNodes)]),
       ];

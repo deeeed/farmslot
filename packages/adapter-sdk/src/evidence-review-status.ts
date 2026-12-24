@@ -238,10 +238,10 @@ export function claimCaption(claim: AcceptanceCriterionView): string {
 }
 
 /** One package holds one case of a QA criterion; the task row carries the class of them all. */
-export function withRowEvidenceClass(
-  claim: RecipeClaimEvidence,
+export function withRowEvidenceClass<T extends Pick<RecipeClaimEvidence, 'id' | 'evidenceClass'>>(
+  claim: T,
   ledger: AcceptanceStatusLedger | null | undefined,
-): RecipeClaimEvidence {
+): T {
   const row = ledger?.criteria.find(({ id }) => id === claim.id);
   if (!row) return claim;
   return { ...claim, evidenceClass: acceptanceRowEvidenceClass(row, claim.evidenceClass) };

@@ -269,36 +269,78 @@ test('a criterion takes the weakest evidence class of its cases until that case 
   assert.equal(row(taskDir, 'AC-1').evidenceClass, 'controlled_probe');
 });
 
+/** Sync a repair whose own run left AC-1 missing, so the engine kept AC-1 from `original`. */
+function runRepair(taskDir: string, original: string): void {
+  const runs = path.join(taskDir, 'artifacts', 'recipe-runs');
+  const repair = path.join(runs, 'repair');
+  const kept = path.join(repair, 'comparison-dependencies', original);
+  fs.cpSync(path.join(runs, original), kept, { recursive: true });
+  const read = (dir: string) =>
+    JSON.parse(
+      fs.readFileSync(path.join(dir, 'acceptance-status.json'), 'utf8'),
+    ) as RecipeClaimLedger;
+  const retained = read(kept).criteria.find(({ id }) => id === 'AC-1')!;
+  const claims: RecipeClaimLedger = {
+    ...read(kept),
+    recipeRunId: 'repair',
+    criteria: read(kept).criteria.map((claim) => ({
+      ...claim,
+      verdict: 'missing',
+      evidenceClass: 'unverified',
+      recipeNodes: [],
+      assertionIndices: [],
+    })),
+  };
+  const files = {
+    'acceptance-status.json': claims,
+    'trace.json': { metadata: {}, entries: [] },
+    'summary.json': { recipeRunId: 'repair', status: 'pass' },
+    'recipe-invocation.json': { recipeDigest: 'sha256:repair', params: {} },
+    'repair-selection.json': {
+      claims: claims.criteria.map(({ id }) =>
+        id === 'AC-1'
+          ? { claimId: id, source: 'retained', recipeRunId: original }
+          : { claimId: id, source: 'fresh' },
+      ),
+    },
+  };
+  for (const [file, content] of Object.entries(files))
+    fs.writeFileSync(path.join(repair, file), JSON.stringify(content));
+  syncTaskAcceptanceLedger(taskDir, {
+    status: 'pass',
+    claims,
+    selectedClaims: claims.criteria.map((claim) =>
+      claim.id === 'AC-1' ? { ...retained, retainedFrom: original } : claim,
+    ),
+    claimsPath: path.join(repair, 'acceptance-status.json'),
+    tracePath: path.join(repair, 'trace.json'),
+  });
+}
+
 test('a repair recovers its retained class once a weaker case is superseded', (t) => {
   const taskDir = createTask(t);
   const prove = (name: string, evidenceClass: RecipeEvidenceClass, recipe = name) =>
     runCase(taskDir, name, { verdicts: { 'AC-1': 'proven' }, evidenceClass, recipe });
   prove('suite', 'tests_only');
-  // The repair keeps AC-1 from an original it retains beside its own package.
   prove('original', 'observed_behavior', 'live');
-  const repair = path.join(taskDir, 'artifacts/recipe-runs/repair');
-  fs.cpSync(path.join(taskDir, 'artifacts/recipe-runs/original'), repair, { recursive: true });
-  fs.cpSync(
-    path.join(taskDir, 'artifacts/recipe-runs/original'),
-    path.join(repair, 'comparison-dependencies/original'),
-    { recursive: true },
-  );
-  const claimsPath = path.join(repair, 'acceptance-status.json');
-  const claims = JSON.parse(fs.readFileSync(claimsPath, 'utf8')) as RecipeClaimLedger;
-  claims.recipeRunId = 'repair';
-  const selectedClaims = claims.criteria.map((claim) =>
-    claim.id === 'AC-1' ? { ...claim, retainedFrom: 'original' } : claim,
-  );
-  fs.writeFileSync(claimsPath, JSON.stringify(claims));
-  syncTaskAcceptanceLedger(taskDir, {
-    status: 'pass',
-    claims,
-    selectedClaims,
-    claimsPath,
-    tracePath: path.join(repair, 'trace.json'),
-  });
+  runRepair(taskDir, 'original');
   assert.equal(row(taskDir, 'AC-1').retainedFrom, 'original');
   assert.equal(row(taskDir, 'AC-1').evidenceClass, 'tests_only');
   prove('suite-rerun', 'observed_behavior', 'suite');
   assert.equal(row(taskDir, 'AC-1').evidenceClass, 'observed_behavior');
+});
+
+test('test evidence a repair retained still counts after other cases become representative', (t) => {
+  const taskDir = createTask(t);
+  const prove = (name: string, evidenceClass: RecipeEvidenceClass, recipe = name) =>
+    runCase(taskDir, name, { verdicts: { 'AC-1': 'proven' }, evidenceClass, recipe });
+  prove('original', 'tests_only', 'suite');
+  runRepair(taskDir, 'original');
+  // The original's own case is superseded, so only the repair still holds its test evidence.
+  prove('suite-rerun', 'observed_behavior', 'suite');
+  assert.equal(row(taskDir, 'AC-1').evidenceClass, 'tests_only');
+  prove('live', 'observed_behavior');
+  assert.equal(row(taskDir, 'AC-1').evidenceClass, 'tests_only');
+  prove('live-too', 'observed_behavior');
+  assert.equal(row(taskDir, 'AC-1').evidenceClass, 'tests_only');
 });

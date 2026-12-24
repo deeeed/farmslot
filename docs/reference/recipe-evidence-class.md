@@ -9,8 +9,11 @@ executed, so a verdict never hides what kind of proof it rests on:
 | ------------------- | ----------------------------------------------------------------------------------------------------- |
 | `observed_behavior` | The UI: a `ui.*` action or an app's own `*.ui.*` query                                                |
 | `controlled_probe`  | A scripted read: a shell command, a file or log, or another app query                                 |
-| `tests_only`        | An automated test run, or a file or log only test commands wrote                                      |
+| `tests_only`        | An automated test run, or a file or log read after any test command ran                               |
 | `unverified`        | Nothing that shows the behavior: a required check never ran, or the only observation was `app.status` |
+
+The trace does not record which command wrote a file or log. One read after a test command
+therefore counts as test output, even when something else wrote it.
 
 The weakest required check decides, a parent takes the weakest class of its children, and a
 QA criterion the weakest of its cases. A shell or test fallback therefore never reads as

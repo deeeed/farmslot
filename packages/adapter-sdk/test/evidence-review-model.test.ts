@@ -780,6 +780,22 @@ test('gateway override projection keeps original engine facts and refuses anothe
     assert.equal(model.claims[0]?.status?.verdict, 'untestable');
     assert.equal(model.claims[0]?.status?.engineVerdict, 'proven');
   }
+  // The task row covers another case too, so its class outlives the override.
+  const evidence = ['artifacts/recipe-runs/a/trace.json', 'artifacts/recipe-runs/b/trace.json'];
+  const task = createEvidenceReviewModel({
+    package: pkg,
+    claimOverrideAuthority: authority,
+    ledger: {
+      ...pkg.claims!,
+      criteria: pkg.claims!.criteria.map((row) => ({
+        ...row,
+        evidence,
+        evidenceClass: 'tests_only' as const,
+      })),
+    },
+  });
+  assert.equal(task.claims[0]?.status?.verdict, 'untestable');
+  assert.equal(task.claims[0]?.status?.evidenceClass, 'tests_only');
   assert.deepEqual(pkg.claims, original);
   const changed = createEvidenceReviewModel({
     package: pkg,

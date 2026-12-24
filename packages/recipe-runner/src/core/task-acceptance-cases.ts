@@ -86,6 +86,28 @@ function registeredText(
   return registered.find(({ id }) => id === row.id)?.text === row.text;
 }
 
+/** The rows a repair kept from originals beside its package, as its engine selection names them. */
+function retainedRows(root: string): Map<string, RecipeClaimEvidence> {
+  const selection = readOptionalJson(path.join(root, 'repair-selection.json'));
+  const rows = new Map<string, RecipeClaimEvidence>();
+  if (!isRecord(selection) || !Array.isArray(selection.claims)) return rows;
+  for (const { claimId, source, recipeRunId } of selection.claims.filter(isRecord)) {
+    if (source !== 'retained') continue;
+    const original = `comparison-dependencies/${recipeRunId}`;
+    const claims = readOptionalJson(path.join(root, original, 'acceptance-status.json'));
+    const row = isRecipeClaimLedger(claims)
+      ? claims.criteria.find(({ id }) => id === claimId)
+      : undefined;
+    if (row)
+      rows.set(row.id, {
+        ...row,
+        evidence: row.evidence.map((file) => `${original}/${file}`),
+        retainedFrom: String(recipeRunId),
+      });
+  }
+  return rows;
+}
+
 /** One retained case rebuilt from its engine package, as the transfer wrote it. */
 function readCase(
   taskDir: string,
@@ -98,7 +120,9 @@ function readCase(
   if (!isRecipeClaimLedger(claims) || !fs.existsSync(path.join(root, 'trace.json'))) return null;
   const trace = `${dir}/trace.json`;
   const rows = new Map<string, QaClaimRow>();
-  for (const row of claims.criteria) {
+  const retained = retainedRows(root);
+  for (const fresh of claims.criteria) {
+    const row = retained.get(fresh.id) ?? fresh;
     if (!registeredText(registered, row)) continue;
     const evidence = row.evidence
       .map((file) => taskRelativePath(realTask, path.resolve(root, file)))
@@ -145,30 +169,12 @@ function storedCases(
       evidence,
       recipeRunId: execution,
       note: engine?.note,
-      evidenceClass: row.retainedFrom
-        ? retainedClass(taskDir, source.dir, row)
-        : engine?.evidenceClass,
+      evidenceClass: engine?.evidenceClass,
     };
     source.rows.set(row.id, kept);
     own.set(row.id, kept);
   }
   return { cases: [...cases.values()], own };
-}
-
-/** A repair keeps a retained original beside it; the class comes from there, never an aggregate. */
-function retainedClass(taskDir: string, dir: string, row: QaClaimRow) {
-  const original = readOptionalJson(
-    path.join(
-      taskDir,
-      dir,
-      'comparison-dependencies',
-      String(row.retainedFrom),
-      'acceptance-status.json',
-    ),
-  );
-  return isRecipeClaimLedger(original)
-    ? original.criteria.find(({ id }) => id === row.id)?.evidenceClass
-    : undefined;
 }
 
 /** The new execution's own case, keyed by the package its trace sits in. */

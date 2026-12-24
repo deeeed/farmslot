@@ -86,7 +86,7 @@ Farmslot checks this before it runs anything. If no path through the recipe reac
 
 If you leave out `proofMode`, a claim is visual when its assertion runs on the UI. It is also visual when the assertion reads the result of a UI step, such as `assert_output` on a UI query. If your task registers the claim as `state`, set `proofMode: "state"` in the recipe too. Planning refuses a mismatch. For a criterion that only a code review can settle, use `proofMode: "review"`.
 
-`app.status` shows that the app is running, not that a feature works, so a run refuses a claim that rests on it alone. If the UI check you need cannot run, leave the claim unverified and say what blocked it. Do not switch it to `state` or to a test suite. Each claim in `acceptance-status.json` also has an `evidenceClass`: `observed_behavior`, `controlled_probe`, `tests_only` or `unverified`. The engine derives it from the checks that ran, and the weakest one decides.
+`app.status` shows that the app is running, not that a feature works, so a run refuses a claim that rests on it alone. If the UI check you need cannot run, leave the claim unverified and say what blocked it. Do not switch it to `state` or to a test suite. Each claim in `acceptance-status.json`, except a `review` claim, also has an `evidenceClass`: `observed_behavior`, `controlled_probe`, `tests_only` or `unverified`. The engine derives it from the checks that ran, and the weakest one decides.
 
 Each run saves the rule version it used as `proofInferenceVersion` in `recipe-invocation.json`. Farmslot always judges saved evidence by that version, so a later rule change does not alter an old result.
 

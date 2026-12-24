@@ -552,7 +552,7 @@ export function createEvidenceReviewModel(input: EvidenceReviewInput): EvidenceR
           const override = authority
             ? projectClaimUntestableOverride(original, authority)
             : original;
-          return override !== original ? override : withRowEvidenceClass(claim, input.ledger);
+          return withRowEvidenceClass(override !== original ? override : claim, input.ledger);
         }),
       }
     : (input.ledger ?? null);

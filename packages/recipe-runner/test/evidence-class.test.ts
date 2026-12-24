@@ -296,7 +296,7 @@ test('a parameterized command is classified from the resolved command the run re
   assert.equal(row!.evidenceClass, 'tests_only');
 });
 
-test('a file check is test output when a test names it or only tests ran', () => {
+test('a file read after any test command is test output', () => {
   const report: ProofNode = {
     action: 'assert_json',
     path: 'out/report.json',
@@ -309,8 +309,32 @@ test('a file check is test output when a test names it or only tests ran', () =>
   // Another command that names the file does not hide the test that wrote it.
   const clean: ProofNode = { action: 'command', cmd: 'rm -f out/report.json' };
   assert.equal(classOf(['clean', clean], ['tests', writes], ['check', report]), 'tests_only');
+  // Nor when the test's own command never names the file.
+  assert.equal(classOf(['clean', clean], ['tests', jest], ['check', report]), 'tests_only');
   assert.equal(classOf(['run', shell], ['check', report]), 'controlled_probe');
   assert.equal(classOf(['open', press], ['check', report]), 'controlled_probe');
+  // The trace says a parameterized command ran tests; its authored text cannot.
+  const templated: ProofNode = { action: 'command', cmd: '{{params.cmd}}' };
+  const steps: Step[] = [
+    ['clean', clean],
+    ['tests', templated],
+    ['check', report],
+  ];
+  const ran = traceNodeMetadata({ ...templated, cmd: String(writes.cmd) });
+  const [row] = deriveRecipeClaims({
+    recipeRunId: 'run',
+    ...planRecipeEvidence(document(steps, [claim({ proofMode: 'state' })]), new Map()),
+    trace: steps.map(([nodeId, node]) => ({
+      nodeId,
+      action: node.action,
+      ok: true,
+      output: {},
+      ...(nodeId === 'tests' ? ran : {}),
+    })),
+    artifacts: [{ path: 'out/report.json', type: 'json', category: 'proof' }],
+    segments: [],
+  });
+  assert.equal(row!.evidenceClass, 'tests_only');
 });
 
 test('a parent takes the weakest class of its children; a review claim has none', () => {
@@ -338,6 +362,27 @@ test('a parent takes the weakest class of its children; a review claim has none'
     ],
   );
   assert.equal('evidenceClass' in claims[3]!, false);
+});
+
+test('a review claim between a parent and a test passes the test class up without stating it', () => {
+  const steps: Step[] = [
+    ['open', press],
+    ['shown', { ...shown, proves: ['ui'] }],
+    ['tests', jest],
+    ['check', read('tests', 'unit')],
+  ];
+  const review = claim({ id: 'judged', parentId: 'AC-1', proofMode: 'review' });
+  const unit = claim({ id: 'unit', parentId: 'judged', proofMode: 'state' });
+  const classes = (claims: RecipeClaimDeclaration[]) =>
+    derive(steps, claims).map(({ id, evidenceClass }) => [id, evidenceClass]);
+  const ui = claim({ id: 'ui', proofMode: 'state' });
+  assert.deepEqual(classes([claim(), { ...ui, parentId: 'AC-1' }, review, unit]), [
+    ['AC-1', 'tests_only'],
+    ['ui', 'observed_behavior'],
+    ['judged', undefined],
+    ['unit', 'tests_only'],
+  ]);
+  assert.deepEqual(classes([claim(), ui, review, unit])[0], ['AC-1', 'tests_only']);
 });
 
 test('test commands are recognized behind package managers, paths, env and quotes', () => {
