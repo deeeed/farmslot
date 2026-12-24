@@ -33,6 +33,7 @@ process.env.PATH = `${dfStub}:${process.env.PATH}`;
 test.after(() => rmSync(dfStub, { recursive: true, force: true }));
 
 await import('../runtime/mock-pty.test-support.js');
+const { archiveSlotScaffolding, retainTaskCheckouts } = await import('./slot-scaffolding.js');
 const { checkoutMoveCommand } = await import('./nested-checkout-move.js');
 const { measureSlotRetention, retainWorkspaceCheckouts } = await import('./nested-checkouts.js');
 
@@ -169,33 +170,95 @@ test('a parent replaced by a link, or another directory, after the inspection st
   assert.equal(existsSync(f.retainedBase), false);
 });
 
+/** Runs the real move program with `patch` loaded first, to act at one point inside it. */
+function moveWith(f: ReturnType<typeof fixture>, patch: string, repairAt?: string) {
+  const site = path.join(f.root, 'site');
+  mkdirSync(site);
+  writeFileSync(
+    path.join(site, 'sitecustomize.py'),
+    `import os\nrepo=${JSON.stringify(f.repo)}\n${patch}`,
+  );
+  const names = ['cache/one', 'cache/two'];
+  const moves = names.map((name) => ({
+    from: name,
+    path: name,
+    to: name,
+    inode: String(statSync(f.clone(name)).ino),
+  }));
+  const retainedDir = path.join(f.retainedBase, 'fixture-slot/batch');
+  const repairs = repairAt ? [{ at: repairAt, trees: [repairAt] }] : [];
+  const { stderr, status } = spawnSync(
+    '/bin/sh',
+    ['-c', checkoutMoveCommand({ repo: f.repo, retainedDir, moves, repairs, undo: [] })],
+    { encoding: 'utf8', env: { ...process.env, PYTHONPATH: site } },
+  );
+  assert.notEqual(status, 0);
+  const at = (name: string) => existsSync(path.join(f.repo, name, 'README.md'));
+  return { stderr, retainedDir, at };
+}
+
 test('a failed link repair puts every checkout back', async (t) => {
   const f = fixture(t);
-  const clone = f.clone('cache/clone');
-  const result = spawnSync(
-    '/bin/sh',
-    [
-      '-c',
-      checkoutMoveCommand({
-        repo: f.repo,
-        retainedDir: path.join(f.retainedBase, 'batch'),
-        moves: [
-          {
-            from: 'cache/clone',
-            path: 'cache/clone',
-            to: 'cache/clone',
-            inode: String(statSync(clone).ino),
-          },
-        ],
-        repairs: [{ at: f.root, trees: [f.root] }],
-        undo: [],
-      }),
-    ],
-    { encoding: 'utf8' },
+  const moved = moveWith(f, '', f.root);
+  assert.match(moved.stderr, /worktree links could not be repaired/);
+  assert.ok(moved.at('cache/one') && moved.at('cache/two'));
+  assert.equal(await measureSlotRetention(f.vars, f.retainedBase), null);
+});
+
+test('a checkout replaced between the check and its rename is put back', async (t) => {
+  const f = fixture(t);
+  // The batch directory is made after every check and before the first rename.
+  const moved = moveWith(
+    f,
+    `real=os.makedirs
+def makedirs(target,*rest,**named):
+ real(target,*rest,**named)
+ if target.endswith('/batch'):
+  os.rename(repo+'/cache/two',repo+'/original')
+  os.mkdir(repo+'/cache/two')
+  open(repo+'/cache/two/README.md','w').write('replacement')
+os.makedirs=makedirs
+`,
   );
-  assert.match(result.stderr, /worktree links could not be repaired/);
-  assert.ok(existsSync(path.join(clone, 'README.md')));
-  assert.equal(existsSync(path.join(f.retainedBase, 'batch/RETAINED.tsv')), false);
+  assert.match(moved.stderr, /cache\/two was replaced while it was moved/);
+  assert.ok(moved.at('cache/one'));
+  assert.equal(readFileSync(path.join(f.repo, 'cache/two/README.md'), 'utf8'), 'replacement');
+});
+
+test('a retention list that cannot be published puts every checkout back', async (t) => {
+  const f = fixture(t);
+  const moved = moveWith(
+    f,
+    `real=os.rename
+def rename(source,target,**named):
+ if str(target).endswith('RETAINED.tsv'): raise OSError(28,'No space left on device')
+ real(source,target,**named)
+os.rename=rename
+`,
+  );
+  assert.match(moved.stderr, /No space left on device/);
+  assert.ok(moved.at('cache/one') && moved.at('cache/two'));
+});
+
+test('a place taken during a failed move keeps both copies and lists the retained one', async (t) => {
+  const f = fixture(t);
+  const moved = moveWith(
+    f,
+    `import subprocess
+real=subprocess.run
+def run(*args,**named):
+ os.mkdir(repo+'/cache/two')
+ open(repo+'/cache/two/fresh','w').close()
+ return real(*args,**named)
+subprocess.run=run
+`,
+    f.root,
+  );
+  assert.match(moved.stderr, /its place was taken, so it stays retained: .*batch\/cache\/two/);
+  assert.ok(moved.at('cache/one'), 'the other one is back');
+  assert.ok(existsSync(path.join(f.repo, 'cache/two/fresh')));
+  assert.ok(existsSync(path.join(moved.retainedDir, 'cache/two/README.md')));
+  assert.equal((await measureSlotRetention(f.vars, f.retainedBase))?.items, 1);
 });
 
 test('a path that leaves the checkout is refused and nothing moves', async (t) => {
@@ -246,5 +309,26 @@ test('a submodule left by another branch is refused before its Git link would br
   git(f.source, 'worktree', 'add', '-q', '--detach', linked);
   git(linked, 'submodule', 'update', '-q', '--init');
   await assert.rejects(f.retain('cache/linked'), /holds submodules of a linked worktree/);
+  // Both ways a release moves checkouts refuse it too, and leave it working.
+  const inTask = path.join(f.repo, '.task/qa/example/linked');
+  git(f.source, 'worktree', 'add', '-q', '--detach', inTask);
+  git(inTask, 'submodule', 'update', '-q', '--init');
+  const refused = /holds submodules of a linked worktree/;
+  await assert.rejects(retainTaskCheckouts(f.vars, {}, 'qa/example', f.retainedBase), refused);
+  await assert.rejects(
+    archiveSlotScaffolding(
+      f.vars,
+      {},
+      {
+        destination: path.join(f.root, 'archive'),
+        taskRelativeDir: 'qa/example',
+        beforeRemove: async () => undefined,
+        retainedBase: f.retainedBase,
+      },
+    ),
+    refused,
+  );
+  assert.equal(git(path.join(inTask, 'inner'), 'status', '--porcelain'), '');
+  assert.equal(existsSync(f.retainedBase), false);
   assert.equal(git(path.join(f.repo, 'vendor/sub'), 'status', '--porcelain'), '');
 });

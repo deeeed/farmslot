@@ -1,7 +1,7 @@
 // The readiness gate against a sandboxed asdf data directory: real Git, the real worker shell and
 // install program, and stub `asdf` and shims that resolve pins as asdf 0.19 and its plugin do.
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import {
   appendFileSync,
@@ -295,7 +295,9 @@ test('an install that hangs is stopped with everything it started', async (t) =>
   writeFileSync(path.join(slot.root, 'hang'), '');
   assert.match((await slot.provision('24.11.0', 1)).error, /did not finish within the time limit/);
   const pid = Number(readFileSync(path.join(slot.root, 'hung'), 'utf8'));
-  assert.throws(() => process.kill(pid, 0), /ESRCH/);
+  // Killed is enough: until its new parent reaps it, it can still be listed as a zombie.
+  const { stdout } = spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' });
+  assert.match(stdout.trim(), /^(Z.*)?$/);
 });
 
 test('installs on one host take turns, and a held lock is reported', async (t) => {

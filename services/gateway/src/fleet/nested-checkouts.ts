@@ -176,6 +176,11 @@ export async function retainNestedCheckouts(
   repoRealpath: string,
   manifest?: object,
 ): Promise<void> {
+  const fixed = checkouts.find((entry) => entry.unmovable);
+  if (fixed)
+    throw new Error(
+      `Refusing to move ${fixed.path}: it is a submodule, holds submodules of a linked worktree, or has no repository, and a move would break it`,
+    );
   const moved = checkouts.map((entry) => {
     const from = entry.realpath ?? path.posix.join(repoRealpath, entry.path);
     return { entry, from, to: path.posix.join(retainedDir, entry.path) };
@@ -247,10 +252,6 @@ export async function retainWorkspaceCheckouts(
     if (entry.realpath !== path.posix.join(repoRealpath, relative))
       throw new Error(
         `Refusing to move ${relative}: it resolves outside its place in the checkout`,
-      );
-    if (entry.unmovable)
-      throw new Error(
-        `Refusing to move ${relative}: it is a submodule, holds submodules of a linked worktree, or has no repository, and a move would break it`,
       );
   }
   if (!retainedRoot) throw new Error('No nested checkout was found to move aside');
