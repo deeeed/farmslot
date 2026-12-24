@@ -300,36 +300,6 @@ export function renderSlotViewPanelStyles(recoveryPhase: RecoveryPhase): string 
         color: ${colors.textPrimary};
       }
 
-      /* --- Review drawer panel --- */
-      slot-view .sv-review-col {
-        display: flex;
-        flex-direction: column;
-        border-left: 1px solid #1e1e36;
-        overflow: hidden;
-        flex-shrink: 0;
-        background: ${colors.bgSurface};
-      }
-      slot-view .sv-review-header {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        padding: 4px 10px;
-        font-size: ${fonts.sizeXs};
-        font-weight: 600;
-        font-family: ${fonts.mono};
-        color: ${colors.textPrimary};
-        background: ${colors.bgSurface};
-        border-bottom: 1px solid #1e1e36;
-        flex-shrink: 0;
-      }
-      slot-view .sv-review-body {
-        flex: 1;
-        overflow-y: auto;
-        overflow-x: hidden;
-      }
-      slot-view .sv-review-collapsed {
-        border-left: 1px solid #1e1e36;
-      }
       slot-view .sv-recovery-overlay {
         position: absolute;
         inset: 0;

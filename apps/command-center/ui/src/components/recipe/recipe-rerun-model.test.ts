@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { canSlotAcceptRecipeRerun } from './recipe-rerun-model.js';
+import { canSlotAcceptRecipeRerun, recipeReplaySlot } from './recipe-rerun-model.js';
 
 test('canSlotAcceptRecipeRerun mirrors warm slot ownership checks', () => {
   assert.equal(
@@ -98,4 +98,13 @@ test('canSlotAcceptRecipeRerun accepts a run-bound slot left busy after load-run
     ),
     true,
   );
+});
+
+test('a recipe replays on the slot working on the run, else on the slot it ran on', () => {
+  const home = { slot: 'home', currentRunId: null };
+  const loaded = { slot: 'loaded', currentRunId: 'run-1' };
+  const run = { id: 'run-1', slotId: 'home' };
+  assert.equal(recipeReplaySlot(run, [home, loaded]), loaded);
+  assert.equal(recipeReplaySlot(run, [home]), home);
+  assert.equal(recipeReplaySlot({ id: 'run-1', slotId: null }, [home]), null);
 });

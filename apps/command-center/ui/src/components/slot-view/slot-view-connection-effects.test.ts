@@ -28,9 +28,6 @@ mock.module('../../gateway-client.js', {
 mock.module('../shared/slot-prepare-tracker.js', {
   namedExports: { activeSlotPrepare: () => null, subscribeSlotPrepareTracker: () => () => {} },
 });
-mock.module('./slot-view-recipe-runner-effects.js', {
-  namedExports: { refreshSlotViewRecipeRunnerOptions: async () => {} },
-});
 mock.module('./slot-view-resize-effects.js', {
   namedExports: {
     connectSlotViewLayoutObserver: () => {},
@@ -84,15 +81,11 @@ test('an open slot follows its shared fleet projection without repeating initial
   } as unknown as SlotView;
   mounted = view;
   const source = { slot: 'source-slot', lifecycle: 'ready', currentRunId: null } as SlotStatus;
-  // Opened after fleet hydration: the view starts from the current fleet, before any update.
   current = { fleet: { slots: [original, source] } } as AppState;
   connectSlotView(view);
-  assert.deepEqual(view._fleetSlots, [original, source]);
   const updated = { ...original, lifecycle: 'ready' } as SlotStatus;
   changed!({ fleet: { slots: [updated, source] } } as AppState);
   assert.equal(view._slot, updated);
-  // A run loaded from another slot syncs from that slot, so the view keeps every fleet slot.
-  assert.deepEqual(view._fleetSlots, [updated, source]);
   assert.equal(initialLoads, 1);
   assert.equal(runSyncs, 1);
   const rebound = { ...updated, currentRunId: 'next-run' };

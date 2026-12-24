@@ -145,6 +145,26 @@ export function clearSelectedSlotViewAgentContextForSlot(view: SlotView): void {
   chooseSlotViewContext(view, 'primary');
 }
 
+/** Forgets the run on screen, for another slot, run address or owner. */
+export function resetSlotViewLinkedRun(view: SlotView): void {
+  view._linkedRun = null;
+  // The run's identity too: the next slot's first run would otherwise count as a changed run and
+  // clear the agent context saved for that slot.
+  view._lastLinkedRunId = null;
+  view._lastLinkedRunActiveTaskFile = null;
+  view._lastLinkedRunReviewProgress = null;
+  retireSlotViewRunCommands(view);
+}
+
+/** Another run is on screen: what the operator started on the former one no longer shows. */
+export function retireSlotViewRunCommands(view: SlotView): void {
+  view._tmuxRestoreRequest = undefined;
+  view._tmuxRestoreRunning = false;
+  view._tmuxRestoreFeedback = '';
+  view._tmuxRestoreError = '';
+  view._runCommandError = '';
+}
+
 export function requestedSlotViewRunFromUrl(): string | null {
   return requestedRunFromHash();
 }

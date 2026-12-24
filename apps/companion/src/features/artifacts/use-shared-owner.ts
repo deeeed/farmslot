@@ -8,7 +8,6 @@ import type { SharedRunArtifactOwner } from '@farmslot/protocol/surfaces/view-li
  */
 export function useSharedOwner(
   runId: string,
-  slotId: string | null | undefined,
   pinned: boolean,
   decisionId: string | undefined,
   bundleDigest: string | undefined,
@@ -16,9 +15,8 @@ export function useSharedOwner(
   return useMemo(
     () => ({
       runId,
-      slotId: slotId ?? undefined,
       ...(pinned ? { decisionId, bundleDigest } : {}),
     }),
-    [bundleDigest, decisionId, pinned, runId, slotId],
+    [bundleDigest, decisionId, pinned, runId],
   );
 }

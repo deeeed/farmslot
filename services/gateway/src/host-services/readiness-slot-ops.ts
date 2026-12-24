@@ -34,3 +34,26 @@ export async function runReadinessProbe(
         : `The readiness check could not run (exit ${result.exitCode}): ${result.stderr.trim().slice(-300)}`,
   };
 }
+
+/** Runs one Node install; its own time limit is shorter, so it can say which step ran out. */
+export async function runNodeProvision(
+  vars: SlotVars,
+  command: string,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<{ stdout: string } | { failure: string }> {
+  const { EXEC_TIMEOUT_EXIT_CODE, execOnSlot } = await import('../core/exec.js');
+  const result = await execOnSlot(vars, command, {
+    signal,
+    timeout: timeoutMs,
+    noRetry: true,
+    selectNodeSupport: false,
+  });
+  if (result.exitCode === 0) return { stdout: result.stdout };
+  return {
+    failure:
+      result.exitCode === EXEC_TIMEOUT_EXIT_CODE
+        ? `it did not finish within ${timeoutMs / 1000}s`
+        : `exit ${result.exitCode}: ${(result.stderr || result.stdout).trim().slice(-300)}`,
+  };
+}

@@ -1,0 +1,2 @@
+- Add the drop link messages (`parseDropLinksFrameMessage`, `dropLinksUrl`): what the frame of a previewed HTML drop may ask of the page around it.
+- The `open` request of a previewed drop also covers the gateway's own `/#...` views, sent as their `farmslot://view/` address.

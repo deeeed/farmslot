@@ -121,7 +121,8 @@ export abstract class RunDetailState extends LitElement {
   @state() _selectedRecipeRunId = '';
   _confirmTimer?: ReturnType<typeof setTimeout>;
   _jumpTimer?: ReturnType<typeof setTimeout>;
-  _pendingRecipeRunSelectionId = '';
+  /** The replay whose attempt to select once the run lists it. */
+  _pendingRecipeReplay = '';
   unsub?: () => void;
   _clock?: ReturnType<typeof setInterval>;
   _suppressHashSync = false;

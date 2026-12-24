@@ -5,6 +5,7 @@ import {
   assertTrustedSender,
   CONTENT_SECURITY_POLICY,
   contentSecurityPolicyForConnection,
+  gatewayViewRoute,
   isAppPage,
   linkAction,
   shouldReloadUiForCspChange,
@@ -145,6 +146,47 @@ test('only ordinary web links leave the app; gateway artifacts download inside i
   ]) {
     assert.equal(linkAction(url, origin, connection), 'deny', url);
   }
+});
+
+test('addresses of the connected gateway open their view in the app, not in a browser', () => {
+  const connection = { url: 'ws://gateway.example:7777/ws' };
+  const gateway = 'http://gateway.example:7777';
+  for (const [url, route] of [
+    [`${gateway}/#drops?drop=farm-board`, '#drops?drop=farm-board'],
+    [`${gateway}/drops/farm-board`, '#drops?drop=farm-board'],
+    [`${gateway}/drops/farm-board?_fs_drop=grant`, '#drops?drop=farm-board'],
+    [`${gateway}/clips/farm-board`, '#drops?drop=farm-board'],
+    [`${gateway}/#fleet`, '#fleet'],
+    [`${gateway}/#drops?drop=farm-board&q=farm`, '#drops?drop=farm-board&q=farm'],
+    [`${gateway}/#plan?tab=ideas&draft=0&draftMode=edit`, '#plan?tab=ideas'],
+  ]) {
+    assert.equal(gatewayViewRoute(url, connection), route, url);
+    assert.equal(linkAction(url, origin, connection), 'view', url);
+  }
+  assert.equal(
+    linkAction('https://gateway.example/drops/a', origin, { url: 'wss://gateway.example/ws' }),
+    'view',
+  );
+  for (const url of [
+    'https://github.com/deeeed/farmslot',
+    'https://github.com/drops/farm-board',
+    'https://github.com/#drops?drop=farm-board',
+    // Another port, or another scheme, is another server.
+    'http://gateway.example/drops/farm-board',
+    'https://gateway.example:7777/#fleet',
+    // Not a view, or one that carries more than a view.
+    `${gateway}/#no-such-view`,
+    `${gateway}/#drops?drop=farm-board&token=secret`,
+    `${gateway}/?token=secret#fleet`,
+    `${gateway}/drops/farm-board/raw`,
+    `${gateway}/health`,
+  ]) {
+    assert.equal(gatewayViewRoute(url, connection), null, url);
+    assert.equal(linkAction(url, origin, connection), 'external', url);
+  }
+  assert.equal(linkAction(`http://a:b@gateway.example:7777/#fleet`, origin, connection), 'deny');
+  assert.equal(linkAction(`${gateway}/api/drops/a/content`, origin, connection), 'download');
+  assert.equal(linkAction(`${gateway}/drops/farm-board`, origin, null), 'external');
 });
 
 test('existing notifications and clipboard permissions require the app main frame', async () => {

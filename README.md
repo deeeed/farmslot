@@ -1,105 +1,141 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/brand/farmslot-readme-banner-dark.svg" />
   <source media="(prefers-color-scheme: light)" srcset="assets/brand/farmslot-readme-banner-light.svg" />
-  <img alt="Farmslot — Project-agnostic orchestration for autonomous coding agent fleets" src="assets/brand/farmslot-readme-banner-dark.svg" width="100%" />
+  <img alt="Farmslot, project-agnostic orchestration for autonomous coding agent fleets" src="assets/brand/farmslot-readme-banner-dark.svg" width="100%" />
 </picture>
 
 # farmslot
 
 [![GitHub stars](https://img.shields.io/github/stars/deeeed/farmslot?style=flat&color=yellow)](https://github.com/deeeed/farmslot/stargazers)
 
-Project-agnostic orchestration for dispatching autonomous coding agents to a fleet of machines.
+Run many coding agents at once and trust what they deliver. Each agent gets an isolated checkout on your own machines, proves its work, and brings you the evidence. You decide what ships.
 
-**Install with one command:**
+Farmslot is a framework. It defines open specs for agent work and ships the implementation we recommend.
+
+**Install with one command.**
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/deeeed/farmslot/main/install.sh | bash
 ```
 
-Checks prerequisites, sets up `~/farmslot/`, and ends with a green `farmslot doctor`. On macOS, missing common tools are offered via Homebrew prompts; use `FARMSLOT_AUTO_INSTALL=1` for non-interactive Homebrew installs. Existing `asdf`/`nvm` Node setups are honored, and the standalone `capture-helper` CLI is checked/installed for live evidence capture. If you have [GitHub CLI](https://cli.github.com/) signed in, the installer may ask once to star the repo (`gh repo star deeeed/farmslot`). Multi-project packs can start with `farmslot project add <pack> --no-setup`, then build one farm later with `--project <name>`. [Getting started →](https://farmslot.io/docs/guides/getting-started)
-
-> Why the name? I know. It stuck: agentic dev farming across many isolated slots. Naming is harder than scheduling the agents.
+The installer checks your tools, sets up `~/farmslot/`, and ends with a green `farmslot doctor`. [Getting started](https://farmslot.io/docs/guides/getting-started) explains each step.
 
 > [!WARNING]
-> **Active development preview.** Farmslot is moving quickly while the product is finalized in
-> this repo. Expect experimental features, rough edges, changing APIs, large/transient files, and
-> docs that may lead the implementation in some areas. Use it as an early operator/developer tool,
-> not as a stable production dependency yet.
+> **Active development preview.** Expect experimental features, rough edges, and changing APIs. Some docs may run ahead of the code. Use Farmslot as an early developer tool, not as a stable production dependency.
+
+> Why the name? I know. It stuck because it means farming out agent work across many isolated slots. Naming is harder than scheduling the agents.
+
+## Why use it
+
+Agents write good code, and they write more of it than you can review. Your attention is the limit. Farmslot helps you get more agent work done without lowering your guard.
+
+- **Run more at once.** Each slot is an isolated environment with its own checkout, ports, and runtime files. Several copies of your app can run side by side, on one machine or several.
+- **Trust the output.** A trust layer sits between the agent and you. Recipes check how the real app behaves and store the evidence. A separate session can review the change before you do.
+- **Work with many models in one place.** One model writes, another reviews, and you compare them on the same task.
+- **Use what you pay for.** Spread work across your model subscriptions before their limits reset.
+- **Spend less.** Agents reuse recipes from a library instead of working out your app again. A replay needs no model.
+- **Unblock from anywhere.** Approve, answer, or redirect an agent from the Companion phone app.
+
+[Why Farmslot?](https://farmslot.io/docs/concepts/why-farmslot) explains each one and says when you do not need it.
+
+Farmslot runs on your own machines, with no hosted service in between. Runs, evidence, and credentials are stored there by default. Agents still send what they read to your model providers, and runs can push code and evidence to GitHub or to storage that you configure.
 
 ## What it does
 
-Manages a pool of machines (local or remote), each with one or more **slots** — isolated environments where an AI coding agent runs a task autonomously. Handles the full lifecycle: prepare, dispatch, monitor, recycle. See [ARCHITECTURE.md](ARCHITECTURE.md) for the system topology and layer boundaries, and [CODE_QUALITY.md](CODE_QUALITY.md) for the deterministic quality gates.
+You ask for a change. Farmslot gives an agent its own checkout, makes it prove the change, and brings the result to you. Three layers explain the rest.
 
-```
-farmslot/
-  packages/cli/      # `farmslot` CLI for gateway, fleet, slot, dispatch, and RPC control
-  scripts/           # Lower-level lifecycle scripts used by the gateway and CLI
-  pool/              # Machine registry — slots, ports, devices
-  projects/          # Project configs (separate git repos, user-managed)
-    <name>-farm/
-      project.json   # Hooks, health checks, fixture mappings
-      fixtures/      # Env templates, config files, test data
-      templates/     # Task templates (worker + orchestrator)
-  docs/              # Architecture, protocols, reference
-```
+<p align="center">
+  <a href="https://farmslot.io/docs/concepts/mental-model">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="apps/docs/static/img/mental-model-dark.svg" />
+      <img alt="Farmslot in three layers. Where work runs, how work gets proven, and how you steer and measure it." src="apps/docs/static/img/mental-model-light.svg" width="560" />
+    </picture>
+  </a>
+</p>
+
+1. **Where work runs.** One gateway holds the state. A node on each machine does the work. A project pack describes your app. Scheduled runs use prepared **slots**, and a **standalone workspace** is any other folder where you chat with an agent.
+2. **How work gets proven.** This is the trust layer. A development run prepares a slot, lets the agent work, and runs a recipe against the real app. A separate session reviews the change. You approve it, and then the gateway publishes and follows CI. Your project's policy can change these steps. A work graph orders several tasks.
+3. **How you steer and measure it.** Native Chat talks to Claude, Codex, Cursor, OpenCode, and Pi, and to Gemini models through Antigravity. Drops share pages and images at a stable link. Evals compare setups on the same task. You work from Command Center, the Companion phone app, or the CLI.
+
+[The mental model](https://farmslot.io/docs/concepts/mental-model) explains each part with a picture.
+
+### Specs first
+
+Recipes, task folders, worker signals, and the gateway API are documented specs. You can implement them in any client, worker, or runner. Workers report progress as data, so a client can follow a run without parsing terminal text. The gateway, Command Center, Companion, and CLI in this repo are the recommended implementation. [The framework](https://farmslot.io/docs/concepts/agentic-engineering-framework) lists the specs.
 
 ## Try it
 
-After the [one-line install](#farmslot) above, the happy path is three commands
-(experimental — `main` moves daily, run `farmslot update` often):
-
 ```bash
-farmslot project add <pack-dir-or-git-url>   # register a project pack: repos, slots, validation
-farmslot doctor                              # green checklist or specific failures with fix hints
-farmslot update                              # later: pull latest, migrate pool, re-sync packs
+farmslot project add <pack-dir-or-git-url>   # register your project and create its slots
+farmslot up                                  # start the gateway and Command Center
+farmslot dispatch                            # pick a task and a slot, then start the run
+farmslot doctor                              # check the setup, with a fix for each failure
+farmslot update                              # get the latest version, which changes daily
 ```
 
-Details: [Getting started](https://farmslot.io/docs/guides/getting-started)
-/ [docs/operations/onboarding.md](docs/operations/onboarding.md); the pack contract is in
-[docs/reference/project-packs.md](docs/reference/project-packs.md), with `packs/example-app/` as the reference pack.
+[Getting started](https://farmslot.io/docs/guides/getting-started) and [onboarding](docs/operations/onboarding.md) have the details. The [pack contract](docs/reference/project-packs.md) lists what a pack can declare, and `packs/example-app/` is a working one.
+
+If a project takes long to build, add `--no-setup` to register it first. Build one farm later with `--project <name>`.
+
+<details>
+<summary>Installer options</summary>
+
+- On macOS, the installer offers to install missing common tools with Homebrew. Set `FARMSLOT_AUTO_INSTALL=1` to accept those prompts.
+- It uses your existing `asdf` or `nvm` Node setup.
+- It checks for the `capture-helper` CLI, which records live evidence, and can install it.
+- If you are signed in to the [GitHub CLI](https://cli.github.com/), it may ask once to star this repo.
+
+</details>
 
 ### Try the Command Center from a checkout
 
 ```bash
+yarn install
+cp .env.ports.example .env.ports   # change the ports if something else uses them
 bash scripts/dev.sh
 ```
 
-Open [http://localhost:7777](http://localhost:7777) to use Command Center with the local scripted-runner demo path. For CLI and agent access, see [Local demo and CLI access](https://farmslot.io/docs/guides/local-demo-and-cli).
+Open the UI address that the script prints. With the default ports it is [http://localhost:5174](http://localhost:5174). You can look around the demo pool right away. Its slots start disabled, so running a task there takes more setup. [Local demo and CLI access](https://farmslot.io/docs/guides/local-demo-and-cli) covers the CLI and agents.
 
 ### Hosted Command Center → local gateway (wss)
 
-The hosted Command Center at [https://farmslot.io/cc](https://farmslot.io/cc) is served over HTTPS. Since Chrome 150, an HTTPS page cannot open a plaintext `ws://` websocket to a local gateway — it is blocked as mixed content, and the per-site "Insecure content" toggle does not override it. `wss://` is not blocked, so the gateway can serve a locally-trusted TLS websocket instead:
+The hosted Command Center at [https://farmslot.io/cc](https://farmslot.io/cc) uses HTTPS. Since Chrome 150, an HTTPS page cannot open a plain `ws://` connection to a local gateway. The "Insecure content" site setting does not change that. A `wss://` connection works, so give your gateway a trusted certificate.
 
 ```bash
-farmslot certs setup   # one-time: Tailscale cert (when signed in) + mkcert cert into ~/.farmslot/certs
-farmslot up            # serves wss:// on --port + 1 (7778 by default) and hands the hosted CC wss:// URLs
+farmslot certs setup   # one time, writes certificates to ~/.farmslot/certs
+farmslot up            # serves wss:// on --port + 1, which is 7778 by default
 ```
 
-`certs setup` mints up to two certs. When Tailscale is signed in, `tailscale cert` issues a publicly trusted cert for this machine's MagicDNS name (`<host>.<tailnet>.ts.net`); enable HTTPS certificates in the Tailscale admin console first. When [mkcert](https://github.com/FiloSottile/mkcert) is installed (`brew install mkcert` on macOS), it issues a locally trusted cert for `localhost` plus this machine's LAN and VPN addresses; add more names with repeatable `--name <host>` and `--ip <addr>`. The gateway serves both on one TLS port and picks the cert by SNI, so `wss://<host>.ts.net:7778` and `wss://<lan-ip>:7778` both validate. The hosted connect link and `farmslot pair` lead with the Tailscale URL when its cert is present. Use `farmslot up --tls-port <port>` (or `FARMSLOT_GATEWAY_TLS_PORT`) to pick another TLS port. Without a cert, the gateway stays `ws://`-only (the hosted CC then needs the printed `http://localhost:7777` local UI fallback).
+`certs setup` creates up to two certificates, and the gateway serves both on one port.
 
-Chrome asks for Local Network Access permission before a public page can reach a LAN, loopback or Tailscale address. The hosted Command Center holds the connection and shows an "Allow local network access" button; click it and accept the browser prompt. If it was denied, allow "Local network access" in the site settings and click "Check again".
+- **Tailscale.** If you are signed in, `tailscale cert` issues a publicly trusted certificate for `<host>.<tailnet>.ts.net`. Turn on HTTPS certificates in the Tailscale admin console first. The connect link and `farmslot pair` put this address first.
+- **mkcert.** If [mkcert](https://github.com/FiloSottile/mkcert) is installed, it issues a locally trusted certificate for `localhost` and this machine's LAN and VPN addresses. Add more names with `--name <host>` and `--ip <addr>`. You can repeat both flags.
+
+To use another port, pass `farmslot up --tls-port <port>` or set `FARMSLOT_GATEWAY_TLS_PORT`. Without a certificate the gateway serves only `ws://`, so open the local UI at `http://localhost:7777` instead.
+
+Chrome also asks for permission before a public page reaches a local address. Click "Allow local network access" in Command Center and accept the prompt. If you denied it earlier, allow "Local network access" in the site settings and click "Check again".
 
 ## Learn more
 
-- [Architecture overview](ARCHITECTURE.md) — system topology, monorepo layer DAG, and core invariants
-- [Code quality standard](CODE_QUALITY.md) — 2-layer deterministic quality gates, workflows, and engineering rules
-- [Documentation website](https://farmslot.io)
-- [What is Farmslot?](https://farmslot.io/docs/intro)
-- [Adoption path](https://farmslot.io/docs/guides/adoption-path)
+- [The mental model](https://farmslot.io/docs/concepts/mental-model) for the ideas, with pictures
+- [What is Farmslot?](https://farmslot.io/docs/intro) for the feature tour
+- [Adoption path](https://farmslot.io/docs/guides/adoption-path) for starting small
 - [Local demo and CLI access](https://farmslot.io/docs/guides/local-demo-and-cli)
-- [Gateway API capability surface](https://farmslot.io/docs/reference/gateway-api)
-- [Reference integrations](https://farmslot.io/docs/intro#reference-integrations)
+- [Gateway API](https://farmslot.io/docs/reference/gateway-api) for scripts and tools
+- [Architecture overview](ARCHITECTURE.md) for the system topology and package layers
+- [Code quality standard](CODE_QUALITY.md) for the checks each change must pass
+- [Documentation website](https://farmslot.io)
 
 ## Reference integrations
 
-Farmslot is designed to be project-agnostic: each repository keeps its own runner hooks, fixtures, recipes, and domain actions behind `project.json`. Two useful reference integrations are:
+Your project keeps its own commands, fixtures, and recipes. Two public projects show how that looks.
 
-- **AudioLab** — [github.com/deeeed/audiolab](https://github.com/deeeed/audiolab) is a public Expo/React Native monorepo that uses Recipe Protocol v1 to expose app-specific audio and native-module probes through a project-owned recipe runner. It is the best public example for adapting an existing app without moving app semantics into Farmslot core.
-- **Farmslot itself** — this repo includes `projects/farmslot-farm/project.json` and `pool/farmslot-demo.json`, so you can dispatch and validate work on this monorepo using the same pool/project model as any imported project. The demo pool is hidden by default so fresh installs only see their own slots; set `FARMSLOT_DEMO_POOL=1` to load it.
+- **AudioLab.** [github.com/deeeed/audiolab](https://github.com/deeeed/audiolab) is an Expo and React Native monorepo. It uses Recipe Protocol v1 to test its audio and native modules through its own recipe runner. Start here if you want to adapt an existing app.
+- **Farmslot itself.** This repo includes `projects/farmslot-farm/project.json` and `pool/farmslot-demo.json`, so Farmslot can run work on its own code. The dev script shows the demo pool. An installed gateway hides it until you set `FARMSLOT_DEMO_POOL=1`.
 
 ## Adding a project
 
-Each project is a separate git repo inside `projects/`:
+`farmslot project add` is the short way. To write the files by hand, create a Git repository for each project inside `projects/`.
 
 ```bash
 cd projects/
@@ -137,7 +173,7 @@ Then reference it in your pool JSON:
 { "machine": "my-server", "project": "my-app-farm", ... }
 ```
 
-No lifecycle script changes needed.
+You do not need to change any lifecycle script.
 
 ## Adding a machine
 
@@ -164,82 +200,90 @@ Create `pool/<machine>.json`:
 }
 ```
 
-`env` is exported by the gateway into the shells it runs on that machine for runner launches
-and reloads, the prepare install, preflight, health, and unlock hooks (and the profile
-`health_ok` probe), and recipe runs; it wins over a project's `command_env`. Put
-machine-specific tool locations there; `project.json` stays portable.
+Put the location of machine-specific tools in `env`, so that `project.json` works on every machine. The gateway exports `env` for these commands.
+
+- Runner launches and reloads
+- The prepare install, preflight, health, and unlock hooks
+- The `health_ok` probe of a profile
+- Recipe runs
+
+A value in `env` wins over the same name in a project's `command_env`.
 
 ## Development (multi-worktree)
 
-Multiple farmslot worktrees can run dev servers simultaneously using per-worktree port config.
+Several worktrees can run dev servers at the same time when each one has its own ports.
 
-Resource watches are enabled by default so connected nodes keep the gateway
-resource cache fresh. Set `FARMSLOT_RESOURCE_WATCHES=0` or
-`FARMSLOT_RESOURCE_WATCHES=false` before starting the gateway to disable them.
-At runtime, Command Center's fleet resource view can pause/resume watches and
-preview or run idle-resource cleanup through configured project shutdown hooks.
-
-**Setup:**
-
-1. Install deps in the worktree checkout (`yarn install` at repo root). Each worktree has its own `node_modules` — do not symlink from another checkout.
-2. Copy `.env.ports.example` to `.env.ports` at the repo root
-3. Set unique ports per worktree. The main worktree also requires this explicit
-   configuration; local launchers do not fall back to shared ports:
+1. Run `yarn install` at the root of the worktree. Each worktree needs its own `node_modules`, so do not symlink it from another checkout.
+2. Copy `.env.ports.example` to `.env.ports` at the repo root.
+3. Set ports that no other worktree uses. The main worktree needs this file too, because the launchers have no shared default.
    ```bash
    GATEWAY_PORT=7778
    METRO_PORT=7848
    VITE_PORT=5175
    ```
-4. Start: `bash scripts/dev.sh` (required — running `yarn dev` directly won't load port overrides)
-
-**Port allocation:**
+4. Run `bash scripts/dev.sh`. Running `yarn dev` directly skips your port file.
 
 | Worktree | Gateway | Metro | Vite UI |
 | -------- | ------- | ----- | ------- |
 | main     | 7777    | 7677  | 5174    |
 | farm     | 7778    | 7848  | 5175    |
-| (next)   | 7779    | 7849  | 5176    |
+| next     | 7779    | 7849  | 5176    |
 
-**Limitations:** Remote node agents connect to one gateway only (the main one on 7777). The worktree gateway gets fleet data via SSH-based refresh on first boot, but won't have real-time node connections — so live exec and tmux streaming only work on the main gateway.
+A remote node connects to one gateway only, which is the main one on port 7777. A worktree gateway reads the fleet over SSH when it first starts. Live commands and terminal streaming work only on the main gateway.
+
+Connected nodes watch their resources, so the gateway has fresh data. To turn that off, set `FARMSLOT_RESOURCE_WATCHES=0` or `FARMSLOT_RESOURCE_WATCHES=false` before you start the gateway. You can also pause and resume the watches in Command Center's fleet resource view. The same view can preview and clean up idle resources through your project's shutdown hooks.
 
 ## Architecture
 
-See [docs/README.md](docs/README.md) and [docs/adr/](docs/adr/) for the full design.
+[ARCHITECTURE.md](ARCHITECTURE.md) has the system diagram. [docs/README.md](docs/README.md) and [docs/adr/](docs/adr/) have the full design. These decisions shape most of the code.
 
-Key decisions:
+- The pool file owns the machine. It holds SSH settings, ports, and devices.
+- The project file owns the app. It holds the commands to boot, check, and recycle it.
+- Scripts know nothing about a project. They read `project.json`.
+- Local slots run without SSH. Farmslot detects them by hostname.
+- Each `projects/<name>-farm/` is its own Git repository.
 
-- **Pool JSON owns machine config** — SSH, ports, devices
-- **Project JSON owns app config** — how to boot, health-check, recycle
-- **Scripts are project-agnostic** — all project-specific logic comes from `project.json`
-- **Local slots run without SSH** — auto-detected via hostname
-- **Project configs are separate git repos** — each `projects/<name>-farm/` is independently tracked
+```
+farmslot/
+  apps/              # Command Center, desktop app, Companion, docs
+  services/          # Gateway and node
+  packages/          # Shared contracts, recipe engine, `farmslot` CLI
+  scripts/           # Lifecycle scripts used by the gateway and CLI
+  pool/              # Machines, with their slots, ports, and devices
+  projects/          # Your project configs, each in its own Git repo
+    <name>-farm/
+      project.json   # Hooks, health checks, fixture mappings
+      fixtures/      # Env templates, config files, test data
+      templates/     # Task templates for workers and orchestrators
+  docs/              # Architecture, protocols, reference
+```
 
 ## Monorepo package boundaries
 
-Farmslot separates product surfaces, runtime services, and reusable toolkit packages. The high-level rule is: protocols define contracts, harnesses execute recipes, runtime packages operate task directories, skills teach agents, and apps/services render or orchestrate the product.
+Keep code with its owner. The protocol defines contracts, recipe packages run recipes, services orchestrate, and apps render.
 
-| Area                     | Owns                                                                                         | Does not own                                                                               |
-| ------------------------ | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `apps/command-center`    | Web control surface and repo-level quality scripts.                                          | Protocol contracts, machine-local execution, reusable package APIs.                        |
-| `apps/companion`         | Mobile companion app.                                                                        | Gateway orchestration or project/domain runtime behavior.                                  |
-| `apps/docs`              | Docusaurus reader-facing documentation site.                                                 | Source-of-truth contracts unless the referenced spec says so.                              |
-| `services/gateway`       | Control-plane orchestration, run state, task rendering, policy, and publication gates.       | Machine-local primitive implementations when Node/capability packages can own them.        |
-| `services/node`          | Machine-local capabilities, remote execution plumbing, tmux/screen/file/process integration. | Cross-machine scheduling policy or product UI.                                             |
-| `packages/protocol`      | Stable data/RPC/recipe contracts and pure validators.                                        | Recipe execution, task-directory reads, project behavior, or UI rendering.                 |
-| `packages/capabilities`  | Shared machine-local primitives used by Node and Gateway fallback paths.                     | Ownership of orchestration policy; Node remains the primary machine-local runtime owner.   |
-| `packages/recipe-runner` | Reusable recipe graph execution mechanics and generic adapter helpers.                       | Task closeout, agent instructions, Gateway dispatch, or project-domain semantics.          |
-| `packages/recipe-cli`    | Library-wide recipe/action discovery and the harness SDK behind `farmslot recipe`.           | Recipe execution mechanics or platform adapter code.                                       |
-| `packages/agent-runtime` | Task-local runtime helpers: `mark`, `SIGNAL.json`, terminal contracts, artifact checks.      | Recipe graph execution, protocol schema ownership, or agent skill prose.                   |
-| `packages/skills`        | Agent instructions, skill packaging, and installers.                                         | Reusable runtime scripts or protocol validators; delegate those to agent-runtime/protocol. |
-| `packages/cli`           | The `farmslot` command-line surface and operator workflows over Gateway APIs.                | Long-running orchestration or machine-local execution.                                     |
-| `packages/handoff`       | Portable handoff/report helpers for run context and evidence packaging.                      | App UI rendering or Gateway run-state mutation.                                            |
-| `packages/run-bundle`    | Durable run bundle contracts and scrub/export helpers for moving run evidence.               | Live run orchestration, task execution, or UI presentation.                                |
-| `packages/adapter-rn`    | Expo/React Native recipe adapter helpers.                                                    | App/domain semantics; those belong in project packs and project runners.                   |
-| `packages/theme`         | Shared visual tokens/components for Farmslot-owned surfaces.                                 | Product state, protocol contracts, or runtime behavior.                                    |
-| Other `packages/*`       | Narrow reusable libraries with an explicit owner and public surface.                         | One-off app/service code that is not reusable outside its owner.                           |
+| Area                          | Owns                                                           | Does not own                                   |
+| ----------------------------- | -------------------------------------------------------------- | ---------------------------------------------- |
+| `apps/command-center`         | The web UI and repo-level quality scripts                      | Contracts, local execution, or reusable APIs   |
+| `apps/command-center-desktop` | The Mac app around the same UI                                 | UI source or a gateway                         |
+| `apps/companion`              | The phone app                                                  | Orchestration or project behavior              |
+| `apps/docs`                   | This documentation site                                        | Contracts, unless a spec says so               |
+| `services/gateway`            | Runs, state, task rendering, policy, and publication gates     | Local execution that a node can own            |
+| `services/node`               | Execution, files, processes, tmux, and screens on one machine  | Scheduling across machines, or UI              |
+| `packages/protocol`           | Data, RPC, and recipe contracts with pure validators           | Running recipes, reading task folders, or UI   |
+| `packages/capabilities`       | Local operations shared by the node and the gateway fallback   | Orchestration policy                           |
+| `packages/recipe-runner`      | Running recipe graphs, plus generic adapter helpers            | Task closeout, dispatch, or project meaning    |
+| `packages/recipe-cli`         | Recipe discovery and the SDK behind `farmslot recipe`          | Recipe execution or platform adapters          |
+| `packages/agent-runtime`      | `mark`, `SIGNAL.json`, terminal contracts, and artifact checks | Recipe execution, schemas, or skill text       |
+| `packages/skills`             | Agent instructions, their packaging, and installers            | Runtime scripts or validators                  |
+| `packages/cli`                | The `farmslot` command and operator workflows                  | Long-running orchestration or local execution  |
+| `packages/handoff`            | Handoff and report helpers for moving run context              | UI or changes to run state                     |
+| `packages/run-bundle`         | Run bundle contracts, with scrub and export helpers            | Live runs, task execution, or UI               |
+| `packages/adapter-rn`         | Recipe helpers for Expo and React Native                       | App meaning, which belongs in the project pack |
+| `packages/theme`              | Shared visual tokens and components                            | Product state, contracts, or runtime behavior  |
+| Other `packages/*`            | Small reusable libraries, each with a named owner              | Code that only one app or service uses         |
 
-- Keep code with its owner. UI-only code belongs under the app that renders it; reusable protocol/toolkit code belongs under a package; service/runtime policy belongs in Gateway; machine-local execution belongs in Node.
-- Keep package names stable when moving implementation roots. Workspace location communicates repository ownership; the `@farmslot/*` package name communicates import/runtime identity.
+Moving a folder does not rename its package. The folder shows who owns the code, and the `@farmslot/*` name is what other code imports.
 
 ---
 

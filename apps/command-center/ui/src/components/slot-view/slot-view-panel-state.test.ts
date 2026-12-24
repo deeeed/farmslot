@@ -2,21 +2,12 @@ import assert from 'node:assert/strict';
 import { beforeEach, mock, test } from 'node:test';
 
 import type { SlotViewPanelTarget } from './slot-view-panel-state.js';
-import { clearLinkedRecipeSelection, slotViewHash } from './slot-view-url-state.js';
 
 const ME = 'operator';
 
 const stored = new Map<string, string>();
 // The gateway client connects from a browser as it loads; the owner is passed in instead.
 mock.module('../../gateway-client.js', { namedExports: { gateway: {} } });
-const location = { hash: '' };
-Object.defineProperty(globalThis, 'location', { configurable: true, value: location });
-Object.defineProperty(globalThis, 'history', {
-  configurable: true,
-  value: {
-    replaceState: (_state: unknown, _title: string, hash: string) => (location.hash = hash),
-  },
-});
 Object.defineProperty(globalThis, 'window', {
   configurable: true,
   value: { innerWidth: 1600, innerHeight: 1000 },
@@ -33,160 +24,54 @@ Object.defineProperty(globalThis, 'localStorage', {
     removeItem: (key: string) => void stored.delete(key),
   },
 });
-const {
-  restoreSlotViewPanels,
-  restoreSlotViewPanelsForOwner,
-  setSlotViewPanelOpen,
-  syncSlotViewDrawerWithUrl,
-} = await import('./slot-view-panel-state.js');
+const { restoreSlotViewPanels, restoreSlotViewPanelsForOwner, setSlotViewRunPanelOpen } =
+  await import('./slot-view-panel-state.js');
 
 /** A view as a page load or slot switch builds it. */
-function visit(slotId: string, query = '', scope: string | undefined = ME): SlotViewPanelTarget {
-  location.hash = `#slot/${slotId}${query}`;
+function visit(slotId: string): SlotViewPanelTarget {
   const view: SlotViewPanelTarget = {
     slotId,
     _runPanelOpen: false,
-    _reviewPanelOpen: false,
-    _reviewFullWidth: false,
-    _urlOpenedPanels: new Set(),
     _sections: {},
     _selectedAgentContextId: 'primary',
-    _reviewPanelWidth: 0,
     _pinnedHeight: 0,
   };
-  restoreSlotViewPanels(view, scope);
+  restoreSlotViewPanels(view, ME);
   return view;
 }
-const open = (view: SlotViewPanelTarget) =>
-  [view._runPanelOpen && 'run', view._reviewPanelOpen && 'review'].filter(Boolean);
 
 beforeEach(() => {
   stored.clear();
 });
 
-test('panels start closed, and each slot returns to what the operator chose there', () => {
+test("the run's steps start closed, and each slot returns to what the operator chose there", () => {
   const view = visit('a');
-  assert.deepEqual(open(view), []);
-  for (const panel of ['run', 'review'] as const) setSlotViewPanelOpen(view, panel, true, ME);
-  setSlotViewPanelOpen(view, 'run', false, ME);
-  assert.deepEqual(open(visit('a')), ['review']);
-  assert.deepEqual(open(visit('b')), []);
+  assert.equal(view._runPanelOpen, false);
+  setSlotViewRunPanelOpen(view, true, ME);
+  assert.equal(visit('a')._runPanelOpen, true);
+  assert.equal(visit('b')._runPanelOpen, false);
+  setSlotViewRunPanelOpen(view, false, ME);
+  assert.equal(visit('a')._runPanelOpen, false);
 });
 
-test('an address opens what it names for that visit only', () => {
-  for (const [query, panels] of [
-    ['?recipeRun=r1', ['review']],
-    ['?recipeArtifact=a.png', ['review']],
-    ['?recipeViewer=1', ['review']],
-    ['?reviewDrawer=recipe', ['review']],
-    // The gates moved to the workbench.
-    ['?reviewDrawer=primary', []],
-    ['?recipeViewer=0', []],
-    ['?runId=run-1&contextId=worker', []],
-  ] as const) {
-    assert.deepEqual(open(visit('a', query)), panels, query);
-    assert.deepEqual(open(visit('a')), [], `${query} is not saved`);
-  }
-  // Another choice made during the visit does not save the panel the address opened.
-  setSlotViewPanelOpen(visit('a', '?recipeRun=r1'), 'run', true, ME);
-  assert.deepEqual(open(visit('a')), ['run']);
-});
-
-test('leaving an address closes only what it opened', () => {
-  const view = visit('a', '?recipeRun=r1');
-  setSlotViewPanelOpen(view, 'run', true, ME);
-  location.hash = '#slot/a';
-  syncSlotViewDrawerWithUrl(view, ME);
-  assert.deepEqual(open(view), ['run']);
-  location.hash = '#slot/a?reviewDrawer=recipe';
-  syncSlotViewDrawerWithUrl(view, ME);
-  assert.deepEqual(open(view), ['run', 'review']);
-  // The operator takes it over; it stays when the address moves on.
-  setSlotViewPanelOpen(view, 'review', true, ME);
-  location.hash = '#slot/a?file=x.ts';
-  syncSlotViewDrawerWithUrl(view, ME);
-  assert.deepEqual(open(view), ['run', 'review']);
-});
-
-test('choices survive an address change when nothing can be stored', (t) => {
+test('a choice holds for the visit when nothing can be stored', (t) => {
   t.mock.method(localStorage, 'setItem', () => {
     throw new Error('blocked');
   });
   const view = visit('a');
-  setSlotViewPanelOpen(view, 'run', true, ME);
-  location.hash = '#slot/a?file=x.ts';
-  syncSlotViewDrawerWithUrl(view, ME);
-  assert.deepEqual(open(view), ['run']);
-});
-
-test('an address change leaves this tab as it is when another tab chose differently', () => {
-  const view = visit('a');
-  setSlotViewPanelOpen(view, 'run', true, ME);
-  setSlotViewPanelOpen(visit('a'), 'run', false, ME);
-  location.hash = '#slot/a?file=x.ts';
-  syncSlotViewDrawerWithUrl(view, ME);
-  assert.deepEqual(open(view), ['run']);
+  setSlotViewRunPanelOpen(view, true, ME);
+  assert.equal(view._runPanelOpen, true);
 });
 
 test('saved panels appear once their owner is known, and stay through a reconnect', () => {
-  setSlotViewPanelOpen(visit('a'), 'run', true, ME);
+  setSlotViewRunPanelOpen(visit('a'), true, ME);
   const view = visit('a');
   view._panelScope = undefined;
   view._runPanelOpen = false;
   restoreSlotViewPanelsForOwner(view, ME);
-  assert.deepEqual(open(view), ['run']);
+  assert.equal(view._runPanelOpen, true);
   restoreSlotViewPanelsForOwner(view, undefined);
-  assert.deepEqual(open(view), ['run']);
+  assert.equal(view._runPanelOpen, true);
   restoreSlotViewPanelsForOwner(view, 'someone-else');
-  assert.deepEqual(open(view), []);
-});
-
-test('a drawer that closes is no longer maximized, so the editor is back', () => {
-  const closings: Array<(view: SlotViewPanelTarget) => void> = [
-    (view) => setSlotViewPanelOpen(view, 'review', false, ME),
-    (view) => {
-      location.hash = '#slot/a';
-      syncSlotViewDrawerWithUrl(view, ME);
-    },
-    (view) => {
-      view.slotId = 'b';
-      location.hash = '#slot/b';
-      restoreSlotViewPanels(view, ME);
-    },
-  ];
-  for (const close of closings) {
-    const view = visit('a', '?reviewDrawer=recipe');
-    view._reviewFullWidth = true;
-    close(view);
-    assert.deepEqual([view._reviewPanelOpen, view._reviewFullWidth], [false, false]);
-  }
-});
-
-test('closing a panel takes its items out of the address at once, and nothing else', () => {
-  const query =
-    '?runId=r&file=slow.ts&resource=metro&recipeRun=x&recipeViewer=1&reviewDrawer=recipe';
-  const view = visit('a', query);
-  setSlotViewPanelOpen(view, 'review', false, ME);
-  assert.equal(location.hash, '#slot/a?runId=r&file=slow.ts&resource=metro');
-  // The file arrives late and reads the address again.
-  syncSlotViewDrawerWithUrl(view, ME);
-  assert.deepEqual(open(view), []);
-});
-
-test('picking a node or a recipe ends what a link named below it, and keeps the run', () => {
-  const link = '?recipeRun=r&recipeDependency=d&recipeNode=n&recipeEvidenceMode=node';
-  location.hash = `#slot/a${link}&recipeArtifact=x`;
-  clearLinkedRecipeSelection('a', 'artifact');
-  assert.equal(location.hash, `#slot/a${link}`);
-  clearLinkedRecipeSelection('a', 'node');
-  assert.equal(location.hash, '#slot/a?recipeRun=r&recipeDependency=d');
-  clearLinkedRecipeSelection('a', 'recipe');
-  assert.equal(location.hash, '#slot/a?recipeRun=r');
-});
-
-test('a drawer opened by its address keeps an address that opens it', () => {
-  const at = (state: object) => slotViewHash({ slotId: 'a', ...state });
-  assert.equal(at({ reviewDrawerVisit: true }), '#slot/a?reviewDrawer=recipe');
-  assert.equal(at({ reviewDrawerVisit: true, recipeRun: 'x' }), '#slot/a?recipeRun=x');
-  assert.equal(at({ reviewDrawerVisit: false }), '#slot/a');
+  assert.equal(view._runPanelOpen, false);
 });

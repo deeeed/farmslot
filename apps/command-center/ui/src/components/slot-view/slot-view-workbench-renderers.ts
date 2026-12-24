@@ -184,7 +184,7 @@ function renderHostTerminalTab(view: SlotView) {
   ></terminal-view>`;
 }
 
-/** The ready or review decision, in the components the recipe drawer had. */
+/** The ready or review decision, in the components Run Detail uses. */
 function renderGateTab(view: SlotView) {
   const run = view._linkedRun;
   const ready = view._readyGateDecision();
@@ -194,7 +194,8 @@ function renderGateTab(view: SlotView) {
       ${run ? 'No gate is waiting on this run.' : 'Loading the run…'}
     </p>`;
   const recipeChanged = (event: CustomEvent<RecipeCompleteDetail>) =>
-    view._handleRecipeExecutionComplete(event.detail);
+    view._runQueries.showReplayedRecipe(event.detail);
+  const recipes = view._runQueries.gateRecipes;
   // A review waiting now comes before a ready gate that was already decided.
   const showReview = review && (!ready || ready.resolvedAt);
   return html`<div class="sv-tab-scroll" data-testid="slot-gate">
@@ -213,8 +214,8 @@ function renderGateTab(view: SlotView) {
           .runId=${run.id}
           .decision=${ready}
           .run=${run}
-          .recipeRuns=${view._recipeRuns}
-          selectedRecipeRunId=${view._selectedRecipeRunId}
+          .recipeRuns=${recipes.runs}
+          selectedRecipeRunId=${recipes.selectedId}
           slotId=${view._isLive ? view.slotId : ''}
           branch=${run.branch ?? ''}
           runner=${run.metrics.runner ?? ''}

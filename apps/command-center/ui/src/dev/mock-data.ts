@@ -2534,8 +2534,7 @@ export function mockRecipeProvenanceScenarios(): RecipeProvenanceScenario[] {
     {
       id: 'no-recipe',
       label: 'No recipe evidence',
-      expectation:
-        'Slot view should not open the recipe drawer when neither decision nor live recipe evidence exists.',
+      expectation: 'A run with neither a decision nor live recipe evidence has no recipe to show.',
       run: {
         ...baseRun,
         id: 'recipe-prov-empty',

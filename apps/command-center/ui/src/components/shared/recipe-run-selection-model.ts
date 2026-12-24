@@ -41,3 +41,18 @@ export function selectedRecipeRun<RecipeRun extends RecipeRunIdLike>(
     null
   );
 }
+
+/**
+ * The attempt a replay made. The run lists it by the id its own summary gives, or by its folder
+ * `recipe-runs/<request>` when the summary gives none.
+ */
+export function replayedRecipeRunId(
+  recipeRuns: readonly Pick<RecipeRunArtifactGroup, 'id' | 'recipeRunId' | 'artifactRoot'>[],
+  requestId: string,
+): string | undefined {
+  if (!requestId) return undefined;
+  return recipeRuns.find(
+    ({ recipeRunId, artifactRoot }) =>
+      recipeRunId === requestId || artifactRoot?.endsWith(`/recipe-runs/${requestId}`),
+  )?.id;
+}

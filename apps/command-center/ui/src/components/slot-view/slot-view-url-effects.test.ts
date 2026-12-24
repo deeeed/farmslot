@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
 
+import type { Run } from '@farmslot/protocol';
+
 import { slotItem, slotTool } from './slot-view-tabs.js';
 import type { SlotViewHashChangeTarget, SlotViewUrlSyncTarget } from './slot-view-url-effects.js';
 
@@ -70,15 +72,22 @@ test('late slot work cannot overwrite another route or a replacement view', (t) 
   assert.equal(writtenParams().get('session'), 'host');
   assert.equal(writtenParams().get('contextId'), 'native-worker');
 
-  // A recipe link holds until its run's recipes load; then the selection decides.
-  const recipe = 'recipeRun=r&recipeNode=n7&recipeEvidenceMode=node&recipeArtifact=a.png';
-  location.hash = `#slot/runner-1?${recipe}`;
-  const drawer = { slotId: 'runner-1', isConnected: true, _reviewPanelOpen: true };
+  // An old recipe link without a run stays until the slot's run is known, then opens in that run.
+  location.hash = '#slot/runner-1?recipeRun=r&recipeArtifact=a.png';
   writes.length = 0;
-  syncSlotViewUrlState({ ...drawer, _recipeRunsHydrated: false });
+  syncSlotViewUrlState(view);
   assert.deepEqual(writes, []);
-  syncSlotViewUrlState({ ...drawer, _recipeRunsHydrated: true, _selectedRecipeRunId: 'r' });
-  assert.deepEqual(writes, ['#slot/runner-1?recipeRun=r']);
+  const linked = { ...view, _linkedRun: { id: 'run-9' } as Run };
+  syncSlotViewUrlState({ ...linked, _linkedRunCurrent: false });
+  assert.deepEqual(writes, [], "a saved run may not be the slot's run any more");
+  syncSlotViewUrlState({ ...linked, _linkedRunCurrent: true });
+  assert.deepEqual(writes, [
+    '#run/run-9?panel=evidence&tab=evidence&recipeRun=r&recipeArtifact=a.png',
+  ]);
+  // A slot without a run has no such evidence, so the address drops it.
+  syncSlotViewUrlState({ ...view, _linkedRun: null, _linkedRunCurrent: true });
+  assert.doesNotMatch(writes.join(), /slot.*recipe/);
+  assert.equal(writes.length, 2);
 });
 
 test('?tab=diff shows the Branch tab for that visit, also before the first files are read', (t) => {

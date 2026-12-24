@@ -3,6 +3,7 @@ import {
   hasLegacyPlanBacklogParams,
   isRunInventoryView,
   nameWorkbenchFacet,
+  normalizeViewAliasRoute,
   PLAN_ALIAS_ROUTE_TABS,
 } from '@farmslot/protocol/surfaces/view-links';
 
@@ -255,7 +256,16 @@ function shellAliasTarget(
   return isCanonicalizedShellAlias(rawPath) ? buildHash(hash, selection) : undefined;
 }
 
+/** Slot View once showed recipe evidence; those addresses open the same evidence in the run. */
 export function resolveShellHashState(input: ResolveShellHashInput): ParsedShellHashResult {
+  const { currentHash } = input;
+  if (input.access !== 'farm' || !currentHash.startsWith('#slot/')) return resolveShellRoute(input);
+  const replaceHash = normalizeViewAliasRoute(currentHash);
+  if (replaceHash === currentHash) return resolveShellRoute(input);
+  return { ...resolveShellRoute({ ...input, currentHash: replaceHash }), replaceHash };
+}
+
+function resolveShellRoute(input: ResolveShellHashInput): ParsedShellHashResult {
   const { currentHash, access, connection, featureFlags } = input;
   const runsAlias = currentHash.replace('#', '').split('?')[0] === 'runs';
   const selection = hashParams(runsAlias ? runInventoryHash(hashParams(currentHash)) : currentHash);

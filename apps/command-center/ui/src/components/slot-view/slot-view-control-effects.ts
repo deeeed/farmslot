@@ -33,8 +33,6 @@ export function requestSlotViewSwitcherUpdate(view: SlotView, slots: readonly Sl
 export function hasSlotViewModalOpen(view: SlotView): boolean {
   return (
     view._historyOpen ||
-    view._recipeExecutionOpen ||
-    view._recipeLightboxOpen ||
     view._newFilePrompt ||
     document.querySelector('[aria-modal="true"]') !== null
   );
@@ -43,7 +41,7 @@ export function hasSlotViewModalOpen(view: SlotView): boolean {
 export function switchSlotViewSlot(view: SlotView, nextSlotId: string) {
   if (!nextSlotId || nextSlotId === view.slotId || hasSlotViewModalOpen(view)) return;
   // Switching slots intentionally starts a fresh slot-view URL so per-slot
-  // file/history/recipe params from the previous workspace do not leak.
+  // file/history params from the previous workspace do not leak.
   navigateHash(slotViewHash({ slotId: nextSlotId }));
 }
 

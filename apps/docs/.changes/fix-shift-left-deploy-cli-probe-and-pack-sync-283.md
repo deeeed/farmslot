@@ -1,0 +1,1 @@
+- Name the layout 2 gateway profile path and `farmslot login --token -` in the getting started guide.

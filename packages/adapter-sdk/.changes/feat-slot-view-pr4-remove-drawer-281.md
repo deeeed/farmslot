@@ -1,0 +1,1 @@
+- Fixed a crash of the evidence review model on a valid recipe package that recorded no claims.

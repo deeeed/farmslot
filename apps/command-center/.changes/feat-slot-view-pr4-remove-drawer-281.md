@@ -1,0 +1,1 @@
+- Add a real-browser proof of recipe evidence and replay in Run Detail, and drop the Slot View recipe drawer from the older proofs.

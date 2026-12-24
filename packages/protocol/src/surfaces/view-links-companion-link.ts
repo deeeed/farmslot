@@ -2,11 +2,11 @@ import type { TmuxWorkerRef } from '../rpc/tmux.js';
 
 import {
   COMPANION_NATIVE_QUERY_PARAMETERS,
-  isSafeNativeFileViewPath,
   nativeFileHasWorkerPin,
-  VIEW_ID_RE,
 } from './view-links-companion.js';
+import { isSafeNativeFileViewPath, VIEW_ID_RE } from './view-links-companion-path.js';
 import {
+  normalizeViewAliasRoute,
   PRIVATE_VIEW_QUERY_PARAMETERS,
   validViewRoute,
   VIEW_QUERY_PARAMETERS,
@@ -184,7 +184,13 @@ export function resolveDesktopFallbackFromCompanionLink(
       if (key === 'runId' || !VIEW_QUERY_PARAMETERS.has(key)) continue;
       for (const entry of Array.isArray(value) ? value : [value]) out.append(key, entry);
     }
-    const candidate = `#slot/${slotMatch[1] ?? ''}?${out.toString()}`;
+    // Companion called the attempt's file `artifact`.
+    const file = out.get('artifact');
+    if (file && out.get('recipeRun') && !out.get('recipeArtifact')) {
+      out.set('recipeArtifact', file);
+      out.delete('artifact');
+    }
+    const candidate = normalizeViewAliasRoute(`#slot/${slotMatch[1] ?? ''}?${out.toString()}`);
     return validViewRoute(candidate) ? candidate : null;
   }
 

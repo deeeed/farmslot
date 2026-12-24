@@ -12,63 +12,33 @@ import {
   readSlotViewSizes,
   saveSlotViewSizes,
 } from './slot-view-layout.js';
-import { clearSlotViewDrawerParams, slotViewHashNamesDrawer } from './slot-view-url-state.js';
 
-/** The run's steps above the chat, and the recipe drawer. The workbench keeps its own state. */
-export type SlotViewPanel = 'run' | 'review';
-
-const PANEL_FIELDS = {
-  run: '_runPanelOpen',
-  review: '_reviewPanelOpen',
-} as const satisfies Record<SlotViewPanel, keyof SlotView>;
-
-/** Folded sections are saved beside the panels, under this prefix. */
+/** Folded sections are saved beside the panel, under this prefix. */
 const SECTION = 'section:';
-
-const PANELS: readonly SlotViewPanel[] = ['run', 'review'];
 
 export type SlotViewPanelTarget = Pick<
   SlotView,
   | 'slotId'
   | '_runPanelOpen'
-  | '_reviewPanelOpen'
-  | '_reviewFullWidth'
-  | '_urlOpenedPanels'
   | '_panelScope'
   | '_sections'
   | '_selectedAgentContextId'
-  | '_reviewPanelWidth'
   | '_pinnedHeight'
 >;
 
 const DEFAULT_SECTIONS = { source: true, pinned: true, info: true, actions: true, run: true };
 
-function urlNamesPanel(panel: SlotViewPanel): boolean {
-  return panel === 'review' && slotViewHashNamesDrawer();
-}
-
-function showPanel(view: SlotViewPanelTarget, panel: SlotViewPanel, open: boolean): void {
-  view[PANEL_FIELDS[panel]] = open;
-  // A closed drawer that stayed maximized would leave the chat hidden.
-  if (panel === 'review' && !open) view._reviewFullWidth = false;
-}
-
-/** The operator opened or closed a panel: show it and remember it for this slot. */
-export function setSlotViewPanelOpen(
-  view: SlotViewPanelTarget,
-  panel: SlotViewPanel,
+/** The operator opened or closed the run's steps: remember it for this slot. */
+export function setSlotViewRunPanelOpen(
+  view: Pick<SlotView, 'slotId' | '_runPanelOpen'>,
   open: boolean,
   scope = panelStateScope(),
 ): void {
-  showPanel(view, panel, open);
-  view._urlOpenedPanels.delete(panel);
-  if (!view.slotId) return;
-  savePanelState({ kind: 'slot', slotId: view.slotId }, panel, open, scope);
-  // At once: a file still loading reads the address again when it arrives.
-  if (!open && panel === 'review') clearSlotViewDrawerParams(view.slotId);
+  view._runPanelOpen = open;
+  if (view.slotId) savePanelState({ kind: 'slot', slotId: view.slotId }, 'run', open, scope);
 }
 
-/** Shows this slot's panels: those the address names, then the saved ones, else closed. */
+/** Shows this slot as the operator left it: the run's steps, sections, context and sizes. */
 export function restoreSlotViewPanels(view: SlotViewPanelTarget, scope = panelStateScope()): void {
   view._panelScope = scope;
   if (scope) importRetiredSlotViewLayout(scope);
@@ -83,25 +53,13 @@ export function restoreSlotViewPanels(view: SlotViewPanelTarget, scope = panelSt
     ),
   };
   view._selectedAgentContextId = readSavedContext(owner, scope) || 'primary';
-  const sizes = readSlotViewSizes(scope);
-  view._reviewPanelWidth = sizes.drawer;
-  view._pinnedHeight = sizes.pinned;
-  view._urlOpenedPanels.clear();
-  for (const panel of PANELS) {
-    const named = urlNamesPanel(panel);
-    if (named && !saved[panel]) view._urlOpenedPanels.add(panel);
-    showPanel(view, panel, named || (saved[panel] ?? false));
-  }
+  view._pinnedHeight = readSlotViewSizes(scope).pinned;
+  view._runPanelOpen = saved.run ?? false;
 }
 
-/** Keeps the drawer's and the pinned folder's size for every slot. */
-export function saveSlotViewLayout(
-  view: Pick<SlotView, '_reviewPanelWidth' | '_pinnedHeight'>,
-): void {
-  saveSlotViewSizes(
-    { drawer: view._reviewPanelWidth, pinned: view._pinnedHeight },
-    panelStateScope(),
-  );
+/** Keeps the pinned folder's height for every slot. */
+export function saveSlotViewLayout(view: Pick<SlotView, '_pinnedHeight'>): void {
+  saveSlotViewSizes({ pinned: view._pinnedHeight }, panelStateScope());
 }
 
 /** The operator folded or unfolded a section of a tool. */
@@ -141,18 +99,4 @@ export function restoreSlotViewPanelsForOwner(
   scope = panelStateScope(),
 ): void {
   if (view.slotId && scope && scope !== view._panelScope) restoreSlotViewPanels(view, scope);
-}
-
-/** The address changed within this slot. A drawer it no longer names returns to its saved state. */
-export function syncSlotViewDrawerWithUrl(
-  view: SlotViewPanelTarget,
-  scope = panelStateScope(),
-): void {
-  if (urlNamesPanel('review')) {
-    if (!view._reviewPanelOpen) view._urlOpenedPanels.add('review');
-    showPanel(view, 'review', true);
-  } else if (view._urlOpenedPanels.delete('review')) {
-    const saved = readPanelState({ kind: 'slot', slotId: view.slotId }, scope);
-    showPanel(view, 'review', saved.review ?? false);
-  }
 }

@@ -47,15 +47,15 @@ test('the former sizes and contexts move once to the first operator, and their k
   importRetiredSlotViewLayout('me', SCREEN);
   const prefs = readWorkbenchPrefs('slot', 'me');
   assert.deepEqual([prefs.dock, prefs.side, prefs.top], ['side', 0.5, 0.6]);
-  assert.deepEqual(readSlotViewSizes('me'), { drawer: 800, pinned: 200 });
+  assert.deepEqual(readSlotViewSizes('me'), { pinned: 200 });
   assert.equal(readSavedContext({ kind: 'slot', slotId: 'a' }, 'me'), 'reviewer');
   assert.equal(stored.has(LAYOUT), false);
 
   // A second import, for example from a restored backup, changes no choice made since.
-  saveSlotViewSizes({ drawer: 500, pinned: 100 }, 'me');
+  saveSlotViewSizes({ pinned: 100 }, 'me');
   stored.set(LAYOUT, JSON.stringify(layout));
   importRetiredSlotViewLayout('me', SCREEN);
-  assert.deepEqual(readSlotViewSizes('me'), { drawer: 500, pinned: 100 });
+  assert.deepEqual(readSlotViewSizes('me'), { pinned: 100 });
   assert.equal(stored.has(LAYOUT), false);
 });
 

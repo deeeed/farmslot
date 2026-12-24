@@ -34,14 +34,8 @@ export interface RecipeHostEntry {
   artifactManifest: LiveRecipeContext['artifactManifest'];
   capabilities: RecipeHostCapabilities;
   provenanceLabel: string;
-  provenanceDetail: string | null;
   provenanceSource: LiveRecipeContext['source'] | 'decision';
   emptyRecipeMessage: string | null;
-}
-
-export interface SlotViewRecipeHostEntry extends RecipeHostEntry {
-  decisionKind: RecipeDecisionPayload['kind'] | null;
-  isPending: boolean;
 }
 
 function isRecipeDecisionPayload(
@@ -78,7 +72,6 @@ function toRecipeHostEntry(
     artifactManifest: null,
     capabilities,
     provenanceLabel: 'Decision',
-    provenanceDetail: null,
     provenanceSource: 'decision',
     emptyRecipeMessage: null,
   };
@@ -102,18 +95,6 @@ function formatLiveRecipeProvenanceLabel(context: LiveRecipeContext): string {
   }
 }
 
-function formatLiveRecipeProvenanceDetail(context: LiveRecipeContext): string | null {
-  const groupContext = context as LiveRecipeContext & Partial<RecipeRunArtifactGroup>;
-  if (groupContext.groupKind === 'latest-valid' && context.recipeRunId)
-    return `promoted:${context.recipeRunId}`;
-  if (groupContext.groupKind === 'live-run' && context.recipeRunId)
-    return `not-promoted:${context.recipeRunId}`;
-  if (groupContext.groupKind === 'current-artifacts') return 'root bundle';
-  if (context.recipeRunId) return `run:${context.recipeRunId}`;
-  if (context.artifactRoot) return context.artifactRoot;
-  return null;
-}
-
 function liveRecipeContextCanRerun(
   context: LiveRecipeContext & Partial<RecipeRunArtifactGroup>,
   slotId: string,
@@ -130,7 +111,7 @@ function toLiveRecipeHostEntry(
   run: Run,
   slotId: string,
   context: LiveRecipeContext,
-): SlotViewRecipeHostEntry {
+): RecipeHostEntry {
   const groupContext = context as LiveRecipeContext & Partial<RecipeRunArtifactGroup>;
   const canRerun = liveRecipeContextCanRerun(groupContext, slotId);
   return {
@@ -148,13 +129,10 @@ function toLiveRecipeHostEntry(
       canCancel: false,
     },
     provenanceLabel: formatLiveRecipeProvenanceLabel(context),
-    provenanceDetail: formatLiveRecipeProvenanceDetail(context),
     provenanceSource: context.source,
     emptyRecipeMessage: context.isStale
       ? 'Selected recipe run could not be materialized from its artifact root.'
       : null,
-    decisionKind: null,
-    isPending: false,
   };
 }
 
@@ -194,36 +172,33 @@ export function createFamilyObservabilityRecipeHostEntry(args: {
       canCancel: false,
     },
     provenanceLabel: 'Final artifacts',
-    provenanceDetail: args.runId ? `run:${args.runId}` : null,
     provenanceSource: 'final-artifacts',
     emptyRecipeMessage: null,
   };
 }
 
-function findSlotViewRecipeDecision(
-  run: Run,
-): { payload: RecipeDecisionPayload; isPending: boolean } | null {
+function findRunRecipeDecision(run: Run): RecipeDecisionPayload | null {
   for (const decision of run.decisions) {
     if (!isRecipeDecisionPayload(decision.payload) || !payloadHasRecipeContext(decision.payload))
       continue;
-    if (!decision.resolvedAt) return { payload: decision.payload, isPending: true };
+    if (!decision.resolvedAt) return decision.payload;
   }
 
   for (let index = run.decisions.length - 1; index >= 0; index -= 1) {
     const decision = run.decisions[index];
     if (!isRecipeDecisionPayload(decision.payload) || !payloadHasRecipeContext(decision.payload))
       continue;
-    return { payload: decision.payload, isPending: false };
+    return decision.payload;
   }
 
   return null;
 }
 
-export function createSlotViewRecipeHostEntry(
+export function createRunRecipeHostEntry(
   run: Run | null,
   slotId: string,
   preferredContext: LiveRecipeContext | null = null,
-): SlotViewRecipeHostEntry | null {
+): RecipeHostEntry | null {
   if (!run) return null;
   const liveRecipeContext = preferredContext ?? run.liveRecipeContext;
   if (
@@ -238,27 +213,13 @@ export function createSlotViewRecipeHostEntry(
     });
   }
 
-  const recipeDecision = findSlotViewRecipeDecision(run);
-  if (!recipeDecision) return null;
+  const payload = findRunRecipeDecision(run);
+  if (!payload) return null;
 
   const capabilities: RecipeHostCapabilities = {
-    canRerun:
-      recipeDecision.payload.kind === 'review' &&
-      Boolean(recipeDecision.payload.recipeJson && slotId),
-    canCancel:
-      recipeDecision.payload.kind === 'review' &&
-      Boolean(recipeDecision.payload.recipeJson && slotId),
+    canRerun: payload.kind === 'review' && Boolean(payload.recipeJson && slotId),
+    canCancel: payload.kind === 'review' && Boolean(payload.recipeJson && slotId),
   };
 
-  return {
-    ...toRecipeHostEntry(
-      run.id,
-      slotId || null,
-      run.branch ?? null,
-      recipeDecision.payload,
-      capabilities,
-    ),
-    decisionKind: recipeDecision.payload.kind,
-    isPending: recipeDecision.isPending,
-  };
+  return toRecipeHostEntry(run.id, slotId || null, run.branch ?? null, payload, capabilities);
 }

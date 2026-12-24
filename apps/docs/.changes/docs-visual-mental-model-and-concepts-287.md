@@ -1,0 +1,3 @@
+- Add a visual mental model page that explains Farmslot in three layers, with diagrams for wide screens, phones, light and dark themes.
+- Explain the problems Farmslot solves, and describe it as open specs with a recommended implementation.
+- Rewrite the introduction and the concept pages in plain language, with one topic per page and no internal migration notes.

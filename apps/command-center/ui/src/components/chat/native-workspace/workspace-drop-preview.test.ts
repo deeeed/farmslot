@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { createViewStateContext, type DropItem } from '@farmslot/protocol';
+import { createViewStateContext, type DropItem, dropLinksUrl } from '@farmslot/protocol';
 
 import { litBinding, litBindings, litButtonClick, litText } from '../../../testing/lit-text.js';
 import { PAGE_ORIGIN as ORIGIN } from '../../../testing/page-globals.js';
@@ -63,7 +63,7 @@ test('a page drop renders in an opaque sandbox: no same-origin, forms or top nav
   const preview = previewOf('farm-board', [page]);
   Reflect.set(preview, 'grant', grant);
   const view = Reflect.get(preview, 'renderBody').call(preview, page, 'Farm Board');
-  assert.equal(litBinding(view, 'src='), grant.contentUrl);
+  assert.equal(litBinding(view, 'src='), dropLinksUrl(grant.contentUrl));
   assert.equal(
     litBinding(view, 'sandbox='),
     'allow-scripts allow-popups allow-popups-to-escape-sandbox',

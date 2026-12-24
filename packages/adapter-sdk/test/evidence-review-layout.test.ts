@@ -52,6 +52,17 @@ const emptyRow: EvidenceReviewComparisonViewRow = createEvidenceReviewModel({
   criteria: [{ id: 'AC-1', text: 'Controls fit.' }],
 }).comparisonView.rows[0]!;
 
+test('a valid package that recorded no claims has a model with nothing to review', () => {
+  const pkg = visualPackage();
+  delete pkg.claims;
+  assert.ok(isRecord(pkg.manifest) && isRecord(pkg.summary));
+  delete pkg.summary.recipeRunId;
+  pkg.manifest.artifacts = [{ path: 'recipe.json', type: 'recipe' }];
+  const model = createEvidenceReviewModel({ package: pkg });
+  assert.deepEqual(model.errors, []);
+  assert.deepEqual(model.claims, []);
+});
+
 test('stills a claim names are its proof, not unassigned media', () => {
   const model = createEvidenceReviewModel({ package: visualPackage() });
   assert.deepEqual(model.errors, []);

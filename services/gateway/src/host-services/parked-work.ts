@@ -27,7 +27,12 @@ registerHostOperations(Object.values(OPS));
 const PARKED_WORK_TIMEOUT_MS = 120_000;
 
 export class ParkedWorkError extends GatewayMethodError {
-  constructor(code: string, message: string) {
+  constructor(
+    code: string,
+    message: string,
+    /** NESTED_WORKSPACE before any change: the checkouts in the way, relative to the slot repository. */
+    readonly nestedCheckouts: readonly string[] = [],
+  ) {
     super(`PARKED_WORK_${code}`, message, {
       userAction:
         'Work was not discarded. Repair the named storage or Git state, then retry the same operation.',
@@ -219,6 +224,9 @@ async function request(
       throw new ParkedWorkError(
         typeof envelope.code === 'string' ? envelope.code : 'PARK_FAILED',
         typeof envelope.message === 'string' ? envelope.message : 'Parked-work operation failed',
+        Array.isArray(envelope.nestedCheckouts)
+          ? envelope.nestedCheckouts.filter((entry) => typeof entry === 'string')
+          : [],
       );
     if (failedProcess) throw failedProcess;
     return envelope.value;

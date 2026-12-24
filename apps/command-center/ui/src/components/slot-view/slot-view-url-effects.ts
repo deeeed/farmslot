@@ -1,24 +1,18 @@
-import { navigateHash } from '../../utils/url-state.js';
+import { normalizeViewAliasRoute, opensSlotRecipe } from '@farmslot/protocol/surfaces/view-links';
+
+import { buildHash, hashParams, hashRoute, navigateHash } from '../../utils/url-state.js';
 
 import type { SlotView } from './slot-view.js';
 import {
   isSlotViewContextPinUnresolved,
   slotViewWorkspaceReadRunId,
 } from './slot-view-linked-run-model.js';
-import { syncSlotViewDrawerWithUrl } from './slot-view-panel-state.js';
 import { loadShownSlotViewTabs } from './slot-view-tab-content.js';
 import {
   getSlotViewHashParam,
   isSlotViewHashForSlot,
-  requestedRecipeArtifactFromHash,
-  requestedRecipeDependencyFromHash,
-  requestedRecipeEvidenceModeFromHash,
-  requestedRecipeNodeFromHash,
-  requestedRecipeRunFromHash,
-  requestedRecipeViewerModeFromHash,
   requestedRunFromHash,
   slotViewHash,
-  type SlotViewUrlState,
 } from './slot-view-url-state.js';
 
 /** Read when the operator arrives, so a run that starts meanwhile never swaps the tabs. */
@@ -71,9 +65,6 @@ export function handleSlotViewHashChange(view: SlotViewHashChangeTarget): void {
       // first so it cannot replace the newly requested task with its own ID.
       view._linkedRun = null;
     }
-    // Now, not after the files are read: the workbench writes the address with its next update, and
-    // the drawer's former state must not return to it.
-    restoreSlotViewDrawerFromUrl(view);
     void restoreSlotViewTabs(view);
     void view._refreshLinkedRun(view._linkedRun?.status ?? null);
     if (rePinningUnpinnedRun && view._isLive && view._linkedRun?.id === requestedRunId) {
@@ -99,41 +90,25 @@ export type SlotViewUrlSyncTarget = Pick<SlotView, 'slotId' | 'isConnected'> &
       SlotView,
       | '_workbench'
       | '_linkedRun'
+      | '_linkedRunCurrent'
       | '_unpinnedWorkspaceRunId'
-      | '_reviewPanelOpen'
-      | '_urlOpenedPanels'
-      | '_recipeRunsHydrated'
-      | '_selectedRecipeRunId'
-      | '_selectedRecipeDependencyPath'
-      | '_selectedRecipeNodeId'
-      | '_recipeEvidenceMode'
-      | '_selectedRecipeArtifactPath'
-      | '_recipeLightboxOpen'
-      | '_recipeLightboxMode'
-      | '_recipeLightboxPairIndex'
       | '_historyOpen'
       | '_historyRunId'
     >
   >;
 
-function recipeDrawerUrlState(view: SlotViewUrlSyncTarget): Partial<SlotViewUrlState> {
-  // A link's recipe is selected once that run's recipes load; until then the address holds it.
-  const linked = <T>(read: () => T | null): T | undefined =>
-    view._recipeRunsHydrated ? undefined : (read() ?? undefined);
-  return {
-    recipeRun: view._selectedRecipeRunId || linked(requestedRecipeRunFromHash),
-    recipeDependency:
-      view._selectedRecipeDependencyPath || linked(requestedRecipeDependencyFromHash),
-    recipeNode: view._selectedRecipeNodeId || linked(requestedRecipeNodeFromHash),
-    recipeEvidenceMode: view._selectedRecipeNodeId
-      ? view._recipeEvidenceMode
-      : linked(requestedRecipeEvidenceModeFromHash),
-    recipeArtifact: view._selectedRecipeArtifactPath || linked(requestedRecipeArtifactFromHash),
-    recipeViewerOpen: view._recipeLightboxOpen,
-    recipeViewerMode: view._recipeLightboxMode,
-    recipeViewerPair: view._recipeLightboxPairIndex,
-    reviewDrawerVisit: view._urlOpenedPanels?.has('review'),
-  };
+/**
+ * An old link to recipe evidence that names no run means the slot's own run. Opens it in Run Detail
+ * once that run is known. True while the address still names the evidence, which must not be dropped.
+ */
+function followsRecipeLink(view: SlotViewUrlSyncTarget): boolean {
+  const params = hashParams();
+  if (!opensSlotRecipe(params)) return false;
+  if (!view._linkedRunCurrent) return true;
+  if (!view._linkedRun) return false;
+  params.set('runId', view._linkedRun.id);
+  navigateHash(normalizeViewAliasRoute(buildHash(hashRoute(), params)), 'replace-route');
+  return true;
 }
 
 /** Update URL hash with current local slot-view state (replaceState to avoid history spam) */
@@ -146,6 +121,7 @@ export function syncSlotViewUrlState(
   if (!view.isConnected || !isSlotViewHashForSlot(view.slotId)) return;
   // Until the workbench has read the address, writing it would drop what it names.
   if (view._workbench && !view._workbench.ready) return;
+  if (followsRecipeLink(view)) return;
   const runForUrl = options?.clearRunPin
     ? undefined
     : (slotViewWorkspaceReadRunId(view) ?? requestedRunFromHash() ?? undefined);
@@ -153,8 +129,7 @@ export function syncSlotViewUrlState(
     ? undefined
     : (contextId ?? getSlotViewHashParam('contextId') ?? undefined);
   // Internal state is the single source of truth. Earlier sync calls from
-  // _refreshLinkedRun/_refreshRecipeRuns happen before connectedCallback
-  // restores history state, so connectedCallback hydrates _historyOpen /
+  // _refreshLinkedRun happen before connectedCallback restores history state, so connectedCallback hydrates _historyOpen /
   // _historyRunId before the first sync and URL fallback is unnecessary here.
   const newHash = slotViewHash({
     slotId: view.slotId,
@@ -162,8 +137,6 @@ export function syncSlotViewUrlState(
     contextId: contextForUrl,
     shown: view._workbench?.shown,
     workbench: view._workbench?.addressPosition,
-    // A closed drawer leaves the address, or a reload would open it again.
-    ...(view._reviewPanelOpen ? recipeDrawerUrlState(view) : {}),
     historyOpen: view._historyOpen,
     historyRun: view._historyRunId,
   });
@@ -180,28 +153,6 @@ export function clearSlotViewPinnedRunUrl(view: SlotViewUrlSyncTarget): void {
 /** Reads the tabs on screen, and from then on keeps the address current. */
 export async function restoreSlotViewTabs(view: SlotView): Promise<void> {
   await loadShownSlotViewTabs(view);
-  restoreSlotViewDrawerFromUrl(view);
   view._fileUrlReady = true;
   syncSlotViewUrlState(view);
-}
-
-export function restoreSlotViewDrawerFromUrl(view: SlotView): void {
-  syncSlotViewDrawerWithUrl(view);
-  view._recipeLightboxOpen = getSlotViewHashParam('recipeViewer') === '1';
-  // A closed drawer keeps its selection for the next time the operator opens it.
-  if (view._reviewPanelOpen) restoreSlotViewRecipeFromUrl(view);
-}
-
-function restoreSlotViewRecipeFromUrl(view: SlotView): void {
-  view._selectedRecipeRunId = requestedRecipeRunFromHash() ?? view._selectedRecipeRunId;
-  view._selectedRecipeDependencyPath = requestedRecipeDependencyFromHash() ?? '';
-  view._selectedRecipeNodeId = requestedRecipeNodeFromHash() ?? '';
-  view._selectedRecipeArtifactPath = requestedRecipeArtifactFromHash();
-  view._recipeEvidenceMode = view._selectedRecipeNodeId
-    ? (requestedRecipeEvidenceModeFromHash() ?? 'node')
-    : 'all';
-  view._recipeLightboxMode = requestedRecipeViewerModeFromHash();
-  const pairIdx = Number(getSlotViewHashParam('recipeViewerPair') ?? '');
-  view._recipeLightboxPairIndex = Number.isFinite(pairIdx) && pairIdx > 0 ? pairIdx : 0;
-  view._recipeEvidenceCache = null;
 }

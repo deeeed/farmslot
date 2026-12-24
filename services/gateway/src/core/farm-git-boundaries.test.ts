@@ -91,7 +91,8 @@ test('indirect farm Git executors wrap their payload before slot execution', () 
       'withFarmGitConfig(branchHolderGitCommand(vars.remoteRepo, branch, true))',
     ],
     ['work-graph/attach-run.ts', 'withFarmGitConfig(command)'],
-    ['fleet/slot-scaffolding.ts', 'withFarmGitConfig(['],
+    ['fleet/nested-checkouts.ts', 'withFarmGitConfig(script)'],
+    ['fleet/nested-checkouts.ts', 'withFarmGitConfig(command)'],
     ['run-engine/push-verification.ts', 'withFarmGitConfig(command)'],
   ];
   for (const [file, wrapper] of boundaries) {

@@ -14,8 +14,8 @@ import {
   parseCompanionNativeLink,
   resolveDesktopFallbackFromCompanionLink,
 } from './view-links-companion-link.js';
+import { isRecipeRunViewId, recipeFileParams } from './view-links-companion-path.js';
 import {
-  ARTIFACT_BROWSER_PARAMS,
   CANONICAL_VIEW_ROUTES,
   DEFAULT_EXECUTION_PLAN_TAB,
   hasLegacyPlanBacklogParams,
@@ -40,11 +40,17 @@ import { viewListField, viewStateSearchParams } from './view-state.js';
 
 export {
   ARTIFACT_BROWSER_PARAMS,
+  namesRecipeEvidence,
+  opensSlotRecipe,
+  RECIPE_EVIDENCE_PARAMS,
+} from './view-links-schema.js';
+export {
   CANONICAL_VIEW_ROUTES,
   COMPANION_NATIVE_QUERY_PARAMETERS,
   companionRouteFromViewRoute,
   DEFAULT_EXECUTION_PLAN_TAB,
   hasLegacyPlanBacklogParams,
+  isRecipeRunViewId,
   isRunInventoryView,
   nameWorkbenchFacet,
   normalizeViewAliasRoute,
@@ -76,7 +82,6 @@ export interface CompanionViewLocation {
 
 export interface SharedRunArtifactOwner {
   runId: string;
-  slotId?: string;
   recipeRunId?: string;
   decisionId?: string;
   /** The saved snapshot the file was opened from; without one it is the current file. */
@@ -251,7 +256,6 @@ function companionViewRoute(location: CompanionViewLocation): string | null {
   if (location.artifactSelection) {
     const {
       runId,
-      slotId,
       recipeRunId,
       decisionId,
       path: artifact,
@@ -269,7 +273,7 @@ function companionViewRoute(location: CompanionViewLocation): string | null {
         !Number.isSafeInteger(page) ||
         page < 0 ||
         (atMs !== undefined && (!Number.isSafeInteger(atMs) || atMs < 0)) ||
-        (recipeRunId && !/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,255}$/.test(recipeRunId))
+        (recipeRunId && !isRecipeRunViewId(recipeRunId))
       )
         return null;
       return route(`run/${runId}`, {
@@ -286,20 +290,8 @@ function companionViewRoute(location: CompanionViewLocation): string | null {
     }
     const snapshot = location.artifactSelection.bundleDigest;
     if (recipeRunId && !snapshot) {
-      if (criterionId || traceIndex !== undefined) return null;
-      if (
-        !slotId ||
-        !viewId.test(slotId) ||
-        !/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,255}$/.test(recipeRunId)
-      )
-        return null;
-      return route(`slot/${slotId}`, {
-        runId,
-        recipeRun: recipeRunId,
-        recipeArtifact: artifact,
-        recipeViewer: '1',
-        reviewDrawer: 'recipe',
-      });
+      if (criterionId || traceIndex !== undefined || !isRecipeRunViewId(recipeRunId)) return null;
+      return route(`run/${runId}`, recipeFileParams(recipeRunId, artifact, true));
     }
     if (traceIndex !== undefined && (!Number.isSafeInteger(traceIndex) || traceIndex < 0))
       return null;

@@ -1,0 +1,129 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 596" width="480" height="596" role="img" aria-labelledby="mental-model-title mental-model-desc">
+<title id="mental-model-title">Farmslot in three layers</title>
+<desc id="mental-model-desc">Layer 1 is where work runs. Layer 2 is how work gets proven. Layer 3 is how you steer and measure it. A run claims a slot, and its results wait for you.</desc>
+<style>text{font-family:ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif}.eyebrow{font-size:13px;font-weight:650;fill:currentColor}.title{font-size:15.5px;font-weight:650;fill:#16182b}.body{font-size:13.5px;font-weight:400;fill:#4b5069}.label{font-size:13px;font-weight:400;fill:#4b5069}.where{color:#4338ca}.proof{color:#0f766e}.steer{color:#a34a07}.box{fill:#ffffff;stroke:currentColor;stroke-width:1.5}.area{fill:#f4f5fb;stroke:#b9bed4;stroke-width:1.25}.arrow{fill:none;stroke:#4b5069;stroke-width:1.5}.head{fill:#4b5069}</style>
+<defs>
+<marker id="mental-model-head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+<path class="head" d="M0 0 10 5 0 10z">
+</path>
+</marker>
+</defs>
+<g>
+<g class="where">
+<rect class="box" x="1" y="1" width="478" height="170" rx="12">
+</rect>
+<text class="eyebrow" x="18" y="27">Layer 1</text>
+<text class="title" x="18" y="49">Where work runs</text>
+<text class="body" x="18" y="70">Isolated places for agents</text>
+<g>
+<rect class="area" x="18" y="87" width="77" height="30" rx="8">
+</rect>
+<text class="body" x="56.5" y="107" text-anchor="middle">Gateway</text>
+</g>
+<g>
+<rect class="area" x="103" y="87" width="62" height="30" rx="8">
+</rect>
+<text class="body" x="134" y="107" text-anchor="middle">Nodes</text>
+</g>
+<g>
+<rect class="area" x="173" y="87" width="123" height="30" rx="8">
+</rect>
+<text class="body" x="234.5" y="107" text-anchor="middle">Project packs</text>
+</g>
+<g>
+<rect class="area" x="304" y="87" width="62" height="30" rx="8">
+</rect>
+<text class="body" x="335" y="107" text-anchor="middle">Slots</text>
+</g>
+<g>
+<rect class="area" x="18" y="125" width="100" height="30" rx="8">
+</rect>
+<text class="body" x="68" y="145" text-anchor="middle">Workspaces</text>
+</g>
+</g>
+<path class="arrow" d="M34 175v32" marker-end="url(#mental-model-head)">
+</path>
+<text class="label" x="48" y="197" text-anchor="start">a run claims a slot</text>
+</g>
+<g>
+<g class="proof">
+<rect class="box" x="1" y="213" width="478" height="170" rx="12">
+</rect>
+<text class="eyebrow" x="18" y="239">Layer 2</text>
+<text class="title" x="18" y="261">How work gets proven</text>
+<text class="body" x="18" y="282">The trust layer for agent code</text>
+<g>
+<rect class="area" x="18" y="299" width="54" height="30" rx="8">
+</rect>
+<text class="body" x="45" y="319" text-anchor="middle">Runs</text>
+</g>
+<g>
+<rect class="area" x="80" y="299" width="77" height="30" rx="8">
+</rect>
+<text class="body" x="118.5" y="319" text-anchor="middle">Recipes</text>
+</g>
+<g>
+<rect class="area" x="165" y="299" width="85" height="30" rx="8">
+</rect>
+<text class="body" x="207.5" y="319" text-anchor="middle">Evidence</text>
+</g>
+<g>
+<rect class="area" x="258" y="299" width="70" height="30" rx="8">
+</rect>
+<text class="body" x="293" y="319" text-anchor="middle">Review</text>
+</g>
+<g>
+<rect class="area" x="336" y="299" width="100" height="30" rx="8">
+</rect>
+<text class="body" x="386" y="319" text-anchor="middle">Human gate</text>
+</g>
+<g>
+<rect class="area" x="18" y="337" width="108" height="30" rx="8">
+</rect>
+<text class="body" x="72" y="357" text-anchor="middle">Work graphs</text>
+</g>
+</g>
+<path class="arrow" d="M34 387v32" marker-end="url(#mental-model-head)">
+</path>
+<text class="label" x="48" y="409" text-anchor="start">results wait for you</text>
+</g>
+<g>
+<g class="steer">
+<rect class="box" x="1" y="425" width="478" height="170" rx="12">
+</rect>
+<text class="eyebrow" x="18" y="451">Layer 3</text>
+<text class="title" x="18" y="473">How you steer and measure it</text>
+<text class="body" x="18" y="494">Talk, share and compare</text>
+<g>
+<rect class="area" x="18" y="511" width="54" height="30" rx="8">
+</rect>
+<text class="body" x="45" y="531" text-anchor="middle">Chat</text>
+</g>
+<g>
+<rect class="area" x="80" y="511" width="62" height="30" rx="8">
+</rect>
+<text class="body" x="111" y="531" text-anchor="middle">Drops</text>
+</g>
+<g>
+<rect class="area" x="150" y="511" width="62" height="30" rx="8">
+</rect>
+<text class="body" x="181" y="531" text-anchor="middle">Evals</text>
+</g>
+<g>
+<rect class="area" x="220" y="511" width="130" height="30" rx="8">
+</rect>
+<text class="body" x="285" y="531" text-anchor="middle">Command Center</text>
+</g>
+<g>
+<rect class="area" x="358" y="511" width="92" height="30" rx="8">
+</rect>
+<text class="body" x="404" y="531" text-anchor="middle">Companion</text>
+</g>
+<g>
+<rect class="area" x="18" y="549" width="47" height="30" rx="8">
+</rect>
+<text class="body" x="41.5" y="569" text-anchor="middle">CLI</text>
+</g>
+</g>
+</g>
+</svg>

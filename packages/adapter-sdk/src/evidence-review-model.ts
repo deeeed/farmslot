@@ -1107,7 +1107,7 @@ export function createEvidenceReviewModel(input: EvidenceReviewInput): EvidenceR
     ? input.gateDecision?.actions.find((action) => action.id === nextReason.actionId)
     : undefined;
   const reviewableClaims =
-    pkg && !errors.length
+    pkg?.claims && !errors.length
       ? deriveReviewedRecipeClaims(pkg).filter(
           (claim) =>
             claim.verdict === 'awaiting-review' &&

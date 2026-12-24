@@ -239,8 +239,11 @@ mock.module('../../fleet/slot-scaffolding.js', {
         throw new Error('/slot-retained is not on the volume of checkouts/baseline');
       events.push('retain-checkouts');
     },
-    measureSlotRetention: async () => null,
   },
+});
+const realNestedCheckouts = await import('../../fleet/nested-checkouts.js');
+mock.module('../../fleet/nested-checkouts.js', {
+  namedExports: { ...realNestedCheckouts, measureSlotRetention: async () => null },
 });
 
 const realCore = await import('../../core/index.js');

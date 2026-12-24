@@ -192,8 +192,8 @@ export function renderSourcePanel(view: SlotView) {
                   ></file-tree>
                 </div>
                 <div
-                  class="sv-resize-v ${view._resizing === 'pinned' ? 'active' : ''}"
-                  @mousedown=${(e: MouseEvent) => view._onResizeStart('pinned', e)}
+                  class="sv-resize-v ${view._resizing ? 'active' : ''}"
+                  @mousedown=${(e: MouseEvent) => view._onResizeStart(e)}
                 ></div>
               `
             : nothing}

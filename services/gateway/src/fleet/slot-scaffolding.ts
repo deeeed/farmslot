@@ -12,7 +12,6 @@ import {
 import { parseProjectOwnedPaths } from '@farmslot/slot-config';
 
 import { runnerRuntimeDir } from '../../../../scripts/lib/runner-runtime.cjs';
-import { withFarmGitConfig } from '../core/farm-git.js';
 import { assertHeavyWriteRoom } from '../core/heavy-write-room.js';
 import {
   execOnSlot,
@@ -30,6 +29,7 @@ import {
 } from '../core/slot-io.js';
 import { shellQuote } from '../core/tmux.js';
 
+import { inventoryRebuildableScaffolding, retainNestedCheckouts } from './nested-checkouts.js';
 import { isWatchmanCookieEntry, WATCHMAN_COOKIE_PATTERN } from './watchman-cookies.js';
 
 function relativeNamespace(value: string): string {
@@ -223,181 +223,6 @@ function listKeptText(roots: string[], prune: string[], list: string): string {
 }
 
 const collectionsInFlight = new Set<string>();
-
-/**
- * Directories an install or build recreates. The archive lists them instead of packing them:
- * macpro-audiolab-4's task held a worker's 14 GB baseline checkout, mostly node_modules and
- * Android builds, and packing it outlasted the 120 s tar budget (F310).
- */
-const REBUILDABLE_DIR_NAMES = ['node_modules', 'Pods', '.gradle', '.cxx'];
-const REBUILDABLE_DIR_PATHS = ['*/android/build', '*/android/*/build', '*/ios/build'];
-
-interface SkippedScaffolding {
-  path: string;
-  kind: 'checkout' | 'rebuildable';
-  sizeBytes: number | null;
-  /** Checkouts only: where the release moved it on the slot host. */
-  retainedAt?: string;
-  linkedWorktree?: boolean;
-  /** Checkouts only: the repository whose objects and refs this checkout uses. */
-  commonDir?: string;
-  /** A clone's registered linked worktrees, by absolute path before the move. */
-  worktrees?: string[];
-  dirtyFiles?: number;
-  stashes?: number;
-  remote?: string;
-  head?: string;
-}
-
-/**
- * Nested Git checkouts and rebuildable directories under the released task roots. A checkout is
- * never deleted: a clean, pushed one still held stashes in its common repository and gigabytes
- * of ignored prebuilt libraries on audiolab-4, so the release moves it aside on the slot host.
- * `retainedRoot` is null when no checkout exists or when it would cross a volume.
- */
-async function inventoryRebuildableScaffolding(
-  vars: SlotVars,
-  taskRoots: string[],
-  retainedBase: string | undefined,
-): Promise<{ skipped: SkippedScaffolding[]; retainedRoot: string | null; repoRealpath: string }> {
-  if (!taskRoots.length) return { skipped: [], retainedRoot: null, repoRealpath: '' };
-  const names = REBUILDABLE_DIR_NAMES.map((name) => `-name ${shellQuote(name)}`).join(' -o ');
-  const paths = REBUILDABLE_DIR_PATHS.map((glob) => `-path ${shellQuote(glob)}`).join(' -o ');
-  const script = [
-    `cd ${shellQuote(vars.remoteRepo)} || exit 1`,
-    `for root in ${taskRoots.map(shellQuote).join(' ')}; do`,
-    '  [ -d "$root" ] || continue',
-    `  find "$root" -mindepth 1 -path "$root/artifacts" -prune -o -type d \\( ${names} -o ${paths} \\) -print -prune -o -type d -exec test -e '{}/.git' \\; -print -prune 2>/dev/null`,
-    'done | while IFS= read -r dir; do',
-    '  size="$(du -sk "$dir" 2>/dev/null | cut -f1)"',
-    '  if [ ! -e "$dir/.git" ]; then printf "R\\t%s\\t%s\\n" "$dir" "$size"; continue; fi',
-    '  linked=0; [ -f "$dir/.git" ] && linked=1',
-    '  dirty="$(git -C "$dir" status --porcelain --untracked-files=all --ignore-submodules=none 2>/dev/null | wc -l | tr -d " ")"',
-    '  stashes="$(git -C "$dir" stash list 2>/dev/null | wc -l | tr -d " ")"',
-    '  common="$(cd "$(git -C "$dir" rev-parse --git-common-dir)" 2>/dev/null && pwd -P)"',
-    '  printf "C\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n" "$dir" "$size" "$linked" "$dirty" "$stashes" "$(git -C "$dir" remote get-url origin 2>/dev/null)" "$(git -C "$dir" rev-parse HEAD 2>/dev/null)" "$(df -P "$dir" | awk \'NR==2{print $1}\')" "$common"',
-    '  [ "$linked" = 1 ] || git -C "$dir" worktree list --porcelain 2>/dev/null | sed -n "s/^worktree //p" | while IFS= read -r tree; do printf "W\\t%s\\t%s\\n" "$dir" "$(cd "$tree" 2>/dev/null && pwd -P || printf %s "$tree")"; done',
-    'done',
-    `base=${retainedBase ? shellQuote(retainedBase) : '"$HOME/slot-retained"'}`,
-    // An existing retention directory may be a link or mount onto another volume.
-    'probe="$base"; [ -e "$probe" ] || probe="$(dirname "$base")"',
-    'printf "V\\t%s\\t%s\\t%s\\n" "$(pwd -P)" "$(df -P "$probe" | awk \'NR==2{print $1}\')" "$base"',
-  ].join('\n');
-  const result = await execOnSlot(vars, withFarmGitConfig(script), { timeout: 120_000 });
-  if (result.exitCode !== 0) throw new Error(`Cannot inventory scaffolding: ${result.stderr}`);
-  const skipped: SkippedScaffolding[] = [];
-  const devices = new Map<string, string>();
-  let volume: string[] = [];
-  for (const line of result.stdout.split('\n')) {
-    const [kind, ...fields] = line.split('\t');
-    if (kind === 'V') volume = fields;
-    if (kind === 'W') {
-      const checkout = skipped.find((entry) => entry.path === fields[0]);
-      if (checkout && fields[1]) (checkout.worktrees ??= []).push(fields[1]);
-    }
-    const [dir, size, linked, dirty, stashes, remote, head, device, commonDir] = fields;
-    if (!dir || (kind !== 'R' && kind !== 'C')) continue;
-    const sizeBytes = /^\d+$/.test(size ?? '') ? Number(size) * 1024 : null;
-    if (kind === 'R') skipped.push({ path: dir, kind: 'rebuildable', sizeBytes });
-    else {
-      devices.set(dir, device ?? '');
-      skipped.push({
-        path: dir,
-        kind: 'checkout',
-        sizeBytes,
-        linkedWorktree: linked === '1',
-        ...(commonDir ? { commonDir } : {}),
-        dirtyFiles: Number(dirty) || 0,
-        stashes: Number(stashes) || 0,
-        ...(remote ? { remote } : {}),
-        ...(head ? { head } : {}),
-      });
-    }
-  }
-  if (!devices.size) return { skipped, retainedRoot: null, repoRealpath: volume[0] ?? '' };
-  const [repoRealpath, baseDevice, base] = volume;
-  // A move across volumes would copy and delete gigabytes instead of renaming them.
-  const crossing = [...devices].find(([, device]) => !device || device !== baseDevice);
-  if (!repoRealpath || !base || !baseDevice || crossing)
-    throw new Error(
-      `Nested checkouts cannot be moved aside: ${base || 'the retention directory'} is not on the volume of ${crossing?.[0] ?? 'the slot repository'}`,
-    );
-  return { skipped, retainedRoot: path.posix.join(base, vars.slotId), repoRealpath };
-}
-
-/**
- * Move the released task's nested checkouts into the slot's retention directory and repair their
- * worktree links: a clone repairs every worktree of it that moved too, wherever it was nested; a
- * linked worktree of a repository outside the task repairs its own link back.
- */
-async function retainNestedCheckouts(
-  vars: SlotVars,
-  checkouts: SkippedScaffolding[],
-  retainedDir: string,
-  repoRealpath: string,
-): Promise<void> {
-  const moved = checkouts.map((entry) => ({
-    entry,
-    from: path.posix.join(repoRealpath, entry.path),
-    to: path.posix.join(retainedDir, entry.path),
-  }));
-  const relocate = (target: string) => {
-    const owner = moved.find(({ from }) => target === from || target.startsWith(`${from}/`));
-    return owner && `${owner.to}${target.slice(owner.from.length)}`;
-  };
-  const repairs = moved.flatMap(({ entry, to }) => {
-    if (!entry.linkedWorktree) {
-      const trees = (entry.worktrees ?? []).flatMap((tree) => {
-        const relocated = relocate(tree);
-        return relocated && relocated !== to ? [relocated] : [];
-      });
-      return trees.length
-        ? [`git -C ${shellQuote(to)} worktree repair ${trees.map(shellQuote).join(' ')}`]
-        : [];
-    }
-    // Its repository moved too, so that clone's repair above covers it.
-    if (entry.commonDir && relocate(entry.commonDir)) return [];
-    return [`git -C ${shellQuote(to)} worktree repair`];
-  });
-  const result = await execOnSlot(
-    vars,
-    withFarmGitConfig(
-      [
-        'set -e',
-        `cd ${shellQuote(vars.remoteRepo)}`,
-        ...moved.flatMap(({ entry, to }) => [
-          `mkdir -p ${shellQuote(path.posix.dirname(to))}`,
-          `mv ${shellQuote(entry.path)} ${shellQuote(to)}`,
-          `printf '%s\\t%s\\n' ${shellQuote(entry.path)} ${shellQuote(to)} >> ${shellQuote(path.posix.join(retainedDir, 'RETAINED.tsv'))}`,
-        ]),
-        ...repairs,
-      ].join('\n'),
-    ),
-    { timeout: 120_000 },
-  );
-  if (result.exitCode !== 0)
-    throw new Error(`Cannot move nested checkouts aside: ${result.stderr}`);
-}
-
-/**
- * What a slot's retention directory holds, for fleet status. Measured after every release
- * attempt, so a failed release or an operator's cleanup still shows the current totals.
- */
-export async function measureSlotRetention(
-  vars: SlotVars,
-  retainedBase?: string,
-): Promise<{ items: number; bytes: number } | null> {
-  const base = retainedBase ? shellQuote(retainedBase) : '"$HOME/slot-retained"';
-  const root = `${base}/${shellQuote(vars.slotId)}`;
-  const result = await execOnSlot(
-    vars,
-    `[ -d ${root} ] || exit 0; printf '%s\\t%s\\n' "$(cat ${root}/*/RETAINED.tsv 2>/dev/null | wc -l | tr -d ' ')" "$(du -sk ${root} | cut -f1)"`,
-    { timeout: 60_000 },
-  );
-  if (result.exitCode !== 0) throw new Error(`Cannot measure retained checkouts: ${result.stderr}`);
-  const [items, kb] = result.stdout.trim().split('\t');
-  return Number(items) > 0 ? { items: Number(items), bytes: (Number(kb) || 0) * 1024 } : null;
-}
 
 /**
  * Move a task's nested checkouts aside without collecting its scaffolding, for releases that

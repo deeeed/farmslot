@@ -461,7 +461,7 @@
         "action": "command",
         "cmd": "node apps/command-center/scripts/prove-offline-runs.mjs slot-run-web",
         "timeout_ms": 240000,
-        "intent": "Prove slot run updates, artifact arrival and cold offline recovery.",
+        "intent": "Prove slot run updates, read failure and cold offline recovery.",
         "next": "slot-run-proof"
       },
       "slot-run-proof": {

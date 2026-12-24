@@ -184,7 +184,6 @@ export function evidenceViewerSessionItems(
   const owner = opening.sharedArtifact
     ? {
         runId: opening.sharedArtifact.runId,
-        slotId: opening.sharedArtifact.slotId,
         recipeRunId: opening.sharedArtifact.recipeRunId,
         decisionId: opening.sharedArtifact.decisionId,
         bundleDigest: opening.sharedArtifact.bundleDigest,
