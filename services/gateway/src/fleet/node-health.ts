@@ -114,7 +114,6 @@ export function updateMachineMetrics(machine: string, metrics: NodeMetricsSample
   const {
     processInventory: _processInventory,
     providerCliHealth,
-    // Authoritative, absence included: a node never keeps the receipt of the home before it.
     workerCliHealth: worker,
     ...system
   } = metrics;
@@ -342,10 +341,9 @@ export function markMachineOnline(
   const existing = healthMap.get(machine);
   if (existing) {
     existing.online = true;
-    // A node that declares none must not inherit what the node before it declared.
+    // Nothing the node before it declared or passed carries over; only a known login failure stays.
     if (capabilities) existing.capabilities = capabilities;
     else delete existing.capabilities;
-    // Nor its worker login: a pass waits for this node's own sample, a known failure stays until then.
     if (existing.workerCliHealth?.ok) delete existing.workerCliHealth;
   } else {
     healthMap.set(machine, {
@@ -513,7 +511,7 @@ export function startLocalCollection(
     void collectLocalMetrics()
       .then(
         (metrics) => {
-          // The gateway's own sampler reads no receipt; keep the one the local node reported.
+          // Each sample replaces the worker receipt and this one reads none: keep the local node's.
           const workerCliHealth = healthMap.get(localMachine)?.workerCliHealth;
           updateMachineMetrics(localMachine, { ...metrics, workerCliHealth });
           if (onLocalUpdate) onLocalUpdate(localMachine);
