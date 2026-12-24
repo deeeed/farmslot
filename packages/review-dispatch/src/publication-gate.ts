@@ -42,6 +42,7 @@ import {
 import {
   classifyAcceptanceClaimState,
   classifyAcceptanceClaimTone,
+  isProvenClaimState,
 } from './acceptance-claim-state.js';
 import {
   canDraftCriterion,
@@ -813,5 +814,5 @@ export function acceptanceTimingCaption(
 }
 
 export function acceptanceClaimLabel(row: Pick<AcceptanceClaimRow, 'state'>): string {
-  return `${row.state === 'Proven in app' || row.state === 'Verified in code' ? '✓ ' : row.state === 'Not proven' ? '✕ ' : ''}${row.state}`;
+  return `${isProvenClaimState(row.state) ? '✓ ' : row.state === 'Not proven' ? '✕ ' : ''}${row.state}`;
 }

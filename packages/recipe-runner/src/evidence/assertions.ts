@@ -113,6 +113,11 @@ export function isProofObservation(action: string): boolean {
   return !controlActions.has(action) && !assertionActions.has(action);
 }
 
+/** Reads that the app or its bridge answers. That shows the target is alive, never what it does. */
+export function isTargetLivenessCheck(action: string): boolean {
+  return action === 'app.status';
+}
+
 /**
  * `state_read` only projects another node's output, so it observes what its source observes. A
  * chain of reads that ends at a known node which is not an observation (an `index_artifacts`
@@ -328,7 +333,7 @@ export function executedProofIndices(
   if (!assertionActions.has(node.action) || !hasProofExpectation(node)) return [];
   if (current.ok && (!current.output || typeof current.output !== 'object')) return [];
   if (node.action === 'assert_output')
-    return observedAssertion(id, node, nodes, entries, currentIndex) ? [currentIndex] : [];
+    return observesSource(id, node, nodes, entries, currentIndex) ? [currentIndex] : [];
   if (node.action === 'ui.wait_for')
     return executedAnchor(node, nodes, entries.slice(0, currentIndex)) ? [currentIndex] : [];
   if (node.action === 'assert_file') {
@@ -363,17 +368,18 @@ function executedAnchor(
 }
 
 /**
- * The source an `assert_output` checked ran before it and observed something. A `state_read`
- * observes what its executed source observed: the source it recorded at run time (a templated
- * source resolves only then), followed back through the trace to an executed observation.
+ * The trace index of the observation an `assert_output` checked, or null when its source did not
+ * run before it or observed nothing. A `state_read` observes what its executed source observed:
+ * the source it recorded at run time (a templated source resolves only then), followed back
+ * through the trace to an executed observation.
  */
-function observedAssertion(
+export function observedSourceIndex(
   id: string,
   node: ProofNode,
   nodes: ReadonlyMap<string, ProofNode>,
   entries: readonly ProofTraceEntry[],
   currentIndex: number,
-): boolean {
+): number | null {
   const seen = new Set<string>();
   let index = currentIndex;
   for (let current = proofAssertionSource(id, node); !seen.has(current); ) {
@@ -382,19 +388,22 @@ function observedAssertion(
     const entry = entries[index];
     const read = nodes.get(current);
     if (!entry || !read || read.action !== entry.action || !isProofObservation(read.action))
-      return false;
-    if (read.action !== 'state_read') return true;
+      return null;
+    if (read.action !== 'state_read') return index;
     const recorded = isRecord(entry.output) ? entry.output.source : undefined;
     const source = typeof recorded === 'string' && recorded ? recorded : authoredSource(read);
     // The runner refuses a read without a source, so only a hand-made trace reaches this; it
     // keeps the read itself as the observation, as before.
-    if (!source) return true;
+    if (!source) return index;
     // A template the trace did not record resolving cannot be followed.
-    if (source.includes('{{')) return false;
+    if (source.includes('{{')) return null;
     current = qualifyProofNodeRef(current, source);
   }
-  return false;
+  return null;
 }
+
+const observesSource = (...args: Parameters<typeof observedSourceIndex>) =>
+  observedSourceIndex(...args) !== null;
 
 function lastTraceIndex(
   entries: readonly ProofTraceEntry[],

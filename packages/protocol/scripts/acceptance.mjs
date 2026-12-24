@@ -12,7 +12,22 @@ const ACCEPTANCE_VERDICTS = [
   'awaiting-review',
 ];
 const ACCEPTANCE_PROOF_MODES = ['state', 'visual', 'mixed', 'review'];
+/**
+ * What a claim's executed checks observed, strongest first: the UI, a
+ * scripted read of state, only an automated test run, or nothing that shows the behavior.
+ */
+const RECIPE_EVIDENCE_CLASSES = [
+  'observed_behavior',
+  'controlled_probe',
+  'tests_only',
+  'unverified',
+];
 const ACCEPTANCE_CRITERION_ID_PATTERN = /^AC-[1-9][0-9]*$/;
+
+/** The class several checks support together; undefined when none states one. */
+function weakestEvidenceClass(classes) {
+  return RECIPE_EVIDENCE_CLASSES.findLast((entry) => classes.includes(entry));
+}
 
 function acceptanceCriterionId(index) {
   return `AC-${index + 1}`;
@@ -202,6 +217,8 @@ function validateAcceptanceStatusLedger(value) {
     if (entry.proofMode !== undefined && !ACCEPTANCE_PROOF_MODES.includes(entry.proofMode)) {
       issues.push(`${prefix}.proofMode: expected one of ${ACCEPTANCE_PROOF_MODES.join(', ')}`);
     }
+    if (entry.evidenceClass !== undefined && !RECIPE_EVIDENCE_CLASSES.includes(entry.evidenceClass))
+      issues.push(`${prefix}.evidenceClass: expected one of ${RECIPE_EVIDENCE_CLASSES.join(', ')}`);
     for (const key of ['evidence', 'recipeNodes']) {
       const list = entry[key];
       if (!Array.isArray(list) || list.some((item) => !isNonEmptyString(item))) {
@@ -314,14 +331,14 @@ function renderAcceptanceCoverage(ledger, criteria = ledger.criteria) {
   const lines = [
     '## Recipe coverage',
     '',
-    '| AC | Criterion | Verdict | Proof mode | Recipe nodes | Evidence | Note |',
-    '| --- | --- | --- | --- | --- | --- | --- |',
+    '| AC | Criterion | Verdict | Proof mode | Evidence class | Recipe nodes | Evidence | Note |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- |',
   ];
   for (const row of rows) {
     const status = row.status;
     lines.push(
       `| ${row.id} | ${cell(row.text)} | ${status ? acceptanceVerdictLabel(status).toUpperCase() : 'NO VERDICT'} | ` +
-        `${status?.proofMode ?? '-'} | ${list(status?.recipeNodes ?? [])} | ` +
+        `${status?.proofMode ?? '-'} | ${status?.evidenceClass ?? '-'} | ${list(status?.recipeNodes ?? [])} | ` +
         `${list(status?.evidence ?? [])} | ${cell(status?.note ?? '')} |`,
     );
   }
@@ -356,9 +373,11 @@ export {
   filterWorkerAcceptanceCriteria,
   INHERITED_ACCEPTANCE_INPUT,
   normalizeAcceptanceCriteria,
+  RECIPE_EVIDENCE_CLASSES,
   registeredAcceptanceCriteria,
   renderAcceptanceCoverage,
   summarizeAcceptanceStatus,
   ticketCriteriaAsRegistered,
   validateAcceptanceStatusLedger,
+  weakestEvidenceClass,
 };

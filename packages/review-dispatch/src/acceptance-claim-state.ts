@@ -1,6 +1,25 @@
-import type { AcceptanceCriterionView } from '@farmslot/protocol';
+import type { AcceptanceCriterionView, RecipeEvidenceClass } from '@farmslot/protocol';
 
 import type { AcceptanceClaimTone } from './publication-gate.js';
+
+/** Only behavior seen on the UI reads as proven in the app; older ledgers state no class. */
+const PROVEN_LABELS: Record<RecipeEvidenceClass, string> = {
+  observed_behavior: 'Proven in app',
+  controlled_probe: 'Proven by probe',
+  tests_only: 'Proven by tests only',
+  unverified: 'Unverified',
+};
+const PROVEN_STATES: ReadonlySet<string> = new Set([
+  'Verified in code',
+  PROVEN_LABELS.observed_behavior,
+  PROVEN_LABELS.controlled_probe,
+  PROVEN_LABELS.tests_only,
+]);
+
+/** A label that states completed proof, whatever kind of evidence it rests on. */
+export function isProvenClaimState(state: string): boolean {
+  return PROVEN_STATES.has(state);
+}
 
 /** Classify an acceptance criterion row's operator-facing label. */
 export function classifyAcceptanceClaimState(
@@ -11,7 +30,9 @@ export function classifyAcceptanceClaimState(
   const status = claim.status;
   if (status?.verdict === 'untestable') return 'Skipped';
   if (status?.verdict === 'proven') {
-    return status.proofMode === 'review' ? 'Verified in code' : 'Proven in app';
+    return status.proofMode === 'review'
+      ? 'Verified in code'
+      : PROVEN_LABELS[status.evidenceClass ?? 'observed_behavior'];
   }
   if (
     pending.has(claim.id) ||
@@ -25,7 +46,7 @@ export function classifyAcceptanceClaimState(
 
 /** Map a classified operator-facing state label to its visual badge tone. */
 export function classifyAcceptanceClaimTone(state: string): AcceptanceClaimTone {
-  if (state === 'Proven in app' || state === 'Verified in code') return 'proven';
+  if (isProvenClaimState(state)) return 'proven';
   if (state === 'Skipped' || state === 'Not run') return 'untestable';
   if (state === 'Needs your look') return 'pending';
   return 'issue';

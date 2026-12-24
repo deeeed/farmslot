@@ -89,6 +89,12 @@ export function compareStoredClaims(
         `claims.${claim.id}.proofMode`,
         `Stored proof mode ${claim.proofMode} differs from derived mode ${actual.proofMode}. Verify the original package or rerun the recipe.`,
       );
+    // Packages recorded before evidence classes state none, so they still open.
+    if (claim.evidenceClass !== undefined && actual.evidenceClass !== claim.evidenceClass)
+      issue(
+        `claims.${claim.id}.evidenceClass`,
+        `Stored evidence class ${claim.evidenceClass} differs from derived class ${actual.evidenceClass ?? 'none'}. Verify the original package or rerun the recipe.`,
+      );
     if (
       digestRecipeDocument(actual.assertionIndices) !==
         digestRecipeDocument(claim.assertionIndices) ||

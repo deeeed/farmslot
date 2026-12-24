@@ -1814,7 +1814,7 @@ function claimCaption(claim: AcceptanceCriterionView): string {
         claim.id,
         status.verdict,
         ...(status.engineVerdict ? [`engine: ${status.engineVerdict}`, status.note ?? ''] : []),
-        status.proofMode ?? 'no proof mode',
+        [status.proofMode ?? 'no proof mode', status.evidenceClass ?? []].flat().join(' · '),
         status.recipeNodes.length ? `node ${status.recipeNodes.join(', ')}` : 'no recipe node',
       ].join(' · ')
     : `${claim.id} · not assessed`;

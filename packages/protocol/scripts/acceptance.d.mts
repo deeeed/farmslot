@@ -11,6 +11,15 @@ export const ACCEPTANCE_VERDICTS: readonly [
   'awaiting-review',
 ];
 export const ACCEPTANCE_PROOF_MODES: readonly ['state', 'visual', 'mixed', 'review'];
+export const RECIPE_EVIDENCE_CLASSES: readonly [
+  'observed_behavior',
+  'controlled_probe',
+  'tests_only',
+  'unverified',
+];
+export function weakestEvidenceClass(
+  classes: readonly ((typeof RECIPE_EVIDENCE_CLASSES)[number] | undefined)[],
+): (typeof RECIPE_EVIDENCE_CLASSES)[number] | undefined;
 export const ACCEPTANCE_CRITERION_ID_PATTERN: RegExp;
 export function acceptanceCriterionId(index: number): string;
 export function normalizeAcceptanceCriteria(items: readonly string[]): string[];

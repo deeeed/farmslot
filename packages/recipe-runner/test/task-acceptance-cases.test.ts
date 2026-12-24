@@ -8,6 +8,7 @@ import type {
   RecipeClaimEvidence,
   RecipeClaimLedger,
   RecipeClaimVerdict,
+  RecipeEvidenceClass,
 } from '@farmslot/protocol';
 
 import { syncTaskAcceptanceLedger } from '../src/core/task-acceptance.js';
@@ -33,6 +34,7 @@ interface CaseSpec {
   runCause?: Cause;
   /** Cases of one recipe and parameters are attempts of one case. */
   recipe?: string;
+  evidenceClass?: RecipeEvidenceClass;
 }
 
 function createTask(t: test.TestContext, flow = 'qa'): string {
@@ -83,6 +85,7 @@ function runCase(taskDir: string, name: string, spec: CaseSpec): boolean {
         kind: 'acceptance',
         proofMode: 'state',
         verdict: verdict ?? 'missing',
+        ...(spec.evidenceClass ? { evidenceClass: spec.evidenceClass } : {}),
         recipeNodes: verdict ? [`prove-${index}`] : [],
         assertionIndices: verdict && verdict !== 'missing' ? [index] : [],
         evidence: [],
@@ -246,4 +249,20 @@ test('several cases aggregate per criterion', (t) => {
     row(taskDir, 'AC-3').note ?? '',
     /Cases: product failure in .*layout-(wide|narrow) \(failed: prove-2\); product failure in .*layout-(wide|narrow) \(failed: prove-2\)\./,
   );
+});
+
+test('a criterion takes the weakest evidence class of its cases until that case is superseded', (t) => {
+  const taskDir = createTask(t);
+  const prove = (name: string, evidenceClass?: RecipeEvidenceClass, recipe = name) =>
+    runCase(taskDir, name, { verdicts: { 'AC-1': 'proven' }, evidenceClass, recipe });
+  prove('suite', 'tests_only');
+  prove('live', 'observed_behavior');
+  assert.equal(row(taskDir, 'AC-1').verdict, 'proven');
+  assert.equal(row(taskDir, 'AC-1').evidenceClass, 'tests_only');
+  // The same case rerun on the UI replaces the test-only attempt.
+  prove('suite-rerun', 'observed_behavior', 'suite');
+  assert.equal(row(taskDir, 'AC-1').evidenceClass, 'observed_behavior');
+  // A case recorded before evidence classes leaves the class unknown.
+  prove('older');
+  assert.equal(row(taskDir, 'AC-1').evidenceClass, undefined);
 });

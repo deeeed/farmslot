@@ -11,6 +11,7 @@ import {
   ACCEPTANCE_CRITERION_ID_PATTERN,
   acceptanceRowExecution,
   validateAcceptanceStatusLedger,
+  weakestEvidenceClass,
 } from '@farmslot/protocol/scripts/acceptance.mjs';
 
 import {
@@ -137,9 +138,15 @@ function storedCases(
     if (!source) continue;
     const evidence = row.evidence.filter((file) => [null, source.dir].includes(traceDir(file)));
     if (!evidence.every((file) => fs.existsSync(path.join(taskDir, file)))) continue;
-    // The engine note, never a previous aggregate's.
-    const note = source.rows.get(row.id)?.note;
-    const kept: QaClaimRow = { ...row, evidence, recipeRunId: execution, note };
+    // The engine note and class, never a previous aggregate's.
+    const engine = source.rows.get(row.id);
+    const kept: QaClaimRow = {
+      ...row,
+      evidence,
+      recipeRunId: execution,
+      note: engine?.note,
+      evidenceClass: row.retainedFrom ? row.evidenceClass : engine?.evidenceClass,
+    };
     source.rows.set(row.id, kept);
     own.set(row.id, kept);
   }
@@ -241,7 +248,11 @@ function aggregateRow(
       ...addressed.filter((item) => item !== worst).map(({ entry }) => `${entry.dir}/trace.json`),
     ]),
   ];
-  if (worst.outcome === 'proven') return { ...worst.row, evidence };
+  // Every case counts, so a test-only case is never shown with another case's class. A case
+  // recorded before evidence classes leaves the criterion without one.
+  const classes = addressed.map(({ row }) => row.evidenceClass);
+  const evidenceClass = classes.includes(undefined) ? undefined : weakestEvidenceClass(classes);
+  if (worst.outcome === 'proven') return { ...worst.row, evidence, evidenceClass };
   const label = ({ outcome, row }: (typeof addressed)[number]) =>
     row.verdict === 'awaiting-review' && outcome === 'incomplete'
       ? 'awaiting review'
@@ -259,7 +270,7 @@ function aggregateRow(
     `${describe(worst)}.`,
     ...(outcomes.length > 1 ? [`Cases: ${outcomes.join('; ')}.`] : []),
   ].join(' ');
-  return { ...worst.row, evidence, note };
+  return { ...worst.row, evidence, evidenceClass, note };
 }
 
 /**

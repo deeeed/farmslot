@@ -12,6 +12,7 @@ import {
   validateRecipeClaimDeclarations,
   validVisualJudgmentReason,
 } from '@farmslot/protocol';
+import { weakestEvidenceClass } from '@farmslot/protocol/scripts/acceptance.mjs';
 
 import { reachableNodes } from '../core/graph.js';
 
@@ -22,6 +23,7 @@ import {
   type ProofTraceEntry,
   qualifyProofNodeRef,
 } from './assertions.js';
+import { deriveEvidenceClass } from './evidence-class.js';
 import { occurrenceRecordingCoverage } from './moments.js';
 import { proofRunsUi } from './proof-mode.js';
 
@@ -95,6 +97,12 @@ export function deriveRecipeClaims(
     throw new Error(validation.findings.map((finding) => finding.message).join('\n'));
   const excluded = unselectedProofNodes(input.nodes, input.trace);
   let unboundEvidence: Map<string, string> | undefined;
+  const missingNote = (recipeNodes: readonly string[]) =>
+    missingProofNote(
+      recipeNodes,
+      input.nodes,
+      (unboundEvidence ??= unboundJsonEvidenceNotes(input, excluded)),
+    );
   const claims = input.declarations.map((declaration): RecipeClaimEvidence => {
     const id = normalizeRecipeClaimId(declaration.id);
     const { recipeNodes, attachments } = claimNodes(input.nodes, excluded, id);
@@ -198,28 +206,13 @@ export function deriveRecipeClaims(
       ...(declaration.parentId ? { parentId: normalizeRecipeClaimId(declaration.parentId) } : {}),
       proofMode,
       verdict,
+      ...claimEvidenceClass(proofMode, indices, input),
       recipeNodes,
       assertionIndices,
       evidence: [...new Set(evidence)],
       timing,
       moments,
-      ...(verdict === 'missing'
-        ? {
-            note: [
-              'A required executed expectation is missing.',
-              ...[...(unboundEvidence ??= unboundJsonEvidenceNotes(input, excluded))]
-                .filter(([nodeId]) =>
-                  recipeNodes.some(
-                    (required) =>
-                      nodeId === required ||
-                      (input.nodes.get(required)?.action === 'call' &&
-                        nodeId.startsWith(`${required}/`)),
-                  ),
-                )
-                .map(([, note]) => note),
-            ].join(' '),
-          }
-        : {}),
+      ...(verdict === 'missing' ? { note: missingNote(recipeNodes) } : {}),
     };
   });
   const byId = new Map(claims.map((claim) => [claim.id, claim]));
@@ -234,6 +227,9 @@ export function deriveRecipeClaims(
       const verdicts = children.map((child) => child.verdict);
       if (claim.recipeNodes.length || claim.proofMode === 'review') verdicts.push(claim.verdict);
       claim.verdict = parentVerdictOrder.find((verdict) => verdicts.includes(verdict)) ?? 'proven';
+      claim.evidenceClass = weakestEvidenceClass(
+        [...(claim.recipeNodes.length ? [claim] : []), ...children].map((row) => row.evidenceClass),
+      );
       claim.recipeNodes = [
         ...new Set([...claim.recipeNodes, ...children.flatMap((child) => child.recipeNodes)]),
       ];
@@ -258,6 +254,34 @@ export function deriveRecipeClaims(
     return claim;
   }
   return claims.map((claim) => aggregate(claim.id));
+}
+
+/** The code review proves a review claim, so no executed check classifies it. */
+function claimEvidenceClass(
+  proofMode: RecipeClaimEvidence['proofMode'],
+  indices: readonly (number | null)[],
+  { nodes, trace }: DeriveRecipeClaimsInput,
+): Pick<RecipeClaimEvidence, 'evidenceClass'> {
+  return proofMode === 'review'
+    ? {}
+    : { evidenceClass: deriveEvidenceClass(indices, nodes, trace) };
+}
+
+function missingProofNote(
+  recipeNodes: readonly string[],
+  nodes: ReadonlyMap<string, ProofNode>,
+  unbound: ReadonlyMap<string, string>,
+): string {
+  const relevant = [...unbound].filter(([nodeId]) =>
+    recipeNodes.some(
+      (required) =>
+        nodeId === required ||
+        (nodes.get(required)?.action === 'call' && nodeId.startsWith(`${required}/`)),
+    ),
+  );
+  return ['A required executed expectation is missing.', ...relevant.map(([, note]) => note)].join(
+    ' ',
+  );
 }
 
 /** ADR-083: an attachment adds its indexed files to the evidence and is never required. */

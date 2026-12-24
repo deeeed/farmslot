@@ -99,7 +99,7 @@ over their required child checks.
 A parent is proven only if all required children are proven; otherwise use the
 first applicable result in this order: failed, missing, weak, awaiting-review,
 untestable. Untimed media remains visible and its timing limitation is separate
-from the claim's semantic verdict. A passed action, screenshot or overall gate
+from the claim's semantic verdict. The verdict also never hides [what kind of proof](recipe-evidence-class.md) backs it. A passed action, screenshot or overall gate
 acknowledgment is never a substitute for the eligible assertion/visual judgment.
 `farmslot-agent ac` is read-only after cutover; local verdict writing is removed.
 Only the Accepted [verified override contract](#verified-claim-overrides) grants

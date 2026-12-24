@@ -96,6 +96,36 @@ test('review projection uses the same reducer, preserves bytes and refuses inval
   assert.equal(JSON.stringify(input), before);
 });
 
+test('a retained package opens without evidence classes, and a stated one must match', () => {
+  const { input } = JSON.parse(
+    readFileSync(new URL('./fixtures/visual-review-package.json', import.meta.url), 'utf8'),
+  ) as { input: RecordedEvidencePackageInput };
+  assert.equal(
+    input.claims!.criteria.some((claim) => claim.evidenceClass),
+    false,
+  );
+  assert.equal(validateRecordedEvidencePackage(input).status, 'valid');
+  const derived = deriveReviewedRecipeClaims(input);
+  const stated = (evidenceClass: (typeof derived)[number]['evidenceClass']) =>
+    validateRecordedEvidencePackage({
+      ...input,
+      claims: {
+        ...input.claims!,
+        criteria: input.claims!.criteria.map((claim, index) =>
+          index === 0 ? { ...claim, evidenceClass } : claim,
+        ),
+      },
+    });
+  const actual = derived[0]!.evidenceClass!;
+  assert.equal(stated(actual).status, 'valid');
+  const forged = stated(actual === 'observed_behavior' ? 'tests_only' : 'observed_behavior');
+  assert.equal(forged.status, 'invalid');
+  assert.match(
+    forged.findings.map(({ message }) => message).join('\n'),
+    /Stored evidence class .* differs from derived class/,
+  );
+});
+
 test('file-content proof uses its executed read without an indexed artifact', () => {
   const fileNodes = new Map<string, ProofNode>([
     ['file', { action: 'assert_file', path: 'state.log', contains: 'ready', proves: ['AC1'] }],
@@ -421,7 +451,7 @@ test('a visual or mixed claim that only shell output proves is refused before th
     assert.throws(
       () => assertVisualClaimsObserveUi(plan),
       new RegExp(
-        `Only shell commands and file or log checks prove these visual or mixed claims, so the recording cannot show them: AC-1 \\(${mode}\\)\\. .*or declare proofMode state`,
+        `prove these visual or mixed claims, so the recording cannot show them: AC-1 \\(${mode}\\)\\. .*record the claim as unverified with the real blocker`,
       ),
     );
   }

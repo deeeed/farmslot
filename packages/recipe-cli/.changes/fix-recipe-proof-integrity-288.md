@@ -1,0 +1,1 @@
+- The exit-code-only warning for test commands recognizes more runners, such as pytest, Playwright, `node --test` and `go test`, and quoted commands. `transcript` shows each claim's evidence class.

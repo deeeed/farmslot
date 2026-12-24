@@ -1,4 +1,4 @@
-import { ACCEPTANCE_VERDICTS } from '../contracts/acceptance.js';
+import { ACCEPTANCE_VERDICTS, type RecipeEvidenceClass } from '../contracts/acceptance.js';
 
 import {
   addFinding,
@@ -139,6 +139,8 @@ export interface RecipeClaimEvidence {
   parentId?: string;
   proofMode: RecipeClaimProofMode;
   verdict: RecipeClaimVerdict;
+  /** Absent on review claims and in packages recorded before evidence classes. */
+  evidenceClass?: RecipeEvidenceClass;
   recipeNodes: string[];
   assertionIndices: number[];
   evidence: string[];

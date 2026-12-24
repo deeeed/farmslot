@@ -1,0 +1,2 @@
+- A run refuses, before it starts, a claim that only `app.status` backs, in any proof mode. The refusal for visual and mixed claims no longer suggests `proofMode: "state"`; it asks for a UI observation or an unverified claim with the real blocker.
+- Each derived claim carries an `evidenceClass` (`observed_behavior`, `controlled_probe`, `tests_only` or `unverified`) taken from the assertions that executed. The weakest check decides, so a shell or test fallback never reads as observed behavior. Packages recorded without the field stay valid.

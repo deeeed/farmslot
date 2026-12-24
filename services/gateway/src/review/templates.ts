@@ -6,7 +6,6 @@ import path from 'node:path';
 import { GIT_DIFF_COMMAND } from '@farmslot/agent-runtime/scripts/git-diff.cjs';
 import { buildDiffScopePacket } from '@farmslot/agent-runtime/scripts/review-diff-scope.cjs';
 import {
-  ACCEPTANCE_STATUS_ARTIFACT,
   DEFAULT_BRANCH,
   DEFAULT_TASK_DIR,
   type EvidenceManifest,
@@ -16,7 +15,6 @@ import {
   type ReviewMode,
   type ReviewValidationDepth,
   type Run,
-  ticketCriteriaAsRegistered,
 } from '@farmslot/protocol';
 import { literalReplacement } from '@farmslot/protocol/scripts/literal-replacement.mjs';
 import { expandSourceBindings, referenceRepoPath } from '@farmslot/slot-config';
@@ -45,11 +43,11 @@ import { PUBLISH_PACKAGE_MAX_DEPTH } from '../run-completion/publish-package-sco
 import { buildReviewPlanningBrief } from '../run-engine/review-artifacts.js';
 import { publicationBaseForRun } from '../run-engine/stack-base.js';
 import { getRun } from '../runs/store.js';
-import { ledgerFromArtifactText } from '../tasks/acceptance-status.js';
 import { renderRoleTemplate, supportDirTemplateVars } from '../tasks/agent-runtime-script.js';
 import { REVIEW_FIX_CHECKLIST_TARGET } from '../tasks/checklist-target.js';
 import { resolveConfiguredExecutionTemplateForSlot } from '../tasks/execution-template-catalog.js';
 
+import { acceptanceSections } from './acceptance-sections.js';
 import { loadReviewApprovalPolicy } from './approval-policy.js';
 import {
   buildDescriptionCheckSection,
@@ -187,41 +185,6 @@ Recorded baseline: ${baseline.baseSha ?? 'unavailable'}. Every base this run rec
 
 Before-only captures require clean provenance on the run branch or detached, with git_ref equal to one of the recorded bases, to that publication merge base under its condition, or to a verified ticket BUG_MARKER commit whose parent is one of those bases, which the templates have the worker commit before recording the baseline. A warm delta is not a baseline, and a review delta base that moved to an earlier reviewed head does not replace the base the run was dispatched from. After and standalone captures require the clean selected head; captured inventory and manifest checks still apply.
 `;
-}
-
-/**
- * ADR-062 Amendment 18: the `review` criteria of the task's acceptance ledger, as the
- * gate's ledger reader accepts them. A run without registered criteria has none to
- * read, and no ledger adds no section. A failed read fails the launch: the gate would
- * otherwise count a pass for criteria nobody was shown.
- */
-async function reviewCriteriaSection(
-  vars: Awaited<ReturnType<typeof loadSlotVars>>,
-  taskDir: string,
-  run: Run,
-): Promise<string> {
-  if (
-    !ticketCriteriaAsRegistered(
-      run.ticketData?.acceptanceCriteria ?? [],
-      run.acceptanceRegistration,
-    ).length
-  )
-    return '';
-  const ledger = ledgerFromArtifactText(
-    await readReviewArtifact(
-      vars,
-      path.posix.join(vars.remoteRepo, taskDir, ACCEPTANCE_STATUS_ARTIFACT),
-    ),
-  );
-  const criteria = ledger?.criteria.filter((row) => row.proofMode === 'review') ?? [];
-  if (!criteria.length) return '';
-  return [
-    '## Criteria checked in this review',
-    '',
-    'These acceptance criteria are checked by this code review, not by the recipe. They apply to the whole change at the current head, including on a continuation review. Report each unmet criterion as a finding; only a new commit clears a finding.',
-    '',
-    ...criteria.map((row) => `- ${row.id}: ${row.text}`),
-  ].join('\n');
 }
 
 /**
@@ -481,7 +444,10 @@ Use the task's mark wrapper for this reviewer checklist. Preserve the parent wor
   const [check, scope, criteria, taskActions] = await Promise.all([
     descriptionCheckSection(vars, taskDir, run, pv?.projectJson, comparison),
     diffScopeSection(vars, run, pv ? getProjectField(pv.projectJson, 'default_branch') : undefined),
-    reviewCriteriaSection(vars, taskDir, run),
+    acceptanceSections(
+      (file) => readReviewArtifact(vars, path.posix.join(vars.remoteRepo, taskDir, file)),
+      run,
+    ),
     taskActionsSection(vars, taskDir),
   ]);
   const extra = [criteria, taskActions]

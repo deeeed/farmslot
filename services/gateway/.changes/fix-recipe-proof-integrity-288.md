@@ -1,0 +1,1 @@
+- Independent reviewers are told to cite the trace entry that proves each acceptance criterion, and to report proxy checks and silent test fallbacks as major findings. The prompt lists each criterion's evidence class.
