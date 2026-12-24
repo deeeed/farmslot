@@ -29,6 +29,14 @@ export interface MachinePoolSnapshot {
 const indexed = new WeakMap<SlotPools, MachinePoolSnapshot>();
 const noPools: SlotPools = Object.freeze([]);
 
+function registeredSlotIndex(inventories: readonly PoolEntry[]): Map<string, string> {
+  return new Map(
+    inventories
+      .filter(({ pool }) => pool.registration)
+      .flatMap(({ pool }) => (pool.slots ?? []).map(({ id }) => [id, pool.machine] as const)),
+  );
+}
+
 export function indexMachinePoolSnapshot(pools: SlotPools): MachinePoolSnapshot {
   const cached = indexed.get(pools);
   if (cached) return cached;
@@ -37,7 +45,6 @@ export function indexMachinePoolSnapshot(pools: SlotPools): MachinePoolSnapshot 
   const entriesByMachine = new Map<string, PoolEntry[]>();
   const settingsByMachine = new Map<string, PoolEntry[]>();
   const poolBySlot = new Map<string, SlotPools>();
-  const registeredSlots = new Map<string, string>();
   for (const entry of pools) {
     const { machine, slots } = entry.pool;
     if (typeof machine !== 'string' || !machine) continue;
@@ -55,10 +62,8 @@ export function indexMachinePoolSnapshot(pools: SlotPools): MachinePoolSnapshot 
     }
     inventories.push(entry);
     if (Array.isArray(slots))
-      for (const slot of slots) {
+      for (const slot of slots)
         if (slot.id && !poolBySlot.has(slot.id)) poolBySlot.set(slot.id, [entry]);
-        if (slot.id && entry.pool.registration) registeredSlots.set(slot.id, machine);
-      }
     const entries = entriesByMachine.get(machine);
     if (entries) entries.push(entry);
     else entriesByMachine.set(machine, [entry]);
@@ -98,7 +103,7 @@ export function indexMachinePoolSnapshot(pools: SlotPools): MachinePoolSnapshot 
     localMachines,
     firstSlotByMachine,
     poolBySlot,
-    registeredSlots,
+    registeredSlots: registeredSlotIndex(inventories),
   };
   indexed.set(pools, snapshot);
   return snapshot;
