@@ -255,20 +255,24 @@ async function sessionFor(
   resourceId: string | undefined,
   platformOverride: string | undefined,
   tier: ScreenStreamTier,
+  retried = false,
 ): Promise<ScreenSession> {
   const key = screenSessionKey(slotId, resourceId, platformOverride);
-  const open = sessions.get(key);
-  // The pools moved the slot: its new machine needs a session of its own.
-  if (open && slotMachine(slotId) !== open.machine) killSession(key);
-  const existing = sessions.get(key) ?? startingSessions.get(key);
-  if (existing) return existing;
-  const start = startSession(slotId, resourceId, platformOverride, tier);
-  startingSessions.set(key, start);
-  try {
-    return await start;
-  } finally {
-    startingSessions.delete(key);
+  let pending = sessions.get(key) ?? startingSessions.get(key);
+  if (!pending) {
+    pending = startSession(slotId, resourceId, platformOverride, tier);
+    startingSessions.set(key, pending);
   }
+  let ss: ScreenSession;
+  try {
+    ss = await pending;
+  } finally {
+    if (startingSessions.get(key) === pending) startingSessions.delete(key);
+  }
+  if (retried || slotMachine(slotId) === ss.machine) return ss;
+  // The pools moved the slot, perhaps while the session started: its new machine needs its own.
+  if (sessions.get(key) === ss) killSession(key);
+  return sessionFor(slotId, resourceId, platformOverride, tier, true);
 }
 
 function tierPayload(ss: ScreenSession, sub: ScreenSubscriber): StreamTierChangedPayload {

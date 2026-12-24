@@ -564,6 +564,37 @@ test('0xAE frames from a socket that is not the session node are dropped; v2 nev
   );
 });
 
+test('viewers that subscribe while the slot moves get one session on its new machine', async (t) => {
+  resetMocks([{ slot: 'macpro-move', platform: 'ios' }]);
+  const miniSocket = { id: 'mini-node-socket' };
+  onResolveStream = () => {
+    // The first viewer's session is starting on macpro when the pools move the slot.
+    onResolveStream = undefined;
+    placeSlots('mini', [{ slot: 'macpro-move', platform: 'ios' }]);
+    mockLocality = { machine: 'mini', isLocal: false };
+    mockNode = { machine: 'mini', ws: miniSocket };
+  };
+  const sockets = [new FakeSocket(), new FakeSocket()];
+  const subs = await Promise.all(
+    sockets.map((ws) =>
+      subscribeScreen({
+        slotId: 'macpro-move',
+        resourceId: 'ios-sim',
+        ws,
+        resourceIndex: 0,
+        protocolVersion: 2,
+      }),
+    ),
+  );
+  for (const { handler } of subs) {
+    t.after(() => unsubscribeScreen(handler));
+    admitScreenSubscription(handler);
+  }
+  assert.equal(requests('screen.subscribe').length, 2, 'the abandoned start, then one on mini');
+  ingestNodeFrameV2(nodeFrame('macpro-move:ios-sim', true, 1), miniSocket);
+  for (const ws of sockets) assert.equal(ws.sent.length, 1);
+});
+
 test('a v1 (0xAF) node feeds v2 viewers as 0xDE with gateway seq/pts and keeps legacy bare-slot routing', async (t) => {
   resetMocks([{ slot: 'macpro-audiolab-1', platform: 'ios' }]);
   mockNodeProtocolVersion = 1;
