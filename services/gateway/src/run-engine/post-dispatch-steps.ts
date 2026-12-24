@@ -47,6 +47,7 @@ import {
 import { freezeBlindTrialFirstOutput } from '../evals/blind-trial.js';
 import {
   EVAL_WORKER_BLOCKED_OUTPUT,
+  evalJudgeCompleted,
   evalWorkerBlockedReason,
 } from '../evals/blocked-first-output.js';
 import {
@@ -1059,13 +1060,7 @@ export async function executeReviewStep(
     throw error;
   }
   if (evalJudge) {
-    const disabledByConfig = result.skipped && result.reason === 'disabled-for-project';
-    if (
-      !disabledByConfig &&
-      (result.skipped ||
-        (result.verdict !== 'pass' && result.verdict !== 'issues') ||
-        result.retryCount !== 0)
-    )
+    if (!evalJudgeCompleted(current, result))
       throw new Error(
         `Eval judge did not complete: ${result.reason ?? result.verdict ?? 'unknown'}`,
       );

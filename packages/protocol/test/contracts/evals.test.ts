@@ -290,7 +290,14 @@ test('isEvalExperimentManifest accepts experiment cases, strategies, and trials'
     isEvalExperimentManifest({ ...base, trials: [{ ...base.trials[0], review: false }] }),
     true,
   );
+  assert.equal(
+    isEvalExperimentManifest({ ...base, trials: [{ ...base.trials[0], reviewMaxRetries: 1 }] }),
+    true,
+  );
   for (const invalid of [
+    { reviewMaxRetries: 0 },
+    { reviewMaxRetries: 2 },
+    { review: false, reviewMaxRetries: 1 },
     { reviewRunner: 42 },
     { reviewModel: false },
     { review: true },

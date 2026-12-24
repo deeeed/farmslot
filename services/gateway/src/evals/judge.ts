@@ -197,6 +197,8 @@ export async function recordEvalJudgeResult(
 ): Promise<void> {
   if (
     !run.engineState?.evalExperiment ||
+    // A fix turn's re-review is a later loop; the receipt keeps the first verdict.
+    (result.attempts?.at(-1)?.loopNumber ?? 1) > 1 ||
     result.skipped ||
     (result.verdict !== 'pass' && result.verdict !== 'issues')
   )

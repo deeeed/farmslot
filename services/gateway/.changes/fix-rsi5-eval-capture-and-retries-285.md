@@ -1,0 +1,2 @@
+- An eval trial started with `reviewMaxRetries: 1` gives its worker one fix turn and a re-review after the judge reports issues. The first output, its metrics and the first verdict stay the scored result; the post-fix output is recorded separately. The default stays no fix turn.
+- Blind eval briefs carry the farm's isolation rules: no sibling `*-ref/` checkouts, no `/tmp/capture-helper-*`, no `pkill` or `kill` on host processes. They no longer list reference checkouts.

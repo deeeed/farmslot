@@ -1,7 +1,16 @@
+import { isRecord as isPlainRecord } from '../recipe/common.js';
+
 import type { WorkerTransport } from './agents.js';
 import type { EvalTrialIsolation } from './eval-isolation.js';
 import { type EvalProofSource, isEvalProofSource } from './eval-proof.js';
 import { type EvalRerunDimensions, parseEvalRerunDimensions } from './eval-rerun.js';
+import {
+  type EvalFixTurn,
+  type EvalFixTurnRecord,
+  type EvalTrialReviewChoice,
+  isEvalFixTurn,
+  isEvalTrialReviewChoice,
+} from './eval-trial-review.js';
 import {
   type EvalMediaIntegrityFields,
   hasEvalMediaIntegrityFields,
@@ -23,6 +32,7 @@ import {
   isFamilyDiffProvenance,
 } from './runs.js';
 
+export * from './eval-trial-review.js';
 export * from './eval-visual-integrity.js';
 export type EvalMediaRole =
   | 'reference-before'
@@ -362,6 +372,8 @@ export interface EvalBlindTrial {
     /** Retained worker bundle frozen with first output so judge captures cannot orphan it. */
     artifactBundle?: RunArtifactBundleRef;
   };
+  /** The opted-in fix turn after the judge's first verdict; `firstOutput` never changes. */
+  fixTurn?: EvalFixTurnRecord;
 }
 
 export function isEvalComparisonEligibility(value: unknown): value is EvalComparisonEligibility {
@@ -408,6 +420,8 @@ export interface ResultPackageManifest {
   baseline?: FamilyInputCommitMetadata;
   head?: FamilyInputCommitMetadata;
   diff: FamilyDiffProvenance;
+  /** The opted-in fix turn. `diff`, evidence and metrics stay the first output's. */
+  fixTurn?: EvalFixTurn;
   axes: EvalPackageAxes;
   visualEvidence: EvalMedia[];
   rejectedVisualEvidence?: EvalMedia[];
@@ -454,12 +468,7 @@ export interface CandidateStrategy {
   metadata?: EvalMetadata;
 }
 
-export interface ExperimentTrial extends EvalRerunDimensions {
-  /** Trial-level judging opt-out, frozen at admission. */
-  review?: false;
-  /** Resolved judge override; omitted for trials using project review defaults. */
-  reviewRunner?: string;
-  reviewModel?: string;
+export interface ExperimentTrial extends EvalRerunDimensions, EvalTrialReviewChoice {
   trialId: string;
   strategyId: string;
   caseId: string;
@@ -565,10 +574,6 @@ function isEvalMedia(value: unknown): value is EvalMedia {
       (typeof rec.sourcePrNumber === 'number' && Number.isFinite(rec.sourcePrNumber))) &&
     (rec.missingReason == null || typeof rec.missingReason === 'string')
   );
-}
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function isOptionalString(value: unknown): boolean {
@@ -952,13 +957,14 @@ function isFamilyObservabilityArtifactShallow(
   );
 }
 
+const hasTrialOutcome = (value: Record<string, unknown>) =>
+  (value.comparisonEligibility == null ||
+    isEvalComparisonEligibility(value.comparisonEligibility)) &&
+  (value.fixTurn == null || isEvalFixTurn(value.fixTurn));
+
 export function isResultPackageManifest(value: unknown): value is ResultPackageManifest {
   if (!isPlainRecord(value)) return false;
-  if (
-    value.comparisonEligibility != null &&
-    !isEvalComparisonEligibility(value.comparisonEligibility)
-  )
-    return false;
+  if (!hasTrialOutcome(value)) return false;
   if (value.version !== 1 || value.kind !== 'result-package') return false;
   if (typeof value.packageId !== 'string' || typeof value.packageHash !== 'string') return false;
   if (value.status !== 'draft' && value.status !== 'final') return false;
@@ -1069,13 +1075,6 @@ function isExperimentTrialStatus(value: unknown): value is ExperimentTrialStatus
   return value === 'draft' || value === 'running' || value === 'final' || value === 'failed';
 }
 
-const isTrialJudgeChoice = (value: Record<string, unknown>) =>
-  value.review === false
-    ? value.reviewRunner === undefined && value.reviewModel === undefined
-    : value.review === undefined &&
-      isOptionalString(value.reviewRunner) &&
-      isOptionalString(value.reviewModel);
-
 function isExperimentTrial(value: unknown): value is ExperimentTrial {
   if (!isPlainRecord(value)) return false;
   if (
@@ -1088,7 +1087,7 @@ function isExperimentTrial(value: unknown): value is ExperimentTrial {
     typeof value.strategyId === 'string' &&
     typeof value.caseId === 'string' &&
     isExperimentTrialStatus(value.status) &&
-    isTrialJudgeChoice(value) &&
+    isEvalTrialReviewChoice(value) &&
     parseEvalRerunDimensions(value) !== null &&
     (value.exposed === undefined || value.exposed === true) &&
     isOptionalString(value.runId) &&

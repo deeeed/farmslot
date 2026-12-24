@@ -1195,6 +1195,18 @@ test('disabled review skips eval judging while its worker-fix budget stays zero'
     0,
   );
   assert.equal(
+    resolveReviewMaxRetries({
+      evalJudge: true,
+      evalMaxRetries: 1,
+      configuredMaxRetries: 5,
+      requestedMaxRetries: 5,
+      resume: true,
+      priorRetryCount: 1,
+    }),
+    1,
+    'an opted-in trial gets one fix turn, which no config or replay raises',
+  );
+  assert.equal(
     resolveReviewMaxRetries({ configuredMaxRetries: 2, resume: true, priorRetryCount: 2 }),
     3,
     'production continuation retains its existing policy',

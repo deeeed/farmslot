@@ -24,6 +24,7 @@ export const RECOVERY_CASES = [
   'out-of-band-commit',
   'node-timeout',
   'fixer-scope',
+  'eval-fix-turn',
   'interrupted-teardown',
 ] as const;
 type RecoveryCase = (typeof RECOVERY_CASES)[number];
@@ -84,6 +85,7 @@ export async function runRecoveryMatrix(options: {
                   'review-cap',
                   'silent-reviewer',
                   'out-of-band-commit',
+                  'eval-fix-turn',
                 ].includes(name),
                 ...REVIEWER,
                 mode: 'cold',
@@ -91,6 +93,8 @@ export async function runRecoveryMatrix(options: {
                 review_timeout_min: 0.5,
                 review_inactivity_timeout_min: 0.5,
               },
+              // The scripted worker edits a .txt file; the eval case scores it as source.
+              diff_analysis: { source_filter: { allowlist: { extensions: ['.txt'] } } },
               ci: { enabled: true, repo: 'fixture/recovery' },
               ci_watch: { poll_interval_s: 0.02, timeout_min: 0.1 },
             },
@@ -125,7 +129,7 @@ export async function runRecoveryMatrix(options: {
     return stack;
   };
   // Restarting a shared gateway interrupts unrelated cases. The teardown case owns
-  // its restartable stack; all seven jobs can now finish without a cross-case barrier.
+  // its restartable stack; all other jobs can now finish without a cross-case barrier.
   const groups: RecoveryCase[][] = [
     cases.filter((name) => name !== 'interrupted-teardown'),
     cases.filter((name) => name === 'interrupted-teardown'),

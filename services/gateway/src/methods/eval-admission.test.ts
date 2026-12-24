@@ -511,6 +511,48 @@ test('postFreezeDebrief is stored on the trial without changing its candidate id
   );
 });
 
+test('reviewMaxRetries opts one trial in to a fix turn and is off by default', async (t) => {
+  const { experimentManifestPath } = await mergedPrExperiment(t);
+  const start = async (trialId: string, extra: Partial<EvalTrialStartParams> = {}) =>
+    evalTrialStart(
+      // The shared params skip the judge, which leaves nothing to fix.
+      { ...trialParams(experimentManifestPath), review: undefined, trialId, ...extra },
+      () => {},
+    );
+  const stored = () => requests.at(-1)?.engineState?.evalExperiment?.reviewMaxRetries;
+  const trialOf = (result: Awaited<ReturnType<typeof start>>) =>
+    result.experimentManifest.trials.find(({ trialId }) => trialId === result.trialId);
+
+  const plain = await start('no-fix');
+  assert.equal(stored(), undefined);
+  assert.equal(trialOf(plain)?.reviewMaxRetries, undefined);
+  await start('explicit-no-fix', { reviewMaxRetries: 0 });
+  assert.equal(stored(), undefined);
+  const opted = await start('one-fix', { reviewMaxRetries: 1 });
+  assert.equal(stored(), 1);
+  assert.equal(trialOf(opted)?.reviewMaxRetries, 1);
+  assert.equal(opted.candidateStrategyFingerprint, plain.candidateStrategyFingerprint);
+
+  // A retained trial keeps its budget: omitting it is fine, asking for another one is not.
+  assert.equal((await start('one-fix')).deduped, true);
+  assert.equal((await start('one-fix', { reviewMaxRetries: 1 })).deduped, true);
+  assert.equal((await start('no-fix', { reviewMaxRetries: 0 })).deduped, true);
+  await assert.rejects(start('one-fix', { reviewMaxRetries: 0 }), /conflicts with retained/u);
+  await assert.rejects(start('no-fix', { reviewMaxRetries: 1 }), /conflicts with retained/u);
+  await assert.rejects(
+    start('no-judge', { review: false, reviewMaxRetries: 1 }),
+    /review:false cannot be combined with reviewMaxRetries/u,
+  );
+  for (const value of [2, -1, true, '1']) {
+    const invalid = { ...trialParams(experimentManifestPath) };
+    Object.assign(invalid, { review: undefined, reviewMaxRetries: value });
+    await assert.rejects(
+      async () => evalTrialStart(invalid, () => {}),
+      /reviewMaxRetries must be 0 or 1/u,
+    );
+  }
+});
+
 test('a start abandoned before its writes cannot overwrite the retry that finished first', async (t) => {
   const { experimentManifestPath } = await mergedPrExperiment(t);
   const params = { ...trialParams(experimentManifestPath), trialId: 'raced' };

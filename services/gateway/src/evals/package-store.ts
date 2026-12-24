@@ -7,6 +7,7 @@ import { readTaskProvenance } from '@farmslot/agent-runtime';
 import {
   type EvalEvidenceRequirement,
   type EvalExperimentManifest,
+  evalFixTurnForPackage,
   type EvalPackageAxes,
   type EvalPackageSource,
   type EvalProofInput,
@@ -718,8 +719,9 @@ async function finalizeFrozenFirstOutputSnapshot(
   frozen: ResultPackageManifest,
 ): Promise<ResultPackageManifest> {
   const taskDir = path.dirname(run.taskFile!);
+  const blind = run.engineState?.evalExperiment?.blind;
   const workerBundleRef =
-    run.engineState?.evalExperiment?.blind?.firstOutput?.artifactBundle ??
+    blind?.firstOutput?.artifactBundle ??
     (await readFrozenFirstOutputBundleRef(packagePath)) ??
     run.output?.artifactBundle ??
     run.artifactBundle;
@@ -733,10 +735,10 @@ async function finalizeFrozenFirstOutputSnapshot(
     frozen.validationEvidence.map(({ path: file }) => file),
     {
       bundleRef: workerBundleRef ?? null,
-      preferBundle: Boolean(run.engineState?.evalExperiment?.blind?.proof && workerBundleRef),
+      preferBundle: Boolean((blind?.proof || blind?.fixTurn) && workerBundleRef),
     },
   );
-  const verified = verifyFrozenEvidence(frozen, frozenActual);
+  const verified = verifyFrozenEvidence(frozen, frozenActual, Boolean(blind?.fixTurn));
   const review = run.steps.find(({ name }) => name === 'review')?.outputs;
   const invalidSkipped =
     frozen.comparisonEligibility?.status === 'invalid' &&
@@ -773,6 +775,7 @@ async function finalizeFrozenFirstOutputSnapshot(
   return {
     ...frozen,
     ...verified,
+    ...(blind?.fixTurn ? { fixTurn: evalFixTurnForPackage(blind.fixTurn) } : {}),
     reviewEvidence,
   };
 }

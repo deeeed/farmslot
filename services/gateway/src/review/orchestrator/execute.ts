@@ -2,11 +2,17 @@ import { type ReviewAttempt, type Run } from '@farmslot/protocol';
 
 import { upsertAgentContext } from '../../agents/contexts.js';
 import { onSlotReset } from '../../core/state.js';
+import { evalFixContext, FIX_TURN_LOST, runEvalFixTurn } from '../../evals/fix-turn.js';
 import { readEvalJudgeReceipt, recordEvalJudgeResult } from '../../evals/judge.js';
 import { getRun, persistRunNow } from '../../runs/store.js';
 import { withNativeReviewMutation, withNativeReviewOperation } from '../native-review-operation.js';
 import { initReviewProgress } from '../progress.js';
-import { liveNativeReviewer, type ReviewAgentResult, runReviewAgent } from '../review-agent.js';
+import {
+  liveNativeReviewer,
+  reReviewContinuation,
+  type ReviewAgentResult,
+  runReviewAgent,
+} from '../review-agent.js';
 import { recordReviewedInputs } from '../reviewed-inputs.js';
 import {
   invalidateWarmReviewerSessions,
@@ -53,6 +59,10 @@ export async function executeReview(
   const result = await withNativeReviewOperation(run, async () => {
     const { reconcileUnconfirmedReviewStops } = await import('../reconcile-unconfirmed-stops.js');
     await reconcileUnconfirmedReviewStops(runId);
+    const withFixTurn = (first: ReviewResult) =>
+      runEvalFixTurn(runId, first, () =>
+        executeOwnedReview(runId, slotId, { ...options, resumeFromResult: first }),
+      );
     const cached = await readEvalJudgeReceipt(getRun(runId) ?? run);
     if (cached) {
       if (cached.contextId) {
@@ -68,12 +78,12 @@ export async function executeReview(
         const { stopSettledReviewer } = await import('../native-review-agent.js');
         await stopSettledReviewer(runId, cached.contextId);
       }
-      return cached.result;
+      return withFixTurn(cached.result);
     }
     const completed = await executeOwnedReview(runId, slotId, options);
     if (run.engineState?.evalExperiment)
       await withNativeReviewMutation(() => recordEvalJudgeResult(getRun(runId) ?? run, completed));
-    return completed;
+    return withFixTurn(completed);
   });
   // Pipeline and publication reviews both end here: a pass is what was reviewed.
   if (result.verdict === 'pass' && !result.skipped) {
@@ -239,6 +249,28 @@ async function runFirstReviewPass(
   };
 }
 
+/**
+ * A restarted eval fix turn whose send already left. Its worker gets no second turn: a finished
+ * fix continues at its re-review, reattaching to a live reviewer; any other end keeps the findings.
+ */
+function resumeSpentEvalFixTurn(
+  plan: ReviewExecutionPlan,
+  run: Run,
+  options: ReviewOptions,
+  onReusableResult: () => void,
+): Promise<ReviewResult> | ReviewResult | undefined {
+  const first = options.resumeFromResult;
+  const spent = plan.evalJudge && first ? evalFixContext(getRun(plan.runId) ?? run) : undefined;
+  if (!first || !spent) return undefined;
+  if (spent.status !== 'complete') return { ...first, retryCount: 1, reason: FIX_TURN_LOST };
+  return runFirstReviewPass(
+    { ...plan, mode: 'warm' },
+    run,
+    { ...options, rereview: reReviewContinuation(first) },
+    onReusableResult,
+  );
+}
+
 async function executeOwnedReview(
   runId: string,
   slotId: string,
@@ -296,6 +328,11 @@ async function executeOwnedReview(
         effort: plan.effort,
       };
     }
+
+    const resumed = resumeSpentEvalFixTurn(plan, run, options, () => {
+      hasReusableReviewResult = true;
+    });
+    if (resumed) return await resumed;
 
     if (options.resumeFromResult && !plan.refunded) {
       return await resumeReviewFromRecordedResult(plan, options);

@@ -94,6 +94,7 @@ for (const cases of [undefined, ['node-timeout'], ['interrupted-teardown']] as c
           'out-of-band-commit',
           'node-timeout',
           'fixer-scope',
+          'eval-fix-turn',
           'interrupted-teardown',
         ]
       )

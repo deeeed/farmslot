@@ -62,7 +62,7 @@ function blindFor(run: Run): EvalBlindTrial {
   return blind;
 }
 
-async function ownedEpoch(run: Run, expected?: number): Promise<number> {
+export async function ownedEpoch(run: Run, expected?: number): Promise<number> {
   if (!run.slotId) throw new Error('Blind trial has no assigned slot.');
   const row = await readSlotRow(run.slotId);
   const epoch = Number(row?.slot_epoch);
@@ -108,7 +108,7 @@ async function executeGit(
   return value;
 }
 
-function updateBlind(runId: string, blind: EvalBlindTrial): Run {
+export function updateBlind(runId: string, blind: EvalBlindTrial): Run {
   const run = getRun(runId);
   const link = run?.engineState?.evalExperiment;
   if (!run || !link) throw new Error('Blind trial disappeared during its operation.');
@@ -313,7 +313,7 @@ export async function auditBlindTrialTask(
 }
 
 /** Resolves to the worker's first recorded GitHub access attempt, if any. */
-async function verifyBlindTrialGit(run: Run): Promise<string | undefined> {
+export async function verifyBlindTrialGit(run: Run): Promise<string | undefined> {
   if (!run.engineState?.evalExperiment) return;
   const blind = blindFor(run);
   const isolation = verifiedIsolation(blind);

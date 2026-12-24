@@ -103,8 +103,10 @@ import {
 import { buildBlindTicketData, evalReplaySummary } from './eval/ticket-data.js';
 import {
   assertEvalTrialStartParams,
+  assertTrialReviewRetries,
   trialDomain,
   trialPrepareProfile,
+  trialReviewChoice,
   trialSkillsSource,
 } from './eval/trial-params.js';
 import { runCreate } from './run.js';
@@ -614,6 +616,11 @@ async function retainedTrialStart(input: {
     throw new Error(
       `Reviewer override conflicts with retained trial ${trialId}; start a new trial to change its reviewer.`,
     );
+  assertTrialReviewRetries(
+    params.reviewMaxRetries,
+    input.experimentManifest.case.taskProfile === 'proof',
+    existingTrial,
+  );
   await assertRetainedTrialIsolation(existingTrial, params.isolation);
   await assertRetainedTrialDebrief(existingTrial, params.postFreezeDebrief);
   return existingTrialStartResult({ ...input, existingTrial });
@@ -806,11 +813,7 @@ async function startTrial(
           model: params.reviewModel,
         })
       : undefined;
-  const reviewOverride = reviewer
-    ? { reviewRunner: reviewer.reviewRunner, reviewModel: reviewer.model }
-    : params.review === false
-      ? { review: false as const }
-      : {};
+  const reviewOverride = trialReviewChoice(params, reviewer);
 
   assertTrialIsolationRequest(params, storedProof);
   const retained = {

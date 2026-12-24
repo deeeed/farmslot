@@ -26,7 +26,7 @@ import { dismissReaper, runProofs } from './proofs.mjs';
 //            runs (proofs.mts): two e2e gateway proofs and the warm-review proof, whose codex reviewer
 //            uses config.json proofs.reviewModel (the only nightly model calls).
 //
-//   recovery  seven concurrent recovery cases on disposable slots, zero inference.
+//   recovery  eight concurrent recovery cases on disposable slots, zero inference.
 //             Hard ceiling 120 s including cleanup; cases over 5 s print step attribution.
 //   fullflow  isolated only: real farmslot-farm fix-bug and QA templates on a tiny Node repo.
 //             Pi LiteLLM DeepSeek workers (150 turns), scripted reviewers (no model call); 25/15 min per case.

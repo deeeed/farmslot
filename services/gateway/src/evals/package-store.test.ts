@@ -718,6 +718,48 @@ for (const verdict of ['pass', 'issues'] as const) {
   });
 }
 
+test('a fix turn is packaged beside the first output, whose diff, metrics and evidence stay', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'eval-fix-turn-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const run = await firstOutputFixture(root, makeRun(root));
+  await writeFile(path.join(root, 'task/artifacts/untouched.md'), 'Kept by the fix\n');
+  const metrics = { costEstimate: 0.25, durationMs: 60_000 };
+  const first = await freezeEvalFirstOutputPackage(run, metrics);
+  // The fix turn rewrote a worker file the judge had already read.
+  await writeFile(path.join(root, 'task/artifacts/report.md'), 'Report after the fix\n');
+  const blind = run.engineState!.evalExperiment!.blind!;
+  const fixTurn = {
+    completedAt: '2026-10-30T00:05:00Z',
+    verdict: 'pass' as const,
+    finalOutput: {
+      headSha: 'a'.repeat(40),
+      capturedAt: '2026-10-30T00:05:00Z',
+      diffSha256: 'd'.repeat(64),
+      patchId: 'fixed-patch',
+      diff: { ...blind.firstOutput!.diff, additions: 2 },
+    },
+  };
+  blind.fixTurn = { ...fixTurn, attempts: [] };
+  run.steps = [
+    { name: 'review', status: 'done', outputs: { verdict: 'pass', retryCount: 1, attempts: [] } },
+  ];
+  const finalized = await finalizeEvalResultPackageForRun(run);
+  assert.ok(finalized);
+  assert.deepEqual(finalized.fixTurn, fixTurn, 'without the attempts kept on the run');
+  assert.deepEqual(finalized.diff, first.diff);
+  assert.deepEqual(finalized.head, first.head);
+  assert.deepEqual(finalized.metrics, metrics);
+  const paths = finalized.validationEvidence.map(({ path: file }) => file);
+  assert.ok(paths.includes('artifacts/untouched.md'));
+  // No retained bundle holds the worker's bytes here, so the entry is not advertised.
+  assert.ok(!paths.includes('artifacts/report.md'));
+  assert.ok(finalized.missingData.includes('frozen-worker-evidence-unavailable'));
+  assert.deepEqual(
+    await readResultPackageManifest(run.engineState!.evalExperiment!.packagePath),
+    finalized,
+  );
+});
+
 test('a judge recipe run that rewrites the harness execution record still finalizes', async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), 'eval-execution-record-'));
   t.after(() => rm(root, { recursive: true, force: true }));

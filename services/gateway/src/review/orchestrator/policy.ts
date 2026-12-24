@@ -61,8 +61,10 @@ export function resolveReviewMaxRetries(opts: {
   priorRetryCount?: number;
   resume?: boolean;
   evalJudge?: boolean;
+  /** The fix turn an eval trial opted in to; project config and callers cannot add one. */
+  evalMaxRetries?: 1;
 }): number {
-  if (opts.evalJudge) return 0;
+  if (opts.evalJudge) return opts.evalMaxRetries ?? 0;
   const projectCap = Math.max(0, opts.configuredMaxRetries ?? 1);
   const requested = opts.requestedMaxRetries;
   const hasRequested = typeof requested === 'number' && Number.isFinite(requested);

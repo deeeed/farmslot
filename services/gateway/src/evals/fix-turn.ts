@@ -1,0 +1,130 @@
+// The one worker fix turn an eval trial can opt in to with `reviewMaxRetries: 1`. The judge's first
+// verdict and the frozen first output stay as they are; what the turn leaves is recorded beside them.
+import path from 'node:path';
+
+import type {
+  AgentContext,
+  EvalBlindTrial,
+  EvalFixTurn,
+  EvalFixTurnRecord,
+  Run,
+} from '@farmslot/protocol';
+
+import { withNativeReviewMutation } from '../review/native-review-operation.js';
+import type { ReviewResult } from '../review/orchestrator.js';
+import { atomicWriteTextFile, sha256Text } from '../run-engine/diff-artifact-utils.js';
+import { captureRunDiffSnapshot } from '../run-engine/diff-artifacts.js';
+import { getRun, persistRunNow } from '../runs/store.js';
+
+import { stablePatchId } from './blind-inputs.js';
+import { ownedEpoch, updateBlind, verifyBlindTrialGit } from './blind-trial.js';
+import { usesEvalTrialCapsule } from './trial-policy.js';
+
+export const EVAL_REVIEW_SCOPE = 'eval-first-output';
+export const FIX_TURN_LOST = 'The worker fix turn did not finish; the first findings stand.';
+
+/** The trial's fix pass once its send was recorded, whatever became of it. */
+export function evalFixContext(run: Run): AgentContext | undefined {
+  return run.agentContexts?.find(
+    (context) => context.role === 'review-fix' && context.artifactScope === EVAL_REVIEW_SCOPE,
+  );
+}
+
+/** The review step's result: the turn's verdict on top of the first judge attempt. */
+function resultOfFixTurn(first: ReviewResult, turn: EvalFixTurnRecord): ReviewResult {
+  const last = turn.attempts.at(-1);
+  return {
+    ...first,
+    verdict: turn.verdict,
+    issues:
+      turn.verdict === 'pass'
+        ? []
+        : last?.verdict === 'issues' && last.issues?.length
+          ? last.issues
+          : first.issues,
+    ...(turn.reason ? { reason: turn.reason } : {}),
+    ...(last?.reviewSnapshot ? { reviewSnapshot: last.reviewSnapshot } : {}),
+    attempts: turn.attempts,
+    retryCount: turn.finalOutput ? 1 : 0,
+    maxRetries: 1,
+  };
+}
+
+async function captureFinalOutput(
+  run: Run,
+  blind: EvalBlindTrial,
+  packagePath: string,
+): Promise<Pick<EvalFixTurn, 'finalOutput' | 'reason'>> {
+  const epoch = await ownedEpoch(run);
+  let reason: string | undefined;
+  if (usesEvalTrialCapsule(blind)) {
+    try {
+      const attempt = await verifyBlindTrialGit(run);
+      if (attempt) reason = `The fix turn attempted GitHub access: ${attempt}`;
+    } catch (error) {
+      // As at the first freeze: failed isolation is recorded; lost ownership still throws below.
+      reason = (error as Error).message;
+    }
+  }
+  const { diffText, ...diff } = await captureRunDiffSnapshot(run);
+  await ownedEpoch(run, epoch);
+  if (!diff.headSha || diff.baseSha !== blind.baseSha || diffText === undefined)
+    return { reason: 'The final output could not be captured against the blind base.' };
+  await atomicWriteTextFile(path.join(path.dirname(packagePath), 'final-output.diff'), diffText);
+  return {
+    reason,
+    finalOutput: {
+      headSha: diff.headSha,
+      capturedAt: new Date().toISOString(),
+      diffSha256: sha256Text(diffText),
+      patchId: await stablePatchId(diffText),
+      diff,
+    },
+  };
+}
+
+/**
+ * Gives an opted-in trial its fix turn once the judge's first verdict is `issues`, records what it
+ * left, and returns the review step's result. `runTurn` delivers the findings and re-reviews, or
+ * continues a turn a restart interrupted. A recorded turn is returned as is.
+ */
+export async function runEvalFixTurn(
+  runId: string,
+  first: ReviewResult,
+  runTurn: () => Promise<ReviewResult>,
+): Promise<ReviewResult> {
+  const link = getRun(runId)?.engineState?.evalExperiment;
+  if (!link?.reviewMaxRetries || !link.blind?.firstOutput) return first;
+  if (first.verdict !== 'issues' || !first.issues?.length) return first;
+  if (link.blind.fixTurn) return resultOfFixTurn(first, link.blind.fixTurn);
+
+  const result = await runTurn();
+  const run = getRun(runId);
+  const blind = run?.engineState?.evalExperiment?.blind;
+  if (!run || !blind) throw new Error('Blind trial disappeared during its fix turn.');
+  const attempts = result.attempts ?? first.attempts ?? [];
+  // A blocked, lost or unreviewed fix leaves no new verdict: the first findings stand.
+  const reviewed = attempts.length > 1 && !result.skipped && result.verdict !== 'blocked';
+  const captured =
+    result.fixDeliveryFailure || !evalFixContext(run)
+      ? { reason: 'The findings did not reach the worker.' }
+      : await captureFinalOutput(run, blind, link.packagePath);
+  const reason = [result.reason, captured.reason].filter(Boolean).join('; ');
+  const turn: EvalFixTurnRecord = {
+    completedAt: new Date().toISOString(),
+    verdict: reviewed && result.verdict === 'pass' ? 'pass' : 'issues',
+    ...(reason ? { reason } : {}),
+    ...('finalOutput' in captured && captured.finalOutput
+      ? { finalOutput: captured.finalOutput }
+      : {}),
+    attempts,
+  };
+  await withNativeReviewMutation(() => {
+    const current = getRun(runId)?.engineState?.evalExperiment?.blind ?? blind;
+    return persistRunNow(
+      updateBlind(runId, { ...current, fixTurn: turn }),
+      'eval fix turn recorded',
+    );
+  });
+  return resultOfFixTurn(first, turn);
+}
