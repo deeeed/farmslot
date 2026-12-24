@@ -55,7 +55,8 @@ export function samePersonSessionAuthority(
 
 export class PersonSessionEndedError extends Error {
   readonly code = 'AUTH_SESSION_ENDED';
-  constructor() {
+  /** `details` is the gateway's own refusal, which names the ways to sign in again. */
+  constructor(readonly details?: unknown) {
     super('Your device sign-in has ended. Sign in again.');
     this.name = 'PersonSessionEndedError';
   }
@@ -193,7 +194,7 @@ export class PersonSessionClient {
         this.assertCurrent(generation);
         if (!hasAuthErrorCode(error, 'AUTH_SESSION_ENDED')) throw error;
         await this.clear(generation);
-        throw new PersonSessionEndedError();
+        throw new PersonSessionEndedError(isRecord(error) ? error.details : undefined);
       }
       const accepted = await this.adopt(grant, generation, expected);
       return accepted.accessToken;

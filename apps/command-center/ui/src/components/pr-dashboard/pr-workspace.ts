@@ -1,10 +1,11 @@
-import type {
-  ConfigProjectsResult,
-  PRMonitor,
-  PRReviewIntent,
-  PRReviewObservation,
-  PRReviewSubmission,
-  PRStatus,
+import {
+  type ConfigProjectsResult,
+  type PRMonitor,
+  prRefKey,
+  type PRReviewIntent,
+  type PRReviewObservation,
+  type PRReviewSubmission,
+  type PRStatus,
 } from '@farmslot/protocol';
 
 import type { GlobalFilters } from '../../state.js';
@@ -13,7 +14,7 @@ import { parseHashRoute } from '../../utils/url-state.js';
 import type { PRKey } from './pr-board-url-state.js';
 
 export type PRSection = 'prs' | 'reviews' | 'automation';
-/** `mine` is the default: PRs the viewer declared as theirs (see pr-scope-mine.ts). */
+/** `mine` is the default: the viewer's own PRs (see pr-mine-controller.ts). */
 export type PRScope = 'mine' | 'all' | 'monitored';
 export type PRPane = 'overview' | 'monitoring' | 'review';
 export interface PRWorkspaceEntry {
@@ -35,9 +36,6 @@ export interface PRWorkspaceEntry {
 export function isTerminalPREntry(entry: Pick<PRWorkspaceEntry, 'status'>): boolean {
   const status = entry.status;
   return status !== undefined && status.prState !== 'OPEN' && status.workerActive !== true;
-}
-export function prWorkspaceKey(key: PRKey): string {
-  return `${(key.host ?? 'github.com').toLowerCase()}/${key.repo.toLowerCase()}#${key.pr}`;
 }
 export function prWorkspaceNavigation(hash: string) {
   const { params } = parseHashRoute(hash);
@@ -88,12 +86,12 @@ export function buildPRWorkspaceEntries(
   const entries = new Map<string, PRWorkspaceEntry>();
   const statusByKey = new Map(
     [...details, ...statuses].map((status) => [
-      prWorkspaceKey({ repo: status.repo, pr: status.pr }),
+      prRefKey({ repo: status.repo, pr: status.pr }),
       status,
     ]),
   );
   const add = (key: PRKey) => {
-    const id = prWorkspaceKey(key);
+    const id = prRefKey(key);
     let entry = entries.get(id);
     if (!entry) {
       const status = statusByKey.get(id);

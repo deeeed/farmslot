@@ -1,6 +1,12 @@
 {
   "description": "UI-only gateway methods deliberately without a dedicated farmslot subcommand. Generated from surface=na entries in cli-protocol-method-matrix.json by scripts/quality/check-method-matrix.mjs. Every registry method must have a typed CLI surface, an interim rpc-only classification, or an entry here with a reason.",
   "methods": {
+    "auth.github.link.complete": {
+      "reason": "Browser half of linking: Command Center's account menu redeems the code GitHub sign-in returned."
+    },
+    "auth.github.link.start": {
+      "reason": "Command Center's account menu links a GitHub account after a fresh password or credential."
+    },
     "auth.session.refresh": {
       "reason": "Transport-private renewal through the shared PersonSessionClient; refresh tokens never authenticate general RPCs."
     },

@@ -316,6 +316,16 @@ Each slice ships alone and is useful alone. Every check runs against a real gate
 
 I would stop after slice 3 and see whether people use it. It delivers a real "Mine" and attributed reviews without touching anyone's laptop.
 
+### Slice 2 as built
+
+- The store moves to version 3 only when `farmslot org init` binds an organization. A gateway that never uses GitHub keeps a version 2 store that older releases still open.
+- A refresh relies on a confirmation newer than five minutes. Otherwise it asks GitHub and waits at most 2.5 seconds; a later answer still counts. Without this, every page load costs two or three GitHub calls.
+- An uninstalled app is an unknown answer, so its 24-hour clock runs too.
+- People cannot unlink themselves, because that would escape offboarding.
+- Queued work of a paused person waits with a reason instead of being cancelled.
+- "Mine" counts a run-created PR for the person who started the run, and any PR with a review the person requested. Slice 3 adds `requestedBy`.
+- `requireSso` is not built, because nobody has tested it against a real SAML org. Companion has no GitHub button yet; it still needs a verified app link.
+
 ### Security risks
 
 | Risk                                                                 | Mitigation                                                                                | What remains                                            |

@@ -5,6 +5,7 @@ import {
   passwordTransportMessage,
 } from '../transport/password-transport.js';
 
+import type { GitHubSignInProof } from './auth-github.js';
 import type { GatewayVoiceSttCapability } from './gateway.js';
 import type { RoleBinding, SelfPrincipalSummary } from './principal.js';
 import { Methods } from './registry.js';
@@ -16,6 +17,9 @@ export const AuthMethods = {
   sessionRefresh: Methods.AUTH_SESSION_REFRESH,
   sessionList: Methods.AUTH_SESSION_LIST,
   sessionRevoke: Methods.AUTH_SESSION_REVOKE,
+  githubStart: Methods.AUTH_GITHUB_START,
+  githubLinkStart: Methods.AUTH_GITHUB_LINK_START,
+  githubLinkComplete: Methods.AUTH_GITHUB_LINK_COMPLETE,
 } as const;
 
 export type GatewayAuthClientKind = 'ui' | 'companion' | 'node';
@@ -63,6 +67,8 @@ export interface GatewayAuthConnectResult {
     performanceDiagnostics?: 1;
     conversationStreaming?: 1;
     personSessions?: boolean;
+    /** Present when the gateway serves a GitHub organization, whose login it names. */
+    githubSignIn?: { organization: string };
     /** Client shell selection; every RPC still checks current server authority. */
     workspaceAccess?: GatewayWorkspaceAccess;
     /** Absent only on gateways predating ADR-071. */
@@ -245,18 +251,14 @@ export interface PersonSessionGrant extends PersonSessionAuth {
   accessExpiresAt: string;
 }
 
-export type PersonSessionExchangeParams = PersonDeviceDescription &
-  (
-    | { credential: string; code?: never; password?: never; principalId?: never }
-    | { code: string; credential?: never; password?: never; principalId?: never }
-    | { password: string; principalId?: string; credential?: never; code?: never }
-  );
-
-/** The secret a person typed into the one sign-in field, before its kind is known. */
+/** Exactly one proof of who is signing in: a typed secret, or a finished GitHub sign-in. */
 export type PersonSignInSecret =
   | { credential: string }
   | { code: string }
-  | { password: string; principalId?: string };
+  | { password: string; principalId?: string }
+  | { github: GitHubSignInProof };
+
+export type PersonSessionExchangeParams = PersonDeviceDescription & PersonSignInSecret;
 
 /**
  * Unauthenticated sign-in hint, in `details.signIn` of an `auth.connect` refusal. It names no
@@ -266,6 +268,8 @@ export interface GatewaySignInMethods {
   passwordEnabled: boolean;
   passwordRequiresUsername: boolean;
   pairingEnabled: boolean;
+  /** Present when people can sign in with GitHub: the organization's login. */
+  githubOrganization?: string;
 }
 
 export function parseGatewaySignInMethods(details: unknown): GatewaySignInMethods | null {
@@ -281,6 +285,9 @@ export function parseGatewaySignInMethods(details: unknown): GatewaySignInMethod
     passwordEnabled: value.passwordEnabled,
     passwordRequiresUsername: value.passwordRequiresUsername,
     pairingEnabled: value.pairingEnabled,
+    ...(typeof value.githubOrganization === 'string' && value.githubOrganization
+      ? { githubOrganization: value.githubOrganization }
+      : {}),
   };
 }
 

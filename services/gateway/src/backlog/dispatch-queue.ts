@@ -118,7 +118,7 @@ import {
   type QueueTransportRecord,
   settleDefaultedTransport,
 } from './queue-transport.js';
-import { queuedCreatorSourcePlanning } from './queued-creator.js';
+import { queuedCreatorPause, queuedCreatorSourcePlanning } from './queued-creator.js';
 import { mergePendingRestoreFields } from './restore-queue-helpers.js';
 import { migrateQueuedReviewQa } from './review-qa-migration.js';
 
@@ -2147,6 +2147,14 @@ async function tryProcessRestoreQueueItem(
   }
 }
 
+/** Saves and shows why an item stays queued, only when the reason changed. */
+function noteWaiting(item: QueueItem, reason: string | undefined, persistReason: string): void {
+  if (item.waitingReason === reason) return;
+  item.waitingReason = reason;
+  schedulePersist(persistReason);
+  broadcastQueue();
+}
+
 async function tryDispatchNextOnce(readDefault = reviewDefaultTransportReader()): Promise<void> {
   if (!_broadcast || (!_createAndStartRun && !_restoreParkedRun)) return;
 
@@ -2163,6 +2171,11 @@ async function tryDispatchNextOnce(readDefault = reviewDefaultTransportReader())
   for (const pendingItem of pending) {
     const item = liveQueuedItem(pendingItem.id);
     if (!item || isQueueCapHeld(item, queue, { schedulePersist, broadcastQueue })) continue;
+    const pause = queuedCreatorPause(queueRecordOriginator(item.id));
+    if (pause) {
+      noteWaiting(item, pause, 'creator-paused');
+      continue;
+    }
     if (isRestoreQueueItem(item)) {
       const outcome = await tryProcessRestoreQueueItem(item, fleet.slots);
       if (outcome === 'handled') return;
@@ -2208,11 +2221,7 @@ async function tryDispatchNextOnce(readDefault = reviewDefaultTransportReader())
       } catch (error) {
         if (!(error instanceof GatewayMethodError)) throw error;
         if (liveQueuedItem(item.id) !== item) continue;
-        if (item.waitingReason !== error.message) {
-          item.waitingReason = error.message;
-          schedulePersist('workflow-pool-configuration');
-          broadcastQueue();
-        }
+        noteWaiting(item, error.message, 'workflow-pool-configuration');
         continue;
       }
     }
@@ -2223,11 +2232,7 @@ async function tryDispatchNextOnce(readDefault = reviewDefaultTransportReader())
       );
       if (!liveQueuedItem(item.id)) continue;
       if (!admission.ready) {
-        if (item.waitingReason !== admission.reason) {
-          item.waitingReason = admission.reason;
-          schedulePersist('pr-admission-wait');
-          broadcastQueue();
-        }
+        noteWaiting(item, admission.reason, 'pr-admission-wait');
         continue;
       }
       prChoices = admission.choices;
@@ -2280,11 +2285,7 @@ async function tryDispatchNextOnce(readDefault = reviewDefaultTransportReader())
     if (!workspaceSelected && (!slot || !canDispatchQueuedItemToSlot(slot))) {
       releaseQueueClaim(claim, { quiet: true });
       const waitingReason = slotWaitReason(item, slot ? [slot] : fleet.slots);
-      if (waitingReason && item.waitingReason !== waitingReason) {
-        item.waitingReason = waitingReason;
-        schedulePersist('slot-wait');
-        broadcastQueue();
-      }
+      if (waitingReason) noteWaiting(item, waitingReason, 'slot-wait');
       continue;
     }
     if (stopIfClaimLost(claim, 'slot-eligibility')) return;

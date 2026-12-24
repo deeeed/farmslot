@@ -25,7 +25,12 @@ async function start(): Promise<void> {
       { capture: true },
     );
   }
+  // Back from GitHub sign-in: take the one-use code out of the address before any route reads it.
+  const gitHubReturn = location.hash.startsWith('#farmslot_github_') ? location.hash : '';
+  if (gitHubReturn) navigateHash('#home', 'replace');
   await import('./start.js');
+  if (gitHubReturn)
+    void (await import('./utils/github-account.js')).finishGitHubReturn(gitHubReturn);
   // The shell feeds this module the operator's overrides; the desktop app's History menu keeps
   // the first chord of Back and Forward.
   const { liveShortcutBindings } = await import('./utils/keyboard-shortcuts-live.js');

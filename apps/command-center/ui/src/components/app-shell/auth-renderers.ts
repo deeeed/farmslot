@@ -147,6 +147,14 @@ export function renderAuthScreen(host: AppShellHost) {
           : 'Passwords and pairing codes start an expiring device session; the password itself is never saved.'}
       </div>
       ${authError ? html`<div class="auth-error">${authError}</div>` : nothing}
+      ${gateway.gitHubOrganization && !isDesktopClient()
+        ? renderLazyView(
+            shellLazyPanels,
+            'github-sign-in',
+            () => html`<github-sign-in></github-sign-in>`,
+            host,
+          )
+        : nothing}
       ${showUsername
         ? html`<input
             class="auth-username"

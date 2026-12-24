@@ -1,3 +1,5 @@
+import type { PrincipalRef } from '../rpc/principal.js';
+
 export interface CICheck {
   name: string;
   status: 'pass' | 'fail' | 'pending' | 'skipped';
@@ -124,6 +126,10 @@ export interface PRStatus {
   ownedFamily?: boolean;
   familyId?: string | null;
   familyRootTicketOrPr?: string | null;
+  /** Who created the root run of the owned family. */
+  familyCreatedBy?: PrincipalRef;
+  /** People whose accepted request started a run on this PR. */
+  familyRequestedBy?: PrincipalRef[];
   familyRunCount?: number;
   activeFamilyRunCount?: number;
   workflowState?: PRFamilyWorkflowState;

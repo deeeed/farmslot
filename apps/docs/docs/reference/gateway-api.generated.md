@@ -66,6 +66,9 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `assessment.summary`                    | assessment       | read-only     | —                                  | —                                  | Assessment Summary gateway method.                    |
 | `assessment.test`                       | assessment       | bounded-write | —                                  | —                                  | Assessment Test gateway method.                       |
 | `auth.connect`                          | auth             | bounded-write | —                                  | —                                  | Auth Connect gateway method.                          |
+| `auth.github.link.complete`             | auth             | bounded-write | —                                  | —                                  | Auth Github Link Complete gateway method.             |
+| `auth.github.link.start`                | auth             | bounded-write | —                                  | —                                  | Auth Github Link Start gateway method.                |
+| `auth.github.start`                     | auth             | bounded-write | —                                  | —                                  | Auth Github Start gateway method.                     |
 | `auth.session.exchange`                 | auth             | bounded-write | —                                  | —                                  | Auth Session Exchange gateway method.                 |
 | `auth.session.list`                     | auth             | read-only     | —                                  | —                                  | Auth Session List gateway method.                     |
 | `auth.session.refresh`                  | auth             | bounded-write | —                                  | —                                  | Auth Session Refresh gateway method.                  |

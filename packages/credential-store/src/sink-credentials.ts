@@ -1,22 +1,13 @@
 // Secrets an evidence sink needs sent to it (ADR-082). `credentials.json` keeps one-way hashes of
 // what others present to Farmslot; these are what Farmslot presents to a bucket or an artifact
 // service, so each is a private file beside the store, or a variable of the publishing process.
-import { randomUUID } from 'node:crypto';
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
 
 import { evidenceSinkSecretIssue } from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
+
+import { readPrivateFile, writePrivateFile } from './private-secret-file.js';
 
 /** The same names `evidence.publish.credential` accepts; each is safe as a file name. */
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
@@ -50,20 +41,12 @@ export function sinkCredentialVariable(name: string): string {
   return `${VARIABLE_PREFIX}${name.toUpperCase().replace(/[^A-Z0-9]/gu, '_')}`;
 }
 
-function readSecretFile(file: string): string {
-  const stats = statSync(file);
-  if (!stats.isFile()) refuse(`${file} is not a file.`);
-  if (process.platform !== 'win32' && stats.mode & 0o077)
-    refuse(`${file} can be read by other users. Run: chmod 600 ${file}`);
-  return readFileSync(file, 'utf8').trim();
-}
-
 /** The variable when set, else the stored file. No error repeats any part of the value. */
 export function readSinkCredential(name: string, env: NodeJS.ProcessEnv = process.env): string {
   const variable = sinkCredentialVariable(name);
   const file = sinkCredentialPath(name, env);
   const fromEnv = env[variable]?.trim();
-  const value = fromEnv || (existsSync(file) ? readSecretFile(file) : '');
+  const value = fromEnv || (existsSync(file) ? readPrivateFile(file, refuse) : '');
   if (!value)
     refuse(
       `No secret is stored for the credential ${name}. Pipe it to \`farmslot credential sink ${name}\`, or set ${variable}.`,
@@ -81,15 +64,7 @@ export function writeSinkCredential(
   const file = sinkCredentialPath(name, env);
   const value = secret.trim();
   assertValue(value);
-  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-  const partial = `${file}.${randomUUID()}.tmp`;
-  try {
-    writeFileSync(partial, `${value}\n`, { mode: 0o600, flag: 'wx' });
-    chmodSync(partial, 0o600);
-    renameSync(partial, file);
-  } finally {
-    rmSync(partial, { force: true });
-  }
+  writePrivateFile(file, value);
   return file;
 }
 

@@ -67,13 +67,11 @@ export function resolveNativeWorkspaceGrantPrincipal(
     });
     return solo.ok && solo.principal.id === claims.principalId ? solo.principal : null;
   }
-  runtime.store.ensureFresh();
-  const snapshot = runtime.store.snapshot();
-  const principal = snapshot.principals.find(
-    (record) => record.id === claims.principalId && (record.generation ?? 0) === claims.generation,
-  );
-  if (!principal || principal.subject.type === 'node') return null;
+  const resolved = runtime.resolver.resolvePrincipalId(claims.principalId, claims.generation);
+  if (!resolved.ok || resolved.principal.subject.type === 'node') return null;
+  const { principal } = resolved;
   const isAdmin = principal.roles.some((r) => r.role === 'admin' && r.scope.kind === 'global');
-  if (!isAdmin && !hasNativeWorkspaceAccess(principal, snapshot.principals)) return null;
+  if (!isAdmin && !hasNativeWorkspaceAccess(principal, runtime.store.snapshot().principals))
+    return null;
   return principal;
 }

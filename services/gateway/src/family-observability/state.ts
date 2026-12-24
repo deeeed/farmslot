@@ -2,8 +2,12 @@ import {
   hasUnsettledRunExecution,
   isActiveListRun,
   isSuccessfulRun,
+  type PrincipalRef,
+  type PRStatus,
   type Run,
 } from '@farmslot/protocol';
+
+import { runPrincipalOwner } from '../security/work-originator.js';
 
 export interface FamilyStateSummary {
   familyId: string;
@@ -81,6 +85,50 @@ export function findFamilyStateSummaryForPR(
   const latestRun = sortRunsByFreshness(candidateRuns)[0];
   const familyRuns = runs.filter((run) => familyKey(run) === familyKey(latestRun));
   return buildFamilyStateSummary(familyRuns);
+}
+
+/** The people behind a PR's runs: who created its family's root, and whose request was accepted. */
+function familyPeople(
+  runs: Run[],
+  params: { prNumber: number; project: string; familyId?: string },
+): { familyCreatedBy?: PrincipalRef; familyRequestedBy?: PrincipalRef[] } {
+  let root: Run | undefined;
+  const requesters = new Map<string, PrincipalRef>();
+  for (const run of runs) {
+    if (run.project !== params.project) continue;
+    if (familyKey(run) === params.familyId && (!root || run.createdAt < root.createdAt)) root = run;
+    if (run.prNumber !== params.prNumber || !run.requestedByPrincipalId) continue;
+    const requester = {
+      principalId: run.requestedByPrincipalId,
+      generation: run.requestedByPrincipalGeneration ?? 0,
+    };
+    requesters.set(`${requester.principalId}:${requester.generation}`, requester);
+  }
+  const owner = root && runPrincipalOwner(root);
+  return {
+    ...(owner
+      ? { familyCreatedBy: { principalId: owner.ownerId, generation: owner.ownerGeneration ?? 0 } }
+      : {}),
+    ...(requesters.size ? { familyRequestedBy: [...requesters.values()] } : {}),
+  };
+}
+
+/** The run-family fields of one PR's status. Only a family farmslot owns has a merge projection. */
+export function prFamilyStatus(
+  runs: Run[],
+  owned: FamilyStateSummary | null,
+  params: { prNumber: number; project: string },
+) {
+  return {
+    ownedFamily: Boolean(owned),
+    familyId: owned?.familyId ?? null,
+    familyRootTicketOrPr: owned?.familyRootTicketOrPr ?? null,
+    ...familyPeople(runs, { ...params, familyId: owned?.familyId }),
+    familyRunCount: owned?.familyRunCount,
+    activeFamilyRunCount: owned?.activeRunCount,
+    workflowState: owned?.workflowState,
+    latestRunId: owned?.latestRunId ?? null,
+  } satisfies Partial<PRStatus>;
 }
 
 const ROOT_FLOW_TYPES = new Set<Run['flowType']>(['fix-bug', 'dev']);

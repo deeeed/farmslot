@@ -1,3 +1,4 @@
+import { isAdoptedPRList } from './contracts/pr-mine.js';
 import type { SettingKey } from './surfaces/settings-view-state.js';
 import {
   EMPTY_LAUNCH_MEMORY,
@@ -54,12 +55,21 @@ export interface LeadPreferences {
   'lead.mode': LeadMode;
 }
 
+/**
+ * PRs the person took over on the PRs page, so every device counts them as theirs. The page's own
+ * button sets it; it has no settings row and no card may propose it.
+ */
+export interface MinePreferences {
+  'pr.mine.adopted': string[];
+}
+
 export type OperatorUiPreferences = {
   [K in OperatorPrefChoiceKey]: (typeof OPERATOR_PREF_VALUES)[K][number];
 } & SessionChapterPreferences &
   KeyboardShortcutPreferences &
   LaunchPreferences &
-  LeadPreferences;
+  LeadPreferences &
+  MinePreferences;
 
 /** Every preference the gateway keeps per identity. */
 export type OperatorPrefKey = keyof OperatorUiPreferences;
@@ -78,6 +88,7 @@ export const DEFAULT_OPERATOR_UI_PREFERENCES: Readonly<OperatorUiPreferences> = 
   'ui.keyboardShortcuts': {},
   'launch.memory': EMPTY_LAUNCH_MEMORY,
   'lead.mode': DEFAULT_LEAD_MODE,
+  'pr.mine.adopted': [],
 };
 
 /** The caller's own preferences, named by the exact identity generation they belong to. */
@@ -161,6 +172,7 @@ function isOperatorPrefValue<K extends OperatorPrefKey>(
   if (key === 'ui.keyboardShortcuts') return isKeyboardShortcutOverrides(value);
   if (key === 'launch.memory') return isLaunchMemory(value);
   if (key === 'lead.mode') return isLeadMode(value);
+  if (key === 'pr.mine.adopted') return isAdoptedPRList(value);
   if (!isOperatorPrefChoiceKey(key)) return false;
   const accepted: readonly unknown[] = OPERATOR_PREF_VALUES[key];
   return accepted.includes(value);
@@ -216,6 +228,7 @@ export function resolveOperatorPrefs(saved: unknown): OperatorUiPreferences {
     'ui.keyboardShortcuts': savedOrDefault(source, 'ui.keyboardShortcuts'),
     'launch.memory': savedOrDefault(source, 'launch.memory'),
     'lead.mode': savedOrDefault(source, 'lead.mode'),
+    'pr.mine.adopted': savedOrDefault(source, 'pr.mine.adopted'),
   };
 }
 
@@ -258,6 +271,7 @@ const OPERATOR_PREF_LABELS: Readonly<Record<OperatorPrefKey, string>> = {
   'ui.keyboardShortcuts': 'Keyboard shortcuts',
   'launch.memory': 'Last machine and recent folders',
   'lead.mode': 'Lead Mode',
+  'pr.mine.adopted': 'PRs taken over',
 };
 
 export function operatorPrefLabel(key: OperatorPrefKey): string {

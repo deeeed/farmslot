@@ -9,6 +9,7 @@ import {
 import { generateCredentialId, parseCredentialWire } from './credential-secret.js';
 import type { CredentialStore, StoredSecret } from './credential-store.js';
 import { CredentialStoreRefusalError } from './credential-store-lock.js';
+import { authorityBlock, authorityBlockError } from './external-identities.js';
 import { inlineSecretWork, type SecretWork } from './secret-work.js';
 
 export const PERSON_ACCESS_LIFETIME_MS = 60 * 60 * 1000;
@@ -17,6 +18,8 @@ export const PERSON_REFRESH_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
 export interface PersonSessionRecord extends PersonDeviceSession {
   refreshSecret: StoredSecret;
   sourceCredentialId?: string;
+  /** The linked GitHub identity whose sign-in began this session. */
+  externalIdentityId?: string;
 }
 
 export interface PersonAccessRecord {
@@ -62,6 +65,18 @@ export function activePersonSession(
   id: string,
   now: number,
 ): PersonSessionRecord | undefined {
+  const record = unendedPersonSession(store, id, now);
+  const principal =
+    record && store.principals.find((candidate) => candidate.id === record.principalId);
+  return principal && !authorityBlock(store, principal, now) ? record : undefined;
+}
+
+/** A session that has not ended. During a long GitHub outage it may still have no authority. */
+function unendedPersonSession(
+  store: CredentialStore,
+  id: string,
+  now: number,
+): PersonSessionRecord | undefined {
   const record = store.personSessions.find((session) => session.id === id);
   if (!record || record.revokedAt !== null || Date.parse(record.refreshExpiresAt) <= now)
     return undefined;
@@ -82,10 +97,21 @@ export function activePersonSession(
 }
 
 export function activePersonAccess(store: CredentialStore, accessId: string, now: number) {
+  const current = unendedPersonAccess(store, accessId, now);
+  return current && !authorityBlock(store, current.principal, now) ? current : undefined;
+}
+
+/**
+ * An access token whose session has not ended, with its person. The caller still asks
+ * `authorityBlock` whether that person has authority now: paused is not signed out.
+ */
+export function unendedPersonAccess(store: CredentialStore, accessId: string, now: number) {
   const access = store.personAccessTokens.find((record) => record.id === accessId);
   if (!access || Date.parse(access.expiresAt) <= now) return undefined;
-  const session = activePersonSession(store, access.sessionId, now);
-  return session ? { access, session } : undefined;
+  const session = unendedPersonSession(store, access.sessionId, now);
+  const principal =
+    session && store.principals.find((candidate) => candidate.id === session.principalId);
+  return session && principal ? { access, session, principal } : undefined;
 }
 
 export function listPersonSessions(
@@ -131,7 +157,7 @@ export function exchangePersonCredential(
     principal.generation ?? 0,
     device,
     now,
-    source.id,
+    { sourceCredentialId: source.id },
     secrets,
   );
 }
@@ -143,12 +169,14 @@ export function issuePersonSession(
   generation: number,
   device: PersonDeviceDescription,
   now: number,
-  sourceCredentialId?: string,
+  source: Pick<PersonSessionRecord, 'sourceCredentialId' | 'externalIdentityId'> = {},
   secrets: SecretWork = inlineSecretWork,
 ): PersonSessionMutation<PersonSessionGrant> {
   const principal = store.principals.find((candidate) => candidate.id === principalId);
   if (principal?.subject.type !== 'person' || (principal.generation ?? 0) !== generation)
     throw new CredentialStoreRefusalError('Pairing identity is no longer valid.', 'AUTH_FAILED');
+  const block = authorityBlock(store, principal, now);
+  if (block) throw authorityBlockError(block);
   const description = parsePersonDeviceDescription(device);
   if (!description)
     throw new CredentialStoreRefusalError(
@@ -168,7 +196,7 @@ export function issuePersonSession(
     refreshExpiresAt: new Date(now + PERSON_REFRESH_LIFETIME_MS).toISOString(),
     revokedAt: null,
     refreshSecret: refresh.stored,
-    ...(sourceCredentialId ? { sourceCredentialId } : {}),
+    ...source,
   };
   return grantAccess(
     { ...store, personSessions: [...store.personSessions, session] },
@@ -186,8 +214,12 @@ export function refreshPersonSession(
   secrets: SecretWork = inlineSecretWork,
 ): PersonSessionMutation<PersonSessionGrant> {
   const parsed = parsePersonSessionToken(refreshToken, 'fsr');
-  const record = parsed && activePersonSession(store, parsed.id, now);
+  const record = parsed && unendedPersonSession(store, parsed.id, now);
   if (!record || !parsed || !secrets.verify(parsed.secret, record.refreshSecret)) throw ended();
+  // Paused is not ended: the client keeps its session and refreshes again once GitHub answers.
+  const principal = store.principals.find((candidate) => candidate.id === record.principalId);
+  const block = principal && authorityBlock(store, principal, now);
+  if (block) throw authorityBlockError(block);
   const session: PersonSessionRecord = {
     ...record,
     lastRefreshedAt: new Date(now).toISOString(),

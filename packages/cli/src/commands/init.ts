@@ -1,5 +1,4 @@
-import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 
 import type { Command } from 'commander';
 
@@ -13,10 +12,9 @@ import {
 
 import { bold, dim, green, red, yellow } from '../colors.js';
 import { GatewayClient, type GatewayConnection } from '../gateway-client.js';
+import { gatewayNativeOwnerConfigured } from '../gateway-native-owner.js';
 import { DEFAULT_GATEWAY_PORT, resolveGatewayTarget } from '../gateway-profiles.js';
-import { gatewayPlistPath, plistString, systemServiceHost } from '../gateway-service.js';
 import {
-  checkoutEnvHasNativeOwner,
   type InitOptions,
   type InitPrompts,
   InitUsageError,
@@ -24,7 +22,7 @@ import {
   parseCopilotPreset,
   runInit,
 } from '../onboarding/init.js';
-import { repoRoot } from '../onboarding/workspace.js';
+import { openUrl } from '../open-url.js';
 import { OutputContext } from '../output.js';
 
 import { isGatewayHomeActivated } from './gateway.js';
@@ -166,28 +164,6 @@ async function configureGatewayCopilot(
   } finally {
     connection.close();
   }
-}
-
-function gatewayNativeOwnerConfigured(): boolean {
-  try {
-    const plistPath = gatewayPlistPath(systemServiceHost(), 'prod');
-    if (existsSync(plistPath)) {
-      const plistText = readFileSync(plistPath, 'utf8');
-      if (plistString(plistText, 'FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID')?.trim()) return true;
-      const workingDir = plistString(plistText, 'WorkingDirectory')?.trim();
-      if (workingDir && checkoutEnvHasNativeOwner(workingDir)) return true;
-      return false;
-    }
-  } catch {
-    // Fall back to process env and checkout .env when the launchd plist cannot be read.
-  }
-  if (process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID?.trim()) return true;
-  return checkoutEnvHasNativeOwner(repoRoot());
-}
-
-function openUrl(url: string): void {
-  const opener = process.platform === 'darwin' ? 'open' : 'xdg-open';
-  spawn(opener, [url], { stdio: 'ignore', detached: true }).unref();
 }
 
 export function registerInitCommand(program: Command): void {

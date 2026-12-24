@@ -31,6 +31,8 @@ import {
   saveProfiles,
   storedProfileCredential,
 } from '../gateway-profiles.js';
+import { signInWithGitHub } from '../github-login.js';
+import { openUrl } from '../open-url.js';
 import { OutputContext } from '../output.js';
 import { withProgress } from '../progress.js';
 
@@ -62,6 +64,8 @@ interface LoginOptions {
   password?: boolean;
   passwordStdin?: boolean;
   principal?: string;
+  github?: boolean;
+  browser?: boolean;
 }
 
 /**
@@ -101,11 +105,62 @@ export function resolveLoginProfileName(
   return undefined;
 }
 
+/** Exchanges the one credential these options name, without saving anything yet. */
+async function presentCredential(
+  opts: LoginOptions,
+  name: string,
+  profile: GatewayProfilesFile['gateways'][string],
+  output: OutputContext,
+) {
+  let stagedPerson: StagedPersonExchange | undefined;
+  let stagedSecret: { authMode: 'token' | 'password'; secret: string } | undefined;
+  if (opts.code) {
+    try {
+      const exchanged = await withProgress(
+        `Exchanging pairing code for ${name}`,
+        () => exchangePairingCode(profile.url, opts.code as string),
+        !isMachineMode(output),
+      );
+      stagedSecret = { authMode: exchanged.authMode, secret: exchanged.secret };
+    } catch (error) {
+      if (!hasAuthErrorCode(error, 'AUTH_PERSON_SESSION_REQUIRED')) throw error;
+      stagedPerson = await exchangePerson(profile, { code: opts.code });
+    }
+  } else if (opts.token) {
+    stagedSecret = { authMode: 'token', secret: opts.token };
+  } else if (opts.password || opts.passwordStdin) {
+    if (!passwordProtectedUrl(profile.url)) {
+      throw new Error(passwordTransportMessage());
+    }
+    const password = await readExistingPassword({
+      passwordStdin: opts.passwordStdin,
+      json: output.json,
+    });
+    const principalId = opts.principal?.trim();
+    stagedPerson = await withProgress(
+      `Signing in to ${name}`,
+      () =>
+        exchangePerson(profile, {
+          password,
+          ...(principalId ? { principalId } : {}),
+        }),
+      !isMachineMode(output),
+    );
+  } else if (opts.github)
+    stagedPerson = await signInWithGitHub(profile.url, (url) => {
+      process.stderr.write(`Sign in with GitHub in your browser:\n  ${url}\n`);
+      if (opts.browser !== false) openUrl(url);
+    });
+  return { stagedPerson, stagedSecret };
+}
+
 export function registerAuthCommands(program: Command): void {
   program
     .command('login')
-    .description('Authenticate a gateway profile (pairing code, token, or password)')
+    .description('Authenticate a gateway profile (GitHub, pairing code, token, or password)')
     .argument('[profile]', 'profile name; defaults to the active profile')
+    .option('--github', 'sign in with GitHub in your browser, where the gateway offers it')
+    .option('--no-browser', 'print the GitHub address instead of opening it')
     .option('--code <pairing-code>', 'pairing code from Command Center / pairing.create')
     .option('--token <token>', 'gateway token, or - to read it from stdin', readTokenArgument)
     .option(
@@ -127,9 +182,13 @@ export function registerAuthCommands(program: Command): void {
           process.exit(1);
         }
         const passwordRequested = Boolean(opts.password || opts.passwordStdin);
-        const flagCount = [opts.code, opts.token, passwordRequested].filter(Boolean).length;
+        const flagCount = [opts.code, opts.token, passwordRequested, opts.github].filter(
+          Boolean,
+        ).length;
         if (flagCount > 1) {
-          output.error('use exactly one of --code, --token, or --password/--password-stdin');
+          output.error(
+            'use exactly one of --github, --code, --token, or --password/--password-stdin',
+          );
           process.exit(1);
         }
         if (opts.principal && !passwordRequested) {
@@ -141,41 +200,7 @@ export function registerAuthCommands(program: Command): void {
         const { name } = requireProfile(profiles, targetProfile, output);
         const profile = profiles.gateways[name];
 
-        let stagedPerson: StagedPersonExchange | undefined;
-        let stagedSecret: { authMode: 'token' | 'password'; secret: string } | undefined;
-        if (opts.code) {
-          try {
-            const exchanged = await withProgress(
-              `Exchanging pairing code for ${name}`,
-              () => exchangePairingCode(profile.url, opts.code as string),
-              !isMachineMode(output),
-            );
-            stagedSecret = { authMode: exchanged.authMode, secret: exchanged.secret };
-          } catch (error) {
-            if (!hasAuthErrorCode(error, 'AUTH_PERSON_SESSION_REQUIRED')) throw error;
-            stagedPerson = await exchangePerson(profile, { code: opts.code });
-          }
-        } else if (opts.token) {
-          stagedSecret = { authMode: 'token', secret: opts.token };
-        } else if (passwordRequested) {
-          if (!passwordProtectedUrl(profile.url)) {
-            throw new Error(passwordTransportMessage());
-          }
-          const password = await readExistingPassword({
-            passwordStdin: opts.passwordStdin,
-            json: Boolean(globals.json),
-          });
-          const principalId = opts.principal?.trim();
-          stagedPerson = await withProgress(
-            `Signing in to ${name}`,
-            () =>
-              exchangePerson(profile, {
-                password,
-                ...(principalId ? { principalId } : {}),
-              }),
-            !isMachineMode(output),
-          );
-        }
+        let { stagedPerson, stagedSecret } = await presentCredential(opts, name, profile, output);
         // No credential flags: verify whatever is stored (or that none is needed).
 
         let probe: GatewayAuthProbe;

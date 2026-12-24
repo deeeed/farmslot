@@ -20,6 +20,9 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `assessment.summary`                    | admin                |                                                                                    |
 | `assessment.test`                       | admin                |                                                                                    |
 | `auth.connect`                          | admin                |                                                                                    |
+| `auth.github.link.complete`             | admin                |                                                                                    |
+| `auth.github.link.start`                | admin                |                                                                                    |
+| `auth.github.start`                     | admin                |                                                                                    |
 | `auth.session.exchange`                 | admin                |                                                                                    |
 | `auth.session.list`                     | admin                |                                                                                    |
 | `auth.session.refresh`                  | admin                |                                                                                    |

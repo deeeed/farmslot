@@ -34,6 +34,9 @@ export function gatewayAuthenticationRefused(error: unknown): boolean {
     'AUTH_FORBIDDEN',
     'AUTH_PERSON_SESSION_REQUIRED',
     'AUTH_SESSION_ENDED',
+    // GitHub does not vouch for the person right now: show why instead of retrying behind their back.
+    'AUTH_MEMBERSHIP_SUSPENDED',
+    'AUTH_MEMBERSHIP_UNVERIFIED',
     // Sign-in field refusals: the person must change what they typed, so reconnecting cannot help.
     'AUTH_TRANSPORT_INSECURE',
     'PAIRING_FAILED',

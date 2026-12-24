@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type { PRMonitor, PRReviewIntent, PRStatus } from '@farmslot/protocol';
+import { type PRMonitor, prRefKey, type PRReviewIntent, type PRStatus } from '@farmslot/protocol';
 
 import {
   prBoardUrlStateFromHash,
@@ -12,7 +12,6 @@ import {
 import {
   buildPRWorkspaceEntries,
   isTerminalPREntry,
-  prWorkspaceKey,
   prWorkspaceNavigation,
 } from './pr-workspace.js';
 
@@ -109,7 +108,7 @@ test('repository and host identity prevent same-number PR collisions', () => {
     false,
   );
   assert.equal(entries.length, 3);
-  assert.equal(new Set(entries.map((entry) => prWorkspaceKey(entry.key))).size, 3);
+  assert.equal(new Set(entries.map((entry) => prRefKey(entry.key))).size, 3);
   assert(prKeyEqual({ repo: 'Org/App', pr: 7 }, { repo: 'org/app', pr: 7, host: 'github.com' }));
   assert(!prKeyEqual(entries[0].key, entries[2].key));
   const hash = prBoardUrlStateHash(

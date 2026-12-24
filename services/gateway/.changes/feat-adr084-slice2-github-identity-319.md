@@ -1,0 +1,3 @@
+- Let people sign in with a linked GitHub account, and check organization membership every hour, at refresh, and on GitHub's removal webhook.
+- End every session and pause rules, monitors and queued work when a person leaves the organization. Uninstalling the App or a GitHub outage does neither until 24 hours pass without a confirmed membership, also across restarts.
+- Report who created and requested the runs behind each pull request.

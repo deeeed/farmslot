@@ -21,6 +21,7 @@ export const GATEWAY_HTTP_METHODS = [
   'http.run-artifact',
   'http.clip',
   'http.voice-transcribe',
+  'http.github-identity',
   'http.webhook-github',
   'http.webhook-jira',
   'http.options',
