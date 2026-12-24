@@ -79,6 +79,7 @@ import {
   slotWriteFileAtomic,
 } from '../core/slot-io.js';
 import { usesEvalTrialCapsule, workerFamilyId } from '../evals/trial-policy.js';
+import { BLIND_EVAL_ISOLATION } from '../evals/worker-isolation.js';
 import {
   buildFollowUpScopeContractSection,
   materializeInheritedContext,
@@ -1393,8 +1394,9 @@ export async function writeTaskFile(
     projectVars.projectJson.reference_repos,
     slotVars.remoteRepo,
   );
+  const blindTrial = Boolean(run.engineState?.evalExperiment?.blind);
   for (const reference of referenceCheckouts) {
-    const bound = reference.present ? reference.path : '';
+    const bound = reference.present && !blindTrial ? reference.path : '';
     vars[`${reference.name}_repo`] = bound;
     vars[`${reference.name.toUpperCase()}_REPO`] = bound;
   }
@@ -1475,6 +1477,7 @@ export async function writeTaskFile(
     (run.engineState?.evalExperiment?.blind?.executionPolicy === 'normal-slot'
       ? '\nDo not look up the original answer: do not fetch or read newer Git history, reference PRs or patches, earlier task artifacts, or other checkouts to find the fix.\n'
       : '') +
+    (blindTrial ? BLIND_EVAL_ISOLATION : '') +
     (run.flowType === 'review-pr'
       ? `\n\n${renderApprovalPolicy(projectVars.projectJson.approvalPolicy)}\n\n${renderReviewResultInstructions('artifacts/review-result.json')}`
       : '');
@@ -1555,7 +1558,7 @@ export async function writeTaskFile(
     // The operator's note is an override: the renderer puts it ahead of the task and
     // gives it a checklist step, instead of tacking it onto the end of the document.
     ...(run.taskNote && nodeRendersOperatorNote ? { operatorNote: run.taskNote } : {}),
-    ...(referenceCheckouts.length ? { referenceCheckouts } : {}),
+    ...(referenceCheckouts.length && !blindTrial ? { referenceCheckouts } : {}),
     ...(splitChecklist
       ? {}
       : {

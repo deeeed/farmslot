@@ -1010,7 +1010,12 @@ test('blind task generation publishes the contained browser CDP port', async (t)
     if (taskPath) await rm(path.dirname(taskPath), { recursive: true, force: true });
   });
   taskPath = await writeTaskFixture(run, { skipCollisionCheck: true });
-  assert.match(await readFile(taskPath, 'utf8'), /^CDP_PORT: 19444$/mu);
+  const task = await readFile(taskPath, 'utf8');
+  assert.match(task, /^CDP_PORT: 19444$/mu);
+  // Capsule workers carry the farm's isolation rules too, once.
+  assert.equal(task.split('## Blind eval isolation').length, 2);
+  for (const rule of ['sibling `*-ref/` checkout', '/tmp/capture-helper-*', '`pkill`', '`kill`'])
+    assert.ok(task.includes(rule), rule);
 });
 
 test('blind eval worker inputs carry no PR number, URL, title or operator family id', async (t) => {
@@ -1535,6 +1540,7 @@ for (const policy of ['normal-slot', undefined] as const) {
     taskPath = await writeTaskFixture(run, { skipCollisionCheck: true });
     const task = await readFile(taskPath, 'utf8');
     assert.equal(task.includes('Do not look up the original answer:'), !!policy);
+    assert.equal(task.includes('## Blind eval isolation'), !!policy);
     assert.doesNotMatch(task, /executionPolicy|referencePatchId|experimentManifestPath/);
   });
 }
