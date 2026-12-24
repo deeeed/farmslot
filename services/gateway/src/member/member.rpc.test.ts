@@ -1,8 +1,8 @@
 // @farmslot:serial — starts gateways on its own farm root, which it sets for the whole process.
 // ADR-084 slice 3 over real gateway sockets, with a local GitHub that answers who may read what.
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { delimiter, join } from 'node:path';
 import test, { mock, type TestContext } from 'node:test';
 
 import {
@@ -382,7 +382,14 @@ test('a request stays held until a team owner accepts the commit they saw', asyn
   const auth = f.gateway.runtime;
   const monitors = await initPRMonitoring(auth, broadcastPrincipalEvent, false);
   const rules = await initPRRules(auth, broadcastPrincipalEvent, false, monitors);
+  // An accepted review reads GitHub through gh. This one has no login, so nothing leaves the test.
+  const bin = join(farm, 'bin');
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, 'gh'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  const path = process.env.PATH;
+  process.env.PATH = [bin, path].join(delimiter);
   t.after(() => {
+    process.env.PATH = path;
     rules.stop();
     monitors.stop();
   });
@@ -458,6 +465,8 @@ test('a request stays held until a team owner accepts the commit they saw', asyn
   assert.equal((await accept()).code, undefined);
   const [submission] = submissions();
   assert.equal(submission.ownerId, owner.id, 'the owner answers for the review');
+  // The first refresh runs behind the answer and writes the rules file; it must not outlive this test.
+  await rules.refreshSubmission(owner.id, submission.id);
   assert.deepEqual(submission.accepted, {
     requestId: waiting.id,
     requestedBy: waiting.requestedBy,
