@@ -59,8 +59,8 @@ export function respawnRetained(
   command: string,
   beforeRespawn: RunnerPromptMutation | undefined,
 ) {
-  const shell = workerShellPrefix(options.vars.slotId, options.runId);
-  return respawnTmuxWindowWithCommand(options.vars, window, `${shell}${command}`, {
+  const launch = `${workerShellPrefix(options.vars.slotId, options.runId)}${command}`;
+  return respawnTmuxWindowWithCommand(options.vars, window, launch, {
     preserveWindowAfterExit: true,
     blindEnvironment: options.blindTrialBoundary
       ? blindLaunchEnvironment(options.vars, options.runnerId, options.model)
