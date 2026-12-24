@@ -1,0 +1,1 @@
+- `farmslot doctor --nodes --machine <name>` for a node without slots shows only what was checked on it: its connection, build and worker CLI login. It no longer lists slot setup it was never compared on.

@@ -1,0 +1,1 @@
+- `farmslot doctor --nodes` no longer fails a connected node whose pool config has no slots. It checks that the node answers a command, still compares its build and worker CLI login, and reports it as a "Node without slots". A connected machine that no pool config names still fails.

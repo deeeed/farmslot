@@ -206,7 +206,7 @@ async function nodeParitySection(
 }
 
 /** Checks about one node each, which name it in their id. */
-const NODE_CHECKS = ['native-host-skew:', 'capture-stream:', 'worker-cli:'];
+const NODE_CHECKS = ['native-host-skew:', 'capture-stream:', 'worker-cli:', 'slotless:'];
 
 /** A report about one machine leaves out such checks of the others. */
 function ownChecks(section: GatewayDoctorSection, machine?: string): GatewayDoctorSection {
