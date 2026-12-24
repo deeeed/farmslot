@@ -1,5 +1,6 @@
 import { html, LitElement, nothing } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
+import { repeat } from 'lit/directives/repeat.js';
 
 import {
   Events,
@@ -166,7 +167,12 @@ export class HeldReviewRequests extends LitElement {
     >
       <h2>Review requests from members (${this.requests.length})</h2>
       <ul>
-        ${this.requests.map((request) => this.renderRequest(request))}
+        ${repeat(
+          this.requests,
+          // The chosen team and note consent live in the row's form: it must stay with its request.
+          ({ id }) => id,
+          (request) => this.renderRequest(request),
+        )}
       </ul>
     </section>`;
   }

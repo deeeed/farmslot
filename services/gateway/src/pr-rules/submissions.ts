@@ -48,6 +48,8 @@ export function createReviewSubmission(
       throw new Error('Idempotency key was already used for a different review request');
     return existing;
   }
+  if (accepted && data.submissions?.some((item) => item.accepted?.requestId === accepted.requestId))
+    throw new Error('This review request was already accepted');
   if (request.sourceReviewRunId !== sourceReview?.runId)
     throw new Error('Linked QA requires gateway-verified source review provenance');
   const team = data.teams.find(
@@ -80,8 +82,8 @@ export function createReviewSubmission(
   return submission;
 }
 
-/** Why this PR may not be reviewed now. An acceptance covers one commit under one team revision. */
-function submissionProblem(
+/** An acceptance covers one commit under one team revision. */
+function supersededReason(
   accepted: AcceptedReviewRequest | undefined,
   item: PRRulePreviewItem,
   teamRevision: number,
@@ -90,6 +92,20 @@ function submissionProblem(
     return 'The pull request changed after this review request was accepted; it needs a new request';
   if (accepted && accepted.teamRevision !== teamRevision)
     return 'The team policy changed after this review request was accepted; it needs a new request';
+  return undefined;
+}
+
+/** Why this PR may not be reviewed now. A superseded acceptance is over; anything else may pass. */
+function submissionProblem(
+  submission: PRReviewSubmission,
+  item: PRRulePreviewItem,
+  teamRevision: number,
+): string | undefined {
+  const superseded = supersededReason(submission.accepted, item, teamRevision);
+  if (superseded) {
+    submission.supersededAt = submission.checkedAt;
+    return superseded;
+  }
   if (item.match.state === 'match') return undefined;
   return item.match.reasons.join('; ') || 'PR does not match the team review policy';
 }
@@ -101,6 +117,11 @@ function requesterOf(
   if (!accepted) return {};
   const { requestedBy, note } = accepted;
   return { requestedBy, ...(note ? { requesterNote: note } : {}) };
+}
+
+/** Nothing refreshes or runs it again. */
+export function submissionEnded(submission: PRReviewSubmission): boolean {
+  return Boolean(submission.cancelledAt ?? submission.supersededAt);
 }
 
 /** Updates the same intent collection used by rules; submission receipts retain replay identity. */
@@ -116,7 +137,7 @@ export async function applyReviewSubmission(
     (entry) => entry.id === id && matchesPrincipalOwner(entry, ownerId),
   );
   if (!submission) throw new Error('Review request not found');
-  if (submission.cancelledAt) return submission;
+  if (submissionEnded(submission)) return submission;
   const team = data.teams.find(
     (item) => item.id === submission.request.teamId && matchesPrincipalOwner(item, ownerId),
   );
@@ -146,7 +167,7 @@ export async function applyReviewSubmission(
     if (monitoredPRKey(item.subject.pr) !== monitoredPRKey(submission.request.pr))
       throw new Error('Review observation returned a different PR');
     delete submission.error;
-    const problem = submissionProblem(submission.accepted, item, team.revision);
+    const problem = submissionProblem(submission, item, team.revision);
     if (problem) submission.error = problem;
     else {
       const allRounds = data.intents.filter(

@@ -813,6 +813,8 @@ async function dispatchMessage(
       });
       return;
     }
+    // Closed while its credential was checked: its close handler already ran and will not run again.
+    if (!isActiveClient(state)) return;
     state.authenticated = true;
     liftPreAuthPayloadLimit(state);
     state.clientKind = clientKind;

@@ -49,7 +49,7 @@ import {
   runWithSystemOriginator,
 } from '../security/work-originator.js';
 
-import { acceptedRequests, queuedForSameReview } from './accepted-requests.js';
+import { acceptedRequests, queuedForSameReview, requestersChanged } from './accepted-requests.js';
 import { reviewIntentAuthorized } from './intents.js';
 import { publicationForIntent } from './publication-policy.js';
 import { preferRetainedReviewer } from './reviewer-continuity.js';
@@ -451,7 +451,7 @@ export class PRReviewDispatcher implements PRQueueAdmissionHooks {
       item.prWork?.kind === 'review' ? this.store.intent(item.prWork.sourceId) : undefined;
     if (!intent || intent.queueItemId !== item.id)
       return { ready: false, reason: 'Review queue linkage is not ready' };
-    const reason = this.refusal(intent, item);
+    const reason = this.refusal(intent, item) ?? requestersChanged(intent, item);
     if (reason) return { ready: false, reason };
     const active = intent.contributions.filter((source) => source.eligible);
     const project = active[0]?.project;
@@ -585,7 +585,7 @@ export class PRReviewDispatcher implements PRQueueAdmissionHooks {
         ])
     )
       throw new Error('PR review admission changed; revalidate before dispatch');
-    const reason = this.refusal(intent, item);
+    const reason = this.refusal(intent, item) ?? requestersChanged(intent, item);
     if (reason) throw new Error(reason);
   }
 

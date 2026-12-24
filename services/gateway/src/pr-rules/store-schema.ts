@@ -158,6 +158,7 @@ const validate = ajv.compile<PRRuleStoreData>({
           priorExecutionIds: { type: 'array', items: text, uniqueItems: true },
           checkedAt: timestamp,
           cancelledAt: timestamp,
+          supersededAt: timestamp,
           error: text,
           createdAt: timestamp,
           updatedAt: timestamp,

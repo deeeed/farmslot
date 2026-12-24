@@ -398,7 +398,13 @@ export function signInGitHubIdentity(
     status: 'active',
     suspendedAt: null,
   };
-  const next = syncMemberGrant(replaceIdentity(store, record), record, member.eligible);
+  // The hourly check may have asked again since GitHub confirmed this sign-in; the later answer wins.
+  const latest = member.checkedAt >= Date.parse(identity.lastCheckedAt);
+  const next = syncMemberGrant(
+    replaceIdentity(store, record),
+    record,
+    latest ? member.eligible : undefined,
+  );
   return issue(next, record);
 }
 

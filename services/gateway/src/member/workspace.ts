@@ -15,6 +15,7 @@ import type {
 
 import { GatewayMethodError } from '../core/method-error.js';
 import { getNode } from '../fleet/machine-registry.js';
+import type { RepositoryRef } from '../github-identity/repository-access.js';
 import { peekServedPRList, prListResourceKey } from '../methods/pr/list-cache.js';
 import {
   addHeldRequest,
@@ -38,6 +39,12 @@ export function boardRow(repo: string, pr: number): PRStatus | undefined {
   return boardRows().find((row) => row.pr === pr && row.repo.toLowerCase() === name);
 }
 
+/** The PR a request was made for, and not one with the same number under a reused name. */
+export function requestedRow(record: HeldRequestRecord): PRStatus | undefined {
+  const row = boardRow(record.repo, record.pr);
+  return row?.repositoryId === record.repositoryId ? row : undefined;
+}
+
 function memberRow(row: PRStatus, mine: boolean): MemberPR {
   // Named one by one: a new field of the farm's list must not reach members by itself.
   return {
@@ -57,8 +64,8 @@ function memberRow(row: PRStatus, mine: boolean): MemberPR {
   };
 }
 
-function canSee(reader: MemberReader | undefined, repo: string): boolean {
-  return reader?.github !== undefined && reader.access.canRead(repo, reader.github.userId);
+function canSee(reader: MemberReader | undefined, repository: RepositoryRef): boolean {
+  return reader?.github !== undefined && reader.access.canRead(repository, reader.github.userId);
 }
 
 function acceptedPRs(requests: readonly HeldRequestRecord[]): Set<string> {
@@ -81,7 +88,7 @@ function boardFor(
   const github = reader?.github;
   const login = github && (reader.access.login(github.userId) ?? github.login).toLowerCase();
   const prs = rows
-    .filter((row) => everything || canSee(reader, row.repo))
+    .filter((row) => everything || canSee(reader, row))
     .map((row) =>
       memberRow(
         row,
@@ -132,7 +139,7 @@ export function memberWorkspaceFingerprint(reader: MemberReader): string {
   const requests = heldRequestsOf(reader.owner);
   return JSON.stringify([
     boardFor(reader, requests, false),
-    requests.filter((request) => canSee(reader, request.repo)).map(ownRequest),
+    requests.filter((request) => canSee(reader, request)).map(ownRequest),
     nodesOf(reader),
   ]);
 }
@@ -156,7 +163,7 @@ export function memberReviewList(principal: Principal): MemberReviewListResult {
   const everything = isAdminPrincipal(principal);
   return {
     requests: heldRequestsOf(principalOwner(principal))
-      .filter((request) => everything || canSee(reader, request.repo))
+      .filter((request) => everything || canSee(reader, request))
       .map(ownRequest),
   };
 }
@@ -185,8 +192,14 @@ export function holdReview(principal: Principal, params: PRReviewHoldParams): PR
     },
     params.note?.trim(),
     // One answer for "no such PR" and "not yours to see": the difference would reveal private PRs.
-    row?.headSha && row.prState === 'OPEN' && canSee(reader, row.repo)
-      ? { repo: row.repo, pr: row.pr, title: row.title, headSha: row.headSha }
+    row?.headSha && row.repositoryId && row.prState === 'OPEN' && canSee(reader, row)
+      ? {
+          repo: row.repo,
+          repositoryId: row.repositoryId,
+          pr: row.pr,
+          title: row.title,
+          headSha: row.headSha,
+        }
       : undefined,
   );
   if (!record)

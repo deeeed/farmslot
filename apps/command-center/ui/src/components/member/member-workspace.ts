@@ -27,7 +27,6 @@ import { memberStyles } from './member-workspace-styles.js';
 interface Workspace {
   board: MemberPRListResult;
   requests: MemberReviewRequest[];
-  nodes: MemberNodeListResult['nodes'];
 }
 
 const TAB_LABELS: Record<MemberTab, string> = {
@@ -73,8 +72,10 @@ function prFacts(pr: MemberPR): string {
 @customElement('member-workspace')
 export class MemberWorkspace extends LitElement {
   @state() private workspace: Workspace | null = null;
+  @state() private nodes: MemberNodeListResult['nodes'] | null = null;
   @state() private error = '';
   @state() private asking = '';
+  @state() private note = '';
   @state() private sending = false;
   @state() private askError = '';
   private reads = 0;
@@ -108,7 +109,8 @@ export class MemberWorkspace extends LitElement {
       gateway.subscribe(Events.MEMBER_WORKSPACE_UPDATED, () => void this.read()),
       gateway.onConnectionChange((connection) => {
         if (connection === 'connected') void this.read();
-        else this.requestUpdate();
+        // Access to a repository can end while nobody can say so here.
+        else this.workspace = null;
       }),
       browserViewState.subscribe(() => this.requestUpdate()),
     ];
@@ -131,18 +133,21 @@ export class MemberWorkspace extends LitElement {
       ]);
       if (read !== this.reads) return;
       // Replaced whole, so a repository whose access ended leaves nothing behind.
-      this.workspace = { board, requests, nodes };
+      this.workspace = { board, requests };
+      this.nodes = nodes;
       this.error = '';
     } catch (error) {
+      if (read !== this.reads) return;
+      this.workspace = null;
       // A lost connection is shown as such, and the next connection reads again.
-      if (read === this.reads && gateway.connectionState === 'connected')
+      if (gateway.connectionState === 'connected')
         this.error = error instanceof Error ? error.message : String(error);
     }
   }
 
   private async requestReview(event: Event, pr: MemberPR): Promise<void> {
     event.preventDefault();
-    const note = this.renderRoot.querySelector('textarea')?.value.trim();
+    const note = this.note.trim();
     const params: PRReviewHoldParams = { repo: pr.repo, pr: pr.pr, ...(note ? { note } : {}) };
     this.sending = true;
     this.askError = '';
@@ -165,6 +170,10 @@ export class MemberWorkspace extends LitElement {
         aria-label="Note for the team (optional)"
         placeholder="Note for the team (optional)"
         data-testid="member-review-note"
+        .value=${this.note}
+        @input=${(event: InputEvent) => {
+          if (event.target instanceof HTMLTextAreaElement) this.note = event.target.value;
+        }}
       ></textarea>
       ${this.askError ? html`<p class="error" role="alert">${this.askError}</p>` : nothing}
       <div class="row">
@@ -203,6 +212,7 @@ export class MemberWorkspace extends LitElement {
                 data-testid="member-request-review"
                 @click=${() => {
                   this.asking = key;
+                  this.note = '';
                   this.askError = '';
                 }}
               >
@@ -265,7 +275,7 @@ export class MemberWorkspace extends LitElement {
     </ul>`;
   }
 
-  private renderMachines({ nodes }: Workspace) {
+  private renderMachines(nodes: MemberNodeListResult['nodes']) {
     return html`
       ${nodes.length
         ? html`<ul>
@@ -298,27 +308,27 @@ export class MemberWorkspace extends LitElement {
               ${TAB_LABELS[value]}
             </button>`,
         )}
-        ${workspace?.nodes.length ? html`<a href="#native">Chat</a>` : nothing}
+        ${this.nodes?.length ? html`<a href="#native">Chat</a>` : nothing}
       </nav>
       <main>
         ${gateway.connectionState === 'connected'
           ? nothing
-          : html`<p role="status">Reconnecting. This is what the gateway last sent.</p>`}
+          : html`<p role="status">Reconnecting to the gateway…</p>`}
         ${this.error
           ? html`<p class="error" role="alert">
               ${this.error}
               <button type="button" @click=${() => void this.read()}>Retry</button>
             </p>`
           : nothing}
-        ${workspace
-          ? tab === 'prs'
+        ${tab === 'machines' && this.nodes
+          ? this.renderMachines(this.nodes)
+          : tab === 'prs' && workspace
             ? this.renderPRs(workspace)
-            : tab === 'requests'
+            : tab === 'requests' && workspace
               ? this.renderRequests(workspace)
-              : this.renderMachines(workspace)
-          : this.error
-            ? nothing
-            : html`<p role="status">Loading…</p>`}
+              : this.error || gateway.connectionState !== 'connected'
+                ? nothing
+                : html`<p role="status">Loading…</p>`}
       </main>
     </div>`;
   }

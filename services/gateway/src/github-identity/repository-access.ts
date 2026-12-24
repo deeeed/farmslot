@@ -9,6 +9,18 @@ const REFRESH_MS = 10 * 60_000;
 const RETRY_MS = 60_000;
 const CONCURRENT_CHECKS = 5;
 
+/** A repository as a row or request names it. Without its number nobody can be shown it. */
+export interface RepositoryRef {
+  repo: string;
+  repositoryId?: number;
+}
+
+/** The repositories one person's workspace names. */
+export interface AccessWanted {
+  userId: number;
+  repos: readonly string[];
+}
+
 interface Answer {
   allowed: boolean;
   at: number;
@@ -31,11 +43,15 @@ export class RepositoryAccess {
 
   constructor(private readonly api: () => GitHubAppApi | undefined) {}
 
-  /** Reads memory only: the member methods must not reach GitHub or the disk. */
-  canRead(repo: string, userId: number): boolean {
+  /**
+   * Reads memory only: the member methods must not reach GitHub or the disk. The number has to match,
+   * or a reused name would show the rows of the repository that had it before.
+   */
+  canRead({ repo, repositoryId }: RepositoryRef, userId: number): boolean {
     const now = Date.now();
     const repository = this.repositories.get(repo.toLowerCase());
     if (!repository || now - repository.at >= REPOSITORY_ACCESS_MS) return false;
+    if (repository.id !== repositoryId) return false;
     const answer = this.answers.get(`${repository.id}:${userId}`);
     return answer !== undefined && answer.allowed && now - answer.at < REPOSITORY_ACCESS_MS;
   }
@@ -51,12 +67,15 @@ export class RepositoryAccess {
   }
 
   /** Asks about the pairs whose answer is missing or old. The cost is repositories times members. */
-  async refresh(repos: readonly string[], userIds: readonly number[]): Promise<void> {
+  async refresh(wanted: readonly AccessWanted[]): Promise<void> {
     const api = this.api();
     if (!api) return;
-    this.forget(repos, userIds);
-    const due = userIds
-      .map((userId) => ({ userId, repos: repos.filter((repo) => this.isDue(repo, userId)) }))
+    this.forget();
+    const due = wanted
+      .map(({ userId, repos }) => ({
+        userId,
+        repos: repos.filter((repo) => this.isDue(repo, userId)),
+      }))
       .filter((entry) => entry.repos.length > 0);
     await eachOf(due, async ({ userId, repos: asked }) => {
       const login = await api.currentLogin(userId).catch(noAnswer);
@@ -104,18 +123,16 @@ export class RepositoryAccess {
     this.attempts.set(`${repo.toLowerCase()}:${userId}`, Date.now());
   }
 
-  /** Keeps memory to the board's repositories and the people reading it now. */
-  private forget(repos: readonly string[], userIds: readonly number[]): void {
-    const names = new Set(repos.map((repo) => repo.toLowerCase()));
-    const users = new Set(userIds.map(String));
-    for (const name of this.repositories.keys())
-      if (!names.has(name)) this.repositories.delete(name);
-    for (const key of this.attempts.keys()) {
-      const [name, user] = key.split(':');
-      if (!names.has(name) || !users.has(user)) this.attempts.delete(key);
-    }
-    for (const [key, answer] of this.answers)
-      if (Date.now() - answer.at >= REPOSITORY_ACCESS_MS) this.answers.delete(key);
+  /**
+   * Drops what is too old to use, and nothing sooner: a member who reconnects, or a PR that leaves
+   * the board and returns, must not make GitHub answer the same question again.
+   */
+  private forget(): void {
+    const oldest = Date.now() - REPOSITORY_ACCESS_MS;
+    for (const [name, { at }] of this.repositories)
+      if (at <= oldest) this.repositories.delete(name);
+    for (const [key, at] of this.attempts) if (at <= oldest) this.attempts.delete(key);
+    for (const [key, { at }] of this.answers) if (at <= oldest) this.answers.delete(key);
   }
 }
 

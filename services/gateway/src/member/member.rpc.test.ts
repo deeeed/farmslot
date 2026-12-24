@@ -1,7 +1,7 @@
 // @farmslot:serial — starts gateways on its own farm root, which it sets for the whole process.
 // ADR-084 slice 3 over real gateway sockets, with a local GitHub that answers who may read what.
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test, { mock, type TestContext } from 'node:test';
 
@@ -36,9 +36,10 @@ import {
 const { broadcastEvent, broadcastPrincipalEvent, hasConnectedViewers } =
   await import('../server.js');
 const { startMemberNotices, checkMemberWorkspaces } = await import('./notices.js');
+const { memberReaders } = await import('./readers.js');
 const { resetPRListCacheForTests, servePRList, startPRListRefresher } =
   await import('../methods/pr/list-cache.js');
-const { loadHeldRequests } = await import('../pr-rules/held-requests.js');
+const { loadHeldRequests, openHeldRequests } = await import('../pr-rules/held-requests.js');
 const { initPRMonitoring } = await import('../methods/pr-watch.js');
 const { initPRRules } = await import('../methods/pr-rules.js');
 
@@ -56,6 +57,7 @@ function row(repo: string, pr: number, author: string, more: Partial<PRStatus> =
     summary: 'farm-only summary',
     headRef: `branch-${pr}`,
     headSha: HEAD,
+    repositoryId: repo === OPEN ? 7001 : 7002,
     project: 'app',
     slot: 'farm-only-slot',
     session: 'farm-only-session',
@@ -134,6 +136,14 @@ async function until<T>(read: () => Promise<T> | T, label: string): Promise<NonN
     if (Date.now() > deadline) throw new Error(`Timed out: ${label}`);
     await new Promise((resolve) => setImmediate(resolve));
   }
+}
+
+function signal() {
+  let send = () => {};
+  const sent = new Promise<void>((resolve) => {
+    send = resolve;
+  });
+  return { sent, send };
 }
 
 const board = async (client: Client) =>
@@ -245,6 +255,84 @@ test('access lasts 15 minutes without an answer and ends at once with a no', asy
   await until(() => notices(client) > seen, 'told that the board came back');
 });
 
+test('a reused repository name does not show the rows of the repository that had it', async (t) => {
+  const f = await members(t);
+  f.github.repositories.set(PRIVATE, { id: 9003 });
+  const { client } = await f.signInMember(BOB);
+  // Bob may read the new acme/secret; the board still holds a row of the old one.
+  assert.deepEqual(numbers(await settled(client)), [1, 2]);
+  f.board.rows[2] = { ...f.board.rows[2], repositoryId: 9003 };
+  await f.collect();
+  assert.deepEqual(numbers(await board(client)), [1, 2, 3]);
+  f.board.rows[0] = { ...f.board.rows[0], repositoryId: undefined };
+  await f.collect();
+  assert.deepEqual(numbers(await board(client)), [2, 3], 'an unidentified row is nobody’s');
+});
+
+test('coming back within minutes asks GitHub nothing again', async (t) => {
+  const f = await members(t);
+  const alice = await f.signInMember(ALICE);
+  const bob = await f.signInMember(BOB);
+  await settled(alice.client);
+  await settled(bob.client);
+  const permissions = () =>
+    f.github.requests.filter((request) => request.includes('/collaborators/')).length;
+  const asked = permissions();
+  bob.client.ws.close();
+  await until(() => memberReaders().length === 1, 'Bob is gone');
+  await checkMemberWorkspaces();
+  const again = await connect(f.gateway.http, bob.grant.accessToken);
+  await checkMemberWorkspaces();
+  assert.deepEqual(numbers(await settled(again)), [1, 2]);
+  assert.equal(permissions(), asked);
+});
+
+test('a request outlives its PR on the board', async (t) => {
+  const f = await members(t);
+  const { client } = await f.signInMember(ALICE);
+  await settled(client);
+  await client.call(Methods.PR_REVIEW_HOLD, { repo: PRIVATE, pr: 3 });
+  f.board.rows.pop();
+  await f.collect();
+  mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  t.after(() => mock.timers.reset());
+  for (let minute = 0; minute < 20; minute += 5) {
+    mock.timers.tick(5 * 60_000);
+    await checkMemberWorkspaces();
+  }
+  const { payload } = await client.call(Methods.MEMBER_REVIEW_LIST, {});
+  assert.deepEqual(
+    (payload as MemberReviewListResult).requests.map(({ pr }) => pr),
+    [3],
+  );
+});
+
+test('a connection that closes while it signs in is not counted as a reader', async (t) => {
+  const f = await members(t);
+  const { client, grant } = await f.signInMember(ALICE);
+  client.ws.close();
+  await until(() => memberReaders().length === 0, 'Alice is gone');
+  const { resolver } = f.gateway.runtime;
+  const resolveSecret = resolver.resolveSecret.bind(resolver);
+  const checking = signal();
+  const closed = signal();
+  t.mock.method(resolver, 'resolveSecret', async (...args: Parameters<typeof resolveSecret>) => {
+    checking.send();
+    await closed.sent;
+    return resolveSecret(...args);
+  });
+  const late = await connect(f.gateway.http);
+  void late.call(Methods.AUTH_CONNECT, { clientKind: 'ui', token: grant.accessToken });
+  await checking.sent;
+  late.ws.close();
+  await late.closed;
+  // The gateway's side of the close follows the client's; its cleanup has to run before the answer.
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  closed.send();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(memberReaders().length, 0);
+});
+
 test('a member pairs their own devices and nobody else', async (t) => {
   const f = await members(t);
   const { client } = await f.signInMember(ALICE);
@@ -322,6 +410,11 @@ test('a request stays held until a team owner accepts the commit they saw', asyn
     const { payload } = await admin.call(Methods.PR_REVIEW_HELD_LIST, {});
     return (payload as PRReviewHeldListResult).requests[0];
   };
+  const updates = () =>
+    admin.pushed.filter((frame) => frame.includes(Events.PR_REVIEW_HELD_UPDATED)).length;
+  const before = updates();
+  await f.collect();
+  await until(() => updates() > before, 'the owner hears that the board changed');
   const waiting = await held();
   assert.deepEqual(waiting.requestedBy, {
     principalId: `gh-${BOB}`,
@@ -343,6 +436,8 @@ test('a request stays held until a team owner accepts the commit they saw', asyn
   assert.equal((await accept({ headSha: 'b'.repeat(40) })).code, 'REVIEW_REQUEST_CHANGED');
   assert.deepEqual(submissions(), [], 'a refused acceptance files nothing');
 
+  const file = join(farm, '.pr-review-requests.json');
+  const unanswered = readFileSync(file, 'utf8');
   assert.equal((await accept()).code, undefined);
   const [submission] = submissions();
   assert.equal(submission.ownerId, owner.id, 'the owner answers for the review');
@@ -361,8 +456,15 @@ test('a request stays held until a team owner accepts the commit they saw', asyn
       { pr: 2, mine: true },
     ],
   );
-  const stored: unknown = JSON.parse(readFileSync(join(farm, '.pr-review-requests.json'), 'utf8'));
-  assert.match(JSON.stringify(stored), /"status":"accepted"/u);
+  const stored = readFileSync(file, 'utf8');
+  assert.match(stored, /"status":"accepted"/u);
+
+  // The gateway stopped after it filed the review and before it marked the request.
+  writeFileSync(file, unanswered);
+  loadHeldRequests();
+  assert.equal(openHeldRequests().length, 1);
+  assert.equal((await accept()).code, 'NOT_FOUND', 'its review already exists');
+  assert.equal(submissions().length, 1);
 });
 
 test('request limits hold, and a refused one leaves nothing behind', async (t) => {

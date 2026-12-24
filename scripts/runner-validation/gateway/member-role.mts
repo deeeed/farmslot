@@ -185,7 +185,7 @@ async function prove() {
     { project: 'app', pr: 2, owner: people.root },
     { project: 'secret', pr: 3, owner: people.root },
   ]);
-  await startGateway();
+  const gateway = await startGateway();
   const server = await startCommandCenter();
   try {
     await startChrome();
@@ -219,7 +219,8 @@ async function prove() {
     });
     pass('a member cannot list farm PRs, start runs, pair others or accept requests', refused);
 
-    // Cam asks for a review in the page.
+    // Dan's request comes first in the owner's list, then the one Cam makes in the page.
+    await danClient.call(Methods.PR_REVIEW_HOLD, { repo: 'acme/app', pr: 2, note: 'Low risk.' });
     await click(cam, rowOf('acme/app#1', 'member-request-review'));
     await type(cam, "id('member-review-note')", NOTE);
     await shot(cam, 'member-request-form');
@@ -228,7 +229,6 @@ async function prove() {
     const status = (value: string) =>
       `return id('member-request')?.dataset.status===${JSON.stringify(value)}`;
     await shows(cam, status('open'), 'the request waits');
-    await danClient.call(Methods.PR_REVIEW_HOLD, { repo: 'acme/app', pr: 2 });
 
     const admin = await client((await tokenOf({ credential: secrets.root }))?.accessToken ?? '');
     const { team } = await admin.call<{ team: { id: string } }>(Methods.PR_TEAM_SAVE, {
@@ -299,9 +299,15 @@ async function prove() {
     assert.ok(other);
     await shows(owner, `return !!${inRequest(other.id, 'held-decline')}`, 'held requests');
     await shot(owner, 'held-requests');
+    await click(owner, inRequest(other.id, 'held-include-note'));
     await click(owner, inRequest(other.id, 'held-decline'));
     await shows(owner, `return !${inRequest(other.id, 'held-decline')}`, 'declined');
     assert.deepEqual((await rules()).submissions ?? [], [], 'declining submits nothing');
+    await shows(
+      owner,
+      `return ${inRequest(waiting.id, 'held-include-note')}?.checked===false`,
+      'consent for one note does not move to the next request',
+    );
     await click(owner, inRequest(waiting.id, 'held-include-note'));
     await click(owner, inRequest(waiting.id, 'held-accept'));
     await shows(cam, status('accepted'), 'Cam is told', 30_000);
@@ -345,6 +351,14 @@ async function prove() {
     danClient.close();
     admin.close();
     assert.deepEqual([...cam.errors, ...dan.errors, ...owner.errors], [], 'no page errors');
+
+    // Without the gateway nobody can say that access still holds.
+    await click(cam, "id('member-tab-prs')");
+    await showsPRs(cam, ['acme/app#1', 'acme/app#2', 'acme/secret#3']);
+    await stop(gateway);
+    await showsPRs(cam, []);
+    await shot(cam, 'member-disconnected');
+    pass('a page that lost the gateway keeps no pull request on screen');
   } finally {
     await server.close();
   }

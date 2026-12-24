@@ -351,6 +351,8 @@ export interface PRReviewSubmission {
   checkedAt?: string;
   error?: string;
   cancelledAt?: string;
+  /** An acceptance whose commit or team policy changed. It never runs, even if they change back. */
+  supersededAt?: string;
   createdAt: string;
   updatedAt: string;
 }

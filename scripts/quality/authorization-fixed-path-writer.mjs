@@ -24,7 +24,7 @@ export function fixedPathWriterProblems(program, repoRoot) {
 
 /**
  * The writer calls exactly its named file primitives, and no parameter reaches a path. Everything
- * else it calls has to be a pure path or JSON helper, so a new call is reviewed here first.
+ * else it may call is JSON.stringify: the path is chosen before any member asks.
  */
 function fixedPathWriterFindings(declaration, file) {
   const findings = [];
@@ -49,10 +49,8 @@ function fixedPathWriterFindings(declaration, file) {
         const paths = name === 'renameSync' ? node.arguments : node.arguments.slice(0, 1);
         if (paths.some(mentions))
           findings.push(`${fixedPathWriter.name} lets its caller choose a path in ${name}`);
-      } else if (!['resolve', 'farmslotRoot', 'stringify'].includes(name)) {
+      } else if (name !== 'stringify') {
         findings.push(`${fixedPathWriter.name} calls '${name}', which is not reviewed for it`);
-      } else if (name === 'resolve' && node.arguments.some(mentions)) {
-        findings.push(`${fixedPathWriter.name} builds a path from its caller's data`);
       }
     }
     ts.forEachChild(node, visit);
@@ -81,6 +79,7 @@ export function fixedPathWriterFixtureProblems() {
     'const to = requests[0].id; writeFileSync("a", JSON.stringify(requests)); renameSync("a", to);',
     'const { id } = requests[0]; writeFileSync("a", ""); renameSync("a", id);',
     'writeFileSync("a", JSON.stringify(requests)); renameSync("a", "b"); execSync("true");',
+    'const to = resolve(farmslotRoot(), "a"); writeFileSync(to, ""); renameSync(to, "b");',
   ];
   return cases.every(refused) ? [] : ['fixed-path writer negative fixture was not rejected'];
 }

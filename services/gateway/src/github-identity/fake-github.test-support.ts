@@ -226,10 +226,12 @@ export class FakeGitHub {
     const asked = isRecord(variables) ? variables : {};
     const nodes = this.pullRequests
       .filter((pr) => (pr.repo ?? 'acme/app') === `${String(asked.owner)}/${String(asked.name)}`)
-      .map((pr) => pullRequestNode(pr));
+      .map((pr) => pullRequestNode(pr, this.repositories));
     // The rule engine reads the head again before it uses a PR.
     if (text.includes('node(id:')) {
-      const node = this.pullRequests.map(pullRequestNode).find(({ id }) => id === asked.id);
+      const node = this.pullRequests
+        .map((pr) => pullRequestNode(pr, this.repositories))
+        .find(({ id }) => id === asked.id);
       return { status: 200, body: { data: { node: node ?? null } } };
     }
     const pageInfo = { hasNextPage: false, endCursor: null };
@@ -372,7 +374,7 @@ export class FakeGitHub {
   }
 }
 
-function pullRequestNode(pr: FakePullRequest) {
+function pullRequestNode(pr: FakePullRequest, repositories: FakeGitHub['repositories']) {
   const empty = { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } };
   return {
     id: `PR_${pr.number}`,
@@ -395,6 +397,7 @@ function pullRequestNode(pr: FakePullRequest) {
     mergedAt: null,
     author: { login: pr.author, __typename: 'User' },
     repository: { nameWithOwner: pr.repo ?? 'acme/app' },
+    baseRepository: { databaseId: repositories.get(pr.repo ?? 'acme/app')?.id },
     statusCheckRollup: { contexts: empty },
     labels: empty,
     comments: empty,

@@ -2,7 +2,9 @@
 // or count. The member then reads it through the filtered methods (ADR-084).
 import { Events } from '@farmslot/protocol';
 
+import type { AccessWanted, RepositoryAccess } from '../github-identity/repository-access.js';
 import { notifyPRListInterest } from '../methods/pr/list-cache.js';
+import { hasOpenHeldRequests, requestedRepositories } from '../pr-rules/held-requests.js';
 import { resourceRevisions } from '../resources/revisions.js';
 import type { GatewayAuthRuntime } from '../security/auth.js';
 
@@ -23,6 +25,7 @@ type Send = (event: string, owner?: { ownerId: string; ownerGeneration: number }
 
 let send: Send = () => {};
 let pending: ReturnType<typeof setTimeout> | undefined;
+let pendingHeld: ReturnType<typeof setTimeout> | undefined;
 let running: Promise<void> | undefined;
 let again = false;
 
@@ -38,16 +41,15 @@ function announceChanges(): void {
 async function runPass(): Promise<void> {
   refreshMemberMachines();
   announceChanges();
-  const repos = [...new Set(boardRows().map((row) => row.repo))];
-  const users = new Map(
-    [...new Set(memberReaders().map((reader) => reader.access))].map((access) => [
-      access,
-      memberReaders().flatMap((reader) =>
-        reader.access === access && reader.github ? [reader.github.userId] : [],
-      ),
-    ]),
-  );
-  await Promise.all([...users].map(([access, userIds]) => access.refresh(repos, userIds)));
+  const board = boardRows().map((row) => row.repo);
+  const wanted = new Map<RepositoryAccess, AccessWanted[]>();
+  for (const { access, github, owner } of memberReaders()) {
+    if (!github) continue;
+    // A request stays in "My requests" after its PR leaves the board, so its repository is asked too.
+    const repos = [...new Set([...board, ...requestedRepositories(owner)])];
+    wanted.set(access, [...(wanted.get(access) ?? []), { userId: github.userId, repos }]);
+  }
+  await Promise.all([...wanted].map(([access, people]) => access.refresh(people)));
   announceChanges();
 }
 
@@ -82,6 +84,16 @@ function checkSoon(): void {
   pending.unref();
 }
 
+/** What an owner can accept depends on their teams and the board, and both change under the list. */
+function heldListChangedSoon(): void {
+  if (pendingHeld || !hasOpenHeldRequests()) return;
+  pendingHeld = setTimeout(() => {
+    pendingHeld = undefined;
+    send(Events.PR_REVIEW_HELD_UPDATED);
+  }, COALESCE_MS);
+  pendingHeld.unref();
+}
+
 /** A member counts as a board reader from the moment they connect, so the collector wakes. */
 export function memberConnected(
   runtime: GatewayAuthRuntime,
@@ -102,13 +114,11 @@ export function heldRequestsChanged(): void {
 export function startMemberNotices(sender: Send, passMs = PASS_MS): () => void {
   send = sender;
   const unsubscribe = resourceRevisions.subscribe(({ changes }) => {
-    if (
-      changes.some(
-        ({ key }) =>
-          key.family === 'node' || (key.family === 'upstream' && key.queryId === BOARD_QUERY_ID),
-      )
-    )
-      checkSoon();
+    const board = changes.some(
+      ({ key }) => key.family === 'upstream' && key.queryId === BOARD_QUERY_ID,
+    );
+    if (board || changes.some(({ key }) => key.family === 'node')) checkSoon();
+    if (board || changes.some(({ key }) => key.family === 'pr-automation')) heldListChangedSoon();
   });
   const timer = setInterval(() => void checkMemberWorkspaces(), passMs);
   timer.unref();
@@ -116,7 +126,9 @@ export function startMemberNotices(sender: Send, passMs = PASS_MS): () => void {
     unsubscribe();
     clearInterval(timer);
     clearTimeout(pending);
+    clearTimeout(pendingHeld);
     pending = undefined;
+    pendingHeld = undefined;
     send = () => {};
   };
 }

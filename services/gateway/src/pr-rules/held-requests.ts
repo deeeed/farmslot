@@ -2,7 +2,7 @@
 // The rule store never sees a request that nobody accepted.
 import { randomUUID } from 'node:crypto';
 
-import type { HeldReviewStatus, PRReviewRequester } from '@farmslot/protocol';
+import type { HeldReviewStatus, PRReviewRequester, PRReviewSubmission } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
 import type { PrincipalOwner } from '../security/work-originator.js';
@@ -18,6 +18,8 @@ export interface HeldRequestRecord {
   id: string;
   requestedBy: PRReviewRequester;
   repo: string;
+  /** GitHub's number for `repo`, because access is a person's to this repository and no other. */
+  repositoryId: number;
   pr: number;
   title: string;
   headSha: string;
@@ -66,6 +68,15 @@ export function openHeldRequests(): HeldRequestRecord[] {
   return requests().filter((record) => record.status === 'open');
 }
 
+/** Repositories a person's requests name; the board may have dropped them. */
+export function requestedRepositories(owner: Required<PrincipalOwner>): string[] {
+  return heldRequestsOf(owner).map(({ repo }) => repo);
+}
+
+export function hasOpenHeldRequests(): boolean {
+  return held?.some(({ status }) => status === 'open') ?? false;
+}
+
 export function openHeldRequest(id: string): HeldRequestRecord {
   const record = openHeldRequests().find((entry) => entry.id === id);
   if (!record) throw new GatewayMethodError('NOT_FOUND', 'That review request is no longer open.');
@@ -79,7 +90,7 @@ export function openHeldRequest(id: string): HeldRequestRecord {
 export function addHeldRequest(
   requestedBy: PRReviewRequester,
   note: string | undefined,
-  target: Pick<HeldRequestRecord, 'repo' | 'pr' | 'title' | 'headSha'> | undefined,
+  target: Pick<HeldRequestRecord, 'repo' | 'repositoryId' | 'pr' | 'title' | 'headSha'> | undefined,
 ): HeldRequestRecord | undefined {
   const all = requests();
   const own = heldRequestsOf({
@@ -89,7 +100,8 @@ export function addHeldRequest(
   const now = Date.now();
   const open = own.filter((record) => record.status === 'open');
   const repeated =
-    target && open.find((record) => record.repo === target.repo && record.pr === target.pr);
+    target &&
+    open.find((record) => record.repositoryId === target.repositoryId && record.pr === target.pr);
   if (repeated) return repeated;
   if (open.length >= MAX_OPEN)
     throw new GatewayMethodError(
@@ -106,6 +118,7 @@ export function addHeldRequest(
     id: randomUUID(),
     requestedBy,
     repo: target.repo,
+    repositoryId: target.repositoryId,
     pr: target.pr,
     title: target.title,
     headSha: target.headSha,
@@ -115,6 +128,22 @@ export function addHeldRequest(
   };
   save([...all, record]);
   return record;
+}
+
+/**
+ * Marks the open requests whose submission exists. The two are stored in different files, submission
+ * first, so a stop in between leaves a request that looks open although its review is on its way.
+ */
+export function settleAcceptedRequests(submissions: readonly PRReviewSubmission[]): void {
+  const owners = new Map(
+    submissions.flatMap(({ accepted, ownerId }) =>
+      accepted ? [[accepted.requestId, ownerId]] : [],
+    ),
+  );
+  for (const { id } of openHeldRequests()) {
+    const ownerId = owners.get(id);
+    if (ownerId) decideHeldRequest(id, 'accepted', ownerId);
+  }
 }
 
 export function decideHeldRequest(

@@ -41,6 +41,7 @@ export function resourceIdentityFromConnection(
         roles: connection.authority.roles.map((binding) => ({
           role: binding.role,
           scope: { kind: binding.scope.kind },
+          ...(binding.source ? { source: binding.source } : {}),
         })),
       },
     },
@@ -49,6 +50,21 @@ export function resourceIdentityFromConnection(
 
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function parseRoles(stored: readonly unknown[]): RoleBinding[] | undefined {
+  const roles: RoleBinding[] = [];
+  for (const role of stored) {
+    if (!record(role) || !isRole(role.role) || !record(role.scope) || role.scope.kind !== 'global')
+      return undefined;
+    if (role.source !== undefined && role.source !== 'github') return undefined;
+    roles.push({
+      role: role.role,
+      scope: { kind: 'global' },
+      ...(role.source ? { source: role.source } : {}),
+    });
+  }
+  return roles;
 }
 
 export function parseResourceStoreIdentity(
@@ -82,12 +98,8 @@ export function parseResourceStoreIdentity(
     !Array.isArray(authority.roles)
   )
     return undefined;
-  const roles: RoleBinding[] = [];
-  for (const role of authority.roles) {
-    if (!record(role) || !isRole(role.role) || !record(role.scope) || role.scope.kind !== 'global')
-      return undefined;
-    roles.push({ role: role.role, scope: { kind: 'global' } });
-  }
+  const roles = parseRoles(authority.roles);
+  if (!roles) return undefined;
   let storedProfile: string;
   try {
     storedProfile = resourceStoreScopeId({

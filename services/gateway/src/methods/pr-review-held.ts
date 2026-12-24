@@ -14,17 +14,18 @@ import {
 
 import { GatewayMethodError } from '../core/method-error.js';
 import { heldRequestsChanged } from '../member/notices.js';
-import { boardRow, ownRequest } from '../member/workspace.js';
+import { ownRequest, requestedRow } from '../member/workspace.js';
 import {
   decideHeldRequest,
   type HeldRequestRecord,
   openHeldRequest,
   openHeldRequests,
+  settleAcceptedRequests,
 } from '../pr-rules/held-requests.js';
 import type { GatewayAuthRuntime } from '../security/auth.js';
 import { currentSessionOriginator } from '../security/work-originator.js';
 
-import { submitAcceptedReview, teamsOf } from './pr-rules.js';
+import { allSubmissions, submitAcceptedReview, teamsOf } from './pr-rules.js';
 
 /** Requests being accepted now: two owners must not both start the same review. */
 const accepting = new Set<string>();
@@ -40,7 +41,7 @@ function reviewingTeams(teams: readonly PRTeamProfile[], repo: string): HeldRevi
 }
 
 function presented(record: HeldRequestRecord, teams: readonly PRTeamProfile[]): HeldReviewRequest {
-  const currentHeadSha = boardRow(record.repo, record.pr)?.headSha;
+  const currentHeadSha = requestedRow(record)?.headSha;
   return {
     ...ownRequest(record),
     requestedBy: record.requestedBy,
@@ -71,7 +72,7 @@ async function accept(ownerId: string, value: unknown, auth: GatewayAuthRuntime)
     );
   if (team.revision !== value.teamRevision)
     throw stale('The team policy changed. Check it, then accept again.');
-  if (boardRow(record.repo, record.pr)?.headSha !== value.headSha)
+  if (requestedRow(record)?.headSha !== value.headSha)
     throw stale('The pull request has a newer commit. Check it, then accept again.');
   if (accepting.has(record.id)) throw stale('Somebody is already accepting this request.');
   accepting.add(record.id);
@@ -91,7 +92,7 @@ async function accept(ownerId: string, value: unknown, auth: GatewayAuthRuntime)
       ...(value.includeNote && record.note ? { note: record.note } : {}),
     };
     const result = await submitAcceptedReview(ownerId, request, accepted);
-    decideHeldRequest(record.id, 'accepted', ownerId);
+    settleAcceptedRequests(allSubmissions());
     heldRequestsChanged();
     return result;
   } finally {
@@ -107,6 +108,7 @@ export async function prReviewHeldMethod(
   const originator = currentSessionOriginator();
   if (originator.kind !== 'principal') throw new Error('An authenticated principal is required');
   const ownerId = originator.principalId;
+  settleAcceptedRequests(allSubmissions());
   if (method === Methods.PR_REVIEW_HELD_ACCEPT) return accept(ownerId, value, auth);
   if (method === Methods.PR_REVIEW_HELD_DECLINE) {
     if (!isPRReviewHeldDeclineParams(value))

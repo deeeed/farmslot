@@ -124,6 +124,9 @@ test('named teams decide who becomes a member, and an unanswered question admits
   assert.deepEqual(runtime.findPrincipal('gh-5')?.roles, [BY_GITHUB]);
   answer(false);
   assert.deepEqual(runtime.findPrincipal('gh-5')?.roles, []);
+  // Signed in with GitHub before that check, and finished after it.
+  await github.signIn(confirmed(true, Date.now() - 1_000), DEVICE);
+  assert.deepEqual(runtime.findPrincipal('gh-5')?.roles, [], 'the later answer wins');
   answer(true);
   assert.deepEqual(runtime.findPrincipal('gh-5')?.roles, [BY_GITHUB]);
 });

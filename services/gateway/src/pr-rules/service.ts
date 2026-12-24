@@ -76,6 +76,7 @@ import { resolvePreviewQaPreset } from './qa-preset.js';
 import type { PRSourceCheckpoints } from './source-checkpoints.js';
 import { requestedSourceReview, validateQaSourceReview } from './source-review.js';
 import type { PRRuleStore } from './store.js';
+import { submissionEnded } from './submissions.js';
 
 export class PRRuleService {
   private timer?: ReturnType<typeof setInterval>;
@@ -173,7 +174,7 @@ export class PRRuleService {
       for (const submission of this.store.snapshot((data) => data.submissions ?? [])) {
         if (await automaticQaSource(submission)) continue;
         if (
-          submission.cancelledAt ||
+          submissionEnded(submission) ||
           !this.authorized(submission.ownerId, submission.ownerGeneration ?? 0)
         )
           continue;
@@ -1067,7 +1068,7 @@ export class PRRuleService {
   }
   private async refreshSubmissionOnce(ownerId: string, id: string): Promise<PRReviewSubmission> {
     const submission = this.store.submission(id, ownerId);
-    if (submission.cancelledAt) return submission;
+    if (submissionEnded(submission)) return submission;
     const intent = submission.intentId ? this.store.intent(submission.intentId) : undefined;
     if (intent?.runId || ['running', 'completed', 'failed'].includes(intent?.status ?? ''))
       return submission;

@@ -877,7 +877,6 @@ export function projectPRData(
   // nothing failed or is still running and at least one watched check passed.
   const allPassed = failed.length === 0 && pending.length === 0 && passed.length > 0;
   const anyFailed = failed.length > 0;
-  const merged = prState === 'MERGED';
   const mergeConflict = mergeable === 'CONFLICTING';
   const familyContext = derivePRFamilyContext(runs, prNum, resolvedProject);
   const ownedFamilyContext = familyContext?.ownedPrFamily ? familyContext : null;
@@ -951,10 +950,11 @@ export function projectPRData(
     updatedAt: updatedAt || null,
     closedAt: closedAt || null,
     mergedAt: mergedAt || null,
-    merged,
+    merged: prState === 'MERGED',
     mergeable: mergeable || 'UNKNOWN',
     mergeConflict,
     ...(raw.headSha ? { headSha: raw.headSha } : {}),
+    ...(raw.repositoryId ? { repositoryId: raw.repositoryId } : {}),
     ...(raw.errors?.length ? { readErrors: [...raw.errors] } : {}),
     reviewDecision: reviewDecision || '',
     reviewVerdicts: reviewMeta.reviewVerdicts,

@@ -27,6 +27,22 @@ test('remembered identity stores only normalized scope and authority for the sel
   assert.equal(parseResourceStoreIdentity(raw, 'ws://gateway.test/ws', 'two'), undefined);
 });
 
+test('a remembered role keeps who granted it, so reconnecting is not a change of roles', () => {
+  const roles = [
+    { role: 'member' as const, scope: { kind: 'global' as const }, source: 'github' as const },
+  ];
+  const identity = resourceIdentityFromConnection({
+    ...connection,
+    authority: { roles, workspaceAccess: 'member' },
+  });
+  const parsed = parseResourceStoreIdentity(
+    JSON.stringify(identity),
+    'ws://gateway.test/ws',
+    'one',
+  );
+  assert.deepEqual(parsed?.metadata.authority.roles, roles);
+});
+
 test('missing generations and malformed local identities cannot open authenticated stores', () => {
   assert.equal(
     resourceIdentityFromConnection({

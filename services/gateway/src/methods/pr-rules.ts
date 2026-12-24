@@ -24,7 +24,7 @@ import { verifyPRSourceAccountChange } from '../pr-monitoring/github-account.js'
 import type { PRMonitoringService } from '../pr-monitoring/service.js';
 import { PRReviewDispatcher } from '../pr-rules/dispatch.js';
 import { collectPRRuleSources } from '../pr-rules/github-sources.js';
-import { loadHeldRequests } from '../pr-rules/held-requests.js';
+import { loadHeldRequests, settleAcceptedRequests } from '../pr-rules/held-requests.js';
 import { importPRProject } from '../pr-rules/project-import.js';
 import { buildRereviewRequest } from '../pr-rules/rereview-request.js';
 import { PRRuleService } from '../pr-rules/service.js';
@@ -108,6 +108,7 @@ export async function initPRRules(
     },
   );
   loadHeldRequests();
+  settleAcceptedRequests(allSubmissions());
   setDirectPublicationAuthority({
     teams: (ownerId) => store.list(ownerId).teams,
     authorize: (ownerId, generation) => {
@@ -185,6 +186,11 @@ export async function submitRereviewRequest(
 export function teamsOf(ownerId: string): PRTeamProfile[] {
   if (!service) throw new Error('PR rules are not initialized');
   return service.store.list(ownerId).teams;
+}
+
+export function allSubmissions(): PRReviewSubmission[] {
+  if (!service) throw new Error('PR rules are not initialized');
+  return service.store.snapshot((data) => data.submissions ?? []);
 }
 
 /** The normal submission of a member's request, which the gateway alone marks as accepted. */

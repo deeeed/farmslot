@@ -214,12 +214,10 @@ test('an accepted request reviews only the commit and team policy it was accepte
     note: 'Look at the parser',
   };
   const admit = async (key: string, observed: PRRulePreviewItem, revision = team.revision) => {
-    const filed = await store.submit(
-      'owner',
-      { ...request, idempotencyKey: key },
-      undefined,
-      accepted,
-    );
+    const filed = await store.submit('owner', { ...request, idempotencyKey: key }, undefined, {
+      ...accepted,
+      requestId: key,
+    });
     return store.applySubmission('owner', filed.id, filed.revision, revision, { item: observed });
   };
   const current = await admit('current', item);
@@ -234,11 +232,36 @@ test('an accepted request reviews only the commit and team policy it was accepte
   assert.equal(store.intent(current.intentId!)?.status, 'withdrawn');
   assert.ok(!store.snapshot().intents.some((intent) => intent.headSha === 'head-b'));
 
+  assert.ok(pushed.supersededAt);
+  const restored = await store.applySubmission(
+    'owner',
+    current.id,
+    pushed.revision,
+    team.revision,
+    {
+      item,
+    },
+  );
+  assert.deepEqual(restored, pushed, 'the first commit coming back revives nothing');
+  const otherTeam = await teamFor(store, 'other-owner');
+  await assert.rejects(
+    store.submit(
+      'other-owner',
+      { ...request, teamId: otherTeam.id, idempotencyKey: 'current' },
+      undefined,
+      { ...accepted, requestId: 'current' },
+    ),
+    /already accepted/u,
+  );
+
   const changed = await store.saveTeam('owner', team.config, team.id, team.revision);
   const outdated = await admit('policy', item, changed.revision);
   assert.match(outdated.error ?? '', /team policy changed/u);
   const restarted = await PRRuleStore.load(file);
-  assert.deepEqual(restarted.submission(current.id, 'owner').accepted, accepted);
+  assert.deepEqual(restarted.submission(current.id, 'owner').accepted, {
+    ...accepted,
+    requestId: 'current',
+  });
 });
 
 test('owners have independent replay keys and private provenance on deduplicated work', async (t) => {

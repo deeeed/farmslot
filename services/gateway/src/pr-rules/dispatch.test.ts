@@ -202,6 +202,11 @@ test('a queued review names who asked for it and passes on an included note only
     queuedRunCreateParams(queued(), undefined).taskNote,
     'Note from gh-2-login, who asked for this review:\nLook at the parser',
   );
+
+  const [, withdrawn] = store.snapshot().submissions ?? [];
+  await store.cancelSubmission('owner', withdrawn.id, withdrawn.revision, () => {});
+  const late = await dispatcher.prepare(queued());
+  assert.match(late.ready ? '' : late.reason, /people who asked for this review changed/u);
 });
 
 test('runner-default review model and effort remain authorized at final admission', async (t) => {

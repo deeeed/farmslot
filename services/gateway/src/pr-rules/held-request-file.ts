@@ -10,7 +10,8 @@ import { farmslotRoot } from '../projects/repo-root.js';
 
 import type { HeldRequestRecord } from './held-requests.js';
 
-const FILE = '.pr-review-requests.json';
+/** Chosen once at start-up, so that a member's request looks at no other file. */
+let file: string | undefined;
 
 interface HeldRequestFile {
   version: 1;
@@ -31,7 +32,17 @@ const validate = new Ajv().compile<HeldRequestFile>({
         type: 'object',
         additionalProperties: false,
         required: [
-          ...['id', 'requestedBy', 'repo', 'pr', 'title', 'headSha', 'status', 'createdAt'],
+          ...[
+            'id',
+            'requestedBy',
+            'repo',
+            'repositoryId',
+            'pr',
+            'title',
+            'headSha',
+            'status',
+            'createdAt',
+          ],
         ],
         properties: {
           id: text,
@@ -42,6 +53,7 @@ const validate = new Ajv().compile<HeldRequestFile>({
             properties: { principalId: text, generation: count, login: text },
           },
           repo: text,
+          repositoryId: { ...count, minimum: 1 },
           pr: { ...count, minimum: 1 },
           title: { type: 'string' },
           headSha: text,
@@ -58,7 +70,7 @@ const validate = new Ajv().compile<HeldRequestFile>({
 
 /** A file that cannot be read as requests stops the feature instead of losing what it holds. */
 export function readHeldRequests(): HeldRequestRecord[] {
-  const file = resolve(farmslotRoot(), FILE);
+  file = resolve(farmslotRoot(), '.pr-review-requests.json');
   let source: string;
   try {
     source = readFileSync(file, 'utf8');
@@ -73,7 +85,7 @@ export function readHeldRequests(): HeldRequestRecord[] {
 }
 
 export function writeHeldRequests(requests: readonly HeldRequestRecord[]): void {
-  const file = resolve(farmslotRoot(), FILE);
+  if (!file) throw new Error('Held review requests are not loaded.');
   writeFileSync(`${file}.tmp`, JSON.stringify({ version: 1, requests }), { mode: 0o600 });
   renameSync(`${file}.tmp`, file);
 }

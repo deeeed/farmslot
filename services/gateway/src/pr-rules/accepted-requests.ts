@@ -24,6 +24,15 @@ export function acceptedRequests(
   };
 }
 
+/** A withdrawn request must not leave its requester or note on work another source keeps alive. */
+export function requestersChanged(intent: PRReviewIntent, queued: QueueItem): string | undefined {
+  const { requestedBy, requesterNote } = acceptedRequests(intent);
+  return isDeepStrictEqual(queued.prWork?.requestedBy, requestedBy) &&
+    queued.prWork?.requesterNote === requesterNote
+    ? undefined
+    : 'The people who asked for this review changed; queue replacement is pending';
+}
+
 /** Whether a waiting queue item still carries exactly this review; if not, it is queued again. */
 export function queuedForSameReview(
   queued: QueueItem,
