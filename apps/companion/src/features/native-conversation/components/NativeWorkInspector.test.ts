@@ -257,25 +257,36 @@ test('outside its chat the sheet offers Open chat, which waits until the sheet h
   const { root, text } = mountDom(t);
   const calls: string[] = [];
   const blocked = { ...work, state: 'blocked' as const, ask: { text: 'Keep rows?' } };
-  await act(async () =>
-    root.render(
-      React.createElement(NativeWorkInspectorSheet, {
-        session,
-        work: blocked,
-        visible: true,
-        tab: 'steps',
-        onTab: () => undefined,
-        onClose: () => void calls.push('close'),
-        onOpenChat: () => void calls.push('open chat'),
-      }),
-    ),
-  );
+  const show = (visible: boolean) =>
+    act(async () =>
+      root.render(
+        React.createElement(NativeWorkInspectorSheet, {
+          session,
+          work: blocked,
+          visible,
+          tab: 'steps',
+          onTab: () => undefined,
+          onClose: () => void calls.push('close'),
+          onOpenChat: () => void calls.push('open chat'),
+        }),
+      ),
+    );
+  await show(true);
   assert.match(text(), /Blocked.*Open chat.*Needs decision/, 'above the question');
   press('companion-work-open-chat');
   assert.deepEqual(calls, ['close']);
   act(() => dismissed?.());
   act(() => dismissed?.());
   assert.deepEqual(calls, ['close', 'open chat']);
+
+  await show(false);
+  await show(true);
+  press('companion-work-open-chat');
+  await show(false);
+  await show(true);
+  await show(false);
+  act(() => dismissed?.());
+  assert.deepEqual(calls, ['close', 'open chat', 'close'], 'reopened, a plain close opens nothing');
 });
 
 test('a finished unit collapses once a newer turn runs, and past units open with buttons', async (t) => {

@@ -83,10 +83,13 @@ async function proveHome(ctx, before) {
   await click(OPEN_CHAT);
   const { sessions } = await ctx.client.call('native.session.list', {});
   const lane = sessions.find((session) => session.name === 'door-beta');
-  await reach(
-    (s) => s.hash.includes(`sessionId=${lane.id}`) && s.composer !== null && !s.home,
-    'Open chat opens the chat of that unit',
-  );
+  const inChat = (s) => s.hash.includes(`sessionId=${lane.id}`) && s.composer !== null && !s.home;
+  await reach(inChat, 'Open chat opens the chat of that unit');
+  await page.evaluate('history.back()');
+  const back = await reach((s) => s.home && s.units.length === 1, 'Back to Home');
+  assert.deepEqual([back.inspector, /sel=|workPanel=/.test(back.hash)], [false, false], back.hash);
+  await page.evaluate('history.forward()');
+  await reach(inChat, 'Forward to the chat');
   await click("id('work-inspector-toggle')?.querySelector('.work-bar-label')");
   await reach((s) => s.inspector, 'the Work Inspector inside the chat');
   assert.equal(await drive.read(`return Boolean(${OPEN_CHAT});`), false, 'no Open chat in a chat');

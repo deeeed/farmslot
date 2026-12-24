@@ -32,6 +32,7 @@ import {
   workTabs,
 } from '@farmslot/protocol/native-session-models';
 
+import { isPrimaryUnmodifiedClick } from '../app-shell/anchor-navigation.js';
 import { readFailureText, ResourceQueryController } from '../shared/resource-query-controller.js';
 
 import { workInspectorStyles } from './native-work-inspector-styles.js';
@@ -165,8 +166,7 @@ export class NativeWorkInspector extends LitElement {
               data-testid="work-inspector-open-chat"
               @click=${(event: MouseEvent) => {
                 // Opened in another tab, this page keeps its drawer.
-                if (event.metaKey || event.ctrlKey || event.shiftKey) return;
-                this.dispatchEvent(new CustomEvent('close'));
+                if (isPrimaryUnmodifiedClick(event)) this.dispatchEvent(new CustomEvent('close'));
               }}
               >Open chat</a
             >`

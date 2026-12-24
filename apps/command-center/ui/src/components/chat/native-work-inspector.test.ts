@@ -232,9 +232,18 @@ test('Open chat links to the chat only where one is given, and closes the drawer
   assert.match(flat(link), /href=#native\?sessionId=lane.*Open chat.*work-inspector-close/);
   const click = litBinding(link, /work-inspector-open-chat"\s+@click=$/);
   assert.ok(typeof click === 'function');
-  click({ metaKey: true });
-  assert.equal(closed, 0, 'another tab leaves this drawer open');
-  click({});
+  const plain = {
+    type: 'click',
+    button: 0,
+    metaKey: false,
+    ctrlKey: false,
+    shiftKey: false,
+    altKey: false,
+  };
+  click({ ...plain, metaKey: true });
+  click({ ...plain, altKey: true });
+  assert.equal(closed, 0, 'another tab or a download leaves this drawer open');
+  click(plain);
   assert.equal(closed, 1);
 });
 

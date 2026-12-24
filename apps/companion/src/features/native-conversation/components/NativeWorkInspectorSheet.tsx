@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import {
@@ -255,6 +255,10 @@ export function NativeWorkInspectorSheet(props: SheetProps) {
   const { counts, label } = nativeSessionObservableWorkView(work);
   // iOS refuses a second modal while this one is still up.
   const onceDismissed = useRef<() => void>(undefined);
+  // Reopened before it had left: what was to follow that close no longer applies.
+  useEffect(() => {
+    if (visible) onceDismissed.current = undefined;
+  }, [visible]);
   const afterClose = (action?: () => void) =>
     action &&
     (() => {
