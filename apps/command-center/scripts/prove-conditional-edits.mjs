@@ -539,8 +539,8 @@ if (phase('d08')) {
   await image('slot-pr-detected', A);
   claims.slotPrDetected = true;
 
-  // Review threads: the Comments tab lists the fake PR's thread.
-  await clickElement(A, '[data-testid="slot-tool-comments"]');
+  // Review threads: the panel's Comments tab lists the fake PR's thread.
+  await clickElement(A, '[data-testid="slot-panel-comments"]');
   const threads = await until(
     (value) => value.slot?.commentsText?.includes(fixture.pr.threadBody),
     'Review threads render',
@@ -576,7 +576,7 @@ if (phase('d08')) {
       A,
       `const all=(root,found=[])=>{found.push(...root.querySelectorAll('.base-btn'));for(const node of root.querySelectorAll('*'))if(node.shadowRoot)all(node.shadowRoot,found);return found;};return all(document).some((node)=>node.getClientRects().length>0)`,
     ]);
-  if (!(await basePicker())) await clickElement(A, '[data-testid="slot-tool-branch"]');
+  if (!(await basePicker())) await clickElement(A, '[data-testid="slot-activity-branch"]');
   await waitFor(basePicker, 'The base picker is shown');
   await clickElement(A, '.base-btn');
   // The filter takes focus once the dropdown renders, and the branch list can load after it.
@@ -1130,7 +1130,7 @@ if (phase('offline')) {
     { target: A, timeout: 60000 },
   );
   if (!(await visible(A, '.file-row .file-basename', file)))
-    await clickElement(A, '[data-testid="slot-tool-changes"]');
+    await clickElement(A, '[data-testid="slot-activity-changes"]');
   await waitFor(
     () => visible(A, '.file-row .file-basename', file),
     'The untracked file is listed',

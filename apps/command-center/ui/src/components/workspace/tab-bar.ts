@@ -1,5 +1,6 @@
 import { css, html, LitElement, nothing, unsafeCSS } from 'lit';
 import { customElement, property } from 'lit/decorators.js';
+import { ifDefined } from 'lit/directives/if-defined.js';
 
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 import { realPath } from '../slot-view/slot-view-model.js';
@@ -8,6 +9,8 @@ export interface TabInfo {
   path: string;
   type: 'file' | 'diff';
   pinned: boolean;
+  /** Names a tab that shows no file. */
+  label?: string;
 }
 
 function tabLabel(path: string, duplicateBasenames: ReadonlySet<string>): string {
@@ -75,6 +78,8 @@ export function closeRecentWorkspaceTab(
 export class TabBar extends LitElement {
   @property({ attribute: false }) tabs: TabInfo[] = [];
   @property() activeTab = '';
+  /** Tabs take the focus: arrows, Home and End choose one, and Delete closes it. */
+  @property({ type: Boolean }) keys = false;
 
   static styles = css`
     :host {
@@ -115,6 +120,11 @@ export class TabBar extends LitElement {
     .tab:hover {
       color: ${unsafeCSS(colors.textPrimary)};
       background: rgba(99, 102, 241, 0.05);
+    }
+
+    .tab:focus-visible {
+      outline: 1px solid ${unsafeCSS(colors.accent)};
+      outline-offset: -1px;
     }
 
     .tab.active {
@@ -204,6 +214,30 @@ export class TabBar extends LitElement {
     this._close(path, e);
   }
 
+  private _key(event: KeyboardEvent) {
+    const { key, altKey, ctrlKey, metaKey } = event;
+    if (altKey || ctrlKey || metaKey) return;
+    if (key === 'Delete') {
+      event.preventDefault();
+      this._close(this.activeTab, event);
+    } else {
+      const at = this.tabs.findIndex((tab) => tab.path === this.activeTab);
+      const to = {
+        ArrowLeft: this.tabs.at(at - 1),
+        ArrowRight: this.tabs[(at + 1) % this.tabs.length],
+        Home: this.tabs[0],
+        End: this.tabs.at(-1),
+      }[key];
+      if (!to) return;
+      event.preventDefault();
+      this._select(to.path);
+    }
+    // The owner shows another tab in its own update.
+    requestAnimationFrame(() =>
+      this.renderRoot.querySelector<HTMLElement>('.tab[tabindex="0"]')?.focus(),
+    );
+  }
+
   render() {
     const baseCounts = new Map<string, number>();
     for (const tab of this.tabs) {
@@ -218,7 +252,7 @@ export class TabBar extends LitElement {
     return html`
       ${this.tabs.map((tab) => {
         const displayPath = realPath(tab.path);
-        const label = tabLabel(tab.path, duplicates);
+        const label = tab.label ?? tabLabel(tab.path, duplicates);
         const active = this.activeTab === tab.path;
         return html`
           <div
@@ -227,7 +261,9 @@ export class TabBar extends LitElement {
             aria-selected=${active}
             data-testid="workspace-open-tab"
             data-path=${tab.path}
-            title=${displayPath}
+            title=${tab.label ?? displayPath}
+            tabindex=${ifDefined(this.keys ? (active ? 0 : -1) : undefined)}
+            @keydown=${this.keys ? (e: KeyboardEvent) => this._key(e) : nothing}
             @click=${() => this._select(tab.path)}
             @dblclick=${() => this._pin(tab.path)}
             @auxclick=${(e: MouseEvent) => this._auxClick(tab.path, e)}

@@ -2,7 +2,7 @@
 
 **Status:** Accepted
 **Date:** 2026-03-26
-**Amended:** 2026-12-24, see [Amendment 1](#amendment-1-2026-12-24-chat-first)
+**Amended:** 2026-12-24, see [Amendment 1](#amendment-1-2026-12-24-chat-first) and [Amendment 2](#amendment-2-2026-12-24-ide-mode-is-the-default)
 **Relates to:** [ADR-009](009-slot-workspace.md), [ADR-003](003-diff-viewer.md), [ADR-004](004-fleet-map.md), [PRD](../PRD-command-center-canonical.md) — Feature C7
 
 ## Context
@@ -154,6 +154,27 @@ The activity bar and sidebar of B are gone with them: Files, Search, Changes, In
 - `farmslot:workbench-prefs:v1:<scope>`: position and sizes per route. Sizes of the former layout move here once: the drawer's width becomes the workbench's, and the pinned folder and terminal keep theirs. The widths of the file sidebar and the terminal column have no counterpart and are dropped.
 
 The single `slot-view` component, its one route and light DOM (A, F) stand.
+
+## Amendment 2 (2026-12-24): IDE mode is the default
+
+Chat first made reading source and diffs beside the conversation a matter of arranging tabs. Slot View now has two modes, chosen with `IDE | Chat` in its header. IDE is the default. Amendment 1 describes Chat mode, which is unchanged.
+
+**IDE mode** brings back the activity bar and sidebar of B, and gives every kind of tab a fixed place:
+
+| Place                                              | Holds                                                                               |
+| -------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| Activity bar and sidebar, left                     | Files, Search, Source Control, Branch Changes, Info. Open at first from 1024px wide |
+| Editor, middle                                     | Files, diffs, drops and run steps as preview or pinned tabs, in one or two panes    |
+| Streams, right of the editor                       | Devices. Closed until the operator or a link opens it                               |
+| Panel, docked right (default) or bottom, or hidden | Chat or terminal, with Task, Problems, Comments, Gate and History as its other tabs |
+
+Opening a file never closes the sidebar or the panel. A waiting gate still shows a card and a count only, and is decided in the panel. At 1000px and below one place is shown at a time, chosen from a row of buttons.
+
+**One controller serves both modes.** `SlotLayout` extends the shared workbench and sends each tab to its place, so links, shortcuts and Quick Open call the same methods in either mode. Session Detail keeps the plain workbench.
+
+**The address** names the mode as `layout` when a reader would otherwise see the other one. In IDE mode Slot View alone writes `file` and `tab`; a gate in the panel reads them and writes nothing.
+
+**Storage:** the mode, the sidebar, the dock and the sizes apply to every slot, under the `slot-ide` route of `farmslot:workbench-prefs:v1:<scope>`. The editor's tabs, the panel's tool and the streams are saved per slot or run, beside the tabs of Chat mode.
 
 ## References
 

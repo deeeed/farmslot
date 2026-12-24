@@ -470,7 +470,7 @@ export abstract class ReadyWorkspaceActionPresenter extends ReadyWorkspaceState 
   }
 
   _syncViewStateToHash(): void {
-    if (this._suppressHashSync) return;
+    if (this._suppressHashSync || this.sharedAddress) return;
     const nextState: ReadyWorkspaceHashWriteState = {
       tab: this._activeTab,
       file: this._selectedFile || undefined,

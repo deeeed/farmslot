@@ -196,10 +196,7 @@ export function renderSlotViewExplorerPanel(view: SlotView) {
         data-testid="slot-new-file"
         title="New file"
         aria-label="New file"
-        @click=${() => {
-          view._newFilePrompt = true;
-          view._newFilePath = '';
-        }}
+        @click=${() => view._promptNewFile()}
       >
         +
       </button>

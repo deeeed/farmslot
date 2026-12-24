@@ -106,11 +106,7 @@ import {
   WorkspaceReads,
   WorkspaceReadUnavailableError,
 } from './workspace-reads.js';
-import {
-  parseReviewWorkspaceHashState,
-  type ReviewWorkspaceTab,
-  writeReviewWorkspaceHashState,
-} from './workspace-url-state.js';
+import { parseReviewWorkspaceHashState, type ReviewWorkspaceTab } from './workspace-url-state.js';
 
 const REVIEW_DIFF_MISMATCH = 'This diff does not match the reviewed snapshot, so it is not shown.';
 const REVIEW_DIFF_GONE = 'The review changed while its diff was loading and has no diff.';
@@ -335,7 +331,7 @@ export class ReviewWorkspace extends ReviewWorkspaceState {
 
   private _syncSourceToHash() {
     const comment = this._comments[this._selectedCommentIdx];
-    writeReviewWorkspaceHashState({
+    this._writeHashState({
       tab: this._activeTab,
       source: comment
         ? reviewCommentLocation(comment, this._payload?.reviewSnapshot?.headSha ?? undefined)

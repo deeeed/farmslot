@@ -1,5 +1,6 @@
 // Panels stay as the operator left them, end to end: a private gateway with a busy slot and a slot
-// at its ready gate, two native chats, real clicks and real reloads. Saving is also broken on
+// at its ready gate, two native chats, real clicks and real reloads. IDE mode comes first; the
+// workbench parts then run in Chat mode, chosen in the header. Saving is also broken on
 // purpose once, and the reload check must then fail.
 // Run: FARMSLOT_CDP_PORT=<port> node --import tsx apps/command-center/scripts/prove-slot-panel-state.mjs
 // WORKBENCH_PROOF_OUTPUT keeps screenshots and results.
@@ -34,6 +35,8 @@ const STATE = `const view=all.find(e=>e.tagName==='SLOT-VIEW');
   return {slot:view?.slotId??'',lifecycle:view?._slot?.lifecycle??'',run:view?._linkedRun?.id??'',
     urlReady:Boolean(view?._fileUrlReady),
     chatShown:has('[data-testid="slot-session"]'),
+    ide:has('[data-testid="slot-ide"]')?[...view.querySelectorAll('[data-testid="slot-sidebar"] .sv-ide-body,[data-testid="slot-panel"] .sv-ide-body')]
+      .filter(shown).map(e=>e.dataset.tool).join()+' '+view.querySelector('.sv-ide-main').dataset.dock:'',
     panels:[tab('device')&&'device',tab('task')&&'task',has('.sv-run-bar')&&text(view.querySelector('.sv-run-bar')).endsWith('\\u25BE')&&'run',
       tab('gate')&&'gate'].filter(Boolean).join(),
     badge:text(view?.querySelector('[data-testid="slot-gate-badge"]')),
@@ -52,12 +55,51 @@ async function settled(drive, slot, run) {
   let last;
   let since = 0;
   return drive.reach((s) => {
-    const seen = `${s.panels}|${s.badge}|${s.hash}`;
+    const seen = `${s.ide}|${s.panels}|${s.badge}|${s.hash}`;
     if (s.slot !== slot || s.run !== run || !s.urlReady) return false;
     if (seen !== last) since = Date.now();
     last = seen;
     return Date.now() - since >= 700;
   }, `${slot} settled`);
+}
+
+/** IDE mode keeps the list, the dock and the open tools for every slot, and a tool for one. */
+async function proveIde({ page, drive, runs }) {
+  const { click, reach, shot } = drive;
+  const goTo = (hash) => page.evaluate(`location.hash=${JSON.stringify(hash)}`);
+  const busy = async () => (await settled(drive, 'panel-busy', runs.busy)).ide;
+  const gate = async () => (await settled(drive, 'panel-gate', runs.gate)).ide;
+
+  await open({ page }, '#slot/panel-busy');
+  assert.equal(await busy(), 'files,session right', 'files and the chat are there at first');
+  await click("id('slot-panel-task')");
+  await reach((s) => s.ide === 'files,task right', 'Task');
+  await click("id('slot-activity-info')");
+  await reach((s) => s.ide === 'info,task right', 'Info');
+  await click("id('slot-panel-dock-bottom')");
+  await reach((s) => s.ide === 'info,task bottom', 'the panel below');
+  await reload({ page });
+  assert.equal(await busy(), 'info,task bottom', 'all of it survives a reload');
+  await goTo('#slot/panel-gate');
+  assert.equal(await gate(), 'info,session bottom', 'another slot has its own tool');
+  await click("id('slot-activity-info')");
+  await reach((s) => s.ide === 'session bottom', 'the sidebar closes');
+  await goTo('#slot/panel-busy');
+  assert.equal(await busy(), 'task bottom', 'for every slot');
+  await reload({ page });
+  assert.equal(await busy(), 'task bottom', 'and after a reload');
+  await goTo('#slot/panel-gate?reviewDrawer=primary');
+  assert.equal(await gate(), 'gate bottom', 'an old link to the gate opens it in the panel');
+  await goTo('#slot/panel-gate');
+  assert.equal(await gate(), 'session bottom', 'and saves nothing');
+  await shot('0-ide');
+
+  await click("id('slot-mode-chat')");
+  await reach((s) => !s.ide && s.chatShown, 'Chat mode');
+  await reload({ page });
+  await settled(drive, 'panel-gate', runs.gate);
+  assert.equal((await drive.state()).ide, '', 'Chat mode survives a reload');
+  log('ide');
 }
 
 async function proveSlots({ page, drive, runs }, chat) {
@@ -193,10 +235,11 @@ async function prove({ create, page, drive, runs }) {
   const chats = [];
   for (const name of ['panel-alpha', 'panel-beta'])
     chats.push((await until(() => create({ name }), name, 90_000)).session);
+  await proveIde({ page, drive, runs });
   await proveSlots({ page, drive, runs }, chats[0]);
   await proveSessions({ page, drive }, chats);
   await breakSaving({ page, drive, runs });
-  return { checked: ['busy slot', 'gate slot', 'sessions', 'broken saving'] };
+  return { checked: ['ide', 'busy slot', 'gate slot', 'sessions', 'broken saving'] };
 }
 
 await runProof('apps/command-center/scripts/slot-panel-state-proof-fixture.mts', STATE, prove, {

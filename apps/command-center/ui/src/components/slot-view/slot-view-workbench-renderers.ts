@@ -205,6 +205,7 @@ function renderGateTab(view: SlotView) {
           .runId=${run.id}
           .decision=${review}
           slotId=${view._isLive ? view.slotId : ''}
+          ?sharedAddress=${view._workbench.ide}
           branch=${run.branch ?? ''}
           slotBranch=${view._liveGitData?.branch ?? ''}
           @recipe-complete=${recipeChanged}
@@ -217,6 +218,7 @@ function renderGateTab(view: SlotView) {
           .recipeRuns=${recipes.runs}
           selectedRecipeRunId=${recipes.selectedId}
           slotId=${view._isLive ? view.slotId : ''}
+          ?sharedAddress=${view._workbench.ide}
           branch=${run.branch ?? ''}
           runner=${run.metrics.runner ?? ''}
           @recipe-complete=${recipeChanged}

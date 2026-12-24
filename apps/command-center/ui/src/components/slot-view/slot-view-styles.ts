@@ -5,6 +5,7 @@ import type { RecoveryPhase } from '../../utils/reconnect.js';
 import { renderMediaPreviewPaneStyles } from '../shared/media-preview-pane-styles.js';
 import { workbenchStyles } from '../workbench/workbench-styles.js';
 
+import { renderSlotViewIdeStyles } from './slot-view-ide-styles.js';
 import { renderSlotViewPanelStyles } from './slot-view-panel-styles.js';
 import { renderSlotViewShellStyles } from './slot-view-shell-styles.js';
 import { renderSlotViewWorkspaceAbsenceStyles } from './slot-view-workspace-absence.js';
@@ -32,6 +33,7 @@ export function renderSlotViewStyles(recoveryPhase: RecoveryPhase) {
       ${renderMediaPreviewPaneStyles('slot-view ')}
       ${renderSlotViewPanelStyles(recoveryPhase)}
       ${renderSlotViewWorkspaceAbsenceStyles()}
+      ${renderSlotViewIdeStyles()}
     </style>
   `;
 }

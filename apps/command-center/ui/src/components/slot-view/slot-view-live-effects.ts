@@ -725,8 +725,8 @@ export async function createSlotViewFile(view: SlotView) {
     view._openFile(filePath, 'file', true);
     await loadSlotViewFileContent(view, filePath, { errorFallback: 'Failed to read file' });
   } catch (err) {
-    if (!refusedFileOperation(view, err, target.shown))
-      console.error('[slot-view] create file failed:', err);
+    if (refusedFileOperation(view, err, target.shown) || !target.shown()) return;
+    view._editNotice = `Could not create ${filePath}: ${(err as Error).message}`;
   }
 }
 

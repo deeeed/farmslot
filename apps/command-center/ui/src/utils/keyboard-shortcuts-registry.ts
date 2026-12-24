@@ -311,6 +311,14 @@ export const SHORTCUT_ACTIONS: readonly ShortcutAction[] = [
     customizable: true,
   },
   {
+    id: 'slot.newFile',
+    group: 'slot',
+    label: 'New file',
+    defaults: ['Mod+N'],
+    customizable: true,
+    editable: true,
+  },
+  {
     id: 'slot.save',
     group: 'slot',
     label: 'Save the open file',

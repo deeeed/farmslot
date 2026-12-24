@@ -16,6 +16,8 @@ export interface WorkbenchPrefs {
   split: number;
   /** Sizes of a route's own parts, in pixels. */
   sizes: Record<string, number>;
+  /** What the operator chose in a route's own parts, by name. */
+  choices?: Record<string, string>;
 }
 
 export const DEFAULT_WORKBENCH_PREFS: WorkbenchPrefs = {
@@ -76,6 +78,13 @@ function readRoutes(scope: string): Record<string, unknown> {
   return routes;
 }
 
+function entries<T>(value: unknown, keep: (item: unknown) => item is T): Record<string, T> {
+  if (!isRecord(value)) return {};
+  return Object.fromEntries(
+    Object.entries(value).filter((entry): entry is [string, T] => keep(entry[1])),
+  );
+}
+
 function readPrefs(value: unknown): Partial<WorkbenchPrefs> {
   if (!isRecord(value)) return {};
   const dock = WORKBENCH_POSITIONS.find((position) => position === value.dock);
@@ -88,12 +97,14 @@ function readPrefs(value: unknown): Partial<WorkbenchPrefs> {
     ...share('split'),
     ...(isRecord(value.sizes)
       ? {
-          sizes: Object.fromEntries(
-            Object.entries(value.sizes).filter(
-              (entry): entry is [string, number] => typeof entry[1] === 'number' && entry[1] > 0,
-            ),
+          sizes: entries(
+            value.sizes,
+            (size): size is number => typeof size === 'number' && size > 0,
           ),
         }
+      : {}),
+    ...(isRecord(value.choices)
+      ? { choices: entries(value.choices, (choice) => typeof choice === 'string') }
       : {}),
   };
 }

@@ -50,6 +50,29 @@ function renderUpNext(view: SlotView, slot: SlotStatus | null) {
   `;
 }
 
+const MODES = [
+  { mode: 'ide', label: 'IDE', title: 'Files in the middle, the chat docked beside them' },
+  { mode: 'chat', label: 'Chat', title: 'The chat first, with a workbench beside it' },
+] as const;
+
+function renderModeSwitch(view: SlotView) {
+  return html`<div class="sv-mode-switch" role="group" aria-label="Slot layout">
+    ${MODES.map(
+      ({ mode, label, title }) =>
+        html`<button
+          type="button"
+          class="sv-mode-choice"
+          data-testid="slot-mode-${mode}"
+          aria-pressed=${view._workbench.mode === mode}
+          title=${title}
+          @click=${() => view._workbench.setMode(mode)}
+        >
+          ${label}
+        </button>`,
+    )}
+  </div>`;
+}
+
 /** A device or other stream of the slot; choosing it shows or closes its tab. */
 function renderResourceChip(view: SlotView, r: SlotView['_resources'][number]) {
   return html`
@@ -86,6 +109,7 @@ export function renderSlotViewHeader(
     <div class="sv-header">
       <button class="sv-back-btn" @click=${view._handleBack}>&larr;</button>
       <span class="sv-slot-title">${hasSlotData ? slot!.slot : view.slotId || 'workspace'}</span>
+      ${renderModeSwitch(view)}
       ${hasSlotData
         ? html`
             <button

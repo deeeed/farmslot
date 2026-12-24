@@ -95,6 +95,7 @@ import {
   openSlotViewIndexedFile,
 } from './slot-view-file-navigation-effects.js';
 import { renderSlotPrepareBanner, renderSlotViewHeader } from './slot-view-header-renderers.js';
+import { renderSlotViewBody } from './slot-view-ide-renderers.js';
 import { renderSlotViewInfoPanel, renderSlotViewSidebarInfo } from './slot-view-info-renderers.js';
 import { handleSlotViewGlobalKey } from './slot-view-keyboard-effects.js';
 import {
@@ -117,7 +118,6 @@ import {
   teardownSlotViewLive,
   toggleSlotViewEditorMode,
 } from './slot-view-live-effects.js';
-import { renderSlotViewBody } from './slot-view-main-renderers.js';
 import {
   type EditorId,
   type OpenFile,
