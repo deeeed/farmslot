@@ -206,7 +206,7 @@ on your `PATH` is left untouched.
 ## Manage multiple gateways
 
 The CLI targets any number of gateways through named profiles (ADR-036),
-stored machine-level in `~/.farmslot/gateways.json` (0600 — secrets never
+stored machine-level in `~/.farmslot/gateways.json`, or `<home>/config/gateways.json` in a layout 2 home (0600 — secrets never
 appear in command output):
 
 ```bash

@@ -506,15 +506,14 @@ WORKER_HOME
   elif [[ "$INSTANCE" != prod ]]; then
     REDEPLOY_FLAGS=" --instance $INSTANCE"
   fi
-  WORKER_CLI_HEALTH_FILE=""
-  if [[ "$INSTANCE" == dev ]]; then
-    WORKER_CLI_HEALTH_FILE="$TARGET_HOME/node-worker-cli-health.json"
-  fi
+  # Every instance publishes its result: a layout 2 home has its own instance name.
+  WORKER_CLI_HEALTH_FILE="$TARGET_HOME/node-worker-cli-health.json"
   if ! run "bash -s $(printf '%q ' "$CLI_ENTRY" "$NODE_GATEWAY_URL" "$WORKER_ENV_PREFIX" "$TMUX_BIN_LOOKUP" "${CLI_VERIFY_TIMEOUT_SECONDS:-120}" "$INSTANCE" "$WORKER_FARMSLOT_HOME" "$NODE_PATH" "$MACHINE" "$WORKER_CLI_HEALTH_FILE" "$CLI_AGENT_ENTRY" "$REDEPLOY_PREFIX" "$REDEPLOY_FLAGS" "$GATEWAY_ALIAS_SCRIPT")" << 'VERIFY'
 set -uo pipefail
 entry=$1 gw_url=$2 prefix=$3 tmux_lookup=$4 timeout=$5 instance=$6 worker_home=$7
 node=$8 machine=$9 health_file=${10} agent_entry=${11} redeploy_prefix=${12:-} redeploy_flags=${13:-} alias_source=${14}
 failure_reason=""
+unverified=false
 tmux_with_timeout() {
   "$node" - "$TMUX_BIN" "$timeout" "$@" << 'TMUX_TIMEOUT'
 const { spawnSync } = require('node:child_process');
@@ -571,7 +570,8 @@ finish() {
   local result=$?
   trap - EXIT
   cleanup || result=1
-  write_health "$result" || result=1
+  # An unreachable gateway verified no login: keep whatever the last receipt says.
+  if [ "$unverified" != true ] || [ "$result" != 0 ]; then write_health "$result" || result=1; fi
   exit "$result"
 }
 trap finish EXIT
@@ -629,9 +629,16 @@ echo "  farmslot $version"
 echo "  farmslot profile home: ${FARMSLOT_HOME:-$HOME/.farmslot}"
 # A stopped gateway is classified below, so this check does not wait out a reload.
 if ! FARMSLOT_GATEWAY_RECONNECT_MS=0 farmslot rpc gateway.status < /dev/null > /dev/null; then
-  profile_home="${FARMSLOT_HOME:-$HOME/.farmslot}"
+  # The CLI's own store: layout 2 keeps it under config/ (farm-paths.ts).
+  profiles_file="$profile_home/gateways.json"
+  if [ -f "$profile_home/config/instance.json" ]; then profiles_file="$profile_home/config/gateways.json"; fi
+  # The credential goes through a private file, so it is never typed or printed.
+  credential_hint() {
+    printf '    (<private-file>: a gateway admin writes it with farmslot credential issue --principal farm-automation --name %q --secret-file <private-file>; delete it after the login)\n' "$machine-workers" >&2
+  }
   profile_fix() {
-    printf '    FARMSLOT_HOME=%q farmslot gateway add <name> %q && FARMSLOT_HOME=%q farmslot login <name>\n' "$profile_home" "$GW_URL" "$profile_home" >&2
+    printf '    FARMSLOT_HOME=%q farmslot gateway add <name> %q && FARMSLOT_HOME=%q farmslot login <name> --token "$(cat <private-file>)"\n' "$profile_home" "$GW_URL" "$profile_home" >&2
+    credential_hint
   }
   # Workers take the stored profile whose URL is exactly GW_URL. Classify the stored
   # profiles (names and URLs, never secrets) with lib/gateway-alias.cjs: "exact <name>" for that
@@ -680,15 +687,17 @@ if ! FARMSLOT_GATEWAY_RECONNECT_MS=0 farmslot rpc gateway.status < /dev/null > /
   connect_status=$?
   if [ "$connect_status" = 2 ]; then
     echo "[deploy] WARNING: $instance gateway unreachable at $GW_URL; CLI installed and verified; rerun the deploy to verify when it is up"
-    exit 0
+    exit 3
   fi
-  echo "[deploy] ERROR: farmslot rpc gateway.status failed against $GW_URL" >&2
   if [ -n "$exact" ]; then
+    echo "[deploy] ERROR: farmslot rpc gateway.status failed against $GW_URL with stored profile '$exact'" >&2
     echo "  fix: profile '$exact' stores that URL but its credential failed; log in again:" >&2
-    printf '    FARMSLOT_HOME=%q farmslot login %q\n' "$profile_home" "$exact" >&2
+    printf '    FARMSLOT_HOME=%q farmslot login %q --token "$(cat <private-file>)"\n' "$profile_home" "$exact" >&2
+    credential_hint
     exit 1
   fi
-  echo "  fix: store a service gateway profile for that URL in $profile_home/gateways.json:" >&2
+  echo "[deploy] ERROR: farmslot rpc gateway.status failed against $GW_URL, which has no profile in $profiles_file" >&2
+  echo "  fix: store a service gateway profile for that URL in $profiles_file:" >&2
   profile_fix
   exit 1
 fi
@@ -733,7 +742,15 @@ if [ ! -s "$work/status" ]; then
   exit 1
 fi
 status=$(cat "$work/status")
-if [ "$status" = 0 ]; then cat "$work/out"; else cat "$work/out" >&2; fi
+# The probe exits 3 when the CLI is fine and the gateway is down.
+if [ "$status" = 3 ]; then unverified=true status=0; fi
+if [ "$status" = 0 ]; then
+  cat "$work/out"
+else
+  cat "$work/out" >&2
+  # The probe's own error line names the URL and profile, never a credential.
+  failure_reason=$(sed -n 's/^\[deploy\] ERROR: //p' "$work/out" | head -1)
+fi
 exit "$status"
 VERIFY
   then

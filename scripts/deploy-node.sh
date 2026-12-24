@@ -389,9 +389,11 @@ sync_pack_files() {
   fi
 }
 
-# True when the gateway URL the node dials names this host (its host names or interface
-# addresses, or loopback on a local target): then the local projects/ is the gateway's own pack
-# set. Loopback on a remote target names that node's own gateway.
+# True when the gateway URL the node dials names this host (its host names or interface addresses,
+# another name such as a Tailscale MagicDNS one that resolves only to those addresses, or loopback
+# on a local target): then the local projects/ is the gateway's own pack set. Loopback on a remote
+# target names that node's own gateway. /health is no proof of this: through an SSH tunnel a laptop
+# reaches the gateway on its own loopback too.
 gateway_is_this_host() {
   node - "$NODE_GATEWAY_URL" "$TARGET_IS_LOCAL" "$(scutil --get LocalHostName 2>/dev/null || true)" <<'GWHOST'
 const os = require('node:os');
@@ -405,7 +407,14 @@ const names = new Set([fqdn, fqdn.split('.')[0], `${fqdn.split('.')[0]}.local`])
 if (localHostName) names.add(`${localHostName.toLowerCase()}.local`);
 const addresses = Object.values(os.networkInterfaces()).flat()
   .filter((entry) => !entry.internal).map((entry) => entry.address.toLowerCase());
-process.exit(names.has(host) || addresses.includes(host) ? 0 : 1);
+if (names.has(host) || addresses.includes(host)) process.exit(0);
+// A resolver that does not answer leaves the host unproven, so packs stay unsynced.
+setTimeout(() => process.exit(1), 5000);
+require('node:dns').lookup(host, { all: true }, (error, resolved) => {
+  const own = !error && resolved.length > 0 &&
+    resolved.every(({ address }) => addresses.includes(address.toLowerCase()));
+  process.exit(own ? 0 : 1);
+});
 GWHOST
 }
 

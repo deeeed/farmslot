@@ -34,6 +34,7 @@ import {
   captureStreamChecks,
   nativeHostSkewChecks,
   providerRootChecks,
+  workerCliChecks,
 } from './gateway-doctor-deploy-parity.js';
 
 const PROBE_TIMEOUT_MS = 30_000;
@@ -447,6 +448,7 @@ export async function nodeParitySection(
           ...nodeParityChecks(reports),
           ...providerRootChecks(reports),
           ...buildShaChecks(reports, gateway),
+          ...workerCliChecks(reports),
           ...nativeHostSkewChecks(reports),
           ...captureStreamChecks(reports),
         ]

@@ -17,11 +17,16 @@ import {
 
 import type { NodeParityReport } from './gateway-doctor-parity.js';
 
+function ownDeployCommand(machine: string, home: string | undefined): string {
+  const instance = farmInstanceForHome(home);
+  return instance
+    ? `bash scripts/deploy-node.sh ${machine} --instance ${instance}`
+    : nodeDeployCommand(machine, home);
+}
+
 /** The deploy command for a node's own farm home, draining its runs first. */
 export function nodeRedeployCommand(machine: string, home: string | undefined): string {
-  const instance = farmInstanceForHome(home);
-  if (instance) return `bash scripts/deploy-node.sh ${machine} --instance ${instance} --drain`;
-  return `${nodeDeployCommand(machine, home)} --drain`;
+  return `${ownDeployCommand(machine, home)} --drain`;
 }
 
 /** Every connected node runs the gateway's build; a node behind, ahead or diverged fails. */
@@ -68,6 +73,59 @@ export function nativeHostSkewChecks(reports: readonly NodeParityReport[]): Gate
       detail: `${machine}: native/host.js still runs runtime ${build?.nativeHostRuntimeVersion ?? 'of an older build'}`,
       hint: `let the native sessions on ${machine} go idle; the node's host then refreshes, and until then native eval trials it would run are refused`,
     }));
+}
+
+/**
+ * Whether slot workers can reach the gateway with the node's `farmslot` CLI and stored login, as the
+ * last deploy verified it from a worker shell. A node that published no result only warns.
+ */
+export function workerCliChecks(reports: readonly NodeParityReport[]): GatewayDoctorCheck[] {
+  const label = 'Worker CLI gateway login';
+  const nodes = reports.map(({ machine, home }) => ({
+    machine,
+    health: getMachineHealth(machine)?.workerCliHealth,
+    // Never restarts the node service, so it is safe with live runs; it prints the login command.
+    hint: `${ownDeployCommand(machine, home)} --cli-only`,
+  }));
+  const verified = nodes.filter(({ health }) => health?.ok);
+  const fixes = nodes.flatMap(({ machine, health, hint }) =>
+    health && !health.ok
+      ? [
+          {
+            machine,
+            detail: `${machine}: ${health.reason ?? 'verification failed'} (checked ${health.checkedAt})`,
+            hint,
+            manualReason: 'a worker login needs a credential from a gateway admin',
+          },
+        ]
+      : [],
+  );
+  const checks: GatewayDoctorCheck[] = [];
+  if (fixes.length)
+    checks.push({
+      id: 'worker-cli',
+      label,
+      ok: false,
+      detail: fixes.map(({ detail }) => detail).join(', '),
+      hint: fixes.map(({ hint }) => hint).join('\n'),
+      fixes,
+    });
+  else if (verified.length) {
+    const detail = `verified on ${verified.map(({ machine }) => machine).join(', ')}`;
+    checks.push({ id: 'worker-cli', label, ok: true, detail });
+  }
+  for (const { machine, health, hint } of nodes)
+    if (!health)
+      // The CLI reads the machine from the id, as for `probe:<machine>`.
+      checks.push({
+        id: `worker-cli-unverified:${machine}`,
+        label,
+        ok: true,
+        warn: true,
+        detail: `${machine}: no deploy has verified it`,
+        hint,
+      });
+  return checks;
 }
 
 /**

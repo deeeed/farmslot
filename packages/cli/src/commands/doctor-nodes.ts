@@ -206,7 +206,7 @@ async function nodeParitySection(
 }
 
 /** Warnings about one node each, which name it in their id. */
-const NODE_WARNINGS = ['native-host-skew:', 'capture-stream:'];
+const NODE_WARNINGS = ['native-host-skew:', 'capture-stream:', 'worker-cli-unverified:'];
 
 /** A report about one machine leaves out the warnings of the others. */
 function ownWarnings(section: GatewayDoctorSection, machine?: string): GatewayDoctorSection {

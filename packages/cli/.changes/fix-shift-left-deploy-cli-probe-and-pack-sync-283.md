@@ -1,0 +1,1 @@
+- `farmslot doctor --nodes --machine` leaves out the unverified worker CLI login warnings of other nodes.
