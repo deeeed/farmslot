@@ -41,7 +41,7 @@ import {
 import { occurrenceRecordingCoverage } from '../evidence/moments.js';
 import { selectedRecipeClaims, validateRecordedEvidencePackage } from '../evidence/package.js';
 import {
-  assertVisualClaimsObserveUi,
+  assertClaimsObserveBehavior,
   planRecipeEvidence,
   type RecipeEvidencePlan,
 } from '../evidence/plan.js';
@@ -385,7 +385,7 @@ class DefaultRecipeRunner implements RecipeRunner {
       claimProjections: evidencePlan.nodes,
     });
     // Only here, before a run: re-deriving an existing recording must not refuse it.
-    assertVisualClaimsObserveUi(evidencePlan);
+    assertClaimsObserveBehavior(evidencePlan);
     // Full-run capture binds before the first node that can prove something: a UI action or
     // an assertion, including one inside a called recipe. Setup before it stays unrecorded.
     const proofNodeIds = new Set(

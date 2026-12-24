@@ -330,7 +330,12 @@ test('review criteria from the task ledger are appended to the review document o
       'static-code',
     );
   const heading = '## Criteria checked in this review';
-  assert.doesNotMatch(await render(), new RegExp(heading));
+  const citations = '## Acceptance proof citations';
+  const unrecorded = await render();
+  assert.doesNotMatch(unrecorded, new RegExp(heading));
+  // Registered criteria need cited proof even when the run recorded no ledger.
+  assert.match(unrecorded.split(citations)[1] ?? '', /report each of these as a `major` finding/);
+  assert.doesNotMatch(unrecorded, /Recorded by the engine/);
   await mkdir(path.join(repo, taskDir, 'artifacts'), { recursive: true });
   const row = (id: string, text: string, proofMode: string) => ({
     id,
@@ -343,7 +348,7 @@ test('review criteria from the task ledger are appended to the review document o
     assertionIndices: [],
     moments: [],
   });
-  const ledgerText = (criteria: ReturnType<typeof row>[]) =>
+  const ledgerText = (criteria: (ReturnType<typeof row> & { evidenceClass?: string })[]) =>
     JSON.stringify({
       schemaVersion: 2,
       recipeRunId: 'recipe-run-1',
@@ -365,12 +370,25 @@ test('review criteria from the task ledger are appended to the review document o
   assert.match(section, /only a new commit clears a finding/);
   assert.match(section, /^- AC-2: The change is easy to revert\.$/m);
   assert.doesNotMatch(section, /AC-1/);
+  await writeFile(
+    ledger,
+    ledgerText([
+      {
+        ...row('AC-1', 'The counter is one.', 'state'),
+        verdict: 'proven',
+        evidenceClass: 'tests_only',
+      },
+    ]),
+  );
+  const cited = (await render()).split(citations)[1] ?? '';
+  assert.match(cited, /^- AC-1: proven, evidence class tests_only, nodes none$/m);
+  assert.match(cited, /`app\.status`.*`hasTotals`/);
   // A ledger that exists but cannot be read fails the launch instead of hiding the criteria.
   await chmod(ledger, 0o000);
   await assert.rejects(render(), /Review artifact read failed/);
   // Without registered criteria there is nothing for the review to check, so nothing is read.
   ticket([]);
-  assert.doesNotMatch(await render(), new RegExp(heading));
+  assert.doesNotMatch(await render(), new RegExp(`${heading}|${citations}`));
 });
 
 test('task-provided recipe actions from the run summaries are listed with the finding rule', async (t) => {

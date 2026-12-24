@@ -11,6 +11,7 @@ import {
   type RecordingSegmentRef,
   validateRecipeClaimDeclarations,
   validVisualJudgmentReason,
+  weakestEvidenceClass,
 } from '@farmslot/protocol';
 
 import { reachableNodes } from '../core/graph.js';
@@ -18,10 +19,12 @@ import { reachableNodes } from '../core/graph.js';
 import {
   executedProofIndices,
   isEvidenceAttachment,
+  PROOF_INFERENCE_VERSION,
   type ProofNode,
   type ProofTraceEntry,
   qualifyProofNodeRef,
 } from './assertions.js';
+import { deriveEvidenceClass } from './evidence-class.js';
 import { occurrenceRecordingCoverage } from './moments.js';
 import { proofRunsUi } from './proof-mode.js';
 
@@ -36,6 +39,8 @@ export interface DeriveRecipeClaimsInput {
   judgments?: readonly RecipeVisualJudgment[];
   /** Gateway review authority: the publication review certifies the package head. */
   codeReviewCertified?: boolean;
+  /** The rule a saved package recorded; a run in progress uses the current one. */
+  proofRule?: unknown;
 }
 
 const parentVerdictOrder: readonly RecipeClaimVerdict[] = [
@@ -95,44 +100,19 @@ export function deriveRecipeClaims(
     throw new Error(validation.findings.map((finding) => finding.message).join('\n'));
   const excluded = unselectedProofNodes(input.nodes, input.trace);
   let unboundEvidence: Map<string, string> | undefined;
+  const missingNote = (recipeNodes: readonly string[], executed: boolean) =>
+    missingProofNote(
+      executed
+        ? 'Only app.status backs this claim, which shows that the app is running, not what it does.'
+        : 'A required executed expectation is missing.',
+      recipeNodes,
+      input.nodes,
+      (unboundEvidence ??= unboundJsonEvidenceNotes(input, excluded)),
+    );
   const claims = input.declarations.map((declaration): RecipeClaimEvidence => {
     const id = normalizeRecipeClaimId(declaration.id);
     const { recipeNodes, attachments } = claimNodes(input.nodes, excluded, id);
-    // Only declared retry groups may replace an earlier result. Repeated ordinary
-    // occurrences remain required, so their failure cannot disappear.
-    const required = new Map<string, (number | null)[]>();
-    for (const nodeId of recipeNodes) {
-      const node = input.nodes.get(nodeId)!;
-      const group =
-        typeof node.retryGroup === 'string'
-          ? qualifyProofNodeRef(nodeId, `retry:${node.retryGroup}`)
-          : nodeId;
-      const occurrences = input.trace.flatMap((entry, index) => {
-        if ((entry.nodeId ?? entry.id) !== nodeId) return [];
-        const eligible = executedProofIndices(
-          nodeId,
-          input.nodes,
-          input.trace,
-          input.artifacts,
-          index + 1,
-        );
-        return eligible.length ? eligible : [null];
-      });
-      const prior = required.get(group) ?? [];
-      required.set(group, [...prior, ...(occurrences.length ? occurrences : [null])]);
-    }
-    const indices = [...required].flatMap(([group, values]) =>
-      group.includes('retry:')
-        ? values.at(-1) === null
-          ? [null]
-          : [
-              values
-                .filter((index): index is number => index !== null)
-                .sort((a, b) => a - b)
-                .at(-1) ?? null,
-            ]
-        : values,
-    );
+    const indices = requiredProofIndices(input, recipeNodes);
     const assertionIndices = [
       ...new Set(indices.filter((index): index is number => index !== null)),
     ];
@@ -140,6 +120,8 @@ export function deriveRecipeClaims(
       assertionIndices.some((index) => input.trace[index]?.action.startsWith('ui.')) ||
       proofRunsUi(recipeNodes, input.nodes);
     const proofMode = declaration.proofMode ?? (uiProof ? 'visual' : 'state');
+    const evidenceClass =
+      proofMode === 'review' ? undefined : deriveEvidenceClass(indices, input.nodes, input.trace);
     const momentData = assertionIndices.map((traceIndex) => ({
       traceIndex,
       ...occurrenceRecordingCoverage(traceIndex, input.segments, input.timelines),
@@ -150,13 +132,7 @@ export function deriveRecipeClaims(
         : momentData.some((moment) => moment.timing === 'untimed')
           ? 'untimed'
           : 'measured';
-    let verdict: RecipeClaimVerdict;
-    // ADR-062 Amendment 18: no node proves a review claim; only a certified code review does.
-    if (proofMode === 'review') verdict = input.codeReviewCertified ? 'proven' : 'awaiting-review';
-    else if (assertionIndices.some((index) => input.trace[index]?.ok === false)) verdict = 'failed';
-    else if (!recipeNodes.length || indices.some((index) => index === null)) verdict = 'missing';
-    else if (proofMode !== 'state' && timing === 'outside-recording') verdict = 'weak';
-    else verdict = proofMode === 'state' ? 'proven' : 'awaiting-review';
+    let verdict = engineVerdict(input, { proofMode, recipeNodes, indices, evidenceClass, timing });
     const evidence = claimEvidenceFiles(
       input,
       new Set(momentData.flatMap((moment) => moment.segments.map((segment) => segment.videoPath))),
@@ -198,32 +174,21 @@ export function deriveRecipeClaims(
       ...(declaration.parentId ? { parentId: normalizeRecipeClaimId(declaration.parentId) } : {}),
       proofMode,
       verdict,
+      ...(evidenceClass ? { evidenceClass } : {}),
       recipeNodes,
       assertionIndices,
       evidence: [...new Set(evidence)],
       timing,
       moments,
       ...(verdict === 'missing'
-        ? {
-            note: [
-              'A required executed expectation is missing.',
-              ...[...(unboundEvidence ??= unboundJsonEvidenceNotes(input, excluded))]
-                .filter(([nodeId]) =>
-                  recipeNodes.some(
-                    (required) =>
-                      nodeId === required ||
-                      (input.nodes.get(required)?.action === 'call' &&
-                        nodeId.startsWith(`${required}/`)),
-                  ),
-                )
-                .map(([, note]) => note),
-            ].join(' '),
-          }
+        ? { note: missingNote(recipeNodes, indices.length > 0 && !indices.includes(null)) }
         : {}),
     };
   });
   const byId = new Map(claims.map((claim) => [claim.id, claim]));
   const resolved = new Set<string>();
+  /** What a review claim's children observed: the claim states no class, but its parent counts it. */
+  const reviewed = new Map<string, RecipeClaimEvidence['evidenceClass']>();
   function aggregate(id: string): RecipeClaimEvidence {
     const claim = byId.get(id)!;
     if (resolved.has(id)) return claim;
@@ -234,6 +199,14 @@ export function deriveRecipeClaims(
       const verdicts = children.map((child) => child.verdict);
       if (claim.recipeNodes.length || claim.proofMode === 'review') verdicts.push(claim.verdict);
       claim.verdict = parentVerdictOrder.find((verdict) => verdicts.includes(verdict)) ?? 'proven';
+      const weakest = weakestEvidenceClass(
+        [...(claim.recipeNodes.length ? [claim] : []), ...children].map(
+          (row) => row.evidenceClass ?? reviewed.get(row.id),
+        ),
+      );
+      // The contract gives a review claim no class, whatever its children observed.
+      if (claim.proofMode === 'review') reviewed.set(id, weakest);
+      else claim.evidenceClass = weakest;
       claim.recipeNodes = [
         ...new Set([...claim.recipeNodes, ...children.flatMap((child) => child.recipeNodes)]),
       ];
@@ -258,6 +231,82 @@ export function deriveRecipeClaims(
     return claim;
   }
   return claims.map((claim) => aggregate(claim.id));
+}
+
+const usesCurrentRule = ({ proofRule = PROOF_INFERENCE_VERSION }: DeriveRecipeClaimsInput) =>
+  proofRule === PROOF_INFERENCE_VERSION;
+
+/** The claim's own verdict before a person's judgment and its children. */
+function engineVerdict(
+  input: DeriveRecipeClaimsInput,
+  claim: Pick<RecipeClaimEvidence, 'proofMode' | 'recipeNodes' | 'evidenceClass' | 'timing'> & {
+    indices: readonly (number | null)[];
+  },
+): RecipeClaimVerdict {
+  const { proofMode, indices } = claim;
+  // ADR-062 Amendment 18: no node proves a review claim; only a certified code review does.
+  if (proofMode === 'review') return input.codeReviewCertified ? 'proven' : 'awaiting-review';
+  if (indices.some((index) => index !== null && input.trace[index]?.ok === false)) return 'failed';
+  if (!claim.recipeNodes.length || indices.includes(null)) return 'missing';
+  if (usesCurrentRule(input) && claim.evidenceClass === 'unverified') return 'missing';
+  if (proofMode === 'state') return 'proven';
+  return claim.timing === 'outside-recording' ? 'weak' : 'awaiting-review';
+}
+
+/**
+ * The trace index of every assertion the claim requires; null for one that never executed. Only a
+ * declared retry group may replace an earlier result. Repeated ordinary occurrences remain
+ * required, so their failure cannot disappear.
+ */
+function requiredProofIndices(
+  input: DeriveRecipeClaimsInput,
+  recipeNodes: readonly string[],
+): (number | null)[] {
+  const { nodes, trace, artifacts } = input;
+  /** The assertions of each occurrence; none when it executed no eligible one. */
+  const required = new Map<string, number[][]>();
+  for (const nodeId of recipeNodes) {
+    const node = nodes.get(nodeId)!;
+    const group =
+      typeof node.retryGroup === 'string'
+        ? qualifyProofNodeRef(nodeId, `retry:${node.retryGroup}`)
+        : nodeId;
+    const occurrences = trace.flatMap((entry, index) =>
+      (entry.nodeId ?? entry.id) === nodeId
+        ? [executedProofIndices(nodeId, nodes, trace, artifacts, index + 1)]
+        : [],
+    );
+    required.set(group, [
+      ...(required.get(group) ?? []),
+      ...(occurrences.length ? occurrences : [[]]),
+    ]);
+  }
+  return [...required].flatMap(([group, occurrences]): (number | null)[] => {
+    if (!group.includes('retry:'))
+      return occurrences.flatMap((indices) => (indices.length ? indices : [null]));
+    if (!occurrences.at(-1)!.length) return [null];
+    const last = occurrences.reduce((best, next) =>
+      Math.max(-1, ...next) > Math.max(-1, ...best) ? next : best,
+    );
+    // Before rule 4 a retried call kept only its last assertion.
+    return usesCurrentRule(input) ? last : [Math.max(...last)];
+  });
+}
+
+function missingProofNote(
+  reason: string,
+  recipeNodes: readonly string[],
+  nodes: ReadonlyMap<string, ProofNode>,
+  unbound: ReadonlyMap<string, string>,
+): string {
+  const relevant = [...unbound].filter(([nodeId]) =>
+    recipeNodes.some(
+      (required) =>
+        nodeId === required ||
+        (nodes.get(required)?.action === 'call' && nodeId.startsWith(`${required}/`)),
+    ),
+  );
+  return [reason, ...relevant.map(([, note]) => note)].join(' ');
 }
 
 /** ADR-083: an attachment adds its indexed files to the evidence and is never required. */

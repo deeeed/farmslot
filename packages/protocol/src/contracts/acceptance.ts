@@ -53,6 +53,10 @@ export type AcceptanceVerdict = (typeof ACCEPTANCE_VERDICTS)[number];
 export const ACCEPTANCE_PROOF_MODES = contract.ACCEPTANCE_PROOF_MODES;
 export type AcceptanceProofMode = (typeof ACCEPTANCE_PROOF_MODES)[number];
 
+/** What a claim's executed checks observed, strongest first. Derived, never declared. */
+export const RECIPE_EVIDENCE_CLASSES = contract.RECIPE_EVIDENCE_CLASSES;
+export type RecipeEvidenceClass = (typeof RECIPE_EVIDENCE_CLASSES)[number];
+
 /** Ids are positional, so a criterion keeps its id for the life of the task dir. */
 export const ACCEPTANCE_CRITERION_ID_PATTERN = contract.ACCEPTANCE_CRITERION_ID_PATTERN;
 
@@ -83,6 +87,8 @@ export interface AcceptanceCriterionStatus {
   engineVerdict?: AcceptanceVerdict;
   overrides?: Array<{ receiptId: string }>;
   proofMode?: AcceptanceProofMode;
+  /** Absent on review claims and on ledgers recorded before evidence classes. */
+  evidenceClass?: RecipeEvidenceClass;
   /** Task-dir relative evidence paths. */
   evidence: string[];
   /** Recipe node ids that prove this criterion. */
@@ -113,6 +119,11 @@ export interface AcceptanceStatusLedger {
 
 /** The execution whose retained package a task-ledger row binds to. */
 export const acceptanceRowExecution = contract.acceptanceRowExecution;
+
+/** The class of a task row, which for a QA criterion covers every case and not one package. */
+export const acceptanceRowEvidenceClass = contract.acceptanceRowEvidenceClass;
+/** The weakest of several classes, which decides a claim backed by more than one check. */
+export const weakestEvidenceClass = contract.weakestEvidenceClass;
 
 /** One verdict label for every surface; a `review` claim never reads `missing`. */
 export const acceptanceVerdictLabel = contract.acceptanceVerdictLabel;

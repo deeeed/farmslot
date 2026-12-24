@@ -272,7 +272,7 @@ test('teardown runs after the main path', () => {
 test('v2 and unversioned packages replay the input-only rule; v3 counts navigation', () => {
   const navigated = recipe(chain(navigate, proof('absent'), press));
   const { proofInferenceVersion } = createRecipeInvocation(navigated, {}, '2026-01-01T00:00:00Z');
-  assert.equal(proofInferenceVersion, 3);
+  assert.equal(proofInferenceVersion, 4);
   for (const version of [undefined, 2]) {
     // The old plan accepted an input anywhere, so a saved recording must still open.
     assert.equal(
@@ -294,7 +294,7 @@ test('v2 and unversioned packages replay the input-only rule; v3 counts navigati
   }
   assert.equal(executed(navigated, { version: proofInferenceVersion }).verdict, 'proven');
   // An explicit 0 or null is not an absent version, so it cannot borrow the unversioned rule.
-  for (const version of [0, null, '3', 4])
+  for (const version of [0, null, '3', 5])
     assert.throws(
       () => executed(recipe(chain(press, proof('absent'))), { version }),
       /Unsupported proof inference version/u,
@@ -423,7 +423,7 @@ function savedPackage(document: Recipe, version: number | undefined): RecordedEv
     claims: {
       schemaVersion: 2,
       recipeRunId,
-      criteria: [executed(document, { version: version === 4 ? 3 : version })],
+      criteria: [executed(document, { version: version === 5 ? 3 : version })],
       recording: { status: 'not-required', segments: [] },
     },
   };
@@ -435,6 +435,7 @@ test('package validation replays the version bound by the invocation digest', ()
     [undefined, 'missing'],
     [2, 'missing'],
     [3, 'proven'],
+    [4, 'proven'],
   ] as const) {
     const saved = savedPackage(navigated, version);
     assert.equal(saved.claims?.criteria[0]?.verdict, verdict);
@@ -452,7 +453,7 @@ test('package validation replays the version bound by the invocation digest', ()
     ),
   );
   assert.ok(
-    validateRecordedEvidencePackage(savedPackage(navigated, 4)).findings.some(({ message }) =>
+    validateRecordedEvidencePackage(savedPackage(navigated, 5)).findings.some(({ message }) =>
       /unsupported proof inference version/iu.test(message),
     ),
   );
@@ -471,6 +472,6 @@ test('package validation compares the stored proof mode of versioned packages', 
     };
     return validateRecordedEvidencePackage(changed).findings.map(({ path }) => path);
   };
-  for (const version of [2, 3]) assert.deepEqual(paths(version), ['claims.AC-1.proofMode']);
+  for (const version of [2, 3, 4]) assert.deepEqual(paths(version), ['claims.AC-1.proofMode']);
   assert.deepEqual(paths(undefined), []);
 });

@@ -339,7 +339,7 @@ export async function renderRecipeTranscript(input: RecipeTranscriptInput): Prom
     const claimLines = criteria.map((claim) =>
       clip(
         safeText(
-          `${String(claim.id)} ${String(claim.verdict)} [${String(claim.proofMode)}] ← ${
+          `${String(claim.id)} ${String(claim.verdict)} [${[claim.proofMode, claim.evidenceClass].filter(Boolean).join(', ')}] ← ${
             Array.isArray(claim.recipeNodes) && claim.recipeNodes.length
               ? claim.recipeNodes.join(', ')
               : 'no node'

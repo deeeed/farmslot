@@ -13,7 +13,11 @@ export class LegacyProofNodes extends Map<string, ProofNode> {
   }
 }
 
-function* childAssertions(id: string, nodes: ReadonlyMap<string, ProofNode>): Iterable<string> {
+/** The assertions inside a called subtree that can prove something. */
+export function* childAssertions(
+  id: string,
+  nodes: ReadonlyMap<string, ProofNode>,
+): Iterable<string> {
   for (const [childId, child] of nodes)
     if (
       childId.startsWith(`${id}/`) &&

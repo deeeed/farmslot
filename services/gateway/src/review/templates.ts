@@ -6,7 +6,6 @@ import path from 'node:path';
 import { GIT_DIFF_COMMAND } from '@farmslot/agent-runtime/scripts/git-diff.cjs';
 import { buildDiffScopePacket } from '@farmslot/agent-runtime/scripts/review-diff-scope.cjs';
 import {
-  ACCEPTANCE_STATUS_ARTIFACT,
   DEFAULT_BRANCH,
   DEFAULT_TASK_DIR,
   type EvidenceManifest,
@@ -16,7 +15,6 @@ import {
   type ReviewMode,
   type ReviewValidationDepth,
   type Run,
-  ticketCriteriaAsRegistered,
 } from '@farmslot/protocol';
 import { literalReplacement } from '@farmslot/protocol/scripts/literal-replacement.mjs';
 import { expandSourceBindings, referenceRepoPath } from '@farmslot/slot-config';
@@ -46,11 +44,11 @@ import { PUBLISH_PACKAGE_MAX_DEPTH } from '../run-completion/publish-package-sco
 import { buildReviewPlanningBrief } from '../run-engine/review-artifacts.js';
 import { publicationBaseForRun } from '../run-engine/stack-base.js';
 import { getRun } from '../runs/store.js';
-import { ledgerFromArtifactText } from '../tasks/acceptance-status.js';
 import { renderRoleTemplate, supportDirTemplateVars } from '../tasks/agent-runtime-script.js';
 import { REVIEW_FIX_CHECKLIST_TARGET } from '../tasks/checklist-target.js';
 import { resolveConfiguredExecutionTemplateForSlot } from '../tasks/execution-template-catalog.js';
 
+import { acceptanceSections } from './acceptance-sections.js';
 import { loadReviewApprovalPolicy } from './approval-policy.js';
 import {
   buildDescriptionCheckSection,
@@ -191,41 +189,6 @@ Before-only captures require clean provenance on the run branch or detached, wit
 }
 
 /**
- * ADR-062 Amendment 18: the `review` criteria of the task's acceptance ledger, as the
- * gate's ledger reader accepts them. A run without registered criteria has none to
- * read, and no ledger adds no section. A failed read fails the launch: the gate would
- * otherwise count a pass for criteria nobody was shown.
- */
-async function reviewCriteriaSection(
-  vars: Awaited<ReturnType<typeof loadSlotVars>>,
-  taskDir: string,
-  run: Run,
-): Promise<string> {
-  if (
-    !ticketCriteriaAsRegistered(
-      run.ticketData?.acceptanceCriteria ?? [],
-      run.acceptanceRegistration,
-    ).length
-  )
-    return '';
-  const ledger = ledgerFromArtifactText(
-    await readReviewArtifact(
-      vars,
-      path.posix.join(vars.remoteRepo, taskDir, ACCEPTANCE_STATUS_ARTIFACT),
-    ),
-  );
-  const criteria = ledger?.criteria.filter((row) => row.proofMode === 'review') ?? [];
-  if (!criteria.length) return '';
-  return [
-    '## Criteria checked in this review',
-    '',
-    'These acceptance criteria are checked by this code review, not by the recipe. They apply to the whole change at the current head, including on a continuation review. Report each unmet criterion as a finding; only a new commit clears a finding.',
-    '',
-    ...criteria.map((row) => `- ${row.id}: ${row.text}`),
-  ].join('\n');
-}
-
-/**
  * ADR-034 Amendment 6: the recipe actions the task's own action manifest provided, read
  * from the run summaries under the task's artifacts, so a reviewer sees when a task
  * action replaced an official or library declaration.
@@ -314,6 +277,10 @@ async function diffScopeSection(
   }
   return buildDiffScopePacket(files, unavailable, await loadReviewApprovalPolicy(run.project));
 }
+
+const taskFileReader =
+  (vars: Awaited<ReturnType<typeof loadSlotVars>>, taskDir: string) => (file: string) =>
+    readReviewArtifact(vars, path.posix.join(vars.remoteRepo, taskDir, file));
 
 export async function expandReviewTemplate(
   vars: Awaited<ReturnType<typeof loadSlotVars>>,
@@ -483,7 +450,7 @@ Use the task's mark wrapper for this reviewer checklist. Preserve the parent wor
   const [check, scope, criteria, taskActions] = await Promise.all([
     descriptionCheckSection(vars, taskDir, run, pv?.projectJson, comparison),
     diffScopeSection(vars, run, pv ? getProjectField(pv.projectJson, 'default_branch') : undefined),
-    reviewCriteriaSection(vars, taskDir, run),
+    acceptanceSections(taskFileReader(vars, taskDir), run),
     taskActionsSection(vars, taskDir),
   ]);
   const extra = [criteria, taskActions]

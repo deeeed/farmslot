@@ -6,6 +6,7 @@ import {
   type AcceptanceClaimRow,
   canDraftCriterion,
   type CriterionDraftActions,
+  isProvenClaimState,
   type VisualJudgmentFeedback,
 } from '@farmslot/review-dispatch';
 import { publicationGateCssVariables } from '@farmslot/theme';
@@ -76,9 +77,7 @@ export function renderAcceptanceClaimList(
         ${html`<span
           class="gate-state ac-verdict"
           data-state=${claim.tone}
-          data-review-complete=${String(
-            claim.state === 'Verified in code' || claim.state === 'Proven in app',
-          )}
+          data-review-complete=${String(isProvenClaimState(claim.state))}
           title=${claim.detail}
           role="status"
           >${acceptanceClaimLabel(claim)}</span
