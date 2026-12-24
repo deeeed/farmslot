@@ -140,8 +140,12 @@ export async function renderRoleTemplate(
   projectVars: ProjectVars | undefined,
   replacements: Record<string, string>,
   source: string,
+  bindings: Record<string, string> = {},
 ): Promise<string> {
-  const support = await supportDirTemplateVars(vars, projectVars, template);
+  const support = {
+    ...(await supportDirTemplateVars(vars, projectVars, template)),
+    ...bindings,
+  };
   const reserved = { ...support, ...replacements };
   assertNoUnknownPlaceholders(
     template,

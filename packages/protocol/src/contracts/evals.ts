@@ -6,7 +6,7 @@ import { type EvalProofSource, isEvalProofSource } from './eval-proof.js';
 import { type EvalRerunDimensions, parseEvalRerunDimensions } from './eval-rerun.js';
 import {
   type EvalFixTurn,
-  type EvalFixTurnRecord,
+  type EvalFixTurnState,
   type EvalTrialReviewChoice,
   isEvalFixTurn,
   isEvalTrialReviewChoice,
@@ -342,7 +342,7 @@ export interface EvalComparisonEligibility {
 }
 
 /** Gateway provenance; reference material must never be copied into worker inputs. */
-export interface EvalBlindTrial {
+export interface EvalBlindTrial extends EvalFixTurnState {
   version: 1;
   /** Ordinary slot: exposed trials and before-fix trials from a source other than a merged PR. Absent is the capsule. */
   executionPolicy?: 'normal-slot';
@@ -372,8 +372,6 @@ export interface EvalBlindTrial {
     /** Retained worker bundle frozen with first output so judge captures cannot orphan it. */
     artifactBundle?: RunArtifactBundleRef;
   };
-  /** The opted-in fix turn after the judge's first verdict; `firstOutput` never changes. */
-  fixTurn?: EvalFixTurnRecord;
 }
 
 export function isEvalComparisonEligibility(value: unknown): value is EvalComparisonEligibility {

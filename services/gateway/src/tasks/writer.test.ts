@@ -3,7 +3,17 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { access, cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import {
+  access,
+  cp,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
 import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -1016,6 +1026,64 @@ test('blind task generation publishes the contained browser CDP port', async (t)
   assert.equal(task.split('## Blind eval isolation').length, 2);
   for (const rule of ['sibling `*-ref/` checkout', '/tmp/capture-helper-*', '`pkill`', '`kill`'])
     assert.ok(task.includes(rule), rule);
+});
+
+test('a project variable cannot carry a reference checkout into a blind brief', async (t) => {
+  const { invalidateProjectVarsCache } = await import('@farmslot/slot-config');
+  const configFile = path.join(legacyPack, 'project.json');
+  // The two runs below render the interactive and the autonomous template.
+  const templates = ['dev-interactive.md', 'dev.md'].map((name) =>
+    path.join(legacyPack, 'templates/worker', name),
+  );
+  const [config, ...originals] = await Promise.all(
+    [configFile, ...templates].map((file) => readFile(file, 'utf8')),
+  );
+  const taskPaths: string[] = [];
+  t.after(async () => {
+    await writeFile(configFile, config);
+    for (const [index, file] of templates.entries()) await writeFile(file, originals[index]!);
+    invalidateProjectVarsCache(legacyProject);
+    for (const file of taskPaths) await rm(path.dirname(file), { recursive: true, force: true });
+  });
+  const parsed = JSON.parse(config);
+  parsed.reference_repos = { mobile: { local_name: 'fixture-reference-ref' } };
+  parsed.vars = { ...parsed.vars, compare_command: 'diff {{mobile_repo}}/src src' };
+  await writeFile(configFile, JSON.stringify(parsed));
+  for (const [index, file] of templates.entries())
+    await writeFile(file, `${originals[index]}\nCOMPARE: {{compare_command}}\n`);
+  invalidateProjectVarsCache(legacyProject);
+  for (const blind of [false, true]) {
+    const run = makeRun(`REF-VAR-${blind}`, 'reference-var');
+    run.project = legacyProject;
+    if (blind) {
+      run.engineState = makeArtifactOnlyReplayRun().engineState;
+      run.engineState!.evalExperiment!.blind = {
+        version: 1,
+        executionPolicy: 'normal-slot',
+        baseSha: 'a'.repeat(40),
+        problemDigest: 'problem',
+        referenceCommits: [],
+        referencePatchId: 'reference',
+        forbiddenInputs: [],
+      };
+    }
+    const taskPath = await writeTaskFixture(run, { skipCollisionCheck: true });
+    taskPaths.push(taskPath);
+    // Interactive runs render their template into a separate checklist document.
+    const documents = (await readdir(path.dirname(taskPath))).filter((name) =>
+      name.endsWith('.md'),
+    );
+    const task = (
+      await Promise.all(
+        documents.map((name) => readFile(path.join(path.dirname(taskPath), name), 'utf8')),
+      )
+    ).join('\n');
+    assert.match(
+      task,
+      blind ? /^COMPARE: diff \/src src$/mu : /^COMPARE: diff \S*fixture-reference-ref/mu,
+    );
+    if (blind) assert.ok(!task.includes('fixture-reference-ref'));
+  }
 });
 
 test('blind eval worker inputs carry no PR number, URL, title or operator family id', async (t) => {

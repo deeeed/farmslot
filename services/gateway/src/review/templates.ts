@@ -40,6 +40,7 @@ import {
 import { GatewayMethodError } from '../core/method-error.js';
 import { shellQuote } from '../core/tmux.js';
 import { projectWorkerTemplatePath } from '../core/worker-templates.js';
+import { BLIND_EVAL_ISOLATION, blindReferenceBindings } from '../evals/worker-isolation.js';
 import { remoteBranchRefspec } from '../methods/slot/slot-tracking.js';
 import { PUBLISH_PACKAGE_MAX_DEPTH } from '../run-completion/publish-package-scope.js';
 import { buildReviewPlanningBrief } from '../run-engine/review-artifacts.js';
@@ -543,7 +544,10 @@ export async function expandReviewFixTemplate(
     ? ''
     : `## Reviewer lane feedback\n\nRead every lane's feedback before applying the findings.\n\n${replacements.REVIEW_FEEDBACK_FILES}\n\n`;
   const source = `Review fix template for ${run.project}`;
-  return feedbackSection + (await renderRoleTemplate(template, vars, pv, replacements, source));
+  const bindings = blindReferenceBindings(run, pv.projectJson.reference_repos);
+  const brief = await renderRoleTemplate(template, vars, pv, replacements, source, bindings);
+  const isolation = run.engineState?.evalExperiment?.blind ? BLIND_EVAL_ISOLATION : '';
+  return `${feedbackSection}${brief}${isolation}`;
 }
 
 export async function getReviewConfig(project: string): Promise<ReviewConfig> {

@@ -1,13 +1,19 @@
 import { copyFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 
-import type { FamilyObservabilityArtifact } from '@farmslot/protocol';
+import type {
+  EvalMedia,
+  FamilyObservabilityArtifact,
+  ResultPackageManifest,
+} from '@farmslot/protocol';
 
 import { EVAL_WORKER_EVIDENCE_DIR } from '../core/artifact-copy-policy.js';
 
 /** Task files the judge rewrites after the freeze: the recipe harness record and review learnings. */
 const JUDGE_SHARED = new Set(['artifacts/provider-execution.json', 'artifacts/learnings.md']);
 const WORKER_COPY_DIR = `artifacts/${EVAL_WORKER_EVIDENCE_DIR}`;
+export const FIRST_OUTPUT_DIFF_COPY = `${WORKER_COPY_DIR}/first-output.diff`;
+export const FINAL_OUTPUT_DIFF_COPY = `${WORKER_COPY_DIR}/final-output.diff`;
 
 /**
  * Copies the worker's bytes of each judge-shared file to a gateway-owned path only the freeze
@@ -56,5 +62,41 @@ export function verifyFrozenEvidence(
     missingData: dropped
       ? [...new Set([...frozen.missingData, 'frozen-worker-evidence-unavailable'])]
       : frozen.missingData,
+  };
+}
+
+/**
+ * The first output's package once a fix turn ran: its diff at a path the fix cannot
+ * rewrite, and no visual or requirement that names a dropped entry.
+ */
+export function firstOutputAfterFixTurn(
+  frozen: ResultPackageManifest,
+  kept: FamilyObservabilityArtifact[],
+): ResultPackageManifest {
+  const dropped = new Set(frozen.validationEvidence.map(({ path: file }) => file));
+  for (const { path: file } of kept) dropped.delete(file);
+  const served = ({ artifact }: EvalMedia) => !dropped.has(artifact.path);
+  const { rejectedVisualEvidence, ...rest } = frozen;
+  const rejected = rejectedVisualEvidence?.filter(served);
+  const sharedDiff = frozen.diff.artifactPath;
+  return {
+    ...rest,
+    diff: sharedDiff ? { ...frozen.diff, artifactPath: FIRST_OUTPUT_DIFF_COPY } : frozen.diff,
+    visualEvidence: frozen.visualEvidence.filter(served),
+    ...(rejected?.length ? { rejectedVisualEvidence: rejected } : {}),
+    evidenceRequirements: frozen.evidenceRequirements?.map((requirement) => {
+      if (!requirement.artifactPaths) return requirement;
+      const artifactPaths = requirement.artifactPaths
+        .filter((file) => !dropped.has(file))
+        .map((file) => (file === sharedDiff ? FIRST_OUTPUT_DIFF_COPY : file));
+      if (artifactPaths.length || !requirement.artifactPaths.length)
+        return { ...requirement, artifactPaths };
+      return {
+        ...requirement,
+        artifactPaths,
+        state: 'missing',
+        note: 'The fix turn rewrote this evidence and no frozen copy is retained.',
+      };
+    }),
   };
 }

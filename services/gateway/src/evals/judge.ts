@@ -13,7 +13,9 @@ import { parseStructuredReviewFeedback } from '../review/feedback.js';
 import type { ReviewResult } from '../review/orchestrator.js';
 import { type FrozenReviewContribution, parseReviewSnapshotArtifact } from '../review/snapshots.js';
 import { atomicWriteTextFile, sha256Text } from '../run-engine/diff-artifact-utils.js';
+import { getRun, persistRunNow } from '../runs/store.js';
 
+import { updateBlind } from './blind-trial.js';
 import { readProofOutput } from './proof-output.js';
 
 export interface EvalJudgeReceipt {
@@ -197,12 +199,21 @@ export async function recordEvalJudgeResult(
 ): Promise<void> {
   if (
     !run.engineState?.evalExperiment ||
-    // A fix turn's re-review is a later loop; the receipt keeps the first verdict.
-    (result.attempts?.at(-1)?.loopNumber ?? 1) > 1 ||
     result.skipped ||
     (result.verdict !== 'pass' && result.verdict !== 'issues')
   )
     return;
+  const attempt = result.attempts?.at(-1);
+  // A fix turn's re-review is a later loop; the receipt keeps the first verdict.
+  if (attempt && (attempt.loopNumber ?? 1) > 1) {
+    const blind = getRun(run.id)?.engineState?.evalExperiment?.blind;
+    if (blind)
+      await persistRunNow(
+        updateBlind(run.id, { ...blind, fixReview: attempt }),
+        'eval fix re-review validated',
+      );
+    return;
+  }
   const first = run.engineState.evalExperiment.blind?.firstOutput;
   if (
     !first ||
@@ -229,7 +240,6 @@ export async function recordEvalJudgeResult(
       throw new Error('The first eval judge outcome changed');
     return;
   }
-  const attempt = result.attempts?.at(-1);
   await atomicWriteTextFile(
     receiptPath(run),
     JSON.stringify({

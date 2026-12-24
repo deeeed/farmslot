@@ -85,6 +85,7 @@ export async function whenCaptureSlotFree<T>(
   const inspect = preflight !== false && wait.waitMs > 0 ? preflight : undefined;
   let inspectedBusyLock = false;
   for (;;) {
+    const last = Date.now() >= deadline;
     try {
       return await attempt();
     } catch (error) {
@@ -95,15 +96,15 @@ export async function whenCaptureSlotFree<T>(
       const lockIssue = await inspectCaptureLockOnBusy(inspect);
       if (lockIssue) throw new CaptureSlotBusy(`${lockIssue.message} ${lockIssue.suggestedFix}`);
     }
-    const outdated = inspect && (await findOutdatedBroker(inspect));
-    if (outdated) await outdatedBrokerExit(outdated, wait, deadline, signal);
-    // Jitter keeps slots refused together from retrying together.
-    const pauseMs = wait.pollMs * (0.5 + Math.random());
-    if (Date.now() + pauseMs > deadline)
+    const outdated = inspect && (await findOutdatedBroker(inspect, deadline));
+    if (inspect && outdated) await outdatedBrokerExit(outdated, inspect, wait, deadline, signal);
+    if (last)
       throw new CaptureSlotBusy(
         `${wait.waitMs > 0 ? `Waited ${Math.round(wait.waitMs / 1000)} s for this host's capture slot; a` : 'A'}nother capture-helper command, likely a recording in another slot, holds it (capture_busy). ${SHARED_HOLDER_ADVICE}`,
       );
-    await delay(pauseMs, undefined, { signal });
+    // Jitter keeps slots refused together from retrying together.
+    const pauseMs = wait.pollMs * (outdated ? Math.random() : 0.5 + Math.random());
+    await delay(Math.max(0, Math.min(pauseMs, deadline - Date.now())), undefined, { signal });
   }
 }
 
@@ -116,33 +117,42 @@ interface OutdatedBroker {
 
 /**
  * The live broker, when it is too old for this caller and refuses it with `capture_busy` until
- * it exits: it cannot apply the caller's output roots, or predates broker capabilities.
+ * it exits. As in capture-helper, output roots need the capability, and a broker without any
+ * capabilities serves only callers of its own socket.
  */
 async function findOutdatedBroker(
   options: CaptureHelperPreflightOptions,
+  deadline: number,
 ): Promise<OutdatedBroker | null> {
+  const leftMs = deadline - Date.now();
+  if (leftMs <= 0) return null;
   const paths = resolveCaptureHelperPaths(options);
   const marker = await readLockMarker(paths.lockPath);
   if (marker?.kind !== 'broker' || !marker.pid || !isPidAlive(marker.pid)) return null;
   const probe = await probeBrokerSocket(
     marker.socketPath ?? paths.socketPath,
-    options.probeTimeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS,
+    Math.min(options.probeTimeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS, leftMs),
   );
   if (probe.kind !== 'hello') return null;
-  const { brokerPid: pid, brokerVersion: version, capabilities } = probe.hello;
+  const pid = marker.pid;
+  const { brokerVersion: version, capabilities } = probe.hello;
   const needsOutputRoots = (options.env ?? process.env).CAPTURE_HELPER_OUTPUT_ROOTS !== undefined;
-  if (capabilities && (!needsOutputRoots || capabilities.includes('output_roots_v1'))) return null;
+  const serves = needsOutputRoots
+    ? capabilities?.includes('output_roots_v1')
+    : capabilities || markerTargetsSocket(marker, paths.socketPath);
+  if (serves) return null;
   const command = (await inspectProcess(pid))?.command ?? '';
   const idleTimeout = /\s--idle-timeout\s+(\S+)/u.exec(command)?.[1];
   return { pid, version, persistent: /\sdaemon\b/u.test(command) && !(Number(idleTimeout) > 0) };
 }
 
 /**
- * Waits for an outdated broker to exit without connecting to it. Each connection restarts its
+ * Waits for an outdated broker to give up the lock without connecting to it. Each connection restarts its
  * idle timeout, so slots that keep retrying hold it open and never record.
  */
 async function outdatedBrokerExit(
   broker: OutdatedBroker,
+  options: CaptureHelperPreflightOptions,
   wait: CaptureSlotWait,
   deadline: number,
   signal: AbortSignal | undefined,
@@ -152,12 +162,14 @@ async function outdatedBrokerExit(
     throw new CaptureSlotBusy(
       `This host's capture slot is held by ${holder} and has no idle timeout, so waiting will not free it (capture_busy). ${SHARED_HOLDER_ADVICE}`,
     );
-  while (isPidAlive(broker.pid)) {
-    if (Date.now() + wait.pollMs > deadline)
+  const { lockPath } = resolveCaptureHelperPaths(options);
+  while (isPidAlive(broker.pid) && (await readLockMarker(lockPath))?.pid === broker.pid) {
+    const leftMs = deadline - Date.now();
+    if (leftMs <= 0)
       throw new CaptureSlotBusy(
         `Waited ${Math.round(wait.waitMs / 1000)} s for this host's capture slot, held by ${holder} and still in use by other commands (capture_busy). ${SHARED_HOLDER_ADVICE}`,
       );
-    await delay(wait.pollMs, undefined, { signal });
+    await delay(Math.min(wait.pollMs, leftMs), undefined, { signal });
   }
 }
 

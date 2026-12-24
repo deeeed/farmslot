@@ -79,7 +79,7 @@ import {
   slotWriteFileAtomic,
 } from '../core/slot-io.js';
 import { usesEvalTrialCapsule, workerFamilyId } from '../evals/trial-policy.js';
-import { BLIND_EVAL_ISOLATION } from '../evals/worker-isolation.js';
+import { BLIND_EVAL_ISOLATION, blindReferenceBindings } from '../evals/worker-isolation.js';
 import {
   buildFollowUpScopeContractSection,
   materializeInheritedContext,
@@ -1128,7 +1128,10 @@ export async function writeTaskFile(
     : {};
 
   const supportVars = await supportDirTemplateVars(slotVars, projectVars);
-  const runtimeBindings = { farmslot_dir: supportVars.farmslot_dir };
+  const runtimeBindings = {
+    farmslot_dir: supportVars.farmslot_dir,
+    ...blindReferenceBindings(run, projectVars.projectJson.reference_repos),
+  };
 
   // Run and slot values set above stay reserved: a slot var never replaces them.
   const reservedTaskVars = new Set(Object.keys(vars));

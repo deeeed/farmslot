@@ -2,12 +2,14 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import { createCaptureHelperVideoRecorder } from '../src/recording/capture-helper.js';
+import { CaptureSlotBusy, whenCaptureSlotFree } from '../src/recording/capture-helper-preflight.js';
 
 // Like BrokerServer.swift: a connection stops the idle timer and its close restarts it in full.
 const BROKER = `
@@ -19,7 +21,7 @@ net.createServer((socket)=>{
   open++;clearTimeout(timer);
   socket.on('error',()=>{});
   socket.on('close',()=>{open--;arm()});
-  const body=Buffer.from(JSON.stringify({protocolVersion:1,brokerVersion:'2.1.0',brokerPid:process.pid,capabilities:JSON.parse(capabilities)}));
+  const body=Buffer.from(JSON.stringify({protocolVersion:1,brokerVersion:'2.1.0',brokerPid:process.pid,capabilities:JSON.parse(capabilities)??undefined}));
   const frame=Buffer.alloc(5+body.length);frame[0]=0x13;frame.writeUInt32BE(body.length,1);body.copy(frame,5);socket.write(frame);
 }).listen(socketPath,()=>{fs.writeFileSync(lockPath,'broker pid='+process.pid+' started='+Math.floor(Date.now()/1000)+' socket='+socketPath+'\\n');arm()});
 `;
@@ -39,7 +41,12 @@ socket.once('error',()=>{
 });
 `;
 
-async function fixture(t: test.TestContext, idleSeconds: number | null, capabilities: string[]) {
+async function fixture(
+  t: test.TestContext,
+  idleSeconds: number | null,
+  capabilities: string[] | null,
+  env: NodeJS.ProcessEnv = { CAPTURE_HELPER_OUTPUT_ROOTS: '[]' },
+) {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'ch-old-'));
   const socketPath = path.join(dir, 's.sock');
   const lockPath = path.join(dir, 's.lock');
@@ -71,7 +78,7 @@ async function fixture(t: test.TestContext, idleSeconds: number | null, capabili
       captureSlotWaitMs: waitMs,
       captureSlotPollMs: 100,
       platform: 'darwin',
-      preflight: { lockPath, socketPath, env: { CAPTURE_HELPER_OUTPUT_ROOTS: '[]' } },
+      preflight: { lockPath, socketPath, env },
     });
     const active = await recorder.start({
       target: { kind: 'window-id', windowId: '1' },
@@ -81,7 +88,13 @@ async function fixture(t: test.TestContext, idleSeconds: number | null, capabili
     });
     return active.stop();
   };
-  return { broker, record, attempts: async () => (await readFile(attempts, 'utf8')).length };
+  return {
+    broker,
+    record,
+    lockPath,
+    socketPath,
+    attempts: async () => (await readFile(attempts, 'utf8')).length,
+  };
 }
 
 const skip = process.platform === 'win32' ? 'unix sockets' : false;
@@ -119,4 +132,62 @@ test('a busy current broker is retried until the bound', { skip }, async (t) => 
   await assert.rejects(record('a', 1_500), /Waited 2 s for this host's capture slot; another/);
   assert.ok((await attempts()) > 3, 'polling a usable broker keeps retrying');
   assert.equal(broker.exitCode, null);
+});
+
+test(
+  'a broker without capabilities still serves callers without output roots',
+  { skip },
+  async (t) => {
+    const { broker, record, attempts } = await fixture(t, null, null, {});
+    await assert.rejects(record('a', 1_000), /another capture-helper command/);
+    assert.ok((await attempts()) > 3, 'its busy window is waited out like any other');
+    assert.equal(broker.exitCode, null);
+  },
+);
+
+test('a replacement broker is used while the old process is still alive', { skip }, async (t) => {
+  const { broker, record, attempts, lockPath, socketPath } = await fixture(t, 60, [
+    'serve_ndjson_v1',
+  ]);
+  const recording = record('a', 5_000);
+  // Replace the broker only once the recorder was refused and is waiting on it.
+  while (!existsSync(path.join(path.dirname(lockPath), 'attempts'))) await delay(20);
+  await delay(1_000);
+  assert.equal(await attempts(), 1, 'waiting does not reconnect to the old broker');
+  await rm(socketPath);
+  await writeFile(lockPath, `broker pid=${process.pid}\n`);
+  const result = await recording;
+  assert.equal(result.segments[0]?.path, 'a.mp4');
+  assert.equal(broker.exitCode, null);
+});
+
+test('the wait ends at its bound against a socket that never answers', { skip }, async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'ch-mute-'));
+  const paths = { socketPath: path.join(dir, 's.sock'), lockPath: path.join(dir, 's.lock') };
+  const mute = net.createServer(() => {});
+  await new Promise<void>((resolve) => mute.listen(paths.socketPath, resolve));
+  await writeFile(
+    paths.lockPath,
+    `broker pid=${process.pid} started=1 socket=${paths.socketPath}\n`,
+  );
+  t.after(async () => {
+    mute.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const startedAt = Date.now();
+  let attempts = 0;
+  await assert.rejects(
+    whenCaptureSlotFree(
+      async () => {
+        attempts++;
+        throw new CaptureSlotBusy('busy');
+      },
+      { waitMs: 400, pollMs: 1_000 },
+      undefined,
+      paths,
+    ),
+    /capture_busy/,
+  );
+  assert.ok(Date.now() - startedAt < 1_500, 'the 2 s handshake timeout is cut to what is left');
+  assert.equal(attempts, 2, 'a last retry lands on the bound');
 });

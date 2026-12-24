@@ -29,7 +29,11 @@ import {
 import { writeAtomicText } from '../core/atomic-json.js';
 import { resolveHarnessProfile } from '../runners/registry.js';
 
-import { pinJudgeSharedWorkerEvidence, verifyFrozenEvidence } from './judge-shared-evidence.js';
+import {
+  firstOutputAfterFixTurn,
+  pinJudgeSharedWorkerEvidence,
+  verifyFrozenEvidence,
+} from './judge-shared-evidence.js';
 import {
   CANDIDATE_PACKAGE_FILENAME,
   EXPERIMENT_MANIFEST_FILENAME,
@@ -773,7 +777,7 @@ async function finalizeFrozenFirstOutputSnapshot(
       })
     : [];
   return {
-    ...frozen,
+    ...(blind?.fixTurn ? firstOutputAfterFixTurn(frozen, verified.validationEvidence) : frozen),
     ...verified,
     ...(blind?.fixTurn ? { fixTurn: evalFixTurnForPackage(blind.fixTurn) } : {}),
     reviewEvidence,

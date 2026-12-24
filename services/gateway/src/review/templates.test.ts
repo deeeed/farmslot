@@ -334,3 +334,55 @@ test('review-fix templates resolve nested helpers in the active node and preserv
   assert.deepEqual(params.argv, ['node', '-p', 'process.cwd()']);
   assert.equal(params.cwd, undefined);
 });
+
+test('a blind trial fix brief carries the isolation rules and no reference path', async (t) => {
+  const project = `.review-fix-blind-${process.pid}`;
+  const root = path.join(farmslotRoot(), 'projects', project);
+  t.after(async () => {
+    await rm(root, { recursive: true, force: true });
+    invalidateProjectVarsCache(project);
+  });
+  await mkdir(path.join(root, 'templates/worker'), { recursive: true });
+  await writeFile(
+    path.join(root, 'project.json'),
+    JSON.stringify({
+      name: project,
+      reference_repos: { mobile: { local_name: 'fixture-reference-ref' } },
+      vars: { compare_command: 'diff {{mobile_repo}}/src src' },
+    }),
+  );
+  await writeFile(
+    path.join(root, 'templates/worker/review-fix.md'),
+    '{{compare_command}}\n{{MOBILE_REPO}}\n{{ISSUES}}\n{{REVIEW_FEEDBACK_FILES}}\n',
+  );
+  invalidateProjectVarsCache(project);
+  const vars = makeVars({ projectName: project, remoteRepo: '/nonexistent/repo' });
+  const run = makeRun({ project, slotId: vars.slotId });
+  const issues = [{ file: 'module.ts', line: 7, description: 'Wrong value' }];
+  const plain = await expandReviewFixTemplate(vars, 'tasks/fix', run, issues);
+  assert.match(plain, /fixture-reference-ref/);
+  assert.doesNotMatch(plain, /Blind eval isolation/);
+  run.engineState = {
+    evalExperiment: {
+      experimentId: 'e',
+      experimentKey: 'k',
+      candidateStrategyFingerprint: 'f',
+      experimentManifestPath: '/gateway/experiment.json',
+      trialId: 't',
+      packagePath: '/gateway/package.json',
+      blind: {
+        version: 1,
+        executionPolicy: 'normal-slot',
+        baseSha: 'a'.repeat(40),
+        problemDigest: 'problem',
+        referenceCommits: [],
+        referencePatchId: 'reference',
+        forbiddenInputs: [],
+      },
+    },
+  };
+  const blind = await expandReviewFixTemplate(vars, 'tasks/fix', run, issues);
+  assert.doesNotMatch(blind, /fixture-reference-ref/);
+  assert.match(blind, /^diff \/src src$/mu);
+  assert.match(blind, /## Blind eval isolation/);
+});

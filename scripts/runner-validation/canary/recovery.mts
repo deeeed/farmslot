@@ -94,7 +94,9 @@ export async function runRecoveryMatrix(options: {
                 review_inactivity_timeout_min: 0.5,
               },
               // The scripted worker edits a .txt file; the eval case scores it as source.
-              diff_analysis: { source_filter: { allowlist: { extensions: ['.txt'] } } },
+              ...(name === 'eval-fix-turn'
+                ? { diff_analysis: { source_filter: { allowlist: { extensions: ['.txt'] } } } }
+                : {}),
               ci: { enabled: true, repo: 'fixture/recovery' },
               ci_watch: { poll_interval_s: 0.02, timeout_min: 0.1 },
             },
