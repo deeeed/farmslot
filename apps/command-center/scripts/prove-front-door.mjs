@@ -11,6 +11,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import { BLUR, closes } from './lib/close-key-stacks.mjs';
+import { openChatBreak, proveInspector } from './lib/front-door-inspector.mjs';
 import { CONFIRM, FRONT_DOOR_STATE, unconfirm } from './lib/front-door-page.mjs';
 import { enqueue, proveQueue } from './lib/front-door-queue.mjs';
 import { FOLDERS, proveShell, seedLaunches, START } from './lib/front-door-shell.mjs';
@@ -35,8 +36,6 @@ async function spending({ client }) {
   const { sessions } = await client.call('native.session.list', {});
   return { copilot: session?.nativeSession ?? null, chats: sessions.length };
 }
-
-const OPEN_CHAT = "id('work-inspector-open-chat')";
 
 async function proveHome(ctx, before) {
   const { page, drive, keys, runs } = ctx;
@@ -66,36 +65,7 @@ async function proveHome(ctx, before) {
   await visit(ctx, '#home');
   await reach((s) => s.home && s.units.length === 1, 'Home again');
 
-  await click("id('active-work-unit').querySelector('.name')");
-  await reach((s) => s.inspector && /workPanel=steps/.test(s.hash), 'the Work Inspector');
-  await shot('2-inspector');
-  for (const tab of ['proofs', 'git', 'health']) {
-    await click(`id('work-inspector')?.shadowRoot.querySelector('#tab-${tab}')`);
-    await reach((s) => s.hash.includes(`workPanel=${tab}`), `the ${tab} tab`);
-  }
-  await reload({ page });
-  await reach((s) => s.inspector && s.hash.includes('workPanel=health'), 'drawer after a reload');
-  await page.evaluate(BLUR);
-  await closes(ctx, 'Alt+w', 'the Work Inspector', (s) => !s.inspector && s.home);
-
-  await click("id('active-work-unit').querySelector('.name')");
-  await reach((s) => s.inspector, 'the Work Inspector again');
-  await click(OPEN_CHAT);
-  const { sessions } = await ctx.client.call('native.session.list', {});
-  const lane = sessions.find((session) => session.name === 'door-beta');
-  const inChat = (s) => s.hash.includes(`sessionId=${lane.id}`) && s.composer !== null && !s.home;
-  await reach(inChat, 'Open chat opens the chat of that unit');
-  await page.evaluate('history.back()');
-  const back = await reach((s) => s.home && s.units.length === 1, 'Back to Home');
-  assert.deepEqual([back.inspector, /sel=|workPanel=/.test(back.hash)], [false, false], back.hash);
-  await page.evaluate('history.forward()');
-  await reach(inChat, 'Forward to the chat');
-  await click("id('work-inspector-toggle')?.querySelector('.work-bar-label')");
-  await reach((s) => s.inspector, 'the Work Inspector inside the chat');
-  assert.equal(await drive.read(`return Boolean(${OPEN_CHAT});`), false, 'no Open chat in a chat');
-  await shot('2-inspector-in-chat');
-  await visit(ctx, '#home');
-  await reach((s) => s.home && !s.inspector, 'Home without the drawer');
+  await proveInspector(ctx);
   await keys.press('Alt+1');
   await reach((s) => s.hash.startsWith('#fleet'), 'Option+1 stays Fleet');
   await page.evaluate("document.querySelector('.fa-brand-link').click()");
@@ -436,18 +406,7 @@ async function breakChecks(ctx) {
       (s) => s.inspector,
       '#home',
     ],
-    [
-      'open chat',
-      '',
-      async (damaged) => {
-        await drive.click("id('active-work-unit').querySelector('.name')");
-        await drive.reach((s) => s.inspector, 'the Work Inspector');
-        if (damaged) await drive.read(`${OPEN_CHAT}.removeAttribute('href');`);
-        await drive.click(OPEN_CHAT);
-      },
-      (s) => s.hash.includes('sessionId=') && !s.home,
-      '#home',
-    ],
+    openChatBreak(ctx),
     [
       'queue banner',
       noop('progress-home', 'renderPendingDispatches'),
