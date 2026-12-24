@@ -1,3 +1,4 @@
+// @farmslot:serial — starts gateways on its own farm root, which it sets for the whole process.
 // ADR-084 slice 2 against a real gateway socket and HTTP routes, with a local GitHub that checks
 // what GitHub checks. The clock is the gateway's own `now`, so 24 hours pass without waiting.
 import assert from 'node:assert/strict';
