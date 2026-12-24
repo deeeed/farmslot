@@ -24,8 +24,8 @@ Agents write good code, and they write more of it than you can review. Your atte
 
 Farmslot helps you get more agent work done without lowering your guard.
 
-- **Run more at once.** Each slot is an isolated environment with its own checkout, ports, and running app. Agents work side by side, on one machine or several.
-- **Trust the output.** A trust layer sits between the agent and you. Recipes prove each claim against the real app, and you review the evidence first.
+- **Run more at once.** Each slot is an isolated environment with its own checkout, ports, and runtime files. Several copies of your app can run side by side, on one machine or several.
+- **Trust the output.** A trust layer sits between the agent and you. Recipes check how the real app behaves, and you review the evidence first.
 - **Work with many models in one place.** One model writes, another reviews, and you compare them on the same task.
 - **Use what you pay for.** Spread work across your subscriptions before their limits reset.
 - **Spend less.** Agents reuse recipes from a library instead of working out your app again, and a replay needs no model.

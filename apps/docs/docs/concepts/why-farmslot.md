@@ -12,9 +12,9 @@ You want as much agent work as possible running at once, and you want to trust w
 
 **Your attention is limited.** Farmslot lists the runs that need you and leaves the rest alone. A finished run brings its evidence with it. You can judge a verdict and, where the project supports it, a recording before you open the diff.
 
-**Agents get in each other's way.** Two agents cannot share one checkout, one dev server, and one simulator. A development run gets a slot, which is a complete working environment of its own. It has its own checkout, ports, runtime files, and evidence, plus its own browser or simulator when the project needs one. So several copies of your app run at once, each with a different change, and each agent tests its own copy. You can add slots on other machines when one is full. A work graph runs independent tasks side by side and holds back the ones that must wait.
+**Agents get in each other's way.** Agents that share a checkout, a dev server, or a simulator break each other's work. A development run gets a slot, which is a complete working environment of its own. It has its own checkout, ports, runtime files, and evidence, plus its own browser or simulator when the project needs one. So several copies of your app can run at once, each with a different change, and each agent tests its own copy. You can add slots on other machines when one is full. A work graph runs independent tasks side by side and holds back the ones that must wait.
 
-**You cannot review everything.** Reading every line stops working when agents write most of them. Farmslot adds a trust layer between the agent and you. Each claim about the change needs clean proof. A recipe runs the real app, asserts the result, and stores the evidence. The recipe engine decides the verdict, not the agent. A separate session can review the change too. You start from the claims and their evidence, and you read code where the risk is high or the proof is thin.
+**You cannot review everything.** Reading every line stops working when agents write most of them. Farmslot adds a trust layer between the agent and you. Each claim about the change needs clean proof. For behavior, a recipe runs the real app, asserts the result, and stores the evidence. The recipe engine decides the verdict, not the agent. A separate session can review the change too. You start from the claims and their evidence, and you read code where the risk is high or the proof is thin.
 
 **Every model lives in its own app.** Farmslot brings them into one interface. Let one model write the change and another review it. When the change is risky, ask for more reviews from other models, one after another. In Evals, give several models the same task and compare the results side by side. Chat, reviews, and comparisons all live in Command Center, so you do not switch tools to switch models.
 
@@ -26,7 +26,7 @@ You want as much agent work as possible running at once, and you want to trust w
 
 ## What stays with you
 
-You choose the work and its priority. You decide which claims matter, because proof only covers what the recipe asserts. You have the last word on anything that depends on how it looks. You decide what publishes. Farmslot collects what you need for those decisions, and it does not make them.
+You choose the work and its priority. You decide which claims matter, because a recipe only proves what it checks. You have the last word on anything that depends on how it looks. You decide what publishes. Farmslot collects what you need for those decisions, and it does not make them.
 
 ## When you do not need it
 
