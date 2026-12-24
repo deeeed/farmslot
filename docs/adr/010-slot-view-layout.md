@@ -172,7 +172,7 @@ Opening a file never closes the sidebar or the panel. A waiting gate still shows
 
 **One controller serves both modes.** `SlotLayout` extends the shared workbench and sends each tab to its place, so links, shortcuts and Quick Open call the same methods in either mode. Session Detail keeps the plain workbench.
 
-**The address** names the mode as `layout` when a reader would otherwise see the other one. In IDE mode Slot View alone writes `file` and `tab`; a gate in the panel reads them and writes nothing.
+**The address** names the mode as `layout` when a reader would otherwise see the other one. Slot View alone writes `file` and `tab`, in both modes: a gate it shows reads them and writes nothing, so a reload never opens the gate's file in place of the gate.
 
 **Storage:** the mode, the sidebar, the dock and the sizes apply to every slot, under the `slot-ide` route of `farmslot:workbench-prefs:v1:<scope>`. The editor's tabs, the panel's tool and the streams are saved per slot or run, beside the tabs of Chat mode.
 

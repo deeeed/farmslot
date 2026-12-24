@@ -199,8 +199,8 @@ export class SlotLayout extends WorkbenchPanes {
       ...(sidebar === before.sidebar ? {} : { sidebar: sidebar ? 'open' : 'closed' }),
       ...(panel === before.panel ? {} : { panel: panel ? 'open' : 'closed' }),
     });
-    this.save();
-    this.show(this.panes, true);
+    // What a link opened in the editor becomes the operator's own together with the tools.
+    this.choose(this.panes);
   }
 
   private get home(): IdeArea {

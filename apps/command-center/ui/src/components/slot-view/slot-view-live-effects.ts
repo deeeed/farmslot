@@ -599,9 +599,7 @@ export async function handleSlotViewTreeAction(
       return;
     }
     case 'new-file': {
-      // Pre-fill the new file prompt with the folder path
-      view._newFilePrompt = true;
-      view._newFilePath = filePath + '/';
+      view._promptNewFile(filePath);
       return;
     }
     case 'new-folder': {
@@ -702,7 +700,7 @@ export async function createSlotViewFile(view: SlotView) {
   const filePath = view._newFilePath.trim();
   if (!filePath || !view._isLive || view._isRecoveryBlocked || !view._workspaceReads.ready) return;
   if (!slotViewWritable(view)) {
-    view._editNotice = 'This slot is read-only here, so files cannot be created.';
+    view._newFileError = 'This slot is read-only here, so files cannot be created.';
     return;
   }
   const target = slotViewWriteTarget(view);
@@ -720,13 +718,15 @@ export async function createSlotViewFile(view: SlotView) {
     view._newFilePrompt = false;
     view._newFilePath = '';
     // The new file opens through its own read, like every other file: that read makes it editable.
-    if (!target.shown()) return;
     slotViewTabReads(view).add(`file\0${filePath}`);
     view._openFile(filePath, 'file', true);
     await loadSlotViewFileContent(view, filePath, { errorFallback: 'Failed to read file' });
   } catch (err) {
-    if (refusedFileOperation(view, err, target.shown) || !target.shown()) return;
-    view._editNotice = `Could not create ${filePath}: ${(err as Error).message}`;
+    if (!target.shown()) return;
+    const refused = slotViewSaveRefusal(err)?.kind;
+    if (refused === 'unsupported') refuseSlotViewConditionalWrites(view);
+    const reason = refused === 'hash' ? 'it already exists.' : (err as Error).message;
+    view._newFileError = `Could not create ${filePath}: ${reason}`;
   }
 }
 

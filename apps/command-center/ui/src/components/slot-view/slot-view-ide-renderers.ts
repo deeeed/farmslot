@@ -194,6 +194,19 @@ function renderEditors(view: SlotView) {
   </div>`;
 }
 
+/** A tab closed by a key can take its whole bar away: the focus goes to the tabs still there. */
+function keepTabFocus(view: SlotView, { currentTarget: bar }: Event): void {
+  if (!(bar instanceof HTMLElement) || !bar.shadowRoot?.activeElement) return;
+  requestAnimationFrame(() => {
+    const [tab] = [bar, ...view.querySelectorAll<HTMLElement>('tab-bar')]
+      .filter(({ isConnected }) => isConnected)
+      .flatMap(({ shadowRoot }) => [
+        ...(shadowRoot?.querySelectorAll<HTMLElement>('.tab[tabindex="0"]') ?? []),
+      ]);
+    (tab ?? view.querySelector<HTMLElement>('[data-testid="slot-new-file-tab"]'))?.focus();
+  });
+}
+
 function renderEditorPane(
   view: SlotView,
   { index, tabs, active, focused }: SlotView['_workbench']['editorPanes'][number],
@@ -223,7 +236,10 @@ function renderEditorPane(
         .activeTab=${shown ? tabKey(shown) : ''}
         @tab-select=${act((tab) => layout.select(tabId(tab)))}
         @tab-pin=${act((tab) => layout.pin(tab))}
-        @tab-close=${act((tab) => layout.close(tab))}
+        @tab-close=${(event: CustomEvent<{ path: string }>) => {
+          keepTabFocus(view, event);
+          act((tab) => layout.close(tab))(event);
+        }}
       ></tab-bar>
       <button
         type="button"

@@ -3,7 +3,7 @@
 export const META = 4;
 /** The Option key, also among those of a mouse event. */
 export const ALT = 1;
-const VIRTUAL = { Enter: 13, Escape: 27, Tab: 9, ArrowDown: 40, ArrowUp: 38 };
+const VIRTUAL = { Backspace: 8, Enter: 13, Escape: 27, Tab: 9, ArrowDown: 40, ArrowUp: 38 };
 
 /** Real key events on one page. */
 export function keyboard(page) {

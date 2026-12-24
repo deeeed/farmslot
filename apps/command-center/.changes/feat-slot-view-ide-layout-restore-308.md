@@ -1,3 +1,4 @@
 - Open Slot View in IDE mode: files, search and source control on the left, tabbed and split editors in the middle, and the chat or terminal docked at the right or the bottom. `IDE | Chat` in the header switches to the chat-first layout, and the choice is kept.
 - Keep the sidebar and the chat open when a file link in the chat, the terminal, Problems or PR comments opens a file at its line.
 - Add `Cmd+N` for a new file in Slot View where the browser leaves the key to the page, and say why a new file could not be created.
+- Keep a gate open in Slot View after a reload, and show the file text at the right line when a problem or PR comment names a file that is open as a diff.

@@ -216,3 +216,15 @@ test('a narrow screen lists the files of both editors in one', () => {
   );
   assert.equal(pane?.active, 'file:a.ts');
 });
+
+test('an address names a list and a tool of the panel at once', () => {
+  arrive().open(slotTool('info'));
+  const layout = arrive('a', '#slot/a?tab=gate');
+  assert.equal(seen(layout), 'gate info');
+  assert.equal(seen(arrive('a', link(layout))), 'gate info');
+});
+
+test('changing a tool keeps the file a link opened', () => {
+  arrive('a', '#slot/a?file=a.ts&tab=gate').open(slotTool('search'));
+  assert.equal(seen(arrive()), 'file:a.ts gate search');
+});

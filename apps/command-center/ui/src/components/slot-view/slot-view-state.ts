@@ -163,6 +163,8 @@ export abstract class SlotViewState extends LitElement {
   );
   @state() _newFilePrompt = false;
   @state() _newFilePath = '';
+  /** Why the file could not be created. */
+  @state() _newFileError = '';
   @state() _showIgnored = true;
   @state() _pinnedFolder = '';
   // Cache the taskRelPath that auto-pin already probed so re-renders don't
@@ -268,10 +270,11 @@ export abstract class SlotViewState extends LitElement {
   _slotSwitcherSignature = '';
   _boundKeyHandler = this._handleGlobalKey.bind(this);
 
-  /** Asks for the path of a new file. */
-  _promptNewFile(): void {
+  /** Asks for the path of a new file, in `folder` when one is given. */
+  _promptNewFile(folder = ''): void {
     if (this._workbench.ide && this._workbench.narrow) this._workbench.showEditor();
-    this._newFilePath = '';
+    this._newFilePath = folder && `${folder}/`;
+    this._newFileError = '';
     this._newFilePrompt = true;
   }
 

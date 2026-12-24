@@ -55,14 +55,20 @@ export function isFileTab(tab: WorkbenchTab): boolean {
   return tab.kind === 'file' || tab.kind === 'diff';
 }
 
-/** Tools an address names with `tab=`. The others keep the parameter they had before. */
-function toolFromParams(params: URLSearchParams): SlotTool | undefined {
+/**
+ * Tools an address names with `tab=`. The others keep the parameter they had before, so an address
+ * can name two: the IDE layout shows Info and a gate side by side.
+ */
+function toolsFromParams(params: URLSearchParams): SlotTool[] {
   const tab = params.get('tab') ?? '';
-  if (tab === 'diff' || params.get('activity') === 'changes') return 'branch';
-  if (params.get('activity') === 'info') return 'info';
-  if (isSlotTool(tab)) return tab;
+  const activity = params.get('activity');
+  const tools = new Set<SlotTool>();
+  if (tab === 'diff' || activity === 'changes') tools.add('branch');
+  if (activity === 'info') tools.add('info');
+  if (isSlotTool(tab)) tools.add(tab);
   // Links from when the recipe drawer held the gates.
-  return params.get('reviewDrawer') === 'primary' ? 'gate' : undefined;
+  if (!tools.size && params.get('reviewDrawer') === 'primary') tools.add('gate');
+  return [...tools];
 }
 
 /** The tabs a slot address names, the one to look at first. */
@@ -72,13 +78,12 @@ export function slotTabsFromParams(params: URLSearchParams): WorkbenchTab[] {
     const ref = params.get(ITEM_PARAMS[kind]);
     return ref ? [slotItem(kind, ref)] : [];
   };
-  const tool = toolFromParams(params);
   return [
     ...(file ? [slotFileTab(file)] : []),
     ...item('drop'),
     ...item('run-step'),
     ...item('device'),
-    ...(tool ? [slotTool(tool)] : []),
+    ...toolsFromParams(params).map(slotTool),
     ...(slotSessionField.read(params) === 'host' ? [slotTool('host-terminal')] : []),
   ];
 }

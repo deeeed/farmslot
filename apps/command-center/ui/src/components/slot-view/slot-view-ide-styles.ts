@@ -96,7 +96,7 @@ function frame(): string {
       }
       slot-view .sv-sidebar {
         flex: 0 1 auto;
-        min-width: 160px;
+        min-width: 120px;
         background: ${colors.bgSurface};
       }
       slot-view .sv-sidebar-title {
@@ -133,11 +133,32 @@ function editors(): string {
       }
       slot-view .sv-ide-editors {
         flex: 1 1 0;
-        min-width: 200px;
+        min-width: 160px;
       }
       slot-view .sv-ide-pane {
         flex: 1 1 0;
-        min-width: 120px;
+        min-width: 60px;
+      }
+      /* What is beside the editor gives way first, down to these widths. */
+      slot-view .sv-ide-main,
+      slot-view .sv-ide-center {
+        min-width: 160px;
+      }
+      slot-view .sv-ide-center:has(> .sv-streams) {
+        min-width: 285px;
+      }
+      slot-view .sv-ide-main[data-dock='right']:has(> .sv-panel:not([hidden])) {
+        min-width: 405px;
+      }
+      slot-view .sv-ide-main[data-dock='right']:has(.sv-streams):has(> .sv-panel:not([hidden])) {
+        min-width: 530px;
+      }
+      slot-view .sv-new-file-error {
+        flex: none;
+        padding: 4px 12px;
+        color: ${colors.statusFail};
+        background: ${colors.bgCard};
+        font: ${fonts.sizeXs} ${fonts.mono};
       }
       slot-view .sv-tab-row {
         display: flex;
@@ -182,7 +203,7 @@ function editors(): string {
       }
       slot-view .sv-streams {
         flex: 0 1 auto;
-        min-width: 200px;
+        min-width: 120px;
         background: ${colors.bgSurface};
       }
 `;
@@ -196,7 +217,7 @@ function panel(): string {
         background: ${colors.bgBase};
       }
       slot-view .sv-ide-main[data-dock='right'] > .sv-panel {
-        min-width: 260px;
+        min-width: 240px;
         max-width: 70%;
       }
       slot-view .sv-ide-main[data-dock='bottom'] > .sv-panel {
@@ -296,6 +317,10 @@ function narrow(): string {
       slot-view .sv-ide.narrow > .sv-ide-main {
         grid-row: 2;
         grid-column: 1 / -1;
+      }
+      slot-view .sv-ide.narrow .sv-ide-center,
+      slot-view .sv-ide.narrow > .sv-ide-main {
+        min-width: 0 !important;
       }
       slot-view .sv-ide.narrow[data-area='sidebar'] > .sv-ide-main {
         display: none;

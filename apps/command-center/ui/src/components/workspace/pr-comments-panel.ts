@@ -108,7 +108,7 @@ export class PRCommentsPanel extends LitElement {
       viewTextField('commentThread'),
       () => this._expandedThread ?? '',
       (value) => {
-        this._expandedThread = value || null;
+        this._expandedThread = value || this._replyingTo; // Never fold a reply being typed.
       },
     ),
   ]);

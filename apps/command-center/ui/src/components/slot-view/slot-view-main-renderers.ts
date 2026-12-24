@@ -226,6 +226,7 @@ export function renderNewFilePrompt(view: SlotView) {
             .value=${view._newFilePath}
             @input=${(e: InputEvent) => {
               view._newFilePath = (e.target as HTMLInputElement).value;
+              view._newFileError = '';
             }}
             @keydown=${(e: KeyboardEvent) => {
               if (e.key === 'Enter') view._createNewFile();
@@ -244,6 +245,9 @@ export function renderNewFilePrompt(view: SlotView) {
             Cancel
           </button>
         </div>
+        ${view._newFileError
+          ? html`<div class="sv-new-file-error" role="alert">${view._newFileError}</div>`
+          : nothing}
       `
     : nothing}`;
 }

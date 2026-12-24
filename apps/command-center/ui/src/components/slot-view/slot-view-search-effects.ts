@@ -9,6 +9,7 @@ import type { SlotView } from './slot-view.js';
 import {
   openSlotViewIndexedFile,
   revealSlotViewPosition,
+  showSlotViewFileText,
 } from './slot-view-file-navigation-effects.js';
 import { slotViewWorkspaceReadRunId } from './slot-view-linked-run-model.js';
 import { slotTool } from './slot-view-tabs.js';
@@ -62,6 +63,7 @@ export async function handleSlotViewDiagnosticNavigate(
   detail: { path: string; line: number },
 ) {
   view._revealLine = 0;
+  showSlotViewFileText(view, detail.path);
   if (await view._handleFileSelect(detail.path))
     revealSlotViewPosition(view, detail.path, detail.line);
 }

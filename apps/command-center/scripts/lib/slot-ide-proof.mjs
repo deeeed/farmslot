@@ -31,7 +31,7 @@ const IDE_STATE = `(()=>{const ide=id('slot-ide');if(!ide)return null;
     streams:all.find(e=>e.tagName==='RESOURCE-GRID'&&shown(e))?.streams?.map(s=>s.resourceId).join()??(id('slot-streams')?'open':''),
     gate:all.some(e=>e.tagName==='READY-WORKSPACE'&&shown(e)),
     changes:text(id('slot-activity-changes')),
-    box:{sidebar:box('slot-sidebar'),editor:box('slot-editor'),panel:box('slot-panel')}};})()`;
+    box:{sidebar:box('slot-sidebar'),editor:box('slot-editor'),streams:box('slot-streams'),panel:box('slot-panel')}};})()`;
 
 /** What the page shows in either mode. */
 export const STATE = CHAT_STATE.replace(/\};$/, `,ide:${IDE_STATE}};`);
@@ -122,6 +122,22 @@ export async function proveIde(ctx, { visit, reloaded, settled, askForLinks, goT
     const live = await ide((s) => s.streams === 'ios-sim', 'a device, beside the editor');
     assert.deepEqual([live.ide.panel, live.ide.sidebar], ['session', 'branch']);
     await drive.shot('ide-2-streams');
+    // The narrowest window that still shows everything, with everything open.
+    await resize(page, 1024, 900, false);
+    const tight = await ide((s) => s.streams && s.box.streams, 'all of it at 1024px');
+    const { sidebar: list, editor, streams, panel } = tight.ide.box;
+    for (const [left, right] of [
+      [list, editor],
+      [editor, streams],
+      [streams, panel],
+    ])
+      assert.ok(
+        left.width >= 100 && left.left + left.width <= right.left,
+        JSON.stringify(tight.ide.box),
+      );
+    assert.ok(panel.left + panel.width <= 1024 - 40 && !tight.overflow, JSON.stringify(panel));
+    await drive.shot('ide-2-streams-1024');
+    await resize(page, 1600, 1000, false);
     await drive.click(testid('slot-rail-streams'));
     await ide((s) => !s.streams, 'and away');
 
@@ -174,16 +190,25 @@ export async function proveIde(ctx, { visit, reloaded, settled, askForLinks, goT
     await drive.read(`${editorTab('README.md')}.focus()`);
     await keys.press('Delete');
     await ide((s) => s.editors === 'src/committed.ts?*', 'Delete closes a tab');
+    await until(
+      () =>
+        drive.read(
+          `const e=${editorTab('src/committed.ts')};return e.getRootNode().activeElement===e`,
+        ),
+      'the focus on the tab that is left',
+    );
     await keys.press('w', META);
     await ide((s) => s.editors === '', 'Cmd+W closes the file on screen');
     await drive.click(testid('slot-new-file-tab'));
     await until(() => drive.read(`return document.activeElement?.matches('.sv-new-file-input')`));
     await keys.type('missing/new.md');
     await keys.press('Enter');
-    await until(() =>
-      drive.read(
-        `return /Could not create missing/.test(document.querySelector('slot-view').textContent)`,
-      ),
+    await until(
+      () =>
+        drive.read(
+          `const e=document.querySelector('.sv-new-file-error');return Boolean(e)&&shown(e)&&/missing/.test(text(e))`,
+        ),
+      'why it could not be created',
     );
     await drive.read(`document.querySelector('.sv-new-file-input').select()`);
     await keys.type('new.md');
@@ -272,6 +297,8 @@ export async function proveIde(ctx, { visit, reloaded, settled, askForLinks, goT
       await drive.click(chatText('src/app.ts:42'));
       await ide((s) => /src\/app\.ts\??\*/.test(s.editors), 'the file');
     }
+    await drive.click(`id('native-message')`);
+    await keys.type('half a thought');
     await drive.click(testid('slot-mode-chat'));
     const chat = await drive.reach(
       (s) => !s.ide && s.position === 'side' && s.composer,
@@ -279,6 +306,13 @@ export async function proveIde(ctx, { visit, reloaded, settled, askForLinks, goT
     );
     assert.equal(chat.shows, 'file:src/app.ts');
     assert.match(chat.hash, /layout=chat/);
+    assert.equal(
+      await drive.read(`return id('native-message').value`),
+      'half a thought',
+      'the draft',
+    );
+    await drive.read(`id('native-message').select()`);
+    await keys.press('Backspace');
     await drive.shot('arthur-3-chat-mode');
     await goTo('#runs');
     await drive.reach((s) => !s.slot, 'Runs');
