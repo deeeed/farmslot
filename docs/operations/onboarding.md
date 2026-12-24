@@ -222,7 +222,7 @@ Resolution order per invocation: `--url` > `--gateway <name>` > `GW_URL` env >
 active profile > `ws://localhost:7777`. `login` verifies against the gateway's
 existing `auth.connect` / pairing flow before storing anything; a wrong
 credential is never persisted. Prefer `--code` (pairing) or interactive `--password` on shared
-machines — `--token` values land in shell history. Local single-gateway use needs no profiles at
+machines — `--token <value>` lands in shell history and the process list, so pipe it with `--token -`. Local single-gateway use needs no profiles at
 all. Inherited `GW_URL` and checkout-derived remote URLs require a matching
 profile. Locally derived loopback sandbox URLs retain local discovery.
 A matching profile without a stored credential sends no credential; use `login`

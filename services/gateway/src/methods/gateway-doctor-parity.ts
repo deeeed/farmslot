@@ -19,7 +19,7 @@ import type {
 } from '../../../../scripts/lib/node-parity-probe.mjs';
 import { loadProjectVars, loadSlotVars, type SlotVars } from '../core/config.js';
 import { shellQuote } from '../core/tmux.js';
-import { getAllNodes } from '../fleet/machine-registry.js';
+import { getAllNodes, getNode } from '../fleet/machine-registry.js';
 import { gatewayBuild } from '../fleet/peer-versions.js';
 import { loadPoolConfigs } from '../fleet/state.js';
 import { loadNodeProgram, runNodeProgram } from '../host-services/node-program.js';
@@ -53,6 +53,8 @@ export interface NodeParityReport {
   error?: string;
   /** The farm home the node reports, for its deploy command. */
   home?: string;
+  /** The gateway URL the node dials. */
+  gatewayUrl?: string;
   /** The build the connected node reported, and how it relates to the gateway's. */
   build?: {
     buildSha?: string;
@@ -382,6 +384,7 @@ export async function probeConnectedNodes(
       const { buildSha, freshnessReason, nativeHostSkew, nativeHostRuntimeVersion } = node;
       const known = {
         home: farmPaths?.home,
+        gatewayUrl: getNode(machine)?.gatewayUrl,
         build: { buildSha, freshnessReason, nativeHostSkew, nativeHostRuntimeVersion },
       };
       if (!slots[0])

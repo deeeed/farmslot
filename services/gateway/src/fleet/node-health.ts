@@ -345,6 +345,8 @@ export function markMachineOnline(
     // A node that declares none must not inherit what the node before it declared.
     if (capabilities) existing.capabilities = capabilities;
     else delete existing.capabilities;
+    // The next sample carries this node's own receipt, if its home has one.
+    delete existing.workerCliHealth;
   } else {
     healthMap.set(machine, {
       machine,

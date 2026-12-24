@@ -1815,23 +1815,25 @@ test('an ordinary deploy leaves projects/ alone unless the node dials this host 
   assert.match(fixture.deploy({ gatewayIp: os.hostname() }), synced);
 });
 
-test('a deploy from the gateway host knows itself by a MagicDNS name, and only by its own addresses', (t) => {
+test('a deploy from the gateway host knows itself by its MagicDNS name, and by no other resolved name', (t) => {
   const fixture = cliFixture(t);
   fixture.write('projects/example/project.json', '{"name":"example"}\n');
-  const own = Object.values(os.networkInterfaces())
-    .flat()
-    .find(({ internal, family }) => !internal && family === 'IPv4');
-  if (!own) return t.skip('this host has no network interface address');
-  // Only the resolver is replaced: no public name resolves to this host everywhere.
+  // Only this host's network identity is replaced: a CI runner has no Tailscale address.
+  const addresses = ['100.64.0.7', '192.168.7.7'];
   const names = {
-    'gateway.tailnet.test': [own.address],
-    'laptop.tailnet.test': ['192.0.2.10'],
-    'shared.tailnet.test': [own.address, '192.0.2.10'],
-    'tunnel.tailnet.test': ['127.0.0.1'],
+    'gateway.tailnet.test': ['100.64.0.7'],
+    'laptop.tailnet.test': ['100.64.0.8'],
+    'shared.tailnet.test': ['100.64.0.7', '100.64.0.8'],
+    // A gateway on another LAN that uses the private address this host has here.
+    'overlap.lan.test': ['192.168.7.7'],
+    'tunnel.lan.test': ['127.0.0.1'],
   };
   fixture.write(
     'dns.cjs',
     `const names = ${JSON.stringify(names)};
+require('node:os').networkInterfaces = () => ({
+  test0: ${JSON.stringify(addresses)}.map((address) => ({ address, family: 'IPv4', internal: false })),
+});
 require('node:dns').lookup = (host, options, done) => {
   const found = names[host];
   if (!found) return done(Object.assign(new Error('unknown host'), { code: 'ENOTFOUND' }));
@@ -1843,8 +1845,14 @@ require('node:dns').lookup = (host, options, done) => {
   const decision = (gatewayIp) =>
     /^(skip|sync) projects /m.exec(fixture.deploy({ gatewayIp, args: ['--dry-run'], env }))?.[1];
   assert.equal(decision('gateway.tailnet.test'), 'sync');
-  for (const other of ['laptop', 'shared', 'tunnel', 'missing'])
-    assert.equal(decision(`${other}.tailnet.test`), 'skip', other);
+  for (const other of [
+    'laptop.tailnet.test',
+    'shared.tailnet.test',
+    'overlap.lan.test',
+    'tunnel.lan.test',
+    'missing.test',
+  ])
+    assert.equal(decision(other), 'skip', other);
 });
 
 test('a pack sync refuses a dirty or behind-upstream pack repo unless --allow-stale-packs', (t) => {
@@ -2545,8 +2553,6 @@ const layout2Fixture = (t) => {
   return {
     fixture,
     home,
-    seedReceipt: (value) =>
-      fixture.write('home/fleet-child/node-worker-cli-health.json', JSON.stringify(value)),
     readReceipt: () => JSON.parse(fs.readFileSync(receipt, 'utf8')),
     deploy: (port) =>
       fixture.deploy({ args: ['--cli-only', '--home', home], env: { GATEWAY_PORT: port } }),
@@ -2587,15 +2593,19 @@ test('a layout 2 deploy records a missing worker login with its reason, and a la
 });
 
 test('a deploy that cannot reach the gateway leaves the recorded worker login result alone', async (t) => {
-  const { fixture, seedReceipt, readReceipt, deploy } = layout2Fixture(t);
+  const fixture = cliFixture(t);
+  const receipt = 'home/.farmslot-dev/node-worker-cli-health.json';
   const earlier = { ok: false, checkedAt: '2026-12-24T00:00:00.000Z', reason: 'no profile' };
-  seedReceipt(earlier);
+  fixture.write(receipt, JSON.stringify(earlier));
   fixture.write('home/gateway-down', '');
-  assert.match(
-    deploy(await loopbackPort(t, { listening: false })),
-    /WARNING: .* gateway unreachable/,
-  );
-  assert.deepEqual(readReceipt(), earlier);
+  const port = await loopbackPort(t, { listening: false });
+  const output = fixture.deploy({
+    instance: 'dev',
+    args: ['--cli-only'],
+    env: { GATEWAY_PORT: port },
+  });
+  assert.match(output, /WARNING: dev gateway unreachable/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(fixture.root, receipt), 'utf8')), earlier);
 });
 
 test('the worker verify sends a failing exact profile to login, never to an alias', async (t) => {
@@ -2612,7 +2622,7 @@ test('the worker verify sends a failing exact profile to login, never to an alia
       );
       assert.match(
         stderr,
-        /^ {4}FARMSLOT_HOME=.+ farmslot login exact-gw --token "\$\(cat <private-file>\)"$/m,
+        /^ {4}FARMSLOT_HOME=.+ farmslot login exact-gw --token - < <private-file>$/m,
       );
       assert.doesNotMatch(stderr, /answers gateway\.status|deploy-node\.sh fixture-machine/);
       return true;

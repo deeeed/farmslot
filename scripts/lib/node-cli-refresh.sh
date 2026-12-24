@@ -632,12 +632,12 @@ if ! FARMSLOT_GATEWAY_RECONNECT_MS=0 farmslot rpc gateway.status < /dev/null > /
   # The CLI's own store: layout 2 keeps it under config/ (farm-paths.ts).
   profiles_file="$profile_home/gateways.json"
   if [ -f "$profile_home/config/instance.json" ]; then profiles_file="$profile_home/config/gateways.json"; fi
-  # The credential goes through a private file, so it is never typed or printed.
+  # The credential goes through a private file, so it is never typed, printed or put in argv.
   credential_hint() {
     printf '    (<private-file>: a gateway admin writes it with farmslot credential issue --principal farm-automation --name %q --secret-file <private-file>; delete it after the login)\n' "$machine-workers" >&2
   }
   profile_fix() {
-    printf '    FARMSLOT_HOME=%q farmslot gateway add <name> %q && FARMSLOT_HOME=%q farmslot login <name> --token "$(cat <private-file>)"\n' "$profile_home" "$GW_URL" "$profile_home" >&2
+    printf '    FARMSLOT_HOME=%q farmslot gateway add <name> %q && FARMSLOT_HOME=%q farmslot login <name> --token - < <private-file>\n' "$profile_home" "$GW_URL" "$profile_home" >&2
     credential_hint
   }
   # Workers take the stored profile whose URL is exactly GW_URL. Classify the stored
@@ -692,7 +692,7 @@ if ! FARMSLOT_GATEWAY_RECONNECT_MS=0 farmslot rpc gateway.status < /dev/null > /
   if [ -n "$exact" ]; then
     echo "[deploy] ERROR: farmslot rpc gateway.status failed against $GW_URL with stored profile '$exact'" >&2
     echo "  fix: profile '$exact' stores that URL but its credential failed; log in again:" >&2
-    printf '    FARMSLOT_HOME=%q farmslot login %q --token "$(cat <private-file>)"\n' "$profile_home" "$exact" >&2
+    printf '    FARMSLOT_HOME=%q farmslot login %q --token - < <private-file>\n' "$profile_home" "$exact" >&2
     credential_hint
     exit 1
   fi

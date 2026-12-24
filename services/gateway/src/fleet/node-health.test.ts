@@ -304,6 +304,14 @@ test('failed dev worker verification is a fleet health failure until a successfu
   metrics.workerCliHealth!.reason = undefined;
   updateMachineMetrics(machine, metrics);
   assert.equal(getMachineHealth(machine)?.headroom, 'green');
+
+  // A node reconnecting from a home without a receipt does not inherit this pass.
+  const { workerCliHealth: _receipt, ...unverified } = metrics;
+  updateMachineMetrics(machine, unverified);
+  assert.equal(getMachineHealth(machine)?.workerCliHealth?.ok, true, 'same connection');
+  markMachineOnline(machine);
+  updateMachineMetrics(machine, unverified);
+  assert.equal(getMachineHealth(machine)?.workerCliHealth, undefined);
 });
 
 test('TCP pressure sets warning and critical fleet headroom without masking other pressure', () => {

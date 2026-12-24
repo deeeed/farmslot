@@ -79,7 +79,7 @@ const denied: GatewayDoctorCheck = {
   detail: 'b: accessibility_not_trusted',
 };
 const unverified: GatewayDoctorCheck = {
-  id: 'worker-cli-unverified:b',
+  id: 'worker-cli:b',
   label: 'Worker CLI gateway login',
   ok: true,
   warn: true,
@@ -115,9 +115,10 @@ for (const flags of [[], ['--fix', '--dry-run']])
     assert.equal(failed.exitCode, 1);
   });
 
-test('a failed parity probe does not hide what the node said about its captures', () => {
+test('a failed parity probe does not hide what the node said about itself', () => {
   const unprobed = { ...different, id: 'probe:b', label: 'Parity probe', detail: 'b: timed out' };
-  const checks = [same, denied, unprobed, { ...denied, id: 'capture-stream:a' }];
+  const login = { ...different, id: 'worker-cli:b' };
+  const checks = [same, denied, login, unprobed, { ...denied, id: 'capture-stream:a' }];
   const section: GatewayDoctorSection = {
     id: 'node-parity',
     label: 'Node parity',
@@ -126,6 +127,6 @@ test('a failed parity probe does not hide what the node said about its captures'
   };
   assert.deepEqual(
     parityView(section, 'b').checks.map(({ id }) => id),
-    ['probe:b', 'capture-stream:b'],
+    ['probe:b', 'capture-stream:b', 'worker-cli:b'],
   );
 });

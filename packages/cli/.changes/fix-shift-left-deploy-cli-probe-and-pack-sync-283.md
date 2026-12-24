@@ -1,1 +1,2 @@
-- `farmslot doctor --nodes --machine` leaves out the unverified worker CLI login warnings of other nodes.
+- `farmslot login <profile> --token -` reads the token from stdin, so it stays out of the process list and shell history.
+- `farmslot doctor --nodes --machine` shows the worker CLI gateway login of that node only.

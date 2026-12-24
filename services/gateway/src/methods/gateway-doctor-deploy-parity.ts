@@ -17,6 +17,11 @@ import {
 
 import type { NodeParityReport } from './gateway-doctor-parity.js';
 
+function gatewayPort(url: string): string {
+  const { port, protocol } = new URL(url);
+  return port || (protocol === 'wss:' ? '443' : '80');
+}
+
 function ownDeployCommand(machine: string, home: string | undefined): string {
   const instance = farmInstanceForHome(home);
   return instance
@@ -80,52 +85,28 @@ export function nativeHostSkewChecks(reports: readonly NodeParityReport[]): Gate
  * last deploy verified it from a worker shell. A node that published no result only warns.
  */
 export function workerCliChecks(reports: readonly NodeParityReport[]): GatewayDoctorCheck[] {
-  const label = 'Worker CLI gateway login';
-  const nodes = reports.map(({ machine, home }) => ({
-    machine,
-    health: getMachineHealth(machine)?.workerCliHealth,
-    // Never restarts the node service, so it is safe with live runs; it prints the login command.
-    hint: `${ownDeployCommand(machine, home)} --cli-only`,
-  }));
-  const verified = nodes.filter(({ health }) => health?.ok);
-  const fixes = nodes.flatMap(({ machine, health, hint }) =>
-    health && !health.ok
-      ? [
-          {
-            machine,
-            detail: `${machine}: ${health.reason ?? 'verification failed'} (checked ${health.checkedAt})`,
-            hint,
-            manualReason: 'a worker login needs a credential from a gateway admin',
-          },
-        ]
-      : [],
-  );
-  const checks: GatewayDoctorCheck[] = [];
-  if (fixes.length)
-    checks.push({
-      id: 'worker-cli',
-      label,
-      ok: false,
-      detail: fixes.map(({ detail }) => detail).join(', '),
-      hint: fixes.map(({ hint }) => hint).join('\n'),
-      fixes,
-    });
-  else if (verified.length) {
-    const detail = `verified on ${verified.map(({ machine }) => machine).join(', ')}`;
-    checks.push({ id: 'worker-cli', label, ok: true, detail });
-  }
-  for (const { machine, health, hint } of nodes)
+  return reports.map(({ machine, home, gatewayUrl }) => {
+    const health = getMachineHealth(machine)?.workerCliHealth;
+    // The CLI reads the machine from the id, as for `probe:<machine>`.
+    const check = { id: `worker-cli:${machine}`, label: 'Worker CLI gateway login' };
+    if (health?.ok)
+      return { ...check, ok: true, detail: `${machine}: verified ${health.checkedAt}` };
+    // --cli-only never restarts the node service, so it is safe with live runs; a failure prints
+    // the login command. The deploy refuses a port that is not the target instance's default.
+    const port = gatewayUrl && gatewayPort(gatewayUrl);
+    const hint = `${port ? `GATEWAY_PORT=${port} ` : ''}${ownDeployCommand(machine, home)} --cli-only`;
     if (!health)
-      // The CLI reads the machine from the id, as for `probe:<machine>`.
-      checks.push({
-        id: `worker-cli-unverified:${machine}`,
-        label,
+      return {
+        ...check,
         ok: true,
         warn: true,
         detail: `${machine}: no deploy has verified it`,
         hint,
-      });
-  return checks;
+      };
+    const detail = `${machine}: ${health.reason ?? 'verification failed'} (checked ${health.checkedAt})`;
+    const manualReason = 'a worker login needs a credential from a gateway admin';
+    return { ...check, ok: false, detail, hint, fixes: [{ machine, detail, hint, manualReason }] };
+  });
 }
 
 /**
