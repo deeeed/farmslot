@@ -1,5 +1,5 @@
 import { dropViewHash, extractDropKeyFromUrl } from '@farmslot/protocol';
-import { viewRouteFromLink } from '@farmslot/protocol/surfaces/view-links';
+import { sanitizeShareableViewRoute, validViewRoute } from '@farmslot/protocol/surfaces/view-links';
 
 import { uiUrl } from './ui-source.mjs';
 
@@ -89,9 +89,8 @@ export function gatewayViewRoute(value, connection) {
   if (url.origin !== gateway || url.username || url.password) return null;
   const drop = extractDropKeyFromUrl(url.pathname);
   if (drop) return dropViewHash(drop);
-  return url.pathname === '/' && !url.search
-    ? viewRouteFromLink(`farmslot://view/${url.hash}`)
-    : null;
+  if (url.pathname !== '/' || url.search || !validViewRoute(url.hash)) return null;
+  return sanitizeShareableViewRoute(url.hash);
 }
 
 export function linkAction(value, origin, connection, developmentUrl = null) {

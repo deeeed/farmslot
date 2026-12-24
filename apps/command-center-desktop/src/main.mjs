@@ -24,7 +24,7 @@ import { buildAppMenuItem, buildEditMenuItem, buildViewMenuItem } from './app-me
 import { createAppUpdater, validateReleaseUrl } from './app-updater.mjs';
 import { formatBuildLabel, readBuildInfo, shortCommitSha } from './build-info.mjs';
 import { createConnectionStore, validateConnection } from './connection.mjs';
-import { routeFromDeepLink } from './deep-links.mjs';
+import { routeFromProfileLink } from './deep-links.mjs';
 import { menuAccelerators, parseMenuShortcuts } from './menu-shortcuts.mjs';
 import { attachHistoryNavigation, buildHistoryMenuItem } from './navigation-history.mjs';
 import {
@@ -180,11 +180,7 @@ async function loadUi(route) {
   }
 }
 
-function profileRoute(value) {
-  if (typeof value !== 'string' || !value.toLowerCase().startsWith(`${profile.scheme}:`))
-    return null;
-  return routeFromDeepLink('farmslot:' + value.slice(profile.scheme.length + 1));
-}
+const profileRoute = (value) => routeFromProfileLink(value, profile.scheme);
 
 function receiveDeepLink(value) {
   if (quitController.isQuitting()) return;

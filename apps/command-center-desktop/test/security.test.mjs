@@ -157,6 +157,8 @@ test('addresses of the connected gateway open their view in the app, not in a br
     [`${gateway}/drops/farm-board?_fs_drop=grant`, '#drops?drop=farm-board'],
     [`${gateway}/clips/farm-board`, '#drops?drop=farm-board'],
     [`${gateway}/#fleet`, '#fleet'],
+    [`${gateway}/#drops?drop=farm-board&q=farm`, '#drops?drop=farm-board&q=farm'],
+    [`${gateway}/#plan?tab=ideas&draft=0&draftMode=edit`, '#plan?tab=ideas'],
   ]) {
     assert.equal(gatewayViewRoute(url, connection), route, url);
     assert.equal(linkAction(url, origin, connection), 'view', url);

@@ -34,6 +34,7 @@ const LINKS = {
   view: 'farmslot://view/#drops?drop=links-target',
   route: `${gateway}/#drops?drop=links-target`,
   drop: `${gateway}/drops/links-target`,
+  fleet: `${gateway}/#fleet`,
 };
 const links = Object.entries({ ...LINKS, web: WEB });
 const BOARD = `<!doctype html><style>a,button{display:block;margin:6px;padding:6px}</style>
@@ -120,20 +121,21 @@ async function proveDesktop(page, id) {
 
   const arrived = {};
   for (const link of Object.keys(LINKS).flatMap((name) => [name, `${name}Window`])) {
+    const fleet = link.startsWith('fleet');
     const { at, frame } = await board();
     await frame.tap(keys, link);
     frame.close();
     const there = await drive
-      .reach((s) => s.title === 'links-target' && s.src, link)
+      .reach((s) => (fleet ? /^#fleet\b/.test(s.hash) : s.title === 'links-target' && s.src), link)
       .catch((error) => {
         throw new Error(`${error.message}, opened in a browser: ${external()}`);
       });
-    const landed = await dropFrame(drive, errors, port);
-    assert.equal(
-      await landed.read(`document.getElementById('arrived').textContent`),
-      'Target drop',
-    );
-    landed.close();
+    if (!fleet) {
+      const landed = await dropFrame(drive, errors, port);
+      const text = await landed.read(`document.getElementById('arrived').textContent`);
+      assert.equal(text, 'Target drop');
+      landed.close();
+    }
     assert.equal(there.path, '/cc/');
     await signedIn(link);
     if (link === 'dropWindow') await drive.shot('desktop-target');

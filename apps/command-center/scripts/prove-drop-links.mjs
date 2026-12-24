@@ -26,7 +26,9 @@ const LINKS = {
   path: '/drops/links-target',
   route: `${ui}/#drops?drop=links-target`,
   routePath: '/#drops?drop=links-target',
+  filtered: `${ui}/#drops?drop=links-target&q=links`,
   fleet: 'farmslot://view/#fleet',
+  gatewayFleet: `${ui}/#fleet`,
 };
 
 const BOARD = `<!doctype html><html><head><meta name="viewport" content="width=device-width"><style>
@@ -35,6 +37,7 @@ ${Object.entries(LINKS)
   .map(([id, href]) => `<a id="${id}" href="${href}"><b>${id}</b></a>`)
   .join('')}
 ${['gateway', 'route'].map((id) => `<a id="${id}Blank" target="_blank" href="${LINKS[id]}"><b>${id}Blank</b></a>`).join('')}
+<a id="user" href="${ui.replace('//', '//user:pass@')}/#fleet">user</a>
 <a id="web" href="${WEB}">web</a><a id="anchor" href="#section">anchor</a>
 <a id="handled" href="${WEB}" onclick="event.preventDefault();document.title='handled'">handled</a>
 <a id="unknown" href="farmslot://view/#no-such-view">unknown view</a>
@@ -57,7 +60,7 @@ const REDIRECT = `<!doctype html><script>location='${WEB}'</script>`;
 const TARGET = '<!doctype html><title>t</title><h1 id="arrived">Target drop</h1>';
 
 async function linksOn(ctx, name, route) {
-  const { page, drive, keys, errors, tabs } = ctx;
+  const { page, drive, keys, errors, tabs, own } = ctx;
   const visit = async () => {
     await open({ page }, route);
     const at = await drive.reach((s) => s.src && s.title === 'links-board', `${name} board`);
@@ -115,6 +118,12 @@ async function linksOn(ctx, name, route) {
   assert.equal(tab.canAccessOpener, false);
   assert.equal(await frame.read(`document.getElementById('web').rel`), 'noopener noreferrer');
   await ctx.closeTab(tab);
+  // An address with a login in it is not taken for the gateway's own.
+  await page.session.call('Page.bringToFront');
+  await frame.tap(keys, 'user');
+  await ctx.closeTab(
+    await until(async () => (await tabs()).find((entry) => entry.targetId !== own), 'login tab'),
+  );
   await page.session.call('Page.bringToFront');
   await still(at, 'web link');
   await drive.shot(`${name}-1-board`);
@@ -128,6 +137,7 @@ async function linksOn(ctx, name, route) {
     'path',
     'route',
     'routePath',
+    'filtered',
     'gatewayBlank',
     'routeBlank',
   ]) {
@@ -144,6 +154,7 @@ async function linksOn(ctx, name, route) {
       });
     frame.close();
     assert.match(there.hash, /[?&]drop=links-target(?:&|$)/);
+    if (id === 'filtered') assert.match(there.hash, /[?&]q=links(?:&|$)/);
     assert.deepEqual([there.path, there.back, there.left], ['/', true, false]);
     const landed = await dropFrame(drive, errors);
     assert.equal(
@@ -158,12 +169,14 @@ async function linksOn(ctx, name, route) {
     arrived[id] = there.hash;
   }
   // Any other view opens the same way.
-  ({ at, frame } = await visit());
-  await frame.tap(keys, 'fleet');
-  frame.close();
-  arrived.fleet = (await drive.reach((s) => /^#fleet\b/.test(s.hash), `${name} fleet link`)).hash;
-  await page.evaluate('history.back()');
-  await drive.reach((s) => s.hash === at.hash && s.title === 'links-board', `${name} fleet Back`);
+  for (const id of ['fleet', 'gatewayFleet']) {
+    ({ at, frame } = await visit());
+    await frame.tap(keys, id);
+    frame.close();
+    arrived[id] = (await drive.reach((s) => /^#fleet\b/.test(s.hash), `${name} ${id} link`)).hash;
+    await page.evaluate('history.back()');
+    await drive.reach((s) => s.hash === at.hash && s.title === 'links-board', `${name} ${id} Back`);
+  }
   assert.equal((await tabs()).length, 1, 'in-app links open no tab');
 
   // A script can still reload the frame or take it elsewhere; the drop is one click away.
@@ -246,7 +259,7 @@ async function prove({ page, drive, call, create }) {
       (entry) => entry.type === 'page' && entry.browserContextId === targetInfo.browserContextId,
     );
   const closeTab = ({ targetId }) => browser.call('Target.closeTarget', { targetId });
-  const ctx = { page, drive, errors, tabs, closeTab, keys: input(page) };
+  const ctx = { own: targetInfo.targetId, page, drive, errors, tabs, closeTab, keys: input(page) };
   try {
     await resize(page, 1280, 860, false);
     const drops = await linksOn(ctx, 'drops', `#drops?drop=${id}`);
