@@ -498,3 +498,16 @@ Post-run proof input verification reconciles `proof-inputs.json` with legitimate
 **Rationale and consequences.** Eval cases and live ticket bake-offs now share one case identity, so waves can be compared by `caseId`, `objectiveHash` and `candidateStrategyFingerprint`. Optional rerun fields on trials and bench rows record the wave, tool versions, host, assertions and friction. Bench import reads them; `eval.trial.start` does not fill them yet. A held candidate uses disk on its slot until someone promotes or archives it. Jira keeps no earlier version of an edited comment, so intake leaves such a comment out.
 
 **Public surface.** Protocol: `RunCompletionPolicy` gains `hold-for-promotion`; new contracts `eval-datasets` and `eval-rerun`; new RPCs `eval.dataset.create`, `eval.dataset.get`, `eval.dataset.list`, `eval.dataset.case.upsert` and `eval.archive.purge`, which are admin methods. CLI: `farmslot eval intake`. Storage: `.evals/datasets/`, or `state/evals/datasets/` in the home layout; `FARMSLOT_EVAL_DATASET_STORE_DIR` overrides the legacy path. All fields are additive. A gateway from before this amendment treats the new policy as `default`, which publishes, so send it only to a matching gateway.
+
+## Amendment 13: trials that end before their work, 2026-12-24
+
+**Status:** Proposed. Scope assigned by the farm lead on 2026-12-24.
+
+**Decision.**
+
+1. **Worker blocked before any edit.** Amendment 2 finalizes an output its worker blocked. COMPLETE no longer refuses that trial for a missing deterministic receipt when its frozen first output is the trial base: same head, empty contribution. The worker stopped ahead of its CI step, and the package keeps its reason as the outcome claim. A failed, stale or interrupted receipt still refuses, and so does a missing one once there is a contribution.
+2. **Run failed before its worker started.** The failure ends the trial. Its experiment row becomes `failed`; its package becomes `final`, `invalid` for comparison, with `worker-never-started` in `missingData`. `eval.trial.result.get` does the same for a run that failed before this amendment. A replay of the run puts the row back to `running` and the package back to `draft` before its first step.
+
+**Rationale and consequences.** Two trials that stopped on an environment blocker were recorded as missing a CI receipt, which hid the blocker. Trials whose prepare failed stayed `running` forever, because only COMPLETE finalized a package. A trial that fails after its worker launched is unchanged.
+
+**Public surface.** No new field, method or flag. `eval.trial.result.get` can now write the two manifests of a trial that failed this way.

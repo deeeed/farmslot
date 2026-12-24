@@ -62,6 +62,7 @@ import {
   writeJsonFile,
   writeResultPackageManifest,
 } from '../evals/package-store.js';
+import { settlePreWorkerTrial } from '../evals/pre-worker-trial.js';
 import { resolveProofInput } from '../evals/proof-profile.js';
 import {
   effectiveProofCommits,
@@ -1095,6 +1096,8 @@ export async function evalTrialResultGet(
   if (!run) throw new Error(`Eval trial run not found: ${runId}`);
   const link = run.engineState?.evalExperiment;
   if (!link) throw new Error(`Run ${runId} is not linked to an eval experiment`);
+  // Also ends trials whose run failed before the engine did this, or while it was down.
+  await settlePreWorkerTrial(runId);
   const candidatePackage = await readResultPackageManifest(link.packagePath);
   const experimentManifest = await readEvalExperimentManifest(link.experimentManifestPath);
   return {

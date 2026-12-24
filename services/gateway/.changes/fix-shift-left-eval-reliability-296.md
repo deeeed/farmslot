@@ -1,0 +1,4 @@
+- Tell workers they may run the harness's printed `launch --verify` recovery command when the harness reports a stale browser extension build. Other launches and repairs stay with the Gateway.
+- Finish an eval trial whose worker blocked before any edit with the worker's own reason. COMPLETE refused it for the CI receipt of a step the worker never reached.
+- End the eval trial of a run that failed before its worker started: `eval.trial.result.get` returns a `failed` trial and a final, invalid package instead of `running` and `draft`. A replay reopens both.
+- Release a slot whose checkout only holds an orphaned SSH `ControlPersist` master. The shared connection is left running for the sessions that use it.

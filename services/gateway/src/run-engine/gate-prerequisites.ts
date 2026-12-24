@@ -43,7 +43,10 @@ import { findingsDigest } from '../core/findings-digest.js';
 import { lazyImport } from '../core/lazy-import.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import { ORCHESTRATOR_LOCALITY } from '../core/slot-io.js';
-import { evalWorkerBlockedReason } from '../evals/blocked-first-output.js';
+import {
+  evalWorkerBlockedReason,
+  neverOwedByBlockedWorker,
+} from '../evals/blocked-first-output.js';
 import { assertQaCompletion } from '../qa/completion.js';
 import { loadReviewApprovalPolicy, reviewPolicyFindings } from '../review/approval-policy.js';
 import { parseStructuredReviewFeedback } from '../review/feedback.js';
@@ -1082,8 +1085,6 @@ export class RunGateNotReadyError extends GatewayMethodError {
   }
 }
 
-const BLOCKED_OUTPUT_UNPROVEN = new Set(['acceptance-incomplete', 'evidence-policy-unsatisfied']);
-
 /** A worker that blocked its artifact-only eval output proved nothing (ADR-030 Amendment 2). */
 function isSelfBlockedEvalOutput(run: Run): boolean {
   return (
@@ -1120,7 +1121,7 @@ export async function assertRunGateReady(
         outputCompletion &&
         reason.code === 'evidence-policy-unsatisfied' &&
         reason.evidencePolicy === 'claim-verdict'
-      ) && !(blockedOutput && BLOCKED_OUTPUT_UNPROVEN.has(reason.code)),
+      ) && !(blockedOutput && neverOwedByBlockedWorker(run, reason.code)),
   );
   if (
     reasons.length ||
