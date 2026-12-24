@@ -23,7 +23,6 @@ import '../workspace/branch-changed-files.js';
 import '../workspace/pr-comments-panel.js';
 import '../workspace/problems-panel.js';
 import '../workspace/ready-workspace.js';
-import '../workspace/recipe-output-panel.js';
 import '../terminal/terminal-view.js';
 import '../diff-viewer/diff-review.js';
 import '../diff-viewer/code-viewer.js';
@@ -39,8 +38,6 @@ import './worker-session-history.js';
 import '../runs/run-pipeline.js';
 import '../runs/step-inspector.js';
 import '../workspace/review-workspace.js';
-import '../shared/media-lightbox.js';
-import '../workspace/recipe-runner-controls.js';
 
 import { gateway } from '../../gateway-client.js';
 import { getEditorDrafts, subscribeResourceCache } from '../../resource-cache.js';
@@ -126,6 +123,7 @@ import {
   type OpenFile,
   type SlotSwitcherEntry,
   slotViewPendingReviewDecision,
+  slotViewReadyGateDecision,
 } from './slot-view-model.js';
 import {
   renderSlotViewChangesPanel,
@@ -148,11 +146,9 @@ import {
   pinSlotViewFolder,
   unpinSlotViewFolder,
 } from './slot-view-pinned-effects.js';
-import { SlotViewRecipePresenter } from './slot-view-recipe-presenter.js';
 import {
   endSlotViewResize,
   moveSlotViewResize,
-  type SlotViewResizeType,
   startSlotViewResize,
 } from './slot-view-resize-effects.js';
 import {
@@ -187,6 +183,7 @@ import {
   renderSearchPanel,
   renderSourcePanel,
 } from './slot-view-source-renderers.js';
+import { SlotViewState } from './slot-view-state.js';
 import { renderSlotViewStyles } from './slot-view-styles.js';
 import { slotViewActiveFile, slotViewOpenFiles } from './slot-view-tabs.js';
 import {
@@ -202,19 +199,11 @@ import {
   restoreSlotViewTabs,
   syncSlotViewUrlState,
 } from './slot-view-url-effects.js';
-import {
-  getSlotViewHashParam,
-  requestedRecipeArtifactFromHash,
-  requestedRecipeDependencyFromHash,
-  requestedRecipeEvidenceModeFromHash,
-  requestedRecipeNodeFromHash,
-  requestedRecipeRunFromHash,
-  requestedRecipeViewerModeFromHash,
-} from './slot-view-url-state.js';
+import { getSlotViewHashParam } from './slot-view-url-state.js';
 import { createSlotViewWorkbench } from './slot-view-workbench.js';
 
 @customElement('slot-view')
-export class SlotView extends SlotViewRecipePresenter {
+export class SlotView extends SlotViewState {
   readonly _workbench = createSlotViewWorkbench(this);
   readonly _runQueries = new SlotViewRunQueries(this);
   private readonly gatewayStatusQuery = new ResourceQueryController<GatewayStatusResult>(this, () =>
@@ -270,9 +259,6 @@ export class SlotView extends SlotViewRecipePresenter {
 
   _requireCurrentRun(): Run {
     return this._runQueries.requireRun();
-  }
-  _requireCurrentRecipes(): Run {
-    return this._runQueries.requireRecipes();
   }
   _captureRunScope(): () => boolean {
     return this._runQueries.capture();
@@ -367,36 +353,16 @@ export class SlotView extends SlotViewRecipePresenter {
     return slotViewActiveFile(this);
   }
 
+  _readyGateDecision(): Run['decisions'][number] | null {
+    return slotViewReadyGateDecision(this._linkedRun);
+  }
+
   _reviewGateDecision(): Run['decisions'][number] | null {
     return slotViewPendingReviewDecision(this._linkedRun);
   }
 
   _getHashParam(name: string): string | null {
     return getSlotViewHashParam(name);
-  }
-
-  _requestedRecipeRunFromUrl(): string | null {
-    return requestedRecipeRunFromHash();
-  }
-
-  _requestedRecipeDependencyFromUrl(): string | null {
-    return requestedRecipeDependencyFromHash();
-  }
-
-  _requestedRecipeNodeFromUrl(): string | null {
-    return requestedRecipeNodeFromHash();
-  }
-
-  _requestedRecipeArtifactFromUrl(): string | null {
-    return requestedRecipeArtifactFromHash();
-  }
-
-  _requestedRecipeEvidenceModeFromUrl(): 'all' | 'node' | null {
-    return requestedRecipeEvidenceModeFromHash();
-  }
-
-  _requestedRecipeViewerModeFromUrl(): 'single' | 'compare' {
-    return requestedRecipeViewerModeFromHash();
   }
 
   // --- Slot data (from slot-detail) ---
@@ -599,8 +565,8 @@ export class SlotView extends SlotViewRecipePresenter {
 
   // --- Resize handlers ---
 
-  _onResizeStart(type: SlotViewResizeType, e: MouseEvent) {
-    startSlotViewResize(this, type, e);
+  _onResizeStart(e: MouseEvent) {
+    startSlotViewResize(this, e);
   }
 
   _onResizeMove = (e: MouseEvent) => {

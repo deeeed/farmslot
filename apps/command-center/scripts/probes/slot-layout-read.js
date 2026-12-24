@@ -14,7 +14,6 @@ const selectors = [
   '[data-testid="workbench"]',
   '.sv-run-panel',
   'terminal-view',
-  '.sv-review-col',
 ];
 const regions = Object.fromEntries(
   selectors.map((selector) => {
@@ -75,7 +74,6 @@ return {
   recovery: view?._recoveryPhase,
   workspaceStatus: view?._workspaceReads?.status,
   workbench: view?._workbench?.position,
-  recipeOpen: view?._reviewPanelOpen,
   topRows: [...(view?.children ?? [])]
     .map((node) => {
       const rect = node.getBoundingClientRect();

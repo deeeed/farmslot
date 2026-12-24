@@ -14,6 +14,7 @@ import {
   resolvePlanTabFromParams,
   resolveSharedViewLink,
   sanitizeShareableViewRoute,
+  type SharedRunArtifactSelection,
   validViewRoute,
   viewLinkFromRoute,
   viewRouteFromCompanionLink,
@@ -195,53 +196,78 @@ test('artifact links preserve the selected file and criterion rather than openin
   assert.equal(params.get('artifactTrace'), '7');
 });
 
-test('recipe evidence requires its observed slot and never substitutes a current run', () => {
+test('a recipe attempt file opens in its run', () => {
   const selection = {
     runId: 'saved-run',
     path: 'captures/after.png',
     recipeRunId: 'recipe:recorded-1',
   };
-  assert.equal(
+  const share = (artifactSelection: SharedRunArtifactSelection) =>
     resolveSharedViewLink(
-      { companion: { pathname: '/artifacts', params: {}, artifactSelection: selection } },
+      { companion: { pathname: '/artifacts', params: {}, artifactSelection } },
       base,
-    ).status,
-    'unavailable',
-  );
-  const result = resolveSharedViewLink(
-    {
-      companion: {
-        pathname: '/artifacts',
-        params: {},
-        artifactSelection: { ...selection, slotId: 'saved-slot' },
-      },
-    },
-    base,
-  );
+    );
+  const result = share(selection);
   assert.equal(result.status, 'available');
   if (result.status !== 'available') return;
-  const [route, query] = new URL(result.url).hash.split('?');
-  const params = new URLSearchParams(query);
-  assert.equal(route, '#slot/saved-slot');
-  assert.equal(params.get('runId'), 'saved-run');
-  assert.equal(params.get('recipeRun'), 'recipe:recorded-1');
-  assert.equal(params.get('recipeArtifact'), 'captures/after.png');
-  assert.equal(params.get('recipeViewer'), '1');
-  for (const path of ['../private', '/private', 'https://elsewhere/file']) {
-    assert.equal(
-      resolveSharedViewLink(
-        {
-          companion: {
-            pathname: '/artifacts',
-            params: {},
-            artifactSelection: { ...selection, path, slotId: 'saved-slot' },
-          },
-        },
-        base,
-      ).status,
-      'unavailable',
-    );
+  assert.equal(
+    result.route,
+    '#run/saved-run?panel=evidence&tab=evidence&recipeRun=recipe%3Arecorded-1&recipeArtifact=captures%2Fafter.png&recipeViewer=1',
+  );
+  for (const path of ['../private', '/private', 'https://elsewhere/file'])
+    assert.equal(share({ ...selection, path }).status, 'unavailable');
+  assert.equal(share({ ...selection, recipeRunId: 'not a run' }).status, 'unavailable');
+});
+
+test('addresses of the former slot recipe drawer open the same evidence in the run', () => {
+  const evidence = '#run/r1?panel=evidence&tab=evidence';
+  for (const [former, current] of [
+    [
+      '#slot/s1?runId=r1&recipeRun=live-run%3Aa&recipeDependency=d.json&recipeNode=n1&recipeEvidenceMode=all&recipeArtifact=a.png&recipeViewer=1&recipeViewerMode=compare&recipeViewerPair=2&reviewDrawer=recipe&tool=files&contextId=c1&projects=core',
+      `${evidence}&projects=core&recipeRun=live-run%3Aa&recipeDependency=d.json&recipeNode=n1&recipeEvidenceMode=all&recipeArtifact=a.png&recipeViewer=1&recipeViewerMode=compare&recipeViewerPair=2`,
+    ],
+    ['#slot/s1/workspace?runId=r1&recipeRun=x', `${evidence}&recipeRun=x`],
+    // Nothing selected: the panel itself is what the address named.
+    ['#slot/s1?runId=r1&reviewDrawer=recipe', `${evidence}&panels=run-recipe`],
+  ])
+    assert.equal(normalizeViewAliasRoute(former!), current, former);
+  for (const slot of [
+    '#slot/s1?runId=r1',
+    '#slot/s1?runId=r1&reviewDrawer=primary',
+    '#slot/s1?runId=r1&recipeViewer=0',
+    // Without its run, nothing says whose recipe it was.
+    '#slot/s1?recipeRun=x&reviewDrawer=recipe',
+    '#slot/s1?runId=..%2Fx&recipeRun=x',
+  ])
+    assert.equal(normalizeViewAliasRoute(slot), slot, slot);
+});
+
+test('a recipe attempt file keeps its attempt between Command Center and Companion', () => {
+  const run = '#run/r1?panel=evidence&tab=evidence&recipeRun=live-run%3Aa&recipeArtifact=a.png';
+  for (const [view, companion] of [
+    [`${run}&recipeViewer=1`, '/evidence/r1?evidence=a.png&recipeRun=live-run%3Aa'],
+    [run, '/workspace/run/r1/evidence?artifact=a.png&recipeRun=live-run%3Aa'],
+  ]) {
+    assert.equal(companionRouteFromViewRoute(view), companion);
+    assert.equal(viewRouteFromCompanionLink(`farmslot:/${companion}`), view);
   }
+  assert.equal(
+    companionRouteFromViewRoute(
+      '#slot/s1?runId=r1&recipeRun=live-run%3Aa&recipeArtifact=a.png&recipeViewer=1&reviewDrawer=recipe',
+    ),
+    '/evidence/r1?evidence=a.png&recipeRun=live-run%3Aa',
+  );
+  // A slot link an older app shared.
+  assert.equal(
+    viewRouteFromCompanionLink(
+      'farmslot:///workspace/slot/s1/slot?runId=r1&recipeRun=live-run%3Aa&artifact=a.png&recipeViewer=1',
+    ),
+    `${run}&recipeViewer=1`,
+  );
+  assert.equal(
+    companionRouteFromViewRoute('#run/r1?recipeRun=live-run%3Aa&recipeArtifact=..%2Fa'),
+    null,
+  );
 });
 
 test('worker terminals share only the explicit observed target fields, with no voice intent or unsent text', () => {
@@ -1163,6 +1189,17 @@ test('a run link keeps its meaning in Companion', () => {
       companion,
     );
   }
+  for (const selector of [
+    'recipeRun=rr-1',
+    'recipeArtifact=a.png',
+    'recipeViewer=1',
+    'recipeNode=check',
+    'recipeDependency=d',
+    'reviewDrawer=recipe',
+  ])
+    for (const pin of [snapshot, 'snapshotDecision=dec-1', 'snapshotBundle=nope'])
+      assert.equal(companionRouteFromViewRoute(`#slot/s1?${selector}&${pin}`), null, selector);
+  assert.ok(companionRouteFromViewRoute(`#slot/s1?${snapshot}`), 'a gate link stays in the slot');
   const pinned = { runId: 'r1', evidenceDecision: 'dec-1', bundleDigest: bundle };
   const file = { pathname: '/evidence/[runId]', params: pinned };
   const share = (companion: CompanionViewLocation, web?: string) => {
@@ -1191,6 +1228,56 @@ test('a run link keeps its meaning in Companion', () => {
   const attempt = { ...viewer.artifactSelection, recipeRunId: 'rr-1' };
   const native = new URL(share({ ...viewer, artifactSelection: attempt }));
   assert.equal(native.searchParams.get('recipeRun'), 'rr-1');
+  // A runner that records no id leaves the attempt named by its folder.
+  const folder = 'artifacts/recipe-runs/recipe-1';
+  assert.equal(
+    companionRouteFromViewRoute(
+      `#run/r1?panel=evidence&recipeRun=${folder}&recipeArtifact=a.png&recipeViewer=1`,
+    ),
+    `/evidence/r1?${new URLSearchParams({ evidence: 'a.png', recipeRun: folder })}`,
+  );
+  assert.equal(
+    companionRouteFromViewRoute('#run/r1?panel=evidence&recipeRun=a/../b&recipeArtifact=a.png'),
+    null,
+  );
+  // The step and the comparison on show survive the way to Companion and back.
+  const step =
+    '#run/r1?panel=evidence&tab=evidence&recipeRun=rr-1&recipeArtifact=a.png&recipeViewer=1&recipeNode=check&recipeViewerMode=compare&recipeViewerPair=2';
+  const inApp = new URL(companionRouteFromViewRoute(step) ?? '', 'x://app');
+  const stepBack = share(
+    {
+      pathname: '/evidence/[runId]',
+      params: { runId: 'r1', ...Object.fromEntries(inApp.searchParams) },
+    },
+    base,
+  );
+  assert.deepEqual(
+    [...new URLSearchParams(stepBack.split('?')[1])].sort(),
+    [...new URLSearchParams(step.split('?')[1])].sort(),
+  );
+  // A decision's own file is no recipe attempt.
+  const decided = share(
+    {
+      pathname: '/workspace/run/[runId]/evidence',
+      params: { runId: 'r1', recipeRun: 'decision-evidence', artifact: 'a.png' },
+    },
+    base,
+  );
+  assert.match(decided, /^#run\/r1\?/);
+  assert.ok(!decided.includes('recipe'), decided);
+  assert.equal(
+    normalizeViewAliasRoute('#slot/s1?runId=r1&recipeRun=decision-evidence'),
+    '#slot/s1?runId=r1&recipeRun=decision-evidence',
+  );
+  // A link to a saved snapshot keeps naming it.
+  assert.ok(
+    normalizeViewAliasRoute(`#slot/s1?runId=r1&recipeRun=rr-1&${snapshot}`).includes(snapshot),
+  );
+  // Without a run, the slot link keeps what it names for Command Center to look up.
+  assert.equal(
+    companionRouteFromViewRoute('#slot/s1?recipeRun=rr-1&recipeArtifact=a.png'),
+    '/workspace/slot/s1/slot?recipeRun=rr-1&recipeArtifact=a.png',
+  );
   // A diff opens with its snapshot, but is not shared back: it may show one attempt's changes.
   const diff = { pathname: '/workspace/run/[runId]/diff', params: pinned };
   assert.equal(

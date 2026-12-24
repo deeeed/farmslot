@@ -1,6 +1,6 @@
 import type { ArtifactRef } from '@farmslot/protocol';
 
-import { isVisualRecipeArtifact } from '../slot-view/slot-view-recipe-helpers.js';
+import { isVisualRecipeArtifact } from './recipe-artifact-kind.js';
 
 /**
  * Review workers often write screenshots under artifacts/screenshots/. The

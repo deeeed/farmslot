@@ -349,15 +349,6 @@ export function renderSlotViewWorkspaceStyles(): string {
         color: ${colors.textMuted};
         font-size: ${fonts.sizeSm};
       }
-      /* No room beside the main column, so it covers it, as the workbench does. */
-      @media (max-width: 1000px) {
-        slot-view .sv-review-col {
-          position: absolute;
-          inset: 0;
-          z-index: 3;
-          width: auto !important;
-        }
-      }
       /* Most files are read before this would be seen. */
       slot-view .sv-empty-editor[role='status'] {
         animation: sv-late 0s 200ms both;
@@ -413,23 +404,6 @@ export function renderSlotViewWorkspaceStyles(): string {
         background: ${colors.statusFail};
       }
 
-      slot-view .sv-stream-collapsed {
-        width: 24px;
-        flex-shrink: 0;
-        border-left: 1px solid #1e1e36;
-        background: ${colors.bgCard};
-        cursor: pointer;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-      }
-      slot-view .sv-stream-collapsed:hover {
-        background: rgba(99, 102, 241, 0.08);
-      }
-      slot-view .sv-review-collapsed {
-        flex-direction: column;
-        gap: 6px;
-      }
       slot-view .sv-review-badge {
         min-width: 14px;
         height: 14px;
@@ -441,15 +415,6 @@ export function renderSlotViewWorkspaceStyles(): string {
         font-weight: 600;
         line-height: 14px;
         text-align: center;
-      }
-      slot-view .sv-stream-collapsed-label {
-        writing-mode: vertical-rl;
-        font-family: ${fonts.mono};
-        font-size: 9px;
-        color: ${colors.textMuted};
-        text-transform: uppercase;
-        letter-spacing: 0.15em;
-        user-select: none;
       }
 `;
 }

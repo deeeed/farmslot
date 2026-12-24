@@ -1,20 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { isVisualRecipeArtifact } from '../workspace/recipe-artifact-kind.js';
+
+import { parseEvidenceManifestEntries } from './recipe-evidence-manifest.js';
 import {
-  buildRecipeActionRequestParams,
-  canShowRecipeExecutionControls,
   computeRecipeEvidenceArtifacts,
   deriveEvidenceArtifactCandidates,
   deriveEvidenceNodeCandidates,
   effectiveRecipeJsonForSelection,
-  isVisualRecipeArtifact,
   normalizeRecipeEvidenceArtifacts,
-  parseEvidenceManifestEntries,
-  parseEvidenceManifestEntriesWithDiagnostics,
   recipeNodeExists,
   selectedRecipeRunRequestId,
-} from './slot-view-recipe-helpers.js';
+} from './recipe-evidence-model.js';
 
 const recipeJson = JSON.stringify({
   workflow: {
@@ -204,7 +202,7 @@ test('computeRecipeEvidenceArtifacts keeps generated runner screenshots visible'
 });
 
 test('parseEvidenceManifestEntries includes before/after pairs, standalone screenshots, and videos', () => {
-  const entries = parseEvidenceManifestEntries({
+  const { entries } = parseEvidenceManifestEntries({
     before_after_pairs: [
       {
         label: 'AC2 visual delta',
@@ -238,7 +236,7 @@ test('parseEvidenceManifestEntries includes before/after pairs, standalone scree
 });
 
 test('parseEvidenceManifestEntries dedupes repeated video files', () => {
-  const entries = parseEvidenceManifestEntries({
+  const { entries } = parseEvidenceManifestEntries({
     videos: {
       before: 'replay.mp4',
       video: 'replay.mp4',
@@ -249,7 +247,7 @@ test('parseEvidenceManifestEntries dedupes repeated video files', () => {
 });
 
 test('parseEvidenceManifestEntries applies group video note to every video entry', () => {
-  const entries = parseEvidenceManifestEntries({
+  const { entries } = parseEvidenceManifestEntries({
     videos: {
       before: 'before.mp4',
       after: 'after.mp4',
@@ -264,7 +262,7 @@ test('parseEvidenceManifestEntries applies group video note to every video entry
 });
 
 test('parseEvidenceManifestEntries includes future video manifest keys', () => {
-  const entries = parseEvidenceManifestEntries({
+  const { entries } = parseEvidenceManifestEntries({
     videos: {
       before: 'before.mp4',
       during: 'during.webm',
@@ -281,8 +279,8 @@ test('parseEvidenceManifestEntries includes future video manifest keys', () => {
   ]);
 });
 
-test('parseEvidenceManifestEntriesWithDiagnostics counts ignored video manifest entries', () => {
-  const result = parseEvidenceManifestEntriesWithDiagnostics({
+test('parseEvidenceManifestEntries counts ignored video manifest entries', () => {
+  const result = parseEvidenceManifestEntries({
     videos: {
       before: 'before.mp4',
       caption: 'not a media file',
@@ -297,8 +295,8 @@ test('parseEvidenceManifestEntriesWithDiagnostics counts ignored video manifest 
   assert.equal(result.droppedVideoEntryCount, 2);
 });
 
-test('parseEvidenceManifestEntriesWithDiagnostics ignores video metadata keys', () => {
-  const result = parseEvidenceManifestEntriesWithDiagnostics({
+test('parseEvidenceManifestEntries ignores video metadata keys', () => {
+  const result = parseEvidenceManifestEntries({
     videos: {
       preferred: false,
       note: 'Static screenshots are sufficient.',
@@ -568,34 +566,6 @@ test('effectiveRecipeJsonForSelection falls back to the package recipe when prom
   assert.equal(result, '{"entry":"bundle"}');
 });
 
-test('buildRecipeActionRequestParams includes recipeRunId for promoted/live selections only', () => {
-  assert.deepEqual(
-    buildRecipeActionRequestParams({
-      runId: 'run-1',
-      slotId: 'slot-1',
-      recipeArtifactPath: 'artifacts/recipe-library/recipes/demo/child.recipe.json',
-      selectedRun: { id: 'promoted-run', groupKind: 'latest-valid' },
-    }),
-    {
-      runId: 'run-1',
-      slotId: 'slot-1',
-      recipeArtifactPath: 'artifacts/recipe-library/recipes/demo/child.recipe.json',
-      recipeRunId: 'promoted-run',
-    },
-  );
-  assert.deepEqual(
-    buildRecipeActionRequestParams({
-      runId: 'run-1',
-      slotId: 'slot-1',
-      selectedRun: { id: 'current-artifacts', groupKind: 'current-artifacts' },
-    }),
-    {
-      runId: 'run-1',
-      slotId: 'slot-1',
-    },
-  );
-});
-
 test('selectedRecipeRunRequestId omits current-artifacts and preserves inspectable runs', () => {
   assert.equal(
     selectedRecipeRunRequestId({ id: 'current-artifacts', groupKind: 'current-artifacts' }),
@@ -605,9 +575,4 @@ test('selectedRecipeRunRequestId omits current-artifacts and preserves inspectab
     selectedRecipeRunRequestId({ id: 'live-run:abc', groupKind: 'live-run' }),
     'live-run:abc',
   );
-});
-
-test('canShowRecipeExecutionControls follows the host rerun capability', () => {
-  assert.equal(canShowRecipeExecutionControls(true), true);
-  assert.equal(canShowRecipeExecutionControls(false), false);
 });

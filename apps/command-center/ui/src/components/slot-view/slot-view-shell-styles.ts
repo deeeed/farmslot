@@ -234,17 +234,13 @@ export function renderSlotViewShellStyles(): string {
         background: ${colors.accent}33;
       }
 
-      /* --- Body (main column, workbench, recipe drawer) --- */
+      /* --- Body (main column, workbench) --- */
       slot-view .sv-body {
         display: flex;
         flex: 1;
         min-height: 0;
         overflow: hidden;
         position: relative;
-      }
-      /* The maximized recipe drawer covers the chat and the workbench, which stay mounted. */
-      slot-view .sv-body.maximized > .wb-layout {
-        display: none;
       }
 
       /* --- Explorer filter bar --- */

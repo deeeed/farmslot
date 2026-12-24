@@ -29,7 +29,6 @@ export const STATE = `const view=all.find(e=>e.tagName==='SLOT-VIEW');
     resolved:view?._linkedRun?.decisions?.map(d=>d.resolvedAction??'').join()??'',
     device:all.find(e=>e.tagName==='RESOURCE-GRID'&&shown(e))?.streams?.map(s=>s.resourceId).join()??'',
     readError:view?._workspaceReads?.error??'',
-    drawer:Boolean(view?.querySelector('.sv-review-col')&&shown(view.querySelector('.sv-review-col'))),
     heights:bodies.filter(shown).map(b=>Math.round(b.getBoundingClientRect().height)).sort((a,b)=>b-a),
     width:dock?Math.round(dock.width):0,height:dock?Math.round(dock.height):0};`;
 

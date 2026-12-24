@@ -1,7 +1,7 @@
 {
   "$schema": "https://farmslot.io/schemas/recipe-v1.schema.json",
   "title": "Farmslot Command Center recipe workspace smoke",
-  "description": "Validates the Command Center recipe tab, artifact viewer, replay controls, and ready/review workspace basics with reviewer-visible evidence.",
+  "description": "Validates the recipe evidence of a run, its files, replay controls, and ready/review workspace basics with reviewer-visible evidence.",
   "paramsSchema": {
     "type": "object",
     "additionalProperties": false,
@@ -18,10 +18,6 @@
         "type": "number",
         "default": 9323
       },
-      "slot_id": {
-        "type": "string",
-        "default": "<slot-id>"
-      },
       "run_id": {
         "type": "string",
         "default": "<run-id>"
@@ -29,13 +25,13 @@
     }
   },
   "workflow": {
-    "entry": "open-ready-workspace-recipe",
+    "entry": "open-run-recipe-evidence",
     "nodes": {
-      "open-ready-workspace-recipe": {
+      "open-run-recipe-evidence": {
         "action": "ui.navigate",
         "next": "assert-replay-controls",
-        "target": "#slot/{{params.slot_id}}?runId={{params.run_id}}&reviewDrawer=recipe&recipeRun=current-artifacts",
-        "intent": "Open a ready workspace on the Recipe drawer so the stream remains visible while recipe controls render."
+        "target": "#run/{{params.run_id}}?panel=evidence&tab=evidence&recipeRun=current-artifacts",
+        "intent": "Open the run's recipe evidence on its recipe package."
       },
       "assert-replay-controls": {
         "action": "ui.wait_for",
@@ -47,9 +43,9 @@
       "assert-artifact-viewer": {
         "action": "ui.wait_for",
         "next": "assert-recipe-graph",
-        "selector": "[data-testid=\"slot-recipe-refresh-mirror\"]",
-        "text_contains": ["Refresh mirror"],
-        "intent": "Verify the selected-run evidence section exposes refreshable typed artifacts separately from PR feedback."
+        "selector": "[data-testid=\"run-recipe-files\"]",
+        "text_contains": ["Evidence of this attempt"],
+        "intent": "Verify the attempt's own files are listed."
       },
       "assert-recipe-graph": {
         "action": "ui.wait_for",

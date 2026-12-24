@@ -20,7 +20,6 @@ export interface DecisionDocumentContent {
 
 interface DecisionEvidenceMediaInput {
   runId?: string | null;
-  slotId?: string;
   gatewayUrl: string;
   artifacts: readonly ArtifactManifestEntry[];
   authHeaders: ArtifactHttpHeaders;
@@ -33,7 +32,6 @@ interface DecisionEvidenceMediaInput {
 export function decisionEvidenceMediaItems(input: DecisionEvidenceMediaInput): MediaViewerItem[] {
   const {
     runId,
-    slotId,
     gatewayUrl,
     artifacts,
     authHeaders,
@@ -47,7 +45,7 @@ export function decisionEvidenceMediaItems(input: DecisionEvidenceMediaInput): M
     (artifact) => recordedEvidenceArtifactUrl(gatewayUrl, runId, recordedModel, artifact),
     authHeaders,
     evidenceModel,
-    { runId, slotId },
+    { runId },
   );
   for (const pair of recipeFallbackPairs) {
     for (const artifact of [pair.before, pair.after]) {
@@ -56,7 +54,7 @@ export function decisionEvidenceMediaItems(input: DecisionEvidenceMediaInput): M
         title: artifact.label ?? artifact.path,
         mediaType: classifyArtifact(artifact),
         authHeaders,
-        sharedArtifact: { runId, slotId, recipeRunId: artifact.recipeRunId, path: artifact.path },
+        sharedArtifact: { runId, recipeRunId: artifact.recipeRunId, path: artifact.path },
       });
     }
   }
@@ -71,12 +69,10 @@ export function decisionEvidenceMediaItems(input: DecisionEvidenceMediaInput): M
 /** Capture the same owner used by the document request, before its async read. */
 export function decisionDocumentSelection(
   runId: string,
-  slotId: string | undefined,
   artifact: ArtifactManifestEntry,
 ): SharedRunArtifactSelection {
   return {
     runId,
-    slotId,
     path: artifact.path,
     recipeRunId:
       artifact.recipeRunId === CURRENT_ARTIFACTS_RECIPE_RUN_PARAM

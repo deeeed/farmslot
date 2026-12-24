@@ -300,7 +300,7 @@ test('publication gate review links do not rebind Run Detail to a foreign recipe
       _recipeRequestedId: '',
       _linkRecipeOverride: '',
       _selectedRecipeRunId: '',
-      _pendingRecipeRunSelectionId: '',
+      _pendingRecipeReplay: '',
       _bindRecipeRuns() {
         binds.push(this._recipeRequestedId);
       },
@@ -386,7 +386,7 @@ test('an output review keeps the attempt its read served instead of the baseline
       _recipeRequestedId: picked,
       _linkRecipeOverride: '',
       _selectedRecipeRunId: picked,
-      _pendingRecipeRunSelectionId: '',
+      _pendingRecipeReplay: '',
       _bindRecipeRuns() {
         binds.push(this._recipeRequestedId);
       },
@@ -444,7 +444,7 @@ test('an attempt nobody asked for gives way to the one a later read serves', asy
     _recipeRequestedId: '',
     _linkRecipeOverride: '',
     _selectedRecipeRunId: '',
-    _pendingRecipeRunSelectionId: '',
+    _pendingRecipeReplay: '',
     _bindRecipeRuns() {
       binds.push(this._recipeRequestedId);
     },

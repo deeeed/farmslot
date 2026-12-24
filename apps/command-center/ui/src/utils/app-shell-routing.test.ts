@@ -99,6 +99,35 @@ test('resolveShellHashState parses prefixed routes, aliases, and disabled featur
   assert.equal(disabledDevices.replaceHash, '#fleet');
 });
 
+test('an old recipe drawer address opens that evidence in its run', () => {
+  const resolve = (currentHash: string, access: 'farm' | 'native' = 'farm') =>
+    resolveShellHashState({
+      currentHash,
+      access,
+      connection: 'connected',
+      featureFlags: ALL_ENABLED_FLAGS,
+      defaultRoute: 'fleet',
+    });
+  const old = '#slot/mm1?runId=run-1&recipeRun=valid-1&recipeArtifact=a.png&file=x.ts';
+  const moved = resolve(old);
+  assert.deepEqual(
+    [moved.route, moved.runParam, moved.replaceHash],
+    [
+      'run',
+      'run-1',
+      '#run/run-1?panel=evidence&tab=evidence&recipeRun=valid-1&recipeArtifact=a.png',
+    ],
+  );
+  assert.equal(resolve(old, 'native').route, 'native');
+  for (const kept of [
+    '#slot/mm1?runId=run-1&file=x.ts',
+    '#slot/mm1?runId=run-1&reviewDrawer=primary',
+  ]) {
+    assert.equal(resolve(kept).route, 'slot', kept);
+    assert.equal(resolve(kept).replaceHash, undefined, kept);
+  }
+});
+
 test('an empty address becomes #home and keeps its view fields', () => {
   for (const [currentHash, replaceHash] of [
     ['', '#home'],

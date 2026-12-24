@@ -54,3 +54,15 @@ export function slotRecipeReplayBlockReason(input: {
   }
   return null;
 }
+
+/** The slot a run's recipe replays on: the one working on the run, else the one it ran on. */
+export function recipeReplaySlot<Slot extends RecipeRerunSlot>(
+  run: RecipeRerunRun,
+  slots: readonly Slot[],
+): Slot | null {
+  return (
+    slots.find((slot) => slot.currentRunId === run.id) ??
+    slots.find((slot) => Boolean(run.slotId) && slot.slot === run.slotId) ??
+    null
+  );
+}

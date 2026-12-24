@@ -199,6 +199,7 @@ function context(): RunDetailViewContext {
     _shouldShowCiStatus: () => false,
     _renderCiStatus: () => nothing,
     _renderRunEvidence: () => marker('results'),
+    _renderRunRecipe: () => marker('recipe'),
     _renderEvidenceOverlay: () => marker('lightbox'),
     _renderPosture: () => marker('posture'),
     postureSummary: 'Active',

@@ -66,7 +66,7 @@ test('inbound Companion native deep links map into matching Command Center hash 
     ],
     [
       `farmslot:///workspace/run/${run}/evidence?recipeRun=rr-1&artifact=captures%2Fafter.png`,
-      `#run/${run}?panel=evidence&tab=evidence&recipeRun=rr-1&artifact=captures%2Fafter.png`,
+      `#run/${run}?panel=evidence&tab=evidence&recipeRun=rr-1&recipeArtifact=captures%2Fafter.png`,
     ],
     [`farmslot:///workspace/run/${run}/gate?decisionId=dec-7`, '#decisions?gate=dec-7'],
     ['farmslot:///workspace/slot/slot-1/slot', '#slot/slot-1'],

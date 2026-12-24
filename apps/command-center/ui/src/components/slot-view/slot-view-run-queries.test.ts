@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import type { ReactiveController } from 'lit';
 
-import type { Run } from '@farmslot/protocol';
+import type { Run, RunDecision } from '@farmslot/protocol';
 import { resourceQuery, type ResourceReadMethod } from '@farmslot/protocol/client-cache';
 
 import { installFakeGateway } from '../../testing/fake-gateway.js';
@@ -53,7 +53,7 @@ test('slot observations preserve exact native pins and reject stale, previous-vi
   let selected = native;
   let hold = false;
   let revision = 0;
-  let linked: { run: string; artifact: string } | undefined;
+  const attempts = [{ id: 'package' }, { id: 'replay', recipeRunId: 'first' }];
   const stamp = (method: ResourceReadMethod, params: unknown) => ({
     epoch: fake.resourceEpoch,
     dependencies: resourceQuery(method, params).dependencies.map((key) => ({ key, revision })),
@@ -66,7 +66,7 @@ test('slot observations preserve exact native pins and reject stale, previous-vi
           ? { run: selected }
           : method === 'run.get'
             ? { run: records.get(Reflect.get(params as object, 'runId')) }
-            : { recipeRuns: [], selectedRecipeRunId: null };
+            : { recipeRuns: attempts, selectedRecipeRunId: 'package' };
       return { payload, resourceState: stamp(method as ResourceReadMethod, params) };
     }
     return { payload: {} };
@@ -74,8 +74,6 @@ test('slot observations preserve exact native pins and reject stale, previous-vi
   const { gateway } = await import('../../gateway-client.js');
   const { initializeResourceCache, disposeResourceCache } = await import('../../resource-cache.js');
   const { SlotViewRunQueries } = await import('./slot-view-run-queries.js');
-  const { applySlotViewRecipeRunsResult, resetSlotViewRecipePanelState } =
-    await import('./slot-view-recipe-run-effects.js');
   const controllers: ReactiveController[] = [];
   const view = {
     slotId: 'slot',
@@ -87,22 +85,10 @@ test('slot observations preserve exact native pins and reject stale, previous-vi
     addController: (controller: ReactiveController) => controllers.push(controller),
     requestUpdate() {},
     updateComplete: Promise.resolve(true),
-    _resetRecipePanelState() {
-      resetSlotViewRecipePanelState(this as unknown as SlotView);
-    },
     _applyLinkedRun(this: SlotView, run: Run | null) {
       this._linkedRun = run;
       return run?.status ?? null;
     },
-    _readyGateDecision: () => null,
-    _requestedRecipeRunFromUrl: () => linked?.run ?? null,
-    _requestedRecipeArtifactFromUrl: () => linked?.artifact ?? null,
-    _requestedRecipeDependencyFromUrl: () => null,
-    _requestedRecipeNodeFromUrl: () => 'n7',
-    _requestedRecipeEvidenceModeFromUrl: () => null,
-    _loadSelectedRecipeDependency() {},
-    _loadSelectedRecipeEvidenceManifest() {},
-    _loadSelectedRecipeArtifactPreview() {},
   } as unknown as SlotView;
   const queries = new SlotViewRunQueries(view);
   const flush = async () => {
@@ -127,11 +113,7 @@ test('slot observations preserve exact native pins and reject stale, previous-vi
   queries.sync();
   await flush();
   assert.equal((view as SlotView)._linkedRun?.id, 'native');
-  assert.equal(queries.requireRecipes().id, 'native');
-  assert.deepEqual([view._selectedRecipeNodeId, view._recipeEvidenceMode], ['n7', 'node']);
-  view._selectedRecipeNodeId = '';
-  applySlotViewRecipeRunsResult(view, native, { recipeRuns: [], selectedRecipeRunId: null });
-  assert.equal(view._selectedRecipeNodeId, '', 'A deselected node stays deselected on refresh');
+  assert.deepEqual(queries.gateRecipes, { runs: [], selectedId: '' }, 'No gate reads no attempts');
   const canonical = queries.slot.state.data!.run;
   assert.equal(
     view._linkedRun,
@@ -179,38 +161,46 @@ test('slot observations preserve exact native pins and reject stale, previous-vi
     'A previous view acknowledgement cannot act on its replacement',
   );
 
-  linked = { run: 'new', artifact: 'a.png' };
-  const selection = () => [view._selectedRecipeRunId, view._selectedRecipeArtifactPath];
-  const sentBefore = socket.sent.length;
-  hold = true;
+  const gate: RunDecision = {
+    id: 'gate',
+    type: 'engine_human_gate',
+    title: 'Ready',
+    description: '',
+    actions: [],
+    createdAt: next.createdAt,
+    payload: {
+      kind: 'ready',
+      prNumber: null,
+      repo: null,
+      diffStat: { files: 0, additions: 0, deletions: 0 },
+      workerReport: '',
+      branch: 'proof',
+    },
+  };
+  // A ready gate shows the run's attempts: the gateway's choice, then the one its replay made.
+  selected = {
+    ...next,
+    decisions: [gate],
+  };
+  records.set('next', selected);
   revision++;
-  socket.event('resource.changed', {
-    version: 1,
-    epoch: fake.resourceEpoch,
-    changes: [{ key: { family: 'run', runId: 'native' }, revision, kind: 'updated' }],
-  });
-  location.hash = '#slot/slot?runId=native&contextId=dev';
-  queries.sync();
+  for (const key of [
+    { family: 'slot', slotId: 'slot' },
+    { family: 'run', runId: 'next' },
+  ])
+    socket.event('resource.changed', {
+      version: 1,
+      epoch: fake.resourceEpoch,
+      changes: [{ key, revision, kind: 'updated' }],
+    });
   await flush();
-  assert.deepEqual(
-    [
-      (view as SlotView)._linkedRun?.id,
-      Boolean(queries.recipes.state.data),
-      view._recipeRunsHydrated,
-    ],
-    ['native', true, false],
-    'A saved recipe list does not end what a link names',
-  );
-  assert.deepEqual(selection(), ['new', 'a.png'], 'nor replaces the run it lacks');
-  hold = false;
-  for (const { id } of socket.sent.slice(sentBefore))
-    socket.failure(id, { code: 'READ_FAILED', message: 'Not yet' });
-  await flush();
-  assert.equal(view._recipeRunsHydrated, false, 'Nor does a failed read');
-  await queries.retry();
-  await flush();
-  assert.equal(view._recipeRunsHydrated, true, 'The current list does');
-  assert.deepEqual(selection(), ['', null], 'and an unknown run gives way');
+  assert.equal((view as SlotView)._linkedRun?.decisions.length, 1);
+  assert.equal(queries.gateRecipes.runs.length, 2);
+  assert.equal(queries.gateRecipes.selectedId, 'package');
+  queries.showReplayedRecipe({ requestId: 'second', exitCode: 0 });
+  assert.equal(queries.gateRecipes.selectedId, 'package', 'not listed yet');
+  queries.showReplayedRecipe({ requestId: 'first', exitCode: 0 });
+  assert.equal(queries.gateRecipes.selectedId, 'replay');
 
   hold = true;
   await gateway.setAuthCredentials({ token: 'new-owner-secret' });

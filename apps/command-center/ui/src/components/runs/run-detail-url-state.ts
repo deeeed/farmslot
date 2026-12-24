@@ -1,8 +1,16 @@
 import { isTerminalRunStatus, type Run } from '@farmslot/protocol';
-import { ARTIFACT_BROWSER_PARAMS } from '@farmslot/protocol/surfaces/view-links';
+import {
+  ARTIFACT_BROWSER_PARAMS,
+  RECIPE_EVIDENCE_PARAMS,
+} from '@farmslot/protocol/surfaces/view-links';
 
 import { isRunInventoryHash, runInventoryHash } from '../../utils/run-inventory-hash.js';
 import { buildHash, parseHashRoute } from '../../utils/url-state.js';
+import {
+  readRecipeEvidence,
+  type RecipeEvidenceSelection,
+  writeRecipeEvidence,
+} from '../recipe/recipe-evidence-url-state.js';
 import {
   type ArtifactBrowserView,
   hasArtifactBrowserView,
@@ -225,6 +233,24 @@ export function runDetailEvidenceArtifactHash(
   return runDetailHash(runId, hash, params);
 }
 
+/** What this run's address picks in its recipe evidence; another view's address picks nothing. */
+export function recipeEvidenceFromRunDetailHash(
+  runId: string,
+  hash: string = location.hash,
+): RecipeEvidenceSelection {
+  return readRecipeEvidence(
+    isRunDetailHashForRun(runId, hash) ? parseHashRoute(hash).params : new URLSearchParams(),
+  );
+}
+
+export function runDetailRecipeEvidenceHash(
+  runId: string,
+  selection?: RecipeEvidenceSelection,
+  hash: string = location.hash,
+): string {
+  return runDetailHash(runId, hash, writeRecipeEvidence(parseHashRoute(hash).params, selection));
+}
+
 export function standaloneRunDetailHash(runId: string, hash: string = location.hash): string {
   const { params } = parseHashRoute(hash);
   params.delete('run');
@@ -259,6 +285,7 @@ export function runInventoryHashFromDetail(hash: string = location.hash): string
     'snapshotDecision',
     'snapshotBundle',
     ...ARTIFACT_BROWSER_PARAMS,
+    ...RECIPE_EVIDENCE_PARAMS,
   ]) {
     params.delete(key);
   }

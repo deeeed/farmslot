@@ -423,7 +423,6 @@ test('navigating back to ?runId= clears the unpinned workspace override and relo
     _fileUrlReady: true,
     _historyOpen: false,
     _historyRunId: '',
-    _reviewPanelOpen: true,
     _workbench: slotWorkbench(),
     _restoreTabs: async () => {},
     _urlOpenedPanels: new Set(),

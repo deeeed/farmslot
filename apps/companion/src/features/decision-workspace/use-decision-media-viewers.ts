@@ -75,11 +75,7 @@ export function useDecisionMediaViewers({
   const openDocumentArtifact = useCallback(
     (artifact: ArtifactManifestEntry) => {
       if (!presentation?.runId) return;
-      const sharedArtifact = decisionDocumentSelection(
-        presentation.runId,
-        sourceRun?.slotId ?? undefined,
-        artifact,
-      );
+      const sharedArtifact = decisionDocumentSelection(presentation.runId, artifact);
       const url = recordedEvidenceArtifactUrl(
         gatewayUrl,
         presentation.runId,
@@ -117,14 +113,7 @@ export function useDecisionMediaViewers({
           if (!controller.signal.aborted && current()) setLoadingDocument(null);
         });
     },
-    [
-      artifactAuthHeaders,
-      captureCurrent,
-      checkedEvidenceModel,
-      gatewayUrl,
-      presentation?.runId,
-      sourceRun?.slotId,
-    ],
+    [artifactAuthHeaders, captureCurrent, checkedEvidenceModel, gatewayUrl, presentation?.runId],
   );
 
   const outputReport = useRunOutputReport({
@@ -171,21 +160,19 @@ export function useDecisionMediaViewers({
         artifactAuthHeaders,
         {
           runId,
-          slotId: sourceRun?.slotId ?? undefined,
           decisionId: decision.payload?.kind === 'ready' ? decision.id : undefined,
         },
       );
       setComparisonViewerItems([item]);
       setViewerUri(item.uri);
     },
-    [artifactAuthHeaders, decision, gatewayUrl, presentation?.runId, sourceRun?.slotId],
+    [artifactAuthHeaders, decision, gatewayUrl, presentation?.runId],
   );
 
   const visualViewerItems = useMemo(
     () =>
       decisionEvidenceMediaItems({
         runId: presentation?.runId,
-        slotId: sourceRun?.slotId ?? undefined,
         artifacts: presentation?.artifactManifest ?? [],
         gatewayUrl,
         authHeaders: artifactAuthHeaders,
@@ -200,7 +187,6 @@ export function useDecisionMediaViewers({
       presentation?.artifactManifest,
       presentation?.runId,
       recipeFallbackPairs,
-      sourceRun?.slotId,
     ],
   );
 

@@ -73,6 +73,7 @@ import { buildComparisonContext, openOutputReport } from './evidence-review-cont
 import { postureGateStateForRender, selectPostureGateChoice } from './posture-controller.js';
 import { buildPriorRecipeReplayOptions } from './prior-recipe-replay-controller.js';
 import { handleRecipeRunArtifacts } from './recipe-controller.js';
+import { renderRunDetailRecipePanel } from './recipe-evidence-controller.js';
 import { copyRunnerSessionCommand, openRunnerSessionOnHostForRun } from './session-controller.js';
 import { loadSelectedStepProgress } from './sync-controller.js';
 import type { RunDetailHost } from './types.js';
@@ -293,6 +294,7 @@ export function renderRunDetailHost(host: RunDetailHost) {
     _shouldShowCiStatus: (run) => shouldShowRunCiStatus(run),
     _renderCiStatus: (run) => renderRunDetailCiStatus(host, run),
     _renderRunEvidence: (run) => renderRunDetailEvidence(host, run),
+    _renderRunRecipe: (run) => renderRunDetailRecipePanel(host, run),
     _renderEvidenceOverlay: (run) => renderEvidenceLightbox(buildRunEvidenceContext(host, run)),
     _renderPosture: (run) => renderRunDetailPosture(host, run),
     postureSummary: runPostureHeaderSummary(host._postureStatus),

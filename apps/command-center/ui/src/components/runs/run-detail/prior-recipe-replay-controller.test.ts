@@ -62,7 +62,7 @@ function makeHost(run: Run) {
         agent: 'idle',
       },
     ],
-    _pendingRecipeRunSelectionId: '',
+    _pendingRecipeReplay: '',
     progressQuery: {
       retry: async () => {
         progressRetries += 1;
@@ -138,7 +138,7 @@ test('triggerPriorRecipeReplay dispatches recipe.rerun with sourceRunId and refr
   });
   assert.equal(host._priorRecipeReplay?.running, false);
   assert.equal(host._priorRecipeReplay?.error, null);
-  assert.equal(host._pendingRecipeRunSelectionId, 'live-run:recipe-9999');
+  assert.equal(host._pendingRecipeReplay, 'recipe-9999');
   assert.deepEqual(stats(), {
     progressRetries: 1,
     detailRetries: 1,

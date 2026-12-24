@@ -1,4 +1,4 @@
-import type { ResourceStatusUpdatedPayload, SlotResource, SlotStatus } from '@farmslot/protocol';
+import type { ResourceStatusUpdatedPayload, SlotResource } from '@farmslot/protocol';
 import { Events } from '@farmslot/protocol';
 
 import { gateway } from '../../gateway-client.js';
@@ -11,10 +11,6 @@ import type { SlotView } from './slot-view.js';
 import { refreshSlotViewDrafts } from './slot-view-edit-effects.js';
 import { connectSlotViewLinks, disconnectSlotViewLinks } from './slot-view-links.js';
 import { restoreSlotViewPanelsForOwner } from './slot-view-panel-state.js';
-import { refreshSlotViewRecipeRunnerOptions } from './slot-view-recipe-runner-effects.js';
-
-/** One empty list, so a missing fleet does not re-render the view on every state change. */
-const NO_SLOTS: readonly SlotStatus[] = [];
 
 export function connectSlotView(view: SlotView): void {
   document.addEventListener('keydown', view._boundKeyHandler);
@@ -27,7 +23,6 @@ export function connectSlotView(view: SlotView): void {
   if (saved) view._editor = saved;
 
   if (view.slotId) view._loadSlot();
-  void refreshSlotViewRecipeRunnerOptions(view);
 
   const updateLinkedRun = () => {
     view._runQueries.sync();
@@ -39,7 +34,6 @@ export function connectSlotView(view: SlotView): void {
   // Follow the same fleet projection as the rest of the application. subscribe() does not replay
   // the current state, so a view opened after fleet hydration starts from it.
   view._queueItems = getState().queueItems;
-  view._fleetSlots = getState().fleet?.slots ?? NO_SLOTS;
   view._unsubState = subscribe((state) => {
     if (state.fleetObservation !== draftFleet) {
       draftFleet = state.fleetObservation;
@@ -56,8 +50,7 @@ export function connectSlotView(view: SlotView): void {
       }
     }
     view._queueItems = state.queueItems;
-    view._fleetSlots = state.fleet?.slots ?? NO_SLOTS;
-    view._requestSlotSwitcherUpdate(view._fleetSlots);
+    view._requestSlotSwitcherUpdate(state.fleet?.slots ?? []);
   });
 
   // Init workspace when gateway connects (handles page refresh)

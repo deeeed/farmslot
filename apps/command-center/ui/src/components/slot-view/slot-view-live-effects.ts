@@ -1,5 +1,4 @@
 import type {
-  EvidenceManifestStandalone,
   FsListResult,
   FsReadResult,
   FsWriteResult,
@@ -729,40 +728,6 @@ export async function createSlotViewFile(view: SlotView) {
     if (!refusedFileOperation(view, err, target.shown))
       console.error('[slot-view] create file failed:', err);
   }
-}
-
-export function traceEntriesToEvidenceManifest(json: unknown) {
-  const entries = Array.isArray(json)
-    ? json
-    : json && typeof json === 'object' && Array.isArray((json as { entries?: unknown }).entries)
-      ? (json as { entries: unknown[] }).entries
-      : [];
-  const manifest: EvidenceManifestStandalone[] = [];
-  for (const entry of entries) {
-    if (!entry || typeof entry !== 'object') continue;
-    const row = entry as {
-      nodeId?: unknown;
-      id?: unknown;
-      evidence?: unknown;
-      file?: unknown;
-      note?: unknown;
-    };
-    const label =
-      typeof row.nodeId === 'string' ? row.nodeId : typeof row.id === 'string' ? row.id : '';
-    const file =
-      typeof row.evidence === 'string'
-        ? row.evidence
-        : typeof row.file === 'string'
-          ? row.file
-          : '';
-    if (!label || !file) continue;
-    manifest.push({
-      label,
-      file,
-      ...(typeof row.note === 'string' ? { note: row.note } : {}),
-    });
-  }
-  return manifest;
 }
 
 export function slotViewResourceHealthItems(slot: SlotStatus) {

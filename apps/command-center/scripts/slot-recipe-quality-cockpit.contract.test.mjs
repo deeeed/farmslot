@@ -1,36 +1,14 @@
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..');
-const uiRoot = path.join(repoRoot, 'ui', 'src', 'components');
 
 function read(relativePath) {
   return readFileSync(path.join(repoRoot, relativePath), 'utf8');
-}
-
-function walkFiles(dir) {
-  const entries = readdirSync(dir).sort();
-  const files = [];
-  for (const entry of entries) {
-    const fullPath = path.join(dir, entry);
-    const stat = statSync(fullPath);
-    if (stat.isDirectory()) {
-      files.push(...walkFiles(fullPath));
-      continue;
-    }
-    files.push(fullPath);
-  }
-  return files;
-}
-
-function anyComponentSourceMatches(pattern) {
-  return walkFiles(uiRoot)
-    .filter((file) => file.endsWith('.ts'))
-    .some((file) => pattern.test(readFileSync(file, 'utf8')));
 }
 
 function expectIncludes(source, pattern, message) {
@@ -48,11 +26,6 @@ test('shared recipe cockpit files are present', () => {
     ),
     true,
     'expected ui/src/components/recipe/recipe-quality-cockpit.ts to exist',
-  );
-  assert.equal(
-    anyComponentSourceMatches(/\bSlotViewRecipeHostEntry\b/),
-    true,
-    'expected a SlotViewRecipeHostEntry definition or usage somewhere under ui/src/components',
   );
 });
 
@@ -135,28 +108,6 @@ test('family-observability keeps retrospective-only ownership in the shared host
     /canCancel:\s*false,/,
     'family-observability host entries should not gain review-workspace cancel ownership',
   );
-});
-
-test('slot-view keeps drawer chrome while hosting recipe content via SlotViewRecipeHostEntry', () => {
-  const source = read('ui/src/components/slot-view/slot-view.ts');
-  expectIncludes(
-    source,
-    /\bSlotViewRecipeHostEntry\b|createSlotViewRecipeHostEntry|recipe-quality-hosts/,
-    'slot-view should use the explicit SlotViewRecipeHostEntry model or slot-view host adapter',
-  );
-  expectIncludes(
-    source,
-    /(renderRecipeQualityCockpit|recipe-quality-cockpit|recipe-quality-hosts)/,
-    'slot-view should reference the shared recipe cockpit or adapter',
-  );
-  expectIncludes(source, /sv-review-col/, 'slot-view should retain the right drawer chrome');
-  expectIncludes(
-    source,
-    /_reviewFullWidth/,
-    'slot-view should retain fullscreen\/restore drawer behavior',
-  );
-  expectExcludes(source, /Dispatch fresh run/, 'slot-view must not gain dispatch-fresh controls');
-  expectExcludes(source, /Human grade/, 'slot-view must not gain grading UI');
 });
 
 test('dev harness exposes a dedicated recipe provenance matrix route', () => {

@@ -142,6 +142,7 @@ function makeViewContext(
     _shouldShowCiStatus: () => false,
     _renderCiStatus: () => '',
     _renderRunEvidence: () => '',
+    _renderRunRecipe: () => '',
     _renderEvidenceOverlay: () => '',
     _renderPosture: () => '',
     postureSummary: '',

@@ -9,7 +9,7 @@ const cacheUrl = performance
 if (!cacheUrl) throw new Error('The current resource cache module did not load');
 const cache = (await import(cacheUrl)).getResourceCache();
 const reads = Object.fromEntries(
-  ['slot', 'pinned', 'recipes'].map((key) => {
+  ['slot', 'pinned'].map((key) => {
     const controller = queries[key];
     const query = Reflect.get(controller, 'query');
     if (query && cache?.read(query) !== controller.state)
@@ -55,24 +55,12 @@ return {
   runCanonical: Boolean(
     run && (run === queries.slot.state.data?.run || run === queries.pinned.state.data?.run),
   ),
-  recipesCanonical: view._recipeRuns === queries.recipes.state.data?.recipeRuns,
   runCurrent: view._linkedRunCurrent,
-  recipesCurrent: view._recipeRunsCurrent,
   actionsBlocked: view._runActionsBlocked,
   contextBlocked: view._isRecoveryBlocked,
   reads,
-  recipeGroups: view._recipeRuns.map((group) => ({
-    id: group.id,
-    label: group.label,
-    recipe: Boolean(group.recipeJson),
-    artifacts: group.artifactManifest.map((entry) => entry.path),
-  })),
   titleRendered: Boolean(run && view.textContent.includes(run.ticketOrPr)),
-  mirrorDisabled: view.querySelector('[data-testid="slot-recipe-refresh-mirror"]')?.disabled,
-  mirrorBusy: view._mirrorRefreshing,
-  mirrorFeedback: view._mirrorRefreshFeedback,
   freshness: view.querySelector('[data-slot-run-freshness]')?.textContent?.trim(),
   runError: view._linkedRunReadError,
   errorRendered: view.querySelector('[data-slot-run-read-error]')?.textContent?.trim(),
-  recipesError: view._recipeRunsError,
 };

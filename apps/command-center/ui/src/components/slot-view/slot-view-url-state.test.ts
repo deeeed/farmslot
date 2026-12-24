@@ -7,11 +7,8 @@ import { slotItem, slotTool } from './slot-view-tabs.js';
 import {
   getSlotViewHashParam,
   isSlotViewHashForSlot,
-  requestedRecipeEvidenceModeFromHash,
-  requestedRecipeViewerModeFromHash,
   requestedRunFromHash,
   slotViewHash,
-  slotViewHashNamesDrawer,
 } from './slot-view-url-state.js';
 
 test('getSlotViewHashParam reads URL encoded slot-view state', () => {
@@ -48,15 +45,6 @@ test('F414 a slot refresh retains shell URL choices without retaining another sl
   assert.equal(location.hash, '#slot/demo?runId=run-1&panels=sidebar&sidebarWidth=320');
 });
 
-test('recipe viewer modes are constrained to supported values', () => {
-  assert.equal(requestedRecipeEvidenceModeFromHash('#slot/demo?recipeEvidenceMode=node'), 'node');
-  assert.equal(requestedRecipeEvidenceModeFromHash('#slot/demo?recipeEvidenceMode=bad'), null);
-  assert.equal(requestedRecipeViewerModeFromHash('#slot/demo?recipeViewerMode=compare'), 'compare');
-  assert.equal(requestedRecipeViewerModeFromHash('#slot/demo?recipeViewerMode=bad'), 'single');
-  assert.equal(slotViewHashNamesDrawer('#slot/demo?reviewDrawer=recipe'), true);
-  assert.equal(slotViewHashNamesDrawer('#slot/demo?reviewDrawer=primary'), false);
-});
-
 test('slot view hash writer centralizes active view state', () => {
   assert.equal(
     slotViewHash({
@@ -64,15 +52,10 @@ test('slot view hash writer centralizes active view state', () => {
       runId: 'run-1',
       shown: [slotItem('file', 'src/index.ts'), slotTool('info')],
       workbench: 'split',
-      recipeNode: 'ac1',
-      recipeEvidenceMode: 'node',
-      recipeViewerOpen: true,
-      recipeViewerMode: 'compare',
-      recipeViewerPair: 2,
       historyOpen: true,
       historyRun: 'run-0',
     }),
-    '#slot/demo?runId=run-1&workbench=split&file=src%2Findex.ts&activity=info&recipeNode=ac1&recipeEvidenceMode=node&recipeViewer=1&recipeViewerMode=compare&recipeViewerPair=2&history=1&historyRun=run-0',
+    '#slot/demo?runId=run-1&workbench=split&file=src%2Findex.ts&activity=info&history=1&historyRun=run-0',
   );
   assert.equal(isSlotViewHashForSlot('demo', '#slot/demo?file=a'), true);
   assert.equal(isSlotViewHashForSlot('other', '#slot/demo?file=a'), false);

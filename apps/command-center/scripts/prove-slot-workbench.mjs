@@ -119,15 +119,13 @@ const shows = (tabs, label) =>
 async function firstLook() {
   for (const slot of SLOTS) {
     const s = await visit(slot);
-    assert.deepEqual(
-      [s.position, s.tabs, s.drawer],
-      ['closed', '', false],
-      `${slot} opens nothing`,
-    );
+    assert.deepEqual([s.position, s.tabs], ['closed', ''], `${slot} opens nothing`);
     assert.ok(!s.hash.includes('workbench'), `${slot} keeps its address: ${s.hash}`);
     const chat = slot !== 'wb-tmux';
-    assert.equal(Boolean(s.chat), chat, `${slot} chat`);
-    assert.equal(s.terminal, !chat, `${slot} terminal`);
+    await ctx.drive.reach(
+      (now) => Boolean(now.chat) === chat && now.terminal === !chat,
+      `${slot} ${chat ? 'chat' : 'terminal'}`,
+    );
     const gate = slot.startsWith('wb-re');
     assert.deepEqual([s.gateCard, s.badge], [gate, gate ? '1' : ''], `${slot} gate card`);
     await ctx.drive.shot(`1-${slot}`);
@@ -428,17 +426,6 @@ async function phone() {
   await drive.shot('13-phone-file');
   await drive.click(testid('workbench-close'));
   await drive.reach((s) => s.position === 'closed' && s.composer, 'and gives the chat back');
-
-  // The Recipe drawer covers the page too, and can be closed again.
-  await visit('wb-chat', '?reviewDrawer=recipe');
-  await drive.reach((s) => s.drawer && s.composer, 'the recipe drawer');
-  const recipe = await drive.read(
-    `const b=document.querySelector('.sv-review-col').getBoundingClientRect();return {left:b.left,right:b.right}`,
-  );
-  assert.ok(recipe.left >= 0 && recipe.right <= 390, `within the page: ${JSON.stringify(recipe)}`);
-  await drive.shot('13-phone-recipe');
-  await drive.click("[...document.querySelectorAll('.sv-review-header button')].at(-1)");
-  await drive.reach((s) => !s.drawer && s.composer, 'closes');
   log('phone');
   await linkKinds();
   await gates('-phone', '16-phone');

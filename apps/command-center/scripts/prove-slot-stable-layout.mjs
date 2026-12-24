@@ -294,7 +294,6 @@ const required = [
   '[data-testid="workbench-layout"]',
   '.sv-run-panel',
   'terminal-view',
-  '.sv-review-col',
 ];
 for (const name of required) {
   const value = movement[name];

@@ -188,6 +188,8 @@ export interface RunDetailViewContext {
   _currentCiStatus: (run: Run) => CiCheckUpdatedPayload | null;
   _shouldShowCiStatus: (run: Run) => boolean;
   _renderCiStatus: (run: Run) => unknown;
+  /** Has one place, whatever the run holds: moving it would drop a replay on screen. */
+  _renderRunRecipe: (run: Run) => unknown;
   _renderRunEvidence: (run: Run) => unknown;
   _renderEvidenceOverlay: (run: Run) => unknown;
   /**
@@ -1325,6 +1327,7 @@ export function renderRunDetailView(ctx: RunDetailViewContext) {
         ${r.reviewWorkspaceTarget || r.output || r.completionPolicy === 'artifact-only'
           ? nothing
           : ctx._renderRunEvidence(r)}
+        ${ctx._renderRunRecipe(r)}
         ${r.reviewWorkspace || r.output || openPublicationGate ? nothing : ctx.renderGateSection(r)}
         ${r.flowType === 'dev' && r.steps.some((s) => s.status === 'failed')
           ? html`<failure-triage-panel

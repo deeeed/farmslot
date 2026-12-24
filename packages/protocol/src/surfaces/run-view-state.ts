@@ -8,6 +8,7 @@ export const RUN_DETAIL_PANEL_DEFAULTS = {
   'run-artifacts': false,
   'run-acceptance': true,
   'run-results': true,
+  'run-recipe': false,
   'run-sessions': false,
   'run-posture': false,
   'run-grade': false,
