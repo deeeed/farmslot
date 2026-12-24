@@ -1,0 +1,3 @@
+- Add `prove-drop-links.mjs`, a browser proof of every kind of link in an HTML drop, on the Drops page and beside Chat.
+- Links in an HTML drop no longer leave a blank preview: `farmslot://view/` links and `/drops/` links to the same gateway open in Command Center, with Back; other links open a new tab; `#anchors` still scroll.
+- When a preview does end up on another page, **Back to the drop** loads the drop again.
