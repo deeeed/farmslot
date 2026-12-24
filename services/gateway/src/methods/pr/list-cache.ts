@@ -16,8 +16,8 @@ import { farmCacheFile } from '../../core/farm-cache.js';
 import { GatewayMethodError } from '../../core/method-error.js';
 import { githubQueryBudget } from '../../integrations/github-query-budget.js';
 import { resourceRevisions } from '../../resources/revisions.js';
-import { upstreamObservers } from '../../resources/upstream-observers.js';
 
+import { observerInterest } from './list-interest.js';
 import {
   onPRRawObservation,
   restoreRetainedPRRawObservations,
@@ -114,10 +114,6 @@ function hasLegacyInterest(state: CollectorState, now: number): boolean {
   for (const [client, at] of state.legacyInterest)
     if (now - at > PR_LIST_CLIENT_INTEREST_MS) state.legacyInterest.delete(client);
   return state.legacyInterest.size > 0;
-}
-
-function observerInterest(project?: string): boolean {
-  return upstreamObservers.hasInterest(Methods.PR_LIST, project === undefined ? {} : { project });
 }
 
 function stateFor(project?: string): CollectorState {

@@ -1,0 +1,1 @@
+- Keep the `member` role in cached account identities.

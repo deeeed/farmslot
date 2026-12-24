@@ -91,6 +91,7 @@ const fakeGithub = {
       reviewDecision: 'APPROVED',
       headRefName: 'feat/a',
       headRefOid: 'b'.repeat(40),
+      baseRepository: { databaseId: 7001 },
       createdAt: '2026-01-01',
       updatedAt: '2026-01-02',
       closedAt: null,
@@ -206,6 +207,7 @@ describe('gateway-owned PR detail observations', { concurrency: 1 }, () => {
     assert.equal(first.pr.title, 'First title');
     assert.equal(first.observation?.status, 'ready');
     assert.equal(first.pr.headSha, 'b'.repeat(40), 'pr.status carries the PR head');
+    assert.equal(first.pr.repositoryId, 7001, 'and the repository it was read from');
     const key = prStatusObservation.resourceKey({ pr: 7, project: 'app' });
     assert.equal(key.queryId, 'pr.status:{"pr":7,"project":"app"}');
     const revision = resourceRevisions.revision(key);

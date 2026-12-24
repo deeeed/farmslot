@@ -188,8 +188,17 @@ export const ownerGenerationSchema = {
 
 /** Owners and their generations are gateway-derived; a request never supplies them. */
 export function assertNoClientOwnerFields(params: Record<string, unknown>): void {
-  for (const key of ['ownerId', 'ownerGeneration', 'notificationPrincipalGenerations'])
-    if (key in params) throw new Error(`Unsupported property: ${key}`);
+  const nested = params.request;
+  const sent = nested && typeof nested === 'object' ? [params, nested] : [params];
+  for (const key of [
+    'ownerId',
+    'ownerGeneration',
+    'notificationPrincipalGenerations',
+    'requestedBy',
+    'requesterNote',
+    'accepted',
+  ])
+    if (sent.some((fields) => key in fields)) throw new Error(`Unsupported property: ${key}`);
 }
 
 export function isWorkOriginator(value: unknown): value is WorkOriginator {

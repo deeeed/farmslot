@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 
 import {
+  type AcceptedReviewRequest,
   monitoredPRKey,
   type PRQaSourceReview,
   type PRReviewContribution,
@@ -29,6 +30,7 @@ export function createReviewSubmission(
   ownerId: string,
   request: PRReviewRequest,
   sourceReview?: PRQaSourceReview,
+  accepted?: AcceptedReviewRequest,
 ): PRReviewSubmission {
   const normalized = structuredClone(request);
   normalized.pr = {
@@ -46,6 +48,8 @@ export function createReviewSubmission(
       throw new Error('Idempotency key was already used for a different review request');
     return existing;
   }
+  if (accepted && data.submissions?.some((item) => item.accepted?.requestId === accepted.requestId))
+    throw new Error('This review request was already accepted');
   if (request.sourceReviewRunId !== sourceReview?.runId)
     throw new Error('Linked QA requires gateway-verified source review provenance');
   const team = data.teams.find(
@@ -62,6 +66,7 @@ export function createReviewSubmission(
     revision: 1,
     request: normalized,
     ...(sourceReview ? { sourceReview: structuredClone(sourceReview) } : {}),
+    ...(accepted ? { accepted: structuredClone(accepted) } : {}),
     priorExecutionIds: data.intents
       .filter(
         (intent) =>
@@ -77,6 +82,57 @@ export function createReviewSubmission(
   return submission;
 }
 
+/** An acceptance covers one team revision, which is known without asking GitHub. */
+export function acceptedPolicyChanged(
+  accepted: AcceptedReviewRequest | undefined,
+  teamRevision: number,
+): string | undefined {
+  return accepted && accepted.teamRevision !== teamRevision
+    ? 'The team policy changed after this review request was accepted; it needs a new request'
+    : undefined;
+}
+
+/** Ends an acceptance whose team policy or commit changed. The commit is unknown if a read failed. */
+function supersede(
+  submission: PRReviewSubmission,
+  teamRevision: number,
+  headSha?: string,
+): string | undefined {
+  const { accepted } = submission;
+  const reason =
+    accepted && headSha && accepted.headSha !== headSha
+      ? 'The pull request changed after this review request was accepted; it needs a new request'
+      : acceptedPolicyChanged(accepted, teamRevision);
+  if (reason) submission.supersededAt = submission.checkedAt;
+  return reason;
+}
+
+/** Why this PR may not be reviewed now. A superseded acceptance is over; anything else may pass. */
+function submissionProblem(
+  submission: PRReviewSubmission,
+  item: PRRulePreviewItem,
+  teamRevision: number,
+): string | undefined {
+  const superseded = supersede(submission, teamRevision, item.subject.headSha);
+  if (superseded) return superseded;
+  if (item.match.state === 'match') return undefined;
+  return item.match.reasons.join('; ') || 'PR does not match the team review policy';
+}
+
+/** Who asked, and the note their team owner chose to pass on. */
+function requesterOf(
+  accepted: AcceptedReviewRequest | undefined,
+): Pick<PRReviewContribution, 'requestedBy' | 'requesterNote'> {
+  if (!accepted) return {};
+  const { requestedBy, note } = accepted;
+  return { requestedBy, ...(note ? { requesterNote: note } : {}) };
+}
+
+/** Nothing refreshes or runs it again. */
+export function submissionEnded(submission: PRReviewSubmission): boolean {
+  return Boolean(submission.cancelledAt ?? submission.supersededAt);
+}
+
 /** Updates the same intent collection used by rules; submission receipts retain replay identity. */
 export async function applyReviewSubmission(
   data: PRRuleStoreData,
@@ -90,7 +146,7 @@ export async function applyReviewSubmission(
     (entry) => entry.id === id && matchesPrincipalOwner(entry, ownerId),
   );
   if (!submission) throw new Error('Review request not found');
-  if (submission.cancelledAt) return submission;
+  if (submissionEnded(submission)) return submission;
   const team = data.teams.find(
     (item) => item.id === submission.request.teamId && matchesPrincipalOwner(item, ownerId),
   );
@@ -107,7 +163,7 @@ export async function applyReviewSubmission(
   submission.revision += 1;
   submission.checkedAt = new Date().toISOString();
   submission.updatedAt = submission.checkedAt;
-  if ('error' in result) submission.error = result.error;
+  if ('error' in result) submission.error = supersede(submission, team.revision) ?? result.error;
   else {
     const { item } = result;
     if (!isDeepStrictEqual(item.sourceReview, submission.sourceReview))
@@ -120,9 +176,8 @@ export async function applyReviewSubmission(
     if (monitoredPRKey(item.subject.pr) !== monitoredPRKey(submission.request.pr))
       throw new Error('Review observation returned a different PR');
     delete submission.error;
-    if (item.match.state !== 'match')
-      submission.error =
-        item.match.reasons.join('; ') || 'PR does not match the team review policy';
+    const problem = submissionProblem(submission, item, team.revision);
+    if (problem) submission.error = problem;
     else {
       const allRounds = data.intents.filter(
         (entry) =>
@@ -184,6 +239,7 @@ export async function applyReviewSubmission(
         ...(submission.ownerGeneration !== undefined
           ? { ownerGeneration: submission.ownerGeneration }
           : {}),
+        ...requesterOf(submission.accepted),
         teamId: team.id,
         teamRevision: team.revision,
         reasons: item.match.reasons,

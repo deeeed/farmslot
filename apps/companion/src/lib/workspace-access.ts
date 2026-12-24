@@ -51,6 +51,11 @@ export function workspaceAllowsEvent(access: WorkspaceAccess, event: string): bo
   return access === 'farm' || personalEvents.has(event);
 }
 
+/** Chat with the person's own machines is all Companion shows without farm access, members included. */
+export function opensOnlyOwnChat(access: WorkspaceAccess): boolean {
+  return access === 'native' || access === 'member';
+}
+
 /** A client guard prevents accidental bootstrap; the gateway remains the authority. */
 export function workspaceAllowsMethod(
   access: WorkspaceAccess,
@@ -75,16 +80,20 @@ export function workspaceAllowsMethod(
   )
     return true;
   return (
-    access === 'native' &&
+    opensOnlyOwnChat(access) &&
     nativeMethods.has(method) &&
     !(params && typeof params === 'object' && 'worker' in params)
   );
 }
 
 export function workspaceHome(access: WorkspaceAccess) {
-  return access === 'farm' ? '/(tabs)/home' : access === 'native' ? '/native' : '/(tabs)/settings';
+  return access === 'farm'
+    ? '/(tabs)/home'
+    : opensOnlyOwnChat(access)
+      ? '/native'
+      : '/(tabs)/settings';
 }
 
 export function canOpenNativeConversation(access: WorkspaceAccess, runId?: string) {
-  return access === 'farm' || (access === 'native' && !runId);
+  return access === 'farm' || (opensOnlyOwnChat(access) && !runId);
 }

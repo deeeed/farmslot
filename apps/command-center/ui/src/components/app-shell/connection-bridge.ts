@@ -1,6 +1,7 @@
 import {
   type CopilotStatusResult,
   type GatewayStatusResult,
+  type GatewayWorkspaceAccess,
   Methods,
   type NativeSessionListResult,
   type SlotStatus,
@@ -56,7 +57,7 @@ import type { AppShellHost } from './types.js';
 const EMPTY_SLOTS: SlotStatus[] = [];
 
 /** The live access level, or the kept workspace's while it reconnects. */
-export function resolveShownWorkspaceAccess(): 'farm' | 'native' | 'none' {
+export function resolveShownWorkspaceAccess(): GatewayWorkspaceAccess {
   const s = getState();
   if (s.connection === 'connected') return gateway.workspaceAccess;
   if (s.connection === 'auth_required') return 'none';
@@ -145,7 +146,7 @@ export function syncShellState(host: AppShellHost, s: AppState): void {
   host.violationCount = s.violations.length;
   host.runs = s.runs;
   host.globalFilters = s.globalFilters;
-  if (host.shownWorkspaceAccess === 'native') preloadShellRoutePanel(host);
+  if (['native', 'member'].includes(host.shownWorkspaceAccess)) preloadShellRoutePanel(host);
 }
 
 function syncOperatorLists(): void {

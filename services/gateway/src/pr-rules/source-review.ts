@@ -3,7 +3,9 @@ import {
   monitoredPRKey,
   parseGitHubRef,
   type PRQaSourceReview,
+  type PRReviewRequest,
   prReviewWorkflow,
+  type PRTeamProfile,
   reviewResultForRun,
   type Run,
 } from '@farmslot/protocol';
@@ -35,6 +37,19 @@ export async function validateQaSourceReview(
   input: QaSourceReviewInput,
 ): Promise<PRQaSourceReview> {
   return validateQaSourceReviewRecord(input, await getRunWithArchived(input.runId));
+}
+
+/** The static review a QA request names, checked for its requester; undefined when it names none. */
+export async function requestedSourceReview(
+  { sourceReviewRunId: runId, pr }: PRReviewRequest,
+  ownerId: string,
+  team: () => PRTeamProfile,
+): Promise<PRQaSourceReview | undefined> {
+  if (!runId) return undefined;
+  const project = team().config.repositories.find(
+    (policy) => policy.repo.toLowerCase() === pr.repo.toLowerCase(),
+  )?.project;
+  return validateQaSourceReview({ runId, ownerId, project, pr });
 }
 
 export function validateQaSourceReviewRecord(

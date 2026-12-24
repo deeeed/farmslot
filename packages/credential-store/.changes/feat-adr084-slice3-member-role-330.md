@@ -1,0 +1,1 @@
+- Create `gh-<user id>` accounts for organization members on first sign-in, optionally only for named GitHub teams, and record on each role who granted it.

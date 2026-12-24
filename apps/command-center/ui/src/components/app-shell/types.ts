@@ -8,6 +8,7 @@ import type {
   GatewayPairingQrPayload,
   GatewayStatusResult,
   GatewayUpdateStatus,
+  GatewayWorkspaceAccess,
   GitHubRateLimitPayload,
   NativeSessionInfo,
   NativeSessionListResult,
@@ -189,7 +190,7 @@ export interface AppShellHost {
   onboardingConnectInput: string;
   onboardingError: string;
   readonly navigationLinks: WeakMap<HTMLAnchorElement, NavigationLinkState>;
-  readonly shownWorkspaceAccess: 'farm' | 'native' | 'none';
+  readonly shownWorkspaceAccess: GatewayWorkspaceAccess;
   readonly updateComplete: Promise<boolean>;
   requestUpdate(): void;
   querySelector<E extends Element = Element>(selectors: string): E | null;

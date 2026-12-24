@@ -93,6 +93,7 @@ import { initImprovementEngine } from './intelligence/improvement-engine.js';
 import { warmPiModels } from './llm/index.js';
 import { startDetachedCiWatchPoller } from './machine-parking/detached-ci-watch.js';
 import { reconcileMachineParking } from './machine-parking/recovery.js';
+import { startPRBoardCollection } from './member/board-collection.js';
 import { refreshBranches } from './methods/dispatch.js';
 import { assertPressureAdmissionConfigValid } from './methods/dispatch/pressure-admission.js';
 import { assertDispatchPressureAdmissionEnvValid } from './methods/dispatch/pressure-admission-control.js';
@@ -105,16 +106,11 @@ import {
   wakeGatewayUpdateObservation,
 } from './methods/gateway-status.js';
 import { tryDispatchWorkspaceHttpFile } from './methods/native-workspace-file.js';
-import { fetchPRList } from './methods/pr.js';
 import {
   startPRDetailObservations,
   wakePRDetailObservations,
 } from './methods/pr/detail-observations.js';
-import {
-  loadPRListCache,
-  notifyPRListInterest,
-  startPRListRefresher,
-} from './methods/pr/list-cache.js';
+import { notifyPRListInterest } from './methods/pr/list-cache.js';
 import { initPRPush } from './methods/pr-push.js';
 import { initPRRuleDispatch, initPRRules } from './methods/pr-rules.js';
 import { initPRMonitorDispatch, initPRMonitoring, monitorsSnapshot } from './methods/pr-watch.js';
@@ -413,12 +409,10 @@ async function main(): Promise<void> {
   // may fire a gh call during startup (run-engine recovery, pr-linkage, etc.).
   initGitHubClient(observedBroadcast);
   loadBindingsCache();
-  // Warm PR dashboard list: serve the last snapshot immediately, refresh in
-  // the background while a client is connected, push changes as pr.list.updated.
-  loadPRListCache();
-  stopPRListCollection = startPRListRefresher((force) => fetchPRList({ force }), {
+  stopPRListCollection = startPRBoardCollection({
     broadcast: observedBroadcast,
     hasClients: hasConnectedViewers,
+    broadcastPrincipal: broadcastPrincipalEvent,
   });
   stopGatewayUpdateCollection = await startGatewayUpdateObservation({
     hasInterest: () => upstreamObservers.hasInterest(Methods.GATEWAY_STATUS),

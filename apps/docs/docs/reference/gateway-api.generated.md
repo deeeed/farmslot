@@ -234,6 +234,9 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `machine.pause.preview`                 | machine          | lifecycle     | —                                  | —                                  | Machine Pause Preview gateway method.                 |
 | `machine.pause.restore`                 | machine          | lifecycle     | —                                  | —                                  | Machine Pause Restore gateway method.                 |
 | `machine.pause.status`                  | machine          | lifecycle     | —                                  | —                                  | Machine Pause Status gateway method.                  |
+| `member.node.list`                      | member           | read-only     | —                                  | —                                  | Member Node List gateway method.                      |
+| `member.pr.list`                        | member           | read-only     | —                                  | —                                  | Member Pr List gateway method.                        |
+| `member.review.list`                    | member           | read-only     | —                                  | —                                  | Member Review List gateway method.                    |
 | `native.node.listDir`                   | native           | read-only     | —                                  | —                                  | Native Node ListDir gateway method.                   |
 | `native.profile.add`                    | native           | bounded-write | —                                  | —                                  | Native Profile Add gateway method.                    |
 | `native.profile.list`                   | native           | read-only     | —                                  | —                                  | Native Profile List gateway method.                   |
@@ -292,6 +295,7 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `packs.autoUpdate.status`               | packs            | read-only     | —                                  | —                                  | Packs AutoUpdate Status gateway method.               |
 | `pairing.candidates`                    | pairing          | bounded-write | —                                  | —                                  | Pairing Candidates gateway method.                    |
 | `pairing.create`                        | pairing          | bounded-write | —                                  | —                                  | Pairing Create gateway method.                        |
+| `pairing.createSelf`                    | pairing          | bounded-write | —                                  | —                                  | Pairing CreateSelf gateway method.                    |
 | `pairing.exchange`                      | pairing          | bounded-write | —                                  | —                                  | Pairing Exchange gateway method.                      |
 | `pr.addComment`                         | pr               | bounded-write | —                                  | —                                  | Pr AddComment gateway method.                         |
 | `pr.deleteComment`                      | pr               | high-impact   | —                                  | —                                  | Pr DeleteComment gateway method.                      |
@@ -309,7 +313,11 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `prPush.unregister`                     | prPush           | bounded-write | —                                  | —                                  | PrPush Unregister gateway method.                     |
 | `prReview.cancel`                       | prReview         | bounded-write | —                                  | —                                  | PrReview Cancel gateway method.                       |
 | `prReview.get`                          | prReview         | read-only     | —                                  | —                                  | PrReview Get gateway method.                          |
+| `prReview.held.accept`                  | prReview         | bounded-write | —                                  | —                                  | PrReview Held Accept gateway method.                  |
+| `prReview.held.decline`                 | prReview         | bounded-write | —                                  | —                                  | PrReview Held Decline gateway method.                 |
+| `prReview.held.list`                    | prReview         | read-only     | —                                  | —                                  | PrReview Held List gateway method.                    |
 | `prReview.publish`                      | prReview         | bounded-write | —                                  | —                                  | PrReview Publish gateway method.                      |
+| `prReview.request`                      | prReview         | bounded-write | —                                  | —                                  | PrReview Request gateway method.                      |
 | `prReview.submit`                       | prReview         | bounded-write | —                                  | —                                  | PrReview Submit gateway method.                       |
 | `prRules.accept`                        | prRules          | bounded-write | —                                  | —                                  | PrRules Accept gateway method.                        |
 | `prRules.acknowledgeAction`             | prRules          | bounded-write | —                                  | —                                  | PrRules AcknowledgeAction gateway method.             |
@@ -630,6 +638,7 @@ Source: `packages/protocol/src/rpc/slot.ts`
 | `hello`                               | hello     | Hello gateway event.                               |
 | `llm.auth.login.progress`             | llm       | Llm Auth Login Progress gateway event.             |
 | `machine.pause.updated`               | machine   | Machine Pause Updated gateway event.               |
+| `member.workspace.updated`            | member    | Member Workspace Updated gateway event.            |
 | `monitor.violation`                   | monitor   | Monitor Violation gateway event.                   |
 | `native.session.cardReceipts.changed` | native    | Native Session CardReceipts Changed gateway event. |
 | `native.session.delta`                | native    | Native Session Delta gateway event.                |
@@ -646,6 +655,7 @@ Source: `packages/protocol/src/rpc/slot.ts`
 | `pr.list.updated`                     | pr        | Pr List Updated gateway event.                     |
 | `pr.updated`                          | pr        | Pr Updated gateway event.                          |
 | `prPush.updated`                      | prPush    | PrPush Updated gateway event.                      |
+| `prReview.held.updated`               | prReview  | PrReview Held Updated gateway event.               |
 | `prWatch.policy.updated`              | prWatch   | PrWatch Policy Updated gateway event.              |
 | `prWatch.updated`                     | prWatch   | PrWatch Updated gateway event.                     |
 | `queue.updated`                       | queue     | Queue Updated gateway event.                       |

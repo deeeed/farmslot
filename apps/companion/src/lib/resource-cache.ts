@@ -25,6 +25,7 @@ import { nativeEvidenceMediaFiles } from './evidence-media-files';
 import { gatewayResourceSource } from './gateway-http-auth';
 import { fetchRunArtifactBytes } from './held-content';
 import { sharedLifetime } from './shared-lifetime';
+import type { WorkspaceAccess } from './workspace-access';
 
 let notice: string | undefined;
 let artifactNotice: string | undefined;
@@ -293,7 +294,7 @@ export const initializeNativeResourceCache = sharedLifetime(() => {
 export function getResourceCache(): GatewayResourceCache | undefined {
   return owner.cache;
 }
-export function getResourceWorkspaceAccess(): 'farm' | 'native' | 'none' {
+export function getResourceWorkspaceAccess(): WorkspaceAccess {
   return owner.renderMetadata?.authority.workspaceAccess ?? 'none';
 }
 export function getResourceWorkspaceKey(): string | undefined {

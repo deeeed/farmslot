@@ -24,7 +24,14 @@ export interface RoleBinding {
   source?: 'github';
 }
 
-export type Role = 'admin' | 'operator';
+/** From most to least authority; each role may also do everything a later one may (ADR-084). */
+export const ROLES = ['admin', 'operator', 'member'] as const;
+export type Role = (typeof ROLES)[number];
+
+export function isRole(value: unknown): value is Role {
+  return ROLES.some((role) => role === value);
+}
+
 export type RoleScope = { kind: 'global' };
 
 /** Opaque session authentication reference. Authority is always resolved live. */

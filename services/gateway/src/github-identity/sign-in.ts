@@ -156,7 +156,12 @@ export class GitHubSignInAttempts {
     const handoff = randomBytes(32).toString('base64url');
     this.handoffs.set(sha256(handoff), {
       challenge: attempt.challenge,
-      member: { userId: user.id, login: membership.login, checkedAt },
+      member: {
+        userId: user.id,
+        login: membership.login,
+        checkedAt,
+        eligible: membership.eligible,
+      },
       linking: attempt.linking,
       expiresAt: this.now() + CODE_LIFETIME_MS,
     });

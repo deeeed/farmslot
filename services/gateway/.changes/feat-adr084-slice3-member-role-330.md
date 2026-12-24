@@ -1,0 +1,3 @@
+- Give an organization member an account at their first GitHub sign-in. The member role sees only pull requests in repositories the person can read on GitHub, asks for reviews, and pairs their own devices.
+- Hold a member's review request until a team owner accepts it for the exact commit and team policy they saw. Clients cannot name who asked.
+- Keep the PR board updating while only members are connected.

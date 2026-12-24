@@ -328,6 +328,20 @@ I would stop after slice 3 and see whether people use it. It delivers a real "Mi
 - PRs taken over in a browser before GitHub sign-in belong to no known person. The page asks the signed-in person whether they are theirs, and nobody gets them otherwise.
 - `requireSso` is not built, because nobody has tested it against a real SAML org. Companion has no GitHub button yet; it still needs a verified app link.
 
+### Slice 3 as built
+
+- Every organization member gets an account at first sign-in unless `farmslot org init --member-team` names teams.
+- Repository access comes from the App's "permission for a user" read, held in memory by repository number and GitHub user number. It is asked again after 10 minutes and expires 15 minutes after GitHub's last answer. No answer means hidden. A board row carries the number of the repository it was read from, so a reused name does not show the old rows. GitHub answers permissions by name, so the gateway resolves the name before and after it asks.
+- The board and access checks cost GitHub calls in the background only. A member method reads memory, and a pushed update names no row: it tells one member that their own view changed, and the client reads again.
+- The board lists the PRs the farm already tracks through runs, slots and monitors, not every open PR of a repository. A member can ask for a review only of a PR on it.
+- A request needs a linked GitHub account, because access is checked for that account. "No such PR" and "not yours to see" give the same answer.
+- Any administrator sees all waiting requests, but can accept one only with their own github.com team that reviews the repository.
+- Held requests live in `.pr-review-requests.json` in the farm root. That file is the one disk write the conformance guard lets a member method reach. The guard checks that no caller data chooses the path.
+- An acceptance names one head commit and one team revision. A newer commit or policy stops the submission with an error, and the member has to ask again. That end is final, even if the commit or policy comes back.
+- One request leads to one submission, whoever accepts it. The submission is stored first and the request is marked from it, so a crash in between corrects itself.
+- A member's page clears its pull requests and requests when it loses the gateway.
+- Companion opens Chat for a member. It has no member board yet.
+
 ### Security risks
 
 | Risk                                                                 | Mitigation                                                                                | What remains                                            |

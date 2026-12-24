@@ -322,6 +322,14 @@ CI fails when a registry method is missing from the matrix or this file is stale
 | `machine.pause.status`  | typed-command | `farmslot machine status`          |     |      |
 | `machine.pause.restore` | typed-command | `farmslot machine restore`         |     |      |
 
+## member.\*
+
+| Method               | Surface  | CLI command                       | TUI | Note                                                                         |
+| -------------------- | -------- | --------------------------------- | --- | ---------------------------------------------------------------------------- |
+| `member.pr.list`     | rpc-only | `farmslot rpc member.pr.list`     |     | The caller's pull requests, limited to repositories they can read on GitHub. |
+| `member.review.list` | rpc-only | `farmslot rpc member.review.list` |     | The caller's own review requests and what became of them.                    |
+| `member.node.list`   | rpc-only | `farmslot rpc member.node.list`   |     | The machines linked to the caller.                                           |
+
 ## native.\*
 
 | Method                               | Surface       | CLI command                                    | TUI | Note                                                                                                     |
@@ -405,11 +413,12 @@ CI fails when a registry method is missing from the matrix or this file is stale
 
 ## pairing.\*
 
-| Method               | Surface       | CLI command             | TUI | Note                                                                                           |
-| -------------------- | ------------- | ----------------------- | --- | ---------------------------------------------------------------------------------------------- |
-| `pairing.create`     | typed-command | `farmslot pair`         |     |                                                                                                |
-| `pairing.candidates` | rpc-only      |                         |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted. |
-| `pairing.exchange`   | typed-command | `farmslot login --code` |     |                                                                                                |
+| Method               | Surface       | CLI command                       | TUI | Note                                                                                           |
+| -------------------- | ------------- | --------------------------------- | --- | ---------------------------------------------------------------------------------------------- |
+| `pairing.create`     | typed-command | `farmslot pair`                   |     |                                                                                                |
+| `pairing.createSelf` | rpc-only      | `farmslot rpc pairing.createSelf` |     | Pair one more device of the caller; no other person can be named.                              |
+| `pairing.candidates` | rpc-only      |                                   |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted. |
+| `pairing.exchange`   | typed-command | `farmslot login --code`           |     |                                                                                                |
 
 ## pr.\*
 
@@ -461,12 +470,16 @@ CI fails when a registry method is missing from the matrix or this file is stale
 
 ## prReview.\*
 
-| Method             | Surface  | CLI command                     | TUI | Note                                                                                     |
-| ------------------ | -------- | ------------------------------- | --- | ---------------------------------------------------------------------------------------- |
-| `prReview.submit`  | rpc-only | `farmslot rpc prReview.submit`  |     | Submit an idempotent PR review/QA request under a team policy.                           |
-| `prReview.publish` | rpc-only | `farmslot rpc prReview.publish` |     | Publish or reconcile a completed static review using its recorded account and authority. |
-| `prReview.get`     | rpc-only | `farmslot rpc prReview.get`     |     | Read the authenticated owner's review request and linked work.                           |
-| `prReview.cancel`  | rpc-only | `farmslot rpc prReview.cancel`  |     | Cancel unstarted review intake and retain its idempotency receipt.                       |
+| Method                  | Surface  | CLI command                          | TUI | Note                                                                                     |
+| ----------------------- | -------- | ------------------------------------ | --- | ---------------------------------------------------------------------------------------- |
+| `prReview.submit`       | rpc-only | `farmslot rpc prReview.submit`       |     | Submit an idempotent PR review/QA request under a team policy.                           |
+| `prReview.publish`      | rpc-only | `farmslot rpc prReview.publish`      |     | Publish or reconcile a completed static review using its recorded account and authority. |
+| `prReview.get`          | rpc-only | `farmslot rpc prReview.get`          |     | Read the authenticated owner's review request and linked work.                           |
+| `prReview.cancel`       | rpc-only | `farmslot rpc prReview.cancel`       |     | Cancel unstarted review intake and retain its idempotency receipt.                       |
+| `prReview.request`      | rpc-only | `farmslot rpc prReview.request`      |     | Ask for a review of a pull request on the caller's board; it waits for a team.           |
+| `prReview.held.list`    | rpc-only | `farmslot rpc prReview.held.list`    |     | Members' review requests waiting for a team.                                             |
+| `prReview.held.accept`  | rpc-only | `farmslot rpc prReview.held.accept`  |     | Accept a member's review request for the commit and team revision the owner saw.         |
+| `prReview.held.decline` | rpc-only | `farmslot rpc prReview.held.decline` |     | Decline a member's review request.                                                       |
 
 ## prRules.\*
 

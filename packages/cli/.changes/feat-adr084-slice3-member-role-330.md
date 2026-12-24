@@ -1,0 +1,1 @@
+- `farmslot org init` takes `--member-team <slug>` to give accounts only to members of the named GitHub teams, and `farmslot principal` accepts the `member` role.

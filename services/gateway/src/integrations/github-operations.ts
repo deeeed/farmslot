@@ -389,13 +389,11 @@ function prFieldQuery(fields: string[]): string {
     .map((field) => {
       if (field === 'author') return 'author{login,...on User{id,name}}';
       if (field === 'headRepository') return 'headRepository{id,name,nameWithOwner}';
+      if (field === 'baseRepository') return 'baseRepository{databaseId}';
       if (field === 'reviews') return PR_REVIEWS_QUERY;
       if (
-        field === 'number' ||
-        field === 'isDraft' ||
-        SCALAR_STRING_FIELDS.has(field) ||
-        TIME_FIELDS.has(field) ||
-        NULLABLE_TIME_FIELDS.has(field)
+        ['number', 'isDraft'].includes(field) ||
+        [SCALAR_STRING_FIELDS, TIME_FIELDS, NULLABLE_TIME_FIELDS].some((set) => set.has(field))
       )
         return field;
       throw new GhFailure(`Unknown JSON field: "${field}"`);
@@ -423,6 +421,7 @@ function exportPR(pr: JsonObject, fields: string[]): JsonObject {
     else if (TIME_FIELDS.has(field)) data[field] = asString(value) || ZERO_TIME;
     else if (NULLABLE_TIME_FIELDS.has(field)) data[field] = asString(value) || null;
     else if (field === 'author') data[field] = exportAuthor(asObject(value));
+    else if (field === 'baseRepository') data[field] = asObject(value);
     else if (field === 'headRepository') {
       const repo = asObject(value);
       data[field] = repo

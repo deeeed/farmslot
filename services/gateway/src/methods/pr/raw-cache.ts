@@ -13,6 +13,8 @@ import {
   GitHubQueryBudgetError,
 } from '../../integrations/github-query-budget.js';
 
+import { checkRunBucket, statusContextBucket } from './check-buckets.js';
+
 // ─── GitHub raw-response cache ───
 // Shields the GitHub API from the 60s UI poll + ci-monitor tick. Keyed by
 // `repo/pr`; cached snapshots hold the stdout of the five gh calls that drive
@@ -33,6 +35,8 @@ export interface PRRawSnapshot {
   prStateError?: string;
   /** The PR's head commit (`headRefOid`); absent from snapshots retained before it was read. */
   headSha?: string;
+  /** GitHub's number for the repository this was read from: a name can move to another one. */
+  repositoryId?: number;
   commentsStdout: string;
   reviewCommentsStdout: string;
   latestCommitStdout: string;
@@ -220,6 +224,7 @@ const PR_VIEW_FIELDS = [
   'reviewDecision',
   'headRefName',
   'headRefOid',
+  'baseRepository',
   'createdAt',
   'updatedAt',
   'closedAt',
@@ -242,7 +247,7 @@ const PR_STATE_COLUMNS = [
 /** `gh pr view --json … --jq '([...] | @tsv), (.author.login // ""), .headRefOid'`. */
 function formatPRState(pr: Record<string, unknown>): string {
   const login = jqField(pr.author, 'login');
-  return `${PR_STATE_COLUMNS.map((column) => tsvCell(pr[column])).join('\t')}\n${typeof login === 'string' ? login : ''}\n${tsvCell(pr.headRefOid)}\n`;
+  return `${PR_STATE_COLUMNS.map((column) => tsvCell(pr[column])).join('\t')}\n${typeof login === 'string' ? login : ''}\n${tsvCell(pr.headRefOid)}\n${isRecord(pr.baseRepository) ? tsvCell(pr.baseRepository.databaseId) : ''}\n`;
 }
 
 /** `gh api --paginate repos/R/issues/N/comments --jq '.[] | {id, author, user_type, body, created_at, html_url}'`. */
@@ -402,10 +407,11 @@ export async function getPRRawData(
         ).catch(swallowGh(`pr.reviews#${prNum}`)),
       ],
     );
-    const [stateLine, author, headSha] = prState.stdout.trimEnd().split('\n');
+    const [stateLine, author, headSha, repositoryId] = prState.stdout.trimEnd().split('\n');
     const snap: PRRawSnapshot = {
       author: author || undefined,
       ...(headSha ? { headSha } : {}),
+      ...(Number(repositoryId) ? { repositoryId: Number(repositoryId) } : {}),
       checksStdout: checks.stdout,
       checksAvailable: !checks.stderr,
       prStateStdout: stateLine ?? '',
@@ -481,7 +487,7 @@ interface GqlAuthor {
   __typename?: string;
 }
 
-interface GqlCheckRun {
+export interface GqlCheckRun {
   __typename: 'CheckRun';
   name?: string;
   conclusion?: string | null;
@@ -491,7 +497,7 @@ interface GqlCheckRun {
   detailsUrl?: string;
 }
 
-interface GqlStatusContext {
+export interface GqlStatusContext {
   __typename: 'StatusContext';
   context?: string;
   state?: string;
@@ -547,6 +553,7 @@ interface GqlPullRequestNode {
   reviewDecision?: string;
   headRefName?: string;
   headRefOid?: string;
+  baseRepository?: { databaseId?: number | null } | null;
   createdAt?: string;
   updatedAt?: string;
   closedAt?: string | null;
@@ -611,7 +618,7 @@ export function buildBatchQuery(prCount: number): string {
   for (let i = 0; i < prCount; i++) {
     aliases.push(
       `    pr_${i}: pullRequest(number: $pr_${i}) {\n` +
-        `      state mergeable mergeStateStatus reviewDecision headRefName headRefOid createdAt updatedAt closedAt mergedAt title author { login }\n` +
+        `      state mergeable mergeStateStatus reviewDecision headRefName headRefOid createdAt updatedAt closedAt mergedAt title author { login } baseRepository { databaseId }\n` +
         `      statusCheckRollup { contexts(first: 100) {\n` +
         `        pageInfo { hasNextPage endCursor }\n` +
         `        nodes {\n` +
@@ -649,45 +656,6 @@ export function buildBatchQuery(prCount: number): string {
   );
 }
 
-// CheckRun.conclusion / .status → `gh pr checks --json bucket` value.
-// Pending checks have no conclusion yet (status != COMPLETED).
-function checkRunBucket(node: GqlCheckRun): string {
-  if (node.status && node.status !== 'COMPLETED') return 'pending';
-  switch (node.conclusion) {
-    case 'SUCCESS':
-      return 'pass';
-    case 'FAILURE':
-    case 'STARTUP_FAILURE':
-    case 'TIMED_OUT':
-    case 'ACTION_REQUIRED':
-      return 'fail';
-    case 'CANCELLED':
-      return 'cancel';
-    case 'NEUTRAL':
-    case 'SKIPPED':
-    case 'STALE':
-      return 'skipping';
-    default:
-      return 'pending';
-  }
-}
-
-// Legacy StatusContext (pre-CheckRun) state → bucket.
-function statusContextBucket(node: GqlStatusContext): string {
-  switch (node.state) {
-    case 'SUCCESS':
-      return 'pass';
-    case 'FAILURE':
-    case 'ERROR':
-      return 'fail';
-    case 'PENDING':
-    case 'EXPECTED':
-      return 'pending';
-    default:
-      return 'pending';
-  }
-}
-
 /** reviewMetaStdout: the per-PR verdicts query and the batch query share this JSON-per-line shape. */
 function formatReviewMeta(
   node: Pick<GqlPullRequestNode, 'latestOpinionatedReviews' | 'reviewRequests'> | null | undefined,
@@ -714,6 +682,16 @@ function formatReviewMeta(
     );
   }
   return joinLinesOrEmpty(reviewMetaLines);
+}
+
+function observedIdentity(
+  node: GqlPullRequestNode,
+): Pick<PRRawSnapshot, 'headSha' | 'repositoryId'> {
+  const repositoryId = node.baseRepository?.databaseId;
+  return {
+    ...(node.headRefOid ? { headSha: node.headRefOid } : {}),
+    ...(repositoryId ? { repositoryId } : {}),
+  };
 }
 
 export function synthesizeRawSnapshotFromGraphQL(
@@ -829,7 +807,7 @@ export function synthesizeRawSnapshotFromGraphQL(
 
   return {
     author: node.author?.login || undefined,
-    ...(node.headRefOid ? { headSha: node.headRefOid } : {}),
+    ...observedIdentity(node),
     checksStdout,
     checksAvailable:
       (node.statusCheckRollup === null || Boolean(node.statusCheckRollup?.contexts?.nodes)) &&

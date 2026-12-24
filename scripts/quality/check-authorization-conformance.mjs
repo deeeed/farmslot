@@ -7,6 +7,13 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
 import { authenticatedClientMethods, nativeOwnerMethods } from './authorization-caller-methods.mjs';
+import { renderMarkdown, renderRuntime } from './authorization-classification-output.mjs';
+import {
+  calledName,
+  fixedPathWriter,
+  fixedPathWriterFixtureProblems,
+  fixedPathWriterProblems,
+} from './authorization-fixed-path-writer.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const registryPath = resolve(repoRoot, 'packages/protocol/src/rpc/registry.ts');
@@ -29,7 +36,10 @@ const dispatchQueuePath = resolve(repoRoot, 'services/gateway/src/index.ts');
 const routePaths = [
   'services/gateway/src/server/route-method.ts',
   'services/gateway/src/server/run-route.ts',
+  'services/gateway/src/server/routes/member.ts',
 ];
+/** Entries per class. A new one is a reviewed decision, not a side effect of adding a method. */
+const allowlistSizes = { operator: 8, member: 5 };
 const invariants = ['I1', 'I2', 'I3', 'I4', 'I5', 'I6', 'I7'];
 const forbiddenCallNames = new Set([
   'spawn',
@@ -114,11 +124,18 @@ const problems = [];
 problems.push(...webhookOriginatorProblems());
 problems.push(...callbackIndirectionFixtureProblems(program, checker));
 problems.push(...queueFixtureProblems(program, checker));
-if (!Array.isArray(rawAllowlist) || rawAllowlist.length !== 8) {
-  problems.push('authorization allowlist must be a top-level array with exactly eight entries');
-}
+problems.push(...fixedPathWriterProblems(program, repoRoot));
+problems.push(...fixedPathWriterFixtureProblems());
 
 const entries = Array.isArray(rawAllowlist) ? rawAllowlist : [];
+for (const [name, size] of Object.entries(allowlistSizes)) {
+  const found = entries.filter((entry) => entryClass(entry) === name).length;
+  if (found !== size) {
+    problems.push(
+      `authorization allowlist must have exactly ${size} ${name} entries (found ${found})`,
+    );
+  }
+}
 const seen = new Set();
 const normalizedEntries = [];
 for (const entry of entries) {
@@ -131,6 +148,8 @@ for (const entry of entries) {
   if (!registrySet.has(method)) problems.push(`allowlist entry is not in the registry: ${method}`);
   if (seen.has(method)) problems.push(`duplicate allowlist entry: ${method}`);
   seen.add(method);
+  if (!Object.hasOwn(allowlistSizes, entryClass(entry)))
+    problems.push(`${method} has an unknown class: ${entry.class}`);
   if (typeof entry.handler !== 'string' || !entry.handler) {
     problems.push(`allowlist entry has no handler path: ${method}`);
     continue;
@@ -145,7 +164,14 @@ for (const entry of entries) {
     problems.push(`${method} handler does not exist: ${entry.handler}`);
     continue;
   }
-  const analysis = analyzeCaseReachability(handlerPath, method, registry, program, checker);
+  const analysis = analyzeCaseReachability(
+    handlerPath,
+    method,
+    registry,
+    program,
+    checker,
+    entryClass(entry) === 'member',
+  );
   if (!analysis) {
     problems.push(`${method} has no statically resolvable switch handler in ${entry.handler}`);
     continue;
@@ -184,6 +210,7 @@ for (const method of authenticatedClientMethods) {
     problems.push(`Authenticated client method is not in the registry: ${method}`);
 }
 
+const allowlistClasses = new Map(entries.map((entry) => [entry.method, entryClass(entry)]));
 const classifications = allMethods.map((method) => ({
   method,
   classification: authenticatedClientMethods.has(method)
@@ -192,9 +219,7 @@ const classifications = allMethods.map((method) => ({
       ? 'node-subject'
       : nativeOwnerMethods.has(method)
         ? 'native-owner'
-        : seen.has(method)
-          ? 'operator'
-          : 'admin',
+        : (allowlistClasses.get(method) ?? 'admin'),
   ...(privilegedReasons[method] ? { reason: privilegedReasons[method] } : {}),
 }));
 const prettier = await import('prettier');
@@ -238,8 +263,13 @@ if (write) {
   }
 }
 console.log(
-  `Authorization conformance guard passed (${classifications.length} routed/registry methods; ${normalizedEntries.length} operator methods).`,
+  `Authorization conformance guard passed (${classifications.length} routed/registry methods; ${allowlistSizes.operator} operator and ${allowlistSizes.member} member methods).`,
 );
+
+function entryClass(entry) {
+  return entry?.class ?? 'operator';
+}
+
 function registryMethods() {
   const source = readFileSync(registryPath, 'utf8');
   const file = ts.createSourceFile(registryPath, source, ts.ScriptTarget.Latest, true);
@@ -357,7 +387,14 @@ function analysisProgram() {
   return { program, checker: program.getTypeChecker() };
 }
 
-function analyzeCaseReachability(path, method, registryMap, program, checker) {
+function analyzeCaseReachability(
+  path,
+  method,
+  registryMap,
+  program,
+  checker,
+  allowFixedPathWriter = false,
+) {
   const file = program.getSourceFile(path);
   if (!file) throw new Error(`TypeScript program did not include ${path}`);
   let root;
@@ -372,10 +409,24 @@ function analyzeCaseReachability(path, method, registryMap, program, checker) {
   findCase(file);
   if (!root) return null;
 
-  return analyzeFunctionReachability(root, registryMap, program, checker, new Set([method]));
+  return analyzeFunctionReachability(
+    root,
+    registryMap,
+    program,
+    checker,
+    new Set([method]),
+    allowFixedPathWriter,
+  );
 }
 
-function analyzeFunctionReachability(root, registryMap, program, checker, targetMethods) {
+function analyzeFunctionReachability(
+  root,
+  registryMap,
+  program,
+  checker,
+  targetMethods,
+  allowFixedPathWriter = false,
+) {
   const reachable = new Set([nodeIdentity(root)]);
   const reachableMethods = new Set();
   const findings = new Set();
@@ -423,6 +474,9 @@ function analyzeFunctionReachability(root, registryMap, program, checker, target
     reachable.add(identity);
     if (visitedDeclarations.has(identity)) return;
     visitedDeclarations.add(identity);
+    // Checked on its own by fixedPathWriterProblems.
+    if (allowFixedPathWriter && identity === `${fixedPathWriter.file}#${fixedPathWriter.name}`)
+      return;
     visit(declarationBody(declaration) ?? declaration);
   };
 
@@ -557,18 +611,6 @@ function declarationBody(declaration) {
   return undefined;
 }
 
-function calledName(expression) {
-  if (ts.isIdentifier(expression)) return expression.text;
-  if (ts.isPropertyAccessExpression(expression)) return expression.name.text;
-  if (
-    ts.isElementAccessExpression(expression) &&
-    ts.isStringLiteral(expression.argumentExpression)
-  ) {
-    return expression.argumentExpression.text;
-  }
-  return '';
-}
-
 function isCallableArgument(argument, checker) {
   return (
     ts.isArrowFunction(argument) ||
@@ -623,6 +665,9 @@ function isPureNodeIntrinsic(call, checker) {
     'crypto:createHash',
     'crypto:Hash.update',
     'crypto:Hash.digest',
+    'crypto:randomBytes',
+    'crypto:randomUUID',
+    'buffer:Buffer.toString',
     'buffer:BufferConstructor.byteLength',
     'util:TextEncoder.encode',
   ]);
@@ -712,32 +757,6 @@ function caseMethod(expression, file, registryMap) {
     return registryMap.get(expression.name.text);
   }
   return undefined;
-}
-
-function renderMarkdown(classifications) {
-  const lines = [
-    '# Authorization Method Classification',
-    '',
-    'Generated by `scripts/quality/check-authorization-conformance.mjs`.',
-    'The table is normative; unlisted or unproven methods are admin-only. Native-owner methods require an enrolled principal and a separately authorized execution target; they do not grant farm roles.',
-    '',
-    '| Method | Classification | Admin reason |',
-    '| --- | --- | --- |',
-  ];
-  for (const entry of classifications) {
-    lines.push(`| \`${entry.method}\` | ${entry.classification} | ${entry.reason ?? ''} |`);
-  }
-  return `${lines.join('\n')}\n`;
-}
-
-function renderRuntime(classifications) {
-  const entries = classifications
-    .map(
-      (entry) =>
-        `  ${JSON.stringify(entry.method)}: { classification: ${JSON.stringify(entry.classification)}${entry.reason ? `, reason: ${JSON.stringify(entry.reason)}` : ''} },`,
-    )
-    .join('\n');
-  return `// Generated by scripts/quality/check-authorization-conformance.mjs. Do not edit.\nexport const AUTHORIZATION_METHOD_CLASSIFICATION = {\n${entries}\n} as const;\n`;
 }
 
 function sha256(value) {

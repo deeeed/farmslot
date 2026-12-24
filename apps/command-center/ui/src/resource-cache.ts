@@ -10,7 +10,7 @@ import {
   type DraftStore,
   openIndexedDbDraftStorage,
 } from '@farmslot/local-store/drafts';
-import type { Run } from '@farmslot/protocol';
+import type { GatewayWorkspaceAccess, Run } from '@farmslot/protocol';
 import {
   type ContentPrefetchTarget,
   createResourceCacheTransport,
@@ -322,7 +322,7 @@ export function initializeResourceCache(): void {
 export function getResourceCache(): GatewayResourceCache | undefined {
   return owner.cache;
 }
-export function getResourceWorkspaceAccess(): 'farm' | 'native' | 'none' {
+export function getResourceWorkspaceAccess(): GatewayWorkspaceAccess {
   return owner.renderMetadata?.authority.workspaceAccess ?? 'none';
 }
 export function getResourceWorkspaceKey(): string | undefined {

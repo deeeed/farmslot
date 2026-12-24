@@ -1,4 +1,5 @@
 import {
+  isRole,
   parsePersonDeviceDescription,
   type Principal,
   type PrincipalSubject,
@@ -152,7 +153,7 @@ function validatePrincipal(
   value.roles.forEach((binding, bindingIndex) => {
     if (
       !isRecord(binding) ||
-      (binding.role !== 'admin' && binding.role !== 'operator') ||
+      !isRole(binding.role) ||
       !isRecord(binding.scope) ||
       binding.scope.kind !== 'global' ||
       // GitHub never grants admin.

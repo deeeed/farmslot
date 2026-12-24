@@ -4,7 +4,6 @@
 // GITHUB_IDENTITY_PROOF_OUTPUT keeps screenshots, logs and results. GITHUB_IDENTITY_PROOF_STORE
 // names a credentials.json to copy for the existing-store check; the original is only read.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -33,7 +32,7 @@ import {
   signInWithGitHub,
   startChrome,
 } from './github-identity/browser.mjs';
-import { bindOrganization, existingStore, PASSWORD } from './github-identity/setup.mjs';
+import { bindOrganization, existingStore, PASSWORD, seedRuns } from './github-identity/setup.mjs';
 import {
   anonymous,
   capabilities,
@@ -45,54 +44,22 @@ import {
   http,
   output,
   pass,
-  port,
   readStore,
   refusal,
   results,
   root,
-  source,
+  startCommandCenter,
   startGateway,
   stop,
   storeFile,
   tokenOf,
   ui,
-  uiPort,
   until,
 } from './github-identity/stack.mjs';
 
 const DAY = 24 * 60 * 60_000;
 const ADA = 101;
 const BEN = 102;
-
-/** Finished runs that created one PR each: two for Ada's and Ben's own PRs, one started by each. */
-function seedRuns(people: Record<'root' | 'ada' | 'ben', string>): void {
-  const seed = path.join(root, 'seed.mts');
-  fs.writeFileSync(
-    seed,
-    `const { createRun, persistRunNow, updateRun, getRun } = await import(${JSON.stringify(path.join(source, 'services/gateway/src/runs/store.ts'))});
-     const { runWithPrincipalOwner } = await import(${JSON.stringify(path.join(source, 'services/gateway/src/security/work-originator.ts'))});
-     for (const [number, owner] of ${JSON.stringify([
-       [1, people.root],
-       [2, people.root],
-       [3, people.ada],
-       [4, people.ben],
-     ])}) {
-       const run = runWithPrincipalOwner({ ownerId: owner }, () => createRun({ project: 'app', flowType: 'dev', mode: 'autonomous', ticketOrPr: 'APP-' + number, transport: 'tmux' }));
-       updateRun(run.id, { prNumber: number, status: 'done', completedAt: new Date().toISOString() });
-       await persistRunNow(getRun(run.id));
-     }
-     // A review Ada asked for on somebody else's PR: farmslot does not own that PR's family.
-     const asked = runWithPrincipalOwner({ ownerId: ${JSON.stringify(people.root)} }, () => createRun({ project: 'app', flowType: 'review-pr', mode: 'autonomous', ticketOrPr: 'acme/app#5', transport: 'tmux' }));
-     updateRun(asked.id, { prNumber: 5, requestedByPrincipalId: ${JSON.stringify(people.ada)}, status: 'done', completedAt: new Date().toISOString() });
-     await persistRunNow(getRun(asked.id));
-     process.exit(0);`,
-  );
-  execFileSync(process.execPath, ['--import', 'tsx', seed], {
-    cwd: source,
-    env: { ...env, TSX_TSCONFIG_PATH: path.join(source, 'services/gateway/tsconfig.json') },
-    stdio: 'inherit',
-  });
-}
 
 /** PRs taken over in this browser before the upgrade: nobody gets them without saying so. */
 async function browserTakeovers(browser: Browser) {
@@ -231,7 +198,15 @@ async function prove() {
     { number: 4, title: 'Created by a run Ben started', author: 'farm-bot' },
     { number: 5, title: 'Ada asked for a review', author: 'someone-else' },
   );
-  seedRuns(people);
+  // Two for Ada's and Ben's own PRs, one started by each, and a review Ada asked for on somebody
+  // else's PR: farmslot does not own that PR's family.
+  seedRuns([
+    { project: 'app', pr: 1, owner: people.root },
+    { project: 'app', pr: 2, owner: people.root },
+    { project: 'app', pr: 3, owner: people.ada },
+    { project: 'app', pr: 4, owner: people.ben },
+    { project: 'app', pr: 5, owner: people.root, reviewAskedBy: people.ada },
+  ]);
 
   let gateway = await startGateway();
   assert.deepEqual((await capabilities(adaSession.accessToken)).githubSignIn, {
@@ -239,21 +214,7 @@ async function prove() {
   });
   pass('a session from before org init keeps working');
 
-  Object.assign(process.env, { GATEWAY_PORT: String(port), FARMSLOT_DEV_UI_HMR: '0' });
-  const vite = await import('vite');
-  const server = await vite.createServer({
-    configFile: path.join(source, 'apps/command-center/ui/vite.config.ts'),
-    logLevel: 'error',
-    cacheDir: path.join(root, 'vite-cache'),
-    define: { 'import.meta.env.VITE_FARMSLOT_DEV_GATEWAY_PORT': JSON.stringify('') },
-    server: { host: '127.0.0.1', port: uiPort, strictPort: true, hmr: false },
-  });
-  await server.listen();
-  server.httpServer?.on('connection', (socket) =>
-    socket.on('error', (error: NodeJS.ErrnoException) => {
-      if (error.code !== 'ECONNRESET' && error.code !== 'EPIPE') throw error;
-    }),
-  );
+  const server = await startCommandCenter();
   try {
     await startChrome();
     const ada = await openBrowser();

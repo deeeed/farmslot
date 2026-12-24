@@ -1,0 +1,2 @@
+- Add the `member` role and workspace access, the member board, review-request and machine reads (`member.pr.list`, `member.review.list`, `member.node.list`), `prReview.request`, `prReview.held.list/accept/decline` and `pairing.createSelf`.
+- Record on accepted review work who asked for it (`requestedBy`), and the note a team owner chose to pass on.

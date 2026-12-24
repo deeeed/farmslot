@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 
 import {
+  type AcceptedReviewRequest,
   assertPRMonitorConfig,
   type MonitoredPRIdentity,
   monitoredPRKey,
@@ -73,8 +74,9 @@ import { buildPRReviewPreviewItem, buildPRRulePreview, type PRSourceScan } from 
 import { hasPublicationAuthorityConflict } from './publication-policy.js';
 import { resolvePreviewQaPreset } from './qa-preset.js';
 import type { PRSourceCheckpoints } from './source-checkpoints.js';
-import { validateQaSourceReview } from './source-review.js';
+import { requestedSourceReview, validateQaSourceReview } from './source-review.js';
 import type { PRRuleStore } from './store.js';
+import { acceptedPolicyChanged, submissionEnded } from './submissions.js';
 
 export class PRRuleService {
   private timer?: ReturnType<typeof setInterval>;
@@ -172,7 +174,7 @@ export class PRRuleService {
       for (const submission of this.store.snapshot((data) => data.submissions ?? [])) {
         if (await automaticQaSource(submission)) continue;
         if (
-          submission.cancelledAt ||
+          submissionEnded(submission) ||
           !this.authorized(submission.ownerId, submission.ownerGeneration ?? 0)
         )
           continue;
@@ -1016,25 +1018,21 @@ export class PRRuleService {
     this.notifyChanges();
   }
 
-  async submit(ownerId: string, request: PRReviewRequest): Promise<PRReviewSubmission> {
+  async submit(
+    ownerId: string,
+    request: PRReviewRequest,
+    accepted?: AcceptedReviewRequest,
+  ): Promise<PRReviewSubmission> {
     this.assertAuthorized(ownerId);
     const existing = this.store
       .list(ownerId)
       .submissions?.find((entry) => entry.request.idempotencyKey === request.idempotencyKey);
-    let sourceReview: import('@farmslot/protocol').PRQaSourceReview | undefined;
-    if (request.sourceReviewRunId && !existing) {
-      const team = this.store.team(request.teamId, ownerId);
-      const project = team.config.repositories.find(
-        (policy) => policy.repo.toLowerCase() === request.pr.repo.toLowerCase(),
-      )?.project;
-      sourceReview = await validateQaSourceReview({
-        runId: request.sourceReviewRunId,
-        ownerId,
-        project,
-        pr: request.pr,
-      });
-    }
-    const submission = await this.store.submit(ownerId, request, sourceReview);
+    const sourceReview = existing
+      ? undefined
+      : await requestedSourceReview(request, ownerId, () =>
+          this.store.team(request.teamId, ownerId),
+        );
+    const submission = await this.store.submit(ownerId, request, sourceReview, accepted);
     this.notifyChanges();
     void this.refreshSubmission(ownerId, submission.id).catch((error: unknown) => {
       // The receipt is durable. Expose persistence/policy races while the scheduled sweep retries.
@@ -1070,7 +1068,7 @@ export class PRRuleService {
   }
   private async refreshSubmissionOnce(ownerId: string, id: string): Promise<PRReviewSubmission> {
     const submission = this.store.submission(id, ownerId);
-    if (submission.cancelledAt) return submission;
+    if (submissionEnded(submission)) return submission;
     const intent = submission.intentId ? this.store.intent(submission.intentId) : undefined;
     if (intent?.runId || ['running', 'completed', 'failed'].includes(intent?.status ?? ''))
       return submission;
@@ -1078,6 +1076,8 @@ export class PRRuleService {
     let result: Parameters<PRRuleStore['applySubmission']>[4];
     try {
       this.assertAuthorized(ownerId);
+      const outdated = acceptedPolicyChanged(submission.accepted, team.revision);
+      if (outdated) throw new Error(outdated);
       const projectName = team.config.repositories.find(
         (policy) => policy.repo.toLowerCase() === submission.request.pr.repo.toLowerCase(),
       )?.project;

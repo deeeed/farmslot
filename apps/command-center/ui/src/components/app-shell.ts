@@ -11,6 +11,7 @@ import {
   type GatewayPairingQrPayload,
   type GatewayStatusResult,
   type GatewayUpdateStatus,
+  type GatewayWorkspaceAccess,
   type GitHubRateLimitPayload,
   type NativeSessionInfo,
   type NativeSessionListResult,
@@ -56,9 +57,9 @@ import {
 } from './app-shell/activity-bar.js';
 import {
   renderAuthScreen,
-  renderNativeWorkspace,
   renderNoAccessShell,
   renderOnboardingScreen,
+  renderPersonalWorkspace,
 } from './app-shell/auth-renderers.js';
 import {
   connectShellSubscriptions,
@@ -369,7 +370,7 @@ export class FarmApp extends LitElement implements AppShellHost {
     }
   }
 
-  get shownWorkspaceAccess(): 'farm' | 'native' | 'none' {
+  get shownWorkspaceAccess(): GatewayWorkspaceAccess {
     return resolveShownWorkspaceAccess();
   }
 
@@ -425,7 +426,7 @@ export class FarmApp extends LitElement implements AppShellHost {
         : renderOnboardingScreen(this);
     }
     if (access === 'none') return renderNoAccessShell(this);
-    if (access === 'native') return renderNativeWorkspace(this);
+    if (access !== 'farm') return renderPersonalWorkspace(this);
     const activeRuns = this.shellActiveRuns;
     const filtersActive =
       this.globalFilters.projects.length > 0 || this.globalFilters.machines.length > 0;

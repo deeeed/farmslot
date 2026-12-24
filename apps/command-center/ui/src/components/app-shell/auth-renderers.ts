@@ -249,7 +249,9 @@ export function renderNoAccessShell(host: AppShellHost) {
   `;
 }
 
-export function renderNativeWorkspace(host: AppShellHost) {
+/** The workspace of a person without farm access: Chat, or a member's own pages. */
+export function renderPersonalWorkspace(host: AppShellHost) {
+  const member = host.shownWorkspaceAccess === 'member';
   return html`
     <style>
       farm-app {
@@ -280,10 +282,11 @@ export function renderNativeWorkspace(host: AppShellHost) {
     </style>
     <div class="native-header-bar">
       <details class="native-connection">
-        <summary>Farmslot · Gateway connection</summary>
+        <summary>Farmslot · ${member ? 'Account and gateway' : 'Gateway connection'}</summary>
         <p>${gateway.gatewayUrl}</p>
         ${renderAuthScreen(host)} ${renderAccountControl(host)}
       </details>
+      ${member && host.route === 'native' ? html`<a href="#prs">Pull requests</a>` : nothing}
       <ui-update-pill
         .nextAsset=${host.uiUpdateNextAsset}
         .dismissedAsset=${host.uiUpdateDismissedAsset}
@@ -293,10 +296,12 @@ export function renderNativeWorkspace(host: AppShellHost) {
         }}
       ></ui-update-pill>
     </div>
-    ${renderLazyView(
-      shellLazyPanels,
-      'native',
-      () => html`<native-session-view></native-session-view>`,
-    )}
+    ${member && host.route !== 'native'
+      ? renderLazyView(shellLazyPanels, 'member', () => html`<member-workspace></member-workspace>`)
+      : renderLazyView(
+          shellLazyPanels,
+          'native',
+          () => html`<native-session-view></native-session-view>`,
+        )}
   `;
 }

@@ -104,6 +104,8 @@ export interface PRStatus {
   mergeConflict: boolean;
   /** The PR's head commit on GitHub (`headRefOid`), when the read returned it. */
   headSha?: string;
+  /** GitHub's number for the repository, when the read returned it: a name can move. */
+  repositoryId?: number;
   /** Component reads GitHub could not complete for this snapshot (checks, comments, …). */
   readErrors?: string[];
   reviewDecision: string;

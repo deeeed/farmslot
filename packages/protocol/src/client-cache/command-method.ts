@@ -125,6 +125,7 @@ export const GATEWAY_COMMAND_METHODS = [
   Methods.OPERATOR_PREFS_SET,
   Methods.OPERATOR_QUICK_ASKS_SET,
   Methods.PAIRING_CREATE,
+  Methods.PAIRING_CREATE_SELF,
   Methods.PR_ADD_COMMENT,
   Methods.PR_DELETE_COMMENT,
   Methods.PR_EDIT_COMMENT,
@@ -133,6 +134,9 @@ export const GATEWAY_COMMAND_METHODS = [
   Methods.PR_PUSH_ACKNOWLEDGE,
   Methods.PR_PUSH_REGISTER,
   Methods.PR_PUSH_UNREGISTER,
+  Methods.PR_REVIEW_HELD_ACCEPT,
+  Methods.PR_REVIEW_HELD_DECLINE,
+  Methods.PR_REVIEW_HOLD,
   Methods.PR_REVIEW_REQUEST_CANCEL,
   Methods.PR_REVIEW_PUBLISH,
   Methods.PR_REVIEW_REQUEST,
@@ -310,6 +314,13 @@ export const GATEWAY_READ_EXCEPTIONS = {
     Methods.OPERATOR_PREFS_GET,
     Methods.OPERATOR_PINS_GET,
     Methods.OPERATOR_QUICK_ASKS_GET,
+  ],
+  /** Repository access can end within minutes, and a saved copy would outlive it; re-read on push. */
+  memberWorkspace: [
+    Methods.MEMBER_PR_LIST,
+    Methods.MEMBER_REVIEW_LIST,
+    Methods.MEMBER_NODE_LIST,
+    Methods.PR_REVIEW_HELD_LIST,
   ],
 } as const satisfies Record<
   string,

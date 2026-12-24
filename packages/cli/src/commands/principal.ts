@@ -6,16 +6,18 @@ import {
   readCredentialStoreOffline,
   retirePrincipalsOffline,
 } from '@farmslot/credential-store';
-import type {
-  PrincipalBindNativeOwnerResult,
-  PrincipalCreateResult,
-  PrincipalGrantResult,
-  PrincipalListResult,
-  PrincipalRetireResult,
-  PrincipalRevokeRoleResult,
-  PrincipalSubject,
-  Role,
-  RoleBinding,
+import {
+  isRole,
+  type PrincipalBindNativeOwnerResult,
+  type PrincipalCreateResult,
+  type PrincipalGrantResult,
+  type PrincipalListResult,
+  type PrincipalRetireResult,
+  type PrincipalRevokeRoleResult,
+  type PrincipalSubject,
+  type Role,
+  type RoleBinding,
+  ROLES,
 } from '@farmslot/protocol';
 
 import { resolveContext } from '../context.js';
@@ -41,7 +43,7 @@ export function registerPrincipalCommands(program: Command): void {
     .requiredOption('--name <display-name>')
     .option('--machine <machine>', 'required for node subjects')
     .option('--native-owner <principal-id>', 'bind a node to its native account owner')
-    .option('--role <role...>', 'admin and/or operator; omission creates roles: []')
+    .option('--role <role...>', 'admin, operator or member; omission creates roles: []')
     .option('--reuse-retired-id <id>', 'explicitly replace a retired principal at its exact id')
     .option('--offline', 'operate on the store while every gateway is stopped')
     .action(async (opts: PrincipalCreateOptions, cmd: Command) => {
@@ -140,7 +142,7 @@ export function registerPrincipalCommands(program: Command): void {
   principal
     .command('grant')
     .argument('<principal-id>')
-    .requiredOption('--role <role>', 'admin or operator')
+    .requiredOption('--role <role>', 'admin, operator or member')
     .requiredOption('--scope <scope>', 'global')
     .option('--offline', 'operate on the store while every gateway is stopped')
     .action(
@@ -168,7 +170,7 @@ export function registerPrincipalCommands(program: Command): void {
   principal
     .command('revokeRole')
     .argument('<principal-id>')
-    .requiredOption('--role <role>', 'admin or operator')
+    .requiredOption('--role <role>', 'admin, operator or member')
     .requiredOption('--scope <scope>', 'global')
     .option('--offline', 'operate on the store while every gateway is stopped')
     .action(
@@ -218,9 +220,10 @@ function rolesFromOptions(roles: Role[] | undefined): RoleBinding[] {
 }
 
 function requiredRole(value: string): Role {
-  if (value !== 'admin' && value !== 'operator') {
-    throw Object.assign(new Error('--role must be admin or operator'), { code: 'INVALID_PARAMS' });
-  }
+  if (!isRole(value))
+    throw Object.assign(new Error(`--role must be one of: ${ROLES.join(', ')}`), {
+      code: 'INVALID_PARAMS',
+    });
   return value;
 }
 

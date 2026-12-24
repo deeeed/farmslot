@@ -1,27 +1,30 @@
-import type {
-  CredentialIssueParams,
-  CredentialIssueResult,
-  CredentialListParams,
-  CredentialListResult,
-  CredentialRevokeParams,
-  CredentialRevokeResult,
-  CredentialSummary,
-  PrincipalBindNativeOwnerParams,
-  PrincipalBindNativeOwnerResult,
-  PrincipalCreateParams,
-  PrincipalCreateResult,
-  PrincipalGrantParams,
-  PrincipalGrantResult,
-  PrincipalListResult,
-  PrincipalRetireParams,
-  PrincipalRetireResult,
-  PrincipalReuseRetiredIdParams,
-  PrincipalReuseRetiredIdResult,
-  PrincipalRevokeRoleParams,
-  PrincipalRevokeRoleResult,
-  PrincipalSubject,
-  RoleBinding,
-  RoleScope,
+import {
+  type CredentialIssueParams,
+  type CredentialIssueResult,
+  type CredentialListParams,
+  type CredentialListResult,
+  type CredentialRevokeParams,
+  type CredentialRevokeResult,
+  type CredentialSummary,
+  isRole,
+  type PrincipalBindNativeOwnerParams,
+  type PrincipalBindNativeOwnerResult,
+  type PrincipalCreateParams,
+  type PrincipalCreateResult,
+  type PrincipalGrantParams,
+  type PrincipalGrantResult,
+  type PrincipalListResult,
+  type PrincipalRetireParams,
+  type PrincipalRetireResult,
+  type PrincipalReuseRetiredIdParams,
+  type PrincipalReuseRetiredIdResult,
+  type PrincipalRevokeRoleParams,
+  type PrincipalRevokeRoleResult,
+  type PrincipalSubject,
+  type Role,
+  type RoleBinding,
+  ROLES,
+  type RoleScope,
 } from '@farmslot/protocol';
 
 import { GatewayInternalError, GatewayMethodError } from '../core/method-error.js';
@@ -223,8 +226,8 @@ function validateRoles(value: unknown): RoleBinding[] {
   });
 }
 
-function validateRole(value: unknown): asserts value is 'admin' | 'operator' {
-  if (value !== 'admin' && value !== 'operator') throw invalid('role must be admin or operator');
+function validateRole(value: unknown): asserts value is Role {
+  if (!isRole(value)) throw invalid(`role must be one of: ${ROLES.join(', ')}`);
 }
 
 function validateScope(value: unknown): asserts value is RoleScope {

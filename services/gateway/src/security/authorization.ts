@@ -1,4 +1,10 @@
-import { Events, type Principal, type SafetyTier } from '@farmslot/protocol';
+import {
+  Events,
+  type GatewayWorkspaceAccess,
+  type Principal,
+  type Role,
+  type SafetyTier,
+} from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
 import type { ClientState } from '../server/client-state.js';
@@ -131,6 +137,11 @@ function authorizeGatewayIngress(
   if (hasRole(principal, 'operator') && classification?.classification === 'operator') {
     return principal;
   }
+  if (
+    classification?.classification === 'member' &&
+    (hasRole(principal, 'member') || hasRole(principal, 'operator'))
+  )
+    return principal;
   throw denial(runtime, session, method, principal, classification?.reason);
 }
 
@@ -184,10 +195,20 @@ export function isNodeSubjectSession(
 export function gatewayWorkspaceAccess(
   principal: Principal | undefined,
   principals: readonly Principal[],
-): 'farm' | 'native' | 'none' {
+): GatewayWorkspaceAccess {
   if (!principal || principal.subject.type === 'node') return 'none';
   if (hasRole(principal, 'admin') || hasRole(principal, 'operator')) return 'farm';
+  if (isMemberPrincipal(principal)) return 'member';
   return hasNativeWorkspaceAccess(principal, principals) ? 'native' : 'none';
+}
+
+/** A person whose board and requests are filtered by their own GitHub access (ADR-084). */
+export function isMemberPrincipal(principal: Principal): boolean {
+  return (
+    principal.subject.type === 'person' &&
+    hasRole(principal, 'member') &&
+    !isAdminPrincipal(principal)
+  );
 }
 
 export function isAdminPrincipal(principal: Principal): boolean {
@@ -253,6 +274,7 @@ const PERSONAL_EVENTS: ReadonlySet<string> = new Set([
   Events.OPERATOR_PREFS_UPDATED,
   Events.OPERATOR_PINS_UPDATED,
   Events.OPERATOR_QUICK_ASKS_UPDATED,
+  Events.MEMBER_WORKSPACE_UPDATED,
 ]);
 
 export function canReceiveBroadcast(
@@ -317,34 +339,22 @@ function denial(
   );
 }
 
-function classificationFor(method: string):
-  | {
-      classification:
-        | 'admin'
-        | 'operator'
-        | 'node-subject'
-        | 'native-owner'
-        | 'authenticated-client';
-      reason?: string;
-    }
-  | undefined {
-  return (
-    AUTHORIZATION_METHOD_CLASSIFICATION as Record<
-      string,
-      {
-        classification:
-          | 'admin'
-          | 'operator'
-          | 'node-subject'
-          | 'native-owner'
-          | 'authenticated-client';
-        reason?: string;
-      }
-    >
-  )[method];
+interface MethodClassification {
+  classification:
+    | 'admin'
+    | 'operator'
+    | 'member'
+    | 'node-subject'
+    | 'native-owner'
+    | 'authenticated-client';
+  reason?: string;
 }
 
-function hasRole(principal: Principal, role: 'admin' | 'operator'): boolean {
+function classificationFor(method: string): MethodClassification | undefined {
+  return (AUTHORIZATION_METHOD_CLASSIFICATION as Record<string, MethodClassification>)[method];
+}
+
+function hasRole(principal: Principal, role: Role): boolean {
   return principal.roles.some(
     (binding) => binding.role === role && binding.scope.kind === 'global',
   );

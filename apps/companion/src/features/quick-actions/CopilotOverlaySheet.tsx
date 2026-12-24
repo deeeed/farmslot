@@ -15,6 +15,7 @@ import {
   formatMessageWithScreenContext,
 } from '../../lib/copilot-screen-context';
 import { colors } from '../../lib/theme';
+import type { WorkspaceAccess } from '../../lib/workspace-access';
 import { copilotStatusLine } from '../copilot/copilot-status';
 import { useCopilotController } from '../copilot/use-copilot-controller';
 import {
@@ -94,7 +95,7 @@ export class CopilotOverlayErrorBoundary extends React.Component<
 
 export interface CopilotOverlaySheetProps {
   visible?: boolean;
-  access: 'farm' | 'native' | 'none';
+  access: WorkspaceAccess;
   screenContext: CompanionCopilotScreenContext;
   link: SharedViewLink;
   feedback: string;

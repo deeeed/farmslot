@@ -143,6 +143,10 @@ export function viewStateSearchParams(
 }
 
 /** `#devices` and Companion `/devices` (ADR-081 §5.3). A control id never enters a URL. */
+/** The sections of a member's workspace, which a member sees in place of the farm's PR board. */
+export const MEMBER_TABS = ['prs', 'requests', 'machines'] as const;
+export type MemberTab = (typeof MEMBER_TABS)[number];
+export const MEMBER_TAB_FIELD = viewChoiceField<MemberTab>('memberTab', 'prs', MEMBER_TABS);
 export const DEVICE_MODE_FIELD = viewChoiceField('deviceMode', 'grid', ['grid', 'focus'] as const);
 /** `FleetDevice.id`: `<machine>:<canonicalId>`. */
 export const DEVICE_FOCUS_FIELD = viewTextField('deviceFocus');
@@ -232,7 +236,7 @@ export function viewToggleOverrideField(
 
 /** Display parameters carried across sibling workspace tabs; no action or authority inputs. */
 export const VIEW_STATE_PARAMETERS: ReadonlySet<string> = new Set(
-  'panels round step section runsTab flow lane sort q tag workers treeOpen branchFilesView branchFilesClosed changesView changesClosed problemSource commentFilter commentAuthor commentThread logFilter compareStep workerSession expandedSlot messages turnFiles rawClaims prReviews prMonitors folds terminalView reviewReport stage delivery diffMode devicePanes pausedDevicePanes deviceLayout deviceMode deviceFocus deviceTools deviceTier nativePanes sidebarWidth diffFilter diffQuery diffPath mobileDiffMode claims evidenceFilter compareIndex mediaIndex mediaSource prFilter subtasks stepDetails mediaGroups reviewTimeline mediaTimelineSource mediaTimelineAt mediaTimelineAnchor familyCompareIndex assessmentConsumer finetuneProject flowNode nativeFilesTab nativeDirectory nativeFile nativeFileLine nativeDrop nativeTerminal nativeFileView nativeMarkdownView nativeDiffScope nativeBaseRef subagent subagentScope session slotChatMode copilotArchive copilotTarget projects machines healthFilter healthNodes'.split(
+  'panels round step section runsTab flow lane sort q tag workers treeOpen branchFilesView branchFilesClosed changesView changesClosed problemSource commentFilter commentAuthor commentThread logFilter compareStep workerSession expandedSlot messages turnFiles rawClaims prReviews prMonitors folds terminalView reviewReport stage delivery diffMode devicePanes pausedDevicePanes deviceLayout deviceMode deviceFocus deviceTools deviceTier nativePanes sidebarWidth diffFilter diffQuery diffPath mobileDiffMode claims evidenceFilter compareIndex mediaIndex mediaSource prFilter subtasks stepDetails mediaGroups reviewTimeline mediaTimelineSource mediaTimelineAt mediaTimelineAnchor familyCompareIndex assessmentConsumer finetuneProject flowNode nativeFilesTab nativeDirectory nativeFile nativeFileLine nativeDrop nativeTerminal nativeFileView nativeMarkdownView nativeDiffScope nativeBaseRef subagent subagentScope session slotChatMode copilotArchive copilotTarget projects machines healthFilter healthNodes memberTab'.split(
     ' ',
   ),
 );

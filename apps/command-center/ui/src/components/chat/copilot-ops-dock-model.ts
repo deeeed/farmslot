@@ -3,6 +3,7 @@ import {
   type DecisionListResult,
   type FleetStatusResult,
   formatDecisionTypeLabel,
+  type GatewayWorkspaceAccess,
   isActiveListRun,
   MAX_OPS_DOCK_RUNS,
   Methods,
@@ -95,7 +96,7 @@ export type CopilotOpsDecisionInput = PendingDecision & { resolvedAt?: string };
 export interface CopilotOpsDockInput {
   runs: readonly RunListRow[];
   decisions: readonly CopilotOpsDecisionInput[];
-  workspaceAccess: 'farm' | 'native' | 'none';
+  workspaceAccess: GatewayWorkspaceAccess;
   runsStatus?: ResourceQueryStatus;
   runsHasData?: boolean;
   runsError?: boolean;

@@ -40,6 +40,7 @@ import { assertNativeWorkerRpcAccess } from '../security/native-worker-access.js
 import { currentSessionPrincipal, runWithSessionOriginator } from '../security/work-originator.js';
 
 import { DOMAIN_ROUTE_HANDLERS } from './routes/index.js';
+import { routeMemberMethod } from './routes/member.js';
 import { handleNodeConnect } from './routes/node-connect.js';
 import { handleResourceObserversReplace } from './routes/observers.js';
 import {
@@ -364,6 +365,8 @@ async function routeAuthorizedMethod(
   if (nativeControl.handled) return nativeControl.value;
   const operatorOrNode = routeOperatorAndNodeMethod(method, p, context, actingPrincipal);
   if (operatorOrNode.handled) return operatorOrNode.value;
+  const member = routeMemberMethod(method, p, actingPrincipal);
+  if (member.handled) return member.value;
 
   const handler = DOMAIN_ROUTE_HANDLERS.get(method);
   if (handler) {

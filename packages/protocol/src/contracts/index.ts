@@ -34,6 +34,7 @@ export * from './human-publication.js';
 export * from './interactive-operator-packets.js';
 export * from './knowledge-destination.js';
 export * from './learnings.js';
+export * from './member.js';
 export * from './pack-auto-update.js';
 export * from './pr-mine.js';
 export * from './pr-monitoring.js';

@@ -65,6 +65,10 @@ export interface PRWorkReference {
     ownerGeneration?: number;
     options: import('./pr-rules.js').PRReviewOptions;
   };
+  /** People whose accepted requests this review serves. */
+  requestedBy?: import('./member.js').PRReviewRequester[];
+  /** Their notes for the reviewer, as far as the owner included them. */
+  requesterNote?: string;
 }
 
 export type PRRepairTier = 'tier-a' | 'tier-b' | 'tier-c';

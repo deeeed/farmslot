@@ -71,7 +71,7 @@ import {
   startFleetHealthMonitor,
   stopFleetHealthMonitor,
 } from './health/fleet-health.js';
-import { forgetGitHubAccountsClientInterest } from './integrations/github-accounts.js';
+import { memberConnected } from './member/notices.js';
 import {
   observedFleetStatus,
   refreshStaleFleet,
@@ -79,11 +79,7 @@ import {
   slotsPublishedToViewers,
   stopServedWorkspaceObservations,
 } from './methods/fleet.js';
-import { forgetGatewayUpdateClientInterest } from './methods/gateway-status.js';
 import { resolveObservedNativeWorkspace } from './methods/native-workspace.js';
-import { forgetPRDetailClientInterest } from './methods/pr/detail-observations.js';
-import { forgetPRListClientInterest } from './methods/pr/list-cache.js';
-import { forgetProviderAccountsClientInterest } from './methods/provider-accounts.js';
 import { resetClientResourceIndex, streamUnsubscribe } from './methods/stream-feed.js';
 import { taskProgress } from './methods/task.js';
 import { parseTerminalKey } from './methods/terminal.js';
@@ -112,7 +108,6 @@ import {
   revokeNodeFileObservations,
 } from './resources/node-file-observations.js';
 import { readWithResourceState, resourceRevisions } from './resources/revisions.js';
-import { upstreamObservers } from './resources/upstream-observers.js';
 import { acceptWorkerObservation } from './resources/worker-observations.js';
 import {
   canReadWorkspaceResourceKey,
@@ -164,6 +159,7 @@ import {
   personCapabilities,
   selfPrincipalSummary,
 } from './server/auth-connect-reply.js';
+import { forgetClientInterest } from './server/client-interest.js';
 import type { ClientState } from './server/client-state.js';
 import {
   type EventEmitter,
@@ -475,12 +471,7 @@ export function createWebSocketServer(
           });
       }
 
-      upstreamObservers.disconnect(state);
-      forgetPRListClientInterest(state.id);
-      forgetPRDetailClientInterest(state.id);
-      forgetGatewayUpdateClientInterest(state.id);
-      forgetGitHubAccountsClientInterest(state.id);
-      forgetProviderAccountsClientInterest(state.id);
+      forgetClientInterest(state);
 
       // Cleanup terminal subscriptions for this client and invalidate any
       // terminal.subscribe RPC that is still awaiting target resolution.
@@ -822,12 +813,15 @@ async function dispatchMessage(
       });
       return;
     }
+    // Closed while its credential was checked: its close handler already ran and will not run again.
+    if (!isActiveClient(state)) return;
     state.authenticated = true;
     liftPreAuthPayloadLimit(state);
     state.clientKind = clientKind;
     state.authMode = result.mode ?? authRuntime.auth.mode;
     state.authenticatedAt = Date.now();
     state.authentication = result.authentication;
+    memberConnected(authRuntime, state, result.principal);
     let gatewayPing = true;
     try {
       authorizeGatewayMethod(authRuntime, state, Methods.GATEWAY_PING);
@@ -1347,12 +1341,13 @@ export function broadcastEvent(event: string, payload: unknown): void {
   });
 }
 
-export function broadcastPrincipalEvent(ownerId: string, event: string, payload: unknown): void {
-  broadcast(
-    { type: 'event', event, payload, seq: ++eventSeq },
-    ownerId,
-    principalOwnerGeneration(ownerId),
-  );
+export function broadcastPrincipalEvent(
+  ownerId: string,
+  event: string,
+  payload: unknown,
+  generation = principalOwnerGeneration(ownerId),
+): void {
+  broadcast({ type: 'event', event, payload, seq: ++eventSeq }, ownerId, generation);
 }
 
 export function closeSessions(predicate: (state: ClientState) => boolean): void {

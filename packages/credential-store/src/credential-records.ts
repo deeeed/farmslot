@@ -1,5 +1,5 @@
 // Record builders and checks shared by the credential store writers.
-import type { Principal, PrincipalSubject, RoleBinding } from '@farmslot/protocol';
+import type { Principal, PrincipalSubject, Role, RoleBinding, RoleScope } from '@farmslot/protocol';
 
 import { formatCredentialWire, generateCredentialId, hashSecret } from './credential-secret.js';
 import type { CredentialRecord, CredentialStore } from './credential-store.js';
@@ -140,4 +140,50 @@ export function sameBinding(a: RoleBinding, b: RoleBinding): boolean {
 /** Roles given by hand. A caller cannot claim that GitHub granted them. */
 export function cloneRoles(roles: RoleBinding[]): RoleBinding[] {
   return roles.map((binding) => ({ role: binding.role, scope: { kind: binding.scope.kind } }));
+}
+
+/** What a member may see comes from the organization on GitHub, so the role needs one. */
+export function assertMemberRoleUsable(
+  store: Pick<CredentialStore, 'organization'>,
+  roles: readonly RoleBinding[],
+): void {
+  if (store.organization || !roles.some(({ role }) => role === 'member')) return;
+  throw new CredentialStoreRefusalError(
+    'The member role needs a GitHub organization, which decides what a member may see.\n' +
+      'Next: farmslot org init <organization>',
+    'GITHUB_NOT_CONFIGURED',
+  );
+}
+
+/** Adds a grant made by hand. A grant GitHub made of the same role stays beside it. */
+export function withManualRole(
+  store: CredentialStore,
+  principal: Principal,
+  role: Role,
+  scope: RoleScope,
+): Principal {
+  if (principal.subject.type === 'node')
+    throw new CredentialStoreRefusalError(
+      `Node principal '${principal.id}' cannot hold role bindings`,
+    );
+  assertMemberRoleUsable(store, [{ role, scope }]);
+  const binding = { role, scope } satisfies RoleBinding;
+  return principal.roles.some((existing) => sameBinding(existing, binding))
+    ? principal
+    : { ...principal, roles: [...principal.roles, binding] };
+}
+
+/** Removes a grant made by hand. GitHub would give its own back at the next check. */
+export function withoutManualRole(principal: Principal, role: Role, scope: RoleScope): Principal {
+  const roles = principal.roles.filter((binding) => !sameBinding(binding, { role, scope }));
+  if (
+    roles.length === principal.roles.length &&
+    roles.some((binding) => binding.role === role && binding.source === 'github')
+  )
+    throw new CredentialStoreRefusalError(
+      `GitHub grants '${principal.id}' the ${role} role, so it cannot be taken away here.\n` +
+        `Next: remove the person from the organization, or retire them: farmslot principal retire ${principal.id}`,
+      'ROLE_GRANTED_BY_GITHUB',
+    );
+  return { ...principal, roles };
 }

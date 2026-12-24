@@ -110,5 +110,80 @@
       "I7": true
     },
     "reachabilityHash": "a241febc87ad12b83ea199e46a6dff2cae08608ee22673dc364dfc2886e4529d"
+  },
+  {
+    "method": "member.pr.list",
+    "class": "member",
+    "handler": "services/gateway/src/server/routes/member.ts",
+    "assertions": {
+      "I1": true,
+      "I2": true,
+      "I3": true,
+      "I4": true,
+      "I5": true,
+      "I6": true,
+      "I7": true
+    },
+    "reachabilityHash": "6c5e5e81965b636ede85e19861deb2988b7cba4333b60d538f8e6f36fe92cb83"
+  },
+  {
+    "method": "member.review.list",
+    "class": "member",
+    "handler": "services/gateway/src/server/routes/member.ts",
+    "assertions": {
+      "I1": true,
+      "I2": true,
+      "I3": true,
+      "I4": true,
+      "I5": true,
+      "I6": true,
+      "I7": true
+    },
+    "reachabilityHash": "a31aac197163b38ed9bfa59d0fd139ee339945cf33c207b42a0b94a5527cbd41"
+  },
+  {
+    "method": "member.node.list",
+    "class": "member",
+    "handler": "services/gateway/src/server/routes/member.ts",
+    "assertions": {
+      "I1": true,
+      "I2": true,
+      "I3": true,
+      "I4": true,
+      "I5": true,
+      "I6": true,
+      "I7": true
+    },
+    "reachabilityHash": "eaf96093deafa78a91b837a9bc94684262f69624b39192bd34931f7f4602b533"
+  },
+  {
+    "method": "pairing.createSelf",
+    "class": "member",
+    "handler": "services/gateway/src/server/routes/member.ts",
+    "assertions": {
+      "I1": true,
+      "I2": true,
+      "I3": true,
+      "I4": true,
+      "I5": true,
+      "I6": true,
+      "I7": true
+    },
+    "reachabilityHash": "7a89b70dcb0bdf84422eb6b33f205caf549910ac9d26e8a7cc5401df2ceeb777"
+  },
+  {
+    "method": "prReview.request",
+    "class": "member",
+    "handler": "services/gateway/src/server/routes/member.ts",
+    "assertions": {
+      "I1": true,
+      "I2": true,
+      "I3": true,
+      "I4": true,
+      "I5": true,
+      "I6": true,
+      "I7": true
+    },
+    "reachabilityHash": "a444393e00a83382b582867ba4f02cb95963a90d1313f68a21e8a8aff81062a2"
   }
 ]

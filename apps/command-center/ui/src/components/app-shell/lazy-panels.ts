@@ -37,6 +37,7 @@ export type ShellLazyPanelKey =
   | 'devices'
   | 'copilot'
   | 'native'
+  | 'member'
   | 'config'
   | 'drops'
   | 'doctor'
@@ -149,6 +150,11 @@ export const shellLazyPanels = createLazyViewRegistry<ShellLazyPanelKey>({
     label: 'Chat',
     tagName: 'native-session-view',
     load: () => import('../chat/native-session-view.js'),
+  },
+  member: {
+    label: 'Your workspace',
+    tagName: 'member-workspace',
+    load: () => import('../member/member-workspace.js'),
   },
   config: {
     label: 'Settings',
@@ -300,8 +306,8 @@ export function lazyPanelKeyForRoute(
 export function preloadShellRoutePanel(
   host: Pick<AppShellHost, 'route' | 'terminalLaunchParam' | 'shownWorkspaceAccess'>,
 ): void {
-  if (host.shownWorkspaceAccess === 'native') {
-    void shellLazyPanels.load('native');
+  if (host.shownWorkspaceAccess === 'native' || host.shownWorkspaceAccess === 'member') {
+    void shellLazyPanels.load(host.route === 'prs' ? 'member' : 'native');
     return;
   }
   const key = lazyPanelKeyForRoute(host.route, host.terminalLaunchParam);

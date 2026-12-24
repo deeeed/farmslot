@@ -12,6 +12,7 @@ import {
   Events,
   type FleetStatus,
   type FleetStatusResult,
+  type GatewayWorkspaceAccess,
   type GitHubRateLimitPayload,
   isTerminalRunStatus,
   mergeRunListObservations,
@@ -98,7 +99,7 @@ export function isHydrating(s: AppState, slice: HydratedSlice): boolean {
 export interface AppState {
   connection: ConnectionState;
   /** Access level of the account the shown workspace belongs to; kept across a transient disconnect. */
-  workspaceAccess: 'farm' | 'native' | 'none';
+  workspaceAccess: GatewayWorkspaceAccess;
   hydrated: HydratedSlices;
   // `true` iff the most recent bootstrap snapshot RPC for this slice
   // rejected. Views consult this on the hydrating→hydrated transition to
@@ -223,7 +224,7 @@ function clearWorkspaceState(): void {
 interface WorkspaceOwner {
   credentialGeneration: number;
   principalId: string | null;
-  access: 'farm' | 'native' | 'none';
+  access: GatewayWorkspaceAccess;
 }
 
 let workspaceOwner: WorkspaceOwner | null = null;
@@ -260,10 +261,6 @@ function syncWorkspaceOwner(conn: ConnectionState): boolean {
 }
 
 const workspaceOwnerListeners = new Set<() => void>();
-
-function notifyWorkspaceOwnerChange(): void {
-  for (const listener of workspaceOwnerListeners) listener();
-}
 
 /** Runs after the account behind the workspace changes; never on a transient disconnect. */
 export function onWorkspaceOwnerChange(listener: () => void): () => void {
@@ -873,7 +870,7 @@ export function initState(): void {
     const ownerChanged = syncWorkspaceOwner(conn);
     bindFarmCollections();
     setConnection(conn);
-    if (ownerChanged) notifyWorkspaceOwnerChange();
+    if (ownerChanged) for (const listener of workspaceOwnerListeners) listener();
     if (conn === 'connected' && gateway.workspaceAccess === 'farm') {
       const epoch = gateway.connectionEpoch;
       void fetchInitialState(epoch);
