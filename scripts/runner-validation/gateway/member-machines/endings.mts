@@ -17,6 +17,7 @@ import {
   enrollments,
   lastEnrollment,
   gitHubToken,
+  poolFile,
   rawNode,
   joinRaw,
   enrolled,
@@ -46,6 +47,13 @@ export async function proveEndings(
   const late = await joinRaw(member, 'late');
   (await rawNode(late.machine, late.credential)).close();
   await until(() => lastEnrollment(late.machine)?.state === 'pending', 'late waits');
+  // ── Two approved machines whose pool files go missing while the gateway is down ──
+  const [restored, displaced] = [await joinRaw(member, 'restored'), await joinRaw(member, 'taken')];
+  for (const { machine, credential } of [restored, displaced]) {
+    (await rawNode(machine, credential)).close();
+    await until(() => lastEnrollment(machine)?.state === 'pending', `${machine} waits`);
+    await admin.call(Methods.NODE_ENROLLMENT_APPROVE, { machine });
+  }
   // ── A credential that went out just before the gateway died ──
   const lost = await joinRaw(member, 'lost');
   assert.equal(lastEnrollment(lost.machine)?.state, 'joining');
@@ -69,8 +77,15 @@ export async function proveEndings(
       ),
     }),
   );
+  for (const { machine } of [restored, displaced]) fs.rmSync(poolFile(machine));
+  const operatorPool = JSON.parse(fs.readFileSync(poolFile('opbox'), 'utf8'));
+  fs.writeFileSync(
+    poolFile('operator-second'),
+    JSON.stringify({ ...operatorPool, machine: displaced.machine, slots: [] }),
+  );
   // The next gateway dies between saving the record and saving the credential.
-  const records = 1 + 2;
+  // Three enrollments end at its start, and the next record is the one it dies after.
+  const records = 1 + 3;
   gateway = await startGateway({
     ...gatewayEnv,
     KILL_AFTER_ENROLLMENT_RECORDS: String(records),
@@ -81,6 +96,11 @@ export async function proveEndings(
   await assertGone(lost.machine, lost.credential, lost.code);
   assert.equal(lastEnrollment(lost.machine)?.endedBecause, 'incomplete');
   pass('24 hours without an answer revokes the credential');
+  assert.equal(JSON.parse(fs.readFileSync(poolFile(restored.machine), 'utf8')).slots.length, 0);
+  assert.equal(lastEnrollment(restored.machine)?.state, 'active');
+  await assertGone(displaced.machine, displaced.credential, displaced.code);
+  assert.equal(lastEnrollment(displaced.machine)?.endedBecause, 'incomplete');
+  pass('a lost pool file comes back, unless an operator took the name');
   const again = await client(await gitHubToken(CAM));
   const died = new Promise((resolve) => gateway.once('exit', resolve));
   const halfway = await joinRaw(again, 'half').then(
@@ -93,7 +113,9 @@ export async function proveEndings(
   assert.equal(lastEnrollment('cam-gh-half')?.state, 'joining', 'the record was saved');
   gateway = await startGateway(gatewayEnv);
   assert.equal(lastEnrollment('cam-gh-half')?.endedBecause, 'incomplete');
-  const strays = readStore().principals.filter(({ subject }) => subject.type === 'node');
+  const strays = readStore().principals.filter(
+    ({ subject }) => subject.type === 'node' && subject.machine !== restored.machine,
+  );
   assert.deepEqual(strays, [], 'no node identity is left');
   const retry = await client(await gitHubToken(CAM));
   assert.equal((await joinRaw(retry, 'half')).machine, 'cam-gh-half');

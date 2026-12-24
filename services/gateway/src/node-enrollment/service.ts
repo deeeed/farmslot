@@ -209,6 +209,21 @@ function hasCredential(store: CredentialStore, record: EnrollmentRecord): boolea
   );
 }
 
+/** False when an operator took the machine's file or a slot name after the pool file went missing. */
+function restorePool(record: EnrollmentRecord, store: CredentialStore): boolean {
+  const holder = poolFileOwner(record.machine);
+  if (holder !== undefined) return holder === record.nodePrincipalId;
+  try {
+    assertNamesFree(record.machine, record.slotIds, store, record);
+  } catch (error) {
+    // The operator's machine keeps the name, and the member adds theirs again under another one.
+    if (error instanceof GatewayMethodError && error.code === 'MACHINE_NAME_TAKEN') return false;
+    throw error;
+  }
+  writeRegisteredPool(record);
+  return true;
+}
+
 /** Ends what ran out or lost its credential, and makes the pool files agree with the records. */
 export function reconcileEnrollments(
   runtime: GatewayAuthRuntime,
@@ -222,10 +237,8 @@ export function reconcileEnrollments(
     else if (record.state !== 'active') {
       if (now - Date.parse(record.requestedAt) >= ANSWER_LIMIT_MS)
         endEnrollment(runtime, record, 'expired');
-    } else {
-      if (poolFileOwner(record.machine) === undefined) writeRegisteredPool(record);
-      registerNow(record);
-    }
+    } else if (restorePool(record, store)) registerNow(record);
+    else endEnrollment(runtime, record, 'incomplete');
   }
   if (!starting) return;
   for (const record of enrollmentRecords())

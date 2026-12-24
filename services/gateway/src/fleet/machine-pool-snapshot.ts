@@ -22,6 +22,8 @@ export interface MachinePoolSnapshot {
   readonly localMachines: readonly string[];
   readonly firstSlotByMachine: ReadonlyMap<string, string>;
   readonly poolBySlot: ReadonlyMap<string, SlotPools>;
+  /** Slots of members' machines, also when another pool declares the same id first. */
+  readonly registeredSlots: ReadonlyMap<string, string>;
 }
 
 const indexed = new WeakMap<SlotPools, MachinePoolSnapshot>();
@@ -35,6 +37,7 @@ export function indexMachinePoolSnapshot(pools: SlotPools): MachinePoolSnapshot 
   const entriesByMachine = new Map<string, PoolEntry[]>();
   const settingsByMachine = new Map<string, PoolEntry[]>();
   const poolBySlot = new Map<string, SlotPools>();
+  const registeredSlots = new Map<string, string>();
   for (const entry of pools) {
     const { machine, slots } = entry.pool;
     if (typeof machine !== 'string' || !machine) continue;
@@ -52,8 +55,10 @@ export function indexMachinePoolSnapshot(pools: SlotPools): MachinePoolSnapshot 
     }
     inventories.push(entry);
     if (Array.isArray(slots))
-      for (const slot of slots)
+      for (const slot of slots) {
         if (slot.id && !poolBySlot.has(slot.id)) poolBySlot.set(slot.id, [entry]);
+        if (slot.id && entry.pool.registration) registeredSlots.set(slot.id, machine);
+      }
     const entries = entriesByMachine.get(machine);
     if (entries) entries.push(entry);
     else entriesByMachine.set(machine, [entry]);
@@ -93,6 +98,7 @@ export function indexMachinePoolSnapshot(pools: SlotPools): MachinePoolSnapshot 
     localMachines,
     firstSlotByMachine,
     poolBySlot,
+    registeredSlots,
   };
   indexed.set(pools, snapshot);
   return snapshot;

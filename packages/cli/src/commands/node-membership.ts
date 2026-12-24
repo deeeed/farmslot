@@ -61,7 +61,7 @@ export function registerNodeMembershipCommands(node: Command): void {
         if (output.json) output.writeJson({ machine, home, state });
         else
           output.write(
-            `This machine is ${machine}. An administrator has 24 hours to approve it${flags.service ? '' : ' once its node connects'}; until then it does nothing.\n`,
+            `This machine is ${machine}. An administrator has 24 hours from now to approve it${flags.service ? '' : ', and can do so only after its node connects'}. Until then it does nothing.\n`,
           );
       } catch (error) {
         output.error(error instanceof Error ? error.message : String(error));

@@ -1326,13 +1326,22 @@ test("a member's node installs and leaves beside the nodes already on the machin
     );
 });
 
-test("deploy-node never connects to a member's machine", (t) => {
-  const fixture = cliFixture(t);
-  fixture.write('pool/sam-mbp.json', '{"machine":"sam-mbp","registration": {"state":"active"}}');
-  fixture.write('bin/ssh', '#!/bin/sh\necho ssh >> "$HOME/ssh.log"\nexit 1\n', true);
-  assert.throws(() => fixture.deploy({ machine: 'sam-mbp' }), /is a member's own machine/);
-  assert.equal(fs.existsSync(path.join(fixture.home, 'ssh.log')), false);
-});
+for (const [farm, pool] of [
+  ['a checkout', 'pool'],
+  ['the default layout-2 home', 'home/.farmslot/pool'],
+])
+  test(`deploy-node never connects to a member's machine of ${farm}`, (t) => {
+    const fixture = cliFixture(t);
+    if (pool !== 'pool')
+      fixture.write('home/.farmslot/config/instance.json', '{"layout":2,"name":"prod"}');
+    fixture.write(
+      `${pool}/sam-mbp.json`,
+      '{"machine":"sam-mbp","registration": {"state":"active"}}',
+    );
+    fixture.write('bin/ssh', '#!/bin/sh\necho ssh >> "$HOME/ssh.log"\nexit 1\n', true);
+    assert.throws(() => fixture.deploy({ machine: 'sam-mbp' }), /is a member's own machine/);
+    assert.equal(fs.existsSync(path.join(fixture.home, 'ssh.log')), false);
+  });
 
 test('a local deploy refuses to write a service definition without a node token', (t) => {
   const fixture = cliFixture(t);

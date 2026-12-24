@@ -32,7 +32,19 @@ function shellQuote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
+/** The deploying machine's own farm. `--source-pool` prints its pool before the target is contacted. */
+function sourcePaths() {
+  return resolveFarmPaths({
+    role: 'gateway',
+    checkoutRoot: process.env.FARMSLOT_ROOT || fileURLToPath(new URL('../../', import.meta.url)),
+  });
+}
+
 function main(): void {
+  if (process.argv[2] === '--source-pool') {
+    console.log(sourcePaths().pool);
+    return;
+  }
   // The target reads its marker. No path on the deploying machine stands in for it.
   const [inputHome, userHome, uid, port] = process.argv.slice(2);
   const home = path.posix.resolve(inputHome);
@@ -77,10 +89,7 @@ function main(): void {
   );
   if (!Number.isInteger(gatewayPort) || gatewayPort < 1 || gatewayPort > 65535)
     throw new Error('Invalid gateway port');
-  const source = resolveFarmPaths({
-    role: 'gateway',
-    checkoutRoot: process.env.FARMSLOT_ROOT || fileURLToPath(new URL('../../', import.meta.url)),
-  });
+  const source = sourcePaths();
   const sourceHome = deploySourceHome({ home, userHome, config }, source.home);
   const values = {
     SOURCE_POOL_DIR: source.pool,

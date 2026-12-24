@@ -30,13 +30,12 @@ use_member_enrollment() {
 
 # A registered machine is reached only through its node connection, so nothing here may SSH to it.
 refuse_registered_machine() {
-  local dir
-  for dir in "${FARMSLOT_POOL_DIR:-}" "${FARMSLOT_HOME:+$FARMSLOT_HOME/pool}" "$REPO_ROOT/pool"; do
-    if [[ -n "$dir" ]] && grep -Eqs '"registration"[[:space:]]*:' "$dir/$1.json"; then
-      echo "[deploy] ERROR: $1 is a member's own machine; its owner updates it there" >&2
-      exit 1
-    fi
-  done
+  local pool_dir
+  pool_dir=$(cd "$REPO_ROOT" && node --import tsx "$SCRIPT_DIR/lib/deploy-paths.mts" --source-pool) || exit 1
+  if grep -Eqs '"registration"[[:space:]]*:' "$pool_dir/$1.json"; then
+    echo "[deploy] ERROR: $1 is a member's own machine; its owner updates it there" >&2
+    exit 1
+  fi
 }
 
 # Stops the selected home's service and removes its definition, which carries the credential.

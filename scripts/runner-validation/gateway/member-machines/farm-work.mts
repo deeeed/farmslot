@@ -95,8 +95,14 @@ export async function proveNoFarmWork(
   pass('5 farm work aimed at the machine is refused', { ...farmWork, ...gates });
 
   // ── SSH ──
+  const runScript = ([script, ...args]: string[]) =>
+    spawnSync('bash', [path.join(source, 'scripts', script), ...args], {
+      cwd: source,
+      encoding: 'utf8',
+      env: { ...env, ...gatewayEnv },
+      timeout: 60_000,
+    });
   const touch = async () => {
-    const before = sshStarts().length;
     await attempt(Methods.FLEET_REFRESH, {});
     await attempt(Methods.SLOT_REFRESH, { slotId });
     await attempt(Methods.SLOT_CHECK, { slotId });
@@ -106,29 +112,27 @@ export async function proveNoFarmWork(
     await attempt(Methods.TERMINAL_SUBSCRIBE, { slotId, interactive: true, cols: 80, rows: 24 });
     await attempt(Methods.TMUX_LIST, { machine: MACHINE });
     assert.match(await attempt(Methods.NODE_DEPLOY, { machine: MACHINE }), /MACHINE_OWNER_ONLY/u);
-    for (const script of [
-      ['post-review.sh', '--pr', '1', '--repo', 'a/b', '--commit-id', 'a'.repeat(40)].concat([
-        '--slot',
-        slotId,
-        '--task-dir',
-        '.task/x',
-        '--dry-run',
-      ]),
-      ['sync-fixtures.sh', '--slot', slotId],
-      ['audit-remote-path.sh'],
-      ['deploy-node.sh', MACHINE],
-    ])
-      spawnSync('bash', [path.join(source, 'scripts', script[0]), ...script.slice(1)], {
-        cwd: source,
-        env: { ...env, ...gatewayEnv },
-        timeout: 60_000,
-      });
+    const scripts: Array<[args: string[], refusal: RegExp]> = [
+      [
+        ['post-review.sh', '--pr', '1', '--repo', 'a/b', '--commit-id', 'a'.repeat(40)].concat([
+          ...['--slot', slotId, '--task-dir', '.task/x', '--dry-run'],
+        ]),
+        /never connects to it over SSH/u,
+      ],
+      [['sync-fixtures.sh', '--slot', slotId], /never connects to it over SSH/u],
+      [['deploy-node.sh', MACHINE], /is a member's own machine/u],
+    ];
+    for (const [args, refused] of scripts)
+      assert.match(runScript(args).stderr, refused, `${args[0]} refuses the machine`);
+    const audit = runScript(['audit-remote-path.sh']).stdout;
+    assert.ok(audit.includes('opbox') && !audit.includes(MACHINE), audit);
     await attempt(Methods.SLOT_REFRESH, { slotId: 'opbox-1' });
     await attempt(Methods.SLOT_CHECK, { slotId: 'opbox-1' });
+    const before = sshStarts().length;
     const terminal = { slotId: 'opbox-1', interactive: true, cols: 80, rows: 24 };
     await attempt(Methods.TERMINAL_SUBSCRIBE, terminal);
-    // The operator terminal's own SSH is the last thing asked for, so its start ends the wait.
-    await until(() => sshStarts().length > before, 'an SSH start for the operator machine');
+    // Only the terminal is still running, so the next SSH start is its own.
+    await until(() => sshStarts().length > before, 'the SSH start of the operator terminal');
   };
   await touch();
   await stop(laptopNode);

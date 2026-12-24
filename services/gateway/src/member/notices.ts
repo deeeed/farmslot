@@ -5,7 +5,7 @@ import { Events } from '@farmslot/protocol';
 import { getNode } from '../fleet/machine-registry.js';
 import type { AccessWanted, RepositoryAccess } from '../github-identity/repository-access.js';
 import { notifyPRListInterest } from '../methods/pr/list-cache.js';
-import { liveEnrollments } from '../node-enrollment/records.js';
+import { liveEnrollment } from '../node-enrollment/records.js';
 import { hasOpenHeldRequests, requestedRepositories } from '../pr-rules/held-requests.js';
 import { resourceRevisions } from '../resources/revisions.js';
 import type { GatewayAuthRuntime } from '../security/auth.js';
@@ -113,17 +113,22 @@ export function heldRequestsChanged(): void {
   send(Events.PR_REVIEW_HELD_UPDATED);
 }
 
-let onlineMachines = '';
+/** Whether each approved machine was connected when administrators were last told. */
+const enrolledOnline = new Map<string, boolean>();
 
-/** Administrators see which approved machines are connected; other node changes do not matter there. */
-function enrolledMachinesChanged(): void {
-  const online = liveEnrollments()
-    .filter(({ machine }) => getNode(machine))
-    .map(({ machine }) => machine)
-    .join(' ');
-  if (online === onlineMachines) return;
-  onlineMachines = online;
-  send(Events.NODE_ENROLLMENT_UPDATED);
+/** Most node changes are health readings; this looks up only the machines that changed. */
+function enrolledMachinesChanged(machines: readonly string[]): void {
+  let changed = false;
+  for (const machine of machines) {
+    if (!liveEnrollment({ machine })) {
+      enrolledOnline.delete(machine);
+      continue;
+    }
+    const online = getNode(machine) !== undefined;
+    changed ||= enrolledOnline.get(machine) !== online;
+    enrolledOnline.set(machine, online);
+  }
+  if (changed) send(Events.NODE_ENROLLMENT_UPDATED);
 }
 
 /** A machine joined, waits, was answered or left. */
@@ -140,7 +145,9 @@ export function startMemberNotices(sender: Send, passMs = PASS_MS): () => void {
       ({ key }) => key.family === 'upstream' && key.queryId === BOARD_QUERY_ID,
     );
     const nodes = changes.some(({ key }) => key.family === 'node');
-    if (nodes) enrolledMachinesChanged();
+    enrolledMachinesChanged(
+      changes.flatMap(({ key }) => (key.family === 'node' && 'nodeId' in key ? [key.nodeId] : [])),
+    );
     if (board || nodes) checkSoon();
     if (board || changes.some(({ key }) => key.family === 'pr-automation')) heldListChangedSoon();
   });

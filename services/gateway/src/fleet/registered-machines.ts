@@ -8,10 +8,8 @@ function refusal(machine: string): string {
 }
 
 export function registeredSlotRefusal(slotId: string): string | null {
-  const pool = readMachinePoolSnapshot()
-    .poolBySlot.get(slotId)
-    ?.find((entry) => entry.pool.registration)?.pool;
-  return pool ? refusal(pool.machine) : null;
+  const machine = readMachinePoolSnapshot().registeredSlots.get(slotId);
+  return machine === undefined ? null : refusal(machine);
 }
 
 export function registeredMachineRefusal(machine: string): string | null {
