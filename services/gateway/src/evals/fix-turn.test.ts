@@ -354,6 +354,7 @@ test('a reference is recognised in any form, and paths inside the checkout are n
   const at = '/work/product';
   const references = {
     mobile: { repo_url: 'https://example.invalid/declared.git', local_name: 'Declared' },
+    odd: { repo_url: 'https://example.invalid/odd.git', local_name: 'product, declared' },
     own: { repo_url: 'https://example.invalid/product.git', local_name: 'product' },
   };
   for (const text of [
@@ -365,6 +366,11 @@ test('a reference is recognised in any form, and paths inside the checkout are n
     'see /work/sibling/a.ts',
     'see /work/product-2/a.ts',
     'see /WORK/Product-Ref.',
+    'Compare with "/work/product@2/src/a.ts"',
+    'Compare with "/work/product copy/src/a.ts"',
+    'Compare with "/work/product+baseline/src/a.ts"',
+    'Compare with /work/product.old/a.ts',
+    'Compare with "/work/product, declared/a.ts"',
     'as declared/src/a.ts does',
     'compare ../sibling/a.ts',
     '/work/product/../sibling/a.ts',
@@ -376,6 +382,7 @@ test('a reference is recognised in any form, and paths inside the checkout are n
     'See /work/product/src/a.ts and "/work/product".',
     'Run it in /work/product. The href and preference stay; ref-counting too.',
     'GET /api/v1/items returned 500',
+    'PATH=/work/product/bin:/usr/bin and (/work/product)',
   ])
     assert.equal(mentionsReference(text, at, references), false, text);
 });

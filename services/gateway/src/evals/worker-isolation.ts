@@ -56,13 +56,18 @@ export function mentionsReference(
   const own = repo.toLowerCase();
   const ownName = path.posix.basename(own);
   if (/\w-ref(?![\w-])|\.\.\/|~\/|\$\{?home\b/u.test(found)) return true;
+  // Only the exact checkout is exempt: `repo copy`, `repo@2` and `repo-2` are siblings.
+  const ownPath = /^(?:$|[/\n"'`)\]:]|[.,;!?](?:\s|$))/u;
   const besideCheckout = found.split(`${path.posix.dirname(own)}/`).slice(1);
-  if (besideCheckout.some((rest) => /^[\w.-]*/u.exec(rest)![0].replace(/\.+$/u, '') !== ownName))
+  if (
+    besideCheckout.some((at) => !at.startsWith(ownName) || !ownPath.test(at.slice(ownName.length)))
+  )
     return true;
   const outsideOwn = found.replaceAll(own, '');
   return Object.values(referenceRepos ?? {}).some(({ local_name: name }) => {
     const reference = name?.trim().toLowerCase();
-    return Boolean(reference) && reference !== ownName && outsideOwn.includes(reference!);
+    if (!reference || reference === ownName) return false;
+    return (reference.startsWith(ownName) ? found : outsideOwn).includes(reference);
   });
 }
 
