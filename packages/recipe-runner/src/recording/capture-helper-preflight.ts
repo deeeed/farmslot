@@ -54,6 +54,7 @@ export interface CaptureHelperLockDiagnostic {
 }
 
 export interface CaptureSlotWait {
+  /** Bounds the wait for the slot. An attempt that already started keeps its own limits. */
   waitMs: number;
   pollMs: number;
 }

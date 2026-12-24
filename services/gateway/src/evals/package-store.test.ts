@@ -20,7 +20,7 @@ import { resolveHarnessProfile } from '../runners/registry.js';
 import { TEMPLATE_PROVENANCE_INPUT } from '../tasks/writer.js';
 
 import { firstOutputFixture } from './first-output.test-support.js';
-import { FINAL_OUTPUT_DIFF_COPY, FIRST_OUTPUT_DIFF_COPY } from './judge-shared-evidence.js';
+import { FINAL_OUTPUT_DIFF_COPY, FIRST_OUTPUT_DIFF_COPY } from './output-diff-files.js';
 import {
   computeCandidateStrategyFingerprint,
   computeExperimentKey,
@@ -727,7 +727,7 @@ for (const retained of [true, false]) {
     const taskDir = path.join(root, 'task');
     const link = run.engineState!.evalExperiment!;
     const blind = link.blind!;
-    blind.firstOutput!.diff = { ...blind.firstOutput!.diff, artifactPath: 'artifacts/diff.txt' };
+    blind.firstOutput!.diff = { ...blind.firstOutput!.diff, artifactPath: FIRST_OUTPUT_DIFF_COPY };
     const draft = await readResultPackageManifest(link.packagePath);
     await writeResultPackageManifest(link.packagePath, {
       ...draft,
@@ -784,8 +784,7 @@ for (const retained of [true, false]) {
     const finalized = await finalizeEvalResultPackageForRun(run);
     assert.ok(finalized);
     assert.deepEqual(finalized.fixTurn, fixTurn, 'without what only the run keeps');
-    // `artifacts/diff.txt` follows the checkout, so the scored diff names its own copy.
-    assert.deepEqual(finalized.diff, { ...first.diff, artifactPath: FIRST_OUTPUT_DIFF_COPY });
+    assert.deepEqual(finalized.diff, first.diff);
     assert.deepEqual(finalized.head, first.head);
     assert.deepEqual(finalized.metrics, metrics);
     const kept = new Map(finalized.validationEvidence.map((entry) => [entry.path, entry.sha256]));

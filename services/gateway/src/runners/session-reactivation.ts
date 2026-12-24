@@ -1,13 +1,12 @@
-import { isTerminalWorkerSignalStatus, type SafetyTier } from '@farmslot/protocol';
+import { isTerminalWorkerSignalStatus } from '@farmslot/protocol';
 
-import { type loadSlotVars, resolveProjectRuntimeDir } from '../core/config.js';
+import { resolveProjectRuntimeDir } from '../core/config.js';
 import { execOnSlot } from '../core/exec.js';
 import {
   listExactTmuxWindows,
   resolveExactTmuxWindowPane,
   resolveTmuxPaneId,
   resolveTmuxWindowId,
-  respawnTmuxWindowWithCommand,
   shellQuote,
   TMUX_WINDOW_RESPAWN_SETTLE_MS,
   tmuxShellSnippet,
@@ -19,13 +18,9 @@ import {
   buildLaunchCommand,
   buildRunnerSessionReloadCommand,
   RUNNER_LAUNCH_READY_TIMEOUT_MS,
-  workerShellPrefix,
 } from './launch-command.js';
 import { writeRunnerPromptSentinel } from './observability-sentinel.js';
-import {
-  type LaunchAckSignalSnapshot,
-  readLaunchAckSignalSnapshot,
-} from './prompt-delivery-evidence.js';
+import { readLaunchAckSignalSnapshot } from './prompt-delivery-evidence.js';
 import {
   captureRunnerPromptAcceptanceBaseline,
   execRunnerKeys,
@@ -34,13 +29,10 @@ import {
   normalizeRunner,
   resolveLaunchBlockerWithFreshEvidence,
   resolveSafeSendTimeoutMs,
-  type RetainedSessionHandoff,
   runnerContextResetCommand,
   runnerHasDurablePromptHandoff,
   runnerNeedsPostLaunchPrompt,
-  type RunnerPromptMutation,
   runnerRetainedSessionHandoff,
-  type RunnerSendRecoveryContext,
   runnerSupportsSessionContinuation,
   sendRunnerInstructionSafely,
   sendRunnerPostLaunchPrompt,
@@ -53,45 +45,15 @@ import {
   resolveRunnerSessionBinding,
   resumableSessionContentProbeCommand,
 } from './session-process.js';
+import {
+  respawnRetained,
+  type RunnerSessionReactivationOptions,
+} from './session-reactivation-options.js';
 
-type SlotVars = Awaited<ReturnType<typeof loadSlotVars>>;
+export type { RunnerSessionReactivationOptions };
+
 const RUNNER_SESSION_ACCEPTANCE_POLL_MS = 2_000;
 const RUNNER_TURN_TOKEN_GRACE_MS = 2_000;
-
-export interface RunnerSessionReactivationOptions {
-  vars: SlotVars;
-  runId?: string;
-  target: string;
-  runnerId: string;
-  sessionId?: string | null;
-  sessionPath?: string | null;
-  model?: string | null;
-  prompt: string;
-  effort?: string | null;
-  safetyTier?: SafetyTier;
-  /** 'off' for an autonomous run: a relaunched or resumed model has no question tool. */
-  modelQuestions?: 'off';
-  /** Optional harness profile id (`pi-stock`, `pi-farmslot-v1`, `pi-farmslot-v1+subagent`). */
-  harnessProfileId?: string | null;
-  runtimeDir?: string;
-  taskDir?: string;
-  taskFile?: string;
-  replacementReadySignalPath?: string | null;
-  replacementReadySignalAttemptId?: string | null;
-  replacementReadySignal?: LaunchAckSignalSnapshot | null;
-  launchAckSignalPath?: string | null;
-  launchAckBaseline?: LaunchAckSignalSnapshot | null;
-  acceptExistingLaunchAck?: boolean;
-  priorPromptSendAttempted?: boolean;
-  onPromptMutationStart?: RunnerPromptMutation;
-  onPromptMutationConfirmedUntouched?: RunnerPromptMutation;
-  timeoutMs?: number;
-  recovery?: RunnerSendRecoveryContext;
-  sendLogPrefix?: string;
-  forceBusyPoll?: boolean;
-  /** Override the runner's retained handoff for this delivery (extra-review follow-up). */
-  handoff?: RetainedSessionHandoff;
-}
 
 export type RetainedSessionDeliveryResult =
   | {
@@ -285,15 +247,11 @@ async function relaunchRunnerWithArgvPrompt(
       taskFile: options.taskFile,
       modelQuestions: options.modelQuestions,
       harnessProfileId: options.harnessProfileId,
+      blindTrialBoundary: options.blindTrialBoundary,
     },
   );
   try {
-    await respawnTmuxWindowWithCommand(
-      options.vars,
-      owningWindowId,
-      `${workerShellPrefix(options.vars.slotId, options.runId)}${launchCommand}`,
-      { preserveWindowAfterExit: true, beforeRespawn: options.onPromptMutationStart },
-    );
+    await respawnRetained(options, owningWindowId, launchCommand, options.onPromptMutationStart);
   } catch (error) {
     return {
       delivered: false,
@@ -468,7 +426,7 @@ async function reactivateRunnerSessionWithPrompt(
       };
     }
     await ensureNodeSupportBundle(options.vars, runtimeDir);
-    const command = `${workerShellPrefix(options.vars.slotId, options.runId)}${buildRunnerSessionReloadCommand(
+    const command = buildRunnerSessionReloadCommand(
       options.vars,
       runner,
       options.model,
@@ -484,15 +442,13 @@ async function reactivateRunnerSessionWithPrompt(
         runtimeDir,
         taskDir: options.taskDir,
         initialPrompt: options.prompt,
+        blindTrialBoundary: options.blindTrialBoundary,
       },
-    )}`;
+    );
     await ensureWorkerContinuationReady(options.vars.slotId);
-    await respawnTmuxWindowWithCommand(options.vars, options.target, command, {
-      preserveWindowAfterExit: true,
-      beforeRespawn: async () => {
-        paneMutationStarted = true;
-        await options.onPromptMutationStart?.();
-      },
+    await respawnRetained(options, options.target, command, async () => {
+      paneMutationStarted = true;
+      await options.onPromptMutationStart?.();
     });
     let trustPromptConfirmed = false;
     let acknowledgedWithoutTurnTokenAt: number | null = null;

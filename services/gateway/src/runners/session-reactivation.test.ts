@@ -270,6 +270,12 @@ const vars = {
   resourceVars: { platform: 'ios', slot_id: 'runner-local-test-1' },
 } as SlotVars;
 
+/** A process that replaces a capsule trial's worker starts in the trial's boundary. */
+function assertInsideCapsule(launch: string) {
+  assert.match(launch, /\/usr\/bin\/env -i/u);
+  assert.match(launch, /\/work\/capsule\/boundary\/gh-config/u);
+}
+
 test('Cursor retained handoff relaunches with argv and waits for the scoped task signal', async (t) => {
   commands.length = 0;
   let mutationStarts = 0;
@@ -356,6 +362,8 @@ test('Pi fix handoff launches its task file without typing into the prior sessio
     replacementReadySignalPath: '/tmp/PRIOR-TASK-SIGNAL.json',
     launchAckSignalPath: '/tmp/REVIEW-FIX-SIGNAL.json',
     timeoutMs: 1_000,
+    taskDir: 'tasks/run-1',
+    blindTrialBoundary: { capsule: '/work/capsule', baseSha: 'a'.repeat(40) },
   });
   assert.deepEqual(result, {
     delivered: true,
@@ -363,6 +371,7 @@ test('Pi fix handoff launches its task file without typing into the prior sessio
     runnerReplaced: true,
   });
   const command = launchScripts.at(-1) ?? '';
+  assertInsideCapsule(command);
   assert.match(command, /--model '?router\/GLM-5[.]3-Flash-s12'?/);
   assert.match(command, /FARMSLOT_TASK_FILE=/);
   assert.match(command, /tasks\/run-1\/REVIEW-FIX[.]md/);
@@ -839,12 +848,15 @@ test('retained resume accepts a slot-clock prompt hook emitted before respawn-wi
     sessionPath: '/sessions/session-123.jsonl',
     prompt: 'Read and execute TASK.md',
     runtimeDir: '.farmslot/runtime/test-project',
+    taskDir: 'tasks/run-1',
+    blindTrialBoundary: { capsule: '/work/capsule', baseSha: 'a'.repeat(40) },
   });
   assert.deepEqual(result, {
     delivered: true,
     acknowledgement: 'structured',
     turnToken: 'session-123:test-turn',
   });
+  assertInsideCapsule(launchScripts.at(-1) ?? '');
 
   const command = `${commands.join('\n')}\n${launchScripts.at(-1) ?? ''}`;
   const resumeIndex = command.indexOf('--resume');

@@ -79,7 +79,7 @@ import {
   slotWriteFileAtomic,
 } from '../core/slot-io.js';
 import { usesEvalTrialCapsule, workerFamilyId } from '../evals/trial-policy.js';
-import { BLIND_EVAL_ISOLATION, blindReferenceBindings } from '../evals/worker-isolation.js';
+import { blindIsolation, blindReferences } from '../evals/worker-isolation.js';
 import {
   buildFollowUpScopeContractSection,
   materializeInheritedContext,
@@ -1130,7 +1130,7 @@ export async function writeTaskFile(
   const supportVars = await supportDirTemplateVars(slotVars, projectVars);
   const runtimeBindings = {
     farmslot_dir: supportVars.farmslot_dir,
-    ...blindReferenceBindings(run, projectVars.projectJson.reference_repos),
+    ...blindReferences(run, projectVars.projectJson.reference_repos),
   };
 
   // Run and slot values set above stay reserved: a slot var never replaces them.
@@ -1480,7 +1480,7 @@ export async function writeTaskFile(
     (run.engineState?.evalExperiment?.blind?.executionPolicy === 'normal-slot'
       ? '\nDo not look up the original answer: do not fetch or read newer Git history, reference PRs or patches, earlier task artifacts, or other checkouts to find the fix.\n'
       : '') +
-    (blindTrial ? BLIND_EVAL_ISOLATION : '') +
+    blindIsolation(run) +
     (run.flowType === 'review-pr'
       ? `\n\n${renderApprovalPolicy(projectVars.projectJson.approvalPolicy)}\n\n${renderReviewResultInstructions('artifacts/review-result.json')}`
       : '');

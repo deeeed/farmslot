@@ -40,7 +40,7 @@ import {
 import { GatewayMethodError } from '../core/method-error.js';
 import { shellQuote } from '../core/tmux.js';
 import { projectWorkerTemplatePath } from '../core/worker-templates.js';
-import { BLIND_EVAL_ISOLATION, blindReferenceBindings } from '../evals/worker-isolation.js';
+import { blindIsolation, blindReferences, judgeReferences } from '../evals/worker-isolation.js';
 import { remoteBranchRefspec } from '../methods/slot/slot-tracking.js';
 import { PUBLISH_PACKAGE_MAX_DEPTH } from '../run-completion/publish-package-scope.js';
 import { buildReviewPlanningBrief } from '../run-engine/review-artifacts.js';
@@ -447,6 +447,7 @@ Use the task's mark wrapper for this reviewer checklist. Preserve the parent wor
 
   // Expand {{VAR}} placeholders
   const supportVars = await supportDirTemplateVars(vars, pv, template);
+  Object.assign(supportVars, judgeReferences(run, pv?.projectJson.reference_repos));
   const replacements: Record<string, string> = {
     TASK_DIR: taskDir,
     REPO: vars.remoteRepo,
@@ -544,10 +545,9 @@ export async function expandReviewFixTemplate(
     ? ''
     : `## Reviewer lane feedback\n\nRead every lane's feedback before applying the findings.\n\n${replacements.REVIEW_FEEDBACK_FILES}\n\n`;
   const source = `Review fix template for ${run.project}`;
-  const bindings = blindReferenceBindings(run, pv.projectJson.reference_repos);
+  const bindings = blindReferences(run, pv.projectJson.reference_repos);
   const brief = await renderRoleTemplate(template, vars, pv, replacements, source, bindings);
-  const isolation = run.engineState?.evalExperiment?.blind ? BLIND_EVAL_ISOLATION : '';
-  return `${feedbackSection}${brief}${isolation}`;
+  return `${feedbackSection}${brief}${blindIsolation(run)}`;
 }
 
 export async function getReviewConfig(project: string): Promise<ReviewConfig> {

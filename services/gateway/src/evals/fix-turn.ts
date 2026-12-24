@@ -1,6 +1,5 @@
 // The one worker fix turn an eval trial can opt in to with `reviewMaxRetries: 1`. The judge's first
 // verdict and the frozen first output stay as they are; what the turn leaves is recorded beside them.
-import { copyFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 
 import type {
@@ -13,17 +12,18 @@ import type {
 
 import { withNativeReviewMutation } from '../review/native-review-operation.js';
 import type { ReviewResult } from '../review/orchestrator.js';
-import { atomicWriteTextFile, sha256Text } from '../run-engine/diff-artifact-utils.js';
+import { sha256Text } from '../run-engine/diff-artifact-utils.js';
 import { captureRunDiffSnapshot } from '../run-engine/diff-artifacts.js';
 import { getRun, persistRunNow } from '../runs/store.js';
 
 import { stablePatchId } from './blind-inputs.js';
 import { ownedEpoch, updateBlind, verifyBlindTrialGit } from './blind-trial.js';
-import { FINAL_OUTPUT_DIFF_COPY, FIRST_OUTPUT_DIFF_COPY } from './judge-shared-evidence.js';
+import { FINAL_OUTPUT_DIFF_COPY, writeOutputDiff } from './output-diff-files.js';
 import { usesEvalTrialCapsule } from './trial-policy.js';
 
 export const EVAL_REVIEW_SCOPE = 'eval-first-output';
 export const FIX_TURN_LOST = 'The worker fix turn did not finish; the first findings stand.';
+export const FIX_TURN_BLOCKED = 'The worker blocked its fix; the first findings stand.';
 
 /** The trial's fix pass once its send was recorded, whatever became of it. */
 export function evalFixContext(run: Run): AgentContext | undefined {
@@ -63,19 +63,16 @@ function settledReReview(run: Run, first: ReviewResult): ReviewResult | undefine
       context.reviewResultValidatedAt,
   );
   if (!attempt || !settled) return undefined;
+  const attempts = [...(first.attempts ?? []), attempt];
+  // As without a restart, a review never clears the worker's own block.
+  if (evalFixContext(run)?.status !== 'complete')
+    return { ...first, verdict: 'blocked', reason: FIX_TURN_BLOCKED, attempts };
   return {
     ...first,
     verdict: attempt.verdict === 'pass' ? 'pass' : 'issues',
     issues: attempt.issues ?? [],
-    attempts: [...(first.attempts ?? []), attempt],
+    attempts,
   };
-}
-
-/** The fix rewrites the shared `artifacts/diff.txt`, so each output gets a path of its own. */
-async function copyTaskDiff(run: Run, source: string, copy: string): Promise<void> {
-  const target = path.join(path.dirname(run.taskFile!), copy);
-  await mkdir(path.dirname(target), { recursive: true });
-  await copyFile(source, target);
 }
 
 async function captureFinalOutput(
@@ -99,8 +96,8 @@ async function captureFinalOutput(
   if (!diff.headSha || diff.baseSha !== blind.baseSha || diffText === undefined)
     return { reason: 'The final output could not be captured against the blind base.' };
   const diffPath = path.join(path.dirname(packagePath), 'final-output.diff');
-  await atomicWriteTextFile(diffPath, diffText);
-  await copyTaskDiff(run, diffPath, FINAL_OUTPUT_DIFF_COPY);
+  if (diff.artifactPath) diff.artifactPath = FINAL_OUTPUT_DIFF_COPY;
+  await writeOutputDiff(run, diffPath, diffText, diff.artifactPath);
   return {
     reason,
     finalOutput: {
@@ -108,9 +105,17 @@ async function captureFinalOutput(
       capturedAt: new Date().toISOString(),
       diffSha256: sha256Text(diffText),
       patchId: await stablePatchId(diffText),
-      diff: diff.artifactPath ? { ...diff, artifactPath: FINAL_OUTPUT_DIFF_COPY } : diff,
+      diff,
     },
   };
+}
+
+/** The fix context exists before its send, so a turn a restart lost needs proof of acceptance. */
+function fixReachedWorker(run: Run, result: ReviewResult): boolean {
+  const fix = evalFixContext(run);
+  if (!fix || result.fixDeliveryFailure) return false;
+  if (result.reason !== FIX_TURN_LOST || fix.status !== 'failed') return true;
+  return Boolean(fix.promptAcceptance ?? fix.nativeCommandId);
 }
 
 /**
@@ -136,11 +141,10 @@ export async function runEvalFixTurn(
   const attempts = result.attempts ?? first.attempts ?? [];
   // A blocked, lost or unreviewed fix leaves no new verdict: the first findings stand.
   const reviewed = attempts.length > 1 && !result.skipped && result.verdict !== 'blocked';
-  const delivered = !result.fixDeliveryFailure && Boolean(evalFixContext(run));
+  const delivered = fixReachedWorker(run, result);
   const captured = delivered
     ? await captureFinalOutput(run, blind, link.packagePath)
     : { reason: 'The findings did not reach the worker.' };
-  await copyTaskDiff(run, link.blind.firstOutput.diffPath, FIRST_OUTPUT_DIFF_COPY);
   const ended = result.reason ?? (delivered && !reviewed ? FIX_TURN_LOST : undefined);
   const reason = [ended, captured.reason].filter(Boolean).join('; ');
   const turn: EvalFixTurnRecord = {

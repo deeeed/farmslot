@@ -385,4 +385,24 @@ test('a blind trial fix brief carries the isolation rules and no reference path'
   assert.doesNotMatch(blind, /fixture-reference-ref/);
   assert.match(blind, /^diff \/src src$/mu);
   assert.match(blind, /## Blind eval isolation/);
+  // Its judge's findings are quoted in that brief, so the judge gets no reference path either.
+  await writeFile(
+    path.join(root, 'templates/worker/review.md'),
+    'JUDGE: {{compare_command}} [{{MOBILE_REPO}}]\n',
+  );
+  const judged = createRun({ flowType: 'dev', project, ticketOrPr: 'JUDGE-REF' });
+  t.after(async () => {
+    updateRun(judged.id, { status: 'done', completedAt: new Date().toISOString() });
+    await deleteRun(judged.id);
+  });
+  for (const opted of [false, true]) {
+    const evalExperiment = {
+      ...run.engineState.evalExperiment!,
+      ...(opted ? { reviewMaxRetries: 1 as const } : {}),
+    };
+    updateRun(judged.id, { engineState: { evalExperiment } });
+    const judge = await expandReviewTemplate(vars, 'tasks/review', judged.id, 'static-code');
+    assert.equal(judge.includes('fixture-reference-ref'), !opted);
+    if (opted) assert.match(judge, /^JUDGE: diff \/src src \[\]$/mu);
+  }
 });

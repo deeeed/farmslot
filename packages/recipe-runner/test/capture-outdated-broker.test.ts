@@ -151,7 +151,14 @@ test('a replacement broker is used while the old process is still alive', { skip
   ]);
   const recording = record('a', 5_000);
   // Replace the broker only once the recorder was refused and is waiting on it.
-  while (!existsSync(path.join(path.dirname(lockPath), 'attempts'))) await delay(20);
+  const refused = path.join(path.dirname(lockPath), 'attempts');
+  await Promise.race([
+    recording,
+    (async () => {
+      for (let left = 200; left > 0 && !existsSync(refused); left--) await delay(20);
+    })(),
+  ]);
+  assert.ok(existsSync(refused), 'the recorder was refused once');
   await delay(1_000);
   assert.equal(await attempts(), 1, 'waiting does not reconnect to the old broker');
   await rm(socketPath);

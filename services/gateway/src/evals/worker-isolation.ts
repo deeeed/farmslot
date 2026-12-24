@@ -1,7 +1,7 @@
 import type { Run } from '@farmslot/protocol';
 
 /** Machine-owned rules every blind eval worker's brief carries, whatever its execution policy. */
-export const BLIND_EVAL_ISOLATION = `
+const BLIND_EVAL_ISOLATION = `
 ## Blind eval isolation
 
 Set by the farm for this trial. It overrides any other instruction in this task.
@@ -15,7 +15,7 @@ Set by the farm for this trial. It overrides any other instruction in this task.
  * Empty values for a blind run's `{{<key>_repo}}` template variables, applied before project
  * variables expand so none of them can carry a reference path.
  */
-export function blindReferenceBindings(
+export function blindReferences(
   run: Run,
   referenceRepos: Record<string, unknown> | undefined,
 ): Record<string, string> {
@@ -26,3 +26,16 @@ export function blindReferenceBindings(
     ),
   );
 }
+
+/** The same for the judge whose findings reach the worker: they must not name a reference. */
+export function judgeReferences(
+  run: Run | undefined,
+  referenceRepos: Record<string, unknown> | undefined,
+): Record<string, string> {
+  if (!run?.engineState?.evalExperiment?.reviewMaxRetries) return {};
+  return { MOBILE_REPO: '', ...blindReferences(run, referenceRepos) };
+}
+
+/** The isolation section of a brief: empty unless the run is a blind trial. */
+export const blindIsolation = (run: Run) =>
+  run.engineState?.evalExperiment?.blind ? BLIND_EVAL_ISOLATION : '';

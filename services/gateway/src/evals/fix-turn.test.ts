@@ -49,9 +49,9 @@ const { rewriteStatusFile } = await import('../core/state.js');
 const { deleteTestRunIfPresent } = await import('../run-engine/test-fixtures.js');
 const { createRun, getRun, updateRun } = await import('../runs/store.js');
 const { firstOutputFixture } = await import('./first-output.test-support.js');
-const { EVAL_REVIEW_SCOPE, FIX_TURN_LOST, runEvalFixTurn } = await import('./fix-turn.js');
-const { FINAL_OUTPUT_DIFF_COPY, FIRST_OUTPUT_DIFF_COPY } =
-  await import('./judge-shared-evidence.js');
+const { EVAL_REVIEW_SCOPE, FIX_TURN_BLOCKED, FIX_TURN_LOST, runEvalFixTurn } =
+  await import('./fix-turn.js');
+const { FINAL_OUTPUT_DIFF_COPY } = await import('./output-diff-files.js');
 const { readEvalJudgeReceipt, recordEvalJudgeResult } = await import('./judge.js');
 const { freezeEvalFirstOutputPackage, sha256Text } = await import('./package-store.js');
 
@@ -187,14 +187,10 @@ test('an opted-in trial records its post-fix output beside the untouched first o
   assert.equal(fixTurn?.finalOutput?.diffSha256, sha256Text(finalDiff));
   assert.equal(fixTurn?.finalOutput?.diff.baseSha, baseSha);
   assert.notEqual(fixTurn?.finalOutput?.patchId, frozen?.patchId);
-  // Each output's advertised task path holds the bytes its digest names.
-  const taskDir = path.dirname(getRun(runId)!.taskFile!);
+  // The post-fix diff has a task path of its own, apart from the shared `artifacts/diff.txt`.
   assert.equal(fixTurn?.finalOutput?.diff.artifactPath, FINAL_OUTPUT_DIFF_COPY);
-  for (const [copy, digest] of [
-    [FIRST_OUTPUT_DIFF_COPY, frozen?.diffSha256],
-    [FINAL_OUTPUT_DIFF_COPY, fixTurn?.finalOutput?.diffSha256],
-  ] as const)
-    assert.equal(sha256Text(await readFile(path.join(taskDir, copy), 'utf8')), digest);
+  const taskDir = path.dirname(getRun(runId)!.taskFile!);
+  assert.equal(await readFile(path.join(taskDir, FINAL_OUTPUT_DIFF_COPY), 'utf8'), finalDiff);
   assert.equal(
     await readFile(path.join(gatewayDir, 'first-output.diff'), 'utf8'),
     'first contribution\n',
@@ -267,62 +263,88 @@ test('an acknowledged fix that never ends counts as the retry and says why', asy
   assert.equal(blindNow().fixTurn?.verdict, 'issues');
 });
 
-test('a restart after the re-review settled keeps its verdict and reviews nothing again', async (t) => {
-  const { runId, first, blindNow } = await judgedTrial(t, 1);
-  recordFixContext(runId, 'complete');
-  const attempt = {
-    loopNumber: 2,
-    mode: 'warm' as const,
-    verdict: 'pass' as const,
-    issues: [],
-    unresolvedCount: 0,
-  };
-  await recordEvalJudgeResult(getRun(runId)!, { ...first, verdict: 'pass', attempts: [attempt] });
-  assert.equal((await readEvalJudgeReceipt(getRun(runId)!))?.result.verdict, 'issues');
-  const reviewer = (reviewResultValidatedAt?: string) => {
-    const now = new Date().toISOString();
-    updateRun(runId, {
-      agentContexts: [
-        ...getRun(runId)!.agentContexts!.filter(({ role }) => role !== 'review'),
-        {
-          id: 'review-2',
-          role: 'review',
-          label: 'Review',
-          status: reviewResultValidatedAt ? 'complete' : 'working',
-          runId,
-          slotId,
-          artifactScope: EVAL_REVIEW_SCOPE,
-          reviewLoopNumber: 2,
-          reviewResultValidatedAt,
-          updatedAt: now,
-        },
-      ],
-    });
-  };
-  // A reviewer that is still open is reattached and settled by the review itself.
-  reviewer();
-  const reattached = new Error('reattached');
-  await assert.rejects(
-    runEvalFixTurn(runId, first, () => Promise.reject(reattached)),
-    reattached,
-  );
-  reviewer(new Date().toISOString());
-  const result = await executeReview(runId, slotId, { validationDepth: 'static-code' });
-  assert.equal(result.verdict, 'pass');
-  assert.deepEqual(
-    result.attempts?.map(({ verdict }) => verdict),
-    ['issues', 'pass'],
-  );
-  assert.equal(blindNow().fixTurn?.verdict, 'pass');
-  assert.equal(blindNow().fixReview, undefined);
-});
+for (const fix of ['complete', 'blocked'] as const)
+  test(`a restart after the re-review settled reviews nothing again; worker ${fix}`, async (t) => {
+    const { runId, first, blindNow } = await judgedTrial(t, 1);
+    recordFixContext(runId, fix);
+    const attempt = {
+      loopNumber: 2,
+      mode: 'warm' as const,
+      verdict: 'pass' as const,
+      issues: [],
+      unresolvedCount: 0,
+    };
+    await recordEvalJudgeResult(getRun(runId)!, { ...first, verdict: 'pass', attempts: [attempt] });
+    assert.equal((await readEvalJudgeReceipt(getRun(runId)!))?.result.verdict, 'issues');
+    const reviewer = (reviewResultValidatedAt?: string) => {
+      const now = new Date().toISOString();
+      updateRun(runId, {
+        agentContexts: [
+          ...getRun(runId)!.agentContexts!.filter(({ role }) => role !== 'review'),
+          {
+            id: 'review-2',
+            role: 'review',
+            label: 'Review',
+            status: reviewResultValidatedAt ? 'complete' : 'working',
+            runId,
+            slotId,
+            artifactScope: EVAL_REVIEW_SCOPE,
+            reviewLoopNumber: 2,
+            reviewResultValidatedAt,
+            updatedAt: now,
+          },
+        ],
+      });
+    };
+    // A reviewer that is still open is reattached and settled by the review itself.
+    reviewer();
+    const reattached = new Error('reattached');
+    await assert.rejects(
+      runEvalFixTurn(runId, first, () => Promise.reject(reattached)),
+      reattached,
+    );
+    reviewer(new Date().toISOString());
+    const result = await executeReview(runId, slotId, { validationDepth: 'static-code' });
+    const expected = fix === 'complete' ? 'pass' : 'issues';
+    assert.equal(result.verdict, expected);
+    assert.equal(result.reason, fix === 'complete' ? undefined : FIX_TURN_BLOCKED);
+    assert.deepEqual(
+      result.attempts?.map(({ verdict }) => verdict),
+      ['issues', 'pass'],
+    );
+    assert.equal(blindNow().fixTurn?.verdict, expected);
+    assert.equal(blindNow().fixReview, undefined);
+  });
 
 test('a restarted review never sends a second fix once the first send ended', async (t) => {
   const { runId, blindNow } = await judgedTrial(t, 1);
   recordFixContext(runId, 'failed');
+  const at = new Date().toISOString();
+  updateRun(runId, {
+    agentContexts: getRun(runId)!.agentContexts!.map((context) => ({
+      ...context,
+      promptAcceptance: {
+        runner: 'claude',
+        sessionId: 's',
+        sessionPath: '/s.jsonl',
+        turnToken: 'turn',
+        deliveryStartedAt: at,
+        observedAt: Date.now(),
+      },
+    })),
+  });
   const result = await executeReview(runId, slotId, { validationDepth: 'static-code' });
   assert.equal(result.verdict, 'issues');
   assert.equal(result.reason, FIX_TURN_LOST);
   assert.equal(result.retryCount, 1);
   assert.equal(blindNow().fixTurn?.reason, FIX_TURN_LOST);
+});
+
+test('a send that failed before the restart is no retry', async (t) => {
+  const { runId, blindNow } = await judgedTrial(t, 1);
+  recordFixContext(runId, 'failed');
+  const result = await executeReview(runId, slotId, { validationDepth: 'static-code' });
+  assert.equal(result.retryCount, 0);
+  assert.equal(blindNow().fixTurn?.finalOutput, undefined);
+  assert.match(blindNow().fixTurn?.reason ?? '', /did not reach the worker/);
 });
