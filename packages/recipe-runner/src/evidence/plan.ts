@@ -9,13 +9,14 @@ import {
   collectProofNodes,
   isEvidenceAttachment,
   isProofObservation,
+  isTargetLivenessCheck,
   potentiallyEligibleProof,
   proofAssertionSource,
   type ProofDocument,
   type ProofNode,
   WAIT_PROOF_RULE,
 } from './assertions.js';
-import { proofRunsUi } from './proof-mode.js';
+import { childAssertions, proofRunsUi } from './proof-mode.js';
 
 export interface RecipeEvidencePlan {
   declarations: RecipeClaimDeclaration[];
@@ -203,30 +204,83 @@ function assertAttachmentsAreBacked(
           );
 }
 
-/** Built-in observations that never appear on the app's recording: shell output and log reads. */
-const OFF_SCREEN_OBSERVATIONS: ReadonlySet<string> = new Set(['command', 'watch_logs']);
+/** Built-in observations that never appear on the app's recording. */
+const isOffScreenObservation = (action: string) =>
+  action === 'command' || action === 'watch_logs' || isTargetLivenessCheck(action);
+
+/** The claim and every claim below it: a parent's verdict is its children's. */
+function claimFamily(plan: RecipeEvidencePlan, id: string): Set<string> {
+  const claims = new Set([id]);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const child of plan.declarations)
+      if (child.parentId && claims.has(child.parentId) && !claims.has(child.id)) {
+        claims.add(child.id);
+        grew = true;
+      }
+  }
+  return claims;
+}
+
+function provingNodes(plan: RecipeEvidencePlan, claims: ReadonlySet<string>): string[] {
+  return [...plan.nodes]
+    .filter(
+      ([, node]) =>
+        !isEvidenceAttachment(node) && node.proves?.some((proved) => claims.has(proved)),
+    )
+    .map(([id]) => id);
+}
+
+/** Checked before a run only: re-deriving an existing recording must not refuse it. */
+export function assertClaimsObserveBehavior(plan: RecipeEvidencePlan): void {
+  assertClaimsExceedLiveness(plan);
+  assertVisualClaimsObserveUi(plan);
+}
 
 /**
- * A visual or mixed claim is judged on the recording. One whose proof rests only on shell output
- * and file or log checks can never be confirmed there, so the gate would refuse it after the run:
- * it is refused here instead, before anything runs. The closure is every node the claim's proof
- * can rest on: the proving nodes of the claim and of its child claims, what they call, and the
- * sources they assert or re-read. Control and assertion nodes observe nothing themselves. Any
- * other observation, including an adapter's own app or UI query, keeps the declared mode.
+ * `app.status` answers whether the app is up, so a claim whose every assertion reads it has no
+ * proof of the feature. A child claim's proof does not cover its parent's own check, which the
+ * verdict requires too. Follows only the qualifying assertions: an unasserted UI step beside the
+ * status read, inside a call or not, backs nothing.
+ */
+function assertClaimsExceedLiveness(plan: RecipeEvidencePlan): void {
+  const readsLiveness = (id: string): boolean => {
+    const seen = new Set<string>();
+    let node = plan.nodes.get(id);
+    for (let current = id; node && !seen.has(current); node = plan.nodes.get(current)) {
+      if (node.action !== 'assert_output' && node.action !== 'state_read')
+        return isTargetLivenessCheck(node.action);
+      seen.add(current);
+      current = proofAssertionSource(current, node);
+    }
+    // A source planning cannot resolve is classified from the trace when claims are derived.
+    return false;
+  };
+  const refused = plan.declarations.filter((claim) => {
+    const assertions = provingNodes(plan, new Set([claim.id])).flatMap((id) =>
+      plan.nodes.get(id)?.action === 'call' ? [...childAssertions(id, plan.nodes)] : [id],
+    );
+    return assertions.length > 0 && assertions.every(readsLiveness);
+  });
+  if (refused.length)
+    throw new Error(
+      `Only app.status backs these claims, and it shows that the app is running, not what it does: ${refused.map((claim) => claim.id).join(', ')}. Assert the behavior each claim describes, or record the claim as unverified with the real blocker.`,
+    );
+}
+
+/**
+ * A visual or mixed claim is judged on the recording. One whose proof rests only on shell output,
+ * file or log checks and app.status can never be confirmed there, so the gate would refuse it
+ * after the run: it is refused here instead, before anything runs. The closure is every node the
+ * claim's proof can rest on: the proving nodes of the claim and of its child claims, what they
+ * call, and the sources they assert or re-read. Control and assertion nodes observe nothing
+ * themselves. Any other observation, including an adapter's own app or UI query, keeps the
+ * declared mode.
  */
 export function assertVisualClaimsObserveUi(plan: RecipeEvidencePlan): void {
   const refused: string[] = [];
   for (const claim of plan.declarations) {
     if (claim.proofMode !== 'visual' && claim.proofMode !== 'mixed') continue;
-    const claims = new Set([claim.id]);
-    for (let grew = true; grew; ) {
-      grew = false;
-      for (const child of plan.declarations)
-        if (child.parentId && claims.has(child.parentId) && !claims.has(child.id)) {
-          claims.add(child.id);
-          grew = true;
-        }
-    }
     const closure = new Set<string>();
     const add = (id: string) => {
       if (closure.has(id)) return;
@@ -237,8 +291,7 @@ export function assertVisualClaimsObserveUi(plan: RecipeEvidencePlan): void {
       if (node?.action === 'assert_output' || node?.action === 'state_read')
         add(proofAssertionSource(id, node));
     };
-    for (const [id, node] of plan.nodes)
-      if (node.proves?.some((proved) => claims.has(proved))) add(id);
+    for (const id of provingNodes(plan, claimFamily(plan, claim.id))) add(id);
     // A claim nothing proves is reported as missing by claim derivation, not here.
     if (!closure.size) continue;
     const onScreen = [...closure].some((id) => {
@@ -249,13 +302,13 @@ export function assertVisualClaimsObserveUi(plan: RecipeEvidencePlan): void {
       return (
         isProofObservation(node.action) &&
         node.action !== 'state_read' &&
-        !OFF_SCREEN_OBSERVATIONS.has(node.action)
+        !isOffScreenObservation(node.action)
       );
     });
     if (!onScreen) refused.push(`${claim.id} (${claim.proofMode})`);
   }
   if (refused.length)
     throw new Error(
-      `Only shell commands and file or log checks prove these visual or mixed claims, so the recording cannot show them: ${refused.join(', ')}. Prove each with a UI observation (ui.wait_for, or assert_output on a UI query), or declare proofMode state.`,
+      `Only shell commands, file or log checks and app.status prove these visual or mixed claims, so the recording cannot show them: ${refused.join(', ')}. Prove each with a UI observation (ui.wait_for, or assert_output on a UI query). If the UI cannot be reached, record the claim as unverified with the real blocker.`,
     );
 }

@@ -47,6 +47,7 @@
         "action": "ui.wait_for",
         "timeout_ms": 15000,
         "intent": "Read the Projects page",
+        "proves": ["projects"],
         "next": "projects-status",
         "text": "Recent Projects"
       },
@@ -64,7 +65,6 @@
           "value": "/projects"
         },
         "intent": "Verify navigation reached Projects",
-        "proves": ["projects"],
         "next": "projects-capture"
       },
       "projects-capture": {

@@ -1,0 +1,1 @@
+- Acceptance criteria proven only by tests or a scripted probe no longer read "Proven in app".

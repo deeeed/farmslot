@@ -1,0 +1,1 @@
+- A proven criterion reads "Proven in app" only when its proof observed the UI. Otherwise it reads "Proven by probe", "Proven by tests only" or "Unverified".

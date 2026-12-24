@@ -1,0 +1,1 @@
+- The recipe evidence guide explains evidence classes and why `app.status` alone proves nothing.

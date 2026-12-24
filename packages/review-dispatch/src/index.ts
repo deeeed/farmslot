@@ -1,3 +1,4 @@
+export { isProvenClaimState } from './acceptance-claim-state.js';
 export * from './account-session.js';
 export * from './artifact-links.js';
 export * from './catalog.js';

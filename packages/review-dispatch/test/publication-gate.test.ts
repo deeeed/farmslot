@@ -99,7 +99,7 @@ test('review labels alone never imply proven visual meaning', () => {
   });
   assert.deepEqual(
     view.claims.map((claim) => claim.state),
-    ['Not proven', 'Proven in app'],
+    ['Not proven', 'Proven'],
   );
 });
 
@@ -124,7 +124,7 @@ test('all AC views distinguish assertions, qualified reviews and unchecked visua
   });
   assert.deepEqual(
     rows.map((row) => row.state),
-    ['Proven in app', 'Proven in app', 'Proven in app', 'Needs your look'],
+    ['Proven', 'Proven', 'Proven', 'Needs your look'],
   );
   assert.deepEqual(
     rows.map((row) => row.tone),
@@ -1192,7 +1192,7 @@ test('criterion statuses use the five operator outcomes while preserving engine 
   });
   assert.deepEqual(
     states.map(({ state }) => state),
-    ['Proven in app', 'Verified in code', 'Needs your look', 'Not proven', 'Skipped'],
+    ['Proven', 'Verified in code', 'Needs your look', 'Not proven', 'Skipped'],
   );
   assert.deepEqual(
     states.map(({ tone }) => tone),
@@ -1223,12 +1223,12 @@ test('each AC row names its recording, and a replaced recording never reads as a
   assert.deepEqual(
     current.map((row) => [row.state, row.detail]),
     [
-      ['Proven in app', 'Recording 07:26'],
+      ['Proven', 'Recording 07:26'],
       ['Not proven', 'Recording 07:26'],
       ['Needs your look', 'Recording 07:26'],
       ['Not proven', 'Recording 07:26'],
       ['Skipped', 'Recording 07:26'],
-      ['Proven in app', 'Earlier proof · abcdef1'],
+      ['Proven', 'Earlier proof · abcdef1'],
     ],
   );
   const replaced = acceptanceClaimRows({

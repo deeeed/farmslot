@@ -425,6 +425,8 @@ export interface TraceEntry {
   proves?: string[];
   retryGroup?: string;
   retryAttempt?: number;
+  /** Commands only: whether the resolved command line runs an automated test suite. */
+  runsTests?: boolean;
   startedAt: string;
   endedAt: string;
   durationMs: number;

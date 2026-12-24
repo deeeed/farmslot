@@ -25,6 +25,7 @@ import {
   validateRecipeDependencyParams,
   validateRecipeRedactedParamValues,
 } from '@farmslot/recipe-runner';
+import { isTestCommand } from '@farmslot/recipe-runner/evidence';
 
 import { harnessAdapters } from './adapters.js';
 import type { RecipeCatalog } from './catalog.js';
@@ -71,10 +72,6 @@ export function validateActionInputs(
 // A pipe into tail/head makes the shell report tail's exit code, so a failing
 // command passes; the runner already captures full stdout and stderr.
 const PIPE_TO_TAIL_OR_HEAD_RE = /(?:^|[^|])\|(?!\|)\s*(?:tail|head)\b/u;
-// A test runner as its own word (not jest.config.ts), or a `test` script such as
-// `test:verbose` (not `testing`).
-const TEST_RUNNER_RE =
-  /(?:^|[\s;&|(/])(?:jest|vitest|mocha)(?=\s|$)|\b(?:yarn|npm|pnpm)\b[^|;&]*\stest(?:[:.-][\w:.-]*)?(?=\s|$)/u;
 
 /** Warnings for `command` nodes whose exit code cannot prove what the recipe relies on it for. */
 export function validateCommandNodes(recipe: unknown): RecipeValidationFinding[] {
@@ -100,7 +97,7 @@ export function validateCommandNodes(recipe: unknown): RecipeValidationFinding[]
         message: `${nodeId} pipes into tail/head, so its exit code is tail's and a failing command passes. Drop the pipe: the node already records full stdout and stderr for assert_output.`,
       });
     }
-    if (TEST_RUNNER_RE.test(command) && !outputAsserted.has(nodeId)) {
+    if (isTestCommand(command) && !outputAsserted.has(nodeId)) {
       findings.push({
         severity: 'warning',
         code: 'recipe.test_command_exit_code_only',

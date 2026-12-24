@@ -1,0 +1,1 @@
+- `farmslot-agent ac list` shows each criterion's evidence class.

@@ -1,5 +1,6 @@
 import { selectedRecipeClaims } from '@farmslot/adapter-sdk/evidence';
 import {
+  acceptanceRowEvidenceClass,
   acceptanceRowExecution,
   type ClaimOverrideAuthority,
   projectClaimUntestableOverride,
@@ -105,7 +106,12 @@ export function projectGateAcceptance(
           claimOverrideAuthority(run, claimSourceInput(input, row.id) ?? input),
         );
         if (projected.verdict === 'untestable')
-          return { ...row, ...projected, evidence: row.evidence };
+          return {
+            ...row,
+            ...projected,
+            evidence: row.evidence,
+            evidenceClass: acceptanceRowEvidenceClass(row, projected.evidenceClass),
+          };
         const current = reviewed.find(({ id }) => id === row.id);
         return {
           ...row,
@@ -113,6 +119,7 @@ export function projectGateAcceptance(
           // A receipt or code review changed the verdict; the engine verdict stays visible.
           ...(current && current.verdict !== row.verdict ? { engineVerdict: row.verdict } : {}),
           evidence: row.evidence,
+          evidenceClass: acceptanceRowEvidenceClass(row, current?.evidenceClass),
         };
       }),
     },

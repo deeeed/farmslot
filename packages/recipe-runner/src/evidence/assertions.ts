@@ -56,6 +56,8 @@ export interface ProofTraceEntry {
   next?: string;
   cause_class?: string;
   error_details?: unknown;
+  /** Commands only, from the resolved command line; absent before proof rule 4. */
+  runsTests?: boolean;
 }
 
 const assertionActions = RECIPE_ASSERTION_ACTIONS;
@@ -82,7 +84,10 @@ export const PROOF_INPUT_ACTIONS: ReadonlySet<string> = new Set([
 ]);
 
 /** Recorded in each invocation; a package replays the eligibility rule it ran under. */
-export const PROOF_INFERENCE_VERSION = 3;
+export const PROOF_INFERENCE_VERSION = 4;
+
+/** Rules from 3 on count what ran before a ui.wait_for, not only UI input. */
+const ORDERED_PROOF_RULES: ReadonlySet<unknown> = new Set([3, PROOF_INFERENCE_VERSION]);
 
 /** The rule a saved package ran under; 0 when its invocation names none. */
 export function recordedProofRule(invocation: unknown): unknown {
@@ -93,7 +98,7 @@ export function recordedProofRule(invocation: unknown): unknown {
 export function supportedProofRule(invocation: unknown): unknown {
   // The raw value: an explicit 0 or null is not an absent version.
   const version = isRecord(invocation) ? invocation.proofInferenceVersion : undefined;
-  if (version !== undefined && version !== 2 && version !== PROOF_INFERENCE_VERSION)
+  if (version !== undefined && version !== 2 && !ORDERED_PROOF_RULES.has(version))
     throw new Error('Unsupported proof inference version.');
   return recordedProofRule(invocation);
 }
@@ -111,6 +116,11 @@ export function isEvidenceAttachment(node: ProofNode): boolean {
 
 export function isProofObservation(action: string): boolean {
   return !controlActions.has(action) && !assertionActions.has(action);
+}
+
+/** Reads that the app or its bridge answers. That shows the target is alive, never what it does. */
+export function isTargetLivenessCheck(action: string): boolean {
+  return action === 'app.status';
 }
 
 /**
@@ -229,7 +239,7 @@ export function collectProofNodes(
     return passed.length ? cleaned : passed;
   }
   collect(recipe);
-  return proofRule === PROOF_INFERENCE_VERSION ? nodes : new Map(nodes);
+  return ORDERED_PROOF_RULES.has(proofRule) ? nodes : new Map(nodes);
 }
 
 /** A value only a parameter decides has no polarity here, so it never anchors an absence check. */
@@ -328,7 +338,7 @@ export function executedProofIndices(
   if (!assertionActions.has(node.action) || !hasProofExpectation(node)) return [];
   if (current.ok && (!current.output || typeof current.output !== 'object')) return [];
   if (node.action === 'assert_output')
-    return observedAssertion(id, node, nodes, entries, currentIndex) ? [currentIndex] : [];
+    return observesSource(id, node, nodes, entries, currentIndex) ? [currentIndex] : [];
   if (node.action === 'ui.wait_for')
     return executedAnchor(node, nodes, entries.slice(0, currentIndex)) ? [currentIndex] : [];
   if (node.action === 'assert_file') {
@@ -363,17 +373,18 @@ function executedAnchor(
 }
 
 /**
- * The source an `assert_output` checked ran before it and observed something. A `state_read`
- * observes what its executed source observed: the source it recorded at run time (a templated
- * source resolves only then), followed back through the trace to an executed observation.
+ * The trace index of the observation an `assert_output` checked, or null when its source did not
+ * run before it or observed nothing. A `state_read` observes what its executed source observed:
+ * the source it recorded at run time (a templated source resolves only then), followed back
+ * through the trace to an executed observation.
  */
-function observedAssertion(
+export function observedSourceIndex(
   id: string,
   node: ProofNode,
   nodes: ReadonlyMap<string, ProofNode>,
   entries: readonly ProofTraceEntry[],
   currentIndex: number,
-): boolean {
+): number | null {
   const seen = new Set<string>();
   let index = currentIndex;
   for (let current = proofAssertionSource(id, node); !seen.has(current); ) {
@@ -382,19 +393,22 @@ function observedAssertion(
     const entry = entries[index];
     const read = nodes.get(current);
     if (!entry || !read || read.action !== entry.action || !isProofObservation(read.action))
-      return false;
-    if (read.action !== 'state_read') return true;
+      return null;
+    if (read.action !== 'state_read') return index;
     const recorded = isRecord(entry.output) ? entry.output.source : undefined;
     const source = typeof recorded === 'string' && recorded ? recorded : authoredSource(read);
     // The runner refuses a read without a source, so only a hand-made trace reaches this; it
     // keeps the read itself as the observation, as before.
-    if (!source) return true;
+    if (!source) return index;
     // A template the trace did not record resolving cannot be followed.
-    if (source.includes('{{')) return false;
+    if (source.includes('{{')) return null;
     current = qualifyProofNodeRef(current, source);
   }
-  return false;
+  return null;
 }
+
+const observesSource = (...args: Parameters<typeof observedSourceIndex>) =>
+  observedSourceIndex(...args) !== null;
 
 function lastTraceIndex(
   entries: readonly ProofTraceEntry[],

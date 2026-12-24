@@ -1,0 +1,1 @@
+- `proof-before-pr` and `recipe-quality` require a trace citation for each acceptance criterion and reject proxy checks (`app.status`, `hasTotals`) and silent test fallbacks as major findings.

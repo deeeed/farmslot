@@ -194,6 +194,7 @@ function acceptanceStatusList(taskDir) {
       text: criterion.text,
       verdict: entry ? entry.verdict : null,
       ...(entry?.proofMode ? { proofMode: entry.proofMode } : {}),
+      ...(entry?.evidenceClass ? { evidenceClass: entry.evidenceClass } : {}),
       evidence: entry?.evidence ?? [],
       recipeNodes: entry?.recipeNodes ?? [],
       ...(entry?.note ? { note: entry.note } : {}),

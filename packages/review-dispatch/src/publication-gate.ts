@@ -42,6 +42,8 @@ import {
 import {
   classifyAcceptanceClaimState,
   classifyAcceptanceClaimTone,
+  isProvenClaimState,
+  provenClaimLabel,
 } from './acceptance-claim-state.js';
 import {
   canDraftCriterion,
@@ -242,7 +244,7 @@ export function acceptanceClaimRows(
           ? 'Skipped'
           : draft.codeReview
             ? 'Verified in code'
-            : 'Proven in app';
+            : provenClaimLabel(row.source.status ?? {});
       row.tone = draft.choice === 'skip' ? 'untestable' : 'proven';
       row.detail = `${draft.note} · Pending gate approval`;
     }
@@ -813,5 +815,5 @@ export function acceptanceTimingCaption(
 }
 
 export function acceptanceClaimLabel(row: Pick<AcceptanceClaimRow, 'state'>): string {
-  return `${row.state === 'Proven in app' || row.state === 'Verified in code' ? '✓ ' : row.state === 'Not proven' ? '✕ ' : ''}${row.state}`;
+  return `${isProvenClaimState(row.state) ? '✓ ' : row.state === 'Not proven' ? '✕ ' : ''}${row.state}`;
 }

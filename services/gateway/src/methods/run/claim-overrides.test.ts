@@ -25,6 +25,7 @@ await import('../../runtime/mock-pty.test-support.js');
 const { resourceRevisions } = await import('../../resources/revisions.js');
 const { createRun, updateRun, getRun, runsDirectory } = await import('../../runs/store.js');
 const { runOverrideClaim } = await import('./claim-overrides.js');
+const { projectGateAcceptance } = await import('../../run-engine/claim-overrides.js');
 const { collectRunGateReadiness } = await import('../../run-engine/gate-prerequisites.js');
 const { deleteTestRunIfPresent, makeReadyGatePackage, retainRunFixture } =
   await import('../../run-engine/test-fixtures.js');
@@ -82,6 +83,7 @@ export async function fixture(t: TestContext, minimumReviews = 0) {
         kind: 'acceptance',
         proofMode: 'state',
         verdict: 'missing',
+        evidenceClass: 'unverified',
         recipeNodes: [],
         assertionIndices: [],
         moments: [],
@@ -423,6 +425,38 @@ test('a QA case row binds the override to the case execution it came from', asyn
     acceptance: caseRow(f.params.recipeRunId),
   });
   assert.equal(result.receipt.recipeRunId, f.params.recipeRunId);
+});
+
+test('the gate keeps the evidence class of a QA row that covers several cases', async (t) => {
+  const f = await fixture(t);
+  const read = await f.dependencies.acceptance();
+  const projectRow = (evidence: string[], run = f.run) =>
+    projectGateAcceptance(
+      {
+        ...read,
+        ledger: {
+          ...read.ledger,
+          criteria: read.ledger.criteria.map((row) => ({
+            ...row,
+            evidence,
+            evidenceClass: 'tests_only' as const,
+          })),
+        },
+      },
+      run,
+      [f.input],
+    ).ledger!.criteria[0]!;
+  const project = (evidence: string[]) => projectRow(evidence).evidenceClass;
+  const trace = 'artifacts/recipe-runs/attempt/trace.json';
+  const cases = [trace, 'artifacts/recipe-runs/suite/trace.json'];
+  assert.equal(project(cases), 'tests_only');
+  // One case: the class derived from its own package stands.
+  assert.equal(project([trace]), 'unverified');
+  // An override changes the verdict, not what the cases observed.
+  const { run } = await runOverrideClaim(f.params, () => {}, f.dependencies);
+  const overridden = projectRow(cases, run);
+  assert.equal(overridden.verdict, 'untestable');
+  assert.equal(overridden.evidenceClass, 'tests_only');
 });
 
 test('failed durable receipt storage exposes no effective override', async (t) => {

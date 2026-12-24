@@ -11,6 +11,7 @@ import {
   ACCEPTANCE_CRITERION_ID_PATTERN,
   acceptanceRowExecution,
   validateAcceptanceStatusLedger,
+  weakestEvidenceClass,
 } from '@farmslot/protocol/scripts/acceptance.mjs';
 
 import {
@@ -85,6 +86,28 @@ function registeredText(
   return registered.find(({ id }) => id === row.id)?.text === row.text;
 }
 
+/** The rows a repair kept from originals beside its package, as its engine selection names them. */
+function retainedRows(root: string): Map<string, RecipeClaimEvidence> {
+  const selection = readOptionalJson(path.join(root, 'repair-selection.json'));
+  const rows = new Map<string, RecipeClaimEvidence>();
+  if (!isRecord(selection) || !Array.isArray(selection.claims)) return rows;
+  for (const { claimId, source, recipeRunId } of selection.claims.filter(isRecord)) {
+    if (source !== 'retained') continue;
+    const original = `comparison-dependencies/${recipeRunId}`;
+    const claims = readOptionalJson(path.join(root, original, 'acceptance-status.json'));
+    const row = isRecipeClaimLedger(claims)
+      ? claims.criteria.find(({ id }) => id === claimId)
+      : undefined;
+    if (row)
+      rows.set(row.id, {
+        ...row,
+        evidence: row.evidence.map((file) => `${original}/${file}`),
+        retainedFrom: String(recipeRunId),
+      });
+  }
+  return rows;
+}
+
 /** One retained case rebuilt from its engine package, as the transfer wrote it. */
 function readCase(
   taskDir: string,
@@ -97,7 +120,9 @@ function readCase(
   if (!isRecipeClaimLedger(claims) || !fs.existsSync(path.join(root, 'trace.json'))) return null;
   const trace = `${dir}/trace.json`;
   const rows = new Map<string, QaClaimRow>();
-  for (const row of claims.criteria) {
+  const retained = retainedRows(root);
+  for (const fresh of claims.criteria) {
+    const row = retained.get(fresh.id) ?? fresh;
     if (!registeredText(registered, row)) continue;
     const evidence = row.evidence
       .map((file) => taskRelativePath(realTask, path.resolve(root, file)))
@@ -137,9 +162,15 @@ function storedCases(
     if (!source) continue;
     const evidence = row.evidence.filter((file) => [null, source.dir].includes(traceDir(file)));
     if (!evidence.every((file) => fs.existsSync(path.join(taskDir, file)))) continue;
-    // The engine note, never a previous aggregate's.
-    const note = source.rows.get(row.id)?.note;
-    const kept: QaClaimRow = { ...row, evidence, recipeRunId: execution, note };
+    // The engine note and class, never a previous aggregate's.
+    const engine = source.rows.get(row.id);
+    const kept: QaClaimRow = {
+      ...row,
+      evidence,
+      recipeRunId: execution,
+      note: engine?.note,
+      evidenceClass: engine?.evidenceClass,
+    };
     source.rows.set(row.id, kept);
     own.set(row.id, kept);
   }
@@ -241,7 +272,14 @@ function aggregateRow(
       ...addressed.filter((item) => item !== worst).map(({ entry }) => `${entry.dir}/trace.json`),
     ]),
   ];
-  if (worst.outcome === 'proven') return { ...worst.row, evidence };
+  // Every case counts, so a test-only case is never shown with another case's class. A case
+  // recorded before evidence classes could be anything, so the criterion then never reads as
+  // observed behavior.
+  const classes = addressed.map(({ row }) => row.evidenceClass);
+  const weakest = weakestEvidenceClass(classes);
+  const evidenceClass =
+    weakest === 'observed_behavior' && classes.includes(undefined) ? undefined : weakest;
+  if (worst.outcome === 'proven') return { ...worst.row, evidence, evidenceClass };
   const label = ({ outcome, row }: (typeof addressed)[number]) =>
     row.verdict === 'awaiting-review' && outcome === 'incomplete'
       ? 'awaiting review'
@@ -259,7 +297,7 @@ function aggregateRow(
     `${describe(worst)}.`,
     ...(outcomes.length > 1 ? [`Cases: ${outcomes.join('; ')}.`] : []),
   ].join(' ');
-  return { ...worst.row, evidence, note };
+  return { ...worst.row, evidence, evidenceClass, note };
 }
 
 /**
