@@ -4,7 +4,7 @@ title: How a run works
 
 # How a run works
 
-A run is one attempt at one task. This page follows a development run from request to pull request, then covers what happens when something stops it. For the wider picture, start with [the mental model](./mental-model.mdx).
+A run is one attempt at one task. This page follows a typical development run from request to pull request, then covers other kinds of run and what happens when something stops one. Your project's policy can skip or defer some steps. For the wider picture, start with [the mental model](./mental-model.mdx).
 
 ## From request to publication
 
@@ -14,21 +14,21 @@ A run is one attempt at one task. This page follows a development run from reque
 4. **Prove.** The agent runs a recipe that exercises the change and asserts the result. [Recipes and evidence](./recipe-evidence-loop.md) explains what counts as proof.
 5. **Review.** A separate session checks the change. It can use the same runner as the worker or a different one.
 6. **Decide.** The gateway checks the evidence, the review, and the required receipts. If anything is missing, the gate stays closed and shows the reason. Once it opens, you approve or send the work back.
-7. **Publish.** The gateway opens or updates the pull request with the evidence you approved. If that evidence changed after your approval, it refuses.
+7. **Publish.** The gateway opens or updates the pull request with the evidence you approved. It refuses if the code or the evidence changed after your approval. The title and description are different. You can edit those until the last moment, and the gateway publishes the current text.
 8. **Watch CI.** The gateway follows the checks. A failure can start a fix run on the same branch.
 
 ## COLD and WARM reviews
 
-The two words describe the reviewer's memory. They say nothing about which model it uses.
+The two words say whether the reviewer remembers an earlier review. They say nothing about which model it uses.
 
-| Mode | The reviewer                                         | It reads                           |
+| Mode | The reviewer                                         | It usually reads                   |
 | ---- | ---------------------------------------------------- | ---------------------------------- |
 | COLD | Starts a new session                                 | The whole diff                     |
 | WARM | Resumes the session that reviewed an earlier version | What changed since its last review |
 
-The first review is COLD unless you or the project choose otherwise. After a fix, the next review is WARM, so you do not pay for a full read twice. Ask for COLD when you want an opinion with no history.
+The first review is COLD unless you or the project choose otherwise. After a fix, the next review is WARM, so you do not pay for a full read twice. Farmslot can skip the second review when a fix is small and every finding was minor, and the gate shows that it did. Ask for COLD when you want an opinion with no history.
 
-Sometimes the earlier session is gone. Farmslot then starts a new session, has it read only what changed, and shows you why.
+Sometimes Farmslot knows the earlier reviewer but cannot reopen its session. It then starts a new session, usually on the changes only, and shows you why. If it cannot tell which earlier review you mean, it refuses the WARM request.
 
 ## Kinds of run
 
@@ -40,13 +40,13 @@ Sometimes the earlier session is gone. Farmslot then starts a new session, has i
 | Pull request completion | Updates to a pull request that already exists |
 | Branch update           | An existing branch brought up to date         |
 
-Pull request completion and branch update runs work on a pull request that is already open, so they have no separate approval step.
+A run can also stop at its report and publish nothing, if you ask for that. Pull request completion and branch update runs work on a pull request that is already open, so they have no separate approval step.
 
 You drive an interactive development run yourself, and it can open its own draft pull request. The [run states reference](../reference/run-states-and-gate.generated.md#flows-and-publication) lists the exact steps for each kind.
 
 ## Stacked work
 
-Sometimes one pull request builds on another. In a [work graph](../guides/roadmap-to-work-graph.md) you can record that link. When the parent merges, the gateway can point the child at the main branch. Without that link, you retarget the child yourself.
+Sometimes one pull request builds on another. In a [work graph](../guides/roadmap-to-work-graph.md) you can record that link. The link must be a completion edge that waits for the parent to merge and uses `rebase-onto`. When the parent merges, the gateway then points the child at the main branch. An ordinary dependency does not do that, so you retarget the child yourself.
 
 ## Stops and recovery
 

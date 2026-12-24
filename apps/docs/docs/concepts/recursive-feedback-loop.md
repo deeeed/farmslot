@@ -9,7 +9,7 @@ A run that fails for a reason you have seen before is a waste. The feedback loop
 
 :::note Partly built
 
-Runs, reviews, and retrospectives exist today. Grading runs, sorting lessons, and proposing improvements without being asked are a design, not a shipped feature. The [proposal](https://github.com/deeeed/farmslot/blob/main/docs/adr/026-self-improvement-recursive-loop.md) has the details.
+Today you can grade a run, write a retrospective, sort lessons, and ask for improvement proposals. A loop that does all of this on its own is a design, not a shipped feature. The [proposal](https://github.com/deeeed/farmslot/blob/main/docs/adr/026-self-improvement-recursive-loop.md) has the details.
 
 :::
 

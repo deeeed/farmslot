@@ -57,52 +57,52 @@ An assertion that ran and passed counts. These things do not count on their own.
 
 The recipe engine derives the verdict from what ran, and it includes retries and called recipes. The agent that wrote the recipe cannot edit that verdict.
 
-Some claims depend on how something looks. The engine records the moment and leaves the claim open until a person judges the picture.
+Some claims depend on how something looks. The engine records the moment and leaves the claim open until somebody qualified judges the picture. That can be you or an independent reviewer session. You can inspect its judgment and reject it.
 
 ## Rules for each assertion
 
 Most recipes need one of these four.
 
-| Assertion       | It proves a claim when                                               |
-| --------------- | -------------------------------------------------------------------- |
-| `assert_output` | The output of an earlier step matches                                |
-| `assert_file`   | The file holds the text in a `contains` value that is not empty      |
-| `assert_json`   | The file is indexed at that exact path with the category `proof`     |
-| `ui.wait_for`   | The screen reaches the expected state after the recipe did something |
+| Assertion       | It proves a claim when                                                                                   |
+| --------------- | -------------------------------------------------------------------------------------------------------- |
+| `assert_output` | The output of an earlier step matches, and that step observed something, such as a command or a UI query |
+| `assert_file`   | The file holds the text in a `contains` value that is not empty                                          |
+| `assert_json`   | The file is indexed at that exact path with the category `proof`                                         |
+| `ui.wait_for`   | The screen reaches the expected state after the recipe did something                                     |
 
 For `assert_file`, checking that a file exists is not enough. For `assert_json`, a plain string passed to `index_artifacts` leaves the category empty, so write the full entry. [JSON artifact proof](../guides/write-a-recipe.md#json-artifact-proof) has an example.
 
 ### When `ui.wait_for` counts
 
-The screen might already show what you expect, and then the wait proves nothing about your change. So the engine asks for a step before it.
+The screen might already show what you expect, and then the wait proves nothing about your change. So the engine asks for a step earlier in the run.
 
-- A passing `ui.navigate` or input action makes the next `ui.wait_for` count. The input actions are `ui.press`, `ui.key_press`, `ui.set_input`, `ui.swipe`, `ui.drag`, and `ui.long_press`.
-- To prove that something is absent on the first screen, first wait for something that screen always shows. The absence check then counts.
+- A passing `ui.navigate` or input action makes a later `ui.wait_for` count. The input actions are `ui.press`, `ui.key_press`, `ui.set_input`, `ui.swipe`, `ui.drag`, and `ui.long_press`.
+- To prove that something is absent on the first screen, first wait for something that screen always shows. An absence check later in the recipe then counts.
 - That second case needs values the engine can read before the run. Leave the default, use a literal `expected`, or use `visible` and `hidden`. A value such as `{{params.state}}` works only after navigation or input.
 
 Farmslot checks this before it runs anything. If no path through the recipe reaches the wait after one of these steps, planning refuses the recipe.
 
 ### Visual claims and state claims
 
-If you leave out `proofMode`, a claim is visual when its assertion runs on the UI. If your task registers the claim as `state`, set `proofMode: "state"` in the recipe too. Planning refuses a mismatch.
+If you leave out `proofMode`, a claim is visual when its assertion runs on the UI. It is also visual when the assertion reads the result of a UI step, such as `assert_output` on a UI query. If your task registers the claim as `state`, set `proofMode: "state"` in the recipe too. Planning refuses a mismatch. For a criterion that only a code review can settle, use `proofMode: "review"`.
 
 Each run saves the rule version it used as `proofInferenceVersion` in `recipe-invocation.json`. Farmslot always judges saved evidence by that version, so a later rule change does not alter an old result.
 
 ## Reuse recipes to save time and tokens
 
-An agent that explores your app from scratch pays for each step in tokens. A recipe library keeps the working path. The next agent finds the recipe, calls it with new parameters, and adds only the assertion it needs. Replaying a recipe uses no model at all.
+An agent that explores your app from scratch pays for each step in tokens. A recipe library keeps the working path. The next agent finds the recipe, calls it with new parameters, and adds only the assertion it needs. The recipe engine replays it without a model. Only a command that you put in the recipe can add one.
 
 `farmslot recipe run --list` shows what your libraries offer, and [Recipe discovery](../reference/recipe-discovery.md) explains how to search them.
 
 ## What the evidence contains
 
-| Part      | What it tells you                                        |
-| --------- | -------------------------------------------------------- |
-| Trace     | Every step that ran, with its result                     |
-| Recording | What the screen showed, where the project supports video |
-| Timeline  | Which part of the recording belongs to which claim       |
-| Manifest  | Which files belong to the run, with their digests        |
-| Verdicts  | Whether each claim passed, failed, or waits for a person |
+| Part      | What it tells you                                          |
+| --------- | ---------------------------------------------------------- |
+| Trace     | Every step that ran, with its result                       |
+| Recording | What the screen showed, where the project supports video   |
+| Timeline  | Which part of the recording belongs to which claim         |
+| Manifest  | Which files belong to the run, with their digests          |
+| Verdicts  | Whether each claim passed, failed, or waits for a judgment |
 
 The recording shows each step's intent on the screen. That overlay is on by default. Evidence without it is still valid.
 

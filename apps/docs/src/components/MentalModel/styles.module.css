@@ -80,9 +80,12 @@
   stroke-width: 1.5;
 }
 
-.plain .box,
-.plain .boxDashed {
+.plain .box {
   stroke: var(--mm-line);
+}
+
+.plain .boxDashed {
+  stroke: var(--mm-muted);
 }
 
 .boxDashed {

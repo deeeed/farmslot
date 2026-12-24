@@ -8,7 +8,7 @@
 
 [![GitHub stars](https://img.shields.io/github/stars/deeeed/farmslot?style=flat&color=yellow)](https://github.com/deeeed/farmslot/stargazers)
 
-Run many coding agents at once and trust what they deliver. Each agent gets an isolated checkout on your own machines, proves its work, and waits for your approval.
+Run many coding agents at once and trust what they deliver. Each agent gets an isolated checkout on your own machines, proves its work, and brings you the evidence. You decide what ships.
 
 Farmslot is a framework. It defines open specs for agent work and ships the implementation we recommend.
 
@@ -30,7 +30,7 @@ The installer checks your tools, sets up `~/farmslot/`, and ends with a green `f
 Your attention is limited. Farmslot helps you get more agent work done without lowering your guard.
 
 - **Run more at once.** Slots keep agents out of each other's way, on one machine or several.
-- **Trust the output.** Recipes run the real app and store the evidence. A separate session reviews the change.
+- **Trust the output.** Recipes run the real app and store the evidence. A separate session can review the change before you do.
 - **Work with many models in one place.** One model writes, another reviews, and you compare them on the same task.
 - **Use what you pay for.** Spread work across your model subscriptions before their limits reset.
 - **Spend less.** Agents reuse recipes from a library instead of working out your app again. A replay needs no model.
@@ -38,9 +38,11 @@ Your attention is limited. Farmslot helps you get more agent work done without l
 
 [Why Farmslot?](https://farmslot.io/docs/concepts/why-farmslot) explains each one and says when you do not need it.
 
+Farmslot runs on your own machines, with no hosted service in between. Runs, evidence, and credentials stay there until you publish something. Your agents still send what they read to the model providers you choose.
+
 ## What it does
 
-You ask for a change. Farmslot gives an agent its own checkout, makes it prove the change, and waits for your decision. Three layers explain the rest.
+You ask for a change. Farmslot gives an agent its own checkout, makes it prove the change, and brings the result to you. Three layers explain the rest.
 
 <p align="center">
   <a href="https://farmslot.io/docs/concepts/mental-model">
@@ -51,15 +53,15 @@ You ask for a change. Farmslot gives an agent its own checkout, makes it prove t
   </a>
 </p>
 
-1. **Where work runs.** One gateway holds the state. A node on each machine does the work. A project pack describes your app. Scheduled runs use prepared **slots**, and a **workspace** is any other folder where you chat with an agent.
-2. **How work gets proven.** A run prepares a slot, lets the agent work, and runs a recipe against the real app. A separate session reviews the change. You approve it, and then the gateway publishes and follows CI. A work graph orders several tasks.
-3. **How you steer and measure it.** Native Chat talks to Claude, Codex, Cursor, Pi, and to Gemini models through Antigravity. Drops share pages and images at a stable link. Evals compare setups on the same task. You work from Command Center, the Companion phone app, or the CLI.
+1. **Where work runs.** One gateway holds the state. A node on each machine does the work. A project pack describes your app. Scheduled runs use prepared **slots**, and a **standalone workspace** is any other folder where you chat with an agent.
+2. **How work gets proven.** A development run prepares a slot, lets the agent work, and runs a recipe against the real app. A separate session reviews the change. You approve it, and then the gateway publishes and follows CI. Your project's policy can change these steps. A work graph orders several tasks.
+3. **How you steer and measure it.** Native Chat talks to Claude, Codex, Cursor, OpenCode, and Pi, and to Gemini models through Antigravity. Drops share pages and images at a stable link. Evals compare setups on the same task. You work from Command Center, the Companion phone app, or the CLI.
 
 [The mental model](https://farmslot.io/docs/concepts/mental-model) explains each part with a picture.
 
 ### Specs first
 
-Recipes, task folders, worker signals, and the gateway API are documented specs. You can implement them in any client, worker, or runner. Each part reports its state as data, so you can observe a run without reading terminal text. The gateway, Command Center, Companion, and CLI in this repo are the recommended implementation. [The framework](https://farmslot.io/docs/concepts/agentic-engineering-framework) lists the specs.
+Recipes, task folders, worker signals, and the gateway API are documented specs. You can implement them in any client, worker, or runner. Workers report progress as data, so a client can follow a run without parsing terminal text. The gateway, Command Center, Companion, and CLI in this repo are the recommended implementation. [The framework](https://farmslot.io/docs/concepts/agentic-engineering-framework) lists the specs.
 
 ## Try it
 
@@ -88,10 +90,12 @@ If a project takes long to build, add `--no-setup` to register it first. Build o
 ### Try the Command Center from a checkout
 
 ```bash
+yarn install
+cp .env.ports.example .env.ports   # change the ports if something else uses them
 bash scripts/dev.sh
 ```
 
-Open [http://localhost:7777](http://localhost:7777). The local demo uses a scripted runner, so it needs no model. [Local demo and CLI access](https://farmslot.io/docs/guides/local-demo-and-cli) covers the CLI and agents.
+Open the UI address that the script prints. With the default ports it is [http://localhost:5174](http://localhost:5174). You can look around the demo pool right away. Its slots start disabled, so running a task there takes more setup. [Local demo and CLI access](https://farmslot.io/docs/guides/local-demo-and-cli) covers the CLI and agents.
 
 ### Hosted Command Center → local gateway (wss)
 
@@ -127,7 +131,7 @@ Chrome also asks for permission before a public page reaches a local address. Cl
 Your project keeps its own commands, fixtures, and recipes. Two public projects show how that looks.
 
 - **AudioLab.** [github.com/deeeed/audiolab](https://github.com/deeeed/audiolab) is an Expo and React Native monorepo. It uses Recipe Protocol v1 to test its audio and native modules through its own recipe runner. Start here if you want to adapt an existing app.
-- **Farmslot itself.** This repo includes `projects/farmslot-farm/project.json` and `pool/farmslot-demo.json`, so Farmslot can run work on its own code. The demo pool stays hidden until you set `FARMSLOT_DEMO_POOL=1`.
+- **Farmslot itself.** This repo includes `projects/farmslot-farm/project.json` and `pool/farmslot-demo.json`, so Farmslot can run work on its own code. The dev script shows the demo pool. An installed gateway hides it until you set `FARMSLOT_DEMO_POOL=1`.
 
 ## Adding a project
 

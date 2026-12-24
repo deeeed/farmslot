@@ -10,23 +10,23 @@ You want as much agent work as possible running at once, and you want to trust w
 
 ## The problems it solves
 
-**Your attention is limited.** Farmslot lists the runs that need you and leaves the rest alone. Each result arrives with its evidence and a review, so you judge a short recording and a verdict before you open the diff.
+**Your attention is limited.** Farmslot lists the runs that need you and leaves the rest alone. A finished run brings its evidence with it. You can judge a verdict and, where the project supports it, a recording before you open the diff.
 
 **Agents get in each other's way.** Each run gets a slot with its own checkout and ports. You can add slots on other machines when one is full. A work graph runs independent tasks side by side and holds back the ones that must wait.
 
-**"I tested it" is not proof.** A recipe runs the app and stores what happened. The recipe engine decides the verdict, not the agent. A separate session reviews the change before you do.
+**"I tested it" is not proof.** A recipe runs the app and stores what happened. The recipe engine decides the verdict, not the agent. A separate session can review the change before you do.
 
-**Every model lives in its own app.** Farmslot puts them in one interface, and this is where it saves you the most. Let one model write the change and another review it. Ask for several reviews from different models when the change is risky. Give the same task to several models and compare the results side by side. You see all of them in the same chat view, with the same evidence, so you judge the work and not the tool.
+**Every model lives in its own app.** Farmslot brings them into one interface. Let one model write the change and another review it. When the change is risky, ask for more reviews from other models, one after another. In Evals, give several models the same task and compare the results side by side. Chat, reviews, and comparisons all live in Command Center, so you do not switch tools to switch models.
 
-**Subscriptions sit unused.** Many plans reset every five hours or every week, and what you did not use is gone. Queue work across Claude, Codex, and the other runners you pay for. `farmslot quota` shows what each account has left. [Runners and token-maxing](../deep-dives/runner-token-maxing.md) goes further.
+**Subscriptions sit unused.** Many plans reset every five hours or every week, and what you did not use is gone. Queue work across Claude, Codex, and the other runners you pay for. For supported accounts, `farmslot quota` shows the usage that the provider reports. You choose which runner takes which work, because Farmslot does not balance quotas for you. [Runners and token-maxing](../deep-dives/runner-token-maxing.md) goes further.
 
-**Agents pay twice to learn the same thing.** Without a recipe, each agent spends tokens to work out how to open your app and reach a screen. A recipe library stores those steps. The next agent calls the recipe, and replaying it needs no model. You can also send simple work to a cheaper model and use evals to check that the quality holds.
+**Agents pay twice to learn the same thing.** Without a recipe, each agent spends tokens to work out how to open your app and reach a screen. A recipe library stores those steps. The next agent calls the recipe, and the recipe engine replays it without a model. The two features work well together. A strong model finds the hard path once, the library keeps it, and evals tell you whether a cheaper model can take over.
 
 **A blocked agent waits until you are back at your desk.** The [Companion phone app](../products/mobile-companion.md) shows the decision, the evidence, and the chat. You can approve, answer a question, or redirect an agent from anywhere your phone can reach the gateway. The other agents keep working in the meantime.
 
 ## What stays with you
 
-You choose the work and its priority. You judge anything that depends on how it looks. You decide what publishes. Farmslot collects what you need for those decisions, and it does not make them.
+You choose the work and its priority. You have the last word on anything that depends on how it looks. You decide what publishes. Farmslot collects what you need for those decisions, and it does not make them.
 
 ## When you do not need it
 
@@ -35,6 +35,10 @@ Skip Farmslot if you run one agent at a time and you enjoy reading its terminal.
 You might still want recipes on their own. They need no gateway and no slots. Level 0 of the [adoption path](../guides/adoption-path.md) asks an agent to write one proof plan, and you can stop there.
 
 You can also keep your own tools and use only the specs. [The framework](./agentic-engineering-framework.mdx) explains how.
+
+## Where your data lives
+
+Farmslot runs on your own machines, with no hosted service in between. Runs, evidence, and credentials stay there until you publish something. Your agents still send what they read to the model providers you choose.
 
 ## What it costs
 

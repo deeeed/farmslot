@@ -40,7 +40,15 @@ function WhereWide({ id }) {
       </Node>
       <Node x={502} y={121} w={257} h={222} title="Node on a server">
         <Box x={516} y={162} w={229} h={78} tone="where" title="Slot 3" lines={SLOT_LINES} />
-        <Box x={516} y={252} w={229} h={78} dashed title="Workspace" lines={WORKSPACE_LINES} />
+        <Box
+          x={516}
+          y={252}
+          w={229}
+          h={78}
+          dashed
+          title="Standalone workspace"
+          lines={WORKSPACE_LINES}
+        />
       </Node>
       <Box x={1} y={162} w={170} h={126} tone="where" title="Project pack" lines={PACK_LINES} />
       <Arrow id={id} d="M175 201h64" />
@@ -76,7 +84,15 @@ function WhereNarrow({ id }) {
       </Node>
       <Node x={1} y={345} w={338} h={216} title="Node on a server">
         <Box x={15} y={384} w={310} h={78} tone="where" title="Slot 3" lines={SLOT_LINES} />
-        <Box x={15} y={472} w={310} h={78} dashed title="Workspace" lines={WORKSPACE_LINES} />
+        <Box
+          x={15}
+          y={472}
+          w={310}
+          h={78}
+          dashed
+          title="Standalone workspace"
+          lines={WORKSPACE_LINES}
+        />
       </Node>
       <Arrow id={id} d="M34 606v-40" />
       <Label x={50} y={591}>

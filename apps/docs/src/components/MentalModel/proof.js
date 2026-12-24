@@ -4,7 +4,10 @@ const STEPS = [
   { title: 'Prepare', lines: ['Sync the checkout and', "run the pack's checks"] },
   { title: 'Worker', lines: ['An agent writes the code', 'and a recipe'] },
   { title: 'Recipe proof', lines: ['Use the app, assert,', 'keep the evidence'] },
-  { title: 'Independent review', lines: ['COLD reads the whole diff,', 'WARM reads what changed'] },
+  {
+    title: 'Independent review',
+    lines: ['COLD starts a new session,', 'WARM resumes the last one'],
+  },
   { title: 'Human gate', tone: 'steer', lines: ['You read the evidence', 'and decide'] },
   { title: 'Publish and CI watch', lines: ['Open the pull request and', 'follow its checks'] },
 ];
@@ -83,7 +86,7 @@ export function RunLifecycle() {
 const PROOF = [
   { title: 'Claim', lines: ['Pause stops the', 'recording clock'] },
   { title: 'Action', lines: ['Press Record,', 'then press Pause'] },
-  { title: 'Assertion', lines: ['The clock shows the', 'same time twice'] },
+  { title: 'Assertion', lines: ['The clock ran, and', 'now it stands still'] },
   { title: 'Evidence', lines: ['Trace, screenshots', 'and a verdict'] },
 ];
 

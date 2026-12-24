@@ -1,7 +1,7 @@
 import { Arrow, Box, Diagram } from './primitives';
 
-const CHAT_WIDE = ['Claude, Codex, Gemini,', 'Cursor and Pi sessions'];
-const CHAT_NARROW = ['Claude, Codex, Gemini, Cursor', 'and Pi sessions'];
+const CHAT_WIDE = ['Claude, Codex, Gemini,', 'Cursor, OpenCode and Pi'];
+const CHAT_NARROW = ['Claude, Codex, Gemini, Cursor,', 'OpenCode and Pi'];
 const DROP_LINES = ['Pages, notes and images', 'at a link that stays put'];
 const EVAL_LINES = ['One task, several setups,', 'results side by side'];
 
