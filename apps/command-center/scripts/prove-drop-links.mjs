@@ -33,7 +33,7 @@ ${Object.entries(LINKS)
 <a id="web" href="${WEB}">web</a><a id="anchor" href="#section">anchor</a>
 <a id="handled" href="${WEB}" onclick="event.preventDefault();document.title='handled'">handled</a>
 <a id="unknown" href="farmslot://view/#no-such-view">unknown view</a>
-<button id="forge">forge</button><button id="own" onclick="view.click()">own button</button><button id="leave" onclick="location='${WEB}'">leave</button>
+<button id="forge">forge</button><button id="own" onclick="view.click()">own button</button><button id="reload" onclick="location.reload()">reload</button><button id="leave" onclick="location='${WEB}'">leave</button>
 <div style="height:3000px"></div><p id="section">Section</p>
 <script>document.body.dataset.origin=origin;
 addEventListener('click',(e)=>{document.body.dataset.clicked=e.target.id||e.target.textContent},true);
@@ -203,7 +203,23 @@ async function linksOn(ctx, name, route) {
     assert.equal(back.hash, at.hash);
     arrived[id] = there.hash;
   }
-  // So does any other view.
+  // A drop that reloads itself is still the drop, and its links still work.
+  ({ at, frame } = await visit());
+  await keys.tap(await frame.point('reload'));
+  await until(
+    () =>
+      frame.read(
+        `performance.getEntriesByType('navigation')[0].type==='reload'&&document.readyState==='complete'`,
+      ),
+    `${name} drop reloaded`,
+  );
+  await delay(700);
+  assert.equal((await drive.state()).left, false, 'a reloaded drop has not left');
+  await keys.tap(await frame.point('view'));
+  frame.close();
+  await drive.reach((s) => s.title === 'links-target' && s.src, `${name} link after a reload`);
+
+  // Any other view opens the same way.
   ({ at, frame } = await visit());
   await keys.tap(await frame.point('fleet'));
   frame.close();
@@ -277,9 +293,10 @@ async function prove({ page, drive, call, create }) {
   const errors = [];
   await page.session.call('Log.enable');
   page.session.on('Log.entryAdded', ({ entry }) => {
-    // The app's local store logs this when a page opens before the last one released its files.
-    if (entry.level === 'error' && !entry.text.startsWith('opfs-sahpool:'))
-      errors.push(`page: ${entry.text} ${entry.url ?? ''}`);
+    // The app's local store logs the first when a page opens before the last one released its files;
+    // Vite's reload socket, off here, logs the second when the UI is served from its sources.
+    const noise = entry.text.startsWith('opfs-sahpool:') || entry.url?.endsWith('/@vite/client');
+    if (entry.level === 'error' && !noise) errors.push(`page: ${entry.text} ${entry.url ?? ''}`);
   });
   const version = await (await fetch(`http://127.0.0.1:${cdpPort}/json/version`)).json();
   const browser = await CdpSession.connect(version.webSocketDebuggerUrl);

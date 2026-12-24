@@ -18,6 +18,10 @@ test('the link script comes first, but never before the doctype or a byte order 
     ],
     ['<!--><!doctype html><p>', '<!--><!doctype html>[links]<p>'],
     ['<!-- a --!><!doctype html><p>', '<!-- a --!><!doctype html>[links]<p>'],
+    [
+      `${'<!-- a -->\n'.repeat(300)}<!doctype html>`,
+      `${'<!-- a -->\n'.repeat(300)}<!doctype html>[links]`,
+    ],
     ['<p>fragment</p>', '[links]<p>fragment</p>'],
     ['\ufeff<p>', '\ufeff[links]<p>'],
     ['<!-- never closed <!doctype html>', '[links]<!-- never closed <!doctype html>'],
@@ -31,6 +35,7 @@ test('a 5 MiB page built to slow the doctype search does not', () => {
   const size = 5 * 1024 * 1024;
   for (const [start, part] of [
     ['', '<!---->'],
+    ['', '<!---->\n'],
     ['', '<?>'],
     ['', ' '],
     ['', '<!--'],
@@ -38,7 +43,7 @@ test('a 5 MiB page built to slow the doctype search does not', () => {
     ['', '<?'],
     ['', '<!doctype '],
   ]) {
-    const html = Buffer.from(start + part.repeat(size / part.length));
+    const html = Buffer.from(start + part.repeat(Math.floor(size / part.length)));
     const started = performance.now();
     withDropLinks(html);
     const ms = performance.now() - started;

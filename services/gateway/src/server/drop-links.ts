@@ -8,8 +8,8 @@ import { DROP_LINKS_MESSAGE, DROP_LINKS_VERSION } from '@farmslot/protocol';
 const BOM = '\u00ef\u00bb\u00bf';
 const PRELUDE = /[\t\n\f\r ]+|<!--(?:-?>|[\s\S]*?--!?>)|<\?[^>]*>/y;
 const DOCTYPE = /<!doctype[^>]*>/iy;
-/** Far more than any page has; past it, the page counts as having no doctype. */
-const PRELUDE_MAX = 200;
+/** Where the search for a doctype stops: a hostile 5 MiB page could be nothing but comments. */
+const PRELUDE_MAX = 256 * 1024;
 
 let script: Buffer | undefined;
 
@@ -30,11 +30,8 @@ function scriptOffset(html: Buffer): number {
   const text = html.toString('latin1');
   const start = text.startsWith(BOM) ? BOM.length : 0;
   let at = start;
-  for (let count = 0; count < PRELUDE_MAX; count += 1) {
-    PRELUDE.lastIndex = at;
-    if (!PRELUDE.test(text)) break;
-    at = PRELUDE.lastIndex;
-  }
+  PRELUDE.lastIndex = at;
+  while (at < PRELUDE_MAX && PRELUDE.test(text)) at = PRELUDE.lastIndex;
   DOCTYPE.lastIndex = at;
   return DOCTYPE.test(text) ? DOCTYPE.lastIndex : start;
 }

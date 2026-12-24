@@ -110,10 +110,10 @@ export class DropFrameLinks implements ReactiveController {
     this.loads += 1;
     clearTimeout(this.leftTimer);
     if (this.loaded) this.loaded = false;
-    else if (this.scripted || this.loads > 1)
+    else
       this.leftTimer = setTimeout(() => {
         this.leftTimer = undefined;
-        this.setLeft(true);
+        if (this.scripted || this.loads > 1) this.setLeft(true);
       }, LOADED_MS);
   };
 
@@ -132,7 +132,10 @@ export class DropFrameLinks implements ReactiveController {
     this.setLeft(false);
   };
 
-  /** Only the first port of a frame: a later one can come from a script of the drop. */
+  /**
+   * Only the first port of a page: a later one can come from a script of the drop. The port closes
+   * with its page, so a drop that reloads itself can offer the next.
+   */
   private accept(ports: readonly MessagePort[]): void {
     this.scripted = true;
     const [port] = ports;
@@ -145,6 +148,9 @@ export class DropFrameLinks implements ReactiveController {
       const message = parseDropLinksFrameMessage(data);
       if (message?.kind === 'open') this.open(message.href);
     };
+    port.addEventListener('close', () => {
+      if (this.port === port) this.port = undefined;
+    });
     port.postMessage(dropLinksHostMessage(gatewayHttpOrigin()));
   }
 
