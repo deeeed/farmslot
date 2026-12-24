@@ -1,3 +1,6 @@
+import { dropViewHash, extractDropKeyFromUrl } from '@farmslot/protocol';
+import { viewRouteFromLink } from '@farmslot/protocol/surfaces/view-links';
+
 import { uiUrl } from './ui-source.mjs';
 
 const SAFE_CSP_HOSTNAME_RE = /^(?:[a-z0-9.-]+|\[[0-9a-f:]+\])$/iu;
@@ -75,6 +78,22 @@ export function assertTrustedSender(event, window, origin, developmentUrl = null
   }
 }
 
+/**
+ * The view that an address of the connected gateway shows, `/#…` or `/drops/<key>`. The app opens it
+ * signed in; a browser would ask for the gateway's credentials.
+ */
+export function gatewayViewRoute(value, connection) {
+  const gateway = gatewayFrameOrigin(connection);
+  if (!gateway || !URL.canParse(value)) return null;
+  const url = new URL(value);
+  if (url.origin !== gateway || url.username || url.password) return null;
+  const drop = extractDropKeyFromUrl(url.pathname);
+  if (drop) return dropViewHash(drop);
+  return url.pathname === '/' && !url.search
+    ? viewRouteFromLink(`farmslot://view/${url.hash}`)
+    : null;
+}
+
 export function linkAction(value, origin, connection, developmentUrl = null) {
   let url;
   try {
@@ -87,6 +106,7 @@ export function linkAction(value, origin, connection, developmentUrl = null) {
     return 'download';
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return 'deny';
   if (url.origin === origin) return 'deny';
+  if (gatewayViewRoute(value, connection)) return 'view';
   if (connection) {
     const gateway = new URL(connection.url);
     gateway.protocol = gateway.protocol === 'wss:' ? 'https:' : 'http:';

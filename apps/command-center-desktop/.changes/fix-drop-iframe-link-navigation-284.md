@@ -1,0 +1,1 @@
+- Links to the connected gateway's own `/#...` and `/drops/<slug>` addresses open in the app, signed in, instead of in a browser that asks for a password or token

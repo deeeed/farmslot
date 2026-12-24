@@ -43,6 +43,7 @@ import {
   allowsPermission,
   assertTrustedSender,
   contentSecurityPolicyForConnection,
+  gatewayViewRoute,
   isAppPage,
   isUiPage,
   linkAction,
@@ -192,6 +193,11 @@ function receiveDeepLink(value) {
     console.warn('Ignored unsupported Farmslot link.');
     return;
   }
+  openRoute(route);
+}
+
+function openRoute(route) {
+  if (quitController.isQuitting()) return;
   pendingRoute = route;
   flushDeepLink().catch((error) => reportError('Could not open Farmslot link', error));
 }
@@ -758,6 +764,9 @@ async function openLink(url) {
   switch (linkAction(url, server.origin, connection, developmentUrl())) {
     case 'internal':
       await window.loadURL(url);
+      break;
+    case 'view':
+      openRoute(gatewayViewRoute(url, connection));
       break;
     case 'download':
       window.webContents.downloadURL(url);
