@@ -1,0 +1,1 @@
+- Load chat decision-card parsing and receipt sync with chat views instead of on every page, cutting about 8 kB gzip from the Command Center cold start.
