@@ -1024,7 +1024,19 @@ test('blind task generation publishes the contained browser CDP port', async (t)
   assert.match(task, /^CDP_PORT: 19444$/mu);
   // Capsule workers carry the farm's isolation rules too, once.
   assert.equal(task.split('## Blind eval isolation').length, 2);
-  for (const rule of ['sibling `*-ref/` checkout', '/tmp/capture-helper-*', '`pkill`', '`kill`'])
+  assert.match(
+    task,
+    /## Blind eval isolation\n\nThis run is an isolated blind eval task\. /,
+    'skills key on this opening sentence',
+  );
+  for (const rule of [
+    'sibling `*-ref/` checkout or any other product repository',
+    '`MM_HARNESS_REF_*`',
+    '`mm-harness config get references.*`',
+    '/tmp/capture-helper-*',
+    '`pkill`',
+    '`kill`',
+  ])
     assert.ok(task.includes(rule), rule);
 });
 

@@ -123,7 +123,7 @@ This section applies to capsule trials. Normal-slot trials retain the frozen CI 
 
 ## Worker brief isolation rules
 
-The gateway adds a `Blind eval isolation` section to the brief of every blind trial, in the capsule or on a normal slot, and to its fix-turn brief. It forbids reading sibling `*-ref/` checkouts, touching `/tmp/capture-helper-*`, and running `pkill`, `killall` or `kill` on host processes the worker did not start. A blind brief lists no reference checkouts, and `reference_repos` template variables render empty. A fix brief lists the judge's findings itself, masks any path into a reference checkout they name, and does not point to the judge's feedback files. These are instructions, not a boundary: only the capsule enforces isolation.
+The gateway adds a `Blind eval isolation` section to the brief of every blind trial, in the capsule or on a normal slot, and to its fix-turn brief. It opens with "This run is an isolated blind eval task.", the sentence skills use to apply their own isolated rules. It forbids reading sibling `*-ref/` checkouts or any other product repository, even when a task input or harness reference setting names one, touching `/tmp/capture-helper-*`, and running `pkill`, `killall` or `kill` on host processes the worker did not start. A blind brief lists no reference checkouts, and `reference_repos` template variables render empty. A fix brief lists the judge's findings itself, masks any path into a reference checkout they name, and does not point to the judge's feedback files. These are instructions, not a boundary: only the capsule enforces isolation.
 
 ## First output and contamination
 

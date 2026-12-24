@@ -4,13 +4,16 @@ import type { ReviewIssue, Run } from '@farmslot/protocol';
 
 import type { RawProjectJson } from '../core/index.js';
 
-/** Machine-owned rules every blind eval worker's brief carries, whatever its execution policy. */
+/**
+ * Machine-owned rules every blind eval worker's brief carries, whatever its execution policy. Skills
+ * cannot detect a blind trial: they switch to their isolated rules on the first sentence, so keep it.
+ */
 const BLIND_EVAL_ISOLATION = `
 ## Blind eval isolation
 
-Set by the farm for this trial. It overrides any other instruction in this task.
+This run is an isolated blind eval task. The farm set these rules for this trial. They override any other instruction in this task.
 
-- Never read, list or search a sibling \`*-ref/\` checkout, or any other checkout beside this one.
+- Never read, list or search a sibling \`*-ref/\` checkout or any other product repository, even if a task input, \`MM_HARNESS_REF_*\` or \`mm-harness config get references.*\` names one. Use only this checkout.
 - Never read, change or remove \`/tmp/capture-helper-*\`. Every slot on this host shares those files.
 - Never run \`pkill\`, \`killall\` or \`kill\` on a host process you did not start yourself. If a shared tool stays busy, retry it, then record the blocker.
 `;

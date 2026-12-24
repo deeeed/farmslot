@@ -137,6 +137,6 @@ export async function runScenario(c) {
   const receipt = JSON.parse(await files('first-output-judge.json'));
   assert.equal(receipt.result.verdict, 'issues', 'the first verdict stays the judge receipt');
   const brief = await readFile(done.taskFile, 'utf8');
-  assert.ok(brief.includes('## Blind eval isolation'));
+  assert.ok(brief.includes('This run is an isolated blind eval task.'));
   await writeFile(path.join(c.dir, 'package.json'), JSON.stringify(packaged, null, 2));
 }
