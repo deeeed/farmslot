@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs, { appendFileSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 
@@ -9,14 +10,15 @@ import type { ProcessIdentity } from '../process-tree.js';
 import type { NativeEventInput } from '../types.js';
 
 import { openConversation } from './conversation-view.js';
-import { flushAllDeltas, flushDeltas } from './delta-batch.js';
+import { fenceRecord, flushAllDeltas, flushDeltas } from './delta-batch.js';
 import { appendSessionEvent } from './events.js';
-import { persistRecord } from './journal.js';
+import { archiveSessions, persistRecord } from './journal.js';
 import { replayJournal } from './journal-replay.js';
-import { readSession, readWorkerSession } from './session-control.js';
+import { readSession, readWorkerSession, waitCommandStatus } from './session-control.js';
 import { makeInfo, makeState, OWNER } from './session-state.test-support.js';
 import { recordProcessSnapshot } from './startup-launch.js';
 import { reserveSessionRecord } from './startup-record.js';
+import type { SessionRecord } from './types.js';
 
 const child = (pid: number): ProcessIdentity => ({
   pid,
@@ -25,12 +27,36 @@ const child = (pid: number): ProcessIdentity => ({
   identity: 'Thu Dec 17 00:00:00 2026',
 });
 
+function startSession(t: TestContext) {
+  // Archived journals go beside the sessions.
+  const home = fs.mkdtempSync(join(tmpdir(), 'farmslot-flush-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const root = join(home, 'sessions');
+  fs.mkdirSync(root, { mode: 0o700 });
+  const state = makeState(root);
+  const journal = join(root, 'live.journal');
+  const record = reserveSessionRecord(state, makeInfo('live', { state: 'running' }), {}, []);
+  recordProcessSnapshot(state, record, [child(999_990)]);
+  const append = (event: NativeEventInput) => appendSessionEvent(state, record, event);
+  /** One journal entry per delta: a batch would hide how each entry is flushed. */
+  const stream = (text: string) => {
+    append({ type: 'text.delta', text });
+    flushAllDeltas();
+  };
+  return { state, record, journal, append, stream };
+}
+
+async function fileHandles() {
+  const probe = await open(import.meta.filename);
+  await probe.close();
+  return Object.getPrototypeOf(probe) as typeof probe;
+}
+
 /** A live session, and how much of its journal a power loss at this moment would keep. */
 async function liveSession(t: TestContext) {
-  const state = makeState();
-  t.after(() => rmSync(state.root, { recursive: true, force: true }));
-  const journal = join(state.root, 'live.journal');
-  const disk = { bytes: 0, blocking: 0, background: 0 };
+  const session = startSession(t);
+  const { journal } = session;
+  const disk = { bytes: statSync(journal).size, blocking: 0, background: 0 };
   const flushed = (ino: number, size: number) => {
     if (ino === statSync(journal).ino) disk.bytes = Math.max(disk.bytes, size);
   };
@@ -42,11 +68,9 @@ async function liveSession(t: TestContext) {
     flushed(ino, size);
   });
   syncBuiltinESMExports();
-  const probe = await open(import.meta.filename);
-  const handles = Object.getPrototypeOf(probe) as typeof probe;
-  await probe.close();
+  const handles = await fileHandles();
   const sync = handles.sync;
-  t.mock.method(handles, 'sync', async function (this: typeof probe) {
+  t.mock.method(handles, 'sync', async function (this: typeof handles) {
     const { ino, size } = await this.stat();
     await sync.call(this);
     disk.background++;
@@ -56,16 +80,19 @@ async function liveSession(t: TestContext) {
     t.mock.restoreAll();
     syncBuiltinESMExports();
   });
-  const record = reserveSessionRecord(state, makeInfo('live', { state: 'running' }), {}, []);
-  recordProcessSnapshot(state, record, [child(999_990)]);
-  const append = (event: NativeEventInput) => appendSessionEvent(state, record, event);
-  /** One journal entry per delta: a batch would hide how each entry is flushed. */
-  const stream = (text: string) => {
-    append({ type: 'text.delta', text });
-    flushAllDeltas();
-  };
-  return { state, record, journal, disk, append, stream };
+  return { ...session, disk };
 }
+
+/** Wait until a failed background flush has fenced the record. */
+const fenced = (record: SessionRecord) =>
+  flushedInBackground(() => {
+    try {
+      flushDeltas(record);
+      return false;
+    } catch {
+      return true;
+    }
+  });
 
 async function flushedInBackground(done: () => boolean): Promise<void> {
   const deadline = performance.now() + 4_000;
@@ -200,18 +227,109 @@ test('a failed background flush blocks the session until it is replayed', async 
   const other = reserveSessionRecord(state, makeInfo('other', { state: 'running' }), {}, []);
   stream('text');
   fs.renameSync(journal, `${journal}.gone`);
-  await flushedInBackground(() => {
-    try {
-      flushDeltas(record);
-      return false;
-    } catch {
-      return true; // The failed flush fenced the record.
-    }
-  });
+  await fenced(record);
   fs.renameSync(`${journal}.gone`, journal);
   assert.throws(() => readSession(state, OWNER, 'live'), /ENOENT/);
   assert.throws(() => append({ type: 'turn.completed', status: 'completed' }), /ENOENT/);
   assert.throws(() => stream('later'), /ENOENT/);
   appendSessionEvent(state, other, { type: 'text.delta', text: 'unaffected' });
   assert.equal(replayJournal(makeState(state.root), journal)!.events.length, 1);
+});
+
+test('a pending command observation fails with the session, not the host', async (t) => {
+  const { state, record, journal, stream } = startSession(t);
+  const { setTimeout: real } = globalThis;
+  let deadline = () => {};
+  // The observation's 30 s deadline, run by hand once the session is fenced.
+  const timers = t.mock.method(globalThis, 'setTimeout', ((work: () => void, ms: number) => {
+    if (ms === 30_000) deadline = work;
+    return real(work, ms);
+  }) as typeof setTimeout);
+  const observed = waitCommandStatus(state, OWNER, 'live', 'c1', new AbortController().signal);
+  const rejected = assert.rejects(observed, /ENOENT/);
+  timers.mock.restore();
+  stream('text');
+  fs.renameSync(journal, `${journal}.gone`);
+  await fenced(record);
+  assert.doesNotThrow(deadline);
+  await rejected;
+  assert.ok([...record.conversations.values()].every((open) => !open.listenerCount));
+});
+
+test('a flush overtaken by a close and an archive is not a failure', async (t) => {
+  const { state, record, append, stream } = startSession(t);
+  const handles = await fileHandles();
+  let overtaken = false;
+  t.mock.method(handles, 'sync', () => {
+    append({ type: 'session.closed', data: { processStopped: true } });
+    const [receipt] = archiveSessions(state, OWNER, ['live']);
+    assert.equal(receipt?.outcome, 'archived');
+    overtaken = true;
+    return Promise.reject(new Error('obsolete flush'));
+  });
+  stream('text');
+  await flushedInBackground(() => overtaken);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.doesNotThrow(() => flushDeltas(record));
+});
+
+for (const [name, damage] of [
+  [
+    'replaced',
+    (path: string) => (fs.copyFileSync(path, `${path}.2`), fs.renameSync(`${path}.2`, path)),
+  ],
+  ['truncated', (path: string) => fs.truncateSync(path, statSync(path).size - 1)],
+] as const)
+  test(`a ${name} journal fails the next read, append and background flush`, async (t) => {
+    for (const waiting of [true, false]) {
+      const read = startSession(t);
+      read.stream('text');
+      if (!waiting) readSession(read.state, OWNER, 'live');
+      damage(read.journal);
+      assert.throws(() => readSession(read.state, OWNER, 'live'), /replaced or truncated/);
+
+      const write = startSession(t);
+      write.stream('text');
+      if (!waiting) readSession(write.state, OWNER, 'live');
+      damage(write.journal);
+      const { size } = statSync(write.journal);
+      assert.throws(() => write.append({ type: 'turn.started' }), /replaced or truncated/);
+      assert.equal(statSync(write.journal).size, size);
+    }
+    const background = startSession(t);
+    background.stream('text');
+    damage(background.journal);
+    await fenced(background.record);
+  });
+
+test('a fenced session drops the text it held and refuses more', (t) => {
+  const { record, journal, append, stream } = startSession(t);
+  stream('text');
+  append({ type: 'text.delta', text: 'held' });
+  const size = statSync(journal).size;
+  fenceRecord(record, new Error('fenced'));
+  assert.throws(() => append({ type: 'text.delta', text: 'more' }), /fenced/);
+  assert.doesNotThrow(flushAllDeltas);
+  assert.equal(statSync(journal).size, size);
+});
+
+test('an event that could not be flushed blocks the session; changed state is written again', (t) => {
+  const { state, record, journal, append } = startSession(t);
+  const failing = (work: () => void) => {
+    const fault = t.mock.method(fs, 'fsyncSync', () => {
+      throw Object.assign(new Error('disk error'), { code: 'EIO' });
+    });
+    syncBuiltinESMExports();
+    assert.throws(work, /disk error/);
+    fault.mock.restore();
+    syncBuiltinESMExports();
+  };
+  record.info.name = 'renamed';
+  failing(() => persistRecord(state, record));
+  persistRecord(state, record);
+  assert.equal(readSession(state, OWNER, 'live').cursor, 0);
+  assert.equal(replayJournal(makeState(state.root), journal)!.info.name, 'renamed');
+
+  failing(() => append({ type: 'tool.started', nativeId: 't1', tool: { name: 'Bash' } }));
+  assert.throws(() => readSession(state, OWNER, 'live'), /disk error/);
 });

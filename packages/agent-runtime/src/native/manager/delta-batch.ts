@@ -24,8 +24,13 @@ const lastWrites = new WeakMap<SessionRecord, number>();
 const failures = new WeakMap<SessionRecord, { error: unknown }>();
 let failedWrite = false;
 
-/** After a failed append or flush, every read and write of the session fails until it is replayed. */
+/**
+ * After an event or a flush that failed, every read and write of the session fails until it is
+ * replayed. Text still held has no journal to go to.
+ */
 export function fenceRecord(record: SessionRecord, error: unknown): void {
+  clearTimeout(heldDeltas.get(record)?.timer);
+  heldDeltas.delete(record);
   failedWrite = true;
   failures.set(record, { error });
 }
@@ -35,10 +40,14 @@ function deltaField(event: NativeEventInput): 'text' | 'chunk' | undefined {
   return event.type === 'tool.output.delta' ? 'chunk' : undefined;
 }
 
-/** Write what is held for a session now. Everything else it journals or reads comes after it. */
-export function flushDeltas(record: SessionRecord): void {
+function assertNotFenced(record: SessionRecord): void {
   const failure = failures.get(record);
   if (failure) throw failure.error;
+}
+
+/** Write what is held for a session now. Everything else it journals or reads comes after it. */
+export function flushDeltas(record: SessionRecord): void {
+  assertNotFenced(record);
   const held = heldDeltas.get(record);
   if (!held) return;
   clearTimeout(held.timer);
@@ -111,6 +120,7 @@ export function appendDelta(
   const field = deltaField(event);
   const text = field && event[field];
   if (!text) return false;
+  assertNotFenced(record);
   const stream = JSON.stringify({ ...event, [field]: undefined, durationMs: undefined });
   const held = heldDeltas.get(record);
   const bytes = Buffer.byteLength(text);

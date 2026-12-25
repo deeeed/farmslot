@@ -5,6 +5,7 @@ import type { NativeSessionResponse } from '@farmslot/protocol';
 import { buildClaudeUserContent } from './attachment-delivery.js';
 import { claudeApprovalReply } from './bypass-approval.js';
 import { NativeRequestRefused } from './process.js';
+import { onTimer } from './timer-failure.js';
 import type { NativeAdapterAttachment } from './types.js';
 
 type JsonRecord = Record<string, unknown>;
@@ -135,7 +136,7 @@ export function createClaudeInputs(
       if (steered.size && !replayGrace) {
         // Late delivery may replay after the result. A missing replay must eventually release
         // the host queue, even if the provider never emits another frame.
-        replayGrace = setTimeout(expireSteers, STEER_REPLAY_GRACE_MS);
+        replayGrace = setTimeout(onTimer(expireSteers), STEER_REPLAY_GRACE_MS);
         replayGrace.unref();
       }
     },

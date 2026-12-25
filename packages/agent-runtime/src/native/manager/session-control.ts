@@ -74,7 +74,15 @@ export function waitCommandStatus(
     };
     const sample = (deadline = false) => {
       if (stopped) return;
-      const observed = commandStatus(state, owner, id, commandId);
+      let observed: NativeCommandObservation;
+      try {
+        observed = commandStatus(state, owner, id, commandId);
+      } catch (error) {
+        // Thrown from the timer it would stop the host, and from the listener an append.
+        cleanup();
+        reject(error);
+        return;
+      }
       if (
         deadline ||
         observed.receipt?.accepted ||

@@ -1,6 +1,7 @@
 import { nativeSubagentIdFromToolCallId } from '@farmslot/protocol/client-cache';
 
 import { type AcpObject, acpString } from './acp-rpc.js';
+import { onTimer } from './timer-failure.js';
 import type { NativeEventInput } from './types.js';
 
 /**
@@ -87,11 +88,14 @@ export function createAcpSelfTurn(options: {
   };
   const endAfter = (ms: number) => {
     clearTimeout(timer);
-    timer = setTimeout(() => {
-      if (options.waiting()) endAfter(ms);
-      else if (cancelled) finish('interrupted');
-      else finish(ms === SILENT_MS ? 'unconfirmed' : 'completed');
-    }, ms);
+    timer = setTimeout(
+      onTimer(() => {
+        if (options.waiting()) endAfter(ms);
+        else if (cancelled) finish('interrupted');
+        else finish(ms === SILENT_MS ? 'unconfirmed' : 'completed');
+      }),
+      ms,
+    );
     timer.unref();
   };
   return {

@@ -75,6 +75,8 @@ function countSyncs(t: TestContext, work: () => void): { files: number; director
 }
 
 test('a first delta is journaled at once, a burst after it in one merged write', async (t) => {
+  // The first append of a process can outlast a batch while its code is compiled.
+  liveSession(t).append(text('warm-up'));
   const { append, durable } = liveSession(t);
   append(text('a'));
   assert.deepEqual(durable(), [['text.delta', 'a']]);

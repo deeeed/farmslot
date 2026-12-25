@@ -360,7 +360,9 @@ close always follow the text before them. A killed host can lose the last batch.
 only journaled events. Deltas, and changes to a process tree already on record, are fsynced
 together off the event loop, about 250 ms after the first of them or with the session's next
 other entry. A killed host still loses none of them; a power loss can lose that tail. A history
-read fsyncs it before it returns a cursor, and a failed fsync blocks the session until replay.
+read fsyncs it before it returns a cursor. An event that could not be appended and fsynced, a
+later fsync that failed, or a journal found replaced or truncated blocks the session's reads and
+writes until a new host replays it.
 A tool event is journaled without the large raw runner fields of `data` that repeat its
 normalized `tool`.
 

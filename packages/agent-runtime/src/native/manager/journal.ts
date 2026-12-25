@@ -2,14 +2,12 @@ import { randomUUID } from 'node:crypto';
 import {
   closeSync,
   existsSync,
-  fstatSync,
   fsyncSync,
   openSync,
   readdirSync,
   renameSync,
   rmSync,
   statSync,
-  writeFileSync,
 } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 
@@ -27,8 +25,8 @@ import { durableWrite, forEachJournalLineSync, privateDirectory, readJson } from
 import { NativeWorkerHistory } from '../worker-history.js';
 
 import { attachSessionLiveUsage, updateConversation } from './conversation-view.js';
-import { flushDeltas } from './delta-batch.js';
-import { canFlushLater, flushLater, journalFlushed } from './journal-flush.js';
+import { fenceRecord, flushDeltas } from './delta-batch.js';
+import { appendEntry, canFlushLater } from './journal-flush.js';
 import { hydrateRecord, replayJournal, restoreJournalInfo } from './journal-replay.js';
 import { evictRecord, hydratedOf, keepHydrated } from './session-hydration.js';
 import { indexSessionWait } from './session-waits.js';
@@ -315,19 +313,14 @@ export function persistRecord(
   const settled = isSettledState(record.info, record.pendingRequests.size);
   // A settled session's summary and archive describe a journal that is on the disk.
   const later = !settled && canFlushLater(entry, previous);
-  const fd = openSync(journal, 'a', 0o600);
-  let created: boolean;
   try {
-    created = fstatSync(fd).size === 0;
-    writeFileSync(fd, `${JSON.stringify(entry)}\n`);
-    if (!later) fsyncSync(fd);
-  } finally {
-    closeSync(fd);
+    // Only a new file changes the directory; later entries need just the file's own sync.
+    if (appendEntry(record, journal, entry, later)) fsyncDirectory(state.root);
+  } catch (error) {
+    // Memory already holds the event. Changed state is still written by the next entry.
+    if (event) fenceRecord(record, error);
+    throw error;
   }
-  if (later) flushLater(record, journal);
-  else journalFlushed(record);
-  // Only a new file changes the directory; later entries need just the file's own sync.
-  if (created) fsyncDirectory(state.root);
   // Release spent input only once this entry is written: a failed append leaves a restored queued
   // message whole. The release itself is journaled by the next entry.
   for (const command of record.commands.values()) record.commands.releaseIfAged(command);
