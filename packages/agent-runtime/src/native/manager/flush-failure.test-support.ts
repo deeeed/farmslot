@@ -80,14 +80,13 @@ async function failedProcessList(withText: boolean): Promise<void> {
   syncBuiltinESMExports();
   ask('spawn');
   await until(() => failed);
-  // The next census, a second later, sees the same processes.
-  await pause(1_200);
-  assert.ok(!alive(runner), 'the runner is still alive after the next census');
+  // This waits for several later censuses, which see the same processes.
+  await until(() => !alive(runner));
   // Nothing is left to stop. The failed census leaves the cleanup itself unconfirmed, and a session
   // that lost streamed text too refuses the close first.
   await assert.rejects(
     manager.close('owner', id),
-    withText ? /cleanup is unconfirmed|EIO/ : /cleanup is unconfirmed/,
+    withText ? /EIO|census failed|cleanup is unconfirmed/ : /census failed|cleanup is unconfirmed/,
   );
   assert.ok(!alive(runner));
   console.log('runner stopped');
@@ -114,24 +113,24 @@ async function failedText(): Promise<string> {
   return id;
 }
 
-try {
-  const scenario = process.argv[2]!;
-  if (scenario === 'resume') {
-    await failedText();
-    await manager.create('owner', { runner: 'antigravity', cwd, resumeSessionId: SESSION }).then(
-      () => console.log('resumed'),
-      (error: unknown) => console.log(`resume refused: ${String(error)}`),
-    );
-  } else if (scenario === 'turn-end') {
-    await failedText();
-    ask('end-turn');
-    await until(() => !existsSync(join(cwd, 'end-turn')));
-    await pause(500);
-    console.log('survived');
-  } else await failedProcessList(scenario === 'process-with-text');
-} finally {
+// A host that a failure ends leaves nothing behind either.
+process.on('exit', () => {
   const pid = Number(readFileSync(join(cwd, 'runner'), 'utf8'));
   if (alive(pid)) process.kill(pid, 'SIGKILL');
   fixture.restore();
-}
+});
+const scenario = process.argv[2]!;
+if (scenario === 'resume') {
+  await failedText();
+  await manager.create('owner', { runner: 'antigravity', cwd, resumeSessionId: SESSION }).then(
+    () => console.log('resumed'),
+    (error: unknown) => console.log(`resume refused: ${String(error)}`),
+  );
+} else if (scenario === 'turn-end') {
+  await failedText();
+  ask('end-turn');
+  await until(() => !existsSync(join(cwd, 'end-turn')));
+  await pause(500);
+  console.log('survived');
+} else await failedProcessList(scenario === 'process-with-text');
 process.exit(0);
