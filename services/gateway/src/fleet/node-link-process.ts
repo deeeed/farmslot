@@ -13,7 +13,7 @@ import type { ExecOnSlotOptions } from '../core/exec.js';
 import { readSlotRow } from '../core/state.js';
 import { currentSessionOriginator } from '../security/work-originator.js';
 
-import { getNode } from './machine-registry.js';
+import { type ConnectedNode, getNode } from './machine-registry.js';
 import { createNodeLinkCommandId, invokeNodeLink } from './node-link.js';
 import { NodeTransportUnavailableError } from './node-rpc.js';
 
@@ -81,15 +81,24 @@ export async function execThroughNodeLink(
 
 /**
  * Admits a command whose private stdin cannot use the link, which saves each input to disk. An
- * empty command passes the slot's lease, grant and ownership checks before the direct request.
+ * empty command passes the slot's lease, grant and ownership checks; the caller then sends the real
+ * one only on the returned connection.
  */
-export async function admitSlotCommand(vars: SlotVars, options: ExecOnSlotOptions): Promise<void> {
+export async function admitSlotCommand(
+  vars: SlotVars,
+  options: ExecOnSlotOptions,
+): Promise<ConnectedNode | undefined> {
+  const node = getNode(vars.machine);
+  const expected = fence(await readSlotRow(vars.slotId));
   const admitted = await execThroughNodeLink(vars, ['true'], options, 'service');
   if (admitted.exitCode !== 0)
     throw new NodeLinkFailure(
       'EXECUTION_FAILED',
       `Node ${vars.machine} did not admit a command for ${vars.slotId}: ${admitted.stderr.trim()}`,
     );
+  if (fence(await readSlotRow(vars.slotId)) !== expected)
+    throw new NodeLinkFailure('STALE_AUTHORITY', 'Workspace changed before execution.');
+  return node;
 }
 
 export async function taskRuntimeThroughNodeLink(

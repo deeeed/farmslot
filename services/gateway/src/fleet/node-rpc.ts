@@ -16,7 +16,7 @@ import { isLocal, loadSlotVars, type SlotVars } from '../core/index.js';
 import { executionKind, measureManagedOperation } from '../observability/performance.js';
 
 import { type ConnectedNode, getNode } from './machine-registry.js';
-import { assertNodeTakesStdin, type NodeExecOpts } from './node-exec-options.js';
+import { assertNodeTakesCommand, type NodeExecOpts } from './node-exec-options.js';
 import { usesNodeLink } from './node-link-policy.js';
 import {
   awaitOwedCloseout,
@@ -525,7 +525,7 @@ export async function nodeExecArgv(
   machine: string,
   argv: string[],
   cwd?: string,
-  opts?: NodeExecOpts & Pick<NodeExecParams, 'environment'>,
+  opts?: Omit<NodeExecOpts, 'stdin'> & Pick<NodeExecParams, 'environment'>,
 ): Promise<ExecResult> {
   return nodeExecRequest(
     machine,
@@ -583,7 +583,7 @@ async function nodeExecRequest(
     if (opts?.signal && !node.execCancellation) {
       throw new Error(`Node ${machine} needs an update before it can run cancellable commands.`);
     }
-    assertNodeTakesStdin(node, request.stdin);
+    assertNodeTakesCommand(node, opts);
     try {
       return (await measureManagedOperation(
         'exec',

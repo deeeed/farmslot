@@ -438,9 +438,7 @@ export function runsInGatewayProcess(slotVars: SlotVars): boolean {
 }
 
 // ─── execOnSlot ───
-// Run a command on the slot's host — locally or via agent-rpc.
-// Accepts string 3rd arg (cwd) for backward compat, or options object.
-
+// Run a command on the slot's host, locally or via agent-rpc. A string 3rd arg is the cwd.
 export async function execOnSlot(
   slotVars: SlotVars,
   cmd: string,
@@ -505,13 +503,14 @@ export async function execOnSlot(
       return pendingDeliveryTimeoutResult(EXEC_TIMEOUT_EXIT_CODE, error);
     }
   }
+  let admittedNode: ConnectedNode | undefined;
   if (usesNodeLink(slotVars.machine)) {
     const { admitSlotCommand, execThroughNodeLink } = await loadNodeLinkProcess();
     const mac = slotVars.osType === 'darwin' || slotVars.osType === 'macos';
     const shell = mac ? ['/bin/zsh', '-f', '-c'] : ['/bin/bash', '--noprofile', '--norc', '-c'];
     if (opts.stdin === undefined)
       return execThroughNodeLink(slotVars, [...shell, cmd], { ...opts, cwd, signal }, 'login');
-    await admitSlotCommand(slotVars, { cwd, signal, timeout });
+    admittedNode = await admitSlotCommand(slotVars, { cwd, signal, timeout });
   }
   // The timeout belongs to the command after its support bundle is ready,
   // just as execLocal starts its timer at spawn. Resolution has its own bounded delivery wait.
@@ -519,6 +518,7 @@ export async function execOnSlot(
   return trackCleanupCommand(
     nodeExec(slotVars.machine, cmd, cwd, {
       stdin: opts.stdin,
+      admittedNode,
       timeout,
       onOutput: opts.onOutput,
       onDispatch: opts.onDispatch,
