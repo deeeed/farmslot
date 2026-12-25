@@ -1,1 +1,2 @@
-- Claude, Codex and Grok workers get their task sooner after launch. Dispatch no longer waits 20 seconds or more for a session file that these runners only create after the first prompt.
+- Workers that receive their task after launch get it sooner. Dispatch no longer waits 20 seconds or more for a session file that the runner only creates after its first prompt.
+- A retry on a node whose clock runs ahead no longer counts the previous session's prompt as delivered. Prompt hooks are judged by the node's clock, and prove nothing when that clock cannot be read.

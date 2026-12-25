@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { runnerPromptDigest } from '../lib/digest.mjs';
 import { writeEvidence } from '../lib/evidence.mjs';
 import { runGatewayPostLaunchPrompt } from '../lib/gateway-post-launch.mjs';
 import { capturePane, killSession, tmux, waitForPaneMatch } from '../lib/tmux.mjs';
@@ -12,12 +13,15 @@ export const SCENARIO_ID = 'dispatch-prompt-deadline';
 const MESSAGE = 'Read and execute TASK.md in this repository';
 const DRAFT = 'wait, use the other branch';
 const READY_TIMEOUT_MS = 6_000;
+const NODE_CLOCK_AHEAD_MS = 15_000;
 
-// A Claude-shaped TUI that never settles, so readiness always reaches its deadline. Modes:
+// A Claude-shaped TUI. All modes but `retry` never settle, so readiness reaches its deadline. Modes:
 // - busy: a ticking spinner;
 // - buffered: the task instruction already in the live composer, above a ticking status line;
 // - idle: an empty composer above a ticking status line, with an idle statusline signal;
-// - idle-draft: an operator's draft in the composer, with the same idle signal.
+// - idle-draft: an operator's draft in the composer, with the same idle signal;
+// - retry: a settled empty composer on a pane whose previous session took the same prompt, on a
+//   node whose clock runs ahead; its prompt hook fires on Enter.
 // It logs every key it receives and starts "working" on Enter. Named `claude` so the gateway's
 // input guard sees the runner.
 const FAKE_TUI = `#!/usr/bin/env node
@@ -36,7 +40,7 @@ const draw = () => {
     );
   process.stdout.write('\\x1b[2J\\x1b[H');
   if (submitted) return process.stdout.write('⏺ Reading TASK.md\\n✻ Working…\\n');
-  ticks += 1;
+  if (mode !== 'retry') ticks += 1;
   if (mode === 'busy') return process.stdout.write('✻ Working… (' + ticks + 's)\\n');
   process.stdout.write(
     '────────────────\\n❯ ' + composerText + '\\n────────────────\\nctx:12% · ' + ticks + 's\\n',
@@ -49,6 +53,11 @@ process.stdin.on('data', (data) => {
   fs.appendFileSync(keyLog, JSON.stringify(data.toString('latin1')) + '\\n');
   if (data.includes(13) || data.includes(10)) {
     submitted = true;
+    if (mode === 'retry')
+      fs.appendFileSync(
+        path.join(obsDir, 'hooks.jsonl'),
+        fs.readFileSync(path.join(obsDir, 'next-hook.json'), 'utf8') + '\\n',
+      );
     draw();
   }
 });
@@ -61,6 +70,30 @@ function keysReceived(keyLog) {
     .split('\n')
     .filter(Boolean)
     .map((line) => JSON.parse(line));
+}
+
+/** The previous session's submission, a new session, and the record the TUI adds on Enter. */
+function seedRetry(obsDir, paneId) {
+  const nodeNow = Date.now() + NODE_CLOCK_AHEAD_MS;
+  const submit = (observedAt, session_id) => ({
+    event: 'UserPromptSubmit',
+    observedAt,
+    session_id,
+    tmuxPane: paneId,
+    runnerPromptDigest: runnerPromptDigest(MESSAGE),
+  });
+  const rows = [
+    submit(nodeNow - 10_000, 'previous'),
+    { event: 'SessionStart', observedAt: nodeNow - 1_000, session_id: 'new', tmuxPane: paneId },
+  ];
+  fs.writeFileSync(
+    path.join(obsDir, 'hooks.jsonl'),
+    rows.map((row) => `${JSON.stringify(row)}\n`).join(''),
+  );
+  fs.writeFileSync(
+    path.join(obsDir, 'next-hook.json'),
+    JSON.stringify(submit(nodeNow + 60_000, 'new')),
+  );
 }
 
 function runCase(mode, root) {
@@ -92,6 +125,7 @@ function runCase(mode, root) {
     const paneId = tmux(['display-message', '-p', '-t', session, '#{pane_id}']);
     if (!waitForPaneMatch(paneId, (pane) => /Working|ctx:12%/.test(pane), 10_000, 200))
       throw new Error(`${mode}: the scripted TUI never drew`);
+    if (mode === 'retry') seedRetry(obsDir, paneId);
     const started = Date.now();
     const result = runGatewayPostLaunchPrompt({
       repo,
@@ -102,6 +136,7 @@ function runCase(mode, root) {
       timeoutMs: READY_TIMEOUT_MS,
       artifactsDir,
       runnerObservabilityDir: obsDir,
+      ...(mode === 'retry' ? { nodeClockAheadMs: NODE_CLOCK_AHEAD_MS } : {}),
     });
     return {
       mode,
@@ -124,7 +159,7 @@ const UNACKNOWLEDGED = /Exact prompt acknowledgement did not arrive/;
 const BOTH_WAITS = /and \d+s more after the deadline/;
 
 function check(report) {
-  const { buffered, busy, idle, idleDraft } = report;
+  const { buffered, busy, idle, idleDraft, retry } = report;
   if (buffered.keys.filter(isSubmit).length !== 1 || typedText(buffered.keys))
     throw new Error(`buffered: expected one submit key only, got ${JSON.stringify(buffered.keys)}`);
   if (!UNACKNOWLEDGED.test(buffered.result.error ?? ''))
@@ -146,6 +181,11 @@ function check(report) {
     throw new Error(
       `idle-draft: expected the extra window, then failure: ${idleDraft.result.error}`,
     );
+  if (typedText(retry.keys) !== MESSAGE || retry.keys.filter(isSubmit).length !== 1)
+    throw new Error(
+      `retry: expected the instruction once, then one submit: ${JSON.stringify(retry.keys)}`,
+    );
+  if (!retry.result.ok) throw new Error(`retry: delivery failed: ${retry.result.error}`);
 }
 
 /**
@@ -158,6 +198,8 @@ function check(report) {
  * - `idle-draft`: the same idle signal over an operator's draft hands over nothing;
  * - `busy`: one more readiness window, then a failure naming both waits, with the ready-timeout
  *   snapshot written and no key sent.
+ * Before any deadline, `retry` proves that the previous session's submission on the same pane does
+ * not count as this one when the node clock is ahead: the instruction is typed once.
  */
 export async function runScenario({ runnerAdapter, outDir }) {
   const runner = runnerAdapter.RUNNER_ID;
@@ -179,6 +221,7 @@ export async function runScenario({ runnerAdapter, outDir }) {
     report.busy = runCase('busy', root);
     report.idle = runCase('idle', root);
     report.idleDraft = runCase('idle-draft', root);
+    report.retry = runCase('retry', root);
     check(report);
     report.pass = true;
   } catch (error) {

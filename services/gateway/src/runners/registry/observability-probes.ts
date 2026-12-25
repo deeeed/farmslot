@@ -272,15 +272,24 @@ export async function runnerHasDurablePromptHandoff(
     );
     if (retainedProbe) return retainedProbe;
   }
-  const paneId = usesNativePromptAcceptance ? null : await resolveTmuxPaneId(vars, target);
-  const handoff = await probeRunnerHandoffAck(vars, target, message, sinceMs, {
-    paneId,
-    launchAckSignalPath: opts.launchAckSignalPath,
-    launchAckBaseline: opts.launchAckBaseline,
-    requirePromptDigest: opts.requirePromptDigest,
-    acceptExistingLaunchAck: opts.acceptExistingLaunchAck,
-    preferHooks: !usesNativePromptAcceptance,
-  });
+  // Hook records carry the slot clock. Judging them by a gateway time lets an earlier session's
+  // identical prompt pass when the slot runs ahead, so without a slot boundary they prove nothing.
+  const readHooks = !usesNativePromptAcceptance && promptAcceptedSinceMs != null;
+  const paneId = readHooks ? await resolveTmuxPaneId(vars, target) : null;
+  const handoff = await probeRunnerHandoffAck(
+    vars,
+    target,
+    message,
+    promptAcceptedSinceMs ?? sinceMs,
+    {
+      paneId,
+      launchAckSignalPath: opts.launchAckSignalPath,
+      launchAckBaseline: opts.launchAckBaseline,
+      requirePromptDigest: opts.requirePromptDigest,
+      acceptExistingLaunchAck: opts.acceptExistingLaunchAck,
+      preferHooks: readHooks,
+    },
+  );
   if (handoff.accepted) return handoff;
   if (!observability) return { accepted: false, reason: 'no runner observability provider' };
   if (promptAcceptedSinceMs == null) {
