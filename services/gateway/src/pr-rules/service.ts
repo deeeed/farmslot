@@ -25,7 +25,6 @@ import {
   type Run,
 } from '@farmslot/protocol';
 
-import { getQueueSnapshot } from '../backlog/dispatch-queue.js';
 import { resolvePRExecution } from '../backlog/pr-execution.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import { loadProjectConfig } from '../fleet/state.js';
@@ -39,7 +38,6 @@ import {
 } from '../review-publication/provider.js';
 import { approvedReviewDecision } from '../review-publication/selection.js';
 import {
-  getAllRuns,
   getAllRunsWithArchived,
   getRun,
   getRunWithArchived,
@@ -73,6 +71,7 @@ import { teamNotificationAudience } from './notification-audience.js';
 import { buildPRReviewPreviewItem, buildPRRulePreview, type PRSourceScan } from './preview.js';
 import { hasPublicationAuthorityConflict } from './publication-policy.js';
 import { resolvePreviewQaPreset } from './qa-preset.js';
+import { assertReviewNotStarting } from './review-start-guard.js';
 import type { PRSourceCheckpoints } from './source-checkpoints.js';
 import { requestedSourceReview, validateQaSourceReview } from './source-review.js';
 import type { PRRuleStore } from './store.js';
@@ -83,6 +82,8 @@ export class PRRuleService {
   private sweep?: Promise<void>;
   private readonly scanning = new Map<string, Promise<PRRulePreview>>();
   private readonly submissionReads = new Map<string, Promise<PRReviewSubmission>>();
+  /** Submission id to the stored result of a merged read. A merged PR never reopens. */
+  private readonly mergedReads = new Map<string, { revision: number; teamRevision: number }>();
   private actionDelivery?: Promise<void>;
   private qaFollowUps?: Promise<void>;
   private previousAudience = new Map<string, PrincipalOwner>();
@@ -1073,6 +1074,10 @@ export class PRRuleService {
     if (intent?.runId || ['running', 'completed', 'failed'].includes(intent?.status ?? ''))
       return submission;
     const team = this.store.team(submission.request.teamId, ownerId);
+    // A policy edit or a replaced store changes a revision, so the next sweep reads again.
+    const settled = this.mergedReads.get(id);
+    if (settled?.revision === submission.revision && settled.teamRevision === team.revision)
+      return submission;
     let result: Parameters<PRRuleStore['applySubmission']>[4];
     try {
       this.assertAuthorized(ownerId);
@@ -1163,6 +1168,10 @@ export class PRRuleService {
       team.revision,
       result,
     );
+    // Only a stored refusal is final: a run may have claimed the review during this read.
+    const state = 'item' in result ? result.item.subject.facts.state : undefined;
+    if (current.error && state?.state === 'known' && state.value === 'merged')
+      this.mergedReads.set(id, { revision: current.revision, teamRevision: team.revision });
     this.notifyChanges();
     return current;
   }
@@ -1170,17 +1179,4 @@ export class PRRuleService {
     if (!this.authorized(ownerId, generation))
       throw new Error('Rule owner no longer has automation authority');
   }
-}
-
-function assertReviewNotStarting(intentId: string): void {
-  if (
-    getAllRuns().some((run) => run.prWork?.kind === 'review' && run.prWork.sourceId === intentId) ||
-    getQueueSnapshot().some(
-      (item) =>
-        item.prWork?.kind === 'review' &&
-        item.prWork.sourceId === intentId &&
-        item.status === 'dispatching',
-    )
-  )
-    throw new Error('Review execution is already starting; use the linked run controls');
 }
