@@ -8,7 +8,7 @@
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { linkSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { availableParallelism, homedir } from 'node:os';
 import path from 'node:path';
 
 /** How many heavy checks run at once; 0 turns the limit off. */
@@ -16,7 +16,12 @@ export const SLOTS_ENV = 'FARMSLOT_HEAVY_SLOTS';
 export const DIR_ENV = 'FARMSLOT_HEAVY_DIR';
 /** Set for child processes: `<pid>:<start time>` of the ancestor that holds the lease. */
 export const LEASE_ENV = 'FARMSLOT_HEAVY_LEASE';
-export const DEFAULT_SLOTS = 2;
+/**
+ * One slot per four cores, as each check runs up to four workers. On an 18-core Mac this
+ * gives 4: two slots made four typechecks slower (327-348s against 228-248s unlimited),
+ * while four slots finished eight in 422s against 542s.
+ */
+export const DEFAULT_SLOTS = Math.max(2, Math.floor(availableParallelism() / 4));
 
 const POLL_MS = 1000;
 const REMIND_MS = 30_000;
