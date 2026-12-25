@@ -278,12 +278,12 @@ for (const failing of ['background flush', 'read', 'append'] as const)
     const read = () => readSession(state, OWNER, 'live');
     const close = () => append({ type: 'session.closed', data: { processStopped: true } });
     stream('text');
-    append({ type: 'text.delta', text: 'held' });
     if (failing === 'background flush') {
       const { sync } = handles;
       handles.sync = () => {
         handles.sync = sync;
-        append({ type: 'text.delta', text: 'held meanwhile' });
+        // The second of these is held, and can no longer be written.
+        for (const text of ['written', 'held']) append({ type: 'text.delta', text });
         return Promise.reject(new Error('EIO'));
       };
       await flushedInBackground(() => reported() === 1);
@@ -313,7 +313,7 @@ for (const failing of ['background flush', 'read', 'append'] as const)
     const [receipt] = archiveSessions(state, OWNER, ['live']);
     assert.equal(receipt?.outcome, 'kept');
     assert.equal(statSync(journal).size, size, 'nothing is appended');
-    flushAllDeltas();
+    flushAllDeltas(); // Nothing is still held.
     assert.equal(readSession(state, OWNER, 'other').cursor, 1);
 
     const next = makeState(state.root);
