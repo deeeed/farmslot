@@ -40,14 +40,10 @@ function deltaField(event: NativeEventInput): 'text' | 'chunk' | undefined {
   return event.type === 'tool.output.delta' ? 'chunk' : undefined;
 }
 
-function assertNotFenced(record: SessionRecord): void {
-  const failure = failures.get(record);
-  if (failure) throw failure.error;
-}
-
 /** Write what is held for a session now. Everything else it journals or reads comes after it. */
 export function flushDeltas(record: SessionRecord): void {
-  assertNotFenced(record);
+  const failure = failures.get(record);
+  if (failure) throw failure.error;
   const held = heldDeltas.get(record);
   if (!held) return;
   clearTimeout(held.timer);
@@ -120,7 +116,6 @@ export function appendDelta(
   const field = deltaField(event);
   const text = field && event[field];
   if (!text) return false;
-  assertNotFenced(record);
   const stream = JSON.stringify({ ...event, [field]: undefined, durationMs: undefined });
   const held = heldDeltas.get(record);
   const bytes = Buffer.byteLength(text);
