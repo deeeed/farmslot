@@ -211,34 +211,40 @@ export async function readStoredQueryBatch(
 
 /**
  * Newest first. Each artifact costs its real body once per alias; a missing or oversized one is
- * skipped without using the budget. Undefined when `current` ends while a read is pending.
+ * skipped without using the budget. No read starts once `current` ends.
  */
+export async function takeAliasedArtifacts(
+  content: readonly StoredResourceContentInfo[],
+  maxBytes: number,
+  read: (info: StoredResourceContentInfo) => Promise<{ data: Uint8Array } | undefined>,
+  current: () => boolean,
+): Promise<StoredResourceContent[]> {
+  const candidates = content
+    .filter((entry) => entry.kind === 'artifact' && entry.aliases?.length)
+    .sort((a, b) => b.accessedAt - a.accessedAt);
+  const result: StoredResourceContent[] = [];
+  let remaining = maxBytes;
+  for (const info of candidates) {
+    const count = info.aliases?.length ?? 0;
+    if (info.bytes * count > remaining) continue;
+    if (!current()) break;
+    const saved = await read(info);
+    if (!saved || saved.data.byteLength * count > remaining) continue;
+    remaining -= saved.data.byteLength * count;
+    result.push({ ...info, data: saved.data });
+  }
+  return result;
+}
+
+/** The caller must check `current` again before it uses the result. */
 export async function readAliasedArtifacts(
   store: ResourceStore,
   maxBytes: number,
   current: () => boolean,
-): Promise<StoredResourceContent[] | undefined> {
-  if (store.getAliasedArtifacts) {
-    const batch = await store.getAliasedArtifacts(maxBytes);
-    return current() ? batch : undefined;
-  }
-  const content = (await store.listContent())
-    .filter((entry) => entry.kind === 'artifact' && entry.aliases?.length)
-    .sort((a, b) => b.accessedAt - a.accessedAt);
-  if (!current()) return undefined;
-  const result: StoredResourceContent[] = [];
-  let remaining = maxBytes;
-  for (const info of content) {
-    const count = info.aliases?.length ?? 0;
-    if (info.bytes * count > remaining) continue;
-    const saved = await store.getContent(info);
-    // Another read would delay a queued sign-out, and its failure could replace the store to delete.
-    if (!current()) return undefined;
-    if (!saved || saved.data.byteLength * count > remaining) continue;
-    remaining -= saved.data.byteLength * count;
-    result.push({ ...saved, aliases: info.aliases });
-  }
-  return result;
+): Promise<StoredResourceContent[]> {
+  if (store.getAliasedArtifacts) return store.getAliasedArtifacts(maxBytes);
+  const content = await store.listContent();
+  return takeAliasedArtifacts(content, maxBytes, (info) => store.getContent(info), current);
 }
 
 export function resourceContentId(key: ContentKey): string {

@@ -23,20 +23,6 @@ function populateStartupQueries(state: CacheState, batch: StoredResourceQuery[])
   }
 }
 
-async function warmResidentArtifacts(
-  resident: ResidentContentCache,
-  readingStore: ResourceStore,
-  current: () => boolean,
-): Promise<boolean> {
-  // Restore small aliased report bodies before exposing their cached run. Network
-  // prefetch can be queued behind other gates, even when these bytes are already held.
-  const content = await readAliasedArtifacts(readingStore, resident.limit, current);
-  if (!content) return false;
-  for (const saved of content)
-    for (const name of saved.aliases ?? []) resident.remember(name, saved, saved.data);
-  return true;
-}
-
 export async function warmStoredQueries(
   state: CacheState,
   resident: ResidentContentCache,
@@ -69,7 +55,13 @@ export async function warmStoredQueries(
         : undefined;
     if (!current()) return;
     populateStartupQueries(state, batch);
-    if (!(await warmResidentArtifacts(resident, readingStore, current))) return;
+    // Restore small aliased report bodies before exposing their cached run. Network
+    // prefetch can be queued behind other gates, even when these bytes are already held.
+    const content = await readAliasedArtifacts(readingStore, resident.limit, current);
+    // Nothing below may await: disposal clears these values, and a late write would restore them.
+    if (!current()) return;
+    for (const saved of content)
+      for (const name of saved.aliases ?? []) resident.remember(name, saved, saved.data);
     if (rows) hydrateRunList(rows);
     state.startupStore = readingStore;
     state.startupOwnerVersion = ownerVersion;

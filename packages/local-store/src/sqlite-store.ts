@@ -700,7 +700,8 @@ export async function createSqliteResourceStore(
       ]);
     },
     listContent: () => read(() => listSqliteContent(db, row.id), []),
-    getAliasedArtifacts: (max) => read(() => readSqliteAliasedArtifacts(db, row.id, max), []),
+    getAliasedArtifacts: (max) =>
+      read(() => readSqliteAliasedArtifacts(db, row.id, max, available), []),
     byteTotals() {
       return read(
         async () => {

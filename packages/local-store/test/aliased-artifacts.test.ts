@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import test, { type TestContext } from 'node:test';
 import { Worker } from 'node:worker_threads';
@@ -13,7 +16,11 @@ import {
 
 import { ResourceCacheConformanceTransport } from '../../protocol/src/client-cache/conformance.js';
 import { createExpoSqliteDriver } from '../src/native.js';
-import { createSqliteResourceStore } from '../src/sqlite-store.js';
+import {
+  createSqliteResourceStore,
+  type ResourceSqliteDatabase,
+  type SqliteValue,
+} from '../src/sqlite-store.js';
 import { ResourceStoreWorkerClient } from '../src/worker-client.js';
 import type { StoreWorkerPort, StoreWorkerRequest } from '../src/worker-protocol.js';
 
@@ -115,9 +122,7 @@ const expected: [budget: number, ids: string[]][] = [
 
 async function verifyBatch(store: ResourceStore): Promise<void> {
   const select = async (from: ResourceStore, budget: number) => {
-    const batch = await readAliasedArtifacts(from, budget, () => true);
-    assert(batch);
-    return batch;
+    return readAliasedArtifacts(from, budget, () => true);
   };
   for (const [budget, ids] of expected)
     for (const [path, from] of [
@@ -192,3 +197,51 @@ test('browser worker: the same batch, and startup reads it with one store reques
     await cache.dispose();
   }
 });
+
+for (const [name, change, expectedIds] of [
+  [
+    'an alias added after the listing cannot bring in an uncharged body',
+    (other: ResourceStore) => other.putContentAlias('late', { kind: 'artifact', id: 'large' }),
+    ['newest'],
+  ],
+  [
+    'an artifact evicted after the listing leaves its budget to the next one',
+    (other: ResourceStore) => other.deleteContent({ kind: 'artifact', id: 'newest' }),
+    ['older'],
+  ],
+] as const) {
+  test(`two connections: ${name}`, async (t) => {
+    const directory = mkdtempSync(join(tmpdir(), 'aliased-artifacts-'));
+    let afterFirstRead: (() => Promise<void>) | undefined;
+    const open = (onRead?: () => Promise<void>) => {
+      const sqlite = new DatabaseSync(join(directory, 'store.sqlite'));
+      t.after(() => sqlite.close());
+      const database: ResourceSqliteDatabase = {
+        run: async (sql, params = []) => void sqlite.prepare(sql).run(...params),
+        async all<T>(sql: string, params: readonly SqliteValue[] = []) {
+          const rows = sqlite.prepare(sql).all(...params) as T[];
+          if (sql.includes('resource_content_aliases')) await onRead?.();
+          return rows;
+        },
+      };
+      return createSqliteResourceStore({ database, scope });
+    };
+    t.after(() => rmSync(directory, { recursive: true }));
+    const store = await open(async () => {
+      const once = afterFirstRead;
+      afterFirstRead = undefined;
+      await once?.();
+    });
+    const other = await open();
+    await put(store, { kind: 'artifact', id: 'newest' }, 4, 9, ['newest']);
+    await put(store, { kind: 'artifact', id: 'older' }, 4, 8, ['older']);
+    await put(store, { kind: 'artifact', id: 'large' }, 10_000, 7, []);
+    afterFirstRead = () => change(other);
+    const batch = await readAliasedArtifacts(store, 4, () => true);
+    assert.equal(afterFirstRead, undefined, 'the other connection wrote during the read');
+    assert.deepEqual(
+      batch.map(({ id }) => id),
+      expectedIds,
+    );
+  });
+}

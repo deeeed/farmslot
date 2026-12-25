@@ -259,7 +259,7 @@ test('a report evicted between listing and reading does not use up the byte budg
   };
   const batch = await readAliasedArtifacts(store, 4, () => true);
   assert.deepEqual(
-    batch?.map(({ id }) => id),
+    batch.map(({ id }) => id),
     ['held'],
   );
 });
@@ -321,5 +321,34 @@ for (const [name, firstReadFails, pending] of [
       finish();
       await cache.dispose();
     }
+  });
+}
+
+for (const path of ['batch', 'one by one'] as const) {
+  test(`disposal at any point of the ${path} startup read leaves no report behind`, async () => {
+    // Each round disposes one microtask later, from before the first read to after the last write.
+    let warmed = false;
+    for (let ticks = 0; ticks < 150; ticks++) {
+      const backing = await storeWithReports({ report: 4 });
+      const store: ResourceStore = {
+        ...backing,
+        persistent: true,
+        ...(path === 'batch'
+          ? {
+              getAliasedArtifacts: (maxBytes) =>
+                readAliasedArtifacts(backing, maxBytes, () => true),
+            }
+          : {}),
+      };
+      const transport = new ResourceCacheConformanceTransport(scope);
+      transport.connection.authority = authority;
+      const cache = createGatewayResourceCache({ transport, store });
+      for (let i = 0; i < ticks; i++) await Promise.resolve();
+      warmed ||= cache.peekContentByAlias?.('name-report') !== undefined;
+      await cache.dispose('sign-out');
+      assert.equal(cache.peekContentByAlias?.('name-report'), undefined, `after ${ticks} ticks`);
+      assert.equal(backing.deleted, true);
+    }
+    assert(warmed, 'the last rounds must dispose after the report is resident');
   });
 }

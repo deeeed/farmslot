@@ -1,12 +1,13 @@
-import type {
-  ContentKey,
-  ResourceContentCohort,
-  ResourceContentOrigin,
-  ResourceStoreQueryStats,
-  ResourceStoreQueryStatsOptions,
-  StoredResourceContent,
-  StoredResourceContentInfo,
-  StoredResourceQueryInfo,
+import {
+  type ContentKey,
+  type ResourceContentCohort,
+  type ResourceContentOrigin,
+  type ResourceStoreQueryStats,
+  type ResourceStoreQueryStatsOptions,
+  type StoredResourceContent,
+  type StoredResourceContentInfo,
+  type StoredResourceQueryInfo,
+  takeAliasedArtifacts,
 } from '@farmslot/protocol/client-cache';
 
 import type { ResourceSqliteDatabase, SqliteValue } from './sqlite-store.js';
@@ -126,44 +127,31 @@ export async function readSqliteAliasedArtifacts(
   db: ResourceSqliteDatabase,
   storeId: number,
   maxBytes: number,
+  available: () => boolean,
 ): Promise<StoredResourceContent[]> {
-  const names = await db.all<ContentAliasInfo>(
-    `SELECT kind, id, alias FROM resource_content_aliases
-      WHERE store_id = ? AND kind = 'artifact'`,
+  const rows = await db.all<StoredResourceContentInfo & { alias: string }>(
+    `SELECT c.kind, c.id, c.bytes, c.origin, c.cohort, c.accessed_at AS accessedAt, a.alias
+      FROM resource_content_aliases a
+      JOIN resource_content c ON c.store_id = a.store_id AND c.kind = a.kind AND c.id = a.id
+      WHERE a.store_id = ? AND a.kind = 'artifact' ORDER BY c.id, a.alias`,
     [storeId],
   );
-  // length() of a BLOB comes from the row header; the body is not loaded.
-  const content = await db.all<StoredResourceContentInfo & { size: number }>(
-    `SELECT kind, id, bytes, origin, cohort, accessed_at AS accessedAt,
-        COALESCE(length(data), 0) AS size FROM resource_content
-      WHERE store_id = ? AND kind = 'artifact' AND id IN
-        (SELECT id FROM resource_content_aliases WHERE store_id = ? AND kind = 'artifact')
-      ORDER BY accessed_at DESC, id`,
-    [storeId, storeId],
-  );
-  const byId = groupContentAliases(names);
-  const selected: StoredResourceContentInfo[] = [];
-  let remaining = maxBytes;
-  for (const { size, ...info } of content) {
-    const aliases = byId.get(`${info.kind}:${info.id}`) ?? [];
-    // The recorded size is not trusted: a row that is larger than it says must not pass.
-    if (Math.max(info.bytes, size) * aliases.length > remaining) continue;
-    remaining -= size * aliases.length;
-    selected.push({ ...info, aliases });
+  const byId = new Map<string, StoredResourceContentInfo & { aliases: string[] }>();
+  for (const { alias, ...info } of rows) {
+    const held = byId.get(info.id);
+    if (held) held.aliases.push(alias);
+    else byId.set(info.id, { ...info, aliases: [alias] });
   }
-  const bodies = new Map<string, Uint8Array>();
-  for (let offset = 0; offset < selected.length; offset += 400) {
-    const ids = selected.slice(offset, offset + 400).map((entry) => entry.id);
+  // Another connection may evict or replace a body after the listing, so each is charged as read.
+  const read = async ({ kind, id }: ContentKey) => {
+    const saved = (
+      await db.all<{ data: Uint8Array | null }>(
+        'SELECT data FROM resource_content WHERE store_id = ? AND kind = ? AND id = ?',
+        [storeId, kind, id],
+      )
+    )[0];
     // A native driver may bind an empty array as NULL.
-    const batch = await db.all<{ id: string; data: Uint8Array | null }>(
-      `SELECT id, data FROM resource_content
-        WHERE store_id = ? AND kind = 'artifact' AND id IN (${ids.map(() => '?').join(',')})`,
-      [storeId, ...ids],
-    );
-    for (const { id, data } of batch) bodies.set(id, new Uint8Array(data ?? []));
-  }
-  return selected.flatMap((info) => {
-    const data = bodies.get(info.id);
-    return data ? [{ ...info, data }] : [];
-  });
+    return saved && { data: new Uint8Array(saved.data ?? []) };
+  };
+  return takeAliasedArtifacts([...byId.values()], maxBytes, read, available);
 }
