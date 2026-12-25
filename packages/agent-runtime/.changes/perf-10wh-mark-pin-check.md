@@ -1,1 +1,1 @@
-- `verifyTaskExecutionProvenance` can accept a task pin's last full content check while nothing in the pin has changed since (`reuseContentCheck`, off by default). Checking a 37,000-file pin then takes about 0.7 s of CPU instead of 5 s.
+- `verifyTaskExecutionProvenance` can accept a task pin's last full content check while nothing in the pin has changed since (`reuseContentCheck`, off by default). Checking a 37,000-file pin then takes about a seventh of the CPU time.
