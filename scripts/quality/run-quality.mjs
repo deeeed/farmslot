@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
 
+import { acquireHostLease } from './lib/host-lease.mjs';
 import {
   buildTimingArtifact,
   finish,
@@ -120,6 +121,7 @@ export const STEPS = [
     'workspace quality instrumentation tests',
     ['node', '--test', 'scripts/quality/run-workspace-quality.test.mjs'],
   ],
+  ['host lease tests', ['node', '--test', 'scripts/quality/host-lease.test.mjs']],
   ['step timing lib tests', ['node', '--test', 'scripts/quality/step-timing.test.mjs']],
   ['pre-push path filter tests', ['node', '--test', 'scripts/quality/prepush-quality.test.mjs']],
   [
@@ -166,6 +168,7 @@ function main() {
   // Pin the timings dir to one absolute path before spawning anything, so every
   // child writes to the same place regardless of its own cwd.
   normalizeTimingsDir();
+  acquireHostLease();
   const { records, failure } = runQualitySteps();
   for (const line of qualitySummaryLines(records, failure)) console.log(line);
   const artifactPath = writeTimingArtifact(
