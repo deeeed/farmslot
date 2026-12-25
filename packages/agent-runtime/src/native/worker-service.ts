@@ -150,7 +150,10 @@ export async function routeNativeWorkerSession(
       if (request.method === NATIVE_WORKER_CANCEL_COMMAND)
         return { receipt: await client.cancelCommandWorker(owner, target, request.commandId) };
       if (request.method === NATIVE_WORKER_CLOSE)
-        return { closed: true, session: await client.closeWorker(owner, target) };
+        return {
+          closed: true,
+          session: await client.closeWorker(owner, target, request.ifFailedCommandId),
+        };
       if (request.method === NATIVE_WORKER_CONFIRM_STOPPED)
         return { session: await client.confirmWorkerStopped(owner, target) };
       if (request.method === NATIVE_WORKER_TRANSFER) {

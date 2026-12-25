@@ -700,11 +700,7 @@
       "command": "farmslot profile bootstrap",
       "note": "Register a native configuration directory without accepting credentials."
     },
-    "native.profile.list": {
-      "surface": "typed-command",
-      "command": "farmslot profile bootstrap",
-      "note": "List registered native configuration directories on an owned execution node."
-    },
+    "native.profile.list": { "surface": "typed-command", "command": "farmslot profile bootstrap" },
     "native.profile.remove": {
       "surface": "rpc-only",
       "note": "Retire a configuration after session cleanup; native files stay on the execution node."

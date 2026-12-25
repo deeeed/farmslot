@@ -69,9 +69,13 @@ async function resolveAuthoritativeSourceSeat(
   run: Run,
   vars: SlotVars,
   runner: string,
+  workerLabel?: string,
 ): Promise<AuthoritativeSourceSeat> {
   const pinnedOrRecorded =
-    run.nativeProfile?.profileId?.trim() || run.metrics.providerAccountLabel?.trim() || null;
+    workerLabel ||
+    run.nativeProfile?.profileId?.trim() ||
+    run.metrics.providerAccountLabel?.trim() ||
+    null;
   if (!pinnedOrRecorded && !getRunnerStatusProvider(runner)?.supportsAccountBinding) {
     return { label: null, verified: true };
   }
@@ -241,7 +245,14 @@ export function bindReceiptDispatch(runId: string, receiptId: string, generation
  * receipt then says why. Eval trials and workspace reviews keep their provider by design.
  */
 export async function offerProviderFallback(
-  input: { runId: string; step: string; cause: ProviderFallbackCause; detail: string },
+  input: {
+    runId: string;
+    step: string;
+    cause: ProviderFallbackCause;
+    detail: string;
+    /** The seat the failed worker itself runs on, when known; it can differ from the run's. */
+    workerLabel?: string;
+  },
   emit: Emit,
 ): Promise<ProviderFallbackOffer | null> {
   const run = getRun(input.runId);
@@ -256,7 +267,12 @@ export async function offerProviderFallback(
   });
   const machineSnapshot = snapshot.machines.find((entry) => entry.machine === machine);
   const runner = normalizeRunner(run.metrics.runner);
-  const authoritativeSeat = await resolveAuthoritativeSourceSeat(run, vars, runner);
+  const authoritativeSeat = await resolveAuthoritativeSourceSeat(
+    run,
+    vars,
+    runner,
+    input.workerLabel,
+  );
   const requested = requestedProvider(run, machineSnapshot, authoritativeSeat);
   if (!authoritativeSeat.verified) {
     const project = await loadProjectVars(run.project);

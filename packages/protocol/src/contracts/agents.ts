@@ -68,6 +68,8 @@ export interface NativeWorkerAccountSwitch {
   profile: NativeProfileReference;
   scope: NativeProfileScope;
   privacyTier: PrivacyTier;
+  /** The run's fallback receipt this switch settles, whatever the operator answered meanwhile. */
+  receiptId: string;
 }
 
 /** A pending recovery can own a new process even while the last recorded generation is closed. */

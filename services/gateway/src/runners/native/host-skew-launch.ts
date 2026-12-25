@@ -31,6 +31,7 @@ import {
   waitForNativeHostReady,
 } from './host-wait.js';
 import { routeNativeExecution } from './node.js';
+import { assertAccountSwitchStillAllowed } from './worker-account-switch.js';
 import { NativeWorkerOperationUncertainError } from './worker-error.js';
 
 function isAbortError(error: unknown): boolean {
@@ -405,6 +406,7 @@ export async function callRecoveryResume(input: {
   checkCancel: () => void;
   assertCurrent: () => Promise<void>;
 }): Promise<{ session: NativeSessionInfo }> {
+  await assertAccountSwitchStillAllowed(input.runId, input.binding);
   try {
     return await resumeNativeWorkerCallWithSkewWait({
       runId: input.runId,

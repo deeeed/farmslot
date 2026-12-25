@@ -24,7 +24,11 @@ import { bridgeCodexRollout } from './codex-rollout-bridge.js';
 import { missingNativeHostCapability } from './host-capabilities.js';
 import { decodeRequest } from './ipc.js';
 import { NativeSessionManager } from './manager.js';
-import { NATIVE_WORKER_RESUME, type NativeWorkerLaunch } from './worker-launch.js';
+import {
+  NATIVE_WORKER_CLOSE,
+  NATIVE_WORKER_RESUME,
+  type NativeWorkerLaunch,
+} from './worker-launch.js';
 
 const SECRET = 'sk-ant-oat01-must-never-be-journaled';
 
@@ -95,12 +99,16 @@ test('a stopped worker resumes its conversation on another account of the same s
   );
   const personal = await addNativeProfile({ profileId: 'mine', runner: 'claude' }, config);
 
+  const spent = await addNativeProfile(
+    { profileId: 'work-a', runner: 'claude', scope: 'work', directory: source },
+    config,
+  );
+
   const from: NativeWorkerLaunch = {
     leaseId: randomUUID(),
     executable: binary,
-    accountLabel: 'work-a',
     safetyTier: 'full-auto',
-    environment: { set: { CLAUDE_CONFIG_DIR: source }, unset: ['CLAUDE_CODE_OAUTH_TOKEN'] },
+    environment: { set: { CLAUDE_CODE_OAUTH_TOKEN: SECRET }, unset: ['CLAUDE_CONFIG_DIR'] },
   };
   const target: NativeWorkerLaunch = {
     leaseId: from.leaseId,
@@ -110,7 +118,13 @@ test('a stopped worker resumes its conversation on another account of the same s
   };
   const before = await manager.ensure(
     'owner',
-    { sessionId: randomUUID(), runner: 'claude', cwd },
+    {
+      sessionId: randomUUID(),
+      runner: 'claude',
+      cwd,
+      profileId: spent.id,
+      accountContextId: spent.accountContextId,
+    },
     from,
   );
   sessionId = before.id;
@@ -130,7 +144,13 @@ test('a stopped worker resumes its conversation on another account of the same s
     accountSwitch: { from, scope: 'work' as const, privacyTier: 'employer' as const },
   });
   await assert.rejects(manager.resumeWorker('owner', request(work), target), /Close the current/);
-  await manager.closeWorker('owner', before.id, before.generation, leaseId);
+  // Closing for a switch needs the failed turn to be the worker's last input still.
+  await assert.rejects(
+    manager.closeWorker('owner', before.id, before.generation, leaseId, 'cmd-0'),
+    /took new input/,
+  );
+  assert.equal(manager.inspect('owner', before.id).state, 'idle');
+  await manager.closeWorker('owner', before.id, before.generation, leaseId, 'cmd-1');
 
   // Every refusal leaves the stopped worker on its own account, with nothing copied.
   const { accountSwitch: _omitted, ...unswitched } = request(work);
@@ -145,7 +165,15 @@ test('a stopped worker resumes its conversation on another account of the same s
       { ...request(personal), accountSwitch: { from, scope: 'personal', privacyTier: 'employer' } },
       target,
     ),
-    /not permitted for privacy tier "employer"/,
+    /worker's own account is not in scope "personal"/,
+  );
+  await assert.rejects(
+    manager.resumeWorker(
+      'owner',
+      { ...request(work), accountSwitch: { from, scope: 'work', privacyTier: 'personal' } },
+      target,
+    ),
+    /not permitted for privacy tier "personal"/,
   );
   await assert.rejects(
     manager.resumeWorker('owner', request(work), { ...target, safetyTier: 'dangerous' }),
@@ -201,8 +229,8 @@ test('a stopped worker resumes its conversation on another account of the same s
   assert.deepEqual(switched[0]!.data, {
     runner: 'claude',
     trigger: 'quota-exhausted',
-    fromProfileId: null,
-    fromAccountLabel: 'work-a',
+    fromProfileId: 'work-a',
+    fromAccountLabel: null,
     toProfileId: 'work-b',
     fromAccountContextId: before.accountContextId,
     toAccountContextId: work.accountContextId,
@@ -288,6 +316,15 @@ test('the account switch survives IPC, is validated there, and needs a host that
     privacyTier: 'employer',
   });
   assert.throws(() => decode({ from: launch, scope: 'work' }), /known scope and privacy tier/);
+  const close = decodeRequest({
+    method: NATIVE_WORKER_CLOSE,
+    owner: 'owner',
+    id: randomUUID(),
+    generation: 'generation',
+    leaseId: 'lease',
+    ifFailedCommandId: 'command',
+  });
+  assert.equal('ifFailedCommandId' in close && close.ifFailedCommandId, 'command');
   const host = {
     pid: 1,
     token: '',
@@ -298,6 +335,7 @@ test('the account switch survives IPC, is validated there, and needs a host that
     conversationStreaming: 1 as const,
   };
   assert.match(missingNativeHostCapability(request, host)!, /worker account switches/);
+  assert.match(missingNativeHostCapability(close, host)!, /worker account switches/);
   assert.equal(
     missingNativeHostCapability(request, { ...host, supportsWorkerAccountSwitch: true }),
     undefined,

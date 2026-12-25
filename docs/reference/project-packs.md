@@ -265,7 +265,7 @@ Packs declare `hooks.auto_update` (e.g. `"bash scripts/auto-update.sh run"`). Wh
 | `off`              | No fallback targets are offered, here or at dispatch. The run reports the provider failure. |
 
 - The worker moves only between turns, after its last turn failed and its account itself reports a spent window that has not reset. The spent account is fenced until that reset.
-- Targets are registered Claude or Codex profiles on the same node, signed in, with quota left, in the privacy tier and with the same `scope` as the spent account. The lowest `failoverPriority` goes first.
+- Targets are registered Claude or Codex profiles on the same node, signed in, not known to be spent, in the privacy tier and with the same `scope` as the spent account. The lowest `failoverPriority` goes first, also when that account has no quota reading yet: a new account has none.
 - The saved conversation, model and task stay the same. The node records `account.switched` with both accounts, the scope, the tier and the cost so far. The run's fallback receipt ends as `auto_switched`.
 - With no eligible account, or when a switch fails, the run waits on the card as under `ask`. Continue finishes a switch that was interrupted.
 - `run.create` accepts `autoFailover` for one run. It overrides the project value, and child runs inherit it.

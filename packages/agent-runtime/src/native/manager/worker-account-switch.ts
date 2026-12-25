@@ -6,6 +6,7 @@ import {
   privacyTierAllows,
 } from '@farmslot/protocol';
 
+import { findNativeProfile } from '../account-profiles.js';
 import { claudeSeatDirectory } from '../account-quota.js';
 import { bridgeClaudeTranscript } from '../claude-transcript-bridge.js';
 import { bridgeCodexRollout } from '../codex-rollout-bridge.js';
@@ -67,6 +68,12 @@ export function assertWorkerAccountSwitch(
       accountNeutralDigest(params.runner, launch)
   )
     refuse('A worker account switch must preserve its recorded launch configuration');
+  // The host's own record decides the source's scope; a login without a profile is personal.
+  const source = previous.info.profileId ? findNativeProfile(previous.info.profileId) : undefined;
+  if (previous.info.profileId && !source)
+    refuse('The account profile the worker ran on is no longer registered');
+  if ((source?.scope ?? 'personal') !== accountSwitch.scope)
+    refuse(`The worker's own account is not in scope "${accountSwitch.scope}"`);
   const scope = profile.scope ?? 'personal';
   if (scope !== accountSwitch.scope)
     refuse(`Profile scope "${scope}" differs from the worker's scope "${accountSwitch.scope}"`);

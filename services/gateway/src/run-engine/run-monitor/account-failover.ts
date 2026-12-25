@@ -69,14 +69,21 @@ export function hasPendingAccountSwitch(ctx: MonitorLoopContext): boolean {
   return Boolean(monitoredWorker(ctx).binding?.recovery?.accountSwitch);
 }
 
+/** The seat the monitored worker runs on, whatever the run itself was configured with. */
+export function monitoredSeatLabel(ctx: MonitorLoopContext): string | undefined {
+  const { binding } = monitoredWorker(ctx);
+  return binding && workerSeatLabel(binding);
+}
+
 /** Fence the spent seat, so neither this run's candidates nor the next dispatch picks it. */
 export async function fenceExhaustedAccount(ctx: MonitorLoopContext): Promise<void> {
-  const { context, binding } = monitoredWorker(ctx);
-  if (!binding || !context?.runner) return;
+  const runner = monitoredWorker(ctx).context?.runner;
+  const label = monitoredSeatLabel(ctx);
+  if (!label || !runner) return;
   await markSeatExhausted({
     vars: await loadSlotVars(ctx.slotId),
-    label: workerSeatLabel(binding),
-    provider: normalizeRunner(context.runner),
+    label,
+    provider: normalizeRunner(runner),
   });
 }
 
@@ -110,7 +117,8 @@ async function selectAccount(
       if (!profile) continue;
       const inspected = await inspectNativeWorkerProfile(binding.ownerPrincipalId, profile);
       if ((inspected.scope ?? 'personal') !== scope) continue;
-      return { target, accountSwitch: { profile, scope, privacyTier } };
+      const { receiptId } = offer.payload;
+      return { target, accountSwitch: { profile, scope, privacyTier, receiptId } };
     } catch (error) {
       // A seat that is signed out or gone is skipped; with none left the operator is asked.
       log(run.id, `account "${target.accountLabel}" is not usable: ${(error as Error).message}`);
@@ -155,12 +163,11 @@ export async function finishPendingAccountSwitch(ctx: MonitorLoopContext): Promi
   const recovery = worker?.binding.recovery;
   if (!recovery?.accountSwitch) return false;
   if (!(await resumeOnAccount(ctx, recovery.commandId, '', recovery.accountSwitch))) return false;
-  const label = recovery.accountSwitch.profile.profileId;
-  const receipt = getRun(ctx.runId)
-    ?.providerFallbacks?.filter(({ outcome }) => outcome === 'pending')
-    .at(-1);
-  const target = receipt?.candidates.find(({ accountLabel }) => accountLabel === label);
-  if (receipt && target) recordSwitch(ctx.runId, receipt.id, target);
+  const { profile, receiptId } = recovery.accountSwitch;
+  const target = getRun(ctx.runId)
+    ?.providerFallbacks?.find(({ id }) => id === receiptId)
+    ?.candidates.find(({ accountLabel }) => accountLabel === profile.profileId);
+  if (target) recordSwitch(ctx.runId, receiptId, target);
   return true;
 }
 

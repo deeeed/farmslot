@@ -96,6 +96,8 @@ const configHome = currentFarmPaths('node').config;
 let projectJson: Record<string, unknown> = {};
 let signedOut = new Set<string>();
 let loseResumeReply = false;
+let beforeClose = async () => {};
+let onClose = () => {};
 const resumeRequests: Array<Record<string, unknown>> = [];
 
 function launchFor(leaseId: string, profile?: NativeProfileReference): NativeWorkerLaunch {
@@ -114,7 +116,20 @@ async function route(owner: string, method: string, params: Record<string, unkno
     case Methods.NATIVE_SESSION_READ:
       return manager.read(owner, id, undefined, 500);
     case NATIVE_WORKER_CLOSE:
-      await manager.closeWorker(owner, id, String(params.generation), String(params.leaseId));
+      await beforeClose();
+      {
+        const { launch: _launch, ...rest } = params;
+        const request = decodeRequest({ method, owner, id, ...rest });
+        assert.ok(request.method === NATIVE_WORKER_CLOSE);
+        await manager.closeWorker(
+          owner,
+          id,
+          request.generation,
+          request.leaseId,
+          request.ifFailedCommandId,
+        );
+      }
+      onClose();
       return { session: manager.inspect(owner, id) };
     case NATIVE_WORKER_RESUME: {
       resumeRequests.push(params);
@@ -228,11 +243,15 @@ async function exhaustedWorker(
     policy?: AutoFailoverPolicy;
     project?: Record<string, unknown>;
     spent?: boolean;
+    /** The worker kept an earlier run's account; this run names none. */
+    inherited?: boolean;
   },
 ) {
   resumeRequests.length = 0;
   signedOut = new Set();
   loseResumeReply = false;
+  beforeClose = async () => {};
+  onClose = () => {};
   projectJson = options.project ?? {};
   rmSync(exhaustionLedgerPath(configHome), { force: true });
   rmSync(path.join(configHome, 'provider-accounts.json'), { force: true });
@@ -334,7 +353,7 @@ async function exhaustedWorker(
       slotId: vars.slotId,
       runner: 'claude',
       model: 'opus',
-      nativeProfile: reference,
+      ...(options.inherited ? {} : { nativeProfile: reference }),
       ...(options.privacyTier ? { privacyTier: options.privacyTier } : {}),
       ...(options.policy ? { autoFailover: options.policy } : {}),
     }),
@@ -641,6 +660,13 @@ test('a switch whose reply was lost is finished once, when the operator continue
   const pending = getRun(worker.run.id)!.agentContexts![0]!.nativeSession!;
   assert.equal(pending.recovery?.accountSwitch?.profile.profileId, worker.named('b'));
   assert.equal(pending.profile?.profileId, worker.named('a'));
+  // Continue on the card also answers its receipt; the switch still settles that receipt.
+  updateRun(worker.run.id, {
+    providerFallbacks: getRun(worker.run.id)!.providerFallbacks!.map((receipt) => ({
+      ...receipt,
+      outcome: 'declined' as const,
+    })),
+  });
   resolveMonitorDecision(decision.id, 'continue');
   assert.equal(await observing, 'working');
   const settled = getRun(worker.run.id)!;
@@ -653,4 +679,55 @@ test('a switch whose reply was lost is finished once, when the operator continue
   assert.equal(worker.events().length, 1);
   assert.equal(manager.read('owner', worker.session.id).commands.length, 2);
   assert.deepEqual(worker.delivered, []);
+});
+
+test('an unsent switch is refused once the tier narrows', async (t) => {
+  const worker = await exhaustedWorker(t, {
+    policy: 'same-runner-only',
+    seats: [{ id: 'a' }, { id: 'b' }],
+  });
+  // The project narrows after the operator's targets were read and the switch was recorded.
+  onClose = () => {
+    projectJson = { privacy_tier: 'local' };
+  };
+  const observing = worker.observe();
+  const decision = await worker.card();
+  assert.equal(resumeRequests.length, 0);
+  const binding = getRun(worker.run.id)!.agentContexts![0]!.nativeSession!;
+  assert.equal(binding.recovery?.accountSwitch?.profile.profileId, worker.named('b'));
+  resolveMonitorDecision(decision.id, 'abort');
+  assert.equal(await observing, 'aborted');
+  assert.equal(worker.events().length, 0);
+});
+
+test('input that arrives before the stop keeps the worker and its account', async (t) => {
+  const worker = await exhaustedWorker(t, {
+    policy: 'same-runner-only',
+    seats: [{ id: 'a' }, { id: 'b' }],
+  });
+  beforeClose = async () => {
+    await manager.send('owner', worker.session.id, 'operator-turn', 'One more thing');
+  };
+  const observing = worker.observe();
+  const decision = await worker.card();
+  assert.equal(resumeRequests.length, 0);
+  const current = manager.inspect('owner', worker.session.id);
+  assert.equal(current.generation, worker.session.generation);
+  assert.notEqual(current.processStopped, true);
+  resolveMonitorDecision(decision.id, 'abort');
+  assert.equal(await observing, 'aborted');
+});
+
+test("the worker's own seat decides the scope, not the one its run was configured with", async (t) => {
+  const worker = await exhaustedWorker(t, {
+    policy: 'same-runner-only',
+    inherited: true,
+    seats: [{ id: 'work-a', scope: 'work' }, { id: 'mine' }],
+  });
+  const observing = worker.observe();
+  const decision = await worker.card();
+  assert.deepEqual(offeredSeats(decision), []);
+  assert.equal(resumeRequests.length, 0);
+  resolveMonitorDecision(decision.id, 'abort');
+  assert.equal(await observing, 'aborted');
 });

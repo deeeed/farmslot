@@ -47,7 +47,8 @@ const HOST_CAPABILITY_REQUIREMENTS: readonly CapabilityRequirement[] = [
   },
   {
     needed: (request) =>
-      request.method === NATIVE_WORKER_RESUME && Boolean(request.params.accountSwitch),
+      (request.method === NATIVE_WORKER_RESUME && Boolean(request.params.accountSwitch)) ||
+      ('ifFailedCommandId' in request && request.ifFailedCommandId !== undefined),
     supported: (host) => Boolean(host.supportsWorkerAccountSwitch),
     message: 'Native host upgrade required for worker account switches',
   },

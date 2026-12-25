@@ -298,6 +298,7 @@ A native session or worker without `profileId` runs on the node's own login for 
 A worker resume may name an `accountSwitch`: the launch the worker had, and the scope and privacy tier it must stay in. The host refuses it unless the worker is a stopped producing worker, that launch matches the recorded digest, only the account differs, and the target profile has the same scope and an allowed tier.
 
 - Claude and Codex conversations are copied to the target account's directory with mode `0600` when it does not already share them.
+- `native.worker.close` accepts `ifFailedCommandId`. The host then closes only between turns, while that failed command is still the worker's last input.
 - The session keeps its ID and conversation, starts a new generation, and records `account.switched` with both accounts, the trigger and the cost before the switch.
 - Hosts declare `supportsWorkerAccountSwitch`. An older host refuses, and the gateway asks the operator instead.
 

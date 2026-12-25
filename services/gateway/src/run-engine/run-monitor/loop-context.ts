@@ -28,6 +28,7 @@ import {
   fenceExhaustedAccount,
   finishPendingAccountSwitch,
   hasPendingAccountSwitch,
+  monitoredSeatLabel,
   switchExhaustedAccount,
 } from './account-failover.js';
 import { type BlockedDecisionOptions, createBlockedDecision } from './decisions.js';
@@ -234,6 +235,7 @@ export async function createRunnerUnavailableDecision(
       step: PipelineSteps.MONITOR,
       cause: quota ? 'usage_limit' : 'runner_unavailable',
       detail: message,
+      ...(quota ? { workerLabel: monitoredSeatLabel(ctx) } : {}),
     },
     broadcastMonitorEvent,
   );
