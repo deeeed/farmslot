@@ -174,6 +174,11 @@ await runProof(
       assert.ok(asked.panel.includes(`${fixture.cwd} on local · codex`), asked.panel);
       assert.match(asked.panel, /640\.\d MB log/);
       assert.match(asked.panel, /1 open child lane keeps running/);
+      // On screen and pressable as it opens, without scrolling to it.
+      const over = await read(`const e=id('native-session-rollover-confirm');
+        const b=e.getBoundingClientRect(),x=b.left+b.width/2,y=b.top+b.height/2;
+        return x<innerWidth&&y>0&&y<innerHeight?hit(x,y,e):'off screen at '+y;`);
+      assert.equal(over, '', `${name} confirmation is reachable`);
       await shot(`${name}-confirmation`);
       results[name] = { alert: alert.alert, confirmation: asked.panel };
     }

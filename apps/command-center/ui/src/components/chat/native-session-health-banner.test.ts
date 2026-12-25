@@ -28,7 +28,6 @@ const NOOP_ACTIONS = {
   onOpenDetails: () => {},
   onToggleDetails: () => {},
   onConfirmHandover: () => {},
-  onRollOver: () => {},
   onSnooze: () => {},
   onClose: () => {},
 };

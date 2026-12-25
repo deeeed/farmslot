@@ -116,14 +116,13 @@ function makeHost(session: NativeSessionInfo, overrides: Partial<SessionRollover
 
 test('the alert offers a rollover above 512 MB and shows nothing at 512 MB', () => {
   const { host } = makeHost(makeSession('sess-limit'));
-  const view = {
-    ...host,
+  const view = Object.assign(host, {
     canSend: true,
     dispatchCompact: async () => {},
     startNewSessionHere: () => {},
     prepareUnsentDraft: () => {},
     key: (name: string) => name,
-  };
+  });
   const render = (journalBytes: number) => {
     const session = makeSession('sess-limit', { journalBytes });
     return renderHostSessionHealthBanner(view, session, null, (evaluation) =>
@@ -139,6 +138,14 @@ test('the alert offers a rollover above 512 MB and shows nothing at 512 MB', () 
   assert.doesNotMatch(alert, offered);
   litButtonClick(render(600 * MIB), 'native-session-health-pill')?.();
   assert.equal(litText(render(600 * MIB)).match(offered)?.length, 1);
+  // Asking closes the details, from their own button and from the strip's.
+  const details = /data-testid="native-session-health-details"/;
+  litButtonClick(render(600 * MIB), 'native-session-rollover-open')?.();
+  assert.doesNotMatch(litText(render(600 * MIB)), details);
+  litButtonClick(render(3072 * MIB), 'native-session-health-summary')?.();
+  assert.match(litText(render(3072 * MIB)), details);
+  litButtonClick(render(3072 * MIB), 'native-session-rollover-open')?.();
+  assert.doesNotMatch(litText(render(3072 * MIB)), details);
   litButtonClick(render(3072 * MIB), 'native-session-health-dismiss')?.();
   const critical = litText(render(3072 * MIB));
   assert.match(critical, /data-testid="native-session-health-pill"/);

@@ -180,7 +180,12 @@ interface DetailsPanelState {
   /** A copy is in flight for this panel; its result applies only while this object is current. */
   copying: boolean;
 }
-const detailsByHost = new WeakMap<SessionHealthBannerHost, DetailsPanelState>();
+const detailsByHost = new WeakMap<object, DetailsPanelState>();
+
+/** Closes a view's details panel for one that takes its place; the caller renders and moves focus. */
+export function closeSessionHealthDetails(host: object): void {
+  detailsByHost.delete(host);
+}
 
 /** The strip's summary or the pill, whichever the next render shows. */
 const BANNER_TRIGGERS = ['native-session-health-summary', 'native-session-health-pill'];
@@ -392,8 +397,6 @@ function hostBannerActions(context: HostBannerContext): SessionHealthBannerActio
       setPanel(undefined);
       focusControlAfterUpdate(host, 'native-session-health-pill');
     },
-    // No focus change: the rollover panel takes it.
-    onRollOver: () => setPanel(undefined),
     onClose: closePanel,
   };
 }
