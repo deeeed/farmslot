@@ -2,6 +2,7 @@ import { html, nothing, type TemplateResult } from 'lit';
 
 import type { NativeWorkspaceDiffScope } from '@farmslot/protocol';
 
+import { tintedPill } from '../../../styles/control-styles.js';
 import type { SleekPickerOption } from '../../shared/sleek-picker-model.js';
 import type { SleekSelectChangeDetail } from '../../shared/sleek-select.js';
 import {
@@ -239,7 +240,7 @@ function renderChangeFileRow(
     @pointerenter=${() => ctx.onHoverStart(entry.path)}
     @pointerleave=${() => ctx.onHoverEnd(entry.path)}
   >
-    <span class="change-status" style="color:${color}; background:${color}22">${status}</span>
+    <span class="change-status" style=${tintedPill(color)}>${status}</span>
     <span class="change-path">
       <span class="change-name">${base}</span>
       ${showDirSubtitle && dir ? html`<span class="change-dir">${dir}</span>` : nothing}

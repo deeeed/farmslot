@@ -3,6 +3,7 @@ import { html, nothing } from 'lit';
 import type { Run, RunStep } from '@farmslot/protocol';
 
 import { gateway } from '../../gateway-client.js';
+import { tintedPill } from '../../styles/control-styles.js';
 import { colors } from '../../styles/theme-tokens.js';
 import { shortcutHint } from '../../utils/keyboard-shortcuts-live.js';
 import { renderContinueWorker } from '../chat/continue-worker.js';
@@ -266,9 +267,9 @@ export function renderRunPanel(view: SlotView) {
           >
             <span style="font-weight:600;color:${colors.textPrimary}">RUN</span>
             <span
-              style="padding:1px 6px;border-radius:3px;font-size:10px;font-weight:600;background:${runStatusColor(
-                view._linkedRun.status,
-              )}22;color:${runStatusColor(view._linkedRun.status)}"
+              style="padding:1px 6px;border-radius:3px;font-size:10px;font-weight:600;${tintedPill(
+                runStatusColor(view._linkedRun.status),
+              )}"
               >${view._linkedRun.status}</span
             >
             <span

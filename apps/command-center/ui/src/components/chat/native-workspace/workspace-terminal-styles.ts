@@ -1,5 +1,13 @@
 import { css, unsafeCSS } from 'lit';
 
+import {
+  controlAccentDeclarations,
+  controlDangerDeclarations,
+  controlDeclarations,
+  controlDisabledDeclarations,
+  controlFocusDeclarations,
+  controlHoverDeclarations,
+} from '../../../styles/control-styles.js';
 import { colors, fonts, radii } from '../../../styles/theme-tokens.js';
 
 export const workspaceTerminalStyles = css`
@@ -31,35 +39,36 @@ export const workspaceTerminalStyles = css`
   input {
     font: inherit;
     font-size: ${unsafeCSS(fonts.sizeXs)};
-    color: ${unsafeCSS(colors.textSecondary)};
-    background: ${unsafeCSS(colors.bgCard)};
-    border: 1px solid #2d2d4a;
+    ${unsafeCSS(controlDeclarations)}
     border-radius: ${unsafeCSS(radii.sm)};
     padding: 4px 8px;
     min-width: 0;
   }
+  input {
+    background: ${unsafeCSS(colors.bgInput)};
+  }
+  input::placeholder {
+    color: ${unsafeCSS(colors.textMuted)};
+    opacity: 1;
+  }
   button {
     cursor: pointer;
   }
+  button[aria-pressed='true'] {
+    ${unsafeCSS(controlAccentDeclarations)}
+  }
+  button.danger {
+    ${unsafeCSS(controlDangerDeclarations)}
+  }
   button:hover:not(:disabled) {
-    background: ${unsafeCSS(colors.bgCardHover)};
-    color: ${unsafeCSS(colors.textPrimary)};
+    ${unsafeCSS(controlHoverDeclarations)}
   }
   button:focus-visible,
   input:focus-visible {
-    outline: 2px solid ${unsafeCSS(colors.accent)};
-    outline-offset: 1px;
+    ${unsafeCSS(controlFocusDeclarations)}
   }
   button:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
-  button[aria-pressed='true'] {
-    border-color: ${unsafeCSS(colors.accent)};
-    color: ${unsafeCSS(colors.textPrimary)};
-  }
-  button.danger {
-    color: ${unsafeCSS(colors.statusFail)};
+    ${unsafeCSS(controlDisabledDeclarations)}
   }
   .link {
     max-width: 240px;

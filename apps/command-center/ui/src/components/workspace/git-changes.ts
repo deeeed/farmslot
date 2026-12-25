@@ -3,7 +3,7 @@ import { customElement, property, state } from 'lit/decorators.js';
 
 import { summarizeDiffKinds, viewChoiceField, viewListField } from '@farmslot/protocol';
 
-import { gitStateChips, gitStatusColor, stateChipStyles } from '../../styles/git-status.js';
+import { gitStateChips, gitStatusTextColor, stateChipStyles } from '../../styles/git-status.js';
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 import { viewBinding, ViewStateBindings } from '../../utils/view-state.js';
 import { DiffTestFilterController } from '../shared/diff-test-filter-controller.js';
@@ -45,7 +45,7 @@ interface GitChangeTreeItem extends ChangeTreeItem {
 
 type ChangeTreeNode = SharedChangeTreeNode<GitChangeTreeItem>;
 
-const statusColor = gitStatusColor;
+const statusColor = gitStatusTextColor;
 
 function basename(path: string): string {
   const parts = path.split('/');
@@ -164,7 +164,7 @@ export class GitChanges extends LitElement {
 
       .branch {
         font-weight: 600;
-        color: ${unsafeCSS(colors.accent)};
+        color: ${unsafeCSS(colors.textAccent)};
         font-size: ${unsafeCSS(fonts.sizeSm)};
         overflow: hidden;
         text-overflow: ellipsis;
@@ -375,7 +375,7 @@ export class GitChanges extends LitElement {
 
       .view-toggle-btn.active {
         background: rgba(99, 102, 241, 0.24);
-        color: ${unsafeCSS(colors.accent)};
+        color: ${unsafeCSS(colors.textAccent)};
       }
 
       .tree-dir-row {

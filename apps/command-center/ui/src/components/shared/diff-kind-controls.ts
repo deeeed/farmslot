@@ -6,6 +6,7 @@ import { html, nothing, type TemplateResult } from 'lit';
 
 import type { DiffKindSummary } from '@farmslot/protocol';
 
+import { controlAccentDeclarations, controlDeclarations } from '../../styles/control-styles.js';
 import { colors, fonts } from '../../styles/theme-tokens.js';
 import { formatTestShare } from '../../utils/diff-test-filter.js';
 
@@ -40,11 +41,9 @@ export function renderDiffKindControls(args: {
         title=${hideTests
           ? 'Show test files in this list'
           : 'Hide test files so the list shows only app code (remembered across views)'}
-        style="font-family:${fonts.mono}; font-size:10px; padding:1px 6px; border-radius:3px; border:1px solid ${hideTests
-          ? colors.accent
-          : colors.textMuted}; background:${hideTests
-          ? `${colors.accent}22`
-          : 'transparent'}; color:${hideTests ? colors.accent : colors.textMuted}; cursor:pointer"
+        style="font-family:${fonts.mono}; font-size:10px; padding:1px 6px; border-radius:3px; cursor:pointer; ${hideTests
+          ? controlAccentDeclarations
+          : controlDeclarations}"
         @click=${() => onToggle()}
       >
         ${hideTests ? `Show tests (${summary.testFiles})` : 'Hide tests'}

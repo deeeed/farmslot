@@ -141,7 +141,7 @@ export class TabBar extends LitElement {
       padding: 0 3px;
       border-radius: 3px;
       background: ${unsafeCSS(colors.accent)}22;
-      color: ${unsafeCSS(colors.accent)};
+      color: ${unsafeCSS(colors.textAccent)};
       font-weight: 700;
     }
 
@@ -161,7 +161,7 @@ export class TabBar extends LitElement {
     }
 
     .tab.active .close {
-      opacity: 0.7;
+      opacity: 1;
     }
 
     .tab:hover .close {

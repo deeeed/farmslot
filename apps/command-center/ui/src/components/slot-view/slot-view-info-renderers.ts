@@ -3,6 +3,7 @@ import { html, nothing } from 'lit';
 import type { SlotStatus } from '@farmslot/protocol';
 import { shortFamilyId } from '@farmslot/protocol';
 
+import { tintedPill } from '../../styles/control-styles.js';
 import { colors, fonts, spacing } from '../../styles/theme-tokens.js';
 import { runFamilyHash } from '../../utils/run-inventory-hash.js';
 import { navigateHash } from '../../utils/url-state.js';
@@ -188,9 +189,7 @@ export function renderSlotViewInfoPanel(view: SlotView) {
             <span class="sv-section-title">Run</span>
             <span
               class="sv-section-badge"
-              style="background:${runStatusColor(view._linkedRun.status)}22; color:${runStatusColor(
-                view._linkedRun.status,
-              )}"
+              style=${tintedPill(runStatusColor(view._linkedRun.status))}
               >${view._linkedRun.status}</span
             >
           </div>
@@ -204,9 +203,9 @@ export function renderSlotViewInfoPanel(view: SlotView) {
                       >RUN ${view._linkedRun.id.slice(0, 8)}</span
                     >
                     <span
-                      style="padding:1px 6px; border-radius:3px; font-size:10px; font-weight:600; background:${flowColor(
-                        view._linkedRun.flowType,
-                      )}22; color:${flowColor(view._linkedRun.flowType)}"
+                      style="padding:1px 6px; border-radius:3px; font-size:10px; font-weight:600; ${tintedPill(
+                        flowColor(view._linkedRun.flowType),
+                      )}"
                       >${flowLabel(view._linkedRun.flowType)}</span
                     >
                     <span
@@ -215,7 +214,7 @@ export function renderSlotViewInfoPanel(view: SlotView) {
                     >
                     ${view._linkedRun.variant
                       ? html`<span
-                          style="padding:1px 6px; border-radius:3px; font-size:10px; font-weight:600; background:${colors.accent}22; color:${colors.accent}"
+                          style="padding:1px 6px; border-radius:3px; font-size:10px; font-weight:600; background:${colors.accent}22; color:${colors.textAccent}"
                           >${view._linkedRun.variant}</span
                         >`
                       : ''}
@@ -225,14 +224,14 @@ export function renderSlotViewInfoPanel(view: SlotView) {
                     >
                     <a
                       href=${runFamilyHash(view._linkedRun.familyId)}
-                      style="color:${colors.accent}; text-decoration:none; font-size:10px"
+                      style="color:${colors.textAccent}; text-decoration:none; font-size:10px"
                       >runs</a
                     >
                     <a
                       href="#family/${view._linkedRun.familyId}?run=${encodeURIComponent(
                         view._linkedRun.id,
                       )}"
-                      style="color:${colors.accent}; text-decoration:none; font-size:10px"
+                      style="color:${colors.textAccent}; text-decoration:none; font-size:10px"
                       >retrospective</a
                     >
                     ${view._linkedRun.ticketOrPr

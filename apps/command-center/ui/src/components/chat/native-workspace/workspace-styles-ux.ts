@@ -61,8 +61,8 @@ export const nativeWorkspaceUxStyles = css`
     font-size: ${unsafeCSS(fonts.sizeXs)};
     color: ${unsafeCSS(colors.textSecondary)};
   }
-  .change-dir-row:hover {
-    background: rgba(99, 102, 241, 0.1);
+  .change-dir-row:hover:not(:disabled) {
+    background: ${unsafeCSS(colors.bgCardHover)};
   }
   .change-dir-chevron {
     width: 10px;

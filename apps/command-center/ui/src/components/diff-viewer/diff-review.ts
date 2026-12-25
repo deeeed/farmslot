@@ -358,7 +358,7 @@ export class DiffReview extends LitElement {
           align-items: center;
           gap: 2px;
           background: ${colors.bgSurface};
-          border: 1px solid #2a2a44;
+          border: 1px solid ${colors.borderControl};
           border-radius: ${radii.sm};
           padding: 1px 4px;
         }
@@ -386,11 +386,10 @@ export class DiffReview extends LitElement {
           color: ${colors.textMuted};
           font-size: 10px;
           white-space: nowrap;
-          opacity: 0.78;
         }
         .dr-viewed-btn {
           padding: 3px 9px;
-          border: 1px solid #2a2a44;
+          border: 1px solid ${colors.borderControl};
           border-radius: ${radii.sm};
           background: transparent;
           color: ${colors.textSecondary};
@@ -414,7 +413,7 @@ export class DiffReview extends LitElement {
         }
         .dr-toggle-btn {
           padding: 3px 10px;
-          border: 1px solid ${colors.textMuted};
+          border: 1px solid ${colors.borderControl};
           background: transparent;
           color: ${colors.textSecondary};
           font-family: ${fonts.mono};
@@ -428,7 +427,7 @@ export class DiffReview extends LitElement {
           border-radius: 0 ${radii.sm} ${radii.sm} 0;
         }
         .dr-toggle-btn.active {
-          background: ${colors.accent};
+          background: ${colors.accentDim};
           color: #fff;
           border-color: ${colors.accent};
         }
@@ -443,7 +442,7 @@ export class DiffReview extends LitElement {
           flex-shrink: 0;
         }
         .dr-comment-ref {
-          color: ${colors.accent};
+          color: ${colors.textAccent};
           font-size: ${fonts.sizeXs};
           font-weight: 700;
           font-variant-numeric: tabular-nums;
@@ -461,7 +460,7 @@ export class DiffReview extends LitElement {
           flex: 1;
           min-width: 180px;
           background: ${colors.bgSurface};
-          border: 1px solid #2a2a44;
+          border: 1px solid ${colors.borderControl};
           border-radius: ${radii.sm};
           color: ${colors.textPrimary};
           font-family: ${fonts.mono};
@@ -484,12 +483,12 @@ export class DiffReview extends LitElement {
           cursor: pointer;
         }
         .dr-comment-submit:disabled {
-          opacity: 0.45;
+          opacity: 0.75;
           cursor: default;
         }
         .dr-comment-cancel {
           background: transparent;
-          border: 1px solid #2a2a44;
+          border: 1px solid ${colors.borderControl};
           border-radius: ${radii.sm};
           color: ${colors.textMuted};
           font-family: ${fonts.mono};
@@ -619,7 +618,7 @@ export class DiffReview extends LitElement {
         /* Chunk headers (@@ ... @@) */
         .d2h-info {
           background: ${colors.bgCard} !important;
-          color: ${colors.accent} !important;
+          color: ${colors.textAccent} !important;
           border-color: #1e1e36 !important;
         }
         tr.dr-hunk-active td.d2h-info,

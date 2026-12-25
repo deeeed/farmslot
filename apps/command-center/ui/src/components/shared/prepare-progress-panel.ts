@@ -49,7 +49,7 @@ export class PrepareProgressPanel extends LitElement {
     }
     .ppp-status.running {
       background: ${unsafeCSS(colors.accent)}22;
-      color: ${unsafeCSS(colors.accent)};
+      color: ${unsafeCSS(colors.textAccent)};
     }
     .ppp-status.done {
       background: ${unsafeCSS(colors.statusOk)}22;
@@ -57,7 +57,7 @@ export class PrepareProgressPanel extends LitElement {
     }
     .ppp-status.failed {
       background: ${unsafeCSS(colors.statusFail)}22;
-      color: ${unsafeCSS(colors.statusFail)};
+      color: ${unsafeCSS(colors.textDanger)};
     }
     .ppp-steps {
       padding: ${unsafeCSS(spacing.sm)} ${unsafeCSS(spacing.md)};
@@ -74,7 +74,7 @@ export class PrepareProgressPanel extends LitElement {
       line-height: 1.4;
     }
     .ppp-step-name {
-      color: ${unsafeCSS(colors.accent)};
+      color: ${unsafeCSS(colors.textAccent)};
       font-weight: 700;
       margin-right: 6px;
     }

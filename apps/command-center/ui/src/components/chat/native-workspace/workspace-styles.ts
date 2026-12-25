@@ -1,5 +1,12 @@
 import { css, unsafeCSS } from 'lit';
 
+import {
+  controlAccentDeclarations,
+  controlDeclarations,
+  controlDisabledDeclarations,
+  controlFocusDeclarations,
+  controlHoverDeclarations,
+} from '../../../styles/control-styles.js';
 import { colors, fonts, radii, spacing } from '../../../styles/theme-tokens.js';
 
 export const nativeWorkspaceStyles = css`
@@ -22,10 +29,8 @@ export const nativeWorkspaceStyles = css`
   }
   button {
     font: inherit;
-    color: inherit;
-    border: 1px solid #2a2a44;
+    ${unsafeCSS(controlDeclarations)}
     border-radius: ${unsafeCSS(radii.sm)};
-    background: ${unsafeCSS(colors.bgCard)};
     padding: 3px 8px;
     cursor: pointer;
     font-size: ${unsafeCSS(fonts.sizeXs)};
@@ -35,25 +40,21 @@ export const nativeWorkspaceStyles = css`
       border-color 0.1s,
       color 0.1s;
   }
-  button:hover:not(:disabled) {
-    background: ${unsafeCSS(colors.bgCardHover)};
-    color: ${unsafeCSS(colors.textPrimary)};
-  }
-  button:focus-visible,
-  input:focus-visible {
-    outline: 2px solid ${unsafeCSS(colors.accent)};
-    outline-offset: -1px;
-  }
   button[aria-selected='true'],
   button[aria-pressed='true'],
   button.active {
-    background: ${unsafeCSS(colors.accent)}22;
-    border-color: ${unsafeCSS(colors.accent)}66;
-    color: ${unsafeCSS(colors.accent)};
+    ${unsafeCSS(controlAccentDeclarations)}
+  }
+  button:hover:not(:disabled, .active, [aria-selected='true'], [aria-pressed='true']) {
+    ${unsafeCSS(controlHoverDeclarations)}
+  }
+  button:focus-visible,
+  input:focus-visible {
+    ${unsafeCSS(controlFocusDeclarations)}
+    outline-offset: -1px;
   }
   button:disabled {
-    opacity: 0.45;
-    cursor: default;
+    ${unsafeCSS(controlDisabledDeclarations)}
   }
 
   .ws-header {
@@ -104,7 +105,6 @@ export const nativeWorkspaceStyles = css`
   .ws-tablist button,
   .ws-segmented button {
     border-radius: 0;
-    color: ${unsafeCSS(colors.textMuted)};
   }
   .ws-tablist button:first-child,
   .ws-segmented button:first-child {
@@ -120,7 +120,7 @@ export const nativeWorkspaceStyles = css`
     padding: 0 5px;
     border-radius: 8px;
     background: ${unsafeCSS(colors.accent)}2a;
-    color: ${unsafeCSS(colors.accent)};
+    color: ${unsafeCSS(colors.textOnAccentTint)};
     font-size: 10px;
     font-weight: 600;
   }
@@ -189,7 +189,7 @@ export const nativeWorkspaceStyles = css`
     flex: 1;
     min-width: 0;
     padding: 3px 7px;
-    border: 1px solid #2a2a44;
+    border: 1px solid ${unsafeCSS(colors.borderControl)};
     border-radius: ${unsafeCSS(radii.sm)};
     background: ${unsafeCSS(colors.bgInput)};
     color: ${unsafeCSS(colors.textPrimary)};
@@ -243,12 +243,13 @@ export const nativeWorkspaceStyles = css`
     background: transparent;
     font-size: ${unsafeCSS(fonts.sizeSm)};
   }
-  .change-row:hover {
-    background: rgba(99, 102, 241, 0.1);
+  .change-row:hover:not(:disabled) {
+    background: ${unsafeCSS(colors.bgCardHover)};
   }
-  .change-row.selected {
+  .change-row.selected,
+  .change-row.selected:hover:not(:disabled) {
     background: rgba(99, 102, 241, 0.2);
-    border-color: ${unsafeCSS(colors.accent)}44;
+    border-color: ${unsafeCSS(colors.accentHover)};
   }
   .change-status {
     display: inline-flex;
@@ -291,7 +292,7 @@ export const nativeWorkspaceStyles = css`
     color: #22c55e;
   }
   .stat-del {
-    color: #ef4444;
+    color: ${unsafeCSS(colors.textDanger)};
   }
 
   .split-handle {
@@ -363,7 +364,7 @@ export const nativeWorkspaceStyles = css`
   .preview-external-badge.slot {
     background: ${unsafeCSS(colors.accent)}22;
     border: 1px solid ${unsafeCSS(colors.accent)}55;
-    color: ${unsafeCSS(colors.accent)};
+    color: ${unsafeCSS(colors.textAccent)};
   }
   .preview-external-badge.external {
     background: rgba(245, 158, 11, 0.14);

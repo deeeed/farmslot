@@ -200,7 +200,7 @@ export function renderSlotViewWorkspaceAbsenceStyles(): string {
         gap: ${spacing.sm};
         margin: ${spacing.md};
         padding: ${spacing.md};
-        border: 1px solid #2a2a44;
+        border: 1px solid ${colors.borderControl};
         border-radius: ${radii.sm};
         background: ${colors.bgCard};
         font-family: ${fonts.mono};
@@ -213,19 +213,6 @@ export function renderSlotViewWorkspaceAbsenceStyles(): string {
       }
       slot-view .sv-workspace-absence-copy {
         color: ${colors.textMuted};
-      }
-      slot-view .sv-workspace-absence-btn {
-        font-family: ${fonts.mono};
-        font-size: ${fonts.sizeXs};
-        padding: 5px 10px;
-        border-radius: ${radii.sm};
-        border: 1px solid ${colors.accent}44;
-        background: ${colors.accent}22;
-        color: ${colors.accent};
-        cursor: pointer;
-      }
-      slot-view .sv-workspace-absence-btn:hover {
-        background: ${colors.accent}33;
       }
 `;
 }

@@ -3,7 +3,7 @@ import { customElement, property, state } from 'lit/decorators.js';
 
 import { viewListField } from '@farmslot/protocol';
 
-import { gitStatusColor as sharedGitStatusColor } from '../../styles/git-status.js';
+import { gitStatusTextColor } from '../../styles/git-status.js';
 import { colors, fonts, spacing } from '../../styles/theme-tokens.js';
 import { browserViewState, viewBinding, ViewStateBindings } from '../../utils/view-state.js';
 import { AVAILABLE_AFTER_REFRESH } from '../shared/read-notice-delay.js';
@@ -22,7 +22,6 @@ export interface FileEntry {
 
 type GitChangeStatus = 'M' | 'A' | 'D' | '?' | 'R';
 
-const gitStatusColor = sharedGitStatusColor;
 const TREE_OPEN_FIELD = viewListField('treeOpen');
 
 @customElement('file-tree')
@@ -184,14 +183,14 @@ export class FileTree extends LitElement {
     if (isIgnored) return '';
     const status = this._getStatus(entry);
     if (!status) return '';
-    return `color: ${gitStatusColor(status)}`;
+    return `color: ${gitStatusTextColor(status)}`;
   }
 
   private _gitBadge(entry: FileEntry) {
     if (entry.type === 'directory') return nothing;
     const status = this.gitStatus.get(entry.path);
     if (!status) return nothing;
-    const color = gitStatusColor(status);
+    const color = gitStatusTextColor(status);
     return html`<span class="git-badge" style="color:${color}">${status}</span>`;
   }
 

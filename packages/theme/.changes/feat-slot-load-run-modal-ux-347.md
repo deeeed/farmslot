@@ -1,0 +1,1 @@
+- fix: raise `textMuted`, `textSecondary` and `textAccent` so text on every dark surface reaches WCAG AA contrast; `accent` stays the fill and border color

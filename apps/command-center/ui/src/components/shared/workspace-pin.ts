@@ -1,7 +1,13 @@
 import { css, html, LitElement, nothing, unsafeCSS } from 'lit';
 import { customElement, property } from 'lit/decorators.js';
 
-import { colors, fonts } from '../../styles/theme-tokens.js';
+import {
+  controlAccentDeclarations,
+  controlDeclarations,
+  controlFocusDeclarations,
+  controlHoverDeclarations,
+} from '../../styles/control-styles.js';
+import { fonts } from '../../styles/theme-tokens.js';
 import {
   isWorkspacePinned,
   PINNED_SLOTS_CHANGED,
@@ -61,26 +67,20 @@ export class WorkspacePin extends LitElement {
         vertical-align: middle;
       }
       button {
-        color: ${unsafeCSS(colors.textMuted)};
-        background: transparent;
-        border: 1px solid ${unsafeCSS(colors.bgCardHover)};
+        ${unsafeCSS(controlDeclarations)}
         border-radius: 4px;
-        padding: 2px 6px;
+        padding: 3px 8px;
         cursor: pointer;
         font: 11px ${unsafeCSS(fonts.mono)};
       }
+      button[aria-pressed='true'] {
+        ${unsafeCSS(controlAccentDeclarations)}
+      }
       button:hover {
-        color: ${unsafeCSS(colors.accent)};
-        border-color: ${unsafeCSS(colors.accent)}66;
-        background: ${unsafeCSS(colors.accent)}12;
+        ${unsafeCSS(controlHoverDeclarations)}
       }
       button:focus-visible {
-        outline: 2px solid ${unsafeCSS(colors.accent)};
-        outline-offset: 1px;
-      }
-      button[aria-pressed='true'] {
-        color: ${unsafeCSS(colors.accent)};
-        border-color: currentColor;
+        ${unsafeCSS(controlFocusDeclarations)}
       }
       :host([compact]) button {
         display: inline-flex;
@@ -89,7 +89,6 @@ export class WorkspacePin extends LitElement {
         width: 22px;
         height: 22px;
         padding: 0;
-        border-color: #2a2a44;
       }
     `,
   ];
