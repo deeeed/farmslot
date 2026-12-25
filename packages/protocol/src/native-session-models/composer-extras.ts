@@ -48,11 +48,16 @@ export function normalizePastedText(text: string): string {
   return text.replace(/\r\n?/g, '\n');
 }
 
-export function pasteChipLabel(text: string): string {
+/** How long a pasted text is, in lines or, when it has few, in bytes. */
+export function pasteSizeLabel(text: string): string {
   const lines = pasteLineCount(text);
   return lines >= PASTE_CHIP_MIN_LINES
-    ? `Pasted text · ${lines} lines`
-    : `Pasted text · ${formatNativeAttachmentBytes(new TextEncoder().encode(text).byteLength)}`;
+    ? `${lines} lines`
+    : formatNativeAttachmentBytes(new TextEncoder().encode(text).byteLength);
+}
+
+export function pasteChipLabel(text: string): string {
+  return `Pasted text · ${pasteSizeLabel(text)}`;
 }
 
 function clip(text: string, maxChars: number): string {

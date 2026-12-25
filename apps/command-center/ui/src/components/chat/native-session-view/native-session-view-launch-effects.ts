@@ -15,6 +15,7 @@ import {
   isWorkspaceBesideChord,
 } from '../native-session-steer-model.js';
 
+import { composerField } from './native-session-view-composer-field.js';
 import { getCachedArtifacts, resolveLaunchChoices } from './native-session-view-model.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
 import { sessionFiles } from './native-workspace-files.js';
@@ -246,13 +247,11 @@ function activeShadowElement(): Element | null {
 
 /** Focuses the message box with the caret after the draft. False when there is none to type in. */
 export function focusComposer(host: NativeSessionViewState): boolean {
-  const textarea = host.renderRoot?.querySelector<HTMLTextAreaElement>(
-    '[data-testid="native-message"]',
-  );
-  if (!textarea || textarea.disabled || !isShown(textarea)) return false;
-  textarea.focus();
-  textarea.setSelectionRange(textarea.value.length, textarea.value.length);
-  textarea.scrollIntoView({ block: 'nearest' });
+  const field = composerField(host, false);
+  if (!field || field.disabled || !isShown(field)) return false;
+  field.focus();
+  field.setSelectionRange(field.value.length, field.value.length);
+  field.scrollIntoView({ block: 'nearest' });
   return true;
 }
 

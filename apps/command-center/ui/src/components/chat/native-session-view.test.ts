@@ -3279,7 +3279,6 @@ test('compact embedded worker layout hides duplicate run/identity bars, keeps Sa
   assert.doesNotMatch(markup, /<div class="identity">/);
   assert.doesNotMatch(markup, /<div class="native-history-notice"/);
   assert.match(markup, /class=sr-only>Message</);
-  assert.match(markup, /rows=1/);
 
   // Connecting a compact worker must still select worker.binding.sessionId rather than empty initialSessionId.
   const connectView = new NativeSessionView();

@@ -165,7 +165,7 @@ export async function focusCopilotOverlayTarget(host: AppShellHost): Promise<voi
     '.fa-copilot-overlay-drawer native-session-view',
   );
   const focusTarget =
-    nativeView?.shadowRoot?.querySelector<HTMLElement>('textarea') ??
+    nativeView?.shadowRoot?.querySelector<HTMLElement>('inline-token-composer') ??
     host.querySelector<HTMLElement>('.fa-copilot-overlay-drawer textarea') ??
     host.querySelector<HTMLElement>('[data-testid="cc-copilot-overlay-close"]');
   focusTarget?.focus();

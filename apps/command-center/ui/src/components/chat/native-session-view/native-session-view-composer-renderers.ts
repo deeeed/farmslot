@@ -14,7 +14,15 @@ import {
 } from '@farmslot/protocol/client-cache';
 import { canSteerAllQueuedFollowUps } from '@farmslot/protocol/native-session-models/queued-followups';
 
-import { renderAttachButton, renderComposerAttachmentStrip } from '../native-attachments.js';
+import '../inline-token-composer.js';
+
+import type {
+  InlineTokenComposer,
+  TokenActionDetail,
+  TokensChangedDetail,
+} from '../inline-token-composer.js';
+import { draftTokenIds } from '../inline-token-draft.js';
+import { renderAttachButton } from '../native-attachments.js';
 import {
   confirmComposerAction,
   isComposerSecondarySubmit,
@@ -25,6 +33,7 @@ import {
   renderQueuedFollowUpsStrip,
   type resolveCommandCenterComposerState,
 } from '../native-composer-actions.js';
+import { draftAttachmentsKey } from '../native-draft-attachments-store.js';
 import { splitDraftItems } from '../native-pasted-text.js';
 import { renderSteerWaitingNote } from '../native-queued-controls-ui.js';
 import { renderNativeSessionRequest } from '../native-session-request.js';
@@ -48,7 +57,6 @@ import {
   handleComposerDragOver,
   handleComposerDrop,
   handleComposerPaste,
-  removeDraftAttachment,
   triggerFilePicker,
   uploadDraftAttachment,
 } from './native-session-view-card-attachment-effects.js';
@@ -59,6 +67,11 @@ import {
   startVoiceDictation,
 } from './native-session-view-composer-effects.js';
 import { cancelReplyOnEscape, renderReplyBanner } from './native-session-view-composer-extras.js';
+import {
+  composerDraft,
+  handleTokenAction,
+  handleTokensChanged,
+} from './native-session-view-composer-field.js';
 import {
   composerDraftRenderKey,
   flushDraftPersist,
@@ -198,63 +211,57 @@ function handleComposerKeydown(
   }
 }
 
-function syncCompactTextareaHeight(el: HTMLTextAreaElement): void {
-  if (typeof CSS !== 'undefined' && typeof CSS.supports === 'function') {
-    if (CSS.supports('field-sizing', 'content')) return;
-  }
-  if (!el.value) {
-    el.style.height = '';
-    return;
-  }
-  el.style.height = 'auto';
-  if (el.scrollHeight > 0) {
-    el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
-  }
-}
-
 export { composerDraftRenderKey, flushDraftPersist, isTypedDraftOnlyUpdate };
 
-function renderComposerTextarea(
+function renderComposerField(
   host: NativeSessionViewState,
   composerState: CommandCenterComposerState,
   slashMatches: readonly NativeSlashCommandSpec[],
 ) {
   const followCaret = (e: Event) =>
-    sessionMentionList(host)?.follow(e.target as HTMLTextAreaElement);
-  return html`<file-mention-list .files=${sessionFiles(host)}></file-mention-list
-    ><label class=${host.compact ? 'composer-field composer-field--compact' : 'composer-field'}
-      ><span class=${host.compact ? 'sr-only' : 'composer-label'}>Message</span
-      ><textarea
+    sessionMentionList(host)?.follow(e.currentTarget as InlineTokenComposer);
+  // Not a <label>: a press on the text would then press the first chip in it.
+  return html`<file-mention-list .files=${sessionFiles(host)}></file-mention-list>
+    <div class=${host.compact ? 'composer-field composer-field--compact' : 'composer-field'}>
+      <span class=${host.compact ? 'sr-only' : 'composer-label'}>Message</span>
+      <inline-token-composer
         data-testid="native-message"
         ?disabled=${!host.inputAllowed}
         aria-label="Message"
         aria-keyshortcuts="/ i Shift+Escape"
         title="Press i or / to focus, Shift+Esc to leave"
-        rows=${host.compact ? 1 : 3}
-        style=${host.compact && !host.draft ? 'height: auto' : nothing}
-        placeholder=${composerState.placeholder}
-        .value=${live(host.draft)}
+        data-placeholder=${composerState.placeholder}
+        .draftKey=${draftAttachmentsKey(host, false)}
+        .items=${host.draftAttachments ?? []}
+        .value=${live(composerDraft(host, false))}
         @paste=${(e: ClipboardEvent) => handleComposerPaste(host, e, false)}
+        @composer-tokens-changed=${(e: CustomEvent<TokensChangedDetail>) =>
+          handleTokensChanged(host, e.detail, false)}
+        @composer-token-action=${(e: CustomEvent<TokenActionDetail>) =>
+          handleTokenAction(host, e.detail, (id) => void uploadDraftAttachment(host, id))}
         @input=${(e: Event) => {
-          const textarea = e.target as HTMLTextAreaElement;
-          const renderKey = composerDraftRenderKey(host.draft);
-          host.draft = textarea.value;
+          const field = e.target as InlineTokenComposer;
+          const previous = host.draft;
+          const renderKey = composerDraftRenderKey(previous);
+          host.draft = field.value;
           if (composerDraftRenderKey(host.draft) === renderKey) markTypedDraftOnly(host);
-          if (host.compact) syncCompactTextareaHeight(textarea);
           host.slashActiveIndex = 0;
           if (host.draft !== host.slashDismissedDraft) host.slashDismissedDraft = '';
           if (host.slashNotice) host.slashNotice = '';
           scheduleDraftPersist(host);
-          sessionMentionList(host)?.follow(textarea);
+          // Token storage writes immediately; keep the draft holding their places in step.
+          if (draftTokenIds(host.draft).join() !== draftTokenIds(previous).join()) {
+            flushDraftPersist(host);
+          }
+          sessionMentionList(host)?.follow(field);
         }}
-        @select=${followCaret}
         @keyup=${followCaret}
         @click=${followCaret}
         @blur=${() => sessionMentionList(host)?.end()}
         @keydown=${(e: KeyboardEvent) =>
           handleComposerKeydown(host, e, composerState, slashMatches)}
-      ></textarea>
-    </label>`;
+      ></inline-token-composer>
+    </div>`;
 }
 
 function hasUrgentDeliveryReceipt(
@@ -486,14 +493,7 @@ export function renderSessionComposer(
       : nothing}
     ${renderVoiceDictationBar({ controller: host.voiceDictation, target: 'draft' })}
     ${renderQuickSteerBar(host, session, contextFill)} ${renderReplyBanner(host)}
-    ${renderComposerAttachmentStrip(
-      host.draftAttachments ?? [],
-      (id) => removeDraftAttachment(host, id, false),
-      (id) => {
-        void uploadDraftAttachment(host, id);
-      },
-    )}
-    ${renderComposerTextarea(host, composerState, slashMatches)}
+    ${renderComposerField(host, composerState, slashMatches)}
     ${renderComposerActions(host, session, composerState, lastReceipt, canResume)}
     ${renderManualSlotCloseDialog(host)}
   </div>`;

@@ -6,10 +6,15 @@ import {
   type NativeSessionSendResult,
 } from '@farmslot/protocol';
 import { nativeMessageCancelable, nativeMessageDropped } from '@farmslot/protocol/client-cache';
-import { composeComposerMessage } from '@farmslot/protocol/native-session-models/composer-extras';
 
 import { safeLsRemove, safeLsSet } from '../../../utils/storage.js';
 import { navigateHash } from '../../../utils/url-state.js';
+import {
+  composeDraftMessage,
+  markFiles,
+  orderDraftItems,
+  placeDraftTokens,
+} from '../inline-token-draft.js';
 import type { NativeQueuedFollowUp } from '../native-composer-actions.js';
 import {
   type NativeDisplayMode,
@@ -36,6 +41,7 @@ import { mergeDictatedText } from '../voice-dictation-controller.js';
 
 import { runSessionAction } from './native-session-view-action-effects.js';
 import { uploadDraftAttachment } from './native-session-view-card-attachment-effects.js';
+import { composerField } from './native-session-view-composer-field.js';
 import {
   applyMessageContextPrefix,
   computeCanResumeSend,
@@ -84,10 +90,7 @@ export function handleSelectSlashCommand(
   }
   host.slashActiveIndex = 0;
   host.slashDismissedDraft = '';
-  const textarea = host.renderRoot?.querySelector<HTMLTextAreaElement>(
-    '[data-testid="native-message"]',
-  );
-  textarea?.focus();
+  composerField(host, false)?.focus();
 }
 
 export function startVoiceDictation(
@@ -136,14 +139,9 @@ export function applyQuickSteerChip(
   if (host.slashNotice) host.slashNotice = '';
   if (host.selectedId) safeLsSet(host.sessionKey(`draft:${host.selectedId}`), host.draft);
   void host.updateComplete.then(() => {
-    const textarea = host.renderRoot?.querySelector<HTMLTextAreaElement>(
-      '[data-testid="native-message"]',
-    );
-    if (textarea) {
-      textarea.focus();
-      const end = textarea.value.length;
-      textarea.setSelectionRange(end, end);
-    }
+    const field = composerField(host, false);
+    field?.focus();
+    field?.setSelectionRange(field.value.length, field.value.length);
   });
 }
 
@@ -168,8 +166,11 @@ export function takeUnsentDraft(host: NativeSessionViewState): string {
   const typed = host.selectedId ? host.draft : host.prompt;
   const key = draftAttachmentsKey(host, !host.selectedId);
   const held = readDraftAttachments(key).filter((item) => item.pastedText !== undefined);
-  const { pastes } = splitDraftItems(held);
-  const text = pastes.length ? composeComposerMessage({ text: typed, pastes }) : typed;
+  // Files stay behind, so what is left of the draft must not name them.
+  const text = markFiles(
+    held.length ? composeDraftMessage({ draft: typed, items: held }) : typed,
+    [],
+  );
   releaseDraftAttachments(key, held);
   if (host.selectedId) {
     host.draft = '';
@@ -251,29 +252,35 @@ export async function sendNativeMessage(
   delivery?: 'steer',
 ): Promise<void> {
   const hasDraft = Boolean(host.draft.trim());
-  const items = [...(host.draftAttachments ?? [])];
-  const { pastes, files: currentAttachments } = splitDraftItems(items);
+  const held = host.draftAttachments ?? [];
   const reply = host.replyTarget;
   const slashResult = handleLocalSlashDispatch(host);
   if (slashResult.handled) return;
   const needsResume = !host.canSend && computeCanResumeSend(host, host.session);
-  if ((!host.canSend && !needsResume) || (!hasDraft && !items.length) || !host.session) return;
+  if ((!host.canSend && !needsResume) || (!hasDraft && !held.length) || !host.session) return;
+  const items = orderDraftItems(placeDraftTokens(slashResult.promptText, held), held);
+  const currentAttachments = splitDraftItems(items).files;
   if (currentAttachments.some((item) => item.status === 'uploading')) {
     host.error = 'Wait for attachments to finish uploading before sending.';
     return;
   }
-  const composed = composeComposerMessage({ text: slashResult.promptText, pastes, reply });
+  const composed = composeDraftMessage({ draft: slashResult.promptText, items, reply });
+  // Every chip the draft named is gone: a view elsewhere sent or removed them.
+  if (!composed) return;
   const text = slashResult.skipContextPrefix ? composed : applyMessageContextPrefix(host, composed);
   if (needsResume) {
     await host.create(host.session, { text, attachments: items });
     return;
   }
+  const sentDraft = host.draft;
   const revision = host.revision;
   const uploadedRefs: NativeChatAttachmentRef[] = [];
   for (const item of currentAttachments) {
     const ref = await uploadDraftAttachment(host, item.attachmentId);
-    // The view moved to another conversation while uploading; the draft stays with this one.
-    if (revision !== host.revision) return;
+    // The view moved to another conversation, or the draft changed while uploading: keep edits.
+    if (revision !== host.revision || host.draft !== sentDraft || host.replyTarget !== reply) {
+      return;
+    }
     if (!ref) {
       host.error = `Attachment "${item.filename}" failed to upload. Retry or remove it before sending.`;
       return;
@@ -285,7 +292,7 @@ export async function sendNativeMessage(
     executionNodeId: host.session.executionNodeId,
     generation: host.session.generation,
     commandId: crypto.randomUUID(),
-    text,
+    text: markFiles(text, items),
     ...(uploadedRefs.length ? { attachments: uploadedRefs } : {}),
   };
   if (!safeLsSet(host.sessionKey(`command:${command.sessionId}`), JSON.stringify(command))) {

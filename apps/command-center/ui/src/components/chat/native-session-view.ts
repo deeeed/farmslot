@@ -159,7 +159,6 @@ import type { DraftNativeAttachment } from './native-attachments.js';
 import { nativeComposerExtrasStyles } from './native-composer-extras-styles.js';
 import type { NativeInteractiveCardSubmitDetail } from './native-interactive-card.js';
 import { nativeLaunchChoiceStyles } from './native-launch-choice-styles.js';
-import { COMPOSER_PASTE_OPEN } from './native-pasted-text.js';
 import { nativeSessionCockpitHostStyles } from './native-session-cockpit-chips.js';
 import { nativeSessionCompactStyles } from './native-session-compact-styles.js';
 import { nativeSessionCwdChipStyles } from './native-session-cwd-chip.js';
@@ -277,24 +276,17 @@ export class NativeSessionView extends NativeSessionViewState {
     if (changed.has('pastePreviewId')) showPastePreview(this);
   }
   private readonly flushDraft = () => flushDraftPersist(this);
-  private readonly openPaste = (event: Event) => {
-    if (!(event instanceof CustomEvent)) return;
-    event.stopPropagation();
-    this.pastePreviewId = String(event.detail);
-  };
   private readonly onSkillsApply = (event: Event) => applyNativeSkillsChoice(this, event);
   override connectedCallback() {
     super.connectedCallback();
     connectNativeSessionView(this, this.lifecycleListeners);
     window.addEventListener('pagehide', this.flushDraft);
     this.addEventListener(NATIVE_SKILLS_APPLY_EVENT, this.onSkillsApply);
-    this.addEventListener(COMPOSER_PASTE_OPEN, this.openPaste);
   }
   override disconnectedCallback() {
     super.disconnectedCallback();
     window.removeEventListener('pagehide', this.flushDraft);
     this.removeEventListener(NATIVE_SKILLS_APPLY_EVENT, this.onSkillsApply);
-    this.removeEventListener(COMPOSER_PASTE_OPEN, this.openPaste);
     flushDraftPersist(this);
     disconnectNativeSessionView(this, this.lifecycleListeners);
   }
