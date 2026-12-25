@@ -131,6 +131,14 @@ export async function readRunnerTurnState(
   }
 }
 
+/** What {@link captureRunnerPromptAcceptanceBaseline} yields when the slot clock cannot be read. */
+export function promptAcceptanceBaselineWithoutClock(
+  runnerId: string,
+  fallbackMs: number,
+): number | null {
+  return getRunnerObservability(runnerId)?.capturePromptAcceptanceBaseline ? null : fallbackMs;
+}
+
 export async function captureRunnerPromptAcceptanceBaseline(
   vars: Awaited<ReturnType<typeof loadSlotVars>>,
   target: string,

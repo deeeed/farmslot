@@ -59,16 +59,22 @@ writeFileSync(
 );
 
 const order: string[] = [];
-let nodeClock: number | null = null;
+const nodeClock = Date.now() + 30_000;
+let failedReads: number[] = [];
+let clockReads = 0;
 beforeEach(() => {
-  nodeClock = Date.now() + 30_000;
+  failedReads = [];
 });
 const bound = { runnerSessionId: 'session-1', runnerSessionPath: '/sessions/session-1.jsonl' };
 
 const exec = await import('../../core/exec.js');
 const execOnSlot = async (vars: SlotVars, command: string) => {
-  if (command.includes('time.time_ns()'))
-    return { exitCode: nodeClock ? 0 : 1, stdout: `${nodeClock ?? ''}`, stderr: '' };
+  if (command.includes('time.time_ns()')) {
+    clockReads += 1;
+    return failedReads.includes(clockReads)
+      ? { exitCode: 1, stdout: '', stderr: '' }
+      : { exitCode: 0, stdout: `${nodeClock + clockReads}`, stderr: '' };
+  }
   if (!/\btmux\b/i.test(command)) return exec.execOnSlot(vars, command);
   if (command.includes('respawn-window') && command.includes('launch')) order.push('launch');
   return { exitCode: 0, stdout: '%1\n', stderr: '' };
@@ -154,6 +160,7 @@ const { createRun, getRun } = await import('../../runs/store.js');
 /** Dispatches a fresh run and returns the node-clock boundary it saved for restart recovery. */
 async function dispatch(runner: string): Promise<number | undefined> {
   order.splice(0);
+  clockReads = 0;
   const { id } = createRun({
     flowType: 'dev',
     project,
@@ -177,16 +184,25 @@ test('dispatch sends the prompt before looking for the session it creates', asyn
 
 test('dispatch judges and saves the prompt boundary by the node clock, whatever the runner', async () => {
   for (const runner of ['claude', 'codex']) {
-    assert.equal(await dispatch(runner), nodeClock, runner);
-    assert.equal(acceptedSinceMs, nodeClock, runner);
+    assert.equal(await dispatch(runner), nodeClock + 1, runner);
+    assert.equal(acceptedSinceMs, nodeClock + 1, runner);
   }
 });
 
 test('dispatch keeps the wait before the prompt when the node clock cannot be read', async () => {
-  nodeClock = null;
+  failedReads = [1, 2];
   assert.equal(await dispatch('claude'), undefined);
   assert.deepEqual(order, ['launch', 'capture', 'prompt sent']);
   assert.equal(acceptedSinceMs, null);
+});
+
+test('one clock reading serves delivery and recovery when only the first and third fail', async () => {
+  failedReads = [1, 3];
+  for (const runner of ['claude', 'codex']) {
+    assert.equal(await dispatch(runner), nodeClock + 2, runner);
+    assert.equal(acceptedSinceMs, nodeClock + 2, runner);
+    assert.deepEqual(order, ['launch', 'capture', 'prompt sent'], runner);
+  }
 });
 
 test('dispatch still captures first when the launch carries the prompt', async () => {

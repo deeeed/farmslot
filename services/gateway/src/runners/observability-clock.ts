@@ -21,13 +21,13 @@ export async function readSlotClockMs(vars: SlotVars): Promise<number> {
   return clockMs;
 }
 
-/** The slot clock, or undefined when it cannot be read: a gateway time must not stand in for it. */
-export async function slotClockMsIfReadable(vars: SlotVars): Promise<number | undefined> {
+/** The slot clock, or null when it cannot be read: a gateway time must not stand in for it. */
+export async function slotClockMsOrNull(vars: SlotVars): Promise<number | null> {
   try {
     return await readSlotClockMs(vars);
   } catch (error) {
     // Expected on a slow or failing node: callers keep to paths that need no node boundary.
     console.warn(`[runner-observability] ${vars.slotId}: ${(error as Error).message}`);
-    return undefined;
+    return null;
   }
 }

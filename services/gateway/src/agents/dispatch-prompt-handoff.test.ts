@@ -4,6 +4,8 @@ import { mock, test } from 'node:test';
 
 import type { AgentContext } from '@farmslot/protocol';
 
+import '../runtime/mock-pty.test-support.js';
+
 // Imported after the mocks below: these fixtures load the real probe's modules.
 const SENT_AT = '2026-11-02T14:03:52.000Z';
 const SENT_AT_MS = Date.parse(SENT_AT);
@@ -62,6 +64,9 @@ const { makeRun } = await import('../run-engine/test-fixtures.js');
 const { runnerPromptDigest } = await import('../runners/observability-prompt-digest.js');
 const { workerDispatchPrompt } = await import('../runners/registry.js');
 const { makeVars } = await import('../runners/test-fixtures.js');
+const { recoverActiveRuns } = await import('../run-engine/recovery.js');
+const { assertAdopted, assertHeldOnCard, dispatchingRun, restartAt } =
+  await import('../run-engine/recovery-restart.test-support.js');
 const { dispatchPromptHandoffProven } = await import('./runtime-recovery.js');
 
 const worker: AgentContext = {
@@ -128,9 +133,39 @@ test('evidence is dated by the node: a fast clock does not turn an earlier attem
   assert.equal(await dispatchPromptHandoffProven(run, ahead), false);
   arrange({ hooks: promptHook(nodeClockMs + 1_000) });
   assert.equal(await dispatchPromptHandoffProven(run, ahead), true);
-  // Never read: the run is held rather than adopted on a gateway time.
-  const unread = { ...worker, promptDeliveryNodeClockMs: undefined };
-  assert.equal(await dispatchPromptHandoffProven(run, unread), false);
+});
+
+// The real recovery entry point and probe; only the pane read is stood in for.
+async function restart(context: Partial<AgentContext>, workerAlive: boolean) {
+  const interrupted = dispatchingRun('claude', SENT_AT);
+  interrupted.agentContexts = [{ ...worker, status: 'launching', ...context }];
+  const { restart: outcome, deps } = restartAt(interrupted, { workerAlive });
+  deps.dispatchPromptAccepted = dispatchPromptHandoffProven;
+  await recoverActiveRuns(deps);
+  return outcome;
+}
+function assertSentAgain(outcome: Awaited<ReturnType<typeof restart>>) {
+  assert.equal(outcome.run.status, 'dispatching');
+  assert.deepEqual(outcome.started, [outcome.run.id]);
+}
+
+test('a context saved without a node clock keeps its finished work and recovers as before', async () => {
+  const unread = { promptDeliveryNodeClockMs: undefined };
+  arrange({ signal: signalAt(new Date(SENT_AT_MS + 1_000).toISOString()) });
+  assertAdopted(await restart(unread, false), 'exited');
+  assertAdopted(await restart(unread, true), 'live');
+  arrange({});
+  assertHeldOnCard(await restart(unread, true), 'live');
+  assertSentAgain(await restart(unread, false));
+});
+
+test('with a node clock, a finished worker is adopted and an earlier signal is not its own', async () => {
+  const ahead = { promptDeliveryNodeClockMs: SENT_AT_MS + 30_000 };
+  arrange({ signal: signalAt(new Date(SENT_AT_MS + 31_000).toISOString()) });
+  assertAdopted(await restart(ahead, false), 'exited');
+  arrange({ signal: signalAt(new Date(SENT_AT_MS + 15_000).toISOString()) });
+  assertHeldOnCard(await restart(ahead, true), 'live');
+  assertSentAgain(await restart(ahead, false));
 });
 
 test('no evidence, and a worker with nothing to probe, is not proof', async () => {
