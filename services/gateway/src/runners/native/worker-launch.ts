@@ -6,6 +6,8 @@ import {
   isPiFarmslotHarnessProfileId,
   type NativeProfileReference,
   normalizeHarnessProfileId,
+  parsePrivacyTier,
+  type PrivacyTier,
   type ReviewValidationDepth,
   type SafetyTier,
 } from '@farmslot/protocol';
@@ -28,6 +30,8 @@ import type { BlindTrialWorkerBoundary } from '../../evals/blind-git.js';
 import { blindNativeLaunch, nativeCodexRuntimeDir } from '../../evals/blind-native-worker.js';
 import { ensureNodeSupportBundle } from '../../node-support/ensure.js';
 import { resolveRunnerEffort, taskRecipeTrustEnvironment } from '../launch-command.js';
+import { hostResolveProviderAccount } from '../provider-account-host.js';
+import { AMBIENT_ACCOUNT_LABEL, type ResolvedProviderAccount } from '../provider-accounts.js';
 import {
   normalizeRunner,
   reviewerLaunchEnvironmentKeys,
@@ -59,6 +63,7 @@ interface NativeWorkerLaunchInput {
   sessionId: string;
   prepareAccount: boolean;
   accountLabel?: string;
+  privacyTier?: PrivacyTier;
   profile?: NativeProfileReference;
   /** Recorded execution route for an existing or retained worker binding. */
   executionNodeId?: string;
@@ -68,6 +73,50 @@ interface NativeWorkerLaunchInput {
   taskLibraries?: ReadonlyMap<string, string>;
   /** The run's capsule (blindTrialWorkerBoundary); its worker starts inside it or not at all. */
   blind?: BlindTrialWorkerBoundary;
+}
+
+const CLAUDE_ACCOUNT_UNSET_ENV = [
+  'ANTHROPIC_API_KEY',
+  'ANTHROPIC_AUTH_TOKEN',
+  'CLAUDE_CODE_OAUTH_TOKEN',
+] as const;
+
+function effectiveWorkerPrivacyTier(input: NativeWorkerLaunchInput): PrivacyTier | undefined {
+  const projectTier = parsePrivacyTier(input.project.privacy_tier, 'project: privacy_tier');
+  if (input.privacyTier === 'local' || projectTier === 'local') return 'local';
+  if (input.privacyTier && projectTier && input.privacyTier !== projectTier) return 'local';
+  return input.privacyTier ?? projectTier;
+}
+
+async function applyClaudeAccountEnvironment(options: {
+  vars: NativeWorkerLaunchInput['vars'];
+  accountLabel: string | undefined;
+  resolvedAccount: ResolvedProviderAccount | undefined;
+  environment: { set: Record<string, string>; unset: string[] };
+}): Promise<void> {
+  const { vars, accountLabel, resolvedAccount, environment } = options;
+  const claudeAccount =
+    resolvedAccount ??
+    (accountLabel && accountLabel !== AMBIENT_ACCOUNT_LABEL
+      ? await hostResolveProviderAccount({
+          vars,
+          slotId: vars.slotId,
+          provider: 'claude',
+          forcedLabel: accountLabel,
+        })
+      : undefined);
+  if (!claudeAccount || claudeAccount.ambient || !claudeAccount.authPath) return;
+  environment.set.CLAUDE_CONFIG_DIR = claudeAccount.authPath;
+  environment.set.CLAUDE_SECURESTORAGE_CONFIG_DIR = claudeAccount.authPath;
+  for (const name of CLAUDE_ACCOUNT_UNSET_ENV) delete environment.set[name];
+  environment.unset = [
+    ...new Set([
+      ...environment.unset.filter(
+        (name) => name !== 'CLAUDE_CONFIG_DIR' && name !== 'CLAUDE_SECURESTORAGE_CONFIG_DIR',
+      ),
+      ...CLAUDE_ACCOUNT_UNSET_ENV,
+    ]),
+  ];
 }
 
 function codexInstallLocation(input: NativeWorkerLaunchInput) {
@@ -140,6 +189,7 @@ export async function prepareNativeWorkerLaunch(
   environment.unset = [...new Set([...environment.unset, ...trust.unset])];
   environment.set = { ...environment.set, ...trust.set };
 
+  let resolvedAccount: ResolvedProviderAccount | undefined;
   let accountLabel = input.accountLabel;
   let launchAccountLabel: string | null | undefined;
   if (input.prepareAccount && !input.profile) {
@@ -148,12 +198,17 @@ export async function prepareNativeWorkerLaunch(
       runnerId: runner,
       slotId: vars.slotId,
       forcedLabel: accountLabel,
+      privacyTier: effectiveWorkerPrivacyTier(input),
     });
     if (!account && accountLabel)
       throw new Error('This native runner does not support named account binding');
+    resolvedAccount = account?.account;
     accountLabel = account?.account.label ?? accountLabel;
     launchAccountLabel = account?.bind.launchAccountLabel;
     await input.recordAccount?.(accountLabel);
+  }
+  if (runner === 'claude' && !input.profile) {
+    await applyClaudeAccountEnvironment({ vars, accountLabel, resolvedAccount, environment });
   }
   if (runner === 'codex' && !input.profile) {
     const { installRepo, runtimeDir } = codexInstallLocation(input);

@@ -1,4 +1,9 @@
-import type { NativeProfileStatusResult, NativeSessionInfo } from '@farmslot/protocol';
+import {
+  isNativeProfileScope,
+  isPrivacyTier,
+  type NativeProfileStatusResult,
+  type NativeSessionInfo,
+} from '@farmslot/protocol';
 import { Methods } from '@farmslot/protocol/rpc';
 
 import {
@@ -9,6 +14,7 @@ import {
   removeNativeProfile,
 } from './account-profiles.js';
 import type { NativeSessionClient } from './client.js';
+import { withCwdGit } from './cwd-git.js';
 import { nativeRunnerDefinitions } from './registry.js';
 
 export const NATIVE_PROFILE_METHODS: readonly string[] = [
@@ -40,7 +46,15 @@ export function validateNativeProfileParams(params: Record<string, unknown>): vo
   if (
     Object.keys(params).some(
       (key) =>
-        !['executionNodeId', 'profileId', 'runner', 'directory', 'accountContextId'].includes(key),
+        ![
+          'executionNodeId',
+          'profileId',
+          'runner',
+          'directory',
+          'accountContextId',
+          'scope',
+          'failoverPriority',
+        ].includes(key),
     )
   )
     throw new Error(
@@ -56,17 +70,36 @@ export async function routeNativeProfile(
   params: Record<string, unknown>,
   options?: NativeProfileRouteOptions,
 ): Promise<unknown> {
+  if (method === Methods.NATIVE_SESSION_SWITCH_PROFILE) {
+    const result = await routeNativeSwitchProfile(client, owner, params);
+    const [session] = await withCwdGit([result.session]);
+    return { session };
+  }
   validateNativeProfileParams(params);
   if (method === Methods.NATIVE_PROFILE_LIST) return { profiles: listNativeProfiles() };
   const id = string(params, 'profileId');
-  if (method === Methods.NATIVE_PROFILE_ADD)
+  if (method === Methods.NATIVE_PROFILE_ADD) {
+    if (params.scope !== undefined && !isNativeProfileScope(params.scope))
+      throw new Error('scope must be personal, work, or org');
+    if (
+      params.failoverPriority !== undefined &&
+      (typeof params.failoverPriority !== 'number' ||
+        !Number.isFinite(params.failoverPriority) ||
+        !Number.isInteger(params.failoverPriority))
+    )
+      throw new Error('failoverPriority must be a finite integer');
     return {
       profile: await addNativeProfile({
         profileId: id,
         runner: string(params, 'runner'),
         ...(params.directory !== undefined ? { directory: string(params, 'directory') } : {}),
+        ...(params.scope !== undefined ? { scope: params.scope } : {}),
+        ...(params.failoverPriority !== undefined
+          ? { failoverPriority: params.failoverPriority }
+          : {}),
       }),
     };
+  }
   if (method === Methods.NATIVE_PROFILE_STATUS)
     return inspectNativeProfile(id, async (profile): Promise<NativeProfileStatusResult> => {
       const definition = nativeRunnerDefinitions[profile.runner];
@@ -110,4 +143,39 @@ export async function routeNativeProfile(
     return { removed: true };
   }
   throw new Error('Unknown native profile method');
+}
+
+export async function routeNativeSwitchProfile(
+  client: NativeSessionClient,
+  owner: string,
+  params: Record<string, unknown>,
+): Promise<{ session: NativeSessionInfo }> {
+  const sessionId = string(params, 'sessionId');
+  let profileId: string | null | undefined;
+  if (params.profileId === null || params.profileId === undefined) {
+    profileId = params.profileId;
+  } else if (typeof params.profileId === 'string' && params.profileId.trim()) {
+    profileId = params.profileId.trim();
+  } else {
+    throw Object.assign(new Error('profileId must be a nonempty string or null'), {
+      code: 'INVALID_PARAMS',
+    });
+  }
+  const accountContextId =
+    params.accountContextId !== undefined ? string(params, 'accountContextId') : undefined;
+  if (profileId && !accountContextId) {
+    throw Object.assign(
+      new Error('accountContextId is required when switching to a named profile'),
+      { code: 'INVALID_PARAMS' },
+    );
+  }
+  if (params.privacyTier !== undefined && !isPrivacyTier(params.privacyTier)) {
+    throw Object.assign(new Error('Unknown privacy tier'), { code: 'INVALID_PARAMS' });
+  }
+  const session = await client.switchProfile(owner, sessionId, {
+    ...(profileId !== undefined ? { profileId } : {}),
+    ...(accountContextId !== undefined ? { accountContextId } : {}),
+    ...(params.privacyTier !== undefined ? { privacyTier: params.privacyTier } : {}),
+  });
+  return { session };
 }

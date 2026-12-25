@@ -12,7 +12,10 @@ import {
   type NativeHistoryWindowSummary,
   nativeObservationQuery,
 } from '@farmslot/protocol/client-cache';
-import type { ConversationArtifactCounts } from '@farmslot/protocol/native-session-models/artifacts';
+import {
+  type ConversationArtifactItem,
+  countConversationArtifactDecisions,
+} from '@farmslot/protocol/native-session-models/artifacts';
 import { deriveNativeSessionAnalytics } from '@farmslot/protocol/native-session-models/session-analytics-derive';
 
 import {
@@ -51,6 +54,7 @@ import { cycleDisplayMode } from './native-session-view-composer-effects.js';
 import { toggleFullscreen } from './native-session-view-launch-effects.js';
 import { resolvedCopilotTarget } from './native-session-view-model.js';
 import { loadOmittedOutput } from './native-session-view-paging.js';
+import { scrollToArtifact } from './native-session-view-run-effects.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
 import { selectSubagentView } from './native-session-view-subagent-effects.js';
 import { sessionFilesTarget } from './native-workspace-files.js';
@@ -276,10 +280,24 @@ function currentObservableWork(
   };
 }
 
+/** Decision counts for the header, and the same cards for the Live Plan to list and jump to. */
+function headerCards(host: NativeSessionViewState, artifacts: readonly ConversationArtifactItem[]) {
+  const counts = countConversationArtifactDecisions(artifacts);
+  return {
+    artifactCount: counts.total,
+    openDecisionCount: counts.openDecisionCount,
+    chatCards: artifacts,
+    onOpenCard: ({ detail }: CustomEvent<string>) => {
+      const item = artifacts.find(({ cardKey }) => cardKey === detail);
+      if (item) scrollToArtifact(host, item);
+    },
+  };
+}
+
 export function buildHeaderContext(
   host: NativeSessionViewState,
   session: NativeSessionInfo | undefined,
-  artifactCounts: ConversationArtifactCounts,
+  artifacts: readonly ConversationArtifactItem[],
   contextFill: NativeContextFillMetrics | null,
   readError: string,
   sessionAnalytics?: NativeSessionAnalytics | null,
@@ -353,8 +371,7 @@ export function buildHeaderContext(
     },
     displayMode: host.displayMode,
     onCycleDisplayMode: () => cycleDisplayMode(host),
-    artifactCount: artifactCounts.total,
-    openDecisionCount: artifactCounts.openDecisionCount,
+    ...headerCards(host, artifacts),
     artifactsOpen: host.artifactsDrawerOpen,
     onToggleArtifacts: () => {
       host.artifactsDrawerOpen = !host.artifactsDrawerOpen;

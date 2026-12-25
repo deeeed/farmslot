@@ -145,7 +145,6 @@ import {
   clearedRunnerSessionContextPatch,
   runnerSessionContextPatch,
 } from '../../runners/session-record.js';
-import { resolveRunnerAccountForDispatch } from '../../runners/status-provider.js';
 import { createProviderUsageLimitError } from '../../runners/usage-limit-error.js';
 import { resolveStrictAccountDispatchModel } from '../../runners/visible-models.js';
 import { assertNativeRunOwner } from '../../security/native-worker-owner.js';
@@ -157,6 +156,7 @@ import { copyPreparedTaskRootSidecars, copyTaskDirSubdirectories } from '../../t
 import { watchContext, watchSlot } from '../../tasks/watcher.js';
 import { killAgentInSession, slotPrepare } from '../slot.js';
 
+import { applyRunnerAccountBindToLaunch, resolveDispatchAccountBind } from './account-bind.js';
 import { recreationOwnershipViolation, runLaunchPreludeAndSend } from './launch-clear.js';
 import {
   capturePressureAdmissionDecisionsLightweight,
@@ -1800,35 +1800,35 @@ export async function dispatchExecute(
     runTier: currentRun?.safetyTier,
     projectDefaultRaw: projectJson.default_safety_tier,
   });
-  // Account bind via RunnerStatusProvider (supportsAccountBinding) — multi-node safe labels.
-  const accountBind = await resolveRunnerAccountForDispatch({
+  const accountBind = await resolveDispatchAccountBind({
     vars,
-    runnerId: runner,
+    runner,
     slotId: params.slotId,
     forcedLabel: params.providerAccountLabel ?? null,
+    run: currentRun,
+    rawProjectPrivacyTier: projectJson.privacy_tier,
   });
-  if (accountBind) {
-    console.log(
-      `[dispatch] provider account slot=${params.slotId} machine=${vars.machine} runner=${runner} label=${accountBind.bind.accountLabel}`,
-    );
-  }
 
   const blindTrialBoundary = blindTrialWorkerBoundary(currentRun);
-  let agentLaunch = buildLaunchCommand(vars, runner, model, taskPrompt, {
-    taskFile: `${workerTaskDir}/TASK.md`,
-    taskDir: workerTaskDir,
-    scripted,
-    scriptedCommand,
-    supportDir: nodeSupport?.supportDir,
-    claudeUsesDispatchCmd: true,
-    effort,
-    safetyTier,
-    runtimeDir: projectVars?.runtimeDir,
-    // Label only — installer expands credential path on the slot host.
-    codexAccountLabel: accountBind?.bind.launchAccountLabel ?? null,
-    blindTrialBoundary,
-    ...workerRunOptions(currentRun, runner),
-  });
+  let agentLaunch = applyRunnerAccountBindToLaunch(
+    runner,
+    buildLaunchCommand(vars, runner, model, taskPrompt, {
+      taskFile: `${workerTaskDir}/TASK.md`,
+      taskDir: workerTaskDir,
+      scripted,
+      scriptedCommand,
+      supportDir: nodeSupport?.supportDir,
+      claudeUsesDispatchCmd: true,
+      effort,
+      safetyTier,
+      runtimeDir: projectVars?.runtimeDir,
+      // Label only — installer expands credential path on the slot host.
+      codexAccountLabel: runner === 'codex' ? (accountBind?.bind.launchAccountLabel ?? null) : null,
+      blindTrialBoundary,
+      ...workerRunOptions(currentRun, runner),
+    }),
+    accountBind,
+  );
 
   // Dispatch output keeps the runner launch; project values stay in the executed shell only.
   const recordedLaunch = agentLaunch;

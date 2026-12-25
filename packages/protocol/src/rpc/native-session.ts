@@ -389,6 +389,7 @@ export const NativeSessionEventTypes = {
   PLAN_UPDATED: 'plan.updated',
   TURN_USAGE: 'turn.usage',
   QUOTA_UPDATED: 'quota.updated',
+  ACCOUNT_SWITCHED: 'account.switched',
   TURN_COMPLETED: 'turn.completed',
   TURN_CHANGES: 'turn.changes',
   CONTEXT_COMPACTED: 'context.compacted',

@@ -13,19 +13,28 @@ mock.module('../../resource-cache.js', {
 });
 mock.module('../../state.js', {
   namedExports: {
-    getState: () => ({ workGraphs: [], runs: [] }),
+    getState: () => ({ workGraphs: [], runs: [], backlogItems: [] }),
     subscribe: () => () => undefined,
   },
 });
 mock.module('../shared/resource-query-controller.js', {
-  namedExports: { ResourceQueryController: class {} },
+  namedExports: {
+    ResourceQueryController: class {
+      state = { status: 'loading' };
+    },
+  },
 });
 const { NativeLivePlanDrawer } = await import('./native-live-plan-drawer.js');
 
 test('only linked Live Plan rows react to hover and focus; static rows and the goal do not', () => {
   const css = litText(new NativeLivePlanDrawer().render());
-  assert.equal(cssDeclarations(css, 'a.live-plan-row:hover').background, colors.bgCardHover);
-  assert.ok(cssDeclarations(css, 'a.live-plan-row:focus-visible').outline);
+  assert.equal(
+    cssDeclarations(css, '.live-plan-drawer .live-plan-row .live-plan-open:hover').background,
+    colors.bgCardHover,
+  );
+  assert.ok(
+    cssDeclarations(css, '.live-plan-drawer .live-plan-row .live-plan-open:focus-visible').outline,
+  );
   assert.deepEqual(cssDeclarations(css, '.live-plan-row:hover'), {});
   assert.deepEqual(cssDeclarations(css, '.live-plan-row:focus-visible'), {});
 });

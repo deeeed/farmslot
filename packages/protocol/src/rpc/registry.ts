@@ -159,6 +159,7 @@ export const Methods = {
   NATIVE_SESSION_SUBSCRIBE: 'native.session.subscribe',
   NATIVE_SESSION_UNSUBSCRIBE: 'native.session.unsubscribe',
   NATIVE_SESSION_SET_APPROVAL_MODE: 'native.session.setApprovalMode',
+  NATIVE_SESSION_SWITCH_PROFILE: 'native.session.switchProfile',
   NATIVE_SESSION_RENAME: 'native.session.rename',
   NATIVE_SESSION_LINKS_UPDATE: 'native.session.links.update',
   NATIVE_SESSION_TASK_ATTACH: 'native.session.task.attach',
@@ -364,7 +365,6 @@ export const Methods = {
   RUNTIME_POSTURE_STATUS: 'runtime.posture.status',
   RUNTIME_POSTURE_PREVIEW: 'runtime.posture.preview',
   RUNTIME_POSTURE_APPLY: 'runtime.posture.apply',
-
   // Runs
   RUN_BUNDLE_EXPORT: 'run.bundle.export',
   RUN_BUNDLE_IMPORT: 'run.bundle.import',
