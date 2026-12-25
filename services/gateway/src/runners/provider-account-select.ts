@@ -93,9 +93,15 @@ export async function selectEligibleProviderAccount(options: {
       (resolveSlotBindingForProvider(config, options.slotId, provider) ||
         loadActiveProviderProfiles(home)[provider]?.trim())),
   );
+  const unfilteredCandidates =
+    options.privacyTier === undefined
+      ? allowedCandidates
+      : providerFailoverCandidates({ provider, home, config });
   const includePreferred =
     preferredAllowed &&
-    (hasExplicitBinding || allowedCandidates.length === 0 || allowedCandidates.includes(preferred));
+    (hasExplicitBinding ||
+      unfilteredCandidates.length === 0 ||
+      unfilteredCandidates.includes(preferred));
 
   const ordered = [
     ...(includePreferred ? [preferred] : []),
