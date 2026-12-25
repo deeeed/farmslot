@@ -373,23 +373,32 @@ export function fleetDeduplicatedAccounts(
   nowMs: number,
 ): FleetAccountSummary[] {
   const rows = providerQuotaRows(snapshot, nowMs);
-  const emailToPrimaryKey = new Map<string, string>();
+  const emailToOrgKeys = new Map<string, Set<string>>();
   for (const row of rows) {
     const emailKey = canonicalAccountIdentity(row.runner, { email: row.email });
     const id = row.accountIdentity?.trim().toLowerCase();
-    if (emailKey && id && id !== emailKey && !emailToPrimaryKey.has(emailKey)) {
-      emailToPrimaryKey.set(emailKey, id);
+    if (emailKey && id && id !== emailKey) {
+      let orgs = emailToOrgKeys.get(emailKey);
+      if (!orgs) {
+        orgs = new Set();
+        emailToOrgKeys.set(emailKey, orgs);
+      }
+      orgs.add(id);
     }
   }
   const grouped = new Map<string, FleetAccountSummary>();
   for (const row of rows) {
+    const emailKey = canonicalAccountIdentity(row.runner, { email: row.email });
     const rawKey =
       row.accountIdentity?.trim().toLowerCase() ??
-      canonicalAccountIdentity(row.runner, { email: row.email }) ??
+      emailKey ??
       `${row.runner}:${row.machine}:${row.profile}`;
-    const emailKey = canonicalAccountIdentity(row.runner, { email: row.email });
-    const canonical =
-      (emailKey && emailToPrimaryKey.get(emailKey)) ?? emailToPrimaryKey.get(rawKey) ?? rawKey;
+    // Always preserve explicit org IDs; only promote email-only rows when one org matches unambiguously.
+    const unambiguousOrg =
+      emailKey && rawKey === emailKey && emailToOrgKeys.get(emailKey)?.size === 1
+        ? [...emailToOrgKeys.get(emailKey)!][0]
+        : undefined;
+    const canonical = unambiguousOrg ?? rawKey;
     const existing = grouped.get(canonical);
     if (!existing) {
       grouped.set(canonical, {

@@ -132,4 +132,57 @@ test('fleetDeduplicatedAccounts collapses shared seats across machines and surfa
     tone: 'warn',
     label: 'expires in 8h',
   });
+
+  // Two distinct explicit org IDs sharing one email stay separate and never collapse.
+  const multiOrg = fleetDeduplicatedAccounts(
+    {
+      machines: [
+        {
+          machine: 'a',
+          checkedAt: '2026-12-25T12:00:00.000Z',
+          runners: [
+            {
+              runner: 'claude',
+              status: 'ambient',
+              activeLabel: 'ambient',
+              usage: {
+                accountEmail: 'same@example.com',
+                accountIdentity: 'claude:org-alpha',
+                remainingPercent: 80,
+                usedPercent: 20,
+                resetsAt: null,
+                loginMethod: 'max',
+                source: 'claude-auth',
+              },
+            },
+          ],
+        },
+        {
+          machine: 'b',
+          checkedAt: '2026-12-25T12:00:00.000Z',
+          runners: [
+            {
+              runner: 'claude',
+              status: 'ambient',
+              activeLabel: 'ambient',
+              usage: {
+                accountEmail: 'same@example.com',
+                accountIdentity: 'claude:org-beta',
+                remainingPercent: 0,
+                usedPercent: 100,
+                resetsAt: '2026-12-26T15:00:00.000Z',
+                loginMethod: 'max',
+                source: 'claude-auth',
+              },
+            },
+          ],
+        },
+      ],
+    },
+    nowMs,
+  );
+  assert.deepEqual(multiOrg.map((entry) => entry.key).sort(), [
+    'claude:org-alpha',
+    'claude:org-beta',
+  ]);
 });

@@ -211,17 +211,29 @@ export function markAccountExhausted(options: {
   const duration = tier === 'extended' ? extendedMs : sessionMs;
   const providerExpiry = providerResetExpiry(options.resetsAt, nowMs);
   const candidateExpiryMs = providerExpiry ? Date.parse(providerExpiry) : nowMs + duration;
+  const candidateSource: 'provider' | 'fixed' = providerExpiry ? 'provider' : 'fixed';
   const resolveUnexpired = (existing: ExhaustionEntry | undefined) => {
     const existingMs = existing ? Date.parse(existing.expiresAt) : Number.NaN;
-    if (Number.isFinite(existingMs) && existingMs > nowMs && existingMs > candidateExpiryMs) {
-      return {
-        expiresAt: new Date(existingMs).toISOString(),
-        expirySource: existing!.expirySource ?? ('provider' as const),
-      };
+    const existingSource: 'provider' | 'fixed' = existing?.expirySource ?? 'fixed';
+    if (Number.isFinite(existingMs) && existingMs > nowMs) {
+      // Confirmed provider resets always replace fixed estimates; between equal authority sources
+      // (or when a fixed fallback arrives over an active provider fence), keep the longer expiry.
+      if (candidateSource === 'provider' && existingSource === 'fixed') {
+        return {
+          expiresAt: new Date(candidateExpiryMs).toISOString(),
+          expirySource: candidateSource,
+        };
+      }
+      if (
+        existingMs > candidateExpiryMs ||
+        (existingSource === 'provider' && candidateSource === 'fixed')
+      ) {
+        return { expiresAt: new Date(existingMs).toISOString(), expirySource: existingSource };
+      }
     }
     return {
       expiresAt: new Date(candidateExpiryMs).toISOString(),
-      expirySource: providerExpiry ? ('provider' as const) : ('fixed' as const),
+      expirySource: candidateSource,
     };
   };
   const labelWindow = resolveUnexpired(prev);

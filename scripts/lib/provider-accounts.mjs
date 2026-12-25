@@ -344,16 +344,25 @@ export function markAccountExhausted({
     }
   }
   const duration = tier === 'extended' ? extendedMs : sessionMs;
-  // Exact provider reset wins when it lies in the future; tier windows are the fallback.
+  // Exact provider reset wins over fixed estimates; between active provider windows keep the longer one.
   const resetMs = resetsAt ? Date.parse(resetsAt) : Number.NaN;
   const providerExpiry = Number.isFinite(resetMs) && resetMs > nowMs;
+  const candidateMs = providerExpiry ? resetMs : nowMs + duration;
+  const candidateSource = providerExpiry ? 'provider' : 'fixed';
+  const prevMs = prev ? Date.parse(prev.expiresAt) : Number.NaN;
+  const prevSource = prev?.expirySource ?? 'fixed';
+  const keepPrev =
+    Number.isFinite(prevMs) &&
+    prevMs > nowMs &&
+    !(candidateSource === 'provider' && prevSource === 'fixed') &&
+    (prevMs > candidateMs || (prevSource === 'provider' && candidateSource === 'fixed'));
   const entry = {
     label,
     provider,
     tier,
     exhaustedAt: new Date(nowMs).toISOString(),
-    expiresAt: new Date(providerExpiry ? resetMs : nowMs + duration).toISOString(),
-    expirySource: providerExpiry ? 'provider' : 'fixed',
+    expiresAt: new Date(keepPrev ? prevMs : candidateMs).toISOString(),
+    expirySource: keepPrev ? prevSource : candidateSource,
     hadSuccessSinceExhaustion: false,
   };
   ledger.entries[label] = entry;

@@ -185,5 +185,25 @@ describe('usage exhaustion ledger', () => {
     const ledger = loadExhaustionLedger(home);
     assert.equal(ledger.entries['claude:org-shared']?.expiresAt, weeklyReset);
     assert.equal(ledger.entries['claude:abreton@siteed.net']?.expiresAt, weeklyReset);
+
+    // An authoritative provider reset replaces an earlier fixed fallback estimate even if shorter.
+    const fixedHome = mkdtempSync(path.join(tmpdir(), 'exhaustion-fixed-override-'));
+    const fixed = markAccountExhausted({
+      label: 'claude:org-fixed',
+      provider: 'claude',
+      home: fixedHome,
+      now: () => now,
+    });
+    assert.equal(fixed.expirySource, 'fixed');
+    const shortProvider = new Date(now + 30 * 60_000).toISOString();
+    const replaced = markAccountExhausted({
+      label: 'claude:org-fixed',
+      provider: 'claude',
+      resetsAt: shortProvider,
+      home: fixedHome,
+      now: () => now + 10_000,
+    });
+    assert.equal(replaced.expirySource, 'provider');
+    assert.equal(replaced.expiresAt, shortProvider);
   });
 });
