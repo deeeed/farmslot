@@ -20,7 +20,7 @@ import {
 } from '@farmslot/protocol/node/pack-portability';
 import { currentProjectSources, poolDirectory, projectsDirectory } from '@farmslot/slot-config';
 
-import { execOnSlot, type ExecOnSlotOptions, type ExecResult } from '../core/exec.js';
+import { execOnSlot, type ExecOnSlotOptions } from '../core/exec.js';
 import {
   farmslotRoot,
   isLocal,
@@ -59,6 +59,12 @@ import {
   type NodeSupportFile,
   supportHash,
 } from './files.js';
+import {
+  NODE_SUPPORT_INVENTORY_STALE_EXIT,
+  type NodeSupportInventory,
+  nodeSupportInventoryCommand,
+  parseNodeSupportInventory,
+} from './node-inventory.js';
 import { resolveNodeSupportPaths } from './paths.js';
 import {
   buildNodeSupportPublishCommand,
@@ -68,6 +74,7 @@ import {
   notifyNodeSupportSelectionEnded,
   notifyNodeSupportSelectionStarted,
 } from './selection-events.js';
+import { execSupportCommand, supportExecOpts } from './support-exec.js';
 
 export interface NodeSupportBundleState {
   /** Directory the slot's hook and installer commands resolve against. */
@@ -109,7 +116,10 @@ export interface NodeSupportIo {
   writeFile: typeof slotWriteFile;
   writeFiles: typeof slotWriteFiles;
   /** The same selected-slot and live-run inventory, injectable with the node I/O. */
-  retentionReferences?: (vars: SlotVars) => Promise<NodeSupportRetentionReferences>;
+  retentionReferences?: (
+    vars: SlotVars,
+    nodeInventory?: NodeSupportInventory,
+  ) => Promise<NodeSupportRetentionReferences>;
   /** Test seam: how long a delivery through this I/O may take (remote-command's deadline). */
   deliveryDeadlineMs?: number;
 }
@@ -349,21 +359,18 @@ export async function ensureNodeSupportBundle(
     );
   progress.totalBytes = nodeSupportBundleBytes(files);
   progress.phase = 'resolving the support directory';
-  // Run support-directory probes from a guaranteed-present cwd ('/') rather than
-  // vars.remoteRepo: if the slot checkout is absent, spawning in vars.remoteRepo
-  // fails with a misleading `spawn /bin/zsh ENOENT`.
-  const supportExecOpts = (opts?: ExecOnSlotOptions): ExecOnSlotOptions => ({
-    ...opts,
-    cwd: '/',
-  });
   // Resolve on the execution node: quoting a literal ~/ path in a hook
   // suppresses shell expansion, and the gateway's home belongs to another host.
+  const resolveCommand = `printf '%s\\n' ${shellExpressionForRemotePath(nodeSupportDir(vars, manifest.hash))}`;
   const resolved = await io.exec(
     vars,
-    `printf '%s\\n' ${shellExpressionForRemotePath(nodeSupportDir(vars, manifest.hash))}`,
+    options.selectSlot === false
+      ? resolveCommand
+      : `${resolveCommand} && ${nodeSupportInventoryCommand(farmPathsForSlot(vars).code.support)}`,
     supportExecOpts(),
   );
-  const supportDir = resolved.stdout.trim();
+  const [supportDir, inventoryLine] = resolved.stdout.trim().split('\n');
+  const nodeInventory = parseNodeSupportInventory(inventoryLine);
   if (resolved.exitCode !== 0 || !path.posix.isAbsolute(supportDir)) {
     throw new Error(
       `Node support path did not resolve to an absolute directory (exit ${resolved.exitCode}): ${resolved.stderr}`,
@@ -371,52 +378,8 @@ export async function ensureNodeSupportBundle(
   }
   const manifestPath = path.posix.join(supportDir, 'manifest.json');
 
-  // The retention inventory and full checksum script grow with the farm. Send
-  // large commands as files, rather than exceeding the shell's argv limit.
-  const execSupport = async (command: string, opts?: ExecOnSlotOptions) => {
-    if (Buffer.byteLength(command) < 32_768) return io.exec(vars, command, supportExecOpts(opts));
-    const prefix = path.posix.join(path.posix.dirname(supportDir), '.command.');
-    const staged = await io.exec(
-      vars,
-      `mktemp ${shellExpressionForRemotePath(`${prefix}XXXXXX`)}`,
-      supportExecOpts(),
-    );
-    const scriptPath = staged.stdout.trim();
-    if (staged.exitCode !== 0 || !scriptPath.startsWith(prefix))
-      throw new Error(`Node support command staging failed: ${staged.stderr}`);
-    let execution: PromiseSettledResult<ExecResult>;
-    try {
-      await io.writeFile(vars, scriptPath, command);
-      execution = {
-        status: 'fulfilled',
-        value: await io.exec(
-          vars,
-          `/bin/sh ${shellExpressionForRemotePath(scriptPath)}`,
-          supportExecOpts(opts),
-        ),
-      };
-    } catch (reason) {
-      execution = { status: 'rejected', reason };
-    }
-    try {
-      const cleaned = await io.exec(
-        vars,
-        `rm -f ${shellExpressionForRemotePath(scriptPath)}`,
-        supportExecOpts({ timeout: 10_000 }),
-      );
-      if (cleaned.exitCode !== 0)
-        throw new Error(`Node support command cleanup failed: ${cleaned.stderr}`);
-    } catch (cleanupError) {
-      if (execution.status === 'rejected')
-        throw new AggregateError(
-          [execution.reason, cleanupError],
-          'Node support execution and cleanup failed',
-        );
-      throw cleanupError;
-    }
-    if (execution.status === 'rejected') throw execution.reason;
-    return execution.value;
-  };
+  const execSupport = (command: string, opts?: ExecOnSlotOptions) =>
+    execSupportCommand(io, vars, path.posix.dirname(supportDir), command, opts);
 
   // Always rewritten: another gateway or a prepare may have repointed the slot
   // since this process last looked, and the write is one small file.
@@ -424,31 +387,42 @@ export async function ensureNodeSupportBundle(
     progress.phase = publishCommand ? 'publishing' : 'activating';
     const selection = nodeSupportHashPath(vars.remoteRepo, runtimeDir);
     const readOnly = options.selectSlot === false;
-    let references: NodeSupportRetentionReferences | null = { selectionPaths: [], runHashes: [] };
-    if (!readOnly) {
-      try {
-        references = await (io.retentionReferences ?? nodeSupportRetentionReferences)(vars);
-      } catch {
-        // Unknown ownership protects every bundle; garbage collection must not block a launch.
-        references = null;
-        step('support', 'Node support pruning skipped: retention inventory is unreadable');
+    const activate = async (inventory?: NodeSupportInventory) => {
+      let references: NodeSupportRetentionReferences | null = { selectionPaths: [], runHashes: [] };
+      if (!readOnly) {
+        try {
+          references = await (io.retentionReferences ?? nodeSupportRetentionReferences)(
+            vars,
+            inventory,
+          );
+        } catch {
+          // Unknown ownership protects every bundle; garbage collection must not block a launch.
+          references = null;
+          step('support', 'Node support pruning skipped: retention inventory is unreadable');
+        }
       }
+      return execSupport(
+        buildNodeSupportActivationCommand({
+          supportDir,
+          supportHash: manifest.hash,
+          selectionPath: readOnly ? undefined : selection,
+          readerTtlMs: readOnly ? NODE_SUPPORT_READER_RETAIN_MS : undefined,
+          references,
+          publishCommand,
+          verifyCommand:
+            publishCommand || verifyMode === 'full'
+              ? buildNodeSupportVerifyCommand({ supportDir, manifestPath, files })
+              : presenceCommand(supportDir, manifestPath),
+        }),
+        { timeout: 180_000 },
+      );
+    };
+    let result = await activate(nodeInventory);
+    // The node changed after it was listed, and refused before changing anything itself.
+    if (result.exitCode === NODE_SUPPORT_INVENTORY_STALE_EXIT) {
+      step('support', 'Node support changed since it was listed: sending every reference');
+      result = await activate();
     }
-    const result = await execSupport(
-      buildNodeSupportActivationCommand({
-        supportDir,
-        supportHash: manifest.hash,
-        selectionPath: readOnly ? undefined : selection,
-        readerTtlMs: readOnly ? NODE_SUPPORT_READER_RETAIN_MS : undefined,
-        references,
-        publishCommand,
-        verifyCommand:
-          publishCommand || verifyMode === 'full'
-            ? buildNodeSupportVerifyCommand({ supportDir, manifestPath, files })
-            : presenceCommand(supportDir, manifestPath),
-      }),
-      { timeout: 180_000 },
-    );
     // Another activation may have pruned a bundle checked before taking its lock.
     // Re-materialize it rather than selecting a directory that no longer exists.
     if (result.exitCode === 75) return false;

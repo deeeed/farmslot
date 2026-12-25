@@ -21,9 +21,9 @@ import { makeRun } from '../run-engine/test-fixtures.js';
 import {
   buildNodeSupportActivationCommand,
   persistedNodeSupportRuns,
-  referencedNodeSupportHashes,
   wrapNodeSupportReadCommand,
 } from './activation.js';
+import { referencedNodeSupportHashes } from './support-hash-scan.js';
 
 const exec = promisify(execFile);
 // Nodes run newer Pythons than CI may: an invalid escape warns there today and fails later.

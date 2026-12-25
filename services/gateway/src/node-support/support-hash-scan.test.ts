@@ -15,8 +15,12 @@ mock.module('@farmslot/protocol/node/farm-paths', {
 });
 const { makeRun } = await import('../run-engine/test-fixtures.js');
 const { resourceRevisions } = await import('../resources/revisions.js');
-const { RUN_SUPPORT_SCAN_MAX_AGE_MS, RUN_SUPPORT_SCAN_PATTERNS, referencedNodeSupportHashes } =
-  await import('./activation.js');
+const {
+  RUN_SUPPORT_SCAN_MAX_AGE_MS,
+  RUN_SUPPORT_SCAN_PATTERNS,
+  referencedNodeSupportHashes,
+  scanNodeSupportHashes,
+} = await import('./support-hash-scan.js');
 
 const hash = (index: number) => index.toString(16).padStart(64, '0');
 
@@ -167,4 +171,44 @@ test('one support-hash scan looks up the legacy support root once, however many 
   assert.equal(legacyLookups, 1);
   assert.equal(hashes.length, 400, 'both roots still match in every run');
   assert.ok(hashes.includes(hash(0)) && hashes.includes(hash(1199)));
+});
+
+test('a sliced scan yields, and the call after it rescans only the runs that changed meanwhile', async (t) => {
+  let now = 1_000_000;
+  // Every clock read moves on, so each run fills its slice.
+  t.mock.method(performance, 'now', () => (now += 10));
+  const counted = Array.from({ length: 5 }, (_, index) =>
+    countedRun(`sliced-${index}`, { dir: `/farm/support/${hash(100 + index)}` }),
+  );
+  const runs = counted.map(({ run }) => run);
+  const scan = scanNodeSupportHashes(runs, '/farm/support');
+  assert.deepEqual(
+    counted.map(({ scans }) => scans()),
+    [1, 0, 0, 0, 0],
+    'the first slice ends before the next run',
+  );
+  runs[0].steps[0].outputs = { dir: `/farm/support/${hash(200)}` };
+  runs[0].updatedAt = '2026-11-13T00:00:02.000Z';
+  const scannedAt = await scan;
+  // Scans the pass accepted do not expire together in the synchronous call.
+  now += RUN_SUPPORT_SCAN_MAX_AGE_MS;
+  assert.deepEqual(referencedNodeSupportHashes(runs, '/farm/support', { now: scannedAt }), [
+    hash(200),
+    ...[101, 102, 103, 104].map(hash),
+  ]);
+  assert.deepEqual(
+    counted.map(({ scans }) => scans()),
+    [2, 1, 1, 1, 1],
+  );
+});
+
+test('a scan among given hashes returns the ones the runs reference', () => {
+  const a = countedRun('among-a', { bare: hash(300), dir: `/farm/support/${hash(301)}` });
+  assert.deepEqual(
+    referencedNodeSupportHashes([a.run], '/farm/support', {
+      among: [hash(301), hash(302), hash(300)],
+    }),
+    [hash(301), hash(300)],
+  );
+  assert.deepEqual(referencedNodeSupportHashes([a.run], '/farm/support', { among: [] }), []);
 });

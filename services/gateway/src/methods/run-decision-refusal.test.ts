@@ -5,7 +5,7 @@ import type { RunDecision } from '@farmslot/protocol';
 
 const { runResolveDecision } = await import('./run.js');
 const { createRun, deleteRun, getRun, updateRun } = await import('../runs/store.js');
-const { referencedNodeSupportHashes } = await import('../node-support/activation.js');
+const { referencedNodeSupportHashes } = await import('../node-support/support-hash-scan.js');
 
 const supportRoot = '/farm/support';
 const hash = 'e'.repeat(64);
