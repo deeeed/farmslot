@@ -687,11 +687,20 @@ test('a completion whose preparation throws still settles the reservation', asyn
 });
 
 test('recording grants stay with their command instead of preparing the run posture', async () => {
+  // completeGrantedClaim catches prepare and settle errors, so record calls instead of throwing.
+  const calls: string[] = [];
   await completeGrantedClaim(
     { ...GRANT, purpose: 'recording' },
     {
-      prepare: async () => assert.fail('recording grant prepared the run resource plan'),
-      settle: async () => assert.fail('recording reservation belongs to its waiting command'),
+      prepare: async () => {
+        calls.push('prepare');
+        throw new Error('recording grant prepared the run resource plan');
+      },
+      settle: async () => {
+        calls.push('settle');
+        return 'released';
+      },
     },
   );
+  assert.deepEqual(calls, [], 'the recording reservation belongs to its waiting command');
 });
