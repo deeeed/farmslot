@@ -8,16 +8,10 @@ import {
   prepareUnsentDraft,
   takeUnsentDraft,
 } from './native-session-view-composer-effects.js';
+import { composerField } from './native-session-view-composer-field.js';
 import { computeCanResumeSend } from './native-session-view-model.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
 import type { LocalCommand } from './native-session-view-types.js';
-
-function focusComposer(host: NativeSessionViewState): void {
-  const textarea = host.renderRoot?.querySelector<HTMLTextAreaElement>(
-    '[data-testid="native-message"]',
-  );
-  textarea?.focus();
-}
 
 function canSendSkillDirectly(
   host: NativeSessionViewState,
@@ -40,7 +34,7 @@ function canSendSkillDirectly(
 
 function prefillDraftForCurrentSession(host: NativeSessionViewState, text: string): void {
   prepareUnsentDraft(host, text);
-  focusComposer(host);
+  composerField(host, false)?.focus();
 }
 
 /**

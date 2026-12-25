@@ -1,5 +1,3 @@
-import { html } from 'lit';
-
 import {
   type ComposerPaste,
   pasteChipLabel,
@@ -9,11 +7,8 @@ import { safeLsGet, safeLsRemove, safeLsSet } from '../../utils/storage.js';
 
 import type { DraftNativeAttachment } from './native-attachments.js';
 
-/** Asks the view that owns the composer to show a pasted text in full. */
-export const COMPOSER_PASTE_OPEN = 'composer-paste-open';
-
 /**
- * Pasted text sits in the composer's attachment strip, but joins the message text when sent: it is
+ * Pasted text is a chip among the composer's words, but joins the message text when sent: it is
  * never uploaded.
  */
 export function pastedDraftItem(
@@ -74,39 +69,4 @@ export function loadPastes(key: string): DraftNativeAttachment[] {
     const text: unknown = Reflect.get(item, 'text');
     return typeof id === 'string' && typeof text === 'string' ? [pastedDraftItem(text, id)] : [];
   });
-}
-
-export function renderPastedTextChip(
-  item: DraftNativeAttachment,
-  onRemove: (attachmentId: string) => void,
-) {
-  return html`<div class="att-chip paste-chip" data-testid="native-paste-chip">
-    <button
-      type="button"
-      class="paste-chip-open"
-      data-testid="native-paste-open"
-      aria-label=${`Preview ${item.filename}`}
-      aria-haspopup="dialog"
-      @click=${(event: Event) => {
-        event.currentTarget?.dispatchEvent(
-          new CustomEvent<string>(COMPOSER_PASTE_OPEN, {
-            detail: item.attachmentId,
-            bubbles: true,
-            composed: true,
-          }),
-        );
-      }}
-    >
-      ${item.filename}
-    </button>
-    <button
-      type="button"
-      class="att-remove"
-      data-testid="native-paste-remove"
-      aria-label=${`Remove ${item.filename}`}
-      @click=${() => onRemove(item.attachmentId)}
-    >
-      ×
-    </button>
-  </div>`;
 }

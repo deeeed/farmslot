@@ -1,5 +1,6 @@
 import { html, nothing } from 'lit';
 
+import { formatNativeAttachmentBytes } from '@farmslot/protocol';
 import {
   type ComposerReplyTarget,
   composerReplyTarget,
@@ -7,13 +8,14 @@ import {
   normalizePastedText,
 } from '@farmslot/protocol/native-session-models/composer-extras';
 
-import {
-  discardDraftAttachments,
-  draftAttachmentsKey,
-  putDraftAttachments,
-} from '../native-draft-attachments-store.js';
+import { draftAttachmentsKey } from '../native-draft-attachments-store.js';
 import { pastedDraftItem } from '../native-pasted-text.js';
 
+import {
+  addComposerItems,
+  composerField,
+  replaceComposerItem,
+} from './native-session-view-composer-field.js';
 import { focusComposer } from './native-session-view-launch-effects.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
 
@@ -65,30 +67,18 @@ export function renderReplyBanner(host: NativeSessionViewState) {
   </div>`;
 }
 
-/** Writes at the caret as typing would, so the textarea's own input handler keeps the draft. */
-function insertAtCaret(textarea: HTMLTextAreaElement, text: string): void {
-  textarea.setRangeText(text, textarea.selectionStart, textarea.selectionEnd, 'end');
-  textarea.dispatchEvent(new Event('input', { bubbles: true }));
-}
-
-/** Holds a large text paste as a chip; a short one is left to the browser. */
-export function collapseLargePaste(
+/** Puts the clipboard's plain text at the caret, a large one as a chip. */
+export function pasteText(
   host: NativeSessionViewState,
   event: ClipboardEvent,
   forNewSession: boolean,
 ): void {
-  const text = normalizePastedText(event.clipboardData?.getData('text/plain') ?? '');
-  const key = draftAttachmentsKey(host, forNewSession);
-  if (!key || !isLargePaste(text)) return;
   event.preventDefault();
-  putDraftAttachments(key, [pastedDraftItem(text)]);
-  const textarea = event.currentTarget;
-  if (
-    textarea instanceof HTMLTextAreaElement &&
-    textarea.selectionStart !== textarea.selectionEnd
-  ) {
-    insertAtCaret(textarea, '');
-  }
+  const text = normalizePastedText(event.clipboardData?.getData('text/plain') ?? '');
+  if (!text) return;
+  if (isLargePaste(text) && draftAttachmentsKey(host, forNewSession)) {
+    addComposerItems(host, [pastedDraftItem(text)], forNewSession);
+  } else composerField(host, forNewSession)?.insertText(text);
 }
 
 /** After the render that adds the preview: a dialog cannot open before it is in the page. */
@@ -104,20 +94,15 @@ export function renderPastePreview(host: NativeSessionViewState) {
   const isOpen = (item: { attachmentId: string }) => item.attachmentId === id;
   const forNewSession = host.newSessionAttachments.some(isOpen);
   const item = (forNewSession ? host.newSessionAttachments : host.draftAttachments).find(isOpen);
-  const text = item?.pastedText;
-  if (!item || text === undefined) return nothing;
+  if (!item) return nothing;
+  const text = item.pastedText;
   const close = () => {
     host.pastePreviewId = '';
   };
-  const pasteInline = () => {
-    const textarea = host.renderRoot.querySelector<HTMLTextAreaElement>(
-      `[data-testid="${forNewSession ? 'native-prompt' : 'native-message'}"]`,
-    );
-    if (!textarea) return;
+  const replaceWith = (replacement: string) => {
     close();
-    discardDraftAttachments(draftAttachmentsKey(host, forNewSession), id);
-    insertAtCaret(textarea, text);
-    void host.updateComplete.then(() => textarea.focus());
+    replaceComposerItem(host, id, replacement, forNewSession);
+    void host.updateComplete.then(() => composerField(host, forNewSession)?.focus());
   };
   return html`<dialog
     class="paste-preview"
@@ -129,24 +114,34 @@ export function renderPastePreview(host: NativeSessionViewState) {
     }}
   >
     <h2>${item.filename}</h2>
-    <pre data-testid="native-paste-preview-text" tabindex="0">${text}</pre>
+    ${text !== undefined
+      ? html`<pre data-testid="native-paste-preview-text" tabindex="0">${text}</pre>`
+      : item.previewUrl
+        ? html`<img
+            class="paste-preview-image"
+            data-testid="native-attachment-preview-image"
+            src=${item.previewUrl}
+            alt=${item.filename}
+          />`
+        : html`<p class="meta">
+            ${item.error ?? `${item.mimeType}, ${formatNativeAttachmentBytes(item.byteLength)}`}
+          </p>`}
     <div class="actions">
-      <button
-        type="button"
-        class="primary"
-        data-testid="native-paste-inline"
-        ?disabled=${host.busy}
-        @click=${pasteInline}
-      >
-        Paste inline
-      </button>
+      ${text === undefined
+        ? nothing
+        : html`<button
+            type="button"
+            class="primary"
+            data-testid="native-paste-inline"
+            ?disabled=${host.busy}
+            @click=${() => replaceWith(text)}
+          >
+            Paste inline
+          </button>`}
       <button
         type="button"
         data-testid="native-paste-preview-remove"
-        @click=${() => {
-          close();
-          discardDraftAttachments(draftAttachmentsKey(host, forNewSession), id);
-        }}
+        @click=${() => replaceWith('')}
       >
         Remove
       </button>

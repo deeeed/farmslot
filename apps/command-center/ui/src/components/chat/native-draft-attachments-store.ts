@@ -1,10 +1,10 @@
+import { loadDraftFiles, readDraftFile, saveDraftFiles } from './composer-file-storage.js';
 import type { DraftNativeAttachment } from './native-attachments.js';
 import { loadPastes, savePastes } from './native-pasted-text.js';
 
 /**
- * Unsent composer attachments, kept for the life of the page. Files and blob previews cannot go in
- * localStorage beside the draft text, so this module owns them and every view mirrors its entry.
- * Pasted text can, so it alone is read back after a reload.
+ * Unsent composer attachments, which this module owns and every view mirrors. A reload reads pasted
+ * text back from localStorage at once and files from IndexedDB a moment later.
  * A preview URL is revoked only when its attachment is removed, its session is closed, or, once
  * sent, when the view drops the sent copy.
  */
@@ -52,18 +52,37 @@ export function unbindDraftAttachments(host: DraftAttachmentsHost): void {
 export function readDraftAttachments(key: string): readonly DraftNativeAttachment[] {
   if (!key) return [];
   let items = drafts.get(key);
-  if (!items) drafts.set(key, (items = loadPastes(key)));
+  if (!items) {
+    const files = loadDraftFiles(key);
+    drafts.set(key, (items = [...loadPastes(key), ...files]));
+    for (const file of files) void restoreFile(key, file);
+  }
   return items;
+}
+
+async function restoreFile(key: string, item: DraftNativeAttachment): Promise<void> {
+  const restored = await readDraftFile(key, item);
+  // It may have moved to another conversation meanwhile, or been removed.
+  for (const [holder, items] of drafts) {
+    if (items.some((held) => held.attachmentId === item.attachmentId && held.stored)) {
+      patchDraftAttachment(holder, item.attachmentId, restored);
+      return;
+    }
+  }
+  if (restored.previewUrl) URL.revokeObjectURL(restored.previewUrl);
 }
 
 export function updateDraftAttachments(
   key: string,
   update: (items: readonly DraftNativeAttachment[]) => readonly DraftNativeAttachment[],
+  options?: { keepStoredFiles?: boolean },
 ): void {
   if (!key) return;
-  const next = update(readDraftAttachments(key));
+  const previous = readDraftAttachments(key);
+  const next = update(previous);
   drafts.set(key, next);
   savePastes(key, next);
+  if (!options?.keepStoredFiles) saveDraftFiles(key, previous, next);
   for (const host of boundHosts) {
     if (draftAttachmentsKey(host, false) === key) host.draftAttachments = [...next];
     if (draftAttachmentsKey(host, true) === key) host.newSessionAttachments = [...next];
@@ -96,13 +115,25 @@ export function showRecoveredDraft(key: string, text: string): void {
   }
 }
 
+/** Clears text from any mounted view that reopened a resuming conversation mid-upload. */
+export function clearRecoveredDraft(key: string, text: string): void {
+  for (const host of boundHosts) {
+    if (draftAttachmentsKey(host, false) === key && host.draft === text) host.draft = '';
+  }
+}
+
 /** Takes attachments out of the composer without revoking previews: the caller now owns them. */
 export function releaseDraftAttachments(
   key: string,
   released: readonly Pick<DraftNativeAttachment, 'attachmentId'>[],
+  options?: { keepStoredFiles?: boolean },
 ): void {
   const ids = new Set(released.map((item) => item.attachmentId));
-  updateDraftAttachments(key, (items) => items.filter((item) => !ids.has(item.attachmentId)));
+  updateDraftAttachments(
+    key,
+    (items) => items.filter((item) => !ids.has(item.attachmentId)),
+    options,
+  );
 }
 
 function revokePreviews(items: readonly DraftNativeAttachment[]): void {

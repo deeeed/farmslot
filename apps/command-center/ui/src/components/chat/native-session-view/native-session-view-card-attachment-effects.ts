@@ -33,7 +33,6 @@ import {
   discardDraftAttachments,
   draftAttachmentsKey,
   patchDraftAttachment,
-  putDraftAttachments,
 } from '../native-draft-attachments-store.js';
 import type {
   NativeInteractiveCardSubmitDetail,
@@ -41,7 +40,8 @@ import type {
 } from '../native-interactive-card.js';
 import { splitDraftItems } from '../native-pasted-text.js';
 
-import { collapseLargePaste } from './native-session-view-composer-extras.js';
+import { pasteText } from './native-session-view-composer-extras.js';
+import { addComposerItems, composerField } from './native-session-view-composer-field.js';
 import {
   currentAttachmentTarget,
   currentMultimodalCapabilities,
@@ -330,7 +330,8 @@ export async function uploadDraftAttachment(
   const target = currentAttachmentTarget(host);
   const draft = host.draftAttachments.find((item) => item.attachmentId === attachmentId);
   const generation = host.session?.generation;
-  if (!target || !draft || !generation) return undefined;
+  // Its file is not back from storage, or never will be.
+  if (!target || !draft || !generation || draft.stored) return undefined;
   const current = currentUploadRef(draft, generation);
   if (current) return current;
   // The upload outlives this view: its result belongs to the draft, wherever it is shown next.
@@ -372,7 +373,7 @@ export function addDraftFiles(
   if (errors.length) host.error = errors.join(' ');
   else if (accepted.length) host.error = '';
   if (!accepted.length) return;
-  putDraftAttachments(draftAttachmentsKey(host, forNewSession), accepted);
+  addComposerItems(host, accepted, forNewSession);
   if (forNewSession) return;
   for (const item of accepted) void uploadDraftAttachment(host, item.attachmentId);
 }
@@ -390,9 +391,13 @@ export function handleComposerPaste(
   event: ClipboardEvent,
   forNewSession: boolean,
 ): void {
+  if (composerField(host, forNewSession)?.pasteDraft(event.clipboardData)) {
+    event.preventDefault();
+    return;
+  }
   const files = extractFilesFromDataTransfer(event.clipboardData);
   if (!files.length) {
-    collapseLargePaste(host, event, forNewSession);
+    pasteText(host, event, forNewSession);
     return;
   }
   event.preventDefault();
@@ -417,10 +422,12 @@ export function handleComposerDrop(
   event: DragEvent,
   forNewSession: boolean,
 ): void {
-  event.preventDefault();
   host.dragOver = false;
   const files = extractFilesFromDataTransfer(event.dataTransfer);
-  if (files.length) addDraftFiles(host, files, forNewSession);
+  // Dropped text is the message box's own.
+  if (!files.length) return;
+  event.preventDefault();
+  addDraftFiles(host, files, forNewSession);
 }
 
 export function triggerFilePicker(host: NativeSessionViewState, selector: string): void {

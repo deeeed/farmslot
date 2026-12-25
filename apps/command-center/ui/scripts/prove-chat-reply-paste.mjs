@@ -1,4 +1,4 @@
-// Replying to a message, large pastes held as chips and the peek header's pin, on the built bundle:
+// Replying to a message, large pastes held as chips in the message box and the peek header's pin, on the built bundle:
 // a private gateway, local chats on the fixture runner (which answers with the prompt it got, so
 // its reply shows what was sent), real clicks and keys. Pastes are ClipboardEvents dispatched on
 // the text field: a real one would take over the operator's clipboard.
@@ -49,6 +49,7 @@ const STATE = `const main=all.find(e=>e.tagName==='NATIVE-SESSION-VIEW'&&!e.hasA
     form:Boolean(id('native-prompt')),startable:Boolean(id('native-create'))&&!id('native-create').disabled,
     focused:Boolean(field)&&field.getRootNode().activeElement===field,
     banner:text(id('native-reply-banner')),chips:ids('native-paste-open').map(text),
+    typed:[...field?.childNodes??[]].filter(n=>n.nodeType===3).map(n=>n.data).join('').trim(),
     preview:id('native-paste-preview-text')?.textContent??'',
     replies:ids('chat-reply-message').length,
     pinned:pin?.shadowRoot?.querySelector('button')?.getAttribute('aria-pressed')??'',
@@ -101,7 +102,7 @@ async function press(page, key, code) {
 
 async function composer(ctx, main, other) {
   const { page, drive } = ctx;
-  const { click, type, reach, shot } = drive;
+  const { click, reach, shot } = drive;
   await open({ page }, route(main));
   await reach((s) => s.main === main.id && s.replies > 0, 'chat with a reply button');
 
@@ -118,11 +119,10 @@ async function composer(ctx, main, other) {
   await click("id('native-reply-cancel')");
   await reach((s) => !s.banner, '× cancels the reply');
 
-  assert.equal(await paste(page, 'native-message', 'short\npaste'), false, 'left to the browser');
   assert.equal(await paste(page, 'native-message', LOGS), true);
   assert.equal(await paste(page, 'native-message', NOTES), true);
   await reach(
-    (s) => s.chips.join() === 'Pasted text · 8 lines,Pasted text · 1.2 KB' && !s.draft,
+    (s) => s.chips.join() === '[Pasted #1 · 8 lines],[Pasted #2 · 1.2 KB]' && !s.typed,
     'two chips, nothing in the field',
   );
   await reload({ page });
@@ -147,11 +147,12 @@ async function composer(ctx, main, other) {
   await reach((s) => s.draft === LOGS && !s.chips.length && s.focused, 'Paste inline');
   await page.evaluate(inPage(`const e=id('native-message');e.focus();e.select();`));
   assert.equal(await paste(page, 'native-message', LOGS), true);
-  await reach((s) => s.chips.length === 1 && !s.draft, 'a large paste replaces the selection');
+  await reach((s) => s.chips.length === 1 && !s.typed, 'a large paste replaces the selection');
 
   await click("id('chat-reply-message')");
   await reach((s) => s.banner, 'reply for the send');
-  await type("id('native-message')", 'this one');
+  // Replying put the caret after the chip.
+  await page.session.call('Input.insertText', { text: '\n\nthis one' });
   await click(SEND);
   await reach((s) => !s.banner && !s.chips.length && !s.draft, 'sending clears all three');
   const expected = `> Replying to your earlier message:\n> Which log?\n\n${LOGS}\n\nthis one`;
@@ -206,7 +207,7 @@ async function newChat(ctx) {
   await click("id('review-dispatch-runner-codex')");
   await reach((s) => s.form && !s.startable, 'nothing to start with yet');
   assert.equal(await paste(page, 'native-prompt', LOGS), true);
-  await reach((s) => s.chips.join() === 'Pasted text · 8 lines' && !s.draft, 'New Chat chip');
+  await reach((s) => s.chips.join() === '[Pasted #1 · 8 lines]' && !s.typed, 'New Chat chip');
   await reach((s) => s.startable, 'a chip alone can start a chat', 60_000);
   await shot('desktop-5-new-chat');
   const before = (await client.call('native.session.list', {})).sessions.map((s) => s.id);
