@@ -6,7 +6,12 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { isNativeProfileScope } from '@farmslot/protocol';
+import {
+  isNativeProfileScope,
+  nativeProfileScopeToPrivacyTier,
+  type PrivacyTier,
+  privacyTierAllows,
+} from '@farmslot/protocol';
 import { reportedFarmPaths } from '@farmslot/slot-config';
 
 import type { loadSlotVars } from '../core/config.js';
@@ -218,6 +223,7 @@ export async function hostSelectProviderAccount(options: {
   provider?: string;
   preferredLabel?: string | null;
   exclude?: string[];
+  privacyTier?: PrivacyTier;
 }): Promise<ResolvedProviderAccount & { source?: string }> {
   const provider = options.provider ?? 'codex';
   if (useInProcessLocal(options.vars)) {
@@ -226,11 +232,29 @@ export async function hostSelectProviderAccount(options: {
       provider,
       preferredLabel: options.preferredLabel,
       exclude: options.exclude,
+      privacyTier: options.privacyTier,
     });
   }
+  const extraExclude = new Set(options.exclude ?? []);
+  if (options.privacyTier !== undefined) {
+    const seats = await hostListProviderSeats({ vars: options.vars, provider });
+    for (const seat of seats) {
+      if (!privacyTierAllows(options.privacyTier, nativeProfileScopeToPrivacyTier(seat.scope))) {
+        extraExclude.add(seat.label);
+      }
+    }
+    if (!privacyTierAllows(options.privacyTier, 'personal')) {
+      extraExclude.add(AMBIENT_ACCOUNT_LABEL);
+    }
+  }
+  const excludeList = [...extraExclude];
+  const preferred =
+    options.preferredLabel?.trim() && !extraExclude.has(options.preferredLabel.trim())
+      ? options.preferredLabel.trim()
+      : null;
   const args = ['select', '--slot-id', options.slotId, '--provider', provider];
-  if (options.preferredLabel?.trim()) args.push('--preferred', options.preferredLabel.trim());
-  if (options.exclude?.length) args.push('--exclude', options.exclude.join(','));
+  if (preferred) args.push('--preferred', preferred);
+  if (excludeList.length) args.push('--exclude', excludeList.join(','));
   const parsed = await runHostCli(options.vars, args);
   return {
     label: String(parsed.label || AMBIENT_ACCOUNT_LABEL),
@@ -288,12 +312,20 @@ export async function hostListEligibleLabels(options: {
   vars: Awaited<ReturnType<typeof loadSlotVars>>;
   provider?: string;
   exclude?: string[];
+  privacyTier?: PrivacyTier;
 }): Promise<{ eligible: string[]; all: string[]; earliestExpiry: string | null }> {
   const provider = options.provider ?? 'codex';
   const exclude = options.exclude ?? [];
   if (useInProcessLocal(options.vars)) {
-    const all = providerFailoverCandidates({ provider, exclude: [] });
-    const eligible = filterEligibleLabels(providerFailoverCandidates({ provider, exclude }));
+    const all = providerFailoverCandidates({
+      provider,
+      exclude: [],
+      privacyTier: options.privacyTier,
+    });
+    const eligible = filterEligibleLabels(
+      providerFailoverCandidates({ provider, exclude, privacyTier: options.privacyTier }),
+      { provider },
+    );
     return {
       eligible,
       all,
@@ -303,9 +335,22 @@ export async function hostListEligibleLabels(options: {
   const args = ['list-eligible', '--provider', provider];
   if (exclude.length) args.push('--exclude', exclude.join(','));
   const parsed = await runHostCli(options.vars, args);
+  let eligible = Array.isArray(parsed.eligible) ? (parsed.eligible as string[]) : [];
+  let all = Array.isArray(parsed.all) ? (parsed.all as string[]) : [];
+  if (options.privacyTier !== undefined) {
+    const seats = await hostListProviderSeats({ vars: options.vars, provider });
+    const scopeByLabel = new Map(seats.map((seat) => [seat.label, seat.scope]));
+    const allowed = (label: string) =>
+      privacyTierAllows(
+        options.privacyTier!,
+        nativeProfileScopeToPrivacyTier(scopeByLabel.get(label)),
+      );
+    eligible = eligible.filter(allowed);
+    all = all.filter(allowed);
+  }
   return {
-    eligible: Array.isArray(parsed.eligible) ? (parsed.eligible as string[]) : [],
-    all: Array.isArray(parsed.all) ? (parsed.all as string[]) : [],
+    eligible,
+    all,
     earliestExpiry: typeof parsed.earliestExpiry === 'string' ? parsed.earliestExpiry : null,
   };
 }
@@ -341,14 +386,16 @@ export async function hostListProviderSeats(options: {
   if (useInProcessLocal(options.vars)) return configuredProviderSeats(options.provider);
   const parsed = await runHostCli(options.vars, ['list-seats', '--provider', options.provider]);
   return (Array.isArray(parsed.seats) ? parsed.seats : []).flatMap((seat: unknown) => {
-    const { label, directory, scope, failoverPriority } = (seat ?? {}) as {
+    const { label, directory, kind, scope, failoverPriority } = (seat ?? {}) as {
       label?: unknown;
       directory?: unknown;
+      kind?: unknown;
       scope?: unknown;
       failoverPriority?: unknown;
     };
     if (typeof label !== 'string') return [];
     const home = typeof directory === 'string' && path.isAbsolute(directory) ? directory : null;
+    const validKind = kind === 'account' || kind === 'native-profile' ? kind : undefined;
     const validScope = isNativeProfileScope(scope) ? scope : undefined;
     const validPriority =
       typeof failoverPriority === 'number' && Number.isFinite(failoverPriority)
@@ -358,6 +405,7 @@ export async function hostListProviderSeats(options: {
       {
         label,
         directory: home,
+        ...(validKind ? { kind: validKind } : {}),
         ...(validScope ? { scope: validScope } : {}),
         ...(validPriority !== undefined ? { failoverPriority: validPriority } : {}),
       },

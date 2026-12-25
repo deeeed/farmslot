@@ -54,12 +54,14 @@ function requestedProvider(
 ): ProviderFallbackReceipt['requested'] {
   const runner = normalizeRunner(run.metrics.runner);
   const model = run.metrics.model ?? null;
-  const accountLabel = run.metrics.providerAccountLabel ?? null;
+  const pinnedNativeProfile = run.nativeProfile?.profileId?.trim() || null;
+  const accountLabel = pinnedNativeProfile ?? run.metrics.providerAccountLabel?.trim() ?? null;
   const runnerRow = machineSnapshot?.runners.find((entry) => entry.runner === runner);
   const matchedSeat = accountLabel
     ? runnerRow?.seats?.find((entry) => entry.seat?.profile === accountLabel)
     : runnerRow?.seats?.find((entry) => entry.seat?.active);
-  const usage = matchedSeat ?? runnerRow?.usage;
+  // Never attribute an explicit pinned profile to the host ambient seat when absent from snapshot.
+  const usage = accountLabel ? matchedSeat : (matchedSeat ?? runnerRow?.usage);
   const profileScope = matchedSeat?.seat?.scope;
   const identities = new Set<string>();
   if (usage?.accountIdentity) identities.add(usage.accountIdentity.trim().toLowerCase());

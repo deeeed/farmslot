@@ -43,6 +43,8 @@ export async function selectEligibleProviderAccount(options: {
   preferredLabel?: string | null;
   /** Labels already tried this run — excluded. */
   exclude?: string[];
+  /** Optional privacy tier enforced against candidate profile scopes. */
+  privacyTier?: PrivacyTier;
   /** Canonical identities per label so exhaustion fencing applies across labels/nodes. */
   identitiesByLabel?: ReadonlyMap<string, readonly string[]>;
   home?: string;
@@ -56,6 +58,12 @@ export async function selectEligibleProviderAccount(options: {
   const exclude = new Set(options.exclude ?? []);
   const ledger = loadExhaustionLedger(home);
 
+  const allowedCandidates = providerFailoverCandidates({
+    provider,
+    home,
+    config,
+    privacyTier: options.privacyTier,
+  });
   const preferred =
     options.preferredLabel?.trim() ||
     resolveProviderAccountForSlot({
@@ -64,10 +72,12 @@ export async function selectEligibleProviderAccount(options: {
       home,
       config,
     }).label;
+  const preferredAllowed =
+    options.privacyTier === undefined || allowedCandidates.includes(preferred);
 
   const ordered = [
-    preferred,
-    ...providerFailoverCandidates({ provider, home, config }).filter((l) => l !== preferred),
+    ...(preferredAllowed ? [preferred] : []),
+    ...allowedCandidates.filter((l) => l !== preferred),
   ].filter((l) => !exclude.has(l));
 
   const eligible = filterEligibleLabels(ordered, {
@@ -126,6 +136,7 @@ export function nextFailoverLabel(options: {
   provider?: string;
   failedLabel: string;
   triedLabels: string[];
+  privacyTier?: PrivacyTier;
   identitiesByLabel?: ReadonlyMap<string, readonly string[]>;
   home?: string;
   config?: ProviderAccountsConfig | null;
@@ -142,6 +153,7 @@ export function nextFailoverLabel(options: {
     home: options.home,
     config,
     exclude,
+    privacyTier: options.privacyTier,
   }).filter(
     (label) =>
       !isAccountExhausted(label, {

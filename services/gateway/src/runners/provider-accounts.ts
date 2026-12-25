@@ -9,7 +9,13 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, symlinkSync } from 'nod
 import { homedir } from 'node:os';
 import path from 'node:path';
 
-import { isNativeProfileScope, type NativeProfileScope } from '@farmslot/protocol';
+import {
+  isNativeProfileScope,
+  type NativeProfileScope,
+  nativeProfileScopeToPrivacyTier,
+  type PrivacyTier,
+  privacyTierAllows,
+} from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
 export const AMBIENT_ACCOUNT_LABEL = 'ambient';
@@ -128,6 +134,8 @@ export interface ConfiguredProviderSeat {
   label: string;
   /** Null when the credential file is missing, so it cannot be probed. */
   directory: string | null;
+  /** Distinguish legacy `accounts` credential-homes (symlinked auth.json) from native profiles. */
+  kind?: 'account' | 'native-profile';
   scope?: NativeProfileScope;
   failoverPriority?: number;
 }
@@ -200,7 +208,7 @@ export function configuredProviderSeats(
   const accounts: ConfiguredProviderSeat[] = Object.entries(config?.accounts ?? {}).flatMap(
     ([label, def]) =>
       def.provider === provider && typeof def.authPath === 'string'
-        ? [{ label, directory: credentialHome(def.authPath, home) }]
+        ? [{ label, directory: credentialHome(def.authPath, home), kind: 'account' as const }]
         : [],
   );
   const profiles: ConfiguredProviderSeat[] = activeNativeProfilesForProvider(config, provider)
@@ -208,6 +216,7 @@ export function configuredProviderSeats(
     .map((profile) => ({
       label: profile.label,
       directory: profile.directory,
+      kind: 'native-profile' as const,
       ...(profile.scope ? { scope: profile.scope } : {}),
       ...(profile.failoverPriority !== undefined
         ? { failoverPriority: profile.failoverPriority }
@@ -307,7 +316,10 @@ export function resolveProviderAccountForSlot(options: {
       return {
         label: boundLabel,
         provider,
-        authPath: nativeProfile.directory,
+        authPath:
+          provider === 'codex'
+            ? path.join(nativeProfile.directory, 'auth.json')
+            : nativeProfile.directory,
         ambient: false,
       };
     }
@@ -334,24 +346,31 @@ export function providerFailoverCandidates(options: {
   home?: string;
   config?: ProviderAccountsConfig | null;
   exclude?: Iterable<string>;
+  /** When provided, only seats whose privacy tier is allowed by `privacyTier` are returned. */
+  privacyTier?: PrivacyTier;
 }): string[] {
   const provider = options.provider ?? 'codex';
   const home = options.home ?? currentFarmPaths('node').config;
   const config = options.config === undefined ? loadProviderAccountsConfig(home) : options.config;
   const excluded = new Set(options.exclude ?? []);
+  const tierAllows = (scope?: NativeProfileScope) =>
+    options.privacyTier === undefined ||
+    privacyTierAllows(options.privacyTier, nativeProfileScopeToPrivacyTier(scope));
 
   if (!config) {
-    return excluded.has(AMBIENT_ACCOUNT_LABEL) ? [] : [AMBIENT_ACCOUNT_LABEL];
+    if (excluded.has(AMBIENT_ACCOUNT_LABEL) || !tierAllows(undefined)) return [];
+    return [AMBIENT_ACCOUNT_LABEL];
   }
 
   const namedAccounts = Object.entries(config.accounts)
     .filter(([, def]) => def.provider === provider)
     .map(([label]) => label);
   const accountSet = new Set(namedAccounts);
-  const nativeProfiles = activeNativeProfilesForProvider(config, provider)
-    .map((profile) => profile.label)
-    .filter((label) => !accountSet.has(label));
-  const nativeSet = new Set(nativeProfiles);
+  const nativeProfileList = activeNativeProfilesForProvider(config, provider).filter(
+    (profile) => !accountSet.has(profile.label),
+  );
+  const nativeByLabel = new Map(nativeProfileList.map((profile) => [profile.label, profile]));
+  const nativeProfiles = nativeProfileList.map((profile) => profile.label);
   const named = [...namedAccounts, ...nativeProfiles];
   const defaultPool = namedAccounts.length
     ? named
@@ -362,11 +381,14 @@ export function providerFailoverCandidates(options: {
 
   return pool.filter((label) => {
     if (excluded.has(label)) return false;
-    if (label === AMBIENT_ACCOUNT_LABEL && !Object.hasOwn(config.accounts, label)) return true;
-    if (nativeSet.has(label)) return true;
+    if (label === AMBIENT_ACCOUNT_LABEL && !Object.hasOwn(config.accounts, label)) {
+      return tierAllows(undefined);
+    }
+    const native = nativeByLabel.get(label);
+    if (native) return tierAllows(native.scope);
     const def = config.accounts[label];
-    if (!def) return false;
-    return def.provider === provider;
+    if (!def || def.provider !== provider) return false;
+    return tierAllows(undefined);
   });
 }
 

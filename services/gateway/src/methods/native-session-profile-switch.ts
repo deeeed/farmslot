@@ -17,41 +17,36 @@ function isSameOrChildPath(candidate: string, root: string): boolean {
 /**
  * Resolve the project `privacy_tier` governing a session's workspace, when that workspace
  * matches a configured project's slot or worktree root on the session's execution node.
+ * Fails closed if project/fleet configuration cannot be read so restrictions are never dropped.
  */
 async function resolveWorkspacePrivacyTier(
   sessionCwd: string,
   executionNodeId: string,
 ): Promise<PrivacyTier | undefined> {
-  const [fleet, projects] = await Promise.all([
-    loadFleetStatus(false, true).catch((err: unknown) => {
-      console.warn(
-        `[native-session-profile-switch] fleet status unavailable: ${err instanceof Error ? err.message : String(err)}`,
-      );
-      return null;
-    }),
-    loadProjectConfigs().catch((err: unknown) => {
-      console.warn(
-        `[native-session-profile-switch] project configs unavailable: ${err instanceof Error ? err.message : String(err)}`,
-      );
-      return [];
-    }),
-  ]);
+  let fleet: Awaited<ReturnType<typeof loadFleetStatus>>;
+  let projects: Awaited<ReturnType<typeof loadProjectConfigs>>;
+  try {
+    [fleet, projects] = await Promise.all([loadFleetStatus(false, true), loadProjectConfigs(true)]);
+  } catch (err) {
+    throw new GatewayMethodError(
+      'NATIVE_SESSION_ERROR',
+      `Unable to verify workspace privacy tier: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
   const byProject = new Map(projects.map((project) => [project.name, project]));
 
-  if (fleet) {
-    const matchedSlot = fleet.slots.find((slot) => {
-      const sameNode =
-        executionNodeId === 'local'
-          ? isLocal(undefined, slot.machine)
-          : slot.machine === executionNodeId;
-      if (!sameNode) return false;
-      const slotRoot = slot.worktreePath?.trim();
-      return Boolean(slotRoot) && isSameOrChildPath(sessionCwd, slotRoot!);
-    });
-    if (matchedSlot) {
-      const tier = byProject.get(matchedSlot.project)?.privacyTier;
-      if (tier) return tier;
-    }
+  const matchedSlot = fleet.slots.find((slot) => {
+    const sameNode =
+      executionNodeId === 'local'
+        ? isLocal(undefined, slot.machine)
+        : slot.machine === executionNodeId;
+    if (!sameNode) return false;
+    const slotRoot = slot.worktreePath?.trim();
+    return Boolean(slotRoot) && isSameOrChildPath(sessionCwd, slotRoot!);
+  });
+  if (matchedSlot) {
+    const tier = byProject.get(matchedSlot.project)?.privacyTier;
+    if (tier) return tier;
   }
 
   for (const project of projects) {
@@ -67,8 +62,9 @@ async function resolveWorkspacePrivacyTier(
 }
 
 /**
- * Enforce the stricter of any caller-declared `privacyTier` and the workspace project's
- * configured `privacy_tier` before forwarding `native.session.switchProfile` to the execution node.
+ * Enforce BOTH any caller-declared `privacyTier` and the workspace project's configured
+ * `privacy_tier` before forwarding `native.session.switchProfile` to the execution node.
+ * `personal` and `employer` are mutually exclusive; only `local` narrows either tier.
  */
 export async function withSwitchProfilePrivacyTier(
   method: string,
@@ -85,14 +81,12 @@ export async function withSwitchProfilePrivacyTier(
   if (!projectTier) return params;
 
   if (requestedTier && requestedTier !== projectTier) {
-    // Caller may narrow a project tier (e.g. local < employer), never widen it (personal cannot override employer/local).
+    // Only `local` is a strict narrowing of `personal` or `employer`; personal <-> employer conflict.
     if (requestedTier === 'local') return { ...params, privacyTier: 'local' };
-    if (projectTier === 'local' || projectTier === 'employer') {
-      throw new GatewayMethodError(
-        'INVALID_PARAMS',
-        `Workspace privacy tier "${projectTier}" cannot be relaxed to "${requestedTier}"`,
-      );
-    }
+    throw new GatewayMethodError(
+      'INVALID_PARAMS',
+      `Workspace privacy tier "${projectTier}" conflicts with requested tier "${requestedTier}"`,
+    );
   }
   return { ...params, privacyTier: requestedTier ?? projectTier };
 }

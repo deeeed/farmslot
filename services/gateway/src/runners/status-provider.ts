@@ -12,6 +12,7 @@
 import {
   canonicalAccountIdentity,
   type NativeAccountAuthHealth,
+  type PrivacyTier,
   type ProviderUsageWindow,
   type RunnerAccountInspection,
   type RunnerAccountInventory,
@@ -202,7 +203,7 @@ export interface RunnerStatusProvider {
    */
   listFailoverCandidates?(
     vars: Awaited<ReturnType<typeof loadSlotVars>>,
-    options?: { exclude?: string[] },
+    options?: { exclude?: string[]; privacyTier?: PrivacyTier },
   ): Promise<string[]>;
 }
 
@@ -327,8 +328,8 @@ const claudeStatusProvider: RunnerStatusProvider = {
   buildAccountBindSpec(account) {
     return {
       accountLabel: account.label,
-      authPath: account.authPath,
-      launchAccountLabel: null,
+      authPath: account.ambient ? null : account.authPath,
+      launchAccountLabel: account.ambient ? null : account.label,
     };
   },
 
@@ -337,6 +338,7 @@ const claudeStatusProvider: RunnerStatusProvider = {
       vars,
       provider: 'claude',
       exclude: options?.exclude ?? [],
+      privacyTier: options?.privacyTier,
     });
     return listed.eligible;
   },
@@ -444,6 +446,7 @@ const codexStatusProvider: RunnerStatusProvider = {
       vars,
       provider: 'codex',
       exclude: options?.exclude ?? [],
+      privacyTier: options?.privacyTier,
     });
     return listed.eligible;
   },
@@ -777,6 +780,7 @@ export async function resolveRunnerAccountForDispatch(options: {
   forcedLabel?: string | null;
   /** Labels already tried this run (failover). */
   exclude?: string[];
+  privacyTier?: PrivacyTier;
 }): Promise<{ account: ResolvedProviderAccount; bind: AccountBindSpec } | null> {
   const provider = getRunnerStatusProvider(options.runnerId);
   if (!provider?.supportsAccountBinding) {
@@ -789,6 +793,7 @@ export async function resolveRunnerAccountForDispatch(options: {
     provider: provider.runnerId,
     preferredLabel: options.forcedLabel,
     exclude: options.exclude,
+    privacyTier: options.privacyTier,
   });
   const bind = provider.buildAccountBindSpec?.(account) ?? {
     accountLabel: account.label,
@@ -805,12 +810,16 @@ export async function listRunnerFailoverCandidates(options: {
   vars: Awaited<ReturnType<typeof loadSlotVars>>;
   runnerId: string;
   exclude?: string[];
+  privacyTier?: PrivacyTier;
 }): Promise<string[]> {
   const provider = getRunnerStatusProvider(options.runnerId);
   if (!provider?.supportsAccountBinding || !provider.listFailoverCandidates) {
     return [];
   }
-  return provider.listFailoverCandidates(options.vars, { exclude: options.exclude });
+  return provider.listFailoverCandidates(options.vars, {
+    exclude: options.exclude,
+    privacyTier: options.privacyTier,
+  });
 }
 
 // ─── Debug helpers (ADR-032) ───

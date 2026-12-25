@@ -2,12 +2,19 @@
 import {
   Events,
   isTerminalRunStatus,
+  Methods,
+  type NativeProfileListResult,
+  type NativeProfileReference,
   PipelineSteps,
   type ProviderFallbackReceipt,
+  type ProviderFallbackTarget,
+  type Run,
   type RunDecision,
   type RunResolveDecisionParams,
 } from '@farmslot/protocol';
 
+import { loadSlotVars } from '../../core/config.js';
+import { isLocal } from '../../core/locality.js';
 import { pendingDecisionForRun } from '../../run-engine/decision-projection.js';
 import { resolveEngineDecision } from '../../run-engine/engine-decisions.js';
 import {
@@ -19,6 +26,8 @@ import {
 } from '../../run-engine/provider-fallback.js';
 import { resolveMonitorDecision } from '../../run-engine/run-monitor.js';
 import { CANCEL_RUN_ACTION } from '../../run-engine/worker-left-running.js';
+import { routeNativeExecution } from '../../runners/native/node.js';
+import { AMBIENT_ACCOUNT_LABEL } from '../../runners/provider-accounts.js';
 import { getRun, updateRun } from '../../runs/store.js';
 
 import type { RunEmit } from './create-types.js';
@@ -85,6 +94,37 @@ function reopenCard(
   emit(Events.RUN_UPDATED, { run });
 }
 
+async function resolveNativeFallbackProfile(
+  run: Run,
+  target: ProviderFallbackTarget,
+): Promise<NativeProfileReference | undefined> {
+  if (run.transport !== 'native') return run.nativeProfile;
+  const label = target.accountLabel?.trim();
+  if (!label || label === AMBIENT_ACCOUNT_LABEL) return undefined;
+  const owner = run.nativeOwnerPrincipalId;
+  if (!owner || !run.slotId) {
+    throw new Error(`Cannot bind native fallback profile "${label}" without run owner and slot`);
+  }
+  const vars = await loadSlotVars(run.slotId);
+  const executionNodeId = isLocal(vars.host, vars.machine) ? 'local' : vars.machine;
+  const listed = (await routeNativeExecution(owner, Methods.NATIVE_PROFILE_LIST, {
+    executionNodeId,
+  })) as NativeProfileListResult;
+  const matched = listed.profiles.find(
+    (profile) =>
+      profile.id === label && profile.runner === target.runner && profile.state === 'active',
+  );
+  if (!matched) {
+    throw new Error(`Fallback native profile "${label}" is no longer active on ${executionNodeId}`);
+  }
+  return {
+    executionNodeId,
+    runner: matched.runner,
+    profileId: matched.id,
+    accountContextId: matched.accountContextId,
+  };
+}
+
 /**
  * True when this answer is handled here. The replay or cancel runs first: it fences the run,
  * so the step waiting on the card ends without settling anything.
@@ -118,6 +158,16 @@ export function continueProviderFallbackDecision(
         reason: 'Cancelled by the operator after its provider became unavailable',
       });
       return;
+    }
+    if (target) {
+      const latest = getRun(params.runId);
+      if (latest) {
+        const nextNativeProfile = await resolveNativeFallbackProfile(latest, target);
+        updateRun(params.runId, {
+          metrics: { ...latest.metrics, providerAccountLabel: target.accountLabel ?? null },
+          ...(latest.transport === 'native' ? { nativeProfile: nextNativeProfile } : {}),
+        });
+      }
     }
     const { run } = await (dependencies.replayStep ?? runReplayStep)(
       {

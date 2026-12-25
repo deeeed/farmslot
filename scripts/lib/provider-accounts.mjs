@@ -161,12 +161,12 @@ export function configuredProviderSeats(provider, home = farmslotHomeFromEnv()) 
   const root = path.dirname(providerAccountsConfigPath(home));
   const accounts = Object.entries(config?.accounts ?? {}).flatMap(([label, def]) =>
     def?.provider === provider && typeof def.authPath === 'string'
-      ? [{ label, directory: credentialHome(def.authPath, root) }]
+      ? [{ label, directory: credentialHome(def.authPath, root), kind: 'account' }]
       : [],
   );
-  const profiles = activeNativeProfilesForProvider(config, provider).filter(
-    (profile) => !accounts.some((account) => account.label === profile.label),
-  );
+  const profiles = activeNativeProfilesForProvider(config, provider)
+    .filter((profile) => !accounts.some((account) => account.label === profile.label))
+    .map((profile) => ({ ...profile, kind: 'native-profile' }));
   return [...accounts, ...profiles];
 }
 
@@ -260,7 +260,10 @@ export function resolveProviderAccountForSlot({
       return {
         label: boundLabel,
         provider,
-        authPath: nativeProfile.directory,
+        authPath:
+          provider === 'codex'
+            ? path.join(nativeProfile.directory, 'auth.json')
+            : nativeProfile.directory,
         ambient: false,
         source: forcedLabel
           ? 'forced-label'

@@ -4,7 +4,14 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 
+import { applyRunnerAccountBindToLaunch } from '../methods/dispatch/account-bind.js';
+
 import { nextFailoverLabel, selectEligibleProviderAccount } from './provider-account-select.js';
+import {
+  configuredProviderSeats,
+  providerFailoverCandidates,
+  resolveProviderAccountForSlot,
+} from './provider-accounts.js';
 import { markAccountExhausted } from './usage-exhaustion-ledger.js';
 import { isProviderUsageLimitError } from './usage-limit-error.js';
 
@@ -116,5 +123,90 @@ describe('provider account select + failover', () => {
         return true;
       },
     );
+  });
+
+  it('unifies nativeProfiles with privacyTier filtering and resolves Codex native auth.json', async () => {
+    const home = mkdtempSync(path.join(tmpdir(), 'select-native-privacy-'));
+    const personalDir = path.join(home, 'profiles', 'codex', 'personal-seat');
+    const workDir = path.join(home, 'profiles', 'codex', 'work-seat');
+    const claudeWorkDir = path.join(home, 'profiles', 'claude', 'claude-work');
+    mkdirSync(personalDir, { recursive: true });
+    mkdirSync(workDir, { recursive: true });
+    mkdirSync(claudeWorkDir, { recursive: true });
+    writeConfig(home, {
+      version: 1,
+      accounts: {
+        legacy: { provider: 'codex', authPath: path.join(home, 'legacy-auth.json') },
+      },
+      nativeProfiles: {
+        'personal-seat': {
+          id: 'personal-seat',
+          runner: 'codex',
+          directory: personalDir,
+          accountContextId: '11111111-1111-4111-8111-111111111111',
+          state: 'active',
+          scope: 'personal',
+          failoverPriority: 1,
+        },
+        'work-seat': {
+          id: 'work-seat',
+          runner: 'codex',
+          directory: workDir,
+          accountContextId: '22222222-2222-4222-8222-222222222222',
+          state: 'active',
+          scope: 'work',
+          failoverPriority: 2,
+        },
+        'claude-work': {
+          id: 'claude-work',
+          runner: 'claude',
+          directory: claudeWorkDir,
+          accountContextId: '33333333-3333-4333-8333-333333333333',
+          state: 'active',
+          scope: 'work',
+          failoverPriority: 1,
+        },
+      },
+    });
+
+    // Employer privacy tier excludes legacy/personal/ambient and leaves only work-seat.
+    assert.deepEqual(
+      providerFailoverCandidates({ provider: 'codex', home, privacyTier: 'employer' }),
+      ['work-seat'],
+    );
+    const resolvedCodex = resolveProviderAccountForSlot({
+      slotId: 'slot-1',
+      provider: 'codex',
+      forcedLabel: 'work-seat',
+      home,
+    });
+    assert.equal(resolvedCodex.authPath, path.join(workDir, 'auth.json'));
+
+    // Seats distinguish legacy accounts from native profiles so shadow-home checks don't break legacy probes.
+    const seats = configuredProviderSeats('codex', home);
+    assert.equal(seats.find((s) => s.label === 'legacy')?.kind, 'account');
+    assert.equal(seats.find((s) => s.label === 'work-seat')?.kind, 'native-profile');
+
+    // Claude non-ambient bind injects CLAUDE_CONFIG_DIR and strips ambient auth tokens.
+    const resolvedClaude = await selectEligibleProviderAccount({
+      slotId: 'slot-1',
+      provider: 'claude',
+      privacyTier: 'employer',
+      home,
+    });
+    assert.equal(resolvedClaude.label, 'claude-work');
+    const boundLaunch = applyRunnerAccountBindToLaunch('claude', 'claude --print', {
+      account: resolvedClaude,
+      bind: {
+        accountLabel: resolvedClaude.label,
+        authPath: resolvedClaude.authPath,
+        launchAccountLabel: resolvedClaude.label,
+      },
+    });
+    assert.match(
+      boundLaunch,
+      /unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN/,
+    );
+    assert.ok(boundLaunch.includes(`CLAUDE_CONFIG_DIR='${claudeWorkDir}'`));
   });
 });
