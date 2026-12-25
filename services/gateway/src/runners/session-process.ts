@@ -983,6 +983,43 @@ export async function captureRunnerSessionMetadata(
   return { runnerSessionPath: null, runnerSessionId: null };
 }
 
+type CaptureRunnerSessionMetadata = typeof captureRunnerSessionMetadata;
+
+/**
+ * A runner may not create its persisted session until its first prompt is
+ * accepted. Preserve an exact pre-prompt binding when one exists; otherwise
+ * capture again after prompt acceptance using the same dispatch boundary and
+ * pane attribution. Each attempt must supply the complete id/path pair by
+ * itself — fields are never borrowed across attempts.
+ */
+export async function recaptureRunnerSessionMetadataIfMissing(
+  vars: Awaited<ReturnType<typeof loadSlotVars>>,
+  runner: string,
+  beforePaths: string[],
+  initial: RunnerSessionMetadata,
+  options: RunnerSessionCaptureOptions = {},
+  capture: CaptureRunnerSessionMetadata = captureRunnerSessionMetadata,
+): Promise<RunnerSessionMetadata> {
+  const initialBinding = resolvePersistedRunnerSessionBinding([
+    {
+      label: 'pre-prompt session capture',
+      runnerSessionId: initial.runnerSessionId,
+      runnerSessionPath: initial.runnerSessionPath,
+    },
+  ]).binding;
+  if (initialBinding) return initialBinding;
+
+  const recaptured = await capture(vars, runner, beforePaths, options);
+  const recapturedBinding = resolvePersistedRunnerSessionBinding([
+    {
+      label: 'post-prompt session capture',
+      runnerSessionId: recaptured.runnerSessionId,
+      runnerSessionPath: recaptured.runnerSessionPath,
+    },
+  ]).binding;
+  return recapturedBinding ?? { runnerSessionId: null, runnerSessionPath: null };
+}
+
 /**
  * Find a runner-pattern process living anywhere in the descendant tree of
  * {@link panePid}. Returns the matching PID as a trimmed string, or `''` when

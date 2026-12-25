@@ -88,10 +88,6 @@ import {
   resolveRepeatReviewResumePlan,
 } from '../../run-engine/review-session-chain.js';
 import {
-  captureRunnerSessionBeforePrompt,
-  recaptureRunnerSessionMetadataIfMissing,
-} from '../../runners/dispatch-session-capture.js';
-import {
   assertRunnerLaunchPrerequisites,
   blindLaunchEnvironment,
   buildLaunchCommand,
@@ -140,9 +136,10 @@ import {
 } from '../../runners/scripted-config.js';
 import { dispatchStartedAtMs } from '../../runners/session-path-resolution.js';
 import {
+  captureRunnerSessionMetadata,
   isRunnerAliveUnderPane,
   listRunnerSessionFiles,
-  type RunnerSessionMetadata,
+  recaptureRunnerSessionMetadataIfMissing,
 } from '../../runners/session-process.js';
 import {
   clearedRunnerSessionContextPatch,
@@ -1844,7 +1841,7 @@ export async function dispatchExecute(
     runId: params.runId,
   });
 
-  let sessionMeta: RunnerSessionMetadata = {
+  let sessionMeta: Awaited<ReturnType<typeof captureRunnerSessionMetadata>> = {
     runnerSessionPath: null,
     runnerSessionId: null,
   };
@@ -2077,8 +2074,9 @@ export async function dispatchExecute(
       slotId: vars.slotId,
     };
     let promptSessionCaptureOptions = {};
-    if (!resumedReviewSession) {
-      sessionMeta = await captureRunnerSessionBeforePrompt(
+    // A runner still waiting for its prompt has no session file; the capture after delivery binds it.
+    if (!resumedReviewSession && launchCarriesPrompt) {
+      sessionMeta = await captureRunnerSessionMetadata(
         vars,
         runner,
         sessionFilesBefore,
@@ -2103,7 +2101,7 @@ export async function dispatchExecute(
     // AND now contains a unique marker from our prompt (`TASK.md`). Retry up to
     // 3 times before failing the step loudly so the run stops instead of hanging
     // in monitor.
-    if (!resumedReviewSession && runnerNeedsPostLaunchPrompt(runner)) {
+    if (!resumedReviewSession && !launchCarriesPrompt) {
       step('task', 'Waiting for agent ready...');
       const handoffAckSinceMs = Date.now();
       const promptAcceptanceBaselineMs = await captureRunnerPromptAcceptanceBaseline(
