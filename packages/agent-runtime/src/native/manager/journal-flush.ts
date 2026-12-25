@@ -1,6 +1,6 @@
 // When a session journal's appends reach the disk. All of them survive the host being killed; a
 // flush is what makes them survive a power loss.
-import { closeSync, fsyncSync, openSync } from 'node:fs';
+import { closeSync, fstatSync, fsyncSync, openSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 
 import type { JournalEntry, PersistedSessionState, SessionRecord } from './types.js';
@@ -10,8 +10,9 @@ const JOURNAL_FLUSH_MS = 250;
 
 interface Unflushed {
   journal: string;
-  appends: number;
-  /** Its background flush failed: the next append or read flushes, and reports the error. */
+  /** The journal's length after its last append. A disk that fails a flush can drop some of it. */
+  bytes: number;
+  /** A flush failed: the next append or read flushes, and reports the error. */
   failed?: boolean;
 }
 
@@ -41,16 +42,36 @@ export function canFlushLater(
 }
 
 /** Flush what was just appended within about `JOURNAL_FLUSH_MS`, off the event loop. */
-export function flushLater(record: SessionRecord, journal: string): void {
+export function flushLater(record: SessionRecord, journal: string, bytes: number): void {
   const waiting = unflushed.get(record);
-  if (waiting) waiting.appends++;
-  else unflushed.set(record, { journal, appends: 1 });
+  if (waiting) waiting.bytes = bytes;
+  else unflushed.set(record, { journal, bytes });
   schedule();
 }
 
 /** A flush of the whole file covered every append so far. */
 export function journalFlushed(record: SessionRecord): void {
   unflushed.delete(record);
+}
+
+/** Dropped entries cannot be flushed again, so nothing may be read or appended past them. */
+export function assertJournalWhole(record: SessionRecord, bytes: number): void {
+  if (bytes < (unflushed.get(record)?.bytes ?? 0))
+    throw new Error('Native journal lost entries that its disk failed to flush');
+}
+
+/**
+ * A flush that did not wait. If it fails, a later one that succeeds in the background would hide
+ * the entries this one dropped.
+ */
+export function flushNow(record: SessionRecord, fd: number): void {
+  try {
+    fsyncSync(fd);
+  } catch (error) {
+    const waiting = unflushed.get(record);
+    if (waiting) waiting.failed = true;
+    throw error;
+  }
 }
 
 /**
@@ -62,7 +83,8 @@ export function flushJournal(record: SessionRecord): void {
   if (!waiting) return;
   const fd = openSync(waiting.journal, 'r');
   try {
-    fsyncSync(fd);
+    flushNow(record, fd);
+    assertJournalWhole(record, fstatSync(fd).size);
   } finally {
     closeSync(fd);
   }
@@ -82,7 +104,7 @@ async function flushWaiting(): Promise<void> {
     // A flush that did not wait covers these appends, and the journal may since be archived.
     const superseded = () => unflushed.get(record) !== waiting;
     if (superseded() || waiting.failed) continue;
-    const { appends } = waiting;
+    const { bytes } = waiting;
     try {
       const file = await open(waiting.journal, 'r');
       try {
@@ -98,7 +120,7 @@ async function flushWaiting(): Promise<void> {
       );
       continue;
     }
-    if (!superseded() && waiting.appends === appends) unflushed.delete(record);
+    if (!superseded() && waiting.bytes === bytes) unflushed.delete(record);
   }
   scheduled = false;
   if ([...unflushed.values()].some((waiting) => !waiting.failed)) schedule();

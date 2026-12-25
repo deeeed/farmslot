@@ -1,0 +1,1 @@
+- The agent runtime reference explains when native session journals reach the disk, and what a failed flush or a power loss can cost.

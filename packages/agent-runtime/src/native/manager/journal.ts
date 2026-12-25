@@ -28,7 +28,13 @@ import { NativeWorkerHistory } from '../worker-history.js';
 
 import { attachSessionLiveUsage, updateConversation } from './conversation-view.js';
 import { flushDeltas } from './delta-batch.js';
-import { canFlushLater, flushLater, journalFlushed } from './journal-flush.js';
+import {
+  assertJournalWhole,
+  canFlushLater,
+  flushLater,
+  flushNow,
+  journalFlushed,
+} from './journal-flush.js';
 import { hydrateRecord, replayJournal, restoreJournalInfo } from './journal-replay.js';
 import { evictRecord, hydratedOf, keepHydrated } from './session-hydration.js';
 import { indexSessionWait } from './session-waits.js';
@@ -316,18 +322,20 @@ export function persistRecord(
   const settled = isSettledState(record.info, record.pendingRequests.size);
   const later = !settled && canFlushLater(record, entry, previous);
   const fd = openSync(journal, 'a', 0o600);
-  let created: boolean;
+  const line = `${JSON.stringify(entry)}\n`;
+  let size: number;
   try {
-    created = fstatSync(fd).size === 0;
-    writeFileSync(fd, `${JSON.stringify(entry)}\n`);
-    if (!later) fsyncSync(fd);
+    ({ size } = fstatSync(fd));
+    assertJournalWhole(record, size);
+    writeFileSync(fd, line);
+    if (!later) flushNow(record, fd);
   } finally {
     closeSync(fd);
   }
-  if (later) flushLater(record, journal);
+  if (later) flushLater(record, journal, size + Buffer.byteLength(line));
   else journalFlushed(record);
   // Only a new file changes the directory; later entries need just the file's own sync.
-  if (created) fsyncDirectory(state.root);
+  if (size === 0) fsyncDirectory(state.root);
   // Release spent input only once this entry is written: a failed append leaves a restored queued
   // message whole. The release itself is journaled by the next entry.
   for (const command of record.commands.values()) record.commands.releaseIfAged(command);

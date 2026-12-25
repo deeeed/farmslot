@@ -84,6 +84,20 @@ async function liveSession(t: TestContext) {
   return { ...session, disk };
 }
 
+/**
+ * Fail the event loop's flushes until the returned function is called. A second mock over the one
+ * of `liveSession` would put that one back when its test ends.
+ */
+function faultSync(fault: () => never): () => void {
+  const { fsyncSync } = fs;
+  fs.fsyncSync = fault;
+  syncBuiltinESMExports();
+  return () => {
+    fs.fsyncSync = fsyncSync;
+    syncBuiltinESMExports();
+  };
+}
+
 /** How often the host's log has reported `error`; journals of finished tests report others. */
 function reports(t: TestContext, error: string): () => number {
   const { mock } = t.mock.method(process.stderr, 'write', () => true);
@@ -242,30 +256,33 @@ test('after a failed background flush, the next append or read flushes and repor
   const reported = reports(t, 'live failed to flush its journal: Error: EIO');
   const failOnce = async () => {
     const before = reported();
-    const fault = t.mock.method(handles, 'sync', () => Promise.reject(new Error('EIO')));
+    const { sync } = handles;
+    let tries = 0;
+    handles.sync = () => {
+      tries++;
+      return Promise.reject(new Error('EIO'));
+    };
     stream('text');
     assert.ok(disk.bytes < statSync(journal).size);
     await flushedInBackground(() => reported() > before);
     // Other sessions' flushes do not try this journal again.
     const other = reserveSessionRecord(state, makeInfo(`other-${before}`), {}, []);
-    const tries = fault.mock.callCount();
+    const tried = tries;
     appendSessionEvent(state, other, { type: 'text.delta', text: 'text' });
-    await flushedInBackground(() => fault.mock.callCount() > tries);
+    await flushedInBackground(() => tries > tried);
     await new Promise((resolve) => setImmediate(resolve));
-    fault.mock.restore();
+    handles.sync = sync;
   };
   const flushes = () => assert.equal(disk.bytes, statSync(journal).size);
 
   await failOnce();
   // The read reports a disk that still fails, and works again once it does not.
-  const fault = t.mock.method(fs, 'fsyncSync', () => {
+  const works = faultSync(() => {
     throw new Error('still failing');
   });
-  syncBuiltinESMExports();
   for (let read = 0; read < 2; read++)
     assert.throws(() => readSession(state, OWNER, 'live'), /still failing/);
-  fault.mock.restore();
-  syncBuiltinESMExports();
+  works();
   assert.equal(readSession(state, OWNER, 'live').cursor, 1);
   flushes();
 
@@ -278,6 +295,69 @@ test('after a failed background flush, the next append or read flushes and repor
   assert.equal(reported(), 3, 'each failure is reported once');
   assert.equal(replayJournal(makeState(state.root), journal)!.events.length, 5);
 });
+
+test('an append during a background flush gets a flush of its own', async (t) => {
+  const { journal, disk, stream } = await liveSession(t);
+  const handles = await fileHandles();
+  const { sync } = handles;
+  let raced = false;
+  handles.sync = async function (this: typeof handles) {
+    handles.sync = sync;
+    await sync.call(this);
+    raced = true;
+    stream('during');
+  };
+  stream('before');
+  await flushedInBackground(() => raced);
+  assert.ok(disk.bytes < statSync(journal).size, 'the first flush missed the second append');
+  await flushedInBackground(() => disk.bytes === statSync(journal).size);
+  assert.equal(disk.background, 2);
+});
+
+for (const failing of ['background flush', 'read', 'append'] as const)
+  test(`entries the disk drops when its ${failing} fails are never read or appended past`, async (t) => {
+    const { state, journal, disk, append, stream } = await liveSession(t);
+    append({ type: 'turn.started' });
+    const kept = disk.bytes;
+    const reported = reports(t, 'live failed to flush its journal: Error: EIO');
+    const handles = await fileHandles();
+    const drop = () => {
+      fs.truncateSync(journal, kept);
+      return new Error('EIO');
+    };
+    const lost = /lost entries that its disk failed to flush/;
+    const complete = () => append({ type: 'turn.completed', status: 'completed' });
+    const read = () => readSession(state, OWNER, 'live');
+    stream('dropped');
+    if (failing === 'background flush') {
+      const { sync } = handles;
+      handles.sync = () => {
+        handles.sync = sync;
+        const error = drop();
+        // The host does not know of the failure yet.
+        assert.throws(complete, lost);
+        return Promise.reject(error);
+      };
+      await flushedInBackground(() => reported() === 1);
+    } else {
+      const works = faultSync(() => {
+        throw drop();
+      });
+      assert.throws(failing === 'read' ? read : complete, /EIO/);
+      works();
+      // The background flush that was due succeeds, which must not settle the dropped entries.
+      const { background } = disk;
+      const other = reserveSessionRecord(state, makeInfo('other'), {}, []);
+      appendSessionEvent(state, other, { type: 'text.delta', text: 'text' });
+      await flushedInBackground(() => disk.background > background);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    assert.throws(read, lost);
+    assert.throws(complete, lost);
+    assert.throws(read, lost);
+    assert.equal(statSync(journal).size, kept, 'nothing follows the gap');
+    assert.equal(replayJournal(makeState(state.root), journal)!.events.length, 1);
+  });
 
 for (const [name, scenario] of [
   ['a queued message whose submission was not flushed', 'submission'],
