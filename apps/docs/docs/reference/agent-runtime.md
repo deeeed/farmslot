@@ -378,12 +378,12 @@ The host batches text, thinking and tool output deltas up to 16 KiB. It targets 
 writes, but a busy event loop can delay the timer. It flushes before any other event, state change or
 read of their session, and when the host is stopped, so a turn's end, a request, an error and a
 close always follow the text before them. A killed host can lose the last batch. Viewers receive
-only journaled events. Deltas, and changes to a process tree already on record, are fsynced
-together off the event loop, about 250 ms after the first of them or with the session's next
-other entry. A killed host still loses none of them; a power loss can lose that tail. A history
-read fsyncs it before it returns a cursor. If the fsync of that tail fails, the session refuses
-reads, entries, resume and archive until a new host replays its journal, as after any failed delta
-write. That replay can lack the tail.
+only journaled events. Deltas are fsynced together off the event loop, about 250 ms after the
+first of them or with the session's next other entry; every other entry, process lists included,
+is fsynced as it is written. A killed host still loses no written delta; a power loss can lose
+those not fsynced yet. A history read fsyncs them before it returns a cursor. If an fsync of
+deltas fails, the session refuses reads, entries, resume and archive until a new host replays its
+journal, as after any failed delta write. That replay can lack the deltas.
 A tool event is journaled without the large raw runner fields of `data` that repeat its
 normalized `tool`.
 

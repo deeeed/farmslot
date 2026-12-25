@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs, { appendFileSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import type { ProcessIdentity } from '../process-tree.js';
 import type { NativeEventInput } from '../types.js';
@@ -43,6 +45,15 @@ function startSession(t: TestContext) {
     flushAllDeltas();
   };
   return { state, record, journal, append, stream };
+}
+
+/** A host process that runs a real child runner and whose disk fails one flush. */
+function failingHost(scenario: string) {
+  const host = fileURLToPath(new URL('./flush-failure.test-support.ts', import.meta.url));
+  return spawnSync(process.execPath, ['--import', 'tsx', host, scenario], {
+    encoding: 'utf8',
+    timeout: 30_000,
+  });
 }
 
 async function fileHandles() {
@@ -102,6 +113,11 @@ function reports(t: TestContext, error: string): () => number {
   return () => mock.calls.filter((call) => String(call.arguments[0]).includes(error)).length;
 }
 
+type Live = Awaited<ReturnType<typeof liveSession>>;
+
+/** Lets a flush that has finished its disk work settle in the host. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
 async function flushedInBackground(done: () => boolean): Promise<void> {
   const deadline = performance.now() + 4_000;
   while (!done() && performance.now() < deadline)
@@ -109,12 +125,14 @@ async function flushedInBackground(done: () => boolean): Promise<void> {
   assert.ok(done(), 'the background flush ran');
 }
 
-test('a stream and its process tree never block on the disk, and one flush covers them', async (t) => {
-  const { state, record, journal, disk, stream } = await liveSession(t);
+test('a stream never blocks on the disk, and one flush covers it', async (t) => {
+  const { journal, disk, append, stream } = await liveSession(t);
   disk.blocking = 0;
-  for (let pid = 1; pid <= 50; pid++) {
-    stream(`token ${pid} `);
-    recordProcessSnapshot(state, record, [child(999_990), child(999_990 - pid)]);
+  for (let index = 0; index < 50; index++) {
+    stream(`token ${index} `);
+    append({ type: 'thinking.delta', text: 'thought' });
+    append({ type: 'tool.output.delta', nativeId: 't1', chunk: 'output' });
+    flushAllDeltas();
   }
   assert.equal(disk.blocking, 0);
   assert.ok(disk.bytes < statSync(journal).size, 'the tail waits');
@@ -157,11 +175,8 @@ test('every other entry is on the disk when its append returns, with the text be
     record.info.name = 'renamed';
     persistRecord(state, record);
   });
-  // A restart needs a process list to prove cleanup; without one the session stays blocked.
-  durable('first process list', () => {
-    delete record.processes;
-    state.persisted.get(record)!.processes = undefined;
-    recordProcessSnapshot(state, record, [child(999_980)]);
+  durable('process list', () => {
+    recordProcessSnapshot(state, record, [child(999_990), child(999_980)]);
   });
   durable('close', () => append({ type: 'session.closed', data: { processStopped: true } }));
   stream('late');
@@ -230,31 +245,42 @@ test('no viewer keeps a position a power loss could take back', async (t) => {
   assert.equal(resumed.kind === 'reset' && resumed.cursor.sequence, 2);
 });
 
-test('a flush overtaken by a close and an archive is not a failure', async (t) => {
-  const { state, append, stream } = startSession(t);
-  const reported = reports(t, 'EIO');
-  const handles = await fileHandles();
-  let overtaken = false;
-  t.mock.method(handles, 'sync', () => {
-    append({ type: 'session.closed', data: { processStopped: true } });
-    const [receipt] = archiveSessions(state, OWNER, ['live']);
-    assert.equal(receipt?.outcome, 'archived');
-    overtaken = true;
-    return Promise.reject(new Error('EIO'));
+test('a session closed and archived before its background flush is not a failure', async (t) => {
+  const { state, journal, append, stream } = startSession(t);
+  const reported = reports(t, journal);
+  const { open: openFile } = fs.promises;
+  t.after(() => {
+    fs.promises.open = openFile;
+    syncBuiltinESMExports();
   });
+  let archived = false;
+  fs.promises.open = async (...args) => {
+    if (args[0] === journal) {
+      append({ type: 'session.closed', data: { processStopped: true } });
+      archived = archiveSessions(state, OWNER, ['live'])[0]?.outcome === 'archived';
+    }
+    return openFile(...args);
+  };
+  syncBuiltinESMExports();
   stream('text');
-  await flushedInBackground(() => overtaken);
-  await new Promise((resolve) => setImmediate(resolve));
+  await flushedInBackground(() => archived);
+  await settle();
   assert.equal(reported(), 0);
 });
 
 test('an append during a background flush gets a flush of its own', async (t) => {
-  const { journal, disk, stream } = await liveSession(t);
+  const { state, journal, disk, stream } = await liveSession(t);
   const handles = await fileHandles();
   const { sync } = handles;
   let raced = false;
   handles.sync = async function (this: typeof handles) {
-    handles.sync = sync;
+    // In the second flush only what the first one missed is written again, in its place.
+    handles.sync = async function (this: typeof handles) {
+      handles.sync = sync;
+      fs.truncateSync(journal, disk.bytes);
+      stream('during the second');
+      await sync.call(this);
+    };
     await sync.call(this);
     raced = true;
     stream('during');
@@ -263,11 +289,12 @@ test('an append during a background flush gets a flush of its own', async (t) =>
   await flushedInBackground(() => raced);
   assert.ok(disk.bytes < statSync(journal).size, 'the first flush missed the second append');
   await flushedInBackground(() => disk.bytes === statSync(journal).size);
-  assert.equal(disk.background, 2);
+  assert.ok(disk.background >= 2);
+  assert.deepEqual(
+    replayJournal(makeState(state.root), journal)!.events.map((event) => event.text),
+    ['before', 'during', 'during the second'],
+  );
 });
-
-/** Lets a flush that has finished its disk work settle in the host. */
-const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
 for (const failing of ['background flush', 'read', 'append'] as const)
   test(`a failed ${failing} that covers streamed text blocks the session until a new host replays it`, async (t) => {
@@ -348,21 +375,95 @@ test('a background flush under way does not clear a failure', async (t) => {
   assert.throws(read, /EIO/);
 });
 
-test('a background failure counts for text appended after the flush that overtook it', async (t) => {
-  const { state, append, stream } = await liveSession(t);
-  const reported = reports(t, 'live failed to flush its journal: Error: EIO');
-  const handles = await fileHandles();
-  const { sync } = handles;
-  handles.sync = () => {
-    handles.sync = sync;
+for (const [name, drop] of [
+  ['truncated', (journal: string, kept: number) => fs.truncateSync(journal, kept)],
+  [
+    'zero-filled',
+    (journal: string, kept: number) => {
+      const lost = statSync(journal).size - kept;
+      fs.truncateSync(journal, kept);
+      appendFileSync(journal, Buffer.alloc(lost));
+    },
+  ],
+] as const) {
+  /** The disk fails a background flush and drops its text; then `use` runs at the given moment. */
+  const failWith = async (
+    t: TestContext,
+    use: (session: Live) => void,
+    moment: 'during' | 'after',
+  ) => {
+    const session = await liveSession(t);
+    const { journal, disk, append, stream } = session;
     append({ type: 'turn.started' });
-    stream('after');
-    return Promise.reject(new Error('EIO'));
+    const reported = reports(t, 'live failed to flush its journal: Error: EIO');
+    const kept = disk.bytes;
+    const handles = await fileHandles();
+    const { sync } = handles;
+    let used = false;
+    const run = () => {
+      use(session);
+      used = true;
+    };
+    handles.sync = async () => {
+      handles.sync = sync;
+      drop(journal, kept);
+      if (moment === 'during') run();
+      else setImmediate(run);
+      throw new Error('EIO');
+    };
+    stream('dropped');
+    await flushedInBackground(() => used && reported() === 1);
+    return session;
   };
-  stream('before');
-  await flushedInBackground(() => reported() === 1);
-  assert.throws(() => readSession(state, OWNER, 'live'), /EIO/);
-});
+  const uses = (state: Live['state'], append: Live['append']) => ({
+    read: () => readSession(state, OWNER, 'live'),
+    complete: () => append({ type: 'turn.completed', status: 'completed' }),
+  });
+
+  test(`nothing is read or appended past a ${name} tail once its flush has failed`, async (t) => {
+    // The read comes while the host still closes the file, before it does anything else.
+    const { state, journal, append } = await failWith(
+      t,
+      (session) => {
+        const { read, complete } = uses(session.state, session.append);
+        assert.throws(read, /EIO/);
+        assert.throws(complete, /EIO/);
+      },
+      'after',
+    );
+    assert.throws(uses(state, append).read, /EIO/);
+    assert.equal(replayJournal(makeState(state.root), journal)!.events.length, 1);
+    assert.equal(archiveSessions(state, OWNER, ['live'])[0]?.outcome, 'kept');
+  });
+
+  for (const first of ['read', 'append'] as const)
+    test(`what a first ${first} acknowledges over a ${name} tail before its failure is known is on the disk`, async (t) => {
+      const { state, record, journal, append } = await failWith(
+        t,
+        (session) => {
+          const { read, complete } = uses(session.state, session.append);
+          const replayed = () =>
+            replayJournal(makeState(session.state.root), session.journal)!.events.length;
+          if (first === 'append') session.stream('more');
+          else assert.equal(read().cursor, 2);
+          assert.equal(replayed(), first === 'append' ? 3 : 2);
+          assert.equal(read().cursor, replayed());
+          complete();
+          assert.equal(replayed(), first === 'append' ? 4 : 3);
+          assert.equal(session.disk.bytes, statSync(session.journal).size);
+          // Text the failed flush may also cover.
+          session.stream('later');
+        },
+        'during',
+      );
+      // The failure still ends the session, as a failed write does.
+      assert.throws(uses(state, append).read, /EIO/);
+      assert.deepEqual(
+        replayJournal(makeState(state.root), journal)!.events.map((event) => event.sequence),
+        record.events.map((event) => event.sequence),
+      );
+    });
+}
 
 test('a failed flush with no text waiting fails only its own entry', async (t) => {
   const { state, append } = await liveSession(t);
@@ -373,4 +474,26 @@ test('a failed flush with no text waiting fails only its own entry', async (t) =
   works();
   append({ type: 'turn.completed', status: 'completed' });
   assert.equal(readSession(state, OWNER, 'live').cursor, 2);
+});
+
+for (const [name, scenario, output] of [
+  ['stops a runner whose process list was not flushed', 'process', 'runner stopped'],
+  ['stops it when that flush also covered streamed text', 'process-with-text', 'runner stopped'],
+  [
+    'refuses to resume a session whose text was not flushed',
+    'resume',
+    'resume refused: Error: EIO',
+  ],
+] as const)
+  test(`a host ${name}`, () => {
+    const run = failingHost(scenario);
+    assert.equal(run.status, 0, run.stderr);
+    assert.ok(run.stdout.includes(output), run.stdout);
+  });
+
+test('a turn that ends after a failed text flush ends the host, which replays on its next start', () => {
+  const run = failingHost('turn-end');
+  assert.equal(run.status, 1, run.stdout);
+  assert.match(run.stderr, /failed to flush its journal: Error: EIO[^]*Error: EIO/);
+  assert.doesNotMatch(run.stdout, /survived/);
 });
