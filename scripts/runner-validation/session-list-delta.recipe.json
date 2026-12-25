@@ -1,0 +1,21 @@
+{
+  "$schema": "https://farmslot.io/schemas/recipe-v1.schema.json",
+  "title": "A reread of the session list carries only what changed",
+  "description": "Isolated: a gateway and two nodes with 730 seeded ended sessions, read by two people through the shared client cache on a 2 Mbit/s link. After renames, dropped links, a reply cut off midway, a node leaving and returning, a role granted and revoked, and a gateway restart, each cache must hold exactly the list a plain read returns. Fails when a merged list differs, when a reread that fits a delta is sent whole, or when a reply names a session its reader may not see. No runner or model is started. Evidence is written under FARMSLOT_SESSION_LIST_OUTPUT.",
+  "workflow": {
+    "entry": "reread",
+    "nodes": {
+      "reread": {
+        "action": "command",
+        "cmd": "TSX_TSCONFIG_PATH=$PWD/services/gateway/tsconfig.json node --import tsx scripts/runner-validation/gateway/session-list-delta.mts \"${FARMSLOT_SESSION_LIST_OUTPUT:-${TMPDIR:-/tmp}/session-list-delta}\"",
+        "intent": "Every merged list equals the plain list, and a change costs kilobytes instead of the whole list.",
+        "timeout_ms": 400000,
+        "next": "done"
+      },
+      "done": {
+        "action": "end",
+        "status": "pass"
+      }
+    }
+  }
+}
