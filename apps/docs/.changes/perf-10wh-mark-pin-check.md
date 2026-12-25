@@ -1,0 +1,1 @@
+- The task directory contract says when a checklist mark reuses the last full check of its pinned tooling.
