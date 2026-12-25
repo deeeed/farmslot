@@ -88,6 +88,10 @@ import {
   resolveRepeatReviewResumePlan,
 } from '../../run-engine/review-session-chain.js';
 import {
+  captureRunnerSessionBeforePrompt,
+  recaptureRunnerSessionMetadataIfMissing,
+} from '../../runners/dispatch-session-capture.js';
+import {
   assertRunnerLaunchPrerequisites,
   blindLaunchEnvironment,
   buildLaunchCommand,
@@ -136,10 +140,9 @@ import {
 } from '../../runners/scripted-config.js';
 import { dispatchStartedAtMs } from '../../runners/session-path-resolution.js';
 import {
-  captureRunnerSessionMetadata,
   isRunnerAliveUnderPane,
   listRunnerSessionFiles,
-  recaptureRunnerSessionMetadataIfMissing,
+  type RunnerSessionMetadata,
 } from '../../runners/session-process.js';
 import {
   clearedRunnerSessionContextPatch,
@@ -1841,7 +1844,7 @@ export async function dispatchExecute(
     runId: params.runId,
   });
 
-  let sessionMeta: Awaited<ReturnType<typeof captureRunnerSessionMetadata>> = {
+  let sessionMeta: RunnerSessionMetadata = {
     runnerSessionPath: null,
     runnerSessionId: null,
   };
@@ -2075,7 +2078,7 @@ export async function dispatchExecute(
     };
     let promptSessionCaptureOptions = {};
     if (!resumedReviewSession) {
-      sessionMeta = await captureRunnerSessionMetadata(
+      sessionMeta = await captureRunnerSessionBeforePrompt(
         vars,
         runner,
         sessionFilesBefore,

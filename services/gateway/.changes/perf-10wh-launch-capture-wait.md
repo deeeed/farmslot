@@ -1,0 +1,1 @@
+- Claude, Codex and Grok workers get their task sooner after launch. Dispatch no longer waits 20 seconds or more for a session file that these runners only create after the first prompt.
