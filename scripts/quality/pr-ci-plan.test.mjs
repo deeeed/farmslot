@@ -331,11 +331,16 @@ test('PR scope excludes main advances present in the synthetic merge checkout', 
     ['core.hooksPath', '/dev/null'],
   ])
     git('config', key, value);
-  git('commit', '-q', '--allow-empty', '-m', 'base');
+  mkdirSync(path.join(root, 'scripts/lib'), { recursive: true });
+  writeFileSync(path.join(root, 'scripts/lib/moved.mjs'), 'export const moved = true;\n');
+  git('add', '.');
+  git('commit', '-q', '-m', 'base');
   const base = git('rev-parse', 'HEAD');
   git('checkout', '-q', '-b', 'pr');
   mkdirSync(path.join(root, 'scripts/quality'), { recursive: true });
   writeFileSync(path.join(root, 'scripts/quality/change.mjs'), 'export {};\n');
+  mkdirSync(path.join(root, 'packages'));
+  git('mv', 'scripts/lib/moved.mjs', 'packages/moved.mjs');
   git('add', '.');
   git('commit', '-q', '-m', 'CI change');
   const head = git('rev-parse', 'HEAD');
@@ -348,7 +353,7 @@ test('PR scope excludes main advances present in the synthetic merge checkout', 
   assert.match(git('diff', '--name-only', `${base}...HEAD`), /upstream\.ts/);
   assert.deepEqual(
     prChangedFiles(root, { base: { ref: 'main', sha: base }, head: { sha: head } }),
-    ['scripts/quality/change.mjs'],
+    ['packages/moved.mjs', 'scripts/lib/moved.mjs', 'scripts/quality/change.mjs'],
   );
 });
 
@@ -438,6 +443,40 @@ test('inline plan works without an artifact and keeps selection scoped to suite 
     assert.notEqual(refused.status, 0, String(install));
     assert.match(refused.stderr, new RegExp(`Install validation result: ${install}`));
   }
+});
+
+test('PRs run the main-only shell and typecheck discovery guards when their inputs change', async () => {
+  const { createPrPlan } = await import('./pr-ci-plan.mjs');
+  const typecheckTest = 'scripts/quality/run-typecheck.test.mjs';
+  const guards = (changed, selected = []) => {
+    const plan = createPrPlan({ root: process.cwd(), changed, workspaces: [], selected });
+    return plan.jobs
+      .flatMap(({ tasks }) => tasks.map(({ id }) => id))
+      .filter((id) => ['shell-script-tests', 'typecheck-discovery'].includes(id))
+      .sort();
+  };
+  for (const file of [
+    'scripts/deploy-node.sh',
+    'scripts/quality/nested/check.sh',
+    'scripts/lib/deploy-paths.mts',
+    'scripts/tests/deploy-node-path.test.sh',
+    'scripts/tests/fixtures/input.json',
+  ])
+    assert.deepEqual(guards([file]), ['shell-script-tests'], file);
+  for (const file of [
+    'package.json',
+    'packages/new-workspace/package.json',
+    'services/node/tsconfig.json',
+    'apps/command-center/ui/tsconfig.json',
+  ])
+    assert.deepEqual(guards([file]), ['typecheck-discovery'], file);
+  for (const file of ['scripts/build-meta.mjs', 'apps/docs/package.json.md', 'install.sh'])
+    assert.deepEqual(guards([file]), [], file);
+  assert.deepEqual(guards(null), ['shell-script-tests', 'typecheck-discovery']);
+  // The import graph can select the suite too; it still has one owner.
+  assert.deepEqual(guards(['package.json', typecheckTest], [typecheckTest]), [
+    'typecheck-discovery',
+  ]);
 });
 
 test('script batches keep native Node tests separate from typed tests', async () => {

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 
 import { commandCenterPrTasks, pinnedParityTests } from './lib/pr-ci-command-center-tasks.mjs';
+import { repositoryGuardPrTasks } from './lib/pr-ci-repository-guard-tasks.mjs';
 import { isMainModule } from './lib/step-timing.mjs';
 import { ownerOf, readGraph, selectAffectedTests } from './affected-tests.mjs';
 import { ciParitySteps } from './ci-local.mjs';
@@ -329,6 +330,7 @@ export function createPrPlan({
     tasks.push(
       command('ci-selection-contracts', ['node', '--test', ...CI_SELECTION_CONTRACT_TESTS], 15),
     );
+  tasks.push(...repositoryGuardPrTasks(command, changed));
   if (touches(['services/node/', 'scripts/deploy-node', 'scripts/lib/launchd-reload', '.github/']))
     tasks.push(
       command(
@@ -470,11 +472,13 @@ export function prChangedFiles(root, pullRequest) {
   for (const name of GIT_LOCATION_ENV) delete env[name];
   // The checked-out synthetic merge can include main commits newer than the
   // event's base SHA. Compare the PR head against the fetched base branch.
-  const result = spawnSync(
-    'git',
-    ['diff', '--name-only', '-z', `origin/${pullRequest.base.ref}...${pullRequest.head.sha}`],
-    { cwd: root, env, encoding: 'utf8' },
-  );
+  // A rename lists both paths, so checks that watched the old one still run.
+  const range = `origin/${pullRequest.base.ref}...${pullRequest.head.sha}`;
+  const result = spawnSync('git', ['diff', '--no-renames', '--name-only', '-z', range], {
+    cwd: root,
+    env,
+    encoding: 'utf8',
+  });
   if (result.status !== 0) throw new Error(`Cannot determine PR changes: ${result.stderr}`);
   return result.stdout.split('\0').filter(Boolean);
 }
