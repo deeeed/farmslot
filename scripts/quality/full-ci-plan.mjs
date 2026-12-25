@@ -39,6 +39,20 @@ function taskSeconds(task) {
   return 12;
 }
 
+function pipelineSeconds(tasks, measuredPipelines) {
+  return (
+    measuredPipelines[pipelineKey(tasks[0])] / 1000 ||
+    tasks.reduce((sum, task) => sum + taskSeconds(task), 0)
+  );
+}
+
+/** GitHub starts matrix jobs in order, so the longest must not wait for a free slot. */
+export function fullCiMatrix(plan) {
+  return [...plan.jobs]
+    .sort((a, b) => b.seconds - a.seconds || a.id.localeCompare(b.id))
+    .map(({ id, lint, node24 }) => ({ id, lint: Boolean(lint), node24: Boolean(node24) }));
+}
+
 export function createFullPlan(root, durations = {}, measuredPipelines = pipelineDurations) {
   const baseline = monolithicCommands(root);
   const unique = [...new Map(baseline.map((task) => [commandKey(task), task])).values()];
@@ -57,7 +71,8 @@ export function createFullPlan(root, durations = {}, measuredPipelines = pipelin
   const coveredGateway = new Set(
     gatewayFiles.map((file) => JSON.stringify([file, gateway.runner.profile])),
   );
-  const jobs = balance(gatewayFiles, 8, (file) => durations[file] ?? 1500).map((files, index) => {
+  const fileMs = (file) => durations[file] ?? 1500;
+  const jobs = balance(gatewayFiles, 8, fileMs).map((files, index) => {
     const cwd = path.relative(root, gateway.runner.cwd).split(path.sep).join('/');
     const args = [
       'node',
@@ -73,6 +88,7 @@ export function createFullPlan(root, durations = {}, measuredPipelines = pipelin
     ];
     return {
       id: `gateway-${index + 1}`,
+      seconds: files.reduce((sum, file) => sum + fileMs(file), 0) / 1000,
       tasks: [{ ...gateway.task, cwd: '.', command: quoteCommand(args), words: args }],
     };
   });
@@ -101,16 +117,12 @@ export function createFullPlan(root, durations = {}, measuredPipelines = pipelin
   }
   // Package and generated-doc pipelines retain their command order and checkout.
   // Share the seven existing buckets so slow guards cannot form a second tail.
-  for (const [index, groups] of balance(
-    [...pipelines.values()],
-    7,
-    (tasks) =>
-      measuredPipelines[pipelineKey(tasks[0])] / 1000 ||
-      tasks.reduce((sum, task) => sum + taskSeconds(task), 0),
-  ).entries()) {
+  const seconds = (tasks) => pipelineSeconds(tasks, measuredPipelines);
+  for (const [index, groups] of balance([...pipelines.values()], 7, seconds).entries()) {
     const tasks = groups.flat();
     jobs.push({
       id: `pipeline-${index + 1}`,
+      seconds: groups.reduce((sum, tasks) => sum + seconds(tasks), 0),
       lint: tasks.some((task) => task.command.includes('check-eslint-ratchet')),
       tasks,
     });
@@ -170,7 +182,7 @@ if (isMainModule(import.meta.url)) {
   if (process.env.GITHUB_OUTPUT)
     appendFileSync(
       process.env.GITHUB_OUTPUT,
-      `matrix=${JSON.stringify({ include: plan.jobs.map(({ id, lint, node24 }) => ({ id, lint: Boolean(lint), node24: Boolean(node24) })) })}\n`,
+      `matrix=${JSON.stringify({ include: fullCiMatrix(plan) })}\n`,
     );
   console.log(
     JSON.stringify({

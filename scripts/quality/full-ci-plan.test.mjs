@@ -12,7 +12,7 @@ import {
   monolithicCommands,
   shellCommands,
 } from './full-ci-commands.mjs';
-import { assertCoverage, createFullPlan } from './full-ci-plan.mjs';
+import { assertCoverage, createFullPlan, fullCiMatrix } from './full-ci-plan.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const plan = createFullPlan(root);
@@ -70,6 +70,29 @@ test('shared pipeline buckets preserve package command order and all coverage wi
   assert.equal(fallback.jobs.length, 15);
   assert.deepEqual(fallback.coverage.baseline, plan.coverage.baseline);
   assert.equal(plan.jobs.filter((job) => job.node24).length, 1);
+});
+
+test('the emitted matrix starts the longest jobs first and keeps every job', () => {
+  const slow = createFullPlan(root, {}, { lint: 1_000_000, format: 900_000 });
+  const matrix = fullCiMatrix(slow);
+  const byId = new Map(slow.jobs.map((job) => [job.id, job]));
+  const jobWith = (label) => slow.jobs.find((job) => job.tasks.some((t) => t.label === label));
+  assert.deepEqual(
+    matrix.slice(0, 2).map(({ id }) => id),
+    [jobWith('lint').id, jobWith('format').id],
+  );
+  const seconds = matrix.map(({ id }) => byId.get(id).seconds);
+  assert.ok(seconds.every((value) => value > 0));
+  assert.deepEqual(
+    seconds,
+    [...seconds].sort((a, b) => b - a),
+  );
+  assert.deepEqual(
+    [...matrix].sort((a, b) => a.id.localeCompare(b.id)),
+    slow.jobs
+      .map(({ id, lint, node24 }) => ({ id, lint: Boolean(lint), node24: Boolean(node24) }))
+      .sort((a, b) => a.id.localeCompare(b.id)),
+  );
 });
 
 test('generated docs cannot pass a clean-tree guard in a different or earlier checkout stage', () => {
