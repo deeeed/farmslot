@@ -26,6 +26,7 @@ const connected: StartupRunAuthority = { ...pending, status: 'connected', worksp
 test('cold protected links preserve their internal destination and full query until farm auth', () => {
   assert.equal(startupRunDestination(href), href);
   assert.equal(startupRunDestination('/run/run-2?tab=diff'), '/run/run-2?tab=diff');
+  assert.equal(startupRunDestination('/native?sessionId=a'), '/native?sessionId=a');
   assert.equal(
     resolveStartupRunDestination(href, { ...pending, startupWorkspace: undefined }),
     undefined,
@@ -54,6 +55,7 @@ test('external, pairing, settings and invalid targets are not captured', () => {
     '/pair?code=secret',
     '/settings',
     '/evidence/..',
+    '/native-file?path=a',
   ])
     assert.equal(startupRunDestination(invalid), null);
 });

@@ -78,7 +78,7 @@ export function useStartupRunRedirect(rememberedAccess: WorkspaceAccess): boolea
     if (!focused || !destination || !target) return;
     const live = useConnectionStore.getState();
     if (
-      target === destination.href &&
+      resolved !== null &&
       (live.startupWorkspace !== authority.startupWorkspace ||
         live.principalId !== authority.principalId ||
         live.signedOut ||
