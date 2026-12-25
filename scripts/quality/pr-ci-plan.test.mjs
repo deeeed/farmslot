@@ -331,11 +331,16 @@ test('PR scope excludes main advances present in the synthetic merge checkout', 
     ['core.hooksPath', '/dev/null'],
   ])
     git('config', key, value);
-  git('commit', '-q', '--allow-empty', '-m', 'base');
+  mkdirSync(path.join(root, 'scripts/lib'), { recursive: true });
+  writeFileSync(path.join(root, 'scripts/lib/moved.mjs'), 'export const moved = true;\n');
+  git('add', '.');
+  git('commit', '-q', '-m', 'base');
   const base = git('rev-parse', 'HEAD');
   git('checkout', '-q', '-b', 'pr');
   mkdirSync(path.join(root, 'scripts/quality'), { recursive: true });
   writeFileSync(path.join(root, 'scripts/quality/change.mjs'), 'export {};\n');
+  mkdirSync(path.join(root, 'packages'));
+  git('mv', 'scripts/lib/moved.mjs', 'packages/moved.mjs');
   git('add', '.');
   git('commit', '-q', '-m', 'CI change');
   const head = git('rev-parse', 'HEAD');
@@ -348,7 +353,7 @@ test('PR scope excludes main advances present in the synthetic merge checkout', 
   assert.match(git('diff', '--name-only', `${base}...HEAD`), /upstream\.ts/);
   assert.deepEqual(
     prChangedFiles(root, { base: { ref: 'main', sha: base }, head: { sha: head } }),
-    ['scripts/quality/change.mjs'],
+    ['packages/moved.mjs', 'scripts/lib/moved.mjs', 'scripts/quality/change.mjs'],
   );
 });
 
