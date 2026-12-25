@@ -512,7 +512,7 @@
     "services/gateway/src/methods/terminal.ts": 920,
     "services/gateway/src/methods/tmux-workers.ts": 931,
     "services/gateway/src/methods/worker-session-history.ts": 526,
-    "services/gateway/src/node-support/ensure.ts": 652,
+    "services/gateway/src/node-support/ensure.ts": 643,
     "services/gateway/src/node-support/remote-command.ts": 756,
     "services/gateway/src/pr-monitoring/dispatch.ts": 565,
     "services/gateway/src/pr-monitoring/store.ts": 691,
