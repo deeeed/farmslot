@@ -172,6 +172,8 @@ export class ResourceStoreWorkerClient {
         writeOp('retainContent', { key, accessedAt, placement }),
       deleteContent: (key) => writeOp('deleteContent', { key }),
       listContent: () => readOp('listContent', []),
+      getAliasedArtifacts: (maxBytes) =>
+        readOp<StoredResourceContent[]>('getAliasedArtifacts', [], { maxBytes }),
       byteTotals: () => readOp('byteTotals', { queries: 0, content: 0 }),
       deleteAll: () => {
         if (deleted) return Promise.resolve();

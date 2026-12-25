@@ -56,7 +56,7 @@ test('the retention inventory reads the pool directory once for all of its slots
     t.mock.restoreAll();
     syncBuiltinESMExports();
   });
-  const references = await nodeSupportRetentionReferences(vars);
+  const references = await nodeSupportRetentionReferences(vars, { bundles: {}, runIds: [] });
   assert.equal(references.selectionPaths.length, slotIds.length);
   assert.equal(poolDirectoryStats, 1, 'one pool read, not one per slot');
 });

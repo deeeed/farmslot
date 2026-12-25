@@ -1,0 +1,1 @@
+- Session lists no longer resend every session when one changes: a client that holds the list gets only the changed rows, so slow phone links stop timing out on it. The first read, and the first after a gateway restart, still send the whole list. Older clients see no change.

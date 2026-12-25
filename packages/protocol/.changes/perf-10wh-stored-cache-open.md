@@ -1,0 +1,2 @@
+- Add an optional `getAliasedArtifacts(maxBytes)` resource store read, so startup no longer waits for one request per saved report before it shows cached data.
+- A saved-data read that fails during sign-out no longer keeps the signed-out account's saved data from being deleted.

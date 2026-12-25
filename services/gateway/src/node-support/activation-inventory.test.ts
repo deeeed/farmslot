@@ -119,7 +119,23 @@ test('one-shot inventory finds active fixture ownership on disk with an empty ru
     }),
   );
   assert.equal(listRuns().runs.length, 0);
-  const references = await nodeSupportRetentionReferences(await loadSlotVars('fixture-1'));
+  const nodeInventory = {
+    bundles: {},
+    runIds: [
+      'active',
+      'archived-failure',
+      'archived-owner',
+      'discarded-failure',
+      'ended',
+      'retained-failure',
+      'unknown-to-this-gateway',
+      'worker-failed',
+    ],
+  };
+  const references = await nodeSupportRetentionReferences(
+    await loadSlotVars('fixture-1'),
+    nodeInventory,
+  );
   const fixturePaths = [
     path.join(home, '.farmslot-runtime/slot/temp/farmslot/.observability/node-support-hash'),
     path.join(home, 'slot/temp/farmslot/ci-parity'),
@@ -142,8 +158,8 @@ test('one-shot inventory finds active fixture ownership on disk with an empty ru
     'worker-failed',
   ]);
   const next = await Promise.all([
-    nodeSupportRetentionReferences(await loadSlotVars('fixture-1')),
-    nodeSupportRetentionReferences(await loadSlotVars('fixture-1')),
+    nodeSupportRetentionReferences(await loadSlotVars('fixture-1'), nodeInventory),
+    nodeSupportRetentionReferences(await loadSlotVars('fixture-1'), nodeInventory),
   ]);
   assert.equal(references.runInventory?.generation, '1');
   assert.equal(references.runInventory?.capturedThrough, '2');

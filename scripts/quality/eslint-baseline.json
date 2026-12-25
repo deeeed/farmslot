@@ -878,10 +878,6 @@
       "count": 1
     },
     {
-      "key": "services/gateway/src/node-support/ensure.ts:preserve-caught-error",
-      "count": 1
-    },
-    {
       "key": "services/gateway/src/node-support/files.ts:preserve-caught-error",
       "count": 1
     },

@@ -2,9 +2,14 @@ import type {
   NativeSessionReadResult,
   NativeSessionTargetParams,
 } from '../../rpc/native-session.js';
+import type {
+  NativeSessionListReply,
+  NativeSessionListResult,
+} from '../../rpc/native-session-list.js';
 import { Methods } from '../../rpc/registry.js';
 import type { WorkspaceIndexResult } from '../../rpc/workspace-index.js';
 import type { NativeHistoryReader } from '../native-history-read.js';
+import { readNativeSessionList } from '../native-session-list-query.js';
 import type { ResourceStore } from '../store.js';
 import type { ResourceQueryPlacement } from '../types.js';
 import { isWorkspaceIndexMethod, readWorkspaceIndex } from '../workspace-index-query.js';
@@ -72,6 +77,15 @@ function executeRead(
       metrics.request<WorkspaceIndexResult>(entry.query.method, params, signal);
     // An unchanged list keeps the one already stored; only its age moved.
     return readWorkspaceIndex(entry.query.params, held, request).then((reply) =>
+      reply.data === held ? { ...reply, assembled: true } : reply,
+    );
+  }
+  if (entry.query.method === Methods.NATIVE_SESSION_LIST) {
+    const held = entry.state.data as NativeSessionListResult | undefined;
+    const request = (params: unknown) =>
+      metrics.request<NativeSessionListReply>(Methods.NATIVE_SESSION_LIST, params, signal);
+    // As above: an unchanged list keeps the one already stored.
+    return readNativeSessionList(entry.query.params, held, request).then((reply) =>
       reply.data === held ? { ...reply, assembled: true } : reply,
     );
   }

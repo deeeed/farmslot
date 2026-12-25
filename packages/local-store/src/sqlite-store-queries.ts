@@ -1,11 +1,13 @@
-import type {
-  ContentKey,
-  ResourceContentCohort,
-  ResourceContentOrigin,
-  ResourceStoreQueryStats,
-  ResourceStoreQueryStatsOptions,
-  StoredResourceContentInfo,
-  StoredResourceQueryInfo,
+import {
+  type ContentKey,
+  type ResourceContentCohort,
+  type ResourceContentOrigin,
+  type ResourceStoreQueryStats,
+  type ResourceStoreQueryStatsOptions,
+  type StoredResourceContent,
+  type StoredResourceContentInfo,
+  type StoredResourceQueryInfo,
+  takeAliasedArtifacts,
 } from '@farmslot/protocol/client-cache';
 
 import type { ResourceSqliteDatabase, SqliteValue } from './sqlite-store.js';
@@ -115,4 +117,41 @@ export async function listSqliteContent(
     const aliases = byId.get(`${info.kind}:${info.id}`);
     return { ...info, ...(aliases?.length ? { aliases } : {}) };
   });
+}
+
+/**
+ * SQLite keeps a row's size and recency behind its body, so listing the whole table reads every
+ * stored byte. Going through the aliases reads only the artifacts that can be resident.
+ */
+export async function readSqliteAliasedArtifacts(
+  db: ResourceSqliteDatabase,
+  storeId: number,
+  maxBytes: number,
+  available: () => boolean,
+): Promise<StoredResourceContent[]> {
+  const rows = await db.all<StoredResourceContentInfo & { alias: string }>(
+    `SELECT c.kind, c.id, c.bytes, c.origin, c.cohort, c.accessed_at AS accessedAt, a.alias
+      FROM resource_content_aliases a
+      JOIN resource_content c ON c.store_id = a.store_id AND c.kind = a.kind AND c.id = a.id
+      WHERE a.store_id = ? AND a.kind = 'artifact' ORDER BY c.id, a.alias`,
+    [storeId],
+  );
+  const byId = new Map<string, StoredResourceContentInfo & { aliases: string[] }>();
+  for (const { alias, ...info } of rows) {
+    const held = byId.get(info.id);
+    if (held) held.aliases.push(alias);
+    else byId.set(info.id, { ...info, aliases: [alias] });
+  }
+  // Another connection may evict or replace a body after the listing, so each is charged as read.
+  const read = async ({ kind, id }: ContentKey) => {
+    const saved = (
+      await db.all<{ data: Uint8Array | null }>(
+        'SELECT data FROM resource_content WHERE store_id = ? AND kind = ? AND id = ?',
+        [storeId, kind, id],
+      )
+    )[0];
+    // A native driver may bind an empty array as NULL.
+    return saved && { data: new Uint8Array(saved.data ?? []) };
+  };
+  return takeAliasedArtifacts([...byId.values()], maxBytes, read, available);
 }
