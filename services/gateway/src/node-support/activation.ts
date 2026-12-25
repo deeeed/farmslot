@@ -244,6 +244,29 @@ export interface NodeSupportActivationParams {
   verifyCommand: string;
 }
 
+/** Collects the bundles a run's reference names; `pattern` is the activation's support-path pattern. */
+const INSPECT_REFERENCE_PYTHON = `def inspect(reference,hashes):
+ try:
+  mode=reference.lstat().st_mode # Fails when unreadable, where is_file() can answer False.
+  if stat.S_ISLNK(mode):
+   hashes.update(m.decode() for m in pattern.findall(os.fsencode(os.readlink(reference))));return
+  if stat.S_ISDIR(mode):
+   for child in reference.iterdir():inspect(child,hashes)
+   return
+  if not stat.S_ISREG(mode):return
+  with reference.open('rb') as source:
+   tail=b''
+   while True:
+    chunk=source.read(65536)
+    if not chunk:break
+    data=tail+chunk
+    hashes.update(m.decode() for m in pattern.findall(data))
+    if re.fullmatch(rb'[a-f0-9]{64}',data.strip()):hashes.add(data.strip().decode())
+    tail=data[-256:]
+ except (FileNotFoundError,NotADirectoryError):
+  return # A fixture may be replaced during sync; prior observations remain retained.
+`;
+
 /** Publish, verify, select and prune under one node-owned lock, including other gateways. */
 export function buildNodeSupportActivationCommand(params: NodeSupportActivationParams): string {
   const payload = {
@@ -256,7 +279,7 @@ from pathlib import Path
 # Logs show stderr's first line: lead with the exception, then its traceback.
 def report(kind,error,trace):sys.stderr.write(kind.__name__+': '+str(error)+'\\n');traceback.print_exception(kind,error,trace)
 sys.excepthook=report
-${NODE_SUPPORT_LISTING_PYTHON}d=json.load(sys.stdin);root=Path(d['supportRoot']);root.mkdir(parents=True,exist_ok=True)
+${NODE_SUPPORT_LISTING_PYTHON}${INSPECT_REFERENCE_PYTHON}d=json.load(sys.stdin);root=Path(d['supportRoot']);root.mkdir(parents=True,exist_ok=True)
 assert not root.is_symlink()
 with (root/'.activation.lock').open('a') as lock:
  end=time.monotonic()+30
@@ -300,26 +323,6 @@ with (root/'.activation.lock').open('a') as lock:
  active=root/'.active-run-references';active.mkdir(exist_ok=True)
  inventory=d['references'].get('runInventory',{})
  pattern=re.compile(b'(?:'+re.escape(os.fsencode(root))+b'|'+re.escape(os.fsencode(d['legacySupportSuffix']))+rb')/([a-f0-9]{64})(?=$|[\\s/"\\x27\\x5c])')
- def inspect(reference,hashes):
-  try:
-   mode=reference.lstat().st_mode # Fails when unreadable, where is_file() can answer False.
-   if stat.S_ISLNK(mode):
-    hashes.update(m.decode() for m in pattern.findall(os.fsencode(os.readlink(reference))));return
-   if stat.S_ISDIR(mode):
-    for child in reference.iterdir():inspect(child,hashes)
-    return
-   if not stat.S_ISREG(mode):return
-   with reference.open('rb') as source:
-    tail=b''
-    while True:
-     chunk=source.read(65536)
-     if not chunk:break
-     data=tail+chunk
-     hashes.update(m.decode() for m in pattern.findall(data))
-     if re.fullmatch(rb'[a-f0-9]{64}',data.strip()):hashes.add(data.strip().decode())
-     tail=data[-256:]
-  except (FileNotFoundError,NotADirectoryError):
-   return # A fixture may be replaced during sync; prior observations remain retained.
  for run in d['references'].get('activeRuns',[]):
   name=hashlib.sha256(run['runId'].encode()).hexdigest()+'.json'
   record=active/name
