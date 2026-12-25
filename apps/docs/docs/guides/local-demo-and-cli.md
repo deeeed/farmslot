@@ -66,6 +66,7 @@ Manual and disabled slots do not accept automatic dispatch.
 | ---------------------------- | --------------------------------------------------------------------------------------- |
 | `farmslot fleet status`      | Fleet-wide overview of machines, slots, health, and current runs.                       |
 | `farmslot quota`             | Weekly and 5h subscription windows, % left and resets for every host and provider seat. |
+| `farmslot profile bootstrap` | Create spare Claude and Codex accounts on nodes and print how to sign in to each.       |
 | `farmslot slot check <id>`   | Read-only deep health check for one slot.                                               |
 | `farmslot slot prepare <id>` | Sync fixtures, checkout branch, and run project preflight.                              |
 | `farmslot dispatch preview`  | Preview slot/project fit before creating a run.                                         |

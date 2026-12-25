@@ -27,6 +27,7 @@ import {
 import { slotRealpath } from '../../core/slot-io.js';
 import { shellQuote } from '../../core/tmux.js';
 import { blindTrialWorkerBoundary } from '../../evals/blind-git.js';
+import { trialLibraryBindings } from '../../evals/trial-recipe-libraries.js';
 import { getRun, persistRunNow, updateRun } from '../../runs/store.js';
 import { assertNativeRunOwner } from '../../security/native-worker-owner.js';
 import { runTaskLibraries } from '../../tasks/pinned-libraries.js';
@@ -193,6 +194,7 @@ export async function rehomeNativeParkHandle(
     harnessProfileId: explicitPiHarnessProfileForRun(run, handle.runnerId),
     vars,
     taskLibraries: runTaskLibraries(run),
+    ...trialLibraryBindings(run, vars, owner.context.role),
     blind: blindTrialWorkerBoundary(run, owner.context.role),
     project: projectVars.projectJson,
     projectVars,

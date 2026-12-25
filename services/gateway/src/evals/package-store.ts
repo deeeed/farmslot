@@ -10,6 +10,7 @@ import {
   type EvalPackageAxes,
   type EvalPackageSource,
   type EvalProofInput,
+  type EvalRecipeLibrarySelection,
   type EvalTaskProfile,
   type FamilyDiffProvenance,
   type FamilyObservabilityArtifact,
@@ -53,6 +54,7 @@ import {
   type ScanResultPackageArtifactsOptions,
 } from './package-artifacts.js';
 import { trialComparisonEligibility } from './trial-comparison-eligibility.js';
+import { withPinnedRecipeLibraries } from './trial-recipe-libraries.js';
 import {
   captureVisualEvidence,
   type VisualEvidence,
@@ -194,6 +196,8 @@ export function computeCandidateStrategyFingerprint(input: {
   /** Omitted and blank stay out of the hash so existing default trials still match. */
   prepareProfile?: string;
   domain?: string;
+  /** Trial-only library selection; its order does not matter. */
+  recipeLibraries?: EvalRecipeLibrarySelection;
   /** Explicit harness profile override (e.g. `pi-stock` vs `pi-farmslot-v1`). Omitted keeps default hashes unchanged. */
   harnessProfile?: string;
   /** Normalized Skills override request; omitted keeps default-Skills trials unchanged. */
@@ -211,6 +215,9 @@ export function computeCandidateStrategyFingerprint(input: {
       taskProfile: input.taskProfile,
       ...(prepareProfile ? { prepareProfile } : {}),
       ...(domain ? { domain } : {}),
+      ...(input.recipeLibraries
+        ? { recipeLibraries: [...input.recipeLibraries.requested].sort() }
+        : {}),
       ...(harnessProfile ? { harnessProfile } : {}),
       ...(input.skillsSource ? { skillsSource: input.skillsSource } : {}),
     }),
@@ -600,6 +607,7 @@ async function captureEvalPackage(
   };
   return {
     ...currentPackage,
+    ...withPinnedRecipeLibraries(currentPackage, taskDir),
     comparisonEligibility: trialComparisonEligibility(run, link.blind),
     ...(link.blind?.firstOutput?.proofPackage
       ? { proofOutputSha256: link.blind.firstOutput.proofPackage.sha256 }

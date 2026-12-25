@@ -43,6 +43,7 @@ import {
   validateTransportAndWorkspace,
 } from './startup-validation.js';
 import { type ManagerState, type SessionRecord, UUID_PATTERN } from './types.js';
+import { bridgeWorkerConversation, recordWorkerAccountSwitch } from './worker-account-switch.js';
 import {
   assertWorkerLease,
   assertWorkerNotCancelled,
@@ -58,6 +59,7 @@ interface StartSessionOptions {
   workerLaunch?: NativeWorkerLaunch;
   assertResumeCurrent?: () => void;
   relocation?: NativeWorkerResumeParams['relocation'];
+  accountSwitch?: NativeWorkerResumeParams['accountSwitch'];
   requester?: NativeSessionRequester;
   trustedExecutable?: string;
   sessionEnvironmentOverrides?: Readonly<Record<string, string>>;
@@ -195,6 +197,7 @@ async function startSession(options: StartSessionOptions): Promise<NativeSession
     workerLaunch,
     assertResumeCurrent,
     relocation,
+    accountSwitch,
   } = options;
   assertResumeCurrent?.();
   const { requestedName, requestedEnv, profile } = validateInitialSessionOptions(
@@ -219,6 +222,7 @@ async function startSession(options: StartSessionOptions): Promise<NativeSession
           profile,
           assertResumeCurrent,
           relocation,
+          accountSwitch,
         )
       : undefined;
   const continuation = options.continuation ?? previous?.context;
@@ -242,6 +246,7 @@ async function startSession(options: StartSessionOptions): Promise<NativeSession
         : options.sessionEnvironmentOverrides,
       standaloneEnv: requestedEnv,
     });
+  const bridged = await bridgeWorkerConversation(previous, accountSwitch, profile);
   // Validation above awaits filesystem/process probes. Recheck synchronously before reservation.
   const existing = recheckReservationPreconditions({ ...options, transport, profile, previous });
   if (existing) return createdSession(existing);
@@ -284,6 +289,7 @@ async function startSession(options: StartSessionOptions): Promise<NativeSession
     discoveredSkills,
     previous,
   );
+  recordWorkerAccountSwitch(state, record, previous?.info, accountSwitch, bridged);
   return launchAdapter({
     state,
     record,
@@ -298,7 +304,8 @@ async function startSession(options: StartSessionOptions): Promise<NativeSession
     processSandbox,
     profile,
     workerLaunch,
-    allowAccountSwitch: !workerLaunch && previous?.context.accountSwitchPending === '1',
+    allowAccountSwitch:
+      Boolean(accountSwitch) || (!workerLaunch && previous?.context.accountSwitchPending === '1'),
   });
 }
 
@@ -456,6 +463,7 @@ export function resumeWorkerSession(
       workerLaunch: launch,
       assertResumeCurrent: assertCurrent,
       relocation: params.relocation,
+      accountSwitch: params.accountSwitch,
     }),
   );
 }

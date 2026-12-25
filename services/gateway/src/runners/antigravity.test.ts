@@ -45,7 +45,7 @@ import { getNode, registerNode, unregisterByWs } from '../fleet/machine-registry
 import { handleNodeResponse, sendNodeRequest } from '../fleet/node-rpc.js';
 import { createPoolWatcherHandlers, NATIVE_POOL_CHANGE_COALESCE_MS } from '../fleet/state.js';
 import { resolvePreviewExecution, resolvePreviewModel } from '../methods/dispatch/preview.js';
-import { axesForTrialTransport } from '../methods/eval/candidate-setup.js';
+import { axesForTrialTransport, trialRunTransport } from '../methods/eval/candidate-setup.js';
 import {
   GatewayNativeObservations,
   nativeReadInterests,
@@ -234,12 +234,13 @@ test('Antigravity dispatch without a model never inherits Claude default and req
 });
 
 test('eval strategy resolves native-only transport before hashing and allows both transports for antigravity', (t) => {
+  const nativeOnly = makeNativeOnly(t, 'claude');
   const nativeOnlyAxes = {
-    runner: { name: makeNativeOnly(t, 'claude') },
+    runner: { name: nativeOnly },
     model: { name: 'sonnet' },
   };
-  const omitted = axesForTrialTransport(nativeOnlyAxes, undefined);
-  const explicit = axesForTrialTransport(nativeOnlyAxes, 'native');
+  const omitted = axesForTrialTransport(nativeOnlyAxes, trialRunTransport(undefined, nativeOnly));
+  const explicit = axesForTrialTransport(nativeOnlyAxes, trialRunTransport('native', nativeOnly));
   assert.equal(omitted.transport, 'native');
   assert.deepEqual(omitted, explicit);
   assert.equal(
@@ -256,15 +257,17 @@ test('eval strategy resolves native-only transport before hashing and allows bot
       taskProfile: 'dev',
     }),
   );
-  assert.throws(() => axesForTrialTransport(nativeOnlyAxes, 'tmux'), /requires native transport/);
+  assert.throws(() => trialRunTransport('tmux', nativeOnly), /requires native transport/);
 
   const agyAxes = {
     runner: { name: 'antigravity' },
     model: { name: 'gemini-3.8-flash-low' },
   };
-  assert.deepEqual(axesForTrialTransport(agyAxes, 'tmux'), agyAxes);
-  assert.deepEqual(axesForTrialTransport(agyAxes, undefined), agyAxes);
-  assert.equal(axesForTrialTransport(agyAxes, 'native').transport, 'native');
+  const agyTransport = (transport?: 'tmux' | 'native') =>
+    axesForTrialTransport(agyAxes, trialRunTransport(transport, 'antigravity')).transport;
+  assert.equal(agyTransport('tmux'), undefined);
+  assert.equal(agyTransport(), 'native');
+  assert.equal(agyTransport('native'), 'native');
 });
 
 test('resolveTrustedNativeExecutable and resolveTrustedNativeExecutablesForNode share MACHINE_RUNNER_PATH_FIELDS', async () => {

@@ -22,14 +22,17 @@ import {
   decodeArchiveIds,
   decodeAttachmentChunk,
   decodeAttachmentInputs,
+  decodeCloseGuard,
   decodeQueuedOrLifecycleRequest,
   decodeWorkerSource,
+  decodeWorkerTarget,
   type WorkerContinuation,
 } from './ipc-decoders.js';
 import { parseNativeSessionRequester } from './requester.js';
 import { withEnsureSafeReadRoots } from './safe-read-approval.js';
 import {
   decodeNativeWorkerLaunch,
+  decodeNativeWorkerResumeChanges,
   NATIVE_WORKER_CANCEL,
   NATIVE_WORKER_CANCEL_COMMAND,
   NATIVE_WORKER_CLOSE,
@@ -75,6 +78,7 @@ export interface HostIdentity {
   supportsWorkerStopAttestation?: boolean;
   supportsStructuredResults?: boolean;
   supportsWorkerRelocation?: boolean;
+  supportsWorkerAccountSwitch?: boolean;
   supportsProfiles?: boolean;
   /** archiveSessions moves settled sessions' journals out of startup replay. */
   supportsSessionArchive?: boolean;
@@ -198,6 +202,7 @@ export type HostRequest =
       id: string;
       generation: string;
       leaseId: string;
+      ifFailedCommandId?: string;
     }
   | {
       method: typeof NATIVE_WORKER_CANCEL;
@@ -401,9 +406,7 @@ export function decodeRequest(value: unknown): HostRequest {
           resumeSessionId: string(v, 'resumeSessionId'),
           generation: string(v, 'generation'),
           commandId: string(v, 'commandId'),
-          ...(v.relocation !== undefined
-            ? { relocation: { fromCwd: string(object(v.relocation), 'fromCwd') } }
-            : {}),
+          ...decodeNativeWorkerResumeChanges(v),
         },
         launch: decodeNativeWorkerLaunch(p.launch),
       };
@@ -502,12 +505,7 @@ export function decodeRequest(value: unknown): HostRequest {
       NATIVE_WORKER_TRANSFER,
     ].includes(String(method))
   ) {
-    const target = {
-      owner,
-      id,
-      generation: string(p, 'generation'),
-      leaseId: string(p, 'leaseId'),
-    };
+    const target = decodeWorkerTarget(owner, id, p);
     if (method === NATIVE_WORKER_TRANSFER) return decodeWorkerTransferRequest(target, p);
     if (method === NATIVE_WORKER_SEND || method === NATIVE_WORKER_STEER) {
       const attachments = decodeAttachmentInputs(p.attachments);
@@ -528,7 +526,7 @@ export function decodeRequest(value: unknown): HostRequest {
       method === NATIVE_WORKER_INTERRUPT ||
       method === NATIVE_WORKER_CONFIRM_STOPPED
     )
-      return { method, ...target };
+      return { method, ...target, ...decodeCloseGuard(method, p) };
   }
   if (method === 'read' || method === NATIVE_WORKER_READ) {
     if (

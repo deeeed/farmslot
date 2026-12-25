@@ -612,6 +612,23 @@ test('createRun records the privacy tier, hands it to children and refuses an un
   );
 });
 
+test('createRun records the account failover policy, hands it to children and refuses an unknown one', async (t) => {
+  const params = { flowType: 'dev' as const, project: 'demo', ticketOrPr: 'PLAN-3' };
+  const parent = createRun({ ...params, autoFailover: 'same-runner-only' });
+  t.after(() => cleanupRun(parent.id));
+  assert.equal(parent.autoFailover, 'same-runner-only');
+  const child = { ...params, parentRunId: parent.id, familyId: parent.familyId };
+  assert.equal(buildRunRecord(child).autoFailover, 'same-runner-only');
+  assert.equal(buildRunRecord({ ...child, autoFailover: 'off' }).autoFailover, 'off');
+  assert.equal(buildRunRecord(params).autoFailover, undefined);
+  const invalid: unknown = JSON.parse('"always"');
+  assert.throws(
+    // @ts-expect-error TS2322: unknown is not an AutoFailoverPolicy; RPC callers send any JSON
+    () => buildRunRecord({ ...params, autoFailover: invalid }),
+    /autoFailover must be one of: ask, same-runner-only, off/,
+  );
+});
+
 test('createRun preserves explicit safetyTier passed by caller', async (t) => {
   const run = createRun({
     flowType: 'fix-bug',
