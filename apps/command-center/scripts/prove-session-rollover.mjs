@@ -179,7 +179,7 @@ await runProof(
     log('rolled over', successor.id);
 
     // 5. A lane rolled over stays a lane: its parent link lives in the gateway, not on its host.
-    await grow(live, 60 * MIB);
+    await grow(live, 600 * MIB);
     await chat(live);
     await click("id('native-session-rollover-open')");
     // The host keeps no environment values to pass on, so the reader is told before confirming.
@@ -196,7 +196,7 @@ await runProof(
     const gone = path.join(fixture.cwd, 'gone');
     mkdirSync(gone);
     const stuck = await start({ name: 'proof-stuck', cwd: gone });
-    await grow(stuck, 60 * MIB);
+    await grow(stuck, 600 * MIB);
     rmSync(gone, { recursive: true });
     await chat(stuck);
     await click("id('native-session-rollover-open')");
