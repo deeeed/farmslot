@@ -1,0 +1,1 @@
+- Linked nodes accept private command input beside a command, so the gateway can pass credentials on stdin without saving them in a command record.
