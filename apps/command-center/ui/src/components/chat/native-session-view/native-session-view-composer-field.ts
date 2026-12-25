@@ -1,3 +1,5 @@
+import { NATIVE_ATTACHMENT_MAX_COUNT } from '@farmslot/protocol';
+
 import type { InlineTokenComposer } from '../inline-token-composer.js';
 import type { TokenActionDetail, TokensChangedDetail } from '../inline-token-composer.js';
 import { placeDraftTokens } from '../inline-token-draft.js';
@@ -7,6 +9,7 @@ import {
   draftAttachmentsKey,
   putDraftAttachments,
 } from '../native-draft-attachments-store.js';
+import { splitDraftItems } from '../native-pasted-text.js';
 
 import type { NativeSessionViewState } from './native-session-view-state.js';
 
@@ -66,15 +69,30 @@ export function handleTokensChanged(
   const key = draftAttachmentsKey(host, forNewSession);
   for (const id of removed) discardDraftAttachments(key, id);
   if (!restored.length) return;
-  putDraftAttachments(
-    key,
-    restored.map((item) => ({
+  const existingFiles = splitDraftItems(composerItems(host, forNewSession)).files.length;
+  let remainingFileSlots = Math.max(0, NATIVE_ATTACHMENT_MAX_COUNT - existingFiles);
+  const accepted: DraftNativeAttachment[] = [];
+  const rejectedIds: string[] = [];
+  for (const item of restored) {
+    if (item.pastedText === undefined) {
+      if (remainingFileSlots <= 0) {
+        rejectedIds.push(item.attachmentId);
+        continue;
+      }
+      remainingFileSlots -= 1;
+    }
+    accepted.push({
       ...item,
       // Removing it revoked the preview.
       previewUrl: item.previewUrl && URL.createObjectURL(item.file),
       ...(item.status === 'uploading' && !item.stored ? { status: 'pending', progress: 0 } : {}),
-    })),
-  );
+    });
+  }
+  if (accepted.length) putDraftAttachments(key, accepted);
+  if (rejectedIds.length) {
+    composerField(host, forNewSession)?.dropItems(rejectedIds);
+    host.error = `At most ${NATIVE_ATTACHMENT_MAX_COUNT} attachments are allowed per message.`;
+  }
 }
 
 export function handleTokenAction(

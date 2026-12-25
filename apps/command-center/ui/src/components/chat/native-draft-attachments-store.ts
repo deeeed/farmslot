@@ -75,13 +75,14 @@ async function restoreFile(key: string, item: DraftNativeAttachment): Promise<vo
 export function updateDraftAttachments(
   key: string,
   update: (items: readonly DraftNativeAttachment[]) => readonly DraftNativeAttachment[],
+  options?: { keepStoredFiles?: boolean },
 ): void {
   if (!key) return;
   const previous = readDraftAttachments(key);
   const next = update(previous);
   drafts.set(key, next);
   savePastes(key, next);
-  saveDraftFiles(key, previous, next);
+  if (!options?.keepStoredFiles) saveDraftFiles(key, previous, next);
   for (const host of boundHosts) {
     if (draftAttachmentsKey(host, false) === key) host.draftAttachments = [...next];
     if (draftAttachmentsKey(host, true) === key) host.newSessionAttachments = [...next];
@@ -118,9 +119,14 @@ export function showRecoveredDraft(key: string, text: string): void {
 export function releaseDraftAttachments(
   key: string,
   released: readonly Pick<DraftNativeAttachment, 'attachmentId'>[],
+  options?: { keepStoredFiles?: boolean },
 ): void {
   const ids = new Set(released.map((item) => item.attachmentId));
-  updateDraftAttachments(key, (items) => items.filter((item) => !ids.has(item.attachmentId)));
+  updateDraftAttachments(
+    key,
+    (items) => items.filter((item) => !ids.has(item.attachmentId)),
+    options,
+  );
 }
 
 function revokePreviews(items: readonly DraftNativeAttachment[]): void {

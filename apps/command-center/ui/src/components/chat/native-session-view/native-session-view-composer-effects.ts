@@ -272,12 +272,15 @@ export async function sendNativeMessage(
     await host.create(host.session, { text, attachments: items });
     return;
   }
+  const sentDraft = host.draft;
   const revision = host.revision;
   const uploadedRefs: NativeChatAttachmentRef[] = [];
   for (const item of currentAttachments) {
     const ref = await uploadDraftAttachment(host, item.attachmentId);
-    // The view moved to another conversation while uploading; the draft stays with this one.
-    if (revision !== host.revision) return;
+    // The view moved to another conversation, or the draft changed while uploading: keep edits.
+    if (revision !== host.revision || host.draft !== sentDraft || host.replyTarget !== reply) {
+      return;
+    }
     if (!ref) {
       host.error = `Attachment "${item.filename}" failed to upload. Retry or remove it before sending.`;
       return;

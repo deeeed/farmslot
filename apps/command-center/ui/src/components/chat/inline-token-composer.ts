@@ -56,6 +56,7 @@ export class InlineTokenComposer extends ReactiveElement {
     return [...super.observedAttributes, 'disabled'];
   }
 
+  private scope = '';
   private text = '';
   private held: readonly DraftNativeAttachment[] = [];
   /** Every item shown since the draft was last set, so undo can bring a removed one back. */
@@ -119,6 +120,20 @@ export class InlineTokenComposer extends ReactiveElement {
   }
   set disabled(disabled: boolean) {
     this.toggleAttribute('disabled', disabled);
+  }
+
+  get draftKey(): string {
+    return this.scope;
+  }
+  /** Changing conversations resets undo history even when both drafts match (e.g. empty). */
+  set draftKey(key: string) {
+    if (key === this.scope) return;
+    this.scope = key;
+    this.undoStack = [];
+    this.redoStack = [];
+    this.seen.clear();
+    this.last = undefined;
+    this.typedAt = 0;
   }
 
   get value(): string {
@@ -196,6 +211,16 @@ export class InlineTokenComposer extends ReactiveElement {
     if (start < 0) return;
     this.edit(plainDraftText(text), start, start + token.length);
     this.announce();
+  }
+
+  /** Strips rejected tokens (e.g. past the attachment cap) without adding an undo step. */
+  dropItems(ids: readonly string[]): void {
+    let next = this.text;
+    for (const id of ids) next = next.replaceAll(draftToken(id), '');
+    if (next === this.text) return;
+    const end = Math.min(this.selected().end, next.length);
+    this.draw(next);
+    this.setSelectionRange(end, end);
   }
 
   private isFocused(): boolean {

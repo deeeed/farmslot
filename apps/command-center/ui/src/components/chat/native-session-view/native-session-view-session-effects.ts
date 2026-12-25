@@ -11,12 +11,14 @@ import { nativeImplementPrompt, nativeImplementSession } from '@farmslot/protoco
 import { gateway } from '../../../gateway-client.js';
 import { GatewayRequestTimeoutError } from '../../../gateway-request-timeout.js';
 import { safeLsGet, safeLsRemove, safeLsSet } from '../../../utils/storage.js';
+import { saveDraftFiles } from '../composer-file-storage.js';
 import { composeDraftMessage, markFiles, orderDraftItems } from '../inline-token-draft.js';
 import { type DraftNativeAttachment, uploadNativeAttachment } from '../native-attachments.js';
 import {
   draftAttachmentsKey,
   keepSentPreviews,
   putDraftAttachments,
+  readDraftAttachments,
   releaseDraftAttachments,
   showRecoveredDraft,
 } from '../native-draft-attachments-store.js';
@@ -234,8 +236,18 @@ async function deliverCreatedFirstPrompt(
   };
   const commandKey = host.sessionKey(`command:${session.id}`);
   const stillOpen = openConversation(host);
+  const pendingFiles = filesOf(items);
   // A Co-Pilot status update may have opened this session first and recovered them into its draft.
-  releaseDraftAttachments(keys.draft, filesOf(items));
+  releaseDraftAttachments(keys.draft, pendingFiles, { keepStoredFiles: true });
+  // Persist the pending files under the started session before dropping the source's stored copy,
+  // so a reload during upload recovers both text and files without losing IndexedDB payloads.
+  if (pendingFiles.length) {
+    saveDraftFiles(keys.draft, [], pendingFiles);
+    if (firstPrompt && !safeLsGet(keys.text)) safeLsSet(keys.text, firstPrompt);
+    if (source && source !== keys.draft) {
+      saveDraftFiles(source, pendingFiles, readDraftAttachments(source));
+    }
+  }
   const uploaded = await uploadFirstPromptAttachments(
     host,
     session,
@@ -262,6 +274,9 @@ async function deliverCreatedFirstPrompt(
         'The session started. Browser storage is unavailable; send the prompt from this conversation.';
     }
     return false;
+  }
+  if (pendingFiles.length) {
+    saveDraftFiles(keys.draft, pendingFiles, readDraftAttachments(keys.draft));
   }
   keepSentPreviews(host, uploaded.migratedDrafts);
   if (stillOpen()) host.localCommand = command;
@@ -375,8 +390,9 @@ export async function createNativeSession(
     }
     rememberCreatedChat(host, result.session, params.cwd, Boolean(resume));
     // The started session owns them from here: its first message, or its composer if that fails.
+    // Keep stored files durable until deliverCreatedFirstPrompt copies them to the started session.
     // Pastes wait with their typed text: uploads come first, and a reload may too.
-    releaseDraftAttachments(pendingKey, pendingNewAttachments);
+    releaseDraftAttachments(pendingKey, pendingNewAttachments, { keepStoredFiles: true });
     if (host.fixedTarget) host.select(result.session.id, result.session.executionNodeId);
     else host.selectRouted(result.session.id, result.session.executionNodeId);
     host.sessionName = '';

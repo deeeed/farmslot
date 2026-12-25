@@ -371,6 +371,22 @@ test('a late first-upload failure returns its text to a view opened meanwhile', 
   assert.equal(markFiles(reopened.draft, reopened.draftAttachments), 'describe this [Image #1]');
 });
 
+test('editing the draft while send uploads a pending file preserves edits and does not send stale text', async () => {
+  const target = view('edit-during-upload');
+  const key = draftAttachmentsKey(target.host, false);
+  const failed = await attach(target, 'restored.png');
+  putDraftAttachments(key, [{ ...failed, status: 'pending', ref: undefined }]);
+  target.host.draft = `initial ${draftToken(failed.attachmentId)}`;
+  const sending = sendNativeMessage(target.host);
+  await settle();
+  target.host.draft = `initial ${draftToken(failed.attachmentId)} plus more`;
+  target.uploads.at(-1)!.finish();
+  await sending;
+  assert.equal(target.host.localCommand, undefined);
+  assert.equal(target.host.draft, `initial ${draftToken(failed.attachmentId)} plus more`);
+  assert.equal(readDraftAttachments(key)[0]?.status, 'uploaded');
+});
+
 test('closing a held session from its dialog drops its draft even after switching away', async () => {
   const target = view('held');
   const attached = await attach(target, 'held.png');

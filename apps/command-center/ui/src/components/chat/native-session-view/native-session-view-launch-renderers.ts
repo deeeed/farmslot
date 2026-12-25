@@ -27,6 +27,7 @@ import type {
 } from '../inline-token-composer.js';
 import { renderAttachButton } from '../native-attachments.js';
 import { isComposerSubmit } from '../native-composer-actions.js';
+import { draftAttachmentsKey } from '../native-draft-attachments-store.js';
 import { splitDraftItems } from '../native-pasted-text.js';
 import type { NativeProfileSelection } from '../native-profiles.js';
 import type { NativeWorkspacePickDetail } from '../native-workspace-picker.js';
@@ -397,6 +398,7 @@ export function renderNewSessionView(host: NativeSessionViewState) {
         data-testid="native-prompt"
         aria-labelledby="launch-prompt-label"
         ?disabled=${host.busy}
+        .draftKey=${draftAttachmentsKey(host, true)}
         .items=${host.newSessionAttachments ?? []}
         .value=${live(composerDraft(host, true))}
         @paste=${(event: ClipboardEvent) => handleComposerPaste(host, event, true)}

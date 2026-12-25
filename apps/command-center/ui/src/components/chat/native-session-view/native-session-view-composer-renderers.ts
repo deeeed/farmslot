@@ -33,6 +33,7 @@ import {
   renderQueuedFollowUpsStrip,
   type resolveCommandCenterComposerState,
 } from '../native-composer-actions.js';
+import { draftAttachmentsKey } from '../native-draft-attachments-store.js';
 import { splitDraftItems } from '../native-pasted-text.js';
 import { renderSteerWaitingNote } from '../native-queued-controls-ui.js';
 import { renderNativeSessionRequest } from '../native-session-request.js';
@@ -230,6 +231,7 @@ function renderComposerField(
         aria-keyshortcuts="/ i Shift+Escape"
         title="Press i or / to focus, Shift+Esc to leave"
         data-placeholder=${composerState.placeholder}
+        .draftKey=${draftAttachmentsKey(host, false)}
         .items=${host.draftAttachments ?? []}
         .value=${live(composerDraft(host, false))}
         @paste=${(e: ClipboardEvent) => handleComposerPaste(host, e, false)}

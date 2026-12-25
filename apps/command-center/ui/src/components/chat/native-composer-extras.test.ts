@@ -27,6 +27,9 @@ class FakeField extends EventTarget {
     this.write(text, start, start + draftToken(id).length);
     discardDraftAttachments('extras:draft-attachments:preview', id);
   }
+  dropItems(ids: string[]) {
+    for (const id of ids) this.value = this.value.replaceAll(draftToken(id), '');
+  }
   insertText(text: string) {
     this.write(text, this.selectionStart, this.selectionEnd);
   }
@@ -60,6 +63,8 @@ const {
 const { loadPastes } = await import('./native-pasted-text.js');
 const { handleComposerPaste } =
   await import('./native-session-view/native-session-view-card-attachment-effects.js');
+const { handleTokensChanged } =
+  await import('./native-session-view/native-session-view-composer-field.js');
 const { canReply, renderPastePreview, renderReplyBanner, startReply } =
   await import('./native-session-view/native-session-view-composer-extras.js');
 const { sendNativeMessage, takeUnsentDraft } =
@@ -372,4 +377,29 @@ test('the peek header pins the peeked session under its name', () => {
   assert.equal(litBinding(peek, '.workspaceScope='), 'farm-scope');
   Object.assign(host, { hasFarmWorkspaceAccess: false });
   assert.doesNotMatch(litText(renderSessionPeek(host)), /workspace-pin/);
+});
+
+test('restoring a cut or undone file past the 8-file cap drops the excess token and reports an error', () => {
+  const target = view('cap');
+  const makeImg = (n: number) => ({
+    attachmentId: `img-${n}`,
+    file: new File([new Uint8Array([137, 80])], `img-${n}.png`, { type: 'image/png' }),
+    filename: `img-${n}.png`,
+    mimeType: 'image/png' as const,
+    kind: 'image' as const,
+    byteLength: 2,
+    status: 'pending' as const,
+    progress: 0,
+  });
+  for (let i = 1; i <= 8; i += 1) {
+    paste(target, '', { files: [makeImg(i).file], forNewSession: true });
+  }
+  assert.equal(target.host.newSessionAttachments.length, 8);
+  const extra = makeImg(9);
+  target.textarea.value += draftToken(extra.attachmentId);
+  handleTokensChanged(target.host, { removed: [], restored: [extra] }, true);
+  assert.equal(target.host.newSessionAttachments.length, 8);
+  assert.equal(target.textarea.value.includes(draftToken(extra.attachmentId)), false);
+  assert.match(target.host.error, /At most 8 attachments/);
+  discardDraftAttachments('extras:new-attachments');
 });
