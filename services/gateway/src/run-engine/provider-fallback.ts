@@ -11,6 +11,7 @@ import {
   canonicalAccountIdentities,
   type DecisionAction,
   Events,
+  type NativeProfileScope,
   parsePrivacyTier,
   type PrivacyTierCheck,
   type ProviderFallbackCause,
@@ -25,7 +26,10 @@ import {
 import { loadProjectVars, loadSlotVars, type SlotVars } from '../core/config.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import { readPrivatePiProviders } from '../runners/local-provider-routes.js';
-import { hostResolveProviderAccount } from '../runners/provider-account-host.js';
+import {
+  hostListProviderSeats,
+  hostResolveProviderAccount,
+} from '../runners/provider-account-host.js';
 import {
   dispatchProvider,
   fallbackRefusal,
@@ -51,18 +55,51 @@ export interface ProviderFallbackOffer {
   payload: ProviderFallbackDecisionPayload;
 }
 
+interface AuthoritativeSourceSeat {
+  label: string | null;
+  scope?: NativeProfileScope;
+  verified: boolean;
+}
+
+async function resolveAuthoritativeSourceSeat(
+  run: Run,
+  vars: SlotVars,
+  runner: string,
+): Promise<AuthoritativeSourceSeat> {
+  const pinnedOrRecorded =
+    run.nativeProfile?.profileId?.trim() || run.metrics.providerAccountLabel?.trim() || null;
+  if (!getRunnerStatusProvider(runner)?.supportsAccountBinding) {
+    return { label: pinnedOrRecorded, verified: true };
+  }
+  const label =
+    pinnedOrRecorded ??
+    (
+      await hostResolveProviderAccount({
+        vars,
+        slotId: vars.slotId,
+        provider: runner,
+      })
+    ).label;
+  if (!label || label === AMBIENT_ACCOUNT_LABEL) {
+    return { label: AMBIENT_ACCOUNT_LABEL, verified: true };
+  }
+  const seats = await hostListProviderSeats({ vars, provider: runner });
+  const matched = seats.find((seat) => seat.label === label);
+  if (!matched) return { label, verified: false };
+  return { label, scope: matched.scope, verified: true };
+}
+
 function requestedProvider(
   run: Run,
   machineSnapshot?: import('@farmslot/protocol').MachineProviderAccountsSnapshot,
-  slotDefaultLabel?: string | null,
+  authoritativeSeat?: AuthoritativeSourceSeat,
 ): ProviderFallbackReceipt['requested'] {
   const runner = normalizeRunner(run.metrics.runner);
   const model = run.metrics.model ?? null;
-  const pinnedNativeProfile = run.nativeProfile?.profileId?.trim() || null;
   const accountLabel =
-    pinnedNativeProfile ??
+    authoritativeSeat?.label ??
+    run.nativeProfile?.profileId?.trim() ??
     run.metrics.providerAccountLabel?.trim() ??
-    slotDefaultLabel?.trim() ??
     null;
   const runnerRow = machineSnapshot?.runners.find((entry) => entry.runner === runner);
   const matchedSeat = accountLabel
@@ -70,7 +107,7 @@ function requestedProvider(
     : runnerRow?.seats?.find((entry) => entry.seat?.active);
   // Never attribute an explicit pinned profile to the host ambient seat when absent from snapshot.
   const usage = accountLabel ? matchedSeat : (matchedSeat ?? runnerRow?.usage);
-  const profileScope = matchedSeat?.seat?.scope;
+  const profileScope = authoritativeSeat ? authoritativeSeat.scope : matchedSeat?.seat?.scope;
   const identities = new Set<string>();
   if (usage?.accountIdentity) identities.add(usage.accountIdentity.trim().toLowerCase());
   for (const key of canonicalAccountIdentities(runner, { email: usage?.accountEmail })) {
@@ -176,32 +213,29 @@ export async function offerProviderFallback(
   });
   const machineSnapshot = snapshot.machines.find((entry) => entry.machine === machine);
   const runner = normalizeRunner(run.metrics.runner);
-  let slotDefaultLabel: string | null = null;
-  if (
-    !run.nativeProfile?.profileId?.trim() &&
-    !run.metrics.providerAccountLabel?.trim() &&
-    getRunnerStatusProvider(runner)?.supportsAccountBinding
-  ) {
-    // Fail closed if the slot's default seat cannot be resolved (tryOfferProviderFallback handles errors).
-    const resolved = await hostResolveProviderAccount({
-      vars,
-      slotId: vars.slotId,
-      provider: runner,
-    });
-    slotDefaultLabel = resolved.label;
-  }
-  const requested = requestedProvider(run, machineSnapshot, slotDefaultLabel);
-  // Fail closed when a named source seat is missing from the snapshot so its scope never defaults to personal.
-  if (
-    requested.accountLabel &&
-    requested.accountLabel !== AMBIENT_ACCOUNT_LABEL &&
-    !machineSnapshot?.runners
-      .find((entry) => entry.runner === runner)
-      ?.seats?.some((seat) => seat.seat?.profile === requested.accountLabel)
-  ) {
+  const authoritativeSeat = await resolveAuthoritativeSourceSeat(run, vars, runner);
+  const requested = requestedProvider(run, machineSnapshot, authoritativeSeat);
+  const { privacy, privateProviders } = await checkPrivacy(run, requested, vars);
+  if (!authoritativeSeat.verified) {
+    if ((getRun(input.runId)?.engineState?.generation ?? 0) !== generation) return null;
+    saveFallbackReceipt(
+      input.runId,
+      {
+        id: randomUUID(),
+        createdAt: new Date().toISOString(),
+        step: input.step,
+        cause: input.cause,
+        detail: `${input.detail} (source seat "${authoritativeSeat.label}" could not be verified on ${machine})`,
+        requested,
+        privacy,
+        candidates: [],
+        refused: [],
+        outcome: 'no_target',
+      },
+      emit,
+    );
     return null;
   }
-  const { privacy, privateProviders } = await checkPrivacy(run, requested, vars);
   const { allowed, refused } = selectProviderFallbacks({
     privacy,
     requested,
