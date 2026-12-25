@@ -1,2 +1,3 @@
-- Node support checks no longer send every hash in run history to a node, only references to the support bundles it holds: about 7 MB less per check on a large farm.
-- Scanning run history for support references no longer blocks the gateway for a second or more.
+- Node support checks send a node only the references to the support bundles it holds, instead of every hash in run history: megabytes less per check on a large farm.
+- Scanning run history for support references no longer blocks the gateway for up to a second.
+- A support check no longer removes a bundle that another gateway published while the check was running.
