@@ -24,9 +24,11 @@ import { authorizeNodeLinkIntentGrant } from './node-link-authorize-retry.js';
 import {
   assertInvocationCurrent,
   awaitNodeLinkReady,
+  bindNodeLinkStdin,
   materializeStreamedResult,
   nodeLinkCommandParams,
   type NodeLinkLane,
+  nodeLinkRequestBytes,
   normalizeNodeLinkRpcError,
   requireInvocationNode,
 } from './node-link-connection.js';
@@ -81,8 +83,7 @@ async function invokeUnqueued(
   preloadedIntent?: NodeLinkIntent,
 ): Promise<NodeLinkReceipt> {
   const { operation, input } = request;
-  if (Buffer.byteLength(JSON.stringify(request)) > NODE_LINK_LIMITS.frameBytes - 16 * 1024)
-    throw new NodeLinkFailure('FRAME_TOO_LARGE', 'Operation requires bounded chunks.');
+  nodeLinkRequestBytes(request, invocation.stdin);
   assertCleanupCurrent();
   await invocation.assertCurrent();
   let intentSent = Boolean(preloadedIntent?.sent);
@@ -264,7 +265,7 @@ async function invokeUnqueued(
       try {
         await assertCurrent();
         invocation.signal?.throwIfAborted();
-        const params = nodeLinkCommandParams(node, intent.command, lane);
+        const params = nodeLinkCommandParams(node, intent.command, lane, invocation);
         response = sendNodeRequest(node, 'node.link.command', params, {
           timeout: commandRpcTimeoutMs(invocation.timeoutMs, request),
           requireSameConnection: true,
@@ -734,6 +735,7 @@ export async function invokeNodeLink(
   request: NodeLinkOperationRequest,
   invocation: NodeLinkInvocation,
 ): Promise<NodeLinkReceipt> {
+  request = bindNodeLinkStdin(request, invocation.stdin);
   const key = nodeLinkInvocationKey(invocation);
   const prior = pendingInvocations.get(key);
   if (prior) {
@@ -749,9 +751,7 @@ export async function invokeNodeLink(
     await invocation.assertCurrent();
     return structuredClone(await prior.result);
   }
-  const requestBytes = Buffer.byteLength(JSON.stringify(request));
-  if (requestBytes > NODE_LINK_LIMITS.frameBytes - 16 * 1024)
-    throw new NodeLinkFailure('FRAME_TOO_LARGE', 'Operation requires bounded chunks.');
+  const requestBytes = nodeLinkRequestBytes(request, invocation.stdin);
   const lane: NodeLinkLane =
     invocation.lane === 'control' ||
     isInCleanupScope() ||

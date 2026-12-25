@@ -9,13 +9,11 @@
  * - Fail-open for optional tools (CodexBar, missing statusline)
  */
 
-import { observeAntigravityAccount } from '@farmslot/agent-runtime/native/antigravity';
 import {
   canonicalAccountIdentity,
   type NativeAccountAuthHealth,
-  type NativeAccountObservation,
+  type PrivacyTier,
   type ProviderUsageWindow,
-  providerUsageWindows,
   type RunnerAccountInspection,
   type RunnerAccountInventory,
 } from '@farmslot/protocol';
@@ -49,7 +47,12 @@ import {
 import { AMBIENT_ACCOUNT_LABEL, type ResolvedProviderAccount } from './provider-accounts.js';
 import { normalizeRunner } from './registry.js';
 import { observeRemoteRunnerAccount } from './remote-runner-account.js';
+import {
+  antigravityStatusProvider,
+  mapAntigravityObservationToSubscription,
+} from './status-provider-antigravity.js';
 
+export { mapAntigravityObservationToSubscription };
 export type { ResolvedProviderAccount };
 
 export type RunnerSubscriptionSource =
@@ -200,7 +203,7 @@ export interface RunnerStatusProvider {
    */
   listFailoverCandidates?(
     vars: Awaited<ReturnType<typeof loadSlotVars>>,
-    options?: { exclude?: string[] },
+    options?: { exclude?: string[]; privacyTier?: PrivacyTier },
   ): Promise<string[]>;
 }
 
@@ -245,7 +248,7 @@ const claudeStatusProvider: RunnerStatusProvider = {
     command: `${shellExpressionForRemotePath(vars.claudePath || 'claude')} auth status --json`,
     description: 'Claude account identity and login method',
   }),
-  supportsAccountBinding: false,
+  supportsAccountBinding: true,
   codexBarProviderId: RUNNER_TO_CODEXBAR_PROVIDER.claude ?? null,
 
   async getContextPct(vars, _target) {
@@ -279,7 +282,7 @@ const claudeStatusProvider: RunnerStatusProvider = {
         resetsAt: null,
         loginMethod: null,
         source: 'claude-auth',
-        supportsAccountBinding: false,
+        supportsAccountBinding: true,
         codexBarProviderId: RUNNER_TO_CODEXBAR_PROVIDER.claude ?? null,
         outcome: { identity: 'observed', quota: 'absent' },
       };
@@ -303,7 +306,7 @@ const claudeStatusProvider: RunnerStatusProvider = {
       ...quotaFields(usage),
       loginMethod: formatClaudeAuthLoginMethod(auth) ?? usage.loginMethod,
       source: claudeSubscriptionSource(auth, usage),
-      supportsAccountBinding: false,
+      supportsAccountBinding: true,
       codexBarProviderId: RUNNER_TO_CODEXBAR_PROVIDER.claude ?? null,
       ...(error ? { error } : {}),
       outcome: {
@@ -311,6 +314,33 @@ const claudeStatusProvider: RunnerStatusProvider = {
         quota: probeOutcome(usage.error),
       },
     };
+  },
+
+  async resolveAccountForSlot(vars, options) {
+    return hostResolveProviderAccount({
+      vars,
+      slotId: options.slotId,
+      provider: 'claude',
+      forcedLabel: options.forcedLabel,
+    });
+  },
+
+  buildAccountBindSpec(account) {
+    return {
+      accountLabel: account.label,
+      authPath: account.ambient ? null : account.authPath,
+      launchAccountLabel: account.ambient ? null : account.label,
+    };
+  },
+
+  async listFailoverCandidates(vars, options) {
+    const listed = await hostListEligibleLabels({
+      vars,
+      provider: 'claude',
+      exclude: options?.exclude ?? [],
+      privacyTier: options?.privacyTier,
+    });
+    return listed.eligible;
   },
 };
 
@@ -416,6 +446,7 @@ const codexStatusProvider: RunnerStatusProvider = {
       vars,
       provider: 'codex',
       exclude: options?.exclude ?? [],
+      privacyTier: options?.privacyTier,
     });
     return listed.eligible;
   },
@@ -576,85 +607,6 @@ function inventoryStatusProvider(
   };
 }
 
-export function mapAntigravityObservationToSubscription(
-  obs: NativeAccountObservation,
-): RunnerActiveSubscription {
-  if (obs.login === 'authenticated') {
-    // Node-reported windows cross a trust boundary: re-project them.
-    const windows = providerUsageWindows(obs.quota?.windows);
-    const tightest = [...windows]
-      .filter((window) => window.remainingPercent !== null)
-      .sort((a, b) => (a.remainingPercent ?? 0) - (b.remainingPercent ?? 0))[0];
-    return {
-      runner: 'antigravity',
-      accountLabel: AMBIENT_ACCOUNT_LABEL,
-      accountEmail: obs.identity?.email ?? null,
-      // Legacy single-value fields describe the window the operator runs out of first.
-      remainingPercent: tightest?.remainingPercent ?? null,
-      usedPercent: tightest?.usedPercent ?? null,
-      resetsAt: tightest?.resetsAt ?? null,
-      ...(windows.length ? { windows } : {}),
-      loginMethod: obs.version ? `agy ${obs.version}` : 'agy',
-      source: 'antigravity-auth',
-      supportsAccountBinding: false,
-      codexBarProviderId: null,
-      // A failed read keeps the last sample (stale); agy without `usage` has no quota at all.
-      outcome: {
-        identity: 'observed',
-        quota: windows.length ? 'observed' : obs.quotaError === 'read-failed' ? 'failed' : 'absent',
-      },
-    };
-  }
-  if (!obs.installed || obs.reason === 'not-installed') {
-    return {
-      runner: 'antigravity',
-      accountLabel: null,
-      accountEmail: null,
-      remainingPercent: null,
-      usedPercent: null,
-      resetsAt: null,
-      loginMethod: null,
-      source: 'error',
-      supportsAccountBinding: false,
-      codexBarProviderId: null,
-      error: 'agy not found',
-      outcome: { identity: 'absent', quota: 'absent' },
-    };
-  }
-  if (obs.login === 'signed-out') {
-    return {
-      runner: 'antigravity',
-      accountLabel: null,
-      accountEmail: null,
-      remainingPercent: null,
-      usedPercent: null,
-      resetsAt: null,
-      loginMethod: null,
-      source: 'error',
-      supportsAccountBinding: false,
-      codexBarProviderId: null,
-      error: 'not-logged-in',
-      outcome: { identity: 'absent', quota: 'absent' },
-    };
-  }
-  // Launcher/runtime failures, timeouts, malformed responses, and unconfirmed cleanup
-  // never infer signed-out or missing binary: classify as failed so last observed login is retained.
-  return {
-    runner: 'antigravity',
-    accountLabel: null,
-    accountEmail: null,
-    remainingPercent: null,
-    usedPercent: null,
-    resetsAt: null,
-    loginMethod: null,
-    source: 'error',
-    supportsAccountBinding: false,
-    codexBarProviderId: null,
-    error: obs.reason ?? 'status-unavailable',
-    outcome: { identity: 'failed', quota: 'absent' },
-  };
-}
-
 async function observeCursorHostAccount(node: ConnectedNode, executable?: string) {
   const result = await observeRemoteRunnerAccount(node, 'cursor', executable);
   const observation = result.observation;
@@ -670,65 +622,6 @@ async function observeCursorHostAccount(node: ConnectedNode, executable?: string
           : (result.error ?? observation?.reason ?? 'status-unavailable'),
   };
 }
-
-function antigravityFailedSubscription(error: string): RunnerActiveSubscription {
-  return {
-    runner: 'antigravity',
-    accountLabel: null,
-    accountEmail: null,
-    remainingPercent: null,
-    usedPercent: null,
-    resetsAt: null,
-    loginMethod: null,
-    source: 'error',
-    supportsAccountBinding: false,
-    codexBarProviderId: null,
-    error,
-    outcome: { identity: 'failed', quota: 'absent' },
-  };
-}
-
-const antigravityStatusProvider: RunnerStatusProvider = {
-  runnerId: 'antigravity',
-  providerId: 'google',
-  accountInspection: (vars) => ({
-    command: `${shellExpressionForRemotePath(vars.antigravityPath || 'agy')} models`,
-    description: 'Antigravity models available to this host login; requires authentication',
-  }),
-  supportsAccountBinding: false,
-  codexBarProviderId: null,
-
-  async getContextPct() {
-    return null;
-  },
-
-  async getActiveSubscription(vars) {
-    if (isLocal(vars.host, vars.machine)) {
-      const obs = await observeAntigravityAccount({
-        cwd: '/',
-        ...(vars.antigravityPath ? { executable: vars.antigravityPath } : {}),
-        env: { ...process.env, ...vars.machineEnv },
-        quota: true,
-      });
-      return mapAntigravityObservationToSubscription(obs);
-    }
-    const node = getNode(vars.machine);
-    if (!node) {
-      return antigravityFailedSubscription('node-not-connected');
-    }
-    const result = await observeRemoteRunnerAccount(
-      node,
-      'antigravity',
-      vars.antigravityPath,
-      vars.machineEnv,
-      undefined,
-      true,
-    );
-    return result.observation
-      ? mapAntigravityObservationToSubscription(result.observation)
-      : antigravityFailedSubscription(result.error);
-  },
-};
 
 export const KNOWN_RUNNER_STATUS_PROVIDERS: Record<string, RunnerStatusProvider> = {
   codex: codexStatusProvider,
@@ -887,6 +780,7 @@ export async function resolveRunnerAccountForDispatch(options: {
   forcedLabel?: string | null;
   /** Labels already tried this run (failover). */
   exclude?: string[];
+  privacyTier?: PrivacyTier;
 }): Promise<{ account: ResolvedProviderAccount; bind: AccountBindSpec } | null> {
   const provider = getRunnerStatusProvider(options.runnerId);
   if (!provider?.supportsAccountBinding) {
@@ -896,9 +790,10 @@ export async function resolveRunnerAccountForDispatch(options: {
   const account = await hostSelectProviderAccount({
     vars: options.vars,
     slotId: options.slotId,
-    provider: 'codex',
+    provider: provider.runnerId,
     preferredLabel: options.forcedLabel,
     exclude: options.exclude,
+    privacyTier: options.privacyTier,
   });
   const bind = provider.buildAccountBindSpec?.(account) ?? {
     accountLabel: account.label,
@@ -915,12 +810,16 @@ export async function listRunnerFailoverCandidates(options: {
   vars: Awaited<ReturnType<typeof loadSlotVars>>;
   runnerId: string;
   exclude?: string[];
+  privacyTier?: PrivacyTier;
 }): Promise<string[]> {
   const provider = getRunnerStatusProvider(options.runnerId);
   if (!provider?.supportsAccountBinding || !provider.listFailoverCandidates) {
     return [];
   }
-  return provider.listFailoverCandidates(options.vars, { exclude: options.exclude });
+  return provider.listFailoverCandidates(options.vars, {
+    exclude: options.exclude,
+    privacyTier: options.privacyTier,
+  });
 }
 
 // ─── Debug helpers (ADR-032) ───

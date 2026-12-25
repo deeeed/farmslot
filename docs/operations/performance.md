@@ -30,7 +30,7 @@ repeats the first.
 | Gateway CPU                            | `ps` CPU seconds per 10 minutes, and per 100 RPCs                                                          | 55–96 s per 10 minutes over the last five kept windows (2026-11-15)                                          | Budget check: at least 1.5x CPU unless CPU per RPC stays flat (then reported as activity)                                        | Runtime performance lane |
 | Event-loop lag                         | `farmslot_event_loop_lag_seconds` max per window                                                           | Read per window; slow-RPC logs carry `loopLagSeconds`                                                        | None yet; reported with slow RPCs                                                                                                | Runtime performance lane |
 | Command Center live slot page          | CDP wire frames and `Performance.getMetrics` on a live run's slot page, 3 cold loads and 120 s steady      | First paint 0.43–0.61 s; 3.1 RPC/s, 25 KB/s, main thread 3.85% busy, no long tasks (2026-11-16)              | Checked in each performance PR that touches it; no automatic alert                                                               | Runtime performance lane |
-| Slot View interactions                 | `prove-slot-view-perf.mjs`: Chrome traces of switching, files, run search and scroll, 7 warm rounds        | Median script: slot switch 5.4 ms, Load Run search 12 ms, 8 changed files 27 ms (2026-12-25)                 | Checked in each performance PR that touches it; no automatic alert                                                               | Runtime performance lane |
+| Slot View interactions                 | `prove-slot-view-perf.mjs`: Chrome traces of switching, files, run search and scroll, 7 warm rounds        | Median script: slot switch 5.4 ms, Load Run search 12 ms, 8 changed files 27 ms (2026-12-25)                 | Checked in each performance PR that touches it; nightly suite below                                                              | Runtime performance lane |
 | Companion run detail rereads           | Gateway-client frames per method on the slot screen of a live run, 120 s (iOS simulator, Debug client)     | `run.get` 12 reads, 811 KB per 2 minutes (after #2251; 20 and 1.7 MB before)                                 | Checked in each performance PR that touches it; no automatic alert                                                               | Runtime performance lane |
 | Prepare time                           | `prepare` step `durationMs` of completed runs in the run store                                             | p50 118 s, p90 256 s (7 days to 2026-11-16)                                                                  | Budget check `STEP-TIME`: last-24-hour p50 at least 1.5x the prior six days' p50 and 30 s slower, with at least 5 recent samples | Runtime performance lane |
 | Dispatch time                          | `dispatch` step `durationMs`                                                                               | p50 20 s, p90 129 s                                                                                          | Same `STEP-TIME` rule                                                                                                            | Runtime performance lane |
@@ -60,6 +60,34 @@ not shell descendants or exclusive CPU time. Their `method` label is the RPC
 that started the command; outside a request it is `host:<operation>` for a
 command a host service (`services/gateway/src/host-services`) started, and
 `_background` otherwise.
+
+## Nightly trend board
+
+`scripts/runner-validation/canary/perf-nightly.sh` runs at 02:30, an hour before the
+nightly canary, in the same disposable checkout. No model is called. It measures, one
+at a time: the canary's `performance` case, the native stream latency recipe, Slot View
+(`switching,diffs,load`; `PERF_SLOT_PARTS=all` for every part) and the bundle budget.
+
+```bash
+scripts/runner-validation/canary/install-perf-nightly.sh   # LaunchAgent; run it with the FARMSLOT_HOME that has the gateway profile
+TSX_TSCONFIG_PATH=services/gateway/tsconfig.json node --import tsx \
+  scripts/runner-validation/canary/perf-nightly.mts --home /tmp/perf --no-publish
+```
+
+Each run appends one line to `$CANARY_HOME/perf-history.jsonl` (`~/farmslot-canary`),
+renders `perf-trend.html` there and updates the "Farmslot Nightly Performance Trend"
+drop. A second drop is written only when a rule in the first two rows fires.
+
+| Rule               | Threshold                                                                                                                          |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Budget breach      | A canary verdict fails, or a recipe or bundle limit is exceeded                                                                    |
+| Regression         | At least 20% and 2 ms (or 2 renders) above the median of the last 5 clean runs on the same host; needs 3                           |
+| Bundle warning     | 95% of a bundle budget; shown on the board only                                                                                    |
+| Busy host          | Load above 0.5 per CPU before the run: only bundle checks alert, and the run is no baseline. Above 1.5 per CPU nothing is measured |
+| Suite not measured | Shown on the board, exit status 2; the run is no baseline                                                                          |
+
+Slot View p95 is the slowest of seven rounds, so it is stored and shown but never
+alerts. An accepted slowdown becomes the baseline after three clean nights.
 
 ## How to improve a metric
 

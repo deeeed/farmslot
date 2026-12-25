@@ -41,6 +41,8 @@ export interface NativeAdapterOptions {
   mode?: 'default' | 'plan';
   resultSchema?: NativeResultSchema;
   resumeSessionId?: string;
+  /** Authorized by an explicit `native.session.switchProfile` transition; passes `--allow-account-switch` to Claude. */
+  allowAccountSwitch?: boolean;
   env?: NodeJS.ProcessEnv;
   effort?: string;
   safetyTier?: SafetyTier;

@@ -100,6 +100,39 @@ mock.module('../../../components/ui/SegmentedControl', {
   },
 });
 
+const linkedDrop = {
+  id: 'drop-aaaa1111',
+  kind: 'text',
+  text: 'Proof for PR #7',
+  principalId: 'p',
+  createdAt: '2026-01-01T00:00:00.000Z',
+};
+const pushed: unknown[] = [];
+const retried: string[] = [];
+mock.module('expo-router', {
+  namedExports: { router: { push: (href: unknown) => void pushed.push(href) } },
+});
+mock.module('../../../lib/resource-cache', {
+  namedExports: {
+    getResourceNativeOwnerId: () => 'owner-1',
+    getResourceCache: () => ({
+      retry: async (query: { id: string }) => void retried.push(query.id),
+    }),
+  },
+});
+mock.module('../../native-files/NativeDiffView', {
+  namedExports: {
+    NativeDiffView: ({ diffText }: { diffText: string }) =>
+      React.createElement('span', undefined, diffText),
+  },
+});
+mock.module('./NativeLinkedWorkRows', {
+  namedExports: {
+    NativeLinkedWorkRows: ({ children }: { children: (drops?: unknown) => ReactNode }) =>
+      children([linkedDrop]),
+  },
+});
+
 mock.module('../../review-dispatch/ReviewDispatchPicker', {
   namedExports: { ReviewDispatchPicker: primitive('i') },
 });
@@ -253,6 +286,96 @@ test('the active step opens the sheet, which follows the unit and its tab', asyn
   assert.equal(rolled, 1);
   act(() => dismissed?.());
   assert.equal(rolled, 1, 'a plain close rolls nothing over');
+});
+
+test('a worktree outside the pool shows its diffs, its files and its PR with the Drops', async (t) => {
+  const { NativeWorkInspectorSheet } = await import('./NativeWorkInspectorSheet');
+  const { NativeWorkWorkspace } = await import('./NativeWorkWorkspace');
+  assert.ok(NativeWorkWorkspace);
+  reads.clear();
+  pushed.length = 0;
+  reads.set(Methods.NATIVE_SESSION_WORKSPACE_CHANGES, {
+    data: { files: [{ path: 'src/a.ts', status: 'M', additions: 2, deletions: 1 }] },
+  });
+  reads.set(Methods.NATIVE_SESSION_WORKSPACE_DIFF, {
+    data: { path: 'src/a.ts', diff: '+new line' },
+  });
+  reads.set(Methods.NATIVE_SESSION_WORKSPACE_LIST, {
+    data: {
+      entries: [{ path: 'README.md', name: 'README.md', directory: false }],
+      truncated: false,
+    },
+  });
+  const { root, text } = mountDom(t);
+  const calls: string[] = [];
+  const pr = {
+    host: 'github.com',
+    repo: 'acme/app',
+    number: 7,
+    url: 'https://github.com/acme/app/pull/7',
+  };
+  let unit = work;
+  const linked: NativeSessionInfo = {
+    ...session,
+    project: { id: 'app-farm', label: 'app', repo: 'acme/app' },
+    workLinks: {
+      repo: 'acme/app',
+      prs: [{ ...pr, source: 'manual', attachedAt: '2026-01-01T00:00:00.000Z' }],
+      tickets: [],
+      runIds: [],
+      dropIds: ['drop-aaaa1111'],
+    },
+  };
+  const show = (tab: 'git' | 'proofs') =>
+    act(async () =>
+      root.render(
+        React.createElement(NativeWorkInspectorSheet, {
+          session: linked,
+          work: unit,
+          visible: true,
+          tab,
+          onTab: (next) => void calls.push(next),
+          onClose: () => void calls.push('close'),
+        }),
+      ),
+    );
+  await show('proofs');
+  await waitFor(() => /Proof for PR #7/.test(text()), 'the Drop by its name');
+  assert.match(text(), /Nothing checked by the node yet.*did not check them.*Proof for PR #7/);
+  assert.doesNotMatch(text(), /No proof yet/);
+
+  await show('git');
+  await waitFor(() => controls.has('companion-work-change-src/a.ts'), 'the changed files');
+  await waitFor(() => /1 drop/.test(text()), 'the Drops of the PR');
+  assert.match(text(), /Open in project slotLooking for a free slot/);
+  press('companion-work-open-slot');
+  assert.deepEqual(pushed, [], 'nothing opens before a slot is known');
+  const slot = { slot: 'app-1', project: 'app-farm', lifecycle: 'ready', enabled: true };
+  reads.set(Methods.FLEET_STATUS, { data: { fleet: { slots: [slot] } } });
+  await show('git');
+  assert.match(text(), /Project app.*src\/a\.ts\+2 −1.*acme\/app#7.*1 drop/);
+  await act(async () => press('companion-work-change-src/a.ts'));
+  await waitFor(() => /\+new line/.test(text()), 'the diff');
+  assert.deepEqual(retried, []);
+  unit = { ...work, seq: (work.seq ?? 0) + 1 };
+  await show('git');
+  assert.equal(retried.length, 2, 'a write to the unit reads the files and the open diff again');
+  await act(async () => press('companion-work-view-files'));
+  press('companion-work-entry-README.md');
+  press('companion-work-open-slot');
+  assert.deepEqual(calls, ['close', 'close']);
+  assert.deepEqual(pushed, [
+    {
+      pathname: '/native-file',
+      params: {
+        sessionId: 'session-1',
+        executionNodeId: 'local',
+        path: 'README.md',
+        cwd: '/dev/app',
+      },
+    },
+    { pathname: '/workspace/slot/[slotId]/slot', params: { slotId: 'app-1' } },
+  ]);
 });
 
 test('outside its chat the sheet offers Open chat, which waits until the sheet has left', async (t) => {

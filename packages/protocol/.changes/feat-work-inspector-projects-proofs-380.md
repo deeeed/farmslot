@@ -1,0 +1,1 @@
+- Native session rows can carry the configured project they work on (`project`: id, label, repository and exact slot), and `workPrEvidence` and `workSlotTarget` give Command Center and Companion one rule for the proof and Drops of a pull request and for the slot handoff.

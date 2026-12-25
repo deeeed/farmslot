@@ -85,6 +85,7 @@ export async function runNodeLinkProcess(
     update: NodeLinkProcessUpdate,
     deliverySignal: AbortSignal,
   ) => void | Promise<void>,
+  stdin?: string,
 ): Promise<ExecResult | NodeLinkProcessSummary> {
   let streamComplete = Boolean(output);
   const streamedBytes = { stdout: 0, stderr: 0 };
@@ -101,6 +102,7 @@ export async function runNodeLinkProcess(
       maxBuffer: input.maxOutputBytes,
       closeoutTimeoutMs: input.closeoutTimeoutMs,
       ...(input.environment ? { environment: input.environment } : {}),
+      ...(stdin !== undefined ? { stdin } : {}),
     },
     output
       ? async (stream, text, deliverySignal) => {

@@ -1,0 +1,1 @@
+- Browser proofs that keep their results no longer leave their temporary farm in `/tmp` after a pass.

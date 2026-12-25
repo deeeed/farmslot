@@ -111,17 +111,31 @@ function main() {
           .filter(Boolean)
       : [];
     const config = loadProviderAccountsConfig(home);
-    const preferred =
-      (args.preferred && String(args.preferred).trim()) ||
-      resolveProviderAccountForSlot({
-        slotId: args.slotId,
-        provider,
-        home,
-        config,
-      }).label;
+    const explicitPreferred = (args.preferred && String(args.preferred).trim()) || null;
+    const defaultAccount = explicitPreferred
+      ? null
+      : resolveProviderAccountForSlot({
+          slotId: args.slotId,
+          provider,
+          home,
+          config,
+        });
+    const preferred = explicitPreferred || defaultAccount.label;
+    const candidates = providerFailoverCandidates({ provider, home, config });
+    const activeProfiles = loadActiveProviderProfiles(home);
+    const hasExplicitBinding = Boolean(
+      explicitPreferred ||
+      defaultAccount?.source === 'slot-binding' ||
+      defaultAccount?.source === 'active-profile' ||
+      defaultAccount?.source === 'forced-label' ||
+      config?.slotBindings?.[args.slotId]?.trim() === AMBIENT_ACCOUNT_LABEL ||
+      activeProfiles[provider]?.trim() === AMBIENT_ACCOUNT_LABEL,
+    );
+    const includePreferred =
+      hasExplicitBinding || candidates.length === 0 || candidates.includes(preferred);
     const ordered = [
-      preferred,
-      ...providerFailoverCandidates({ provider, home, config }).filter((l) => l !== preferred),
+      ...(includePreferred ? [preferred] : []),
+      ...candidates.filter((l) => l !== preferred),
     ].filter((l) => !exclude.includes(l));
     const eligible = filterEligibleLabels(ordered, { home });
     if (!eligible.length) {

@@ -27,6 +27,7 @@ import {
 import { hostListEligibleLabels } from '../runners/provider-account-host.js';
 import { AMBIENT_ACCOUNT_LABEL } from '../runners/provider-accounts.js';
 import { collectRunnerSeats, joinSeatUsage } from '../runners/runner-seats.js';
+import { recordMachineSeatIdentities } from '../runners/seat-identity-cache.js';
 import {
   FLEET_SUBSCRIPTION_RUNNERS,
   getHostRunnerSubscriptions,
@@ -326,6 +327,10 @@ async function sampleMachine(machine: string, slotId: string): Promise<ProviderS
         : {}),
     };
   });
+  recordMachineSeatIdentities(
+    machine,
+    runners.map((entry) => entry.row),
+  );
   if (recordedFleetFence) {
     observation.syncCooling((_m, row) => mergeIdentityCooling(row, row.cooling));
   }

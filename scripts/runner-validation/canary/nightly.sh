@@ -50,9 +50,15 @@ blocked() {
   cat "$STATUS"
 }
 
+# The performance suite (perf-nightly.sh) uses this checkout too: whoever holds the lock may move it.
+exec 9>"$CHECKOUT.lock"
+if ! lockf -s -t $(( WAIT_MIN * 60 )) 9; then
+  blocked - "could not run: another nightly job held $CHECKOUT for ${WAIT_MIN}m"
+  exit 2
+fi
 # One heavy job on this host at a time: wait for another lane's proof or test suite to finish.
 deadline=$(( $(date +%s) + WAIT_MIN * 60 ))
-while pgrep -f 'proof\.mts|runner-validation/gateway/|runner-validation/canary/canary\.mts|run-tsx-tests' >/dev/null; do
+while pgrep -f 'proof\.mts|runner-validation/gateway/|runner-validation/canary/(canary|perf-nightly)\.mts|run-tsx-tests' >/dev/null; do
   if [ "$(date +%s)" -ge "$deadline" ]; then
     blocked - "could not run: another proof job held this host for ${WAIT_MIN}m"
     exit 2
