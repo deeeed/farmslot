@@ -41,7 +41,8 @@ const prMonitorsQuery = resourceQuery<PRWatchListResult>(Methods.PR_WATCH_LIST);
 
 const TONE_COLOR: Readonly<Record<LivePlanRow['tone'], string>> = {
   attention: colors.statusWarn,
-  active: colors.accent,
+  // The base accent is too dark for small text on a card.
+  active: colors.accentHover,
   muted: colors.textMuted,
   success: colors.statusOk,
 };
