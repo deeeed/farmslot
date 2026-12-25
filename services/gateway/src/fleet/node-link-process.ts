@@ -14,6 +14,7 @@ import { readSlotRow } from '../core/state.js';
 import { currentSessionOriginator } from '../security/work-originator.js';
 
 import { getNode } from './machine-registry.js';
+import { assertNodeTakesStdin } from './node-exec-options.js';
 import { createNodeLinkCommandId, invokeNodeLink } from './node-link.js';
 import { NodeTransportUnavailableError } from './node-rpc.js';
 
@@ -121,6 +122,7 @@ async function executeThroughNodeLink(
     );
   if (!node.nodePrincipal)
     throw new NodeLinkFailure('UNSUPPORTED_OPERATION', 'Node has no issued execution identity.');
+  assertNodeTakesStdin(node, options.stdin, node.nodeLink?.stdin === 1);
   const row = await readSlotRow(vars.slotId);
   const expected = fence(row);
   const principal = currentSessionOriginator();
@@ -148,6 +150,7 @@ async function executeThroughNodeLink(
       },
       timeoutMs: admissionTimeoutMs,
       signal,
+      stdin: options.stdin,
       ...(options.nodeLinkLane ? { lane: options.nodeLinkLane } : {}),
       ...(options.nodeLinkMode ? { mode: options.nodeLinkMode } : {}),
       assertCurrent: async () => {
