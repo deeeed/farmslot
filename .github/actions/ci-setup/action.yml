@@ -73,7 +73,10 @@ runs:
         path: |
           packages/*/dist
           .cache/ci-builds/receipt.json
-        key: builds-v2-${{ runner.os }}-${{ runner.arch }}-node22.23.4-${{ hashFiles('package.json', 'yarn.lock', '.yarnrc.yml', 'packages/*/src/**', 'packages/*/tsconfig*.json', 'packages/*/package.json', 'apps/command-center/tsconfig*.json', 'tsconfig*.json', 'scripts/build-dist-atomic.mjs', 'scripts/finish-dist-build.mjs', 'scripts/lib/**', 'scripts/quality/ci-build*.mjs') }}
+        key: builds-v2-${{ runner.os }}-${{ runner.arch }}-node22.23.4-${{ hashFiles('package.json', 'yarn.lock', '.yarnrc.yml', 'packages/*/src/**', 'packages/*/tsconfig*.json', 'packages/*/package.json', 'apps/command-center/tsconfig*.json', 'tsconfig*.json', 'scripts/build-dist-atomic.mjs', 'scripts/build-meta.mjs', 'scripts/finish-dist-build.mjs', 'scripts/lib/**', 'scripts/release/lib/workspace-utils.mjs', 'scripts/quality/ci-build*.mjs') }}
+        # A miss starts from the nearest earlier build; ci-build-prerequisites rebuilds every
+        # package whose own or upstream inputs differ from that build's receipt.
+        restore-keys: builds-v2-${{ runner.os }}-${{ runner.arch }}-node22.23.4-
     - if: steps.builds.outputs.cache-hit != 'true'
       shell: bash
       run: node scripts/quality/ci-build-prerequisites.mjs
