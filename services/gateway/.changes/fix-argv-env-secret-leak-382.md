@@ -1,0 +1,1 @@
+- Review workspace Git commands and native worker launch checks no longer place environment values, which can include credentials, on a process command line where `ps` shows them. A remote node that predates command input on stdin reports these launch checks as unverified until it is updated.

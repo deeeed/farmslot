@@ -58,7 +58,7 @@ export const workInspectorStyles = css`
     font: inherit;
     cursor: pointer;
   }
-  header .open {
+  .open {
     display: inline-flex;
     align-items: center;
     box-sizing: border-box;
@@ -72,8 +72,13 @@ export const workInspectorStyles = css`
     outline-offset: -2px;
   }
   a {
-    color: ${unsafeCSS(colors.accentHover)};
     overflow-wrap: anywhere;
+  }
+  a:not(.open) {
+    color: ${unsafeCSS(colors.accentHover)};
+  }
+  a:not(.open):hover {
+    color: ${unsafeCSS(colors.textPrimary)};
   }
   .pill {
     flex: none;
@@ -253,6 +258,10 @@ export const workInspectorStyles = css`
   }
   .fact > :last-child {
     text-align: end;
+  }
+  .evidence {
+    padding: 4px 0 6px 10px;
+    border-left: 2px solid ${unsafeCSS(colors.bgCardHover)};
   }
   .mono,
   pre {

@@ -439,10 +439,7 @@ export function runsInGatewayProcess(slotVars: SlotVars): boolean {
 }
 
 // ─── execOnSlot ───
-// Run a command on the slot's host — locally or via agent-rpc.
-// Mirrors bash remote() function.
-// Accepts string 3rd arg (cwd) for backward compat, or options object.
-
+// Run a command on the slot's host, locally or via agent-rpc. A string 3rd arg is the cwd.
 export async function execOnSlot(
   slotVars: SlotVars,
   cmd: string,
@@ -480,6 +477,7 @@ export async function execOnSlot(
   if (runsInGatewayProcess(slotVars)) {
     return execLocal(cmd, {
       cwd,
+      stdin: opts.stdin,
       timeout: opts.timeout,
       onOutput: opts.onOutput,
       onSpawn: opts.onDispatch ? () => opts.onDispatch?.(undefined) : undefined,
@@ -519,6 +517,7 @@ export async function execOnSlot(
   assertCleanupCurrent();
   return trackCleanupCommand(
     nodeExec(slotVars.machine, cmd, cwd, {
+      stdin: opts.stdin,
       timeout,
       onOutput: opts.onOutput,
       onDispatch: opts.onDispatch,
