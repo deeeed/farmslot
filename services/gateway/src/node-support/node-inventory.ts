@@ -14,17 +14,25 @@ export interface NodeSupportInventory {
   runIds: string[];
 }
 
-/** Changes when a directory is renamed into place, so a bundle published again is not the listed one. */
-export const NODE_SUPPORT_BUNDLE_IDENTITY_PYTHON = `def identity(bundle):return str(bundle.lstat().st_ctime_ns)
+/**
+ * Shared by the listing and the activation. `identity` changes when a directory is renamed into
+ * place, so a bundle published again is not the listed one. `entries` fails on a directory it
+ * cannot read, which Path.glob reports as empty: only an absent one holds no reference.
+ */
+export const NODE_SUPPORT_LISTING_PYTHON = `def identity(bundle):return str(bundle.lstat().st_ctime_ns)
+def entries(directory):
+ try:return [directory/name for name in sorted(os.listdir(directory)) if name.endswith('.json')]
+ except FileNotFoundError:return []
 `;
 
 /** Prints the inventory as one JSON line. A failure prints none and does not fail the command. */
 export function nodeSupportInventoryCommand(supportRoot: string): string {
-  const script = `import json,re,sys
+  const script = `import json,os,re,sys
 from pathlib import Path
-${NODE_SUPPORT_BUNDLE_IDENTITY_PYTHON}root=Path(sys.argv[1])
+${NODE_SUPPORT_LISTING_PYTHON}root=Path(sys.argv[1])
 bundles={b.name:identity(b) for b in root.iterdir() if re.fullmatch('[a-f0-9]{64}',b.name) and b.is_dir() and not b.is_symlink()} if root.is_dir() else {}
-runs=[json.loads(r.read_text())['runId'] for r in (root/'.active-run-references').glob('*.json')]
+runs=[json.loads(r.read_text())['runId'] for r in entries(root/'.active-run-references')]
+entries(root/'.readers')
 print(json.dumps({'bundles':bundles,'runIds':runs}))
 `;
   return `{ python3 -c ${shellQuote(script)} ${shellExpressionForRemotePath(supportRoot)} || :; }`;

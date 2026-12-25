@@ -54,7 +54,7 @@ interface RunSupportHashScan {
   /** The record that was read: a load, archive read or disk read gives a new object. */
   run: Run;
   stamp: string;
-  /** `performance.now()` when the pass that scanned it started. */
+  /** `performance.now()` before the scan. */
   scannedAt: number;
   hashes: Set<string>;
 }
@@ -66,6 +66,8 @@ interface RunSupportHashScan {
 export const RUN_SUPPORT_SCAN_MAX_AGE_MS = 5 * 60_000;
 /** Support patterns whose scans are kept; the least recently used one goes first. */
 export const RUN_SUPPORT_SCAN_PATTERNS = 8;
+/** A sliced scan also refreshes scans this close to that age, so none expires right after it. */
+const SCAN_REFRESH_AHEAD_MS = 60_000;
 /** How long a sliced scan holds the event loop before it yields. */
 const SCAN_SLICE_MS = 8;
 
@@ -91,56 +93,49 @@ const isScanned = (run: Run): boolean => !run.archivedAt && !isHistoricalRun(run
 
 /**
  * A run is scanned again when its record object or its change stamp differs from the last scan
- * (resources/run-changes.ts), or when that scan is older than RUN_SUPPORT_SCAN_MAX_AGE_MS: a
- * stale entry would let retention prune a referenced bundle.
+ * (resources/run-changes.ts), or when that scan is maxAgeMs old: a stale entry would let retention prune a referenced bundle.
  */
 function currentScan(
   scans: Map<string, RunSupportHashScan>,
   run: Run,
   matcher: SupportPathMatcher,
-  now: number,
+  maxAgeMs: number,
 ): RunSupportHashScan {
+  // Monotonic: a wall-clock step back must not stretch the age bound.
+  const now = performance.now();
   const stamp = runChangeStamp(run);
   const last = scans.get(run.id);
-  if (
-    last?.run === run &&
-    last.stamp === stamp &&
-    now - last.scannedAt < RUN_SUPPORT_SCAN_MAX_AGE_MS
-  )
-    return last;
+  if (last?.run === run && last.stamp === stamp && now - last.scannedAt < maxAgeMs) return last;
   const scan = { run, stamp, scannedAt: now, hashes: supportHashes(run, matcher) };
   scans.set(run.id, scan);
   return scan;
 }
 
 /**
- * Scan runs ahead of `referencedNodeSupportHashes`, yielding between slices. Pass the returned
- * time on as `now`: scans this pass accepted then do not expire together in the synchronous call,
- * which still rescans every run that changed while this one yielded.
+ * Scan runs ahead of `referencedNodeSupportHashes`, yielding between slices. That synchronous
+ * call then rescans only the runs that changed or expired while this one yielded.
  */
 export async function scanNodeSupportHashes(
   runs: readonly Run[],
   supportRoot?: string,
-): Promise<number> {
+): Promise<void> {
   const matcher = supportPathMatcher(supportRoot);
   const scans = scansFor(matcher);
-  // Monotonic: a wall-clock step back must not stretch the age bound.
-  const now = performance.now();
-  let sliceStart = now;
+  const maxAgeMs = RUN_SUPPORT_SCAN_MAX_AGE_MS - SCAN_REFRESH_AHEAD_MS;
+  let sliceStart = performance.now();
   for (const run of runs) {
-    if (isScanned(run)) currentScan(scans, run, matcher, now);
+    if (isScanned(run)) currentScan(scans, run, matcher, maxAgeMs);
     if (performance.now() - sliceStart < SCAN_SLICE_MS) continue;
     await nextTurn();
     sliceStart = performance.now();
   }
-  return now;
 }
 
 /** Every hash the runs reference or, with `among`, those of its hashes that they reference. */
 export function referencedNodeSupportHashes(
   runs: readonly Run[],
   supportRoot?: string,
-  { now = performance.now(), among }: { now?: number; among?: readonly string[] } = {},
+  among?: readonly string[],
 ): string[] {
   // Built once per call: the scan reaches every string of every changed run record.
   const matcher = supportPathMatcher(supportRoot);
@@ -150,7 +145,7 @@ export function referencedNodeSupportHashes(
   for (const run of runs) {
     if (!isScanned(run)) continue;
     listed.add(run.id);
-    const scan = currentScan(scans, run, matcher, now);
+    const scan = currentScan(scans, run, matcher, RUN_SUPPORT_SCAN_MAX_AGE_MS);
     if (among) {
       for (const hash of among) if (scan.hashes.has(hash)) hashes.add(hash);
     } else for (const hash of scan.hashes) hashes.add(hash);

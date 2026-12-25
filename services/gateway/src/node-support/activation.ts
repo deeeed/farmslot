@@ -27,10 +27,7 @@ import { shellQuote } from '../core/tmux.js';
 import { farmPathsForSlot } from '../fleet/farm-paths.js';
 import { nodeSupportHashPath } from '../runners/runner-observability.js';
 
-import {
-  NODE_SUPPORT_BUNDLE_IDENTITY_PYTHON,
-  type NodeSupportInventory,
-} from './node-inventory.js';
+import { NODE_SUPPORT_LISTING_PYTHON, type NodeSupportInventory } from './node-inventory.js';
 import {
   isHistoricalRun,
   referencedNodeSupportHashes,
@@ -154,9 +151,6 @@ export async function nodeSupportRetentionReferences(
     runsDirectory(),
     new Set(live.map((run) => run.id)),
   );
-  // Scanned in slices before the second snapshot; the call at the end rescans what changed since.
-  const supportRoot = farmPathsForSlot(vars).code.support;
-  const scannedAt = await scanNodeSupportHashes([...persisted, ...live], supportRoot);
   const runs = [
     ...new Map(
       [...archived, ...persisted, ...live, ...getAllRuns()].map((run) => [run.id, run]),
@@ -207,12 +201,18 @@ export async function nodeSupportRetentionReferences(
   const journalled = new Set(nodeInventory.runIds);
   const journalledRunIds = (selected: readonly Run[]) =>
     selected.map((run) => run.id).filter((id) => journalled.has(id));
+  const capturedThrough = await nextInventoryGeneration(runsDirectory());
+  // Last, after everything that can fail: the lookup below follows with no turn in between, so
+  // it finds the scans fresh, rescans what changed meanwhile and evicts the runs that left.
+  const supportRoot = farmPathsForSlot(vars).code.support;
+  await scanNodeSupportHashes(runs, supportRoot);
+  const scanned = [...new Map([...runs, ...getAllRuns()].map((run) => [run.id, run])).values()];
   return {
     selectionPaths,
     activeRuns,
     runInventory: {
       generation,
-      capturedThrough: await nextInventoryGeneration(runsDirectory()),
+      capturedThrough,
       scope: createHash('sha256')
         .update(hostname())
         .update('\0')
@@ -221,10 +221,11 @@ export async function nodeSupportRetentionReferences(
       runIds: journalledRunIds(runs),
     },
     endedRunIds: journalledRunIds(runs.filter((run) => !retainsNodeSupport(run))),
-    runHashes: referencedNodeSupportHashes(runs, supportRoot, {
-      now: scannedAt,
-      among: Object.keys(nodeInventory.bundles),
-    }),
+    runHashes: referencedNodeSupportHashes(
+      scanned,
+      supportRoot,
+      Object.keys(nodeInventory.bundles),
+    ),
   };
 }
 
@@ -250,12 +251,12 @@ export function buildNodeSupportActivationCommand(params: NodeSupportActivationP
     supportRoot: path.posix.dirname(params.supportDir),
     legacySupportSuffix: legacyRemoteFarmPaths().code.support.slice(1),
   };
-  const script = `import fcntl,hashlib,json,os,re,shutil,subprocess,sys,time,traceback
+  const script = `import fcntl,hashlib,json,os,re,shutil,stat,subprocess,sys,time,traceback
 from pathlib import Path
 # Logs show stderr's first line: lead with the exception, then its traceback.
 def report(kind,error,trace):sys.stderr.write(kind.__name__+': '+str(error)+'\\n');traceback.print_exception(kind,error,trace)
 sys.excepthook=report
-${NODE_SUPPORT_BUNDLE_IDENTITY_PYTHON}d=json.load(sys.stdin);root=Path(d['supportRoot']);root.mkdir(parents=True,exist_ok=True)
+${NODE_SUPPORT_LISTING_PYTHON}d=json.load(sys.stdin);root=Path(d['supportRoot']);root.mkdir(parents=True,exist_ok=True)
 assert not root.is_symlink()
 with (root/'.activation.lock').open('a') as lock:
  end=time.monotonic()+30
@@ -301,12 +302,13 @@ with (root/'.activation.lock').open('a') as lock:
  pattern=re.compile(b'(?:'+re.escape(os.fsencode(root))+b'|'+re.escape(os.fsencode(d['legacySupportSuffix']))+rb')/([a-f0-9]{64})(?=$|[\\s/"\\x27\\x5c])')
  def inspect(reference,hashes):
   try:
-   if reference.is_symlink():
+   mode=reference.lstat().st_mode # Fails when unreadable, where is_file() can answer False.
+   if stat.S_ISLNK(mode):
     hashes.update(m.decode() for m in pattern.findall(os.fsencode(os.readlink(reference))));return
-   if reference.is_dir():
+   if stat.S_ISDIR(mode):
     for child in reference.iterdir():inspect(child,hashes)
     return
-   if not reference.is_file():return
+   if not stat.S_ISREG(mode):return
    with reference.open('rb') as source:
     tail=b''
     while True:
@@ -316,7 +318,7 @@ with (root/'.activation.lock').open('a') as lock:
      hashes.update(m.decode() for m in pattern.findall(data))
      if re.fullmatch(rb'[a-f0-9]{64}',data.strip()):hashes.add(data.strip().decode())
      tail=data[-256:]
-  except FileNotFoundError:
+  except (FileNotFoundError,NotADirectoryError):
    return # A fixture may be replaced during sync; prior observations remain retained.
  for run in d['references'].get('activeRuns',[]):
   name=hashlib.sha256(run['runId'].encode()).hexdigest()+'.json'
@@ -331,8 +333,12 @@ with (root/'.activation.lock').open('a') as lock:
   temporary=record.with_name(record.name+'.'+str(os.getpid())+'.tmp')
   temporary.write_text(json.dumps({'runId':run['runId'],'hashes':sorted(hashes),'scope':inventory.get('scope'),'generation':str(generation)}));os.replace(temporary,record)
   keep.update(hashes)
+ # An unreadable directory can hold references to any bundle: select, but prune nothing.
+ try:journals,leases=entries(active),entries(readers)
+ except OSError as error:
+  select();print(json.dumps({'selected':d['supportHash'],'removed':[],'unreadable':str(error)}));sys.exit(0)
  # Absence from another caller's inventory is not evidence that a run ended.
- for record in active.glob('*.json'):
+ for record in journals:
   saved=json.loads(record.read_text())
   same=inventory.get('scope') and saved.get('scope')==inventory['scope']
   newer=same and int(inventory['generation'])>int(saved.get('generation','0'))
@@ -340,7 +346,7 @@ with (root/'.activation.lock').open('a') as lock:
   deleted=same and saved['runId'] in d['nodeInventory']['runIds'] and saved['runId'] not in inventory['runIds']
   if (ended or deleted) and (newer or not saved.get('scope')):record.unlink()
   else:keep.update(saved['hashes'])
- for lease in readers.glob('*.json'):
+ for lease in leases:
   if not re.fullmatch(r'[a-f0-9]{64}\\.json',lease.name):continue
   if json.loads(lease.read_text())['expiresAt']>time.time():keep.add(lease.stem)
   else:lease.unlink()
@@ -351,13 +357,18 @@ with (root/'.activation.lock').open('a') as lock:
   except FileNotFoundError:continue
   if not re.fullmatch('[a-f0-9]{64}',value):raise ValueError('Invalid node support selection: '+name)
   if name!=d['selectionPath']:keep.add(value)
+ def locked(name):
+  try:(root/'.locks'/(name+'.lock')).lstat()
+  except FileNotFoundError:return False
+  except OSError:return True # An unreadable lock may be held.
+  return True
  select()
  removed=[]
  for bundle in root.iterdir():
   if not re.fullmatch('[a-f0-9]{64}',bundle.name) or not bundle.is_dir() or bundle.is_symlink():continue
   # Not listed, or published again since: another gateway may hold references not sent here.
   if d['nodeInventory']['bundles'].get(bundle.name)!=identity(bundle):continue
-  if bundle.name in keep or (root/'.locks'/(bundle.name+'.lock')).exists():continue
+  if bundle.name in keep or locked(bundle.name):continue
   shutil.rmtree(bundle);removed.append(bundle.name)
  print(json.dumps({'selected':d['supportHash'],'removed':removed}))
 `;

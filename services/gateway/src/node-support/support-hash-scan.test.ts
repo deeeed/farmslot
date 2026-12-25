@@ -189,10 +189,8 @@ test('a sliced scan yields, and the call after it rescans only the runs that cha
   );
   runs[0].steps[0].outputs = { dir: `/farm/support/${hash(200)}` };
   runs[0].updatedAt = '2026-11-13T00:00:02.000Z';
-  const scannedAt = await scan;
-  // Scans the pass accepted do not expire together in the synchronous call.
-  now += RUN_SUPPORT_SCAN_MAX_AGE_MS;
-  assert.deepEqual(referencedNodeSupportHashes(runs, '/farm/support', { now: scannedAt }), [
+  await scan;
+  assert.deepEqual(referencedNodeSupportHashes(runs, '/farm/support'), [
     hash(200),
     ...[101, 102, 103, 104].map(hash),
   ]);
@@ -205,10 +203,31 @@ test('a sliced scan yields, and the call after it rescans only the runs that cha
 test('a scan among given hashes returns the ones the runs reference', () => {
   const a = countedRun('among-a', { bare: hash(300), dir: `/farm/support/${hash(301)}` });
   assert.deepEqual(
-    referencedNodeSupportHashes([a.run], '/farm/support', {
-      among: [hash(301), hash(302), hash(300)],
-    }),
+    referencedNodeSupportHashes([a.run], '/farm/support', [hash(301), hash(302), hash(300)]),
     [hash(301), hash(300)],
   );
-  assert.deepEqual(referencedNodeSupportHashes([a.run], '/farm/support', { among: [] }), []);
+  assert.deepEqual(referencedNodeSupportHashes([a.run], '/farm/support', []), []);
+});
+
+test('a scan that nears its maximum age is refreshed in the sliced pass, not in the call after it', async (t) => {
+  const clock = monotonicClock(t);
+  const a = countedRun('near-expiry', { dir: `/farm/support/${hash(400)}` });
+  referencedNodeSupportHashes([a.run], '/farm/support');
+  a.run.steps[0].outputs = { dir: `/farm/support/${hash(401)}` };
+  clock.tick(RUN_SUPPORT_SCAN_MAX_AGE_MS - 24);
+  await scanNodeSupportHashes([a.run], '/farm/support');
+  assert.equal(a.scans(), 2);
+  // The old scan would expire here.
+  clock.tick(47);
+  assert.deepEqual(referencedNodeSupportHashes([a.run], '/farm/support'), [hash(401)]);
+  assert.equal(a.scans(), 2);
+});
+
+test('a scan that expired since the sliced pass is not trusted, however recent the pass', async (t) => {
+  const clock = monotonicClock(t);
+  const a = countedRun('expired-since', { dir: `/farm/support/${hash(402)}` });
+  await scanNodeSupportHashes([a.run], '/farm/support');
+  a.run.steps[0].outputs = { dir: `/farm/support/${hash(403)}` };
+  clock.tick(RUN_SUPPORT_SCAN_MAX_AGE_MS);
+  assert.deepEqual(referencedNodeSupportHashes([a.run], '/farm/support'), [hash(403)]);
 });

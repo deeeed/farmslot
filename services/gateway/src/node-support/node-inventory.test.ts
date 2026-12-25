@@ -345,3 +345,74 @@ test('the inventory of a missing support root is empty; an unreadable journal gi
   await writeFile(path.join(node.root, '.active-run-references', 'broken.json'), '{');
   assert.equal(await list(node.root), undefined);
 });
+
+const permissions = { skip: process.getuid?.() === 0 && 'root reads every directory' };
+
+for (const directory of ['.active-run-references', '.readers'])
+  test(`an unreadable ${directory} stops all pruning, listed or not`, permissions, async (t) => {
+    const node = await nodeHome(`unreadable${directory}`);
+    const before = await retained(node.root);
+    const unreadable = path.join(node.root, directory);
+    t.after(() => chmod(unreadable, 0o700));
+    // Writable, so an activation still records a run's references and a reader's lease.
+    const lock = () => chmod(unreadable, 0o300);
+    // First unreadable only since the listing, then for the listing too.
+    for (const beforeActivation of [lock, undefined]) {
+      const steps: string[] = [];
+      const { io, activations } = nodeIo(node.directory, { beforeActivation });
+      await activate(io, 'fixture-1', steps);
+      assert.equal(activations[0].exitCode, 0);
+      assert.equal(
+        steps.some((step) => /did not list its bundles .*PermissionError/.test(step)),
+        !beforeActivation,
+      );
+    }
+    await chmod(unreadable, 0o700);
+    assert.deepEqual((await retained(node.root)).bundles, before.bundles);
+    // Readable again: the same references keep the same bundles, and the rest goes.
+    await activate(nodeIo(node.directory).io);
+    assert.deepEqual((await retained(node.root)).bundles, [...kept, target].sort());
+  });
+
+test(
+  'an unreadable publish lock keeps its bundle; an unreadable fixture fails the activation',
+  permissions,
+  async (t) => {
+    const node = await nodeHome('unreadable-lock');
+    const locks = path.join(node.root, '.locks');
+    const before = await retained(node.root);
+    await chmod(locks, 0);
+    t.after(() => chmod(locks, 0o700));
+    await activate(nodeIo(node.directory).io);
+    assert.ok((await retained(node.root)).bundles.includes(hash('by-lock')));
+    // A run's fixture that cannot be read may name any bundle.
+    const { remoteRepo } = await loadSlotVars('fixture-2');
+    const pointer = path.dirname(nodeSupportHashPath(remoteRepo, '.agent'));
+    await mkdir(pointer, { recursive: true });
+    await chmod(pointer, 0);
+    t.after(() => chmod(pointer, 0o700));
+    const other = await nodeHome('unreadable-fixture');
+    await assert.rejects(activate(nodeIo(other.directory).io), /PermissionError/);
+    assert.deepEqual(await retained(other.root), before);
+  },
+);
+
+test('an older gateway that selects a listed bundle keeps it through a slot both gateways know', async () => {
+  // An older gateway leaves no trace on the bundle it selects: only a pointer in the pool shows it.
+  const select = async (selection: string) => {
+    await mkdir(path.dirname(selection), { recursive: true });
+    await writeFile(selection, `${hash('unreferenced')}\n`);
+  };
+  const shared = nodeSupportHashPath((await loadSlotVars('fixture-2')).remoteRepo, '.agent');
+  for (const [name, selection, keeps] of [
+    ['shared-slot', shared, true],
+    ['foreign-slot', path.join(home, 'foreign', 'node-support-hash'), false],
+  ] as const) {
+    const node = await nodeHome(name);
+    const beforeActivation = () => select(selection);
+    await activate(nodeIo(node.directory, { beforeActivation }).io);
+    await rm(selection);
+    const { bundles } = await retained(node.root);
+    assert.equal(bundles.includes(hash('unreferenced')), keeps, name);
+  }
+});

@@ -3,6 +3,8 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test, { after, mock } from 'node:test';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 
 // Config paths are captured at import. Each test file runs in its own process.
 const home = await mkdtemp(path.join(os.tmpdir(), 'support-live-inventory-'));
@@ -131,4 +133,45 @@ test('runs added or removed during the disk read, and runs past 500, stay in the
   assert.ok(ids.has(created), 'a run created during the read is counted');
   assert.ok(ids.has('foreign') && ids.has('live'));
   assert.equal(ids.size, 504);
+});
+
+test('an inventory build that keeps failing does not hold on to removed runs', async () => {
+  setFlagsFromString('--expose-gc');
+  const collect: () => void = runInNewContext('gc');
+  const missing = path.join(pool, 'missing-project.json');
+  await writeFile(
+    missing,
+    JSON.stringify({
+      machine: 'fixture',
+      host: 'fixture.invalid',
+      ssh_user: 'fixture',
+      os: 'macos',
+      platform: 'cli',
+      project: 'absent',
+      slots: [{ id: 'absent-1', repo: path.join(home, 'absent'), session: 'absent-1' }],
+    }),
+  );
+  const vars = await loadSlotVars('fixture-1');
+  const removed: WeakRef<object>[] = [];
+  const attempt = async (index: number) => {
+    const run = createRun(
+      { flowType: 'fix-bug', project: 'fixture', ticketOrPr: `GONE-${index}`, slotId: 'fixture-1' },
+      { deferBackgroundPersist: true },
+    );
+    removed.push(new WeakRef(run));
+    updateRun(run.id, { status: 'done' });
+    await assert.rejects(nodeSupportRetentionReferences(vars, { bundles: {}, runIds: [] }));
+    assert.equal(await deleteRun(run.id), true);
+  };
+  try {
+    for (let index = 0; index < 3; index++) await attempt(index);
+    await new Promise((resolve) => setImmediate(resolve));
+    collect();
+    assert.deepEqual(
+      removed.map((run) => run.deref()),
+      [undefined, undefined, undefined],
+    );
+  } finally {
+    await rm(missing);
+  }
 });
