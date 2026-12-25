@@ -394,7 +394,7 @@ async function overlays({ reach, click, key, route, shot }, name) {
   await route('#fleet', TABLE);
   const version = "document.querySelector('.fa-version-footer')";
   const dialogs = [
-    ['palette', () => key('k', 'KeyK', 75, 4), "id('cc-command-palette')"],
+    ['palette', () => key('K', 'KeyK', 75, 12), "id('cc-command-palette')"],
     ['shortcuts', () => key('?', 'Slash', 191, 8), "id('keyboard-shortcuts-modal')"],
     ['version', () => click(version), "document.querySelector('.fa-version-modal')"],
     [
@@ -420,7 +420,7 @@ async function overlays({ reach, click, key, route, shot }, name) {
       () => click("id('account-menu')"),
     ],
     ['quick-actions', () => click("id('cc-copilot-overlay-trigger')"), "id('quick-actions-menu')"],
-    ['copilot-drawer', () => key('j', 'KeyJ', 74, 4), "id('cc-copilot-overlay-drawer')"],
+    ['copilot-drawer', () => key('J', 'KeyJ', 74, 12), "id('cc-copilot-overlay-drawer')"],
   ];
   for (const [label, open, dialog, close = () => escape(key)] of dialogs) {
     await open();
