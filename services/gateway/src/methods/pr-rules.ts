@@ -141,7 +141,7 @@ export function publishCompletedReview(runId: string): void {
 /** Existing file watcher integration. Never reinitializes schedulers or publication owners. */
 export async function reloadPRRulesFromFile(): Promise<void> {
   if (!service) throw new Error('PR rules are not initialized');
-  if (await service.store.reloadFromFile()) service.notifyChanges();
+  await service.reload();
 }
 
 /**

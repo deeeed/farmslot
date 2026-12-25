@@ -1,6 +1,6 @@
 // Scheduled submission rechecks through the production GitHub reader and a local HTTP GitHub.
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, afterEach, mock, test, type TestContext } from 'node:test';
@@ -261,4 +261,47 @@ test('starting a review reads the PR and refuses one that merged since the last 
     assert.rejects(f.service.decideReview('owner', intentId, 'accept'), /state equals/);
   assert.equal(await queriesDuring(start), 2);
   assert.equal(await sweep(f.service), 0);
+});
+
+test('a reloaded rule file is read again, whatever it says about a merged PR', async (t) => {
+  const f = await fixture(t);
+  const { id } = await f.submit(1);
+  await sweep(f.service);
+  const admitted = JSON.parse(await readFile(f.file, 'utf8'));
+  states.set(1, 'MERGED');
+  await sweep(f.service);
+  assert.equal(await sweep(f.service), 0);
+  const { revision, intentId } = f.store.submission(id, 'owner');
+
+  // The older admission returns under the revision of the refusal.
+  admitted.submissions[0].revision = revision;
+  admitted.intents[0].contributions[0].submissionRevision = revision;
+  await writeFile(f.file, JSON.stringify(admitted));
+  await f.service.reload();
+  assert.equal(f.store.intent(intentId!)?.contributions[0].eligible, true);
+  assert.equal(await sweep(f.service), 2);
+  assert.equal(f.store.intent(intentId!)?.contributions[0].eligible, false);
+  assert.equal(await sweep(f.service), 0);
+
+  // Another refusal under the same revision: only the reload itself tells them apart.
+  const refused = JSON.parse(await readFile(f.file, 'utf8'));
+  refused.submissions[0].error = 'Edited outside the gateway';
+  await writeFile(f.file, JSON.stringify(refused));
+  await f.service.reload();
+  assert.equal(await sweep(f.service), 2);
+  assert.match(f.store.submission(id, 'owner').error ?? '', /state equals/);
+});
+
+test('a merged PR requested and read during a sweep is remembered after it', async (t) => {
+  const f = await fixture(t);
+  await f.submit(1);
+  states.set(2, 'MERGED');
+  duringRead = async () => {
+    duringRead = undefined;
+    const { id } = await f.submit(2);
+    await f.service.refreshSubmission('owner', id);
+  };
+  assert.equal(await sweep(f.service), 4);
+  assert.equal(f.service.mergedSubmissions.size, 1);
+  assert.equal(await sweep(f.service), 2, 'only the open PR is read again');
 });

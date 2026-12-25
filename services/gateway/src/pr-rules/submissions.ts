@@ -23,7 +23,7 @@ import {
   updateReviewDisplay,
 } from './intents.js';
 import { samePublicationAuthority } from './publication-policy.js';
-import type { PRRuleStoreData } from './store.js';
+import type { PRRuleStore, PRRuleStoreData } from './store.js';
 
 export function createReviewSubmission(
   data: PRRuleStoreData,
@@ -131,6 +131,16 @@ function requesterOf(
 /** Nothing refreshes or runs it again. */
 export function submissionEnded(submission: PRReviewSubmission): boolean {
   return Boolean(submission.cancelledAt ?? submission.supersededAt);
+}
+
+/** Whether no run has claimed the request and it was not cancelled or superseded. */
+export function submissionAwaitsStart(
+  submission: PRReviewSubmission,
+  store: Pick<PRRuleStore, 'intent'>,
+): boolean {
+  const intent = submission.intentId ? store.intent(submission.intentId) : undefined;
+  const started = ['running', 'completed', 'failed'].includes(intent?.status ?? '');
+  return !submissionEnded(submission) && !intent?.runId && !started;
 }
 
 /** Updates the same intent collection used by rules; submission receipts retain replay identity. */

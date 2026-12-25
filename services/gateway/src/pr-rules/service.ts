@@ -13,6 +13,7 @@ import {
   type PRRuleActionRecord,
   type PRRulePreview,
   type PRRulesListResult,
+  type PRRuleSubject,
   type PRTeamConfig,
   type PRTeamProfile,
   type PRTriggerRule,
@@ -76,7 +77,7 @@ import { assertReviewNotStarting } from './review-start-guard.js';
 import type { PRSourceCheckpoints } from './source-checkpoints.js';
 import { requestedSourceReview, validateQaSourceReview } from './source-review.js';
 import type { PRRuleStore } from './store.js';
-import { acceptedPolicyChanged, submissionEnded } from './submissions.js';
+import { acceptedPolicyChanged, submissionAwaitsStart } from './submissions.js';
 
 export class PRRuleService {
   private timer?: ReturnType<typeof setInterval>;
@@ -172,25 +173,20 @@ export class PRRuleService {
         if (!rule.enabled || (nextScanAt && Date.parse(nextScanAt) > now)) continue;
         await runWithPrincipalOwner(rule, () => this.scan(rule.ownerId, rule.id));
       }
-      const swept = new Set<string>();
       for (const submission of this.store.snapshot((data) => data.submissions ?? [])) {
         if (await automaticQaSource(submission)) continue;
         if (
-          submissionEnded(submission) ||
+          !submissionAwaitsStart(submission, this.store) ||
           !this.authorized(submission.ownerId, submission.ownerGeneration ?? 0)
         )
           continue;
-        const intent = submission.intentId ? this.store.intent(submission.intentId) : undefined;
-        if (intent?.runId || ['running', 'completed', 'failed'].includes(intent?.status ?? ''))
-          continue;
-        swept.add(submission.id);
-        const team = this.store.team(submission.request.teamId, submission.ownerId);
-        if (this.mergedSubmissions.has(submission, team.revision)) continue;
-        await runWithPrincipalOwner(submission, () =>
-          this.refreshSubmission(submission.ownerId, submission.id),
-        );
+        await runWithPrincipalOwner(submission, () => this.recheckSubmission(submission));
       }
-      this.mergedSubmissions.retain(swept);
+      // Requests can arrive and be read during the loop, so this looks at the store again.
+      const stored = this.store.snapshot((data) => data.submissions ?? []);
+      this.mergedSubmissions.retain(
+        stored.filter((submission) => submissionAwaitsStart(submission, this.store)),
+      );
       await this.deliverActions();
     }).finally(() => {
       this.sweep = undefined;
@@ -527,9 +523,7 @@ export class PRRuleService {
             }),
           );
         }
-        receipt = await runWithPrincipalOwner(owner, () =>
-          this.refreshSubmission(receipt!.ownerId, receipt!.id),
-        );
+        receipt = await runWithPrincipalOwner(owner, () => this.recheckSubmission(receipt!));
         const intent = receipt.intentId ? this.store.intent(receipt.intentId) : undefined;
         const source = intent?.contributions.find((entry) => entry.submissionId === receipt!.id);
         const error =
@@ -1072,13 +1066,24 @@ export class PRRuleService {
     this.submissionReads.set(key, work);
     return work;
   }
+  /** The scheduled read: a request already refused for a merged PR keeps its stored result. */
+  private async recheckSubmission(submission: PRReviewSubmission): Promise<PRReviewSubmission> {
+    const { id, ownerId, request } = submission;
+    const { revision } = this.store.team(request.teamId, ownerId);
+    if (this.mergedSubmissions.has(submission, revision)) return submission;
+    return this.refreshSubmission(ownerId, id);
+  }
+  /** Loads a changed rule file. What was read for the replaced data no longer counts. */
+  async reload(): Promise<void> {
+    if (!(await this.store.reloadFromFile())) return;
+    this.mergedSubmissions.clear();
+    this.notifyChanges();
+  }
   private async refreshSubmissionOnce(ownerId: string, id: string): Promise<PRReviewSubmission> {
     const submission = this.store.submission(id, ownerId);
-    if (submissionEnded(submission)) return submission;
-    const intent = submission.intentId ? this.store.intent(submission.intentId) : undefined;
-    if (intent?.runId || ['running', 'completed', 'failed'].includes(intent?.status ?? ''))
-      return submission;
+    if (!submissionAwaitsStart(submission, this.store)) return submission;
     const team = this.store.team(submission.request.teamId, ownerId);
+    let subject: PRRuleSubject | undefined;
     let result: Parameters<PRRuleStore['applySubmission']>[4];
     try {
       this.assertAuthorized(ownerId);
@@ -1101,6 +1106,7 @@ export class PRRuleService {
       const scan = await this.collectSubmission(team, submission.request.pr);
       if (!scan.complete || scan.subjects.length !== 1)
         throw new Error(scan.errors.join('; ') || 'Requested PR observation is incomplete');
+      [subject] = scan.subjects;
       const sourceReview = submission.request.sourceReviewRunId
         ? await validateQaSourceReview({
             runId: submission.request.sourceReviewRunId,
@@ -1169,7 +1175,7 @@ export class PRRuleService {
       team.revision,
       result,
     );
-    this.mergedSubmissions.record(current, team.revision, result);
+    this.mergedSubmissions.record(current, team.revision, subject);
     this.notifyChanges();
     return current;
   }
