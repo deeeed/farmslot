@@ -258,11 +258,11 @@ Packs declare `hooks.auto_update` (e.g. `"bash scripts/auto-update.sh run"`). Wh
 
 `project.json` MAY declare `auto_failover`: what a run does when its worker's account has no quota left.
 
-| Value              | Effect                                                                                      |
-| ------------------ | ------------------------------------------------------------------------------------------- |
-| `ask` (default)    | The run waits on the fallback card.                                                         |
-| `same-runner-only` | An autonomous native worker moves to another account of its own runner, then continues.     |
-| `off`              | No fallback targets are offered, here or at dispatch. The run reports the provider failure. |
+| Value              | Effect                                                                                                                                                  |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ask` (default)    | The run waits on the fallback card.                                                                                                                     |
+| `same-runner-only` | An autonomous native worker moves to another account of its own runner, then continues.                                                                 |
+| `off`              | No fallback targets are offered, here or at dispatch. The run reports the provider failure. Which configured account a dispatch starts on is unchanged. |
 
 - The worker moves only between turns, after its last turn failed and its account itself reports a spent window that has not reset. The spent account is fenced until that reset.
 - Targets are registered Claude or Codex profiles on the same node, signed in, not known to be spent, in the privacy tier and with the same `scope` as the spent account. The lowest `failoverPriority` goes first, also when that account has no quota reading yet: a new account has none.

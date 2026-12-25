@@ -33,6 +33,7 @@ function decodeWorkerRequest(method: string, owner: string, params: Record<strin
       leaseId: params.leaseId,
       sourceLeaseId: params.sourceLeaseId,
       resumeCommandId: params.resumeCommandId,
+      ifFailedCommandId: params.ifFailedCommandId,
       commandId: params.commandId,
       text: params.text,
       attachments: params.attachments,

@@ -46,6 +46,7 @@ import { routeNativeExecution } from './node.js';
 import {
   prepareAccountSwitch,
   recordRunAccount,
+  settleSwitchReceipt,
   stopWorkerForAccountSwitch,
 } from './worker-account-switch.js';
 import { deliverContinuation } from './worker-continuation-delivery.js';
@@ -461,6 +462,22 @@ async function resumeNativeWorkerExclusive(
     throw new Error('Native recovery launch settings changed; restart the task explicitly');
   const change = await prepareAccountSwitch(binding, prepared.launch, launchInput);
   const launch = change?.launch ?? prepared.launch;
+  if (
+    intent.accountSwitch &&
+    snapshot.session.processStopped &&
+    snapshot.session.generation !== intent.fromGeneration &&
+    !snapshot.commands.some(({ commandId }) => commandId === intent.commandId)
+  ) {
+    // The host moved the worker, but its process ended before the continuation: start it again.
+    if (change) recordRunAccount(runId, change);
+    await save({
+      generation: snapshot.session.generation,
+      ...change?.binding,
+      closedAt: new Date().toISOString(),
+      recovery: { ...intent, fromGeneration: snapshot.session.generation },
+    });
+    return resumeNativeWorkerExclusive(runId, options);
+  }
   if (snapshot.session.generation === intent.fromGeneration && !intent.continueLive) {
     if (!snapshot.session.processStopped)
       throw new Error('Previous native process has not confirmed cleanup');
@@ -617,6 +634,7 @@ async function resumeNativeWorkerExclusive(
     );
     await persistRunNow(getRun(runId)!, 'native fix resumed instruction');
   }
+  if (intent.accountSwitch) settleSwitchReceipt(runId, intent.accountSwitch);
   await save({
     recovery: undefined,
     ...(completion ? { acceptedAt: intent.requestedAt ?? new Date().toISOString() } : {}),

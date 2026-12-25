@@ -6,6 +6,7 @@ import {
   nativeProfileSessionParams,
   type NativeSessionInfo,
   type NativeSessionReadResult,
+  type NativeWorkerAccountSwitch,
   type NativeWorkerSessionBinding,
   parsePrivacyTier,
   privacyTierAllows,
@@ -57,7 +58,7 @@ export async function assertAccountSwitchStillAllowed(
   binding: NativeWorkerSessionBinding,
 ): Promise<void> {
   const change = binding.recovery?.accountSwitch;
-  if (!change || sameNativeProfileReference(binding.profile, change.profile)) return;
+  if (!change) return;
   const run = getRun(runId)!;
   const { projectJson } = await loadProjectVars(run.project);
   const tier = nativeProfileScopeToPrivacyTier(change.scope);
@@ -98,6 +99,26 @@ export async function prepareAccountSwitch(
     },
     binding: { profile, accountLabel: undefined, launchDigest: nativeWorkerLaunchDigest(launch) },
   };
+}
+
+/** Settles the switch's own receipt, saved together with the recovery it completes. */
+export function settleSwitchReceipt(runId: string, change: NativeWorkerAccountSwitch): void {
+  const run = getRun(runId)!;
+  updateRun(runId, {
+    providerFallbacks: run.providerFallbacks?.map((receipt) => {
+      const target = receipt.candidates.find(
+        ({ accountLabel }) => accountLabel === change.profile.profileId,
+      );
+      if (receipt.id !== change.receiptId || !target) return receipt;
+      // The conversation keeps its own model, not the target runner's default one.
+      const used = { ...target, model: run.metrics.model ?? target.model };
+      return {
+        ...receipt,
+        outcome: 'auto_switched' as const,
+        answer: { actionId: target.id, at: new Date().toISOString(), target: used },
+      };
+    }),
+  });
 }
 
 /** Later dispatches, reviewers and replays of the run use the account its worker moved to. */

@@ -20,7 +20,9 @@ import type { NativeProfileInfo } from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
 import { addNativeProfile } from './account-profiles.js';
+import { NativeSessionClient } from './client.js';
 import { bridgeCodexRollout } from './codex-rollout-bridge.js';
+import { setup, stopNativeStack } from './durability.test-support.js';
 import { missingNativeHostCapability } from './host-capabilities.js';
 import { decodeRequest } from './ipc.js';
 import { NativeSessionManager } from './manager.js';
@@ -29,6 +31,7 @@ import {
   NATIVE_WORKER_RESUME,
   type NativeWorkerLaunch,
 } from './worker-launch.js';
+import { routeNativeWorkerSession } from './worker-service.js';
 
 const SECRET = 'sk-ant-oat01-must-never-be-journaled';
 
@@ -190,6 +193,14 @@ test('a stopped worker resumes its conversation on another account of the same s
     ),
     /preserve its recorded launch/,
   );
+  const accounts = join(config, 'provider-accounts.json');
+  const registered = readFileSync(accounts, 'utf8');
+  writeFileSync(accounts, registered.replace(spent.accountContextId, randomUUID()));
+  await assert.rejects(
+    manager.resumeWorker('owner', request(work), target),
+    /no longer registered/,
+  );
+  writeFileSync(accounts, registered);
   assert.equal(existsSync(join(work.directory, 'projects')), false);
   assert.equal(manager.read('owner', before.id).session.generation, before.generation);
 
@@ -248,6 +259,36 @@ test('a stopped worker resumes its conversation on another account of the same s
     .map((entry) => readFileSync(join(entry.parentPath, entry.name), 'utf8'));
   assert.ok(journals.length > 0);
   for (const text of journals) assert.ok(!text.includes(SECRET));
+});
+
+test('the guard on a switch close reaches the native host through the worker route', async () => {
+  const fixture = setup();
+  const client = new NativeSessionClient(fixture.root);
+  try {
+    const leaseId = randomUUID();
+    const session = await client.ensureWorker(
+      'owner',
+      { sessionId: randomUUID(), runner: 'codex', cwd: fixture.cwd },
+      {
+        leaseId,
+        executable: join(fixture.cwd, 'codex'),
+        safetyTier: 'sandboxed',
+        environment: { set: {}, unset: [] },
+      },
+    );
+    await assert.rejects(
+      routeNativeWorkerSession(client, 'owner', NATIVE_WORKER_CLOSE, {
+        sessionId: session.id,
+        generation: session.generation,
+        leaseId,
+        ifFailedCommandId: 'the-failed-turn',
+      }),
+      /took new input/,
+    );
+    assert.equal((await client.read('owner', session.id)).session.state, 'idle');
+  } finally {
+    await stopNativeStack(fixture);
+  }
 });
 
 test('a Codex conversation is copied privately to a home with another sessions directory', async () => {

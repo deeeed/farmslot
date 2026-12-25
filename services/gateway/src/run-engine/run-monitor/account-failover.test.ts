@@ -64,10 +64,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 if (process.argv.includes('--version')) { console.log('2.1.354 (Claude Code)'); process.exit(0); }
 const args = process.argv.slice(2);
+if (args[0] === 'auth') { console.log(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai' })); process.exit(0); }
 const cfg = process.env.CLAUDE_CONFIG_DIR;
 const resume = args.indexOf('--resume');
 const sid = resume >= 0 ? args[resume + 1] : args[args.indexOf('--session-id') + 1];
 const file = path.join(cfg, 'projects', process.cwd().replace(/[^A-Za-z0-9]/g, '-'), sid + '.jsonl');
+if (fs.existsSync(path.join(cfg, 'fails-to-start'))) { fs.rmSync(path.join(cfg, 'fails-to-start')); process.exit(1); }
 if (resume >= 0 && !fs.existsSync(file)) { console.error('No conversation found'); process.exit(1); }
 const send = (m) => process.stdout.write(JSON.stringify(m) + '\\n');
 require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
@@ -730,4 +732,27 @@ test("the worker's own seat decides the scope, not the one its run was configure
   assert.equal(resumeRequests.length, 0);
   resolveMonitorDecision(decision.id, 'abort');
   assert.equal(await observing, 'aborted');
+});
+
+test('a replacement process that fails to start is started again on Continue', async (t) => {
+  const worker = await exhaustedWorker(t, {
+    policy: 'same-runner-only',
+    seats: [{ id: 'a' }, { id: 'b' }],
+  });
+  writeFileSync(path.join(worker.profiles[1]!.directory, 'fails-to-start'), '');
+  const observing = worker.observe();
+  const decision = await worker.card();
+  const failed = manager.inspect('owner', worker.session.id);
+  assert.notEqual(failed.generation, worker.session.generation);
+  assert.equal(failed.processStopped, true);
+  resolveMonitorDecision(decision.id, 'continue');
+  assert.equal(await observing, 'working');
+  const run = getRun(worker.run.id)!;
+  const binding = run.agentContexts![0]!.nativeSession!;
+  assert.equal(binding.recovery, undefined);
+  assert.equal(binding.profile?.profileId, worker.named('b'));
+  assert.equal(run.providerFallbacks![0]!.outcome, 'auto_switched');
+  assert.equal(manager.inspect('owner', worker.session.id).state !== 'failed', true);
+  assert.equal(resumeRequests.length, 2);
+  assert.equal(worker.events().length, 1);
 });

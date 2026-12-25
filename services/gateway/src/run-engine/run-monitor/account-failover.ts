@@ -105,7 +105,7 @@ export function sameAccountScopeTargets(
 async function selectAccount(
   { run, runner, binding }: SwitchableWorker,
   offer: ProviderFallbackOffer,
-): Promise<{ target: ProviderFallbackTarget; accountSwitch: NativeWorkerAccountSwitch } | null> {
+): Promise<NativeWorkerAccountSwitch | null> {
   const { privacy, requested } = offer.payload;
   const privacyTier: PrivacyTier | null =
     privacy.run ?? privacy.project ?? privacy.requestedProvider;
@@ -118,7 +118,7 @@ async function selectAccount(
       const inspected = await inspectNativeWorkerProfile(binding.ownerPrincipalId, profile);
       if ((inspected.scope ?? 'personal') !== scope) continue;
       const { receiptId } = offer.payload;
-      return { target, accountSwitch: { profile, scope, privacyTier, receiptId } };
+      return { profile, scope, privacyTier, receiptId };
     } catch (error) {
       // A seat that is signed out or gone is skipped; with none left the operator is asked.
       log(run.id, `account "${target.accountLabel}" is not usable: ${(error as Error).message}`);
@@ -163,29 +163,14 @@ export async function finishPendingAccountSwitch(ctx: MonitorLoopContext): Promi
   const recovery = worker?.binding.recovery;
   if (!recovery?.accountSwitch) return false;
   if (!(await resumeOnAccount(ctx, recovery.commandId, '', recovery.accountSwitch))) return false;
-  const { profile, receiptId } = recovery.accountSwitch;
-  const target = getRun(ctx.runId)
-    ?.providerFallbacks?.find(({ id }) => id === receiptId)
-    ?.candidates.find(({ accountLabel }) => accountLabel === profile.profileId);
-  if (target) recordSwitch(ctx.runId, receiptId, target);
+  publishSwitch(ctx.runId, recovery.accountSwitch.receiptId);
   return true;
 }
 
-function recordSwitch(runId: string, receiptId: string, target: ProviderFallbackTarget): void {
-  const run = getRun(runId);
-  const receipt = run?.providerFallbacks?.find(({ id }) => id === receiptId);
-  if (!receipt) return;
-  // The conversation keeps its own model, not the target runner's default one.
-  const used = { ...target, model: run?.metrics.model ?? target.model };
-  saveFallbackReceipt(
-    runId,
-    {
-      ...receipt,
-      outcome: 'auto_switched',
-      answer: { actionId: target.id, at: new Date().toISOString(), target: used },
-    },
-    broadcastMonitorEvent,
-  );
+/** Recovery settled the receipt with the switch itself; clients hear about it here. */
+function publishSwitch(runId: string, receiptId: string): void {
+  const receipt = getRun(runId)?.providerFallbacks?.find(({ id }) => id === receiptId);
+  if (receipt) saveFallbackReceipt(runId, receipt, broadcastMonitorEvent);
 }
 
 /** True once the worker continues on another account; false means the operator must choose. */
@@ -205,8 +190,7 @@ export async function switchExhaustedAccount(
   const commandId = createHash('sha256')
     .update(JSON.stringify([ctx.runId, worker.binding.leaseId, failure.commandId]))
     .digest('hex');
-  if (!(await resumeOnAccount(ctx, commandId, failure.commandId, selected.accountSwitch)))
-    return false;
-  recordSwitch(ctx.runId, offer.payload.receiptId, selected.target);
+  if (!(await resumeOnAccount(ctx, commandId, failure.commandId, selected))) return false;
+  publishSwitch(ctx.runId, offer.payload.receiptId);
   return true;
 }

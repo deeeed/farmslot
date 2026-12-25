@@ -70,7 +70,12 @@ export function assertWorkerAccountSwitch(
     refuse('A worker account switch must preserve its recorded launch configuration');
   // The host's own record decides the source's scope; a login without a profile is personal.
   const source = previous.info.profileId ? findNativeProfile(previous.info.profileId) : undefined;
-  if (previous.info.profileId && !source)
+  // A profile removed and registered again under the same ID is another account.
+  if (
+    previous.info.profileId &&
+    (source?.accountContextId !== previous.info.accountContextId ||
+      source.directory !== previous.context.profileDirectory)
+  )
     refuse('The account profile the worker ran on is no longer registered');
   if ((source?.scope ?? 'personal') !== accountSwitch.scope)
     refuse(`The worker's own account is not in scope "${accountSwitch.scope}"`);
