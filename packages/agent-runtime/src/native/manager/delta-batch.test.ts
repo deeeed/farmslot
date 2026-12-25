@@ -211,8 +211,9 @@ async function streamUntil(t: TestContext, signal: NodeJS.Signals) {
   let sent = '';
   child.stdout.on('data', (chunk: Buffer) => {
     sent += chunk.toString();
-    // Mid-burst: some of what was sent is still held.
-    if (sent.length > 2 * DELTA_BATCH_BYTES) child.kill(signal);
+    // Mid-burst: some of what was sent is still held. Signal once: a second SIGTERM would end the
+    // host by default while its handler still writes.
+    if (sent.length > 2 * DELTA_BATCH_BYTES && !child.killed) child.kill(signal);
   });
   const [, endedBy] = (await once(child, 'close')) as [number | null, NodeJS.Signals | null];
   assert.equal(endedBy, signal);
