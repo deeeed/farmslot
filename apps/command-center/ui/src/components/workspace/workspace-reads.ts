@@ -166,9 +166,12 @@ export class WorkspaceReads implements ReactiveController {
       getResourceNativeOwnerId(),
     );
     const read = this.reads.get(query.id);
-    read?.stop?.();
-    read?.cancel();
+    if (!read) return;
+    read.stop?.();
+    read.cancel();
     this.reads.delete(query.id);
+    // It can have been the only read that was not ready.
+    this.changed();
   }
   releaseMethods(methods: string[]) {
     for (const [id, read] of this.reads)

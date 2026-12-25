@@ -88,7 +88,7 @@ export async function invokeEphemeralNodeLink(
   const response = sendNodeRequest(
     node,
     'node.link.command',
-    nodeLinkCommandParams(node, command, lane, grant),
+    nodeLinkCommandParams(node, command, lane, { grant }),
     {
       timeout: commandRpcTimeoutMs(invocation.timeoutMs, request),
       requireSameConnection: true,

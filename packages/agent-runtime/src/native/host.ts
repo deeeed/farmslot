@@ -50,6 +50,7 @@ flushDeltasOnStop();
 
 const STANDALONE_ACTION_METHODS = [
   'rename',
+  'switchProfile',
   'cancelCommand',
   'editQueued',
   'steerAllQueued',
@@ -100,6 +101,12 @@ async function dispatchStandaloneAction(p: StandaloneActionRequest): Promise<unk
   switch (p.method) {
     case 'rename':
       return manager.rename(p.owner, p.id, p.name);
+    case 'switchProfile':
+      return manager.switchProfile(p.owner, p.id, {
+        profileId: p.profileId,
+        accountContextId: p.accountContextId,
+        privacyTier: p.privacyTier,
+      });
     case 'cancelCommand':
       return manager.cancelCommand(p.owner, p.id, p.commandId);
     case 'editQueued':

@@ -28,6 +28,8 @@ export interface NodeLinkCapabilities {
   ephemeral?: 1;
   /** Takes the gateway's stream window with a command instead of the fixed `streamBytes`. */
   streamWindow?: 1;
+  /** Takes private process stdin beside a command, outside its durable record. */
+  stdin?: 1;
 }
 
 /** Waits for commands that would refuse the resource's next owner. */

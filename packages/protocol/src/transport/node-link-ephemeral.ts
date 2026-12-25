@@ -3,7 +3,7 @@ import type { NodeLinkGrant, NodeLinkOperationRequest } from './node-link-operat
 
 /**
  * Everything after the bare command is optional and sent only to a node that advertises it:
- * `grant` needs `ephemeral`, `streamWindow` needs `streamWindow`.
+ * `grant` needs `ephemeral`, `streamWindow` needs `streamWindow`, `stdin` needs `stdin`.
  */
 export interface NodeLinkCommandEnvelope {
   command: NodeLinkCommand;
@@ -12,6 +12,8 @@ export interface NodeLinkCommandEnvelope {
   grant?: NodeLinkGrant;
   /** Unacknowledged stream bytes this gateway accepts for the command. */
   streamWindow?: number;
+  /** Written to a `process.run` command's stdin. Never part of the command, which both sides save. */
+  stdin?: string;
 }
 
 const PLAIN_ATTACH_STEPS = new Set(['select-window', 'select-pane', 'attach-session']);

@@ -32,12 +32,18 @@ export interface NativeSeatQuota {
   observedAt: string;
 }
 
+import type { NativeProfileScope } from '../rpc/native-profile.js';
+
 /** Explicit identity of the configured seat a usage row describes. */
 export interface ProviderSeatIdentity {
   /** Operator label: native profile id, Codex account label, or `ambient`. */
   profile: string;
   /** True for the seat the host currently launches by default. */
   active: boolean;
+  /** Optional usage scope when backed by a scoped native profile. */
+  scope?: NativeProfileScope;
+  /** Optional failover priority (lower = preferred first). */
+  failoverPriority?: number;
 }
 
 // Two windows per pool; Antigravity meters two model pools.

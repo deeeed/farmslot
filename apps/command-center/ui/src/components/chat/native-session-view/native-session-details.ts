@@ -1,8 +1,13 @@
 import { html, nothing } from 'lit';
 
-import type { NativeSessionAnalytics, NativeSessionInfo } from '@farmslot/protocol';
+import type {
+  NativeSessionAnalytics,
+  NativeSessionInfo,
+  NativeSessionSwitchProfileResult,
+} from '@farmslot/protocol';
 
 import '../native-instruction-preview.js';
+import '../native-session-profile-switch.js';
 
 import { copyTextToClipboard } from '../../../utils/clipboard.js';
 import { renderSessionCostDetail } from '../native-session-cost-ui.js';
@@ -63,6 +68,19 @@ function sessionIdentifier(label: string, value: string) {
   </div>`;
 }
 
+function renderSessionProfileSwitch(host: NativeSessionViewState, session: NativeSessionInfo) {
+  if (host.worker || host.fixedTarget || session.workerManaged) return nothing;
+  return html`<native-session-profile-switch
+    .api=${host.api}
+    .session=${session}
+    ?disabled=${host.busy || !host.connected}
+    @native-session-profile-switched=${(event: CustomEvent<NativeSessionSwitchProfileResult>) => {
+      host.session = event.detail.session;
+      void host.refreshSessions();
+    }}
+  ></native-session-profile-switch>`;
+}
+
 export function renderSessionDetails(
   host: NativeSessionViewState,
   session: NativeSessionInfo,
@@ -106,6 +124,7 @@ export function renderSessionDetails(
           ${session.observedModel ?? session.model ?? 'Runner default'} · ${session.mode}
         </div>
         <div>${session.cwd}${session.profileId ? ` · Profile ${session.profileId}` : ''}</div>
+        ${host.compact ? renderSessionProfileSwitch(host, session) : nothing}
         ${host.compact ? renderSessionInstructions(host, session) : nothing}
         ${renderSessionCostDetail({ session, analytics })}
         ${sessionIdentifier('Session ID', session.id)}${sessionIdentifier(
@@ -131,7 +150,8 @@ export function renderSessionIdentityBar(
     ><span class="meta"
       >${session.cwd}${session.profileId ? ` · Profile ${session.profileId}` : ''}</span
     >
-    ${host.renderApprovalMode(session)} ${renderSessionInstructions(host, session)}
+    ${host.renderApprovalMode(session)} ${renderSessionProfileSwitch(host, session)}
+    ${renderSessionInstructions(host, session)}
     ${renderSessionDetails(host, session, sessionAnalytics)}
   </div>`;
 }

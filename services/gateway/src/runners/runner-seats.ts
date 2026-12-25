@@ -24,6 +24,7 @@ import { getNode } from '../fleet/machine-registry.js';
 import { hostListProviderSeats, hostMarkAccountExhausted } from './provider-account-host.js';
 import { AMBIENT_ACCOUNT_LABEL, type ConfiguredProviderSeat } from './provider-accounts.js';
 import { observeRemoteRunnerAccount } from './remote-runner-account.js';
+import { getSeatIdentitiesByLabel } from './seat-identity-cache.js';
 
 type SlotVars = Awaited<ReturnType<typeof loadSlotVars>>;
 
@@ -64,10 +65,16 @@ async function observeSeat(
 ): Promise<{ observation?: NativeAccountObservation; error?: string }> {
   const account = nativeRunnerDefinitions[runner]!.account;
   if (seat && !seat.directory) return { error: 'quota unavailable: credential file not found' };
-  const profile = seat?.directory ? account.environment(seat.directory) : {};
   const unset = seat ? account.unset : [];
   const executable = resolveRunnerPath(vars, runner).trim() || undefined;
   if (isLocal(vars.host, vars.machine)) {
+    // Legacy credential-home accounts deliberately symlink auth.json for probe isolation;
+    // do not run Codex native shadow-home materialization (which refuses symlinked auth.json) on them.
+    const profile = seat?.directory
+      ? runner === 'codex' && seat.kind === 'account'
+        ? { CODEX_HOME: seat.directory }
+        : account.environment(seat.directory)
+      : {};
     const env: NodeJS.ProcessEnv = { ...process.env, ...vars.machineEnv };
     for (const name of unset) delete env[name];
     return {
@@ -79,13 +86,24 @@ async function observeSeat(
       }),
     };
   }
+  // Never call local `account.environment()` on remote paths (would materialize shadow dirs on gateway).
+  const remoteProfile = seat?.directory
+    ? runner === 'codex'
+      ? { CODEX_HOME: seat.directory }
+      : runner === 'claude'
+        ? {
+            CLAUDE_CONFIG_DIR: seat.directory,
+            CLAUDE_SECURESTORAGE_CONFIG_DIR: seat.directory,
+          }
+        : account.environment(seat.directory)
+    : {};
   const node = getNode(vars.machine);
   if (node?.observationCapabilities?.runnerAccounts !== 1) return { error: 'node-not-connected' };
   return observeRemoteRunnerAccount(
     node,
     runner,
     executable,
-    { ...vars.machineEnv, ...profile },
+    { ...vars.machineEnv, ...remoteProfile },
     unset,
     true,
   );
@@ -96,6 +114,7 @@ export function seatUsage(
   label: string,
   activeLabel: string | null,
   result: { observation?: NativeAccountObservation; error?: string },
+  seatMeta?: Pick<ConfiguredProviderSeat, 'scope' | 'failoverPriority'>,
 ): ProviderRunnerUsageMirror {
   const observation = result.observation;
   const windows = observation?.quota?.windows ?? [];
@@ -124,7 +143,14 @@ export function seatUsage(
     loginMethod: observation?.login === 'authenticated' ? observation.mode : null,
     source: observation?.quota?.source ?? null,
     windows,
-    seat: { profile: label, active: label === (activeLabel ?? AMBIENT_ACCOUNT_LABEL) },
+    seat: {
+      profile: label,
+      active: label === (activeLabel ?? AMBIENT_ACCOUNT_LABEL),
+      ...(seatMeta?.scope ? { scope: seatMeta.scope } : {}),
+      ...(seatMeta?.failoverPriority !== undefined
+        ? { failoverPriority: seatMeta.failoverPriority }
+        : {}),
+    },
     ...(observation?.quota ? { observedAt: observation.quota.observedAt } : {}),
     ...(error ? { error } : {}),
   };
@@ -157,6 +183,7 @@ export async function collectRunnerSeats(
         await observeSeat(vars, runner, binding).catch((error: unknown) => ({
           error: error instanceof Error ? error.message : String(error),
         })),
+        binding.configured ?? undefined,
       ),
     })),
   );
@@ -260,6 +287,39 @@ export function joinSeatUsage(
   };
 }
 
+async function observeExhaustedSeat(
+  vars: SlotVars,
+  runner: string,
+  label: string,
+): Promise<{ resetsAt: string | null; accountIdentities: string[] }> {
+  const keys = new Set<string>(getSeatIdentitiesByLabel(vars.machine, runner).get(label) ?? []);
+  if (!reportsSeatQuota(runner)) return { resetsAt: null, accountIdentities: [...keys] };
+  try {
+    const binding = (await seatBindings(vars, runner)).find((seat) => seat.label === label);
+    if (!binding) return { resetsAt: null, accountIdentities: [...keys] };
+    const { observation } = await observeSeat(vars, runner, binding);
+    const primary = observation
+      ? canonicalAccountIdentity(runner, {
+          organizationId: observation.identity?.organizationId,
+          email: observation.identity?.email,
+        })
+      : null;
+    if (primary) keys.add(primary);
+    const byEmail = observation?.identity?.email
+      ? canonicalAccountIdentity(runner, { email: observation.identity.email })
+      : null;
+    if (byEmail) keys.add(byEmail);
+    return {
+      resetsAt: exhaustedWindowResetsAt(observation?.quota?.windows ?? [], Date.now()),
+      accountIdentities: [...keys],
+    };
+  } catch (error) {
+    // An unreadable reset only loses precision: the ledger applies its fixed cooling window.
+    console.warn(`[runner-seats] ${vars.machine}/${runner} reset read failed: ${String(error)}`);
+    return { resetsAt: null, accountIdentities: [...keys] };
+  }
+}
+
 /**
  * Exact provider reset for a seat that just hit its usage limit, read fresh from the
  * native channel. Null (→ fixed cooling) when no exhausted window reports a reset.
@@ -269,25 +329,19 @@ export async function exhaustedSeatResetsAt(
   runner: string,
   label: string,
 ): Promise<string | null> {
-  if (!reportsSeatQuota(runner)) return null;
-  try {
-    const binding = (await seatBindings(vars, runner)).find((seat) => seat.label === label);
-    if (!binding) return null;
-    const { observation } = await observeSeat(vars, runner, binding);
-    return exhaustedWindowResetsAt(observation?.quota?.windows ?? [], Date.now());
-  } catch (error) {
-    // An unreadable reset only loses precision: the ledger applies its fixed cooling window.
-    console.warn(`[runner-seats] ${vars.machine}/${runner} reset read failed: ${String(error)}`);
-    return null;
-  }
+  return (await observeExhaustedSeat(vars, runner, label)).resetsAt;
 }
 
-/** Ledger an exhausted seat with its exact provider reset (fixed cooling when unreported). */
+/** Ledger an exhausted seat with its exact provider reset and canonical identity fences. */
 export async function markSeatExhausted(options: {
   vars: SlotVars;
   label: string;
   provider: string;
 }): Promise<void> {
-  const resetsAt = await exhaustedSeatResetsAt(options.vars, options.provider, options.label);
-  await hostMarkAccountExhausted({ ...options, resetsAt });
+  const { resetsAt, accountIdentities } = await observeExhaustedSeat(
+    options.vars,
+    options.provider,
+    options.label,
+  );
+  await hostMarkAccountExhausted({ ...options, resetsAt, accountIdentities });
 }
