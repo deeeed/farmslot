@@ -301,6 +301,58 @@ test('a native trial worker gets only its selected libraries', async () => {
   assert.equal(launch.environment.set.RECIPE_LIBRARY_PATH, 'core=/pin/core');
 });
 
+test('a blind native trial worker gets its selected libraries and never the pool list', async () => {
+  const project = {
+    command_env: {
+      set: {
+        RECIPE_LIBRARY_PATH: 'core=/dev/core:perps=/dev/perps',
+        MM_HARNESS_LIBRARIES: 'core,perps',
+      },
+    },
+  };
+  const launchFor = async (runner: string, model: string, names?: string[]) =>
+    (
+      await prepareNativeWorkerLaunch({
+        vars: makeVars(),
+        project,
+        runner,
+        model,
+        role: 'primary',
+        safetyTier: 'dangerous',
+        taskDir: 'tasks/proof',
+        ...(names ? { selectedLibraries: { names, bound: new Map([['core', '/pin/core']]) } } : {}),
+        leaseId: 'proof-lease',
+        sessionId: 'proof-session',
+        prepareAccount: false,
+        blind: {
+          capsule: '/capsule',
+          baseSha: 'a'.repeat(40),
+          ...(names ? { recipeLibraries: names.join(',') } : {}),
+        },
+      })
+    ).launch;
+  for (const [runner, model] of [
+    ['pi', 'litellm/glm-5.3'],
+    ['claude', 'opus'],
+    ['codex', 'gpt-6.1-sol'],
+    ['cursor', 'auto'],
+    ['grok', 'grok-build'],
+    ['opencode', 'litellm/glm-5.3'],
+    ['antigravity', 'gemini-3.8-flash-low'],
+  ] as const) {
+    const selected = await launchFor(runner, model, ['core']);
+    // As on the node: the capsule's own values go over the launch's.
+    const worker = { ...selected.environment.set, ...selected.blind?.environment };
+    assert.equal(worker.RECIPE_LIBRARY_PATH, 'core=/pin/core', runner);
+    assert.equal(worker.MM_HARNESS_LIBRARIES, 'core', runner);
+    for (const name of ['RECIPE_LIBRARY_PATH', 'MM_HARNESS_LIBRARIES'])
+      assert.ok(selected.blind?.environmentNames.includes(name), `${runner} ${name}`);
+    const plain = await launchFor(runner, model);
+    assert.equal(plain.environment.set.MM_HARNESS_LIBRARIES, undefined, runner);
+    assert.equal(plain.blind?.environmentNames.includes('MM_HARNESS_LIBRARIES'), false, runner);
+  }
+});
+
 test('native pi workers carry pool reasoning limits after project defaults and unsets', async () => {
   const name = 'FARMSLOT_PI_LITELLM_MODEL_LIMITS';
   const limits = JSON.stringify({ 'glm-5p3-flash': { reasoning: true } });

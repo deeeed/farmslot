@@ -10,7 +10,7 @@ import path from 'node:path';
 import { after, mock, test } from 'node:test';
 
 import { taskInit } from '@farmslot/agent-runtime';
-import type { EvalTrialStartParams, Run } from '@farmslot/protocol';
+import type { EvalTrialStartParams, Principal, Run } from '@farmslot/protocol';
 import { projectTaskExecution, withProjectRecipeHost } from '@farmslot/recipe-cli/harness';
 
 import { makeEvalResultPackage } from '../run-engine/test-fixtures.js';
@@ -33,6 +33,7 @@ Object.assign(process.env, {
   FARMSLOT_PROJECTS_DIR: path.join(root, 'projects'),
   FARMSLOT_POOL_DIR: path.join(root, 'pool'),
   EVAL_LIBRARY_PROVIDER_ROOT: provider,
+  FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID: 'eval-library-owner',
   FARMSLOT_TEST_STATUS_FILE: path.join(root, 'status.json'),
 });
 delete process.env.RECIPE_LIBRARY_PATH;
@@ -210,6 +211,7 @@ const { blindLaunchEnvironment, wrapWorkerShellCommand } =
   await import('../runners/launch-command.js');
 const { respawnRetained } = await import('../runners/session-reactivation-options.js');
 const { launchColdContinuationWorker } = await import('../machine-parking/cold-continuation.js');
+const { runWithSessionOriginator } = await import('../security/work-originator.js');
 const { evalTrialStart } = await import('./eval.js');
 
 const evalRoot = path.join(root, 'eval', 'case');
@@ -276,24 +278,32 @@ const experimentManifestPath = path.join(evalRoot, 'experiment-manifest.json');
   });
 }
 
+const owner: Principal = {
+  id: 'eval-library-owner',
+  subject: { type: 'person', displayName: 'Owner' },
+  roles: [{ role: 'admin', scope: { kind: 'global' } }],
+};
 const start = (extra: Partial<EvalTrialStartParams> = {}) =>
-  evalTrialStart(
-    {
-      project,
-      experimentManifestPath,
-      axes: { model: { name: 'gpt-5.5' } },
-      runner: 'codex',
-      model: 'gpt-5.5',
-      domain: 'assets',
-      ...extra,
-    },
-    () => {},
+  runWithSessionOriginator(owner, () =>
+    evalTrialStart(
+      {
+        project,
+        experimentManifestPath,
+        axes: { model: { name: 'gpt-5.5' } },
+        runner: 'codex',
+        model: 'gpt-5.5',
+        domain: 'assets',
+        ...extra,
+      },
+      () => {},
+    ),
   );
 
 /** Starts one arm, authors its task on the slot and reads what its worker would get. */
 async function arm(trialId: string, recipeLibraries?: string[], domain = 'assets') {
   const started = await start({ trialId, domain, ...(recipeLibraries ? { recipeLibraries } : {}) });
   assert.ok(started.run);
+  assert.equal(started.run.transport, 'native', 'an omitted transport is native');
   const { id } = started.run;
   store.updateRun(id, { slotId, status: 'writing-task' });
   const taskFile = await writeTaskFile(store.getRun(id)!);

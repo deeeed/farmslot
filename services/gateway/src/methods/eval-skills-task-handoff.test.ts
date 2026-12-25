@@ -204,6 +204,7 @@ test('a project-template override trial keeps its Skills binding in the authored
       axes: { model: { name: 'gpt-5.5' } },
       runner: 'codex',
       model: 'gpt-5.5',
+      transport: 'tmux',
       skillsSourceOverride: skillsRepo,
     },
     () => {},

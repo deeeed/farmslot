@@ -206,6 +206,7 @@ test('evalTrialStart forwards a Skills override to run creation and keeps trials
     label: 'skills candidate',
     runner: 'codex',
     model: 'gpt-5.5',
+    transport: 'tmux',
   };
 
   const plain = await evalTrialStart(trialBase, () => {});

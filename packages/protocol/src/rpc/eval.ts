@@ -81,7 +81,7 @@ export interface EvalTrialStartParams {
   /** Optional built-in harness profile id (e.g. `pi-stock` or `pi-farmslot-v1`). */
   harnessProfile?: string;
   model?: string;
-  /** Opt in to structured execution without changing runner/model identity. Defaults to tmux. */
+  /** Defaults to native when the trial's named runner supports it, otherwise tmux. */
   transport?: import('../contracts/index.js').WorkerTransport;
   /** Optional configuration for this runner; another reviewer runner keeps its own default. */
   nativeProfile?: import('./native-profile.js').NativeProfileReference;

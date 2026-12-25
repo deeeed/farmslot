@@ -91,8 +91,6 @@ export function assertEvalTrialStartParams(params: EvalTrialStartParams): void {
     params.transport !== 'native'
   )
     throw new Error(`${EVAL_TRIAL_START_VALIDATION_PREFIX} transport must be tmux or native`);
-  if (params.nativeProfile !== undefined && params.transport !== 'native')
-    throw new Error('Native profile selection requires native worker transport');
   if (params.nativeProfile !== undefined && !isNativeProfileReference(params.nativeProfile))
     throw new Error('Invalid native profile reference');
   assertNativeCoverageRequest(params.nativeCoverage, EVAL_TRIAL_START_VALIDATION_PREFIX);

@@ -13,6 +13,12 @@ These input rules describe the existing `dev` and `fix-bug` profiles. The [proof
 - Normal framework instructions and tool provenance remain available. Forward task sync and replay must preserve the same input boundary.
 - Trials missing problem text or a usable reference comparison patch fail before worker dispatch. Capsule trials also require verified isolation. A legacy trial cannot silently resume through an unblinded path.
 
+## Worker transport
+
+- `eval.trial.start` runs the worker in native transport when `transport` is omitted and the named runner (or the runner of the named harness profile) supports it. Only an explicit `transport: "tmux"` runs such a runner in a terminal. A trial that names no runner, or one without native support, runs in tmux.
+- The gateway decides this at admission, whatever the operator's session-transport default is. A native trial needs a caller that owns the native runner profile and a current native host, and is refused otherwise rather than moved to tmux.
+- Transport is part of the candidate identity. Trials recorded with an omitted transport before native became the default are tmux candidates, equal to an explicit `tmux` trial today.
+
 ## Capsule default for merged-PR trials
 
 - `dev` and `fix-bug` trials whose case source is a merged PR run in the capsule (an absent `blind.executionPolicy`). Other sources may request it with `eval.trial.start` `isolation: "capsule"`. Proof trials always use the capsule and reject `isolation`.

@@ -750,6 +750,10 @@ async function startTrial(
           params.harnessProfile,
         )
       : undefined;
+  const runner = params.runner ?? requestedHarness?.runner;
+  const transport = trialRunTransport(params.transport, runner);
+  if (params.nativeProfile !== undefined && transport !== 'native')
+    throw new Error('Native profile selection requires native worker transport');
   let experimentManifest = await readEvalExperimentManifest(params.experimentManifestPath);
   if (experimentManifest.project !== params.project)
     throw new Error(
@@ -786,7 +790,7 @@ async function startTrial(
     domain,
     skillsSourceOverride,
   );
-  const axes = axesForTrialTransport(templateResolution.axes, params.transport);
+  const axes = axesForTrialTransport(templateResolution.axes, transport);
   if (!isEvalPackageAxes(axes)) throw new Error('Invalid candidate axes: expected EvalPackageAxes');
   const harnessLifecycle = harnessLifecycleForAxes(params.project, axes);
   const candidateSource = await resolveCandidateSource(params.project, params.source);
@@ -836,6 +840,7 @@ async function startTrial(
   const evalRoot = path.dirname(path.dirname(params.experimentManifestPath));
   const { blind, problem } = await admitBlindTrial({
     params,
+    transport,
     evalCase,
     referencePackage,
     proof,
@@ -970,11 +975,11 @@ async function startTrial(
       variant,
       slotId: params.slotId,
       allowedSlots: params.allowedSlots,
-      runner: params.runner ?? requestedHarness?.runner,
+      runner,
       ...(requestedHarness ? { harnessProfile: requestedHarness.profile.id } : {}),
       model: params.model,
       effort: params.effort,
-      transport: trialRunTransport(params.transport, params.runner ?? requestedHarness?.runner),
+      transport,
       ...(params.nativeProfile ? { nativeProfile: params.nativeProfile } : {}),
       ...(prepareProfile ? { prepareProfile } : {}),
       ...(domain ? { domain } : {}),
