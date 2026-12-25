@@ -240,6 +240,7 @@ export async function launchAdapter(options: {
   processSandbox?: NativeProcessSandbox;
   profile?: NativeProfileInfo;
   workerLaunch?: NativeWorkerLaunch;
+  allowAccountSwitch?: boolean;
 }): Promise<NativeSessionInfo> {
   const {
     state,
@@ -266,6 +267,7 @@ export async function launchAdapter(options: {
     record.startup = transport.adapter.start(
       {
         ...adapterParams,
+        ...(options.allowAccountSwitch ? { allowAccountSwitch: true } : {}),
         skillInstructions: sessionInstructions(discoveredSkills, info),
         resultSchema: info.resultSchema,
         signal: record.startupAbort.signal,

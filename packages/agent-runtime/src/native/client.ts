@@ -30,8 +30,14 @@ import type {
 } from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
+import type { SwitchSessionProfileTarget } from './manager/profile-switch.js';
 import { nativeSupervisorEnvironment } from './manager/startup-launch.js';
 import type { NativeAttachmentChunkPayload } from './attachments.js';
+import {
+  NATIVE_ADMISSION_METHODS,
+  NATIVE_REFRESH_BUSY_REUSE_MS,
+  NATIVE_WORK_METHODS,
+} from './client-methods.js';
 import { subscribeHost } from './conversation-ipc.js';
 import { missingNativeHostCapability } from './host-capabilities.js';
 import {
@@ -151,30 +157,6 @@ interface RefreshScope {
 
 /** A launch waited for another refresh; its release list may no longer match the runs. */
 const STALE_RELEASE_LIST = 'another refresh ran while this launch waited: retry with a fresh list';
-
-/** How long a busy census answers launches before the host is asked again. */
-const NATIVE_REFRESH_BUSY_REUSE_MS = 5_000;
-
-const NATIVE_ADMISSION_METHODS: readonly string[] = [
-  'continueWorker',
-  'create',
-  'ensure',
-  NATIVE_WORKER_ENSURE,
-  NATIVE_WORKER_RESUME,
-  NATIVE_WORKER_TRANSFER,
-];
-
-/** Requests that start or change runner work; a refresh never stops a host under one. */
-const NATIVE_WORK_METHODS: readonly string[] = [
-  ...NATIVE_ADMISSION_METHODS,
-  'send',
-  'steer',
-  'steerAllQueued',
-  'setApprovalMode',
-  NATIVE_WORKER_SEND,
-  NATIVE_WORKER_STEER,
-  NATIVE_WORKER_COMPACT,
-];
 
 /** The same client is usable by gateway and execution-node services. */
 export class NativeSessionClient {
@@ -1024,6 +1006,9 @@ export class NativeSessionClient {
   }
   setApprovalMode(owner: string, id: string, approvalMode: NativeApprovalMode) {
     return this.call<NativeSessionInfo>({ method: 'setApprovalMode', owner, id, approvalMode });
+  }
+  switchProfile(owner: string, id: string, target: SwitchSessionProfileTarget) {
+    return this.call<NativeSessionInfo>({ method: 'switchProfile', owner, id, ...target });
   }
   rename(owner: string, id: string, name: string | null) {
     return this.call<NativeSessionInfo>({ method: 'rename', owner, id, name });

@@ -33,7 +33,8 @@ const HOST_CAPABILITY_REQUIREMENTS: readonly CapabilityRequirement[] = [
   },
   {
     needed: (request) =>
-      'params' in request && 'profileId' in request.params && Boolean(request.params.profileId),
+      request.method === 'switchProfile' ||
+      ('params' in request && 'profileId' in request.params && Boolean(request.params.profileId)),
     supported: (host) => Boolean(host.supportsProfiles),
     message:
       'Native host upgrade required for account profiles; existing sessions remain available',

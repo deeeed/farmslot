@@ -198,15 +198,41 @@ test('output that differs from its receipt never passes and is rebuilt', (t) => 
   rmSync(path.join(root, 'packages/mid/dist'), { recursive: true });
   assert.deepEqual(build().built, ['mid']);
 
-  // A receipt of another format or Node version vouches for nothing.
+  // A receipt of another format vouches for nothing.
   const projects = buildProjects(root);
   assert.equal(reusableProjects(root, projects).size, 4);
-  const receipt = JSON.parse(read(BUILD_RECEIPT));
-  for (const other of [{ version: 1 }, { node: 'v0.0.0' }]) {
-    write(BUILD_RECEIPT, { ...receipt, ...other });
-    assert.equal(reusableProjects(root, projects).size, 0);
-    assert.throws(() => verifyBuildReceipt(root), /does not match/);
+  write(BUILD_RECEIPT, { ...JSON.parse(read(BUILD_RECEIPT)), version: 1 });
+  assert.equal(reusableProjects(root, projects).size, 0);
+  assert.throws(() => verifyBuildReceipt(root), /does not match/);
+});
+
+test('a Node 22 build verifies on Node 24, which still rejects stale state and never reuses it', (t) => {
+  const { root, write, build, read } = checkout(t);
+  const version = Object.getOwnPropertyDescriptor(process, 'version');
+  t.after(() => Object.defineProperty(process, 'version', version));
+  const runOn = (value) => Object.defineProperty(process, 'version', { ...version, value });
+  build();
+  const projects = buildProjects(root);
+  runOn('v22.23.4');
+  writeBuildReceipt(root, projects);
+  assert.equal(JSON.parse(read(BUILD_RECEIPT)).node, 'v22.23.4');
+
+  runOn('v24.16.0');
+  verifyBuildReceipt(root);
+  assert.equal(reusableProjects(root, projects).size, 0);
+
+  const output = read('packages/mid/dist/index.js');
+  write('packages/mid/dist/index.js', 'export const mid = "stale";\n');
+  assert.throws(() => verifyBuildReceipt(root), /@farmslot\/mid does not match its build receipt/);
+  write('packages/mid/dist/index.js', output);
+  verifyBuildReceipt(root);
+  for (const input of ['yarn.lock', 'packages/base/src/index.ts', 'packages/solo/tsconfig.json']) {
+    const current = read(input);
+    write(input, `${current}\n`);
+    assert.throws(() => verifyBuildReceipt(root), /does not match the current/, input);
+    write(input, current);
   }
+  verifyBuildReceipt(root);
 });
 
 test('a failed build leaves no receipt, and output of a removed package is dropped', (t) => {

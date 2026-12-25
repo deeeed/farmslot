@@ -70,3 +70,35 @@ test('the Live Plan is a two-detent sheet with its title, sections and close con
   assert.match(markup, /data-testid="companion-live-plan-needs-call"/);
   assert.partialDeepStrictEqual(sheetProps, { visible: true, detents: [0.6, 0.88], onClose });
 });
+
+test('an open decision card of the chat is a pressable row and opens in the chat', async () => {
+  const { NativeLivePlanSheet } = await import('./NativeLivePlanSheet.js');
+  const { LivePlanCardsContext } = await import('./live-plan-cards-context.js');
+  const { extractConversationArtifacts } = await import('../../../lib/native-artifacts.js');
+  const { nativeTimeline } = await import('@farmslot/protocol/client-cache');
+  const card = { kind: 'confirm', version: 1, title: 'Ship it?' };
+  const cards = extractConversationArtifacts(
+    nativeTimeline([
+      {
+        generation: 'g1',
+        sessionId: 'session-1',
+        commandId: 'command-1',
+        sequence: 1,
+        at: '2026-12-25T09:00:00.000Z',
+        type: 'text.delta',
+        text: `\`\`\`farmslot-card\n${JSON.stringify(card)}\n\`\`\``,
+      },
+    ]),
+  );
+  assert.equal(cards.length, 1);
+  const markup = renderToStaticMarkup(
+    React.createElement(
+      LivePlanCardsContext.Provider,
+      { value: { cards } },
+      React.createElement(NativeLivePlanSheet, { session, onClose: () => undefined }),
+    ),
+  );
+  assert.match(markup, /Needs your call \(1\)/);
+  assert.match(markup, new RegExp(`companion-live-plan-row-card:${cards[0]!.cardKey}`));
+  assert.match(markup, /Ship it\?/);
+});

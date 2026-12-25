@@ -213,12 +213,16 @@ export function writeBuildReceipt(root, projects) {
   writeFileSync(path.join(root, BUILD_RECEIPT), `${JSON.stringify(receipt, null, 2)}\n`);
 }
 
+/**
+ * Throws unless dist/ is the output the receipt recorded for the current inputs. The hashes prove
+ * that under any Node version, so a job may build on one and test on another. Only reuse, which
+ * stands in for a build now, needs the same Node.
+ */
 export function verifyBuildReceipt(root) {
   const receipt = JSON.parse(readFileSync(path.join(root, BUILD_RECEIPT), 'utf8'));
   const projects = buildProjects(root);
   if (
     receipt.version !== RECEIPT_VERSION ||
-    receipt.node !== process.version ||
     receipt.inputs !== buildInputHash(root) ||
     JSON.stringify(receipt.projects) !== JSON.stringify(projects)
   )
