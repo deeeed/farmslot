@@ -1,0 +1,1 @@
+- Extend the lazy-panel browser proof to the Fleet view: other pages leave its code out, and a failed load can be retried.
