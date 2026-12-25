@@ -1,0 +1,1 @@
+- `prove-work-inspector-links.mjs` checks the Work Inspector of a chat outside the pool in a real browser: its project, diff, files and slot handoff, and Drops beside node-verified proofs, at 1440 and 390.

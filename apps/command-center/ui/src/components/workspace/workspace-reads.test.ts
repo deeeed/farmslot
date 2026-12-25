@@ -71,9 +71,10 @@ test('workspace views share canonical reads, stale data cannot authorize edits, 
   const firstHost = new FakeControllerHost();
   const secondHost = new FakeControllerHost();
   let retired = 0;
+  let onFirstChanged = () => {};
   const first = new WorkspaceReads(
     firstHost,
-    () => {},
+    () => onFirstChanged(),
     () => 'run',
     () => retired++,
   );
@@ -200,8 +201,13 @@ test('workspace views share canonical reads, stale data cannot authorize edits, 
   await assert.rejects(denied, /EACCES/);
   assert.match(first.error, /EACCES/);
   assert.equal(first.ready, false);
+  let toldReady = false;
+  onFirstChanged = () => {
+    toldReady = first.ready;
+  };
   first.drop('fs.read', { slotId: 'slot', path: 'forbidden.ts' });
   assert.equal(first.ready, true);
+  assert.equal(toldReady, true, 'the view hears that the failed read is gone');
   // Switching profiles retires rendered bytes immediately, before another reply is available.
   const refreshing = ownedCache.retry(query);
   const deadline = Date.now() + 500;

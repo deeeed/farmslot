@@ -10,6 +10,9 @@ export interface ExecOptions {
   maxBuffer?: number;
   /** Remote only: fail instead of resending a command whose reply was lost. */
   noRetry?: boolean;
-  /** Local commands only: written to the command's stdin, then closed, so it stays off argv. */
+  /**
+   * Written to the command's stdin, then closed, so it stays off argv. `execArgvOnSlot`
+   * does not deliver it over the plain node `exec` request.
+   */
   stdin?: string;
 }

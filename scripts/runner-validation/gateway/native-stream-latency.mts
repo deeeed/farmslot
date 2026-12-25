@@ -435,6 +435,7 @@ try {
       interruptible: false,
     });
   });
+  result.teardownErrors = teardownErrors.map(String);
   await writeFile(
     path.join(output, `${values.label}.json`),
     JSON.stringify(result, null, 2) + '\n',

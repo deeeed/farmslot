@@ -24,6 +24,8 @@ import { parseTaskRuntimeRequest } from '@farmslot/slot-config/task-runtime';
 
 import { requireInputSequence } from '../commands/terminal-input.js';
 
+import { parseDeliveredStdin, parseStdinDigest } from './stdin.js';
+
 const object = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 function invalid(message: string): never {
@@ -42,10 +44,11 @@ export const NODE_LINK_CAPABILITIES = {
   resourceSettle: 1 as const,
   ephemeral: 1 as const,
   streamWindow: 1 as const,
+  stdin: 1 as const,
   operations: NODE_LINK_OPERATIONS,
 };
 
-const ENVELOPE_KEYS = ['command', 'priority', 'grant', 'streamWindow'];
+const ENVELOPE_KEYS = ['command', 'priority', 'grant', 'streamWindow', 'stdin'];
 
 /** `node.link.command` takes a bare command, or an envelope with its delivery options. */
 export function parseNodeLinkCommandRequest(
@@ -57,7 +60,7 @@ export function parseNodeLinkCommandRequest(
     Object.keys(value).every((key) => ENVELOPE_KEYS.includes(key))
       ? value
       : { command: value };
-  const { command, priority, grant, streamWindow } = envelope as Record<string, unknown>;
+  const { command, priority, grant, streamWindow, stdin } = envelope as Record<string, unknown>;
   if (
     priority !== undefined &&
     priority !== 'control' &&
@@ -78,6 +81,7 @@ export function parseNodeLinkCommandRequest(
       'This operation requires a durable command receipt.',
       { admitted: false },
     );
+  const input = parseDeliveredStdin(stdin, parsed);
   const inline = grant === undefined ? undefined : parseNodeLinkGrant(grant);
   if (inline && !isGrantFor(inline, parsed))
     throw new NodeLinkFailure('POLICY_REFUSED', 'The inline grant is for another command.', {
@@ -90,6 +94,7 @@ export function parseNodeLinkCommandRequest(
     ...(streamWindow === undefined
       ? {}
       : { streamWindow: Math.min(streamWindow, NODE_LINK_LIMITS.streamWindowMaxBytes) }),
+    ...(input === undefined ? {} : { stdin: input }),
   };
 }
 
@@ -263,6 +268,7 @@ export function parseNodeLinkProcess(value: unknown): NodeLinkProcessInput {
     'maxOutputBytes',
     'environment',
     'terminal',
+    'stdin',
   ]);
   if (
     !Array.isArray(value.argv) ||
@@ -294,6 +300,7 @@ export function parseNodeLinkProcess(value: unknown): NodeLinkProcessInput {
     ...(value.terminal !== undefined
       ? { terminal: parseNodeLinkTerminalSize(value.terminal) }
       : {}),
+    ...(value.stdin !== undefined ? { stdin: parseStdinDigest(value.stdin) } : {}),
   };
 }
 

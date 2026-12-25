@@ -38,10 +38,10 @@ import { useResourceQuery } from '../../../hooks/useResourceQuery';
 import { colors, fonts, radii, spacing } from '../../../lib/theme';
 import { useWorkspaceRenderAccess } from '../../../lib/use-workspace-render-access';
 
+import { GitTab } from './NativeWorkGitTab';
 import type { NativeWorkInspectorButtonProps } from './NativeWorkInspectorButton';
 import {
   AskOptions,
-  GitTab,
   HealthTab,
   Pill,
   ProofsTab,
@@ -247,7 +247,7 @@ function WorkInspectorBody(props: SheetProps) {
         {/* Keyed: another unit never inherits an open step or preview. */}
         {tab === 'steps' ? <StepsTab key={work.id} {...tabProps} /> : null}
         {tab === 'proofs' ? <ProofsTab key={work.id} {...tabProps} /> : null}
-        {tab === 'git' ? <GitTab {...tabProps} /> : null}
+        {tab === 'git' ? <GitTab {...tabProps} onTab={onTab} /> : null}
         {tab === 'health' ? <HealthTab {...tabProps} /> : null}
       </BottomSheetScrollView>
     </>

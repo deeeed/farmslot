@@ -135,12 +135,12 @@ write(path.join(request.directory, 'supervisor.json'), supervisor);
 let released = false;
 process.on('disconnect', () => { if (!released) process.exit(1); });
 process.on('message', async (message) => {
-  if (released || message !== 'start') return;
+  if (released || message?.type !== 'start') return;
   released = true;
   try {
     // The shell cannot execute Git until its identity is durable. EOF fails closed.
     const git = spawn('bash', ['-c', 'IFS= read -r gate || exit 75; exec "$@"', 'workspace-command', request.executable, ...request.args], {
-      env:request.environment, stdio:['pipe','inherit','inherit'],
+      env:message.environment, stdio:['pipe','inherit','inherit'],
     });
     const completion = new Promise((resolve, reject) => {git.once('error', reject); git.once('exit', (code, signal) => resolve({code,signal}));});
     if (!git.pid) throw new Error('Git gate did not obtain a PID');

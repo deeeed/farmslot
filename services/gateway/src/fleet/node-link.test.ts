@@ -20,6 +20,7 @@ import {
 
 import { NodeLinkAgent } from '../../../node/src/link/agent.js';
 import { NodeLinkCommands } from '../../../node/src/link/commands.js';
+import { NodeLinkQueue } from '../../../node/src/link/queue.js';
 
 const suiteRoot = await realpath(await mkdtemp(path.join(tmpdir(), 'node-link-rpc-suite-')));
 const previousPool = process.env.FARMSLOT_POOL_DIR;
@@ -36,6 +37,8 @@ after(async () => {
 });
 const { getNode, registerNode, unregisterByWs } = await import('./machine-registry.js');
 const { acceptNodeLinkStream, invokeNodeLink } = await import('./node-link.js');
+const { createNodeLinkCommandId } = await import('./node-link.js');
+const { nodeLinkRequestBytes } = await import('./node-link-connection.js');
 const { handleNodeResponse, NodeExecUnconfirmedError, NodeTransportUnavailableError } =
   await import('./node-rpc.js');
 
@@ -725,6 +728,83 @@ test(
     assert.equal(result.stderr.replaceAll('Y', ''), '');
   },
 );
+
+test('a linked slot command receives private stdin that no durable record keeps', async (t) => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'node-link-stdin-')));
+  const previousHome = process.env.FARMSLOT_HOME;
+  process.env.FARMSLOT_HOME = root;
+  t.after(async () => {
+    if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previousHome;
+    await rm(root, { recursive: true, force: true });
+  });
+  const machine = 'node-link-stdin';
+  await writeFile(
+    path.join(suiteRoot, 'pool', `${machine}.json`),
+    JSON.stringify({ machine, env: { FARMSLOT_NODE_LINK_ENABLED: '1' } }),
+  );
+  const { calls } = await linkedNode(t, root, machine);
+  const { execOnSlot } = await import('../core/exec.js');
+  const { makeVars } = await import('../runners/test-fixtures.js');
+  const vars = makeVars({
+    slotId: 'stdin-slot',
+    machine,
+    host: 'stdin.invalid',
+    osType: process.platform,
+    remoteRepo: root,
+  });
+  const stdin = 'dummy-linked-secret';
+  // The command reports only the length it read, so its receipt holds no copy either.
+  const result = await execOnSlot(vars, 'wc -c', { stdin, timeout: 5000 });
+  assert.equal(result.exitCode, 0, result.stderr);
+  assert.equal(result.stdout.trim(), String(stdin.length));
+  const carriers = calls.filter((call) => JSON.stringify(call).includes(stdin));
+  assert.deepEqual(
+    carriers.map((call) => call.method),
+    ['node.link.command'],
+  );
+  const saved = (await readdir(root, { recursive: true, withFileTypes: true })).filter((entry) =>
+    entry.isFile(),
+  );
+  assert.ok(saved.length > 0);
+  for (const entry of saved)
+    assert.equal((await readFile(path.join(entry.parentPath, entry.name))).includes(stdin), false);
+  // Stdin is part of the command's identity: a settled key answers only for the same input.
+  const commandId = createNodeLinkCommandId();
+  const keyed = (text: string) =>
+    execOnSlot(vars, 'wc -c', { stdin: text, timeout: 5000, commandId });
+  const queued = t.mock.method(NodeLinkQueue.prototype, 'run');
+  const large = 'x'.repeat(100_000);
+  const first = await keyed(large);
+  assert.equal(first.stdout.trim(), String(large.length));
+  // The node's queue budget counts the stdin its frame carried.
+  assert.ok(queued.mock.calls.some((call) => Number(call.arguments[1]) > large.length));
+  const executed = queued.mock.callCount();
+  assert.deepEqual(await keyed(large), first);
+  await assert.rejects(keyed('y'.repeat(100_000)), { code: 'IDEMPOTENCY_CONFLICT' });
+  await assert.rejects(execOnSlot(vars, 'wc -c', { timeout: 5000, commandId }), {
+    code: 'IDEMPOTENCY_CONFLICT',
+  });
+  assert.equal(queued.mock.callCount(), executed);
+  // Stdin alone can exceed the frame, which would otherwise drop the node's connection.
+  await assert.rejects(
+    execOnSlot(vars, 'wc -c', { stdin: 'x'.repeat(NODE_LINK_LIMITS.frameBytes), timeout: 5000 }),
+    { code: 'FRAME_TOO_LARGE' },
+  );
+  const request = {
+    operation: 'process.run' as const,
+    input: { argv: ['true'], cwd: '/', timeoutMs: 1000, maxOutputBytes: 1024 },
+  };
+  assert.equal(
+    nodeLinkRequestBytes(request, large) - nodeLinkRequestBytes(request, undefined),
+    large.length + 2,
+  );
+  // A node that does not take stdin is refused before anything is sent.
+  delete getNode(machine)!.nodeLink!.stdin;
+  const before = calls.length;
+  await assert.rejects(execOnSlot(vars, 'wc -c', { stdin }), { code: 'UNSUPPORTED_OPERATION' });
+  assert.equal(calls.length, before);
+});
 
 test('explicit account import uses the connected pilot node without reading real credentials', async (t) => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'node-link-import-')));
