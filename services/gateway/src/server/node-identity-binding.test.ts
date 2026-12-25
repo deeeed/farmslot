@@ -34,7 +34,7 @@ after(() => rmSync(root, { recursive: true, force: true }));
 
 await import('../runtime/mock-pty.test-support.js');
 const { getNode } = await import('../fleet/machine-registry.js');
-const { getMachineHealth } = await import('../fleet/node-health.js');
+const { getMachineHealth, resetPressureHistoryForTest } = await import('../fleet/node-health.js');
 const { nodeExec, sendNodeRequest } = await import('../fleet/node-rpc.js');
 const { getCachedResourceStatus } = await import('../fleet/resource-manager.js');
 const { loadFleetStatus } = await import('../fleet/state.js');
@@ -312,6 +312,8 @@ async function startFarm(t: TestContext) {
     for (const client of wss.clients) client.terminate();
     await new Promise<void>((resolve) => wss.close(() => resolve()));
     await new Promise<void>((resolve) => server.close(() => resolve()));
+    // Accepted metrics arm a delayed save that would recreate the removed FARMSLOT_HOME.
+    resetPressureHistoryForTest();
   });
   return {
     a,
