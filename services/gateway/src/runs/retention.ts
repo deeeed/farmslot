@@ -147,16 +147,12 @@ const OWNED_PATH_KINDS: readonly OwnedPathKind[] = [
   'run-bundles',
 ];
 
-/** The paths (bundle digests for run bundles) one run references, by kind. */
-type RunPathLists = Record<OwnedPathKind, string[]>;
-
-function runPathLists(run: Run, roots: RunRetentionRoots): RunPathLists {
-  return {
-    'task-dirs': runTaskDirectories(run),
-    'review-workspaces': reviewWorkspaceDirs(run),
-    'native-sessions': nativeDirs(run, roots.nativeSessions),
-    'run-bundles': roots.bundles ? bundleDigests(run, roots.bundles.id) : [],
-  };
+/** The paths (bundle digests for run bundles) one run references, of one kind. */
+function runPaths(kind: OwnedPathKind, run: Run, roots: RunRetentionRoots): string[] {
+  if (kind === 'task-dirs') return runTaskDirectories(run);
+  if (kind === 'review-workspaces') return reviewWorkspaceDirs(run);
+  if (kind === 'native-sessions') return nativeDirs(run, roots.nativeSessions);
+  return roots.bundles ? bundleDigests(run, roots.bundles.id) : [];
 }
 
 /** Whether retention may remove `file` of `kind` at all: only inside this gateway's own roots. */
@@ -169,26 +165,31 @@ function removablePath(kind: OwnedPathKind, file: string, roots: RunRetentionRoo
 
 type RunOwnedPaths = Omit<RunRetentionPaths, 'task-pins'>;
 
-/** The paths of `removed` that are removable and that `isKept` does not claim, in their order. */
+/**
+ * The paths of `removed` that are removable, `wanted` and that `isKept` does not claim, in their
+ * order. `isKept` may read every live run, so it is asked last.
+ */
 function ownedPaths(
   removed: Run[],
-  removedLists: RunPathLists[],
   isKept: (kind: OwnedPathKind, file: string) => boolean,
   roots: RunRetentionRoots,
+  wanted: (file: string) => boolean = () => true,
 ): RunOwnedPaths {
-  const owned = (kind: OwnedPathKind) =>
-    [...new Set(removedLists.flatMap((lists) => lists[kind]))].filter(
-      (file) => removablePath(kind, file, roots) && !isKept(kind, file),
-    );
+  const owned = (kind: OwnedPathKind, pathsOf = (file: string) => [file]) =>
+    [...new Set(removed.flatMap((run) => runPaths(kind, run, roots)))].flatMap((file) => {
+      if (!removablePath(kind, file, roots)) return [];
+      const paths = pathsOf(file).filter(wanted);
+      return paths.length && !isKept(kind, file) ? paths : [];
+    });
   const bundles = roots.bundles;
   return {
-    'session-archives': removed.map((run) => roots.sessionArchive(run.id)),
+    'session-archives': removed.map((run) => roots.sessionArchive(run.id)).filter(wanted),
     'task-dirs': owned('task-dirs'),
     'review-workspaces': owned('review-workspaces'),
     'native-sessions': owned('native-sessions'),
     'run-bundles': bundles
       ? // The directory before its records; housekeeping archives records a crash leaves behind.
-        owned('run-bundles').flatMap((digest) => [
+        owned('run-bundles', (digest) => [
           path.join(bundles.root, 'sha256', digest),
           ...runBundleRecordPaths(bundles.root, digest),
         ])
@@ -202,15 +203,29 @@ export function runOwnedPaths(
   kept: Run[],
   roots: RunRetentionRoots,
 ): RunOwnedPaths {
-  const keptLists = kept.map((run) => runPathLists(run, roots));
   const keep = new Map(
-    OWNED_PATH_KINDS.map((kind) => [kind, new Set(keptLists.flatMap((lists) => lists[kind]))]),
+    OWNED_PATH_KINDS.map((kind) => [
+      kind,
+      new Set(kept.flatMap((run) => runPaths(kind, run, roots))),
+    ]),
   );
-  return ownedPaths(
-    removed,
-    removed.map((run) => runPathLists(run, roots)),
-    (kind, file) => keep.get(kind)!.has(file),
-    roots,
+  return ownedPaths(removed, (kind, file) => keep.get(kind)!.has(file), roots);
+}
+
+type OwnerIndex = Map<OwnedPathKind, Map<string, Run[]>>;
+
+function indexOwners(runs: readonly Run[], roots: RunRetentionRoots): OwnerIndex {
+  return new Map(
+    OWNED_PATH_KINDS.map((kind) => {
+      const owners = new Map<string, Run[]>();
+      for (const run of runs)
+        for (const file of new Set(runPaths(kind, run, roots))) {
+          const list = owners.get(file);
+          if (list) list.push(run);
+          else owners.set(file, [run]);
+        }
+      return [kind, owners];
+    }),
   );
 }
 
@@ -218,45 +233,50 @@ export function runOwnedPaths(
  * Which other runs reference a candidate's storage, for one retention pass, without recomputing
  * every run's paths for every candidate. Archived records are never changed in place (the store
  * replaces the object on each write), so their paths are indexed once. Live runs are changed in
- * place, so their paths are computed again on every query.
+ * place, so no path is reported unreferenced before every live run's paths are read again.
  *
- * `view(live.filter(keeps), keeps).owned(run)` equals
- * `runOwnedPaths([run], [...stable, ...live].filter(keeps), roots)`.
+ * `view(current, keeps).owned(run)` equals
+ * `runOwnedPaths([run], [...stable, ...liveAtStart, ...current()].filter(keeps), roots)`.
  */
 export class RetentionPathOwners {
-  private readonly index = new Map<OwnedPathKind, Map<string, Run[]>>(
-    OWNED_PATH_KINDS.map((kind) => [kind, new Map()]),
-  );
+  private readonly stable: OwnerIndex;
+  /** Where to look first for a live owner; each hit is checked against the run as it is now. */
+  private readonly hints: OwnerIndex;
 
   constructor(
     private readonly roots: RunRetentionRoots,
     stable: readonly Run[],
+    private readonly liveAtStart: readonly Run[],
   ) {
-    for (const run of stable) {
-      const lists = runPathLists(run, roots);
-      for (const kind of OWNED_PATH_KINDS) {
-        const owners = this.index.get(kind)!;
-        for (const file of new Set(lists[kind])) {
-          const list = owners.get(file);
-          if (list) list.push(run);
-          else owners.set(file, [run]);
-        }
-      }
-    }
+    this.stable = indexOwners(stable, roots);
+    this.hints = indexOwners(liveAtStart, roots);
   }
 
   /**
-   * The kept runs as of now: every stable run for which `keeps` holds, and `keptLive`, live runs
-   * the caller already chose. Their paths are read here, so take a new view after anything may
-   * have changed them.
+   * The kept runs: those of the pass and of `current` for which `keeps` holds. The live runs'
+   * paths of a kind are read once, at the first question they decide, so take a new view after
+   * anything may have changed them.
    */
-  view(keptLive: readonly Run[], keeps: (other: Run) => boolean): RetentionOwnersView {
-    const liveLists = keptLive.map((run) => runPathLists(run, this.roots));
+  view(current: () => readonly Run[], keeps: (other: Run) => boolean): RetentionOwnersView {
+    const liveFiles = new Map<OwnedPathKind, Set<string>>();
+    const readLive = (kind: OwnedPathKind) => {
+      const files = new Set<string>();
+      for (const run of new Set([...this.liveAtStart, ...current()]))
+        if (keeps(run)) for (const file of runPaths(kind, run, this.roots)) files.add(file);
+      liveFiles.set(kind, files);
+      return files;
+    };
     const isKept = (kind: OwnedPathKind, file: string) =>
-      Boolean(this.index.get(kind)!.get(file)?.some(keeps)) ||
-      liveLists.some((lists) => lists[kind].includes(file));
+      Boolean(this.stable.get(kind)!.get(file)?.some(keeps)) ||
+      Boolean(
+        this.hints
+          .get(kind)!
+          .get(file)
+          ?.some((run) => keeps(run) && runPaths(kind, run, this.roots).includes(file)),
+      ) ||
+      (liveFiles.get(kind) ?? readLive(kind)).has(file);
     return {
-      owned: (run) => ownedPaths([run], [runPathLists(run, this.roots)], isKept, this.roots),
+      owned: (run, wanted) => ownedPaths([run], isKept, this.roots, wanted),
       keepsTaskDirectory: (dir) => isKept('task-dirs', dir),
     };
   }
@@ -264,8 +284,11 @@ export class RetentionPathOwners {
 
 /** What kept runs reference, at one moment of a retention pass. */
 export interface RetentionOwnersView {
-  /** Equals `runOwnedPaths([run], kept, roots)` for the view's kept runs. */
-  owned(run: Run): RunOwnedPaths;
+  /**
+   * The `wanted` paths (all by default) of `runOwnedPaths([run], kept, roots)` for the view's
+   * kept runs. With none wanted, no live run is read.
+   */
+  owned(run: Run, wanted?: (file: string) => boolean): RunOwnedPaths;
   /** Whether a kept run references task directory `dir`. */
   keepsTaskDirectory(dir: string): boolean;
 }
