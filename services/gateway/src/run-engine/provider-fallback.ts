@@ -8,8 +8,10 @@
 import { randomUUID } from 'node:crypto';
 
 import {
+  canonicalAccountIdentities,
   type DecisionAction,
   Events,
+  type NativeProfileScope,
   parsePrivacyTier,
   type PrivacyTierCheck,
   type ProviderFallbackCause,
@@ -25,13 +27,19 @@ import { loadProjectVars, loadSlotVars, type SlotVars } from '../core/config.js'
 import { GatewayMethodError } from '../core/method-error.js';
 import { readPrivatePiProviders } from '../runners/local-provider-routes.js';
 import {
+  hostListProviderSeats,
+  hostResolveProviderAccount,
+} from '../runners/provider-account-host.js';
+import {
   dispatchProvider,
   fallbackRefusal,
   resolvePrivacyTier,
   selectProviderFallbacks,
 } from '../runners/provider-account-select.js';
+import { AMBIENT_ACCOUNT_LABEL } from '../runners/provider-accounts.js';
 import { collectProviderFallbackCandidates } from '../runners/provider-fallback-candidates.js';
 import { normalizeRunner } from '../runners/registry.js';
+import { getRunnerStatusProvider } from '../runners/status-provider.js';
 import { getRun, updateRun } from '../runs/store.js';
 
 import * as methodPorts from './method-ports.js';
@@ -47,10 +55,104 @@ export interface ProviderFallbackOffer {
   payload: ProviderFallbackDecisionPayload;
 }
 
-function requestedProvider(run: Run): ProviderFallbackReceipt['requested'] {
+interface AuthoritativeSourceSeat {
+  label: string | null;
+  scope?: NativeProfileScope;
+  verified: boolean;
+  reason?: string;
+}
+
+async function resolveAuthoritativeSourceSeat(
+  run: Run,
+  vars: SlotVars,
+  runner: string,
+): Promise<AuthoritativeSourceSeat> {
+  const pinnedOrRecorded =
+    run.nativeProfile?.profileId?.trim() || run.metrics.providerAccountLabel?.trim() || null;
+  if (!pinnedOrRecorded && !getRunnerStatusProvider(runner)?.supportsAccountBinding) {
+    return { label: null, verified: true };
+  }
+  let resolvedLabel = pinnedOrRecorded;
+  try {
+    if (!resolvedLabel) {
+      resolvedLabel = (
+        await hostResolveProviderAccount({
+          vars,
+          slotId: vars.slotId,
+          provider: runner,
+        })
+      ).label;
+    }
+    if (!resolvedLabel || resolvedLabel === AMBIENT_ACCOUNT_LABEL) {
+      return { label: AMBIENT_ACCOUNT_LABEL, verified: true };
+    }
+    const seats = await hostListProviderSeats({ vars, provider: runner });
+    const matched = seats.find((seat) => seat.label === resolvedLabel);
+    if (!matched) {
+      return {
+        label: resolvedLabel,
+        verified: false,
+        reason: `source seat "${resolvedLabel}" could not be verified on ${vars.machine}`,
+      };
+    }
+    return { label: resolvedLabel, scope: matched.scope, verified: true };
+  } catch (error) {
+    // Expected host/binding lookup failure: log only a bounded category (never raw host stdout/stderr).
+    const category = error instanceof Error && error.name ? error.name : 'LookupError';
+    console.warn(
+      `[provider-fallback] source seat lookup failed on ${vars.machine} (${runner}): ${category}`,
+    );
+    return {
+      label: resolvedLabel,
+      verified: false,
+      reason: `source seat lookup failed on ${vars.machine}`,
+    };
+  }
+}
+
+function requestedProvider(
+  run: Run,
+  machineSnapshot?: import('@farmslot/protocol').MachineProviderAccountsSnapshot,
+  authoritativeSeat?: AuthoritativeSourceSeat,
+): ProviderFallbackReceipt['requested'] {
   const runner = normalizeRunner(run.metrics.runner);
   const model = run.metrics.model ?? null;
-  return { runner, model, provider: dispatchProvider(runner, model).provider };
+  const unverifiedWithoutLabel = authoritativeSeat?.verified === false && !authoritativeSeat.label;
+  const accountLabel = unverifiedWithoutLabel
+    ? null
+    : (authoritativeSeat?.label ??
+      run.nativeProfile?.profileId?.trim() ??
+      run.metrics.providerAccountLabel?.trim() ??
+      null);
+  const runnerRow = machineSnapshot?.runners.find((entry) => entry.runner === runner);
+  const matchedSeat = unverifiedWithoutLabel
+    ? undefined
+    : accountLabel
+      ? runnerRow?.seats?.find((entry) => entry.seat?.profile === accountLabel)
+      : runnerRow?.seats?.find((entry) => entry.seat?.active);
+  // Never attribute an explicit or unverified seat to the host ambient seat when absent from snapshot.
+  const usage = unverifiedWithoutLabel
+    ? undefined
+    : accountLabel
+      ? matchedSeat
+      : (matchedSeat ?? runnerRow?.usage);
+  const profileScope = authoritativeSeat ? authoritativeSeat.scope : matchedSeat?.seat?.scope;
+  const identities = new Set<string>();
+  if (usage?.accountIdentity) identities.add(usage.accountIdentity.trim().toLowerCase());
+  for (const key of canonicalAccountIdentities(runner, { email: usage?.accountEmail })) {
+    identities.add(key);
+  }
+  const effectiveLabel = unverifiedWithoutLabel
+    ? null
+    : (accountLabel ?? matchedSeat?.seat?.profile ?? runnerRow?.activeLabel ?? null);
+  return {
+    runner,
+    model,
+    provider: dispatchProvider(runner, model, profileScope).provider,
+    ...(effectiveLabel ? { accountLabel: effectiveLabel } : {}),
+    ...(identities.size ? { accountIdentities: [...identities] } : {}),
+    ...(profileScope ? { profileScope } : {}),
+  };
 }
 
 /** The tiers as they are now, and the node's self-hosted providers with a private address. */
@@ -133,20 +235,55 @@ export async function offerProviderFallback(
   const run = getRun(input.runId);
   if (!run?.slotId || run.engineState?.evalExperiment || run.reviewWorkspaceTarget) return null;
   const generation = run.engineState?.generation ?? 0;
-  const requested = requestedProvider(run);
   const vars = await loadSlotVars(run.slotId);
   const { machine } = vars;
-  const [{ privacy, privateProviders }, snapshot] = await Promise.all([
-    checkPrivacy(run, requested, vars),
-    methodPorts.providerAccountsSnapshot({ machines: [machine], forceRefresh: true }),
-  ]);
+  const snapshot = await methodPorts.providerAccountsSnapshot({
+    machines: [machine],
+    forceRefresh: true,
+  });
+  const machineSnapshot = snapshot.machines.find((entry) => entry.machine === machine);
+  const runner = normalizeRunner(run.metrics.runner);
+  const authoritativeSeat = await resolveAuthoritativeSourceSeat(run, vars, runner);
+  const requested = requestedProvider(run, machineSnapshot, authoritativeSeat);
+  if (!authoritativeSeat.verified) {
+    const project = await loadProjectVars(run.project);
+    const projectTier = parsePrivacyTier(
+      project.projectJson.privacy_tier,
+      `${run.project}: privacy_tier`,
+    );
+    const unverifiedPrivacy: PrivacyTierCheck = {
+      run: run.privacyTier ?? null,
+      project: projectTier ?? null,
+      requestedProvider: null,
+      outcome: run.privacyTier || projectTier ? 'resolved' : 'unknown',
+    };
+    if ((getRun(input.runId)?.engineState?.generation ?? 0) !== generation) return null;
+    saveFallbackReceipt(
+      input.runId,
+      {
+        id: randomUUID(),
+        createdAt: new Date().toISOString(),
+        step: input.step,
+        cause: input.cause,
+        detail: `${input.detail} (${authoritativeSeat.reason ?? `source seat "${authoritativeSeat.label ?? 'default'}" could not be verified on ${machine}`})`,
+        requested,
+        privacy: unverifiedPrivacy,
+        candidates: [],
+        refused: [],
+        outcome: 'no_target',
+      },
+      emit,
+    );
+    return null;
+  }
+  const { privacy, privateProviders } = await checkPrivacy(run, requested, vars);
   const { allowed, refused } = selectProviderFallbacks({
     privacy,
     requested,
     candidates: collectProviderFallbackCandidates({
       machine,
       transport: run.transport ?? 'tmux',
-      snapshot: snapshot.machines.find((entry) => entry.machine === machine),
+      snapshot: machineSnapshot,
     }),
     privateProviders,
   });

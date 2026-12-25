@@ -1,0 +1,1 @@
+- Slot View marks its workspace live again after a task folder it looked for turns out to be missing, instead of staying stale.

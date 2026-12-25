@@ -434,6 +434,8 @@ test("an open conversation follows its unit in the inventory, and drops it when 
   assert.equal(withInventoryWorkLinks(read, [plain])?.observableWork, undefined);
   assert.equal(withInventoryWorkLinks(read, []), read);
   assert.equal(withInventoryWorkLinks(plain, [plain]), plain);
+  const project = { id: 'app-farm', label: 'app' };
+  assert.deepEqual(withInventoryWorkLinks(plain, [{ ...plain, project }])?.project, project);
 });
 
 test('requestNativeSessionLinksUpdate sends native.session.links.update for the session', async () => {

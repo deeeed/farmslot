@@ -18,6 +18,8 @@ import type { SessionLinksRecord } from '../native-control/session-links-store.j
 import type { TmuxInventory } from '../native-control/session-tmux-links.js';
 import type { RuntimeCapabilityStoreSnapshot } from '../runtime-capabilities/store.js';
 
+import type { MonitoredPrLink } from './pr-branches.js';
+
 export interface WorkbenchPrincipalScope {
   /** Authenticated caller principal id, if any. */
   callerPrincipalId?: string;
@@ -60,6 +62,7 @@ export interface WorkbenchProjectionSnapshot {
   byKey: Map<WorkbenchRowKey, WorkbenchProjectedItem>;
   leasesByRunId: Map<string, WorkbenchLeaseSummary[]>;
   prCiByKey: Map<string, WorkbenchPrPreview['ci']>;
+  prBranchByKey: ReadonlyMap<string, MonitoredPrLink>;
 }
 
 /** Run inputs indexed once per projection, so each row is a lookup. */

@@ -233,6 +233,7 @@ export const AUTHORIZATION_METHOD_CLASSIFICATION = {
   'native.session.steerAllQueued': { classification: 'native-owner' },
   'native.session.subagent.read': { classification: 'native-owner' },
   'native.session.subscribe': { classification: 'native-owner' },
+  'native.session.switchProfile': { classification: 'native-owner' },
   'native.session.task.attach': { classification: 'admin' },
   'native.session.tmuxLinks.update': { classification: 'admin' },
   'native.session.turn.diff': { classification: 'native-owner' },

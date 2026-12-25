@@ -220,19 +220,50 @@ test('reserved native creation keeps profile selection through IPC', () => {
   assert.equal('params' in request && request.params.profileId, 'work');
 });
 
-test('Codex profiles retain keys required by explicitly configured native providers', async () => {
+test('Codex profiles strip ambient proxy/API keys and materialize authOverlay shadow home', async () => {
   const home = mkdtempSync(join(tmpdir(), 'native-codex-provider-'));
   try {
-    const profile = await addNativeProfile({ profileId: 'codex', runner: 'codex' }, home);
+    const sharedCodex = join(home, '.codex');
+    mkdirSync(sharedCodex, { recursive: true });
+    writeFileSync(join(sharedCodex, 'auth.json'), '{"token":"shared"}\n', { mode: 0o600 });
+    const profile = await addNativeProfile(
+      { profileId: 'codex', runner: 'codex', scope: 'work', failoverPriority: 1 },
+      home,
+      { HOME: home },
+    );
+    assert.equal(profile.scope, 'work');
+    assert.equal(profile.failoverPriority, 1);
     const env = nativeProfileEnvironment(profile, {
+      HOME: home,
       OPENAI_API_KEY: 'implicit-override',
       CODEX_API_KEY: 'implicit-override',
-      CODEX_LB_API_KEY: 'configured-provider-key',
+      CODEX_LB_API_KEY: 'ambient-lb-key',
+      OPENAI_BASE_URL: 'http://127.0.0.1:2455/v1',
     });
     assert.equal(env.CODEX_HOME, profile.directory);
+    assert.equal(env.CODEX_SQLITE_HOME, realpathSync(sharedCodex));
     assert.equal(env.OPENAI_API_KEY, undefined);
     assert.equal(env.CODEX_API_KEY, undefined);
-    assert.equal(env.CODEX_LB_API_KEY, 'configured-provider-key');
+    assert.equal(env.CODEX_LB_API_KEY, undefined);
+    assert.equal(env.OPENAI_BASE_URL, undefined);
+    assert.equal(existsSync(join(profile.directory, 'auth.json')), false);
+    assert.equal(
+      realpathSync(join(profile.directory, 'sessions')),
+      realpathSync(join(sharedCodex, 'sessions')),
+    );
+    assert.equal(
+      realpathSync(join(profile.directory, 'archived_sessions')),
+      realpathSync(join(sharedCodex, 'archived_sessions')),
+    );
+    assert.equal(
+      realpathSync(join(profile.directory, 'skills')),
+      realpathSync(join(sharedCodex, 'skills')),
+    );
+    symlinkSync(join(sharedCodex, 'auth.json'), join(profile.directory, 'auth.json'));
+    assert.throws(
+      () => nativeProfileEnvironment(profile, { HOME: home }),
+      /must be a real file, not a symlink/,
+    );
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
