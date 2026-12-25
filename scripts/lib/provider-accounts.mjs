@@ -122,23 +122,51 @@ function credentialHome(authPath, root) {
   return fs.lstatSync(link).isSymbolicLink() ? directory : null;
 }
 
+const NATIVE_PROFILE_SCOPES = new Set(['personal', 'work', 'org']);
+
+function activeNativeProfilesForProvider(config, provider) {
+  return Object.entries(config?.nativeProfiles ?? {})
+    .flatMap(([label, profile]) => {
+      if (
+        profile?.runner !== provider ||
+        profile.state !== 'active' ||
+        typeof profile.directory !== 'string'
+      ) {
+        return [];
+      }
+      const scope = NATIVE_PROFILE_SCOPES.has(profile.scope) ? profile.scope : undefined;
+      const failoverPriority =
+        typeof profile.failoverPriority === 'number' && Number.isFinite(profile.failoverPriority)
+          ? profile.failoverPriority
+          : undefined;
+      return [
+        {
+          label,
+          directory: profile.directory,
+          ...(scope ? { scope } : {}),
+          ...(failoverPriority !== undefined ? { failoverPriority } : {}),
+        },
+      ];
+    })
+    .sort(
+      (a, b) =>
+        (a.failoverPriority ?? Number.MAX_SAFE_INTEGER) -
+        (b.failoverPriority ?? Number.MAX_SAFE_INTEGER),
+    );
+}
+
 /** Seats configured for a runner, one per label: credential accounts, then active native profiles. */
 export function configuredProviderSeats(provider, home = farmslotHomeFromEnv()) {
   const config = loadProviderAccountsConfig(home);
   const root = path.dirname(providerAccountsConfigPath(home));
   const accounts = Object.entries(config?.accounts ?? {}).flatMap(([label, def]) =>
     def?.provider === provider && typeof def.authPath === 'string'
-      ? [{ label, directory: credentialHome(def.authPath, root) }]
+      ? [{ label, directory: credentialHome(def.authPath, root), kind: 'account' }]
       : [],
   );
-  const profiles = Object.entries(config?.nativeProfiles ?? {}).flatMap(([label, profile]) =>
-    profile?.runner === provider &&
-    profile.state === 'active' &&
-    typeof profile.directory === 'string' &&
-    !accounts.some((account) => account.label === label)
-      ? [{ label, directory: profile.directory }]
-      : [],
-  );
+  const profiles = activeNativeProfilesForProvider(config, provider)
+    .filter((profile) => !accounts.some((account) => account.label === profile.label))
+    .map((profile) => ({ ...profile, kind: 'native-profile' }));
   return [...accounts, ...profiles];
 }
 
@@ -182,11 +210,17 @@ export function resolveProviderAccountForSlot({
   }
 
   const knownLabels = Object.keys(config.accounts);
+  const rawSlotBinding = config.slotBindings?.[slotId]?.trim() || null;
+  const slotBindingForOtherProvider =
+    rawSlotBinding !== null &&
+    rawSlotBinding !== AMBIENT_ACCOUNT_LABEL &&
+    ((config.accounts[rawSlotBinding] && config.accounts[rawSlotBinding].provider !== provider) ||
+      (!config.accounts[rawSlotBinding] &&
+        config.nativeProfiles?.[rawSlotBinding] &&
+        config.nativeProfiles[rawSlotBinding].runner !== provider));
+  const slotBinding = slotBindingForOtherProvider ? null : rawSlotBinding;
   const boundLabel =
-    (forcedLabel && String(forcedLabel).trim()) ||
-    config.slotBindings?.[slotId]?.trim() ||
-    active[provider]?.trim() ||
-    null;
+    (forcedLabel && String(forcedLabel).trim()) || slotBinding || active[provider]?.trim() || null;
 
   // Selection feeds the implicit ambient label back as a forced label. Native
   // profile registrations can create this file without defining legacy accounts.
@@ -225,6 +259,27 @@ export function resolveProviderAccountForSlot({
 
   const def = config.accounts[boundLabel];
   if (!def) {
+    const nativeProfile = activeNativeProfilesForProvider(config, provider).find(
+      (profile) => profile.label === boundLabel,
+    );
+    if (nativeProfile) {
+      return {
+        label: boundLabel,
+        provider,
+        authPath:
+          provider === 'codex'
+            ? path.join(nativeProfile.directory, 'auth.json')
+            : nativeProfile.directory,
+        ambient: false,
+        source: forcedLabel
+          ? 'forced-label'
+          : config.slotBindings?.[slotId]
+            ? 'slot-binding'
+            : active[provider]
+              ? 'active-profile'
+              : 'native-profile',
+      };
+    }
     throw new Error(
       `Provider account binding for slot '${slotId}' names unknown label '${boundLabel}' (known labels: ${knownLabels.join(', ') || 'none'})`,
     );
@@ -261,15 +316,38 @@ export function providerFailoverCandidates({
   if (!config) {
     return excluded.has(AMBIENT_ACCOUNT_LABEL) ? [] : [AMBIENT_ACCOUNT_LABEL];
   }
-  const named = Object.entries(config.accounts)
+  const namedAccounts = Object.entries(config.accounts)
     .filter(([, def]) => def.provider === provider)
     .map(([label]) => label);
-  const pool = config.failoverPool ?? (named.length ? named : [AMBIENT_ACCOUNT_LABEL]);
-  return pool.filter((label) => {
-    if (excluded.has(label)) return false;
+  const accountSet = new Set(namedAccounts);
+  const nativeProfiles = activeNativeProfilesForProvider(config, provider)
+    .map((profile) => profile.label)
+    .filter((label) => !accountSet.has(label));
+  const nativeSet = new Set(nativeProfiles);
+  const named = [...namedAccounts, ...nativeProfiles];
+  const defaultPool = namedAccounts.length
+    ? named
+    : nativeProfiles.length
+      ? [AMBIENT_ACCOUNT_LABEL, ...nativeProfiles]
+      : [AMBIENT_ACCOUNT_LABEL];
+  const belongsToProvider = (label) => {
     if (label === AMBIENT_ACCOUNT_LABEL && !Object.hasOwn(config.accounts, label)) return true;
+    if (nativeSet.has(label)) return true;
     const def = config.accounts[label];
     return Boolean(def && def.provider === provider);
+  };
+  const configuredForProvider = config.failoverPool?.filter(belongsToProvider);
+  const pool =
+    config.failoverPool === undefined
+      ? defaultPool
+      : config.failoverPool.length === 0
+        ? []
+        : configuredForProvider.length > 0
+          ? configuredForProvider
+          : defaultPool;
+  return pool.filter((label) => {
+    if (excluded.has(label)) return false;
+    return belongsToProvider(label);
   });
 }
 

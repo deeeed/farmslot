@@ -266,6 +266,7 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `native.session.steerAllQueued`         | native           | bounded-write | —                                  | —                                  | Native Session SteerAllQueued gateway method.         |
 | `native.session.subagent.read`          | native           | read-only     | —                                  | —                                  | Native Session Subagent Read gateway method.          |
 | `native.session.subscribe`              | native           | bounded-write | —                                  | —                                  | Native Session Subscribe gateway method.              |
+| `native.session.switchProfile`          | native           | bounded-write | —                                  | —                                  | Native Session SwitchProfile gateway method.          |
 | `native.session.task.attach`            | native           | bounded-write | —                                  | —                                  | Native Session Task Attach gateway method.            |
 | `native.session.tmuxLinks.update`       | native           | bounded-write | —                                  | —                                  | Native Session TmuxLinks Update gateway method.       |
 | `native.session.turn.diff`              | native           | bounded-write | —                                  | —                                  | Native Session Turn Diff gateway method.              |

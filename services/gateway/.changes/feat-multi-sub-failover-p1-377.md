@@ -1,0 +1,1 @@
+- Unify `nativeProfiles` into failover selection, enable Claude account binding, rank healthy same-runner backup profiles before cross-provider fallbacks with `privacy_tier`/`scope` and canonical exhaustion fencing, and wire `native.session.switchProfile`.

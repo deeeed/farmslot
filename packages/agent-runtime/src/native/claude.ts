@@ -532,7 +532,11 @@ export const claudeNativeAdapter: NativeAdapter = {
         '--disallowedTools',
         ...claudeHeadlessDisallowedTools(options.modelQuestions),
         ...(options.resumeSessionId
-          ? ['--resume', options.resumeSessionId]
+          ? [
+              '--resume',
+              options.resumeSessionId,
+              ...(options.allowAccountSwitch ? ['--allow-account-switch'] : []),
+            ]
           : ['--session-id', nativeSessionId]),
       ],
       { ...options, env: claudeHeadlessEnvironment(options.env) },

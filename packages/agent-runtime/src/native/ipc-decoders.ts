@@ -1,4 +1,5 @@
 import {
+  isPrivacyTier,
   NATIVE_ATTACHMENT_MAX_COUNT,
   NATIVE_QUEUED_EDIT_MAX_BYTES,
   NATIVE_SESSION_ARCHIVE_LIMIT,
@@ -6,6 +7,7 @@ import {
   type NativeSessionCreateParams,
   type NativeSessionRequester,
   normalizeNativeSessionEnv,
+  type PrivacyTier,
 } from '@farmslot/protocol';
 
 import type { NativeAttachmentChunkPayload } from './attachments.js';
@@ -184,6 +186,26 @@ export function decodeQueuedOrLifecycleRequest(
       throw new Error('Invalid native close ifIdle flag');
     }
     return { method: 'close' as const, owner, id, ...(p.ifIdle ? { ifIdle: true } : {}) };
+  }
+  if (method === 'switchProfile') {
+    let profileId: string | null | undefined;
+    if (p.profileId === null || p.profileId === undefined) profileId = p.profileId;
+    else if (typeof p.profileId === 'string' && p.profileId.trim()) profileId = p.profileId.trim();
+    else throw new Error('profileId must be a nonempty string or null');
+    const accountContextId =
+      p.accountContextId !== undefined ? nonemptyString(p, 'accountContextId') : undefined;
+    if (profileId && !accountContextId)
+      throw new Error('accountContextId is required when switching to a named profile');
+    if (p.privacyTier !== undefined && !isPrivacyTier(p.privacyTier))
+      throw new Error('Unknown privacy tier');
+    return {
+      method: 'switchProfile' as const,
+      owner,
+      id,
+      ...(profileId !== undefined ? { profileId } : {}),
+      ...(accountContextId !== undefined ? { accountContextId } : {}),
+      ...(p.privacyTier !== undefined ? { privacyTier: p.privacyTier as PrivacyTier } : {}),
+    };
   }
   return undefined;
 }

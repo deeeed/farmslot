@@ -37,9 +37,9 @@ describe('RunnerStatusProvider subscription + bind surface', () => {
       }).command.startsWith('ssh'),
     );
   });
-  it('exposes bind only for codex among fleet runners', () => {
+  it('exposes bind for codex and claude among fleet runners', () => {
     assert.equal(getRunnerStatusProvider('codex')?.supportsAccountBinding, true);
-    assert.equal(getRunnerStatusProvider('claude')?.supportsAccountBinding, false);
+    assert.equal(getRunnerStatusProvider('claude')?.supportsAccountBinding, true);
     assert.equal(getRunnerStatusProvider('grok')?.supportsAccountBinding, false);
     assert.equal(getRunnerStatusProvider('cursor')?.supportsAccountBinding, false);
     assert.equal(getRunnerStatusProvider('unknown-runner'), null);
@@ -68,7 +68,7 @@ describe('RunnerStatusProvider subscription + bind surface', () => {
 
   it('resolveRunnerAccountForDispatch is a no-op for non-bind runners', async () => {
     const vars = makeVars({ host: 'localhost', machine: 'runner-local' });
-    for (const runnerId of ['claude', 'grok', 'cursor'] as const) {
+    for (const runnerId of ['grok', 'cursor'] as const) {
       const result = await resolveRunnerAccountForDispatch({
         vars,
         runnerId,
@@ -80,8 +80,8 @@ describe('RunnerStatusProvider subscription + bind surface', () => {
 
   it('listRunnerFailoverCandidates is empty when bind is unsupported', async () => {
     const vars = makeVars({ host: 'localhost', machine: 'runner-local' });
-    assert.deepEqual(await listRunnerFailoverCandidates({ vars, runnerId: 'claude' }), []);
     assert.deepEqual(await listRunnerFailoverCandidates({ vars, runnerId: 'grok' }), []);
+    assert.deepEqual(await listRunnerFailoverCandidates({ vars, runnerId: 'cursor' }), []);
   });
 
   it('codex resolveAccountForSlot + listFailoverCandidates work via status provider', async () => {
@@ -130,7 +130,7 @@ describe('RunnerStatusProvider subscription + bind surface', () => {
     );
 
     const claude = await getRunnerStatusProvider('claude')!.getActiveSubscription(vars);
-    assert.equal(claude.supportsAccountBinding, false);
+    assert.equal(claude.supportsAccountBinding, true);
     // Prefer claude auth status when available; else codexbar / fail-open.
     assert.ok(
       ['claude-auth', 'codexbar', 'unsupported', 'error', 'ambient'].includes(claude.source),

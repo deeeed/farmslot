@@ -11,6 +11,8 @@ import {
   utilizationTone,
 } from '@farmslot/protocol';
 
+import './machine-setup-bulk-switch.js';
+
 import { colors } from '../../styles/theme-tokens.js';
 import { renderRunnerAccountInventory } from '../shared/runner-account-inventory.js';
 
@@ -255,6 +257,11 @@ export function renderMachineSetupModal(params: MachineSetupModalParams) {
                   </button>
                 </div>`}
           ${renderFleetAccountsSection(fleetAccounts, nowMs)}
+          <machine-setup-bulk-switch
+            .machine=${machine}
+            .runners=${runners}
+            ?actionable=${actionable}
+          ></machine-setup-bulk-switch>
         </div>
         <div class="setup-foot">
           Default host configuration; running sessions may use other accounts. Identity and quota

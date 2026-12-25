@@ -1,0 +1,3 @@
+- The Live Plan drawer shows CI counts and review rounds, groups In Flight work by repo, names the PR that unblocks each follow-up, and jumps to the PR, chat or run of every row.
+- Open decision cards, pinned Plan cards and a lane's open question now appear under Needs Your Call; a card row scrolls the chat to that card.
+- Shipped Today also lists merges the PR monitor saw and sessions closed today.

@@ -1,0 +1,1 @@
+- The Live Plan sheet matches Command Center: CI counts and review rounds, In Flight work grouped by repo, the PR that unblocks each follow-up, one-tap PR and chat jumps, open decision cards, and sessions closed today.
