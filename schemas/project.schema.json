@@ -245,9 +245,7 @@
               },
               "hooks": {
                 "type": "object",
-                "additionalProperties": {
-                  "type": "string"
-                },
+                "additionalProperties": { "type": "string" },
                 "description": "Per-profile hook overrides; unlisted hooks resolve from the project's top-level hooks."
               },
               "requires": {
@@ -455,6 +453,7 @@
       "examples": ["wt/{{session}}"]
     },
     "privacy_tier": { "enum": ["personal", "employer", "local"] },
+    "auto_failover": { "enum": ["ask", "same-runner-only", "off"] },
     "slot_selection": {
       "type": "object",
       "description": "Automatic slot selection policy (ADR-054 amendment 2026-10-31). Explicit slots and one-slot operator allowlists are exempt.",

@@ -862,11 +862,12 @@ export class NativeSessionClient {
       commandId,
     });
   }
-  closeWorker(owner: string, target: NativeWorkerTarget) {
+  closeWorker(owner: string, target: NativeWorkerTarget, ifFailedCommandId?: string) {
     return this.call<NativeSessionInfo>({
       method: NATIVE_WORKER_CLOSE,
       owner,
       ...this.workerTarget(target),
+      ...(ifFailedCommandId === undefined ? {} : { ifFailedCommandId }),
     });
   }
   interruptWorker(owner: string, target: NativeWorkerTarget) {

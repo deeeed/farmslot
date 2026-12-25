@@ -1,7 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 
-import { NATIVE_WORKER_SEND } from '@farmslot/agent-runtime/native';
 import {
   nativeWorkerLaunchDigest,
   nativeWorkerLaunchMatchesDigest,
@@ -13,7 +12,6 @@ import {
   nativeProfileSessionParams,
   type NativeSessionInfo,
   type NativeSessionReadResult,
-  type NativeSessionSendResult,
   type NativeWorkerSessionBinding,
   primaryRoleForFlow,
   type Run,
@@ -37,11 +35,7 @@ import { assertNativeRunOwner } from '../../security/native-worker-owner.js';
 import { runTaskLibraries } from '../../tasks/pinned-libraries.js';
 import { normalizeWorkerSignal } from '../../tasks/worker-signals.js';
 import { ensureWorkerContinuationReady } from '../continuation-ready.js';
-import {
-  explicitPiHarnessProfileForRun,
-  modelQuestionsForRun,
-  RUNNER_LAUNCH_READY_TIMEOUT_MS,
-} from '../launch-command.js';
+import { explicitPiHarnessProfileForRun, modelQuestionsForRun } from '../launch-command.js';
 
 import {
   callRecoveryLegacyEnsure,
@@ -49,11 +43,15 @@ import {
   type ResumeNativeWorkerOptions,
 } from './host-skew-launch.js';
 import { routeNativeExecution } from './node.js';
-import { assertNativeWorkerSnapshot, nativeWorkerLiveStatus } from './worker-control.js';
 import {
-  NativeReviewerEmptyThreadError,
-  NativeWorkerOperationUncertainError,
-} from './worker-error.js';
+  prepareAccountSwitch,
+  recordRunAccount,
+  settleSwitchReceipt,
+  stopWorkerForAccountSwitch,
+} from './worker-account-switch.js';
+import { deliverContinuation } from './worker-continuation-delivery.js';
+import { assertNativeWorkerSnapshot, nativeWorkerLiveStatus } from './worker-control.js';
+import { NativeReviewerEmptyThreadError } from './worker-error.js';
 import { prepareNativeWorkerLaunch } from './worker-launch.js';
 
 function findActiveNativeFixContext(
@@ -301,6 +299,7 @@ async function resumeNativeWorkerExclusive(
     completion?.commandId ??
     (options?.purpose === 'blocked-worker' ||
     options?.purpose === 'parking' ||
+    options?.purpose === 'account-switch' ||
     options?.purpose === 'operator-message'
       ? options.commandId
       : undefined);
@@ -331,6 +330,10 @@ async function resumeNativeWorkerExclusive(
           ? `Native worker cleanup is unconfirmed. Verify that its descendants have stopped, then run farmslot run resume ${runId} --confirm-stopped`
           : 'Native worker is still running; use its input controls to continue',
       );
+  }
+  if (options?.purpose === 'account-switch' && !binding.recovery) {
+    snapshot = await stopWorkerForAccountSwitch(binding, snapshot, options.failedCommandId);
+    await admit();
   }
   if (!binding.recovery && nativeWorkerLiveStatus(snapshot) === 'working' && !continueLive) {
     if (options?.purpose === 'parking')
@@ -379,13 +382,9 @@ async function resumeNativeWorkerExclusive(
                 ]),
               )
               .digest('hex')
-          : options?.purpose === 'blocked-worker' ||
-              options?.purpose === 'parking' ||
-              options?.purpose === 'operator-message'
-            ? options.commandId
-            : options?.purpose === 'handoff'
-              ? binding.commandId
-              : (completion?.commandId ?? randomUUID()),
+          : (explicitCommandId ??
+            (options?.purpose === 'handoff' ? binding.commandId : randomUUID())),
+        ...(options?.purpose === 'account-switch' ? { accountSwitch: options.accountSwitch } : {}),
         ...(continueLive ? { continueLive: true } : {}),
         ...(continueHeld
           ? {
@@ -413,34 +412,35 @@ async function resumeNativeWorkerExclusive(
   if (!executionNodeMatchesSlot(vars, binding.executionNodeId))
     throw new Error('Native recovery execution node changed');
   const projectVars = await loadProjectVars(run.project);
+  const launchInput: Parameters<typeof prepareNativeWorkerLaunch>[0] = {
+    role: context.role,
+    reviewValidationDepth: context.reviewValidationDepth,
+    modelQuestions: modelQuestionsForRun(run),
+    harnessProfileId: explicitPiHarnessProfileForRun(run, context.runner),
+    vars,
+    taskLibraries: runTaskLibraries(run),
+    blind: blindTrialWorkerBoundary(run, context.role),
+    project: projectVars.projectJson,
+    projectVars,
+    runner: context.runner,
+    model: context.model,
+    taskDir: path.posix.dirname(context.taskFile),
+    sessionId: binding.sessionId,
+    leaseId: binding.leaseId,
+    effort: binding.effort ?? 'auto',
+    safetyTier: binding.safetyTier!,
+    accountLabel: binding.accountLabel,
+    privacyTier: run.privacyTier,
+    profile: binding.profile,
+    executionNodeId: binding.executionNodeId,
+    stateDirectory: binding.stateDirectory,
+    prepareAccount: false,
+    domain: resolveEffectiveDomain(run.domain, vars.domain),
+  };
   const prepared =
     options?.purpose === 'handoff' && options.launch
       ? { launch: options.launch }
-      : await prepareNativeWorkerLaunch({
-          role: context.role,
-          reviewValidationDepth: context.reviewValidationDepth,
-          modelQuestions: modelQuestionsForRun(run),
-          harnessProfileId: explicitPiHarnessProfileForRun(run, context.runner),
-          vars,
-          taskLibraries: runTaskLibraries(run),
-          blind: blindTrialWorkerBoundary(run, context.role),
-          project: projectVars.projectJson,
-          projectVars,
-          runner: context.runner,
-          model: context.model,
-          taskDir: path.posix.dirname(context.taskFile),
-          sessionId: binding.sessionId,
-          leaseId: binding.leaseId,
-          effort: binding.effort ?? 'auto',
-          safetyTier: binding.safetyTier!,
-          accountLabel: binding.accountLabel,
-          privacyTier: run.privacyTier,
-          profile: binding.profile,
-          executionNodeId: binding.executionNodeId,
-          stateDirectory: binding.stateDirectory,
-          prepareAccount: false,
-          domain: resolveEffectiveDomain(run.domain, vars.domain),
-        });
+      : await prepareNativeWorkerLaunch(launchInput);
   const digest = nativeWorkerLaunchDigest(prepared.launch);
   verify(snapshot.session);
   if (
@@ -460,6 +460,24 @@ async function resumeNativeWorkerExclusive(
       ))
   )
     throw new Error('Native recovery launch settings changed; restart the task explicitly');
+  const change = await prepareAccountSwitch(binding, prepared.launch, launchInput);
+  const launch = change?.launch ?? prepared.launch;
+  if (
+    intent.accountSwitch &&
+    snapshot.session.processStopped &&
+    snapshot.session.generation !== intent.fromGeneration &&
+    !snapshot.commands.some(({ commandId }) => commandId === intent.commandId)
+  ) {
+    // The host moved the worker, but its process ended before the continuation: start it again.
+    if (change) recordRunAccount(runId, change);
+    await save({
+      generation: snapshot.session.generation,
+      ...change?.binding,
+      closedAt: new Date().toISOString(),
+      recovery: { ...intent, fromGeneration: snapshot.session.generation },
+    });
+    return resumeNativeWorkerExclusive(runId, options);
+  }
   if (snapshot.session.generation === intent.fromGeneration && !intent.continueLive) {
     if (!snapshot.session.processStopped)
       throw new Error('Previous native process has not confirmed cleanup');
@@ -472,7 +490,7 @@ async function resumeNativeWorkerExclusive(
       : await admitWorkerLaunch({
           runId,
           vars,
-          environment: prepared.launch.environment,
+          environment: launch.environment,
           assertCurrent: assertRunCurrent,
         });
     const { enforceDispatchPressureGate } = await import('../../methods/dispatch/execute.js');
@@ -504,7 +522,8 @@ async function resumeNativeWorkerExclusive(
       model: context.model,
       resultSchema: binding.resultSchema,
       cwd: vars.remoteRepo,
-      launch: prepared.launch,
+      launch,
+      ...change?.resumeParams,
       ...(options?.purpose === 'parking' && options.relocation
         ? { relocation: options.relocation }
         : {}),
@@ -553,14 +572,17 @@ async function resumeNativeWorkerExclusive(
   if (
     snapshot.session.generation !== binding.generation ||
     confirmedDigest !== binding.launchDigest
-  )
+  ) {
+    if (change) recordRunAccount(runId, change);
     await save({
       generation: snapshot.session.generation,
       launchDigest: confirmedDigest,
+      ...change?.binding,
       ...(snapshot.session.generation !== binding.generation
         ? { closedAt: snapshot.session.processStopped ? new Date().toISOString() : undefined }
         : {}),
     });
+  }
   if (
     !['idle', 'running', 'waiting'].includes(snapshot.session.state) ||
     snapshot.session.processStopped
@@ -573,55 +595,20 @@ async function resumeNativeWorkerExclusive(
     await save({ recovery: undefined });
     return;
   }
-  const sendParams = {
-    ...sessionTarget,
-    generation: binding.generation,
-    leaseId: binding.leaseId,
-    commandId: intent.commandId,
-    text:
-      intent.text ??
-      `Continue the current task in ${context.taskFile}. Preserve completed work and do not repeat completed steps.`,
-  };
-  const ownerId = binding.ownerPrincipalId;
-  const send = () =>
-    routeNativeExecution(
-      ownerId,
-      NATIVE_WORKER_SEND,
-      sendParams,
-    ) as Promise<NativeSessionSendResult>;
-  let result: NativeSessionSendResult;
-  try {
-    result = await send();
-  } catch (error) {
-    if (completion)
-      throw new NativeWorkerOperationUncertainError(
-        'delivery',
-        'Native reviewer completion acceptance is unconfirmed',
-        error,
-      );
-    throw error;
-  }
-  if (result.commandId !== intent.commandId)
-    throw new Error('Native recovery returned another command receipt');
-  let accepted = result.accepted;
-  const deadline = Date.now() + RUNNER_LAUNCH_READY_TIMEOUT_MS;
-  while (!accepted && Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 150));
-    snapshot = await read();
-    assertNativeWorkerSnapshot(binding, snapshot);
-    const receipt = snapshot.commands.find((command) => command.commandId === intent.commandId);
-    if (receipt?.state === 'failed')
-      throw new Error('Native continuation failed before acceptance');
-    accepted = receipt?.accepted === true;
-  }
-  if (!accepted && completion)
-    throw new NativeWorkerOperationUncertainError(
-      'delivery',
-      'Native reviewer completion acceptance is unconfirmed; reconcile its reserved command',
-      undefined,
-    );
-  if (!accepted)
-    throw new Error('Native continuation acceptance is unconfirmed; retry reconciliation');
+  await deliverContinuation(
+    binding,
+    {
+      ...sessionTarget,
+      generation: binding.generation,
+      leaseId: binding.leaseId,
+      commandId: intent.commandId,
+      text:
+        intent.text ??
+        `Continue the current task in ${context.taskFile}. Preserve completed work and do not repeat completed steps.`,
+    },
+    read,
+    Boolean(completion),
+  );
   if (intent.contextId) {
     await admit();
     const targetRole =
@@ -647,6 +634,7 @@ async function resumeNativeWorkerExclusive(
     );
     await persistRunNow(getRun(runId)!, 'native fix resumed instruction');
   }
+  if (intent.accountSwitch) settleSwitchReceipt(runId, intent.accountSwitch);
   await save({
     recovery: undefined,
     ...(completion ? { acceptedAt: intent.requestedAt ?? new Date().toISOString() } : {}),

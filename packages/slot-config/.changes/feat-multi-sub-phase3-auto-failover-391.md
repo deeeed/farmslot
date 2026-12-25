@@ -1,0 +1,1 @@
+- Read and validate `auto_failover` in `project.json`.

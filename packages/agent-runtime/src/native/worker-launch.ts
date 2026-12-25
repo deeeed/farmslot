@@ -3,10 +3,14 @@ import { createRequire } from 'node:module';
 import { isAbsolute, relative, sep } from 'node:path';
 
 import {
+  isNativeProfileScope,
   isPiFarmslotHarnessProfileId,
+  isPrivacyTier,
+  type NativeProfileScope,
   type NativeSessionCreateParams,
   type NativeSessionInfo,
   normalizeHarnessProfileId,
+  type PrivacyTier,
   type SafetyTier,
 } from '@farmslot/protocol';
 
@@ -147,6 +151,16 @@ export interface NativeWorkerResumeParams extends NativeSessionCreateParams {
   commandId: string;
   /** Explicit same-host parking relocation, fenced by the old generation and saved launch digest. */
   relocation?: { fromCwd: string };
+  /**
+   * Explicit switch to the named profile after the recorded account ran out of quota. `from` is
+   * the exact saved launch, proved by its digest; the profile must keep `scope` and satisfy
+   * `privacyTier`.
+   */
+  accountSwitch?: {
+    from: NativeWorkerLaunch;
+    scope: NativeProfileScope;
+    privacyTier: PrivacyTier;
+  };
 }
 
 function object(value: unknown): Record<string, unknown> {
@@ -246,6 +260,25 @@ export function decodeNativeWorkerLaunch(value: unknown): NativeWorkerLaunch {
     environment: { set: set as Record<string, string>, unset },
     ...decodeBlindField(launch),
   };
+}
+
+/** The optional parts of a worker resume that change its workspace or account. */
+export function decodeNativeWorkerResumeChanges(
+  value: Record<string, unknown>,
+): Pick<NativeWorkerResumeParams, 'relocation' | 'accountSwitch'> {
+  const changes: Pick<NativeWorkerResumeParams, 'relocation' | 'accountSwitch'> = {};
+  if (value.relocation !== undefined) {
+    const { fromCwd } = object(value.relocation);
+    if (typeof fromCwd !== 'string' || !fromCwd) throw new Error('fromCwd is required');
+    changes.relocation = { fromCwd };
+  }
+  if (value.accountSwitch !== undefined) {
+    const { from, scope, privacyTier } = object(value.accountSwitch);
+    if (!isNativeProfileScope(scope) || !isPrivacyTier(privacyTier))
+      throw new Error('Worker account switch requires a known scope and privacy tier');
+    changes.accountSwitch = { from: decodeNativeWorkerLaunch(from), scope, privacyTier };
+  }
+  return changes;
 }
 
 /**
