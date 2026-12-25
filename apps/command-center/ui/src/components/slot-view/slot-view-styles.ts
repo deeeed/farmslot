@@ -5,6 +5,7 @@ import type { RecoveryPhase } from '../../utils/reconnect.js';
 import { renderMediaPreviewPaneStyles } from '../shared/media-preview-pane-styles.js';
 import { workbenchStyles } from '../workbench/workbench-styles.js';
 
+import { renderSlotViewButtonStyles } from './slot-view-button-styles.js';
 import { renderSlotViewIdeStyles } from './slot-view-ide-styles.js';
 import { renderSlotViewPanelStyles } from './slot-view-panel-styles.js';
 import { renderSlotViewShellStyles } from './slot-view-shell-styles.js';
@@ -18,7 +19,7 @@ export function renderSlotViewStyles(recoveryPhase: RecoveryPhase) {
         flex: none;
         padding: 4px 12px;
         overflow: hidden;
-        color: ${colors.accent};
+        color: ${colors.textAccent};
         white-space: nowrap;
         text-overflow: ellipsis;
         text-decoration: none;
@@ -34,6 +35,7 @@ export function renderSlotViewStyles(recoveryPhase: RecoveryPhase) {
       ${renderSlotViewPanelStyles(recoveryPhase)}
       ${renderSlotViewWorkspaceAbsenceStyles()}
       ${renderSlotViewIdeStyles()}
+      ${renderSlotViewButtonStyles()}
     </style>
   `;
 }

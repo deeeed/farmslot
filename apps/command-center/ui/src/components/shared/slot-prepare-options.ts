@@ -3,6 +3,14 @@ import { customElement, property, state } from 'lit/decorators.js';
 
 import type { SlotHealth } from '@farmslot/protocol';
 
+import {
+  controlAccentDeclarations,
+  controlConfirmDeclarations,
+  controlDeclarations,
+  controlDisabledDeclarations,
+  controlFocusDeclarations,
+  controlHoverDeclarations,
+} from '../../styles/control-styles.js';
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 import {
   type PrepareProfileOption,
@@ -25,6 +33,8 @@ export type SlotPrepareOptionsVariant = 'operator' | 'dispatch' | 'replay';
 
 export interface SlotPrepareOptionsChangeDetail extends SlotPrepareOptionsState {
   plan: SlotPreparePlan | null;
+  /** The selected profile as its button names it; empty until the profiles are read. */
+  profileLabel: string;
   skipPrepare?: boolean;
 }
 
@@ -77,39 +87,39 @@ export class SlotPrepareOptions extends LitElement {
       flex-wrap: wrap;
       gap: 6px;
     }
-    .spo-pill {
+    .spo-pill,
+    .spo-recovery-btn {
+      ${unsafeCSS(controlDeclarations)}
       padding: 5px 12px;
       border-radius: ${unsafeCSS(radii.sm)};
-      border: 1px solid #2a2a44;
-      background: ${unsafeCSS(colors.bgCard)};
-      color: ${unsafeCSS(colors.textSecondary)};
-      font-family: ${unsafeCSS(fonts.mono)};
-      font-size: 11px;
+      font: 11px ${unsafeCSS(fonts.mono)};
       cursor: pointer;
       white-space: nowrap;
     }
-    .spo-pill:hover:not(:disabled) {
-      border-color: ${unsafeCSS(colors.accent)}66;
-      color: ${unsafeCSS(colors.textPrimary)};
-    }
     .spo-pill.selected {
-      border-color: ${unsafeCSS(colors.accent)};
-      background: ${unsafeCSS(colors.accent)}18;
-      color: ${unsafeCSS(colors.accent)};
+      ${unsafeCSS(controlAccentDeclarations)}
       font-weight: 700;
     }
-    .spo-pill:disabled {
-      opacity: 0.45;
-      cursor: not-allowed;
+    .spo-recovery-btn:not(.secondary) {
+      ${unsafeCSS(controlConfirmDeclarations)}
+    }
+    :is(.spo-pill, .spo-recovery-btn):hover:not(:disabled) {
+      ${unsafeCSS(controlHoverDeclarations)}
+    }
+    :is(.spo-pill, .spo-recovery-btn, .spo-advanced-toggle):focus-visible {
+      ${unsafeCSS(controlFocusDeclarations)}
+    }
+    :is(.spo-pill, .spo-recovery-btn):disabled {
+      ${unsafeCSS(controlDisabledDeclarations)}
     }
     .spo-help,
     .spo-plan-line {
-      color: ${unsafeCSS(colors.textMuted)};
+      color: ${unsafeCSS(colors.textSecondary)};
       font-size: 11px;
       line-height: 1.45;
     }
     .spo-plan {
-      border: 1px solid #2a2a44;
+      border: 1px solid ${unsafeCSS(colors.borderControl)};
       border-radius: ${unsafeCSS(radii.sm)};
       background: ${unsafeCSS(colors.bgCard)};
       padding: ${unsafeCSS(spacing.sm)} ${unsafeCSS(spacing.md)};
@@ -118,7 +128,7 @@ export class SlotPrepareOptions extends LitElement {
       gap: 4px;
     }
     .spo-plan-mode {
-      color: ${unsafeCSS(colors.accent)};
+      color: ${unsafeCSS(colors.textAccent)};
       font-size: 10px;
       font-weight: 700;
       text-transform: uppercase;
@@ -132,7 +142,7 @@ export class SlotPrepareOptions extends LitElement {
     .spo-advanced-toggle {
       border: none;
       background: transparent;
-      color: ${unsafeCSS(colors.textMuted)};
+      color: ${unsafeCSS(colors.textSecondary)};
       font-family: ${unsafeCSS(fonts.mono)};
       font-size: 11px;
       cursor: pointer;
@@ -164,21 +174,6 @@ export class SlotPrepareOptions extends LitElement {
       flex-wrap: wrap;
       gap: 6px;
       margin-top: 2px;
-    }
-    .spo-recovery-btn {
-      border: 1px solid ${unsafeCSS(colors.statusWarn)}44;
-      background: ${unsafeCSS(colors.statusWarn)}18;
-      color: ${unsafeCSS(colors.statusWarn)};
-      border-radius: ${unsafeCSS(radii.sm)};
-      font-family: ${unsafeCSS(fonts.mono)};
-      font-size: 11px;
-      padding: 4px 8px;
-      cursor: pointer;
-    }
-    .spo-recovery-btn.secondary {
-      border-color: #2a2a44;
-      background: ${unsafeCSS(colors.bgCard)};
-      color: ${unsafeCSS(colors.textSecondary)};
     }
     .spo-error {
       color: ${unsafeCSS(colors.statusWarn)};
@@ -254,6 +249,7 @@ export class SlotPrepareOptions extends LitElement {
       strictProfile: this.strictProfile,
       forcePrepare: this.forcePrepare,
       plan: this._plan(),
+      profileLabel: this.profiles.find((entry) => this._isProfileSelected(entry))?.label ?? '',
       ...(this.variant === 'dispatch' ? { skipPrepare: this.skipPrepare } : {}),
       ...overrides,
     };

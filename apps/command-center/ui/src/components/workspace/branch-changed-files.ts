@@ -3,7 +3,7 @@ import { customElement, property, state } from 'lit/decorators.js';
 
 import { viewChoiceField, viewListField } from '@farmslot/protocol';
 
-import { gitStateChips, gitStatusColor, stateChipStyles } from '../../styles/git-status.js';
+import { gitStateChips, gitStatusTextColor, stateChipStyles } from '../../styles/git-status.js';
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 import { formatDiffFileCount } from '../../utils/diff-test-filter.js';
 import { viewBinding, ViewStateBindings } from '../../utils/view-state.js';
@@ -40,7 +40,7 @@ interface BranchTreeItem extends BranchDiffFile {
 
 type TreeNode = ChangeTreeNode<BranchTreeItem>;
 
-const statusColor = gitStatusColor;
+const statusColor = gitStatusTextColor;
 
 function basename(path: string): string {
   const parts = path.split('/');
@@ -147,9 +147,9 @@ export class BranchChangedFiles extends LitElement {
         gap: 4px;
         padding: 2px 8px;
         background: rgba(99, 102, 241, 0.12);
-        border: 1px solid rgba(99, 102, 241, 0.3);
+        border: 1px solid ${unsafeCSS(colors.borderControl)};
         border-radius: ${unsafeCSS(radii.sm)};
-        color: ${unsafeCSS(colors.accent)};
+        color: ${unsafeCSS(colors.textAccent)};
         font-family: ${unsafeCSS(fonts.mono)};
         font-size: ${unsafeCSS(fonts.sizeXs)};
         cursor: pointer;
@@ -211,7 +211,7 @@ export class BranchChangedFiles extends LitElement {
       }
 
       .base-dropdown-item.active {
-        color: ${unsafeCSS(colors.accent)};
+        color: ${unsafeCSS(colors.textAccent)};
         font-weight: 600;
       }
 
@@ -225,7 +225,7 @@ export class BranchChangedFiles extends LitElement {
       }
 
       .head-name {
-        color: ${unsafeCSS(colors.accent)};
+        color: ${unsafeCSS(colors.textAccent)};
         font-size: ${unsafeCSS(fonts.sizeXs)};
         font-weight: 600;
       }
@@ -267,7 +267,7 @@ export class BranchChangedFiles extends LitElement {
 
       .view-toggle-btn.active {
         background: rgba(99, 102, 241, 0.24);
-        color: ${unsafeCSS(colors.accent)};
+        color: ${unsafeCSS(colors.textAccent)};
       }
 
       .tree {
@@ -378,7 +378,7 @@ export class BranchChangedFiles extends LitElement {
         padding: 0 4px;
         border-radius: 8px;
         background: rgba(99, 102, 241, 0.25);
-        color: ${unsafeCSS(colors.accent)};
+        color: ${unsafeCSS(colors.textAccent)};
         font-size: 10px;
         font-weight: 700;
         flex-shrink: 0;

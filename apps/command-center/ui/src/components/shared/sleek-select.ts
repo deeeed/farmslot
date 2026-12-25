@@ -122,7 +122,7 @@ export class SleekSelect extends LitElement {
       gap: 10px;
       padding: 7px 11px;
       border-radius: ${unsafeCSS(radii.md)};
-      border: 1px solid #30304d;
+      border: 1px solid ${unsafeCSS(colors.borderControl)};
       background: ${unsafeCSS(colors.bgInput)};
       color: ${unsafeCSS(colors.textPrimary)};
       font-size: ${unsafeCSS(fonts.sizeSm)};

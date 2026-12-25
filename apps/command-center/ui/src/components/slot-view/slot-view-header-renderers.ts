@@ -6,7 +6,8 @@ import { pendingDispatches } from '@farmslot/protocol/client-cache';
 import '../shared/workspace-pin.js';
 
 import { gateway } from '../../gateway-client.js';
-import { colors, fonts, spacing } from '../../styles/theme-tokens.js';
+import { tintedPill } from '../../styles/control-styles.js';
+import { colors, spacing } from '../../styles/theme-tokens.js';
 import { isSlotPinned } from '../../utils/pinned-slots.js';
 import { runDisplayTitle } from '../runs/run-utils.js';
 import { AVAILABLE_AFTER_REFRESH } from '../shared/read-notice-delay.js';
@@ -87,7 +88,7 @@ function renderResourceChip(view: SlotView, r: SlotView['_resources'][number]) {
       <span class="sv-rchip-dot ${r.status}"></span>
       ${r.definition.label}
       ${r.stream?.state === 'starting'
-        ? html`<span style="color:${colors.accent}">…</span>`
+        ? html`<span style="color:${colors.textAccent}">…</span>`
         : nothing}
       ${r.stream?.state === 'error'
         ? html`<span style="color:${colors.statusWarn}">!</span>`
@@ -145,7 +146,6 @@ export function renderSlotViewHeader(
             <a
               class="sv-run-ctrl"
               href="#run/${view._linkedRun.id}"
-              style="background:${colors.bgCard}22; color:${colors.textPrimary}; border:1px solid ${colors.bgCardHover}; padding:2px 8px; border-radius:4px; font-size:11px; font-family:${fonts.mono}; cursor:pointer; margin-left:4px; text-decoration:none"
               title="Linked run mode and flow"
               >${runDisplayTitle(view._linkedRun)} · ${view._linkedRun.status}</a
             >
@@ -161,7 +161,6 @@ export function renderSlotViewHeader(
               ? html`
                   <button
                     class="sv-run-ctrl"
-                    style="background:${colors.bgCard}22; color:${colors.textMuted}; border:1px solid ${colors.bgCardHover}; padding:2px 8px; border-radius:4px; font-size:11px; font-family:${fonts.mono}; cursor:pointer; margin-left:4px"
                     @click=${() => view._renamePinnedSlot()}
                     title="Override the label shown for this pinned slot"
                   >
@@ -173,22 +172,16 @@ export function renderSlotViewHeader(
         : nothing}
       ${hasSlotData
         ? html`
-            <span class="sv-lifecycle-badge" style="background:${lcColor}22; color:${lcColor}">
+            <span class="sv-lifecycle-badge" style=${tintedPill(lcColor)}>
               ${slot!.phase ? `${slot!.lifecycle} (${slot!.phase})` : slot!.lifecycle}
             </span>
             ${view._manualToggling
-              ? html`
-                  <button
-                    style="background:${colors.bgCard}; color:${colors.textMuted}; border:1px solid ${colors.bgCard}; padding:2px 8px; border-radius:4px; font-size:11px; font-family:${fonts.mono}; cursor:wait; margin-left:4px; opacity:0.6"
-                    disabled
-                  >
-                    ...
-                  </button>
-                `
+              ? html` <button class="sv-run-ctrl" disabled>...</button> `
               : slot!.lifecycle === 'ready' || slot!.lifecycle === 'held'
                 ? html`
                     <button
-                      style="background:${colors.lifecycleManual}22; color:${colors.lifecycleManual}; border:1px solid ${colors.lifecycleManual}44; padding:2px 8px; border-radius:4px; font-size:11px; font-family:${fonts.mono}; cursor:pointer; margin-left:4px"
+                      class="sv-run-ctrl tone"
+                      style="--sv-tone:${colors.lifecycleManual}"
                       ?disabled=${view._isMutationBlocked}
                       @click=${() => view._toggleManual(true)}
                       title=${view._isMutationBlocked
@@ -201,7 +194,8 @@ export function renderSlotViewHeader(
                 : slot!.lifecycle === 'manual'
                   ? html`
                       <button
-                        style="background:${colors.lifecycleReady}22; color:${colors.lifecycleReady}; border:1px solid ${colors.lifecycleReady}44; padding:2px 8px; border-radius:4px; font-size:11px; font-family:${fonts.mono}; cursor:pointer; margin-left:4px"
+                        class="sv-run-ctrl tone"
+                        style="--sv-tone:${colors.lifecycleReady}"
                         ?disabled=${view._isMutationBlocked}
                         @click=${() => view._toggleManual(false)}
                         title=${view._isMutationBlocked
@@ -217,8 +211,8 @@ export function renderSlotViewHeader(
       ${view._linkedRun && view._linkedRun.status === 'monitoring'
         ? html`
             <button
-              class="sv-run-ctrl"
-              style="background:${colors.statusWarn}22; color:${colors.statusWarn}; border:1px solid ${colors.statusWarn}44; padding:2px 8px; border-radius:4px; font-size:11px; font-family:${fonts.mono}; cursor:pointer; margin-left:4px"
+              class="sv-run-ctrl tone"
+              style="--sv-tone:${colors.statusWarn}"
               ?disabled=${view._runActionsBlocked}
               @click=${() => view._pauseRun()}
               title=${view._runActionsBlocked ? AVAILABLE_AFTER_REFRESH : 'Pause worker (Ctrl+C)'}
@@ -229,8 +223,8 @@ export function renderSlotViewHeader(
         : view._linkedRun && view._linkedRun.status === 'paused'
           ? html`
               <button
-                class="sv-run-ctrl"
-                style="background:${colors.statusOk}22; color:${colors.statusOk}; border:1px solid ${colors.statusOk}44; padding:2px 8px; border-radius:4px; font-size:11px; font-family:${fonts.mono}; cursor:pointer; margin-left:4px"
+                class="sv-run-ctrl tone"
+                style="--sv-tone:${colors.statusOk}"
                 ?disabled=${view._runActionsBlocked}
                 @click=${() => view._resumeRun()}
                 title=${view._runActionsBlocked ? AVAILABLE_AFTER_REFRESH : 'Resume worker'}

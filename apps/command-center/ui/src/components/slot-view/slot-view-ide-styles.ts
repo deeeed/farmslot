@@ -13,21 +13,6 @@ function frame(): string {
       }
       slot-view .sv-mode-switch {
         display: inline-flex;
-        overflow: hidden;
-        border: 1px solid #2a2a44;
-        border-radius: ${radii.sm};
-      }
-      slot-view .sv-mode-choice {
-        padding: 3px 10px;
-        color: ${colors.textMuted};
-        background: ${colors.bgCard};
-        border: 0;
-        font: ${fonts.sizeXs} ${fonts.mono};
-        cursor: pointer;
-      }
-      slot-view .sv-mode-choice[aria-pressed='true'] {
-        color: ${colors.accent};
-        background: ${colors.accent}22;
       }
       slot-view .sv-ide [hidden] {
         display: none;
@@ -77,7 +62,7 @@ function frame(): string {
         box-sizing: border-box;
         padding: 0 3px;
         color: #fff;
-        background: ${colors.accent};
+        background: ${colors.accentDim};
         border-radius: 7px;
         font: 600 9px/14px ${fonts.mono};
         text-align: center;
@@ -256,9 +241,8 @@ function panel(): string {
         padding: 0 7px;
       }
       slot-view .sv-panel-control[aria-pressed='true'] {
-        color: ${colors.accent};
+        color: ${colors.textAccent};
       }
-      slot-view .sv-mode-choice:hover,
       slot-view .sv-activity-btn:hover,
       slot-view .sv-tab-action:hover,
       slot-view .sv-panel-tab:hover,
@@ -266,7 +250,6 @@ function panel(): string {
         color: ${colors.textPrimary};
         background: ${colors.bgCardHover};
       }
-      slot-view .sv-mode-choice:focus-visible,
       slot-view .sv-activity-btn:focus-visible,
       slot-view .sv-tab-action:focus-visible,
       slot-view .sv-panel-tab:focus-visible,

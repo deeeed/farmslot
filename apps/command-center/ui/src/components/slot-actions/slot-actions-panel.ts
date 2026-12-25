@@ -33,6 +33,16 @@ import '../shared/slot-prepare-options.js';
 
 import { gateway } from '../../gateway-client.js';
 import { getState, isFleetCurrent, requireCurrentFleet, subscribe } from '../../state.js';
+import {
+  controlAccentDeclarations,
+  controlConfirmDeclarations,
+  controlDangerDeclarations,
+  controlDeclarations,
+  controlDisabledDeclarations,
+  controlFocusDeclarations,
+  controlHoverDeclarations,
+  tintedPill,
+} from '../../styles/control-styles.js';
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 import { SLOT_OPERATION_TIMEOUT_MS } from '../../utils/resource-operation-timeout.js';
 import { ConfirmActionTimer } from '../shared/confirm-action-model.js';
@@ -540,10 +550,7 @@ export class SlotActionsPanel extends LitElement {
       <div class="sap-status">
         <div class="sap-status-row">
           <span class="sap-status-label">Status</span>
-          <span
-            class="sap-status-pill"
-            style="background:${lcColor}22; color:${lcColor}; border-color:${lcColor}55"
-          >
+          <span class="sap-status-pill" style="${tintedPill(lcColor)} border-color:${lcColor}">
             ${lc}${phase}
           </span>
           <span class="sap-status-meta">agent: ${slot.agent ?? '-'}</span>
@@ -799,7 +806,8 @@ export class SlotActionsPanel extends LitElement {
           padding: 4px ${spacing.md} ${spacing.sm};
           align-items: center;
         }
-        slot-actions-panel .sap-action-desc {
+        slot-actions-panel .sap-action-desc,
+        slot-actions-panel .sap-unavailable-row {
           color: ${colors.textMuted};
           font-family: ${fonts.mono};
           font-size: ${fonts.sizeXs};
@@ -811,21 +819,13 @@ export class SlotActionsPanel extends LitElement {
           flex-direction: column;
           gap: 4px;
         }
-        slot-actions-panel .sap-unavailable-row {
-          color: ${colors.textMuted};
-          font-family: ${fonts.mono};
-          font-size: ${fonts.sizeXs};
-          line-height: 1.4;
-        }
         slot-actions-panel .sap-unavailable-row strong {
-          color: ${colors.textPrimary}99;
+          color: ${colors.textSecondary};
           font-weight: 600;
           margin-right: 6px;
         }
         slot-actions-panel .sap-btn {
-          background: ${colors.bgCard};
-          color: ${colors.textPrimary};
-          border: 1px solid #2a2a44;
+          ${controlDeclarations}
           border-radius: ${radii.sm};
           padding: 6px 10px;
           font-family: ${fonts.mono};
@@ -835,31 +835,26 @@ export class SlotActionsPanel extends LitElement {
           text-align: left;
           width: 100%;
         }
-        slot-actions-panel .sap-btn:hover:not(:disabled) {
-          background: ${colors.bgSurface};
-          border-color: ${colors.accent}55;
-        }
-        slot-actions-panel .sap-btn:disabled {
-          opacity: 0.4;
-          cursor: not-allowed;
-        }
         slot-actions-panel .sap-btn.primary {
-          border-color: ${colors.accent}88;
-          color: ${colors.accent};
+          ${controlAccentDeclarations}
         }
         slot-actions-panel .sap-btn.danger {
-          border-color: ${colors.statusFail}66;
-          color: ${colors.statusFail};
+          ${controlDangerDeclarations}
+        }
+        slot-actions-panel .sap-btn:hover:not(:disabled) {
+          ${controlHoverDeclarations}
+        }
+        slot-actions-panel .sap-btn:focus-visible {
+          ${controlFocusDeclarations}
+        }
+        slot-actions-panel .sap-btn:disabled {
+          ${controlDisabledDeclarations}
         }
         slot-actions-panel .sap-btn.confirming {
-          background: ${colors.statusWarn}22;
-          border-color: ${colors.statusWarn};
-          color: ${colors.statusWarn};
+          ${controlConfirmDeclarations}
         }
         slot-actions-panel .sap-btn.running {
-          background: ${colors.accent}1a;
-          border-color: ${colors.accent};
-          color: ${colors.accent};
+          ${controlAccentDeclarations}
           animation: sap-btn-pulse 1.2s ease-in-out infinite;
         }
         @keyframes sap-btn-pulse {
@@ -868,7 +863,7 @@ export class SlotActionsPanel extends LitElement {
             opacity: 1;
           }
           50% {
-            opacity: 0.55;
+            opacity: 0.75;
           }
         }
         slot-actions-panel .sap-custom-row {
@@ -889,12 +884,16 @@ export class SlotActionsPanel extends LitElement {
         slot-actions-panel .sap-prepare-input {
           background: ${colors.bgCard};
           color: ${colors.textPrimary};
-          border: 1px solid #2a2a44;
+          border: 1px solid ${colors.borderControl};
           border-radius: ${radii.sm};
           padding: 6px 8px;
           font-family: ${fonts.mono};
           font-size: ${fonts.sizeXs};
           width: 100%;
+        }
+        slot-actions-panel .sap-prepare-input::placeholder {
+          color: ${colors.textMuted};
+          opacity: 1;
         }
         slot-actions-panel .sap-prepare-warn {
           color: ${colors.statusWarn};
@@ -923,7 +922,7 @@ export class SlotActionsPanel extends LitElement {
           animation: sap-btn-pulse 1.2s ease-in-out infinite;
         }
         slot-actions-panel .sap-step-name {
-          color: ${colors.accent};
+          color: ${colors.textAccent};
           text-transform: uppercase;
           font-size: 10px;
           letter-spacing: 0.04em;
@@ -1018,7 +1017,7 @@ export class SlotActionsPanel extends LitElement {
             <div class="sap-output">
               ${this._output.map((line) => html`<div>${line}</div>`)}
               ${this._running
-                ? html`<div style="color:${colors.accent}">
+                ? html`<div style="color:${colors.textAccent}">
                     ${this._output.length === 0 ? 'Starting...' : 'Running...'}
                   </div>`
                 : nothing}

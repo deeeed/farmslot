@@ -29,7 +29,7 @@ export function renderSlotViewPanelStyles(recoveryPhase: RecoveryPhase): string 
         cursor: pointer;
       }
       slot-view .sv-tool[aria-pressed='true'] {
-        color: ${colors.accent};
+        color: ${colors.textAccent};
         background-image: linear-gradient(${colors.accent}1a, ${colors.accent}1a);
       }
       slot-view .sv-tool:hover {
@@ -106,7 +106,7 @@ export function renderSlotViewPanelStyles(recoveryPhase: RecoveryPhase): string 
         align-items: center;
         min-width: 132px;
         padding: 5px 7px;
-        border: 1px solid #2a2a44;
+        border: 1px solid ${colors.borderControl};
         border-radius: ${radii.sm};
         background: ${colors.bgCard};
         color: ${colors.textSecondary};
@@ -122,7 +122,7 @@ export function renderSlotViewPanelStyles(recoveryPhase: RecoveryPhase): string 
         box-shadow: inset 0 2px 0 0 ${colors.accent};
       }
       slot-view .sv-agent-context.disabled {
-        opacity: 0.5;
+        opacity: 0.75;
         cursor: not-allowed;
         border-style: dashed;
       }
@@ -138,7 +138,7 @@ export function renderSlotViewPanelStyles(recoveryPhase: RecoveryPhase): string 
         text-transform: uppercase;
       }
       slot-view .sv-agent-count {
-        color: ${colors.accent};
+        color: ${colors.textAccent};
         font-variant-numeric: tabular-nums;
         font-weight: 600;
       }
@@ -180,7 +180,7 @@ export function renderSlotViewPanelStyles(recoveryPhase: RecoveryPhase): string 
         padding: 8px;
       }
       slot-view .sv-run-link {
-        color: ${colors.accent};
+        color: ${colors.textAccent};
         font-size: 10px;
         text-decoration: none;
       }
@@ -193,9 +193,9 @@ export function renderSlotViewPanelStyles(recoveryPhase: RecoveryPhase): string 
       slot-view .sv-run-action {
         display: inline-flex;
         align-items: center;
-        border: 1px solid ${colors.accent}55;
+        border: 1px solid ${colors.accentHover};
         border-radius: 4px;
-        color: ${colors.accent};
+        color: ${colors.textAccent};
         padding: 3px 8px;
         text-decoration: none;
         background: ${colors.accent}11;
@@ -208,11 +208,11 @@ export function renderSlotViewPanelStyles(recoveryPhase: RecoveryPhase): string 
       }
       slot-view .sv-run-action:disabled {
         cursor: default;
-        opacity: 0.55;
+        opacity: 0.75;
       }
       slot-view .sv-run-action.muted {
-        border-color: ${colors.bgCardHover};
-        color: ${colors.textSecondary};
+        border-color: ${colors.borderControl};
+        color: ${colors.textPrimary};
         background: ${colors.bgCard};
       }
       slot-view .sv-run-action.accent {
@@ -243,7 +243,7 @@ export function renderSlotViewPanelStyles(recoveryPhase: RecoveryPhase): string 
         min-width: 0;
       }
       slot-view .sv-task-panel-role {
-        color: ${colors.accent};
+        color: ${colors.textAccent};
         text-transform: uppercase;
         letter-spacing: 0.5px;
       }
@@ -273,18 +273,17 @@ export function renderSlotViewPanelStyles(recoveryPhase: RecoveryPhase): string 
         text-decoration: underline;
       }
       slot-view .sv-task-crumb.active {
-        color: ${colors.accent};
+        color: ${colors.textAccent};
         font-weight: 700;
         cursor: default;
       }
       slot-view .sv-task-crumb.disabled {
-        opacity: 0.4;
+        opacity: 0.75;
         cursor: not-allowed;
         text-decoration: line-through;
       }
       slot-view .sv-task-crumb-sep {
         color: ${colors.textMuted};
-        opacity: 0.6;
       }
       slot-view .sv-task-panel-close {
         margin-left: auto;
@@ -346,23 +345,6 @@ export function renderSlotViewPanelStyles(recoveryPhase: RecoveryPhase): string 
         display: flex;
         gap: 10px;
         justify-content: flex-end;
-      }
-      slot-view .sv-recovery-btn {
-        font-family: ${fonts.mono};
-        font-size: ${fonts.sizeXs};
-        padding: 7px 12px;
-        border-radius: ${radii.sm};
-        border: 1px solid ${colors.accent}44;
-        background: ${colors.accent}22;
-        color: ${colors.accent};
-        cursor: pointer;
-      }
-      slot-view .sv-recovery-btn:hover {
-        background: ${colors.accent}33;
-      }
-      slot-view .sv-recovery-btn:disabled {
-        opacity: 0.45;
-        cursor: wait;
       }
 `;
 }

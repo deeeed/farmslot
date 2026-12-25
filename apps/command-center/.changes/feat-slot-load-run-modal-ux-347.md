@@ -1,0 +1,3 @@
+- feat: search, status filter, run count and the active prepare profile stay at the top while you scroll the Load Run dialog, and slot history gets the same search bar; press `/` to search
+- fix: action buttons in the slot header, the slot dialogs and the native workspace have solid fills, visible borders and focus outlines
+- fix: labels, metadata, diff line numbers and git status letters in the slot IDE view are readable on dark surfaces

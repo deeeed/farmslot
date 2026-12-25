@@ -8,6 +8,13 @@ import './slot-prepare-options.js';
 
 import { gateway } from '../../gateway-client.js';
 import { getResourceWorkspaceKey } from '../../resource-cache.js';
+import {
+  controlDeclarations,
+  controlDisabledDeclarations,
+  controlFocusDeclarations,
+  controlHoverDeclarations,
+  controlPrimaryDeclarations,
+} from '../../styles/control-styles.js';
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 
 import type { PrepareProgressState } from './prepare-progress-model.js';
@@ -67,19 +74,25 @@ export class SlotPreparePopover extends LitElement {
       position: relative;
       font-family: ${unsafeCSS(fonts.mono)};
     }
-    .spp-trigger {
-      border: 1px solid ${unsafeCSS(colors.textMuted)};
-      color: ${unsafeCSS(colors.textMuted)};
+    .spp-trigger,
+    .spp-btn {
+      ${unsafeCSS(controlDeclarations)}
       padding: 4px 12px;
-      font-size: 11px;
-      border-radius: 3px;
-      background: transparent;
+      border-radius: ${unsafeCSS(radii.sm)};
+      font: 11px ${unsafeCSS(fonts.mono)};
       cursor: pointer;
-      font-family: ${unsafeCSS(fonts.mono)};
     }
-    .spp-trigger:disabled {
-      opacity: 0.45;
-      cursor: not-allowed;
+    .spp-btn.primary {
+      ${unsafeCSS(controlPrimaryDeclarations)}
+    }
+    :is(.spp-trigger, .spp-btn):hover:not(:disabled) {
+      ${unsafeCSS(controlHoverDeclarations)}
+    }
+    :is(.spp-trigger, .spp-btn):focus-visible {
+      ${unsafeCSS(controlFocusDeclarations)}
+    }
+    :is(.spp-trigger, .spp-btn):disabled {
+      ${unsafeCSS(controlDisabledDeclarations)}
     }
     .spp-panel {
       position: absolute;
@@ -87,7 +100,7 @@ export class SlotPreparePopover extends LitElement {
       top: calc(100% + 6px);
       z-index: 1200;
       width: min(360px, calc(100vw - 24px));
-      border: 1px solid #2a2a44;
+      border: 1px solid ${unsafeCSS(colors.borderControl)};
       border-radius: ${unsafeCSS(radii.md)};
       background: ${unsafeCSS(colors.bgSurface)};
       box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
@@ -101,25 +114,6 @@ export class SlotPreparePopover extends LitElement {
       justify-content: flex-end;
       gap: 6px;
       margin-top: ${unsafeCSS(spacing.xs)};
-    }
-    .spp-btn {
-      border: 1px solid #2a2a44;
-      background: ${unsafeCSS(colors.bgCard)};
-      color: ${unsafeCSS(colors.textSecondary)};
-      border-radius: ${unsafeCSS(radii.sm)};
-      font-family: ${unsafeCSS(fonts.mono)};
-      font-size: 11px;
-      padding: 4px 9px;
-      cursor: pointer;
-    }
-    .spp-btn.primary {
-      border-color: ${unsafeCSS(colors.accent)}44;
-      background: ${unsafeCSS(colors.accent)}22;
-      color: ${unsafeCSS(colors.accent)};
-    }
-    .spp-btn:disabled {
-      opacity: 0.45;
-      cursor: not-allowed;
     }
   `;
 

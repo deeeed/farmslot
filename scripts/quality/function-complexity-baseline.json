@@ -130,7 +130,7 @@
       "complexity": 3
     },
     "apps/command-center/ui/src/components/diff-viewer/diff-review.ts::DiffReview.render": {
-      "lines": 451,
+      "lines": 450,
       "complexity": 21
     },
     "apps/command-center/ui/src/components/dispatch/dispatch-wizard-actions.ts::buildDispatchWizardPayloadDraft": {
@@ -594,23 +594,19 @@
       "complexity": 36
     },
     "apps/command-center/ui/src/components/slot-actions/slot-actions-panel.ts::SlotActionsPanel.render": {
-      "lines": 333,
+      "lines": 325,
       "complexity": 19
     },
     "apps/command-center/ui/src/components/slot-detail/slot-detail.ts::SlotDetail._renderDetail": {
       "lines": 173,
       "complexity": 33
     },
-    "apps/command-center/ui/src/components/slot-view/slot-load-run-modal.ts::SlotLoadRunModal.render": {
-      "lines": 148,
-      "complexity": 20
-    },
     "apps/command-center/ui/src/components/slot-view/slot-view-header-renderers.ts::renderSlotViewHeader": {
-      "lines": 273,
+      "lines": 243,
       "complexity": 40
     },
     "apps/command-center/ui/src/components/slot-view/slot-view-info-renderers.ts::renderSlotViewInfoPanel": {
-      "lines": 162,
+      "lines": 160,
       "complexity": 33
     },
     "apps/command-center/ui/src/components/slot-view/slot-view-linked-run-effects.ts::applySlotViewLinkedRun": {
@@ -626,7 +622,7 @@
       "complexity": 105
     },
     "apps/command-center/ui/src/components/slot-view/slot-view-panel-styles.ts::renderSlotViewPanelStyles": {
-      "lines": 365,
+      "lines": 347,
       "complexity": 2
     },
     "apps/command-center/ui/src/components/slot-view/slot-view-pinned-effects.ts::autoPinSlotViewTaskFolder": {
@@ -634,11 +630,11 @@
       "complexity": 26
     },
     "apps/command-center/ui/src/components/slot-view/slot-view-shell-styles.ts::renderSlotViewShellStyles": {
-      "lines": 509,
+      "lines": 325,
       "complexity": 1
     },
     "apps/command-center/ui/src/components/slot-view/slot-view-workspace-styles.ts::renderSlotViewWorkspaceStyles": {
-      "lines": 418,
+      "lines": 318,
       "complexity": 1
     },
     "apps/command-center/ui/src/components/slot-view/worker-session-history.ts::WorkerSessionHistoryElement.resubscribe": {

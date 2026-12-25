@@ -117,7 +117,7 @@ export const terminalViewStyles = css`
   }
   .badge.mode-connecting {
     background: ${unsafeCSS(colors.accent)}22;
-    color: ${unsafeCSS(colors.accent)};
+    color: ${unsafeCSS(colors.textAccent)};
   }
   .agent-state {
     font-family: ${unsafeCSS(fonts.mono)};
@@ -145,7 +145,7 @@ export const terminalViewStyles = css`
     border-radius: 3px;
   }
   .slot-link:hover {
-    color: ${unsafeCSS(colors.accent)};
+    color: ${unsafeCSS(colors.textAccent)};
     background: ${unsafeCSS(colors.accent)}18;
   }
   .slot-link:focus-visible {
@@ -184,7 +184,7 @@ export const terminalViewStyles = css`
   .input-field {
     flex: 1;
     background: ${unsafeCSS(colors.bgInput)};
-    border: 1px solid #2a2a44;
+    border: 1px solid ${unsafeCSS(colors.borderControl)};
     border-radius: ${unsafeCSS(radii.sm)};
     color: ${unsafeCSS(colors.textPrimary)};
     font-family: ${unsafeCSS(fonts.mono)};
@@ -193,12 +193,17 @@ export const terminalViewStyles = css`
     outline: none;
   }
 
+  .input-field::placeholder {
+    color: ${unsafeCSS(colors.textMuted)};
+    opacity: 1;
+  }
+
   .input-field:focus {
     border-color: ${unsafeCSS(colors.accent)};
   }
 
   .send-btn {
-    background: ${unsafeCSS(colors.accent)};
+    background: ${unsafeCSS(colors.accentDim)};
     color: #fff;
     border: none;
     border-radius: ${unsafeCSS(radii.sm)};
@@ -211,7 +216,7 @@ export const terminalViewStyles = css`
   }
 
   .send-btn:hover {
-    background: ${unsafeCSS(colors.accentHover)};
+    box-shadow: 0 0 0 2px ${unsafeCSS(colors.accentHover)};
   }
 
   .exit-bar {
@@ -247,7 +252,7 @@ export const terminalViewStyles = css`
   }
 
   .reconnect-btn:disabled {
-    opacity: 0.5;
+    opacity: 0.75;
     cursor: wait;
   }
 
@@ -271,7 +276,7 @@ export const terminalViewStyles = css`
   .spinner-dots {
     font-family: ${unsafeCSS(fonts.mono)};
     font-size: ${unsafeCSS(fonts.sizeLg)};
-    color: ${unsafeCSS(colors.accent)};
+    color: ${unsafeCSS(colors.textAccent)};
     animation: pulse 1.2s ease-in-out infinite;
   }
 
@@ -359,7 +364,7 @@ export const terminalViewStyles = css`
     gap: 4px;
     padding: 2px 7px;
     border-radius: 999px;
-    border: 1px solid #2e2e4d;
+    border: 1px solid ${unsafeCSS(colors.borderControl)};
     background: ${unsafeCSS(colors.bgCard)};
     color: ${unsafeCSS(colors.textSecondary)};
     font-family: ${unsafeCSS(fonts.mono)};
@@ -388,7 +393,7 @@ export const terminalViewStyles = css`
     align-items: center;
     padding: 2px 9px;
     border-radius: 999px;
-    border: 1px solid rgba(99, 102, 241, 0.36);
+    border: 1px solid ${unsafeCSS(colors.borderControl)};
     background: rgba(99, 102, 241, 0.1);
     color: ${unsafeCSS(colors.textPrimary)};
     font-family: ${unsafeCSS(fonts.mono)};
@@ -405,14 +410,14 @@ export const terminalViewStyles = css`
   }
 
   .quick-ask-chip:disabled {
-    opacity: 0.42;
+    opacity: 0.75;
     cursor: not-allowed;
   }
 
   .quick-ask-chip--config {
     margin-left: auto;
     padding: 2px 7px;
-    border-color: #2e2e4d;
+    border-color: ${unsafeCSS(colors.borderControl)};
     background: transparent;
     color: ${unsafeCSS(colors.textMuted)};
   }

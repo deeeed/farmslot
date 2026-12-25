@@ -200,7 +200,7 @@ export function renderSlotViewWorkspaceAbsenceStyles(): string {
         gap: ${spacing.sm};
         margin: ${spacing.md};
         padding: ${spacing.md};
-        border: 1px solid #2a2a44;
+        border: 1px solid ${colors.borderControl};
         border-radius: ${radii.sm};
         background: ${colors.bgCard};
         font-family: ${fonts.mono};
@@ -221,7 +221,7 @@ export function renderSlotViewWorkspaceAbsenceStyles(): string {
         border-radius: ${radii.sm};
         border: 1px solid ${colors.accent}44;
         background: ${colors.accent}22;
-        color: ${colors.accent};
+        color: ${colors.textAccent};
         cursor: pointer;
       }
       slot-view .sv-workspace-absence-btn:hover {

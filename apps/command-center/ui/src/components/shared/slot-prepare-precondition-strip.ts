@@ -27,7 +27,7 @@ export function renderSlotPreparePreconditionStrip(args: {
   const chips = [
     nonGit
       ? (['git', 'no git', colors.textMuted] as const)
-      : (['branch', branch, colors.accent] as const),
+      : (['branch', branch, colors.textAccent] as const),
     ['ssh', health.ssh, healthTone(health.ssh)],
     ['dev', health.devserver, healthTone(health.devserver)],
     ['cdp', health.cdp, healthTone(health.cdp)],
@@ -49,7 +49,7 @@ export function renderSlotPreparePreconditionStrip(args: {
         `,
       )}
       ${args.activePrepareLabel
-        ? html`<span style="margin-left:auto; color:${colors.accent}"
+        ? html`<span style="margin-left:auto; color:${colors.textAccent}"
             >${args.activePrepareLabel}</span
           >`
         : nothing}

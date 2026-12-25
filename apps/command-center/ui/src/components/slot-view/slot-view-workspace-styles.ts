@@ -64,38 +64,7 @@ export function renderSlotViewWorkspaceStyles(): string {
         flex-direction: column;
         gap: ${spacing.sm};
       }
-      slot-view .sv-action-btn {
-        font-family: ${fonts.mono};
-        font-size: ${fonts.sizeXs};
-        padding: ${spacing.sm} ${spacing.lg};
-        border-radius: ${radii.sm};
-        border: 1px solid #2a2a44;
-        background: ${colors.bgCard};
-        color: ${colors.textPrimary};
-        cursor: pointer;
-        text-align: left;
-      }
-      slot-view .sv-action-btn:hover {
-        background: ${colors.bgCardHover};
-      }
-      slot-view .sv-action-btn:disabled {
-        opacity: 0.4;
-        cursor: wait;
-      }
-      slot-view .sv-action-btn.primary {
-        background: ${colors.accent};
-        border-color: ${colors.accent};
-        color: #fff;
-      }
-      slot-view .sv-action-btn.danger {
-        background: ${colors.statusFail}22;
-        border-color: ${colors.statusFail}44;
-        color: ${colors.statusFail};
-      }
       slot-view .sv-action-btn.confirming {
-        background: ${colors.statusWarn}22;
-        border-color: ${colors.statusWarn};
-        color: ${colors.statusWarn};
         animation: sv-pulse-border 0.6s ease-in-out infinite alternate;
       }
       @keyframes sv-pulse-border {
@@ -161,7 +130,7 @@ export function renderSlotViewWorkspaceStyles(): string {
       slot-view .sv-new-file-input {
         flex: 1;
         padding: 3px 8px;
-        border: 1px solid ${colors.accent}44;
+        border: 1px solid ${colors.borderControl};
         border-radius: 3px;
         background: ${colors.bgInput};
         color: ${colors.textPrimary};
@@ -171,32 +140,6 @@ export function renderSlotViewWorkspaceStyles(): string {
       }
       slot-view .sv-new-file-input:focus {
         border-color: ${colors.accent};
-      }
-      slot-view .sv-new-file-ok {
-        font-family: ${fonts.mono};
-        font-size: 10px;
-        padding: 3px 10px;
-        border: 1px solid ${colors.accent}44;
-        border-radius: 3px;
-        background: ${colors.accent}22;
-        color: ${colors.accent};
-        cursor: pointer;
-      }
-      slot-view .sv-new-file-ok:hover {
-        background: ${colors.accent}33;
-      }
-      slot-view .sv-new-file-cancel {
-        font-family: ${fonts.mono};
-        font-size: 10px;
-        padding: 3px 10px;
-        border: 1px solid #2a2a44;
-        border-radius: 3px;
-        background: transparent;
-        color: ${colors.textMuted};
-        cursor: pointer;
-      }
-      slot-view .sv-new-file-cancel:hover {
-        color: ${colors.textPrimary};
       }
 
       /* --- Editor area --- */
@@ -279,31 +222,11 @@ export function renderSlotViewWorkspaceStyles(): string {
       slot-view .sv-edit-draft-path {
         font-family: ${fonts.mono};
       }
-      slot-view .sv-mode-toggle {
-        font-family: ${fonts.mono};
-        font-size: 10px;
-        padding: 2px 8px;
-        border: 1px solid #2a2a44;
-        border-radius: 3px;
-        background: transparent;
-        color: ${colors.textMuted};
-        cursor: pointer;
-        transition: all 0.1s;
-      }
-      slot-view .sv-mode-toggle:hover {
-        color: ${colors.textPrimary};
-        background: rgba(99, 102, 241, 0.1);
-      }
-      slot-view .sv-mode-toggle.active {
-        background: ${colors.accent}22;
-        border-color: ${colors.accent}44;
-        color: ${colors.accent};
-      }
       slot-view .sv-save-btn {
         font-family: ${fonts.mono};
         font-size: 10px;
         padding: 2px 8px;
-        border: 1px solid ${colors.statusOk}44;
+        border: 1px solid ${colors.statusOk}99;
         border-radius: 3px;
         background: ${colors.statusOk}22;
         color: ${colors.statusOk};
@@ -318,7 +241,7 @@ export function renderSlotViewWorkspaceStyles(): string {
         color: ${colors.statusOk};
       }
       slot-view .sv-save-btn.saving {
-        opacity: 0.5;
+        opacity: 0.75;
         cursor: wait;
       }
       slot-view .sv-editor-content {
@@ -364,29 +287,6 @@ export function renderSlotViewWorkspaceStyles(): string {
         display: flex;
         gap: 4px;
         margin-left: 8px;
-      }
-      slot-view .sv-resource-chip {
-        display: inline-flex;
-        align-items: center;
-        gap: 3px;
-        padding: 1px 7px;
-        border: 1px solid #2a2a44;
-        border-radius: 10px;
-        background: transparent;
-        font-family: ${fonts.mono};
-        font-size: 9px;
-        color: ${colors.textMuted};
-        cursor: pointer;
-        transition: all 0.15s;
-      }
-      slot-view .sv-resource-chip:hover {
-        background: rgba(99, 102, 241, 0.08);
-        color: ${colors.textSecondary};
-      }
-      slot-view .sv-resource-chip.active {
-        background: ${colors.accent}18;
-        color: ${colors.accent};
-        border-color: ${colors.accent}44;
       }
       slot-view .sv-rchip-dot {
         width: 4px;

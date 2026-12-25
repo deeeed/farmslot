@@ -1,5 +1,7 @@
 import { css } from 'lit';
 
+import { colors } from './theme-tokens.js';
+
 // Single source of truth for git file-state visuals across Command Center —
 // the source-control panel, the branch-diff activity, and the file tree must
 // speak the same color/letter language (IDE convention: VSCode-style SCM).
@@ -19,6 +21,12 @@ export function gitStatusColor(status: GitFileStatus): string {
     case '?':
       return '#00ff88'; // untracked — green, same family as added
   }
+}
+
+/** The same colors for letters and names, where the accent and the red are too dark to read. */
+export function gitStatusTextColor(status: GitFileStatus): string {
+  if (status === 'M') return colors.textAccent;
+  return status === 'D' ? colors.textDanger : gitStatusColor(status);
 }
 
 export interface GitStateChip {

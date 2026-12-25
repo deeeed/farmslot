@@ -10,6 +10,13 @@ export const colors = {
   ...sharedColors,
   // Command-center-only tokens
   bgSidebar: '#0d0d14',
+  /** Buttons and fields: the border keeps 3:1 against every dark surface and its own fill. */
+  bgControl: '#262a45',
+  bgControlHover: '#343a5e',
+  borderControl: '#6f76a0',
+  /** Text on accent-tinted and red-tinted fills. */
+  textOnAccentTint: '#c7d2fe',
+  textDanger: '#ff8a8a',
   lifecycleReady: '#00ff88',
   lifecycleBusy: '#f59e0b',
   lifecycleHeld: '#a78bfa',

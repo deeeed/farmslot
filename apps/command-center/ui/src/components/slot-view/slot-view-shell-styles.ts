@@ -1,4 +1,4 @@
-import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
+import { colors, fonts, spacing } from '../../styles/theme-tokens.js';
 
 export function renderSlotViewShellStyles(): string {
   return `
@@ -68,41 +68,6 @@ export function renderSlotViewShellStyles(): string {
         min-width: 260px;
         max-width: 440px;
       }
-      slot-view .sv-slot-switcher-select,
-      slot-view .sv-slot-switcher-step {
-        border: 1px solid #2a2a44;
-        background: ${colors.bgCard};
-        color: ${colors.textSecondary};
-        font-family: ${fonts.mono};
-        font-size: ${fonts.sizeXs};
-        height: 24px;
-      }
-      slot-view .sv-slot-switcher-select {
-        min-width: 0;
-        flex: 1 1 auto;
-        padding: 0 8px;
-        border-radius: 0;
-      }
-      slot-view .sv-slot-switcher-step {
-        width: 26px;
-        padding: 0;
-        cursor: pointer;
-      }
-      slot-view .sv-slot-switcher-step:first-child {
-        border-radius: ${radii.sm} 0 0 ${radii.sm};
-      }
-      slot-view .sv-slot-switcher-step:last-child {
-        border-radius: 0 ${radii.sm} ${radii.sm} 0;
-      }
-      slot-view .sv-slot-switcher-select:hover,
-      slot-view .sv-slot-switcher-step:hover:not(:disabled) {
-        background: ${colors.bgCardHover};
-        color: ${colors.textPrimary};
-      }
-      slot-view .sv-slot-switcher-step:disabled {
-        cursor: default;
-        opacity: 0.45;
-      }
       slot-view .sv-lifecycle-badge {
         font-size: ${fonts.sizeXs};
         padding: 2px 8px;
@@ -121,117 +86,10 @@ export function renderSlotViewShellStyles(): string {
         display: flex;
         align-items: center;
         gap: 4px;
-        margin-left: ${spacing.sm};
         flex: 0 0 auto;
-      }
-      slot-view .sv-slot-action-btn {
-        font-family: ${fonts.mono};
-        font-size: ${fonts.sizeXs};
-        padding: 2px 8px;
-        border-radius: ${radii.sm};
-        border: 1px solid #2a2a44;
-        background: ${colors.bgCard};
-        color: ${colors.textSecondary};
-        cursor: pointer;
-        white-space: nowrap;
-      }
-      slot-view .sv-slot-action-btn.primary {
-        color: ${colors.accent};
-        border-color: ${colors.accent}44;
-        background: ${colors.accent}14;
-      }
-      slot-view .sv-slot-action-btn.danger {
-        color: ${colors.statusFail};
-        border-color: ${colors.statusFail}44;
-        background: ${colors.statusFail}12;
-      }
-      slot-view .sv-slot-action-btn.failed {
-        color: ${colors.statusFail};
-        border-color: ${colors.statusFail};
-        background: ${colors.statusFail}22;
-      }
-      slot-view .sv-slot-action-btn:disabled {
-        cursor: wait;
-        opacity: 0.55;
-      }
-      slot-view .sv-slot-action-btn:hover:not(:disabled) {
-        background: ${colors.bgCardHover};
-        color: ${colors.textPrimary};
       }
       slot-view .sv-editor-group {
         display: flex;
-        gap: 1px;
-        margin-left: ${spacing.md};
-      }
-      slot-view .sv-editor-btn {
-        font-family: ${fonts.mono};
-        font-size: ${fonts.sizeXs};
-        padding: ${spacing.sm} ${spacing.md};
-        border: 1px solid #2a2a44;
-        background: ${colors.bgCard};
-        color: ${colors.textMuted};
-        cursor: pointer;
-      }
-      slot-view .sv-editor-btn:first-child {
-        border-radius: ${radii.sm} 0 0 ${radii.sm};
-      }
-      slot-view .sv-editor-btn:last-child {
-        border-radius: 0 ${radii.sm} ${radii.sm} 0;
-      }
-      slot-view .sv-editor-btn.active {
-        background: ${colors.accent}22;
-        border-color: ${colors.accent}44;
-        color: ${colors.accent};
-      }
-      slot-view .sv-editor-btn:hover:not(.active) {
-        background: ${colors.bgCardHover};
-        color: ${colors.textPrimary};
-      }
-      slot-view .sv-open-editor-btn {
-        font-family: ${fonts.mono};
-        font-size: ${fonts.sizeXs};
-        padding: ${spacing.sm} ${spacing.md};
-        border-radius: ${radii.sm};
-        border: 1px solid #2a2a44;
-        background: ${colors.bgCard};
-        color: ${colors.textSecondary};
-        cursor: pointer;
-      }
-      slot-view .sv-open-editor-btn:hover {
-        background: ${colors.bgCardHover};
-        color: ${colors.textPrimary};
-      }
-      slot-view .sv-run-ctrl {
-        background: ${colors.bgCard};
-        color: ${colors.textSecondary};
-        border: 1px solid ${colors.bgCardHover};
-        padding: 2px 8px;
-        border-radius: 4px;
-        font-size: 11px;
-        font-family: ${fonts.mono};
-        cursor: pointer;
-        margin-left: 4px;
-      }
-      slot-view .sv-run-ctrl:hover {
-        background: ${colors.bgCardHover};
-        color: ${colors.textPrimary};
-      }
-      slot-view .sv-pr-link {
-        display: inline-flex;
-        align-items: center;
-        background: ${colors.accent}22;
-        color: ${colors.accent};
-        border: 1px solid ${colors.accent}44;
-        padding: 2px 8px;
-        border-radius: 4px;
-        font-size: 11px;
-        font-family: ${fonts.mono};
-        cursor: pointer;
-        margin-left: 4px;
-        text-decoration: none;
-      }
-      slot-view .sv-pr-link:hover {
-        background: ${colors.accent}33;
       }
 
       /* --- Body (main column, workbench) --- */
@@ -251,26 +109,6 @@ export function renderSlotViewShellStyles(): string {
         border-bottom: 1px solid #1e1e3622;
         flex-shrink: 0;
       }
-      slot-view .sv-filter-btn {
-        font-family: ${fonts.mono};
-        font-size: 10px;
-        padding: 1px 6px;
-        border: 1px solid #2a2a44;
-        border-radius: 3px;
-        background: transparent;
-        color: ${colors.textMuted};
-        cursor: pointer;
-        transition: all 0.1s;
-      }
-      slot-view .sv-filter-btn:hover {
-        color: ${colors.textSecondary};
-        background: rgba(99, 102, 241, 0.06);
-      }
-      slot-view .sv-filter-btn.active {
-        background: ${colors.accent}22;
-        border-color: ${colors.accent}44;
-        color: ${colors.accent};
-      }
 
       /* --- Search panel --- */
       slot-view .sv-search-panel {
@@ -283,7 +121,7 @@ export function renderSlotViewShellStyles(): string {
       slot-view .sv-search-input {
         width: 100%;
         padding: 4px 8px;
-        border: 1px solid #2a2a44;
+        border: 1px solid ${colors.borderControl};
         border-radius: 4px;
         background: ${colors.bgInput};
         color: ${colors.textPrimary};
@@ -291,6 +129,10 @@ export function renderSlotViewShellStyles(): string {
         font-size: ${fonts.sizeSm};
         outline: none;
         box-sizing: border-box;
+      }
+      slot-view :is(.sv-search-input, .sv-new-file-input)::placeholder {
+        color: ${colors.textMuted};
+        opacity: 1;
       }
       slot-view .sv-search-input:focus {
         border-color: ${colors.accent};
@@ -332,32 +174,6 @@ export function renderSlotViewShellStyles(): string {
       }
       slot-view .sv-search-mode-toggle {
         display: flex;
-        gap: 1px;
-      }
-      slot-view .sv-search-mode-btn {
-        flex: 1;
-        font-family: ${fonts.mono};
-        font-size: 10px;
-        padding: 3px 0;
-        border: 1px solid #2a2a44;
-        background: transparent;
-        color: ${colors.textMuted};
-        cursor: pointer;
-      }
-      slot-view .sv-search-mode-btn:first-child {
-        border-radius: 4px 0 0 4px;
-      }
-      slot-view .sv-search-mode-btn:last-child {
-        border-radius: 0 4px 4px 0;
-      }
-      slot-view .sv-search-mode-btn.active {
-        background: ${colors.accent}22;
-        border-color: ${colors.accent}44;
-        color: ${colors.accent};
-      }
-      slot-view .sv-search-mode-btn:hover:not(.active) {
-        color: ${colors.textSecondary};
-        background: rgba(99, 102, 241, 0.05);
       }
       slot-view .sv-file-result-name {
         font-weight: 600;
