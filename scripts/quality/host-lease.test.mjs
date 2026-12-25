@@ -12,6 +12,9 @@ const LIB = path.resolve(import.meta.dirname, 'lib/host-lease.mjs');
 const TYPECHECK = path.resolve(import.meta.dirname, 'run-typecheck.mjs');
 const TSX_TESTS = path.resolve(import.meta.dirname, 'run-tsx-tests.mjs');
 
+/** A check that queues when it should not would wait for as long as this process runs. */
+const LIMIT = { timeout: 30_000 };
+
 /** A private lease directory and an environment without the caller's lease or CI marker. */
 function sandbox(t, extra = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), 'host-lease-'));
@@ -19,8 +22,9 @@ function sandbox(t, extra = {}) {
   t.after(async () => {
     for (const child of children) {
       if (child.exitCode !== null || child.signalCode !== null) continue;
-      child.kill('SIGKILL');
-      await once(child, 'exit');
+      // The whole group: an entrypoint that did not queue has started checks of its own.
+      process.kill(-child.pid, 'SIGKILL');
+      await once(child, 'close');
     }
     rmSync(dir, { recursive: true, force: true });
   });
@@ -33,7 +37,11 @@ function sandbox(t, extra = {}) {
 const ACQUIRE = `import { acquireHostLease } from ${JSON.stringify(LIB)};\n`;
 
 function start(box, args, env = box.env) {
-  const child = spawn(process.execPath, args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, args, {
+    env,
+    detached: true,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
   box.children.push(child);
   child.output = '';
   for (const stream of [child.stdout, child.stderr])
@@ -65,7 +73,7 @@ async function hold(box) {
   return child;
 }
 
-test('a nested check inherits the lease instead of waiting for its own parent', (t) => {
+test('a nested check inherits the lease instead of waiting for its own parent', LIMIT, (t) => {
   const box = sandbox(t, { [SLOTS_ENV]: '1' });
   const nested = `${ACQUIRE}console.log('inner', acquireHostLease());`;
   const result = spawnSync(
@@ -82,17 +90,24 @@ test('a nested check inherits the lease instead of waiting for its own parent', 
   assert.equal(result.stdout, 'outer held\ninner inherited\n', result.stderr);
 });
 
-test('an inherited lease counts only with a running holder and its start time', async (t) => {
-  const gone = spawnSync(process.execPath, ['-e', '']);
-  for (const lease of [`${gone.pid}:${Date.now()}`, `${process.pid}:bogus`, `${process.pid}:1`]) {
-    const box = sandbox(t);
-    const child = run(box, 'console.log(acquireHostLease());', { ...box.env, [LEASE_ENV]: lease });
-    await once(child, 'close');
-    assert.equal(child.output, 'held\n', lease);
-  }
-});
+test(
+  'an inherited lease counts only with a running holder and its start time',
+  LIMIT,
+  async (t) => {
+    const gone = spawnSync(process.execPath, ['-e', '']);
+    for (const lease of [`${gone.pid}:${Date.now()}`, `${process.pid}:bogus`, `${process.pid}:1`]) {
+      const box = sandbox(t);
+      const child = run(box, 'console.log(acquireHostLease());', {
+        ...box.env,
+        [LEASE_ENV]: lease,
+      });
+      await once(child, 'close');
+      assert.equal(child.output, 'held\n', lease);
+    }
+  },
+);
 
-test('a check runs without the limit where ps cannot report start times', async (t) => {
+test('a check runs without the limit where ps cannot report start times', LIMIT, async (t) => {
   const box = sandbox(t);
   const child = run(box, 'console.log(acquireHostLease());', { ...box.env, PATH: box.dir });
   await once(child, 'close');
@@ -100,7 +115,7 @@ test('a check runs without the limit where ps cannot report start times', async 
   assert.deepEqual(readdirSync(box.dir), []);
 });
 
-test('a waiter names the holder and takes the slot when the holder is killed', async (t) => {
+test('a waiter names the holder and takes the slot when the holder is killed', LIMIT, async (t) => {
   const box = sandbox(t, { [SLOTS_ENV]: '1' });
   const holder = await hold(box);
   const waiter = run(box, 'console.log(acquireHostLease());');
@@ -112,7 +127,7 @@ test('a waiter names the holder and takes the slot when the holder is killed', a
   assert.match(waiter.output, /^held$/m);
 });
 
-test('a reused PID does not keep a dead holder’s slot', async (t) => {
+test('a reused PID does not keep a dead holder’s slot', LIMIT, async (t) => {
   const box = sandbox(t, { [SLOTS_ENV]: '1' });
   const lease = { pid: process.pid, command: 'x', cwd: '/', since: 0 };
   const slot = path.join(box.dir, 'slot-0.1');
@@ -132,7 +147,7 @@ test('a reused PID does not keep a dead holder’s slot', async (t) => {
   await until(waiter, /queued, not hung/);
 });
 
-test('CI and a zero limit skip the lease without touching the directory', async (t) => {
+test('CI and a zero limit skip the lease without touching the directory', LIMIT, async (t) => {
   for (const [extra, expected] of [
     [{ CI: 'true' }, 'ci'],
     [{ GITHUB_ACTIONS: 'true' }, 'ci'],
@@ -146,33 +161,37 @@ test('CI and a zero limit skip the lease without touching the directory', async 
   }
 });
 
-test('contending processes never exceed the slot count, and every one gets a turn', async (t) => {
-  const box = sandbox(t, { [SLOTS_ENV]: '2' });
-  const log = path.join(box.dir, 'log');
-  // Half of the holders die by SIGKILL, so slots are reclaimed under contention.
-  const children = Array.from({ length: 6 }, (_, index) =>
-    run(
-      box,
-      `import { appendFileSync } from 'node:fs';
+test(
+  'contending processes never exceed the slot count, and every one gets a turn',
+  LIMIT,
+  async (t) => {
+    const box = sandbox(t, { [SLOTS_ENV]: '2' });
+    const log = path.join(box.dir, 'log');
+    // Half of the holders die by SIGKILL, so slots are reclaimed under contention.
+    const children = Array.from({ length: 6 }, (_, index) =>
+      run(
+        box,
+        `import { appendFileSync } from 'node:fs';
        acquireHostLease();
        appendFileSync(${JSON.stringify(log)}, '+');
        setTimeout(() => {
          appendFileSync(${JSON.stringify(log)}, '-');
          ${index % 2 ? "process.kill(process.pid, 'SIGKILL');" : ''}
        }, 150);`,
-    ),
-  );
-  await Promise.all(children.map((child) => once(child, 'close')));
-  let running = 0;
-  let peak = 0;
-  for (const mark of readFileSync(log, 'utf8')) {
-    running += mark === '+' ? 1 : -1;
-    peak = Math.max(peak, running);
-  }
-  assert.equal(readFileSync(log, 'utf8').length, 12);
-  assert.equal(peak, 2);
-  assert.ok(!readdirSync(box.dir).some((name) => name.startsWith('staged-')));
-});
+      ),
+    );
+    await Promise.all(children.map((child) => once(child, 'close')));
+    let running = 0;
+    let peak = 0;
+    for (const mark of readFileSync(log, 'utf8')) {
+      running += mark === '+' ? 1 : -1;
+      peak = Math.max(peak, running);
+    }
+    assert.equal(readFileSync(log, 'utf8').length, 12);
+    assert.equal(peak, 2);
+    assert.ok(!readdirSync(box.dir).some((name) => name.startsWith('staged-')));
+  },
+);
 
 /** Two trivial test files in the sandbox. */
 function testFiles(box) {
@@ -183,7 +202,7 @@ function testFiles(box) {
   return files;
 }
 
-test('every heavy entrypoint queues', async (t) => {
+test('every heavy entrypoint queues', LIMIT, async (t) => {
   const box = sandbox(t, { [SLOTS_ENV]: '1' });
   await hold(box);
   const queued = [
@@ -195,7 +214,7 @@ test('every heavy entrypoint queues', async (t) => {
   await Promise.all(queued.map((child) => until(child, /queued, not hung/)));
 });
 
-test('listing workspaces and running one test file do not queue', async (t) => {
+test('listing workspaces and running one test file do not queue', LIMIT, async (t) => {
   const box = sandbox(t, { [SLOTS_ENV]: '1' });
   await hold(box);
   const light = [
