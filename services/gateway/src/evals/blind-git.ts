@@ -127,6 +127,8 @@ export type BlindTrialWorkerBoundary = Pick<BlindGitSpec, 'capsule' | 'baseSha'>
   browserCdpPort?: number;
   /** The provider root the task is bound to, under the project's configured variable name. */
   providerRoot?: { name: string; root: string };
+  /** The trial's recipe library selection; absent, neither of its variables reaches the worker. */
+  recipeLibraries?: string;
   /** The worker's task directory below the checkout's task root: `<flow>/<folder>`. */
   task?: string;
 };
@@ -264,6 +266,17 @@ export function blindEnvironmentNames(modelEnvironment: readonly string[] = []):
   return names;
 }
 
+/** Values only the trial binds. Their names are admitted with them, so a host value never enters. */
+export function blindBoundEnvironment(trial: BlindTrialWorkerBoundary): Record<string, string> {
+  const { providerRoot, recipeLibraries } = trial;
+  return {
+    ...(providerRoot ? { [providerRoot.name]: providerRoot.root } : {}),
+    ...(recipeLibraries
+      ? { MM_HARNESS_LIBRARIES: recipeLibraries, RECIPE_LIBRARY_SELECTION: recipeLibraries }
+      : {}),
+  };
+}
+
 /** The blind launch shells' own environment. No credential, no startup file. */
 const BLIND_LAUNCH_SHELL_ENVIRONMENT = [
   'HOME',
@@ -325,10 +338,10 @@ export function blindLaunchScript(command: string, after: readonly string[] = []
 export function blindStaticEnvironment(trial: BlindTrialWorkerBoundary): Record<string, string> {
   const boundary = `${trial.capsule}/boundary`;
   const deny = shSingleQuote(`${boundary}/bin/deny`);
-  const { providerRoot, browserCdpPort } = trial;
+  const { browserCdpPort } = trial;
   const port = browserCdpPort ? String(browserCdpPort) : undefined;
   return {
-    ...(providerRoot ? { [providerRoot.name]: providerRoot.root } : {}),
+    ...blindBoundEnvironment(trial),
     FARMSLOT_CI_BASE_REF: trial.baseSha,
     GH_CONFIG_DIR: `${boundary}/gh-config`,
     // The Claude footer PR badge (2.1.352+) runs `gh auth token` in the background; only this
@@ -378,10 +391,9 @@ export function withBlindTrialBoundary(
   modelEnvironment: readonly string[] = [],
 ): string {
   const boundary = `${trial.capsule}/boundary`;
-  const { providerRoot } = trial;
   const names = blindEnvironmentNames([
     ...modelEnvironment,
-    ...(providerRoot ? [providerRoot.name] : []),
+    ...Object.keys(blindBoundEnvironment(trial)),
   ]);
   // Quoted conditional expansion preserves empty values, spaces and newlines,
   // and omits unset variables. No parent environment enumeration or logging.
@@ -421,6 +433,7 @@ export function blindTrialWorkerBoundary(
   const trial = run.engineState?.evalExperiment?.blind;
   const capsule = trial?.isolation?.capsulePath;
   const name = trial?.isolation?.providerRootEnv;
+  const recipeLibraries = run.engineState?.evalExperiment?.recipeLibraries?.harnessLibraries;
   const root = name && run.taskFile ? boundProviderRoot(path.dirname(run.taskFile)) : undefined;
   return usesEvalTrialCapsule(trial) && trial && capsule
     ? {
@@ -428,6 +441,7 @@ export function blindTrialWorkerBoundary(
         baseSha: trial.baseSha,
         browserCdpPort: trial.isolation?.browserCdpPort,
         ...(name && root ? { providerRoot: { name, root } } : {}),
+        ...(recipeLibraries ? { recipeLibraries } : {}),
         ...(run.taskFile ? { task: workerTaskDirectory(run.taskFile, '', '') } : {}),
       }
     : undefined;

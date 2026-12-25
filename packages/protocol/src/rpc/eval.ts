@@ -81,7 +81,7 @@ export interface EvalTrialStartParams {
   /** Optional built-in harness profile id (e.g. `pi-stock` or `pi-farmslot-v1`). */
   harnessProfile?: string;
   model?: string;
-  /** Opt in to structured execution without changing runner/model identity. Defaults to tmux. */
+  /** Defaults to native when the trial's named runner supports it, otherwise tmux. */
   transport?: import('../contracts/index.js').WorkerTransport;
   /** Optional configuration for this runner; another reviewer runner keeps its own default. */
   nativeProfile?: import('./native-profile.js').NativeProfileReference;
@@ -96,6 +96,13 @@ export interface EvalTrialStartParams {
   app?: string;
   /** Overlay name. Blank matches the omitted default. A named domain is a separate trial. */
   domain?: string;
+  /**
+   * Recipe libraries this trial's worker may use, out of those the project declares for the trial's
+   * domain. Installed skills, the domain and the review rubric do not change. A library the recipe
+   * provider bundles cannot be left out. Omitted = every library of the domain. A distinct set is a
+   * separate trial.
+   */
+  recipeLibraries?: string[];
   /** Named prepare profile. Blank matches the omitted default. A named profile is a separate trial. */
   prepareProfile?: string;
   /** Absolute local Skills checkout for this trial, forwarded to `run.create`. A distinct value is a separate trial. */

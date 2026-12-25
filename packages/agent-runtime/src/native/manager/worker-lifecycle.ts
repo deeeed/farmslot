@@ -93,10 +93,18 @@ export async function closeWorker(
   id: string,
   generation: string,
   leaseId: string,
+  /** Close only between turns, while this failed command is still the worker's last input. */
+  ifFailedCommandId?: string,
 ): Promise<NativeSessionInfo> {
   assertWorkerLease(state, owner, id, generation, leaseId, true);
   const record = ownedRecord(state, owner, id);
-  await closeSession(state, owner, id);
+  // No await before `closing` is set, so no input can land between these checks and the close.
+  if (ifFailedCommandId !== undefined) {
+    const last = [...record.commands.values()].at(-1);
+    if (last?.commandId !== ifFailedCommandId || last.outcome !== 'failed')
+      throw new Error('The worker took new input; its account stays as it is');
+  }
+  await closeSession(state, owner, id, { ifIdle: ifFailedCommandId !== undefined });
   return snapshotSession(record);
 }
 

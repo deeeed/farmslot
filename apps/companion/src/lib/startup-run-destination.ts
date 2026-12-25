@@ -22,7 +22,7 @@ export function startupRunDestination(href: string): string | null {
   const path = href.split('?', 1)[0];
   const runId = '[a-z0-9][a-z0-9._-]*';
   return new RegExp(
-    `^/(?:evidence/${runId}|run/${runId}|workspace/run/${runId}/evidence)$`,
+    `^/(?:native|evidence/${runId}|run/${runId}|workspace/run/${runId}/evidence)$`,
     'i',
   ).test(path)
     ? href

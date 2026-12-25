@@ -35,7 +35,7 @@ import {
   quoteRunnerArgValue,
   resolveEffectiveDomain,
 } from '../core/hooks.js';
-import { applyProjectCommandEnv, withMachineEnv } from '../core/project-env.js';
+import { applyProjectCommandEnv, type LibraryEnv, withMachineEnv } from '../core/project-env.js';
 import { shellExpressionForRemotePath } from '../core/remote-paths.js';
 import { shellQuote } from '../core/tmux.js';
 import {
@@ -1141,11 +1141,9 @@ export function wrapWorkerShellCommand(
     vars: Awaited<ReturnType<typeof loadSlotVars>>;
     projectVars?: ProjectVars;
     runDomain?: string | null;
-    /** A bound run's pinned recipe libraries (pinnedTaskLibraries). */
-    taskLibraries?: ReadonlyMap<string, string>;
     /** The run this launches a worker for. Absent for a probe. */
     runId?: string;
-  },
+  } & LibraryEnv,
 ): string {
   const domain = resolveEffectiveDomain(context.runDomain, context.vars.domain);
   return applyProjectCommandEnv(
@@ -1153,7 +1151,8 @@ export function wrapWorkerShellCommand(
     `${workerShellPrefix(context.vars.slotId, context.runId)}${command}`,
     {
       ...(domain ? { domain } : {}),
-      ...(context.taskLibraries ? { taskLibraries: context.taskLibraries } : {}),
+      taskLibraries: context.taskLibraries,
+      selectedLibraries: context.selectedLibraries,
       expandDomainValue: (value) =>
         expandTemplate(value, context.vars, context.projectVars, { domain: domain ?? '' }),
     },

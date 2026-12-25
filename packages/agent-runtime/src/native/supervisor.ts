@@ -112,6 +112,7 @@ durableWrite(join(root, 'host.json'), {
   supportsWorkerStopAttestation: true,
   supportsStructuredResults: true,
   supportsWorkerRelocation: true,
+  supportsWorkerAccountSwitch: true,
   supportsProfiles: true,
   supportsSessionArchive: true,
   supportsAttachments: true,

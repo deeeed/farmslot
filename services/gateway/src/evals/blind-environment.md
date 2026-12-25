@@ -420,13 +420,14 @@ before it restarts the gateway; a gateway upgraded on its own must sync the
 installed packs before it dispatches their capsule trials, or a pack whose
 provider owns its browser still gets the generic trial browser.
 
-| Entry                                         | Reason                                                                                            |
-| --------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `FARMSLOT_BLIND_CDP_PORT`                     | Assigned by the launch boundary; preserves trial browser ownership across adapter slot hydration. |
-| `recipe.provider.root.env`'s `*_PACKAGE_ROOT` | The root `inputs/recipe-binding.json` records for the task; the pool's own value never enters.    |
-| `RECIPE_TASK_DIR`                             | Locates the admitted recipe task and its artifacts.                                               |
-| `RECIPE_SLOT_ID`                              | Identifies the recipe slot to adapter tools.                                                      |
-| `IOS_SIMULATOR`, `SIM_UDID`, `ANDROID_DEVICE` | Preserve the assigned Mobile device names consumed by adapter tools.                              |
+| Entry                                              | Reason                                                                                                                                                                                        |
+| -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `FARMSLOT_BLIND_CDP_PORT`                          | Assigned by the launch boundary; preserves trial browser ownership across adapter slot hydration.                                                                                             |
+| `recipe.provider.root.env`'s `*_PACKAGE_ROOT`      | The root `inputs/recipe-binding.json` records for the task; the pool's own value never enters.                                                                                                |
+| `MM_HARNESS_LIBRARIES`, `RECIPE_LIBRARY_SELECTION` | Only for a trial started with `recipeLibraries`, and assigned from that selection; a host, project or pool value never enters. Without the first, the harness loads every library it bundles. |
+| `RECIPE_TASK_DIR`                                  | Locates the admitted recipe task and its artifacts.                                                                                                                                           |
+| `RECIPE_SLOT_ID`                                   | Identifies the recipe slot to adapter tools.                                                                                                                                                  |
+| `IOS_SIMULATOR`, `SIM_UDID`, `ANDROID_DEVICE`      | Preserve the assigned Mobile device names consumed by adapter tools.                                                                                                                          |
 
 ## Commit signing
 

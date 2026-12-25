@@ -106,7 +106,7 @@ export interface RunAdoptPublishedPrResult {
   refusals: import('../contracts/run-gate-readiness.js').RunGatePrerequisiteReason[];
 }
 
-export interface RunCreateParams {
+export interface RunCreateParams extends Pick<Run, 'autoFailover'> {
   qaMode?: import('../contracts/qa.js').QaMode;
   priorQaRunId?: string;
   /** Atomic run-scoped selections, resolved before executable source planning. */

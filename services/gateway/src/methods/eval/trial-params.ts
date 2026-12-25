@@ -11,6 +11,7 @@ import {
 } from '@farmslot/protocol';
 
 import { assertNativeCoverageRequest } from '../../evals/native-coverage-guard.js';
+import { trialRecipeLibraryNames } from '../../evals/trial-recipe-libraries.js';
 import { EVAL_TRIAL_START_VALIDATION_PREFIX } from '../../evals/trial-validation.js';
 
 // Keep strict admission in sync with the protocol, including queued trial payloads.
@@ -34,6 +35,7 @@ const EVAL_TRIAL_START_PARAMS: Record<keyof EvalTrialStartParams, true> = {
   effort: true,
   app: true,
   domain: true,
+  recipeLibraries: true,
   prepareProfile: true,
   skillsSourceOverride: true,
   skillsRef: true,
@@ -89,14 +91,13 @@ export function assertEvalTrialStartParams(params: EvalTrialStartParams): void {
     params.transport !== 'native'
   )
     throw new Error(`${EVAL_TRIAL_START_VALIDATION_PREFIX} transport must be tmux or native`);
-  if (params.nativeProfile !== undefined && params.transport !== 'native')
-    throw new Error('Native profile selection requires native worker transport');
   if (params.nativeProfile !== undefined && !isNativeProfileReference(params.nativeProfile))
     throw new Error('Invalid native profile reference');
   assertNativeCoverageRequest(params.nativeCoverage, EVAL_TRIAL_START_VALIDATION_PREFIX);
   assertPostFreezeDebrief(params.postFreezeDebrief);
   trialPrepareProfile(params);
   trialDomain(params);
+  trialRecipeLibraryNames(params);
   trialSkillsSource(params);
 }
 

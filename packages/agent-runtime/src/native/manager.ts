@@ -198,8 +198,9 @@ export class NativeSessionManager {
     id: string,
     generation: string,
     leaseId: string,
+    ifFailedCommandId?: string,
   ): Promise<NativeSessionInfo> {
-    return closeWorker(this.state, owner, id, generation, leaseId);
+    return closeWorker(this.state, owner, id, generation, leaseId, ifFailedCommandId);
   }
 
   /** Explicit operator attestation covers legacy journals without descendant evidence. */
