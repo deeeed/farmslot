@@ -8,9 +8,10 @@ import {
   type NativeSessionWorkLinks,
 } from '../rpc/native-session-links.js';
 import type { NativeSessionObservableWork } from '../rpc/native-session-observable-work.js';
+import type { NativeSessionWorkDetail } from '../rpc/native-session-work-detail.js';
 import { isSlotEligibleForManualSession } from '../rpc/slot-manual.js';
 
-import { workProofPill } from './work-inspector.js';
+import { workDetailIsCurrent, workProofPill } from './work-inspector.js';
 import type { WorkTone } from './work-tones.js';
 
 // Which proof and Drops stand under which PR, and where a session continues in a project slot.
@@ -33,6 +34,9 @@ const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** The Drop names a PR: `#7`, `PR 7`, `pr-7` or `/pull/7`. */
 const ANY_PR = /(?:\/pull\/|#|\bpr[ _-]?#?)\d+/i;
 
+/** `owner/repo#7` or its URL: the number is of that repository alone. */
+const QUALIFIED_PR = /[\w.-]+\/[\w.-]+(?:\/pull\/|#)\d+/g;
+
 function dropWords({ kind, label, title, slug, tags, text }: DropItem): string {
   const body = kind === 'artifact' ? '' : text.slice(0, DROP_TEXT_MAX);
   return [label, title, slug, ...(tags ?? []), body].filter(Boolean).join('\n');
@@ -47,16 +51,34 @@ function namesPr(
   const own = `(?<![\\w./-])(?:(?:https?://)?${escaped(host)}/)?${escaped(repo)}`;
   if (new RegExp(`${own}(?:/pull/|#)${number}(?!\\d)`, 'i').test(words)) return true;
   // A bare number says nothing once two linked repositories have a PR of that number.
-  return onlyOne && new RegExp(`(?:^|[^\\w/])(?:#|pr[ _-]?#?)${number}(?!\\d)`, 'im').test(words);
+  const bare = words.replace(QUALIFIED_PR, ' ');
+  return onlyOne && new RegExp(`(?:^|[^\\w/])(?:#|pr[ _-]?#?)${number}(?!\\d)`, 'im').test(bare);
 }
 
-/** The PR of the unit's own branch. A link that names no branch proves nothing about its PR. */
-function provedPr(
-  { prs, repo, branch }: Pick<NativeSessionWorkLinks, 'prs' | 'repo' | 'branch'>,
-  unitBranch = branch,
+/**
+ * The branch the unit's verdict is about. A detail older than the row, or one the host has since
+ * seen on another branch, says nothing about it.
+ */
+export function workBranch(
+  { cwdGit }: Pick<NativeSessionInfo, 'cwdGit'>,
+  work: NativeSessionObservableWork,
+  detail: NativeSessionWorkDetail | undefined,
+): string | undefined {
+  const branch = detail && workDetailIsCurrent(work, detail) ? detail.git?.branch : undefined;
+  return cwdGit?.branch && cwdGit.branch !== branch ? undefined : branch;
+}
+
+/** The one PR of this branch. Two of them, like a merged and a reopened one, name neither. */
+function prOfBranch(
+  prs: readonly NativeSessionPrLink[],
+  repo: string | undefined,
+  branch: string | undefined,
 ): NativeSessionPrLink | undefined {
-  if (!repo || !unitBranch) return undefined;
-  return prs.find((pr) => pr.repo.toLowerCase() === repo.toLowerCase() && pr.branch === unitBranch);
+  if (!repo || !branch) return undefined;
+  const found = prs.filter(
+    (pr) => pr.repo.toLowerCase() === repo.toLowerCase() && pr.branch === branch,
+  );
+  return found.length === 1 ? found[0] : undefined;
 }
 
 /**
@@ -68,7 +90,8 @@ export function workPrEvidence<T extends Pick<SessionWorkLinkItem, 'kind' | 'id'
   items: readonly T[],
   drops: readonly DropItem[] | undefined,
   work: NativeSessionObservableWork,
-  unitBranch?: string,
+  /** From `workBranch`: without it the verdict stands under no PR. */
+  branch: string | undefined,
 ): Map<string, WorkPrEvidence<T>> {
   const prs = links?.prs ?? [];
   const words = new Map<string, string>();
@@ -77,7 +100,7 @@ export function workPrEvidence<T extends Pick<SessionWorkLinkItem, 'kind' | 'id'
     if (drop.slug && !words.has(drop.slug)) words.set(drop.slug, text);
     words.set(drop.id, text);
   }
-  const proved = links && provedPr(links, unitBranch);
+  const proved = prOfBranch(prs, links?.repo, branch);
   const proof = workProofPill(work);
   return new Map(
     prs.map((pr) => {
@@ -122,27 +145,29 @@ const DEFAULT_BRANCHES: ReadonlySet<string> = new Set(['main', 'master', 'HEAD']
 const COMMIT = /^[0-9a-f]{7,40}$/;
 
 export function workSlotTarget(
-  session: Pick<NativeSessionInfo, 'project' | 'workLinks'>,
+  session: Pick<NativeSessionInfo, 'project' | 'workLinks' | 'cwdGit'>,
   links: NativeSessionWorkLinks | undefined = session.workLinks,
+  unitBranch?: string,
 ): WorkSlotTarget | undefined {
-  const { project } = session;
+  const { project, cwdGit } = session;
   if (!project) return undefined;
   if (project.slotId) return { kind: 'slot', slotId: project.slotId };
-  const repo = project.repo?.toLowerCase();
-  const own = (links?.prs ?? []).filter((pr) => !repo || pr.repo.toLowerCase() === repo);
-  const branch = links?.branch;
+  // What is checked out now, before what a link once said.
+  const branch = unitBranch ?? cwdGit?.branch ?? links?.branch;
+  const repo = project.repo ?? links?.repo;
+  const own = (links?.prs ?? []).filter((pr) => pr.repo.toLowerCase() === repo?.toLowerCase());
   // A PR of another branch is other work, and of several unnamed ones none can be picked.
-  const open = own.filter((link) => !branch || !link.branch);
-  const pr =
-    own.find((link) => link.branch && link.branch === branch) ??
-    (open.length === 1 ? open[0] : undefined);
+  const named = own.filter((link) => branch && link.branch === branch);
+  const [sole, ...others] = named.length ? named : own.filter((link) => !link.branch);
+  if (sole && !others.length)
+    return {
+      kind: 'project',
+      project: project.id,
+      pr: { repo: sole.repo, number: sole.number },
+    };
   return {
     kind: 'project',
     project: project.id,
-    ...(pr
-      ? { pr: { repo: pr.repo, number: pr.number } }
-      : branch && !DEFAULT_BRANCHES.has(branch) && !COMMIT.test(branch)
-        ? { branch }
-        : {}),
+    ...(branch && !DEFAULT_BRANCHES.has(branch) && !COMMIT.test(branch) ? { branch } : {}),
   };
 }

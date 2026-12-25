@@ -11,8 +11,6 @@ import {
   type NativeWorkspaceDiffResult,
   type NativeWorkspaceDiffScope,
   type NativeWorkspaceListResult,
-  type SlotStatus,
-  type WorkbenchPrDetail,
 } from '@farmslot/protocol';
 import { nativeObservationQuery, resourceQuery } from '@farmslot/protocol/client-cache';
 import {
@@ -39,7 +37,7 @@ const NativeDiffView = lazy(() =>
 type WorkspaceView = NativeWorkspaceDiffScope | 'files';
 type Target = Pick<NativeSessionInfo, 'id' | 'executionNodeId' | 'cwd'> & {
   /** Moves whenever the agent writes its unit. */
-  revision?: number;
+  revision?: string;
 };
 
 /** One read of the session's own folder, through the node that owns it. */
@@ -205,69 +203,40 @@ function Files({ session, onFile }: { session: Target; onFile: (path: string) =>
   );
 }
 
-/** A free slot of the project first; else the board of a watched PR; else nothing to open. */
-function slotAction(
-  target: WorkSlotTarget,
-  { slots, failed, watched }: { slots?: readonly SlotStatus[]; failed: boolean; watched: boolean },
-): { href?: Href; hint: string } {
-  const slot = (slotId: string): Href => ({
-    pathname: '/workspace/slot/[slotId]/slot',
-    params: { slotId },
-  });
-  if (target.kind === 'slot') return { href: slot(target.slotId), hint: '' };
-  const { pr, branch } = target;
-  const free = freeProjectSlot(slots, target.project);
-  if (free) {
-    const work = pr ? `PR #${pr.number}` : branch;
-    return { href: slot(free), hint: work ? `Free: ${free}, for ${work}` : `Free: ${free}` };
-  }
-  if (!slots && !failed) return { hint: 'Looking for a free slot…' };
-  const why = slots ? 'No free slot now' : 'Slots could not be read';
-  if (!pr || !watched) return { hint: why };
-  return {
-    href: { pathname: '/(tabs)/prs', params: { pr: String(pr.number), repo: pr.repo } },
-    hint: `${why}. Opens PR #${pr.number}`,
-  };
-}
+const slotHref = (slotId: string): Href => ({
+  pathname: '/workspace/slot/[slotId]/slot',
+  params: { slotId },
+});
 
-function SlotAction({
-  target,
-  watchedPrs,
-  go,
-}: {
-  target: WorkSlotTarget;
-  watchedPrs: readonly WorkbenchPrDetail[];
-  go: (href: Href) => void;
-}) {
+/** The session's own slot or a free one of its project; without one it says why. */
+function SlotAction({ target, go }: { target: WorkSlotTarget; go: (href: Href) => void }) {
+  const own = target.kind === 'slot';
   const query = useMemo(
-    () =>
-      target.kind === 'project'
-        ? resourceQuery<FleetStatusResult>(Methods.FLEET_STATUS)
-        : undefined,
-    [target.kind],
+    () => (own ? undefined : resourceQuery<FleetStatusResult>(Methods.FLEET_STATUS)),
+    [own],
   );
   const { data, error } = useResourceQuery(query);
-  const pr = target.kind === 'project' ? target.pr : undefined;
-  const { href, hint } = slotAction(target, {
-    slots: data?.fleet.slots,
-    failed: Boolean(error),
-    watched: watchedPrs.some(
-      ({ ci, repo, number }) => ci && pr?.repo === repo && pr.number === number,
-    ),
-  });
+  const slotId = own ? target.slotId : freeProjectSlot(data?.fleet.slots, target.project);
+  const next = own ? undefined : target.pr ? `PR #${target.pr.number}` : target.branch;
+  const missing = data
+    ? 'No free slot now'
+    : error
+      ? 'Slots could not be read'
+      : 'Looking for a free slot…';
+  const found = next ? `Free: ${slotId}, for ${next}` : `Free: ${slotId}`;
   return (
     <Pressable
       testID="companion-work-open-slot"
       accessibilityRole="button"
-      accessibilityState={{ disabled: !href }}
-      disabled={!href}
+      accessibilityState={{ disabled: !slotId }}
+      disabled={!slotId}
       style={styles.action}
-      onPress={() => href && go(href)}
+      onPress={() => slotId && go(slotHref(slotId))}
     >
-      <Text style={[href ? styles.link : styles.muted, styles.grow]}>
-        {target.kind === 'slot' ? `Open slot ${target.slotId}` : 'Open in project slot'}
+      <Text style={[slotId ? styles.link : styles.muted, styles.grow]}>
+        {own ? `Open slot ${slotId}` : 'Open in project slot'}
       </Text>
-      <Text style={styles.muted}>{hint}</Text>
+      {own ? null : <Text style={styles.muted}>{slotId ? found : missing}</Text>}
     </Pressable>
   );
 }
@@ -276,18 +245,21 @@ function SlotAction({
 export function NativeWorkWorkspace({
   session,
   links,
-  prs = [],
+  branch,
+  revision,
   onClose,
 }: {
   session: NativeSessionInfo;
   links?: NativeSessionWorkLinks;
-  /** The linked PRs with the CI of those a monitor watches. */
-  prs?: readonly WorkbenchPrDetail[];
+  /** From `workBranch`. */
+  branch?: string;
+  /** Moves with every write to the unit. */
+  revision: string | undefined;
   onClose: () => void;
 }) {
   const [view, setView] = useState<WorkspaceView>('working-tree');
-  const folder = { ...session, revision: session.observableWork?.updatedAt };
-  const target = workSlotTarget(session, links);
+  const folder = { ...session, revision };
+  const target = workSlotTarget(session, links, branch);
   const go = (href: Href) => {
     onClose();
     router.push(href);
@@ -308,7 +280,7 @@ export function NativeWorkWorkspace({
         {session.project ? `Project ${session.project.label}` : 'No matching project'}
       </Text>
       <Text style={styles.mono}>{session.cwd}</Text>
-      {target ? <SlotAction target={target} watchedPrs={prs} go={go} /> : null}
+      {target ? <SlotAction target={target} go={go} /> : null}
       <SegmentedControl
         size="sm"
         options={[

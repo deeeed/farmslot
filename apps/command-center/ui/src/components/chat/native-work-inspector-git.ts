@@ -13,6 +13,7 @@ import {
 import {
   freeProjectSlot,
   WORK_PR_CI,
+  workBranch,
   workDirtyWord,
   workGitView,
   type WorkPrEvidence,
@@ -54,6 +55,7 @@ const slotHref = (slotId: string) => `#slot/${encodeURIComponent(slotId)}`;
 export function slotAction(
   target: WorkSlotTarget,
   slots: readonly SlotStatus[] | undefined,
+  failed = false,
 ): { href?: string; label: string; hint?: string } {
   if (target.kind === 'slot')
     return { href: slotHref(target.slotId), label: `Open slot ${target.slotId}` };
@@ -65,17 +67,19 @@ export function slotAction(
     const hint = `Dispatch opens with ${ticket}. Nothing starts until you send it.`;
     return { href: buildHash('dispatch', params), label, hint };
   }
-  if (!slots) return { label, hint: 'Looking for a free slot…' };
+  if (!slots)
+    return { label, hint: failed ? 'Slots could not be read.' : 'Looking for a free slot…' };
   const free = freeProjectSlot(slots, project);
   if (!free) return { label, hint: 'No slot of this project is free now.' };
   const next = branch ? ` Check out ${branch} there.` : '';
   return { href: slotHref(free), label, hint: `Slot ${free} is free.${next}` };
 }
 
-function renderWorkspace({ session, links, slots }: WorkInspectorData) {
+function renderWorkspace(data: WorkInspectorData) {
+  const { session, links, slots, slotsFailed, work, detail } = data;
   const { project } = session;
-  const target = workSlotTarget(session, links?.workLinks);
-  const action = target && slotAction(target, slots);
+  const target = workSlotTarget(session, links?.workLinks, workBranch(session, work, detail));
+  const action = target && slotAction(target, slots, slotsFailed);
   return card(
     'Workspace',
     html`<div class="fact">
@@ -130,10 +134,10 @@ function renderDirtyFiles({ session, detail, changes }: WorkInspectorData) {
 }
 
 function renderGit(data: WorkInspectorData) {
-  const { detail } = data;
+  const { detail, changes } = data;
   const git = detail?.git;
   if (!git) return card('Branch', html`<div class="muted">Not read yet.</div>`);
-  const { signature, ahead, diff, dirty } = workGitView(git);
+  const { signature, ahead, diff, dirty } = workGitView(git, changes);
   return card(
     'Branch',
     html`<div class="row">
@@ -193,7 +197,8 @@ function renderEvidence(
 function renderPrs(data: WorkInspectorData, select: (tab: WorkPanelTab) => void) {
   const { session, links, items, drops, work, detail } = data;
   const workLinks = links?.workLinks ?? session.workLinks;
-  const evidence = workPrEvidence(workLinks, items, drops, work, detail?.git?.branch);
+  const branch = workBranch(session, work, detail);
+  const evidence = workPrEvidence(workLinks, items, drops, work, branch);
   const ci = new Map(links?.prs.map((pr) => [nativeSessionPrKey(pr), pr.ci]));
   const prs = items.filter(({ kind }) => kind === 'pr');
   if (!prs.length) return html`<div class="muted">No linked pull request.</div>`;

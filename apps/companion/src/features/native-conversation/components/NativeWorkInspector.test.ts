@@ -314,7 +314,8 @@ test('a worktree outside the pool shows its diffs, its files and its PR with the
     number: 7,
     url: 'https://github.com/acme/app/pull/7',
   };
-  let linked: NativeSessionInfo = {
+  let unit = work;
+  const linked: NativeSessionInfo = {
     ...session,
     project: { id: 'app-farm', label: 'app', repo: 'acme/app' },
     workLinks: {
@@ -330,7 +331,7 @@ test('a worktree outside the pool shows its diffs, its files and its PR with the
       root.render(
         React.createElement(NativeWorkInspectorSheet, {
           session: linked,
-          work,
+          work: unit,
           visible: true,
           tab,
           onTab: (next) => void calls.push(next),
@@ -355,7 +356,7 @@ test('a worktree outside the pool shows its diffs, its files and its PR with the
   await act(async () => press('companion-work-change-src/a.ts'));
   await waitFor(() => /\+new line/.test(text()), 'the diff');
   assert.deepEqual(retried, []);
-  linked = { ...linked, observableWork: { ...work, updatedAt: work.updatedAt + 1 } };
+  unit = { ...work, seq: (work.seq ?? 0) + 1 };
   await show('git');
   assert.equal(retried.length, 2, 'a write to the unit reads the files and the open diff again');
   await act(async () => press('companion-work-view-files'));

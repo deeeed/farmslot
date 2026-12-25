@@ -75,6 +75,8 @@ export class NativeWorkInspector extends LitElement {
   @state() private openArtifact?: string;
 
   private shownId?: string;
+  /** The revision whose files the open Git tab last read. */
+  private gitRevision?: string;
 
   private readonly detailQuery = new ResourceQueryController<NativeSessionWorkReadResult>(
     this,
@@ -158,9 +160,10 @@ export class NativeWorkInspector extends LitElement {
         : undefined,
     );
     // The unit moved, so its files probably did too. An opened tab reads them by itself.
-    const last = changed.get('work');
-    if (git && last && !changed.has('tab') && last.updatedAt !== work.updatedAt)
-      void this.changesQuery.retry();
+    const { revision } = workReadParams(session, work);
+    const moved = git && this.gitRevision !== undefined && this.gitRevision !== revision;
+    this.gitRevision = git ? revision : undefined;
+    if (moved) void this.changesQuery.retry();
     this.slotsQuery.setQuery(git && session.project ? fleetQuery : undefined);
   }
 
@@ -284,6 +287,7 @@ export class NativeWorkInspector extends LitElement {
       drops,
       changes: this.changesQuery.state.data,
       slots: this.slotsQuery.state.data?.fleet.slots,
+      slotsFailed: Boolean(readFailureText(this.slotsQuery)),
       items: resolveSessionWorkLinkDrops(
         linkedWorkItems(links?.workLinks ?? session.workLinks),
         drops,

@@ -12,9 +12,11 @@ import {
 import {
   WORK_DIRTY_WORDS,
   WORK_PR_CI,
+  workBranch,
   workGitView,
   type WorkPrEvidence,
   workPrEvidence,
+  workReadParams,
 } from '@farmslot/protocol/native-session-models';
 
 import { LinkedWork, useOpenLinkedWork } from './NativeLinkedWork';
@@ -123,6 +125,7 @@ export function GitTab(props: WorkInspectorTabProps & { onTab: (tab: WorkPanelTa
   const { session, work, detail, links, onClose, onTab } = props;
   const { open, error } = useOpenLinkedWork(onClose);
   const workLinks = links?.workLinks ?? session.workLinks;
+  const branch = workBranch(session, work, detail);
   const items = sessionWorkLinkItems(workLinks);
   const ci = new Map(links?.prs.map((pr) => [nativeSessionPrKey(pr), pr.ci]));
   const renderRow = (item: SessionWorkLinkItem) => {
@@ -145,7 +148,7 @@ export function GitTab(props: WorkInspectorTabProps & { onTab: (tab: WorkPanelTa
     );
   };
   const renderLinks = (rows: readonly SessionWorkLinkItem[], drops?: readonly DropItem[]) => {
-    const evidence = workPrEvidence(workLinks, rows, drops, work, detail?.git?.branch);
+    const evidence = workPrEvidence(workLinks, rows, drops, work, branch);
     const prs = rows.filter(({ kind }) => kind === 'pr');
     const other = rows.filter(({ kind }) => kind === 'drop' || kind === 'ticket');
     return (
@@ -177,7 +180,8 @@ export function GitTab(props: WorkInspectorTabProps & { onTab: (tab: WorkPanelTa
         <NativeWorkWorkspace
           session={session}
           links={workLinks}
-          prs={links?.prs}
+          branch={branch}
+          revision={workReadParams(session, work).revision}
           onClose={onClose}
         />
       </Suspense>

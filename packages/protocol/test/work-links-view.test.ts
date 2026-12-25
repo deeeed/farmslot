@@ -8,6 +8,7 @@ import {
   sessionWorkLinkItems,
 } from '../src/index.js';
 import {
+  workBranch,
   workDirtyWord,
   workPrEvidence,
   workSlotTarget,
@@ -86,12 +87,13 @@ test('a drop of another repository, host or an unread one belongs to no linked P
   const foreign = [
     drop('fork', 'https://github.com/notacme/app/pull/7'),
     drop('host', 'https://git.example.org/acme/app/pull/7'),
+    drop('hyphen', 'other/widget-pr#7'),
   ];
   assert.deepEqual(evidence([pr(7)], foreign), [['acme/app#7', '', '']]);
   const own = [drop('own', 'See github.com/acme/app/pull/7')];
   assert.deepEqual(evidence([pr(7)], own), [['acme/app#7', '', 'own']]);
   const links = { ...emptyNativeSessionWorkLinks(), prs: [pr(7)], dropIds: ['gone'] };
-  const unread = workPrEvidence(links, sessionWorkLinkItems(links), [], work);
+  const unread = workPrEvidence(links, sessionWorkLinkItems(links), [], work, 'feat/x');
   assert.deepEqual([...unread.values()], [{ drops: [] }]);
 });
 
@@ -102,8 +104,30 @@ test('the verdict stands under the PR of the branch it proves, never under anoth
     ['Verified @ a1b2c3d', ''],
   );
   assert.equal(evidence([pr(8, 'acme/app', 'feat/y')], [])[0]?.[1], '');
+  const reopened = [pr(7, 'acme/app', 'feat/x'), pr(8, 'acme/app', 'feat/x')];
+  assert.deepEqual(
+    evidence(reopened, []).map(([, proof]) => proof),
+    ['', ''],
+    'two PRs of one branch name neither',
+  );
   assert.equal(evidence([pr(9, 'acme/site', 'feat/x')], [])[0]?.[1], '');
   assert.equal(evidence([pr(9)], [])[0]?.[1], '', 'a link without a branch may be a reference');
+});
+
+test('the branch of a verdict comes from a current reading alone', () => {
+  const git = {
+    branch: 'feat/x',
+    headSha: 'a1b2c3d4e5',
+    dirtyFiles: [],
+    dirtyCount: 0,
+    signature: { kind: 'none' as const, status: 'none' as const },
+  };
+  const detail = { summary: work, steps: [], asks: [], git };
+  assert.equal(workBranch({}, work, detail), 'feat/x');
+  assert.equal(workBranch({ cwdGit: { branch: 'feat/x' } }, work, detail), 'feat/x');
+  assert.equal(workBranch({ cwdGit: { branch: 'feat/y' } }, work, detail), undefined);
+  assert.equal(workBranch({}, { ...work, updatedAt: 2 }, detail), undefined, 'an older reading');
+  assert.equal(workBranch({}, work, undefined), undefined);
 });
 
 test('a slot opens itself, and a project takes the PR of the branch, else the branch', () => {
@@ -123,6 +147,13 @@ test('a slot opens itself, and a project takes the PR of the branch, else the br
   assert.equal(target('feat/x', pr(8), pr(9, 'acme/site')), 'acme/app#8');
   assert.equal(target('feat/x', pr(7), pr(8)), 'feat/x', 'none of two unnamed PRs is guessed');
   assert.equal(target('feat/x', pr(7, 'acme/app', 'feat/old')), 'feat/x', 'other work');
+  const pinned = { ...emptyNativeSessionWorkLinks(), branch: 'feat/old' };
+  const workLinks = { ...pinned, prs: [pr(7, 'acme/app', 'feat/old')] };
+  assert.deepEqual(
+    workSlotTarget({ project, cwdGit: { branch: 'feat/new' }, workLinks }),
+    { kind: 'project', project: 'app-farm', branch: 'feat/new' },
+    'the checkout wins over a branch pinned to the links',
+  );
   assert.equal(target('feat/x'), 'feat/x');
   assert.equal(target('main'), 'none');
   assert.equal(target('a1b2c3d'), 'none', 'a detached checkout has no branch to check out');

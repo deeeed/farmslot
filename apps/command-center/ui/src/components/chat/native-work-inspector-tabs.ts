@@ -43,6 +43,7 @@ export interface WorkInspectorData {
   /** What changed in the session's folder, by paths its workspace opens. */
   changes?: NativeWorkspaceChangesResult;
   slots?: readonly SlotStatus[];
+  slotsFailed?: boolean;
   analytics?: NativeSessionAnalytics | null;
   activeToolName?: string;
   now: number;

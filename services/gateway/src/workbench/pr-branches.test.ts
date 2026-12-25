@@ -3,10 +3,10 @@ import { test } from 'node:test';
 
 import { prBranchIndex, withPrBranches } from './pr-branches.js';
 
-test('a watched PR gives its link the head branch, unless it comes from a fork', () => {
-  const watched = (number: number, headRepository: string) => ({
+test('a watched PR gives its link the head branch, unless it is finished or from a fork', () => {
+  const watched = (number: number, headRepository: string, state: 'open' | 'merged' = 'open') => ({
     config: { pr: { host: 'github.com', repo: 'acme/app', number } },
-    observation: { repairAccess: { allowed: true, headRepository, headBranch: 'feat/x' } },
+    observation: { state, repairAccess: { allowed: true, headRepository, headBranch: 'feat/x' } },
   });
   const link = (number: number, branch?: string) => ({
     host: 'github.com',
@@ -21,6 +21,7 @@ test('a watched PR gives its link the head branch, unless it comes from a fork',
     watched(7, 'acme/APP'),
     watched(8, 'someone/app'),
     watched(9, 'acme/app'),
+    watched(10, 'acme/app', 'merged'),
   ]);
   const links = {
     prs: [link(7), link(8), link(9, 'own'), link(10)],

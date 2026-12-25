@@ -8,14 +8,18 @@ import {
 
 interface MonitoredPr {
   config: Pick<PRMonitor['config'], 'pr'>;
-  observation?: Pick<PRMonitorObservation, 'repairAccess'>;
+  observation?: Pick<PRMonitorObservation, 'repairAccess' | 'state'>;
 }
 
-/** Head branches by PR. A fork's branch may share its name with one of the repository, so it is out. */
+/**
+ * Head branches of open PRs. A finished one is no longer the work of its branch, and a fork's branch
+ * may only share its name with one of the repository.
+ */
 export function prBranchIndex(monitors: readonly MonitoredPr[]): Map<string, string> {
   const index = new Map<string, string>();
   for (const { config, observation } of monitors) {
-    const { headRepository, headBranch } = observation?.repairAccess ?? {};
+    if (observation?.state !== 'open') continue;
+    const { headRepository, headBranch } = observation.repairAccess ?? {};
     if (headBranch && headRepository?.toLowerCase() === config.pr.repo.toLowerCase())
       index.set(nativeSessionPrKey(config.pr), headBranch);
   }

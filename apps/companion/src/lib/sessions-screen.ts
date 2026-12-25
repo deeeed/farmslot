@@ -254,7 +254,7 @@ export function withInventoryWorkLinks<T extends NativeSessionInfo>(
       )
     : undefined;
   if (!session || !listed) return session;
-  const { hierarchy, workLinks, project, observableWork } = listed;
+  const { hierarchy, workLinks, project, cwdGit, observableWork } = listed;
   if (!workLinks && !hierarchy && !project && !observableWork && !session.observableWork)
     return session;
   return {
@@ -262,6 +262,7 @@ export function withInventoryWorkLinks<T extends NativeSessionInfo>(
     ...(hierarchy ? { hierarchy } : {}),
     ...(workLinks ? { workLinks } : {}),
     ...(project ? { project } : {}),
+    ...(cwdGit ? { cwdGit } : {}),
     // The unit moves in the live list; the conversation keeps the one it was read with.
     observableWork,
   };

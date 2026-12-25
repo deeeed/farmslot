@@ -213,7 +213,7 @@ test('a worktree outside the pool opens its files, its diffs and a slot of its p
     own,
     /Project app.*work-open-changes.*workbench=side.*work-open-files.*nativeFilesTab=files/,
   );
-  assert.match(own, /nativeFile=src%2Fa\.ts.*modified/);
+  assert.match(own, /1 uncommitted file<.*nativeFile=src%2Fa\.ts.*modified/);
   assert.match(own, /Looking for a free slot/);
   assert.doesNotMatch(show({ project }), /nativeFile=/, 'display paths open nothing');
   assert.match(
@@ -230,6 +230,7 @@ test('a worktree outside the pool opens its files, its diffs and a slot of its p
     '#dispatch?flow=pr-complete&ticket=acme%2Fapp%237&project=app-farm',
   );
   const full = slotAction({ ...target, branch: 'feat/x' }, []);
+  assert.match(slotAction(target, undefined, true).hint ?? '', /could not be read/);
   assert.deepEqual([full.href, full.hint], [undefined, 'No slot of this project is free now.']);
 });
 
