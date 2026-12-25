@@ -60,6 +60,8 @@ export class NodeLinkExecutor {
     { lease: NodeLinkGrant['authority']['lease']; executor: NodeLinkPrincipal }
   >();
   private closed = false;
+  /** Private stdin of commands being delivered. Kept in memory only, never in a receipt. */
+  readonly stdin = new Map<string, string>();
   private readonly terminals = new Map<string, NodeLinkTerminal>();
 
   constructor(
@@ -317,7 +319,8 @@ export class NodeLinkExecutor {
             this.terminals.delete(command.commandId);
         }
       }
-      return runNodeLinkProcess(command, typed.input, typed.expiresAt, signal, this.output);
+      const stdin = this.stdin.get(command.commandId);
+      return runNodeLinkProcess(command, typed.input, typed.expiresAt, signal, this.output, stdin);
     }
     if (typed.operation === 'system.which') {
       const directories = (await resolveLoginPath()).split(path.delimiter).filter(Boolean);

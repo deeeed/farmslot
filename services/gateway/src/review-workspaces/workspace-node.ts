@@ -210,7 +210,7 @@ async function runOwnedCommand(args, phase = 'inspect', executable = 'git') {
   directory(command);
   write(path.join(command, 'request.json'), {phase, args, lockBaseline:lockFiles()});
   const commandArgs=executable==='git'?['-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false','-c','gc.auto=0','-c','maintenance.auto=false','-c','protocol.ext.allow=never',...args]:args;
-  const child = spawn(process.execPath, ['-e', GIT_SUPERVISOR_SCRIPT, JSON.stringify({directory:command, executable, args:commandArgs, environment})], {detached:true, stdio:['ignore','pipe','pipe','ipc']});
+  const child = spawn(process.execPath, ['-e', GIT_SUPERVISOR_SCRIPT, JSON.stringify({directory:command, executable, args:commandArgs})], {detached:true, stdio:['ignore','pipe','pipe','ipc']});
   let stdout = '', stderr = '';
   let cancellationTimer;
   let commandCancelled = false;
@@ -233,7 +233,7 @@ async function runOwnedCommand(args, phase = 'inspect', executable = 'git') {
         if (commandCancelled) { child.disconnect(); return; }
         const supervisor = read(path.join(command, 'supervisor.json'));
         if (message !== 'ready' || !supervisor || !matches(census().get(child.pid), supervisor)) throw new Error('Git supervisor identity is unconfirmed');
-        child.send('start');
+        child.send({type:'start', environment}); // IPC, never argv: ps shows argv to every local user.
       } catch (error) { reject(error); }
     });
     child.once('close', (code) => resolve(code));

@@ -159,6 +159,16 @@ function resolveJiraSource(sourceRef, jiraBaseUrl) {
   };
 }
 
+/** Curl config for basic auth. It goes over stdin: argv is readable by every process in `ps`. */
+function curlUserConfig(email, token) {
+  const user = `${email}:${token}`;
+  assert(
+    !/[\r\n\0]/.test(user),
+    'Jira credentials must not contain carriage return, newline or NUL characters',
+  );
+  return `user = "${user.replace(/[\\"]/g, '\\$&')}"\n`;
+}
+
 function fetchJiraBundle(sourceRef, jiraBaseUrl, jiraEmail, jiraToken) {
   assert(jiraBaseUrl, 'Jira source kind requires --jira-base-url or JIRA_BASE_URL');
   const { issueKey, browseUrl } = resolveJiraSource(sourceRef, jiraBaseUrl);
@@ -176,7 +186,8 @@ function fetchJiraBundle(sourceRef, jiraBaseUrl, jiraEmail, jiraToken) {
     ].join('\n');
   }
   const url = `${jiraBaseUrl.replace(/\/$/, '')}/rest/api/3/issue/${issueKey}?expand=renderedFields`;
-  const res = spawnSync('curl', ['-s', '-u', `${jiraEmail}:${jiraToken}`, url], {
+  const res = spawnSync('curl', ['-s', '--config', '-', url], {
+    input: curlUserConfig(jiraEmail, jiraToken),
     encoding: 'utf8',
     maxBuffer: 10 * 1024 * 1024,
   });

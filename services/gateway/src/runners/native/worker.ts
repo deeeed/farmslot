@@ -817,6 +817,7 @@ export async function dispatchNativeWorker(input: {
     sessionId: binding.sessionId,
     prepareAccount: !binding.launchDigest,
     accountLabel: binding.accountLabel ?? input.accountLabel,
+    privacyTier: run.privacyTier,
     profile: binding.profile,
     executionNodeId: binding.executionNodeId,
     stateDirectory: binding.stateDirectory,

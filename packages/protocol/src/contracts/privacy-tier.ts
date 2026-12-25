@@ -1,3 +1,5 @@
+import type { NativeProfileScope } from '../rpc/native-profile.js';
+
 /**
  * Who may see a run's prompts and code. A tier names both where the work belongs
  * (project/run) and who operates a provider, so one matrix decides every fallback.
@@ -50,6 +52,12 @@ export interface ProviderFallbackTarget {
   tier: PrivacyTier;
   /** Seat the quota was read from; dispatch makes the final seat choice. */
   accountLabel?: string;
+  /** Canonical account identity (`<runner>:<orgId|email>`) when known. */
+  accountIdentity?: string;
+  /** Optional profile scope for scope/privacy-tier enforcement. */
+  profileScope?: NativeProfileScope;
+  /** Optional failover priority (lower = ranked earlier). */
+  failoverPriority?: number;
   quota?: ProviderFallbackQuota;
 }
 
@@ -66,6 +74,12 @@ export interface ProviderFallbackRequest {
   runner: string;
   model: string | null;
   provider: string | null;
+  /** Failed seat label when known, so same-runner failover skips the failed seat. */
+  accountLabel?: string | null;
+  /** Canonical identities of the failed seat, so sibling aliases on the same seat are skipped. */
+  accountIdentities?: readonly string[];
+  /** Scope of the requested profile when known. */
+  profileScope?: NativeProfileScope;
 }
 
 /** Carried by the decision card so clients can show targets without parsing text. */

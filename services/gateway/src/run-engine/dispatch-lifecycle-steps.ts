@@ -41,7 +41,6 @@ import { markSeatExhausted } from '../runners/runner-seats.js';
 import {
   getRunnerStatusProvider,
   listRunnerFailoverCandidates,
-  resolveRunnerAccountForDispatch,
 } from '../runners/status-provider.js';
 import {
   createNoEligibleProviderAccountError,
@@ -54,6 +53,11 @@ import { getRun, persistRunNow, updateRun, updateRunStep } from '../runs/store.j
 import { taskExecutionAtDispatch } from '../runs/task-execution.js';
 
 import { prepareConfiguredRunCapabilities } from './declared-capabilities.js';
+import {
+  initialNativeFallbackAccountLabel,
+  resolveDispatchBindingPrivacyTier,
+  selectInitialDispatchAccountLabel,
+} from './dispatch-account-binding.js';
 import { RETAINED_SESSION_HANDOFF_HOLD } from './errors.js';
 import { executeEvalHarnessLifecycle } from './eval-harness-lifecycle.js';
 import { foreignTaskDirRefusal } from './foreign-task-dir.js';
@@ -1088,31 +1092,24 @@ export async function executeDispatchStep(
     current.transport !== 'native' && Boolean(statusProvider?.supportsAccountBinding);
   const triedLabels: string[] = [];
   let rebindDone = false;
-  let forcedLabel: string | undefined;
+  let forcedLabel: string | undefined = initialNativeFallbackAccountLabel(
+    current,
+    Boolean(statusProvider?.supportsAccountBinding),
+  );
   let dispatchResult: Awaited<ReturnType<typeof methodPorts.dispatchExecute>>;
   const slotVars = supportsBind ? await loadSlotVars(current.slotId) : null;
+  const dispatchPrivacyTier =
+    supportsBind && slotVars
+      ? await resolveDispatchBindingPrivacyTier(current, slotVars, runnerId)
+      : undefined;
 
   if (supportsBind && slotVars) {
-    const eligible = await listRunnerFailoverCandidates({
-      vars: slotVars,
+    forcedLabel = await selectInitialDispatchAccountLabel({
+      run: current,
+      slotVars,
       runnerId,
+      privacyTier: dispatchPrivacyTier,
     });
-    if (!eligible.length) {
-      const listed = await hostListEligibleLabels({ vars: slotVars, provider: runnerId });
-      throw createNoEligibleProviderAccountError({
-        triedLabels: listed.all.length ? listed.all : ['ambient'],
-        earliestExpiry: listed.earliestExpiry,
-        provider: runnerId,
-      });
-    }
-    const preferred = await resolveRunnerAccountForDispatch({
-      vars: slotVars,
-      runnerId,
-      slotId: current.slotId,
-    });
-    const preferredLabel = preferred?.bind.accountLabel;
-    forcedLabel =
-      preferredLabel && eligible.includes(preferredLabel) ? preferredLabel : eligible[0];
   }
 
   // A configuration reload during preflight (a pool or project rewrite) refuses before the task
@@ -1159,7 +1156,7 @@ export async function executeDispatchStep(
         });
         continue;
       }
-      if (!supportsBind || !isProviderUsageLimitError(err) || !slotVars) {
+      if (!supportsBind || !isProviderUsageLimitError(err) || err.selectionExhausted || !slotVars) {
         throw err;
       }
       const failedLabel = err.accountLabel || forcedLabel || 'ambient';
@@ -1191,6 +1188,7 @@ export async function executeDispatchStep(
         vars: slotVars,
         runnerId,
         exclude: triedLabels,
+        privacyTier: dispatchPrivacyTier,
       });
       const nextLabel = eligible.find((l) => l !== failedLabel) ?? eligible[0];
       if (!nextLabel) {
@@ -1199,6 +1197,7 @@ export async function executeDispatchStep(
           vars: slotVars,
           provider: runnerId,
           exclude: [],
+          privacyTier: dispatchPrivacyTier,
         });
         throw createNoEligibleProviderAccountError({
           triedLabels: tried,

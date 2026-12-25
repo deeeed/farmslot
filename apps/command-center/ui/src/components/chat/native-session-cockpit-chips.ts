@@ -3,6 +3,7 @@ import { customElement, property, state } from 'lit/decorators.js';
 
 import {
   LIVE_PLAN_PANEL_FIELD,
+  type LivePlanChatCard,
   type NativeSessionInfo,
   nativeSessionSkills,
 } from '@farmslot/protocol';
@@ -31,6 +32,7 @@ export const nativeSessionCockpitHostStyles = css`
 @customElement('native-session-cockpit-chips')
 export class NativeSessionCockpitChips extends LitElement {
   @property({ attribute: false }) session?: NativeSessionInfo;
+  @property({ attribute: false }) chatCards: readonly LivePlanChatCard[] = [];
 
   @state() private planOpen = false;
   @state() private skillsOpen = false;
@@ -129,6 +131,7 @@ export class NativeSessionCockpitChips extends LitElement {
     ${this.planOpen && this.planReady
       ? html`<native-live-plan-drawer
           .sessionId=${session.id}
+          .chatCards=${this.chatCards}
           @close=${() => {
             this.planOpen = false;
           }}
