@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type { NativeSessionListReply, NativeSessionListResult } from '@farmslot/protocol';
+import type {
+  NativeSessionListReply,
+  NativeSessionListResult,
+  Principal,
+} from '@farmslot/protocol';
 import { mergeNativeSessionList } from '@farmslot/protocol/client-cache';
 
-import { SessionListRevisions } from './session-list-delta.js';
+import { sessionListReply, SessionListRevisions } from './session-list-delta.js';
 
 type Row = NativeSessionListResult['sessions'][number];
 
@@ -134,4 +138,22 @@ test('an unknown, foreign, expired or restarted revision gets the full list', ()
   const { revision } = gateway.reply('one', null, large);
   assert.deepEqual(gateway.size, { lists: 0, rows: 0 }, 'A list over the bound is not kept');
   assert.equal(gateway.reply('one', revision!, large).delta, undefined);
+});
+
+test('a request without `since` gets the plain list, whatever its parameters', () => {
+  const reader: Principal = {
+    id: 'one',
+    subject: { type: 'person', displayName: 'One' },
+    roles: [],
+  };
+  const list = { sessions: [row(1, 'local')] };
+  const frame = { type: 'req', id: '1', method: 'native.session.list' } as const;
+  assert.equal(sessionListReply(frame, reader, list), list);
+  for (const params of [undefined, null, {}])
+    assert.equal(sessionListReply({ ...frame, params }, reader, list), list);
+  const first = sessionListReply({ ...frame, params: { since: null } }, reader, list);
+  assert.match((first as NativeSessionListResult).revision!, /\.1-[0-9a-z]+$/u);
+  assert.throws(() => sessionListReply({ ...frame, params: { since: 1 } }, reader, list), {
+    code: 'INVALID_PARAMS',
+  });
 });

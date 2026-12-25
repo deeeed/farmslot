@@ -24,6 +24,7 @@ import {
 import { createServer, type Socket } from 'node:net';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 
 import {
   GatewayClient,
@@ -107,37 +108,16 @@ export async function poll<T>(
 }
 
 /**
- * Stops every process that names this fixture (supervisor, host and runner; all detached), and
- * removes the fixture only once a process list shows none is left. Normal exit and the reaper run
- * the same command. The path is matched as plain text, and passed in the environment so the
- * command does not match itself.
+ * The command that stops the native hosts in `homes`, with their runners, and removes `fixture`:
+ * `run` for a normal exit, `argv` for the reaper. `env` is the one those hosts were started with.
  */
-export function fixtureTeardown(fixture: string) {
-  const [shell, ...args] = [
-    '/bin/sh',
-    '-c',
-    `owned() {
-  all=$(ps -axwwo pid=,command=) && [ -n "$all" ] || return 1
-  printf '%s\\n' "$all" | awk 'index($0, ENVIRON["FIXTURE"]) { print $1 }'
-}
-signal=TERM
-i=0
-while :; do
-  left=$(owned) || { echo 'cannot list processes' >&2; exit 1; }
-  [ -z "$left" ] && break
-  [ $i -ge 32 ] && { echo "still running:" $left >&2; exit 1; }
-  # A failed kill means the process just exited; the next list decides.
-  [ $i -eq 0 ] || [ $i -eq 20 ] && { kill -$signal $left 2>/dev/null; signal=KILL; }
-  i=$((i + 1))
-  sleep 0.25
-done
-rm -rf "$FIXTURE"`,
-  ];
-  const env = { PATH: '/usr/bin:/bin', FIXTURE: fixture };
+export function fixtureTeardown(fixture: string, homes: string[], env: NodeJS.ProcessEnv) {
+  const script = fileURLToPath(new URL('./fixture-teardown.mjs', import.meta.url));
+  const args = [script, fixture, ...homes];
   return {
-    argv: [shell!, ...args],
+    argv: [process.execPath, ...args],
     env,
-    run: () => execFileSync(shell!, args, { env, stdio: 'pipe' }),
+    run: () => execFileSync(process.execPath, args, { env, stdio: 'pipe' }),
   };
 }
 
@@ -232,6 +212,10 @@ export function startReaper(): Reaper {
     },
   };
 }
+
+/** Where the node `machine` with this home keeps its native host's state. */
+export const nodeNativeHome = (home: string, machine: string) =>
+  path.join(home, 'native-sessions/nodes', machine);
 
 /** Makes `dir` a shared clone of `root` with its code linked in, for a fixture root or a slot. */
 export async function linkCheckout(

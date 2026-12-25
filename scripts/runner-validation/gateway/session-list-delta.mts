@@ -28,6 +28,7 @@ import {
   fixtureTeardown,
   type IsolatedStackParts,
   linkCheckout,
+  nodeNativeHome,
   poll,
   startIsolatedStack,
   startReaper,
@@ -62,7 +63,13 @@ const env: NodeJS.ProcessEnv = {
 await mkdir(env.HOME!, { recursive: true });
 
 const reaper = startReaper();
-const teardown = fixtureTeardown(fixture);
+const teardown = fixtureTeardown(
+  fixture,
+  ['farm-node', 'guest-node'].map((machine) =>
+    nodeNativeHome(path.join(fixture, machine, 'home'), machine),
+  ),
+  env,
+);
 reaper.command(teardown.argv, teardown.env);
 const parts: IsolatedStackParts = {};
 const nodes = new Map<string, ReturnType<typeof startWorkspaceProcess>>();
@@ -77,7 +84,7 @@ const cleanup = cleanupOnExit(async () => {
 
 /** Ended sessions as a native host leaves them on disk, about 1.8 KB a listed row. */
 async function seed(machine: string, owner: string, count: number): Promise<string[]> {
-  const host = path.join(fixture, machine, 'home/native-sessions/nodes', machine);
+  const host = nodeNativeHome(path.join(fixture, machine, 'home'), machine);
   const directory = path.join(host, 'sessions');
   await mkdir(directory, { recursive: true, mode: 0o700 });
   // A home with a host log had a host before, so the node starts it again.
@@ -222,7 +229,14 @@ try {
     offline: list?.unavailableExecutionNodes?.map((node) => node.executionNodeId),
   });
   /** Waits until each cache holds exactly the list a plain read gives that person. */
-  const settle = async (step: string, expected?: 'full' | 'delta') => {
+  /**
+   * `full` expects the whole list first and only deltas after it, `delta` at least one delta, and
+   * `quiet` no change this step has to show. No other whole list may arrive.
+   */
+  const settle = async (
+    step: string,
+    expected: Record<keyof typeof apps, 'full' | 'delta' | 'quiet'>,
+  ) => {
     const row: Record<string, unknown> = { step };
     for (const [name, app] of Object.entries(apps)) {
       const connection = await new GatewayClient({
@@ -256,10 +270,12 @@ try {
         replies: replies.map((reply) => (reply.delta ? 'delta' : 'full')),
         bytes: replies.map((reply) => Buffer.byteLength(JSON.stringify(reply))),
       };
-      const [first] = replies;
-      if (first && expected && sendsDeltas)
-        assert.equal(first.delta ? 'delta' : 'full', expected, `${name}: ${step}`);
-      if (!sendsDeltas) assert(replies.every((reply) => !reply.delta));
+      const wanted = expected[name as keyof typeof apps];
+      assert(wanted === 'quiet' || replies.length, `${name} read nothing: ${step}`);
+      for (const [index, reply] of replies.entries()) {
+        const whole = !sendsDeltas || (wanted === 'full' && index === 0);
+        assert.equal(reply.delta ? 'delta' : 'full', whole ? 'full' : 'delta', `${name}: ${step}`);
+      }
     }
     result.steps.push(row);
     console.log(JSON.stringify(row));
@@ -280,34 +296,34 @@ try {
     await app.connect();
   };
 
-  await settle('first read', 'full');
+  await settle('first read', { admin: 'full', guest: 'full' });
   assert.equal(apps.admin.held()!.sessions.length, ROWS);
   assert.equal(apps.guest.held()!.sessions.length, 20);
   for (const index of [0, 5, 17]) await change('farm-node', index);
   await change('guest-node', 3);
-  await settle('four sessions renamed', 'delta');
+  await settle('four sessions renamed', { admin: 'delta', guest: 'delta' });
 
   await change('farm-node', 9);
   await apps.admin.reopen();
   await apps.guest.reopen();
-  await settle('link dropped between two reads', 'delta');
+  await settle('link dropped between two reads', { admin: 'delta', guest: 'delta' });
 
   // The reply that carries the change never fully arrives; the reader still holds what it held.
   if (sendsDeltas) {
     await cutReply(apps.admin, '"delta":{', () => change('farm-node', 12));
-    await settle('link dropped in the middle of a delta', 'delta');
+    await settle('link dropped in the middle of a delta', { admin: 'delta', guest: 'quiet' });
   }
 
   const role = { principalId: guest.id, ...everything };
   await call('principal.grant', role);
   await apps.guest.reopen();
-  await settle('guest may see every session');
+  await settle('guest may see every session', { admin: 'quiet', guest: 'full' });
   assert.equal(apps.guest.held()!.sessions.length, ROWS);
   const seenAsAdmin = apps.guest.held()!.revision;
   await call('principal.revokeRole', role);
   await change('farm-node', 14);
   await apps.guest.reopen();
-  await settle('guest may see only its own again');
+  await settle('guest may see only its own again', { admin: 'delta', guest: 'full' });
   assert.equal(apps.guest.held()!.sessions.length, 20);
   if (sendsDeltas) {
     const own = await apps.guest.ask({ since: seenAsAdmin });
@@ -321,10 +337,10 @@ try {
 
   await stopProcess(nodes.get('guest-node'));
   await listed(ROWS - 20);
-  await settle('node offline', 'delta');
+  await settle('node offline', { admin: 'delta', guest: 'delta' });
   startNode('guest-node');
   await listed(ROWS);
-  await settle('node back', 'delta');
+  await settle('node back', { admin: 'delta', guest: 'delta' });
 
   const revision = apps.admin.held()!.revision;
   const other = await new GatewayClient({
@@ -334,6 +350,11 @@ try {
   }).connect();
   const foreign = await other.call<NativeSessionListReply>(LIST, { since: revision ?? 'x' });
   assert(!foreign.delta && foreign.sessions?.length === 20, "Another reader's revision");
+  // Omitted, null and empty parameters ask for the plain list, as they always did.
+  for (const params of [undefined, null, {}]) {
+    const plain = await apps.guest.ask(params);
+    assert(plain.sessions?.length === 20 && !plain.revision, `Plain list for ${String(params)}`);
+  }
   other.close();
 
   // Same socket, after one change: what it cost before, and what it costs now.
@@ -341,6 +362,8 @@ try {
   await change('farm-node', 21);
   result.link = { before: await apps.admin.time({}), after: await apps.admin.time({ since }) };
   console.log(JSON.stringify(result.link));
+
+  await settle('one session renamed', { admin: 'delta', guest: 'quiet' });
 
   await stopProcess(parts.gateway);
   parts.connection!.close();
@@ -378,7 +401,10 @@ try {
   await apps.admin.connect();
   await apps.guest.connect();
   assert.equal(apps.admin.link.cutAt, '', 'The first reply after the restart was the whole list');
-  await settle('gateway restarted, link dropped in the middle of the full list');
+  await settle('gateway restarted, link dropped in the middle of the full list', {
+    admin: 'delta',
+    guest: 'full',
+  });
 } catch (error) {
   failure = error;
 }

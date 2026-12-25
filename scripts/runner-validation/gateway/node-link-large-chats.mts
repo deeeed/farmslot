@@ -27,6 +27,7 @@ import {
   fixtureTeardown,
   type IsolatedStackParts,
   linkCheckout,
+  nodeNativeHome,
   poll,
   startIsolatedStack,
   startReaper,
@@ -76,7 +77,12 @@ const env: NodeJS.ProcessEnv = {
   YARN_INJECT_ENVIRONMENT_FILES: path.join(fixture, 'no-yarn-env?'),
 };
 await mkdir(env.HOME!, { recursive: true });
-const teardown = fixtureTeardown(fixture);
+const nodeRoot = path.join(fixture, 'node');
+const teardown = fixtureTeardown(
+  fixture,
+  [nodeNativeHome(path.join(nodeRoot, 'home'), machine)],
+  env,
+);
 const reaper = startReaper();
 reaper.command(teardown.argv, teardown.env);
 const parts: IsolatedStackParts = {};
@@ -180,7 +186,6 @@ try {
     principalId: principal.id,
     displayName: machine,
   });
-  const nodeRoot = path.join(fixture, 'node');
   await mkdir(nodeRoot, { recursive: true });
   parts.node = startWorkspaceProcess(
     {

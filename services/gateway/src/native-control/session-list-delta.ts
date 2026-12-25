@@ -8,6 +8,8 @@ import {
   type NativeSessionListResult,
   type Principal,
   type RequestFrame,
+  sessionListCheck,
+  sessionRowMark,
 } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
@@ -66,8 +68,13 @@ export class SessionListRevisions {
   ): NativeSessionListReply {
     const { sessions, ...rest } = list;
     const scope = digest(reader);
-    let rows: readonly string[] = sessions.map((session) => digest(JSON.stringify(session)));
-    const revision = digest(JSON.stringify([scope, rest, rows]));
+    const marks: string[] = [];
+    let rows: readonly string[] = sessions.map((session) => {
+      const json = JSON.stringify(session);
+      marks.push(sessionRowMark(session, json));
+      return digest(json);
+    });
+    const revision = `${digest(JSON.stringify([scope, rest, rows]))}.${sessionListCheck(marks)}`;
     const known = since === null ? undefined : this.sent.get(since);
     const held = known?.scope === scope ? known : undefined;
     if (!held || since === null) {
@@ -124,7 +131,8 @@ export function sessionListReply(
   payload: unknown,
 ): unknown {
   if (frame.method !== Methods.NATIVE_SESSION_LIST || !reader) return payload;
-  const { since, ...target } = frame.params as Record<string, unknown>;
+  // The router reads omitted and null params as none.
+  const { since, ...target } = (frame.params ?? {}) as Record<string, unknown>;
   if (since === undefined) return payload;
   if (since !== null && typeof since !== 'string')
     throw new GatewayMethodError('INVALID_PARAMS', 'since must be a session list revision or null');

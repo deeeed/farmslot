@@ -13,7 +13,10 @@ export interface NativeSessionListParams {
 export interface NativeSessionListResult {
   sessions: NativeSessionSummary[];
   unavailableExecutionNodes?: Array<{ executionNodeId: string; message: string }>;
-  /** Names this list for the reader's next `since`. It means nothing to another reader. */
+  /**
+   * Names this list for the reader's next `since`. It means nothing to another reader. It ends in
+   * the `sessionListCheck` of the rows, so a reader can tell whether its own rows still fit it.
+   */
   revision?: string;
 }
 
@@ -37,3 +40,20 @@ export interface NativeSessionListDeltaResult extends Omit<NativeSessionListResu
 export type NativeSessionListReply =
   | (NativeSessionListResult & { delta?: undefined })
   | NativeSessionListDeltaResult;
+
+/** What `sessionListCheck` compares of a row: whose it is, and how long its JSON is. */
+export function sessionRowMark(
+  row: Pick<NativeSessionSummary, 'executionNodeId' | 'id'>,
+  json = JSON.stringify(row),
+): string {
+  return `${row.executionNodeId} ${row.id} ${json.length}\n`;
+}
+
+/** A short check (FNV-1a) of a list's rows in order, cheap enough for a phone to run on each reply. */
+export function sessionListCheck(marks: readonly string[]): string {
+  let sum = 0x811c9dc5;
+  for (const mark of marks)
+    for (let index = 0; index < mark.length; index++)
+      sum = Math.imul(sum ^ mark.charCodeAt(index), 0x01000193);
+  return `${marks.length}-${(sum >>> 0).toString(36)}`;
+}
