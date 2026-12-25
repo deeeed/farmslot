@@ -340,12 +340,13 @@ test('a worktree outside the pool shows its diffs, its files and its PR with the
       ),
     );
   await show('proofs');
-  await waitFor(() => /Attached Drops \(1\)/.test(text()), 'the Drops card');
+  await waitFor(() => /Proof for PR #7/.test(text()), 'the Drop by its name');
   assert.match(text(), /Nothing checked by the node yet.*did not check them.*Proof for PR #7/);
   assert.doesNotMatch(text(), /No proof yet/);
 
   await show('git');
   await waitFor(() => controls.has('companion-work-change-src/a.ts'), 'the changed files');
+  await waitFor(() => /1 drop/.test(text()), 'the Drops of the PR');
   assert.match(text(), /Open in project slotLooking for a free slot/);
   press('companion-work-open-slot');
   assert.deepEqual(pushed, [], 'nothing opens before a slot is known');

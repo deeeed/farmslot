@@ -4,9 +4,11 @@ import {
   NATIVE_SESSION_WORK_DIRTY_FILES,
   type NativeSessionInfo,
   nativeSessionPrKey,
+  type NativeWorkspaceChangesResult,
   parseWorkbenchRowKey,
   sessionDropCountLabel,
   type SlotStatus,
+  summarizeDiffKinds,
   WORKBENCH_POSITION_VIEW,
   type WorkPanelTab,
 } from '@farmslot/protocol';
@@ -23,6 +25,7 @@ import {
 } from '@farmslot/protocol/native-session-models';
 
 import { buildHash } from '../../utils/url-state.js';
+import type { DiffTestFilterController } from '../shared/diff-test-filter-controller.js';
 
 import { workspaceFields, type WorkspaceTab } from './native-workspace/workspace-effects.js';
 import type { LinkedWorkItem } from './native-linked-work-bar.js';
@@ -30,6 +33,14 @@ import { card, itemLink, type WorkInspectorData } from './native-work-inspector-
 
 // The Git & PRs tab: the worktree and its files, the way into a project slot, and the linked PRs
 // with the proof and Drops of each.
+
+export interface WorkGitTabData extends WorkInspectorData {
+  /** What changed in the session's folder, by paths its workspace opens. */
+  changes?: NativeWorkspaceChangesResult;
+  slots?: readonly SlotStatus[];
+  slotsFailed?: boolean;
+  testFilter: Pick<DiffTestFilterController, 'hides' | 'matcher' | 'renderControls'>;
+}
 
 /** Drops named under a PR; the Proofs tab lists all of them. */
 const PR_DROPS_SHOWN = 3;
@@ -75,7 +86,7 @@ export function slotAction(
   return { href: slotHref(free), label, hint: `Slot ${free} is free.${next}` };
 }
 
-function renderWorkspace(data: WorkInspectorData) {
+function renderWorkspace(data: WorkGitTabData) {
   const { session, links, slots, slotsFailed, work, detail } = data;
   const { project } = session;
   const target = workSlotTarget(session, links?.workLinks, workBranch(session, work, detail));
@@ -112,28 +123,38 @@ function renderWorkspace(data: WorkInspectorData) {
 }
 
 /** The unit's reading names files for display only; the workspace's own paths open their diff. */
-function renderDirtyFiles({ session, detail, changes }: WorkInspectorData) {
+function renderDirtyFiles({ session, detail, changes, testFilter }: WorkGitTabData) {
   const git = detail?.git;
-  const files = changes?.files ?? git?.dirtyFiles ?? [];
-  if (!git?.dirtyCount || !files.length) return nothing;
+  const all = changes?.files ?? git?.dirtyFiles ?? [];
+  if (!git?.dirtyCount || !all.length) return nothing;
+  const files = all.filter(({ path }) => !testFilter.hides(path));
+  const summary = summarizeDiffKinds(
+    (changes?.files ?? []).map(({ path, additions = 0, deletions = 0 }) => ({
+      path,
+      additions,
+      deletions,
+    })),
+    testFilter.matcher,
+  );
   const shown = files.slice(0, NATIVE_SESSION_WORK_DIRTY_FILES);
   const hidden = (changes ? files.length : git.dirtyCount) - shown.length;
-  return html`<ul class="mono" data-testid="work-dirty">
-    ${shown.map(
-      ({ path, status }) =>
-        html`<li class="fact">
-          <span
-            >${changes
-              ? html`<a href=${workspaceHref(session, { file: path })}>${path}</a>`
-              : path}</span
-          ><span class="muted">${workDirtyWord(status)}</span>
-        </li>`,
-    )}
-    ${hidden > 0 ? html`<li class="muted">and ${hidden} more</li>` : nothing}
-  </ul>`;
+  return html`${testFilter.renderControls(summary)}
+    <ul class="mono" data-testid="work-dirty">
+      ${shown.map(
+        ({ path, status }) =>
+          html`<li class="fact">
+            <span
+              >${changes
+                ? html`<a href=${workspaceHref(session, { file: path })}>${path}</a>`
+                : path}</span
+            ><span class="muted">${workDirtyWord(status)}</span>
+          </li>`,
+      )}
+      ${hidden > 0 ? html`<li class="muted">and ${hidden} more</li>` : nothing}
+    </ul>`;
 }
 
-function renderGit(data: WorkInspectorData) {
+function renderGit(data: WorkGitTabData) {
   const { detail, changes } = data;
   const git = detail?.git;
   if (!git) return card('Branch', html`<div class="muted">Not read yet.</div>`);
@@ -194,7 +215,7 @@ function renderEvidence(
   </div>`;
 }
 
-function renderPrs(data: WorkInspectorData, select: (tab: WorkPanelTab) => void) {
+function renderPrs(data: WorkGitTabData, select: (tab: WorkPanelTab) => void) {
   const { session, links, items, drops, work, detail } = data;
   const workLinks = links?.workLinks ?? session.workLinks;
   const branch = workBranch(session, work, detail);
@@ -226,7 +247,7 @@ function renderPrs(data: WorkInspectorData, select: (tab: WorkPanelTab) => void)
 }
 
 export function renderGitTab(
-  data: WorkInspectorData,
+  data: WorkGitTabData,
   select: (tab: WorkPanelTab) => void,
 ): TemplateResult {
   const { links, items } = data;

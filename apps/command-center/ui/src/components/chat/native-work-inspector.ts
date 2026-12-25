@@ -38,6 +38,7 @@ import {
 import { getResourceNativeOwnerId } from '../../resource-cache.js';
 import { fleetQuery } from '../../state.js';
 import { isPrimaryUnmodifiedClick } from '../app-shell/anchor-navigation.js';
+import { DiffTestFilterController } from '../shared/diff-test-filter-controller.js';
 import { readFailureText, ResourceQueryController } from '../shared/resource-query-controller.js';
 
 import { linkedWorkItems } from './native-linked-work-bar.js';
@@ -96,6 +97,7 @@ export class NativeWorkInspector extends LitElement {
   private readonly linksQuery = new ResourceQueryController<WorkbenchGetResult>(this);
   private readonly dropsQuery = new ResourceQueryController<DropListResult>(this);
   private readonly changesQuery = new ResourceQueryController<NativeWorkspaceChangesResult>(this);
+  private readonly _testFilter = new DiffTestFilterController(this);
   private readonly slotsQuery = new ResourceQueryController<FleetStatusResult>(this);
 
   static styles = workInspectorStyles;
@@ -261,7 +263,17 @@ export class NativeWorkInspector extends LitElement {
           this.openArtifact = this.openArtifact === sha256 ? undefined : sha256;
         },
       });
-    if (this.tab === 'git') return renderGitTab(data, (tab) => this.select(tab));
+    if (this.tab === 'git')
+      return renderGitTab(
+        {
+          ...data,
+          changes: this.changesQuery.state.data,
+          slots: this.slotsQuery.state.data?.fleet.slots,
+          slotsFailed: Boolean(readFailureText(this.slotsQuery)),
+          testFilter: this._testFilter,
+        },
+        (tab) => this.select(tab),
+      );
     if (this.tab === 'health') return renderHealthTab(data, this.rollOver);
     return renderStepsTab(data, this.openSteps, (id) => {
       const open = new Set(this.openSteps);
@@ -285,9 +297,6 @@ export class NativeWorkInspector extends LitElement {
       ...(detail ? { detail } : {}),
       ...(links ? { links } : {}),
       drops,
-      changes: this.changesQuery.state.data,
-      slots: this.slotsQuery.state.data?.fleet.slots,
-      slotsFailed: Boolean(readFailureText(this.slotsQuery)),
       items: resolveSessionWorkLinkDrops(
         linkedWorkItems(links?.workLinks ?? session.workLinks),
         drops,

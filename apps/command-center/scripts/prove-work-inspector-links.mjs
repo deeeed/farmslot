@@ -191,6 +191,7 @@ async function prove({ call, create, page, drive }) {
   await panel('git');
   await drive.reach((s) => s.dirty.includes('redirect.ts'), 'the edit');
   writeFileSync(path.join(lane, 'later.md'), 'later\n');
+  writeFileSync(path.join(lane, 'redirect.test.ts'), 'test\n');
   await work('put', '--note', 'Another file');
   await drive.reach((s) => s.dirty.includes('later.md'), 'an open tab follows the unit');
 
@@ -238,7 +239,12 @@ async function prove({ call, create, page, drive }) {
   await drive.click("id('work-pr-proof')");
   await drive.reach((s) => s.hash.includes('workPanel=proofs'), 'a PR leads to its proof');
   await panel('git');
-  await drive.click("id('work-dirty')?.querySelector('a')");
+  const hideTests = "id('work-git')?.querySelector('[data-testid=diff-hide-tests]')";
+  await drive.click(hideTests);
+  await drive.reach((s) => s.dirty && !s.dirty.includes('redirect.test.ts'), 'tests are hidden');
+  await drive.click(hideTests);
+  await drive.reach((s) => s.dirty.includes('redirect.test.ts'), 'and back');
+  await drive.click("[...id('work-dirty').querySelectorAll('a')].find(e=>text(e)==='redirect.ts')");
   await drive.reach(
     (s) => !s.inspector && /nativeFile=redirect\.ts/.test(s.hash) && s.all.includes('new-login'),
     'a changed file opens its diff',

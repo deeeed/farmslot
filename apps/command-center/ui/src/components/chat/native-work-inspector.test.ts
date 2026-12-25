@@ -4,6 +4,7 @@ import test from 'node:test';
 import { nothing, type PropertyValues, type ReactiveController } from 'lit';
 
 import {
+  DEFAULT_TEST_FILE_MATCHER,
   emptyNativeSessionWorkLinks,
   Methods,
   type NativeSessionInfo,
@@ -22,13 +23,12 @@ import { ObservableWorkStrip } from '../shared/observable-work-strip.js';
 import { linkedWorkItems } from './native-linked-work-bar.js';
 import { NativeWorkBar } from './native-work-bar.js';
 import { NativeWorkInspector } from './native-work-inspector.js';
-import { renderGitTab, slotAction } from './native-work-inspector-git.js';
+import { renderGitTab, slotAction, type WorkGitTabData } from './native-work-inspector-git.js';
 import {
   renderHealthTab,
   renderProofsTab,
   renderStepsTab,
   renderWorkHistory,
-  type WorkInspectorData,
 } from './native-work-inspector-tabs.js';
 
 const HEAD = 'a1b2c3d4e5f6';
@@ -121,7 +121,18 @@ const detail: NativeSessionWorkDetail = {
     signature: { kind: 'ssh', status: 'valid' },
   },
 };
-const data: WorkInspectorData = { session, work, detail, items: [], now: 2 };
+const data: WorkGitTabData = {
+  testFilter: {
+    hides: () => false,
+    matcher: DEFAULT_TEST_FILE_MATCHER,
+    renderControls: () => nothing,
+  },
+  session,
+  work,
+  detail,
+  items: [],
+  now: 2,
+};
 const flat = (value: unknown) => litText(value).replace(/\s+/g, ' ');
 
 test('a step opens in place to its note and files, and one with nothing more stays shut', () => {
@@ -204,7 +215,7 @@ test('git shows the branch, what is dirty beyond the list, and CI only for a mon
 test('a worktree outside the pool opens its files, its diffs and a slot of its project', () => {
   const project = { id: 'app-farm', label: 'app', repo: 'acme/app' };
   const workLinks = { ...emptyNativeSessionWorkLinks(), repo: 'acme/app', branch: 'feat/x' };
-  const show = (extra: Partial<NativeSessionInfo>, more: Partial<WorkInspectorData> = {}) =>
+  const show = (extra: Partial<NativeSessionInfo>, more: Partial<WorkGitTabData> = {}) =>
     flat(
       renderGitTab({ ...data, ...more, session: { ...session, workLinks, ...extra } }, () => {}),
     );
