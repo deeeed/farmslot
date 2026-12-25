@@ -59,6 +59,7 @@ interface AuthoritativeSourceSeat {
   label: string | null;
   scope?: NativeProfileScope;
   verified: boolean;
+  reason?: string;
 }
 
 async function resolveAuthoritativeSourceSeat(
@@ -68,25 +69,40 @@ async function resolveAuthoritativeSourceSeat(
 ): Promise<AuthoritativeSourceSeat> {
   const pinnedOrRecorded =
     run.nativeProfile?.profileId?.trim() || run.metrics.providerAccountLabel?.trim() || null;
-  if (!getRunnerStatusProvider(runner)?.supportsAccountBinding) {
-    return { label: pinnedOrRecorded, verified: true };
+  if (!pinnedOrRecorded && !getRunnerStatusProvider(runner)?.supportsAccountBinding) {
+    return { label: null, verified: true };
   }
-  const label =
-    pinnedOrRecorded ??
-    (
-      await hostResolveProviderAccount({
-        vars,
-        slotId: vars.slotId,
-        provider: runner,
-      })
-    ).label;
-  if (!label || label === AMBIENT_ACCOUNT_LABEL) {
-    return { label: AMBIENT_ACCOUNT_LABEL, verified: true };
+  try {
+    const label =
+      pinnedOrRecorded ??
+      (
+        await hostResolveProviderAccount({
+          vars,
+          slotId: vars.slotId,
+          provider: runner,
+        })
+      ).label;
+    if (!label || label === AMBIENT_ACCOUNT_LABEL) {
+      return { label: AMBIENT_ACCOUNT_LABEL, verified: true };
+    }
+    const seats = await hostListProviderSeats({ vars, provider: runner });
+    const matched = seats.find((seat) => seat.label === label);
+    if (!matched) {
+      return {
+        label,
+        verified: false,
+        reason: `source seat "${label}" could not be verified on ${vars.machine}`,
+      };
+    }
+    return { label, scope: matched.scope, verified: true };
+  } catch (error) {
+    // Expected host/binding lookup failure: fail closed and record an unverified no_target receipt.
+    return {
+      label: pinnedOrRecorded,
+      verified: false,
+      reason: `source seat lookup failed on ${vars.machine}: ${error instanceof Error ? error.message : String(error)}`,
+    };
   }
-  const seats = await hostListProviderSeats({ vars, provider: runner });
-  const matched = seats.find((seat) => seat.label === label);
-  if (!matched) return { label, verified: false };
-  return { label, scope: matched.scope, verified: true };
 }
 
 function requestedProvider(
@@ -215,9 +231,19 @@ export async function offerProviderFallback(
   const runner = normalizeRunner(run.metrics.runner);
   const authoritativeSeat = await resolveAuthoritativeSourceSeat(run, vars, runner);
   const requested = requestedProvider(run, machineSnapshot, authoritativeSeat);
-  const { privacy, privateProviders } = await checkPrivacy(run, requested, vars);
   if (!authoritativeSeat.verified) {
     if ((getRun(input.runId)?.engineState?.generation ?? 0) !== generation) return null;
+    const project = await loadProjectVars(run.project);
+    const projectTier = parsePrivacyTier(
+      project.projectJson.privacy_tier,
+      `${run.project}: privacy_tier`,
+    );
+    const unverifiedPrivacy: PrivacyTierCheck = {
+      run: run.privacyTier ?? null,
+      project: projectTier ?? null,
+      requestedProvider: null,
+      outcome: run.privacyTier || projectTier ? 'resolved' : 'unknown',
+    };
     saveFallbackReceipt(
       input.runId,
       {
@@ -225,9 +251,9 @@ export async function offerProviderFallback(
         createdAt: new Date().toISOString(),
         step: input.step,
         cause: input.cause,
-        detail: `${input.detail} (source seat "${authoritativeSeat.label}" could not be verified on ${machine})`,
+        detail: `${input.detail} (${authoritativeSeat.reason ?? `source seat "${authoritativeSeat.label ?? 'default'}" could not be verified on ${machine}`})`,
         requested,
-        privacy,
+        privacy: unverifiedPrivacy,
         candidates: [],
         refused: [],
         outcome: 'no_target',
@@ -236,6 +262,7 @@ export async function offerProviderFallback(
     );
     return null;
   }
+  const { privacy, privateProviders } = await checkPrivacy(run, requested, vars);
   const { allowed, refused } = selectProviderFallbacks({
     privacy,
     requested,
