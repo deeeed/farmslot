@@ -1,1 +1,2 @@
 - Browser proofs that keep their results no longer leave their temporary farm in `/tmp` after a pass.
+- Slot View marks its workspace live again after a task folder it looked for turns out to be missing, instead of staying stale.

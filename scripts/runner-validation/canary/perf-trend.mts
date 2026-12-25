@@ -7,6 +7,8 @@ export interface PerfMetric {
   unit: MetricUnit;
   value: number;
   budget?: number;
+  /** What the verdict counted, when it is not `value` against `budget`. */
+  verdictDetail?: string;
   verdict?: 'pass' | 'fail' | 'unmeasured';
   /** Shown and stored, never a regression: the maximum of a few samples is too noisy to alert on. */
   trackOnly?: boolean;
@@ -118,7 +120,9 @@ export function describeAlert(alert: MetricComparison): string {
     alert.baseline === null
       ? ''
       : `, ${formatDelta(alert.delta)} against ${formatValue(alert.baseline, alert.unit)}`;
-  return alert.state === 'breach'
-    ? `Budget breach: ${name} ${value}${alert.budget === undefined ? '' : ` (budget ${formatValue(alert.budget, alert.unit)})`}${change}`
-    : `Regression: ${name} ${value}${change}`;
+  if (alert.state === 'regression') return `Regression: ${name} ${value}${change}`;
+  const limit =
+    alert.verdictDetail ??
+    (alert.budget === undefined ? '' : `budget ${formatValue(alert.budget, alert.unit)}`);
+  return `Budget breach: ${name} ${value}${limit && ` (${limit})`}${change}`;
 }

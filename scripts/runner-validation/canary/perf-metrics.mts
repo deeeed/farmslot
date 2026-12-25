@@ -40,6 +40,7 @@ export function canaryMetrics(result: {
       value: (histogram.sum / histogram.count) * 1000,
       budget: verdict.budgetSeconds * 1000,
       verdict: verdict.status,
+      verdictDetail: `${verdict.withinBudget} of ${verdict.count} samples within ${verdict.budgetSeconds * 1000} ms, 95% needed`,
     };
   }
   return metrics;
