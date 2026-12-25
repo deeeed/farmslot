@@ -1,5 +1,5 @@
 // Answers `native.session.list` with only what changed since the list its reader holds.
-import { hash, randomUUID } from 'node:crypto';
+import { hash } from 'node:crypto';
 
 import {
   Methods,
@@ -45,12 +45,11 @@ function listSteps(held: readonly string[], rows: readonly string[]) {
 }
 
 /**
- * The lists last sent to delta readers, least recently used first. A revision covers a random value
- * of this process, the reader and its filter, so one from another process or reader is unknown and
- * gets the full list, as does one dropped by either bound.
+ * The lists last sent to delta readers, least recently used first. A revision is a digest of the
+ * list, the reader and its filter. One that is not held here gets the full list: another reader's,
+ * one from before a restart, or one dropped by either bound.
  */
 export class SessionListRevisions {
-  private readonly process = randomUUID();
   private readonly sent = new Map<string, SentList>();
   private heldRows = 0;
 
@@ -68,7 +67,7 @@ export class SessionListRevisions {
     const { sessions, ...rest } = list;
     const scope = digest(reader);
     let rows: readonly string[] = sessions.map((session) => digest(JSON.stringify(session)));
-    const revision = digest(JSON.stringify([this.process, scope, rest, rows]));
+    const revision = digest(JSON.stringify([scope, rest, rows]));
     const known = since === null ? undefined : this.sent.get(since);
     const held = known?.scope === scope ? known : undefined;
     if (!held || since === null) {

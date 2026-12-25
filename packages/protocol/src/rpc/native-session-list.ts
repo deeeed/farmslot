@@ -13,7 +13,7 @@ export interface NativeSessionListParams {
 export interface NativeSessionListResult {
   sessions: NativeSessionSummary[];
   unavailableExecutionNodes?: Array<{ executionNodeId: string; message: string }>;
-  /** Names this list for the reader's next `since`. Only this gateway process and reader know it. */
+  /** Names this list for the reader's next `since`. It means nothing to another reader. */
   revision?: string;
 }
 

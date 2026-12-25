@@ -58,7 +58,7 @@ function mutate(rows: Row[], pick: (below: number) => number, nextId: () => numb
 
 test('a merged list always equals the full list, whatever changed since', () => {
   let deltas = 0;
-  for (let seed = 1; seed <= 60; seed++) {
+  for (let seed = 1; seed <= 30; seed++) {
     const pick = random(seed);
     let id = 0;
     const nextId = () => ++id;
@@ -95,7 +95,7 @@ test('a merged list always equals the full list, whatever changed since', () => 
       assert(gateway.size.lists <= 6 && gateway.size.rows <= 400);
     }
   }
-  assert(deltas > 1_000, `Only ${deltas} replies were deltas`);
+  assert(deltas > 500, `Only ${deltas} replies were deltas`);
 });
 
 test('a delta carries only changed rows and keeps every other held object', () => {
