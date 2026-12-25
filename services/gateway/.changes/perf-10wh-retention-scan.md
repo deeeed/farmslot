@@ -1,0 +1,1 @@
+- The hourly storage cleanup reads the live runs only when a finished run still has files on disk, so it no longer uses more than a minute of gateway CPU every hour on a farm with many runs.

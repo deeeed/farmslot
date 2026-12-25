@@ -1,6 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { setImmediate } from 'node:timers/promises';
 
 import type { Run } from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
@@ -86,8 +85,6 @@ type Emit = (event: string, payload: unknown) => void;
 const RUN_RETENTION_FIRST_PASS_MS = 10 * 60 * 1000;
 const RUN_RETENTION_INTERVAL_MS = 60 * 60 * 1000;
 const OPEN_PR_PAGE = 1000;
-/** How long the pass works before other gateway work gets a turn. */
-const RUN_RETENTION_SLICE_MS = 10;
 
 export async function gatewayRetentionRoots(): Promise<RunRetentionRoots> {
   const store = await runBundleStore();
@@ -353,17 +350,9 @@ export async function runRetentionPass(
         { source: trash, store: 'retention-trash' },
       ]);
   });
-  // Called between turns only: an unchanged run needs no I/O, so nothing else would yield.
-  let sliceStart = performance.now();
-  const yieldAfterSlice = async () => {
-    if (performance.now() - sliceStart < RUN_RETENTION_SLICE_MS) return;
-    await setImmediate();
-    sliceStart = performance.now();
-  };
   const removableIds = new Set(removable.map((run) => run.id));
   for (const run of runs) {
     if (removableIds.has(run.id)) continue;
-    await yieldAfterSlice();
     await turn(() =>
       keepStorageDeletions(
         roots.archiveRoot,
@@ -440,7 +429,6 @@ export async function runRetentionPass(
     realPaths,
   );
   for (const candidate of removable) {
-    await yieldAfterSlice();
     await turn(async () => {
       try {
         if (await deps.holdsSlot(candidate)) {

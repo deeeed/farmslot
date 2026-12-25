@@ -210,26 +210,52 @@ test('the owner index keeps exactly what the old per-candidate scan kept', () =>
     const next = random(seed);
     const stable = Array.from({ length: 120 }, (_, i) => sharingRun(`a${i}`, next));
     const live = Array.from({ length: 30 }, (_, i) => sharingRun(`l${i}`, next));
-    const owners = new RetentionPathOwners(roots, stable);
+    const owners = new RetentionPathOwners(roots, stable, live);
+    // Runs live at the start stay owners after the store replaced or dropped them.
+    let current = live;
     const processed = new Set<string>();
     const held = new Set(stable.filter(() => next() < 0.1).map((run) => run.id));
     for (const run of [...stable, ...live]) {
       // Live runs change in place between candidates, as updateRun does.
-      for (const other of live)
+      for (const other of current) {
         if (next() < 0.2) Object.assign(other, sharingRun(other.id, next), { id: other.id });
+        if (next() < 0.01) current = current.filter((kept) => kept !== other);
+        if (next() < 0.01)
+          current = current.map((kept) => (kept === other ? sharingRun(other.id, next) : kept));
+      }
       // A run created mid-pass.
-      const current = [...live, sharingRun(`new-${run.id}`, next)];
+      if (next() < 0.1) current = [...current, sharingRun(`new-${run.id}`, next)];
       const keeps = (other: Run) =>
         other.id !== run.id && (!processed.has(other.id) || held.has(other.id));
-      const expected = referenceOwnedPaths([run], [...stable, ...current].filter(keeps), roots);
-      const view = owners.view(current.filter(keeps), keeps);
+      const kept = [...stable, ...live, ...current].filter(keeps);
+      const expected = referenceOwnedPaths([run], kept, roots);
+      const view = owners.view(() => current, keeps);
       assert.deepEqual(view.owned(run), expected, `seed ${seed}, run ${run.id}`);
-      const pending = new Set([...stable, ...current].filter(keeps).flatMap(runTaskDirectories));
+      const wanted = (file: string) => file.length % 2 === 0;
+      assert.deepEqual(
+        owners.view(() => current, keeps).owned(run, wanted),
+        Object.fromEntries(
+          Object.entries(expected).map(([store, files]) => [store, files.filter(wanted)]),
+        ),
+        `seed ${seed}, run ${run.id}, wanted paths`,
+      );
+      const pending = new Set(kept.flatMap(runTaskDirectories));
       for (const dir of [...pending, ...runTaskDirectories(run), `${root}/tasks/none`])
         assert.equal(view.keepsTaskDirectory(dir), pending.has(dir), `seed ${seed}, ${dir}`);
       if (next() < 0.5) processed.add(run.id);
     }
   }
+});
+
+test('a run with no wanted path asks no live run', () => {
+  const run = sharingRun('done', random(1));
+  const owners = new RetentionPathOwners(roots, [run], []);
+  const view = owners.view(
+    () => assert.fail('read the live runs'),
+    (other) => other !== run,
+  );
+  assert.deepEqual(Object.values(view.owned(run, () => false)).flat(), []);
+  assert.throws(() => view.owned(run), /read the live runs/);
 });
 
 test('pins read once and filtered per candidate match a fresh read, and skip staged pins', async (t) => {
