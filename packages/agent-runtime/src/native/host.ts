@@ -274,7 +274,13 @@ const server = createServer({ allowHalfOpen: true }, (socket) => {
               value = await manager.respond(p.owner, p.id, p.requestId, p.response);
               break;
             case NATIVE_WORKER_CLOSE:
-              value = await manager.closeWorker(p.owner, p.id, p.generation, p.leaseId);
+              value = await manager.closeWorker(
+                p.owner,
+                p.id,
+                p.generation,
+                p.leaseId,
+                p.ifFailedCommandId,
+              );
               break;
             case NATIVE_WORKER_CONFIRM_STOPPED:
               value = await manager.confirmWorkerStopped(p.owner, p.id, p.generation, p.leaseId);

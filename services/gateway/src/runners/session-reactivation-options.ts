@@ -4,8 +4,9 @@ import type { SafetyTier } from '@farmslot/protocol';
 import type { loadSlotVars } from '../core/config.js';
 import { respawnTmuxWindowWithCommand } from '../core/tmux.js';
 import type { BlindTrialWorkerBoundary } from '../evals/blind-git.js';
+import { relaunchShellPrefix } from '../evals/trial-recipe-libraries.js';
 
-import { blindLaunchEnvironment, workerShellPrefix } from './launch-command.js';
+import { blindLaunchEnvironment } from './launch-command.js';
 import type { LaunchAckSignalSnapshot } from './prompt-delivery-evidence.js';
 import type {
   RetainedSessionHandoff,
@@ -53,13 +54,13 @@ export interface RunnerSessionReactivationOptions {
 }
 
 /** Replaces the retained worker's process; in a capsule trial the new one gets its environment. */
-export function respawnRetained(
+export async function respawnRetained(
   options: RunnerSessionReactivationOptions,
   window: string,
   command: string,
   beforeRespawn: RunnerPromptMutation | undefined,
 ) {
-  const launch = `${workerShellPrefix(options.vars.slotId, options.runId)}${command}`;
+  const launch = `${await relaunchShellPrefix(options.vars, options.runId)}${command}`;
   return respawnTmuxWindowWithCommand(options.vars, window, launch, {
     preserveWindowAfterExit: true,
     blindEnvironment: options.blindTrialBoundary

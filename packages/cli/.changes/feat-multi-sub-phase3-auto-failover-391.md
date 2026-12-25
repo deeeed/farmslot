@@ -1,0 +1,1 @@
+- Add `farmslot profile bootstrap --all-nodes` or `--machine <id>` to register spare Claude and Codex accounts on nodes and print the sign-in step for each.

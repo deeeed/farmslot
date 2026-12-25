@@ -22,3 +22,19 @@ export class RunnerContextTooLargeError extends RunnerExecutionError {
   override name = 'RunnerContextTooLargeError';
   readonly code = CONTEXT_TOO_LARGE_ERROR_CODE;
 }
+
+/** A native worker's last turn failed and its account's own quota reading has nothing left. */
+export class RunnerQuotaExhaustedError extends RunnerExecutionError {
+  override name = 'RunnerQuotaExhaustedError';
+
+  constructor(
+    message: string,
+    observedAt: number,
+    /** The failed command, or the pending recovery's command when a switch was cut short. */
+    readonly commandId: string,
+    /** A switch was already recorded and has to be finished rather than chosen again. */
+    readonly switchPending: boolean,
+  ) {
+    super(message, observedAt);
+  }
+}

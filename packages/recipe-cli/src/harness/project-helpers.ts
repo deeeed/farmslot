@@ -23,6 +23,7 @@ import {
   resolveHarnessContext,
 } from './context.js';
 import { ProjectBindingError } from './context-state.js';
+import { boundLibraryOptions, parseBoundLibraries, recordedSelection } from './library-scope.js';
 import { isPathWithin } from './paths.js';
 import {
   type ProjectRecipeHost,
@@ -37,7 +38,7 @@ import {
   retainedSource,
 } from './task-library-selection.js';
 
-interface TaskProjectSelection {
+export interface TaskProjectSelection {
   identity: TaskRecipeBindingIdentity | null;
   packRoot?: string;
   checkoutRoot?: string;
@@ -47,6 +48,8 @@ interface TaskProjectSelection {
   artifactDir?: string;
   bundledLibrary?: string;
   libraryOwners?: Record<string, string>;
+  /** The library selection this task was initialized with; absent when it had none. */
+  recipeLibraries?: readonly string[];
   manifest?: string;
 }
 
@@ -124,20 +127,12 @@ function parseSelection(value: unknown): TaskProjectSelection {
     typeof provider.export !== 'string'
   )
     throw new Error('Incomplete retained project selection.');
-  const libraryOwners: Record<string, string> = {};
   if (value.bundledLibrary !== undefined && typeof value.bundledLibrary !== 'string')
     throw new Error('Invalid retained bundled library.');
-  if (value.libraryOwners !== undefined) {
-    if (!isRecord(value.libraryOwners)) throw new Error('Invalid retained library owners.');
-    for (const [name, owner] of Object.entries(value.libraryOwners)) {
-      if (typeof owner !== 'string') throw new Error('Invalid retained library owner.');
-      libraryOwners[name] = owner;
-    }
-  }
   return {
     identity: value.identity,
     ...(typeof value.bundledLibrary === 'string' ? { bundledLibrary: value.bundledLibrary } : {}),
-    libraryOwners,
+    ...parseBoundLibraries(value),
     ...(typeof value.manifest === 'string' ? { manifest: value.manifest } : {}),
     packRoot: value.packRoot,
     checkoutRoot: value.checkoutRoot,
@@ -231,6 +226,7 @@ export async function projectTaskExecution(
   const selection: TaskProjectSelection = {
     ...(binding.manifest ? { manifest: binding.manifest } : {}),
     bundledLibrary: host.engine.bundledLibrary.name,
+    ...recordedSelection(binding.recipeLibraries, libraries, readProject(binding.configPath)),
     libraryOwners: Object.fromEntries(
       binding.libraries.map((entry) => [
         entry.name,
@@ -357,7 +353,11 @@ export async function repinSelectedTask(
       ]
     : ['--project', legacyProject!];
   return withProjectRecipeHostContext(
-    { ...options, tokens: [...selectors, ...options.tokens] },
+    {
+      ...options,
+      recipeLibraries: selection.recipeLibraries,
+      tokens: [...selectors, ...options.tokens],
+    },
     async (host) => {
       const policy = host.provider.commandOptions?.task;
       if (!policy || !Array.isArray(policy.stepGates))
@@ -586,6 +586,7 @@ export async function withTaskProjectHost<T>(
   return withProjectRecipeHostContext(
     {
       ...options,
+      ...boundLibraryOptions(selection, options),
       ...(runtimeTarget ? { runtimeTarget } : {}),
       ...(invocation ? { invocation } : {}),
       options: {

@@ -110,12 +110,13 @@ export interface ProviderFallbackReceipt {
     tier: PrivacyTier | null;
     reason: 'privacy_tier' | 'unverified_address';
   }>;
-  outcome: 'pending' | 'no_target' | 'approved' | 'retried' | 'declined';
+  /** `auto_switched`: the run's `autoFailover` policy moved its worker to `answer.target`. */
+  outcome: 'pending' | 'no_target' | 'approved' | 'retried' | 'declined' | 'auto_switched';
   decisionId?: string;
-  /** Operator answer. `target` is set only when a fallback was approved. */
+  /** The answer applied. `target` is set only when a fallback was approved or automatic. */
   answer?: {
     actionId: string;
-    /** Absent when the answer came from no signed-in principal. */
+    /** Absent when the answer came from policy or from no signed-in principal. */
     principalId?: string;
     at: string;
     target?: ProviderFallbackTarget;

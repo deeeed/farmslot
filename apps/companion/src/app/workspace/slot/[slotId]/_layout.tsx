@@ -16,7 +16,7 @@ function SlotWorkspaceTabsContent({ resolvedSlotId }: { resolvedSlotId: string }
 
   return (
     <WorkspaceTabsLayout
-      fallbackHref="/(tabs)/fleet"
+      fallbackTab="fleet"
       title={resolvedSlotId}
       headerRight={isUnifiedSlotRoute ? headerRight : null}
       hideTabList={isUnifiedSlotRoute}
