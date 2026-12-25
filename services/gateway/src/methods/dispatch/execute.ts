@@ -110,11 +110,11 @@ import { readSlotClockMs, slotClockMsOrNull } from '../../runners/observability-
 import { waitForRunnerLaunchAck } from '../../runners/prompt-delivery-evidence.js';
 import {
   assertSupportedRunnerSpelling,
+  captureRunnerPromptAcceptanceBaseline,
   detectRunnerLaunchBlocker,
   execRunnerKeys,
   getRunnerDefinition,
   normalizeRunner,
-  promptAcceptanceBaselineWithoutClock,
   PromptDeliveryUncertainError,
   runnerDefaultModel,
   runnerDefaultSafetyTier,
@@ -2115,8 +2115,13 @@ export async function dispatchExecute(
       step('task', 'Waiting for agent ready...');
       const handoffAckSinceMs = Date.now();
       promptNodeClockMs ??= await slotClockMsOrNull(vars);
-      const promptAcceptanceBaselineMs =
-        promptNodeClockMs ?? promptAcceptanceBaselineWithoutClock(runner, handoffAckSinceMs);
+      const promptAcceptanceBaselineMs = await captureRunnerPromptAcceptanceBaseline(
+        vars,
+        workerTarget,
+        runner,
+        handoffAckSinceMs,
+        promptNodeClockMs,
+      );
       await runPressureGate();
       await withRunnerPromptMutationBoundary(
         markPromptDeliveryStarted,

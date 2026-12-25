@@ -53,7 +53,6 @@ export {
   getRunnerSessionUsageProvider,
   isKnownRunner,
   KNOWN_RUNNERS,
-  promptAcceptanceBaselineWithoutClock,
   readRunnerTaskProgress,
   readRunnerTurnState,
 } from './registry/definitions.js';
