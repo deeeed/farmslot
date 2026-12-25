@@ -114,7 +114,6 @@ test('eval.trial.start refuses a native trial on a stale native host before any 
       runner: 'claude',
       model: 'opus',
       nativeCoverage: 'skip',
-      transport: 'native',
       ...extra,
     });
 

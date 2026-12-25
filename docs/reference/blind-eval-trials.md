@@ -13,6 +13,12 @@ These input rules describe the existing `dev` and `fix-bug` profiles. The [proof
 - Normal framework instructions and tool provenance remain available. Forward task sync and replay must preserve the same input boundary.
 - Trials missing problem text or a usable reference comparison patch fail before worker dispatch. Capsule trials also require verified isolation. A legacy trial cannot silently resume through an unblinded path.
 
+## Worker transport
+
+- `eval.trial.start` runs the worker in native transport when `transport` is omitted and the named runner (or the runner of the named harness profile) supports it. Only an explicit `transport: "tmux"` runs such a runner in a terminal. A trial that names no runner, or one without native support, runs in tmux.
+- The gateway decides this at admission, whatever the operator's session-transport default is. A native trial needs a caller that owns the native runner profile and a current native host, and is refused otherwise rather than moved to tmux.
+- Transport is part of the candidate identity. Trials recorded with an omitted transport before native became the default are tmux candidates, equal to an explicit `tmux` trial today.
+
 ## Capsule default for merged-PR trials
 
 - `dev` and `fix-bug` trials whose case source is a merged PR run in the capsule (an absent `blind.executionPolicy`). Other sources may request it with `eval.trial.start` `isolation: "capsule"`. Proof trials always use the capsule and reject `isolation`.
@@ -77,6 +83,14 @@ Status: proposed contract for ADR-030 Amendment 4.
 - Proof eligibility requires verified isolation, immutable implementation/input receipts and a frozen proof package. Do not compare the product patch against the supplied implementation to detect copying. Preserve explicit invalid reasons and keep package finality separate from benchmark eligibility.
 - Keep the existing public-network limitation visible. Provided code may be read; undisclosed golden proof is still an answer key. Every benchmark result carries its exposure check, and possible/unknown exposure is not certified clean by a successful run or filesystem receipt. Bench context must exclude held-out golden/prior-task material, including retrieval inputs.
 - Existing eval manifests/result projections expose profile and input/output identities. Legacy implementation packages retain their original bytes and interpretation; no background migration or reclassification occurs.
+
+### Recipe library selection
+
+- `eval.trial.start` `recipeLibraries: string[]` limits the worker to some of the recipe libraries the project declares for the trial's domain, so two trials can differ in that alone. The domain, installed skills, the `DOMAIN` line, the review rubric and the judge's environment stay the same. Omitted, the worker gets every library of its domain, as before.
+- Available names are the domain's `recipe.libraries[]`, the named entries of its `RECIPE_LIBRARY_PATH`, and the provider's bundled library, which is the first name in the domain's `MM_HARNESS_LIBRARIES`. The selection must include the bundled library, because its recipes ship inside the provider. A project without that list has no name for the bundled library, so it is always present. An empty list, a blank or repeated name, and a name not available for the domain are refused before a run or trial exists.
+- Task initialization pins only the selected libraries, and the gateway refuses the task before launch if its binding holds others or the node's project declares one of them differently. Every launch and relaunch exports `RECIPE_LIBRARY_PATH` with those pinned copies, and the names as `MM_HARNESS_LIBRARIES`, which limits the libraries the harness itself bundles, and as `RECIPE_LIBRARY_SELECTION`, which limits project recipe commands outside the task. A capsule worker gets both from the trial and never from its host. A capsule trial without a selection still gets neither. The bundled library stays the provider's, which follows its pool as for any other task. The operator's personal library and the node's own library path add nothing. A slot whose pool `env` sets any of the three refuses the trial, because that value would replace the selection.
+- The candidate package and the trial record `recipeLibraries` with `requested`, `harnessLibraries` (the worker's `MM_HARNESS_LIBRARIES`) and `resolved`: each declared source with its declared `revision` and a SHA-256 of its declaration. The start receipt carries all three. Source content is only known once the node binds the task. The run then adds `pinned` to its record before the worker starts, and the finalized package adds it too, with the commit and content fingerprint of each library. There the bundled library has the provider's own name.
+- The selection is part of the candidate identity; its order is not. A node whose CLI predates the option refuses the task.
 
 ### Post-freeze debrief
 

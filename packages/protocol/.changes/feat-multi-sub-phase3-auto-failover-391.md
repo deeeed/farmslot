@@ -1,0 +1,1 @@
+- Add `autoFailover` (`ask`, `same-runner-only`, `off`) to runs and `run.create`, the `auto_switched` fallback receipt outcome, and the optional Codex `authOverlay` on native profiles.

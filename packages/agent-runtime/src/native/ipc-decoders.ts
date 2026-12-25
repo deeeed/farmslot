@@ -11,6 +11,7 @@ import {
 } from '@farmslot/protocol';
 
 import type { NativeAttachmentChunkPayload } from './attachments.js';
+import { NATIVE_WORKER_CLOSE } from './worker-launch.js';
 
 export const NATIVE_QUEUED_STEER_ALL_MAX_IDS = 100;
 
@@ -86,6 +87,23 @@ export function decodeWorkerSource(p: Record<string, unknown>) {
     stateDirectory:
       p.stateDirectory === undefined ? undefined : nonemptyString(p, 'stateDirectory'),
   };
+}
+
+/** The exact worker process and lease a control request addresses. */
+export function decodeWorkerTarget(owner: string, id: string, p: Record<string, unknown>) {
+  return {
+    owner,
+    id,
+    generation: nonemptyString(p, 'generation'),
+    leaseId: nonemptyString(p, 'leaseId'),
+  };
+}
+
+/** A close that applies only while this failed command is still the worker's last input. */
+export function decodeCloseGuard(method: unknown, p: Record<string, unknown>) {
+  return method === NATIVE_WORKER_CLOSE && p.ifFailedCommandId !== undefined
+    ? { ifFailedCommandId: nonemptyString(p, 'ifFailedCommandId') }
+    : {};
 }
 
 export function decodeAttachmentInputs(value: unknown): NativeChatAttachmentInput[] | undefined {

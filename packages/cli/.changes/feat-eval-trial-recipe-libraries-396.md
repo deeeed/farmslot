@@ -1,0 +1,1 @@
+- Hosted task initialization applies an eval trial's recipe library selection, so the task pins only the selected libraries.

@@ -24,6 +24,7 @@ import {
   machineShellEnv,
   projectCommandEnvOptions,
   resolveProjectCommandEnv,
+  type SelectedRecipeLibraries,
 } from '../../core/project-env.js';
 import { shellQuote } from '../../core/tmux.js';
 import type { BlindTrialWorkerBoundary } from '../../evals/blind-git.js';
@@ -71,6 +72,7 @@ interface NativeWorkerLaunchInput {
   recordAccount?: (label: string | undefined) => Promise<void>;
   /** A bound run's pinned recipe libraries (pinnedTaskLibraries). */
   taskLibraries?: ReadonlyMap<string, string>;
+  selectedLibraries?: SelectedRecipeLibraries;
   /** The run's capsule (blindTrialWorkerBoundary); its worker starts inside it or not at all. */
   blind?: BlindTrialWorkerBoundary;
 }
@@ -149,7 +151,8 @@ export async function prepareNativeWorkerLaunch(
     throw new Error('Selected native runner/model does not support this effort');
   const environment = resolveProjectCommandEnv(input.project, {
     ...projectCommandEnvOptions(vars, input.projectVars, input.domain ?? ''),
-    ...(input.taskLibraries ? { taskLibraries: input.taskLibraries } : {}),
+    taskLibraries: input.taskLibraries,
+    selectedLibraries: input.selectedLibraries,
   });
   // Static reviewers need the selected home and pool for retained marker commands.
   // Unrelated pool tool selections must not change their launch identity.

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
@@ -51,6 +51,18 @@ function isValidFailoverPriority(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && Number.isInteger(value);
 }
 
+function isValidAuthOverlay(runner: string, value: unknown): value is true {
+  return runner === 'codex' && value === true;
+}
+
+/** Farmslot-created account directories are private: 0700, with 0600 files directly inside. */
+function restrictOwnedDirectory(directory: string): void {
+  chmodSync(directory, 0o700);
+  for (const entry of readdirSync(directory, { withFileTypes: true }))
+    // Links lead to the runner's shared home, whose modes are not ours.
+    if (entry.isFile()) chmodSync(join(directory, entry.name), 0o600);
+}
+
 function decodeConfig(value: unknown): AccountConfig {
   if (
     !object(value) ||
@@ -79,11 +91,13 @@ function decodeConfig(value: unknown): AccountConfig {
             'state',
             'scope',
             'failoverPriority',
+            'authOverlay',
           ].includes(key),
       ) ||
       !['active', 'retiring'].includes(String(entry.state)) ||
       (entry.scope !== undefined && !isNativeProfileScope(entry.scope)) ||
-      (entry.failoverPriority !== undefined && !isValidFailoverPriority(entry.failoverPriority))
+      (entry.failoverPriority !== undefined && !isValidFailoverPriority(entry.failoverPriority)) ||
+      (entry.authOverlay !== undefined && !isValidAuthOverlay(entry.runner, entry.authOverlay))
     )
       throw new Error('Invalid native profile configuration');
   }
@@ -194,6 +208,8 @@ export function addNativeProfile(
     throw new Error('Native profile scope must be personal, work, or org');
   if (params.failoverPriority !== undefined && !isValidFailoverPriority(params.failoverPriority))
     throw new Error('Native profile failoverPriority must be a finite integer');
+  if (params.authOverlay !== undefined && !isValidAuthOverlay(params.runner, params.authOverlay))
+    throw new Error('Native profile authOverlay applies only to Codex and must be true');
   return exclusiveProfileOperation(home, () => {
     const config = readConfig(home);
     const profiles = config.nativeProfiles ?? {};
@@ -219,8 +235,11 @@ export function addNativeProfile(
         existing.runner === params.runner &&
         existing.directory === canonical &&
         existing.state === 'active'
-      )
+      ) {
+        if (params.directory === undefined && existsSync(canonical))
+          restrictOwnedDirectory(canonical);
         return existing;
+      }
       throw new Error('Retire the existing profile before changing its account location');
     }
     if (
@@ -233,6 +252,7 @@ export function addNativeProfile(
     if (params.runner === 'codex') {
       materializeCodexShadowHome(canonical, canonicalDirectory(resolve(standard)));
     }
+    if (params.directory === undefined) restrictOwnedDirectory(canonical);
     const profile: NativeProfileInfo = {
       id: params.profileId,
       runner: params.runner,
@@ -243,6 +263,7 @@ export function addNativeProfile(
       ...(params.failoverPriority !== undefined
         ? { failoverPriority: params.failoverPriority }
         : {}),
+      ...(params.authOverlay ? { authOverlay: true } : {}),
     };
     writeConfig(home, { ...config, nativeProfiles: { ...profiles, [profile.id]: profile } });
     return profile;

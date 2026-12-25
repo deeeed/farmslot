@@ -126,6 +126,8 @@ export interface ResolvedProjectBinding {
     authority: 'configured' | 'installed' | 'discovered';
   };
   libraries: ResolvedProjectLibrary[];
+  /** The caller's library selection, when it made one. */
+  recipeLibraries?: readonly string[];
   checks?: ProjectRecipeCheck[];
 }
 

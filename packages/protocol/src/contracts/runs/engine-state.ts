@@ -222,6 +222,8 @@ export interface RunEngineState {
     reviewMaxRetries?: 1;
     /** Opt-in read-only debrief, run once the trial is frozen, graded and off its slot. */
     postFreezeDebrief?: true;
+    /** Trial-only recipe library selection; absent when the worker gets its domain's libraries. */
+    recipeLibraries?: import('../eval-recipe-libraries.js').EvalRecipeLibrarySelection;
     blind?: import('../evals.js').EvalBlindTrial;
     /** Matrix/suite-wide cap group for eval queue accounting across per-case experiments. */
     capGroupId?: string;
