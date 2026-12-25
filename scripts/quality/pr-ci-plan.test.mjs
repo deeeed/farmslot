@@ -455,6 +455,7 @@ test('PRs run the main-only shell and typecheck discovery guards when their inpu
     'scripts/quality/nested/check.sh',
     'scripts/lib/deploy-paths.mts',
     'scripts/tests/deploy-node-path.test.sh',
+    'scripts/tests/fixtures/input.json',
   ])
     assert.deepEqual(guards([file]), ['shell-script-tests'], file);
   for (const file of [
