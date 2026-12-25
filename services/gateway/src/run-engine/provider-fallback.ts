@@ -3,15 +3,18 @@
  *
  * When the configured provider is exhausted or down, this builds the targets the run's
  * privacy tier allows and records the offer on the run. It never dispatches: only an
- * operator's answer on the card does (`methods/run/decision-provider-fallback.ts`).
+ * operator's answer on the card does (`methods/run/decision-provider-fallback.ts`), or the
+ * run's `autoFailover` policy between a native worker's turns (`run-monitor/account-failover.ts`).
  */
 import { randomUUID } from 'node:crypto';
 
 import {
+  type AutoFailoverPolicy,
   canonicalAccountIdentities,
   type DecisionAction,
   Events,
   type NativeProfileScope,
+  parseAutoFailover,
   parsePrivacyTier,
   type PrivacyTierCheck,
   type ProviderFallbackCause,
@@ -172,6 +175,15 @@ async function checkPrivacy(
   };
 }
 
+/** The run's own policy, else its project's. Absent on both, the operator is asked. */
+export async function resolveAutoFailover(
+  run: Pick<Run, 'autoFailover' | 'project'>,
+): Promise<AutoFailoverPolicy> {
+  if (run.autoFailover) return run.autoFailover;
+  const { projectJson } = await loadProjectVars(run.project);
+  return parseAutoFailover(projectJson.auto_failover, `${run.project}: auto_failover`) ?? 'ask';
+}
+
 /** Write a receipt onto the run, replacing the one with its id, and publish it. */
 export function saveFallbackReceipt(
   runId: string,
@@ -234,6 +246,7 @@ export async function offerProviderFallback(
 ): Promise<ProviderFallbackOffer | null> {
   const run = getRun(input.runId);
   if (!run?.slotId || run.engineState?.evalExperiment || run.reviewWorkspaceTarget) return null;
+  if ((await resolveAutoFailover(run)) === 'off') return null;
   const generation = run.engineState?.generation ?? 0;
   const vars = await loadSlotVars(run.slotId);
   const { machine } = vars;

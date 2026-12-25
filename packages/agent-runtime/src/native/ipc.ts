@@ -30,6 +30,7 @@ import { parseNativeSessionRequester } from './requester.js';
 import { withEnsureSafeReadRoots } from './safe-read-approval.js';
 import {
   decodeNativeWorkerLaunch,
+  decodeNativeWorkerResumeChanges,
   NATIVE_WORKER_CANCEL,
   NATIVE_WORKER_CANCEL_COMMAND,
   NATIVE_WORKER_CLOSE,
@@ -75,6 +76,7 @@ export interface HostIdentity {
   supportsWorkerStopAttestation?: boolean;
   supportsStructuredResults?: boolean;
   supportsWorkerRelocation?: boolean;
+  supportsWorkerAccountSwitch?: boolean;
   supportsProfiles?: boolean;
   /** archiveSessions moves settled sessions' journals out of startup replay. */
   supportsSessionArchive?: boolean;
@@ -401,9 +403,7 @@ export function decodeRequest(value: unknown): HostRequest {
           resumeSessionId: string(v, 'resumeSessionId'),
           generation: string(v, 'generation'),
           commandId: string(v, 'commandId'),
-          ...(v.relocation !== undefined
-            ? { relocation: { fromCwd: string(object(v.relocation), 'fromCwd') } }
-            : {}),
+          ...decodeNativeWorkerResumeChanges(v),
         },
         launch: decodeNativeWorkerLaunch(p.launch),
       };

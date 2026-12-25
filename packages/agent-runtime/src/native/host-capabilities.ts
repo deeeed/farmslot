@@ -47,6 +47,12 @@ const HOST_CAPABILITY_REQUIREMENTS: readonly CapabilityRequirement[] = [
   },
   {
     needed: (request) =>
+      request.method === NATIVE_WORKER_RESUME && Boolean(request.params.accountSwitch),
+    supported: (host) => Boolean(host.supportsWorkerAccountSwitch),
+    message: 'Native host upgrade required for worker account switches',
+  },
+  {
+    needed: (request) =>
       request.method === NATIVE_WORKER_RESUME ||
       (request.method === NATIVE_WORKER_CANCEL && Boolean(request.resumeCommandId)),
     supported: (host) => Boolean(host.supportsWorkerResumeFence),

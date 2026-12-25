@@ -1,3 +1,6 @@
+import type { NativeProfileReference, NativeProfileScope } from '../rpc/native-profile.js';
+
+import type { PrivacyTier } from './privacy-tier.js';
 import type { RunnerReasoningReceipt } from './runner-reasoning.js';
 import type { RunnerSessionUsage, RunStatus } from './runs.js';
 
@@ -55,7 +58,16 @@ export interface NativeWorkerSessionBinding {
     resumeOnly?: boolean;
     /** Continue an operator-held terminal finding without replacing its live process. */
     continueLive?: boolean;
+    /** Move the saved conversation to this profile; committed to the binding once resumed. */
+    accountSwitch?: NativeWorkerAccountSwitch;
   };
+}
+
+/** An automatic move to another account, fixed to the scope and tier it was allowed under. */
+export interface NativeWorkerAccountSwitch {
+  profile: NativeProfileReference;
+  scope: NativeProfileScope;
+  privacyTier: PrivacyTier;
 }
 
 /** A pending recovery can own a new process even while the last recorded generation is closed. */

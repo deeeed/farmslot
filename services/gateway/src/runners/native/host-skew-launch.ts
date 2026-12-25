@@ -14,6 +14,7 @@ import {
   nativeProfileSessionParams,
   type NativeSessionInfo,
   type NativeSessionListResult,
+  type NativeWorkerAccountSwitch,
   type NativeWorkerSessionBinding,
 } from '@farmslot/protocol';
 
@@ -301,6 +302,14 @@ export type ResumeNativeWorkerOptions = (
       assertCurrent: () => void;
     }
   | { purpose: 'blocked-worker'; commandId: string; assertCurrent: () => void }
+  | {
+      /** Continue on another account after `failedCommandId` ran out of quota. */
+      purpose: 'account-switch';
+      commandId: string;
+      failedCommandId: string;
+      accountSwitch: NativeWorkerAccountSwitch;
+      assertCurrent: () => void;
+    }
   | {
       purpose: 'handoff';
       contextId: string;

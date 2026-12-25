@@ -19,10 +19,17 @@ import { selectAgentContext } from '../../agents/contexts.js';
 import {
   RunnerContextTooLargeError,
   RunnerExecutionError,
+  RunnerQuotaExhaustedError,
 } from '../../runners/runner-execution-error.js';
 import { getRun } from '../../runs/store.js';
 import { tryOfferProviderFallback } from '../provider-fallback.js';
 
+import {
+  fenceExhaustedAccount,
+  finishPendingAccountSwitch,
+  hasPendingAccountSwitch,
+  switchExhaustedAccount,
+} from './account-failover.js';
 import { type BlockedDecisionOptions, createBlockedDecision } from './decisions.js';
 import { checkAgentLive, readOpenWorkerQuestion, waitForWorkerStart } from './liveness.js';
 import { buildNudgeMessage, sendOneShotWorkerInstruction } from './nudges.js';
@@ -209,20 +216,29 @@ export async function createMonitorDecision(
   }
 }
 
+/** The answer when the run's policy already moved the worker to another account. */
+export const ACCOUNT_SWITCHED = 'account-switched';
+
 /** Hold on a failed provider: restore it and Continue, switch where privacy allows, or abort. */
 export async function createRunnerUnavailableDecision(
   ctx: MonitorLoopContext,
   message: string,
+  quota?: RunnerQuotaExhaustedError,
 ): Promise<string> {
+  if (quota) currentMonitorContext(ctx);
+  if (quota?.switchPending && (await finishPendingAccountSwitch(ctx))) return ACCOUNT_SWITCHED;
+  if (quota && !quota.switchPending) await fenceExhaustedAccount(ctx);
   const offer = await tryOfferProviderFallback(
     {
       runId: ctx.runId,
       step: PipelineSteps.MONITOR,
-      cause: 'runner_unavailable',
+      cause: quota ? 'usage_limit' : 'runner_unavailable',
       detail: message,
     },
     broadcastMonitorEvent,
   );
+  if (quota && !quota.switchPending && offer && (await switchExhaustedAccount(ctx, quota, offer)))
+    return ACCOUNT_SWITCHED;
   return createMonitorDecision(
     ctx,
     ctx.runId,
@@ -329,8 +345,11 @@ export async function observeUntilRunnerAvailable(
       console.log(
         `[run-monitor] run ${ctx.runId.slice(0, 8)} — runner failed its turn; blocking instead of failing: ${error.message}`,
       );
-      const actionId = await createRunnerUnavailableDecision(ctx, error.message);
+      const quota = error instanceof RunnerQuotaExhaustedError ? error : undefined;
+      const actionId = await createRunnerUnavailableDecision(ctx, error.message, quota);
       if (actionId === 'abort') return 'aborted';
+      // Continue on an unfinished switch tries it again; its worker is stopped until then.
+      if (actionId === ACCOUNT_SWITCHED || (quota && hasPendingAccountSwitch(ctx))) continue;
       await deliverRunnerResume(ctx, error.message, error.observedAt);
       ctx.answeredFailureAt = error.observedAt;
     }

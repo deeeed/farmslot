@@ -4,6 +4,7 @@ import {
   deepFreeze,
   isValidDomainName,
   normalizeProjectWorkflowDefaults,
+  parseAutoFailover,
   parsePrivacyTier,
   type ProjectConfig,
   validateQaConfig,
@@ -76,6 +77,7 @@ function validateProjectConfigSections(
   validateBacklogConfig(projectJson, projectConfig);
   normalizeRawSlotSelection(projectJson.slot_selection, projectConfig);
   parsePrivacyTier(projectJson.privacy_tier, `${projectConfig}: privacy_tier`);
+  parseAutoFailover(projectJson.auto_failover, `${projectConfig}: auto_failover`);
   validateRoadmapConfig(projectJson, projectConfig);
   const debrief = normalizeRawProjectDebrief(projectJson.debrief, projectConfig);
   validateScriptedConfig(projectJson, projectConfig);

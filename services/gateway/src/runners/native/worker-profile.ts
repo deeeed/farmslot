@@ -61,15 +61,24 @@ export async function nativeProfileAllowedSlots(
 }
 
 export function nativeWorkerProfileMatches(
-  info: Pick<NativeSessionInfo, 'profileId' | 'accountContextId' | 'runner' | 'executionNodeId'>,
-  binding: Pick<NativeWorkerSessionBinding, 'profile'>,
+  info: Pick<
+    NativeSessionInfo,
+    'profileId' | 'accountContextId' | 'runner' | 'executionNodeId' | 'generation'
+  >,
+  binding: Pick<NativeWorkerSessionBinding, 'profile' | 'recovery'>,
 ): boolean {
+  const { recovery } = binding;
+  // The generation a recorded account switch started runs on its target, before the binding says so.
+  const profile =
+    recovery?.accountSwitch && info.generation !== recovery.fromGeneration
+      ? recovery.accountSwitch.profile
+      : binding.profile;
   return (
-    info.profileId === binding.profile?.profileId &&
-    (!binding.profile ||
-      (info.accountContextId === binding.profile.accountContextId &&
-        info.runner === binding.profile.runner &&
-        info.executionNodeId === binding.profile.executionNodeId))
+    info.profileId === profile?.profileId &&
+    (!profile ||
+      (info.accountContextId === profile.accountContextId &&
+        info.runner === profile.runner &&
+        info.executionNodeId === profile.executionNodeId))
   );
 }
 

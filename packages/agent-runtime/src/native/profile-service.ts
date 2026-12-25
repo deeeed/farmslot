@@ -54,6 +54,7 @@ export function validateNativeProfileParams(params: Record<string, unknown>): vo
           'accountContextId',
           'scope',
           'failoverPriority',
+          'authOverlay',
         ].includes(key),
     )
   )
@@ -88,6 +89,8 @@ export async function routeNativeProfile(
         !Number.isInteger(params.failoverPriority))
     )
       throw new Error('failoverPriority must be a finite integer');
+    if (params.authOverlay !== undefined && params.authOverlay !== true)
+      throw new Error('authOverlay must be true when set');
     return {
       profile: await addNativeProfile({
         profileId: id,
@@ -97,6 +100,7 @@ export async function routeNativeProfile(
         ...(params.failoverPriority !== undefined
           ? { failoverPriority: params.failoverPriority }
           : {}),
+        ...(params.authOverlay ? { authOverlay: true } : {}),
       }),
     };
   }

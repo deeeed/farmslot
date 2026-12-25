@@ -617,6 +617,7 @@ export function buildCollisionSuccessorParams(
     effort: current.effort,
     safetyTier: current.safetyTier,
     privacyTier: current.privacyTier,
+    autoFailover: current.autoFailover,
     app: current.app,
     prNumber: hasValidPrNumber(current) ? current.prNumber : undefined,
     parentRunId: current.id,
