@@ -353,3 +353,32 @@ test('an ended request is recognised without looking up its intent', async (t) =
   const store = { committedIntent: () => assert.fail('looked up the intent') };
   assert.equal(submissionAwaitsStart(cancelled, store), false);
 });
+
+test('a reload that moves a request to another team does not end the sweep', async (t) => {
+  const f = await fixture(t);
+  const other = await f.store.saveTeam('owner', { ...f.team.config, name: 'Other' });
+  const ids = [];
+  for (const [index, teamId] of [f.team.id, other.id, other.id, f.team.id].entries()) {
+    const { id } = await f.store.submit('owner', {
+      teamId,
+      pr: { host: 'github.com', repo, number: index + 1 },
+      autoStart: false,
+      idempotencyKey: `request-${index}`,
+      source: { client: 'test' },
+      review: { mode: 'cold' },
+    });
+    ids.push(id);
+  }
+  duringRead = async () => {
+    duringRead = undefined;
+    const replacement = JSON.parse(await readFile(f.file, 'utf8'));
+    replacement.teams = replacement.teams.filter((team: { id: string }) => team.id !== other.id);
+    for (const submission of replacement.submissions) submission.request.teamId = f.team.id;
+    replacement.submissions[2].cancelledAt = new Date().toISOString();
+    await writeFile(f.file, JSON.stringify(replacement));
+    await f.service.reload();
+  };
+  assert.equal(await sweep(f.service), 6);
+  const admitted = ids.map((id) => Boolean(f.store.submission(id, 'owner').intentId));
+  assert.deepEqual(admitted, [true, true, false, true], 'the third was cancelled by the reload');
+});
