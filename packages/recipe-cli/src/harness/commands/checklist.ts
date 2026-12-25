@@ -332,6 +332,23 @@ function subtaskParentGates(
   }
 }
 
+/** The mark engine alone decides whether a mark completes the run, and stops there if asked. */
+function runMarkScript(
+  args: string[],
+  beforeCompletion: (() => void) | undefined,
+): SpawnSyncReturns<Buffer> {
+  const mark = (env: NodeJS.ProcessEnv = {}) =>
+    spawnSync(process.execPath, [MARK_SCRIPT, ...args], {
+      stdio: 'inherit',
+      env: { ...markCallerEnv(), ...env },
+    });
+  if (!beforeCompletion) return mark();
+  const result = mark({ [STOP_BEFORE_COMPLETION]: '1' });
+  if (result.status !== STOPPED_BEFORE_COMPLETION) return result;
+  beforeCompletion();
+  return mark();
+}
+
 export async function handleChecklist(
   argv: string[],
   options: ChecklistCommandOptions = {},
@@ -382,16 +399,7 @@ export async function handleChecklist(
   if (!stepGatesReady(resolvedTaskDir, step, gates, targetOverrides.checklist)) return EXIT.runtime;
   if (step === 'complete') options.beforeComplete?.(resolvedTaskDir);
 
-  const mark = (env: NodeJS.ProcessEnv = {}) =>
-    spawnSync(process.execPath, [MARK_SCRIPT, resolvedTaskDir, ...forwarded], {
-      stdio: 'inherit',
-      env: { ...markCallerEnv(), ...env },
-    });
-  let result = mark(beforeCompletion && { [STOP_BEFORE_COMPLETION]: '1' });
-  if (beforeCompletion && result.status === STOPPED_BEFORE_COMPLETION) {
-    beforeCompletion();
-    result = mark();
-  }
+  const result = runMarkScript([resolvedTaskDir, ...forwarded], beforeCompletion);
   if (result.error) {
     console.error(`${host} checklist mark: ${result.error.message}`);
     return EXIT.runtime;

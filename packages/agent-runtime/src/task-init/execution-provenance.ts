@@ -15,10 +15,9 @@ import {
   removeTaskPinTreeSync,
   retainTaskInput,
   taskInputDigest,
-  taskInputDigests,
   taskInstallationDigests,
 } from './pin.js';
-import { PIN_RECORD, readPinRecord } from './pin-record.js';
+import { checkRetainedTrees, installPin } from './pin-record.js';
 
 export type TaskRecipeBindingIdentity = Pick<
   RecipeConformanceIdentity,
@@ -155,9 +154,6 @@ export function taskPinReleasedMessage(pin: string, runId?: string): string {
 const receiptFile = 'artifacts/harness-provenance.json';
 const within = (root: string, file: string): boolean =>
   file === root || file.startsWith(`${root}${path.sep}`);
-/** The entry itself lives in the pin, not only what a link there or here points to. */
-const isPinEntry = (pin: string, file: string): boolean =>
-  within(pin, fs.realpathSync(path.dirname(file)));
 const pinPaths = new WeakMap<TaskExecutionInput, Map<string, string>>();
 // The shared machine home expands `~`; a raw FARMSLOT_HOME would resolve
 // against the task checkout and retain the tooling inside the product source.
@@ -361,28 +357,14 @@ export function verifyTaskExecutionProvenance(
         'A retained task input escapes its task directory.',
       );
   }
-  // A scripted task links its installation, whose files are outside the pin and its record.
-  const record = context.reuseContentCheck && !installed ? readPinRecord(pin) : undefined;
-  const packageTree = {
-    path: installed ? fs.realpathSync(value.source.packageRoot) : value.source.packageRoot,
-    sha256: value.packageTreeSha256,
-  };
-  const trees = [
-    ...value.retainedInputs.map(({ path: input, sha256: digest }, index) => ({
-      path: installed && index === 0 ? distribution : input,
-      sha256: digest,
-    })),
-    packageTree,
-  ].filter((tree) => !(record?.unchanged && isPinEntry(pin, tree.path)));
-  const digests = (installed ? taskInstallationDigests : taskInputDigests)(
-    trees.map((tree) => tree.path),
+  const { changed, record } = checkRetainedTrees(
+    pin,
+    value,
+    installed ? distribution : undefined,
+    context.reuseContentCheck === true,
   );
-  const changed = trees.find((tree, index) => digests[index] !== tree.sha256);
-  if (changed && changed !== packageTree)
-    throw new TaskProvenanceError(
-      'TASK_INPUT_CHANGED',
-      `Retained task input changed: ${changed.path}`,
-    );
+  if (changed && changed !== 'package')
+    throw new TaskProvenanceError('TASK_INPUT_CHANGED', `Retained task input changed: ${changed}`);
   const manifest: unknown = JSON.parse(
     fs.readFileSync(path.join(value.source.packageRoot, 'package.json'), 'utf8'),
   );
@@ -637,8 +619,7 @@ function writeTaskExecution(
       }) + '\n',
       { mode: 0o444, flag: 'wx' },
     );
-    fs.writeFileSync(path.join(staging, PIN_RECORD), '', { mode: 0o600, flag: 'wx' });
-    fs.renameSync(staging, pin);
+    installPin(staging, pin);
     fs.mkdirSync(path.join(taskDir, 'artifacts'), { recursive: true });
     fs.writeFileSync(staged(receiptPath), JSON.stringify(receipt, null, 2) + '\n', {
       flag: 'wx',

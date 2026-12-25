@@ -4,6 +4,9 @@ import path from 'node:path';
 
 import { RUNTIME_VERSION } from '../version.js';
 
+import type { TaskExecutionProvenance } from './execution-provenance.js';
+import { taskInputDigests, taskInstallationDigests } from './pin.js';
+
 /** Bump when the fingerprint changes meaning. */
 const RECORD_FORMAT = 1;
 const SECOND_NS = 1_000_000_000n;
@@ -12,7 +15,13 @@ const SECOND_NS = 1_000_000_000n;
  * Written empty with the pin and only ever overwritten in place, so recording changes no
  * directory of the pin. It goes with the pin. The sharing pass (task-pins.cjs) leaves it alone.
  */
-export const PIN_RECORD = '.content-check';
+const PIN_RECORD = '.content-check';
+
+/** Put a finished pin in place with an empty record. */
+export function installPin(staging: string, pin: string): void {
+  fs.writeFileSync(path.join(staging, PIN_RECORD), '', { mode: 0o600, flag: 'wx' });
+  fs.renameSync(staging, pin);
+}
 
 /**
  * Everything lstat reports about every entry of a pin but the record itself. An unprivileged
@@ -71,7 +80,7 @@ function storeChangeTime(pin: string): bigint | undefined {
   });
 }
 
-export interface PinRecord {
+interface PinRecord {
   /** Nothing in the pin has changed since the content check it records. */
   unchanged: boolean;
   /** Record a passed content check. Call it only once every check of the task has passed. */
@@ -79,7 +88,7 @@ export interface PinRecord {
 }
 
 /** Compare a pin with its record, before any of its content is read, so a later write shows. */
-export function readPinRecord(pin: string): PinRecord {
+function readPinRecord(pin: string): PinRecord {
   const now = ifStoreAllows(() => storeChangeTime(pin));
   const recorded = ifStoreAllows(() => fs.readFileSync(path.join(pin, PIN_RECORD), 'utf8'));
   const current = recorded === undefined ? undefined : ifStoreAllows(() => pinFingerprint(pin));
@@ -101,4 +110,40 @@ export function readPinRecord(pin: string): PinRecord {
       );
     },
   };
+}
+
+/**
+ * Compare every retained tree with its receipt digest: the first changed input's path, or
+ * `package`. With `reuse`, trees inside a pin that is unchanged since its record are not read,
+ * and `record.save()` keeps this check for the next mark. `installation` is a scripted task's
+ * linked CLI, whose files are outside the pin and so have no record.
+ */
+export function checkRetainedTrees(
+  pin: string,
+  receipt: TaskExecutionProvenance,
+  installation: string | undefined,
+  reuse: boolean,
+): { changed: string | undefined; record: PinRecord | undefined } {
+  const record = reuse && !installation ? readPinRecord(pin) : undefined;
+  // The entry itself must live in the pin, not only what a link there points to.
+  const covered = (file: string): boolean =>
+    record?.unchanged === true &&
+    `${fs.realpathSync(path.dirname(file))}${path.sep}`.startsWith(`${pin}${path.sep}`);
+  const { packageRoot } = receipt.source;
+  const trees = [
+    ...receipt.retainedInputs.map((input, index) => ({
+      name: input.path,
+      path: installation && index === 0 ? installation : input.path,
+      sha256: input.sha256,
+    })),
+    {
+      name: 'package',
+      path: installation ? fs.realpathSync(packageRoot) : packageRoot,
+      sha256: receipt.packageTreeSha256,
+    },
+  ].filter((tree) => !covered(tree.path));
+  const digests = (installation ? taskInstallationDigests : taskInputDigests)(
+    trees.map((tree) => tree.path),
+  );
+  return { changed: trees.find((tree, index) => digests[index] !== tree.sha256)?.name, record };
 }
