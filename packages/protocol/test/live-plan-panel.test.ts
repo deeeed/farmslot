@@ -143,6 +143,19 @@ test('a run that records only its PR number finds the monitor through its projec
   assert.equal(needsYourCall[0]?.group, undefined, 'only In Flight is grouped');
 });
 
+test("an idle chat's PR is listed once when its linked run shows it, and stays when that run failed", () => {
+  const api = lane('api', 'idle', [7]);
+  api.workLinks!.runIds.push('r1');
+  const keys = (status: LivePlanRun['status']) =>
+    build({
+      sessions: [api],
+      runs: [{ id: 'r1', status, ticketOrPr: 'T-1', project: 'app-farm', prNumber: 7 }],
+      monitors: [monitor(7)],
+    }).inFlight.map((row) => [row.key, row.links?.map((link) => link.label)]);
+  assert.deepEqual(keys('reviewing'), [['run:r1', ['PR #7', 'Chat']]]);
+  assert.deepEqual(keys('failed'), [['pr:acme/app#7', ['Chat']]]);
+});
+
 test('Needs Your Call lists only open decisions, a lane question and a stopped repair', () => {
   const graphCard = (
     id: string,

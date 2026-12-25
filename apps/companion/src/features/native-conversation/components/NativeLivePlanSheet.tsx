@@ -237,7 +237,7 @@ export function NativeLivePlanSheet({
                 style={nativeStyles.compactAction}
                 onPress={() => open({ kind: 'graph', graphId: graph.graph.id })}
               >
-                <Text style={nativeStyles.compactActionText}>Plan</Text>
+                <Text style={styles.jumpText}>Plan</Text>
               </Pressable>
             ) : null
           }

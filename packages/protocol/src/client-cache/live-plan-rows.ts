@@ -129,6 +129,20 @@ function openPrs(
   );
 }
 
+/** A linked run that has its own row already shows this PR, its status and the jump to this chat. */
+function shownByLinkedRun(
+  session: LivePlanSession,
+  pr: NativeSessionPrLink,
+  { facts, runsById, sessionByRun }: LivePlanScope,
+): boolean {
+  return (session.workLinks?.runIds ?? []).some((runId) => {
+    const run = sessionByRun.get(runId) === session ? runsById.get(runId) : undefined;
+    if (!run || !(ACTIVE_RUN.has(run.status) || CALL_RUN.has(run.status))) return false;
+    const runPr = facts.prForRun(run);
+    return runPr !== undefined && nativeSessionPrKey(runPr) === nativeSessionPrKey(pr);
+  });
+}
+
 /**
  * Keeps an idle lane's open PRs reachable. Without a monitor the panel has no forge state for a
  * link, so the row says `linked` rather than claiming the PR is open.
@@ -136,6 +150,7 @@ function openPrs(
 function idleSessionPrRows(session: LivePlanSession, scope: LivePlanScope): LivePlanRow[] {
   if (!IDLE_STATES.has(session.state)) return [];
   return openPrs(session, scope)
+    .filter((pr) => !shownByLinkedRun(session, pr, scope))
     .slice(0, PRS_PER_SESSION)
     .map((pr) => {
       const monitor = scope.facts.monitorFor(pr);
