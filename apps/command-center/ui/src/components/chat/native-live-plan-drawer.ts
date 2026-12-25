@@ -3,7 +3,9 @@ import { customElement, property, state } from 'lit/decorators.js';
 
 import {
   buildLivePlanSections,
+  type LivePlanChatCard,
   livePlanGraphForSession,
+  type LivePlanLink,
   type LivePlanRow,
   type LivePlanSections,
   livePlanSessionTree,
@@ -12,15 +14,19 @@ import {
   Methods,
   type NativeSessionListResult,
   type NativeSessionSummary,
+  type PRWatchListResult,
   type RunListRow,
+  type WorkGraphCardListResult,
   type WorkGraphProjection,
 } from '@farmslot/protocol';
-import { nativeObservationQuery } from '@farmslot/protocol/client-cache';
+import { nativeObservationQuery, resourceQuery } from '@farmslot/protocol/client-cache';
 
 import { getResourceNativeOwnerId } from '../../resource-cache.js';
 import { getState, subscribe } from '../../state.js';
 import { colors } from '../../styles/theme-tokens.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
+
+const PR_MONITORS_QUERY = resourceQuery<PRWatchListResult>(Methods.PR_WATCH_LIST, {});
 
 const DRAWER_STYLE = html`<style>
   .live-plan-drawer {
@@ -33,7 +39,8 @@ const DRAWER_STYLE = html`<style>
     flex-direction: column;
     gap: 8px;
     width: min(340px, 92%);
-    padding: 10px 12px;
+    /* The last row scrolls clear of the floating Co-Pilot button. */
+    padding: 10px 12px 72px;
     overflow-y: auto;
     border-left: 1px solid #262640;
     background: ${colors.bgSurface};
@@ -61,14 +68,48 @@ const DRAWER_STYLE = html`<style>
     border: 1px solid #262640;
     border-radius: 6px;
     color: ${colors.textPrimary};
-    text-decoration: none;
   }
-  a.live-plan-row:hover {
+  .live-plan-drawer .live-plan-row .live-plan-open {
+    display: flex;
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 8px;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    text-decoration: none;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+  }
+  .live-plan-drawer .live-plan-row .live-plan-open:hover {
     background: ${colors.bgCardHover};
   }
-  a.live-plan-row:focus-visible {
+  .live-plan-drawer .live-plan-row .live-plan-open:focus-visible,
+  .live-plan-drawer .live-plan-row .live-plan-jump:focus-visible {
     outline: 1.5px solid ${colors.accent};
-    outline-offset: -1px;
+    outline-offset: 1px;
+  }
+  .live-plan-drawer .live-plan-row .live-plan-jump {
+    padding: 1px 6px;
+    border: 1px solid ${colors.borderControl};
+    border-radius: 999px;
+    color: ${colors.textOnAccentTint};
+    text-decoration: none;
+  }
+  .live-plan-drawer .live-plan-row .live-plan-jump:hover {
+    background: ${colors.bgCardHover};
+  }
+  .live-plan-group {
+    margin: 6px 0 3px;
+    color: ${colors.textSecondary};
+    font-weight: 600;
+    overflow-wrap: anywhere;
   }
   .live-plan-row[data-tone='attention'] {
     border-color: ${colors.statusWarn};
@@ -87,15 +128,18 @@ const DRAWER_STYLE = html`<style>
 /**
  * Live Plan drawer (MANUAL-000245): the Lead's WorkGraph, its ADR-079 session tree and their
  * runs in four sections. Every input is an existing WebSocket-fed client cache (app state for
- * graphs and runs, the shared native session list read), so the view re-renders on events and
- * never polls.
+ * graphs, runs and backlog; shared reads for sessions, PR monitors and pinned cards), so the view
+ * re-renders on events and never polls. It only navigates: gates are answered where they live.
  */
 @customElement('native-live-plan-drawer')
 export class NativeLivePlanDrawer extends LitElement {
   @property() sessionId = '';
+  /** Decision cards of the open chat; a row asks the chat to show one with `live-plan-card`. */
+  @property({ attribute: false }) chatCards: readonly LivePlanChatCard[] = [];
 
   @state() private graphs: readonly WorkGraphProjection[] = getState().workGraphs;
   @state() private runs: readonly RunListRow[] = getState().runs;
+  @state() private backlog = getState().backlogItems;
   @state() private sessions: readonly NativeSessionSummary[] = [];
   @state() private shippedOpen = false;
   private unsubscribe?: () => void;
@@ -107,6 +151,9 @@ export class NativeLivePlanDrawer extends LitElement {
         : [];
     },
   );
+  private readonly monitorsQuery = new ResourceQueryController<PRWatchListResult>(this);
+  private readonly cardsQuery = new ResourceQueryController<WorkGraphCardListResult>(this);
+  private cardsGraphId?: string;
 
   protected override createRenderRoot() {
     return this;
@@ -117,6 +164,7 @@ export class NativeLivePlanDrawer extends LitElement {
     this.unsubscribe = subscribe((appState) => {
       if (appState.workGraphs !== this.graphs) this.graphs = appState.workGraphs;
       if (appState.runs !== this.runs) this.runs = appState.runs;
+      if (appState.backlogItems !== this.backlog) this.backlog = appState.backlogItems;
     });
     const owner = getResourceNativeOwnerId();
     this.sessionsQuery.setQuery(
@@ -124,6 +172,7 @@ export class NativeLivePlanDrawer extends LitElement {
         ? nativeObservationQuery<NativeSessionListResult>(Methods.NATIVE_SESSION_LIST, {}, owner)
         : undefined,
     );
+    this.monitorsQuery.setQuery(PR_MONITORS_QUERY);
   }
 
   override disconnectedCallback(): void {
@@ -134,6 +183,16 @@ export class NativeLivePlanDrawer extends LitElement {
 
   protected override willUpdate(changed: PropertyValues<this>): void {
     if (changed.has('sessionId')) this.shippedOpen = false;
+    const graph = livePlanGraphForSession(this.graphs, this.sessionId);
+    // The list row only counts pinned cards; read them when there are any.
+    const graphId = graph?.cardCount ? graph.graph.id : undefined;
+    if (graphId === this.cardsGraphId) return;
+    this.cardsGraphId = graphId;
+    this.cardsQuery.setQuery(
+      graphId
+        ? resourceQuery<WorkGraphCardListResult>(Methods.WORK_GRAPH_CARD_LIST, { graphId })
+        : undefined,
+    );
   }
 
   private sections(): { graph?: WorkGraphProjection; sections: LivePlanSections } {
@@ -143,43 +202,80 @@ export class NativeLivePlanDrawer extends LitElement {
       graph,
       sessions,
       runs: this.runs,
+      monitors: this.monitorsQuery.state.data?.monitors,
+      backlog: this.backlog,
+      chatCards: this.chatCards,
+      graphCards: this.cardsGraphId ? this.cardsQuery.state.data?.cards : undefined,
       startOfDayMs: livePlanStartOfDay(Date.now()),
     });
     return graph ? { graph, sections } : { sections };
   }
 
+  private openCard(cardKey: string): void {
+    this.dispatchEvent(new CustomEvent('live-plan-card', { detail: cardKey, bubbles: true }));
+    // On a phone the drawer covers the chat the card is in.
+    if (window.innerWidth < 700) this.close();
+  }
+
+  private renderJump({ target, label }: LivePlanLink, className: string, body: unknown = label) {
+    const external = target.kind === 'pr';
+    return html`<a
+      class=${className}
+      data-testid=${`native-${className}`}
+      href=${livePlanTargetRoute(target)}
+      target=${external ? '_blank' : nothing}
+      rel=${external ? 'noopener' : nothing}
+      >${body}</a
+    >`;
+  }
+
   private renderRow(row: LivePlanRow): TemplateResult {
-    const body = html`<strong>${row.label}</strong> ${row.detail
+    const { cardKey, target, label } = row;
+    const body = html`<strong>${label}</strong> ${row.detail
         ? html`<span class="live-plan-muted">${row.detail}</span>`
         : nothing}
       ${row.badge ? html`<span class="live-plan-muted">${row.badge}</span>` : nothing}`;
-    return row.target
-      ? html`<a
-          class="live-plan-row"
-          data-testid="native-live-plan-row"
-          data-key=${row.key}
-          data-tone=${row.tone}
-          href=${livePlanTargetRoute(row.target)}
-          target=${row.target.kind === 'pr' ? '_blank' : nothing}
-          rel=${row.target.kind === 'pr' ? 'noopener' : nothing}
-          >${body}</a
-        >`
-      : html`<div
-          class="live-plan-row"
-          data-testid="native-live-plan-row"
-          data-key=${row.key}
-          data-tone=${row.tone}
-        >
-          ${body}
-        </div>`;
+    return html`<div
+      class="live-plan-row"
+      data-testid="native-live-plan-row"
+      data-key=${row.key}
+      data-tone=${row.tone}
+    >
+      ${cardKey
+        ? html`<button
+            type="button"
+            class="live-plan-open"
+            data-testid="native-live-plan-open"
+            @click=${() => this.openCard(cardKey)}
+          >
+            ${body}
+          </button>`
+        : target
+          ? this.renderJump({ target, label }, 'live-plan-open', body)
+          : body}
+      ${row.links?.map((link) => this.renderJump(link, 'live-plan-jump'))}
+    </div>`;
   }
 
-  private renderSection(id: string, title: string, rows: readonly LivePlanRow[], empty: string) {
+  private renderSection(
+    id: string,
+    title: string,
+    rows: readonly LivePlanRow[],
+    hidden: number,
+    empty: string,
+  ) {
     return html`<section class="live-plan-section" data-testid=${`native-live-plan-section-${id}`}>
-      <h4>${title} (${rows.length})</h4>
-      ${rows.length
-        ? rows.map((row) => this.renderRow(row))
-        : html`<span class="live-plan-muted">${empty}</span>`}
+      <h4>${title} (${rows.length + hidden})</h4>
+      ${rows.map(
+        (row, index) =>
+          html`${row.group && row.group !== rows[index - 1]?.group
+            ? html`<div class="live-plan-group" data-testid="native-live-plan-group">
+                ${row.group}
+              </div>`
+            : nothing}${this.renderRow(row)}`,
+      )}
+      ${rows.length ? nothing : html`<span class="live-plan-muted">${empty}</span>`}
+      ${hidden ? html`<span class="live-plan-muted">${hidden} more not shown</span>` : nothing}
     </section>`;
   }
 
@@ -228,13 +324,21 @@ export class NativeLivePlanDrawer extends LitElement {
           'needs-your-call',
           'Needs Your Call',
           sections.needsYourCall,
+          sections.hidden.needsYourCall,
           'Nothing waiting on you.',
         )}
-        ${this.renderSection('in-flight', 'In Flight', sections.inFlight, 'Nothing running.')}
+        ${this.renderSection(
+          'in-flight',
+          'In Flight',
+          sections.inFlight,
+          sections.hidden.inFlight,
+          'Nothing running.',
+        )}
         ${this.renderSection(
           'up-next',
           'Dependencies & Up Next',
           sections.upNext,
+          sections.hidden.upNext,
           'Nothing queued.',
         )}
         <section class="live-plan-section" data-testid="native-live-plan-section-shipped-today">
@@ -248,7 +352,10 @@ export class NativeLivePlanDrawer extends LitElement {
           >
             Shipped Today (${shipped.count})
           </button>
-          ${this.shippedOpen ? shipped.recent.map((row) => this.renderRow(row)) : nothing}
+          ${this.shippedOpen
+            ? html`<p class="live-plan-muted">${shipped.summary}</p>
+                ${shipped.recent.map((row) => this.renderRow(row))}`
+            : nothing}
         </section>
       </aside>`;
   }

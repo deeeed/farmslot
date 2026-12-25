@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { View } from 'react-native';
 
 import { NATIVE_ATTACHMENT_MAX_COUNT, type NativeSessionInfo } from '@farmslot/protocol';
@@ -17,6 +18,7 @@ import { useNativeSessionActivity } from '../use-native-session-activity';
 import { useNativeSessionOutline } from '../use-native-session-outline';
 import { useNativeSkillActions } from '../use-native-skill-actions';
 
+import { LivePlanCardsContext } from './live-plan-cards-context';
 import { NativeActiveSubagentsStrip } from './NativeActiveSubagentsStrip';
 import { NativeConversationComposer } from './NativeConversationComposer';
 import { NativeConversationHeader } from './NativeConversationHeader';
@@ -205,6 +207,11 @@ export function NativeConversationBody(body: NativeConversationBodyProps) {
   const outline = useNativeSessionOutline(vm.session, vm.entries, !vm.workerLabel);
   const rollover = useRolloverPanel(vm.session, screenProps.onRolledOver);
   const interrupt = vm.canStop ? composerState.handleStop : undefined;
+  const { onSelectArtifact } = body;
+  const planCards = useMemo(
+    () => ({ cards: meta.artifacts, onSelect: onSelectArtifact }),
+    [meta.artifacts, onSelectArtifact],
+  );
 
   return (
     <>
@@ -219,42 +226,44 @@ export function NativeConversationBody(body: NativeConversationBodyProps) {
           onClose={activity.close}
         />
       ) : null}
-      <NativeConversationHeader
-        selected={selected}
-        transparentBackground={transparentBackground}
-        inlineIdentity={screenProps.embedded ?? false}
-        connected={vm.connected}
-        session={vm.session}
-        openingPrompt={vm.historyObservation.data?.openingPrompt}
-        livenessSummary={meta.livenessSummary}
-        activity={activity.header}
-        workerLabel={vm.workerLabel}
-        work={vm.work}
-        error={vm.error}
-        historyNotice={vm.historyNotice}
-        hasRefreshError={Boolean(vm.historyObservation.error || vm.inventoryObservation.error)}
-        hasInventoryError={Boolean(vm.inventoryObservation.error)}
-        hasRunError={Boolean(vm.runObservation?.error)}
-        displayMode={displayMode}
-        artifactCount={meta.artifactCount}
-        openDecisionCount={meta.openDecisionCount}
-        contextFill={meta.contextFill}
-        sessionAnalytics={meta.sessionAnalytics}
-        watched={screenProps.watched ?? false}
-        onToggleWatch={screenProps.onToggleWatch}
-        onCycleDisplayMode={onCycleDisplayMode}
-        onOpenArtifacts={meta.openArtifacts}
-        onOpenContextMeter={meta.openContextMeter}
-        loadingOmitted={Boolean(vm.historyObservation.loadingOmitted)}
-        onLoadOmitted={body.onLoadOmitted}
-        onOpenOutline={outline.open}
-        onRefresh={body.onRefresh}
-        onRetryRun={body.onRetryRun}
-        skillsDisabled={!composerState.composerEditable}
-        onInsertSkills={skillActions.insertSkills}
-        onRollOver={rollover.show}
-        onLoadSkills={skillActions.loadSkills}
-      />
+      <LivePlanCardsContext.Provider value={planCards}>
+        <NativeConversationHeader
+          selected={selected}
+          transparentBackground={transparentBackground}
+          inlineIdentity={screenProps.embedded ?? false}
+          connected={vm.connected}
+          session={vm.session}
+          openingPrompt={vm.historyObservation.data?.openingPrompt}
+          livenessSummary={meta.livenessSummary}
+          activity={activity.header}
+          workerLabel={vm.workerLabel}
+          work={vm.work}
+          error={vm.error}
+          historyNotice={vm.historyNotice}
+          hasRefreshError={Boolean(vm.historyObservation.error || vm.inventoryObservation.error)}
+          hasInventoryError={Boolean(vm.inventoryObservation.error)}
+          hasRunError={Boolean(vm.runObservation?.error)}
+          displayMode={displayMode}
+          artifactCount={meta.artifactCount}
+          openDecisionCount={meta.openDecisionCount}
+          contextFill={meta.contextFill}
+          sessionAnalytics={meta.sessionAnalytics}
+          watched={screenProps.watched ?? false}
+          onToggleWatch={screenProps.onToggleWatch}
+          onCycleDisplayMode={onCycleDisplayMode}
+          onOpenArtifacts={meta.openArtifacts}
+          onOpenContextMeter={meta.openContextMeter}
+          loadingOmitted={Boolean(vm.historyObservation.loadingOmitted)}
+          onLoadOmitted={body.onLoadOmitted}
+          onOpenOutline={outline.open}
+          onRefresh={body.onRefresh}
+          onRetryRun={body.onRetryRun}
+          skillsDisabled={!composerState.composerEditable}
+          onInsertSkills={skillActions.insertSkills}
+          onRollOver={rollover.show}
+          onLoadSkills={skillActions.loadSkills}
+        />
+      </LivePlanCardsContext.Provider>
       {renderHealthBanner(body, rollover)}
       {renderReadStatus(meta)}
       {selected && vm.runProgress && !(screenProps.hideRunProgressStrip ?? false) ? (

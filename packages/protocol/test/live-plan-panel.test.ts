@@ -1,0 +1,340 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import {
+  buildLivePlanSections,
+  type LivePlanInput,
+  type LivePlanMonitor,
+  type LivePlanRun,
+  type LivePlanSession,
+} from '../src/client-cache/live-plan-panel.js';
+import type { PRMonitorCheck, PRMonitorObservation } from '../src/contracts/pr-monitoring.js';
+import type { WorkGraphCard, WorkGraphProjection } from '../src/contracts/work-graph.js';
+
+const START = Date.parse('2026-12-25T00:00:00.000Z');
+const TODAY = '2026-12-25T09:00:00.000Z';
+const YESTERDAY = '2026-12-24T09:00:00.000Z';
+
+const checks = (...statuses: PRMonitorCheck['status'][]): PRMonitorCheck[] =>
+  statuses.map((status, index) => ({ key: `${index}`, name: `check ${index}`, status, url: '' }));
+
+function monitor(
+  number: number,
+  observation: Partial<PRMonitorObservation> = {},
+  extra: Partial<LivePlanMonitor> = {},
+): LivePlanMonitor {
+  return {
+    config: {
+      pr: { host: 'github.com', repo: 'acme/app', number },
+      account: { host: 'github.com', login: 'dev' },
+      project: 'app-farm',
+      policy: { mode: 'notify-only' },
+      pollIntervalMs: 60_000,
+      watchedChecks: [],
+      automaticAttemptLimit: 1,
+      cooldownMs: 0,
+    },
+    lifecycle: observation.state && observation.state !== 'open' ? 'finished' : 'active',
+    originatingRunIds: [],
+    observation: {
+      checkedAt: TODAY,
+      headSha: 'a'.repeat(40),
+      title: `Change ${number}`,
+      author: 'dev',
+      state: 'open',
+      draft: false,
+      mergeability: 'mergeable',
+      reviewDecision: 'unknown',
+      signals: [],
+      ...observation,
+    },
+    ...extra,
+  };
+}
+
+function lane(
+  id: string,
+  state: LivePlanSession['state'],
+  prs: number[] = [],
+  extra: Partial<LivePlanSession> = {},
+): LivePlanSession {
+  return {
+    id,
+    executionNodeId: 'local',
+    name: id,
+    state,
+    workLinks: {
+      repo: 'acme/app',
+      prs: prs.map((number) => ({
+        host: 'github.com',
+        repo: 'acme/app',
+        number,
+        url: `https://github.com/acme/app/pull/${number}`,
+        role: 'created',
+        source: 'auto',
+        attachedAt: YESTERDAY,
+      })),
+      tickets: [],
+      runIds: [],
+      dropIds: [],
+    },
+    ...extra,
+  };
+}
+
+const build = (input: Partial<LivePlanInput>) =>
+  buildLivePlanSections({ sessions: [], runs: [], startOfDayMs: START, ...input });
+
+test('In Flight rows carry CI counts, review state, repo group and jumps', () => {
+  const other = lane('docs', 'running', [], {
+    workLinks: { ...lane('x', 'idle').workLinks!, repo: 'acme/docs' },
+  });
+  const linked = lane('api', 'idle', [7]);
+  linked.workLinks!.runIds.push('r1');
+  const { inFlight } = build({
+    sessions: [lane('ui', 'running', [5]), other, linked],
+    runs: [
+      {
+        id: 'r1',
+        status: 'reviewing',
+        ticketOrPr: 'T-1',
+        project: 'app-farm',
+        reviewRoundAdmissions: ['a', 'b'],
+        reviewRoundSettlements: {
+          a: { kind: 'verdict', reason: '', at: YESTERDAY },
+          b: { kind: 'pending', reason: '', at: TODAY },
+        },
+      },
+    ],
+    monitors: [
+      monitor(5, { checks: checks('passed', 'passed', 'failed', 'pending', 'skipped') }),
+      monitor(7, { reviewDecision: 'approved', checks: checks('passed') }),
+    ],
+  });
+  assert.deepEqual(
+    inFlight.map((row) => [row.group, row.key, row.detail, row.links?.map((link) => link.label)]),
+    [
+      ['acme/app', 'session:local/ui', 'Working · #5 CI 2/4, 1 failed, 1 pending', ['PR #5']],
+      ['acme/app', 'pr:acme/app#7', 'CI 1/1 · approved · from api (chat idle)', ['Chat']],
+      ['acme/app', 'run:r1', 'app-farm · review round 2/5', ['Chat']],
+      ['acme/docs', 'session:local/docs', 'Working', undefined],
+    ],
+  );
+});
+
+test('a run that records only its PR number finds the monitor through its project', () => {
+  const run = { ticketOrPr: 'T-1', project: 'app-farm', workGraphId: 'g' };
+  const { inFlight, needsYourCall } = build({
+    sessions: [],
+    graph: graphOf([], []),
+    runs: [
+      { ...run, id: 'r1', status: 'reviewing', prNumber: 5 },
+      { ...run, id: 'r2', status: 'human-gating', prNumber: 6 },
+    ],
+    monitors: [monitor(5, { checks: checks('passed') })],
+  });
+  assert.equal(inFlight[0]?.detail, 'app-farm · CI 1/1');
+  assert.equal(inFlight[0]?.group, 'acme/app');
+  assert.deepEqual(needsYourCall[0]?.links?.[0]?.target, {
+    kind: 'pr',
+    url: 'https://github.com/acme/app/pull/6',
+    number: 6,
+  });
+  assert.equal(needsYourCall[0]?.group, undefined, 'only In Flight is grouped');
+});
+
+test('Needs Your Call lists only open decisions, a lane question and a stopped repair', () => {
+  const graphCard = (
+    id: string,
+    kind: 'confirm' | 'visual',
+    extra: Partial<WorkGraphCard> = {},
+  ): WorkGraphCard => ({
+    id,
+    graphId: 'g',
+    revision: 1,
+    card:
+      kind === 'confirm'
+        ? { kind, version: 1, title: 'Ship it?' }
+        : { kind, version: 1, title: 'Map', html: '<p>x</p>', annotatable: true },
+    slotOrder: 0,
+    pinned: true,
+    updatedAt: TODAY,
+    receiptStatus: 'open',
+    ...extra,
+  });
+  const chatCard = { kindLabel: 'Choice', title: 'Pick', summary: 'A or B' };
+  const { needsYourCall } = build({
+    sessions: [
+      lane('asks', 'running', [5], {
+        observableWork: {
+          id: 'f'.repeat(32),
+          title: 'Unit',
+          state: 'blocked',
+          verifiedPass: false,
+          updatedAt: 1,
+          ask: { text: 'Which port?' },
+        },
+      }),
+    ],
+    chatCards: [
+      { ...chatCard, cardKey: 'c1', decisionState: 'open' },
+      { ...chatCard, cardKey: 'c2', decisionState: 'handled' },
+      { ...chatCard, cardKey: 'c3', decisionState: 'superseded' },
+    ],
+    graphCards: [
+      graphCard('k1', 'confirm'),
+      graphCard('k2', 'confirm', { receiptStatus: 'past' }),
+      graphCard('k3', 'confirm', { pendingCommand: { commandId: 'x', summary: 'Yes' } }),
+      graphCard('k4', 'visual'),
+    ],
+    monitors: [
+      monitor(
+        5,
+        {},
+        {
+          repairs: [
+            {
+              id: 'rep',
+              mode: 'automatic',
+              state: 'blocked',
+              project: 'app-farm',
+              execution: { slotPolicy: { kind: 'pool', allowedSlots: ['app-1'] }, models: [] },
+              headSha: 'a',
+              incidentIds: [],
+              createdAt: TODAY,
+              waitingReason: 'Attempt limit reached',
+            },
+          ],
+        },
+      ),
+    ],
+  });
+  assert.deepEqual(
+    needsYourCall.map((row) => [row.key, row.detail]),
+    [
+      ['card:c1', 'A or B'],
+      ['plan-card:g/k1', 'Pinned to Plan'],
+      ['session:local/asks', 'Which port?'],
+      ['repair:github.com/acme/app#5', 'Attempt limit reached'],
+    ],
+  );
+});
+
+test('Shipped Today counts each merge once, plus lanes closed today, and leaves In Flight', () => {
+  const run = (id: string, prNumber: number, mergedAt?: string): LivePlanRun => ({
+    id,
+    status: 'done',
+    ticketOrPr: id,
+    prNumber,
+    ...(mergedAt ? { mergedAt } : {}),
+  });
+  const owner = lane('owner', 'closed', [1, 2, 3], { closedAt: TODAY });
+  owner.workLinks!.runIds.push('r1', 'r4');
+  const { shippedToday, inFlight } = build({
+    sessions: [owner, lane('old', 'closed', [], { closedAt: YESTERDAY })],
+    runs: [run('r1', 1, TODAY), run('r4', 4, YESTERDAY)],
+    monitors: [
+      monitor(1, { state: 'merged' }, { originatingRunIds: ['r1'] }),
+      monitor(2, { state: 'merged' }),
+      monitor(3, { state: 'closed' }),
+      monitor(4, { state: 'merged' }, { originatingRunIds: ['r4'] }),
+      monitor(99, { state: 'merged' }),
+    ],
+  });
+  assert.deepEqual(
+    shippedToday.recent.map((row) => row.key),
+    ['run:r1', 'pr:acme/app#2', 'session:local/owner'],
+  );
+  assert.equal(shippedToday.summary, '2 PRs merged · 1 session closed');
+  assert.deepEqual(inFlight, []);
+});
+
+function graphOf(
+  nodes: Array<Pick<WorkGraphProjection['nodes'][number], 'id' | 'status'> & { runId?: string }>,
+  edges: Array<[from: string, to: string, kind: 'merged' | 'family-done']>,
+): WorkGraphProjection {
+  const at = TODAY;
+  return {
+    graph: {
+      id: 'g',
+      version: 1,
+      project: 'app-farm',
+      title: 'Plan',
+      source: { kind: 'manual' },
+      status: 'active',
+      defaultFailurePolicy: 'isolate',
+      scheduler: {},
+      createdAt: at,
+      updatedAt: at,
+    },
+    nodes: nodes.map(({ runId, ...node }) => ({
+      ...node,
+      graphId: 'g',
+      kind: 'backlog',
+      backlogItemId: `b-${node.id}`,
+      ...(runId ? { latestRunId: runId } : {}),
+      waitingOn: [],
+      updatedAt: at,
+    })),
+    edges: edges.map(([fromNodeId, toNodeId, kind], index) => ({
+      id: `e${index}`,
+      graphId: 'g',
+      fromNodeId,
+      toNodeId,
+      condition: { kind },
+      required: true,
+      status: 'pending',
+      unlock: { kind: 'enqueue' },
+    })),
+    gates: [],
+    ledger: [],
+  };
+}
+
+test('Up Next names the PR whose merge unblocks a node, what it unblocks, and what is ready first', () => {
+  const { upNext, inFlight, hidden } = build({
+    graph: graphOf(
+      [
+        { id: 'later', status: 'planned' },
+        { id: 'a', status: 'running', runId: 'r1' },
+        { id: 'b', status: 'waiting' },
+        { id: 'c', status: 'waiting' },
+        { id: 'free', status: 'ready' },
+      ],
+      [
+        ['a', 'b', 'merged'],
+        ['b', 'c', 'family-done'],
+      ],
+    ),
+    runs: [{ id: 'r1', status: 'ci-watching', ticketOrPr: 'T-1', workGraphId: 'g', prNumber: 5 }],
+    monitors: [monitor(5, {}, { originatingRunIds: ['r1'] })],
+    backlog: ['later', 'a', 'b', 'c', 'free'].map((id) => ({ id: `b-${id}`, title: `Task ${id}` })),
+    limit: 3,
+  });
+  assert.deepEqual(
+    upNext.map((row) => [row.label, row.detail, row.links?.map((link) => link.label)]),
+    [
+      ['Task free', 'Ready to start', undefined],
+      ['Task b', 'Waits on PR #5 to merge · unblocks Task c', ['PR #5']],
+      ['Task c', 'Waits on Task b', undefined],
+    ],
+  );
+  assert.equal(hidden.upNext, 1);
+  assert.deepEqual(
+    inFlight.map((row) => row.key),
+    ['run:r1'],
+  );
+});
+
+test('a manual gate still asks while its run is in flight', () => {
+  const graph = graphOf([{ id: 'a', status: 'running', runId: 'r1' }], []);
+  graph.nodes[0]!.waitingOn.push({ kind: 'manual-gate', detail: 'Approve rollout' });
+  const { needsYourCall } = build({
+    graph,
+    runs: [{ id: 'r1', status: 'monitoring', ticketOrPr: 'T-1', workGraphId: 'g' }],
+  });
+  assert.deepEqual(
+    needsYourCall.map((row) => [row.key, row.detail]),
+    [['node:a', 'Approve rollout']],
+  );
+});

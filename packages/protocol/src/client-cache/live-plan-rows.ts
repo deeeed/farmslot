@@ -1,0 +1,308 @@
+import type { RunStatus } from '../contracts/runs/status.js';
+import { nativeSessionPrKey, type NativeSessionPrLink } from '../rpc/native-session-links.js';
+
+import type {
+  LivePlanInput,
+  LivePlanRow,
+  LivePlanRun,
+  LivePlanSections,
+  LivePlanSession,
+  LivePlanTarget,
+} from './live-plan-panel.js';
+import {
+  type LivePlanMonitor,
+  type LivePlanPrFacts,
+  livePlanPrLink,
+  livePlanPrOpen,
+  livePlanPrStatus,
+} from './live-plan-pr-facts.js';
+
+const ACTIVE_RUN = new Set<RunStatus>([
+  'grading',
+  'writing-task',
+  'slot-finding',
+  'preparing',
+  'dispatching',
+  'monitoring',
+  'reviewing',
+  'fixing',
+  'review-failed',
+  'reconciling',
+  'completing',
+  'ci-watching',
+]);
+const CALL_RUN = new Set<RunStatus>(['human-gating', 'needs-decision', 'blocked']);
+
+export interface LivePlanBuckets {
+  needsYourCall: LivePlanRow[];
+  inFlight: LivePlanRow[];
+  upNext: LivePlanRow[];
+}
+
+export interface LivePlanScope {
+  facts: LivePlanPrFacts;
+  runsById: ReadonlyMap<string, LivePlanRun>;
+  sessionByRun: ReadonlyMap<string, LivePlanSession>;
+}
+
+const IDLE_STATES = new Set<LivePlanSession['state']>(['idle', 'closing', 'closed']);
+const PRS_PER_SESSION = 3;
+const SHIPPED_LIMIT = 20;
+
+function sessionLabel(session: LivePlanSession): string {
+  return session.name?.trim() || session.hierarchy?.laneLabel || session.id.slice(0, 8);
+}
+
+function sessionTarget(session: LivePlanSession): LivePlanTarget {
+  return {
+    kind: 'session',
+    sessionId: session.id,
+    executionNodeId: session.executionNodeId,
+  };
+}
+
+function sessionRow(
+  session: LivePlanSession,
+  detail: string,
+  tone: LivePlanRow['tone'],
+  scope: LivePlanScope,
+): LivePlanRow {
+  const group =
+    session.workLinks?.repo ??
+    session.project?.repo ??
+    scope.facts.repoForProject(session.workLinks?.project);
+  const links = openPrs(session, scope).slice(0, PRS_PER_SESSION).map(livePlanPrLink);
+  return {
+    key: `session:${session.executionNodeId}/${session.id}`,
+    label: sessionLabel(session),
+    detail,
+    badge: session.state,
+    tone,
+    target: sessionTarget(session),
+    ...(links.length ? { links } : {}),
+    ...(group ? { group } : {}),
+  };
+}
+
+function runRow(run: LivePlanRun, tone: LivePlanRow['tone'], scope: LivePlanScope): LivePlanRow {
+  const pr = scope.facts.prForRun(run);
+  const chat = scope.sessionByRun.get(run.id);
+  const links = [
+    ...(pr ? [livePlanPrLink(pr)] : []),
+    ...(chat ? [{ label: 'Chat', target: sessionTarget(chat) }] : []),
+  ];
+  const group = pr?.repo ?? scope.facts.repoForProject(run.project);
+  const status = livePlanPrStatus(scope.facts.monitorForRun(run), run);
+  return {
+    key: `run:${run.id}`,
+    // The row opens the run, so its PR stays the name of the jump beside it.
+    label: run.prNumber && !pr ? `PR #${run.prNumber}` : run.ticketOrPr,
+    detail: [run.project, run.slotId, status].filter(Boolean).join(' · ') || undefined,
+    badge: run.status,
+    tone,
+    target: { kind: 'run', runId: run.id },
+    ...(links.length ? { links } : {}),
+    ...(group ? { group } : {}),
+  };
+}
+
+/**
+ * PRs the session worked on that nothing reports as finished: not its monitor, nor the merge of a
+ * run linked to that same session. A PR it only reviewed belongs to another lane.
+ */
+function openPrs(
+  session: LivePlanSession,
+  { facts, runsById }: LivePlanScope,
+): NativeSessionPrLink[] {
+  const merged = new Set(
+    (session.workLinks?.runIds ?? []).flatMap((runId) => {
+      const run = runsById.get(runId);
+      return run?.mergedAt && run.prNumber ? [run.prNumber] : [];
+    }),
+  );
+  return (session.workLinks?.prs ?? []).filter(
+    (pr) =>
+      pr.role !== 'reviewed' &&
+      !pr.finished &&
+      !merged.has(pr.number) &&
+      livePlanPrOpen(facts.monitorFor(pr)),
+  );
+}
+
+/**
+ * Keeps an idle lane's open PRs reachable. Without a monitor the panel has no forge state for a
+ * link, so the row says `linked` rather than claiming the PR is open.
+ */
+function idleSessionPrRows(session: LivePlanSession, scope: LivePlanScope): LivePlanRow[] {
+  if (!IDLE_STATES.has(session.state)) return [];
+  return openPrs(session, scope)
+    .slice(0, PRS_PER_SESSION)
+    .map((pr) => {
+      const monitor = scope.facts.monitorFor(pr);
+      const from = `from ${sessionLabel(session)} (chat ${session.state})`;
+      return {
+        key: `pr:${pr.repo}#${pr.number}`,
+        label: `PR #${pr.number}`,
+        detail: [livePlanPrStatus(monitor), from].filter(Boolean).join(' · '),
+        badge: monitor?.observation ? (monitor.observation.draft ? 'draft' : 'open') : 'linked',
+        tone: 'active' as const,
+        target: livePlanPrLink(pr).target,
+        links: [{ label: 'Chat', target: sessionTarget(session) }],
+        group: pr.repo,
+      };
+    });
+}
+
+export function addSessionRows(
+  buckets: LivePlanBuckets,
+  sessions: readonly LivePlanSession[],
+  scope: LivePlanScope,
+): void {
+  const listedPrs = new Set<string>();
+  for (const session of sessions) {
+    for (const row of idleSessionPrRows(session, scope)) {
+      if (listedPrs.has(row.key)) continue;
+      listedPrs.add(row.key);
+      buckets.inFlight.push(row);
+    }
+    const ask = session.state === 'closed' ? undefined : session.observableWork?.ask?.text;
+    if (session.state === 'failed')
+      buckets.needsYourCall.push(sessionRow(session, 'Session failed', 'attention', scope));
+    else if (session.state === 'waiting' || session.pendingRequestSince || ask)
+      buckets.needsYourCall.push(
+        sessionRow(session, ask ?? 'Waiting on your answer', 'attention', scope),
+      );
+    else if (session.state === 'running' || session.state === 'starting') {
+      const prs = openPrs(session, scope).map((pr) =>
+        [`#${pr.number}`, livePlanPrStatus(scope.facts.monitorFor(pr))].filter(Boolean).join(' '),
+      );
+      const step = session.observableWork?.currentStep ?? 'Working';
+      buckets.inFlight.push(sessionRow(session, [step, ...prs].join(' · '), 'active', scope));
+    }
+  }
+}
+
+export function addRunRows(
+  buckets: LivePlanBuckets,
+  runs: readonly LivePlanRun[],
+  scope: LivePlanScope,
+) {
+  for (const run of runs) {
+    if (CALL_RUN.has(run.status)) {
+      const row = runRow(run, 'attention', scope);
+      const gate = run.decisions?.filter(({ resolvedAt }) => !resolvedAt).at(-1)?.title;
+      const detail = [gate, row.detail].filter(Boolean).join(' · ');
+      buckets.needsYourCall.push(detail ? { ...row, detail } : row);
+    } else if (ACTIVE_RUN.has(run.status)) buckets.inFlight.push(runRow(run, 'active', scope));
+    else if (
+      run.status === 'done' &&
+      run.prNumber &&
+      !run.mergedAt &&
+      livePlanPrOpen(scope.facts.monitorForRun(run))
+    )
+      buckets.inFlight.push({ ...runRow(run, 'active', scope), badge: 'awaiting merge' });
+  }
+}
+
+/** Only `open` decisions wait on the operator; a queued reply (`pendingCommand`) already has one. */
+export function addCardRows(
+  buckets: LivePlanBuckets,
+  { chatCards = [], graphCards = [] }: LivePlanInput,
+): void {
+  for (const card of chatCards) {
+    if (card.decisionState !== 'open') continue;
+    buckets.needsYourCall.push({
+      key: `card:${card.cardKey}`,
+      label: card.title || card.kindLabel,
+      ...(card.summary ? { detail: card.summary } : {}),
+      badge: card.kindLabel,
+      tone: 'attention',
+      cardKey: card.cardKey,
+    });
+  }
+  for (const { id, graphId, card, receiptStatus, pendingCommand } of graphCards) {
+    const kind = CARD_KIND_LABELS.get(card.kind);
+    if (!kind || receiptStatus !== 'open' || pendingCommand) continue;
+    buckets.needsYourCall.push({
+      key: `plan-card:${graphId}/${id}`,
+      label: card.title || kind,
+      detail: 'Pinned to Plan',
+      badge: kind,
+      tone: 'attention',
+      target: { kind: 'graph', graphId },
+    });
+  }
+}
+
+const CARD_KIND_LABELS: ReadonlyMap<string, string> = new Map([
+  ['choice', 'Choice'],
+  ['confirm', 'Confirm'],
+  ['review-gate', 'Review gate'],
+]);
+
+/** A PR repair the monitor stopped needs a person; the monitor says why. */
+export function addBlockedRepairRows(
+  buckets: LivePlanBuckets,
+  monitors: readonly LivePlanMonitor[],
+): void {
+  for (const { config, repairs, lifecycle } of monitors) {
+    const latest = lifecycle === 'finished' ? undefined : repairs?.at(-1);
+    if (latest?.state !== 'blocked') continue;
+    buckets.needsYourCall.push({
+      key: `repair:${nativeSessionPrKey(config.pr)}`,
+      label: `PR #${config.pr.number} repair blocked`,
+      ...(latest.waitingReason ? { detail: latest.waitingReason } : {}),
+      badge: 'blocked',
+      tone: 'attention',
+      target: livePlanPrLink(config.pr).target,
+    });
+  }
+}
+
+const inWindow = (at: string | null | undefined, startMs: number) =>
+  Boolean(at) && Date.parse(at!) >= startMs;
+
+/** Recorded merges, merges a monitor saw today, and lanes closed today. A PR counts once. */
+export function shippedRows(
+  input: LivePlanInput,
+  runs: readonly LivePlanRun[],
+  monitors: readonly LivePlanMonitor[],
+  scope: LivePlanScope,
+): LivePlanSections['shippedToday'] {
+  const prs = new Map<string, LivePlanRow>();
+  const recorded = new Set<string>();
+  for (const run of runs) {
+    if (!run.mergedAt) continue;
+    const pr = scope.facts.prForRun(run);
+    const key = pr ? nativeSessionPrKey(pr) : `run:${run.id}`;
+    recorded.add(key);
+    if (inWindow(run.mergedAt, input.startOfDayMs))
+      prs.set(key, { ...runRow(run, 'success', scope), badge: 'merged' });
+  }
+  for (const { config, observation } of monitors) {
+    const key = nativeSessionPrKey(config.pr);
+    // The monitor stops at the read that saw the merge, so its last check dates it.
+    if (recorded.has(key) || observation?.state !== 'merged') continue;
+    if (!inWindow(observation.checkedAt, input.startOfDayMs)) continue;
+    prs.set(key, {
+      key: `pr:${config.pr.repo}#${config.pr.number}`,
+      label: `PR #${config.pr.number}`,
+      detail: [observation.title, config.pr.repo].filter(Boolean).join(' · '),
+      badge: 'merged',
+      tone: 'success',
+      target: livePlanPrLink(config.pr).target,
+    });
+  }
+  const closed = input.sessions
+    .filter(
+      (session) => session.state === 'closed' && inWindow(session.closedAt, input.startOfDayMs),
+    )
+    .map((session) => sessionRow(session, 'Session closed', 'success', scope));
+  const rows = [...prs.values(), ...closed];
+  const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
+  return {
+    count: rows.length,
+    recent: rows.slice(0, SHIPPED_LIMIT),
+    summary: `${plural(prs.size, 'PR')} merged · ${plural(closed.length, 'session')} closed`,
+  };
+}

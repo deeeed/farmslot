@@ -12,7 +12,10 @@ import {
   type NativeHistoryWindowSummary,
   nativeObservationQuery,
 } from '@farmslot/protocol/client-cache';
-import type { ConversationArtifactCounts } from '@farmslot/protocol/native-session-models/artifacts';
+import {
+  type ConversationArtifactItem,
+  countConversationArtifactDecisions,
+} from '@farmslot/protocol/native-session-models/artifacts';
 import { deriveNativeSessionAnalytics } from '@farmslot/protocol/native-session-models/session-analytics-derive';
 
 import {
@@ -51,6 +54,7 @@ import { cycleDisplayMode } from './native-session-view-composer-effects.js';
 import { toggleFullscreen } from './native-session-view-launch-effects.js';
 import { resolvedCopilotTarget } from './native-session-view-model.js';
 import { loadOmittedOutput } from './native-session-view-paging.js';
+import { scrollToArtifact } from './native-session-view-run-effects.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
 import { selectSubagentView } from './native-session-view-subagent-effects.js';
 import { sessionFilesTarget } from './native-workspace-files.js';
@@ -279,12 +283,13 @@ function currentObservableWork(
 export function buildHeaderContext(
   host: NativeSessionViewState,
   session: NativeSessionInfo | undefined,
-  artifactCounts: ConversationArtifactCounts,
+  artifacts: readonly ConversationArtifactItem[],
   contextFill: NativeContextFillMetrics | null,
   readError: string,
   sessionAnalytics?: NativeSessionAnalytics | null,
   historyWindow?: NativeHistoryWindowSummary | null,
 ) {
+  const artifactCounts = countConversationArtifactDecisions(artifacts);
   const livenessSummary = resolveCachedLivenessSummary(host, session);
   const hostUpdatePending = isNativeSessionHostUpdatePending(session, host.catalog?.executionNodes);
   const omissionNotice =
@@ -355,6 +360,11 @@ export function buildHeaderContext(
     onCycleDisplayMode: () => cycleDisplayMode(host),
     artifactCount: artifactCounts.total,
     openDecisionCount: artifactCounts.openDecisionCount,
+    chatCards: artifacts,
+    onOpenCard: ({ detail }: CustomEvent<string>) => {
+      const item = artifacts.find(({ cardKey }) => cardKey === detail);
+      if (item) scrollToArtifact(host, item);
+    },
     artifactsOpen: host.artifactsDrawerOpen,
     onToggleArtifacts: () => {
       host.artifactsDrawerOpen = !host.artifactsDrawerOpen;
