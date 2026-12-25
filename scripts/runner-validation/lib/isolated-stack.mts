@@ -24,7 +24,6 @@ import {
 import { createServer, type Socket } from 'node:net';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
 
 import {
   GatewayClient,
@@ -105,20 +104,6 @@ export async function poll<T>(
     if (Date.now() > deadline) throw new Error(`Timed out waiting for ${description}`);
     await delay(500);
   }
-}
-
-/**
- * The command that stops the native hosts in `homes`, with their runners, and removes `fixture`:
- * `run` for a normal exit, `argv` for the reaper. `env` is the one those hosts were started with.
- */
-export function fixtureTeardown(fixture: string, homes: string[], env: NodeJS.ProcessEnv) {
-  const script = fileURLToPath(new URL('./fixture-teardown.mjs', import.meta.url));
-  const args = [script, fixture, ...homes];
-  return {
-    argv: [process.execPath, ...args],
-    env,
-    run: () => execFileSync(process.execPath, args, { env, stdio: 'pipe' }),
-  };
 }
 
 /**
@@ -212,10 +197,6 @@ export function startReaper(): Reaper {
     },
   };
 }
-
-/** Where the node `machine` with this home keeps its native host's state. */
-export const nodeNativeHome = (home: string, machine: string) =>
-  path.join(home, 'native-sessions/nodes', machine);
 
 /** Makes `dir` a shared clone of `root` with its code linked in, for a fixture root or a slot. */
 export async function linkCheckout(

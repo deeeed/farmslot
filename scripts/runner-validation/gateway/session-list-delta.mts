@@ -11,7 +11,7 @@
  */
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,10 +25,8 @@ import type {
 import {
   cleanupOnExit,
   connectGateway,
-  fixtureTeardown,
   type IsolatedStackParts,
   linkCheckout,
-  nodeNativeHome,
   poll,
   startIsolatedStack,
   startReaper,
@@ -36,6 +34,7 @@ import {
   stopProcess,
   writeJson,
 } from '../lib/isolated-stack.mjs';
+import { nativeHostStopped, runningNativeHost } from '../lib/native-host-process.mjs';
 
 import { closers, LIST, MBITS, openApp } from './session-list-delta/app.mjs';
 
@@ -63,28 +62,31 @@ const env: NodeJS.ProcessEnv = {
 await mkdir(env.HOME!, { recursive: true });
 
 const reaper = startReaper();
-const teardown = fixtureTeardown(
-  fixture,
-  ['farm-node', 'guest-node'].map((machine) =>
-    nodeNativeHome(path.join(fixture, machine, 'home'), machine),
-  ),
-  env,
-);
-reaper.command(teardown.argv, teardown.env);
+reaper.path(fixture);
 const parts: IsolatedStackParts = {};
 const nodes = new Map<string, ReturnType<typeof startWorkspaceProcess>>();
+const nativeHome = (machine: string) =>
+  path.join(fixture, machine, 'home/native-sessions/nodes', machine);
+/** A node's host outlives the node. Only one that runs on this fixture's home is stopped. */
+async function stopHost(machine: string) {
+  const host = runningNativeHost(nativeHome(machine));
+  if (!host) return;
+  process.kill(host.supervisor, 'SIGTERM');
+  await nativeHostStopped(host);
+}
 const cleanup = cleanupOnExit(async () => {
   for (const close of closers) await close();
   parts.connection?.close();
   for (const node of nodes.values()) await stopProcess(node);
   await stopProcess(parts.gateway);
-  teardown.run();
+  for (const machine of nodes.keys()) await stopHost(machine);
+  await rm(fixture, { recursive: true, force: true });
   reaper.done();
 });
 
 /** Ended sessions as a native host leaves them on disk, about 1.8 KB a listed row. */
 async function seed(machine: string, owner: string, count: number): Promise<string[]> {
-  const host = nodeNativeHome(path.join(fixture, machine, 'home'), machine);
+  const host = nativeHome(machine);
   const directory = path.join(host, 'sessions');
   await mkdir(directory, { recursive: true, mode: 0o700 });
   // A home with a host log had a host before, so the node starts it again.

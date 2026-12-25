@@ -8,8 +8,6 @@ import {
   type NativeSessionListResult,
   type Principal,
   type RequestFrame,
-  sessionListCheck,
-  sessionRowMark,
 } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
@@ -68,13 +66,8 @@ export class SessionListRevisions {
   ): NativeSessionListReply {
     const { sessions, ...rest } = list;
     const scope = digest(reader);
-    const marks: string[] = [];
-    let rows: readonly string[] = sessions.map((session) => {
-      const json = JSON.stringify(session);
-      marks.push(sessionRowMark(session, json));
-      return digest(json);
-    });
-    const revision = `${digest(JSON.stringify([scope, rest, rows]))}.${sessionListCheck(marks)}`;
+    let rows: readonly string[] = sessions.map((session) => digest(JSON.stringify(session)));
+    const revision = digest(JSON.stringify([scope, rest, rows]));
     const known = since === null ? undefined : this.sent.get(since);
     const held = known?.scope === scope ? known : undefined;
     if (!held || since === null) {

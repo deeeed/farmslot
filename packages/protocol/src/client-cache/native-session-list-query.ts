@@ -1,27 +1,16 @@
-import {
-  type NativeSessionListParams,
-  type NativeSessionListReply,
-  type NativeSessionListResult,
-  sessionListCheck,
-  sessionRowMark,
+import type {
+  NativeSessionListParams,
+  NativeSessionListReply,
+  NativeSessionListResult,
 } from '../rpc/native-session-list.js';
 
 import type { ResourceReadResult } from './types.js';
 
-type Rows = NativeSessionListResult['sessions'];
-
-/** A merge keeps unchanged rows, so only new ones are measured again. */
-const marks = new WeakMap<Rows[number], string>();
-
-/** Whether these are the rows `revision` names. A restored list can be anything the store held. */
-function fits(rows: Rows, revision: string): boolean {
-  const known = rows.map((row) => {
-    const mark = marks.get(row) ?? sessionRowMark(row);
-    marks.set(row, mark);
-    return mark;
-  });
-  return revision.endsWith(`.${sessionListCheck(known)}`);
-}
+/**
+ * The lists this client got from the gateway since it started. Only these serve as a base: one read
+ * back from the store can be anything the store held.
+ */
+const received = new WeakSet<NativeSessionListResult>();
 
 /**
  * The full list a reply leaves a reader with. An unchanged revision returns `held` itself, and a
@@ -34,7 +23,7 @@ export function mergeNativeSessionList(
   if (!reply.delta) return reply;
   const { delta, ...rest } = reply;
   if (!held?.revision || delta.from !== held.revision) return undefined;
-  const sessions: Rows = [];
+  const sessions: NativeSessionListResult['sessions'] = [];
   let taken = 0;
   for (const step of delta.order) {
     const [source, start, count] =
@@ -45,7 +34,7 @@ export function mergeNativeSessionList(
     for (let index = start; index < start + count; index++) sessions.push(source[index]);
     if (source === delta.rows) taken += count;
   }
-  if (taken !== delta.rows.length || !fits(sessions, reply.revision)) return undefined;
+  if (taken !== delta.rows.length) return undefined;
   return reply.revision === held.revision ? held : { ...rest, sessions };
 }
 
@@ -56,11 +45,15 @@ export async function readNativeSessionList(
   request: (params: NativeSessionListParams) => Promise<ResourceReadResult<NativeSessionListReply>>,
 ): Promise<ResourceReadResult<NativeSessionListResult>> {
   const target = params as NativeSessionListParams | undefined;
-  const since = held?.revision && fits(held.sessions, held.revision) ? held.revision : null;
-  const reply = await request({ ...target, since });
-  const merged = mergeNativeSessionList(held, reply.data);
-  if (merged) return { ...reply, data: merged };
+  const base = held && received.has(held) ? held : undefined;
+  const accept = (reply: ResourceReadResult<unknown>, data: NativeSessionListResult) => {
+    received.add(data);
+    return { ...reply, data };
+  };
+  const reply = await request({ ...target, since: base?.revision ?? null });
+  const merged = mergeNativeSessionList(base, reply.data);
+  if (merged) return accept(reply, merged);
   const whole = await request({ ...target, since: null });
   if (whole.data.delta) throw new Error('The gateway sent no complete session list');
-  return { ...whole, data: whole.data };
+  return accept(whole, whole.data);
 }
