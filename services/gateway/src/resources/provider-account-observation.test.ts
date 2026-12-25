@@ -455,36 +455,43 @@ test('syncCooling immediately publishes canonical fences across retained sibling
 });
 
 test('a failed cooling sample preserves previously retained cooling fences while publishing fresh quota', async () => {
-  const first = seat('claude', 0);
+  const first = seat('codex', 0, { cooling: 'observed' });
   first.row.cooling = [
     { label: 'ambient', tier: 'session', expiresAt: '2026-12-26T15:00:00.000Z' },
+    { label: 'stale', tier: 'session', expiresAt: '1999-01-01T00:00:00.000Z' },
   ];
-  const second = seat('claude', 10, { cooling: 'failed' });
+  const second = seat('codex', 10, { cooling: 'failed' });
   second.row.cooling = [
     { label: 'seat-b', tier: 'session', expiresAt: '2026-12-26T16:00:00.000Z' },
+    { label: 'stale' },
   ];
-  const switched = seat('claude', 90, { cooling: 'failed' });
+  const switched = seat('codex', 90, { cooling: 'failed' });
   switched.row.usage = { ...switched.row.usage!, accountEmail: 'other@example.com' };
   const samples: ProviderSeatSample[] = [
     { runners: [first] },
     { runners: [second] },
     { runners: [switched] },
   ];
-  const { owner } = harness({ sample: async () => samples.shift()! });
+  const { owner, state } = harness({ sample: async () => samples.shift()! });
+  state.now = Date.parse('2026-12-25T12:00:00.000Z');
   await owner.read({ machines: ['alpha'] }, false, managed);
   const [sameAcc] = (await owner.read({ machines: ['alpha'] }, true, managed)).machines;
   assert.equal(sameAcc?.runners[0]?.usage?.remainingPercent, 10);
   assert.deepEqual(
-    sameAcc?.runners[0]?.cooling?.map((entry) => entry.label).sort(),
-    ['ambient', 'seat-b'],
-    'partial cooling failure keeps retained fences and merges newly discovered entries',
+    sameAcc?.runners[0]?.cooling?.map((entry) => [entry.label, entry.expiresAt ?? null]).sort(),
+    [
+      ['ambient', '2026-12-26T15:00:00.000Z'],
+      ['seat-b', '2026-12-26T16:00:00.000Z'],
+      ['stale', null],
+    ],
+    'partial failure merges fresh entries and lets label-only remote evidence replace expired fences',
   );
-  assert.equal(sameAcc?.runners[0]?.observations?.cooling?.status, 'error');
+  assert.equal(sameAcc?.runners[0]?.observations?.cooling?.status, 'stale');
   const [newAcc] = (await owner.read({ machines: ['alpha'] }, true, managed)).machines;
   assert.equal(newAcc?.runners[0]?.usage?.accountEmail, 'other@example.com');
-  assert.equal(
-    newAcc?.runners[0]?.cooling,
-    undefined,
-    'switching to a different account never inherits the previous account fence',
+  assert.deepEqual(
+    newAcc?.runners[0]?.cooling?.map((entry) => entry.label).sort(),
+    ['seat-b', 'stale'],
+    'switching the active account drops its old fence even when previous cooling succeeded',
   );
 });

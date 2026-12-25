@@ -2,7 +2,7 @@
  * Persisted provider usage exhaustion ledger — survives gateway restarts.
  * Session tier (default 5h) escalates to extended (default 7d) on immediate re-exhaustion.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
@@ -62,7 +62,10 @@ export function loadExhaustionLedger(
   if (!existsSync(filePath)) return { version: 1, entries: {} };
   try {
     const raw = readFileSync(filePath, 'utf8').trim();
-    if (!raw) return { version: 1, entries: {} };
+    if (!raw) {
+      if (options.strict) throw new Error('Empty exhaustion ledger');
+      return { version: 1, entries: {} };
+    }
     const data = JSON.parse(raw) as { version?: unknown; entries?: unknown };
     if (
       data.version !== 1 ||
@@ -99,7 +102,9 @@ export function saveExhaustionLedger(
 ): void {
   const filePath = exhaustionLedgerPath(home);
   mkdirSync(path.dirname(filePath), { recursive: true });
-  writeFileSync(filePath, `${JSON.stringify(ledger, null, 2)}\n`, 'utf8');
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  writeFileSync(tmpPath, `${JSON.stringify(ledger, null, 2)}\n`, 'utf8');
+  renameSync(tmpPath, filePath);
 }
 
 export function activeExhaustionEntries(

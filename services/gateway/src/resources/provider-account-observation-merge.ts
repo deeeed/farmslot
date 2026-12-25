@@ -78,28 +78,60 @@ function mergeUsage(
     : null;
 }
 
+function sameIdentity(
+  a: Pick<ProviderRunnerUsageMirror, 'accountEmail' | 'accountIdentity'> | null | undefined,
+  b: Pick<ProviderRunnerUsageMirror, 'accountEmail' | 'accountIdentity'> | null | undefined,
+): boolean {
+  return (
+    (a?.accountEmail ?? null) === (b?.accountEmail ?? null) &&
+    (a?.accountIdentity ?? null) === (b?.accountIdentity ?? null)
+  );
+}
+
 /** A retained quota belongs to the account it was read from, never to a newly active one. */
 function sameAccount(previous: RunnerSeat | undefined, sample: ProviderSeatRunnerSample): boolean {
   return (
     sample.identity === 'failed' ||
     (previous?.row.activeLabel === sample.row.activeLabel &&
-      (previous.row.usage?.accountEmail ?? null) === (sample.row.usage?.accountEmail ?? null) &&
-      (previous.row.usage?.accountIdentity ?? null) === (sample.row.usage?.accountIdentity ?? null))
+      sameIdentity(previous.row.usage, sample.row.usage))
   );
 }
 
+function retainedCoolingForSample(
+  previous: RunnerSeat | undefined,
+  sample: ProviderSeatRunnerSample,
+  at: number,
+): ProviderRunnerCoolingEntry[] {
+  if (!previous?.row.cooling?.length) return [];
+  const prevActiveLabel = previous.row.activeLabel ?? AMBIENT_ACCOUNT_LABEL;
+  const nextActiveLabel = sample.row.activeLabel ?? AMBIENT_ACCOUNT_LABEL;
+  return previous.row.cooling.filter((entry) => {
+    if (entry.expiresAt && !(Date.parse(entry.expiresAt) > at)) return false;
+    if (sample.identity === 'failed') return true;
+    if (entry.label === prevActiveLabel && nextActiveLabel === prevActiveLabel) {
+      return sameIdentity(previous.row.usage, sample.row.usage);
+    }
+    const prevSeat = previous.row.seats?.find((s) => s.seat?.profile === entry.label);
+    const nextSeat = sample.row.seats?.find((s) => s.seat?.profile === entry.label);
+    if (prevSeat && nextSeat) return sameIdentity(prevSeat, nextSeat);
+    return true;
+  });
+}
+
 function mergeCoolingEntries(
-  retained: readonly ProviderRunnerCoolingEntry[] | undefined,
+  retained: readonly ProviderRunnerCoolingEntry[],
   incoming: readonly ProviderRunnerCoolingEntry[] | undefined,
 ): ProviderRunnerCoolingEntry[] | undefined {
-  if (!retained?.length && !incoming?.length) return undefined;
+  if (!retained.length && !incoming?.length) return undefined;
   const byLabel = new Map<string, ProviderRunnerCoolingEntry>();
-  for (const entry of retained ?? []) byLabel.set(entry.label, entry);
+  for (const entry of retained) byLabel.set(entry.label, entry);
   for (const entry of incoming ?? []) {
     const existing = byLabel.get(entry.label);
+    const incomingMs = entry.expiresAt ? Date.parse(entry.expiresAt) : NaN;
+    const existingMs = existing?.expiresAt ? Date.parse(existing.expiresAt) : NaN;
     if (
       !existing ||
-      (entry.expiresAt && (!existing.expiresAt || entry.expiresAt > existing.expiresAt))
+      (Number.isFinite(incomingMs) && (!Number.isFinite(existingMs) || incomingMs > existingMs))
     ) {
       byLabel.set(entry.label, entry);
     }
@@ -195,14 +227,10 @@ export function mergeRunnerSeat(
     at,
     hostUnavailable,
   );
-  const retainPreviousCooling =
-    keep(sample.cooling, previous?.cooling) ||
-    (sample.cooling === 'failed' &&
-      Boolean(previous?.row.cooling?.length) &&
-      sameAccount(previous, sample));
-  const coolingEntries = retainPreviousCooling
-    ? mergeCoolingEntries(previous!.row.cooling, sample.row.cooling)
-    : sample.row.cooling;
+  const coolingEntries =
+    sample.cooling === 'failed'
+      ? mergeCoolingEntries(retainedCoolingForSample(previous, sample, at), sample.row.cooling)
+      : sample.row.cooling;
   return {
     row: {
       ...identityRow,
