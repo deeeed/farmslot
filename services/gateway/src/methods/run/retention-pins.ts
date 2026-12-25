@@ -248,7 +248,9 @@ export function keptTaskStorage(run: Run, stage: StageState): Set<string> {
     const real = readTaskPinPathNow(dir);
     return (
       real === UNRESOLVED_TASK_PIN_PATH ||
-      [dir, real ?? dir].some((file) => stage.heldTaskDirs.has(file) || readers.reads(file))
+      [...new Set([dir, real ?? dir])].some(
+        (file) => stage.heldTaskDirs.has(file) || readers.reads(file),
+      )
     );
   };
   const kept = new Set([...taskDirs].filter(readNow));
