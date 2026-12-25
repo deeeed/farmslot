@@ -154,19 +154,20 @@ test('an upload sends the bytes its manifest names while the checkout changes, d
     projectName: 'shared',
     remoteRepo: path.join(home, 'slot'),
   });
-  // One file per request, so the checkout changes between requests of one upload.
+  // Small requests, so the checkout changes between requests of one upload.
   const deliver = () =>
     ensureNodeSupportBundle(vars, '.agent', {
       projectVars,
       io,
       collected,
       verify: 'full',
-      uploadChunkBytes: 1,
+      uploadChunkBytes: 32 * 1024,
     });
 
   await assert.rejects(deliver(), /node connection dropped/);
   gc();
   const state = await deliver();
+  assert(requests > 4, 'the upload outlives the checkout, which is gone by the fourth request');
   assert.equal(state?.published, true);
   assert.equal(state?.hash, collected.manifest.hash);
   for (const file of collected.manifest.files)
