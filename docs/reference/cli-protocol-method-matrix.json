@@ -803,6 +803,7 @@
       "surface": "rpc-only",
       "note": "Change an idle standalone session tool policy through farmslot rpc native.session.setApprovalMode."
     },
+    "native.session.switchProfile": { "surface": "rpc-only", "note": "Switch session profile." },
     "native.session.subagent.read": { "surface": "rpc-only", "note": "Subagent activity page." },
     "native.session.work.read": { "surface": "rpc-only", "note": "Work Inspector detail." },
     "native.session.subscribe": {

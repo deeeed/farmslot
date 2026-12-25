@@ -434,6 +434,7 @@ async function resumeNativeWorkerExclusive(
           effort: binding.effort ?? 'auto',
           safetyTier: binding.safetyTier!,
           accountLabel: binding.accountLabel,
+          privacyTier: run.privacyTier,
           profile: binding.profile,
           executionNodeId: binding.executionNodeId,
           stateDirectory: binding.stateDirectory,

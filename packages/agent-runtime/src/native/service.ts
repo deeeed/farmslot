@@ -265,7 +265,7 @@ export async function routeNativeSession(
   try {
     // Public standalone access is fenced by the gateway; trusted farm callers also read here.
     // The host still requires a current worker lease for every worker mutation.
-    if (NATIVE_PROFILE_METHODS.includes(method))
+    if (NATIVE_PROFILE_METHODS.includes(method) || method === Methods.NATIVE_SESSION_SWITCH_PROFILE)
       return await routeNativeProfile(client, principal, method, p, {
         resolveExecutable: options?.resolveExecutable,
       });

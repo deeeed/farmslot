@@ -23,6 +23,7 @@ const SINGLE_SESSION_METHODS: ReadonlySet<string> = new Set([
   Methods.NATIVE_SESSION_ENSURE,
   Methods.NATIVE_SESSION_READ,
   Methods.NATIVE_SESSION_RENAME,
+  Methods.NATIVE_SESSION_SWITCH_PROFILE,
   NATIVE_SESSION_COMMAND_STATUS,
   NATIVE_WORKER_READ,
   Methods.NATIVE_SESSION_CLOSE,
@@ -61,9 +62,12 @@ function assertValidRemoteSessionIdentity(options: {
   const idMatches =
     !hasSession || method === Methods.NATIVE_SESSION_CREATE || record?.id === params.sessionId;
   const profileMatches =
-    params.profileId === undefined ||
-    (record?.profileId === params.profileId &&
-      record?.accountContextId === params.accountContextId);
+    params.profileId === undefined
+      ? true
+      : params.profileId === null
+        ? record?.profileId === undefined
+        : record?.profileId === params.profileId &&
+          record?.accountContextId === params.accountContextId;
   if (
     !record ||
     record.executionNodeId !== executionNodeId ||

@@ -206,6 +206,7 @@ export async function rehomeNativeParkHandle(
     effort: owner.binding.effort ?? 'auto',
     safetyTier: owner.binding.safetyTier!,
     accountLabel: owner.binding.accountLabel,
+    privacyTier: run.privacyTier,
     profile: owner.binding.profile,
     executionNodeId: handle.executionNodeId,
     stateDirectory: handle.stateDirectory,

@@ -11,6 +11,7 @@ import {
   type NativeSessionRequester,
   type NativeSessionResponse,
   normalizeNativeSessionName,
+  type PrivacyTier,
 } from '@farmslot/protocol';
 import { isNativeResultSchema } from '@farmslot/protocol/recipe/pipeline-visual-judgments';
 
@@ -99,6 +100,14 @@ export type HostRequest =
       compaction: NativeContextCompactionRequest;
     }
   | { method: 'setApprovalMode'; owner: string; id: string; approvalMode: NativeApprovalMode }
+  | {
+      method: 'switchProfile';
+      owner: string;
+      id: string;
+      profileId?: string | null;
+      accountContextId?: string;
+      privacyTier?: PrivacyTier;
+    }
   | { method: 'rename'; owner: string; id: string; name: string | null }
   | {
       method: 'subscribe';

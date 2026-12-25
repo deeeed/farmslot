@@ -3,7 +3,9 @@
  * personal seats with their live quota, and the Pi models the node lists.
  */
 import {
+  canonicalAccountIdentities,
   type MachineProviderAccountsSnapshot,
+  type NativeProfileScope,
   type ProviderFallbackQuota,
   type ProviderFallbackTarget,
   type ProviderRunnerAccountStatus,
@@ -22,6 +24,11 @@ import {
   runnerSupportsModel,
 } from './registry.js';
 import { getRunnerStatusProvider } from './status-provider.js';
+import {
+  type ExhaustionLedgerFile,
+  findActiveExhaustion,
+  loadExhaustionLedger,
+} from './usage-exhaustion-ledger.js';
 import { describeVisibleModels } from './visible-models.js';
 
 /** The runner whose model providers are offered: the one whose addresses a node can report. */
@@ -56,6 +63,111 @@ function spent(quota: ProviderFallbackQuota, nowMs: number): boolean {
   );
 }
 
+function seatCanonicalKeys(
+  runner: string,
+  usage: Pick<ProviderRunnerUsageMirror, 'accountIdentity' | 'accountEmail'> | null | undefined,
+): string[] {
+  if (!usage) return [];
+  const keys = new Set<string>();
+  const primary = usage.accountIdentity?.trim().toLowerCase();
+  if (primary) keys.add(primary);
+  for (const key of canonicalAccountIdentities(runner, { email: usage.accountEmail })) {
+    keys.add(key);
+  }
+  return [...keys];
+}
+
+function authUnhealthy(
+  usage: Pick<ProviderRunnerUsageMirror, 'authHealth'> | null | undefined,
+): boolean {
+  return usage?.authHealth === 'expired' || usage?.authHealth === 'signed_out';
+}
+
+function isFencedByIdentity(
+  runner: string,
+  keys: readonly string[],
+  ledger: ExhaustionLedgerFile | undefined,
+  nowMs: number,
+): boolean {
+  if (!ledger || !keys.length) return false;
+  return (
+    findActiveExhaustion(keys, {
+      provider: runner,
+      ledger,
+      now: () => nowMs,
+    }) !== undefined
+  );
+}
+
+export interface UsableSeatCandidate {
+  label: string | null;
+  active: boolean;
+  quota: ProviderFallbackQuota | null;
+  accountIdentity?: string;
+  scope?: NativeProfileScope;
+  failoverPriority?: number;
+}
+
+/**
+ * All healthy, non-cooling, non-fenced seats a dispatch to this runner could use now.
+ * Only a runner that binds accounts can move past its active seat.
+ */
+export function usableSeats(
+  row: ProviderRunnerAccountStatus,
+  canRebind: boolean,
+  nowMs: number,
+  options?: { ledger?: ExhaustionLedgerFile },
+): UsableSeatCandidate[] {
+  if (row.status !== 'bound' && row.status !== 'ambient') return [];
+  const cooling = new Set(row.cooling?.map((entry) => entry.label));
+  if (!row.seats?.length) {
+    if (row.activeLabel && cooling.has(row.activeLabel)) return [];
+    if (authUnhealthy(row.usage)) return [];
+    const keys = seatCanonicalKeys(row.runner, row.usage);
+    if (isFencedByIdentity(row.runner, keys, options?.ledger, nowMs)) return [];
+    const quota = row.usage ? seatQuota(row.usage) : null;
+    if (quota && spent(quota, nowMs)) return [];
+    return [
+      {
+        label: row.activeLabel,
+        active: true,
+        quota,
+        ...(keys[0] ? { accountIdentity: keys[0] } : {}),
+      },
+    ];
+  }
+  return row.seats
+    .filter((seat) => canRebind || seat.seat?.active)
+    .map((seat) => {
+      const keys = seatCanonicalKeys(row.runner, seat);
+      return {
+        label: seat.seat?.profile ?? row.activeLabel,
+        active: Boolean(seat.seat?.active),
+        quota: seatQuota(seat),
+        keys,
+        accountIdentity: keys[0],
+        scope: seat.seat?.scope,
+        failoverPriority: seat.seat?.failoverPriority,
+        unhealthy: authUnhealthy(seat),
+      };
+    })
+    .filter(
+      (seat) =>
+        !seat.unhealthy &&
+        !(seat.label && cooling.has(seat.label)) &&
+        !isFencedByIdentity(row.runner, seat.keys, options?.ledger, nowMs) &&
+        !spent(seat.quota, nowMs),
+    )
+    .sort(
+      (a, b) =>
+        (a.failoverPriority ?? Number.MAX_SAFE_INTEGER) -
+          (b.failoverPriority ?? Number.MAX_SAFE_INTEGER) ||
+        Number(b.active) - Number(a.active) ||
+        (b.quota.remainingPercent ?? -1) - (a.quota.remainingPercent ?? -1),
+    )
+    .map(({ keys: _keys, unhealthy: _unhealthy, ...rest }) => rest);
+}
+
 /**
  * The seat a dispatch to this runner could use now; null when none can. Only a runner that
  * binds accounts can move past its active seat.
@@ -65,66 +177,59 @@ export function usableSeat(
   canRebind: boolean,
   nowMs: number,
 ): { label: string | null; quota: ProviderFallbackQuota | null } | null {
-  if (row.status !== 'bound' && row.status !== 'ambient') return null;
-  const cooling = new Set(row.cooling?.map((entry) => entry.label));
-  if (!row.seats?.length) {
-    if (row.activeLabel && cooling.has(row.activeLabel)) return null;
-    const quota = row.usage ? seatQuota(row.usage) : null;
-    return quota && spent(quota, nowMs) ? null : { label: row.activeLabel, quota };
-  }
-  const seats = row.seats
-    .filter((seat) => canRebind || seat.seat?.active)
-    .map((seat) => ({
-      label: seat.seat?.profile ?? row.activeLabel,
-      active: Boolean(seat.seat?.active),
-      quota: seatQuota(seat),
-    }))
-    .filter((seat) => !(seat.label && cooling.has(seat.label)) && !spent(seat.quota, nowMs))
-    .sort(
-      (a, b) =>
-        Number(b.active) - Number(a.active) ||
-        (b.quota.remainingPercent ?? -1) - (a.quota.remainingPercent ?? -1),
-    );
-  return seats[0] ?? null;
+  const seat = usableSeats(row, canRebind, nowMs)[0];
+  return seat ? { label: seat.label, quota: seat.quota } : null;
 }
 
 function personalTargets(
   snapshot: MachineProviderAccountsSnapshot | undefined,
   transport: Transport,
   nowMs: number,
+  ledger: ExhaustionLedgerFile | undefined,
 ): ProviderFallbackTarget[] {
   if (!snapshot || snapshot.reachable === false) return [];
   return Object.values(KNOWN_RUNNERS).flatMap(({ id: runner, personalSeat }) => {
     if (!personalSeat?.offered) return [];
     const row = snapshot.runners.find((entry) => entry.runner === runner);
     if (!row || !supportsTransport(runner, transport)) return [];
-    const canRebind =
-      transport === 'tmux' && Boolean(getRunnerStatusProvider(runner)?.supportsAccountBinding);
-    const seat = usableSeat(row, canRebind, nowMs);
-    if (!seat) return [];
+    const canRebind = Boolean(getRunnerStatusProvider(runner)?.supportsAccountBinding);
+    const seats = usableSeats(row, canRebind, nowMs, { ledger });
+    if (!seats.length) return [];
     const model = describeVisibleModels(runner).defaultModel || null;
     if (!model && runnerRequiresAccountResolvedModel(runner)) return [];
     if (model && runnerModelNodeBlocker(runner, model, snapshot.machine, transport)) return [];
-    const { tier } = dispatchProvider(runner, model);
-    if (!tier) return [];
-    return [
-      {
-        id: `${PROVIDER_FALLBACK_ACTION_PREFIX}${runner}`,
-        runner,
-        model,
-        provider: runner,
-        tier,
-        ...(seat.label ? { accountLabel: seat.label } : {}),
-        ...(seat.quota
-          ? {
-              quota: {
-                ...seat.quota,
-                checkedAt: (seat.quota.checkedAt ?? snapshot.checkedAt) || null,
-              },
-            }
-          : {}),
-      },
-    ];
+    const multiSeat = seats.length > 1;
+    return seats.flatMap((seat) => {
+      const { tier } = dispatchProvider(runner, model, seat.scope);
+      if (!tier) return [];
+      const qualified =
+        (multiSeat || (!seat.active && Boolean(row.seats?.length))) && Boolean(seat.label);
+      return [
+        {
+          id: qualified
+            ? `${PROVIDER_FALLBACK_ACTION_PREFIX}${runner}:${seat.label}`
+            : `${PROVIDER_FALLBACK_ACTION_PREFIX}${runner}`,
+          runner,
+          model,
+          provider: runner,
+          tier,
+          ...(seat.label ? { accountLabel: seat.label } : {}),
+          ...(seat.accountIdentity ? { accountIdentity: seat.accountIdentity } : {}),
+          ...(seat.scope ? { profileScope: seat.scope } : {}),
+          ...(seat.failoverPriority !== undefined
+            ? { failoverPriority: seat.failoverPriority }
+            : {}),
+          ...(seat.quota
+            ? {
+                quota: {
+                  ...seat.quota,
+                  checkedAt: (seat.quota.checkedAt ?? snapshot.checkedAt) || null,
+                },
+              }
+            : {}),
+        },
+      ];
+    });
   });
 }
 
@@ -161,9 +266,12 @@ export function collectProviderFallbackCandidates(input: {
   transport: Transport;
   snapshot: MachineProviderAccountsSnapshot | undefined;
   nowMs?: number;
+  ledger?: ExhaustionLedgerFile;
+  home?: string;
 }): ProviderFallbackTarget[] {
+  const ledger = input.ledger ?? (input.snapshot ? loadExhaustionLedger(input.home) : undefined);
   return [
-    ...personalTargets(input.snapshot, input.transport, input.nowMs ?? Date.now()),
+    ...personalTargets(input.snapshot, input.transport, input.nowMs ?? Date.now(), ledger),
     ...modelProviderTargets(input.machine, input.transport),
   ];
 }
