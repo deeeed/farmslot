@@ -1,0 +1,1 @@
+- `prepare-cooking-run` passes Jira credentials to `curl` over stdin, so they no longer show in `ps`, and refuses credentials that contain line breaks or NUL.

@@ -6,7 +6,9 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { mkdtempSync, mkdirSync, writeFileSync, readFileSync } = fs;
-const { spawnSync } = require('node:child_process');
+const http = require('node:http');
+const { once } = require('node:events');
+const { spawn, spawnSync } = require('node:child_process');
 
 function testTextSource() {
   const root = mkdtempSync(path.join(os.tmpdir(), 'recipe-cook-prepare-text-'));
@@ -217,13 +219,112 @@ function testJiraFallbackBundleFromUrl() {
   assert.match(bundle, /Jira API fetch unavailable/);
 }
 
-function main() {
+async function testJiraCredentialsStayOffCurlArgv() {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'recipe-cook-prepare-jira-auth-'));
+  const repoRoot = path.join(root, 'example-browser-1');
+  const bin = path.join(root, 'bin');
+  mkdirSync(repoRoot, { recursive: true });
+  mkdirSync(bin);
+  const argvLog = path.join(root, 'curl-argv');
+  const realCurl = spawnSync('sh', ['-c', 'command -v curl'], { encoding: 'utf8' }).stdout.trim();
+  assert.ok(realCurl, 'curl is required');
+  // Records what `ps` would show, then runs the real curl with the same stdin.
+  writeFileSync(
+    path.join(bin, 'curl'),
+    `#!/bin/sh\nprintf '%s\\n' "$@" > "${argvLog}"\nexec "${realCurl}" "$@"\n`,
+    { mode: 0o755 },
+  );
+
+  const requests = [];
+  const server = http.createServer((request, response) => {
+    requests.push({ url: request.url, authorization: request.headers.authorization });
+    response.end('{"key":"APP-2847"}');
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const script = path.resolve(__dirname, '../scripts/prepare-cooking-run.cjs');
+  const run = async (name, token) => {
+    const outputDir = path.join(root, name);
+    const child = spawn(
+      process.execPath,
+      [
+        script,
+        '--repo-root',
+        repoRoot,
+        '--source-kind',
+        'jira',
+        '--source-ref',
+        'APP-2847',
+        '--jira-base-url',
+        baseUrl,
+        '--output-dir',
+        outputDir,
+      ],
+      {
+        cwd: repoRoot,
+        env: {
+          ...process.env,
+          PATH: `${bin}${path.delimiter}${process.env.PATH}`,
+          NO_PROXY: '127.0.0.1',
+          JIRA_EMAIL: 'cook@example.com',
+          JIRA_API_TOKEN: token,
+        },
+      },
+    );
+    let output = '';
+    child.stdout.on('data', (chunk) => (output += chunk));
+    child.stderr.on('data', (chunk) => (output += chunk));
+    const [status] = await once(child, 'close');
+    return { status, output, outputDir };
+  };
+
+  try {
+    const token = 'to"ken\\with\\nescapes#=';
+    const fetched = await run('out-auth', token);
+    assert.equal(fetched.status, 0, fetched.output);
+    assert.deepEqual(requests, [
+      {
+        url: '/rest/api/3/issue/APP-2847?expand=renderedFields',
+        authorization: `Basic ${Buffer.from(`cook@example.com:${token}`).toString('base64')}`,
+      },
+    ]);
+    const bundle = readFileSync(path.join(fetched.outputDir, 'SOURCE-BUNDLE.md'), 'utf8');
+    assert.match(bundle, /{"key":"APP-2847"}/);
+    assert.deepEqual(readFileSync(argvLog, 'utf8').trim().split('\n'), [
+      '-s',
+      '--config',
+      '-',
+      `${baseUrl}/rest/api/3/issue/APP-2847?expand=renderedFields`,
+    ]);
+
+    // A line break could add curl options, so nothing is sent. NUL cannot travel in the environment.
+    fs.rmSync(argvLog);
+    for (const lineBreak of ['\n', '\r']) {
+      const refused = await run('out-refused', `secret-head${lineBreak}secret-tail`);
+      assert.notEqual(refused.status, 0);
+      assert.match(refused.output, /Jira credentials must not contain/);
+      assert.doesNotMatch(refused.output, /secret-|cook@example\.com/);
+    }
+    assert.equal(fs.existsSync(argvLog), false, 'curl never starts');
+    assert.equal(requests.length, 1);
+  } finally {
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+async function main() {
   testTextSource();
   testFileSource();
   testWrapperUsesGenericFixbugTemplate();
   testWrapperUsesGenericReviewTemplate();
   testJiraFallbackBundleFromUrl();
+  await testJiraCredentialsStayOffCurlArgv();
   process.stdout.write('prepare-cooking-run tests: ok\n');
 }
 
-main();
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
