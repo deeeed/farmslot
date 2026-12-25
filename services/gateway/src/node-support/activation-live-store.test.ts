@@ -3,6 +3,8 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test, { after, mock } from 'node:test';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 
 // Config paths are captured at import. Each test file runs in its own process.
 const home = await mkdtemp(path.join(os.tmpdir(), 'support-live-inventory-'));
@@ -71,7 +73,11 @@ test('a gateway inventory reads live runs from memory and other runs from disk',
   // The gateway loads its runs from disk at startup.
   await loadAllRuns();
   const vars = await loadSlotVars('fixture-1');
-  assert.deepEqual((await nodeSupportRetentionReferences(vars)).runHashes, [hash('a')]);
+  const listed = {
+    bundles: Object.fromEntries(['a', 'b', 'c', 'd'].map((id) => [hash(id), '1'])),
+    runIds: ['live', 'foreign'],
+  };
+  assert.deepEqual((await nodeSupportRetentionReferences(vars, listed)).runHashes, [hash('a')]);
 
   const live = getRun('live');
   assert.ok(live);
@@ -83,13 +89,13 @@ test('a gateway inventory reads live runs from memory and other runs from disk',
   await writeFile(path.join(runs, 'live.json'), '{');
   // A record another process wrote is not in memory, so it is still read from disk.
   await writeFile(path.join(runs, 'foreign.json'), record('foreign', 'b'));
-  const references = await nodeSupportRetentionReferences(vars);
+  const references = await nodeSupportRetentionReferences(vars, listed);
   assert.deepEqual(references.runHashes.sort(), [hash('b'), hash('c')]);
   assert.deepEqual(references.runInventory?.runIds.sort(), ['foreign', 'live']);
 
   // A corrupt record nothing in memory owns still refuses the inventory.
   await writeFile(path.join(runs, 'foreign.json'), '{');
-  await assert.rejects(nodeSupportRetentionReferences(vars));
+  await assert.rejects(nodeSupportRetentionReferences(vars, listed));
 });
 
 test('runs added or removed during the disk read, and runs past 500, stay in the inventory', async () => {
@@ -107,19 +113,65 @@ test('runs added or removed during the disk read, and runs past 500, stay in the
     createRun(params(index), { deferBackgroundPersist: true }),
   );
   const removed = held[0];
+  const runIds = ['live', 'foreign', ...held.map((run) => run.id)];
   updateRun(removed.id, { status: 'done' });
   let created: string | undefined;
   betweenSnapshots = async () => {
     // Created after the first snapshot, with no file yet.
     created = createRun(params(501), { deferBackgroundPersist: true }).id;
+    runIds.push(created);
     // Taken by the first snapshot, its file skipped, then removed before the second.
     assert.equal(await deleteRun(removed.id), true);
   };
-  const references = await nodeSupportRetentionReferences(await loadSlotVars('fixture-1'));
+  const references = await nodeSupportRetentionReferences(await loadSlotVars('fixture-1'), {
+    bundles: {},
+    runIds,
+  });
   assert.ok(created, 'the disk read ran the change between the snapshots');
   const ids = new Set(references.runInventory?.runIds);
   for (const run of held) assert.ok(ids.has(run.id), `${run.id} is counted`);
   assert.ok(ids.has(created), 'a run created during the read is counted');
   assert.ok(ids.has('foreign') && ids.has('live'));
   assert.equal(ids.size, 504);
+});
+
+test('an inventory build that keeps failing does not hold on to removed runs', async () => {
+  setFlagsFromString('--expose-gc');
+  const collect: () => void = runInNewContext('gc');
+  const missing = path.join(pool, 'missing-project.json');
+  await writeFile(
+    missing,
+    JSON.stringify({
+      machine: 'fixture',
+      host: 'fixture.invalid',
+      ssh_user: 'fixture',
+      os: 'macos',
+      platform: 'cli',
+      project: 'absent',
+      slots: [{ id: 'absent-1', repo: path.join(home, 'absent'), session: 'absent-1' }],
+    }),
+  );
+  const vars = await loadSlotVars('fixture-1');
+  const removed: WeakRef<object>[] = [];
+  const attempt = async (index: number) => {
+    const run = createRun(
+      { flowType: 'fix-bug', project: 'fixture', ticketOrPr: `GONE-${index}`, slotId: 'fixture-1' },
+      { deferBackgroundPersist: true },
+    );
+    removed.push(new WeakRef(run));
+    updateRun(run.id, { status: 'done' });
+    await assert.rejects(nodeSupportRetentionReferences(vars, { bundles: {}, runIds: [] }));
+    assert.equal(await deleteRun(run.id), true);
+  };
+  try {
+    for (let index = 0; index < 3; index++) await attempt(index);
+    await new Promise((resolve) => setImmediate(resolve));
+    collect();
+    assert.deepEqual(
+      removed.map((run) => run.deref()),
+      [undefined, undefined, undefined],
+    );
+  } finally {
+    await rm(missing);
+  }
 });

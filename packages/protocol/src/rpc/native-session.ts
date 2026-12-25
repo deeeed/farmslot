@@ -29,7 +29,7 @@ import type {
   NativeSessionWorkLinksInput,
 } from './native-session-links.js';
 import type { NativeSessionObservableWorkRequest } from './native-session-observable-work.js';
-import type { NativeSessionHostReport, NativeSessionSummary } from './native-session-summary.js';
+import type { NativeSessionHostReport } from './native-session-summary.js';
 import type {
   NativeSessionCompactionEvent,
   NativeTurnChanges,
@@ -68,6 +68,7 @@ export type { NativeSessionAdvertisedCommand };
 export type { NativeSessionCommandSource } from './native-session-commands.js';
 export * from './native-session-env.js';
 export * from './native-session-links.js';
+export * from './native-session-list.js';
 export {
   NATIVE_SESSION_NAME_MAX_LENGTH,
   normalizeNativeSessionName,
@@ -232,10 +233,6 @@ export interface NativeNodeSessionEnvelope {
   observe?: true;
   /** Sessions a launch may stop to refresh a host on another runtime. */
   hostRelease?: string[];
-}
-export interface NativeSessionListResult {
-  sessions: NativeSessionSummary[];
-  unavailableExecutionNodes?: Array<{ executionNodeId: string; message: string }>;
 }
 export interface NativeSessionReadParams extends NativeSessionTargetParams {
   after?: number;

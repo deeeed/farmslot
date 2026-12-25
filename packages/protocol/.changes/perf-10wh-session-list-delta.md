@@ -1,0 +1,1 @@
+- `native.session.list` accepts `since`, the revision a reader holds, and can answer with only the rows that changed. The shared client cache uses it, so a session change costs a few KB instead of the whole list. Older gateways ignore `since` and still send the whole list.

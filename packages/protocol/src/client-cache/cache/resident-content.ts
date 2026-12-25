@@ -20,11 +20,18 @@ export function createResidentContentCache(contentBudgetBytes?: number): Residen
   const entries = new Map<string, { key: ContentKey; data: Uint8Array }>();
   const limit = Math.min(contentBudgetBytes ?? DEFAULT_CONTENT_BUDGET_BYTES, 8 * 1024 * 1024);
   let residentVersion = 0;
+  // Kept by `drop`, `remember` and `clear`: recounting on every insert made startup quadratic.
+  let bytes = 0;
+
+  function drop(alias: string): void {
+    bytes -= entries.get(alias)?.data.byteLength ?? 0;
+    entries.delete(alias);
+  }
 
   function forget(key: ContentKey): void {
     residentVersion++;
     for (const [alias, value] of entries) {
-      if (value.key.kind === key.kind && value.key.id === key.id) entries.delete(alias);
+      if (value.key.kind === key.kind && value.key.id === key.id) drop(alias);
     }
   }
 
@@ -35,14 +42,13 @@ export function createResidentContentCache(contentBudgetBytes?: number): Residen
   }
 
   function remember(alias: string, key: ContentKey, data: Uint8Array): void {
-    entries.delete(alias);
+    drop(alias);
     if (data.byteLength > limit) return;
     entries.set(alias, { key, data: data.slice() });
-    let bytes = [...entries.values()].reduce((sum, value) => sum + value.data.byteLength, 0);
-    for (const [old, value] of entries) {
+    bytes += data.byteLength;
+    for (const old of entries.keys()) {
       if (bytes <= limit) break;
-      entries.delete(old);
-      bytes -= value.data.byteLength;
+      drop(old);
     }
   }
 
@@ -54,6 +60,7 @@ export function createResidentContentCache(contentBudgetBytes?: number): Residen
     remember,
     clear: () => {
       entries.clear();
+      bytes = 0;
     },
     peek: (alias) => entries.get(alias)?.data.slice(),
   };

@@ -352,7 +352,10 @@ test('unreadable run inventory preserves all bundles without blocking delivery o
   assert.equal(rec.execs.filter((cmd) => kind(cmd) === 'activate').length, 2);
   for (const cmd of rec.execs.filter((cmd) => kind(cmd) === 'activate'))
     assert.ok(cmd.includes('"references":null'));
-  assert.equal(details.filter((detail) => detail.includes('pruning skipped')).length, 2);
+  assert.equal(
+    details.filter((detail) => detail.includes('retention inventory is unreadable')).length,
+    2,
+  );
   assert.deepEqual(rec.written.at(-1)?.paths, ['node-support-hash']);
 });
 

@@ -1,6 +1,7 @@
 import { isEntityStoreId } from '../entity-views.js';
 import { RUN_LIST_COLLECTION_ID } from '../run-list-versions.js';
 import {
+  readAliasedArtifacts,
   readStoredQueryBatch,
   type ResourceStore,
   type StoredResourceQuery,
@@ -20,30 +21,6 @@ function populateStartupQueries(state: CacheState, batch: StoredResourceQuery[])
       state.startupQueries.set(saved.id, saved);
     }
   }
-}
-
-async function warmResidentArtifacts(
-  resident: ResidentContentCache,
-  readingStore: ResourceStore,
-  current: () => boolean,
-): Promise<boolean> {
-  // Restore small aliased report bodies before exposing their cached run. Network
-  // prefetch can be queued behind other gates, even when these bytes are already held.
-  let contentRemaining = resident.limit;
-  const content = (await readingStore.listContent())
-    .filter((entry) => entry.kind === 'artifact' && entry.aliases?.length)
-    .sort((a, b) => b.accessedAt - a.accessedAt);
-  if (!current()) return false;
-  for (const info of content) {
-    const aliasCount = info.aliases?.length ?? 0;
-    if (info.bytes * aliasCount > contentRemaining) continue;
-    const saved = await readingStore.getContent(info);
-    if (!current()) return false;
-    if (!saved || saved.data.byteLength * aliasCount > contentRemaining) continue;
-    contentRemaining -= saved.data.byteLength * aliasCount;
-    for (const name of info.aliases ?? []) resident.remember(name, saved, saved.data);
-  }
-  return true;
 }
 
 export async function warmStoredQueries(
@@ -78,11 +55,20 @@ export async function warmStoredQueries(
         : undefined;
     if (!current()) return;
     populateStartupQueries(state, batch);
-    if (!(await warmResidentArtifacts(resident, readingStore, current))) return;
+    // Restore small aliased report bodies before exposing their cached run. Network
+    // prefetch can be queued behind other gates, even when these bytes are already held.
+    const content = await readAliasedArtifacts(readingStore, resident.limit, current);
+    // Nothing below may await: disposal clears these values, and a late write would restore them.
+    if (!current()) return;
+    for (const saved of content)
+      for (const name of saved.aliases ?? []) resident.remember(name, saved, saved.data);
     if (rows) hydrateRunList(rows);
     state.startupStore = readingStore;
     state.startupOwnerVersion = ownerVersion;
   } catch (error) {
+    // The owner that asked is gone. Recovery would swap in a memory store, and the queued
+    // sign-out would then delete that one and leave the saved data behind.
+    if (!current()) return;
     await recoverStore(error, readingStore);
   }
 }

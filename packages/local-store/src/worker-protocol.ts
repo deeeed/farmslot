@@ -39,7 +39,12 @@ export type StoreWorkerRequest =
       handle: number;
       key: string;
     }
-  | { id: number; operation: 'getQueries'; handle: number; maxBytes: number }
+  | {
+      id: number;
+      operation: 'getQueries' | 'getAliasedArtifacts';
+      handle: number;
+      maxBytes: number;
+    }
   | {
       id: number;
       operation: 'queryCohortStats';
