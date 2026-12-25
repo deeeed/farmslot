@@ -2,10 +2,10 @@ import { html, type TemplateResult } from 'lit';
 
 import { hashParams } from '../../utils/url-state.js';
 import { contentClassForRoute, SHELL_NAV_ITEMS, type ShellRoute } from '../app-shell-nav-model.js';
-import { renderFleetSkeleton } from '../fleet-map/fleet-skeleton.js';
 import { renderLazyView } from '../shared/lazy-view-renderer.js';
 
 import { renderOnboardingScreen } from './auth-renderers.js';
+import { renderFleetRoute } from './fleet-route.js';
 import { shellLazyPanels } from './lazy-panels.js';
 import { loadShellDevHarness, navigateShellRoute } from './navigation-controller.js';
 import { renderSettingsRoute } from './settings-renderers.js';
@@ -29,13 +29,6 @@ function renderTerminalRoute(host: AppShellHost): TemplateResult {
         .initialRun=${host.terminalRunParam}
       ></terminal-split-view>`,
   );
-}
-
-function renderFleetRoute(): TemplateResult {
-  const view = renderLazyView(shellLazyPanels, 'fleet', () => html`<fleet-canvas></fleet-canvas>`);
-  if (shellLazyPanels.getState('fleet').status !== 'loading') return view;
-  const viewMode = hashParams().get('view') === 'card' ? 'card' : 'list';
-  return html`<div class="fa-fleet-loading">${renderFleetSkeleton('', undefined, viewMode)}</div>`;
 }
 
 function renderDevRoute(host: AppShellHost): TemplateResult {
