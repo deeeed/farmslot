@@ -6,6 +6,7 @@ import { analyticsQueryParams } from '../src/client-cache/index.js';
 import {
   analyticsCostCsv,
   analyticsCostCsvRows,
+  analyticsCostJson,
   type AnalyticsCostResult,
   analyticsQueryParamsForView,
   analyticsViewRangeError,
@@ -55,6 +56,10 @@ test('CSV export round-trips every row, including quoted cells', () => {
   assert.equal(rows.find((r) => r.section === 'project')?.key, 'alpha, "quoted"\nproject');
   assert.equal(rows.find((r) => r.section === 'flow' && r.key === 'chat')?.valueUsd, '0.25');
   assert.throws(() => parseAnalyticsCostCsv('nope\n'), /Not an analytics cost export/);
+});
+
+test('JSON export round-trips the cost result', () => {
+  assert.deepEqual(JSON.parse(analyticsCostJson(cost)), cost);
 });
 
 test('view selections map to gateway-resolved windows and custom UTC day ranges', () => {

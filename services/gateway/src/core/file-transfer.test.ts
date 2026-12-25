@@ -13,6 +13,7 @@ import { NodeRpcTimeoutError } from '../fleet/node-rpc.js';
 import {
   cancelTransfer,
   copyFileChunked,
+  emitFileTransferProgress,
   FileTransferCancelledError,
   FileTransferIdleTimeoutError,
   FileTransferIntegrityError,
@@ -284,6 +285,21 @@ test('healthy multi-chunk transfer longer than 30s wall clock succeeds when prog
   assert.ok(now > 30_000, `simulated elapsed ${now}ms should exceed 30s`);
   assert.equal(result.size, size);
   assert.equal(result.progressEvents.at(-1)?.state, 'done');
+});
+
+test('emitFileTransferProgress fans out via the configured broadcaster', () => {
+  const seen: unknown[] = [];
+  setFileTransferBroadcast((_e, payload) => seen.push(payload));
+  emitFileTransferProgress({
+    transferId: 't1',
+    path: '/x',
+    phase: 'upload',
+    bytesTransferred: 1,
+    totalBytes: 2,
+    state: 'running',
+  });
+  setFileTransferBroadcast(() => {});
+  assert.equal(seen.length, 1);
 });
 
 test('cancelTransfer aborts a running multi-chunk copy', async (t) => {

@@ -116,3 +116,15 @@ test('pathname parameters keep existing decode behavior', () => {
   assert.deepEqual(plain(deep.local.parts), ['a b', '%225']);
   assert.deepEqual(plain(deep.global.params.parts), ['a b', '%225']);
 });
+test('nullable and malformed pathname values remain readable', () => {
+  assert.deepEqual(
+    {
+      ...readLocal({ slotId: '%invalid', absent: undefined, cleared: null }, './slot/[slotId].tsx'),
+    },
+    {
+      slotId: '%invalid',
+      absent: undefined,
+      cleared: null,
+    },
+  );
+});

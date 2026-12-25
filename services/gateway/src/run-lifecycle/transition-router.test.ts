@@ -530,6 +530,26 @@ test('nothing yields between the terminal guard and the mutation', async () => {
   await pending;
 });
 
+test('cancel surfaces a failed advisory effect to its caller', async () => {
+  // Codex round-3 blocker: runCancel discarded `effects`, so a failed backlog
+  // settle returned an unqualified successful cancel.
+  const h = harness(run({ workGraphId: 'wg_1' }), {
+    settleBacklog: async () => {
+      throw new Error('disk full');
+    },
+  });
+
+  const result = await routeRunTransition(cancelRequest, h.deps);
+
+  assert.equal(result.run.status, 'cancelled');
+  const failed = result.effects.filter((effect) => effect.status === 'failed');
+  assert.deepEqual(
+    failed.map((effect) => effect.name),
+    ['backlog-settle'],
+  );
+  assert.match(failed[0].detail!, /disk full/);
+});
+
 test('a partially applied cancel is visible to human-facing callers', async () => {
   // Codex round-10 P1: the chat tool and confirmed-action paths destructured only
   // `run` and reported `cancelled: true`, so an operator could be told the stop

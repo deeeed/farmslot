@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { nextSortState } from './work-inventory-table-model.js';
+import type { WorkInventorySortState } from './work-inventory-types.js';
+
 test('detail close chooses the current layout action and omits hidden detail controls', async () => {
   const { renderWorkInventoryDetailClose } = await import('./work-inventory-table.js');
   const { nothing } = await import('lit');
@@ -26,6 +29,18 @@ test('detail close chooses the current layout action and omits hidden detail con
     { hasSelection: true, narrowViewport: true, forceList: true },
   ])
     assert.equal(renderWorkInventoryDetailClose({ layout, ...actions }), nothing);
+});
+
+test('header sorting toggles without pointer-only handlers (model contract)', () => {
+  let sort: WorkInventorySortState<'status' | 'title' | 'updated'> = {
+    key: 'updated',
+    direction: 'desc',
+  };
+  // Simulate header activation for title, then re-activate to flip.
+  sort = nextSortState(sort, 'title', (key) => (key === 'updated' ? 'desc' : 'asc'));
+  assert.deepEqual(sort, { key: 'title', direction: 'asc' });
+  sort = nextSortState(sort, 'title');
+  assert.deepEqual(sort, { key: 'title', direction: 'desc' });
 });
 
 test('renderWorkInventoryLayout keeps list mounted when hidden for detail-only', async () => {

@@ -81,6 +81,14 @@ await test('FLEET_TOOLS exposes required core tools', async () => {
   assert(!names.has('restart_gateway'), 'restart_gateway should not be exposed as a chat tool');
 });
 
+await test('all tools have name, description, parameters', async () => {
+  for (const t of FLEET_TOOLS) {
+    assert(!!t.name, `tool missing name`);
+    assert(!!t.description, `${t.name} missing description`);
+    assert(!!t.parameters, `${t.name} missing parameters`);
+  }
+});
+
 await test('no duplicate tool names', async () => {
   const names = FLEET_TOOLS.map((t) => t.name);
   const unique = new Set(names);
