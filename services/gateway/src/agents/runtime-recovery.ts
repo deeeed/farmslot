@@ -616,9 +616,8 @@ export function signalFromAttempt(
 }
 
 /**
- * The runner's own record that an interrupted DISPATCH's prompt arrived, dated by the node. Without
- * its clock (an older gateway, a failed read) the gateway stamp bounds it: ignoring that evidence
- * would send finished work again. A signal counts, as the lost in-memory send would have seen.
+ * The runner's or task signal's record that an interrupted DISPATCH's prompt arrived, dated by the
+ * node. With no node clock saved, the gateway stamp bounds it: finished work must not be sent again.
  */
 export async function dispatchPromptHandoffProven(
   run: Run,
