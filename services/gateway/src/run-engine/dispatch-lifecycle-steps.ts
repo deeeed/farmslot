@@ -1091,11 +1091,16 @@ export async function executeDispatchStep(
     current.transport !== 'native' && Boolean(statusProvider?.supportsAccountBinding);
   const triedLabels: string[] = [];
   let rebindDone = false;
-  let forcedLabel: string | undefined;
+  let forcedLabel: string | undefined =
+    current.transport === 'native' && !current.nativeProfile
+      ? current.metrics.providerAccountLabel?.trim() || undefined
+      : undefined;
   let dispatchResult: Awaited<ReturnType<typeof methodPorts.dispatchExecute>>;
   const slotVars = supportsBind ? await loadSlotVars(current.slotId) : null;
   const dispatchPrivacyTier =
-    supportsBind && slotVars ? await resolveDispatchBindingPrivacyTier(current) : undefined;
+    supportsBind && slotVars
+      ? await resolveDispatchBindingPrivacyTier(current, slotVars, runnerId)
+      : undefined;
 
   if (supportsBind && slotVars) {
     forcedLabel = await selectInitialDispatchAccountLabel({

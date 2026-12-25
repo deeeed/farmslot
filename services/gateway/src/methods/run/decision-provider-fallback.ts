@@ -105,7 +105,19 @@ async function resolveNativeFallbackProfile(
   if (run.transport !== 'native') return run.nativeProfile;
   const effectiveTier = await resolveDispatchBindingPrivacyTier(run);
   const label = target.accountLabel?.trim();
-  if (!label || label === AMBIENT_ACCOUNT_LABEL) {
+  if (!label) {
+    if (
+      effectiveTier !== undefined &&
+      target.tier &&
+      !privacyTierAllows(effectiveTier, target.tier)
+    ) {
+      throw new Error(
+        `Fallback target tier "${target.tier}" is not permitted for privacy tier "${effectiveTier}"`,
+      );
+    }
+    return undefined;
+  }
+  if (label === AMBIENT_ACCOUNT_LABEL) {
     if (effectiveTier !== undefined && !privacyTierAllows(effectiveTier, 'personal')) {
       throw new Error(
         `Fallback ambient account is not permitted for privacy tier "${effectiveTier}"`,

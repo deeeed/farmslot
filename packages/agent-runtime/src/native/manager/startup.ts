@@ -9,11 +9,7 @@ import type {
   NativeSessionRequester,
 } from '@farmslot/protocol';
 
-import {
-  assertNativeProfileCurrent,
-  nativeProfileEnvironment,
-  requireNativeProfile,
-} from '../account-profiles.js';
+import { nativeProfileEnvironment, requireNativeProfile } from '../account-profiles.js';
 import { prepareBlindBoundary } from '../blind-boundary.js';
 import { discoverAdapterSkills } from '../commands.js';
 import type { WorkerContinuation } from '../ipc-decoders.js';
@@ -41,6 +37,7 @@ import {
   type NativeRunnerTransport,
   parseRequestedSessionEnv,
   parseRequestedSessionName,
+  recheckReservationPreconditions,
   resolveFilesystemProtection,
   resolveResumePrevious,
   validateTransportAndWorkspace,
@@ -49,7 +46,6 @@ import { type ManagerState, type SessionRecord, UUID_PATTERN } from './types.js'
 import {
   assertWorkerLease,
   assertWorkerNotCancelled,
-  assertWorkerNotContinued,
   resumeCancellationPath,
 } from './worker-lifecycle.js';
 
@@ -150,19 +146,6 @@ async function resolveLaunchRuntime(options: {
   };
 }
 
-function assertNoActiveResumeOwner(state: ManagerState, resumeSessionId?: string): void {
-  // Reserve before starting the child, so simultaneous resume calls cannot create two input owners.
-  if (
-    resumeSessionId &&
-    [...state.sessions.values()].some(
-      (record) =>
-        record.info.nativeSessionId === resumeSessionId &&
-        !['closed', 'failed'].includes(record.info.state),
-    )
-  )
-    throw new Error('Native session already has an input owner');
-}
-
 function validateInitialSessionOptions(
   state: ManagerState,
   params: NativeSessionCreateParams,
@@ -260,13 +243,8 @@ async function startSession(options: StartSessionOptions): Promise<NativeSession
       standaloneEnv: requestedEnv,
     });
   // Validation above awaits filesystem/process probes. Recheck synchronously before reservation.
-  assertResumeCurrent?.();
-  if (profile) assertNativeProfileCurrent(profile);
-  const existing = existingCreation(state, ownerPrincipalId, params, reservedId, workerLaunch);
+  const existing = recheckReservationPreconditions({ ...options, transport, profile, previous });
   if (existing) return createdSession(existing);
-  if (reservedId && workerLaunch) assertWorkerNotCancelled(state, reservedId);
-  if (workerLaunch && previous) assertWorkerNotContinued(state, previous.info.id);
-  assertNoActiveResumeOwner(state, params.resumeSessionId);
   const effort = workerLaunch
     ? workerLaunch.effort
     : (params.effort ?? previous?.info.effort ?? transport.defaultEffort);

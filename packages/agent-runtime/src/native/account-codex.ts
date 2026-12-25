@@ -1,5 +1,6 @@
 import {
   chmodSync,
+  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -128,6 +129,18 @@ function ensureShadowSymlink(
     }
     rmSync(link, { recursive: true, force: true });
     symlinkSync(target, link);
+    return;
+  }
+  if (existing.isDirectory()) {
+    if (entryName === 'sessions' || entryName === 'archived_sessions') {
+      // Merge any pre-existing local threads into the shared home without clobbering newer copies.
+      cpSync(link, target, { recursive: true, force: false, errorOnExist: false });
+      rmSync(link, { recursive: true, force: true });
+      symlinkSync(target, link);
+    } else if (readdirSync(link).length === 0) {
+      rmSync(link, { recursive: true, force: true });
+      symlinkSync(target, link);
+    }
   }
 }
 

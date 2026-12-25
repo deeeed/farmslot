@@ -14,7 +14,7 @@ import {
   recordedApprovalMode,
 } from '@farmslot/protocol';
 
-import { requireNativeProfile } from '../account-profiles.js';
+import { assertNativeProfileCurrent, requireNativeProfile } from '../account-profiles.js';
 import { nativeRunnerDefinitions as adapters } from '../registry.js';
 import { hostReviewSandboxAvailable, reviewProcessSandbox } from '../review-sandbox.js';
 import {
@@ -32,7 +32,11 @@ import { archiveDirectory } from './journal.js';
 import { hydrateRecord } from './journal-replay.js';
 import { reconcileMissingProcess } from './process-liveness.js';
 import type { ManagerState, SessionRecord } from './types.js';
-import { upgradeWorkerLaunchDigest } from './worker-lifecycle.js';
+import {
+  assertWorkerNotCancelled,
+  assertWorkerNotContinued,
+  upgradeWorkerLaunchDigest,
+} from './worker-lifecycle.js';
 
 const exec = promisify(execFile);
 
@@ -244,6 +248,69 @@ function assertResumeExecutionContextMatches(
     !transport.canResumeExecutionContext?.(previousContext, currentContext, ambientHome)
   )
     throw new Error('Resume must preserve the native account execution context');
+}
+
+export function assertNoActiveResumeOwner(state: ManagerState, resumeSessionId?: string): void {
+  // Reserve before starting the child, so simultaneous resume calls cannot create two input owners.
+  if (
+    resumeSessionId &&
+    [...state.sessions.values()].some(
+      (record) =>
+        record.info.nativeSessionId === resumeSessionId &&
+        !['closed', 'failed'].includes(record.info.state),
+    )
+  )
+    throw new Error('Native session already has an input owner');
+}
+
+export function recheckReservationPreconditions(options: {
+  state: ManagerState;
+  ownerPrincipalId: string;
+  params: NativeSessionCreateParams;
+  transport: NativeRunnerTransport;
+  profile?: NativeProfileInfo;
+  previous?: SessionRecord;
+  reservedId?: string;
+  workerLaunch?: NativeWorkerLaunch;
+  assertResumeCurrent?: () => void;
+}): SessionRecord | undefined {
+  const {
+    state,
+    ownerPrincipalId,
+    params,
+    transport,
+    profile,
+    previous,
+    reservedId,
+    workerLaunch,
+    assertResumeCurrent,
+  } = options;
+  assertResumeCurrent?.();
+  if (profile) assertNativeProfileCurrent(profile);
+  if (previous) assertResumeTargetCurrent(previous, params, transport, workerLaunch, profile);
+  const existing = existingCreation(state, ownerPrincipalId, params, reservedId, workerLaunch);
+  if (existing) return existing;
+  if (reservedId && workerLaunch) assertWorkerNotCancelled(state, reservedId);
+  if (workerLaunch && previous) assertWorkerNotContinued(state, previous.info.id);
+  assertNoActiveResumeOwner(state, params.resumeSessionId);
+  return undefined;
+}
+
+export function assertResumeTargetCurrent(
+  previous: SessionRecord,
+  params: NativeSessionCreateParams,
+  transport: NativeRunnerTransport,
+  workerLaunch?: NativeWorkerLaunch,
+  profile?: NativeProfileInfo,
+): void {
+  if (previous.configuring)
+    throw Object.assign(
+      new Error('Wait for the profile switch to finish before resuming this session'),
+      { code: 'NATIVE_SESSION_BUSY' },
+    );
+  if (!['closed', 'failed'].includes(previous.info.state))
+    throw new Error('Close the current native input owner before resuming');
+  assertResumeExecutionContextMatches(previous, params, transport, workerLaunch, profile);
 }
 
 export async function resolveResumePrevious(

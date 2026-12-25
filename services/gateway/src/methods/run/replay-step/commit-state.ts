@@ -236,6 +236,7 @@ export function commitReplayState(input: CommitReplayStateInput): void {
         ...resetOutcomeMetrics,
         runner: plan.replayRunner,
         model: plan.replayModel ?? runnerDefaultModel(plan.replayRunner),
+        ...(runnerChanged ? { providerAccountLabel: null } : {}),
       }
     : resetOutcomeMetrics;
   const resetMetrics =
