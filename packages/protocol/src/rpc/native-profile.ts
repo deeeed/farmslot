@@ -1,4 +1,21 @@
+import type { PrivacyTier } from '../contracts/privacy-tier.js';
 import type { NativeSeatQuota } from '../contracts/provider-usage-windows.js';
+
+import type { NativeSessionInfo } from './native-session.js';
+
+export const NATIVE_PROFILE_SCOPES = ['personal', 'work', 'org'] as const;
+export type NativeProfileScope = (typeof NATIVE_PROFILE_SCOPES)[number];
+
+export function isNativeProfileScope(value: unknown): value is NativeProfileScope {
+  return NATIVE_PROFILE_SCOPES.some((scope) => scope === value);
+}
+
+/** Map a profile scope to the privacy tier it belongs to; absent defaults to personal. */
+export function nativeProfileScopeToPrivacyTier(
+  scope: NativeProfileScope | undefined,
+): PrivacyTier {
+  return scope === 'work' || scope === 'org' ? 'employer' : 'personal';
+}
 
 export type NativeAccountAuthHealth = 'ok' | 'expiring_soon' | 'expired' | 'signed_out';
 
@@ -61,6 +78,10 @@ export interface NativeProfileInfo {
   /** Binds the registered directory, not its current subscription login. Fresh on re-registration. */
   accountContextId: string;
   state: 'active' | 'retiring';
+  /** Optional usage scope for privacy-tier enforcement during failover. */
+  scope?: NativeProfileScope;
+  /** Optional failover order (lower number = higher priority; omitted sorts last). */
+  failoverPriority?: number;
 }
 
 /** A node-local configuration selection. Native login rotation does not change this reference. */
@@ -128,6 +149,21 @@ export interface NativeProfileAddParams extends NativeProfileTargetParams {
   runner: string;
   /** Existing native profile directory; omitted creates a node-local directory. */
   directory?: string;
+  scope?: NativeProfileScope;
+  failoverPriority?: number;
+}
+export interface NativeSessionSwitchProfileParams {
+  sessionId: string;
+  executionNodeId?: string;
+  /** Target profile id, or null/undefined to switch back to the node default account. */
+  profileId?: string | null;
+  /** Required when profileId is set; guards against stale profile registration. */
+  accountContextId?: string;
+  /** Optional privacy tier enforced against the target profile's scope. */
+  privacyTier?: PrivacyTier;
+}
+export interface NativeSessionSwitchProfileResult {
+  session: NativeSessionInfo;
 }
 export interface NativeProfileRemoveParams extends NativeProfileTargetParams {
   accountContextId: string;

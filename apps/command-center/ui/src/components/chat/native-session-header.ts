@@ -133,6 +133,8 @@ interface NativeSessionHeaderContext {
   displayMode?: NativeDisplayMode;
   onCycleDisplayMode?: () => void;
   artifactCount?: number;
+  chatCards?: readonly import('@farmslot/protocol').LivePlanChatCard[];
+  onOpenCard?: (event: CustomEvent<string>) => void;
   /** Decision cards still waiting on the operator; the badge leads with this when non-zero. */
   openDecisionCount?: number;
   artifactsOpen?: boolean;
@@ -469,7 +471,9 @@ export function renderNativeSessionHeader(ctx: NativeSessionHeaderContext) {
         ${session && !ctx.worker
           ? html`<native-session-cockpit-chips
               .session=${session}
+              .chatCards=${ctx.chatCards ?? []}
               .toolbar=${ctx.toolbar}
+              @live-plan-card=${ctx.onOpenCard}
             ></native-session-cockpit-chips>`
           : nothing}
         ${renderLoadOmittedButton(ctx)} ${renderHeaderUtilityButtons(ctx, session)}

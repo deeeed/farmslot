@@ -3,35 +3,12 @@ import { mock, test } from 'node:test';
 
 import type { Run } from '@farmslot/protocol';
 
-import type { SlotVars } from '../core/config.js';
+import type { ProjectVars, SlotVars } from '../core/config.js';
 
 import { RETAINED_SESSION_HANDOFF_HOLD } from './errors.js';
 
 await import('../runtime/mock-pty.test-support.js');
 const config = await import('../core/config.js');
-const slotBinding = await import('../runs/slot-binding.js');
-const dispatch = await import('../methods/dispatch.js');
-const state = await import('../core/state.js');
-const monitors = await import('./run-monitor.js');
-const capabilities = await import('./declared-capabilities.js');
-const store = await import('../runs/store.js');
-const { WorkerLaunchInputsChangedError } = await import('./worker-launch-preflight.js');
-const { LaunchPreflightRefusal } = await import('./worker-preflight.js');
-const { makeRun } = await import('./test-fixtures.js');
-
-let current: Run;
-let attempts = 0;
-let outcomes: Error[] = [];
-/** When set, the attempt after the scripted refusals launches. */
-let launches = false;
-let launchAttempted = false;
-let priorWorker = false;
-let supersedeClaim = false;
-let warmSuccess = false;
-let parent: Run | undefined;
-let slotRow: Record<string, unknown> | undefined;
-const partialIO: Parameters<typeof executeDispatchStep>[1]['stepPartialIO'] = new Map();
-const stop = new Error('Stop after the dispatch attempt');
 const vars: SlotVars = {
   slotId: 'fixture',
   host: 'localhost',
@@ -55,7 +32,45 @@ const vars: SlotVars = {
   projectName: 'example',
   resourceVars: {},
 };
-mock.module('../core/config.js', { namedExports: { ...config, loadSlotVars: async () => vars } });
+const projectVars: ProjectVars = {
+  projectName: 'example',
+  projectConfig: '/fixture/project.json',
+  projectFixturesDir: '/fixture/fixtures',
+  projectTemplatesDir: '/fixture/templates',
+  projectJson: {},
+  runtimeDir: '.agent',
+  artifactDir: '.task',
+};
+mock.module('../core/config.js', {
+  namedExports: {
+    ...config,
+    loadSlotVars: async () => vars,
+    loadProjectVars: async () => projectVars,
+  },
+});
+const slotBinding = await import('../runs/slot-binding.js');
+const dispatch = await import('../methods/dispatch.js');
+const state = await import('../core/state.js');
+const monitors = await import('./run-monitor.js');
+const capabilities = await import('./declared-capabilities.js');
+const store = await import('../runs/store.js');
+const { WorkerLaunchInputsChangedError } = await import('./worker-launch-preflight.js');
+const { LaunchPreflightRefusal } = await import('./worker-preflight.js');
+const { makeRun } = await import('./test-fixtures.js');
+
+let current: Run;
+let attempts = 0;
+let outcomes: Error[] = [];
+/** When set, the attempt after the scripted refusals launches. */
+let launches = false;
+let launchAttempted = false;
+let priorWorker = false;
+let supersedeClaim = false;
+let warmSuccess = false;
+let parent: Run | undefined;
+let slotRow: Record<string, unknown> | undefined;
+const partialIO: Parameters<typeof executeDispatchStep>[1]['stepPartialIO'] = new Map();
+const stop = new Error('Stop after the dispatch attempt');
 mock.module('../runs/slot-binding.js', {
   namedExports: { ...slotBinding, ensureRunSlotBinding: () => current },
 });

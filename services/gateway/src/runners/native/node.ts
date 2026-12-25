@@ -90,6 +90,7 @@ const NODE_WORK_METHODS: readonly string[] = [
   Methods.NATIVE_SESSION_SEND,
   Methods.NATIVE_SESSION_STEER_ALL_QUEUED,
   Methods.NATIVE_SESSION_SET_APPROVAL_MODE,
+  Methods.NATIVE_SESSION_SWITCH_PROFILE,
   NATIVE_WORKER_SEND,
   NATIVE_WORKER_STEER,
 ];
@@ -352,7 +353,10 @@ export async function routeNativeExecution(
     throw new GatewayMethodError('INVALID_PARAMS', 'executionNodeId must be a nonempty string');
   if (method === Methods.NATIVE_SESSION_LIST) admitNativeCollectionNode(executionNodeId);
   const worker = NATIVE_WORKER_METHODS.includes(method);
-  const needsProfiles = params.profileId !== undefined || NATIVE_PROFILE_METHODS.includes(method);
+  const needsProfiles =
+    params.profileId !== undefined ||
+    method === Methods.NATIVE_SESSION_SWITCH_PROFILE ||
+    NATIVE_PROFILE_METHODS.includes(method);
   if (
     method === NATIVE_WORKER_ENSURE ||
     method === NATIVE_WORKER_RESUME ||

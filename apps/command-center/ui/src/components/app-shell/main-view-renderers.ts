@@ -5,6 +5,7 @@ import { contentClassForRoute, SHELL_NAV_ITEMS, type ShellRoute } from '../app-s
 import { renderLazyView } from '../shared/lazy-view-renderer.js';
 
 import { renderOnboardingScreen } from './auth-renderers.js';
+import { renderFleetRoute } from './fleet-route.js';
 import { shellLazyPanels } from './lazy-panels.js';
 import { loadShellDevHarness, navigateShellRoute } from './navigation-controller.js';
 import { renderSettingsRoute } from './settings-renderers.js';
@@ -70,7 +71,7 @@ const ROUTE_CONTENT_RENDERERS: Partial<Record<ShellRoute, (host: AppShellHost) =
             .initialExecutionNodeId=${host.nativeNodeParam}
           ></native-session-view>`,
       ),
-    fleet: () => html`<fleet-canvas></fleet-canvas>`,
+    fleet: renderFleetRoute,
     terminal: renderTerminalRoute,
     devices: () =>
       renderLazyView(shellLazyPanels, 'devices', () => html`<device-hub></device-hub>`),
