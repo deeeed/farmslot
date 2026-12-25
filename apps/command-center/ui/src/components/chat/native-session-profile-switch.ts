@@ -10,8 +10,11 @@ import {
 } from '@farmslot/protocol';
 import { nativeObservationQuery } from '@farmslot/protocol/client-cache';
 
+import '../shared/sleek-select.js';
+
 import { gateway } from '../../gateway-client.js';
 import { getResourceNativeOwnerId, subscribeResourceCache } from '../../resource-cache.js';
+import type { SleekSelectChangeDetail } from '../shared/sleek-select.js';
 
 import { observeNativeResource } from './native-session-observation.js';
 import type { NativeSessionApi } from './native-workspace.js';
@@ -45,7 +48,6 @@ export class NativeSessionProfileSwitch extends LitElement {
       font-size: 11px;
       color: var(--text-secondary, var(--text-muted, #94a3b8));
     }
-    select,
     button {
       font: inherit;
       font-size: 12px;
@@ -56,13 +58,10 @@ export class NativeSessionProfileSwitch extends LitElement {
       color: var(--text-primary, inherit);
       padding: 3px 8px;
       max-width: 100%;
-    }
-    button {
       cursor: pointer;
       font-weight: 600;
     }
-    button:disabled,
-    select:disabled {
+    button:disabled {
       opacity: 0.55;
       cursor: not-allowed;
     }
@@ -176,29 +175,32 @@ export class NativeSessionProfileSwitch extends LitElement {
     const betweenTurns = SWITCHABLE_STATES.has(session.state);
     const blocked = this.disabled || this.switching || !betweenTurns;
     const changed = this.targetId !== currentId;
+    const options = [
+      { value: '', label: 'Node default' },
+      ...this.profiles.map((p) => ({
+        value: p.id,
+        label: p.scope ? `${p.id} (${p.scope})` : p.id,
+      })),
+    ];
     return html`<span class="lbl" data-testid="session-profile-switch">Account</span>
-      <select
+      <sleek-select
+        compact
+        mode="popover"
+        heading="Switch account profile"
         data-testid="session-profile-switch-select"
         aria-label="Switch account profile"
         title=${betweenTurns
           ? 'Select account profile for next turn'
           : 'Wait for turn to finish before switching'}
         .value=${this.targetId}
+        .options=${options}
         ?disabled=${blocked}
-        @change=${(e: Event) => {
-          this.targetId = (e.target as HTMLSelectElement).value;
+        @change=${(e: CustomEvent<SleekSelectChangeDetail>) => {
+          this.targetId = e.detail?.value ?? '';
           this.feedback = '';
           this.error = '';
         }}
-      >
-        <option value="" ?selected=${this.targetId === ''}>Node default</option>
-        ${this.profiles.map(
-          (p) =>
-            html`<option value=${p.id} ?selected=${this.targetId === p.id}>
-              ${p.id}${p.scope ? ` (${p.scope})` : ''}
-            </option>`,
-        )}
-      </select>
+      ></sleek-select>
       <button
         type="button"
         data-testid="session-profile-switch-btn"

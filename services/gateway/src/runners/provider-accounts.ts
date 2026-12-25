@@ -397,7 +397,13 @@ export function providerFailoverCandidates(options: {
   };
   const configuredForProvider = config.failoverPool?.filter(belongsToProvider);
   const pool =
-    configuredForProvider && configuredForProvider.length > 0 ? configuredForProvider : defaultPool;
+    config.failoverPool === undefined
+      ? defaultPool
+      : config.failoverPool.length === 0
+        ? []
+        : configuredForProvider!.length > 0
+          ? configuredForProvider!
+          : defaultPool;
 
   return pool.filter((label) => {
     if (excluded.has(label)) return false;
