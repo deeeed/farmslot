@@ -16,6 +16,7 @@ import {
   draftToken,
   draftTokenIds,
   draftTokenLabels,
+  dropDraftTokens,
   plainDraftText,
 } from './inline-token-draft.js';
 import type { DraftNativeAttachment } from './native-attachments.js';
@@ -215,12 +216,11 @@ export class InlineTokenComposer extends ReactiveElement {
 
   /** Strips rejected tokens (e.g. past the attachment cap) without adding an undo step. */
   dropItems(ids: readonly string[]): void {
-    let next = this.text;
-    for (const id of ids) next = next.replaceAll(draftToken(id), '');
-    if (next === this.text) return;
-    const end = Math.min(this.selected().end, next.length);
-    this.draw(next);
-    this.setSelectionRange(end, end);
+    const { start, end } = this.selected();
+    const next = dropDraftTokens(this.text, ids, start, end);
+    if (next.value === this.text) return;
+    this.draw(next.value);
+    this.setSelectionRange(next.start, next.end);
   }
 
   private isFocused(): boolean {

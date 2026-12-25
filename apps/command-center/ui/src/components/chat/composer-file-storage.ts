@@ -69,6 +69,39 @@ export function saveDraftFiles(
   );
 }
 
+/**
+ * Persists `items` under `key` in one IndexedDB transaction and records its `:files` list only
+ * after the transaction commits, so callers can safely retire a previous copy afterward.
+ */
+export async function commitDraftFiles(
+  key: string,
+  items: readonly DraftNativeAttachment[],
+): Promise<boolean> {
+  if (!key || typeof indexedDB === 'undefined') return true;
+  const files = items.filter((item) => item.pastedText === undefined && !item.stored);
+  if (!files.length) return true;
+  try {
+    const transaction = (await openDatabase()).transaction(STORE, 'readwrite');
+    const store = transaction.objectStore(STORE);
+    for (const { attachmentId, file } of files) store.put(file, fileKey(key, attachmentId));
+    await new Promise<void>((resolve, reject) => {
+      transaction.oncomplete = () => resolve();
+      transaction.onabort = () => reject(transaction.error);
+      transaction.onerror = () => reject(transaction.error);
+    });
+  } catch (cause: unknown) {
+    console.warn('[composer] could not commit attached files:', cause);
+    return false;
+  }
+  const list = files.map(({ attachmentId, filename, mimeType, byteLength }) => ({
+    attachmentId,
+    filename,
+    mimeType,
+    byteLength,
+  }));
+  return safeLsSet(listKey(key), JSON.stringify(list));
+}
+
 /** The files a reload left behind, each waiting for `readDraftFile`. */
 export function loadDraftFiles(key: string): DraftNativeAttachment[] {
   const raw = typeof indexedDB === 'undefined' ? null : safeLsGet(listKey(key));

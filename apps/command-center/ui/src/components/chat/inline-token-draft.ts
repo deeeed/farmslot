@@ -32,6 +32,29 @@ export function draftParts(draft: string): DraftPart[] {
 export const draftTokenIds = (draft: string): string[] =>
   [...draft.matchAll(TOKEN)].map((match) => match[1]!);
 
+/** Strips `ids` from `draft` while shifting a selection range past removed tokens. */
+export function dropDraftTokens(
+  draft: string,
+  ids: readonly string[],
+  start: number,
+  end: number,
+): { value: string; start: number; end: number } {
+  const drop = new Set(ids);
+  let value = '';
+  let offset = 0;
+  let nextStart = start;
+  let nextEnd = end;
+  for (const part of draftParts(draft)) {
+    const raw = 'id' in part ? draftToken(part.id) : part.text;
+    if ('id' in part && drop.has(part.id)) {
+      if (offset < start) nextStart -= Math.min(raw.length, start - offset);
+      if (offset < end) nextEnd -= Math.min(raw.length, end - offset);
+    } else value += raw;
+    offset += raw.length;
+  }
+  return { value, start: nextStart, end: nextEnd };
+}
+
 /**
  * The draft with one token for each item and none for items that are gone. An item without a place
  * (a draft saved before tokens, or a file handed back by a failed send) goes where it used to be

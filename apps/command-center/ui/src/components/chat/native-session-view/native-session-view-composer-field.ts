@@ -1,8 +1,8 @@
-import { NATIVE_ATTACHMENT_MAX_COUNT } from '@farmslot/protocol';
+import { NATIVE_ATTACHMENT_MAX_COUNT, type NativeSessionInfo } from '@farmslot/protocol';
 
 import type { InlineTokenComposer } from '../inline-token-composer.js';
 import type { TokenActionDetail, TokensChangedDetail } from '../inline-token-composer.js';
-import { placeDraftTokens } from '../inline-token-draft.js';
+import { composeDraftMessage, orderDraftItems, placeDraftTokens } from '../inline-token-draft.js';
 import type { DraftNativeAttachment } from '../native-attachments.js';
 import {
   discardDraftAttachments,
@@ -11,6 +11,7 @@ import {
 } from '../native-draft-attachments-store.js';
 import { splitDraftItems } from '../native-pasted-text.js';
 
+import { applyMessageContextPrefix } from './native-session-view-model.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
 
 /** The message box of the open conversation, or of the New Chat form. */
@@ -102,4 +103,28 @@ export function handleTokenAction(
 ): void {
   if (action === 'open') host.pastePreviewId = id;
   else retry(id);
+}
+
+/** Resolves ordered attachments and composed first prompt for New Chat or Resume. */
+export function resolveCreateDraft(
+  host: NativeSessionViewState,
+  resume?: NativeSessionInfo,
+  resumeDraft?: { text: string; attachments?: DraftNativeAttachment[] },
+): {
+  items: DraftNativeAttachment[];
+  pendingNewAttachments: DraftNativeAttachment[];
+  firstPrompt: string;
+} | null {
+  const held = resume ? (resumeDraft?.attachments ?? []) : (host.newSessionAttachments ?? []);
+  if (held.some((item) => item.stored)) {
+    host.error = 'Wait for restored attachments, or remove the ones that could not be read back.';
+    return null;
+  }
+  const items = orderDraftItems(resume ? (resumeDraft?.text ?? '') : host.prompt, held);
+  const pendingNewAttachments = splitDraftItems(items).files;
+  // A resume's text already holds its pastes and reply. Files are still tokens in both.
+  const firstPrompt = resume
+    ? (resumeDraft?.text ?? '')
+    : applyMessageContextPrefix(host, composeDraftMessage({ draft: host.prompt, items }));
+  return { items, pendingNewAttachments, firstPrompt };
 }

@@ -11,10 +11,11 @@ import { nativeImplementPrompt, nativeImplementSession } from '@farmslot/protoco
 import { gateway } from '../../../gateway-client.js';
 import { GatewayRequestTimeoutError } from '../../../gateway-request-timeout.js';
 import { safeLsGet, safeLsRemove, safeLsSet } from '../../../utils/storage.js';
-import { saveDraftFiles } from '../composer-file-storage.js';
-import { composeDraftMessage, markFiles, orderDraftItems } from '../inline-token-draft.js';
+import { commitDraftFiles, saveDraftFiles } from '../composer-file-storage.js';
+import { markFiles } from '../inline-token-draft.js';
 import { type DraftNativeAttachment, uploadNativeAttachment } from '../native-attachments.js';
 import {
+  clearRecoveredDraft,
   draftAttachmentsKey,
   keepSentPreviews,
   putDraftAttachments,
@@ -24,8 +25,9 @@ import {
 } from '../native-draft-attachments-store.js';
 import { pastedDraftItem, splitDraftItems } from '../native-pasted-text.js';
 
+import { resolveCreateDraft } from './native-session-view-composer-field.js';
 import { rememberCreatedChat } from './native-session-view-launch-memory.js';
-import { applyMessageContextPrefix, isLaunchReady } from './native-session-view-model.js';
+import { isLaunchReady } from './native-session-view-model.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
 import type { LocalCommand } from './native-session-view-types.js';
 
@@ -143,11 +145,15 @@ function clearFirstPrompt(
   form: string,
   keys: FirstPromptKeys,
   items: readonly DraftNativeAttachment[],
+  retireSourceFiles = true,
 ): void {
   const pastes = items.filter((item) => item.pastedText !== undefined);
-  releaseDraftAttachments(keys.source, pastes);
+  releaseDraftAttachments(keys.source, pastes, { keepStoredFiles: true });
   // A fixed target may have recovered them into its composer when it opened.
-  releaseDraftAttachments(keys.draft, pastes);
+  releaseDraftAttachments(keys.draft, pastes, { keepStoredFiles: true });
+  if (retireSourceFiles && keys.source) {
+    saveDraftFiles(keys.source, filesOf(items), readDraftAttachments(keys.source));
+  }
   if (host.prompt === form) host.prompt = '';
   if (safeLsGet(host.key('new-prompt')) === form) safeLsRemove(host.key('new-prompt'));
 }
@@ -206,11 +212,13 @@ async function uploadFirstPromptAttachments(
         uploadError instanceof Error ? uploadError.message : String(uploadError);
       migratedDrafts[i] = { ...item, status: 'error', error: uploadMessage };
       // Migrate prompt + attachments into the started session's composer, so Retry / Send work
-      // cleanly instead of stranding them in the hidden creation form.
+      // cleanly instead of stranding them in the hidden creation form. Confirm destination
+      // IndexedDB commit before retiring the source copy.
+      const committed = await commitDraftFiles(keys.draft, migratedDrafts);
       putDraftAttachments(keys.draft, migratedDrafts);
       keepUnsentFirstPrompt(host, firstPrompt, keys, stillOpen());
       showRecoveredDraft(keys.draft, firstPrompt);
-      clearFirstPrompt(host, form, keys, items);
+      clearFirstPrompt(host, form, keys, items, committed);
       if (stillOpen()) {
         host.error = `The session started, but uploading "${item.filename}" failed: ${uploadMessage}`;
       }
@@ -228,6 +236,7 @@ async function deliverCreatedFirstPrompt(
   form: string,
   source: string,
   items: readonly DraftNativeAttachment[],
+  isResume: boolean,
 ): Promise<boolean> {
   const keys: FirstPromptKeys = {
     source,
@@ -239,12 +248,12 @@ async function deliverCreatedFirstPrompt(
   const pendingFiles = filesOf(items);
   // A Co-Pilot status update may have opened this session first and recovered them into its draft.
   releaseDraftAttachments(keys.draft, pendingFiles, { keepStoredFiles: true });
-  // Persist the pending files under the started session before dropping the source's stored copy,
-  // so a reload during upload recovers both text and files without losing IndexedDB payloads.
-  if (pendingFiles.length) {
-    saveDraftFiles(keys.draft, [], pendingFiles);
-    if (firstPrompt && !safeLsGet(keys.text)) safeLsSet(keys.text, firstPrompt);
-    if (source && source !== keys.draft) {
+  // For resume, persist the files under the resumed session in one transaction so a reload finds
+  // them alongside `keys.text`. For New Chat, `source` stays intact until upload settles — never
+  // write `keys.text` early so reopening the started chat cannot show an incomplete draft.
+  if (isResume && pendingFiles.length) {
+    const committed = await commitDraftFiles(keys.draft, pendingFiles);
+    if (committed && source && source !== keys.draft) {
       saveDraftFiles(source, pendingFiles, readDraftAttachments(source));
     }
   }
@@ -266,16 +275,17 @@ async function deliverCreatedFirstPrompt(
     ...(uploaded.uploadedRefs.length ? { attachments: uploaded.uploadedRefs } : {}),
   };
   if (!safeLsSet(commandKey, JSON.stringify(command))) {
+    const committed = await commitDraftFiles(keys.draft, uploaded.migratedDrafts);
     putDraftAttachments(keys.draft, uploaded.migratedDrafts);
     keepUnsentFirstPrompt(host, firstPrompt, keys, stillOpen());
-    clearFirstPrompt(host, form, keys, items);
+    clearFirstPrompt(host, form, keys, items, committed);
     if (stillOpen()) {
       host.error =
         'The session started. Browser storage is unavailable; send the prompt from this conversation.';
     }
     return false;
   }
-  if (pendingFiles.length) {
+  if (isResume && pendingFiles.length) {
     saveDraftFiles(keys.draft, pendingFiles, readDraftAttachments(keys.draft));
   }
   keepSentPreviews(host, uploaded.migratedDrafts);
@@ -294,8 +304,10 @@ async function deliverCreatedFirstPrompt(
     host.recoveredFirstPrompt = undefined;
   }
   clearFirstPrompt(host, form, keys, items);
-  // A resume keeps the whole message as the stored draft until the pending command holds it.
+  // A resume keeps the whole message as the stored draft until the pending command holds it;
+  // clear any mounted view that reopened the resumed conversation mid-upload.
   if (safeLsGet(keys.text) === firstPrompt) safeLsRemove(keys.text);
+  clearRecoveredDraft(keys.draft, firstPrompt);
   if (stillOpen() && host.draft === firstPrompt) host.draft = '';
   await host.deliver(command);
   return true;
@@ -332,29 +344,6 @@ function shouldReportCreateError(
     creatingScope === host.storageScope &&
     (Boolean(host.fixture) || creatingConnection === gateway.resourceConnectionId)
   );
-}
-
-function resolveCreateDraft(
-  host: NativeSessionViewState,
-  resume?: NativeSessionInfo,
-  resumeDraft?: { text: string; attachments?: DraftNativeAttachment[] },
-): {
-  items: DraftNativeAttachment[];
-  pendingNewAttachments: DraftNativeAttachment[];
-  firstPrompt: string;
-} | null {
-  const held = resume ? (resumeDraft?.attachments ?? []) : (host.newSessionAttachments ?? []);
-  if (held.some((item) => item.stored)) {
-    host.error = 'Wait for restored attachments, or remove the ones that could not be read back.';
-    return null;
-  }
-  const items = orderDraftItems(resume ? (resumeDraft?.text ?? '') : host.prompt, held);
-  const pendingNewAttachments = splitDraftItems(items).files;
-  // A resume's text already holds its pastes and reply. Files are still tokens in both.
-  const firstPrompt = resume
-    ? (resumeDraft?.text ?? '')
-    : applyMessageContextPrefix(host, composeDraftMessage({ draft: host.prompt, items }));
-  return { items, pendingNewAttachments, firstPrompt };
 }
 
 export async function createNativeSession(
@@ -405,7 +394,7 @@ export async function createNativeSession(
         host.draft = '';
         host.replyTarget = undefined;
         if (safeLsSet(host.sessionKey(`draft:${result.session.id}`), firstPrompt)) {
-          releaseDraftAttachments(pendingKey, items);
+          releaseDraftAttachments(pendingKey, items, { keepStoredFiles: true });
         }
       }
       const delivered = await deliverCreatedFirstPrompt(
@@ -415,6 +404,7 @@ export async function createNativeSession(
         form,
         pendingKey,
         items,
+        Boolean(resume),
       );
       if (!delivered) return;
     }

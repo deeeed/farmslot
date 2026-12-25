@@ -401,8 +401,8 @@ async function proveViews({ page, errors }, token, lead) {
     // (c) Text and an image survive leaving for #sessions and coming back.
     const draft = () =>
       read(`const field=q('native-message')[0];const chip=q('native-attachment-chip')[0];const img=chip?.querySelector('img');
-        const text=[...field?.childNodes??[]].filter(n=>n.nodeType===3).map(n=>n.data).join('');
-        return {text,chips:q('native-attachment-chip').length,
+        const draftText=[...field?.childNodes??[]].filter(n=>n.nodeType===3).map(n=>n.data).join('');
+        return {text:draftText,chips:q('native-attachment-chip').length,
           id:chip?.dataset.token,status:chip?.dataset.status,src:img?.src,
           shown:Boolean(img?.complete&&img.naturalWidth>0)};`);
     if (mobile) {

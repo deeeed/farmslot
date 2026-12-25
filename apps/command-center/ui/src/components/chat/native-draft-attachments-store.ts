@@ -115,6 +115,13 @@ export function showRecoveredDraft(key: string, text: string): void {
   }
 }
 
+/** Clears text from any mounted view that reopened a resuming conversation mid-upload. */
+export function clearRecoveredDraft(key: string, text: string): void {
+  for (const host of boundHosts) {
+    if (draftAttachmentsKey(host, false) === key && host.draft === text) host.draft = '';
+  }
+}
+
 /** Takes attachments out of the composer without revoking previews: the caller now owns them. */
 export function releaseDraftAttachments(
   key: string,
