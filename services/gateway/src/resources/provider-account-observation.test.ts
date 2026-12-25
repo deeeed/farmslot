@@ -347,9 +347,16 @@ const WINDOW = {
   resetsAt: '2099-01-01T00:00:00.000Z',
   windowMinutes: 300,
 };
-function seatRow(profile: string, active: boolean, email: string | null, quota = false) {
+function seatRow(
+  profile: string,
+  active: boolean,
+  email: string | null,
+  quota = false,
+  accountIdentity?: string,
+) {
   return {
     accountEmail: email,
+    ...(accountIdentity ? { accountIdentity } : {}),
     remainingPercent: quota ? 70 : null,
     usedPercent: quota ? 30 : null,
     resetsAt: quota ? WINDOW.resetsAt : null,
@@ -497,22 +504,44 @@ test('a failed cooling sample preserves previously retained cooling fences while
 });
 
 test('seat-level identity takes precedence over host usage and failed seat probes retain cooling', async () => {
-  const seatA = withSeats('work', [seatRow('work', true, 'work@example.com', true)], {
-    cooling: 'observed',
-  });
+  const seatA = withSeats(
+    'work',
+    [seatRow('work', true, 'work@example.com', true, 'claude:org-work')],
+    { cooling: 'observed' },
+  );
   seatA.row.cooling = [{ label: 'work', tier: 'session', expiresAt: '2026-12-26T15:00:00.000Z' }];
-  // Seat identity unavailable (null email) while host usage changed: fence stays retained.
+  // Sample 2: CodexBar email-only fallback (no canonical identity) while host usage changed.
+  const seatEmailOnly = withSeats('work', [seatRow('work', true, 'work@example.com', true)], {
+    cooling: 'failed',
+  });
+  seatEmailOnly.row.usage = {
+    ...seatEmailOnly.row.usage!,
+    accountEmail: 'host-changed@example.com',
+  };
+  // Sample 3: Seat identity unavailable (null email).
   const seatFailed = withSeats('work', [seatRow('work', true, null, false)], {
     cooling: 'failed',
   });
-  seatFailed.row.usage = { ...seatFailed.row.usage!, accountEmail: 'host-changed@example.com' };
-  const samples: ProviderSeatSample[] = [{ runners: [seatA] }, { runners: [seatFailed] }];
+  // Sample 4: Seat identity recovers to the same account while cooling still fails.
+  const seatRecovered = withSeats(
+    'work',
+    [seatRow('work', true, 'work@example.com', true, 'claude:org-work')],
+    { cooling: 'failed' },
+  );
+  const samples: ProviderSeatSample[] = [
+    { runners: [seatA] },
+    { runners: [seatEmailOnly] },
+    { runners: [seatFailed] },
+    { runners: [seatRecovered] },
+  ];
   const { owner, state } = harness({ sample: async () => samples.shift()! });
   state.now = Date.parse('2026-12-25T12:00:00.000Z');
   await owner.read({ machines: ['alpha'] }, false, managed);
-  const [next] = (await owner.read({ machines: ['alpha'] }, true, managed)).machines;
-  assert.deepEqual(
-    next?.runners[0]?.cooling?.map((entry) => entry.label),
-    ['work'],
-  );
+  for (let i = 0; i < 3; i++) {
+    const [next] = (await owner.read({ machines: ['alpha'] }, true, managed)).machines;
+    assert.deepEqual(
+      next?.runners[0]?.cooling?.map((entry) => entry.label),
+      ['work'],
+    );
+  }
 });

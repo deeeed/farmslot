@@ -97,10 +97,17 @@ function sameAccount(previous: RunnerSeat | undefined, sample: ProviderSeatRunne
   );
 }
 
-function hasIdentity(
-  usage: Pick<ProviderRunnerUsageMirror, 'accountEmail' | 'accountIdentity'> | null | undefined,
+function isConfirmedAccountSwitch(
+  prev: Pick<ProviderRunnerUsageMirror, 'accountEmail' | 'accountIdentity'> | null | undefined,
+  next: Pick<ProviderRunnerUsageMirror, 'accountEmail' | 'accountIdentity'> | null | undefined,
 ): boolean {
-  return Boolean(usage?.accountEmail || usage?.accountIdentity);
+  if (prev?.accountIdentity && next?.accountIdentity) {
+    return prev.accountIdentity !== next.accountIdentity;
+  }
+  if (prev?.accountEmail && next?.accountEmail) {
+    return prev.accountEmail !== next.accountEmail;
+  }
+  return false;
 }
 
 function retainedCoolingForSample(
@@ -116,13 +123,9 @@ function retainedCoolingForSample(
     if (sample.identity === 'failed') return true;
     const prevSeat = previous.row.seats?.find((s) => s.seat?.profile === entry.label);
     const nextSeat = sample.row.seats?.find((s) => s.seat?.profile === entry.label);
-    if (prevSeat && nextSeat) {
-      return hasIdentity(nextSeat) ? sameIdentity(prevSeat, nextSeat) : true;
-    }
+    if (prevSeat && nextSeat) return !isConfirmedAccountSwitch(prevSeat, nextSeat);
     if (entry.label === prevActiveLabel && nextActiveLabel === prevActiveLabel) {
-      return hasIdentity(sample.row.usage)
-        ? sameIdentity(previous.row.usage, sample.row.usage)
-        : true;
+      return !isConfirmedAccountSwitch(previous.row.usage, sample.row.usage);
     }
     return true;
   });
