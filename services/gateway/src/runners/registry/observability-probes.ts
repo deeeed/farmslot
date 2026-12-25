@@ -272,10 +272,9 @@ export async function runnerHasDurablePromptHandoff(
     );
     if (retainedProbe) return retainedProbe;
   }
-  // Hook records carry the slot clock. Judging them by a gateway time lets an earlier session's
-  // identical prompt pass when the slot runs ahead, so without a slot boundary they prove nothing.
-  const readHooks = !usesNativePromptAcceptance && promptAcceptedSinceMs != null;
-  const paneId = readHooks ? await resolveTmuxPaneId(vars, target) : null;
+  const paneId = usesNativePromptAcceptance ? null : await resolveTmuxPaneId(vars, target);
+  // Hook records carry the slot clock. A gateway time lets an earlier session's identical prompt
+  // pass when the slot runs ahead, so it stands in only when the slot clock could not be read.
   const handoff = await probeRunnerHandoffAck(
     vars,
     target,
@@ -287,7 +286,7 @@ export async function runnerHasDurablePromptHandoff(
       launchAckBaseline: opts.launchAckBaseline,
       requirePromptDigest: opts.requirePromptDigest,
       acceptExistingLaunchAck: opts.acceptExistingLaunchAck,
-      preferHooks: readHooks,
+      preferHooks: !usesNativePromptAcceptance,
     },
   );
   if (handoff.accepted) return handoff;

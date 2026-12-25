@@ -34,6 +34,9 @@ Object.assign(process.env, {
   NODE_TEST_CONTEXT: '1',
 });
 execFileSync('git', ['init', '-q', '-b', 'main', repo]);
+const retained = path.join(repo, '.task/dev/capture-order/artifacts');
+mkdirSync(retained, { recursive: true });
+writeFileSync(path.join(retained, 'harness-provenance.json'), '{}');
 writeFileSync(taskFile, '# Worker: dev\n\n- Task profile: dev\n');
 writeFileSync(path.join(root, 'status.json'), JSON.stringify({ slots: [{ slot: slotId }] }));
 writeFileSync(path.join(projectDir, 'project.json'), JSON.stringify({ name: project }));
@@ -49,17 +52,23 @@ writeFileSync(
     project,
     platform: 'cli',
     claude_path: '/fixture/claude',
+    codex_path: '/fixture/codex',
     dispatch_cmd: 'cd {repo} && {runner_path} {safety_flags}',
     slots: [{ id: slotId, repo, session: slotId, resources: {} }],
   }),
 );
 
 const order: string[] = [];
-beforeEach(() => order.splice(0));
+let nodeClock: number | null = null;
+beforeEach(() => {
+  nodeClock = Date.now() + 30_000;
+});
 const bound = { runnerSessionId: 'session-1', runnerSessionPath: '/sessions/session-1.jsonl' };
 
 const exec = await import('../../core/exec.js');
 const execOnSlot = async (vars: SlotVars, command: string) => {
+  if (command.includes('time.time_ns()'))
+    return { exitCode: nodeClock ? 0 : 1, stdout: `${nodeClock ?? ''}`, stderr: '' };
   if (!/\btmux\b/i.test(command)) return exec.execOnSlot(vars, command);
   if (command.includes('respawn-window') && command.includes('launch')) order.push('launch');
   return { exitCode: 0, stdout: '%1\n', stderr: '' };
@@ -86,17 +95,6 @@ mock.module('../../runners/runner-auth.js', {
 const provider = await import('../../llm/auth-preflight.js');
 mock.module('../../llm/auth-preflight.js', {
   namedExports: { ...provider, assertDispatchProviderAuth: () => undefined },
-});
-const authored = await import('../../tasks/existing-runtime.js');
-mock.module('../../tasks/existing-runtime.js', {
-  namedExports: {
-    ...authored,
-    initializeAuthoredTaskOnSlot: async (vars: SlotVars) => {
-      const dir = path.join(vars.remoteRepo, '.task/dev/capture-order/artifacts');
-      mkdirSync(dir, { recursive: true });
-      writeFileSync(path.join(dir, 'harness-provenance.json'), '{}');
-    },
-  },
 });
 const hosted = await import('../../tasks/hosted-task-init.js');
 mock.module('../../tasks/hosted-task-init.js', {
@@ -127,23 +125,68 @@ mock.module('../../runners/session-process.js', {
     },
   },
 });
+let acceptedSinceMs: number | null | undefined;
 const registry = await import('../../runners/registry.js');
 mock.module('../../runners/registry.js', {
   namedExports: {
     ...registry,
-    sendRunnerPostLaunchPrompt: async () => void order.push('prompt sent'),
+    withRunnerPromptMutationBoundary: async (
+      started: () => Promise<void>,
+      send: () => Promise<void>,
+    ) => {
+      await started();
+      await send();
+    },
+    sendRunnerPostLaunchPrompt: async (
+      ...args: Parameters<typeof registry.sendRunnerPostLaunchPrompt>
+    ) => {
+      acceptedSinceMs = args[6]?.promptAcceptanceBaselineMs;
+      order.push('prompt sent');
+    },
   },
 });
 // A fresh instance: the imports above already loaded one that holds the real modules.
 const executeModule: string = './execute.js?capture-order';
 const { dispatchExecute } = (await import(executeModule)) as typeof import('./execute.js');
 
-const dispatch = (runner: string) =>
-  dispatchExecute({ slotId, taskFile, runner, skipPrepare: true, force: true }, () => undefined);
+const { createRun, getRun } = await import('../../runs/store.js');
+
+/** Dispatches a fresh run and returns the node-clock boundary it saved for restart recovery. */
+async function dispatch(runner: string): Promise<number | undefined> {
+  order.splice(0);
+  const { id } = createRun({
+    flowType: 'dev',
+    project,
+    ticketOrPr: `capture-order-${runner}`,
+    slotId,
+    runner,
+    mode: 'validation',
+    taskFile,
+  });
+  await dispatchExecute(
+    { slotId, runId: id, taskFile, runner, mode: 'validation', skipPrepare: true, force: true },
+    () => undefined,
+  );
+  return getRun(id)?.agentContexts?.[0]?.promptDeliveryNodeClockMs;
+}
 
 test('dispatch sends the prompt before looking for the session it creates', async () => {
   await dispatch('claude');
   assert.deepEqual(order, ['launch', 'prompt sent', 'capture']);
+});
+
+test('dispatch judges and saves the prompt boundary by the node clock, whatever the runner', async () => {
+  for (const runner of ['claude', 'codex']) {
+    assert.equal(await dispatch(runner), nodeClock, runner);
+    assert.equal(acceptedSinceMs, nodeClock, runner);
+  }
+});
+
+test('dispatch keeps the wait before the prompt when the node clock cannot be read', async () => {
+  nodeClock = null;
+  assert.equal(await dispatch('claude'), undefined);
+  assert.deepEqual(order, ['launch', 'capture', 'prompt sent']);
+  assert.equal(acceptedSinceMs, null);
 });
 
 test('dispatch still captures first when the launch carries the prompt', async () => {

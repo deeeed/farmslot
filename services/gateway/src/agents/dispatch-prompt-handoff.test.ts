@@ -73,6 +73,7 @@ const worker: AgentContext = {
   runId: 'run-f331',
   runner: 'claude',
   promptDeliveryStartedAt: SENT_AT,
+  promptDeliveryNodeClockMs: SENT_AT_MS,
   taskFile: 'tasks/fix/TASK.md',
   signalFile: SIGNAL_PATH,
   target: { session: 'slot-1', window: 'worker', pane: null, target: 'slot-1:worker' },
@@ -115,6 +116,21 @@ test('a signal this attempt wrote is proof; an earlier attempt left over is not'
   assert.equal(await dispatchPromptHandoffProven(run, worker), false);
   arrange({ signal: JSON.stringify({ status: 'complete' }) });
   assert.equal(await dispatchPromptHandoffProven(run, worker), false, 'no timestamp, no proof');
+});
+
+test('evidence is dated by the node: a fast clock does not turn an earlier attempt into this one', async () => {
+  const nodeClockMs = SENT_AT_MS + 30_000;
+  const ahead = { ...worker, promptDeliveryNodeClockMs: nodeClockMs };
+  const earlier = nodeClockMs - 15_000;
+  arrange({ hooks: promptHook(earlier) });
+  assert.equal(await dispatchPromptHandoffProven(run, ahead), false);
+  arrange({ signal: signalAt(new Date(earlier).toISOString()) });
+  assert.equal(await dispatchPromptHandoffProven(run, ahead), false);
+  arrange({ hooks: promptHook(nodeClockMs + 1_000) });
+  assert.equal(await dispatchPromptHandoffProven(run, ahead), true);
+  // Never read: the run is held rather than adopted on a gateway time.
+  const unread = { ...worker, promptDeliveryNodeClockMs: undefined };
+  assert.equal(await dispatchPromptHandoffProven(run, unread), false);
 });
 
 test('no evidence, and a worker with nothing to probe, is not proof', async () => {

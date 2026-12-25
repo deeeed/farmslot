@@ -106,7 +106,7 @@ import {
   retireNativeWorkersForSlot,
 } from '../../runners/native/worker.js';
 import { NativeWorkerOperationUncertainError } from '../../runners/native/worker-error.js';
-import { readSlotClockMs } from '../../runners/observability-clock.js';
+import { readSlotClockMs, slotClockMsIfReadable } from '../../runners/observability-clock.js';
 import { waitForRunnerLaunchAck } from '../../runners/prompt-delivery-evidence.js';
 import {
   assertSupportedRunnerSpelling,
@@ -1774,6 +1774,7 @@ export async function dispatchExecute(
       signalAttemptId: undefined,
       attemptStartedAt: new Date().toISOString(),
       promptDeliveryStartedAt: undefined,
+      promptDeliveryNodeClockMs: undefined,
       ...clearedRunnerSessionContextPatch(),
       taskFile: `${workerTaskDir}/TASK.md`,
       signalFile: `${workerTaskDir}/SIGNAL.json`,
@@ -1855,6 +1856,7 @@ export async function dispatchExecute(
   const persistPromptDeliveryMarker = async (promptDeliveryStartedAt: string | undefined) => {
     await upsertAgentContext(params.runId!, workerRole, {
       promptDeliveryStartedAt,
+      promptDeliveryNodeClockMs: promptNodeClockMs,
       effort: launchedEffort,
     });
     const { persistRunNow } = await import('../../runs/store.js');
@@ -1862,8 +1864,9 @@ export async function dispatchExecute(
     promptDeliveryMarked = promptDeliveryStartedAt !== undefined;
   };
   const markPromptDeliveryStarted = async () => {
-    if (params.runId && currentRun && !promptDeliveryMarked)
-      await persistPromptDeliveryMarker(new Date().toISOString());
+    if (!params.runId || !currentRun || promptDeliveryMarked) return;
+    promptNodeClockMs ??= await slotClockMsIfReadable(vars);
+    await persistPromptDeliveryMarker(new Date().toISOString());
   };
   const clearPromptDeliveryStarted = async () => {
     if (promptDeliveryMarked) await persistPromptDeliveryMarker(undefined);
@@ -1892,6 +1895,7 @@ export async function dispatchExecute(
   const launchAckSinceMs = getRunnerDefinition(runner).requiresInitialPromptAck
     ? await readSlotClockMs(vars)
     : undefined;
+  let promptNodeClockMs = launchAckSinceMs;
   try {
     const roleWindowName = agentDispatchWindow(workerRole);
     const usesRoleWindow = Boolean(roleWindowName);
@@ -2076,8 +2080,11 @@ export async function dispatchExecute(
       slotId: vars.slotId,
     };
     let promptSessionCaptureOptions = {};
+    const awaitsPrompt = !resumedReviewSession && !launchCarriesPrompt;
+    if (awaitsPrompt) promptNodeClockMs = await slotClockMsIfReadable(vars);
     // A runner still waiting for its prompt has no session file; the capture after delivery binds it.
-    if (!resumedReviewSession && launchCarriesPrompt) {
+    // Without the node clock, this wait is what puts the previous session's prompt out of reach.
+    if (!resumedReviewSession && (launchCarriesPrompt || !promptNodeClockMs)) {
       sessionMeta = await captureRunnerSessionMetadata(
         vars,
         runner,
@@ -2103,15 +2110,17 @@ export async function dispatchExecute(
     // AND now contains a unique marker from our prompt (`TASK.md`). Retry up to
     // 3 times before failing the step loudly so the run stops instead of hanging
     // in monitor.
-    if (!resumedReviewSession && !launchCarriesPrompt) {
+    if (awaitsPrompt) {
       step('task', 'Waiting for agent ready...');
       const handoffAckSinceMs = Date.now();
-      const promptAcceptanceBaselineMs = await captureRunnerPromptAcceptanceBaseline(
-        vars,
-        workerTarget,
-        runner,
-        handoffAckSinceMs,
-      );
+      const promptAcceptanceBaselineMs =
+        promptNodeClockMs ??
+        (await captureRunnerPromptAcceptanceBaseline(
+          vars,
+          workerTarget,
+          runner,
+          handoffAckSinceMs,
+        ));
       await runPressureGate();
       await withRunnerPromptMutationBoundary(
         markPromptDeliveryStarted,

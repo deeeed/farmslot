@@ -1,2 +1,3 @@
 - Workers that receive their task after launch get it sooner. Dispatch no longer waits 20 seconds or more for a session file that the runner only creates after its first prompt.
-- A retry on a node whose clock runs ahead no longer counts the previous session's prompt as delivered. Prompt hooks are judged by the node's clock, and prove nothing when that clock cannot be read.
+- A retry on a node whose clock runs ahead no longer counts the previous session's prompt as delivered. Prompt evidence is dated by the node's clock. If that clock cannot be read, dispatch keeps the old wait and sends the prompt once.
+- After a gateway restart, an interrupted dispatch is adopted only on prompt evidence dated by the node's clock. Without that date, the run is held for you to decide.
