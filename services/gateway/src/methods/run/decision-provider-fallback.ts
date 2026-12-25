@@ -159,14 +159,23 @@ export function continueProviderFallbackDecision(
       });
       return;
     }
+    let replayHooks:
+      | {
+          providerAccountLabel: string | null;
+          updateNativeProfile?: boolean;
+          nativeProfile?: NativeProfileReference;
+        }
+      | undefined;
     if (target) {
       const latest = getRun(params.runId);
       if (latest) {
         const nextNativeProfile = await resolveNativeFallbackProfile(latest, target);
-        updateRun(params.runId, {
-          metrics: { ...latest.metrics, providerAccountLabel: target.accountLabel ?? null },
-          ...(latest.transport === 'native' ? { nativeProfile: nextNativeProfile } : {}),
-        });
+        replayHooks = {
+          providerAccountLabel: target.accountLabel ?? null,
+          ...(latest.transport === 'native'
+            ? { updateNativeProfile: true, nativeProfile: nextNativeProfile }
+            : {}),
+        };
       }
     }
     const { run } = await (dependencies.replayStep ?? runReplayStep)(
@@ -179,6 +188,7 @@ export function continueProviderFallbackDecision(
           : {}),
       },
       emit,
+      replayHooks,
     );
     if (target && receipt)
       bindReceiptDispatch(params.runId, receipt.id, run.engineState?.generation ?? 0);

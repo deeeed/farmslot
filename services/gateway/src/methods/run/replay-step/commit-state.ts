@@ -17,7 +17,12 @@ import { answerWorkerLeftRunningCards } from '../../../run-engine/worker-left-ru
 import { recordReplayedFailures } from '../../../run-traces/output.js';
 import { normalizeRunner, runnerDefaultModel } from '../../../runners/registry.js';
 import { clearedRunnerSessionContextPatch } from '../../../runners/session-record.js';
-import { getRun, updateRun, updateRunStep } from '../../../runs/store.js';
+import {
+  fallbackProfileSwitchAuthorization,
+  getRun,
+  updateRun,
+  updateRunStep,
+} from '../../../runs/store.js';
 import { mergeRunSessionReceipts } from '../../../runtime/agent-session-rows.js';
 import { parseStrictIsoMs } from '../../../tasks/worker-signals.js';
 
@@ -226,13 +231,17 @@ export function commitReplayState(input: CommitReplayStateInput): void {
         ...(_disposition !== undefined ? { disposition: _disposition } : {}),
         ...(_terminalEvidence !== undefined ? { terminalEvidence: _terminalEvidence } : {}),
       };
-  const resetMetrics = plan.hasWorkerRunnerOverride
+  const baseResetMetrics = plan.hasWorkerRunnerOverride
     ? {
         ...resetOutcomeMetrics,
         runner: plan.replayRunner,
         model: plan.replayModel ?? runnerDefaultModel(plan.replayRunner),
       }
     : resetOutcomeMetrics;
+  const resetMetrics =
+    hooks.providerAccountLabel !== undefined
+      ? { ...baseResetMetrics, providerAccountLabel: hooks.providerAccountLabel }
+      : baseResetMetrics;
 
   const latestAgentContexts = getRun(params.runId)?.agentContexts ?? existing.agentContexts;
   const resetAgentContextsBase = plan.hasWorkerRunnerOverride
@@ -334,82 +343,87 @@ export function commitReplayState(input: CommitReplayStateInput): void {
   const retainedUsage = replayLifetimeSessions
     ? retainReplayLifetimeUsage(currentBeforeReplayUpdate, replayLifetimeSessions)
     : currentBeforeReplayUpdate.sessionUsage;
-  updateRun(params.runId, {
-    status: activeStatusForReplayStep(plan.replayStepName),
-    ...(gateReceipts.length || retainedUsage !== currentBeforeReplayUpdate.sessionUsage
-      ? {
-          sessionUsage: mergeRunSessionReceipts(retainedUsage ?? [], gateReceipts),
-        }
-      : {}),
-    error: undefined,
-    completedAt: undefined,
-    replayStartedAt: attempt.startedAt,
-    // The earlier attempt's release does not describe the slot this replay holds.
-    slotRelease: undefined,
-    taskFile: replayTaskFile,
-    // An explicit replay of task generation is the operator's request to
-    // render the currently configured template. Keeping the old selection
-    // makes writeTask reject the very template change the replay is meant to
-    // recover. Other replay entry points preserve the frozen selection.
-    ...(replaysTaskGeneration
-      ? { executionTemplate: undefined, templateProvenance: undefined }
-      : {}),
-    // A replay ends a held run's result decision (ADR-065 Amendment 7): it
-    // either settles the run or holds it again with a fresh one.
-    // The replay also answers a "worker left running" card (F328).
-    decisions: answerWorkerLeftRunningCards(
-      supersedePendingResultDecisions(clearedDecisions, new Date().toISOString()),
-      new Date().toISOString(),
-    ),
-    // Replay keeps resolved CI decisions, so an operator hold would survive it.
-    // Re-running ci-watch is the operator handing the PR back to automation.
-    ...(existing.ciWatchState &&
-    plan.flowSteps.indexOf(PS.CI_WATCH) >= 0 &&
-    plan.targetIdx <= plan.flowSteps.indexOf(PS.CI_WATCH)
-      ? {
-          ciWatchState: {
-            ...existing.ciWatchState,
-            holdReleasedAt: new Date().toISOString(),
-          },
-        }
-      : {}),
-    ...(existing.reviewWorkspace && plan.replayStepName === PS.HUMAN_GATE
-      ? {
-          reviewAutoFinish: false,
-          ...(existing.prWork?.review
-            ? {
-                prWork: {
-                  ...existing.prWork,
-                  review: {
-                    ...existing.prWork.review,
-                    options: { ...existing.prWork.review.options, autoFinish: false },
+  updateRun(
+    params.runId,
+    {
+      status: activeStatusForReplayStep(plan.replayStepName),
+      ...(gateReceipts.length || retainedUsage !== currentBeforeReplayUpdate.sessionUsage
+        ? {
+            sessionUsage: mergeRunSessionReceipts(retainedUsage ?? [], gateReceipts),
+          }
+        : {}),
+      error: undefined,
+      completedAt: undefined,
+      replayStartedAt: attempt.startedAt,
+      // The earlier attempt's release does not describe the slot this replay holds.
+      slotRelease: undefined,
+      taskFile: replayTaskFile,
+      // An explicit replay of task generation is the operator's request to
+      // render the currently configured template. Keeping the old selection
+      // makes writeTask reject the very template change the replay is meant to
+      // recover. Other replay entry points preserve the frozen selection.
+      ...(replaysTaskGeneration
+        ? { executionTemplate: undefined, templateProvenance: undefined }
+        : {}),
+      // A replay ends a held run's result decision (ADR-065 Amendment 7): it
+      // either settles the run or holds it again with a fresh one.
+      // The replay also answers a "worker left running" card (F328).
+      decisions: answerWorkerLeftRunningCards(
+        supersedePendingResultDecisions(clearedDecisions, new Date().toISOString()),
+        new Date().toISOString(),
+      ),
+      // Replay keeps resolved CI decisions, so an operator hold would survive it.
+      // Re-running ci-watch is the operator handing the PR back to automation.
+      ...(existing.ciWatchState &&
+      plan.flowSteps.indexOf(PS.CI_WATCH) >= 0 &&
+      plan.targetIdx <= plan.flowSteps.indexOf(PS.CI_WATCH)
+        ? {
+            ciWatchState: {
+              ...existing.ciWatchState,
+              holdReleasedAt: new Date().toISOString(),
+            },
+          }
+        : {}),
+      ...(existing.reviewWorkspace && plan.replayStepName === PS.HUMAN_GATE
+        ? {
+            reviewAutoFinish: false,
+            ...(existing.prWork?.review
+              ? {
+                  prWork: {
+                    ...existing.prWork,
+                    review: {
+                      ...existing.prWork.review,
+                      options: { ...existing.prWork.review.options, autoFinish: false },
+                    },
                   },
-                },
-              }
-            : {}),
-        }
-      : {}),
-    ...(resetTerminalOutcome ? { reviewResult: undefined } : {}),
-    engineState: engineStateForReplay,
-    ...(plan.replaySession
-      ? {
-          reviewMode: 'warm',
-          reviewContext: {
-            reviewLineages: [lineageContextForRun(existing, plan.replaySession.reviewId)],
-          },
-        }
-      : {}),
-    metrics: resetMetrics,
-    ...(plan.clearReplayEffort ? { effort: undefined } : {}),
-    agentContexts: resetAgentContexts,
-    monitorState: undefined,
-    activeTaskFile: activeFixTaskFile,
-    recoveryProposal: {
-      status: proposalStatus,
-      proposalId: params.intelligenceActionId,
-      generation: ownedGeneration,
+                }
+              : {}),
+          }
+        : {}),
+      ...(resetTerminalOutcome ? { reviewResult: undefined } : {}),
+      engineState: engineStateForReplay,
+      ...(plan.replaySession
+        ? {
+            reviewMode: 'warm',
+            reviewContext: {
+              reviewLineages: [lineageContextForRun(existing, plan.replaySession.reviewId)],
+            },
+          }
+        : {}),
+      metrics: resetMetrics,
+      ...(hooks.updateNativeProfile ? { nativeProfile: hooks.nativeProfile } : {}),
+      ...(plan.clearReplayEffort ? { effort: undefined } : {}),
+      agentContexts: resetAgentContexts,
+      monitorState: undefined,
+      activeTaskFile: activeFixTaskFile,
+      recoveryProposal: {
+        status: proposalStatus,
+        proposalId: params.intelligenceActionId,
+        generation: ownedGeneration,
+      },
+      recoveryAttempts: [...(existing.recoveryAttempts ?? []), attempt],
     },
-    recoveryAttempts: [...(existing.recoveryAttempts ?? []), attempt],
-  });
+    hooks.updateNativeProfile ? fallbackProfileSwitchAuthorization : undefined,
+  );
   applyReviewWorkspaceReplayOutputs(params.runId, existing, plan.replayStepName);
 }

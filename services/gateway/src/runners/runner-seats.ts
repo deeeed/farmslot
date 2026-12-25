@@ -64,16 +64,16 @@ async function observeSeat(
 ): Promise<{ observation?: NativeAccountObservation; error?: string }> {
   const account = nativeRunnerDefinitions[runner]!.account;
   if (seat && !seat.directory) return { error: 'quota unavailable: credential file not found' };
-  // Legacy credential-home accounts deliberately symlink auth.json for probe isolation;
-  // do not run Codex native shadow-home materialization (which refuses symlinked auth.json) on them.
-  const profile = seat?.directory
-    ? runner === 'codex' && seat.kind === 'account'
-      ? { CODEX_HOME: seat.directory }
-      : account.environment(seat.directory)
-    : {};
   const unset = seat ? account.unset : [];
   const executable = resolveRunnerPath(vars, runner).trim() || undefined;
   if (isLocal(vars.host, vars.machine)) {
+    // Legacy credential-home accounts deliberately symlink auth.json for probe isolation;
+    // do not run Codex native shadow-home materialization (which refuses symlinked auth.json) on them.
+    const profile = seat?.directory
+      ? runner === 'codex' && seat.kind === 'account'
+        ? { CODEX_HOME: seat.directory }
+        : account.environment(seat.directory)
+      : {};
     const env: NodeJS.ProcessEnv = { ...process.env, ...vars.machineEnv };
     for (const name of unset) delete env[name];
     return {
@@ -85,13 +85,24 @@ async function observeSeat(
       }),
     };
   }
+  // Never call local `account.environment()` on remote paths (would materialize shadow dirs on gateway).
+  const remoteProfile = seat?.directory
+    ? runner === 'codex'
+      ? { CODEX_HOME: seat.directory }
+      : runner === 'claude'
+        ? {
+            CLAUDE_CONFIG_DIR: seat.directory,
+            CLAUDE_SECURESTORAGE_CONFIG_DIR: seat.directory,
+          }
+        : account.environment(seat.directory)
+    : {};
   const node = getNode(vars.machine);
   if (node?.observationCapabilities?.runnerAccounts !== 1) return { error: 'node-not-connected' };
   return observeRemoteRunnerAccount(
     node,
     runner,
     executable,
-    { ...vars.machineEnv, ...profile },
+    { ...vars.machineEnv, ...remoteProfile },
     unset,
     true,
   );

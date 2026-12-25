@@ -221,4 +221,19 @@ test('switchProfile bridges Claude JSONL, enforces turn/owner/privacy guards, em
   assert.ok(resumeLaunch.args.includes(created.nativeSessionId));
   assert.ok(resumeLaunch.args.includes('--allow-account-switch'));
   assert.equal(resumeLaunch.claudeConfigDir, work.directory);
+
+  // If the source transcript is missing on a session that has prior turns, switchProfile refuses
+  // without mutating persisted profileId or accountContextId.
+  await manager.close('owner-a', sessionId);
+  rmSync(bridgedPath, { force: true });
+  await assert.rejects(
+    manager.switchProfile('owner-a', sessionId, {
+      profileId: personal.id,
+      accountContextId: personal.accountContextId,
+    }),
+    /source session transcript was not found/i,
+  );
+  const unchanged = manager.inspect('owner-a', sessionId);
+  assert.equal(unchanged.profileId, work.id);
+  assert.equal(unchanged.accountContextId, work.accountContextId);
 });

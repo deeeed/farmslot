@@ -1,3 +1,5 @@
+import path from 'node:path';
+
 import {
   type NativeProfileInfo,
   nativeProfileScopeToPrivacyTier,
@@ -145,6 +147,17 @@ export async function switchSessionProfile(
         cwd: record.info.cwd,
         nativeSessionId: record.info.nativeSessionId,
       });
+      const sameConfigDir = path.resolve(sourceConfigDir) === path.resolve(targetConfigDir);
+      const hasPriorInput =
+        record.info.nativeSessionHasInput !== false ||
+        record.events.some(
+          (event) => event.type === 'turn.started' || event.type === 'command.submitted',
+        );
+      if (hasPriorInput && !sameConfigDir && !result.bridged) {
+        throw new Error(
+          'Cannot switch Claude profile: source session transcript was not found for bridging',
+        );
+      }
       bridgedTranscript = result.bridged;
       subagentsCopied = result.subagentsCopied;
     }

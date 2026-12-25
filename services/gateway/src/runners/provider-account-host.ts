@@ -33,14 +33,17 @@ import {
   type ResolvedProviderAccount,
   resolveProviderAccountForSlot,
 } from './provider-accounts.js';
+import { getSeatIdentitiesByLabel } from './seat-identity-cache.js';
 import {
   earliestExhaustionExpiry,
   filterEligibleLabels,
+  findActiveExhaustion,
   isAccountExhausted,
   loadExhaustionLedger,
   markAccountExhausted,
   recordAccountSuccess,
 } from './usage-exhaustion-ledger.js';
+import { createNoEligibleProviderAccountError } from './usage-limit-error.js';
 
 const CLI_REL = 'scripts/provider-account-cli.mjs';
 const GATEWAY_CHECKOUT_CLI = fileURLToPath(
@@ -226,6 +229,7 @@ export async function hostSelectProviderAccount(options: {
   privacyTier?: PrivacyTier;
 }): Promise<ResolvedProviderAccount & { source?: string }> {
   const provider = options.provider ?? 'codex';
+  const identitiesByLabel = getSeatIdentitiesByLabel(options.vars.machine, provider);
   if (useInProcessLocal(options.vars)) {
     return selectEligibleProviderAccount({
       slotId: options.slotId,
@@ -233,9 +237,16 @@ export async function hostSelectProviderAccount(options: {
       preferredLabel: options.preferredLabel,
       exclude: options.exclude,
       privacyTier: options.privacyTier,
+      identitiesByLabel,
     });
   }
   const extraExclude = new Set(options.exclude ?? []);
+  const ledger = loadExhaustionLedger();
+  for (const [label, keys] of identitiesByLabel) {
+    if (findActiveExhaustion(keys, { provider, ledger })) {
+      extraExclude.add(label);
+    }
+  }
   if (options.privacyTier !== undefined) {
     const seats = await hostListProviderSeats({ vars: options.vars, provider });
     for (const seat of seats) {
@@ -256,8 +267,16 @@ export async function hostSelectProviderAccount(options: {
   if (preferred) args.push('--preferred', preferred);
   if (excludeList.length) args.push('--exclude', excludeList.join(','));
   const parsed = await runHostCli(options.vars, args);
+  const label = String(parsed.label || AMBIENT_ACCOUNT_LABEL);
+  if (extraExclude.has(label)) {
+    throw createNoEligibleProviderAccountError({
+      triedLabels: excludeList.length ? excludeList : [label],
+      earliestExpiry: null,
+      provider,
+    });
+  }
   return {
-    label: String(parsed.label || AMBIENT_ACCOUNT_LABEL),
+    label,
     provider: String(parsed.provider || provider),
     authPath: String(parsed.authPath || ''),
     ambient: Boolean(parsed.ambient),
@@ -316,6 +335,7 @@ export async function hostListEligibleLabels(options: {
 }): Promise<{ eligible: string[]; all: string[]; earliestExpiry: string | null }> {
   const provider = options.provider ?? 'codex';
   const exclude = options.exclude ?? [];
+  const identitiesByLabel = getSeatIdentitiesByLabel(options.vars.machine, provider);
   if (useInProcessLocal(options.vars)) {
     const all = providerFailoverCandidates({
       provider,
@@ -324,7 +344,7 @@ export async function hostListEligibleLabels(options: {
     });
     const eligible = filterEligibleLabels(
       providerFailoverCandidates({ provider, exclude, privacyTier: options.privacyTier }),
-      { provider },
+      { provider, identitiesByLabel },
     );
     return {
       eligible,
@@ -347,6 +367,13 @@ export async function hostListEligibleLabels(options: {
       );
     eligible = eligible.filter(allowed);
     all = all.filter(allowed);
+  }
+  if (identitiesByLabel.size > 0) {
+    const ledger = loadExhaustionLedger();
+    eligible = eligible.filter((label) => {
+      const keys = identitiesByLabel.get(label);
+      return !keys?.length || !findActiveExhaustion(keys, { provider, ledger });
+    });
   }
   return {
     eligible,

@@ -41,7 +41,7 @@ async function resolveWorkspacePrivacyTier(
         ? isLocal(undefined, slot.machine)
         : slot.machine === executionNodeId;
     if (!sameNode) return false;
-    const slotRoot = slot.worktreePath?.trim();
+    const slotRoot = slot.repo?.trim();
     return Boolean(slotRoot) && isSameOrChildPath(sessionCwd, slotRoot!);
   });
   if (matchedSlot) {

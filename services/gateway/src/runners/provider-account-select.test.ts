@@ -12,6 +12,11 @@ import {
   providerFailoverCandidates,
   resolveProviderAccountForSlot,
 } from './provider-accounts.js';
+import {
+  clearSeatIdentityCache,
+  getSeatIdentitiesByLabel,
+  recordMachineSeatIdentities,
+} from './seat-identity-cache.js';
 import { markAccountExhausted } from './usage-exhaustion-ledger.js';
 import { isProviderUsageLimitError } from './usage-limit-error.js';
 
@@ -208,5 +213,40 @@ describe('provider account select + failover', () => {
       /unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN/,
     );
     assert.ok(boundLaunch.includes(`CLAUDE_CONFIG_DIR='${claudeWorkDir}'`));
+
+    // Seat identity cache maps labels to canonical identities for cross-label exhaustion fencing.
+    clearSeatIdentityCache();
+    recordMachineSeatIdentities('macwork', [
+      {
+        runner: 'claude',
+        status: 'bound',
+        activeLabel: 'claude-work',
+        usage: {
+          accountEmail: 'shared@corp.example',
+          accountIdentity: 'claude:org:org-1',
+          remainingPercent: 0,
+          usedPercent: 100,
+          resetsAt: null,
+          loginMethod: 'oauth',
+          source: 'claude-auth',
+        },
+        seats: [
+          {
+            accountEmail: 'shared@corp.example',
+            accountIdentity: 'claude:org:org-1',
+            remainingPercent: 0,
+            usedPercent: 100,
+            resetsAt: null,
+            loginMethod: 'oauth',
+            source: 'claude-auth',
+            seat: { profile: 'claude-work', active: true, scope: 'work' },
+          },
+        ],
+      },
+    ]);
+    const cached = getSeatIdentitiesByLabel('macwork', 'claude');
+    assert.ok(cached.get('claude-work')?.includes('claude:org:org-1'));
+    assert.ok(cached.get('claude-work')?.includes('claude:shared@corp.example'));
+    clearSeatIdentityCache();
   });
 });
