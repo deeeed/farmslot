@@ -76,7 +76,9 @@ function row(metric: MetricComparison, runs: PerfRun[]): string {
   const budget = metric.budget === undefined ? '–' : formatValue(metric.budget, metric.unit);
   const baseline = metric.baseline === null ? '–' : formatValue(metric.baseline, metric.unit);
   const flagged = ['breach', 'regression', 'warning'].includes(metric.state);
-  const detail = metric.trackOnly ? 'tracked, no alert' : metric.verdictDetail;
+  const detail = metric.trackOnly
+    ? 'tracked, no alert'
+    : metric.verdict !== 'pass' && metric.verdictDetail;
   const note = detail ? ` <small>${escape(detail)}</small>` : '';
   return (
     `<tr data-flagged="${flagged}"><th scope="row">${escape(metric.label)}${note}</th>` +
