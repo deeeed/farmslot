@@ -24,6 +24,11 @@ const MARK_SCRIPT = require.resolve('@farmslot/agent-runtime/scripts/mark-checkl
 const { markCallerEnv } = require('@farmslot/agent-runtime/scripts/review-row-marks.cjs') as {
   markCallerEnv(): NodeJS.ProcessEnv;
 };
+const { STOP_BEFORE_COMPLETION, STOPPED_BEFORE_COMPLETION } =
+  require('@farmslot/agent-runtime/scripts/mark-io.cjs') as {
+    STOP_BEFORE_COMPLETION: string;
+    STOPPED_BEFORE_COMPLETION: number;
+  };
 // The runtime owns which checklist and signal a task directory marks. An absent
 // checklist-target.json means the worker default; only a role switch writes it,
 // and an invalid one is an error the resolver raises rather than a silent
@@ -277,29 +282,6 @@ function numericMarkStep(step: string | undefined): number | null {
   return Number.isInteger(stepNumber) && stepNumber >= 1 ? stepNumber : null;
 }
 
-/**
- * Whether `mark` can end this task: a terminal verb, or the last row, which runs `mark complete`
- * itself once the others are checked. Undecidable counts as yes; the caller checks more.
- */
-export function markCanEndTask(argv: string[]): boolean {
-  const { taskDir, step, forwarded, targetOverrides } = parseChecklistArgv(argv);
-  if (!taskDir || forwarded.some((arg) => ['complete', 'no-change', 'blocked'].includes(arg)))
-    return true;
-  if (step === 'start' || step === 'sub') return false;
-  const stepNumber = numericMarkStep(step);
-  if (stepNumber === null) return true;
-  let checklist: string;
-  try {
-    const target = resolveChecklistTargetWithOverrides(path.resolve(taskDir), targetOverrides);
-    checklist = fs.readFileSync(path.join(taskDir, target.checklist), 'utf8');
-  } catch {
-    // The mark itself reports a missing or refused checklist, after the full check.
-    return true;
-  }
-  const last = enumerateChecklistCheckboxes(checklist).at(-1);
-  return !last || last.stepNumber <= stepNumber;
-}
-
 // Step N is the box `mark N` ticks: the protocol enumeration, so a gate reads the
 // same row the mark writes (skip sections and <details> included).
 function stepGatesReady(
@@ -353,6 +335,8 @@ function subtaskParentGates(
 export async function handleChecklist(
   argv: string[],
   options: ChecklistCommandOptions = {},
+  // Runs before a numbered mark completes the run; a throw leaves the task as it was.
+  beforeCompletion?: () => void,
 ): Promise<number> {
   const host = harnessHost().name;
   const usage = options.closeout
@@ -398,10 +382,16 @@ export async function handleChecklist(
   if (!stepGatesReady(resolvedTaskDir, step, gates, targetOverrides.checklist)) return EXIT.runtime;
   if (step === 'complete') options.beforeComplete?.(resolvedTaskDir);
 
-  const result = spawnSync(process.execPath, [MARK_SCRIPT, resolvedTaskDir, ...forwarded], {
-    stdio: 'inherit',
-    env: markCallerEnv(),
-  });
+  const mark = (env: NodeJS.ProcessEnv = {}) =>
+    spawnSync(process.execPath, [MARK_SCRIPT, resolvedTaskDir, ...forwarded], {
+      stdio: 'inherit',
+      env: { ...markCallerEnv(), ...env },
+    });
+  let result = mark(beforeCompletion && { [STOP_BEFORE_COMPLETION]: '1' });
+  if (beforeCompletion && result.status === STOPPED_BEFORE_COMPLETION) {
+    beforeCompletion();
+    result = mark();
+  }
   if (result.error) {
     console.error(`${host} checklist mark: ${result.error.message}`);
     return EXIT.runtime;

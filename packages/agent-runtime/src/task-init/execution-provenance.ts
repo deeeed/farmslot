@@ -15,9 +15,10 @@ import {
   removeTaskPinTreeSync,
   retainTaskInput,
   taskInputDigest,
+  taskInputDigests,
   taskInstallationDigests,
 } from './pin.js';
-import { findChangedInstallation, findChangedRoot } from './pin-record.js';
+import { PIN_RECORD, readPinRecord } from './pin-record.js';
 
 export type TaskRecipeBindingIdentity = Pick<
   RecipeConformanceIdentity,
@@ -154,6 +155,9 @@ export function taskPinReleasedMessage(pin: string, runId?: string): string {
 const receiptFile = 'artifacts/harness-provenance.json';
 const within = (root: string, file: string): boolean =>
   file === root || file.startsWith(`${root}${path.sep}`);
+/** The entry itself lives in the pin, not only what a link there or here points to. */
+const isPinEntry = (pin: string, file: string): boolean =>
+  within(pin, fs.realpathSync(path.dirname(file)));
 const pinPaths = new WeakMap<TaskExecutionInput, Map<string, string>>();
 // The shared machine home expands `~`; a raw FARMSLOT_HOME would resolve
 // against the task checkout and retain the tooling inside the product source.
@@ -255,7 +259,7 @@ function isReceipt(value: unknown): value is TaskExecutionProvenance {
 
 /**
  * Verify through the trusted installed runtime before invoking the recorded executable. Every
- * retained byte is read unless `reuseContentCheck` accepts an unchanged pin's last full check.
+ * retained byte is read, unless `reuseContentCheck` finds the pin unchanged since such a check.
  */
 export function verifyTaskExecutionProvenance(
   taskDir: string,
@@ -295,8 +299,7 @@ export function verifyTaskExecutionProvenance(
       'TASK_PROVENANCE_INVALID',
       'The task pin is outside the configured installation store.',
     );
-  const authorityBytes = fs.readFileSync(path.join(pin, 'provenance.json'), 'utf8');
-  const authority: unknown = JSON.parse(authorityBytes);
+  const authority: unknown = JSON.parse(fs.readFileSync(path.join(pin, 'provenance.json'), 'utf8'));
   if (
     isRecord(authority) &&
     typeof authority.taskDir === 'string' &&
@@ -358,11 +361,23 @@ export function verifyTaskExecutionProvenance(
         'A retained task input escapes its task directory.',
       );
   }
-  const packageTree = { path: value.source.packageRoot, sha256: value.packageTreeSha256 };
-  const roots = [...value.retainedInputs, packageTree];
-  const changed = installed
-    ? findChangedInstallation(roots)
-    : findChangedRoot(pin, authorityBytes, roots, context.reuseContentCheck === true);
+  // A scripted task links its installation, whose files are outside the pin and its record.
+  const record = context.reuseContentCheck && !installed ? readPinRecord(pin) : undefined;
+  const packageTree = {
+    path: installed ? fs.realpathSync(value.source.packageRoot) : value.source.packageRoot,
+    sha256: value.packageTreeSha256,
+  };
+  const trees = [
+    ...value.retainedInputs.map(({ path: input, sha256: digest }, index) => ({
+      path: installed && index === 0 ? distribution : input,
+      sha256: digest,
+    })),
+    packageTree,
+  ].filter((tree) => !(record?.unchanged && isPinEntry(pin, tree.path)));
+  const digests = (installed ? taskInstallationDigests : taskInputDigests)(
+    trees.map((tree) => tree.path),
+  );
+  const changed = trees.find((tree, index) => digests[index] !== tree.sha256);
   if (changed && changed !== packageTree)
     throw new TaskProvenanceError(
       'TASK_INPUT_CHANGED',
@@ -383,6 +398,7 @@ export function verifyTaskExecutionProvenance(
       'The retained task executable or its package changed.',
     );
   }
+  record?.save();
   return value;
 }
 
@@ -621,6 +637,7 @@ function writeTaskExecution(
       }) + '\n',
       { mode: 0o444, flag: 'wx' },
     );
+    fs.writeFileSync(path.join(staging, PIN_RECORD), '', { mode: 0o600, flag: 'wx' });
     fs.renameSync(staging, pin);
     fs.mkdirSync(path.join(taskDir, 'artifacts'), { recursive: true });
     fs.writeFileSync(staged(receiptPath), JSON.stringify(receipt, null, 2) + '\n', {

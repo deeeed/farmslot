@@ -115,11 +115,15 @@ export async function runTaskCommand(
     );
   }
   if (action !== 'init') {
-    // Verify, closeout and a mark that can end the task read every retained byte. A mark along
-    // the way accepts the last such check while nothing in the pin has changed since.
-    const receipt = shared.verifySelectedTask(taskDir, {
-      reuseContentCheck: action === 'mark' && !shared.markCanEndTask([action, ...argv]),
-    });
+    // Verify, closeout and terminal marks read every retained byte. Any other mark accepts the
+    // last such check while nothing in the pin has changed since, and reads every byte after
+    // all if it turns out to complete the run.
+    const reuseContentCheck =
+      action === 'mark' && !argv.some((arg) => /^(complete|no-change|blocked)$/i.test(arg));
+    const receipt = shared.verifySelectedTask(taskDir, { reuseContentCheck });
+    const beforeCompletion = reuseContentCheck
+      ? () => void shared.verifySelectedTask(taskDir)
+      : undefined;
     if (action === 'verify') {
       process.stdout.write(
         options.json ? `${JSON.stringify(receipt, null, 2)}\n` : `${receipt.resolvedExecutable}\n`,
@@ -129,7 +133,8 @@ export async function runTaskCommand(
     // A provider's closeout runs the handoff CLI named by HANDOFF_BIN. This CLI ships
     // @farmslot/handoff, so its copy is the default; an explicit HANDOFF_BIN still wins.
     process.env.HANDOFF_BIN ||= fileURLToPath(new URL('../../bin/handoff.mjs', import.meta.url));
-    if (receipt.bindingIdentity === null) return shared.handleChecklist([action, ...argv]);
+    if (receipt.bindingIdentity === null)
+      return shared.handleChecklist([action, ...argv], {}, beforeCompletion);
     return shared.withTaskProjectHost(
       await projectRecipeHostOptions('task', undefined, options),
       taskDir,
@@ -137,7 +142,7 @@ export async function runTaskCommand(
         const policy = provider.commandOptions?.task;
         if (!policy || !Array.isArray(policy.stepGates))
           throw shared.usageError('The selected provider does not declare task gates.');
-        return shared.handleChecklist([action, ...argv], policy);
+        return shared.handleChecklist([action, ...argv], policy, beforeCompletion);
       },
       receipt,
     );

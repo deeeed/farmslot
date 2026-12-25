@@ -1,1 +1,1 @@
-- Pin retention also removes the content-check records of pins that are gone.
+- Sharing task pins on disk leaves each pin its own content-check record.

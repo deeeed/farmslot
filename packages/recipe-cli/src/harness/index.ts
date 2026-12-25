@@ -126,7 +126,6 @@ export {
   type ChecklistCommandOptions,
   type ChecklistStepGate,
   handleChecklist,
-  markCanEndTask,
 } from './commands/checklist.js';
 export { handleActions } from './commands/discover.js';
 export {

@@ -25,12 +25,9 @@ interface InputRetentionOptions {
   onDependency?: (input: TaskRetainedInput) => void;
 }
 
-/** One directory, link or file of a retained tree, as lstat saw it before any read. */
-export interface TaskInputEntry {
-  file: string;
-  stat: fs.BigIntStats;
-  /** A symbolic link's target. */
-  target?: string;
+interface InputDigestState {
+  root: string;
+  hash: Hash;
 }
 
 export function ensureTaskPinStore(store: string): void {
@@ -38,67 +35,49 @@ export function ensureTaskPinStore(store: string): void {
   excludeDirFromSpotlight(store);
 }
 
-const everyInput = (): boolean => true;
-
-/** Visit overlapping retained trees once, in one order, with the roots that hold each entry. */
-export function walkTaskInputs(
-  roots: readonly string[],
-  visit: (entry: TaskInputEntry, holders: readonly string[]) => void,
-  include: (file: string) => boolean = everyInput,
-): void {
-  const pending = new Set(roots.map((root) => path.resolve(root)));
-  const visited = new Set<string>();
-  const walk = (file: string, parents: readonly string[]): void => {
-    const isRoot = pending.has(file);
-    const holders = isRoot ? [...parents, file] : parents;
-    if (isRoot) visited.add(file);
-    const stat = fs.lstatSync(file, { bigint: true });
-    if (stat.isDirectory()) {
-      visit({ file, stat }, holders);
-      for (const name of fs.readdirSync(file).sort()) {
-        const child = path.join(file, name);
-        if (!ignored.has(name) && include(child)) walk(child, holders);
-      }
-    } else if (stat.isSymbolicLink()) visit({ file, stat, target: fs.readlinkSync(file) }, holders);
-    else if (stat.isFile()) visit({ file, stat }, holders);
-    else throw new Error(`Unsupported task input: ${file}`);
-  };
-  // Ancestors first. Explicit roots under an ignored directory or a symlink
-  // are still visited separately, as they were by independent verification.
-  for (const root of [...pending].sort((a, b) => a.length - b.length)) {
-    if (!visited.has(root)) walk(root, []);
-  }
-}
-
 /** Verify overlapping retained trees with one read per file, preserving each root's digest. */
 export function taskInputDigests(
   roots: readonly string[],
-  include: (file: string) => boolean = everyInput,
-  onEntry?: (entry: TaskInputEntry) => void,
+  include: (file: string) => boolean = () => true,
 ): string[] {
-  const hashes = new Map<string, Hash>(
-    roots.map((root) => [path.resolve(root), createHash('sha256')]),
-  );
-  walkTaskInputs(
-    roots,
-    (entry, holders) => {
-      const { file, stat, target } = entry;
-      onEntry?.(entry);
-      const content = stat.isFile() ? fs.readFileSync(file) : undefined;
-      for (const root of holders) {
-        const hash = hashes.get(root)!;
-        const relative = path.relative(root, file);
-        if (content) {
-          hash.update(`f\0${relative}\0${stat.mode & 0o111n}\0${stat.size}\0`);
-          hash.update(content);
-          hash.update('\0');
-        } else
-          hash.update(target === undefined ? `d\0${relative}\0` : `l\0${relative}\0${target}\0`);
+  const states = new Map<string, InputDigestState>();
+  for (const root of roots) {
+    const absolute = path.resolve(root);
+    if (!states.has(absolute)) states.set(absolute, { root: absolute, hash: createHash('sha256') });
+  }
+  const visited = new Set<string>();
+  const walk = (file: string, parents: readonly InputDigestState[]): void => {
+    const state = states.get(file);
+    const active = state ? [...parents, state] : parents;
+    if (state) visited.add(file);
+    const stat = fs.lstatSync(file);
+    if (stat.isDirectory()) {
+      for (const entry of active) entry.hash.update(`d\0${path.relative(entry.root, file)}\0`);
+      for (const name of fs.readdirSync(file).sort()) {
+        const child = path.join(file, name);
+        if (!ignored.has(name) && include(child)) walk(child, active);
       }
-    },
-    include,
-  );
-  const digests = new Map([...hashes].map(([root, hash]) => [root, hash.digest('hex')]));
+    } else if (stat.isSymbolicLink()) {
+      const target = fs.readlinkSync(file);
+      for (const entry of active)
+        entry.hash.update(`l\0${path.relative(entry.root, file)}\0${target}\0`);
+    } else if (stat.isFile()) {
+      const content = fs.readFileSync(file);
+      for (const entry of active) {
+        entry.hash.update(
+          `f\0${path.relative(entry.root, file)}\0${stat.mode & 0o111}\0${stat.size}\0`,
+        );
+        entry.hash.update(content);
+        entry.hash.update('\0');
+      }
+    } else throw new Error(`Unsupported task input: ${file}`);
+  };
+  // Ancestors first. Explicit roots under an ignored directory or a symlink
+  // are still visited separately, as they were by independent verification.
+  for (const root of [...states.keys()].sort((a, b) => a.length - b.length)) {
+    if (!visited.has(root)) walk(root, []);
+  }
+  const digests = new Map([...states].map(([root, state]) => [root, state.hash.digest('hex')]));
   return roots.map((root) => digests.get(path.resolve(root))!);
 }
 

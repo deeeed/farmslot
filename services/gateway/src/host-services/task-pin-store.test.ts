@@ -309,21 +309,29 @@ test('a pass shares at most its limit of pins and records each once', async (t) 
   assert.equal(lstatSync(shared).nlink, 11, 'ten pins and one entry');
 });
 
-test('the sweep drops the content-check record of a pin that is gone and keeps the others', async (t) => {
+test('sharing leaves a pin its own writable content-check record, and removal takes it along', async (t) => {
   const { root, tasks, receipts } = await realPins(t);
-  const records = path.join(root, '.verified');
+  const record = path.join(receipts[0]!.pin, '.content-check');
+  await shareTaskPins({ root });
   await new Promise((resolve) => setTimeout(resolve, 150)); // Older than the record's clock tick.
-  for (const [index, task] of tasks.entries()) verifiesExactly(task, receipts[index]!);
-  const ids = receipts.map((receipt) => path.basename(receipt.pin));
-  assert.deepEqual((await readdir(records)).sort(), [...ids].sort());
-  await rm(receipts[0]!.pin, { recursive: true });
-  await sweepContentStore(root, Date.now());
-  assert.deepEqual(await readdir(records), [ids[1]]);
-  // Its directory is bookkeeping: never read as a pin.
-  assert.deepEqual(
-    (await readTaskPins(root)).map((entry) => path.basename(entry.pin)),
-    [ids[1]],
-  );
+  const reuse = () => verifyTaskExecutionProvenance(tasks[0]!, null, { reuseContentCheck: true });
+  assert.deepEqual(reuse(), receipts[0]);
+  assert.equal(lstatSync(record).nlink, 1);
+  assert.equal(readFileSync(record, 'utf8').length, 64, 'recorded after the sharing pass');
+  assert.equal(readFileSync(path.join(receipts[1]!.pin, '.content-check'), 'utf8'), '');
+  // Store entries retention does not know stay, whatever they are, and hold no pass back.
+  const unknown = path.join(root, '.verified');
+  await writeFile(unknown, 'not a directory');
+  await rm(tasks[0]!, { recursive: true });
+  const input = {
+    root,
+    now: Date.now() + 2 * HOUR,
+    ageMs: HOUR,
+    protection: { pinIds: [], taskDirs: [], taskNames: [] },
+  };
+  assert.deepEqual((await sweepTaskPins(input)).removed, [path.basename(receipts[0]!.pin)]);
+  assert.equal(readFileSync(unknown, 'utf8'), 'not a directory');
+  assert.equal((await listOrEmpty(receipts[0]!.pin)).length, 0);
 });
 
 test('the shipped node program shares pins through the real command boundary', async (t) => {

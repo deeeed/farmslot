@@ -7,6 +7,11 @@ const { checklistStepName, enumerateChecklistCheckboxes } = require('./checklist
 // by the parent mark path and the child-unit (`sub`) verbs so both write the
 // same bytes the same way.
 
+// A numbered mark run with this variable set to 1 exits with this status, changing nothing,
+// where it would otherwise complete the run. The caller then runs it again without it.
+const STOP_BEFORE_COMPLETION = 'FARMSLOT_MARK_STOP_BEFORE_COMPLETION';
+const STOPPED_BEFORE_COMPLETION = 79;
+
 function atomicWrite(file, content, mode) {
   const dir = path.dirname(file);
   fs.mkdirSync(dir, { recursive: true });
@@ -157,6 +162,8 @@ function markStepInFile(filePath, item) {
 }
 
 module.exports = {
+  STOP_BEFORE_COMPLETION,
+  STOPPED_BEFORE_COMPLETION,
   assertChecklistComplete,
   checklistFullyChecked,
   atomicWrite,

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import { Command } from 'commander';
 
@@ -352,6 +353,7 @@ function retainedUnboundTask(t: TestContext): string {
     '{"name":"@farmslot/cli","version":"1.0.0"}',
   );
   fs.writeFileSync(path.join(installed, 'farmslot'), '#!/usr/bin/env node\n');
+  fs.writeFileSync(path.join(installed, 'only-digested'), 'good');
   retainTaskExecution(task, {
     executable: path.join(installed, 'farmslot'),
     packageRoot: installed,
@@ -405,4 +407,64 @@ test('task closeout keeps an explicit HANDOFF_BIN', async (t) => {
   restoreHandoffBin(t, '/opt/custom/handoff');
   await runTaskCloseout(retainedUnboundTask(t));
   assert.equal(process.env.HANDOFF_BIN, '/opt/custom/handoff');
+});
+
+/** Run `task mark` for real, with how often the pin's file was read before `during` and in all. */
+async function markStep(t: TestContext, task: string, step: string, during?: () => void) {
+  const program = cli();
+  const mark = program.commands
+    .find((entry) => entry.name() === 'task')!
+    .commands.find((entry) => entry.name() === 'mark')!;
+  mark.action(() => {});
+  await program.parseAsync(['task', 'mark', task, step], { from: 'user' });
+  const read = fs.readFileSync;
+  let reads = 0;
+  const spy = t.mock.method(fs, 'readFileSync', (...args: Parameters<typeof fs.readFileSync>) => {
+    // Read by every content check and by nothing else.
+    if (String(args[0]).endsWith('/cli/only-digested')) reads += 1;
+    if (String(args[0]).endsWith('/cli/package.json')) during?.();
+    return read(...args);
+  });
+  try {
+    return { status: await runTaskCommand('mark', mark), reads };
+  } finally {
+    spy.mock.restore();
+  }
+}
+
+test('a numbered mark that completes the run reads every pinned byte first', async (t) => {
+  restoreHandoffBin(t, undefined);
+  const task = retainedUnboundTask(t);
+  const checklist = path.join(task, 'CHECKLIST.md');
+  const signal = () => JSON.parse(fs.readFileSync(path.join(task, 'SIGNAL.json'), 'utf8')).status;
+  const rows = '- [ ] one\n- [ ] Finish with `./mark complete --mark-last --skip-learnings`\n';
+  fs.writeFileSync(checklist, `${rows}- [ ] three\n`);
+  fs.writeFileSync(path.join(task, 'artifacts/report.md'), 'Done.\n');
+  await delay(150); // Older than the record's clock tick.
+  assert.deepEqual(await markStep(t, task, 'start'), { status: 0, reads: 1 });
+  assert.deepEqual(await markStep(t, task, '1'), { status: 0, reads: 0 });
+  // Row 3 goes away during the mark's own verification, which makes row 2 the completion row.
+  const shorten = () =>
+    fs.writeFileSync(checklist, fs.readFileSync(checklist, 'utf8').replace('- [ ] three\n', ''));
+
+  // A changed pin whose record still matches: only a content check can tell.
+  const { pin } = JSON.parse(
+    fs.readFileSync(path.join(task, 'artifacts/harness-provenance.json'), 'utf8'),
+  );
+  const file = path.join(pin, 'cli/only-digested');
+  const good = fs.readFileSync(file);
+  await assert.rejects(
+    markStep(t, task, '2', () => {
+      shorten();
+      fs.writeFileSync(file, 'tampered');
+    }),
+    { code: 'TASK_INPUT_CHANGED' },
+  );
+  assert.equal(signal(), 'running', 'the refusal came before completion');
+
+  fs.writeFileSync(file, good);
+  await delay(150);
+  assert.deepEqual(await markStep(t, task, '1'), { status: 0, reads: 1 });
+  assert.deepEqual(await markStep(t, task, '2'), { status: 0, reads: 1 });
+  assert.equal(signal(), 'complete');
 });

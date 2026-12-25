@@ -307,11 +307,6 @@ async function sweepContentStore(root, now, hooks = {}) {
     // A fresh temporary link keeps its inode's old mtime; its ctime is the link's own.
     if (info && now - info.ctimeMs >= STORE_GRACE_MS) await fs.rm(file, { force: true });
   }
-  // Content-check records (.verified/<pin>, kept by the task verifier) of pins that are gone.
-  const records = path.join(root, '.verified');
-  for (const id of await entries(records))
-    if (!(await exists(path.join(root, id))))
-      await fs.rm(path.join(records, id), { recursive: true, force: true });
   return swept;
 }
 const unshareable = new Set(['EXDEV', 'EPERM', 'ENOTSUP', 'EMLINK']);
@@ -381,6 +376,8 @@ async function shareFile(file, info, sha, context) {
   context.savedBytes += info.blocks * 512;
   return hash;
 }
+/** The verifier's content-check record (agent-runtime pin-record.ts), rewritten in place. */
+const PIN_RECORD = '.content-check';
 /**
  * A pin's tree in order: [relative path, kind, exec bits, size, content|target]. `known` gives
  * hashes already taken on the inode now at a path; any other file is hashed here.
@@ -390,6 +387,7 @@ async function pinFingerprint(pin, context, known = new Map()) {
   const hashes = new Map();
   const walk = async (dir) => {
     for (const name of (await fs.readdir(dir)).sort()) {
+      if (dir === pin && name === PIN_RECORD) continue;
       const file = path.join(dir, name);
       const info = await fs.lstat(file);
       const relative = path.relative(pin, file);
@@ -415,7 +413,7 @@ async function sharePin(pin, context) {
       const file = path.join(dir, name);
       const info = await fs.lstat(file);
       if (info.isDirectory()) await walk(file);
-      else if (info.isFile() && !(dir === pin && name === 'provenance.json')) {
+      else if (info.isFile() && !(dir === pin && ['provenance.json', PIN_RECORD].includes(name))) {
         const relative = path.relative(pin, file);
         const hash = await shareFile(file, info, before.hashes.get(relative), context);
         if (hash) after.set(relative, hash);

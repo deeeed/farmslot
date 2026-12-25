@@ -5,6 +5,7 @@ const { randomUUID } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { materializeReviewCoverage } = require('./review-coverage.cjs');
 const { admitReviewMark, markCallerEnv } = require('./review-row-marks.cjs');
+const { STOP_BEFORE_COMPLETION, STOPPED_BEFORE_COMPLETION } = require('./mark-io.cjs');
 const { validateEvidenceManifest, evidenceManifestArtifacts } = require('./evidence-manifest.cjs');
 const {
   expandedArtifactsForCommand,
@@ -747,8 +748,13 @@ function completionRowFlags() {
   );
 }
 
+// The caller has not read every pinned byte yet and must before a run completes. Only this
+// decision counts: what the caller read of the checklist earlier can have changed since.
+const stopBeforeCompletion = process.env[STOP_BEFORE_COMPLETION] === '1';
+delete process.env[STOP_BEFORE_COMPLETION];
 const completionFlags = completionRowFlags();
 if (completionFlags) {
+  if (stopBeforeCompletion) process.exit(STOPPED_BEFORE_COMPLETION);
   // Marking the row again restates its claim, as on any other row: completion ticks an open row
   // only, so without this a proof rewritten after the row's mark would be refused every time.
   try {

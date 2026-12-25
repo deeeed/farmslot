@@ -75,17 +75,12 @@ async function pinnedTask(t: TestContext) {
       { code },
     );
   await delay(150); // Older than the 100 ms tick, so the next full check is recorded.
-  const record = path.join(
-    path.dirname(receipt.pin),
-    '.verified',
-    path.basename(receipt.pin),
-    'content',
-  );
+  const record = path.join(receipt.pin, '.content-check');
   return { root, taskDir, receipt, lib, record, verify, refuses };
 }
 
 test('an unchanged pin is read once, then again only when the caller asks for every byte', async (t) => {
-  const { verify, record } = await pinnedTask(t);
+  const { receipt, verify, record } = await pinnedTask(t);
   assert.equal(verify(true), PROVIDER_FILES, 'no record: a full check');
   assert.equal(verify(true), 0, 'recorded: no pinned content read');
   assert.equal(verify(false), PROVIDER_FILES, 'the default ignores the record');
@@ -93,7 +88,12 @@ test('an unchanged pin is read once, then again only when the caller asks for ev
   fs.writeFileSync(record, 'other');
   assert.equal(verify(true), PROVIDER_FILES);
   assert.equal(verify(true), 0);
-  assert.deepEqual(fs.readdirSync(path.dirname(record)), ['content']);
+  assert.deepEqual(fs.readdirSync(receipt.pin), [
+    '.content-check',
+    'cli',
+    'inputs',
+    'provenance.json',
+  ]);
 });
 
 const tampering: Record<string, (lib: string) => void> = {
@@ -152,15 +152,15 @@ test('a byte-identical touch costs one full check and is recorded again', async 
 
 test('a pin that changed within the last clock tick is not recorded', async (t) => {
   const { lib, record, verify } = await pinnedTask(t);
-  // The check reads the store's clock through a probe file; change an entry right after it.
-  const utimes = fs.utimesSync;
-  const probe = t.mock.method(fs, 'utimesSync', (...args: Parameters<typeof fs.utimesSync>) => {
-    utimes(...args);
+  // The check reads the store's clock through its record; change an entry right after that.
+  const futimes = fs.futimesSync;
+  const probe = t.mock.method(fs, 'futimesSync', (...args: Parameters<typeof fs.futimesSync>) => {
+    futimes(...args);
     fs.chmodSync(path.join(lib, '3.mjs'), 0o600);
   });
   verify(true);
   assert.equal(probe.mock.callCount(), 1);
-  assert.equal(fs.existsSync(record), false);
+  assert.equal(fs.readFileSync(record, 'utf8'), '');
 });
 
 test('a write behind a running check is refused by the next one', async (t) => {
@@ -176,7 +176,7 @@ test('a write behind a running check is refused by the next one', async (t) => {
   });
   verify(true);
   spy.mock.restore();
-  assert.equal(fs.existsSync(record), true, 'the check itself saw only good bytes');
+  assert.notEqual(fs.readFileSync(record, 'utf8'), '', 'the check itself saw only good bytes');
   refuses();
 });
 
@@ -191,42 +191,109 @@ test('a write between the stat and the read of one file is refused at once', asy
   });
   refuses();
   assert.ok(spy.mock.callCount() > 0);
-  assert.equal(fs.existsSync(record), false);
+  assert.equal(fs.readFileSync(record, 'utf8'), '');
 });
 
-test('a record that a crash left staged or cut short is never accepted', async (t) => {
+test('a record that a crash cut short is never accepted', async (t) => {
   const { record, verify } = await pinnedTask(t);
   verify(true);
-  fs.renameSync(record, `${record}-staged`);
-  assert.equal(verify(true), PROVIDER_FILES, 'killed before the rename');
-  assert.equal(verify(true), 0);
-  for (const length of [10, 0]) {
+  for (const length of [63, 0]) {
     fs.truncateSync(record, length);
-    assert.equal(verify(true), PROVIDER_FILES, `power lost with ${length} bytes on disk`);
+    assert.equal(verify(true), PROVIDER_FILES, `${length} bytes on disk`);
     assert.equal(verify(true), 0);
   }
 });
 
-test('a read-only pin is recorded beside it, not in it', async (t) => {
-  const { receipt, verify } = await pinnedTask(t);
-  const chmod = (dir: string, mode: number): void => {
-    fs.chmodSync(dir, mode);
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true }))
-      if (entry.isDirectory()) chmod(path.join(dir, entry.name), mode);
-  };
-  chmod(receipt.pin, 0o500);
-  try {
+test('a refused check records nothing, whichever check refused', async (t) => {
+  const { taskDir, receipt, record, verify, refuses } = await pinnedTask(t);
+  const selection = path.join(taskDir, 'inputs/recipe-binding.json');
+  const good = fs.readFileSync(selection);
+  fs.writeFileSync(selection, `${good} `);
+  refuses();
+  assert.equal(fs.readFileSync(record, 'utf8'), '');
+  fs.writeFileSync(selection, good);
+  // The digests are fine, but the package names another version by the time it is read.
+  const manifest = path.join(receipt.source.packageRoot, 'package.json');
+  const parse = JSON.parse;
+  const spy = t.mock.method(JSON, 'parse', (text: string) =>
+    text === fs.readFileSync(manifest, 'utf8')
+      ? { name: '@farmslot/cli', version: '2' }
+      : parse(text),
+  );
+  refuses('TASK_EXECUTABLE_CHANGED');
+  spy.mock.restore();
+  assert.equal(fs.readFileSync(record, 'utf8'), '');
+  assert.equal(verify(true), PROVIDER_FILES);
+  assert.equal(verify(true), 0);
+});
+
+const outsideRetainedTrees: Record<string, (pin: string) => void> = {
+  'a file added at the pin root': (pin) => fs.writeFileSync(path.join(pin, 'extra'), ''),
+  'the mode of the pin root': (pin) => fs.chmodSync(pin, 0o750),
+  'the mode of a directory above the inputs': (pin) =>
+    fs.chmodSync(path.join(pin, 'inputs'), 0o750),
+  'the times of the producer manifest': (pin) =>
+    fs.utimesSync(path.join(pin, 'provenance.json'), PINNED_AT, PINNED_AT),
+  'an entry the digests ignore': (pin) => fs.mkdirSync(path.join(pin, 'cli/.git')),
+};
+for (const [name, change] of Object.entries(outsideRetainedTrees))
+  test(`every byte is read again after a change to ${name}`, async (t) => {
+    const { receipt, verify } = await pinnedTask(t);
+    verify(true);
+    assert.equal(verify(true), 0);
+    change(receipt.pin);
     await delay(150);
     assert.equal(verify(true), PROVIDER_FILES);
     assert.equal(verify(true), 0);
-  } finally {
-    chmod(receipt.pin, 0o700);
-  }
-});
+  });
 
-test('a store that refuses records still verifies, reading every byte', async (t) => {
-  const { receipt, verify } = await pinnedTask(t);
-  fs.writeFileSync(path.join(path.dirname(receipt.pin), '.verified'), 'not a directory');
+/** Take away or give back write access to every directory of a pin, and to its record. */
+function setWritable(pin: string, writable: boolean): void {
+  const chmod = (dir: string): void => {
+    fs.chmodSync(dir, writable ? 0o700 : 0o500);
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true }))
+      if (entry.isDirectory()) chmod(path.join(dir, entry.name));
+  };
+  chmod(pin);
+  fs.chmodSync(path.join(pin, '.content-check'), writable ? 0o600 : 0o400);
+}
+const rootIgnoresModes = process.getuid?.() === 0;
+
+test(
+  'an unwritable record is still used, but never made or refreshed',
+  { skip: rootIgnoresModes },
+  async (t) => {
+    const { receipt, lib, verify } = await pinnedTask(t);
+    setWritable(receipt.pin, false);
+    // Registered hooks run in order, and the first one removes the fixture.
+    try {
+      await delay(150);
+      assert.equal(verify(true), PROVIDER_FILES, 'nothing recorded yet');
+      assert.equal(verify(true), PROVIDER_FILES, 'and nothing could be');
+      // Only the record is writable: that is enough, since recording changes no directory.
+      fs.chmodSync(path.join(receipt.pin, '.content-check'), 0o600);
+      assert.equal(verify(true), PROVIDER_FILES);
+      fs.chmodSync(path.join(receipt.pin, '.content-check'), 0o400);
+      assert.equal(verify(true), 0, 'a readable record is used');
+      fs.chmodSync(path.join(lib, '3.mjs'), 0o600);
+      await delay(150);
+      assert.equal(verify(true), PROVIDER_FILES, 'the pin changed');
+      assert.equal(verify(true), PROVIDER_FILES, 'and the record stays out of date');
+    } finally {
+      setWritable(receipt.pin, true);
+    }
+  },
+);
+
+test('a pin without a record, or with a link in its place, is read in full', async (t) => {
+  const { root, record, verify } = await pinnedTask(t);
+  fs.unlinkSync(record);
   assert.equal(verify(true), PROVIDER_FILES);
+  assert.equal(fs.existsSync(record), false, 'never created after the pin');
+  const target = path.join(root, 'elsewhere');
+  fs.writeFileSync(target, 'mine');
+  fs.symlinkSync(target, record);
+  await delay(150);
   assert.equal(verify(true), PROVIDER_FILES);
+  assert.equal(fs.readFileSync(target, 'utf8'), 'mine', 'never written through a link');
 });
