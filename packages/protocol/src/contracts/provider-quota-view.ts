@@ -365,19 +365,31 @@ function mergeWindowList(
 
 /**
  * Deduplicate accounts across fleet machines by canonical identity (`claude:<orgId|email>`).
- * Machines sharing one subscription collapse into one row with merged 5h/7d bars and worst auth health.
+ * Reconciles email aliases onto org-keyed identities before grouping so an orgId-reported node
+ * and an email-only node sharing one subscription collapse into a single summary row.
  */
 export function fleetDeduplicatedAccounts(
   snapshot: Pick<ProviderAccountsSnapshot, 'machines'>,
   nowMs: number,
 ): FleetAccountSummary[] {
   const rows = providerQuotaRows(snapshot, nowMs);
+  const emailToPrimaryKey = new Map<string, string>();
+  for (const row of rows) {
+    const emailKey = canonicalAccountIdentity(row.runner, { email: row.email });
+    const id = row.accountIdentity?.trim().toLowerCase();
+    if (emailKey && id && id !== emailKey && !emailToPrimaryKey.has(emailKey)) {
+      emailToPrimaryKey.set(emailKey, id);
+    }
+  }
   const grouped = new Map<string, FleetAccountSummary>();
   for (const row of rows) {
-    const canonical =
-      row.accountIdentity ??
+    const rawKey =
+      row.accountIdentity?.trim().toLowerCase() ??
       canonicalAccountIdentity(row.runner, { email: row.email }) ??
       `${row.runner}:${row.machine}:${row.profile}`;
+    const emailKey = canonicalAccountIdentity(row.runner, { email: row.email });
+    const canonical =
+      (emailKey && emailToPrimaryKey.get(emailKey)) ?? emailToPrimaryKey.get(rawKey) ?? rawKey;
     const existing = grouped.get(canonical);
     if (!existing) {
       grouped.set(canonical, {

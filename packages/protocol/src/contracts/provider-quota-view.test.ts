@@ -61,8 +61,9 @@ test('fleetDeduplicatedAccounts collapses shared seats across machines and surfa
             status: 'ambient',
             activeLabel: 'ambient',
             usage: {
+              // Email-only identity alias (no orgId) must still deduplicate with macwork's orgId row.
               accountEmail: 'shared@example.com',
-              accountIdentity: 'claude:org-shared',
+              accountIdentity: 'claude:shared@example.com',
               loginExpiresAt: '2027-01-16T14:55:49.913Z',
               authHealth: 'ok',
               remainingPercent: 50,

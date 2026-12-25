@@ -159,4 +159,31 @@ describe('usage exhaustion ledger', () => {
       false,
     );
   });
+
+  it('never shortens an active weekly fence when a shorter 5h exhaustion arrives later', () => {
+    const home = mkdtempSync(path.join(tmpdir(), 'exhaustion-preserve-weekly-'));
+    const now = Date.parse('2026-12-25T10:00:00.000Z');
+    const weeklyReset = '2026-12-30T15:00:00.000Z';
+    const sessionReset = '2026-12-25T15:00:00.000Z';
+    markAccountExhausted({
+      label: 'claude:org-shared',
+      provider: 'claude',
+      accountIdentities: ['claude:org-shared', 'claude:abreton@siteed.net'],
+      resetsAt: weeklyReset,
+      home,
+      now: () => now,
+    });
+    const updated = markAccountExhausted({
+      label: 'claude:org-shared',
+      provider: 'claude',
+      accountIdentities: ['claude:org-shared', 'claude:abreton@siteed.net'],
+      resetsAt: sessionReset,
+      home,
+      now: () => now + 60_000,
+    });
+    assert.equal(updated.expiresAt, weeklyReset);
+    const ledger = loadExhaustionLedger(home);
+    assert.equal(ledger.entries['claude:org-shared']?.expiresAt, weeklyReset);
+    assert.equal(ledger.entries['claude:abreton@siteed.net']?.expiresAt, weeklyReset);
+  });
 });

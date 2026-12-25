@@ -210,23 +210,43 @@ export function markAccountExhausted(options: {
 
   const duration = tier === 'extended' ? extendedMs : sessionMs;
   const providerExpiry = providerResetExpiry(options.resetsAt, nowMs);
+  const candidateExpiryMs = providerExpiry ? Date.parse(providerExpiry) : nowMs + duration;
+  const resolveUnexpired = (existing: ExhaustionEntry | undefined) => {
+    const existingMs = existing ? Date.parse(existing.expiresAt) : Number.NaN;
+    if (Number.isFinite(existingMs) && existingMs > nowMs && existingMs > candidateExpiryMs) {
+      return {
+        expiresAt: new Date(existingMs).toISOString(),
+        expirySource: existing!.expirySource ?? ('provider' as const),
+      };
+    }
+    return {
+      expiresAt: new Date(candidateExpiryMs).toISOString(),
+      expirySource: providerExpiry ? ('provider' as const) : ('fixed' as const),
+    };
+  };
+  const labelWindow = resolveUnexpired(prev);
   const entry: ExhaustionEntry = {
     label: options.label,
     provider: options.provider ?? 'codex',
     ...(primaryIdentity ? { accountIdentity: primaryIdentity } : {}),
     tier,
     exhaustedAt: new Date(nowMs).toISOString(),
-    expiresAt: providerExpiry ?? new Date(nowMs + duration).toISOString(),
-    expirySource: providerExpiry ? 'provider' : 'fixed',
+    expiresAt: labelWindow.expiresAt,
+    expirySource: labelWindow.expirySource,
     hadSuccessSinceExhaustion: false,
   };
   ledger.entries[options.label] = entry;
+  // Phase 1 records canonical identity fences alongside local labels for fleet-wide visibility;
+  // Phase 2 (P1.1) wires `identitiesByLabel` into dispatch/failover selection.
   for (const identity of identities) {
     if (identity === options.label) continue;
+    const identityWindow = resolveUnexpired(ledger.entries[identity]);
     ledger.entries[identity] = {
       ...entry,
       label: identity,
       accountIdentity: primaryIdentity,
+      expiresAt: identityWindow.expiresAt,
+      expirySource: identityWindow.expirySource,
     };
   }
   saveExhaustionLedger(ledger, home);

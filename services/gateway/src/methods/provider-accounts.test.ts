@@ -93,4 +93,32 @@ describe('provider accounts protocol surface', () => {
     assert.equal(siblingCooling[0]?.label, 'ambient');
     assert.equal(siblingCooling[0]?.expiresAt, resetsAt);
   });
+
+  it('does not write an unscoped fence when a live quota event has no confirmed canonical identity', () => {
+    const home = mkdtempSync(path.join(tmpdir(), 'pa-live-unresolved-'));
+    const nowMs = Date.parse('2026-12-25T10:00:00.000Z');
+    const resetsAt = '2026-12-26T15:00:00.000Z';
+    const result = ingestLiveQuotaUpdate({
+      machine: 'unseen-host',
+      runner: 'claude',
+      profileId: 'personal-2',
+      quota: {
+        windows: [
+          {
+            kind: 'primary',
+            usedPercent: 100,
+            remainingPercent: 0,
+            resetsAt,
+            windowMinutes: 10_080,
+          },
+        ],
+        source: 'native-event',
+        observedAt: new Date(nowMs).toISOString(),
+      },
+      home,
+      now: () => nowMs,
+    });
+    assert.equal(result.fenced, false);
+    assert.deepEqual(result.identities, []);
+  });
 });

@@ -6,9 +6,7 @@
 import {
   canonicalAccountIdentity,
   exhaustedWindowResetsAt,
-  Methods,
   type NativeSeatQuota,
-  type NativeSessionListResult,
   type ProviderAccountsSnapshotParams,
   type ProviderAccountsSnapshotResult,
   type ProviderRunnerAccountStatus,
@@ -20,14 +18,12 @@ import { loadSlotVars } from '../core/config.js';
 import { isLocal } from '../core/exec.js';
 import { getNode } from '../fleet/machine-registry.js';
 import { loadFleetStatus } from '../fleet/state.js';
-import { onAnyNativeSessionChange } from '../resources/native-session-changes.js';
 import {
   ProviderAccountObservation,
   type ProviderAccountsReadInterest,
   type ProviderSeatRunnerSample,
   type ProviderSeatSample,
 } from '../resources/provider-account-observation.js';
-import { routeNativeExecution } from '../runners/native/node.js';
 import { hostListEligibleLabels } from '../runners/provider-account-host.js';
 import { AMBIENT_ACCOUNT_LABEL } from '../runners/provider-accounts.js';
 import { collectRunnerSeats, joinSeatUsage } from '../runners/runner-seats.js';
@@ -41,6 +37,8 @@ import {
   loadExhaustionLedger,
   markAccountExhausted,
 } from '../runners/usage-exhaustion-ledger.js';
+
+import { startLiveQuotaWatcher } from './provider-accounts-live-quota.js';
 
 function statusFromSubscription(
   sub: RunnerActiveSubscription,
@@ -339,16 +337,19 @@ function resolveCanonicalIdentitiesFromSnapshots(
     (machine === 'local' ? snapshots.find((item) => isLocal(undefined, item.machine)) : undefined);
   const row = snap?.runners.find((item) => item.runner === runner);
   if (!row) return [];
+  const namedProfile = Boolean(profileId && profileId !== AMBIENT_ACCOUNT_LABEL);
   const label = profileId ?? AMBIENT_ACCOUNT_LABEL;
   const seat = row.seats?.find((entry) => entry.seat?.profile === label);
   const keys = canonicalKeysForUsage(runner, seat);
   if (keys.length) return keys;
-  return canonicalKeysForUsage(runner, row.usage);
+  // Never fall back to the host default account when a named profile could not be matched.
+  return namedProfile ? [] : canonicalKeysForUsage(runner, row.usage);
 }
 
 /**
  * Ingest a live quota update emitted by a running native session (e.g. Claude `rate_limit_event`).
- * Immediately fences the canonical account identity across all connected fleet nodes until `resetsAt`.
+ * Requires a confirmed canonical account identity before writing to the gateway exhaustion ledger
+ * so an unresolved or named profile never fences an unrelated seat.
  */
 export function ingestLiveQuotaUpdate(options: {
   machine: string;
@@ -366,9 +367,9 @@ export function ingestLiveQuotaUpdate(options: {
   const identities = options.accountIdentities?.length
     ? [...options.accountIdentities]
     : resolveCanonicalIdentitiesFromSnapshots(options.machine, options.runner, options.profileId);
-  const label = options.profileId ?? AMBIENT_ACCOUNT_LABEL;
+  if (!identities.length) return { fenced: false, resetsAt, identities: [] };
   markAccountExhausted({
-    label: identities[0] ?? label,
+    label: identities[0]!,
     provider: options.runner,
     accountIdentities: identities,
     resetsAt,
@@ -400,64 +401,6 @@ export function wakeProviderAccountsObservation(): Promise<void> {
   return observation.tick();
 }
 
-function startLiveQuotaWatcher(): () => void {
-  const seenQuotaBySession = new Map<string, string>();
-  const pendingTimers = new Map<string, ReturnType<typeof setTimeout>>();
-  const inFlight = new Set<string>();
-
-  const inspect = async (nodeId: string, ownerId: string) => {
-    const key = `${nodeId}:${ownerId}`;
-    if (inFlight.has(key)) return;
-    if (nodeId !== 'local' && !getNode(nodeId)) return;
-    inFlight.add(key);
-    try {
-      const result = (await routeNativeExecution(ownerId, Methods.NATIVE_SESSION_LIST, {
-        executionNodeId: nodeId,
-      })) as NativeSessionListResult;
-      for (const session of result.sessions) {
-        const quota = session.latestQuota;
-        if (!quota?.windows.length) continue;
-        if (seenQuotaBySession.get(session.id) === quota.observedAt) continue;
-        seenQuotaBySession.set(session.id, quota.observedAt);
-        ingestLiveQuotaUpdate({
-          machine: nodeId,
-          runner: session.runner,
-          profileId: session.profileId,
-          quota,
-        });
-      }
-      if (seenQuotaBySession.size > 512) {
-        const first = seenQuotaBySession.keys().next().value;
-        if (first) seenQuotaBySession.delete(first);
-      }
-    } catch (error) {
-      // Best-effort live acceleration; background fleet probes remain authoritative.
-      console.warn(
-        `[providerAccounts] live quota inspect failed for ${nodeId}: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    } finally {
-      inFlight.delete(key);
-    }
-  };
-
-  const stopChanges = onAnyNativeSessionChange((nodeId, ownerId) => {
-    const key = `${nodeId}:${ownerId}`;
-    if (pendingTimers.has(key)) return;
-    const timer = setTimeout(() => {
-      pendingTimers.delete(key);
-      void inspect(nodeId, ownerId);
-    }, 250);
-    timer.unref?.();
-    pendingTimers.set(key, timer);
-  });
-
-  return () => {
-    stopChanges();
-    for (const timer of pendingTimers.values()) clearTimeout(timer);
-    pendingTimers.clear();
-  };
-}
-
 /**
  * `hasInterest(machine)` is true while a reauthorized managed selector names the
  * machine or omits `machines` (all fleet machines). `changed(machine)` fires when
@@ -473,7 +416,7 @@ export function startProviderAccountsObservation(options: {
   hasVisibleInterest = options.hasInterest;
   notifyChanged = options.changed;
   observation.start();
-  const stopLiveQuota = startLiveQuotaWatcher();
+  const stopLiveQuota = startLiveQuotaWatcher((input) => ingestLiveQuotaUpdate(input));
   // Ticks check due owners each minute; active observers stay 5m apart, connected nodes 15m floor.
   const timer = setInterval(() => void observation.tick(), 60_000);
   timer.unref();
