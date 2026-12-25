@@ -11,6 +11,35 @@ export interface NodeSupportFile {
 }
 
 /**
+ * One base64 string per distinct content, shared by every collected file that has it: the held
+ * bundles of a farm's projects mostly carry the same files. Counted by the file entries still
+ * reachable, so contents no bundle carries any more are released.
+ */
+const sharedContents = new Map<string, { base64: string; files: number }>();
+const collectedFiles = new FinalizationRegistry<string>((sha256) => {
+  const shared = sharedContents.get(sha256);
+  if (shared && --shared.files === 0) sharedContents.delete(sha256);
+});
+
+function supportFile(relativePath: string, content: Buffer, mode: number): NodeSupportFile {
+  const sha256 = createHash('sha256').update(content).digest('hex');
+  let shared = sharedContents.get(sha256);
+  if (!shared) {
+    shared = { base64: content.toString('base64'), files: 0 };
+    sharedContents.set(sha256, shared);
+  }
+  shared.files += 1;
+  const file = { relativePath, contentBase64: shared.base64, sha256, mode, size: content.length };
+  collectedFiles.register(file, sha256);
+  return file;
+}
+
+/** Test seam: how many distinct contents are held. */
+export function sharedSupportContentCount(): number {
+  return sharedContents.size;
+}
+
+/**
  * Read a support tree as plain files. A symlink inside it is materialized as
  * its target's content (a linked directory is walked like a directory), so the
  * copy runs the same as the checkout as long as the link and its target share a
@@ -86,16 +115,7 @@ async function collectEntry(
   }
 
   if (!st.isFile()) return [];
-  const content = await readFile(sourcePath);
-  return [
-    {
-      relativePath: relativeDest,
-      contentBase64: content.toString('base64'),
-      sha256: createHash('sha256').update(content).digest('hex'),
-      mode: st.mode & 0o777,
-      size: content.length,
-    },
-  ];
+  return [supportFile(relativeDest, await readFile(sourcePath), st.mode & 0o777)];
 }
 
 export { supportHash } from '../../../../scripts/lib/runner-observability-bundle.mjs';

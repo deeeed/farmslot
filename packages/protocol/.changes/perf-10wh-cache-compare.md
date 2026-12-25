@@ -1,0 +1,1 @@
+- Compare a stored reply with the previous one through native JSON serialization instead of hashing it character by character, which blocked the Companion JS thread for hundreds of milliseconds on each large session list.
