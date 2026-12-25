@@ -1,4 +1,5 @@
 import type { IncomingMessage, Server as HttpServer } from 'node:http';
+import { networkInterfaces } from 'node:os';
 
 import type { ServerOptions } from 'ws';
 
@@ -25,9 +26,23 @@ const NETWORK_COMPRESSION = {
 
 const LOOPBACK = /^(?:::ffff:)?127\.|^::1$/;
 
-function isSameHost({ socket }: IncomingMessage): boolean {
+/**
+ * A proxy on this machine (Tailscale Serve) makes remote clients look local, so its X-Forwarded-For
+ * decides for them. Anyone can send that header: use this for compression only, never for trust.
+ */
+function isSameHost({ socket, headers }: IncomingMessage): boolean {
   const { remoteAddress, localAddress } = socket;
-  return !remoteAddress || LOOPBACK.test(remoteAddress) || remoteAddress === localAddress;
+  if (remoteAddress && !LOOPBACK.test(remoteAddress) && remoteAddress !== localAddress)
+    return false;
+  const forwardedFor = headers['x-forwarded-for'];
+  if (!forwardedFor) return true;
+  const own = new Set(
+    Object.values(networkInterfaces()).flatMap((nic) => nic?.map((n) => n.address)),
+  );
+  return String(forwardedFor)
+    .split(',')
+    .map((entry) => entry.trim())
+    .every((address) => !address || LOOPBACK.test(address) || own.has(address));
 }
 
 /** The socket starts with the pre-auth frame limit; `liftPreAuthPayloadLimit` ends it. */
