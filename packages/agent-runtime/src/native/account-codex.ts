@@ -6,6 +6,7 @@ import {
   readdirSync,
   readlinkSync,
   realpathSync,
+  rmdirSync,
   rmSync,
   symlinkSync,
 } from 'node:fs';
@@ -131,14 +132,21 @@ function ensureShadowSymlink(
     return;
   }
   if (existing.isDirectory()) {
+    // Non-recursive rmdir fails with ENOTEMPTY if a writer populates the directory concurrently.
     if (readdirSync(link).length === 0) {
-      rmSync(link, { recursive: true, force: true });
+      rmdirSync(link);
       symlinkSync(target, link);
-      return;
     }
-    if (entryName === 'sessions' || entryName === 'archived_sessions') {
+  }
+}
+
+function assertNoNonEmptyLocalSessionDirs(shadowHomePath: string, sharedHomePath: string): void {
+  for (const entryName of ['sessions', 'archived_sessions'] as const) {
+    const link = join(shadowHomePath, entryName);
+    const existing = lstatSync(link, { throwIfNoEntry: false });
+    if (existing?.isDirectory() && !existing.isSymbolicLink() && readdirSync(link).length > 0) {
       throw new Error(
-        `Codex shadow home '${shadowHomePath}' has a non-empty local '${entryName}' directory; migrate or remove it before sharing '${target}'`,
+        `Codex shadow home '${shadowHomePath}' has a non-empty local '${entryName}' directory; migrate or remove it before sharing '${join(sharedHomePath, entryName)}'`,
       );
     }
   }
@@ -166,6 +174,9 @@ export function materializeCodexShadowHome(
   mkdirSync(canonicalShared, { recursive: true, mode: 0o700 });
   mkdirSync(canonicalShadow, { recursive: true, mode: 0o700 });
   chmodSync(canonicalShadow, 0o700);
+  // Pre-validate local session directories before creating any symlinks so refusal never
+  // leaves a partially converted shadow home.
+  assertNoNonEmptyLocalSessionDirs(canonicalShadow, canonicalShared);
 
   for (const dir of CODEX_SHARED_DIRECTORIES) {
     mkdirSync(join(canonicalShared, dir), { recursive: true, mode: 0o700 });

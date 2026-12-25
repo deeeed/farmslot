@@ -53,7 +53,7 @@ export async function inferSeatPrivacyTier(options: {
   const seats = await hostListProviderSeats({ vars: options.vars, provider: options.runnerId });
   const matched = seats.find((seat) => seat.label === label);
   if (!matched?.scope) return undefined;
-  return nativeProfileScopeToPrivacyTier(matched.scope) === 'employer' ? 'employer' : undefined;
+  return nativeProfileScopeToPrivacyTier(matched.scope);
 }
 
 export async function resolveDispatchBindingPrivacyTier(

@@ -25,6 +25,7 @@ import {
 import { loadProjectVars, loadSlotVars, type SlotVars } from '../core/config.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import { readPrivatePiProviders } from '../runners/local-provider-routes.js';
+import { hostResolveProviderAccount } from '../runners/provider-account-host.js';
 import {
   dispatchProvider,
   fallbackRefusal,
@@ -33,6 +34,7 @@ import {
 } from '../runners/provider-account-select.js';
 import { collectProviderFallbackCandidates } from '../runners/provider-fallback-candidates.js';
 import { normalizeRunner } from '../runners/registry.js';
+import { getRunnerStatusProvider } from '../runners/status-provider.js';
 import { getRun, updateRun } from '../runs/store.js';
 
 import * as methodPorts from './method-ports.js';
@@ -51,11 +53,16 @@ export interface ProviderFallbackOffer {
 function requestedProvider(
   run: Run,
   machineSnapshot?: import('@farmslot/protocol').MachineProviderAccountsSnapshot,
+  slotDefaultLabel?: string | null,
 ): ProviderFallbackReceipt['requested'] {
   const runner = normalizeRunner(run.metrics.runner);
   const model = run.metrics.model ?? null;
   const pinnedNativeProfile = run.nativeProfile?.profileId?.trim() || null;
-  const accountLabel = pinnedNativeProfile ?? run.metrics.providerAccountLabel?.trim() ?? null;
+  const accountLabel =
+    pinnedNativeProfile ??
+    run.metrics.providerAccountLabel?.trim() ??
+    slotDefaultLabel?.trim() ??
+    null;
   const runnerRow = machineSnapshot?.runners.find((entry) => entry.runner === runner);
   const matchedSeat = accountLabel
     ? runnerRow?.seats?.find((entry) => entry.seat?.profile === accountLabel)
@@ -167,7 +174,27 @@ export async function offerProviderFallback(
     forceRefresh: true,
   });
   const machineSnapshot = snapshot.machines.find((entry) => entry.machine === machine);
-  const requested = requestedProvider(run, machineSnapshot);
+  const runner = normalizeRunner(run.metrics.runner);
+  let slotDefaultLabel: string | null = null;
+  if (
+    !run.nativeProfile?.profileId?.trim() &&
+    !run.metrics.providerAccountLabel?.trim() &&
+    getRunnerStatusProvider(runner)?.supportsAccountBinding
+  ) {
+    slotDefaultLabel = await hostResolveProviderAccount({
+      vars,
+      slotId: vars.slotId,
+      provider: runner,
+    })
+      .then((resolved) => resolved.label)
+      .catch((error: unknown) => {
+        console.warn(
+          `[provider-fallback] run ${input.runId.slice(0, 8)}: default seat lookup skipped: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        return null;
+      });
+  }
+  const requested = requestedProvider(run, machineSnapshot, slotDefaultLabel);
   const { privacy, privateProviders } = await checkPrivacy(run, requested, vars);
   const { allowed, refused } = selectProviderFallbacks({
     privacy,

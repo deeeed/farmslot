@@ -32,6 +32,7 @@ import { CANCEL_RUN_ACTION } from '../../run-engine/worker-left-running.js';
 import { routeNativeExecution } from '../../runners/native/node.js';
 import { hostListProviderSeats } from '../../runners/provider-account-host.js';
 import { AMBIENT_ACCOUNT_LABEL } from '../../runners/provider-accounts.js';
+import { normalizeRunner } from '../../runners/registry.js';
 import { getRun, updateRun } from '../../runs/store.js';
 
 import type { RunEmit } from './create-types.js';
@@ -103,7 +104,12 @@ async function resolveNativeFallbackProfile(
   target: ProviderFallbackTarget,
 ): Promise<NativeProfileReference | undefined> {
   if (run.transport !== 'native') return run.nativeProfile;
-  const effectiveTier = await resolveDispatchBindingPrivacyTier(run);
+  const vars = run.slotId ? await loadSlotVars(run.slotId) : undefined;
+  const effectiveTier = await resolveDispatchBindingPrivacyTier(
+    run,
+    vars,
+    normalizeRunner(run.metrics.runner),
+  );
   const label = target.accountLabel?.trim();
   if (!label) {
     if (
@@ -126,10 +132,9 @@ async function resolveNativeFallbackProfile(
     return undefined;
   }
   const owner = run.nativeOwnerPrincipalId;
-  if (!owner || !run.slotId) {
+  if (!owner || !vars) {
     throw new Error(`Cannot bind native fallback profile "${label}" without run owner and slot`);
   }
-  const vars = await loadSlotVars(run.slotId);
   const executionNodeId = isLocal(vars.host, vars.machine) ? 'local' : vars.machine;
   const listed = (await routeNativeExecution(owner, Methods.NATIVE_PROFILE_LIST, {
     executionNodeId,
