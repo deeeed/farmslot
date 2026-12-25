@@ -198,14 +198,16 @@ test('browser worker: the same batch, and startup reads it with one store reques
   }
 });
 
-for (const [name, change, expectedIds] of [
+for (const [name, afterReading, change, expectedIds] of [
   [
     'an alias added after the listing cannot bring in an uncharged body',
+    'resource_content_aliases',
     (other: ResourceStore) => other.putContentAlias('late', { kind: 'artifact', id: 'large' }),
     ['newest'],
   ],
   [
     'an artifact evicted after the listing leaves its budget to the next one',
+    'accessed_at',
     (other: ResourceStore) => other.deleteContent({ kind: 'artifact', id: 'newest' }),
     ['older'],
   ],
@@ -220,7 +222,7 @@ for (const [name, change, expectedIds] of [
         run: async (sql, params = []) => void sqlite.prepare(sql).run(...params),
         async all<T>(sql: string, params: readonly SqliteValue[] = []) {
           const rows = sqlite.prepare(sql).all(...params) as T[];
-          if (sql.includes('resource_content_aliases')) await onRead?.();
+          if (sql.includes(afterReading)) await onRead?.();
           return rows;
         },
       };
