@@ -1,12 +1,10 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import fs, { appendFileSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { fileURLToPath } from 'node:url';
 
 import type { ProcessIdentity } from '../process-tree.js';
 import type { NativeEventInput } from '../types.js';
@@ -16,7 +14,7 @@ import { flushAllDeltas } from './delta-batch.js';
 import { appendSessionEvent } from './events.js';
 import { archiveSessions, persistRecord } from './journal.js';
 import { replayJournal } from './journal-replay.js';
-import { readSession, readWorkerSession } from './session-control.js';
+import { commandStatus, readSession, readWorkerSession } from './session-control.js';
 import { makeInfo, makeState, OWNER } from './session-state.test-support.js';
 import { recordProcessSnapshot } from './startup-launch.js';
 import { reserveSessionRecord } from './startup-record.js';
@@ -250,52 +248,6 @@ test('a flush overtaken by a close and an archive is not a failure', async (t) =
   assert.equal(reported(), 0);
 });
 
-test('after a failed background flush, the next append or read flushes and reports', async (t) => {
-  const { state, journal, disk, append, stream } = await liveSession(t);
-  const handles = await fileHandles();
-  const reported = reports(t, 'live failed to flush its journal: Error: EIO');
-  const failOnce = async () => {
-    const before = reported();
-    const { sync } = handles;
-    let tries = 0;
-    handles.sync = () => {
-      tries++;
-      return Promise.reject(new Error('EIO'));
-    };
-    stream('text');
-    assert.ok(disk.bytes < statSync(journal).size);
-    await flushedInBackground(() => reported() > before);
-    // Other sessions' flushes do not try this journal again.
-    const other = reserveSessionRecord(state, makeInfo(`other-${before}`), {}, []);
-    const tried = tries;
-    appendSessionEvent(state, other, { type: 'text.delta', text: 'text' });
-    await flushedInBackground(() => tries > tried);
-    await new Promise((resolve) => setImmediate(resolve));
-    handles.sync = sync;
-  };
-  const flushes = () => assert.equal(disk.bytes, statSync(journal).size);
-
-  await failOnce();
-  // The read reports a disk that still fails, and works again once it does not.
-  const works = faultSync(() => {
-    throw new Error('still failing');
-  });
-  for (let read = 0; read < 2; read++)
-    assert.throws(() => readSession(state, OWNER, 'live'), /still failing/);
-  works();
-  assert.equal(readSession(state, OWNER, 'live').cursor, 1);
-  flushes();
-
-  await failOnce();
-  stream('more');
-  flushes();
-  await failOnce();
-  append({ type: 'turn.completed', status: 'completed' });
-  flushes();
-  assert.equal(reported(), 3, 'each failure is reported once');
-  assert.equal(replayJournal(makeState(state.root), journal)!.events.length, 5);
-});
-
 test('an append during a background flush gets a flush of its own', async (t) => {
   const { journal, disk, stream } = await liveSession(t);
   const handles = await fileHandles();
@@ -314,61 +266,111 @@ test('an append during a background flush gets a flush of its own', async (t) =>
   assert.equal(disk.background, 2);
 });
 
+/** Lets a flush that has finished its disk work settle in the host. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
 for (const failing of ['background flush', 'read', 'append'] as const)
-  test(`entries the disk drops when its ${failing} fails are never read or appended past`, async (t) => {
-    const { state, journal, disk, append, stream } = await liveSession(t);
+  test(`a failed ${failing} that covers streamed text blocks the session until a new host replays it`, async (t) => {
+    const { state, record, journal, disk, append, stream } = await liveSession(t);
     append({ type: 'turn.started' });
-    const kept = disk.bytes;
     const reported = reports(t, 'live failed to flush its journal: Error: EIO');
     const handles = await fileHandles();
-    const drop = () => {
-      fs.truncateSync(journal, kept);
-      return new Error('EIO');
-    };
-    const lost = /lost entries that its disk failed to flush/;
-    const complete = () => append({ type: 'turn.completed', status: 'completed' });
     const read = () => readSession(state, OWNER, 'live');
-    stream('dropped');
+    const close = () => append({ type: 'session.closed', data: { processStopped: true } });
+    stream('text');
+    append({ type: 'text.delta', text: 'held' });
     if (failing === 'background flush') {
       const { sync } = handles;
       handles.sync = () => {
         handles.sync = sync;
-        const error = drop();
-        // The host does not know of the failure yet.
-        assert.throws(complete, lost);
-        return Promise.reject(error);
+        append({ type: 'text.delta', text: 'held meanwhile' });
+        return Promise.reject(new Error('EIO'));
       };
       await flushedInBackground(() => reported() === 1);
     } else {
       const works = faultSync(() => {
-        throw drop();
+        throw new Error('EIO');
       });
-      assert.throws(failing === 'read' ? read : complete, /EIO/);
+      assert.throws(failing === 'read' ? read : close, /EIO/);
       works();
-      // The background flush that was due succeeds, which must not settle the dropped entries.
-      const { background } = disk;
-      const other = reserveSessionRecord(state, makeInfo('other'), {}, []);
-      appendSessionEvent(state, other, { type: 'text.delta', text: 'text' });
-      await flushedInBackground(() => disk.background > background);
-      await new Promise((resolve) => setImmediate(resolve));
     }
-    assert.throws(read, lost);
-    assert.throws(complete, lost);
-    assert.throws(read, lost);
-    assert.equal(statSync(journal).size, kept, 'nothing follows the gap');
-    assert.equal(replayJournal(makeState(state.root), journal)!.events.length, 1);
+    // The disk works again, and flushes another session. That does not clear the failure.
+    const { background } = disk;
+    const other = reserveSessionRecord(state, makeInfo('other'), {}, []);
+    appendSessionEvent(state, other, { type: 'text.delta', text: 'text' });
+    await flushedInBackground(() => disk.background > background);
+    await settle();
+    const { size } = statSync(journal);
+    for (const use of [
+      read,
+      () => readSession(state, OWNER, 'live', 0, -1),
+      () => commandStatus(state, OWNER, 'live', 'c1'),
+      () => stream('more'),
+      () => recordProcessSnapshot(state, record, [child(999_990), child(999_970)]),
+      close,
+    ])
+      assert.throws(use, /EIO/);
+    const [receipt] = archiveSessions(state, OWNER, ['live']);
+    assert.equal(receipt?.outcome, 'kept');
+    assert.equal(statSync(journal).size, size, 'nothing is appended');
+    flushAllDeltas();
+    assert.equal(readSession(state, OWNER, 'other').cursor, 1);
+
+    const next = makeState(state.root);
+    next.sessions.set('live', replayJournal(next, journal)!);
+    appendSessionEvent(next, next.sessions.get('live')!, { type: 'text.delta', text: 'next' });
+    const { events } = readSession(next, OWNER, 'live');
+    assert.deepEqual(
+      events.map((event) => event.sequence),
+      events.map((_, index) => index + 1),
+    );
   });
 
-for (const [name, scenario] of [
-  ['a queued message whose submission was not flushed', 'submission'],
-  ['a background flush that failed before an ACP turn ended', 'background'],
-] as const)
-  test(`a host survives ${name}`, () => {
-    const host = fileURLToPath(new URL('./flush-failure.test-support.ts', import.meta.url));
-    const run = spawnSync(process.execPath, ['--import', 'tsx', host, scenario], {
-      encoding: 'utf8',
-      timeout: 60_000,
+test('a background flush under way does not clear a failure', async (t) => {
+  const { state, stream } = await liveSession(t);
+  const handles = await fileHandles();
+  const { sync } = handles;
+  const read = () => readSession(state, OWNER, 'live');
+  let done = false;
+  handles.sync = async function (this: typeof handles) {
+    handles.sync = sync;
+    const works = faultSync(() => {
+      throw new Error('EIO');
     });
-    assert.equal(run.status, 0, run.stderr);
-    assert.match(run.stdout, /survived/);
+    assert.throws(read, /EIO/);
+    works();
+    await sync.call(this);
+    done = true;
+  };
+  stream('text');
+  await flushedInBackground(() => done);
+  await settle();
+  assert.throws(read, /EIO/);
+});
+
+test('a background failure counts for text appended after the flush that overtook it', async (t) => {
+  const { state, append, stream } = await liveSession(t);
+  const reported = reports(t, 'live failed to flush its journal: Error: EIO');
+  const handles = await fileHandles();
+  const { sync } = handles;
+  handles.sync = () => {
+    handles.sync = sync;
+    append({ type: 'turn.started' });
+    stream('after');
+    return Promise.reject(new Error('EIO'));
+  };
+  stream('before');
+  await flushedInBackground(() => reported() === 1);
+  assert.throws(() => readSession(state, OWNER, 'live'), /EIO/);
+});
+
+test('a failed flush with no text waiting fails only its own entry', async (t) => {
+  const { state, append } = await liveSession(t);
+  const works = faultSync(() => {
+    throw new Error('EIO');
   });
+  assert.throws(() => append({ type: 'turn.started' }), /EIO/);
+  works();
+  append({ type: 'turn.completed', status: 'completed' });
+  assert.equal(readSession(state, OWNER, 'live').cursor, 2);
+});

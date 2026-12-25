@@ -29,6 +29,19 @@ function deltaField(event: NativeEventInput): 'text' | 'chunk' | undefined {
   return event.type === 'tool.output.delta' ? 'chunk' : undefined;
 }
 
+/** The journal lost, or may have lost, entries this host still shows. The record stays fenced. */
+export function fenceRecord(record: SessionRecord, error: unknown): void {
+  failedWrite = true;
+  failures.set(record, { error });
+  // What it still held can no longer be written.
+  clearTimeout(heldDeltas.get(record)?.timer);
+  heldDeltas.delete(record);
+}
+
+export function isFenced(record: SessionRecord): boolean {
+  return failures.has(record);
+}
+
 /** Write what is held for a session now. Everything else it journals or reads comes after it. */
 export function flushDeltas(record: SessionRecord): void {
   const failure = failures.get(record);
@@ -49,8 +62,7 @@ function writeDelta(
   try {
     write(event);
   } catch (error) {
-    failedWrite = true;
-    failures.set(record, { error });
+    fenceRecord(record, error);
     throw error;
   }
 }

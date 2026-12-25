@@ -27,14 +27,8 @@ import { durableWrite, forEachJournalLineSync, privateDirectory, readJson } from
 import { NativeWorkerHistory } from '../worker-history.js';
 
 import { attachSessionLiveUsage, updateConversation } from './conversation-view.js';
-import { flushDeltas } from './delta-batch.js';
-import {
-  assertJournalWhole,
-  canFlushLater,
-  flushLater,
-  flushNow,
-  journalFlushed,
-} from './journal-flush.js';
+import { flushDeltas, isFenced } from './delta-batch.js';
+import { canFlushLater, flushLater, flushNow } from './journal-flush.js';
 import { hydrateRecord, replayJournal, restoreJournalInfo } from './journal-replay.js';
 import { evictRecord, hydratedOf, keepHydrated } from './session-hydration.js';
 import { indexSessionWait } from './session-waits.js';
@@ -320,22 +314,19 @@ export function persistRecord(
   const journal = join(state.root, `${record.info.id}.journal`);
   // A settled session's summary and archive describe a journal that is on the disk.
   const settled = isSettledState(record.info, record.pendingRequests.size);
-  const later = !settled && canFlushLater(record, entry, previous);
+  const later = !settled && canFlushLater(entry, previous);
   const fd = openSync(journal, 'a', 0o600);
-  const line = `${JSON.stringify(entry)}\n`;
-  let size: number;
+  let created: boolean;
   try {
-    ({ size } = fstatSync(fd));
-    assertJournalWhole(record, size);
-    writeFileSync(fd, line);
+    created = fstatSync(fd).size === 0;
+    writeFileSync(fd, `${JSON.stringify(entry)}\n`);
     if (!later) flushNow(record, fd);
   } finally {
     closeSync(fd);
   }
-  if (later) flushLater(record, journal, size + Buffer.byteLength(line));
-  else journalFlushed(record);
+  if (later) flushLater(record, journal);
   // Only a new file changes the directory; later entries need just the file's own sync.
-  if (size === 0) fsyncDirectory(state.root);
+  if (created) fsyncDirectory(state.root);
   // Release spent input only once this entry is written: a failed append leaves a restored queued
   // message whole. The release itself is journaled by the next entry.
   for (const command of record.commands.values()) record.commands.releaseIfAged(command);
@@ -425,6 +416,7 @@ export function loadPersistedSessions(
 function archiveBlockerReason(record: SessionRecord): string | undefined {
   if (!['closed', 'failed'].includes(record.info.state)) return `state ${record.info.state}`;
   if (!record.info.processStopped && (record.adapter || record.startup)) return 'live process';
+  if (isFenced(record)) return 'journal write failed';
   if (record.info.processPid && !record.info.processStopped) return 'process stop unconfirmed';
   if (
     record.pendingRequests.size ||
