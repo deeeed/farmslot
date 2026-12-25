@@ -20,19 +20,40 @@ import {
   resolveConfiguredExecutionTemplateForSlot,
 } from '../../tasks/execution-template-catalog.js';
 
-import { axesForTrialTransport, resolveCandidateTemplateProvenance } from './candidate-setup.js';
+import {
+  axesForTrialTransport,
+  resolveCandidateTemplateProvenance,
+  trialRunTransport,
+} from './candidate-setup.js';
 
-test('native transport is a different candidate from the tmux default', () => {
+test('an omitted trial transport is native for every runner that supports it', () => {
+  for (const runner of [
+    'pi',
+    'claude',
+    'codex',
+    'opencode',
+    'agy',
+    'antigravity',
+    'cursor',
+    'grok',
+  ])
+    assert.equal(trialRunTransport(undefined, runner), 'native', runner);
+  for (const runner of ['none', 'scripted', 'my-own-runner', undefined])
+    assert.equal(trialRunTransport(undefined, runner), 'tmux', runner);
+  assert.equal(trialRunTransport('tmux', 'pi'), 'tmux');
+  assert.equal(trialRunTransport('native', 'pi'), 'native');
+  assert.throws(() => trialRunTransport('native', 'scripted'), /no native transport/);
+});
+
+test('a native trial is a different candidate from an explicit tmux one', () => {
   const axes = { model: { name: 'gpt-5.5' } };
-  const tmux = axesForTrialTransport(axes, undefined);
-  const explicitTmux = axesForTrialTransport({ ...axes, transport: 'native' }, 'tmux');
+  const tmux = axesForTrialTransport({ ...axes, transport: 'native' }, 'tmux');
   const native = axesForTrialTransport(axes, 'native');
   assert.equal(tmux.transport, undefined);
-  assert.equal(explicitTmux.transport, undefined);
   assert.equal(native.transport, 'native');
   const fingerprint = (recorded: typeof tmux) =>
     computeCandidateStrategyFingerprint({ axes: recorded, taskProfile: 'fix-bug' });
-  assert.equal(fingerprint(tmux), fingerprint(explicitTmux));
+  assert.equal(fingerprint(tmux), fingerprint(axes), 'earlier tmux trials stay comparable');
   assert.notEqual(fingerprint(tmux), fingerprint(native));
 });
 

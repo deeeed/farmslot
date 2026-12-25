@@ -113,6 +113,7 @@ mock.module('react-native', { namedExports: { Platform: { OS: 'android' } } });
 mock.module('expo-router', {
   namedExports: {
     useNavigation: () => ({ setParams() {} }),
+    useFocusEffect() {},
     useLocalSearchParams: () => params,
     useSegments: () => ['native'],
     useRouter: () => ({ setParams() {}, push() {} }),

@@ -1,4 +1,5 @@
 import {
+  type AutoFailoverPolicy,
   type FlowType,
   type PhysicalDeviceSlotPolicy,
   type PrivacyTier,
@@ -231,6 +232,7 @@ export interface RawProjectJson {
   };
   slot_selection?: { physical_devices?: PhysicalDeviceSlotPolicy };
   privacy_tier?: PrivacyTier;
+  auto_failover?: AutoFailoverPolicy;
   scripted?: {
     commands?: Record<
       string,

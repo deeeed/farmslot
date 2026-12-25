@@ -1,0 +1,2 @@
+- Resume a stopped Claude or Codex worker on another account profile of the same scope and privacy tier, keeping its conversation and recording `account.switched` with the cost so far.
+- Keep Farmslot-created profile directories at `0700` and the files directly in them at `0600`, and accept an optional Codex `authOverlay` on registration.
