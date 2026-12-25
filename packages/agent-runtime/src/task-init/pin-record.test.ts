@@ -9,6 +9,21 @@ import { retainTaskExecution, verifyTaskExecutionProvenance } from './execution-
 
 const PROVIDER_FILES = 12;
 
+/** Whole seconds, so utimes restores them exactly. */
+const PINNED_AT = 1_700_000_000;
+
+/** Same size and mtime, different content: only ctime can tell. */
+function rewriteQuietly(file: string): void {
+  const before = fs.statSync(file, { bigint: true });
+  fs.writeFileSync(file, '#'.repeat(Number(before.size)));
+  fs.utimesSync(file, PINNED_AT, PINNED_AT);
+  const after = fs.statSync(file, { bigint: true });
+  assert.deepEqual(
+    [after.ino, after.size, after.mtimeNs],
+    [before.ino, before.size, before.mtimeNs],
+  );
+}
+
 /** A real pin whose entries are old enough to be recorded, and a count of its content reads. */
 async function pinnedTask(t: TestContext) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'task-pin-record-')));
@@ -42,6 +57,7 @@ async function pinnedTask(t: TestContext) {
     selectedConfiguration: '{"identity":null}',
   });
   const lib = path.join(receipt.retainedInputs[1]!.path, 'lib');
+  for (const name of fs.readdirSync(lib)) fs.utimesSync(path.join(lib, name), PINNED_AT, PINNED_AT);
   const read = fs.readFileSync;
   let reads = 0;
   t.mock.method(fs, 'readFileSync', (...args: Parameters<typeof fs.readFileSync>) => {
@@ -81,12 +97,7 @@ test('an unchanged pin is read once, then again only when the caller asks for ev
 });
 
 const tampering: Record<string, (lib: string) => void> = {
-  'same-size edit with its times restored': (lib) => {
-    const file = path.join(lib, '3.mjs');
-    const { atime, mtime } = fs.statSync(file);
-    fs.writeFileSync(file, 'export default 9;\n');
-    fs.utimesSync(file, atime, mtime);
-  },
+  'same-size edit with its times restored': (lib) => rewriteQuietly(path.join(lib, '3.mjs')),
   'file replaced by rename with its times restored': (lib) => {
     const file = path.join(lib, '3.mjs');
     const { atime, mtime } = fs.statSync(file);
@@ -132,14 +143,14 @@ test('a copied task directory cannot use the record', async (t) => {
 test('a byte-identical touch costs one full check and is recorded again', async (t) => {
   const { lib, verify } = await pinnedTask(t);
   verify(true);
+  // As the pin sharing pass does: a hard link changes nothing but the link count and ctime.
   fs.linkSync(path.join(lib, '3.mjs'), path.join(lib, '../../../../shared-entry'));
-  assert.equal(verify(true), PROVIDER_FILES);
   await delay(150);
   assert.equal(verify(true), PROVIDER_FILES);
   assert.equal(verify(true), 0);
 });
 
-test('a pin that changes as the check starts is not recorded', async (t) => {
+test('a pin that changed within the last clock tick is not recorded', async (t) => {
   const { lib, record, verify } = await pinnedTask(t);
   // The check reads the store's clock through a probe file; change an entry right after it.
   const utimes = fs.utimesSync;
@@ -150,6 +161,67 @@ test('a pin that changes as the check starts is not recorded', async (t) => {
   verify(true);
   assert.equal(probe.mock.callCount(), 1);
   assert.equal(fs.existsSync(record), false);
+});
+
+test('a write behind a running check is refused by the next one', async (t) => {
+  const { lib, record, verify, refuses } = await pinnedTask(t);
+  const early = path.join(lib, '0.mjs');
+  const late = path.join(lib, '9.mjs');
+  const read = fs.readFileSync;
+  // Reading the last file is after the first one was fingerprinted and read.
+  const spy = t.mock.method(fs, 'readFileSync', (...args: Parameters<typeof fs.readFileSync>) => {
+    const bytes = read(...args);
+    if (args[0] === late) rewriteQuietly(early);
+    return bytes;
+  });
+  verify(true);
+  spy.mock.restore();
+  assert.equal(fs.existsSync(record), true, 'the check itself saw only good bytes');
+  refuses();
+});
+
+test('a write between the stat and the read of one file is refused at once', async (t) => {
+  const { lib, record, refuses } = await pinnedTask(t);
+  const file = path.join(lib, '3.mjs');
+  const lstat = fs.lstatSync;
+  const spy = t.mock.method(fs, 'lstatSync', (...args: Parameters<typeof fs.lstatSync>) => {
+    const stat = lstat(...args);
+    if (args[0] === file) rewriteQuietly(file);
+    return stat;
+  });
+  refuses();
+  assert.ok(spy.mock.callCount() > 0);
+  assert.equal(fs.existsSync(record), false);
+});
+
+test('a record that a crash left staged or cut short is never accepted', async (t) => {
+  const { record, verify } = await pinnedTask(t);
+  verify(true);
+  fs.renameSync(record, `${record}-staged`);
+  assert.equal(verify(true), PROVIDER_FILES, 'killed before the rename');
+  assert.equal(verify(true), 0);
+  for (const length of [10, 0]) {
+    fs.truncateSync(record, length);
+    assert.equal(verify(true), PROVIDER_FILES, `power lost with ${length} bytes on disk`);
+    assert.equal(verify(true), 0);
+  }
+});
+
+test('a read-only pin is recorded beside it, not in it', async (t) => {
+  const { receipt, verify } = await pinnedTask(t);
+  const chmod = (dir: string, mode: number): void => {
+    fs.chmodSync(dir, mode);
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true }))
+      if (entry.isDirectory()) chmod(path.join(dir, entry.name), mode);
+  };
+  chmod(receipt.pin, 0o500);
+  try {
+    await delay(150);
+    assert.equal(verify(true), PROVIDER_FILES);
+    assert.equal(verify(true), 0);
+  } finally {
+    chmod(receipt.pin, 0o700);
+  }
 });
 
 test('a store that refuses records still verifies, reading every byte', async (t) => {

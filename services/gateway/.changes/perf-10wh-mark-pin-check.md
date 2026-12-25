@@ -1,0 +1,1 @@
+- Pin retention also removes the content-check records of pins that are gone.

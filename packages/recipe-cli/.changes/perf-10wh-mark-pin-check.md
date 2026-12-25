@@ -1,0 +1,1 @@
+- `verifySelectedTask` accepts `reuseContentCheck`, and `markCanEndTask` tells a caller when a mark needs the full check instead.

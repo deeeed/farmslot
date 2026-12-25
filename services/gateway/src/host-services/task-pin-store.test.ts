@@ -309,6 +309,23 @@ test('a pass shares at most its limit of pins and records each once', async (t) 
   assert.equal(lstatSync(shared).nlink, 11, 'ten pins and one entry');
 });
 
+test('the sweep drops the content-check record of a pin that is gone and keeps the others', async (t) => {
+  const { root, tasks, receipts } = await realPins(t);
+  const records = path.join(root, '.verified');
+  await new Promise((resolve) => setTimeout(resolve, 150)); // Older than the record's clock tick.
+  for (const [index, task] of tasks.entries()) verifiesExactly(task, receipts[index]!);
+  const ids = receipts.map((receipt) => path.basename(receipt.pin));
+  assert.deepEqual((await readdir(records)).sort(), [...ids].sort());
+  await rm(receipts[0]!.pin, { recursive: true });
+  await sweepContentStore(root, Date.now());
+  assert.deepEqual(await readdir(records), [ids[1]]);
+  // Its directory is bookkeeping: never read as a pin.
+  assert.deepEqual(
+    (await readTaskPins(root)).map((entry) => path.basename(entry.pin)),
+    [ids[1]],
+  );
+});
+
 test('the shipped node program shares pins through the real command boundary', async (t) => {
   const { root } = await rawPins(t, 2);
   // Keep the pins: only sharing applies, so give them a live owner that holds them.

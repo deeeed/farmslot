@@ -262,7 +262,7 @@ No command or flag is added. `farmslot task repin <task-dir>` remains an explici
 
 Amendment 3 has every mark read and hash the whole pin. A pin holds 19,000 to 44,000 files, so one mark spends about 5 s of CPU there, and a run makes about 44 marks (median). A mark that cannot end its task MAY instead accept the last full check of that pin while no path, link target, device, inode, mode, size, mtime or ctime in it has changed. Any difference, or no record, means the full check. `task init`, `task verify`, `task closeout`, `task repin`, the launch preflight and the marks that can end the task always read every byte.
 
-Between those points a change is detected through ctime rather than content. An unprivileged process cannot restore ctime. A worker runs as the pin's owner, so this stays detection, not prevention, as in [ADR-039 Amendment 12](039-run-portable-bundles.md#amendment-12-2026-11-26-task-pins-follow-their-runs).
+Between those points a change is detected through ctime rather than content. An unprivileged process cannot restore ctime, though a write through an open shared memory map moves it only later. A worker runs as the pin's owner, so this stays detection, not prevention, as in [ADR-039 Amendment 12](039-run-portable-bundles.md#amendment-12-2026-11-26-task-pins-follow-their-runs).
 
 ### Public surface and consequences
 

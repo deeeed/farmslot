@@ -356,20 +356,14 @@ export function retainTaskInput(
       fs.unlinkSync(link.retained);
       fs.symlinkSync(path.relative(path.dirname(link.retained), mapped) || '.', link.retained);
     }
-    // One read per file: the dependencies are digested inside the copy that holds them.
-    const dependencies = [...mappings].filter(([original]) => original !== source);
-    const [sha256, ...dependencyDigests] = taskInputDigests([
-      copy,
-      ...dependencies.map(([, retained]) => retained),
-    ]);
+    const sha256 = taskInputDigest(copy);
     moveStagedInput(copy, destination);
-    for (const [index, [original, retained]] of dependencies.entries())
-      options.onDependency?.({
-        source: original,
-        path: path.join(destination, path.relative(copy, retained)),
-        sha256: dependencyDigests[index]!,
-      });
-    return { source, path: destination, sha256: sha256! };
+    for (const [original, retained] of mappings) {
+      if (original === source) continue;
+      const file = path.join(destination, path.relative(copy, retained));
+      options.onDependency?.({ source: original, path: file, sha256: taskInputDigest(file) });
+    }
+    return { source, path: destination, sha256 };
   } finally {
     removeTaskPinTreeSync(staging);
   }

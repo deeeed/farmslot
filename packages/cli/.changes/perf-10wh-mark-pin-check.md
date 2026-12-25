@@ -1,0 +1,1 @@
+- `farmslot task mark` no longer reads every file of the task's pinned tooling on each step, which roughly halves its CPU time. Marks that can end the task, `task verify`, `task closeout` and any mark after a change in the pin still read every byte.

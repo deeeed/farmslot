@@ -399,7 +399,7 @@ Verification reads every retained byte by default. `task init` on an initialized
 - Receipt, manifest, containment, relocation, binding, package and entry-hash checks run on every mark, and the task's own `inputs/recipe-binding.json` is always read.
 - No record is written while an entry changed within the filesystem's last clock tick, or on a filesystem where restoring mtime also restores ctime.
 
-Between full checks, tamper evidence therefore rests on ctime, which an unprivileged process cannot set, instead of on content. It does not cover a process that sets the system clock, writes the raw device or rewrites the record; the last could already rewrite the pin's `provenance.json`. A callback that must have content evidence calls `verifySelectedTask(taskDir)`, whose default is the full check.
+Between full checks, tamper evidence therefore rests on ctime, which an unprivileged process cannot set, instead of on content. It does not cover a process that sets the system clock, writes the raw device or rewrites the record; the last could already rewrite the pin's `provenance.json`. A write through a shared memory map shows only once the system updates ctime, at the latest when the map is synced or closed on macOS. A callback that must have content evidence calls `verifySelectedTask(taskDir)`, whose default is the full check.
 
 Existing tasks and receipts MUST retain their recorded meaning. The receipt's `schemaVersion` remains `1` for the additive field. For older receipts lacking `bindingIdentity`, new `task verify`, mark and closeout MUST return a typed legacy-receipt refusal without mutation; the original pinned marker remains unchanged and usable. The new commands MUST NOT automatically forward to a legacy CLI.
 
