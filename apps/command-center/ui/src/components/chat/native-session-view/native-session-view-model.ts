@@ -310,11 +310,11 @@ export function currentAttachmentTarget(
 }
 
 export function applyMessageContextPrefix(host: NativeSessionViewState, text: string): string {
-  const trimmed = text.trim();
-  if (!trimmed) return '';
+  const body = text.replace(/^\n+/, '').trimEnd();
+  if (!body.trim()) return '';
   const prefix = host.messageContextPrefix?.trim();
-  if (!prefix || trimmed.startsWith('[Current screen:')) return trimmed;
-  return `${prefix}\n\n${trimmed}`;
+  if (!prefix || body.trimStart().startsWith('[Current screen:')) return body;
+  return `${prefix}\n\n${body}`;
 }
 
 /** A saved local command for the selected session, or undefined when the record is not one. */

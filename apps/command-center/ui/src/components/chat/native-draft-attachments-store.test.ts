@@ -42,6 +42,7 @@ const { addDraftFiles, removeDraftAttachment } =
   await import('./native-session-view/native-session-view-card-attachment-effects.js');
 const { deliverLocalCommand, sendNativeMessage } =
   await import('./native-session-view/native-session-view-composer-effects.js');
+const { draftToken, markFiles } = await import('./inline-token-draft.js');
 const { loadPastes, pastedDraftItem } = await import('./native-pasted-text.js');
 const { createNativeSession } =
   await import('./native-session-view/native-session-view-session-effects.js');
@@ -309,7 +310,7 @@ test('a first upload that fails after the reader moved on goes back to its own s
   await create;
   assert.equal(host.draft, 'unrelated');
   assert.equal(host.error, '');
-  assert.equal(stored.get('farm:draft:created'), 'describe this');
+  assert.match(stored.get('farm:draft:created')!, /^describe this \uFFFC/);
   open(host, 'created');
   assert.equal(host.draftAttachments[0]?.attachmentId, pending!.attachmentId);
   assert.equal(host.draftAttachments[0]?.status, 'error');
@@ -367,7 +368,7 @@ test('a late first-upload failure returns its text to a view opened meanwhile', 
   target.uploads[0]!.reject(new Error('connection lost'));
   await create;
   assert.equal(reopened.draftAttachments[0]?.status, 'error');
-  assert.equal(reopened.draft, 'describe this');
+  assert.equal(markFiles(reopened.draft, reopened.draftAttachments), 'describe this [Image #1]');
 });
 
 test('closing a held session from its dialog drops its draft even after switching away', async () => {
@@ -407,7 +408,10 @@ test('pasted texts stay stored until the first message has its uploads', async (
     assert.equal(loadPastes('farm:new-attachments').length, 0);
     assert.deepEqual(host.newSessionAttachments, []);
     // A failed upload leaves the whole message, pastes included, in the started chat's composer.
-    assert.equal(host.draft, outcome === 'finish' ? '' : 'a wall of logs\n\ntyped');
+    assert.equal(
+      markFiles(host.draft, host.draftAttachments),
+      outcome === 'finish' ? '' : 'a wall of logs\n\ntyped [Image #1]',
+    );
     assert.equal(host.draftAttachments.length, outcome === 'finish' ? 0 : 1);
   }
 });
@@ -451,13 +455,14 @@ test('a resume keeps its whole message stored until the pending command holds it
   resumable(target, 'resumed');
   const send = sendNativeMessage(host);
   await settle();
-  const message = '> Replying to my earlier message:\n> Earlier\n\na wall of logs\n\ntyped';
+  const message = '> Replying to my earlier message:\n> Earlier\n\na wall of logs\n\ntyped ';
+  const shot = draftToken(target.uploads[0]!.params.attachmentId);
   assert.equal(target.uploads.length, 2, 'the resumed session needs its own upload');
-  assert.equal(stored.get('farm:draft:resumed'), message, 'a reload here still has it');
+  assert.equal(stored.get('farm:draft:resumed'), message + shot, 'a reload here still has it');
   target.uploads[1]!.finish();
   await send;
   assert.equal(stored.has('farm:draft:resumed'), false);
-  assert.equal(JSON.parse(stored.get('farm:command:resumed')!).text, message);
+  assert.equal(JSON.parse(stored.get('farm:command:resumed')!).text, `${message}[Image #1]`);
 });
 
 test('a first message storage cannot take waits as a chip in the chat it started', async (t) => {
@@ -494,7 +499,7 @@ test('a first message stays with its own node when the view moves to another', a
   open(host, 'moved-on');
   target.uploads[0]!.reject(new Error('connection lost'));
   await create;
-  assert.equal(stored.get('local:draft:node-a-chat'), 'typed');
+  assert.match(stored.get('local:draft:node-a-chat')!, /^typed \uFFFC/);
   assert.equal(stored.has('node-b:draft:node-a-chat'), false);
 });
 

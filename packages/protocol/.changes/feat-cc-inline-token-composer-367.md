@@ -1,0 +1,1 @@
+- feat: export `pasteSizeLabel`, the length of a pasted text in lines or bytes

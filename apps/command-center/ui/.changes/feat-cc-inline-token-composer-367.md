@@ -1,0 +1,3 @@
+- feat: pasted text, images and files now sit inside the message box as chips at the cursor, instead of in a strip above it; press a chip to preview it, and remove it with `×`, Backspace or Delete
+- feat: a sent message holds each pasted text where you put it, and marks each image and file with a number such as `[Image #1]` that follows the order of the attachments
+- feat: attached images and files stay in an unsent draft after a reload, in the same place in the text

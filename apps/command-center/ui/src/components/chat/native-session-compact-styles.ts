@@ -252,12 +252,11 @@ export const nativeSessionCompactStyles = css`
     gap: 4px;
     max-height: 45%;
   }
-  :host([compact]) .composer label {
+  :host([compact]) .composer-field {
     gap: 0;
     font-size: 11px;
   }
-  :host([compact]) .composer textarea {
-    field-sizing: content;
+  :host([compact]) .composer inline-token-composer {
     min-height: 36px;
     max-height: 120px;
     padding: 6px 8px;

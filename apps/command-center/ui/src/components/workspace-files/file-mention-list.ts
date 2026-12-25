@@ -10,6 +10,12 @@ import { FilePicker, type FileRow } from './file-picker.js';
 import { fileIndexNotice, fileRowStyles, renderFileRows, stepRow } from './file-row-renderers.js';
 import type { WorkspaceFiles } from './workspace-files.js';
 
+/** What the list needs of the message box it writes in. */
+type MentionField = Pick<
+  HTMLTextAreaElement,
+  'value' | 'selectionStart' | 'selectionEnd' | 'dispatchEvent' | 'focus'
+> & { setRangeText(text: string, start: number, end: number, mode: 'end'): void };
+
 /**
  * Files for the `@word` being typed in the composer below it. It reads the text box itself, since
  * a typed draft does not render the conversation again.
@@ -20,7 +26,7 @@ export class FileMentionList extends LitElement {
   @state() private rows: FileRow[] = [];
   @state() private active = 0;
   @state() private mention?: FileMention;
-  private textarea?: HTMLTextAreaElement;
+  private textarea?: MentionField;
   private picker?: FilePicker;
   private stopIndex?: () => void;
   /** Where the `@` the operator dismissed is; typing on does not bring its list back. */
@@ -45,7 +51,7 @@ export class FileMentionList extends LitElement {
   ];
 
   /** The text or the caret of the composer changed. */
-  follow(textarea: HTMLTextAreaElement): void {
+  follow(textarea: MentionField): void {
     this.textarea = textarea;
     const { value, selectionStart, selectionEnd } = textarea;
     const mention =

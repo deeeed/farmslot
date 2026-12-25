@@ -1,11 +1,14 @@
 import { html, nothing } from 'lit';
 import { keyed } from 'lit/directives/keyed.js';
+import { live } from 'lit/directives/live.js';
 
 import {
   NATIVE_SESSION_NAME_MAX_LENGTH,
   resolveQuickAsksForContext,
   type SlotStatus,
 } from '@farmslot/protocol';
+
+import '../inline-token-composer.js';
 
 import { getState } from '../../../state.js';
 import { safeLsSet } from '../../../utils/storage.js';
@@ -17,8 +20,14 @@ import {
   type UnifiedLauncherLaunchResult,
   type UnifiedLauncherMode,
 } from '../../shared/unified-session-launcher-model.js';
-import { renderAttachButton, renderComposerAttachmentStrip } from '../native-attachments.js';
+import type {
+  InlineTokenComposer,
+  TokenActionDetail,
+  TokensChangedDetail,
+} from '../inline-token-composer.js';
+import { renderAttachButton } from '../native-attachments.js';
 import { isComposerSubmit } from '../native-composer-actions.js';
+import { splitDraftItems } from '../native-pasted-text.js';
 import type { NativeProfileSelection } from '../native-profiles.js';
 import type { NativeWorkspacePickDetail } from '../native-workspace-picker.js';
 import type { SessionListStatus } from '../native-workspace-picker-farms.js';
@@ -34,13 +43,17 @@ import {
   handleComposerDragOver,
   handleComposerDrop,
   handleComposerPaste,
-  removeDraftAttachment,
   triggerFilePicker,
 } from './native-session-view-card-attachment-effects.js';
 import {
   openQuickAsksSettings,
   startVoiceDictation,
 } from './native-session-view-composer-effects.js';
+import {
+  composerDraft,
+  handleTokenAction,
+  handleTokensChanged,
+} from './native-session-view-composer-field.js';
 import { renderLaunchNodeButtons } from './native-session-view-launch-choices.js';
 import {
   chooseCustomLaunch,
@@ -376,21 +389,23 @@ export function renderNewSessionView(host: NativeSessionViewState) {
     @drop=${(event: DragEvent) => handleComposerDrop(host, event, true)}
   >
     ${slot ? renderSlotModeSwitcher(host, slot, effectiveMode) : nothing}
-    <label class="launch-prompt"
-      >What would you like to work on?
-      ${renderComposerAttachmentStrip(host.newSessionAttachments ?? [], (id) =>
-        removeDraftAttachment(host, id, true),
-      )}
+    <div class="launch-prompt">
+      <span id="launch-prompt-label">What would you like to work on?</span>
       ${renderVoiceDictationBar({ controller: host.voiceDictation, target: 'new-prompt' })}
       ${renderLaunchQuickAsks(host)}
-      <textarea
+      <inline-token-composer
         data-testid="native-prompt"
-        rows="7"
-        .value=${host.prompt}
+        aria-labelledby="launch-prompt-label"
         ?disabled=${host.busy}
+        .items=${host.newSessionAttachments ?? []}
+        .value=${live(composerDraft(host, true))}
         @paste=${(event: ClipboardEvent) => handleComposerPaste(host, event, true)}
+        @composer-tokens-changed=${(event: CustomEvent<TokensChangedDetail>) =>
+          handleTokensChanged(host, event.detail, true)}
+        @composer-token-action=${(event: CustomEvent<TokenActionDetail>) =>
+          handleTokenAction(host, event.detail, () => undefined)}
         @input=${(event: Event) => {
-          host.prompt = (event.target as HTMLTextAreaElement).value;
+          host.prompt = (event.currentTarget as InlineTokenComposer).value;
           safeLsSet(host.key('new-prompt'), host.prompt);
         }}
         @keydown=${(event: KeyboardEvent) => {
@@ -399,8 +414,8 @@ export function renderNewSessionView(host: NativeSessionViewState) {
             if (!event.repeat && !isCreateButtonDisabled(host)) void host.create();
           }
         }}
-      ></textarea>
-    </label>
+      ></inline-token-composer>
+    </div>
     ${renderLaunchControls(host)}
     <div class="actions">
       <button
@@ -414,7 +429,7 @@ export function renderNewSessionView(host: NativeSessionViewState) {
       ${renderAttachButton({
         capabilities: currentMultimodalCapabilities(host),
         disabled: host.busy || !host.connected,
-        count: host.newSessionAttachments?.length ?? 0,
+        count: splitDraftItems(host.newSessionAttachments ?? []).files.length,
         inputTestId: 'native-new-attachment-input',
         onTrigger: () => triggerFilePicker(host, '[data-testid="native-new-attachment-input"]'),
         onFiles: (files) => addDraftFiles(host, files, true),

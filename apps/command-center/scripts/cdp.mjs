@@ -761,7 +761,7 @@ async function inputInTab(hash, selector, value, select) {
         if(index<0) throw new Error('Requested option unavailable');
         return control.options[index].label;
       }
-      if (!(control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement) || control.readOnly) throw new Error('Expected an editable text control');
+      if (!(control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement || control.localName==='inline-token-composer') || control.readOnly) throw new Error('Expected an editable text control');
       return -1;`);
     if (select) {
       // Native selects implement incremental keyboard search through character events.

@@ -7,11 +7,11 @@ import {
   recordedApprovalMode,
 } from '@farmslot/protocol';
 import { nativeImplementPrompt, nativeImplementSession } from '@farmslot/protocol/client-cache';
-import { composeComposerMessage } from '@farmslot/protocol/native-session-models/composer-extras';
 
 import { gateway } from '../../../gateway-client.js';
 import { GatewayRequestTimeoutError } from '../../../gateway-request-timeout.js';
 import { safeLsGet, safeLsRemove, safeLsSet } from '../../../utils/storage.js';
+import { composeDraftMessage, markFiles, orderDraftItems } from '../inline-token-draft.js';
 import { type DraftNativeAttachment, uploadNativeAttachment } from '../native-attachments.js';
 import {
   draftAttachmentsKey,
@@ -152,7 +152,7 @@ function clearFirstPrompt(
 
 /**
  * Leaves a message that could not go out in the started session's composer. When neither the view
- * nor storage can take its text, it waits there as a chip.
+ * nor storage can take its text, it waits there as a chip, which cannot hold files of its own.
  */
 function keepUnsentFirstPrompt(
   host: NativeSessionViewState,
@@ -163,7 +163,8 @@ function keepUnsentFirstPrompt(
   if (!firstPrompt) return;
   const saved = safeLsSet(keys.text, firstPrompt);
   if (isOpen) host.draft = firstPrompt;
-  else if (!saved) putDraftAttachments(keys.draft, [pastedDraftItem(firstPrompt)]);
+  else if (!saved)
+    putDraftAttachments(keys.draft, [pastedDraftItem(markFiles(firstPrompt, []).trim())]);
 }
 
 async function uploadFirstPromptAttachments(
@@ -249,7 +250,7 @@ async function deliverCreatedFirstPrompt(
     executionNodeId: session.executionNodeId,
     generation: session.generation,
     commandId: crypto.randomUUID(),
-    text: firstPrompt,
+    text: markFiles(firstPrompt, items),
     ...(uploaded.uploadedRefs.length ? { attachments: uploaded.uploadedRefs } : {}),
   };
   if (!safeLsSet(commandKey, JSON.stringify(command))) {
@@ -318,19 +319,37 @@ function shouldReportCreateError(
   );
 }
 
+function resolveCreateDraft(
+  host: NativeSessionViewState,
+  resume?: NativeSessionInfo,
+  resumeDraft?: { text: string; attachments?: DraftNativeAttachment[] },
+): {
+  items: DraftNativeAttachment[];
+  pendingNewAttachments: DraftNativeAttachment[];
+  firstPrompt: string;
+} | null {
+  const held = resume ? (resumeDraft?.attachments ?? []) : (host.newSessionAttachments ?? []);
+  if (held.some((item) => item.stored)) {
+    host.error = 'Wait for restored attachments, or remove the ones that could not be read back.';
+    return null;
+  }
+  const items = orderDraftItems(resume ? (resumeDraft?.text ?? '') : host.prompt, held);
+  const pendingNewAttachments = splitDraftItems(items).files;
+  // A resume's text already holds its pastes and reply. Files are still tokens in both.
+  const firstPrompt = resume
+    ? (resumeDraft?.text ?? '')
+    : applyMessageContextPrefix(host, composeDraftMessage({ draft: host.prompt, items }));
+  return { items, pendingNewAttachments, firstPrompt };
+}
+
 export async function createNativeSession(
   host: NativeSessionViewState,
   resume?: NativeSessionInfo,
   resumeDraft?: { text: string; attachments?: DraftNativeAttachment[] },
 ): Promise<void> {
-  const items = resume
-    ? [...(resumeDraft?.attachments ?? [])]
-    : [...(host.newSessionAttachments ?? [])];
-  const { pastes, files: pendingNewAttachments } = splitDraftItems(items);
-  // A resume's text already holds its pastes and reply.
-  const firstPrompt = resume
-    ? (resumeDraft?.text ?? '')
-    : applyMessageContextPrefix(host, composeComposerMessage({ text: host.prompt, pastes }));
+  const resolved = resolveCreateDraft(host, resume, resumeDraft);
+  if (!resolved) return;
+  const { items, pendingNewAttachments, firstPrompt } = resolved;
   if (!canStartCreate(host, resume, firstPrompt, pendingNewAttachments)) return;
   const pendingKey = items.length ? draftAttachmentsKey(host, !resume) : '';
   const attempt = { token: Symbol('native first-message intent') };
