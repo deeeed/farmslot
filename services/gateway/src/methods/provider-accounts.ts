@@ -131,15 +131,23 @@ function recordExhaustedMirror(
   if (!accountIdentities.length && label === AMBIENT_ACCOUNT_LABEL && runner !== 'codex') {
     return false;
   }
-  markAccountExhausted({
-    label: accountIdentities[0] ?? label,
-    provider: runner,
-    accountIdentities,
-    resetsAt,
-    ...(home ? { home } : {}),
-    now: () => nowMs,
-  });
-  return true;
+  try {
+    markAccountExhausted({
+      label: accountIdentities[0] ?? label,
+      provider: runner,
+      accountIdentities,
+      resetsAt,
+      ...(home ? { home } : {}),
+      now: () => nowMs,
+    });
+    return true;
+  } catch (err) {
+    // Optional exhaustion-ledger write: never fail the read-only snapshot if the ledger is unreadable.
+    console.warn(
+      `[providerAccounts.snapshot] exhaustion ledger write failed: ${(err as Error).message}`,
+    );
+    return false;
+  }
 }
 
 /** Merge local host cooling with gateway canonical-identity exhaustion fences for any runner. */
@@ -150,7 +158,16 @@ export function mergeIdentityCooling(
 ): ProviderRunnerCoolingEntry[] {
   const byLabel = new Map<string, ProviderRunnerCoolingEntry>();
   for (const entry of localCooling) byLabel.set(entry.label, entry);
-  const ledger = loadExhaustionLedger(options.home);
+  let ledger: ReturnType<typeof loadExhaustionLedger>;
+  try {
+    ledger = loadExhaustionLedger(options.home);
+  } catch (err) {
+    // Optional enrichment: an unreadable local ledger keeps existing cooling and preserves cooling error status.
+    console.warn(
+      `[providerAccounts.snapshot] identity cooling read failed: ${(err as Error).message}`,
+    );
+    return [...byLabel.values()];
+  }
   const now = options.now ?? Date.now;
   const check = (label: string, keys: readonly string[]) => {
     if (!keys.length) return;
