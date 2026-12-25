@@ -3,6 +3,7 @@ import { isRecord as isPlainRecord } from '../recipe/common.js';
 import type { WorkerTransport } from './agents.js';
 import type { EvalTrialIsolation } from './eval-isolation.js';
 import { type EvalProofSource, isEvalProofSource } from './eval-proof.js';
+import { type EvalRecipeLibraryRecord, hasEvalRecipeLibraries } from './eval-recipe-libraries.js';
 import { type EvalRerunDimensions, parseEvalRerunDimensions } from './eval-rerun.js';
 import {
   type EvalFixTurn,
@@ -397,7 +398,7 @@ export function evalComparisonEligibility(value: {
   return { status: 'invalid', reason: 'Blind trial provenance is missing.' };
 }
 
-export interface ResultPackageManifest {
+export interface ResultPackageManifest extends EvalRecipeLibraryRecord {
   version: 1;
   kind: 'result-package';
   packageId: string;
@@ -466,7 +467,8 @@ export interface CandidateStrategy {
   metadata?: EvalMetadata;
 }
 
-export interface ExperimentTrial extends EvalRerunDimensions, EvalTrialReviewChoice {
+export interface ExperimentTrial
+  extends EvalRerunDimensions, EvalTrialReviewChoice, EvalRecipeLibraryRecord {
   trialId: string;
   strategyId: string;
   caseId: string;
@@ -958,6 +960,7 @@ function isFamilyObservabilityArtifactShallow(
 const hasTrialOutcome = (value: Record<string, unknown>) =>
   (value.comparisonEligibility == null ||
     isEvalComparisonEligibility(value.comparisonEligibility)) &&
+  hasEvalRecipeLibraries(value) &&
   (value.fixTurn == null || isEvalFixTurn(value.fixTurn));
 
 export function isResultPackageManifest(value: unknown): value is ResultPackageManifest {

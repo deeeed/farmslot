@@ -97,5 +97,5 @@ export default function RunWorkspaceTabsLayout() {
       : []),
   ];
 
-  return <WorkspaceTabsLayout fallbackHref="/(tabs)/runs" title="Run Detail" tabs={tabs} />;
+  return <WorkspaceTabsLayout fallbackTab="runs" title="Run Detail" tabs={tabs} />;
 }

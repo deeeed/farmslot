@@ -149,6 +149,7 @@ test('eval RPC freezes the configured default and rejects a stale repeated strat
     },
     runner: 'codex',
     model: 'comparison-model',
+    transport: 'tmux' as const,
   };
   const first = await client.call<EvalTrialStartResult>('eval.trial.start', params);
   assert.ok(first.run);

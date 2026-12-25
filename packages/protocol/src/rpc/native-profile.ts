@@ -82,6 +82,8 @@ export interface NativeProfileInfo {
   scope?: NativeProfileScope;
   /** Optional failover order (lower number = higher priority; omitted sorts last). */
   failoverPriority?: number;
+  /** Codex only: the directory keeps a private login over the standard home's shared history. */
+  authOverlay?: true;
 }
 
 /** A node-local configuration selection. Native login rotation does not change this reference. */
@@ -151,6 +153,8 @@ export interface NativeProfileAddParams extends NativeProfileTargetParams {
   directory?: string;
   scope?: NativeProfileScope;
   failoverPriority?: number;
+  /** Codex only: records the private login overlay every Codex profile directory uses. */
+  authOverlay?: true;
 }
 export interface NativeSessionSwitchProfileParams {
   sessionId: string;

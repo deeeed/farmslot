@@ -3,15 +3,18 @@
  *
  * When the configured provider is exhausted or down, this builds the targets the run's
  * privacy tier allows and records the offer on the run. It never dispatches: only an
- * operator's answer on the card does (`methods/run/decision-provider-fallback.ts`).
+ * operator's answer on the card does (`methods/run/decision-provider-fallback.ts`), or the
+ * run's `autoFailover` policy between a native worker's turns (`run-monitor/account-failover.ts`).
  */
 import { randomUUID } from 'node:crypto';
 
 import {
+  type AutoFailoverPolicy,
   canonicalAccountIdentities,
   type DecisionAction,
   Events,
   type NativeProfileScope,
+  parseAutoFailover,
   parsePrivacyTier,
   type PrivacyTierCheck,
   type ProviderFallbackCause,
@@ -66,9 +69,13 @@ async function resolveAuthoritativeSourceSeat(
   run: Run,
   vars: SlotVars,
   runner: string,
+  workerLabel?: string,
 ): Promise<AuthoritativeSourceSeat> {
   const pinnedOrRecorded =
-    run.nativeProfile?.profileId?.trim() || run.metrics.providerAccountLabel?.trim() || null;
+    workerLabel ||
+    run.nativeProfile?.profileId?.trim() ||
+    run.metrics.providerAccountLabel?.trim() ||
+    null;
   if (!pinnedOrRecorded && !getRunnerStatusProvider(runner)?.supportsAccountBinding) {
     return { label: null, verified: true };
   }
@@ -172,6 +179,15 @@ async function checkPrivacy(
   };
 }
 
+/** The run's own policy, else its project's. Absent on both, the operator is asked. */
+export async function resolveAutoFailover(
+  run: Pick<Run, 'autoFailover' | 'project'>,
+): Promise<AutoFailoverPolicy> {
+  if (run.autoFailover) return run.autoFailover;
+  const { projectJson } = await loadProjectVars(run.project);
+  return parseAutoFailover(projectJson.auto_failover, `${run.project}: auto_failover`) ?? 'ask';
+}
+
 /** Write a receipt onto the run, replacing the one with its id, and publish it. */
 export function saveFallbackReceipt(
   runId: string,
@@ -229,11 +245,19 @@ export function bindReceiptDispatch(runId: string, receiptId: string, generation
  * receipt then says why. Eval trials and workspace reviews keep their provider by design.
  */
 export async function offerProviderFallback(
-  input: { runId: string; step: string; cause: ProviderFallbackCause; detail: string },
+  input: {
+    runId: string;
+    step: string;
+    cause: ProviderFallbackCause;
+    detail: string;
+    /** The seat the failed worker itself runs on, when known; it can differ from the run's. */
+    workerLabel?: string;
+  },
   emit: Emit,
 ): Promise<ProviderFallbackOffer | null> {
   const run = getRun(input.runId);
   if (!run?.slotId || run.engineState?.evalExperiment || run.reviewWorkspaceTarget) return null;
+  if ((await resolveAutoFailover(run)) === 'off') return null;
   const generation = run.engineState?.generation ?? 0;
   const vars = await loadSlotVars(run.slotId);
   const { machine } = vars;
@@ -243,7 +267,12 @@ export async function offerProviderFallback(
   });
   const machineSnapshot = snapshot.machines.find((entry) => entry.machine === machine);
   const runner = normalizeRunner(run.metrics.runner);
-  const authoritativeSeat = await resolveAuthoritativeSourceSeat(run, vars, runner);
+  const authoritativeSeat = await resolveAuthoritativeSourceSeat(
+    run,
+    vars,
+    runner,
+    input.workerLabel,
+  );
   const requested = requestedProvider(run, machineSnapshot, authoritativeSeat);
   if (!authoritativeSeat.verified) {
     const project = await loadProjectVars(run.project);

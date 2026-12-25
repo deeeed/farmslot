@@ -21,6 +21,7 @@ import {
   TMUX_WINDOW_RESPAWN_SETTLE_MS,
 } from '../../core/tmux.js';
 import { blindTrialWorkerBoundary } from '../../evals/blind-git.js';
+import { trialLibraryBindings } from '../../evals/trial-recipe-libraries.js';
 import { ensureNodeSupportBundle } from '../../node-support/ensure.js';
 import { prepareRetainedRunCapabilities } from '../../run-engine/declared-capabilities.js';
 import {
@@ -262,6 +263,7 @@ export async function relaunchWorkerForFix(
       projectJson: projectVars.projectJson,
       runDomain: parentRun?.domain,
       runId,
+      ...trialLibraryBindings(parentRun, vars),
     });
   const effectiveModel = resolveWorkerModel(parentRun, runner, model);
   const roleWindowName =

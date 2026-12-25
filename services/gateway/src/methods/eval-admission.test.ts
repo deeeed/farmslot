@@ -311,12 +311,12 @@ for (const [taskProfile, fallback] of [
 test('a merged-PR fix-bug trial defaults to the blind capsule at its base without merge refs', async (t) => {
   const { experimentManifestPath, baseSha, headSha, mergeCommitSha } = await mergedPrExperiment(t);
   const before = requests.length;
-  await evalTrialStart(trialParams(experimentManifestPath), () => {});
+  await evalTrialStart({ ...trialParams(experimentManifestPath), runner: 'codex' }, () => {});
   const blind = requests[before]?.engineState?.evalExperiment?.blind;
   assert(blind);
   assert.equal(blind.executionPolicy, undefined, 'absent policy is the capsule');
   assert.equal(blind.exposed, undefined);
-  assert.equal(requests[before]?.transport, 'tmux', 'omitted transport is a tmux candidate');
+  assert.equal(requests[before]?.transport, 'native', 'omitted transport is native');
   assert.equal(blind.baseSha, baseSha);
   assert.deepEqual(blind.referenceCommits.sort(), [headSha, mergeCommitSha].sort());
 });
@@ -325,18 +325,33 @@ test('an exposed merged-PR trial runs on a normal slot, recorded on run and tria
   const { experimentManifestPath } = await mergedPrExperiment(t);
   const before = requests.length;
   const result = await evalTrialStart(
-    { ...trialParams(experimentManifestPath), isolation: 'exposed' },
+    { ...trialParams(experimentManifestPath), runner: 'codex', isolation: 'exposed' },
     () => {},
   );
   const blind = requests[before]?.engineState?.evalExperiment?.blind;
   assert.equal(blind?.executionPolicy, 'normal-slot');
   assert.equal(blind?.exposed, true);
-  assert.equal(requests[before]?.transport, 'tmux', 'the operator default never moves a trial');
+  assert.equal(requests[before]?.transport, 'native');
   assert.equal(result.experimentManifest.trials.at(-1)?.exposed, true);
   await assert.rejects(
-    evalTrialStart({ ...trialParams(experimentManifestPath), isolation: 'capsule' }, () => {}),
+    evalTrialStart(
+      { ...trialParams(experimentManifestPath), runner: 'codex', isolation: 'capsule' },
+      () => {},
+    ),
     /conflicts with retained trial/,
   );
+});
+
+test('an explicit tmux merged-PR trial runs in tmux in the capsule', async (t) => {
+  const { experimentManifestPath } = await mergedPrExperiment(t);
+  const before = requests.length;
+  const { candidatePackage } = await evalTrialStart(
+    { ...trialParams(experimentManifestPath), runner: 'codex', transport: 'tmux' },
+    () => {},
+  );
+  assert.equal(requests[before]?.transport, 'tmux');
+  assert.equal(candidatePackage.axes.transport, undefined);
+  assert.ok(requests[before]?.engineState?.evalExperiment?.blind);
 });
 
 test('a native merged-PR trial runs in the capsule', async (t) => {
@@ -477,9 +492,14 @@ test('a trial run takes its transport from the runner it executes, not from its 
     return requests.at(-1)?.transport;
   };
   assert.equal(
-    await start({ trialId: 'axis', runner: 'claude', axes: { runner: { name: 'grok' } } }),
+    await start({
+      trialId: 'axis',
+      runner: 'claude',
+      transport: 'tmux',
+      axes: { runner: { name: 'grok' } },
+    }),
     'tmux',
-    'a capsule admitted for claude stays in tmux',
+    'claude may run in tmux whatever its axis names',
   );
   assert.equal(
     await start({
@@ -489,9 +509,10 @@ test('a trial run takes its transport from the runner it executes, not from its 
       runner: undefined,
       axes: {},
     }),
-    undefined,
-    'run creation resolves a native-only harness runner',
+    'native',
+    'a harness runner counts when the caller names none',
   );
+  assert.equal(await start({ trialId: 'unnamed' }), 'tmux', 'a slot may pick a terminal runner');
 });
 
 test('postFreezeDebrief is stored on the trial without changing its candidate identity', async (t) => {
