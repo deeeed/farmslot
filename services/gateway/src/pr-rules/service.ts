@@ -181,14 +181,11 @@ export class PRRuleService {
         )
           continue;
         await runWithPrincipalOwner(submission, () =>
-          this.refreshSubmission(submission.ownerId, submission.id, true),
+          this.recheckSubmission(submission.ownerId, submission.id),
         );
       }
       // Requests can arrive and be read during the loop, so this looks at the store again.
-      const stored = this.store.snapshot((data) => data.submissions ?? []);
-      this.mergedSubmissions.retain(
-        stored.filter((submission) => submissionAwaitsStart(submission, this.store)),
-      );
+      this.mergedSubmissions.prune(this.store);
       await this.deliverActions();
     }).finally(() => {
       this.sweep = undefined;
@@ -526,7 +523,7 @@ export class PRRuleService {
           );
         }
         receipt = await runWithPrincipalOwner(owner, () =>
-          this.refreshSubmission(receipt!.ownerId, receipt!.id, true),
+          this.recheckSubmission(receipt!.ownerId, receipt!.id),
         );
         const intent = receipt.intentId ? this.store.intent(receipt.intentId) : undefined;
         const source = intent?.contributions.find((entry) => entry.submissionId === receipt!.id);
@@ -1060,12 +1057,16 @@ export class PRRuleService {
     this.notifyChanges();
     return submission;
   }
-  /** A scheduled read leaves a request already refused for a merged PR as it is. */
-  refreshSubmission(ownerId: string, id: string, scheduled = false): Promise<PRReviewSubmission> {
+  /** The scheduled read. A request already refused for a merged PR keeps its stored result. */
+  async recheckSubmission(ownerId: string, id: string): Promise<PRReviewSubmission> {
+    const refused = this.mergedSubmissions.find(this.store, ownerId, id);
+    return refused ?? this.refreshSubmission(ownerId, id);
+  }
+  refreshSubmission(ownerId: string, id: string): Promise<PRReviewSubmission> {
     const key = `${ownerId}:${id}`;
     const existing = this.submissionReads.get(key);
     if (existing) return existing;
-    const work = this.refreshSubmissionOnce(ownerId, id, scheduled).finally(() =>
+    const work = this.refreshSubmissionOnce(ownerId, id).finally(() =>
       this.submissionReads.delete(key),
     );
     this.submissionReads.set(key, work);
@@ -1077,12 +1078,11 @@ export class PRRuleService {
     this.mergedSubmissions = new MergedSubmissions();
     this.notifyChanges();
   }
-  private async refreshSubmissionOnce(ownerId: string, id: string, scheduled: boolean) {
+  private async refreshSubmissionOnce(ownerId: string, id: string): Promise<PRReviewSubmission> {
     const { mergedSubmissions } = this;
     const submission = this.store.submission(id, ownerId);
     if (!submissionAwaitsStart(submission, this.store)) return submission;
     const team = this.store.team(submission.request.teamId, ownerId);
-    if (scheduled && mergedSubmissions.has(submission, team.revision)) return submission;
     let subject: PRRuleSubject | undefined;
     let result: Parameters<PRRuleStore['applySubmission']>[4];
     try {

@@ -1,5 +1,8 @@
 import type { PRReviewSubmission, PRRuleSubject } from '@farmslot/protocol';
 
+import type { PRRuleStore } from './store.js';
+import { submissionAwaitsStart } from './submissions.js';
+
 /**
  * Review requests refused by a complete read that found the PR merged. A merged PR cannot reopen,
  * so scheduled checks have nothing left to learn about them. A closed one can, and is not kept.
@@ -18,14 +21,24 @@ export class MergedSubmissions {
     else this.reads.delete(stored.id);
   }
 
-  has({ id, revision, error }: PRReviewSubmission, teamRevision: number): boolean {
+  /** The current request, if its stored refusal still comes from a remembered read. */
+  find(store: PRRuleStore, ownerId: string, id: string): PRReviewSubmission | undefined {
+    const current = store.submission(id, ownerId);
+    if (!submissionAwaitsStart(current, store)) return undefined;
+    const team = store.team(current.request.teamId, ownerId);
     const read = this.reads.get(id);
-    return !!error && read?.revision === revision && read.teamRevision === teamRevision;
+    return current.error &&
+      read?.revision === current.revision &&
+      read.teamRevision === team.revision
+      ? current
+      : undefined;
   }
 
-  /** Forgets every request not listed: ended, started or gone. */
-  retain(submissions: readonly PRReviewSubmission[]): void {
-    const ids = new Set(submissions.map(({ id }) => id));
+  /** Forgets requests that ended, started or are gone. */
+  prune(store: PRRuleStore): void {
+    const submissions = store.snapshot((data) => data.submissions ?? []);
+    const waiting = submissions.filter((submission) => submissionAwaitsStart(submission, store));
+    const ids = new Set(waiting.map(({ id }) => id));
     for (const id of this.reads.keys()) if (!ids.has(id)) this.reads.delete(id);
   }
 

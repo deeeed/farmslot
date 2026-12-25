@@ -382,3 +382,28 @@ test('a reload that moves a request to another team does not end the sweep', asy
   const admitted = ids.map((id) => Boolean(f.store.submission(id, 'owner').intentId));
   assert.deepEqual(admitted, [true, true, false, true], 'the third was cancelled by the reload');
 });
+
+for (const order of ['scheduled first', 'requested first'])
+  test(`a requested read alongside a scheduled one asks GitHub (${order})`, async (t) => {
+    const f = await fixture(t);
+    states.set(1, 'MERGED');
+    const { id } = await f.submit(1);
+    await sweep(f.service);
+    outage = { status: 502, body: { message: 'Bad gateway' } };
+    const scheduled = () => f.service.recheckSubmission('owner', id);
+    const requested = () => f.service.refreshSubmission('owner', id);
+    const errors: (string | undefined)[] = [];
+    const both = async () => {
+      const results =
+        order === 'scheduled first'
+          ? await Promise.all([scheduled(), requested()])
+          : (await Promise.all([requested(), scheduled()])).reverse();
+      errors.push(...results.map(({ error }) => error));
+    };
+    assert((await queriesDuring(both)) > 0);
+    assert.match(errors[0] ?? '', /state equals/);
+    assert.match(errors[1] ?? '', /502|Bad gateway/);
+    outage = undefined;
+    assert.equal(await sweep(f.service), 2, 'the outage put it back on the schedule');
+    assert.equal(await sweep(f.service), 0);
+  });
