@@ -5,21 +5,22 @@
 //     scripts/runner-validation/canary/perf-nightly.mts [--home <dir>] [--no-publish]
 //     [--render-only]   compare, render and publish the last stored run without measuring
 //
-// Exit status: 0 quiet, 1 a regression or budget breach, 2 a suite could not measure.
+// Exit status: 0 quiet, 1 a regression or budget breach, 2 a suite could not measure or the board not publish.
+// FARMSLOT_HOME       holds the gateway profile the drops go to
 // PERF_LOAD_1M        load average taken before the caller did any work (now)
 // PERF_SLOT_PARTS     Slot View parts, `all` for every one (switching,diffs,load)
 // CANARY_KEEP_RUNS    evidence directories kept (14)
 // FARMSLOT_CHROME     Chrome to measure in
 import { type ChildProcess, execFileSync, spawn, spawnSync } from 'node:child_process';
-import { closeSync, openSync } from 'node:fs';
-import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { closeSync, existsSync, openSync } from 'node:fs';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { availableParallelism, homedir, hostname, loadavg, tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 
 import { workspacePackages } from '../../build-dist-atomic.mjs';
-import { freePort, poll, startReaper, stopProcess } from '../lib/isolated-stack.mjs';
+import { freePort, poll, startReaper, stopProcess, writeAtomic } from '../lib/isolated-stack.mjs';
 import { bundleMetrics, canaryMetrics, slotMetrics, streamMetrics } from './perf-metrics.mjs';
 import type { StreamResult } from './perf-metrics.mjs';
 import { renderBoard } from './perf-board.mjs';
@@ -28,6 +29,7 @@ import {
   compareRun,
   describeAlert,
   hostState,
+  type MetricComparison,
   type PerfRun,
   unmeasured,
 } from './perf-trend.mjs';
@@ -84,8 +86,9 @@ function killGroup(child: ChildProcess) {
   try {
     if (child.pid) process.kill(-child.pid, 'SIGKILL');
   } catch (error) {
-    // The whole group already exited, as it does after nearly every command.
-    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+    // Nothing is left to stop: the group is gone, or macOS answers EPERM as only zombies remain.
+    const { code } = error as NodeJS.ErrnoException;
+    if (code !== 'ESRCH' && code !== 'EPERM') throw error;
   }
 }
 
@@ -137,8 +140,11 @@ const canary: Suite = async (out, record) => {
   );
   const { cleanupErrors } = await readJson(path.join(out, 'results.json'));
   if (cleanupErrors.length) throw new Error(`cleanup failed: ${cleanupErrors.join('; ')}`);
-  const metrics = canaryMetrics(await readJson(path.join(out, 'performance/snapshot.json')));
+  const snapshot = await readJson(path.join(out, 'performance/snapshot.json'));
+  const metrics = canaryMetrics(snapshot);
   record(metrics);
+  const lost = snapshot.coverage.filter(({ measured }: { measured: boolean }) => !measured);
+  if (lost.length) throw new Error(`unmeasured: ${JSON.stringify(lost)}`);
   assertAccounted(code, metrics, path.join(out, 'canary.log'));
 };
 
@@ -156,8 +162,7 @@ const stream: Suite = async (out, record) => {
     const result: StreamResult = await readJson(path.join(out, `${name}.json`));
     if (result.teardownErrors.length)
       throw new Error(`${name}: teardown failed: ${result.teardownErrors.join('; ')}`);
-    if (!result.inOrder || !result.fleetDelivered)
-      throw new Error(`${name}: lost or late deltas or broadcasts, see ${out}/${name}.json`);
+    if (!result.inOrder) throw new Error(`${name}: lost or reordered deltas, see ${file}`);
     const metrics = streamMetrics(result);
     record(metrics);
     assertAccounted(code, metrics, file);
@@ -308,14 +313,16 @@ async function readHistory(): Promise<PerfRun[]> {
 function drop(...options: string[]) {
   const cli = ['--cwd', 'apps/command-center', 'farmslot', 'drop'];
   const argv = [...cli, ...options, '--tag', 'performance', '--json'];
-  const out = execFileSync('yarn', argv, { cwd: root, encoding: 'utf8' });
+  const out = execFileSync('yarn', argv, { cwd: root, encoding: 'utf8', timeout: 60_000 });
   log(`dropped ${/"viewUrl":\s*"([^"]+)"/.exec(out)?.[1] ?? out.trim()}`);
 }
 
 await mkdir(home, { recursive: true });
 if (!args['render-only']) {
   const measured = await measure();
-  await appendFile(historyFile, `${JSON.stringify(measured)}\n`);
+  // Whole or not at all: half a line would break every later night.
+  const stored = existsSync(historyFile) ? await readFile(historyFile, 'utf8') : '';
+  await writeAtomic(historyFile, `${stored}${JSON.stringify(measured)}\n`);
   if (measured.status !== 'skipped') await removeOldEvidence();
 }
 const history = await readHistory();
@@ -330,7 +337,7 @@ log(
   `${latest.status} ${latest.sha.slice(0, 8)}: ${comparisons.length} metrics, ${alerts.length} alerts, ${failed} failed suites`,
 );
 for (const alert of alerts) log(describeAlert(alert));
-if (!args['no-publish']) {
+function publish(latest: PerfRun, alerts: MetricComparison[]) {
   const board = ['--label', 'Farmslot Nightly Performance Trend'];
   drop('--file', boardFile, ...board, '--slug', 'farmslot-nightly-performance-trend');
   if (alerts.length) {
@@ -341,5 +348,14 @@ if (!args['no-publish']) {
     drop('--text', text, ...label, '--slug', 'farmslot-nightly-performance-alert');
   }
 }
+
+let published = true;
+try {
+  if (!args['no-publish']) publish(latest, alerts);
+} catch (error) {
+  // The run and its board are stored; `--render-only` publishes them once the gateway answers.
+  published = false;
+  log(`could not publish: ${error instanceof Error ? error.message : String(error)}`);
+}
 reaper.done();
-process.exitCode = failed ? 2 : alerts.length ? 1 : 0;
+process.exitCode = failed || !published ? 2 : alerts.length ? 1 : 0;

@@ -86,7 +86,11 @@ test('a bundle near its budget warns without an alert', () => {
   assert.equal(alertsOf(compareRun(near, [])).length, 0);
 });
 
-test('a skipped night keeps the last numbers of every suite without an alert', () => {
+test('too few samples warn instead of regressing', () => {
+  assert.equal(compare(run(500, {}, { verdict: 'unmeasured' }), steady).state, 'warning');
+});
+
+test('a skipped or partial night keeps the last numbers it lost without an alert', () => {
   const skipped = run(0, { status: 'skipped', metrics: {} });
   const rows = unmeasured(skipped, [
     run(90),
@@ -99,6 +103,14 @@ test('a skipped night keeps the last numbers of every suite without an alert', (
   );
   assert.equal(alertsOf(rows).length, 0);
   assert.equal(unmeasured(run(1), steady).length, 0);
+  const suites = { s: { status: 'error' as const, durationS: 1 } };
+  const partial = run(1, { status: 'partial', suites });
+  const full = run(100);
+  full.metrics.other = { ...full.metrics.m!, value: 7 };
+  assert.deepEqual(
+    unmeasured(partial, [full]).map(({ id }) => id),
+    ['other'],
+  );
 });
 
 test('host load per CPU decides quiet, noisy or skip', () => {

@@ -22,14 +22,8 @@ const OVERHEAD_BUDGET_MS = 1;
 export function canaryMetrics(result: {
   snapshot: PerformanceSnapshot;
   verdicts: PerformanceBudgetVerdict[];
-  coverage: Array<{ side: string; actionClass: string; measured: boolean }>;
   overhead: { addedMedianMs: number };
 }): Metrics {
-  const lost = result.coverage.filter(({ measured }) => !measured);
-  if (lost.length)
-    throw new Error(
-      `unmeasured ${lost.map(({ side, actionClass }) => `${side}/${actionClass}`).join(', ')}`,
-    );
   const { addedMedianMs } = result.overhead;
   const metrics: Metrics = {
     'canary.collection-overhead': {
@@ -73,9 +67,12 @@ export interface StreamResult {
   hostToClientMs: { p50: number; p95: number };
   eventLoopDelayMs: { p50: number; p99: number };
   inOrder: boolean;
-  fleetDelivered: boolean;
+  /** Null unless slots are written during the stream. */
+  fleetBusiestSecond: number | null;
+  fleetLongestSilenceMs: number | null;
   teardownErrors: string[];
 }
+/** The broadcast limits are native-stream-latency.mts's own. */
 export function streamMetrics(result: StreamResult): Metrics {
   const metrics: Metrics = {};
   const add = (key: string, label: string, value: number, limit?: string) => {
@@ -93,6 +90,17 @@ export function streamMetrics(result: StreamResult): Metrics {
   add('host-p50', 'host to client p50', result.hostToClientMs.p50);
   add('host-p95', 'host to client p95', result.hostToClientMs.p95);
   add('loop-p99', 'event-loop p99', result.eventLoopDelayMs.p99, result.args['max-loop-p99-ms']);
+  if (result.fleetLongestSilenceMs !== null)
+    add('fleet-silence', 'longest fleet silence', result.fleetLongestSilenceMs, '1000');
+  if (result.fleetBusiestSecond !== null)
+    metrics[`stream.${result.label}.fleet-busiest-second`] = {
+      suite: 'Native streaming',
+      label: `${result.label}: most fleet broadcasts in a second`,
+      unit: 'count',
+      value: result.fleetBusiestSecond,
+      budget: 6,
+      verdict: result.fleetBusiestSecond <= 6 ? 'pass' : 'fail',
+    };
   return metrics;
 }
 

@@ -69,6 +69,7 @@ export function median(values: number[]): number {
 function stateOf(metric: PerfMetric, baseline: number | null, noisy: boolean): MetricState {
   if (noisy && !metric.loadProof) return 'noisy';
   if (metric.verdict === 'fail') return 'breach';
+  if (metric.verdict === 'unmeasured') return 'warning';
   if (
     !metric.trackOnly &&
     baseline !== null &&
@@ -76,7 +77,6 @@ function stateOf(metric: PerfMetric, baseline: number | null, noisy: boolean): M
     metric.value - baseline >= MIN_RISE[metric.unit]
   )
     return 'regression';
-  if (metric.verdict === 'unmeasured') return 'warning';
   if (
     metric.unit === 'bytes' &&
     metric.budget &&
@@ -103,15 +103,18 @@ export function compareRun(run: PerfRun, earlier: PerfRun[]): MetricComparison[]
   });
 }
 
-/** The last numbers of each suite `run` lost, so a skipped or partial night keeps its trends. */
+/** The last numbers of what `run` lost, so a skipped or partial night keeps its trends. */
 export function unmeasured(run: PerfRun, earlier: PerfRun[]): MetricComparison[] {
-  const seen = new Set(Object.values(run.metrics).map(({ suite }) => suite));
+  const lost = Object.values(run.suites).some(({ status }) => status === 'error');
+  if (!lost && run.status !== 'skipped') return [];
+  const seen = new Set(Object.keys(run.metrics));
   return earlier
-    .filter(({ host }) => host === run.host)
+    .filter(({ host, status }) => host === run.host && status !== 'skipped')
+    .slice(-BASELINE_RUNS)
     .toReversed()
     .flatMap((past) => {
-      const rows = compareRun(past, []).filter(({ suite }) => !seen.has(suite));
-      for (const { suite } of rows) seen.add(suite);
+      const rows = compareRun(past, []).filter(({ id }) => !seen.has(id));
+      for (const { id } of rows) seen.add(id);
       return rows.map((row) => ({ ...row, state: 'missing' as const }));
     });
 }

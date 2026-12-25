@@ -69,7 +69,7 @@ at a time: the canary's `performance` case, the native stream latency recipe, Sl
 (`switching,diffs,load`; `PERF_SLOT_PARTS=all` for every part) and the bundle budget.
 
 ```bash
-scripts/runner-validation/canary/install-perf-nightly.sh   # LaunchAgent; --uninstall removes it
+scripts/runner-validation/canary/install-perf-nightly.sh   # LaunchAgent; run it with the FARMSLOT_HOME that has the gateway profile
 TSX_TSCONFIG_PATH=services/gateway/tsconfig.json node --import tsx \
   scripts/runner-validation/canary/perf-nightly.mts --home /tmp/perf --no-publish
 ```
