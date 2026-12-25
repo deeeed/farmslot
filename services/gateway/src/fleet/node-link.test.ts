@@ -726,6 +726,46 @@ test(
   },
 );
 
+test('a slot command with stdin is admitted over the node link but never sends its stdin there', async (t) => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'node-link-stdin-')));
+  const previousHome = process.env.FARMSLOT_HOME;
+  process.env.FARMSLOT_HOME = root;
+  t.after(async () => {
+    if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previousHome;
+    await rm(root, { recursive: true, force: true });
+  });
+  const machine = 'node-link-stdin';
+  await writeFile(
+    path.join(suiteRoot, 'pool', `${machine}.json`),
+    JSON.stringify({ machine, env: { FARMSLOT_NODE_LINK_ENABLED: '1' } }),
+  );
+  const { agent, calls } = await linkedNode(t, root, machine);
+  getNode(machine)!.nativeSessions = { ownerPrincipalId: 'owner', supportsExecStdin: true };
+  let refuse = false;
+  const handle = agent.handle.bind(agent);
+  t.mock.method(agent, 'handle', async (method: string, value: unknown) => {
+    if (method === 'exec') return { exitCode: 0, stdout: 'direct', stderr: '' };
+    if (refuse && method === 'node.link.authorize')
+      throw new NodeLinkFailure('STALE_AUTHORITY', 'fixture lease is held by another run');
+    return handle(method, value);
+  });
+  const { execOnSlot } = await import('../core/exec.js');
+  const { makeVars } = await import('../runners/test-fixtures.js');
+  const vars = makeVars({ slotId: 'stdin-slot', machine, host: 'stdin.invalid', remoteRepo: root });
+  const stdin = 'dummy-linked-secret';
+  assert.equal((await execOnSlot(vars, 'cat', { stdin, timeout: 5000 })).stdout, 'direct');
+  const methods = calls.map((call) => call.method);
+  assert.ok(methods.includes('node.link.command'));
+  assert.ok(methods.indexOf('node.link.command') < methods.indexOf('exec'));
+  const linked = calls.filter((call) => call.method !== 'exec');
+  assert.equal(JSON.stringify(linked).includes(stdin), false);
+  // A slot the link refuses gets no direct request either.
+  refuse = true;
+  await assert.rejects(execOnSlot(vars, 'cat', { stdin, timeout: 5000 }), /held by another run/);
+  assert.equal(calls.filter((call) => call.method === 'exec').length, 1);
+});
+
 test('explicit account import uses the connected pilot node without reading real credentials', async (t) => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'node-link-import-')));
   t.after(() => rm(root, { recursive: true, force: true }));

@@ -357,7 +357,7 @@ test('the native worker environment wrapper keeps a probe output, status and mis
   assert.equal(failed.status, 3);
   // A launch whose PATH holds no Node reaches the toolchain probe's own report.
   const missing = run(
-    { set: { PATH: '/usr/bin:/bin', HOME: os.tmpdir() }, unset: ['ASDF_DATA_DIR'] },
+    { set: { PATH: '/nonexistent', HOME: '/nonexistent' }, unset: ['ASDF_DATA_DIR'] },
     "command -v node >/dev/null 2>&1 && echo found || printf '%s' '{\"nodeMissing\":true}'",
   );
   assert.deepEqual(JSON.parse(missing.stdout), { nodeMissing: true });
@@ -374,10 +374,17 @@ test('a native launch probe receives its environment without any process argv sh
   const canary = `canary-${randomUUID()}'"\n$(false)`;
   const marker = canary.slice(0, 43);
   const node = path.join(home, 'node');
-  // The probe's own Node: it lists every process while the whole command tree is alive.
+  // The probe's own Node: it checks every process while the whole command tree is alive, and
+  // records only what it concluded, never the listing.
   await writeFile(
     node,
-    `#!/bin/sh\nprintf '%s' "$PROBE_SECRET" > '${home}/env'\nps -axww -o pid=,args= > '${home}/ps'\nexec '${process.execPath}' "$@"\n`,
+    `#!${process.execPath}
+const {execFileSync,spawnSync}=require('node:child_process');
+const secret=process.env.PROBE_SECRET;
+const processes=execFileSync('/bin/ps',['-axww','-o','args='],{encoding:'utf8',maxBuffer:16*1024*1024});
+require('node:fs').writeFileSync(${JSON.stringify(path.join(home, 'seen.json'))},JSON.stringify({secret,leaked:processes.includes(secret.slice(0,43)),listed:processes.includes('nativeWorkerProcessEnvironment')}));
+process.exit(spawnSync(process.execPath,process.argv.slice(2),{stdio:'inherit'}).status??1);
+`,
   );
   await chmod(node, 0o755);
   await (
@@ -399,10 +406,12 @@ test('a native launch probe receives its environment without any process argv sh
     { stdin: inputs[probe], timeout: 10_000 },
   );
   assert.equal(result.exitCode, 0, result.stderr);
-  assert.equal(await readFile(path.join(home, 'env'), 'utf8'), canary);
-  const processes = await readFile(path.join(home, 'ps'), 'utf8');
-  assert.match(processes, /native-worker-env\.cjs'? \/bin\/sh/);
-  assert.equal(processes.includes(marker), false);
+  // `listed`: the listing covers the bootstrap, so the absence of a leak is meaningful.
+  assert.deepEqual(JSON.parse(await readFile(path.join(home, 'seen.json'), 'utf8')), {
+    secret: canary,
+    leaked: false,
+    listed: true,
+  });
 });
 
 test('a returned relaunch fence rejects cancellation during its last asynchronous read', async () => {

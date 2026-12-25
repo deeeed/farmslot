@@ -79,6 +79,19 @@ export async function execThroughNodeLink(
   );
 }
 
+/**
+ * Admits a command whose private stdin cannot use the link, which saves each input to disk. An
+ * empty command passes the slot's lease, grant and ownership checks before the direct request.
+ */
+export async function admitSlotCommand(vars: SlotVars, options: ExecOnSlotOptions): Promise<void> {
+  const admitted = await execThroughNodeLink(vars, ['true'], options, 'service');
+  if (admitted.exitCode !== 0)
+    throw new NodeLinkFailure(
+      'EXECUTION_FAILED',
+      `Node ${vars.machine} did not admit a command for ${vars.slotId}: ${admitted.stderr.trim()}`,
+    );
+}
+
 export async function taskRuntimeThroughNodeLink(
   vars: SlotVars,
   input: import('@farmslot/slot-config/task-runtime').TaskRuntimeRequest,

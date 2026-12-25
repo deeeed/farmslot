@@ -505,13 +505,13 @@ export async function execOnSlot(
       return pendingDeliveryTimeoutResult(EXEC_TIMEOUT_EXIT_CODE, error);
     }
   }
-  // The link saves each command's input to disk, so private stdin takes the direct exec request.
-  if (usesNodeLink(slotVars.machine) && opts.stdin === undefined) {
-    const { execThroughNodeLink } = await loadNodeLinkProcess();
-    const shell =
-      slotVars.osType === 'darwin' || slotVars.osType === 'macos' ? '/bin/zsh' : '/bin/bash';
-    const args = shell === '/bin/zsh' ? ['-f', '-c'] : ['--noprofile', '--norc', '-c'];
-    return execThroughNodeLink(slotVars, [shell, ...args, cmd], { ...opts, cwd, signal }, 'login');
+  if (usesNodeLink(slotVars.machine)) {
+    const { admitSlotCommand, execThroughNodeLink } = await loadNodeLinkProcess();
+    const mac = slotVars.osType === 'darwin' || slotVars.osType === 'macos';
+    const shell = mac ? ['/bin/zsh', '-f', '-c'] : ['/bin/bash', '--noprofile', '--norc', '-c'];
+    if (opts.stdin === undefined)
+      return execThroughNodeLink(slotVars, [...shell, cmd], { ...opts, cwd, signal }, 'login');
+    await admitSlotCommand(slotVars, { cwd, signal, timeout });
   }
   // The timeout belongs to the command after its support bundle is ready,
   // just as execLocal starts its timer at spawn. Resolution has its own bounded delivery wait.

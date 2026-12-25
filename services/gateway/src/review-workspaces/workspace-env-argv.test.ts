@@ -10,12 +10,15 @@ import { REVIEW_WORKSPACE_SCRIPT } from './workspace-node.js';
 
 /**
  * Runs the real allocator with a secret in its environment. A `git` wrapper records, from inside
- * the supervised fetch, the secret it received and every process argv alive at that moment.
+ * the supervised fetch, the secret it received and whether any live process argv shows it.
  */
 function canaryAllocator(
   t: { after: (fn: () => void | Promise<void>) => void },
   options: { block?: boolean; script?: string } = {},
 ) {
+  // Hooks run in registration order: stop the processes before the fixture deletes their files.
+  let stopProcesses = async () => {};
+  t.after(() => stopProcesses());
   const f = workspaceGitFixture(t);
   const canary = `canary-${randomUUID()}`;
   const bin = path.join(f.directory, 'bin');
@@ -29,7 +32,9 @@ const fs=require('node:fs'),{spawnSync,execFileSync}=require('node:child_process
 const args=process.argv.slice(2);
 if(args.includes('fetch')){
  const processes=execFileSync('ps',['-axww','-o','pid=,args='],{encoding:'utf8',maxBuffer:16*1024*1024});
- fs.writeFileSync(${JSON.stringify(`${seen}.tmp`)},JSON.stringify({secret:process.env.REVIEW_CANARY,pid:process.pid,supervisor:process.ppid,processes}));
+ fs.writeFileSync(${JSON.stringify(`${seen}.tmp`)},JSON.stringify({secret:process.env.REVIEW_CANARY,pid:process.pid,supervisor:process.ppid,
+  leaked:processes.includes(process.env.REVIEW_CANARY),
+  listed:processes.split('\\n').some(row=>Number(row.trim().split(' ')[0])===process.ppid&&row.includes(' -e '))}));
  fs.renameSync(${JSON.stringify(`${seen}.tmp`)},${JSON.stringify(seen)});
  if(${options.block === true})Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,60000);
 }
@@ -49,7 +54,7 @@ process.exit(spawnSync(${JSON.stringify(realGit)},args,{stdio:'inherit'}).status
       stdio: ['ignore', 'pipe', 'pipe'],
     },
   );
-  t.after(async () => {
+  stopProcesses = async () => {
     child.kill('SIGKILL');
     // The supervisor leads its own process group, which outlives a killed allocator.
     if (existsSync(seen)) {
@@ -61,15 +66,20 @@ process.exit(spawnSync(${JSON.stringify(realGit)},args,{stdio:'inherit'}).status
       }
     }
     await closed;
-  });
+  };
   let stderr = '';
   child.stderr.on('data', (chunk: Buffer) => (stderr += chunk.toString()));
   child.stdout.resume();
   const closed = new Promise<{ code: number | null; stderr: string }>((resolve) =>
     child.once('close', (code) => resolve({ code, stderr })),
   );
-  const observed = (): { secret?: string; pid: number; supervisor: number; processes: string } =>
-    JSON.parse(readFileSync(seen, 'utf8'));
+  const observed = (): {
+    secret?: string;
+    pid: number;
+    supervisor: number;
+    leaked: boolean;
+    listed: boolean;
+  } => JSON.parse(readFileSync(seen, 'utf8'));
   return { f, canary, seen, closed, observed };
 }
 
@@ -85,12 +95,10 @@ test('supervised Git receives its environment without any process argv or saved 
   const result = await closed;
   assert.equal(result.code, 0, result.stderr);
   assert.equal(readFileSync(path.join(f.workspace, 'source', 'source.txt'), 'utf8'), 'head\n');
-  const { secret, supervisor, processes } = observed();
+  const { secret, leaked, listed } = observed();
   assert.equal(secret, canary);
-  // The listing includes the live supervisor, so the absence below is meaningful.
-  const line = processes.split('\n').find((row) => Number(row.trim().split(' ')[0]) === supervisor);
-  assert.match(line ?? '', / -e /);
-  assert.equal(processes.includes(canary), false);
+  assert.equal(listed, true, 'the process listing covers the live supervisor');
+  assert.equal(leaked, false);
   assert.deepEqual(filesContaining(f.root, canary), []);
 });
 

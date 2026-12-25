@@ -1,7 +1,4 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
 import test from 'node:test';
 
 import { WebSocket } from 'ws';
@@ -61,21 +58,8 @@ test('remote exec with stdin needs a node that declares exec stdin support', asy
   }
 });
 
-test('a slot command with stdin skips the disk-backed node link and needs stdin support', async (t) => {
+test('a remote slot command with stdin needs a node that declares exec stdin support', async (t) => {
   const machine = 'slot-exec-stdin';
-  const root = await mkdtemp(path.join(os.tmpdir(), 'slot-exec-stdin-'));
-  const previousPool = process.env.FARMSLOT_POOL_DIR;
-  process.env.FARMSLOT_POOL_DIR = path.join(root, 'pool');
-  t.after(async () => {
-    if (previousPool === undefined) delete process.env.FARMSLOT_POOL_DIR;
-    else process.env.FARMSLOT_POOL_DIR = previousPool;
-    await rm(root, { recursive: true, force: true });
-  });
-  await mkdir(path.join(root, 'pool'));
-  await writeFile(
-    path.join(root, 'pool', `${machine}.json`),
-    JSON.stringify({ machine, env: { FARMSLOT_NODE_LINK_ENABLED: '1' } }),
-  );
   const sent: { method: string; params: Record<string, unknown> }[] = [];
   const ws = {
     readyState: WebSocket.OPEN,
