@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Template: install-perf-nightly.sh fills in __CHECKOUT__, __CANARY_HOME__ and __FARMSLOT_HOME__. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.farmslot.perf-nightly</string>
+  <key>ProgramArguments</key>
+  <array>
+    <!-- A login shell: the run needs the host's asdf node, yarn and farmslot on PATH. -->
+    <string>/bin/zsh</string>
+    <string>-lc</string>
+    <string>exec "$CANARY_CHECKOUT/scripts/runner-validation/canary/perf-nightly.sh"</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>CANARY_CHECKOUT</key>
+    <string>__CHECKOUT__</string>
+    <key>CANARY_HOME</key>
+    <string>__CANARY_HOME__</string>
+    <key>FARMSLOT_HOME</key>
+    <string>__FARMSLOT_HOME__</string>
+  </dict>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>2</integer>
+    <key>Minute</key>
+    <integer>30</integer>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>__CANARY_HOME__/perf-launchd.log</string>
+  <key>StandardErrorPath</key>
+  <string>__CANARY_HOME__/perf-launchd.log</string>
+  <!-- Background would throttle the CPU and disk this job measures. -->
+  <key>ProcessType</key>
+  <string>Interactive</string>
+</dict>
+</plist>
