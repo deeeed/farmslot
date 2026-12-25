@@ -561,7 +561,8 @@ try {
   await poll('the link to drop', async () => (apps.admin.connected() ? undefined : true), 30_000);
   await apps.admin.connect();
   await apps.guest.connect();
-  await settle('gateway restarted, link dropped in the middle of the full list', 'full');
+  assert.equal(apps.admin.link.cutAt, '', 'The first reply after the restart was the whole list');
+  await settle('gateway restarted, link dropped in the middle of the full list');
 } catch (error) {
   failure = error;
 }
