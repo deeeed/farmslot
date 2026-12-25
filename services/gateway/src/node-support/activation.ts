@@ -205,7 +205,7 @@ export async function nodeSupportRetentionReferences(
   // Last, after everything that can fail: the lookup below follows with no turn in between, so
   // it finds the scans fresh and rescans only what changed meanwhile.
   const supportRoot = farmPathsForSlot(vars).code.support;
-  await scanNodeSupportHashes(runs, supportRoot);
+  const scans = await scanNodeSupportHashes(runs, supportRoot);
   const scanned = [...new Map([...runs, ...getAllRuns()].map((run) => [run.id, run])).values()];
   return {
     selectionPaths,
@@ -225,6 +225,7 @@ export async function nodeSupportRetentionReferences(
       scanned,
       supportRoot,
       Object.keys(nodeInventory.bundles),
+      scans,
     ),
   };
 }

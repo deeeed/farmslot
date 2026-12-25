@@ -259,3 +259,28 @@ test('concurrent passes over separate reads of the same runs keep their own scan
     [1, 1, 1, 1, 1],
   ]);
 });
+
+test('a pass keeps its scans while more roots than the cache holds are scanned at once', async (t) => {
+  let now = 1_000_000;
+  t.mock.method(performance, 'now', () => (now += 10));
+  const inventory = async (root: string) => {
+    const counted = Array.from({ length: 3 }, (_, index) =>
+      countedRun(`roots-${index}`, { dir: `${root}/${hash(700 + index)}` }),
+    );
+    const runs = counted.map(({ run }) => run);
+    const passScans = await scanNodeSupportHashes(runs, root);
+    // Changed since the pass: the handed-over scan is still checked against the stamp.
+    runs[0].steps[0].outputs = { dir: `${root}/${hash(710)}` };
+    runs[0].updatedAt = '2026-11-13T00:00:03.000Z';
+    assert.deepEqual(
+      referencedNodeSupportHashes(runs, root, undefined, passScans),
+      [710, 701, 702].map(hash),
+    );
+    return counted.map(({ scans }) => scans());
+  };
+  const roots = Array.from({ length: RUN_SUPPORT_SCAN_PATTERNS + 1 }, (_, i) => `/concurrent/${i}`);
+  assert.deepEqual(
+    await Promise.all(roots.map(inventory)),
+    roots.map(() => [2, 1, 1]),
+  );
+});

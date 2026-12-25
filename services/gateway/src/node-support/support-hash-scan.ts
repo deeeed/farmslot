@@ -73,7 +73,7 @@ const SCAN_SLICE_MS = 8;
  * Keyed by the record that was read: a load, archive read or disk read gives a new object, so
  * concurrent inventories keep their own scans, and a scan goes with its record.
  */
-type RunSupportHashScans = WeakMap<Run, RunSupportHashScan>;
+export type RunSupportHashScans = WeakMap<Run, RunSupportHashScan>;
 
 /** Each support pattern's last scan of each record. */
 const runSupportHashScans = new Map<string, RunSupportHashScans>();
@@ -118,12 +118,13 @@ function currentScan(
 
 /**
  * Scan runs ahead of `referencedNodeSupportHashes`, yielding between slices. That synchronous
- * call then rescans only the runs that changed or expired while this one yielded.
+ * call then rescans only the runs that changed or expired while this one yielded. Pass it the
+ * returned scans: passes over other roots can drop this root's from the shared cache meanwhile.
  */
 export async function scanNodeSupportHashes(
   runs: readonly Run[],
   supportRoot?: string,
-): Promise<void> {
+): Promise<RunSupportHashScans> {
   const matcher = supportPathMatcher(supportRoot);
   const scans = scansFor(matcher);
   const maxAgeMs = RUN_SUPPORT_SCAN_MAX_AGE_MS - SCAN_REFRESH_AHEAD_MS;
@@ -134,6 +135,7 @@ export async function scanNodeSupportHashes(
     await nextTurn();
     sliceStart = performance.now();
   }
+  return scans;
 }
 
 /** Every hash the runs reference or, with `among`, those of its hashes that they reference. */
@@ -141,10 +143,11 @@ export function referencedNodeSupportHashes(
   runs: readonly Run[],
   supportRoot?: string,
   among?: readonly string[],
+  passScans?: RunSupportHashScans,
 ): string[] {
   // Built once per call: the scan reaches every string of every changed run record.
   const matcher = supportPathMatcher(supportRoot);
-  const scans = scansFor(matcher);
+  const scans = passScans ?? scansFor(matcher);
   const hashes = new Set<string>();
   const wanted = among && new Set(among);
   for (const run of runs) {
