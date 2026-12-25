@@ -20,7 +20,7 @@ const STATE = `const view=all.find(e=>e.tagName==='NATIVE-SESSION-VIEW');
     alert:text(id('native-session-health-banner')??id('native-session-health-pill')),
     strip:Boolean(id('native-session-health-banner')),meter:text(id('native-context-meter-toggle')),
     started:view?.session?.startedAt??'',runner:view?.session?.runner??'',
-    details:Boolean(id('native-session-health-details')),rollover:text(id('native-session-rollover-open')),
+    cost:view?.session?.liveUsage?.costUsd??0,details:Boolean(id('native-session-health-details')),rollover:text(id('native-session-rollover-open')),
     panel:text(id('native-session-rollover')),error:text(id('native-session-rollover-error')),
     confirm:text(id('native-session-rollover-confirm')),
     lanes:all.filter(e=>e.dataset?.pinnedLane&&shown(e)).map(lane),
@@ -84,6 +84,8 @@ await runProof(
       await click("id('native-session-health-pill')");
       await reach((s) => s.details && s.rollover, 'health details');
       await click("id('native-session-rollover-open')");
+      // The details give way, so the confirmation is never pushed off a short screen.
+      await reach((s) => s.panel && !s.details, 'the confirmation alone');
     };
     const results = {};
 
@@ -109,7 +111,11 @@ await runProof(
       const quiet = await reach((s) => s.selected === healthy && /13%/.test(s.meter), 'meter 13%');
       assert.equal(quiet.runner, 'antigravity');
       assert.equal(Math.round(quiet.bytes / MIB), 61);
-      assert.equal(Math.round((Date.now() - Date.parse(quiet.started)) / 3_600_000), 34);
+      assert.equal(quiet.cost, 250);
+      const hours = Math.round((Date.now() - Date.parse(quiet.started)) / 3_600_000);
+      // Only macOS lets the fixture backdate a journal's birth; elsewhere only spend is proven here.
+      if (process.platform === 'darwin') assert.equal(hours, 34);
+      else log('age not proven: this system cannot backdate a journal');
       assert.deepEqual([quiet.alert, quiet.strip, quiet.rollover], ['', false, '']);
       await shot(`old-healthy-${name}`);
       await chat(full);
@@ -118,7 +124,7 @@ await runProof(
       await shot(`old-full-${name}`);
       results[name] = { healthy: quiet, full: alert };
     }
-    log('age and spend stay quiet');
+    log('an old or costly session stays quiet');
 
     // 1. Just under 512 MiB: nothing to see.
     await resize(page, 1280, 860, false);

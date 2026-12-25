@@ -98,6 +98,8 @@ export interface SessionHealthDetailsModel {
 export interface SessionHealthDetailsActions {
   onConfirmHandover(): void;
   onCompact(): void;
+  /** The rollover asks in its own panel, so this one gives way to it. */
+  onRollOver(): void;
   onSnooze(): void;
   onClose(): void;
 }
@@ -163,7 +165,7 @@ export function renderSessionHealthDetails(
               Compact context
             </button>`
           : nothing}
-        ${rollover}
+        <span @click=${actions.onRollOver}>${rollover}</span>
         ${model.snoozed
           ? nothing
           : html`<button

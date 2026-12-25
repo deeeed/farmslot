@@ -392,6 +392,8 @@ function hostBannerActions(context: HostBannerContext): SessionHealthBannerActio
       setPanel(undefined);
       focusControlAfterUpdate(host, 'native-session-health-pill');
     },
+    // No focus change: the rollover panel takes it.
+    onRollOver: () => setPanel(undefined),
     onClose: closePanel,
   };
 }
