@@ -15,17 +15,31 @@ const TSX_TESTS = path.resolve(import.meta.dirname, 'run-tsx-tests.mjs');
 /** A check that queues when it should not would wait for as long as this process runs. */
 const LIMIT = { timeout: 30_000 };
 
+// Detached groups do not receive the terminal's Ctrl-C. A signal can skip t.after.
+const live = new Set();
+function stopGroup(child) {
+  if (!live.has(child)) return;
+  try {
+    process.kill(-child.pid, 'SIGKILL');
+  } catch (error) {
+    // The process may have exited just before Node delivers its exit event.
+    if (error.code !== 'ESRCH') throw error;
+  }
+}
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+  process.once(signal, () => {
+    for (const child of live) stopGroup(child);
+    process.kill(process.pid, signal);
+  });
+}
+
 /** A private lease directory and an environment without the caller's lease or CI marker. */
 function sandbox(t, extra = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), 'host-lease-'));
   const children = [];
   t.after(async () => {
-    for (const child of children) {
-      if (child.exitCode !== null || child.signalCode !== null) continue;
-      // The whole group: an entrypoint that did not queue has started checks of its own.
-      process.kill(-child.pid, 'SIGKILL');
-      await once(child, 'close');
-    }
+    for (const child of children) stopGroup(child);
+    await Promise.all(children.map((child) => child.closed));
     rmSync(dir, { recursive: true, force: true });
   });
   const env = { ...process.env, [DIR_ENV]: dir, ...extra };
@@ -43,6 +57,9 @@ function start(box, args, env = box.env) {
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   box.children.push(child);
+  live.add(child);
+  child.once('exit', () => live.delete(child));
+  child.closed = once(child, 'close');
   child.output = '';
   for (const stream of [child.stdout, child.stderr])
     stream.setEncoding('utf8').on('data', (chunk) => {
@@ -58,7 +75,7 @@ function run(box, body, env) {
 
 /** Wait for `pattern` in the output; fails when the child ends or 20 s pass without it. */
 async function until(child, pattern) {
-  const closed = once(child, 'close').then(() => 'closed');
+  const closed = child.closed.then(() => 'closed');
   const signal = AbortSignal.timeout(20_000);
   while (!pattern.test(child.output)) {
     const event = await Promise.race([once(child, 'output', { signal }), closed]);
@@ -101,7 +118,7 @@ test(
         ...box.env,
         [LEASE_ENV]: lease,
       });
-      await once(child, 'close');
+      await child.closed;
       assert.equal(child.output, 'held\n', lease);
     }
   },
@@ -110,8 +127,9 @@ test(
 test('a check runs without the limit where ps cannot report start times', LIMIT, async (t) => {
   const box = sandbox(t);
   const child = run(box, 'console.log(acquireHostLease());', { ...box.env, PATH: box.dir });
-  await once(child, 'close');
-  assert.match(child.output, /no shared limit: ps.*\nunavailable\n/);
+  await child.closed;
+  assert.match(child.output, /no shared limit: ps/);
+  assert.match(child.output, /^unavailable$/m);
   assert.deepEqual(readdirSync(box.dir), []);
 });
 
@@ -123,7 +141,7 @@ test('a waiter names the holder and takes the slot when the holder is killed', L
   assert.match(waiter.output, new RegExp(`pid ${holder.pid} \\(.+\\) in `));
   assert.doesNotMatch(waiter.output, /^held$/m);
   holder.kill('SIGKILL');
-  await once(waiter, 'close');
+  await waiter.closed;
   assert.match(waiter.output, /^held$/m);
 });
 
@@ -133,7 +151,7 @@ test('a reused PID does not keep a dead holder’s slot', LIMIT, async (t) => {
   const slot = path.join(box.dir, 'slot-0.1');
   writeFileSync(slot, JSON.stringify({ ...lease, start: processStart(process.pid) - 60_000 }));
   const child = run(box, 'console.log(acquireHostLease());');
-  await once(child, 'close');
+  await child.closed;
   assert.equal(child.output, 'held\n');
 
   // The same PID with its real start time does hold the slot.
@@ -155,7 +173,7 @@ test('CI and a zero limit skip the lease without touching the directory', LIMIT,
   ]) {
     const box = sandbox(t, extra);
     const child = run(box, 'console.log(acquireHostLease());');
-    await once(child, 'close');
+    await child.closed;
     assert.equal(child.output, `${expected}\n`);
     assert.deepEqual(readdirSync(box.dir), []);
   }
@@ -180,7 +198,7 @@ test(
        }, 150);`,
       ),
     );
-    await Promise.all(children.map((child) => once(child, 'close')));
+    await Promise.all(children.map((child) => child.closed));
     let running = 0;
     let peak = 0;
     for (const mark of readFileSync(log, 'utf8')) {
@@ -221,7 +239,7 @@ test('listing workspaces and running one test file do not queue', LIMIT, async (
     start(box, [TYPECHECK, '--list']),
     start(box, [TSX_TESTS, path.join(testFiles(box), 'a.test.ts')]),
   ];
-  await Promise.all(light.map((child) => once(child, 'close')));
+  await Promise.all(light.map((child) => child.closed));
   assert.match(light[0].output, /@farmslot\/gateway/);
   assert.match(light[1].output, /a\.test\.ts/);
   for (const child of light) assert.doesNotMatch(child.output, /queued/);
