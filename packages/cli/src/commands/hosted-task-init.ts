@@ -44,6 +44,14 @@ import {
 
 import { isLocalPool } from '../slot-context.js';
 
+import {
+  artifactOnlyReplay,
+  optional,
+  string,
+  stringFields,
+  strings,
+  terminalContract,
+} from './hosted-task-validators.js';
 import { projectRecipeHostOptions } from './recipe-project.js';
 import { cliInstallation } from './task.js';
 
@@ -64,6 +72,8 @@ export interface HostedTaskInitRequest {
     selectionReason: SelectedExecutionTemplate['reason'];
     candidate?: { relativePath: string; markdown: string };
   };
+  /** An eval trial's library selection; a node that cannot apply it refuses the request. */
+  recipeLibraries?: string[];
   taskDocumentAdditions?: string;
   templateProvenance?: HandoffMetadata['templateProvenance'];
 }
@@ -85,76 +95,6 @@ const selectionReasons = [
   'single-domain-candidate',
   'single-general-candidate',
 ];
-const string = (value: unknown): value is string => typeof value === 'string';
-const flag = (value: unknown): value is boolean => typeof value === 'boolean';
-const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every(string);
-const optional = (value: unknown, check: (entry: unknown) => boolean) =>
-  value === undefined || check(value);
-const stringFields = (value: Record<string, unknown>, keys: readonly string[]) =>
-  keys.every((key) => optional(value[key], string));
-
-/** A replay whose run recorded no base declares none; a present base must still be a string. */
-function artifactOnlyReplay(value: unknown): boolean {
-  return (
-    isRecord(value) &&
-    optional(value.base, string) &&
-    optional(value.ignoredPaths, strings) &&
-    optional(value.uncommittedOutput, flag)
-  );
-}
-
-function terminalContract(value: unknown): value is WorkerTerminalContractDocument {
-  if (
-    !isRecord(value) ||
-    value.schemaVersion !== 1 ||
-    !string(value.flowType) ||
-    typeof value.requireSignal !== 'boolean' ||
-    !string(value.resolvedAt) ||
-    !['builtin', 'project'].includes(String(value.source)) ||
-    !isRecord(value.commands) ||
-    !Array.isArray(value.whenPresent) ||
-    ![value.unattendedCompletion, value.uncommittedOutput].every((stamp) => optional(stamp, flag))
-  )
-    return false;
-  const commands = value.commands;
-  return (
-    ['complete', 'no-change', 'blocked'].every((key) => {
-      const command = commands[key];
-      return isRecord(command) && optional(command.report, string) && strings(command.artifacts);
-    }) &&
-    value.whenPresent.every(
-      (entry) => isRecord(entry) && string(entry.path) && strings(entry.alsoRequire),
-    ) &&
-    optional(
-      value.acceptance,
-      (entry) =>
-        isRecord(entry) &&
-        ['require', 'allowWeak'].every((key) =>
-          optional(entry[key], (v) => typeof v === 'boolean'),
-        ),
-    ) &&
-    stringFields(value, ['mode']) &&
-    ['claimReviewGate', 'publicationReview'].every((key) =>
-      optional(value[key], (entry) => typeof entry === 'boolean'),
-    ) &&
-    optional(value.acceptanceContractVersion, (entry) => entry === 1) &&
-    optional(value.recordedEvidenceContractVersion, (entry) => Number.isInteger(entry)) &&
-    optional(
-      value.deterministicChecks,
-      (entries) =>
-        Array.isArray(entries) &&
-        entries.every(
-          (entry) =>
-            isRecord(entry) &&
-            string(entry.checklist) &&
-            Number.isInteger(entry.stepNumber) &&
-            string(entry.reference) &&
-            string(entry.command),
-        ),
-    )
-  );
-}
-
 function provenance(value: unknown): boolean {
   return (
     isRecord(value) &&
@@ -218,6 +158,7 @@ function isHostedRequest(value: unknown): value is HostedTaskInitRequest {
           'runner',
           'scriptedCommand',
           'binding',
+          'recipeLibraries',
           'task',
           'template',
           'taskDocumentAdditions',
@@ -240,7 +181,9 @@ function isHostedRequest(value: unknown): value is HostedTaskInitRequest {
       'linkedDescriptionsMarkdown',
       'commentSummaryMarkdown',
     ]) ||
-    !optional(task.task.acceptanceCriteria, strings) ||
+    ![task.task.acceptanceCriteria, value.recipeLibraries].every((entry) =>
+      optional(entry, strings),
+    ) ||
     !isRecord(task.handoff) ||
     !string(task.handoff.surface) ||
     !string(task.handoff.project) ||
@@ -654,15 +597,19 @@ export async function runHostedTaskInit(inputFile: string): Promise<TaskInitResu
       });
     }
     const host = await hostedTaskRecipeHostOptions(slot, request.task.domain);
-    return await shared.withProjectRecipeHost(host, async (selectedHost) => {
-      if (
-        !selectedHost.provider.commandOptions?.task ||
-        !Array.isArray(selectedHost.provider.commandOptions.task.stepGates)
-      )
-        throw refusal('The selected provider does not declare task gates.');
-      const execution = await shared.projectTaskExecution(selectedHost, installation);
-      return produce(execution);
-    });
+    const { recipeLibraries } = request;
+    return await shared.withProjectRecipeHost(
+      { ...host, recipeLibraries },
+      async (selectedHost) => {
+        if (
+          !selectedHost.provider.commandOptions?.task ||
+          !Array.isArray(selectedHost.provider.commandOptions.task.stepGates)
+        )
+          throw refusal('The selected provider does not declare task gates.');
+        const execution = await shared.projectTaskExecution(selectedHost, installation);
+        return produce(execution);
+      },
+    );
   } finally {
     if (candidateSourceDir) fs.rmSync(candidateSourceDir, { recursive: true, force: true });
     if (stat.isFile() || stat.isSymbolicLink()) fs.rmSync(file, { force: true });

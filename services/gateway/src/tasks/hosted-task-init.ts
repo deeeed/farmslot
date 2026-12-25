@@ -182,6 +182,8 @@ export interface HostedTaskInput {
   binding: 'project' | 'static';
   task: Omit<TaskInitSpec, 'execution' | 'markCommand' | 'template'>;
   template: SelectedExecutionTemplate;
+  /** An eval trial's library selection; an older node refuses the request over the unknown field. */
+  recipeLibraries?: string[];
   /** Frozen bytes for an experiment-local template, transported to the task runtime. */
   candidateTemplateMarkdown?: string;
 }
@@ -218,6 +220,7 @@ export function hostedTaskRequest(slotId: string, input: HostedTaskInput): strin
     ...(input.runner === 'scripted' ? { runner: 'scripted' } : {}),
     ...(input.scriptedCommand ? { scriptedCommand: true } : {}),
     binding: input.binding,
+    ...(input.recipeLibraries ? { recipeLibraries: input.recipeLibraries } : {}),
     task: input.task,
     template: {
       sourceId: input.template.entry.sourceId,

@@ -1,0 +1,219 @@
+// The trial-only recipe library selector: what `eval.trial.start` admits, what the task pinned of
+// it, and the RECIPE_LIBRARY_PATH the trial's worker gets on every launch.
+import path from 'node:path';
+
+import {
+  type EvalPinnedRecipeLibrary,
+  type EvalRecipeLibraryRecord,
+  type EvalRecipeLibrarySource,
+  type EvalTrialStartParams,
+  libraryAppliesToDomain,
+  type Run,
+} from '@farmslot/protocol';
+import { resolveEffectiveDomain } from '@farmslot/slot-config';
+
+import {
+  loadProjectVars,
+  loadSlotVars,
+  type RawProjectJson,
+  type SlotVars,
+} from '../core/config.js';
+import {
+  type ProjectCommandEnvOptions,
+  projectCommandEnvOptions,
+  recipeLibraryPathEntries,
+  resolveProjectCommandEnv,
+} from '../core/project-env.js';
+import { shellQuote } from '../core/tmux.js';
+import { workerShellPrefix } from '../runners/launch-command.js';
+import { getRun } from '../runs/store.js';
+import { type BoundTaskLibraries, boundTaskLibraries } from '../tasks/pinned-libraries.js';
+
+import { sha256Text, stableJson } from './package-store.js';
+import { EVAL_TRIAL_START_VALIDATION_PREFIX } from './trial-validation.js';
+
+/** Packs list a domain's libraries here, the provider's bundled one first. */
+const LIBRARY_LIST_ENV = 'MM_HARNESS_LIBRARIES';
+
+const refuse = (message: string): never => {
+  throw new Error(`${EVAL_TRIAL_START_VALIDATION_PREFIX} recipeLibraries ${message}`);
+};
+
+/** The requested names, or undefined when the trial makes no selection. */
+export function trialRecipeLibraryNames(params: EvalTrialStartParams): string[] | undefined {
+  const value: unknown = params.recipeLibraries;
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length === 0)
+    return refuse('must be a non-empty array of library names');
+  const names = value.map((entry: unknown) =>
+    typeof entry === 'string' && entry.trim()
+      ? entry.trim()
+      : refuse('entries must be non-empty strings'),
+  );
+  const duplicate = names.find((name, index) => names.indexOf(name) !== index);
+  if (duplicate !== undefined) refuse(`lists "${duplicate}" more than once`);
+  return names;
+}
+
+function domainEnv(
+  project: RawProjectJson,
+  domain: string | undefined,
+  name: string,
+): string | undefined {
+  const env = project.command_env;
+  const overlay = domain ? env?.domains?.[domain] : undefined;
+  if (overlay?.set?.[name] !== undefined) return String(overlay.set[name]);
+  if (overlay?.unset?.includes(name) || env?.set?.[name] === undefined) return undefined;
+  return String(env.set[name]);
+}
+
+/** Every library the project declares for a domain, read from its configuration only. */
+export function declaredRecipeLibraries(
+  project: RawProjectJson,
+  domain: string | undefined,
+): EvalRecipeLibrarySource[] {
+  const sources = new Map<string, EvalRecipeLibrarySource>();
+  const add = (source: Omit<EvalRecipeLibrarySource, 'declarationSha256'>, declaration: unknown) =>
+    sources.set(source.name, {
+      ...source,
+      declarationSha256: sha256Text(stableJson({ name: source.name, declaration })),
+    });
+  for (const library of project.recipe?.libraries ?? [])
+    if (libraryAppliesToDomain(library, domain))
+      add(
+        {
+          name: library.name,
+          kind: 'library',
+          owner: library.owner,
+          ...(library.revision ? { revision: library.revision } : {}),
+        },
+        library,
+      );
+  for (const { name, entry } of recipeLibraryPathEntries(
+    domainEnv(project, domain, 'RECIPE_LIBRARY_PATH'),
+  ))
+    if (!sources.has(name)) add({ name, kind: 'path' }, entry);
+  const provider = project.recipe?.provider;
+  const bundled = domainEnv(project, domain, LIBRARY_LIST_ENV)?.split(',')[0]?.trim();
+  if (provider && bundled && !sources.has(bundled))
+    add(
+      {
+        name: bundled,
+        kind: 'bundled',
+        ...(provider.revision ? { revision: provider.revision } : {}),
+      },
+      provider,
+    );
+  return [...sources.values()];
+}
+
+/** The admitted selection as trial, package and run metadata; empty when the trial makes none. */
+export async function resolveTrialRecipeLibraries(
+  params: EvalTrialStartParams,
+): Promise<EvalRecipeLibraryRecord> {
+  const requested = trialRecipeLibraryNames(params);
+  if (!requested) return {};
+  const { projectJson } = await loadProjectVars(params.project);
+  const slot = params.slotId ? await loadSlotVars(params.slotId) : undefined;
+  const domain =
+    resolveEffectiveDomain(params.domain, slot?.domain) ?? projectJson.default_domain ?? undefined;
+  const declared = declaredRecipeLibraries(projectJson, domain);
+  const scope = `project ${params.project}, domain ${domain ?? 'none'}`;
+  const available = declared.map(({ name }) => name).join(', ') || 'none';
+  const unknown = requested.filter((name) => !declared.some((source) => source.name === name));
+  if (unknown.length)
+    refuse(`names ${unknown.join(', ')}, not available for ${scope}; available: ${available}`);
+  const bundled = declared.find(({ kind }) => kind === 'bundled');
+  if (bundled && !requested.includes(bundled.name))
+    refuse(`must include ${bundled.name}, which the recipe provider of ${scope} bundles`);
+  return {
+    recipeLibraries: {
+      requested,
+      resolved: declared.filter(({ name }) => requested.includes(name)),
+    },
+  };
+}
+
+type TrialRun = Partial<Pick<Run, 'engineState' | 'taskFile'>> | null | undefined;
+
+const boundLibraries = (run: TrialRun): BoundTaskLibraries | undefined =>
+  run?.taskFile ? boundTaskLibraries(path.dirname(run.taskFile)) : undefined;
+
+/**
+ * Refuse a task whose binding differs from the trial's selection. The trial's effective domain is
+ * final only on its slot, and a node could resolve the project differently from the gateway.
+ */
+export function assertTrialLibrariesBound(run: TrialRun): void {
+  const selection = run?.engineState?.evalExperiment?.recipeLibraries;
+  const bound = boundLibraries(run);
+  if (!selection || !bound) return;
+  const names = bound.libraries.map(({ name }) => name);
+  const missing = selection.resolved.filter(
+    ({ name, kind }) =>
+      (kind === 'library' && !names.includes(name)) ||
+      (kind === 'bundled' && (!bound.bundled || !names.includes(bound.bundled))),
+  );
+  const extra = names.filter(
+    (name) => name !== bound.bundled && !selection.requested.includes(name),
+  );
+  if (missing.length || extra.length)
+    throw new Error(
+      `The task's recipe libraries differ from the trial's selection (${selection.requested.join(', ')}): bound ${names.join(', ') || 'none'}.`,
+    );
+}
+
+/** The selection with the content its task pinned, for the package. */
+export function withPinnedRecipeLibraries(
+  record: EvalRecipeLibraryRecord,
+  taskDir: string,
+): EvalRecipeLibraryRecord {
+  if (!record.recipeLibraries) return {};
+  const pinned = boundTaskLibraries(taskDir)?.libraries.map(
+    ({ name, head, sourceFingerprint }): EvalPinnedRecipeLibrary => ({
+      name,
+      head,
+      sourceFingerprint,
+    }),
+  );
+  return { recipeLibraries: { ...record.recipeLibraries, ...(pinned ? { pinned } : {}) } };
+}
+
+/** What limits a trial worker's RECIPE_LIBRARY_PATH; empty without a selection and for a judge. */
+export function trialLibraryBindings(
+  run: TrialRun,
+  role?: string | null,
+): Pick<ProjectCommandEnvOptions, 'selectedLibraries'> {
+  const selection = run?.engineState?.evalExperiment?.recipeLibraries;
+  if (!selection || role === 'review') return {};
+  const bound = boundLibraries(run);
+  return {
+    selectedLibraries: {
+      names: selection.requested,
+      bound: new Map(bound?.libraries.map(({ name, path: root }) => [name, root])),
+    },
+  };
+}
+
+/**
+ * workerShellPrefix for a relaunch that carries no project environment (reload, recovery, cold
+ * continuation), so the replacement worker keeps the trial's libraries.
+ */
+export async function relaunchShellPrefix(
+  vars: SlotVars,
+  runId: string | undefined,
+): Promise<string> {
+  return `${await trialLibraryShellPrefix(vars, runId)}${workerShellPrefix(vars.slotId, runId)}`;
+}
+
+/** Empty without a selection. */
+async function trialLibraryShellPrefix(vars: SlotVars, runId: string | undefined): Promise<string> {
+  const run = runId ? getRun(runId) : undefined;
+  const bindings = trialLibraryBindings(run);
+  if (!run || !bindings.selectedLibraries) return '';
+  const project = await loadProjectVars(run.project);
+  const { set } = resolveProjectCommandEnv(project.projectJson, {
+    ...projectCommandEnvOptions(vars, project, resolveEffectiveDomain(run.domain, vars.domain)),
+    ...bindings,
+  });
+  return `export RECIPE_LIBRARY_PATH=${shellQuote(set.RECIPE_LIBRARY_PATH ?? '')} && `;
+}

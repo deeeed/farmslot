@@ -33,6 +33,7 @@ import {
   tmuxShellSnippet,
 } from '../core/tmux.js';
 import { blindTrialWorkerBoundary } from '../evals/blind-git.js';
+import { relaunchShellPrefix } from '../evals/trial-recipe-libraries.js';
 import { canonicalAgentContextTarget } from '../methods/dispatch/role-target.js';
 import { resolveDispatchSafetyTier } from '../methods/dispatch/safety-tier.js';
 import { ensureNodeSupportBundle } from '../node-support/ensure.js';
@@ -43,7 +44,6 @@ import {
   effectiveModelQuestionsForRun,
   explicitPiHarnessProfileForRun,
   modelQuestionsForRun,
-  workerShellPrefix,
 } from '../runners/launch-command.js';
 import { reconcileNativeRunAgentRuntime } from '../runners/native/worker-runtime.js';
 import {
@@ -899,7 +899,7 @@ export async function restoreTmuxWorker(
         );
     }
     const blindTrialBoundary = blindTrialWorkerBoundary(run, selected.role);
-    const launchCommand = `${workerShellPrefix(vars.slotId, run.id)}${buildRunnerSessionReloadCommand(
+    const launchCommand = `${await relaunchShellPrefix(vars, run.id)}${buildRunnerSessionReloadCommand(
       vars,
       runner,
       selected.model ?? run.metrics.model,

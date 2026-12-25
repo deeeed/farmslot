@@ -77,6 +77,16 @@ test('private request accepts the declared grammar and rejects executable or gat
   );
 });
 
+test('a library selection is part of the request grammar, so a node cannot ignore it', () => {
+  const selected = { ...request(), recipeLibraries: ['core'] };
+  assert.deepEqual(parseHostedTaskInitRequest(selected), selected);
+  for (const recipeLibraries of ['core', [1]])
+    assert.throws(
+      () => parseHostedTaskInitRequest({ ...request(), recipeLibraries }),
+      /invalid or forbidden/,
+    );
+});
+
 // A run that recorded no base declares none, and the guardrails say so. The
 // gateway used to send the prose placeholder `selected reference/base` instead,
 // which a worker then searched git history for (eval run 9317844e).

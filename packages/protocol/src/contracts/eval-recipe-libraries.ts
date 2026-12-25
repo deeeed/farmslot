@@ -1,0 +1,71 @@
+// Which recipe libraries an eval trial's worker may use, and what its task pinned of them.
+import { isRecord } from '../recipe/common.js';
+
+/** A library the project declares for the trial's domain. */
+export interface EvalRecipeLibrarySource {
+  name: string;
+  /**
+   * `library`: declared in `recipe.libraries[]`. `bundled`: ships inside the recipe provider.
+   * `path`: only an entry of the project's `RECIPE_LIBRARY_PATH`.
+   */
+  kind: 'library' | 'bundled' | 'path';
+  owner?: string;
+  /** Commit the project pins the source to; task initialization refuses any other. */
+  revision?: string;
+  /** SHA-256 of the project's declaration of this source, not of its content. */
+  declarationSha256: string;
+}
+
+/** Content the worker's task bound for one library, from its node-verified receipt. */
+export interface EvalPinnedRecipeLibrary {
+  /** Name in the task binding; a bundled library is recorded under the provider's own name. */
+  name: string;
+  head: string | null;
+  sourceFingerprint: string;
+}
+
+export interface EvalRecipeLibrarySelection {
+  requested: string[];
+  resolved: EvalRecipeLibrarySource[];
+  /** Absent until the task is initialized on its node. */
+  pinned?: EvalPinnedRecipeLibrary[];
+}
+
+/** Absent when the trial uses every library of its domain. */
+export interface EvalRecipeLibraryRecord {
+  recipeLibraries?: EvalRecipeLibrarySelection;
+}
+
+export const hasEvalRecipeLibraries = (value: Record<string, unknown>) =>
+  value.recipeLibraries == null || isEvalRecipeLibrarySelection(value.recipeLibraries);
+
+const isOptionalString = (value: unknown) => value === undefined || typeof value === 'string';
+const isDigest = (value: unknown) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+
+export function isEvalRecipeLibrarySelection(value: unknown): value is EvalRecipeLibrarySelection {
+  return (
+    isRecord(value) &&
+    Array.isArray(value.requested) &&
+    value.requested.length > 0 &&
+    value.requested.every((name) => typeof name === 'string') &&
+    Array.isArray(value.resolved) &&
+    value.resolved.every(
+      (entry) =>
+        isRecord(entry) &&
+        typeof entry.name === 'string' &&
+        ['library', 'bundled', 'path'].includes(String(entry.kind)) &&
+        isOptionalString(entry.owner) &&
+        isOptionalString(entry.revision) &&
+        isDigest(entry.declarationSha256),
+    ) &&
+    (value.pinned === undefined ||
+      (Array.isArray(value.pinned) &&
+        value.pinned.every(
+          (entry) =>
+            isRecord(entry) &&
+            typeof entry.name === 'string' &&
+            (entry.head === null || typeof entry.head === 'string') &&
+            typeof entry.sourceFingerprint === 'string',
+        )))
+  );
+}

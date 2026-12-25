@@ -1,0 +1,1 @@
+- `withProjectRecipeHost` accepts `recipeLibraries` to bind only the named project libraries. A task bound that way keeps to them: `RECIPE_LIBRARY_PATH` and the personal library no longer add to it.

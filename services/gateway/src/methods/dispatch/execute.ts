@@ -190,6 +190,7 @@ export {
   validateTicketRef,
 } from './ticket-ref.js';
 import { blindLaunchScript, blindTrialWorkerBoundary } from '../../evals/blind-git.js';
+import { trialLibraryBindings } from '../../evals/trial-recipe-libraries.js';
 import { ensureNodeSupportBundle } from '../../node-support/ensure.js';
 import { assertPinnedRunDispatchable } from '../../run-engine/pinned-prepare.js';
 import { admitWorkerLaunch } from '../../run-engine/worker-launch-preflight.js';
@@ -1838,6 +1839,7 @@ export async function dispatchExecute(
     projectVars,
     runDomain: currentRun?.domain,
     taskLibraries: pinnedTaskLibraries(taskDir),
+    ...trialLibraryBindings(currentRun),
     runId: params.runId,
   });
 

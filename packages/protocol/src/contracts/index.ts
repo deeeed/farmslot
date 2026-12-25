@@ -17,6 +17,7 @@ export * from './dispatch.js';
 export * from './eval-bench.js';
 export * from './eval-datasets.js';
 export * from './eval-isolation.js';
+export * from './eval-recipe-libraries.js';
 export * from './eval-rerun.js';
 export * from './evals.js';
 export * from './evidence-pr-summary.js';

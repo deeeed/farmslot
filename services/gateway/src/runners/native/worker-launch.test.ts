@@ -284,6 +284,23 @@ test('a bound worker launch resolves RECIPE_LIBRARY_PATH to its pinned libraries
   assert.equal(launch.environment.set.RECIPE_LIBRARY_PATH, `perps=${pin}:/plain`);
 });
 
+test('a native trial worker gets only its selected libraries', async () => {
+  const { launch } = await prepareNativeWorkerLaunch({
+    vars: makeVars(),
+    project: { command_env: { set: { RECIPE_LIBRARY_PATH: 'core=/dev/core:perps=/dev/perps' } } },
+    runner: 'claude',
+    model: 'opus',
+    role: 'primary',
+    safetyTier: 'sandboxed',
+    taskDir: 'tasks/proof',
+    selectedLibraries: { names: ['core'], bound: new Map([['core', '/pin/core']]) },
+    leaseId: 'proof-lease',
+    sessionId: 'proof-session',
+    prepareAccount: false,
+  });
+  assert.equal(launch.environment.set.RECIPE_LIBRARY_PATH, 'core=/pin/core');
+});
+
 test('native pi workers carry pool reasoning limits after project defaults and unsets', async () => {
   const name = 'FARMSLOT_PI_LITELLM_MODEL_LIMITS';
   const limits = JSON.stringify({ 'glm-5p3-flash': { reasoning: true } });

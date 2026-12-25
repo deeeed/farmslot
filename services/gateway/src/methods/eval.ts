@@ -82,6 +82,7 @@ import {
   type TrialStartCaller,
 } from '../evals/trial-admission.js';
 import { FIRST_OUTPUT_PENDING } from '../evals/trial-comparison-eligibility.js';
+import { resolveTrialRecipeLibraries } from '../evals/trial-recipe-libraries.js';
 import { EVAL_TRIAL_START_VALIDATION_PREFIX } from '../evals/trial-validation.js';
 import { resolveSkillsSourceOverrideForPlacement } from '../host-services/skills-override-placement.js';
 import { buildSmartBranch, ticketSlug } from '../intelligence/engine.js';
@@ -764,6 +765,7 @@ async function startTrial(
   );
   const axesDefaults = axesWithExecutionDefaults(params.axes, params);
   const domain = trialDomain(params);
+  const libraries = await resolveTrialRecipeLibraries(params);
   const skillsSource = trialSkillsSource(params);
   // Resolve once so the candidate template, package provenance and run share one snapshot.
   const skillsSourceOverride = skillsSource
@@ -796,6 +798,7 @@ async function startTrial(
     taskProfile: evalCase.taskProfile,
     prepareProfile,
     domain,
+    ...libraries,
     ...(requestedHarness ? { harnessProfile: requestedHarness.profile.id } : {}),
     ...(skillsSourceOverride
       ? { skillsSource: toPortableSkillsSourceOverride(skillsSourceOverride) }
@@ -879,6 +882,7 @@ async function startTrial(
       source: candidateStartRef.auto ? 'eval-reference' : 'eval-candidate',
     },
     role: 'candidate',
+    ...libraries,
     diff: unavailableDiff('eval-diff-pending'),
     axes,
     visualEvidence: [],
@@ -920,6 +924,7 @@ async function startTrial(
   const evalEngineState = {
     evalExperiment: {
       ...reviewOverride,
+      ...libraries,
       ...(params.postFreezeDebrief ? { postFreezeDebrief: true as const } : {}),
       ...(params.candidateTemplatePath && templateResolution.executionTemplate
         ? {
@@ -1041,6 +1046,7 @@ async function startTrial(
   };
   const trial: ExperimentTrial = {
     ...reviewOverride,
+    ...libraries,
     trialId,
     strategyId,
     caseId: evalCase.caseId,

@@ -30,6 +30,42 @@ export function pinnedTaskLibraries(taskDir: string): Map<string, string> {
   return libraries;
 }
 
+export interface BoundTaskLibraries {
+  /** The provider's bundled library, by the name the binding records. */
+  bundled?: string;
+  libraries: Array<{ name: string; path: string; head: string | null; sourceFingerprint: string }>;
+}
+
+/**
+ * Every recipe library a bound task recorded, the provider's bundled one included, read from the
+ * gateway's mirror. Undefined when the task is not initialized or binds no provider.
+ */
+export function boundTaskLibraries(taskDir: string): BoundTaskLibraries | undefined {
+  const file = path.join(taskDir, 'inputs/recipe-binding.json');
+  const binding: unknown = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : undefined;
+  if (!isRecord(binding) || !isRecord(binding.identity)) return undefined;
+  const { libraries } = binding.identity;
+  if (!Array.isArray(libraries)) throw new Error('The task binding records no recipe libraries.');
+  return {
+    ...(typeof binding.bundledLibrary === 'string' ? { bundled: binding.bundledLibrary } : {}),
+    libraries: libraries.map((library: unknown) => {
+      if (
+        !isRecord(library) ||
+        typeof library.name !== 'string' ||
+        typeof library.path !== 'string' ||
+        typeof library.sourceFingerprint !== 'string'
+      )
+        throw new Error('The task binding records an invalid recipe library.');
+      return {
+        name: library.name,
+        path: library.path,
+        head: typeof library.head === 'string' ? library.head : null,
+        sourceFingerprint: library.sourceFingerprint,
+      };
+    }),
+  };
+}
+
 /** The provider root a bound task recorded at task init, from the gateway's mirror of the task. */
 export function boundProviderRoot(taskDir: string): string | undefined {
   const file = path.join(taskDir, 'inputs/recipe-binding.json');

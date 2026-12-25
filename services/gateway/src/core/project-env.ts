@@ -14,14 +14,57 @@ import { shellExpressionForRemotePath } from './remote-paths.js';
 const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const UNRESOLVED_PLACEHOLDER_RE = /\{\{[^{}\n]+\}\}/;
 
-export interface ProjectCommandEnvOptions {
+export interface LibraryEnv {
+  /** Libraries a bound task pinned, by name: its RECIPE_LIBRARY_PATH entries resolve to them. */
+  taskLibraries?: ReadonlyMap<string, string>;
+  /** An eval trial's library selection: RECIPE_LIBRARY_PATH holds these libraries and no other. */
+  selectedLibraries?: SelectedRecipeLibraries;
+}
+
+export interface ProjectCommandEnvOptions extends LibraryEnv {
   domain?: string;
   /** Slot-aware expansion for domain values only. Base values remain literal. */
   expandDomainValue?: (value: string) => string;
   /** Frozen launch bindings replace project values before placeholder validation. */
   overrides?: Record<string, string>;
-  /** Libraries a bound task pinned, by name: its RECIPE_LIBRARY_PATH entries resolve to them. */
-  taskLibraries?: ReadonlyMap<string, string>;
+}
+
+export interface SelectedRecipeLibraries {
+  names: readonly string[];
+  /** Every library the trial's task bound, by the name its binding records. */
+  bound: ReadonlyMap<string, string>;
+}
+
+/** RECIPE_LIBRARY_PATH entries with the name recipe-runner gives each: a bare path's is its last part. */
+export function recipeLibraryPathEntries(
+  value: string | undefined,
+): Array<{ name: string; entry: string }> {
+  return (value ?? '')
+    .split(':')
+    .map((entry) => entry.trim())
+    .filter(Boolean)
+    .map((entry) => {
+      const separator = entry.indexOf('=');
+      const name = separator < 0 ? path.posix.basename(entry) : entry.slice(0, separator).trim();
+      return { name, entry };
+    });
+}
+
+/**
+ * The project's selected entries, bound to the task's copies, then the libraries the task bound
+ * that the project's path does not name, such as the provider's bundled one. Task initialization
+ * bound nothing outside the selection.
+ */
+function selectedLibraryPath(
+  value: string | undefined,
+  { names, bound }: SelectedRecipeLibraries,
+): string {
+  const entries = recipeLibraryPathEntries(value).filter(({ name }) => names.includes(name));
+  const listed = new Set(entries.map(({ name }) => name));
+  return [
+    ...entries.map(({ name, entry }) => (bound.has(name) ? `${name}=${bound.get(name)}` : entry)),
+    ...[...bound].filter(([name]) => !listed.has(name)).map(([name, root]) => `${name}=${root}`),
+  ].join(':');
 }
 
 function shellQuote(value: string): string {
@@ -38,12 +81,15 @@ export function resolveProjectCommandEnv(
   const raw = projectJson.command_env;
   const finish = (unset: string[], set: Record<string, string>) => {
     const libraries = set.RECIPE_LIBRARY_PATH;
-    const pinned: Record<string, string> =
-      libraries !== undefined && options.taskLibraries?.size
+    const pinned: Record<string, string> = options.selectedLibraries
+      ? { RECIPE_LIBRARY_PATH: selectedLibraryPath(libraries, options.selectedLibraries) }
+      : libraries !== undefined && options.taskLibraries?.size
         ? { RECIPE_LIBRARY_PATH: rebindRecipeLibraryPath(libraries, options.taskLibraries) }
         : {};
     return {
-      unset: unset.filter((name) => !Object.hasOwn(options.overrides ?? {}, name)),
+      unset: unset.filter(
+        (name) => !Object.hasOwn(pinned, name) && !Object.hasOwn(options.overrides ?? {}, name),
+      ),
       set: { ...set, ...pinned, ...options.overrides },
     };
   };

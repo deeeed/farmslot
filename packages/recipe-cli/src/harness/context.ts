@@ -17,7 +17,6 @@ import { portableRepoIdentity } from '@farmslot/agent-runtime';
 import {
   DEFAULT_TASK_DIR,
   type ExecutionTemplateSourceRoot,
-  libraryAppliesToDomain,
   type ProjectConfig,
   type ProjectRecipeViewerConfig,
   type SourceEntryRef,
@@ -63,6 +62,7 @@ import {
   validateRelativeRecipePath,
 } from './host.js';
 import { gitLibraryProvenance } from './library-provenance.js';
+import { applicableLibraries, isSelectedLibrary } from './library-scope.js';
 import { type CliOptions, optionString, type ParsedArgs } from './parse-args.js';
 import {
   DEFAULT_RECIPE_RUNTIME_DIR,
@@ -579,6 +579,8 @@ export interface ResolveProjectContextOptions extends ResolveHarnessContextOptio
   options?: LoadProjectProviderOptions['options'];
   /** Active run/command domain used to scope domain-restricted `recipe.libraries[]`. */
   domain?: string;
+  /** Only these project libraries apply; the provider's bundled library always does. */
+  recipeLibraries?: readonly string[];
   /** Supplied by the farm's shared, attested binding resolver. Harnesses never resolve refs. */
   resolveSourceBinding?: (selection: SourceEntryRef) => {
     root: string;
@@ -987,10 +989,12 @@ export async function resolveProjectContext(
     attestedCommit: providerCommit,
     env: environment,
   });
-  const overrides = await resolveRecipeLibrarySources({
-    cliEntries: optionValues(options.tokens, '--library'),
-    ...(options.load?.env ? { env: options.load.env } : {}),
-  });
+  const overrides = (
+    await resolveRecipeLibrarySources({
+      cliEntries: optionValues(options.tokens, '--library'),
+      ...(options.load?.env ? { env: options.load.env } : {}),
+    })
+  ).filter((entry) => isSelectedLibrary(libraryName(entry), options.recipeLibraries));
   if (options.resolveSourceBinding && overrides.length)
     throw new ProjectBindingError(
       'SOURCE_UNDECLARED',
@@ -1018,21 +1022,7 @@ export async function resolveProjectContext(
     normalizeDomain(environment.MM_HARNESS_DOMAIN) ??
     normalizeDomain(pool?.domain) ??
     normalizeDomain(recipe.domain);
-  for (const entry of recipe.libraries ?? []) {
-    if (!libraryAppliesToDomain(entry, activeDomain)) {
-      const explicitOverride = libraries.find((library) => library.name === entry.name);
-      const declaredDomains = entry.domains?.join(', ') ?? '';
-      if (explicitOverride) {
-        process.stderr.write(
-          `[recipe] warning: library "${entry.name}" is scoped to domain(s) [${declaredDomains}] (active domain: ${activeDomain ?? 'none'}); skipping project entry while keeping explicit --library override.\n`,
-        );
-      } else {
-        process.stderr.write(
-          `[recipe] skipping library "${entry.name}" (scoped to domain(s) [${declaredDomains}], active domain: ${activeDomain ?? 'none'}).\n`,
-        );
-      }
-      continue;
-    }
+  for (const entry of applicableLibraries(recipe.libraries, libraries, activeDomain, options)) {
     const override = libraries.find((library) => library.name === entry.name);
     if (override) {
       const original =
@@ -1124,6 +1114,7 @@ export async function resolveProjectContext(
     ...(recipe.manifest ? { manifest: path.resolve(root, recipe.manifest) } : {}),
     provider,
     libraries,
+    recipeLibraries: options.recipeLibraries,
   };
   projectProviders.set(context, structuredClone(provider));
   projectLibraries.set(context, structuredClone(libraries));
