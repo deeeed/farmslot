@@ -16,6 +16,8 @@ test('only a mark that cannot end the task may reuse a content check', (t) => {
   fs.writeFileSync(path.join(taskDir, 'other.md'), '- [ ] one\n');
   for (const argv of [
     ['start'],
+    ['wait', '--who', 'operator', '--reason', 'text'],
+    ['resume'],
     ['1'],
     ['2', '--reason', 'text'],
     ['sub', 'start', 'unit', '--step', '2'],

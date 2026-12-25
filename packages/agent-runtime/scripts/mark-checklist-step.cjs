@@ -31,6 +31,7 @@ const {
   pickSignalPassthrough,
   operatorWaitHistory,
   readJson,
+  REUSED_CONTENT_CHECK_REFUSAL,
   signalContentUnchanged,
   writeSignal,
 } = require('./mark-io.cjs');
@@ -117,13 +118,10 @@ function usage() {
 const contentCheckReused = process.env.FARMSLOT_MARK_CONTENT_CHECK_REUSED === '1';
 delete process.env.FARMSLOT_MARK_CONTENT_CHECK_REUSED;
 
-/** Ending the run, or a child of it, takes a full check. Call before any write. */
+/** Ending the run or a child of it, or marking the last row, takes a full check. */
 function refuseOnReusedContentCheck() {
   if (!contentCheckReused) return;
-  console.error(
-    'This mark ends work, which needs a full check of the pinned tooling, but it reused an ' +
-      'earlier check. Nothing was marked. Run the same command again, with the same arguments.',
-  );
+  console.error(REUSED_CONTENT_CHECK_REFUSAL);
   process.exit(1);
 }
 
@@ -657,6 +655,7 @@ function resolveTarget(taskPath, stepNumber, markLast) {
       console.error(`checklist step ${stepNumber} not found in ${taskPath}`);
       process.exit(1);
     }
+    if (isLastRow(parsed.items)) refuseOnReusedContentCheck();
   } else if (markLast) {
     const unchecked = parsed.items.filter((entry) => !entry.checked);
     item = unchecked.length ? unchecked[unchecked.length - 1] : null;
@@ -731,6 +730,13 @@ function resolveTarget(taskPath, stepNumber, markLast) {
 
 const taskDir = path.dirname(signalPath);
 
+function readRows() {
+  return parseChecklist(fs.readFileSync(taskPath, 'utf8')).items;
+}
+function isLastRow(items) {
+  return stepNumber != null && items[items.length - 1]?.stepNumber === stepNumber;
+}
+
 /**
  * The flags of the `mark complete` a final row tells the worker to run, when
  * `mark N` names that row, every other row is checked, and the signal is
@@ -747,9 +753,9 @@ const taskDir = path.dirname(signalPath);
  */
 function completionRowFlags() {
   if (stepNumber == null || skipReason !== null) return null;
-  const { items } = parseChecklist(fs.readFileSync(taskPath, 'utf8'));
+  const items = readRows();
+  if (!isLastRow(items)) return null;
   const last = items[items.length - 1];
-  if (!last || last.stepNumber !== stepNumber) return null;
   if (items.slice(0, -1).some((entry) => !entry.checked)) return null;
   if (readJson(signalPath).status !== 'running') return null;
   const instruction = `${last.rawLabel}\n${last.detail ?? ''}`.match(
@@ -764,8 +770,10 @@ function completionRowFlags() {
 }
 
 const completionFlags = completionRowFlags();
-// Decided on the checklist read here, which can have changed since the caller read it.
-if (terminalCommand || completionFlags) refuseOnReusedContentCheck();
+// Decided on the checklist read here, which can have changed since the caller read it. The last
+// row counts whether or not it completes the run; resolveTarget checks it again as it marks it.
+if (terminalCommand || completionFlags || (contentCheckReused && isLastRow(readRows())))
+  refuseOnReusedContentCheck();
 if (completionFlags) {
   // Marking the row again restates its claim, as on any other row: completion ticks an open row
   // only, so without this a proof rewritten after the row's mark would be refused every time.

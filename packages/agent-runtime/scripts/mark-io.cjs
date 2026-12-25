@@ -7,6 +7,11 @@ const { checklistStepName, enumerateChecklistCheckboxes } = require('./checklist
 // by the parent mark path and the child-unit (`sub`) verbs so both write the
 // same bytes the same way.
 
+const REUSED_CONTENT_CHECK_REFUSAL =
+  'This mark needs a full check of the pinned tooling, because it can end work or names the last ' +
+  'row, but it reused an earlier check. Nothing was marked. Run the same command again, with the ' +
+  'same arguments.';
+
 function atomicWrite(file, content, mode) {
   const dir = path.dirname(file);
   fs.mkdirSync(dir, { recursive: true });
@@ -157,6 +162,7 @@ function markStepInFile(filePath, item) {
 }
 
 module.exports = {
+  REUSED_CONTENT_CHECK_REFUSAL,
   assertChecklistComplete,
   checklistFullyChecked,
   atomicWrite,

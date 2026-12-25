@@ -25,9 +25,11 @@ const { markCallerEnv } = require('@farmslot/agent-runtime/scripts/review-row-ma
   markCallerEnv(): NodeJS.ProcessEnv;
 };
 // The engine's own checklist parser, so `markCanEndTask` counts the rows it does.
-const { parseChecklist } = require('@farmslot/agent-runtime/scripts/mark-io.cjs') as {
-  parseChecklist(markdown: string): { items: Array<{ stepNumber: number }> };
-};
+const { parseChecklist, REUSED_CONTENT_CHECK_REFUSAL } =
+  require('@farmslot/agent-runtime/scripts/mark-io.cjs') as {
+    parseChecklist(markdown: string): { items: Array<{ stepNumber: number }> };
+    REUSED_CONTENT_CHECK_REFUSAL: string;
+  };
 // The runtime owns which checklist and signal a task directory marks. An absent
 // checklist-target.json means the worker default; only a role switch writes it,
 // and an invalid one is an error the resolver raises rather than a silent
@@ -282,15 +284,15 @@ function numericMarkStep(step: string | undefined): number | null {
 }
 
 /**
- * Whether `mark` can end this task: a terminal verb, or the last row, which completes the run
- * once the others are checked. It holds for every mark the engine would complete on the same
+ * Whether `mark` can end this task: a terminal verb, or the last row, which may complete the
+ * run. It holds for every mark the engine refuses on a reused check of the same
  * checklist, so a mark refused for a reused content check gets a full one when run again.
  * Undecidable counts as yes.
  */
 export function markCanEndTask(argv: string[]): boolean {
   const { taskDir, step, forwarded, targetOverrides } = parseChecklistArgv(argv);
   if (!taskDir || forwarded.some((arg) => /^(complete|no-change|blocked)$/i.test(arg))) return true;
-  if (step === 'start' || step === 'sub') return false;
+  if (['start', 'sub', 'wait', 'resume'].includes(step ?? '')) return false;
   const stepNumber = numericMarkStep(step);
   if (stepNumber === null) return true;
   let checklist: string;
@@ -355,7 +357,14 @@ function subtaskParentGates(
   }
 }
 
-/** On a reused content check of the task's pin the engine refuses to end the run. */
+/** Before any hook or write. The engine decides again, on the checklist it marks. */
+function refusesReusedCheck(argv: string[]): boolean {
+  const refused = markCanEndTask(argv);
+  if (refused) console.error(REUSED_CONTENT_CHECK_REFUSAL);
+  return refused;
+}
+
+/** Tells the engine about a reused content check, on which it refuses to end the run. */
 function spawnMark(args: string[], contentCheckReused: boolean): SpawnSyncReturns<Buffer> {
   return spawnSync(process.execPath, [MARK_SCRIPT, ...args], {
     stdio: 'inherit',
@@ -391,6 +400,7 @@ export async function handleChecklist(
     console.error(`usage: ${usage}`);
     return EXIT.usage;
   }
+  if (contentCheckReused && refusesReusedCheck(argv)) return EXIT.runtime;
   // An explicit --checklist (or the --signal given with it) that is not a
   // task-local basename is a usage error, as the mark script reports it;
   // refuse before any hook or file read. `sub` never reads the overrides.
@@ -410,8 +420,7 @@ export async function handleChecklist(
     if (refused !== null) return refused;
   }
   if (!stepGatesReady(resolvedTaskDir, step, gates, targetOverrides.checklist)) return EXIT.runtime;
-  // The engine refuses to complete on a reused check, so there is nothing to prepare.
-  if (step === 'complete' && !contentCheckReused) options.beforeComplete?.(resolvedTaskDir);
+  if (step === 'complete') options.beforeComplete?.(resolvedTaskDir);
 
   const result = spawnMark([resolvedTaskDir, ...forwarded], contentCheckReused);
   if (result.error) {

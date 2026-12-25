@@ -437,47 +437,50 @@ async function markStep(t: TestContext, task: string, step: string, during?: () 
   }
 }
 
-test('a numbered mark that completes the run reads every pinned byte first', async (t) => {
-  restoreHandoffBin(t, undefined);
-  const task = retainedUnboundTask(t);
-  const checklist = path.join(task, 'CHECKLIST.md');
-  const signal = () => JSON.parse(fs.readFileSync(path.join(task, 'SIGNAL.json'), 'utf8')).status;
-  const rows = '- [ ] one\n- [ ] Finish with `./mark complete --mark-last --skip-learnings`\n';
-  fs.writeFileSync(checklist, `${rows}- [ ] three\n`);
-  fs.writeFileSync(path.join(task, 'artifacts/report.md'), 'Done.\n');
-  await delay(150); // Older than the record's clock tick.
-  assert.deepEqual(await markStep(t, task, 'start'), { status: 0, reads: 1 });
-  assert.deepEqual(await markStep(t, task, '1'), { status: 0, reads: 0 });
-  // Row 3 goes away during the mark's own verification, which makes row 2 the completion row.
-  const shorten = () =>
-    fs.writeFileSync(checklist, fs.readFileSync(checklist, 'utf8').replace('- [ ] three\n', ''));
-  const state = () =>
-    Object.fromEntries(
-      fs
-        .readdirSync(task, { recursive: true, encoding: 'utf8' })
-        .filter((file) => fs.statSync(path.join(task, file)).isFile())
-        .map((file) => [file, fs.readFileSync(path.join(task, file), 'utf8')]),
-    );
-  const before = state();
-  assert.deepEqual(await markStep(t, task, '2', shorten), { status: 1, reads: 0 });
-  assert.deepEqual(state(), {
-    ...before,
-    'CHECKLIST.md': before['CHECKLIST.md']!.replace('- [ ] three\n', ''),
-  });
-  assert.equal(signal(), 'running');
+for (const [name, last, ended] of [
+  ['completes the run', 'Finish with `./mark complete --mark-last --skip-learnings`', 'complete'],
+  ['is a plain last row', 'two', 'running'],
+] as const)
+  test(`a mark whose row ${name} reads every pinned byte first`, async (t) => {
+    restoreHandoffBin(t, undefined);
+    const task = retainedUnboundTask(t);
+    const checklist = path.join(task, 'CHECKLIST.md');
+    const signal = () => JSON.parse(fs.readFileSync(path.join(task, 'SIGNAL.json'), 'utf8')).status;
+    fs.writeFileSync(checklist, `- [ ] one\n- [ ] ${last}\n- [ ] three\n`);
+    fs.writeFileSync(path.join(task, 'artifacts/report.md'), 'Done.\n');
+    await delay(150); // Older than the record's clock tick.
+    assert.deepEqual(await markStep(t, task, 'start'), { status: 0, reads: 1 });
+    assert.deepEqual(await markStep(t, task, '1'), { status: 0, reads: 0 });
+    // Row 3 goes away during the mark's own verification, which makes row 2 the last one.
+    const shorten = () =>
+      fs.writeFileSync(checklist, fs.readFileSync(checklist, 'utf8').replace('- [ ] three\n', ''));
+    const state = () =>
+      Object.fromEntries(
+        fs
+          .readdirSync(task, { recursive: true, encoding: 'utf8' })
+          .filter((file) => fs.statSync(path.join(task, file)).isFile())
+          .map((file) => [file, fs.readFileSync(path.join(task, file), 'utf8')]),
+      );
+    const before = state();
+    assert.deepEqual(await markStep(t, task, '2', shorten), { status: 1, reads: 0 });
+    assert.deepEqual(state(), {
+      ...before,
+      'CHECKLIST.md': before['CHECKLIST.md']!.replace('- [ ] three\n', ''),
+    });
+    assert.equal(signal(), 'running');
 
-  // The same mark again is seen as the completing one, so it cannot be refused twice for this.
-  const { pin } = JSON.parse(
-    fs.readFileSync(path.join(task, 'artifacts/harness-provenance.json'), 'utf8'),
-  );
-  const file = path.join(pin, 'cli/only-digested');
-  fs.writeFileSync(file, 'tampered');
-  await assert.rejects(markStep(t, task, '2'), { code: 'TASK_INPUT_CHANGED' });
-  assert.equal(signal(), 'running');
-  fs.writeFileSync(file, 'good');
-  assert.deepEqual(await markStep(t, task, '2'), { status: 0, reads: 1 });
-  assert.equal(signal(), 'complete');
-});
+    // The same mark again is seen as the last row's, so it cannot be refused twice for this.
+    const { pin } = JSON.parse(
+      fs.readFileSync(path.join(task, 'artifacts/harness-provenance.json'), 'utf8'),
+    );
+    const file = path.join(pin, 'cli/only-digested');
+    fs.writeFileSync(file, 'tampered');
+    await assert.rejects(markStep(t, task, '2'), { code: 'TASK_INPUT_CHANGED' });
+    assert.equal(signal(), 'running');
+    fs.writeFileSync(file, 'good');
+    assert.deepEqual(await markStep(t, task, '2'), { status: 0, reads: 1 });
+    assert.equal(signal(), ended);
+  });
 
 test('a mark that did read every pinned byte completes a run whose checklist changed', async (t) => {
   restoreHandoffBin(t, undefined);

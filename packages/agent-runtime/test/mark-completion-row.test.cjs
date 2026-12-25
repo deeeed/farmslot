@@ -143,23 +143,66 @@ for (const [kind, finalRow] of [
   });
 }
 
-test('a mark on a reused content check never completes the run, and changes nothing', (t) => {
-  const dir = fixRound(t);
-  const reused = (step) =>
-    spawnSync(process.execPath, [helper, dir, step], {
-      encoding: 'utf8',
-      env: { ...process.env, FARMSLOT_MARK_CONTENT_CHECK_REUSED: '1' },
-    });
+function markOnReusedCheck(dir, ...args) {
+  return spawnSync(process.execPath, [helper, dir, ...args], {
+    encoding: 'utf8',
+    env: { ...process.env, FARMSLOT_MARK_CONTENT_CHECK_REUSED: '1' },
+  });
+}
+
+const plainRow = () => ['- [ ] 2. Say goodbye'];
+const needsFullCheck = {
+  'the completion row': [undefined, '2'],
+  'a plain last row': [plainRow, '2'],
+  'a last row out of order': [plainRow, '2', { open: true }],
+  'the last row of a blocked run': [plainRow, '2', { ended: true }],
+  'a skipped last row': [plainRow, '2', { flags: ['--skip', 'not needed'] }],
+  complete: [undefined, 'complete', { flags: ['--mark-last'] }],
+  'no-change': [undefined, 'no-change', { flags: ['--reason', 'checked'] }],
+  blocked: [undefined, 'blocked', { flags: ['--reason', 'waiting'] }],
+};
+for (const [name, [finalRow, step, { open, ended, flags = [] } = {}]] of Object.entries(
+  needsFullCheck,
+))
+  test(`the engine refuses a reused content check, changing nothing: ${name}`, (t) => {
+    const dir = fixRound(t, { finalRow });
+    assert.equal(mark(dir, 'start').status, 0);
+    if (!open) assert.equal(markOnReusedCheck(dir, '1').status, 0, 'any other row is marked');
+    if (ended) assert.equal(mark(dir, 'blocked', '--reason', 'waiting').status, 0);
+    const before = [checklist(dir), signal(dir)];
+    const refused = markOnReusedCheck(dir, step, ...flags);
+    assert.equal(refused.status, 1, refused.stdout);
+    assert.match(
+      refused.stderr,
+      /Nothing was marked\. Run the same command again, with the same arguments\./,
+    );
+    assert.deepEqual([checklist(dir), signal(dir)], before);
+  });
+
+test('a row that becomes the last one just before it is marked is refused too', (t) => {
+  const dir = fixRound(t, { finalRow: () => ['- [ ] 2. Say goodbye', '- [ ] 3. Leave'] });
   assert.equal(mark(dir, 'start').status, 0);
-  assert.equal(reused('1').status, 0, 'an ordinary row is marked');
-  const before = [checklist(dir), signal(dir)];
-  const refused = reused('2');
-  assert.equal(refused.status, 1, refused.stdout);
-  assert.match(
-    refused.stderr,
-    /Nothing was marked\. Run the same command again, with the same arguments\./,
+  assert.equal(mark(dir, '1').status, 0);
+  const before = signal(dir);
+  // Shorten the list between the engine's two reads of it.
+  const preload = path.join(dir, 'shorten.cjs');
+  writeFileSync(
+    preload,
+    `const fs = require('node:fs'), read = fs.readFileSync;
+     let seen = 0;
+     fs.readFileSync = (file, ...rest) => {
+       if (process.argv[1].endsWith('mark-checklist-step.cjs') && String(file).endsWith('REVIEW-FIX.md') &&
+           new Error().stack.includes('resolveTarget') && seen++ === 0)
+         fs.writeFileSync(file, String(read(file)).replace('- [ ] 3. Leave\\n', ''));
+       return read(file, ...rest);
+     };`,
   );
-  assert.deepEqual([checklist(dir), signal(dir)], before);
-  assert.equal(mark(dir, '2').status, 0);
-  assert.equal(signal(dir).status, 'complete');
+  const refused = spawnSync(process.execPath, ['--require', preload, helper, dir, '2'], {
+    encoding: 'utf8',
+    env: { ...process.env, FARMSLOT_MARK_CONTENT_CHECK_REUSED: '1' },
+  });
+  assert.equal(refused.status, 1, refused.stdout);
+  assert.match(refused.stderr, /Nothing was marked/);
+  assert.match(checklist(dir), /- \[ \] 2\. Say goodbye\n$/);
+  assert.deepEqual(signal(dir), before);
 });
