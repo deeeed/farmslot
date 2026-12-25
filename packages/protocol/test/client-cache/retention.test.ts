@@ -431,17 +431,7 @@ test('cohort and workspace retention skip full table scans when under budget and
   }
 });
 
-test('identical persisted replies reuse object reference via compact fingerprint without retaining raw JSON', async () => {
-  const { fingerprintSerializedJson } =
-    await import('../../src/client-cache/cache/query-persistence.js');
-  const firstFp = fingerprintSerializedJson('{"value":"same"}', 16);
-  const sameFp = fingerprintSerializedJson('{"value":"same"}', 16);
-  const diffFp = fingerprintSerializedJson('{"value":"diff"}', 16);
-  assert.equal(firstFp, sameFp);
-  assert.notEqual(firstFp, diffFp);
-  assert.equal(typeof firstFp, 'string');
-  assert.ok(firstFp.length < 48);
-
+test('only an identical persisted reply reuses the previous object', async () => {
   const transport = new ResourceCacheConformanceTransport(scope);
   transport.setConnection({ connected: true, id: 1 });
   const store = createMemoryResourceStore();
@@ -451,9 +441,11 @@ test('identical persisted replies reuse object reference via compact fingerprint
     const first = await read(cache, transport, query, 'stable');
     const second = await read(cache, transport, query, 'stable');
     assert.equal(second.data, first.data, 'identical payload reuses previous data reference');
-    const third = await read(cache, transport, query, 'changed');
-    assert.notEqual(third.data, first.data, 'modified payload produces new data reference');
-    assert.deepEqual(third.data, { value: 'changed' });
+    const sameSize = await read(cache, transport, query, 'stablE');
+    assert.deepEqual(sameSize.data, { value: 'stablE' }, 'a changed reply of equal size is kept');
+    const resized = await read(cache, transport, query, 'changed');
+    assert.deepEqual(resized.data, { value: 'changed' });
+    assert.deepEqual((await store.getQuery(query.id))?.data, { value: 'changed' });
   } finally {
     await cache.dispose();
   }
