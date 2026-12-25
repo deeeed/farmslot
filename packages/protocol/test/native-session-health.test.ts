@@ -38,7 +38,7 @@ test('threshold evaluation is ok below every warn line and absent readings never
   assert.deepEqual(evaluateNativeSessionHealth({ now: NOW }), { tone: 'ok', signals: [] });
   const below = evaluateNativeSessionHealth({
     fillPercent: 69,
-    journalBytes: 50 * MIB,
+    journalBytes: 512 * MIB,
     costUsd: 49.99,
     startedAt: new Date(NOW - 23 * 3_600_000).toISOString(),
     now: NOW,
@@ -49,7 +49,7 @@ test('threshold evaluation is ok below every warn line and absent readings never
 test('each signal reaches warn at its warn line, a journal just above it, and critical at its critical line', () => {
   const warn = evaluateNativeSessionHealth({
     fillPercent: 70,
-    journalBytes: 50 * MIB + 1,
+    journalBytes: 512 * MIB + 1,
     costUsd: 50,
     startedAt: new Date(NOW - 24 * 3_600_000).toISOString(),
     now: NOW,
@@ -66,7 +66,7 @@ test('each signal reaches warn at its warn line, a journal just above it, and cr
   );
   const critical = evaluateNativeSessionHealth({
     fillPercent: 40,
-    journalBytes: 150 * MIB,
+    journalBytes: 2048 * MIB,
     costUsd: 60,
     now: NOW,
   });
@@ -74,9 +74,9 @@ test('each signal reaches warn at its warn line, a journal just above it, and cr
   assert.deepEqual(critical.signals[0], {
     kind: 'journal',
     tone: 'critical',
-    value: 150 * MIB,
-    threshold: 150 * MIB,
-    label: 'journal 150 MB',
+    value: 2048 * MIB,
+    threshold: 2048 * MIB,
+    label: 'journal 2.0 GB',
   });
   assert.equal(critical.signals[1]?.kind, 'cost');
   assert.equal(evaluateNativeSessionHealth({ fillPercent: 85, now: NOW }).tone, 'critical');
@@ -103,20 +103,27 @@ test('policy overrides apply and inverted or invalid thresholds are rejected', (
   );
 });
 
-test('handover readiness: context-only breach compacts natively, any growth breach hands over', () => {
+test('handover readiness: a critical context compacts natively beside any growth, growth alone hands over', () => {
   const context = evaluateNativeSessionHealth({
     fillPercent: 90,
-    journalBytes: 60 * MIB,
+    journalBytes: 600 * MIB,
     now: NOW,
   });
   assert.equal(nativeSessionHealthAction(context, capabilities(true)), 'compact');
   assert.equal(nativeSessionHealthAction(context, capabilities(false)), 'handover');
   const journal = evaluateNativeSessionHealth({
     fillPercent: 90,
-    journalBytes: 200 * MIB,
+    journalBytes: 3072 * MIB,
     now: NOW,
   });
-  assert.equal(nativeSessionHealthAction(journal, capabilities(true)), 'handover');
+  assert.equal(nativeSessionHealthAction(journal, capabilities(true)), 'compact');
+  assert.equal(nativeSessionHealthAction(journal, capabilities(false)), 'handover');
+  const logOnly = evaluateNativeSessionHealth({
+    fillPercent: 40,
+    journalBytes: 3072 * MIB,
+    now: NOW,
+  });
+  assert.equal(nativeSessionHealthAction(logOnly, capabilities(true)), 'handover');
   const ok = evaluateNativeSessionHealth({ fillPercent: 10, now: NOW });
   assert.equal(nativeSessionHealthAction(ok, capabilities(true)), 'none');
 });
@@ -129,7 +136,7 @@ test('a compacting session with healthy context starts warn as a quiet pill; con
 
   const journalWarn = evaluateNativeSessionHealth({
     fillPercent: 30,
-    journalBytes: 60 * MIB,
+    journalBytes: 600 * MIB,
     now: NOW,
   });
   assert.equal(
@@ -145,14 +152,14 @@ test('a compacting session with healthy context starts warn as a quiet pill; con
 
   const contextWarn = evaluateNativeSessionHealth({
     fillPercent: 74,
-    journalBytes: 60 * MIB,
+    journalBytes: 600 * MIB,
     now: NOW,
   });
   assert.equal(
     resolveNativeSessionHealthBannerState(contextWarn, compacting, undefined),
     'expanded',
   );
-  const journalCritical = evaluateNativeSessionHealth({ journalBytes: 200 * MIB, now: NOW });
+  const journalCritical = evaluateNativeSessionHealth({ journalBytes: 3072 * MIB, now: NOW });
   assert.equal(
     resolveNativeSessionHealthBannerState(journalCritical, compacting, undefined),
     'expanded',
@@ -162,13 +169,13 @@ test('a compacting session with healthy context starts warn as a quiet pill; con
 test('a snooze lasts the whole session until it turns critical, and a critical snooze keeps the pill', () => {
   const session = { id: 's1', ...capabilities(false) };
   const otherSession = { id: 's2', ...capabilities(false) };
-  const warn = evaluateNativeSessionHealth({ journalBytes: 60 * MIB, now: NOW });
+  const warn = evaluateNativeSessionHealth({ journalBytes: 600 * MIB, now: NOW });
   const laterWarn = evaluateNativeSessionHealth({
     fillPercent: 80,
-    journalBytes: 90 * MIB,
+    journalBytes: 900 * MIB,
     now: NOW,
   });
-  const critical = evaluateNativeSessionHealth({ journalBytes: 200 * MIB, now: NOW });
+  const critical = evaluateNativeSessionHealth({ journalBytes: 3072 * MIB, now: NOW });
 
   assert.equal(dismissNativeSessionHealthBanner('ok', 's1'), undefined);
   assert.equal(resolveNativeSessionHealthBannerState(warn, session, undefined), 'expanded');
@@ -200,7 +207,7 @@ test('a snooze lasts the whole session until it turns critical, and a critical s
 test('explanations are compaction-aware and describe handover as non-destructive', () => {
   const lean = {
     ...capabilities(true),
-    journalBytes: 60 * MIB,
+    journalBytes: 600 * MIB,
     startedAt: new Date(NOW - 30 * 3_600_000).toISOString(),
   };
   const journalAgeWarn = evaluateNativeSessionHealth({
@@ -221,15 +228,15 @@ test('explanations are compaction-aware and describe handover as non-destructive
     quiet.metrics.map((row) => [row.label, row.value, row.tone]),
     [
       ['Context', '20%', 'ok'],
-      ['Session log', '60 MB', 'warn'],
+      ['Session log', '600 MB', 'warn'],
       ['Age', '30h', 'warn'],
     ],
   );
   assert.equal(quiet.whyTriggered.length, 2);
-  assert.match(quiet.whyTriggered[0] ?? '', /session log is 60 MB \(warning at 50 MB\)/);
+  assert.match(quiet.whyTriggered[0] ?? '', /session log is 600 MB \(warning at 512 MB\)/);
   assert.match(
     quiet.whyTriggered[0] ?? '',
-    /Compaction keeps prompt context lean, but the append-only session log and host memory still grow until you start a fresh session/,
+    /Compaction keeps prompt context lean\. The session log uses disk space and adds to host startup time; it does not fill host memory\. A fresh session starts a new log/,
   );
   assert.match(quiet.whyTriggered[1] ?? '', /run for 30h/);
   for (const text of [
@@ -238,9 +245,10 @@ test('explanations are compaction-aware and describe handover as non-destructive
     describeNativeSessionHealth(journalAgeWarn, lean),
   ])
     assert.doesNotMatch(text, /re-sends/);
-  const critical = evaluateNativeSessionHealth({ journalBytes: 200 * MIB, now: NOW });
+  const critical = evaluateNativeSessionHealth({ journalBytes: 3072 * MIB, now: NOW });
   assert.doesNotMatch(describeNativeSessionHealth(critical, lean), /re-sends/);
-  assert.match(describeNativeSessionHealth(critical, lean), /out-of-memory/);
+  assert.doesNotMatch(describeNativeSessionHealth(critical, lean), /out-of-memory|crash/);
+  assert.match(describeNativeSessionHealth(critical, lean), /does not fill host memory/);
 
   const handover = quiet.whatHandoverDoes.join(' ');
   assert.match(handover, /Builds a short handover brief/);
@@ -256,8 +264,8 @@ test('explanations are compaction-aware and describe handover as non-destructive
   );
 
   // Without compaction, or with context breaching, re-sending history is the honest reason.
-  const plain = { ...capabilities(false), journalBytes: 60 * MIB };
-  const plainWarn = evaluateNativeSessionHealth({ journalBytes: 60 * MIB, now: NOW });
+  const plain = { ...capabilities(false), journalBytes: 600 * MIB };
+  const plainWarn = evaluateNativeSessionHealth({ journalBytes: 600 * MIB, now: NOW });
   assert.equal(
     explainNativeSessionHealth(plainWarn, plain, null, { now: NOW }).urgency,
     'recommended',
@@ -265,7 +273,7 @@ test('explanations are compaction-aware and describe handover as non-destructive
   assert.doesNotMatch(describeNativeSessionHealth(plainWarn, plain), /re-sends/);
   assert.match(
     describeNativeSessionHealth(plainWarn, plain),
-    /session log and host memory keep growing/,
+    /uses disk space and adds to host startup time/,
   );
   const plainContextWarn = evaluateNativeSessionHealth({ fillPercent: 75, now: NOW });
   assert.match(describeNativeSessionHealth(plainContextWarn, plain), /re-sends more history/);
@@ -333,13 +341,14 @@ test('explanations are compaction-aware and describe handover as non-destructive
 
   const urgent = explainNativeSessionHealth(
     critical,
-    { ...lean, journalBytes: 200 * MIB, liveUsage: { costUsd: 12.4 } },
+    { ...lean, journalBytes: 3072 * MIB, liveUsage: { costUsd: 12.4 } },
     null,
     { now: NOW },
   );
-  assert.equal(urgent.urgency, 'urgent');
-  assert.match(urgent.headline, /too large/);
-  assert.match(urgent.whyTriggered[0] ?? '', /out-of-memory crash/);
+  // A large log alone is information, never a crash warning.
+  assert.equal(urgent.urgency, 'recommended');
+  assert.match(urgent.headline, /still works normally/);
+  assert.doesNotMatch(urgent.whyTriggered.join(' '), /out-of-memory|crash/);
   assert.deepEqual(urgent.metrics.at(-1), {
     kind: 'cost',
     label: 'Spend',
@@ -353,20 +362,20 @@ test('compact pill label and strip detail derive from the highest-severity signa
   assert.equal(formatNativeSessionHealthPillLabel(ok), '');
   assert.equal(formatNativeSessionHealthStripDetail(ok), '');
 
-  const journalCritical = evaluateNativeSessionHealth({ journalBytes: 760 * MIB, now: NOW });
-  assert.equal(formatNativeSessionHealthPillLabel(journalCritical), '760 MB');
-  assert.equal(formatNativeSessionHealthStripDetail(journalCritical), 'Session too large');
+  const journalCritical = evaluateNativeSessionHealth({ journalBytes: 3072 * MIB, now: NOW });
+  assert.equal(formatNativeSessionHealthPillLabel(journalCritical), '3.0 GB');
+  assert.equal(formatNativeSessionHealthStripDetail(journalCritical), 'Large session log');
 
   // Critical journal wins over warn context as highest-severity pill label.
   const journalCriticalContextWarn = evaluateNativeSessionHealth({
     fillPercent: 74,
-    journalBytes: 760 * MIB,
+    journalBytes: 3072 * MIB,
     now: NOW,
   });
-  assert.equal(formatNativeSessionHealthPillLabel(journalCriticalContextWarn), '760 MB');
+  assert.equal(formatNativeSessionHealthPillLabel(journalCriticalContextWarn), '3.0 GB');
   assert.equal(
     formatNativeSessionHealthStripDetail(journalCriticalContextWarn),
-    '74% ctx · Session too large',
+    '74% ctx · Large session log',
   );
 
   const contextCritical = evaluateNativeSessionHealth({ fillPercent: 92.4, now: NOW });
@@ -387,7 +396,7 @@ test('compact pill label and strip detail derive from the highest-severity signa
 });
 
 test('handover brief is structured, names the session and stays bounded', () => {
-  const evaluation = evaluateNativeSessionHealth({ journalBytes: 400 * MIB, now: NOW });
+  const evaluation = evaluateNativeSessionHealth({ journalBytes: 3072 * MIB, now: NOW });
   const brief = buildNativeSessionHandoverBrief(
     {
       id: 'e263ed71',
@@ -403,7 +412,7 @@ test('handover brief is structured, names the session and stays bounded', () => 
   );
   assert.match(brief, /^# Session handover/);
   assert.match(brief, /`e263ed71` \("Lead"\)/);
-  assert.match(brief, /- journal 400 MB \(critical\)/);
+  assert.match(brief, /- journal 3\.0 GB \(critical\)/);
   assert.match(brief, /farmslot chat read e263ed71/);
   assert.ok(Buffer.byteLength(brief) <= NATIVE_SESSION_HANDOVER_MAX_BYTES);
 });
@@ -419,14 +428,14 @@ test('context fill metrics carry journal size, turn count and cost from the sess
   };
   const session = {
     runner: 'claude',
-    journalBytes: 60 * MIB,
+    journalBytes: 600 * MIB,
     turnCount: 12,
     liveUsage: undefined,
   };
   const metrics = resolveNativeSessionContextFill(session, [event]);
   assert.equal(metrics?.fillPercent, 75);
   assert.equal(metrics?.tone, 'warn');
-  assert.equal(metrics?.journalBytes, 60 * MIB);
+  assert.equal(metrics?.journalBytes, 600 * MIB);
   assert.equal(metrics?.turnCount, 12);
   // An unchanged retained reading keeps its identity, so cached renders do not churn.
   assert.equal(resolveNativeSessionContextFill(session, [], metrics), metrics);

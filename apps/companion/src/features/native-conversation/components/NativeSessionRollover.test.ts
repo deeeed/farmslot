@@ -170,28 +170,28 @@ const answer = async (error?: string) => {
 };
 const steps = () => calls.map((call) => call.method.split('.').at(-1));
 
-test('the alert and its rollover show above 50 MB only', async () => {
-  const view = await mount(makeSession('limit', { journalBytes: 50 * MIB }));
+test('the alert and its rollover show above 512 MB only', async () => {
+  const view = await mount(makeSession('limit', { journalBytes: 512 * MIB }));
   assert.equal(shown.has('companion-native-session-health-pill'), false);
   assert.equal(shown.has(OPEN), false);
-  await view.render(makeSession('limit', { journalBytes: 50 * MIB + 1 }));
+  await view.render(makeSession('limit', { journalBytes: 512 * MIB + 1 }));
   assert.equal(shown.has('companion-native-session-health-pill'), true);
   assert.equal(shown.has(OPEN), true);
   await view.close();
 
-  const elsewhere = await mount(makeSession('limit', { journalBytes: 60 * MIB }), false);
+  const elsewhere = await mount(makeSession('limit', { journalBytes: 600 * MIB }), false);
   assert.equal(shown.has(OPEN), false);
   await elsewhere.close();
 });
 
 test('a double tap starts one successor, which opens after the old session closed and the sheet left', async () => {
-  const session = makeSession('double', { name: 'lead', journalBytes: 127 * MIB });
+  const session = makeSession('double', { name: 'lead', journalBytes: 640 * MIB });
   const view = await mount(session);
   assert.match(view.text(), /Replace session/, 'the banner names the action');
   await press(OPEN);
   assert.equal(calls.length, 0);
   assert.match(view.text(), /Replace session "lead"\?/);
-  assert.match(view.text(), /127\.0 MB session log/);
+  assert.match(view.text(), /640\.0 MB session log/);
 
   await press(CONFIRM, 2);
   assert.deepEqual(steps(), ['ensure']);
@@ -219,7 +219,7 @@ test('a double tap starts one successor, which opens after the old session close
 });
 
 test('an error stays on the sheet, and a retry reuses the reserved session', async () => {
-  const view = await mount(makeSession('retry', { journalBytes: 60 * MIB }));
+  const view = await mount(makeSession('retry', { journalBytes: 600 * MIB }));
   await press(OPEN);
   await press(CONFIRM);
   await answer('timed out');
@@ -239,7 +239,7 @@ test('an error stays on the sheet, and a retry reuses the reserved session', asy
 });
 
 test('once the old session closed, closing the sheet opens the new one', async () => {
-  const session = makeSession('renamed', { name: 'lead', journalBytes: 60 * MIB });
+  const session = makeSession('renamed', { name: 'lead', journalBytes: 600 * MIB });
   const view = await mount(session);
   await press(OPEN);
   await press(CONFIRM);
@@ -254,14 +254,14 @@ test('once the old session closed, closing the sheet opens the new one', async (
 });
 
 test('nothing starts before the inventory names the session, its parent and its lanes', async () => {
-  const view = await mount(makeSession('unlisted', { journalBytes: 60 * MIB }), true, false);
+  const view = await mount(makeSession('unlisted', { journalBytes: 600 * MIB }), true, false);
   await press(OPEN);
   assert.equal(shown.get(CONFIRM)?.disabled, true);
   await view.close();
 });
 
 test('a close whose answer was lost continues once the session shows as closed', async () => {
-  const session = makeSession('lost', { name: 'lead', journalBytes: 60 * MIB });
+  const session = makeSession('lost', { name: 'lead', journalBytes: 600 * MIB });
   const view = await mount(session);
   await press(OPEN);
   await press(CONFIRM);

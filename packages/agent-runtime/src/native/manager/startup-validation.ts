@@ -26,6 +26,7 @@ import {
 } from '../worker-launch.js';
 
 import { snapshotSession } from './conversation-view.js';
+import { flushDeltas } from './delta-batch.js';
 import { executionContext } from './environment.js';
 import { archiveDirectory } from './journal.js';
 import { hydrateRecord } from './journal-replay.js';
@@ -277,6 +278,7 @@ export async function resolveResumePrevious(
       ) ?? matches[0]);
   if (!previous || previous.info.ownerPrincipalId !== ownerPrincipalId)
     throw new Error('Resume requires an owned native session');
+  flushDeltas(previous);
   // A resume continues the saved history, so a dormant session is replayed first.
   hydrateRecord(state, previous);
   if (previous.info.workerManaged && !workerLaunch)

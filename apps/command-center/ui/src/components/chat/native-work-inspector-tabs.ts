@@ -15,6 +15,7 @@ import {
 } from '@farmslot/protocol';
 import { formatBytes } from '@farmslot/protocol/format';
 import {
+  NATIVE_SESSION_LOG_COST,
   type NativeSessionAnalytics,
   WORK_DIRTY_WORDS,
   WORK_PR_CI,
@@ -347,14 +348,7 @@ export function renderHealthTab(
                   </button>`
                 : nothing}
             </div>
-            <div class="bar" data-tone=${journal.large ? 'warn' : 'accent'} aria-hidden="true">
-              <div style=${`width:${journal.percent}%`}></div>
-            </div>
-            ${journal.large
-              ? html`<div class="muted">
-                  A log this large slows the chat down. Continue in a fresh session.
-                </div>`
-              : nothing}`,
+            ${journal.large ? html`<div class="muted">${NATIVE_SESSION_LOG_COST}</div>` : nothing}`,
           'work-journal-card',
         )
       : nothing}

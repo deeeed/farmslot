@@ -134,7 +134,7 @@ const session: NativeSessionInfo = {
   mode: 'default',
   accountMode: 'native',
   state: 'running',
-  journalBytes: 60 * 1024 * 1024,
+  journalBytes: 600 * 1024 * 1024,
   capabilities: {
     modes: ['default'],
     streaming: true,
@@ -242,7 +242,10 @@ test('the active step opens the sheet, which follows the unit and its tab', asyn
   await show({ ...work, steps });
 
   press('companion-work-tab-health');
-  assert.match(text(), /60\.0 MB of 50 MB.*Replace session.*Keep rows\?.*Chose: Yes, keep/);
+  assert.match(
+    text(),
+    /600\.0 MB.*does not fill host memory.*Replace session.*Keep rows\?.*Chose: Yes, keep/,
+  );
   press('companion-work-roll-over');
   assert.equal(rolled, 0, 'the other sheet waits until this one has left');
   act(() => dismissed?.());

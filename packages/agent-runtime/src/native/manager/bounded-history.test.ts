@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { NativeWorkerHistory } from '../worker-history.js';
 
 import { openConversation } from './conversation-view.js';
+import { flushDeltas } from './delta-batch.js';
 import { eventCount, RETAINED_EVENT_BYTES, RETAINED_EVENTS } from './event-window.js';
 import { appendSessionEvent } from './events.js';
 import { loadPersistedSessions, persistRecord, sessionRecord } from './journal.js';
@@ -107,6 +108,7 @@ test('live events past the byte bound are trimmed and stay readable by sequence'
       [1, 2, 3].map((index) => [index, big(index)]),
     );
     appendSessionEvent(state, record, { type: 'text.delta', text: 'tail' });
+    flushDeltas(record);
     assert.equal(record.events.at(-1)!.sequence, 131);
     // Multibyte text counts in UTF-8 bytes, as written.
     for (let index = 0; index < 200; index++)

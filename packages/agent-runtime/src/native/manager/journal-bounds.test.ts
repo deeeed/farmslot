@@ -161,6 +161,38 @@ test('tool events are retained at a bounded size while message text is not cut',
   assert.equal(compactEventDiagnostics(text), text);
 });
 
+test('raw runner tool data is journaled without the large fields its tool already holds', () => {
+  const output = 'o'.repeat(350 * 1024);
+  const event = {
+    type: 'tool.completed' as const,
+    nativeId: 'tool-1',
+    tool: { name: 'Run it', kind: 'command' as const, output, status: 'completed' },
+    data: {
+      toolCallId: 'c'.repeat(300),
+      subagentId: null,
+      status: 'completed',
+      usage: { inputTokens: 1, note: 'u'.repeat(300) },
+      rawOutput: { output },
+      content: [{ text: output }],
+      _meta: { claudeCode: { toolName: 'Bash', response: output } },
+    },
+  };
+  const compacted = compactEventDiagnostics(event);
+  assert.ok(Buffer.byteLength(JSON.stringify(compacted)) <= 32 * 1024);
+  const { rawOutput: _output, content: _content, ...kept } = event.data;
+  assert.deepEqual(compacted.data, { ...kept, _meta: { claudeCode: { toolName: 'Bash' } } });
+  assert.match(String(compacted.tool!.output), /native tool payload truncated/);
+
+  const plain = { ...event, tool: { name: 'shell', output: 'ok' }, data: { status: 'completed' } };
+  assert.equal(compactEventDiagnostics(plain), plain);
+  // Other events keep theirs: a request's data is what its approval shows.
+  const request = {
+    type: 'approval.requested' as const,
+    data: { toolName: 'Bash', input: { command: 'x'.repeat(1_000) } },
+  };
+  assert.equal(compactEventDiagnostics(request), request);
+});
+
 test('closing a stopped failed session closes it and keeps its error', async () => {
   const state = makeState();
   try {

@@ -1,12 +1,18 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import { claudeNativeAdapter } from '@farmslot/agent-runtime/native/claude';
 import { NativeSessionManager } from '@farmslot/agent-runtime/native/manager';
 import type { NativeContextCompactionRequest } from '@farmslot/protocol';
+
+import {
+  NativeSessionHealthMonitor,
+  nativeSessionHealthPolicyFromEnv,
+} from './session-health-monitor.js';
 
 const protocolFixture = `#!/usr/bin/env node
 if(process.argv.includes('--version')){console.log('2.1.322');process.exit(0);}
@@ -20,13 +26,17 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
   send({type:'system',subtype:'init'});send({type:'control_response',response:{subtype:'success',request_id:m.request_id,response:{}}});return;
  }
  if(m.type!=='user')return;
- if(m.message.content.startsWith('/compact ')){
+ if(m.message.content.startsWith('/compact')){
   fs.appendFileSync(process.env.COMPACT_LOG,'compact\\n');
   if(process.env.COMPACT_MODE==='hold')return;
   if(process.env.COMPACT_MODE!=='no-boundary')send({type:'system',subtype:'compact_boundary',uuid:'manual-boundary',session_id:process.env.COMPACT_MODE==='foreign'?'another-session':session,compact_metadata:{trigger:'manual',pre_tokens:100,post_tokens:20,duration_ms:10}});
   setTimeout(()=>send({type:'result',subtype:'success',is_error:false}),20);return;
  }
- send({type:'user',message:m.message});send({type:'assistant',message:{content:[{type:'text',text:'done'}]}});send({type:'result',subtype:'success',is_error:false});
+ send({type:'user',message:m.message});
+ const model='claude-opus-5-5';
+ send({type:'assistant',message:{id:'reply',model,usage:{input_tokens:10000,cache_read_input_tokens:180000},content:[{type:'text',text:'done'}]}});
+ send({type:'assistant',parent_tool_use_id:'child',message:{id:'child',model,usage:{input_tokens:1},content:[]}});
+ send({type:'result',subtype:'success',is_error:false,modelUsage:{[model]:{contextWindow:200000,inputTokens:900000}}});
 });
 `;
 
@@ -43,6 +53,52 @@ async function fixture(t: TestContext, mode = '') {
   const environment = { COMPACT_LOG: log, COMPACT_MODE: mode };
   return { directory, executable, log, environment, cleanup };
 }
+
+test('a standalone runner request reaches the health monitor and triggers one compact', async (t) => {
+  const f = await fixture(t);
+  const manager = new NativeSessionManager(path.join(f.directory, 'sessions'));
+  const { id } = await manager.create(
+    'owner',
+    { runner: 'claude', cwd: f.directory, env: f.environment },
+    undefined,
+    undefined,
+    f.executable,
+  );
+  f.cleanup.push(() => manager.close('owner', id));
+  const monitor = new NativeSessionHealthMonitor(
+    {
+      list: async (owner) => manager.list(owner),
+      read: async (owner, ...args) => manager.read(owner, ...args),
+      send: (owner, ...args) => manager.send(owner, ...args),
+    },
+    {
+      policy: nativeSessionHealthPolicyFromEnv(undefined),
+      autoCompact: true,
+      handoverDir: f.directory,
+      ownsLocalHost: () => true,
+    },
+  );
+  t.after(() => monitor.dispose());
+  // Cross the old 50 MiB cutoff with valid journal entries, then stream a real adapter turn.
+  const padding = `{${' '.repeat(1024 * 1024 - 3)}}\n`;
+  await appendFile(path.join(f.directory, 'sessions', `${id}.journal`), padding.repeat(51));
+  await manager.send('owner', id, 'first', 'short turn');
+  const deadline = Date.now() + 4000;
+  while (!manager.list('owner')[0]?.turnCount) {
+    assert.ok(Date.now() < deadline, 'runner did not complete its first turn');
+    await delay(5);
+  }
+  assert.ok((manager.list('owner')[0]?.journalBytes ?? 0) > 50 * 1024 * 1024);
+  const [decision] = await monitor.check('owner');
+  assert.equal(decision?.action, 'compact');
+  assert.equal(decision.evaluation.signals[0]?.value, 95);
+  await monitor.check('owner');
+  while (manager.list('owner')[0]?.state !== 'idle') {
+    assert.ok(Date.now() < deadline, 'runner did not finish compaction');
+    await delay(5);
+  }
+  assert.equal(await readFile(f.log, 'utf8'), 'compact\n');
+});
 
 test('structured manual boundary completes maintenance without accepting or ending a task turn', async (t) => {
   const f = await fixture(t);

@@ -402,14 +402,14 @@ export function workAskOutcome({ status, chosen, reply, options }: NativeSession
 
 const JOURNAL_LIMIT = DEFAULT_NATIVE_SESSION_HEALTH_POLICY.journalWarnBytes;
 
-/** The size of a large journal, or undefined for one that needs no attention. */
+/** The size of a journal large enough to mention, or undefined. */
 export function largeJournalLabel(bytes: number | undefined): string | undefined {
   return bytes !== undefined && bytes > JOURNAL_LIMIT ? formatBytes(bytes) : undefined;
 }
 
 export interface WorkTelemetry {
   tiles: WorkFact[];
-  journal?: { label: string; percent: number; large: boolean };
+  journal?: { label: string; large: boolean };
 }
 
 export interface WorkTelemetryInput {
@@ -457,8 +457,7 @@ export function workTelemetry({
       ? {}
       : {
           journal: {
-            label: `${formatBytes(journalBytes)} of ${formatBytes(JOURNAL_LIMIT, { compactPrecision: true })}`,
-            percent: Math.min(100, Math.round((journalBytes / JOURNAL_LIMIT) * 100)),
+            label: formatBytes(journalBytes),
             large: journalBytes > JOURNAL_LIMIT,
           },
         }),

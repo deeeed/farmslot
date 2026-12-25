@@ -59,7 +59,7 @@ const SOURCE = session('old', {
   effort: 'high',
   approvalMode: 'ask',
   profileId: 'work',
-  journalBytes: 127 * MIB,
+  journalBytes: 640 * MIB,
   nativeSessionPath: '/home/me/old.jsonl',
   observableWorkGuidance: true,
   hierarchy: { parentSessionId: 'root', parentExecutionNodeId: 'node-a' },
@@ -145,7 +145,7 @@ test('a rollover carries the launch settings, then briefs, closes the old sessio
   ]);
   assert.match(plan.brief, /`old` \("lead"\)/);
   assert.match(plan.brief, /`\/repo` on `node-a`/);
-  assert.match(plan.brief, /journal 127 MB/);
+  assert.match(plan.brief, /journal 640 MB/);
   assert.match(plan.brief, /`\/home\/me\/old\.jsonl`/);
   assert.match(plan.brief, /farmslot chat read old/);
   assert.match(plan.brief, /- lane a: `a` on `node-a` \(running\)/);
@@ -336,7 +336,7 @@ test('the confirmation names the old session, the target, the size and what stop
   ]);
   assert.equal(summary.title, 'Replace session "lead"?');
   assert.equal(summary.target, '/repo on node-a · claude · opus');
-  assert.equal(summary.journal, '127.0 MB');
+  assert.equal(summary.journal, '640.0 MB');
   const text = summary.consequences.join('\n');
   assert.match(text, /current turn and queued messages stop/);
   assert.match(text, /1 open child lane keeps running/);

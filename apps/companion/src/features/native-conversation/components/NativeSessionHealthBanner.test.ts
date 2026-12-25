@@ -150,7 +150,7 @@ test('a quiet pill opens the sheet, which explains compaction and a non-destruct
   let started = 0;
   copied.length = 0;
   const banner = await mountBanner(
-    makeSession({ id: 'sess-quiet', journalBytes: 60 * MIB }),
+    makeSession({ id: 'sess-quiet', journalBytes: 600 * MIB }),
     () => (started += 1),
   );
   assert.equal(isShown('companion-native-session-health-pill'), true);
@@ -171,7 +171,7 @@ test('Copy handover brief opens the sheet first; confirming copies once and laun
   let started = 0;
   copied.length = 0;
   const banner = await mountBanner(
-    makeSession({ id: 'sess-critical', journalBytes: 760 * MIB }),
+    makeSession({ id: 'sess-critical', journalBytes: 3072 * MIB }),
     () => (started += 1),
   );
   assert.equal(isShown('companion-native-session-health-banner'), true);
@@ -209,7 +209,7 @@ test('Copy handover brief opens the sheet first; confirming copies once and laun
 test('a failed copy keeps the sheet with a retry, and closing during a copy cancels the launch', async () => {
   let started = 0;
   const banner = await mountBanner(
-    makeSession({ id: 'sess-copy-fail', journalBytes: 760 * MIB }),
+    makeSession({ id: 'sess-copy-fail', journalBytes: 3072 * MIB }),
     () => (started += 1),
   );
   copyResult = async () => false;
@@ -243,7 +243,7 @@ test('a failed copy keeps the sheet with a retry, and closing during a copy canc
 
 test('a session that recovers drops a pending launch, so a later close never launches', async () => {
   let started = 0;
-  const session = makeSession({ id: 'sess-recover', journalBytes: 760 * MIB });
+  const session = makeSession({ id: 'sess-recover', journalBytes: 3072 * MIB });
   const banner = await mountBanner(session, () => (started += 1));
   await press('companion-native-session-health-handover');
   await press('companion-native-session-health-confirm');
@@ -265,7 +265,7 @@ test('a session that recovers drops a pending launch, so a later close never lau
 });
 
 test('switching sessions drops the open sheet', async () => {
-  const a = makeSession({ id: 'sess-switch-a', journalBytes: 760 * MIB });
+  const a = makeSession({ id: 'sess-switch-a', journalBytes: 3072 * MIB });
   const banner = await mountBanner(a, () => {});
   await press('companion-native-session-health-handover');
   assert.equal(isShown('companion-native-session-health-sheet'), true);
@@ -278,7 +278,7 @@ test('switching sessions drops the open sheet', async () => {
 test('snoozing a warning keeps the pill on later turns until the session turns critical', async () => {
   const session = makeSession({
     id: 'sess-snooze',
-    journalBytes: 60 * MIB,
+    journalBytes: 600 * MIB,
     capabilities: { ...makeSession().capabilities, contextCompaction: false },
   });
   const banner = await mountBanner(session, () => {});
@@ -286,10 +286,10 @@ test('snoozing a warning keeps the pill on later turns until the session turns c
 
   await press('companion-native-session-health-dismiss');
   assert.equal(isShown('companion-native-session-health-pill'), true);
-  await banner.render({ ...session, turnCount: 30, journalBytes: 100 * MIB });
+  await banner.render({ ...session, turnCount: 30, journalBytes: 1000 * MIB });
   assert.equal(isShown('companion-native-session-health-pill'), true);
 
-  await banner.render({ ...session, turnCount: 31, journalBytes: 200 * MIB });
+  await banner.render({ ...session, turnCount: 31, journalBytes: 3072 * MIB });
   assert.equal(isShown('companion-native-session-health-banner'), true);
   await banner.close();
 });

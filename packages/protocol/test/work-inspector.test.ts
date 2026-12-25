@@ -250,7 +250,7 @@ test('git facts and answers are worded once', () => {
   assert.match(workAskOutcome({ ...ask, status: 'resolved' }), /without an accepted answer/);
 });
 
-test('telemetry shows known numbers only, and a journal over 50 MB is large', () => {
+test('telemetry shows known numbers only, and a journal over 512 MB is large', () => {
   const event = (sequence: number, type: NativeSessionEvent['type']): NativeSessionEvent => ({
     sessionId: 's',
     sequence,
@@ -269,7 +269,7 @@ test('telemetry shows known numbers only, and a journal over 50 MB is large', ()
   const telemetry = workTelemetry({
     session: {
       startedAt: '2026-01-01T00:00:00.000Z',
-      journalBytes: 63 * 1024 * 1024,
+      journalBytes: 630 * 1024 * 1024,
       turnCount: 7,
     },
     analytics: null,
@@ -284,8 +284,8 @@ test('telemetry shows known numbers only, and a journal over 50 MB is large', ()
       ['Active tool', 'bash'],
     ],
   );
-  assert.deepEqual(telemetry.journal, { label: '63.0 MB of 50 MB', percent: 100, large: true });
-  assert.equal(largeJournalLabel(50 * 1024 * 1024), undefined);
+  assert.deepEqual(telemetry.journal, { label: '630.0 MB', large: true });
+  assert.equal(largeJournalLabel(512 * 1024 * 1024), undefined);
   assert.equal(largeJournalLabel(undefined), undefined);
 });
 

@@ -468,7 +468,7 @@ export const claudeNativeAdapter: NativeAdapter = {
           turnAssistantError = message.error;
         const assistant = record(message.message);
         subagents.setParentModel(assistant.model);
-        usageTracker.emitAssistantUsage(assistant, publish);
+        usageTracker.emitAssistantUsage(assistant, publish, !message.parent_tool_use_id);
         for (const tool of toolUseBlocks(assistant.content))
           subagents.emitToolUse(tool, claudeToolKind);
         return;

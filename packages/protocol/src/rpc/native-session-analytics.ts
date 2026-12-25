@@ -233,6 +233,8 @@ export interface NativeSessionAnalyticsAccumulator {
   activeModel?: string;
   /** ISO timestamp of the latest folded usage event (used for date-aware reference pricing). */
   lastUsageAt?: string;
+  /** Absolute cursor of the latest occupancy sample, so long turns need no linear scan. */
+  lastContextSequence?: number;
   /** Highest event sequence already folded into this accumulator. */
   lastSequence: number;
   /** Count of usage-bearing LLM steps/turns folded into this accumulator. */

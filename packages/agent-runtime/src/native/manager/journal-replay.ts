@@ -17,7 +17,7 @@ import { NativeWorkerHistory } from '../worker-history.js';
 import { hydrateReplayedConversation } from './conversation-view.js';
 import { eventCount, retainEvent } from './event-window.js';
 import { hydratedOf } from './session-hydration.js';
-import { dormantWindows } from './turn-window.js';
+import { dormantWindows, keepTurnIndex, TurnIndex } from './turn-window.js';
 import {
   type JournalEntry,
   type ManagerState,
@@ -103,6 +103,7 @@ export function replayJournal(state: ManagerState, path: string): SessionRecord 
   const conversations = new Map<string, NativeConversationJournal>();
   const scope: TrimmedScope = { start: 0, identity: '' };
   let gracefulHostStop = false;
+  const index = new TurnIndex();
   const lines = forEachJournalLineSync(path, (line) => {
     const entry = JSON.parse(line) as JournalEntry;
     if (entry.info) {
@@ -122,6 +123,7 @@ export function replayJournal(state: ManagerState, path: string): SessionRecord 
     pending = entry.pending ?? pending;
     for (const command of entry.commands ?? []) commands.set(command.commandId, command);
     if (entry.event) {
+      index.add(entry.event, commands);
       foldTrimmed(scope, retainEvent(retained, path, entry.event, Buffer.byteLength(line)));
       const next = foldNativeSessionAnalyticsEvent(analytics, entry.event);
       if (hasNativeSessionAnalyticsAccumulatorData(next)) analytics = next;
@@ -133,6 +135,7 @@ export function replayJournal(state: ManagerState, path: string): SessionRecord 
   if (!info || !context) throw new Error('Native journal has no durable session identity');
   if (info.executionNodeId !== state.executionNodeId)
     throw new Error('Native journal belongs to another execution node');
+  keepTurnIndex(retained.events, index);
   const processes = journalProcesses(processEntries);
   const pendingRequests = new Map(pending.map((event) => [event.request!.id, event]));
   const record: SessionRecord = {
