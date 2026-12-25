@@ -158,7 +158,7 @@ function mergeIdentityCoolingWithStatus(
   const byLabel = new Map<string, ProviderRunnerCoolingEntry>();
   for (const entry of localCooling) byLabel.set(entry.label, entry);
   try {
-    const ledger = loadExhaustionLedger(options.home);
+    const ledger = loadExhaustionLedger(options.home, { strict: true });
     const now = options.now ?? Date.now;
     const check = (label: string, keys: readonly string[]) => {
       if (!keys.length) return;
@@ -203,7 +203,7 @@ async function coolingForCodex(
 ): Promise<{ entries: ProviderRunnerCoolingEntry[] } | { failed: true }> {
   try {
     if (isLocal(vars.host, vars.machine)) {
-      const ledger = loadExhaustionLedger();
+      const ledger = loadExhaustionLedger(undefined, { strict: true });
       const now = Date.now();
       return {
         entries: Object.values(ledger.entries)

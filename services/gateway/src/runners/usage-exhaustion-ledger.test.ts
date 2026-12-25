@@ -249,5 +249,11 @@ describe('usage exhaustion ledger', () => {
       now: () => now,
     });
     assert.equal(hit?.expiresAt, validReset);
+
+    // Strict mode throws on corrupt JSON so snapshot probes retain existing fences; default stays fail-open.
+    const corruptHome = mkdtempSync(path.join(tmpdir(), 'exhaustion-corrupt-'));
+    writeFileSync(exhaustionLedgerPath(corruptHome), '{not valid json', 'utf8');
+    assert.deepEqual(loadExhaustionLedger(corruptHome), { version: 1, entries: {} });
+    assert.throws(() => loadExhaustionLedger(corruptHome, { strict: true }));
   });
 });

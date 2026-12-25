@@ -460,11 +460,31 @@ test('a failed cooling sample preserves previously retained cooling fences while
     { label: 'ambient', tier: 'session', expiresAt: '2026-12-26T15:00:00.000Z' },
   ];
   const second = seat('claude', 10, { cooling: 'failed' });
-  const samples: ProviderSeatSample[] = [{ runners: [first] }, { runners: [second] }];
+  second.row.cooling = [
+    { label: 'seat-b', tier: 'session', expiresAt: '2026-12-26T16:00:00.000Z' },
+  ];
+  const switched = seat('claude', 90, { cooling: 'failed' });
+  switched.row.usage = { ...switched.row.usage!, accountEmail: 'other@example.com' };
+  const samples: ProviderSeatSample[] = [
+    { runners: [first] },
+    { runners: [second] },
+    { runners: [switched] },
+  ];
   const { owner } = harness({ sample: async () => samples.shift()! });
   await owner.read({ machines: ['alpha'] }, false, managed);
-  const [machine] = (await owner.read({ machines: ['alpha'] }, true, managed)).machines;
-  assert.equal(machine?.runners[0]?.usage?.remainingPercent, 10);
-  assert.equal(machine?.runners[0]?.cooling?.[0]?.expiresAt, '2026-12-26T15:00:00.000Z');
-  assert.equal(machine?.runners[0]?.observations?.cooling?.status, 'error');
+  const [sameAcc] = (await owner.read({ machines: ['alpha'] }, true, managed)).machines;
+  assert.equal(sameAcc?.runners[0]?.usage?.remainingPercent, 10);
+  assert.deepEqual(
+    sameAcc?.runners[0]?.cooling?.map((entry) => entry.label).sort(),
+    ['ambient', 'seat-b'],
+    'partial cooling failure keeps retained fences and merges newly discovered entries',
+  );
+  assert.equal(sameAcc?.runners[0]?.observations?.cooling?.status, 'error');
+  const [newAcc] = (await owner.read({ machines: ['alpha'] }, true, managed)).machines;
+  assert.equal(newAcc?.runners[0]?.usage?.accountEmail, 'other@example.com');
+  assert.equal(
+    newAcc?.runners[0]?.cooling,
+    undefined,
+    'switching to a different account never inherits the previous account fence',
+  );
 });

@@ -1,5 +1,6 @@
 import type {
   ProviderRunnerAccountStatus,
+  ProviderRunnerCoolingEntry,
   ProviderRunnerUsageMirror,
   UpstreamObservation,
 } from '@farmslot/protocol';
@@ -82,8 +83,28 @@ function sameAccount(previous: RunnerSeat | undefined, sample: ProviderSeatRunne
   return (
     sample.identity === 'failed' ||
     (previous?.row.activeLabel === sample.row.activeLabel &&
-      (previous.row.usage?.accountEmail ?? null) === (sample.row.usage?.accountEmail ?? null))
+      (previous.row.usage?.accountEmail ?? null) === (sample.row.usage?.accountEmail ?? null) &&
+      (previous.row.usage?.accountIdentity ?? null) === (sample.row.usage?.accountIdentity ?? null))
   );
+}
+
+function mergeCoolingEntries(
+  retained: readonly ProviderRunnerCoolingEntry[] | undefined,
+  incoming: readonly ProviderRunnerCoolingEntry[] | undefined,
+): ProviderRunnerCoolingEntry[] | undefined {
+  if (!retained?.length && !incoming?.length) return undefined;
+  const byLabel = new Map<string, ProviderRunnerCoolingEntry>();
+  for (const entry of retained ?? []) byLabel.set(entry.label, entry);
+  for (const entry of incoming ?? []) {
+    const existing = byLabel.get(entry.label);
+    if (
+      !existing ||
+      (entry.expiresAt && (!existing.expiresAt || entry.expiresAt > existing.expiresAt))
+    ) {
+      byLabel.set(entry.label, entry);
+    }
+  }
+  return [...byLabel.values()];
 }
 
 /**
@@ -174,15 +195,18 @@ export function mergeRunnerSeat(
     at,
     hostUnavailable,
   );
-  const coolingRow =
+  const retainPreviousCooling =
     keep(sample.cooling, previous?.cooling) ||
-    (sample.cooling === 'failed' && Boolean(previous?.row.cooling?.length))
-      ? previous!.row
-      : sample.row;
+    (sample.cooling === 'failed' &&
+      Boolean(previous?.row.cooling?.length) &&
+      sameAccount(previous, sample));
+  const coolingEntries = retainPreviousCooling
+    ? mergeCoolingEntries(previous!.row.cooling, sample.row.cooling)
+    : sample.row.cooling;
   return {
     row: {
       ...identityRow,
-      cooling: coolingRow.cooling,
+      cooling: coolingEntries,
       usage: mergeUsage(identityRow.usage, quotaRow.usage, sample.row.usage?.error),
       seats: seats.length ? seats : undefined,
     },

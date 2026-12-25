@@ -54,7 +54,10 @@ export function exhaustionLedgerPath(home = currentFarmPaths('node').config): st
   return path.join(home, 'provider-usage-exhaustion.json');
 }
 
-export function loadExhaustionLedger(home = currentFarmPaths('node').config): ExhaustionLedgerFile {
+export function loadExhaustionLedger(
+  home = currentFarmPaths('node').config,
+  options: { strict?: boolean } = {},
+): ExhaustionLedgerFile {
   const filePath = exhaustionLedgerPath(home);
   if (!existsSync(filePath)) return { version: 1, entries: {} };
   try {
@@ -67,6 +70,7 @@ export function loadExhaustionLedger(home = currentFarmPaths('node').config): Ex
       !data.entries ||
       Array.isArray(data.entries)
     ) {
+      if (options.strict) throw new Error('Invalid exhaustion ledger format');
       return { version: 1, entries: {} };
     }
     const entries: Record<string, ExhaustionEntry> = {};
@@ -82,7 +86,8 @@ export function loadExhaustionLedger(home = currentFarmPaths('node').config): Ex
       }
     }
     return { version: 1, entries };
-  } catch {
+  } catch (err) {
+    if (options.strict) throw err;
     // Corrupt ledger must not brick dispatch — start empty and let the next write repair it.
     return { version: 1, entries: {} };
   }
