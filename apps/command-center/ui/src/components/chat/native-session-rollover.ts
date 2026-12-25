@@ -15,6 +15,7 @@ import {
 
 import type { NativeSessionViewState } from './native-session-view/native-session-view-state.js';
 import { isCopilotNativeSession } from './native-session-header.js';
+import { closeSessionHealthDetails } from './native-session-health-banner.js';
 
 const ROLLOVER_STYLE = html`<style>
   .session-rollover {
@@ -114,6 +115,8 @@ export function sessionRolloverAction(
 }
 
 export function openSessionRollover(host: SessionRolloverHost, session: NativeSessionInfo): void {
+  // Two half-height panels would push the confirmation off a short screen.
+  closeSessionHealthDetails(host);
   openPanels.set(host, keyOf(host, session));
   host.requestUpdate();
   void host.updateComplete.then(() =>

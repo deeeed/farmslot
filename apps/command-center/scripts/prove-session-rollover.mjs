@@ -1,4 +1,4 @@
-// The session log alert, the one-click rollover and the archived lane fold, end to end: a private
+// The session health alert, the one-click rollover and the archived lane fold, end to end: a private
 // gateway, native sessions on the fixture runner, the built UI, and real clicks in headless Chrome.
 // Needs a current build: yarn --cwd apps/command-center/ui build
 // Run: FARMSLOT_CDP_PORT=<port> node --import tsx apps/command-center/scripts/prove-session-rollover.mjs
@@ -17,7 +17,10 @@ const STATE = `const view=all.find(e=>e.tagName==='NATIVE-SESSION-VIEW');
   return {selected:view?.selectedId??'',
     bytes:view?.session?.journalBytes??0,
     composer:Boolean(id('native-message')),
-    alert:text(id('native-session-health-banner')??id('native-session-health-pill')),rollover:text(id('native-session-rollover-open')),
+    alert:text(id('native-session-health-banner')??id('native-session-health-pill')),
+    strip:Boolean(id('native-session-health-banner')),meter:text(id('native-context-meter-toggle')),
+    started:view?.session?.startedAt??'',runner:view?.session?.runner??'',
+    cost:view?.session?.liveUsage?.costUsd??0,details:Boolean(id('native-session-health-details')),rollover:text(id('native-session-rollover-open')),
     panel:text(id('native-session-rollover')),error:text(id('native-session-rollover-error')),
     confirm:text(id('native-session-rollover-confirm')),
     lanes:all.filter(e=>e.dataset?.pinnedLane&&shown(e)).map(lane),
@@ -38,7 +41,7 @@ function growJournal(id, size) {
 await runProof(
   'apps/command-center/scripts/session-rollover-proof-fixture.mts',
   STATE,
-  async ({ call, page, drive, runs: { lead } }) => {
+  async ({ call, page, drive, runs: { lead, healthy, full } }) => {
     const { click, reach, shot, read } = drive;
     const target = (sessionId) => ({ sessionId, executionNodeId: 'local' });
     const sessions = async () => (await call('native.session.list', {})).sessions;
@@ -77,6 +80,13 @@ await runProof(
       hierarchy: { parentSessionId: lead, parentExecutionNodeId: 'local', laneLabel },
     });
     const chat = (id) => open({ page }, `#native?sessionId=${id}&executionNodeId=local`);
+    const openRollover = async () => {
+      await click("id('native-session-health-pill')");
+      await reach((s) => s.details && s.rollover, 'health details');
+      await click("id('native-session-rollover-open')");
+      // The details give way, so the confirmation is never pushed off a short screen.
+      await reach((s) => s.panel && !s.details, 'the confirmation alone');
+    };
     const results = {};
 
     // A name is checked against the running host, which the first session starts.
@@ -89,6 +99,32 @@ await runProof(
     const old = ids.filter((id) => id.startsWith('2222222'));
     assert.equal(old.length, 2, 'the seeded lanes are listed');
     log('sessions seeded');
+
+    // 0. Age, spend and a 61 MB log are no reason to interrupt; a nearly full context is.
+    const viewports = [
+      ['desktop-1440', 1440, 900, false],
+      ['phone-390', 390, 844, true],
+    ];
+    for (const [name, ...size] of viewports) {
+      await resize(page, ...size);
+      await chat(healthy);
+      const quiet = await reach((s) => s.selected === healthy && /13%/.test(s.meter), 'meter 13%');
+      assert.equal(quiet.runner, 'antigravity');
+      assert.equal(Math.round(quiet.bytes / MIB), 61);
+      assert.equal(quiet.cost, 250);
+      const hours = Math.round((Date.now() - Date.parse(quiet.started)) / 3_600_000);
+      // Only macOS lets the fixture backdate a journal's birth; elsewhere only spend is proven here.
+      if (process.platform === 'darwin') assert.equal(hours, 34);
+      else log('age not proven: this system cannot backdate a journal');
+      assert.deepEqual([quiet.alert, quiet.strip, quiet.rollover], ['', false, '']);
+      await shot(`old-healthy-${name}`);
+      await chat(full);
+      const alert = await reach((s) => s.selected === full && s.strip, 'context alert');
+      assert.match(alert.alert, /^88% ctx/);
+      await shot(`old-full-${name}`);
+      results[name] = { healthy: quiet, full: alert };
+    }
+    log('an old or costly session stays quiet');
 
     // 1. Just under 512 MiB: nothing to see.
     await resize(page, 1280, 860, false);
@@ -126,16 +162,23 @@ await runProof(
     ]) {
       await resize(page, ...size);
       await chat(lead);
-      const alert = await reach((s) => s.bytes >= large && s.alert && s.rollover, `${name} alert`);
+      const alert = await reach((s) => s.bytes >= large && s.alert, `${name} alert`);
       assert.match(alert.alert, /^640 MB/);
       assert.doesNotMatch(alert.alert, /too large|crash|memory/i);
       await shot(`${name}-alert`);
-      await click("id('native-session-rollover-open')");
+      // A growing log with a healthy context is a bare pill; its details hold the rollover.
+      assert.deepEqual([alert.strip, alert.rollover], [false, '']);
+      await openRollover();
       const asked = await reach((s) => s.panel, `${name} confirmation`);
       assert.match(asked.panel, /Replace session "proof-lead"\?/);
       assert.ok(asked.panel.includes(`${fixture.cwd} on local · codex`), asked.panel);
       assert.match(asked.panel, /640\.\d MB log/);
       assert.match(asked.panel, /1 open child lane keeps running/);
+      // On screen and pressable as it opens, without scrolling to it.
+      const over = await read(`const e=id('native-session-rollover-confirm');
+        const b=e.getBoundingClientRect(),x=b.left+b.width/2,y=b.top+b.height/2;
+        return x<innerWidth&&y>0&&y<innerHeight?hit(x,y,e):'off screen at '+y;`);
+      assert.equal(over, '', `${name} confirmation is reachable`);
       await shot(`${name}-confirmation`);
       results[name] = { alert: alert.alert, confirmation: asked.panel };
     }
@@ -181,7 +224,7 @@ await runProof(
     // 5. A lane rolled over stays a lane: its parent link lives in the gateway, not on its host.
     await grow(live, 600 * MIB);
     await chat(live);
-    await click("id('native-session-rollover-open')");
+    await openRollover();
     // The host keeps no environment values to pass on, so the reader is told before confirming.
     await reach((s) => s.panel.includes('its own environment values'), 'environment warning');
     await click("id('native-session-rollover-confirm')");
@@ -200,7 +243,7 @@ await runProof(
     await grow(stuck, 600 * MIB);
     rmSync(gone, { recursive: true });
     await chat(stuck);
-    await click("id('native-session-rollover-open')");
+    await openRollover();
     await click("id('native-session-rollover-confirm')");
     const refused = await reach((s) => s.error, 'refused start');
     assert.equal(refused.confirm, 'Retry');

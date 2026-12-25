@@ -25,6 +25,8 @@ export interface NativeSessionHealthSheetProps {
   onConfirmHandover: () => void;
   /** Absent when the session cannot take input or its runner does not compact. */
   onCompact?: () => void;
+  /** Absent unless the pill leaves the rollover action to this sheet. */
+  onRollOver?: () => void;
   onSnooze: () => void;
 }
 
@@ -57,6 +59,7 @@ export const NativeSessionHealthSheet = memo(function NativeSessionHealthSheet({
   onDismiss,
   onConfirmHandover,
   onCompact,
+  onRollOver,
   onSnooze,
 }: NativeSessionHealthSheetProps) {
   const { explanation } = model;
@@ -123,6 +126,17 @@ export const NativeSessionHealthSheet = memo(function NativeSessionHealthSheet({
               onPress={onCompact}
             >
               <Text style={styles.actionText}>Compact context</Text>
+            </Pressable>
+          ) : null}
+          {onRollOver ? (
+            <Pressable
+              testID="companion-native-session-health-sheet-rollover"
+              accessibilityRole="button"
+              accessibilityHint="Asks before starting a fresh session and closing this one"
+              style={styles.action}
+              onPress={onRollOver}
+            >
+              <Text style={styles.actionText}>{model.rollOverLabel}</Text>
             </Pressable>
           ) : null}
           {model.snoozed ? null : (

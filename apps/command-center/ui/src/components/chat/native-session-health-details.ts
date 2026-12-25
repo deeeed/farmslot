@@ -108,6 +108,7 @@ export const SESSION_HEALTH_DETAILS_ID = 'native-session-health-details';
 export function renderSessionHealthDetails(
   model: SessionHealthDetailsModel,
   actions: SessionHealthDetailsActions,
+  rollover: TemplateResult | typeof nothing = nothing,
 ): TemplateResult {
   const { explanation, tone } = model;
   return html`${DETAILS_STYLE}
@@ -162,6 +163,7 @@ export function renderSessionHealthDetails(
               Compact context
             </button>`
           : nothing}
+        ${rollover}
         ${model.snoozed
           ? nothing
           : html`<button

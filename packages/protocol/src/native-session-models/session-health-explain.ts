@@ -3,6 +3,7 @@ import { formatBytes } from '../format.js';
 import type { NativeSessionInfo } from '../rpc/native-session.js';
 
 import {
+  actionableNativeSessionHealth,
   formatNativeSessionHealthUsd,
   isQuietNativeSessionHealthWarning,
   NATIVE_SESSION_LOG_COST,
@@ -113,12 +114,6 @@ function whyLine(entry: NativeSessionHealthSignal, compacts: boolean, lean: bool
 }
 
 /** Headlines name the signal that fired, so spend or age alone never reads as a large session. */
-const CRITICAL_HEADLINE: Record<NativeSessionHealthSignalKind, string> = {
-  context: 'Context is nearly full. Start a fresh session soon.',
-  journal: 'The session log is very large. The session still works normally.',
-  cost: 'This session has spent a lot. Consider a fresh one.',
-  age: 'This session has run for a long time. Consider a fresh one.',
-};
 const WARN_HEADLINE: Record<NativeSessionHealthSignalKind, string> = {
   context: 'Context is filling up.',
   journal: 'The session log is growing.',
@@ -132,19 +127,18 @@ function headline(
   quiet: boolean,
   contextMeasured: boolean,
 ): string {
-  const primary = evaluation.signals[0]?.kind;
+  const primary = evaluation.signals[0]?.kind ?? 'journal';
   if (evaluation.tone === 'critical') {
     if (nativeSessionHealthAction(evaluation, session) === 'compact')
       return 'Context is nearly full. Compact it now.';
-    return CRITICAL_HEADLINE[primary ?? 'journal'];
+    return primary === 'context'
+      ? 'Context is nearly full. Start a fresh session soon.'
+      : 'The session log is very large. The session still works normally.';
   }
-  if (quiet)
-    return contextMeasured
-      ? 'Long-running session. Prompt context is still healthy.'
-      : 'Long-running session. This runner compacts its prompt context.';
-  return evaluation.signals.some((entry) => entry.kind === 'context')
-    ? 'Context is filling up.'
-    : WARN_HEADLINE[primary ?? 'journal'];
+  if (quiet && contextMeasured) return 'Long-running session. Prompt context is still healthy.';
+  if (quiet && session.capabilities.contextCompaction === true)
+    return 'Long-running session. This runner compacts its prompt context.';
+  return WARN_HEADLINE[primary];
 }
 
 function metrics(
@@ -199,30 +193,30 @@ function metrics(
  * matters for this runner, and what handing over does (non-destructive: this session keeps running).
  */
 export function explainNativeSessionHealth(
-  evaluation: NativeSessionHealthEvaluation,
+  measured: NativeSessionHealthEvaluation,
   session: ExplainSession,
   contextFill?: Pick<NativeContextFillMetrics, 'fillPercent'> | null,
   options: NativeSessionHealthExplainOptions = {},
 ): NativeSessionHealthExplanation {
   const { handover = 'copy', now = Date.now() } = options;
-  const quiet = isQuietNativeSessionHealthWarning(evaluation, session);
+  // Age and spend never set the headline or the urgency while context or the log has breached.
+  const evaluation = actionableNativeSessionHealth(measured);
+  const quiet = isQuietNativeSessionHealthWarning(evaluation);
   const lean = nativeSessionHealthContextIsLean(evaluation, session);
   const compacts = session.capabilities.contextCompaction === true;
   const fillPercent = contextFill?.fillPercent;
   const contextMeasured = fillPercent !== undefined && Number.isFinite(fillPercent);
   return {
     headline:
-      evaluation.tone === 'ok'
+      evaluation.signals.length === 0
         ? 'Session is healthy.'
         : headline(evaluation, session, quiet, contextMeasured),
+    // Only a nearly full context is urgent: with a very large log the session still works normally.
     urgency:
-      evaluation.tone === 'critical'
-        ? // A very large log alone is information: the session still works normally.
-          evaluation.signals.every((entry) => entry.tone !== 'critical' || entry.kind === 'journal')
-          ? 'recommended'
-          : 'urgent'
-        : quiet || evaluation.tone === 'ok'
-          ? 'optional'
+      quiet || evaluation.signals.length === 0
+        ? 'optional'
+        : evaluation.signals.some((entry) => entry.kind === 'context' && entry.tone === 'critical')
+          ? 'urgent'
           : 'recommended',
     metrics: metrics(evaluation, session, fillPercent, now),
     whyTriggered: evaluation.signals.map((entry) => whyLine(entry, compacts, lean)),

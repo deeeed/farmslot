@@ -68,6 +68,43 @@ test('resolveCompanionSessionHealthBannerModel hides healthy and worker-managed 
   );
 });
 
+test('age and spend alone show nothing on any runner while context and the log are healthy', () => {
+  const contextFill = buildContextFillMetrics({
+    usedTokens: 26_000,
+    contextWindowTokens: 200_000,
+    source: 'reported',
+  });
+  for (const runner of ['antigravity', 'codex', 'pi', 'claude'])
+    for (const [hours, costUsd] of [
+      [34, 0],
+      [72, 0],
+      [1, 50],
+      [1, 200],
+    ] as const)
+      assert.equal(
+        resolveCompanionSessionHealthBannerModel({
+          ...BASE,
+          contextFill,
+          session: makeSession({
+            runner,
+            journalBytes: 61 * MIB,
+            liveUsage: {
+              sessionKey: 'usage',
+              runner: runner,
+              final: false,
+              available: true,
+              observedAt: new Date(NOW).toISOString(),
+              costUsd,
+            },
+            startedAt: new Date(NOW - hours * 3_600_000).toISOString(),
+            capabilities: runner === 'claude' ? makeSession().capabilities : NO_COMPACTION,
+          }),
+        }),
+        null,
+        `${runner} ${hours}h $${costUsd}`,
+      );
+});
+
 test('a journal warning on a compacting session with healthy context starts as a quiet pill', () => {
   const quiet = resolveCompanionSessionHealthBannerModel({
     ...BASE,
@@ -86,14 +123,22 @@ test('a journal warning on a compacting session with healthy context starts as a
     canStartHere: false,
     session: makeSession({ journalBytes: 600 * MIB, capabilities: NO_COMPACTION }),
   });
-  assert.equal(plain?.displayState, 'expanded');
+  assert.equal(plain?.displayState, 'collapsed');
   assert.equal(plain?.showCompact, false);
   assert.equal(plain?.confirmLabel, 'Copy brief');
 });
 
 test('a snooze survives later turns until critical, and a critical snooze keeps the red pill', () => {
   const session = makeSession({ journalBytes: 600 * MIB, capabilities: NO_COMPACTION });
-  const warn = resolveCompanionSessionHealthBannerModel({ ...BASE, session });
+  const warn = resolveCompanionSessionHealthBannerModel({
+    ...BASE,
+    session,
+    contextFill: buildContextFillMetrics({
+      usedTokens: 150_000,
+      contextWindowTokens: 200_000,
+      source: 'reported',
+    }),
+  });
   assert.ok(warn);
   assert.equal(warn.displayState, 'expanded');
   assert.equal(warn.snoozeLabel, 'Snooze');

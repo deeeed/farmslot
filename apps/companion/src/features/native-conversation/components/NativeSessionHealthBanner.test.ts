@@ -6,6 +6,7 @@ import React, { act, type ReactNode, useLayoutEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import type { NativeSessionInfo } from '@farmslot/protocol';
+import { buildContextFillMetrics } from '@farmslot/protocol/client-cache';
 
 import { bottomSheetStub } from '../../../components/bottom-sheet.fixtures';
 import { installMinimalDom } from '../../../components/minimal-dom.fixtures';
@@ -120,7 +121,19 @@ function makeSession(overrides: Partial<NativeSessionInfo> = {}): NativeSessionI
   };
 }
 
-async function mountBanner(session: NativeSessionInfo, onNewSessionHere: () => void) {
+const fill = (percent: number) =>
+  buildContextFillMetrics({
+    usedTokens: percent * 2_000,
+    contextWindowTokens: 200_000,
+    source: 'reported',
+  });
+
+async function mountBanner(
+  session: NativeSessionInfo,
+  onNewSessionHere: () => void,
+  contextFill: ReturnType<typeof fill> | null = null,
+  onRollOver?: () => void,
+) {
   const { NativeSessionHealthBanner } = await import('./NativeSessionHealthBanner');
   const { container, restore } = installMinimalDom();
   const root = createRoot(container);
@@ -129,9 +142,10 @@ async function mountBanner(session: NativeSessionInfo, onNewSessionHere: () => v
       root.render(
         React.createElement(NativeSessionHealthBanner, {
           session: next,
-          contextFill: null,
+          contextFill,
           onCompact: () => {},
           onNewSessionHere,
+          onRollOver,
         }),
       ),
     );
@@ -275,13 +289,68 @@ test('switching sessions drops the open sheet', async () => {
   await banner.close();
 });
 
+test('a long, costly session with healthy context and log renders nothing at all', async () => {
+  const banner = await mountBanner(
+    makeSession({
+      id: 'sess-old',
+      runner: 'antigravity',
+      journalBytes: 61 * MIB,
+      liveUsage: {
+        sessionKey: 'usage',
+        runner: 'antigravity',
+        final: false,
+        available: true,
+        observedAt: new Date().toISOString(),
+        costUsd: 250,
+      },
+      startedAt: new Date(Date.now() - 100 * 3_600_000).toISOString(),
+      capabilities: { ...makeSession().capabilities, contextCompaction: false },
+    }),
+    () => {},
+    fill(13),
+    () => {},
+  );
+  assert.equal(banner.text(), '');
+  assert.equal(shown.size, 0);
+  await banner.close();
+});
+
+test('only a critical pill has the rollover beside it; a quiet one offers it in the sheet, once closed', async () => {
+  const rollover = 'companion-native-session-rollover-open';
+  const inSheet = 'companion-native-session-health-sheet-rollover';
+  let rolled = 0;
+  const session = makeSession({ id: 'sess-pill', journalBytes: 600 * MIB });
+  const banner = await mountBanner(
+    session,
+    () => {},
+    null,
+    () => (rolled += 1),
+  );
+  assert.equal(isShown('companion-native-session-health-pill'), true);
+  assert.equal(isShown(rollover), false);
+  await press('companion-native-session-health-pill');
+  await press(inSheet);
+  assert.equal(rolled, 0, 'its sheet must not open under the closing one');
+  await dismissSheet();
+  assert.equal(rolled, 1);
+
+  await banner.render({ ...session, journalBytes: 3072 * MIB });
+  assert.equal(isShown(rollover), true);
+  await press('companion-native-session-health-dismiss');
+  assert.equal(isShown('companion-native-session-health-pill'), true);
+  assert.equal(isShown(rollover), true);
+  await press('companion-native-session-health-pill');
+  assert.equal(isShown(inSheet), false);
+  await banner.close();
+});
+
 test('snoozing a warning keeps the pill on later turns until the session turns critical', async () => {
   const session = makeSession({
     id: 'sess-snooze',
     journalBytes: 600 * MIB,
     capabilities: { ...makeSession().capabilities, contextCompaction: false },
   });
-  const banner = await mountBanner(session, () => {});
+  const banner = await mountBanner(session, () => {}, fill(75));
   assert.equal(isShown('companion-native-session-health-banner'), true);
 
   await press('companion-native-session-health-dismiss');

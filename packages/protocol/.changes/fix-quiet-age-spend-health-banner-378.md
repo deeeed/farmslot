@@ -1,0 +1,1 @@
+- Session health: age and spend alone no longer raise the banner. `resolveNativeSessionHealthBannerState` hides them, shows a growing log as a quiet pill on every runner, and expands only for context or a critical log. Add `actionableNativeSessionHealth`; `isQuietNativeSessionHealthWarning` no longer takes a session.

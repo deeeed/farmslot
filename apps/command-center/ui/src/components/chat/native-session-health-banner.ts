@@ -3,6 +3,7 @@ import { html, nothing, type TemplateResult } from 'lit';
 import type { NativeSessionInfo } from '@farmslot/protocol';
 import type { NativeContextFillMetrics } from '@farmslot/protocol/client-cache';
 import {
+  actionableNativeSessionHealth,
   buildNativeSessionHandoverBrief,
   describeNativeSessionHealth,
   dismissNativeSessionHealthBanner,
@@ -179,7 +180,12 @@ interface DetailsPanelState {
   /** A copy is in flight for this panel; its result applies only while this object is current. */
   copying: boolean;
 }
-const detailsByHost = new WeakMap<SessionHealthBannerHost, DetailsPanelState>();
+const detailsByHost = new WeakMap<object, DetailsPanelState>();
+
+/** Closes a view's details panel for one that takes its place; the caller renders and moves focus. */
+export function closeSessionHealthDetails(host: object): void {
+  detailsByHost.delete(host);
+}
 
 /** The strip's summary or the pill, whichever the next render shows. */
 const BANNER_TRIGGERS = ['native-session-health-summary', 'native-session-health-pill'];
@@ -203,7 +209,7 @@ function focusControlAfterUpdate(host: SessionHealthBannerHost, testIds: string 
 }
 
 export interface SessionHealthBannerModel extends SessionHealthDetailsModel {
-  /** The rollover action, beside the pill or in the strip. */
+  /** The rollover action: in the strip, beside a critical pill, or in a quiet pill's details. */
   rollover?: TemplateResult | typeof nothing;
   evaluation: NativeSessionHealthEvaluation;
   displayState: Exclude<NativeSessionHealthBannerState, 'hidden'>;
@@ -215,6 +221,10 @@ export interface SessionHealthBannerActions extends SessionHealthDetailsActions 
   onOpenDetails(): void;
   onToggleDetails(): void;
 }
+
+/** A pill short of critical stays a bare pill: its rollover action is in the details panel. */
+const isQuietPill = (model: SessionHealthBannerModel): boolean =>
+  model.displayState === 'collapsed' && model.tone !== 'critical';
 
 function renderBannerSurface(
   model: SessionHealthBannerModel,
@@ -237,7 +247,9 @@ function renderBannerSurface(
         <span class="session-health-dot" aria-hidden="true"></span>
         <span>${pillLabel}</span>
       </button>
-      <span class="session-health-actions">${model.rollover ?? nothing}</span>
+      ${isQuietPill(model)
+        ? nothing
+        : html`<span class="session-health-actions">${model.rollover ?? nothing}</span>`}
     </div>`;
   }
   const critical = evaluation.tone === 'critical';
@@ -304,7 +316,7 @@ export function renderSessionHealthBanner(
   actions: SessionHealthBannerActions,
 ): TemplateResult {
   return html`${BANNER_STYLE}${renderBannerSurface(model, actions)}${model.detailsOpen
-    ? renderSessionHealthDetails(model, actions)
+    ? renderSessionHealthDetails(model, actions, isQuietPill(model) ? model.rollover : nothing)
     : nothing}`;
 }
 
@@ -401,7 +413,9 @@ export function renderHostSessionHealthBanner(
     return nothing;
   }
   const now = Date.now();
-  const evaluation = evaluateNativeSessionInfoHealth(session, contextFill?.fillPercent, now);
+  const evaluation = actionableNativeSessionHealth(
+    evaluateNativeSessionInfoHealth(session, contextFill?.fillPercent, now),
+  );
   const snooze = snoozedBySession.get(session.id);
   const displayState = resolveNativeSessionHealthBannerState(evaluation, session, snooze);
   // A panel belongs to the session it was opened for and lapses with the banner, so switching

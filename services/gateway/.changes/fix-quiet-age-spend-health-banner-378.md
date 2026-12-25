@@ -1,0 +1,1 @@
+- Automatic session compaction and handover briefs now run only for a nearly full context or a very large session log, never for age or spend alone.

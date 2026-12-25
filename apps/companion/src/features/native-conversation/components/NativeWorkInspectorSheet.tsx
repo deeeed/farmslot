@@ -173,7 +173,11 @@ function WorkInspectorBody(props: SheetProps) {
   return (
     <>
       {/* The sheet's title names the current unit. */}
-      {pick ? <Text style={shared.strong}>{work.title}</Text> : null}
+      {pick ? (
+        <Text testID="companion-work-unit-title" style={[shared.text, shared.strong]}>
+          {work.title}
+        </Text>
+      ) : null}
       <View style={styles.status}>
         <View style={[shared.row, shared.grow]}>
           <Pill testID="companion-work-state" tone={header.stateTone} label={header.stateLabel} />

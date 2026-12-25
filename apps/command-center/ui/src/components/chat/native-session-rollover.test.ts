@@ -115,28 +115,41 @@ function makeHost(session: NativeSessionInfo, overrides: Partial<SessionRollover
 }
 
 test('the alert offers a rollover above 512 MB and shows nothing at 512 MB', () => {
+  const { host } = makeHost(makeSession('sess-limit'));
+  const view = Object.assign(host, {
+    canSend: true,
+    dispatchCompact: async () => {},
+    startNewSessionHere: () => {},
+    prepareUnsentDraft: () => {},
+    key: (name: string) => name,
+  });
   const render = (journalBytes: number) => {
     const session = makeSession('sess-limit', { journalBytes });
-    const { host } = makeHost(session);
-    return renderHostSessionHealthBanner(
-      {
-        ...host,
-        canSend: true,
-        dispatchCompact: async () => {},
-        startNewSessionHere: () => {},
-        prepareUnsentDraft: () => {},
-        key: (name: string) => name,
-      },
-      session,
-      null,
-      (evaluation) => renderSessionRolloverButton(host, session, evaluation),
+    return renderHostSessionHealthBanner(view, session, null, (evaluation) =>
+      renderSessionRolloverButton(host, session, evaluation),
     );
   };
   assert.equal(render(512 * MIB), nothing);
   const alert = litText(render(512 * MIB + 1));
   assert.match(alert, /data-testid="native-session-health-pill"/);
   assert.match(alert, /512 MB/);
-  assert.match(alert, /data-testid="native-session-rollover-open"/);
+  // The quiet pill stands alone; its details offer the rollover. A critical pill keeps it beside.
+  const offered = /data-testid="native-session-rollover-open"/g;
+  assert.doesNotMatch(alert, offered);
+  litButtonClick(render(600 * MIB), 'native-session-health-pill')?.();
+  assert.equal(litText(render(600 * MIB)).match(offered)?.length, 1);
+  // Asking closes the details, from their own button and from the strip's.
+  const details = /data-testid="native-session-health-details"/;
+  litButtonClick(render(600 * MIB), 'native-session-rollover-open')?.();
+  assert.doesNotMatch(litText(render(600 * MIB)), details);
+  litButtonClick(render(3072 * MIB), 'native-session-health-summary')?.();
+  assert.match(litText(render(3072 * MIB)), details);
+  litButtonClick(render(3072 * MIB), 'native-session-rollover-open')?.();
+  assert.doesNotMatch(litText(render(3072 * MIB)), details);
+  litButtonClick(render(3072 * MIB), 'native-session-health-dismiss')?.();
+  const critical = litText(render(3072 * MIB));
+  assert.match(critical, /data-testid="native-session-health-pill"/);
+  assert.equal(critical.match(offered)?.length, 1);
 });
 
 test('the button leads with the journal size only when the alert shows another reason first', () => {
