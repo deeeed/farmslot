@@ -247,12 +247,29 @@ Packs declare `hooks.auto_update` (e.g. `"bash scripts/auto-update.sh run"`). Wh
 | `employer` | Self-hosted                                                            | Personal seats |
 | `local`    | Self-hosted                                                            | Anything else  |
 
-- The run waits on a card; nothing switches until an operator picks a target. The tier is read again at that moment.
+- The run waits on a card; nothing switches until an operator picks a target, unless `auto_failover` lets the worker change account. The tier is read again at that moment.
 - `run.create` accepts `privacyTier` for one run. It can narrow the project tier, not widen it, and child runs inherit it.
 - The tier of the provider the run asked for counts too, so LiteLLM work stays off personal seats even with no tier set.
 - Self-hosted models are offered through Pi in tmux runs only. Native runs can use a named Pi profile whose addresses the gateway does not check, so they are offered personal seats where the tier allows.
 - A self-hosted model is offered only when the node's Pi configuration gives its provider a private address: a private or loopback IP, `localhost` or a `.local` name. Any other name is refused, even under a local provider id.
 - An unknown value fails the project load. The tier does not block the provider a run is first configured with.
+
+## Automatic account failover
+
+`project.json` MAY declare `auto_failover`: what a run does when its worker's account has no quota left.
+
+| Value              | Effect                                                                                                                                                  |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ask` (default)    | The run waits on the fallback card.                                                                                                                     |
+| `same-runner-only` | An autonomous native worker moves to another account of its own runner, then continues.                                                                 |
+| `off`              | No fallback targets are offered, here or at dispatch. The run reports the provider failure. Which configured account a dispatch starts on is unchanged. |
+
+- The worker moves only between turns, after its last turn failed and its account itself reports a spent window that has not reset. The spent account is fenced until that reset.
+- Targets are registered Claude or Codex profiles on the same node, signed in, not known to be spent, in the privacy tier and with the same `scope` as the spent account. The lowest `failoverPriority` goes first, also when that account has no quota reading yet: a new account has none.
+- The saved conversation, model and task stay the same. The node records `account.switched` with both accounts, the scope, the tier and the cost so far. The run's fallback receipt ends as `auto_switched`.
+- With no eligible account, or when a switch fails, the run waits on the card as under `ask`. Continue finishes a switch that was interrupted.
+- `run.create` accepts `autoFailover` for one run. It overrides the project value, and child runs inherit it.
+- `farmslot profile bootstrap` registers spare accounts on the nodes.
 
 ## Proof evidence: transcript or visual
 

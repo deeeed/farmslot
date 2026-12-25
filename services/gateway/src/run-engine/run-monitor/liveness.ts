@@ -25,11 +25,13 @@ import {
   RunnerContextTooLargeError,
   RunnerExecutionError,
 } from '../../runners/runner-execution-error.js';
+import { exhaustedSeatResetsAt } from '../../runners/runner-seats.js';
 import { probeRunnerDescendantPid } from '../../runners/session-process.js';
 import { getRun } from '../../runs/store.js';
 import { recordObservabilityLiveUsage } from '../../runtime/live-session-usage.js';
 import { nativePendingRequestText } from '../worker-question.js';
 
+import { assertNativeWorkerQuota, assertNoPendingAccountSwitch } from './native-quota.js';
 import { type AgentLiveStatus, type HandoffQuestionProbe, sleep } from './types.js';
 
 export interface MonitorLivenessReaders {
@@ -39,6 +41,7 @@ export interface MonitorLivenessReaders {
   target: typeof resolveAgentTarget;
   exec: MonitorSlotExec;
   process: typeof probeRunnerDescendantPid;
+  quotaReset: typeof exhaustedSeatResetsAt;
 }
 
 /** A live worker can wait between turns without completing its task. */
@@ -57,15 +60,18 @@ export async function checkAgentLive(
     target: resolveAgentTarget,
     exec: defaultMonitorSlotExec,
     process: probeRunnerDescendantPid,
+    quotaReset: exhaustedSeatResetsAt,
     ...readers,
   };
   try {
     if (runId && getRun(runId)?.transport === 'native') {
+      assertNoPendingAccountSwitch(runId, role, contextId);
       const snapshot = await source.native(runId, role, contextId);
       const contextTooLarge = detectNativeSnapshotContextTooLarge(snapshot);
       if (contextTooLarge) {
         throw new RunnerContextTooLargeError(contextTooLarge.detail, contextTooLarge.observedAt);
       }
+      await assertNativeWorkerQuota(runId, slotId, snapshot, role, contextId, source.quotaReset);
       return nativeWorkerLiveStatus(snapshot);
     }
     const vars = await source.slot(slotId);

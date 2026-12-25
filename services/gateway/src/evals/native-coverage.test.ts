@@ -402,6 +402,7 @@ test('eval.trial.start refuses hosts without the build before any run exists', a
     axes: { runner: { name: 'claude' }, model: { name: 'opus' } },
     runner: 'claude',
     model: 'opus',
+    transport: 'tmux',
   });
   const start = (created: EvalExperimentCreateResult, extra: Record<string, unknown> = {}) =>
     call<EvalTrialStartResult>(Methods.EVAL_TRIAL_START, { ...trial(created), ...extra });

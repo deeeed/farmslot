@@ -208,6 +208,46 @@ test('a bound task resolves its named RECIPE_LIBRARY_PATH entries to the retaine
   );
 });
 
+test('a trial selection leaves only its libraries in RECIPE_LIBRARY_PATH', () => {
+  const project = {
+    command_env: {
+      unset: ['RECIPE_LIBRARY_PATH'],
+      domains: {
+        assets: {
+          set: { RECIPE_LIBRARY_PATH: 'core=/lib/core:assets={{assets}}:/lib/plain', KEPT: 'yes' },
+        },
+      },
+    },
+  };
+  const resolve = (names: string[], bound: Array<[string, string]> = [], domain = 'assets') =>
+    resolveProjectCommandEnv(project, {
+      domain,
+      expandDomainValue: (value) => value.replace('{{assets}}', '/dev/assets'),
+      taskLibraries: new Map([['assets', '/pin/ignored']]),
+      selectedLibraries: { names, bound: new Map(bound) },
+    });
+  assert.deepEqual(resolve(['core']).set, {
+    RECIPE_LIBRARY_PATH: 'core=/lib/core',
+    RECIPE_LIBRARY_SELECTION: 'core',
+    MM_HARNESS_LIBRARIES: 'core',
+    KEPT: 'yes',
+  });
+  assert.equal(
+    resolve(['assets', 'core'], [['assets', '/pin/assets']]).set.RECIPE_LIBRARY_PATH,
+    'core=/lib/core:assets=/pin/assets',
+    'project order and pinned copies are kept',
+  );
+  assert.equal(resolve(['plain']).set.RECIPE_LIBRARY_PATH, '/lib/plain');
+  assert.equal(
+    resolve(['core'], [['provider', '/provider']]).set.RECIPE_LIBRARY_PATH,
+    'core=/lib/core:provider=/provider',
+    'a library the task bound without a project entry is named too',
+  );
+  const none = resolve(['core'], [], 'other');
+  assert.equal(none.set.RECIPE_LIBRARY_PATH, '', 'an inherited value is overridden');
+  assert.deepEqual(none.unset, []);
+});
+
 test('CI home, checkout and isolated runs do not add roots to legacy machine commands', (t) => {
   const ciEnv = {
     HOME: '/home/runner',

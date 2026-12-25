@@ -11,12 +11,12 @@ import {
   type EvalTrialStartParams,
   type ExperimentTrial,
   type ResultPackageManifest,
+  type WorkerTransport,
 } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
 import type { RunCreateInternalOptions } from '../methods/run/create-types.js';
 import { resolveProjectSourceDiffFilter } from '../run-engine/diff-artifacts.js';
-import { runnerRequiresNativeTransport } from '../runners/registry.js';
 import { getRunWithArchived } from '../runs/store.js';
 
 import {
@@ -218,6 +218,8 @@ export async function assertRetainedTrialDebrief(
 
 export async function admitBlindTrial(input: {
   params: EvalTrialStartParams;
+  /** The transport the run is created with, resolved from the caller's or the runner's default. */
+  transport: WorkerTransport;
   evalCase: EvalCase;
   referencePackage: ResultPackageManifest;
   proof: EvalProofInput | undefined;
@@ -254,10 +256,7 @@ export async function admitBlindTrial(input: {
     input.requestedSlotId === undefined
       ? params.slotId
       : boundSlotId(params.allowedSlots, input.requestedSlotId);
-  if (
-    params.transport === 'native' ||
-    (!params.transport && params.runner && runnerRequiresNativeTransport(params.runner))
-  )
+  if (input.transport === 'native')
     await assertTrialNativeHosts({
       project: params.project,
       slotId,

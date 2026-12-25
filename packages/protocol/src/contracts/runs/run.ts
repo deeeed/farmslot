@@ -4,6 +4,7 @@ import type {
   AcceptanceRegistration,
 } from '../acceptance-registration.js';
 import type { AgentContext, SafetyTier, ScriptedRunnerConfig, WorkerTransport } from '../agents.js';
+import type { AutoFailoverPolicy } from '../auto-failover.js';
 import type { TaskTemplateSelection, TemplateProvenance } from '../evals.js';
 import type { HarnessProfile } from '../harness-profile.js';
 import type { PrivacyTier, ProviderFallbackReceipt } from '../privacy-tier.js';
@@ -315,6 +316,8 @@ export interface Run {
   safetyTier?: SafetyTier; // runner execution safety tier (ADR-023). undefined on legacy runs.
   /** Narrows the project's tier for provider fallback; children inherit it. */
   privacyTier?: PrivacyTier;
+  /** Overrides the project's `auto_failover`; children inherit it. Absent on both means `ask`. */
+  autoFailover?: AutoFailoverPolicy;
   /** Every provider fallback offered to the operator, oldest first. */
   providerFallbacks?: ProviderFallbackReceipt[];
   /**
