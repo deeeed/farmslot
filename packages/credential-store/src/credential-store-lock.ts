@@ -26,7 +26,7 @@ import {
 
 const LOCK_RETRY_COUNT = 20;
 const LOCK_RETRY_MS = 25;
-const UNREADABLE_LOCK_GRACE_MS = 250;
+const UNREADABLE_LOCK_GRACE_MS = 5_000;
 
 export interface CredentialStoreLockOptions {
   env?: NodeJS.ProcessEnv;

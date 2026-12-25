@@ -97,10 +97,13 @@ async function runWriters(
     return once(child, 'close').then(([code]) => assert.equal(code, 0, stderr));
   });
   const finished = Promise.all(children);
+  const polling = new AbortController();
   const ready = async () => {
-    while (!names.every((name) => existsSync(join(home, `${name}.ready`)))) await delay(5);
+    while (!names.every((name) => existsSync(join(home, `${name}.ready`))))
+      await delay(5, undefined, { signal: polling.signal });
   };
-  await Promise.race([ready(), finished]);
+  // A writer that dies before it is ready fails the test, and must also stop the polling.
+  await Promise.race([ready(), finished]).finally(() => polling.abort());
   writeFileSync(join(home, 'go'), '');
   await finished;
 }
