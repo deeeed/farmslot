@@ -48,8 +48,14 @@ function run(box, body, env) {
   return start(box, ['--input-type=module', '-e', ACQUIRE + body], env);
 }
 
+/** Wait for `pattern` in the output; fails when the child ends or 20 s pass without it. */
 async function until(child, pattern) {
-  while (!pattern.test(child.output)) await once(child, 'output');
+  const closed = once(child, 'close').then(() => 'closed');
+  const signal = AbortSignal.timeout(20_000);
+  while (!pattern.test(child.output)) {
+    const event = await Promise.race([once(child, 'output', { signal }), closed]);
+    if (event === 'closed') assert.match(child.output, pattern);
+  }
 }
 
 /** A process that holds a lease until it is killed. */
@@ -76,15 +82,22 @@ test('a nested check inherits the lease instead of waiting for its own parent', 
   assert.equal(result.stdout, 'outer held\ninner inherited\n', result.stderr);
 });
 
-test('an inherited lease whose holder is gone does not count', async (t) => {
-  const box = sandbox(t);
+test('an inherited lease counts only with a running holder and its start time', async (t) => {
   const gone = spawnSync(process.execPath, ['-e', '']);
-  const child = run(box, 'console.log(acquireHostLease());', {
-    ...box.env,
-    [LEASE_ENV]: `${gone.pid}:${Date.now()}`,
-  });
+  for (const lease of [`${gone.pid}:${Date.now()}`, `${process.pid}:bogus`, `${process.pid}:1`]) {
+    const box = sandbox(t);
+    const child = run(box, 'console.log(acquireHostLease());', { ...box.env, [LEASE_ENV]: lease });
+    await once(child, 'close');
+    assert.equal(child.output, 'held\n', lease);
+  }
+});
+
+test('a check runs without the limit where ps cannot report start times', async (t) => {
+  const box = sandbox(t);
+  const child = run(box, 'console.log(acquireHostLease());', { ...box.env, PATH: box.dir });
   await once(child, 'close');
-  assert.equal(child.output, 'held\n');
+  assert.match(child.output, /no shared limit: ps.*\nunavailable\n/);
+  assert.deepEqual(readdirSync(box.dir), []);
 });
 
 test('a waiter names the holder and takes the slot when the holder is killed', async (t) => {

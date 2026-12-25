@@ -6,6 +6,7 @@
 // normal exit needs no release. Taking a slot over links the next generation, which
 // fails if another process got there first: no live lease is ever deleted or replaced.
 import { spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { linkSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -23,8 +24,8 @@ const REMIND_MS = 30_000;
 const START_TOLERANCE_MS = 2000;
 
 /**
- * Start time of a running process in epoch ms; 0 when it runs but `ps` cannot tell
- * (a sandbox may forbid it); null when it is gone or only waits to be reaped.
+ * Start time of a running process in epoch ms; 0 when `ps` cannot tell (a sandbox may
+ * forbid it, or the process just ended); null when it is gone or only waits to be reaped.
  */
 export function processStart(pid) {
   try {
@@ -46,8 +47,8 @@ export function processStart(pid) {
 /** Whether the process that recorded `start` still runs, and its PID was not reused. */
 function isRunning({ pid, start }) {
   const current = processStart(pid);
-  if (current === null) return false;
-  return !current || !start || Math.abs(current - start) <= START_TOLERANCE_MS;
+  // Unknown (0) counts as running: every caller could read its own start, so the next poll can.
+  return current !== null && (current === 0 || Math.abs(current - start) <= START_TOLERANCE_MS);
 }
 
 function slotCount(env) {
@@ -69,7 +70,8 @@ function generations(dir, slot) {
 
 /** Take `slot` for `own`. Returns null on success, else the running holder. */
 function trySlot(dir, slot, own) {
-  const staged = path.join(dir, `staged-${own.pid}`);
+  // Never reused: a crash between link and removal leaves this name on a published lease.
+  const staged = path.join(dir, `staged-${randomUUID()}`);
   for (;;) {
     const [latest = 0] = generations(dir, slot);
     const file = (generation) => path.join(dir, `slot-${slot}.${generation}`);
@@ -129,7 +131,7 @@ export function acquireHostLease({ env = process.env, log = console.error } = {}
   if (slots === 0) return 'off';
   const [pid, start] = (env[LEASE_ENV] ?? '').split(':').map(Number);
   // A daemon can outlive the check that started it: only a running holder counts.
-  if (pid > 0 && isRunning({ pid, start })) return 'inherited';
+  if (pid > 0 && start > 0 && isRunning({ pid, start })) return 'inherited';
 
   const dir = env[DIR_ENV] || path.join(homedir(), '.cache/farmslot/heavy');
   const own = {
@@ -140,6 +142,11 @@ export function acquireHostLease({ env = process.env, log = console.error } = {}
       .slice(0, 200),
     cwd: process.cwd(),
   };
+  if (!own.start) {
+    // Without start times a reused PID could hold a slot forever, so stay out of the queue.
+    log('[heavy] no shared limit: ps cannot report process start times here');
+    return 'unavailable';
+  }
   const started = Date.now();
   let shown = '';
   let shownAt = 0;
