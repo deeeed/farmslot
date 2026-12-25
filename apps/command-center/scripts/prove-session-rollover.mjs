@@ -11,7 +11,7 @@ import { fixture, log, open, resize, runProof, until } from './lib/sessions-proo
 import { pointerGestureEvents } from './cdp-pointer.mjs';
 
 const MIB = 1024 * 1024;
-const LIMIT = 50 * MIB;
+const LIMIT = 512 * MIB;
 const STATE = `const view=all.find(e=>e.tagName==='NATIVE-SESSION-VIEW');
   const lane=e=>e.dataset.pinnedLane.split('/')[1];
   return {selected:view?.selectedId??'',
@@ -90,17 +90,17 @@ await runProof(
     assert.equal(old.length, 2, 'the seeded lanes are listed');
     log('sessions seeded');
 
-    // 1. Just under 50 MiB: nothing to see.
+    // 1. Just under 512 MiB: nothing to see.
     await resize(page, 1280, 860, false);
     const below = await grow(lead, LIMIT - MIB);
     assert.ok(below > LIMIT - MIB && below <= LIMIT, `${below} is just under`);
     await chat(lead);
     results.belowLimit = await reach(
       (s) => s.composer && s.bytes >= below && s.bytes <= LIMIT,
-      'chat under 50 MiB',
+      'chat under 512 MiB',
     );
     assert.deepEqual([results.belowLimit.alert, results.belowLimit.rollover], ['', '']);
-    await shot('under-50-mib');
+    await shot('under-512-mib');
 
     // 2. Lanes closed over 24 hours ago fold behind one row; everything else stays.
     await click('document.querySelector(\'.fa-nav-toggle[title="Expand sidebar"]\')');
@@ -119,7 +119,7 @@ await runProof(
     log('lane fold');
 
     // 3. Past it, the alert names the size and offers the rollover, on a phone too.
-    const large = await grow(lead, 126 * MIB);
+    const large = await grow(lead, 640 * MIB);
     for (const [name, ...size] of [
       ['phone', 375, 812, true],
       ['desktop', 1280, 860, false],
@@ -127,13 +127,14 @@ await runProof(
       await resize(page, ...size);
       await chat(lead);
       const alert = await reach((s) => s.bytes >= large && s.alert && s.rollover, `${name} alert`);
-      assert.match(alert.alert, /^126 MB/);
+      assert.match(alert.alert, /^640 MB/);
+      assert.doesNotMatch(alert.alert, /too large|crash|memory/i);
       await shot(`${name}-alert`);
       await click("id('native-session-rollover-open')");
       const asked = await reach((s) => s.panel, `${name} confirmation`);
       assert.match(asked.panel, /Replace session "proof-lead"\?/);
       assert.ok(asked.panel.includes(`${fixture.cwd} on local · codex`), asked.panel);
-      assert.match(asked.panel, /126\.\d MB log/);
+      assert.match(asked.panel, /640\.\d MB log/);
       assert.match(asked.panel, /1 open child lane keeps running/);
       await shot(`${name}-confirmation`);
       results[name] = { alert: alert.alert, confirmation: asked.panel };
