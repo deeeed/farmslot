@@ -22,6 +22,8 @@ export interface NativeSessionPrLink {
   number: number;
   url: string;
   branch?: string;
+  /** Merged or closed, as its monitor last saw it. Set on reads, never stored. */
+  finished?: true;
   role?: NativeSessionPrRole;
   source: NativeSessionLinkSource;
   attachedAt: string;
@@ -50,7 +52,10 @@ export interface NativeSessionWorkLinks {
 }
 
 /** Caller input: `source` and `attachedAt` are server-assigned. */
-export type NativeSessionPrLinkInput = Omit<NativeSessionPrLink, 'source' | 'attachedAt'>;
+export type NativeSessionPrLinkInput = Omit<
+  NativeSessionPrLink,
+  'source' | 'attachedAt' | 'finished'
+>;
 export type NativeSessionTicketLinkInput = Omit<NativeSessionTicketLink, 'source' | 'attachedAt'>;
 
 export interface NativeSessionWorkLinksInput {

@@ -34,8 +34,9 @@ const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** The Drop names a PR: `#7`, `PR 7`, `pr-7` or `/pull/7`. */
 const ANY_PR = /(?:\/pull\/|#|\bpr[ _-]?#?)\d+/i;
 
-/** `owner/repo#7` or its URL: the number is of that repository alone. */
-const QUALIFIED_PR = /[\w.-]+\/[\w.-]+(?:\/pull\/|#)\d+/g;
+/** `owner/repo#7` or its URL: the number is of that repository alone. Matched from the word's start, so a
+ * long one is read once. */
+const QUALIFIED_PR = /(?<![\w.-])[\w.-]+\/[\w.-]+(?:\/pull\/|#)\d+/g;
 
 function dropWords({ kind, label, title, slug, tags, text }: DropItem): string {
   const body = kind === 'artifact' ? '' : text.slice(0, DROP_TEXT_MAX);
@@ -155,7 +156,9 @@ export function workSlotTarget(
   // What is checked out now, before what a link once said.
   const branch = unitBranch ?? cwdGit?.branch ?? links?.branch;
   const repo = project.repo ?? links?.repo;
-  const own = (links?.prs ?? []).filter((pr) => pr.repo.toLowerCase() === repo?.toLowerCase());
+  const own = (links?.prs ?? []).filter(
+    (pr) => !pr.finished && pr.repo.toLowerCase() === repo?.toLowerCase(),
+  );
   // A PR of another branch is other work, and of several unnamed ones none can be picked.
   const named = own.filter((link) => branch && link.branch === branch);
   const [sole, ...others] = named.length ? named : own.filter((link) => !link.branch);

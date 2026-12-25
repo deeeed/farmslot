@@ -33,4 +33,8 @@ test('a watched PR gives its link the head branch, unless it is finished or from
     withPrBranches(links, index)?.prs.map(({ branch }) => branch),
     ['feat/x', undefined, 'own', undefined],
   );
+  assert.deepEqual(
+    withPrBranches(links, index)?.prs.map(({ finished }) => finished),
+    [undefined, undefined, undefined, true],
+  );
 });

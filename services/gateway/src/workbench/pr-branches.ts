@@ -1,10 +1,13 @@
-// The branch of a linked PR: from the link, else from the monitor that watches the PR.
+// What the monitor of a linked PR adds to its link: the branch it lacks, and that it is finished.
 import {
   nativeSessionPrKey,
+  type NativeSessionPrLink,
   type NativeSessionWorkLinks,
   type PRMonitor,
   type PRMonitorObservation,
 } from '@farmslot/protocol';
+
+export type MonitoredPrLink = Pick<NativeSessionPrLink, 'branch' | 'finished'>;
 
 interface MonitoredPr {
   config: Pick<PRMonitor['config'], 'pr'>;
@@ -12,16 +15,20 @@ interface MonitoredPr {
 }
 
 /**
- * Head branches of open PRs. A finished one is no longer the work of its branch, and a fork's branch
+ * Head branches of open PRs, and which are finished. A finished one is no longer the work of its branch, and a fork's branch
  * may only share its name with one of the repository.
  */
-export function prBranchIndex(monitors: readonly MonitoredPr[]): Map<string, string> {
-  const index = new Map<string, string>();
+export function prBranchIndex(monitors: readonly MonitoredPr[]): Map<string, MonitoredPrLink> {
+  const index = new Map<string, MonitoredPrLink>();
   for (const { config, observation } of monitors) {
-    if (observation?.state !== 'open') continue;
+    if (!observation) continue;
+    if (observation.state !== 'open') {
+      index.set(nativeSessionPrKey(config.pr), { finished: true });
+      continue;
+    }
     const { headRepository, headBranch } = observation.repairAccess ?? {};
     if (headBranch && headRepository?.toLowerCase() === config.pr.repo.toLowerCase())
-      index.set(nativeSessionPrKey(config.pr), headBranch);
+      index.set(nativeSessionPrKey(config.pr), { branch: headBranch });
   }
   return index;
 }
@@ -29,12 +36,9 @@ export function prBranchIndex(monitors: readonly MonitoredPr[]): Map<string, str
 /** A link made from a bare URL names no branch. */
 export function withPrBranches(
   links: NativeSessionWorkLinks | undefined,
-  branches: ReadonlyMap<string, string>,
+  branches: ReadonlyMap<string, MonitoredPrLink>,
 ): NativeSessionWorkLinks | undefined {
   if (!links) return undefined;
-  const prs = links.prs.map((pr) => {
-    const branch = pr.branch ?? branches.get(nativeSessionPrKey(pr));
-    return branch ? { ...pr, branch } : pr;
-  });
+  const prs = links.prs.map((pr) => ({ ...branches.get(nativeSessionPrKey(pr)), ...pr }));
   return { ...links, prs };
 }

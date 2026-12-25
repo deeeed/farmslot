@@ -346,7 +346,7 @@ export function workGitView(
     tone: ({ valid: 'ok', invalid: 'fail', present: 'accent', none: 'muted' } as const)[status],
   };
   const { diffstat, ahead, base } = git;
-  const dirtyCount = changes?.files.length || git.dirtyCount;
+  const dirtyCount = changes ? changes.files.length : git.dirtyCount;
   const changed = diffstat ? diffstat.added + diffstat.deleted : 0;
   return {
     signature,

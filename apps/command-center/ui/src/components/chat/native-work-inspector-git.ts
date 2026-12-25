@@ -126,7 +126,7 @@ function renderWorkspace(data: WorkGitTabData) {
 function renderDirtyFiles({ session, detail, changes, testFilter }: WorkGitTabData) {
   const git = detail?.git;
   const all = changes?.files ?? git?.dirtyFiles ?? [];
-  if (!git?.dirtyCount || !all.length) return nothing;
+  if (!git || !all.length) return nothing;
   const files = all.filter(({ path }) => !testFilter.hides(path));
   const summary = summarizeDiffKinds(
     (changes?.files ?? []).map(({ path, additions = 0, deletions = 0 }) => ({

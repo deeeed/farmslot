@@ -5,6 +5,7 @@ import {
   type DropItem,
   emptyNativeSessionWorkLinks,
   type NativeSessionObservableWork,
+  type NativeSessionPrLink,
   sessionWorkLinkItems,
 } from '../src/index.js';
 import {
@@ -131,7 +132,7 @@ test('the branch of a verdict comes from a current reading alone', () => {
 });
 
 test('a slot opens itself, and a project takes the PR of the branch, else the branch', () => {
-  type Pr = ReturnType<typeof pr>;
+  type Pr = NativeSessionPrLink;
   const target = (branch: string, ...prs: Pr[]) => {
     const workLinks = { ...emptyNativeSessionWorkLinks(), branch, prs };
     const found = workSlotTarget({ project, workLinks });
@@ -154,6 +155,7 @@ test('a slot opens itself, and a project takes the PR of the branch, else the br
     { kind: 'project', project: 'app-farm', branch: 'feat/new' },
     'the checkout wins over a branch pinned to the links',
   );
+  assert.equal(target('feat/x', { ...pr(7), finished: true }), 'feat/x', 'merged work');
   assert.equal(target('feat/x'), 'feat/x');
   assert.equal(target('main'), 'none');
   assert.equal(target('a1b2c3d'), 'none', 'a detached checkout has no branch to check out');

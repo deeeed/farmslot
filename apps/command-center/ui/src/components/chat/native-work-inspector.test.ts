@@ -225,6 +225,12 @@ test('a worktree outside the pool opens its files, its diffs and a slot of its p
     /Project app.*work-open-changes.*workbench=side.*work-open-files.*nativeFilesTab=files/,
   );
   assert.match(own, /1 uncommitted file<.*nativeFile=src%2Fa\.ts.*modified/);
+  const clean = { ...data.detail!, git: { ...data.detail!.git!, dirtyCount: 0, dirtyFiles: [] } };
+  const late = show(
+    { project },
+    { detail: clean, changes: { files: [{ path: 'b.ts', status: '??' }] } },
+  );
+  assert.match(late, /1 uncommitted file<.*nativeFile=b\.ts/, 'a file newer than the reading');
   assert.match(own, /Looking for a free slot/);
   assert.doesNotMatch(show({ project }), /nativeFile=/, 'display paths open nothing');
   assert.match(
