@@ -16,7 +16,8 @@ const TRUST_PROXY_HEADERS_ENV = 'FARMSLOT_GATEWAY_TRUST_PROXY_HEADERS';
 const TRUSTED_PROXY_PEERS_ENV = 'FARMSLOT_GATEWAY_TRUSTED_PROXY_PEERS';
 const warnedInvalidProxyPeerEntries = new Set<string>();
 
-function normalizePeerIp(value: string): string | null {
+/** One spelling per address: lower case, shortest IPv6 form, IPv4-mapped IPv6 as IPv4. */
+export function normalizePeerIp(value: string): string | null {
   const trimmed = value
     .trim()
     .replace(/^\[|\]$/gu, '')

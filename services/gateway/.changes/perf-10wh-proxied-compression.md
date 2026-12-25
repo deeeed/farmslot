@@ -1,0 +1,1 @@
+- Compress WebSocket messages for remote clients that connect through a proxy on the gateway machine, such as Tailscale Serve (`wss://`). A session list is about 4.5 times smaller on the wire. Clients on the gateway machine stay uncompressed, and iOS does not support compression.
