@@ -25,9 +25,12 @@ interface InputRetentionOptions {
   onDependency?: (input: TaskRetainedInput) => void;
 }
 
-interface InputDigestState {
-  root: string;
-  hash: Hash;
+/** One directory, link or file of a retained tree, as lstat saw it before any read. */
+export interface TaskInputEntry {
+  file: string;
+  stat: fs.BigIntStats;
+  /** A symbolic link's target. */
+  target?: string;
 }
 
 export function ensureTaskPinStore(store: string): void {
@@ -35,49 +38,67 @@ export function ensureTaskPinStore(store: string): void {
   excludeDirFromSpotlight(store);
 }
 
-/** Verify overlapping retained trees with one read per file, preserving each root's digest. */
-export function taskInputDigests(
+const everyInput = (): boolean => true;
+
+/** Visit overlapping retained trees once, in one order, with the roots that hold each entry. */
+export function walkTaskInputs(
   roots: readonly string[],
-  include: (file: string) => boolean = () => true,
-): string[] {
-  const states = new Map<string, InputDigestState>();
-  for (const root of roots) {
-    const absolute = path.resolve(root);
-    if (!states.has(absolute)) states.set(absolute, { root: absolute, hash: createHash('sha256') });
-  }
+  visit: (entry: TaskInputEntry, holders: readonly string[]) => void,
+  include: (file: string) => boolean = everyInput,
+): void {
+  const pending = new Set(roots.map((root) => path.resolve(root)));
   const visited = new Set<string>();
-  const walk = (file: string, parents: readonly InputDigestState[]): void => {
-    const state = states.get(file);
-    const active = state ? [...parents, state] : parents;
-    if (state) visited.add(file);
-    const stat = fs.lstatSync(file);
+  const walk = (file: string, parents: readonly string[]): void => {
+    const isRoot = pending.has(file);
+    const holders = isRoot ? [...parents, file] : parents;
+    if (isRoot) visited.add(file);
+    const stat = fs.lstatSync(file, { bigint: true });
     if (stat.isDirectory()) {
-      for (const entry of active) entry.hash.update(`d\0${path.relative(entry.root, file)}\0`);
+      visit({ file, stat }, holders);
       for (const name of fs.readdirSync(file).sort()) {
         const child = path.join(file, name);
-        if (!ignored.has(name) && include(child)) walk(child, active);
+        if (!ignored.has(name) && include(child)) walk(child, holders);
       }
-    } else if (stat.isSymbolicLink()) {
-      const target = fs.readlinkSync(file);
-      for (const entry of active)
-        entry.hash.update(`l\0${path.relative(entry.root, file)}\0${target}\0`);
-    } else if (stat.isFile()) {
-      const content = fs.readFileSync(file);
-      for (const entry of active) {
-        entry.hash.update(
-          `f\0${path.relative(entry.root, file)}\0${stat.mode & 0o111}\0${stat.size}\0`,
-        );
-        entry.hash.update(content);
-        entry.hash.update('\0');
-      }
-    } else throw new Error(`Unsupported task input: ${file}`);
+    } else if (stat.isSymbolicLink()) visit({ file, stat, target: fs.readlinkSync(file) }, holders);
+    else if (stat.isFile()) visit({ file, stat }, holders);
+    else throw new Error(`Unsupported task input: ${file}`);
   };
   // Ancestors first. Explicit roots under an ignored directory or a symlink
   // are still visited separately, as they were by independent verification.
-  for (const root of [...states.keys()].sort((a, b) => a.length - b.length)) {
+  for (const root of [...pending].sort((a, b) => a.length - b.length)) {
     if (!visited.has(root)) walk(root, []);
   }
-  const digests = new Map([...states].map(([root, state]) => [root, state.hash.digest('hex')]));
+}
+
+/** Verify overlapping retained trees with one read per file, preserving each root's digest. */
+export function taskInputDigests(
+  roots: readonly string[],
+  include: (file: string) => boolean = everyInput,
+  onEntry?: (entry: TaskInputEntry) => void,
+): string[] {
+  const hashes = new Map<string, Hash>(
+    roots.map((root) => [path.resolve(root), createHash('sha256')]),
+  );
+  walkTaskInputs(
+    roots,
+    (entry, holders) => {
+      const { file, stat, target } = entry;
+      onEntry?.(entry);
+      const content = stat.isFile() ? fs.readFileSync(file) : undefined;
+      for (const root of holders) {
+        const hash = hashes.get(root)!;
+        const relative = path.relative(root, file);
+        if (content) {
+          hash.update(`f\0${relative}\0${stat.mode & 0o111n}\0${stat.size}\0`);
+          hash.update(content);
+          hash.update('\0');
+        } else
+          hash.update(target === undefined ? `d\0${relative}\0` : `l\0${relative}\0${target}\0`);
+      }
+    },
+    include,
+  );
+  const digests = new Map([...hashes].map(([root, hash]) => [root, hash.digest('hex')]));
   return roots.map((root) => digests.get(path.resolve(root))!);
 }
 
@@ -335,14 +356,20 @@ export function retainTaskInput(
       fs.unlinkSync(link.retained);
       fs.symlinkSync(path.relative(path.dirname(link.retained), mapped) || '.', link.retained);
     }
-    const sha256 = taskInputDigest(copy);
+    // One read per file: the dependencies are digested inside the copy that holds them.
+    const dependencies = [...mappings].filter(([original]) => original !== source);
+    const [sha256, ...dependencyDigests] = taskInputDigests([
+      copy,
+      ...dependencies.map(([, retained]) => retained),
+    ]);
     moveStagedInput(copy, destination);
-    for (const [original, retained] of mappings) {
-      if (original === source) continue;
-      const file = path.join(destination, path.relative(copy, retained));
-      options.onDependency?.({ source: original, path: file, sha256: taskInputDigest(file) });
-    }
-    return { source, path: destination, sha256 };
+    for (const [index, [original, retained]] of dependencies.entries())
+      options.onDependency?.({
+        source: original,
+        path: path.join(destination, path.relative(copy, retained)),
+        sha256: dependencyDigests[index]!,
+      });
+    return { source, path: destination, sha256: sha256! };
   } finally {
     removeTaskPinTreeSync(staging);
   }

@@ -15,9 +15,9 @@ import {
   removeTaskPinTreeSync,
   retainTaskInput,
   taskInputDigest,
-  taskInputDigests,
   taskInstallationDigests,
 } from './pin.js';
+import { findChangedInstallation, findChangedRoot } from './pin-record.js';
 
 export type TaskRecipeBindingIdentity = Pick<
   RecipeConformanceIdentity,
@@ -253,11 +253,14 @@ function isReceipt(value: unknown): value is TaskExecutionProvenance {
   );
 }
 
-/** Verify through the trusted installed runtime before invoking the recorded executable. */
+/**
+ * Verify through the trusted installed runtime before invoking the recorded executable. Every
+ * retained byte is read unless `reuseContentCheck` accepts an unchanged pin's last full check.
+ */
 export function verifyTaskExecutionProvenance(
   taskDir: string,
   expectedBindingIdentity: TaskRecipeBindingIdentity | null,
-  context: { runId?: string } = {},
+  context: { runId?: string; reuseContentCheck?: boolean } = {},
 ): TaskExecutionProvenance {
   const value: unknown = JSON.parse(fs.readFileSync(path.join(taskDir, receiptFile), 'utf8'));
   if (isRecord(value) && !('bindingIdentity' in value)) {
@@ -292,7 +295,8 @@ export function verifyTaskExecutionProvenance(
       'TASK_PROVENANCE_INVALID',
       'The task pin is outside the configured installation store.',
     );
-  const authority: unknown = JSON.parse(fs.readFileSync(path.join(pin, 'provenance.json'), 'utf8'));
+  const authorityBytes = fs.readFileSync(path.join(pin, 'provenance.json'), 'utf8');
+  const authority: unknown = JSON.parse(authorityBytes);
   if (
     isRecord(authority) &&
     typeof authority.taskDir === 'string' &&
@@ -354,20 +358,16 @@ export function verifyTaskExecutionProvenance(
         'A retained task input escapes its task directory.',
       );
   }
-  const digests = (installed ? taskInstallationDigests : taskInputDigests)([
-    ...value.retainedInputs.map((input, index) =>
-      installed && index === 0 ? distribution : input.path,
-    ),
-    installed ? fs.realpathSync(value.source.packageRoot) : value.source.packageRoot,
-  ]);
-  for (const [index, input] of value.retainedInputs.entries()) {
-    if (digests[index] !== input.sha256) {
-      throw new TaskProvenanceError(
-        'TASK_INPUT_CHANGED',
-        `Retained task input changed: ${input.path}`,
-      );
-    }
-  }
+  const packageTree = { path: value.source.packageRoot, sha256: value.packageTreeSha256 };
+  const roots = [...value.retainedInputs, packageTree];
+  const changed = installed
+    ? findChangedInstallation(roots)
+    : findChangedRoot(pin, authorityBytes, roots, context.reuseContentCheck === true);
+  if (changed && changed !== packageTree)
+    throw new TaskProvenanceError(
+      'TASK_INPUT_CHANGED',
+      `Retained task input changed: ${changed.path}`,
+    );
   const manifest: unknown = JSON.parse(
     fs.readFileSync(path.join(value.source.packageRoot, 'package.json'), 'utf8'),
   );
@@ -376,7 +376,7 @@ export function verifyTaskExecutionProvenance(
     manifest.name !== value.package.name ||
     manifest.version !== value.package.version ||
     sha256(value.resolvedExecutable) !== value.entrySha256 ||
-    digests[value.retainedInputs.length] !== value.packageTreeSha256
+    changed
   ) {
     throw new TaskProvenanceError(
       'TASK_EXECUTABLE_CHANGED',

@@ -293,9 +293,11 @@ export async function projectTaskExecution(
 }
 
 /** Byte verification never executes a path supplied by the task. */
-export function verifySelectedTask(taskDir: string): TaskExecutionProvenance {
-  const selection = readSelection(taskDir);
-  return verifyTaskExecutionProvenance(taskDir, selection.identity);
+export function verifySelectedTask(
+  taskDir: string,
+  context: { reuseContentCheck?: boolean } = {},
+): TaskExecutionProvenance {
+  return verifyTaskExecutionProvenance(taskDir, readSelection(taskDir).identity, context);
 }
 
 export interface TaskRepinResult {
@@ -423,8 +425,7 @@ export async function repinSelectedTask(
 
 /**
  * `verified` is the receipt this command already took from `verifySelectedTask(taskDir)`.
- * Verification hashes every retained input (the CLI installation and the provider, tens of
- * thousands of files), so a mark that already verified must not hash them a second time.
+ * Verification walks tens of thousands of retained files, so one command does it once.
  */
 export async function withTaskProjectHost<T>(
   options: ProjectRecipeHostOptions,

@@ -253,3 +253,17 @@ If the project configures a CI check absent from the old task, append one unchec
 ### Public surface and consequences
 
 No command or flag is added. `farmslot task repin <task-dir>` remains an explicit operator action with verified provenance and location checks. The [project recipe contract](../reference/project-recipe-contract.md#legacy-task-provider-migration) defines the requirements. Installed dependencies of checkout-local tooling are retained in their own bounded workspace, including tooling below a runtime directory. Older receipt formats without `bindingIdentity` remain refused.
+
+## Amendment 10: Reuse a pin's content check between marks, 2026-12-25
+
+**Status:** Proposed. Earlier decisions retain their status.
+
+### Decision and rationale
+
+Amendment 3 has every mark read and hash the whole pin. A pin holds 19,000 to 44,000 files, so one mark spends about 5 s of CPU there, and a run makes about 44 marks (median). A mark that cannot end its task MAY instead accept the last full check of that pin while no path, link target, device, inode, mode, size, mtime or ctime in it has changed. Any difference, or no record, means the full check. `task init`, `task verify`, `task closeout`, `task repin`, the launch preflight and the marks that can end the task always read every byte.
+
+Between those points a change is detected through ctime rather than content. An unprivileged process cannot restore ctime. A worker runs as the pin's owner, so this stays detection, not prevention, as in [ADR-039 Amendment 12](039-run-portable-bundles.md#amendment-12-2026-11-26-task-pins-follow-their-runs).
+
+### Public surface and consequences
+
+`verifyTaskExecutionProvenance` and `verifySelectedTask` accept `reuseContentCheck`, default false. No command, flag or receipt field changes. The pin store gains one small file per pin, `.verified/<pin>/content`; the retention pass drops it once the pin is gone, and losing it costs one full check. Sharing pin files into the content store changes their ctime, as does linking or unlinking another pin's copy of the same file, so an affected task's next mark does one full check. Tasks pinned before this change keep running their own CLI, which reads every byte. The [retained-tooling specification](../reference/project-recipe-contract.md#task-identity-and-gates) defines the checks.

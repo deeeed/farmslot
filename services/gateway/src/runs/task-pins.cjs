@@ -307,6 +307,11 @@ async function sweepContentStore(root, now, hooks = {}) {
     // A fresh temporary link keeps its inode's old mtime; its ctime is the link's own.
     if (info && now - info.ctimeMs >= STORE_GRACE_MS) await fs.rm(file, { force: true });
   }
+  // Content-check records (.verified/<pin>, kept by the task verifier) of pins that are gone.
+  const records = path.join(root, '.verified');
+  for (const id of await entries(records))
+    if (!(await exists(path.join(root, id))))
+      await fs.rm(path.join(records, id), { recursive: true, force: true });
   return swept;
 }
 const unshareable = new Set(['EXDEV', 'EPERM', 'ENOTSUP', 'EMLINK']);

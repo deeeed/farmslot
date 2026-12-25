@@ -115,7 +115,11 @@ export async function runTaskCommand(
     );
   }
   if (action !== 'init') {
-    const receipt = shared.verifySelectedTask(taskDir);
+    // Verify, closeout and a mark that can end the task read every retained byte. A mark along
+    // the way accepts the last such check while nothing in the pin has changed since.
+    const receipt = shared.verifySelectedTask(taskDir, {
+      reuseContentCheck: action === 'mark' && !shared.markCanEndTask([action, ...argv]),
+    });
     if (action === 'verify') {
       process.stdout.write(
         options.json ? `${JSON.stringify(receipt, null, 2)}\n` : `${receipt.resolvedExecutable}\n`,

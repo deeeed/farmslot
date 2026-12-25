@@ -277,6 +277,29 @@ function numericMarkStep(step: string | undefined): number | null {
   return Number.isInteger(stepNumber) && stepNumber >= 1 ? stepNumber : null;
 }
 
+/**
+ * Whether `mark` can end this task: a terminal verb, or the last row, which runs `mark complete`
+ * itself once the others are checked. Undecidable counts as yes; the caller checks more.
+ */
+export function markCanEndTask(argv: string[]): boolean {
+  const { taskDir, step, forwarded, targetOverrides } = parseChecklistArgv(argv);
+  if (!taskDir || forwarded.some((arg) => ['complete', 'no-change', 'blocked'].includes(arg)))
+    return true;
+  if (step === 'start' || step === 'sub') return false;
+  const stepNumber = numericMarkStep(step);
+  if (stepNumber === null) return true;
+  let checklist: string;
+  try {
+    const target = resolveChecklistTargetWithOverrides(path.resolve(taskDir), targetOverrides);
+    checklist = fs.readFileSync(path.join(taskDir, target.checklist), 'utf8');
+  } catch {
+    // The mark itself reports a missing or refused checklist, after the full check.
+    return true;
+  }
+  const last = enumerateChecklistCheckboxes(checklist).at(-1);
+  return !last || last.stepNumber <= stepNumber;
+}
+
 // Step N is the box `mark N` ticks: the protocol enumeration, so a gate reads the
 // same row the mark writes (skip sections and <details> included).
 function stepGatesReady(
