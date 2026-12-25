@@ -283,6 +283,59 @@ test('the dry run lists the task directories and pins the pass moves', async (t)
   assert.ok(existsSync(aliased));
 });
 
+for (const parkedFirst of [true, false])
+  test(`a finished run with a park record ${parkedFirst ? 'weighed first' : 'weighed last'} keeps the shared pin but not the task directory`, async (t) => {
+    const { tmp, roots } = await storage(t);
+    const dir = path.join(tmp, 'tasks', 'shared');
+    const taskFile = await taskDir(dir);
+    const pin = await oldPin(roots, 'shared', dir);
+    const cancelled: Partial<Run> = {
+      ...settled,
+      status: 'cancelled',
+      taskFile,
+      park: {
+        version: 1,
+        operationId: 'park-op',
+        previewId: 'park-preview',
+        generation: 1,
+        machine: 'macwork',
+        slotId: 'slot-1',
+        mode: 'release',
+        phase: 'parked',
+        prePauseStatus: 'blocked',
+        prePauseCurrentStep: null,
+        resourceManifest: { capturedAt: settled.completedAt, resources: [], capabilityLeases: [] },
+        recoveryHandle: null,
+        errors: [],
+        residuals: { runner: 'stopped', resources: [] },
+        createdAt: settled.completedAt,
+        updatedAt: settled.completedAt,
+        runId: 'parked',
+      },
+    };
+    const updates = [cancelled, { ...settled, taskFile }];
+    if (!parkedFirst) updates.reverse();
+    const ids: string[] = [];
+    for (const update of updates) ids.push((await runWith('SCAN-PARKED', update)).id);
+    const turns: string[] = [];
+    const planned = await runRetentionPass({ apply: false, roots }, deps);
+    const applied = await runRetentionPass(
+      { apply: true, roots },
+      {
+        ...deps,
+        holdsSlot: async (run) => {
+          if (ids.includes(run.id)) turns.push(run.id);
+          return false;
+        },
+      },
+    );
+    assert.deepEqual(turns.slice(2), ids, 'the runs were weighed in the intended order');
+    assert.deepEqual(planned.paths['task-dirs'], [dir]);
+    for (const store of ['task-dirs', 'task-pins'] as const)
+      assert.deepEqual(applied.paths[store], planned.paths[store], store);
+    assert.ok(existsSync(pin), 'the park record keeps its pin');
+  });
+
 test('a pin another run still owns is rejected before its files are looked at', async (t) => {
   const { tmp, roots } = await storage(t);
   await runWith('SCAN-EMPTY', {

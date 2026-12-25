@@ -191,8 +191,12 @@ interface StageState {
   pins: readonly string[];
   taskDirs: ReadonlySet<string>;
   liveNow: readonly Run[];
-  followUpFamilies: Iterable<string>;
-  reviewPriors: Iterable<string>;
+  /** What unsettled runs read now, by family and by prior run. */
+  sources: {
+    followUps: ReadonlyMap<string, unknown>;
+    reviewPriors: ReadonlyMap<string, unknown>;
+  };
+  /** Whether a run keeps its own storage. A park record alone keeps only its pins. */
   isHeld: (owner: Run) => boolean;
   dirOwners: TaskDirOwners;
   realPaths: ReadonlyMap<string, TaskPinPathResolution>;
@@ -202,15 +206,14 @@ interface StageState {
   pinReleased: (dir: string) => boolean;
 }
 
-/** Whether a run other than `run` that is held now reads a dir, and if some held path is unknown. */
-function heldReadersNow(run: Run, stage: StageState) {
-  const { isHeld } = stage;
+/** Whether a run other than `run` for which `isHeld` reads a dir, and if some such path is unknown. */
+function heldReadersNow(run: Run, stage: StageState, isHeld: (owner: Run) => boolean) {
   const { dirRuns, unresolvedOwners, missingPathOwners, missingOwnersByFamily, activeAtIndex } =
     stage.dirOwners;
   // An in-flight review or follow-up can start reading archived work after planning.
   // Refresh only its missing-path owners, using the same stage lookup as live owners.
-  const sourceIds = new Set(stage.reviewPriors);
-  for (const family of stage.followUpFamilies)
+  const sourceIds = new Set(stage.sources.reviewPriors.keys());
+  for (const family of stage.sources.followUps.keys())
     for (const id of missingOwnersByFamily.get(family) ?? []) sourceIds.add(id);
   const owners = [...stage.liveNow];
   for (const id of sourceIds) {
@@ -245,8 +248,7 @@ function heldReadersNow(run: Run, stage: StageState) {
  */
 export function keptTaskStorage(run: Run, stage: StageState): Set<string> {
   const { taskDirs } = stage;
-  const readers = heldReadersNow(run, stage);
-  const readNow = (dir: string) => {
+  const readNow = (dir: string, readers: ReturnType<typeof heldReadersNow>) => {
     const real = readTaskPinPathNow(dir);
     return (
       real === UNRESOLVED_TASK_PIN_PATH ||
@@ -255,9 +257,16 @@ export function keptTaskStorage(run: Run, stage: StageState): Set<string> {
       )
     );
   };
-  const kept = new Set([...taskDirs].filter(readNow));
+  const holders = heldReadersNow(run, stage, stage.isHeld);
+  const kept = new Set([...taskDirs].filter((dir) => readNow(dir, holders)));
   if (!stage.pins.length) return kept;
-  const uncertain = readers.uncertain();
+  // A parked run also keeps its pins, whatever its hold.
+  const pinHolders = heldReadersNow(
+    run,
+    stage,
+    (owner) => Boolean(owner.park) || stage.isHeld(owner),
+  );
+  const uncertain = pinHolders.uncertain();
   // Share even a rejected check across all pins for that directory.
   const checked = new Map<string, boolean>();
   for (const pin of stage.pins) {
@@ -274,7 +283,7 @@ export function keptTaskStorage(run: Run, stage: StageState): Set<string> {
       deletable =
         !uncertain &&
         !stage.keepsPin(dir) &&
-        !readNow(dir) &&
+        !readNow(dir, pinHolders) &&
         (stage.pinReleased(dir) || taskDirs.has(dir) || readTaskPinPathNow(dir) === null);
       checked.set(dir, deletable);
     }

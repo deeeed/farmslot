@@ -484,12 +484,11 @@ export async function runRetentionPass(
               pins,
               taskDirs: archiveTaskDirs,
               liveNow,
-              followUpFamilies: sources.followUps.keys(),
-              reviewPriors: sources.reviewPriors.keys(),
+              sources,
               // A run held at the pass start, or created since, stays held for the whole pass.
               isHeld: (owner) =>
                 !removableIds.has(owner.id) ||
-                Boolean(owner.park || currentRetentionHold(owner, context, sources)),
+                Boolean(currentRetentionHold(owner, context, sources)),
               dirOwners,
               realPaths,
               heldTaskDirs: heldTaskDirs.paths,
