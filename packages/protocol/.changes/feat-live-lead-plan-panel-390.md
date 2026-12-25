@@ -1,0 +1,2 @@
+- `buildLivePlanSections` now reads PR monitors, backlog titles, chat decision cards and pinned Plan cards: rows carry CI counts, review rounds, a repo group and jumps to their PR and chat, follow-ups name the PR whose merge unblocks them, and Shipped Today counts merged PRs and sessions closed today.
+- A Live Plan section reports how many rows it left out, so a full section never looks complete.
