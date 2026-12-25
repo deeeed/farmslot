@@ -24,6 +24,7 @@ import type {
 } from '../../../packages/protocol/src/index.js';
 import {
   cleanupOnExit,
+  fixtureTeardown,
   type IsolatedStackParts,
   linkCheckout,
   poll,
@@ -75,33 +76,7 @@ const env: NodeJS.ProcessEnv = {
   YARN_INJECT_ENVIRONMENT_FILES: path.join(fixture, 'no-yarn-env?'),
 };
 await mkdir(env.HOME!, { recursive: true });
-// Stops every process that names this fixture (supervisor, host and runner; all detached), and
-// removes the fixture only once a process list shows none is left. Normal exit and the reaper run
-// the same command. The path is matched as plain text, and passed in the environment so the
-// command does not match itself.
-const teardown = {
-  argv: [
-    '/bin/sh',
-    '-c',
-    `owned() {
-  all=$(ps -axwwo pid=,command=) && [ -n "$all" ] || return 1
-  printf '%s\\n' "$all" | awk 'index($0, ENVIRON["FIXTURE"]) { print $1 }'
-}
-signal=TERM
-i=0
-while :; do
-  left=$(owned) || { echo 'cannot list processes' >&2; exit 1; }
-  [ -z "$left" ] && break
-  [ $i -ge 32 ] && { echo "still running:" $left >&2; exit 1; }
-  # A failed kill means the process just exited; the next list decides.
-  [ $i -eq 0 ] || [ $i -eq 20 ] && { kill -$signal $left 2>/dev/null; signal=KILL; }
-  i=$((i + 1))
-  sleep 0.25
-done
-rm -rf "$FIXTURE"`,
-  ],
-  env: { PATH: '/usr/bin:/bin', FIXTURE: fixture },
-};
+const teardown = fixtureTeardown(fixture);
 const reaper = startReaper();
 reaper.command(teardown.argv, teardown.env);
 const parts: IsolatedStackParts = {};
@@ -116,7 +91,7 @@ const cleanup = cleanupOnExit(async () => {
   parts.connection?.close();
   await stopProcess(parts.node);
   await stopProcess(parts.gateway);
-  execFileSync(teardown.argv[0], teardown.argv.slice(1), { env: teardown.env, stdio: 'pipe' });
+  teardown.run();
   reaper.done();
 });
 

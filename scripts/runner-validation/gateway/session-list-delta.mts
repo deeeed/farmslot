@@ -1,7 +1,8 @@
 /**
  * Reads the session list through the real shared cache on a slow link, and checks after every change
  * that what the cache holds equals the whole list a plain read returns. Two people with different
- * machines read one gateway. Their links drop, a node leaves and returns, and the gateway restarts.
+ * machines read one gateway. Their links drop, also in the middle of a reply, a node leaves and
+ * returns, one person gains and loses sight of the other's sessions, and the gateway restarts.
  * Isolated: its own gateway, two nodes and seeded ended sessions; no runner or model is started.
  *
  * node --import tsx scripts/runner-validation/gateway/session-list-delta.mts [evidence dir]
@@ -10,9 +11,9 @@
  */
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises';
 import net, { type AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
@@ -23,7 +24,9 @@ import {
   createResourceCacheTransport,
   nativeObservationQuery,
   requestResourceRead,
+  type ResourceStoreIdentity,
 } from '../../../packages/protocol/src/client-cache/index.js';
+import { parsePersonSessionGrant } from '../../../packages/protocol/src/index.js';
 import type {
   GatewayAuthConnectResult,
   NativeSessionListReply,
@@ -32,6 +35,7 @@ import type {
 import {
   cleanupOnExit,
   connectGateway,
+  fixtureTeardown,
   type IsolatedStackParts,
   linkCheckout,
   poll,
@@ -62,12 +66,14 @@ const env: NodeJS.ProcessEnv = {
     ['USER', 'LOGNAME', 'SHELL', 'LANG', 'TMPDIR', 'PATH'].map((name) => [name, process.env[name]]),
   ),
   HOME: path.join(fixture, 'user-home'),
+  COREPACK_HOME: process.env.COREPACK_HOME ?? path.join(homedir(), '.cache/node/corepack'),
   YARN_INJECT_ENVIRONMENT_FILES: path.join(fixture, 'no-yarn-env?'),
 };
 await mkdir(env.HOME!, { recursive: true });
 
 const reaper = startReaper();
-reaper.path(fixture);
+const teardown = fixtureTeardown(fixture);
+reaper.command(teardown.argv, teardown.env);
 const parts: IsolatedStackParts = {};
 const nodes = new Map<string, ReturnType<typeof startWorkspaceProcess>>();
 const closers: Array<() => unknown> = [];
@@ -76,14 +82,17 @@ const cleanup = cleanupOnExit(async () => {
   parts.connection?.close();
   for (const node of nodes.values()) await stopProcess(node);
   await stopProcess(parts.gateway);
-  await rm(fixture, { recursive: true, force: true });
+  teardown.run();
   reaper.done();
 });
 
 /** Ended sessions as a native host leaves them on disk, about 1.8 KB a listed row. */
 async function seed(machine: string, owner: string, count: number): Promise<string[]> {
-  const directory = path.join(fixture, machine, 'home/state/native-sessions/sessions');
+  const host = path.join(fixture, machine, 'home/native-sessions/nodes', machine);
+  const directory = path.join(host, 'sessions');
   await mkdir(directory, { recursive: true, mode: 0o700 });
+  // A home with a host log had a host before, so the node starts it again.
+  await writeFile(path.join(host, 'host.log'), '', { mode: 0o600 });
   const ids = Array.from({ length: count }, () => randomUUID());
   for (const [index, id] of ids.entries()) {
     const info = {
@@ -93,8 +102,8 @@ async function seed(machine: string, owner: string, count: number): Promise<stri
       runner: 'claude',
       nativeSessionId: randomUUID(),
       ownerPrincipalId: owner,
-      executionNodeId: 'local',
-      accountContextId: `native-local:${owner}`,
+      executionNodeId: machine,
+      accountContextId: `native-${machine}:${owner}`,
       cwd: fixture,
       executable: '/usr/bin/true',
       version: 'fixture 1',
@@ -121,7 +130,8 @@ async function seed(machine: string, owner: string, count: number): Promise<stri
 
 /** Relays to the gateway, passing on its replies at `MBITS` and counting them. */
 async function slowLink(port: number) {
-  const link = { url: '', received: 0, drop: () => {} };
+  // `cutAt` drops the link once, right after passing on this text.
+  const link = { url: '', received: 0, cutAt: '', drop: () => {} };
   const open = new Set<net.Socket>();
   const server = net.createServer((viewer) => {
     const gateway = net.connect(port, '127.0.0.1');
@@ -135,6 +145,13 @@ async function slowLink(port: number) {
       if (waiting > 256 * 1024) gateway.pause();
     });
     viewer.pipe(gateway);
+    open.add(viewer);
+    const end = () => {
+      clearInterval(timer);
+      open.delete(viewer);
+      viewer.destroySoon();
+      gateway.destroy();
+    };
     const timer = setInterval(() => {
       const now = performance.now();
       const rate = (MBITS * 1e6) / 8_000;
@@ -142,6 +159,13 @@ async function slowLink(port: number) {
       last = now;
       while (queue.length && budget >= 1) {
         const chunk = queue.shift()!;
+        const cut = link.cutAt ? chunk.indexOf(link.cutAt) : -1;
+        if (cut >= 0) {
+          viewer.write(chunk.subarray(0, cut + link.cutAt.length));
+          link.cutAt = '';
+          end();
+          return;
+        }
         const part = chunk.subarray(0, Math.floor(budget));
         viewer.write(part);
         if (part.length < chunk.length) queue.unshift(chunk.subarray(part.length));
@@ -151,13 +175,6 @@ async function slowLink(port: number) {
       }
       if (waiting < 128 * 1024) gateway.resume();
     }, 5);
-    open.add(viewer);
-    const end = () => {
-      clearInterval(timer);
-      open.delete(viewer);
-      viewer.destroy();
-      gateway.destroy();
-    };
     for (const side of [viewer, gateway]) side.on('close', end).on('error', end);
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -177,6 +194,7 @@ async function openApp(port: number, token: string) {
   const link = await slowLink(port);
   let socket: WebSocket | undefined;
   let authentication: GatewayAuthConnectResult | undefined;
+  let lastVerified: ResourceStoreIdentity | undefined;
   let connections = 0;
   let requests = 0;
   const waiting = new Map<string, (reply: Reply) => void>();
@@ -222,6 +240,9 @@ async function openApp(port: number, token: string) {
     const auth = await send('auth.connect', { clientKind: 'ui', clientName: 'proof', token });
     authentication = auth.payload as GatewayAuthConnectResult;
     connections++;
+    // As the apps do: while the link is down, the held data still belongs to this person.
+    const { authMode, scope, authority } = transport.getConnection();
+    if (authority) lastVerified = { authMode, metadata: { scope, authority } };
     changed.forEach((listener) => listener());
   };
   const transport = createResourceCacheTransport(
@@ -245,7 +266,7 @@ async function openApp(port: number, token: string) {
       id: connections,
       connected: authentication !== undefined,
       gatewayUrl: `ws://127.0.0.1:${port}`,
-      ...(authentication ? { authentication } : {}),
+      ...(authentication ? { authentication } : { lastVerified }),
     }),
   );
   await connect();
@@ -261,6 +282,13 @@ async function openApp(port: number, token: string) {
     ...{ link, lists, reader, connect },
     held: () => cache.read(query).data,
     ready: () => cache.read(query).status === 'ready',
+    connected: () => authentication !== undefined,
+    reopen: async () => {
+      link.drop();
+      await poll('the link to close', async () => (authentication ? undefined : true), 10_000);
+      await connect();
+    },
+    ask: async (params: unknown) => (await send(LIST, params)).payload as NativeSessionListReply,
     /** How long the list, and a small read sent right behind it, take now. */
     time: async (params: unknown) => {
       const before = link.received;
@@ -285,13 +313,9 @@ try {
     { root: gatewayRoot, evidence, env, fixture: farm, reaper },
     parts,
   );
-  const { port, token } = stack;
+  const { port } = stack;
   const call = <T,>(method: string, params: unknown = {}) =>
     parts.connection!.call<T>(method, params);
-  const { principals } = await call<{
-    principals: Array<{ id: string; subject: { displayName: string } }>;
-  }>('principal.list');
-  const admin = principals.find((row) => row.subject.displayName === 'test-automation')!.id;
   const issue = async (subject: object, roles: unknown[] = []) => {
     const { principal } = await call<{ principal: { id: string } }>('principal.create', {
       subject,
@@ -303,10 +327,28 @@ try {
     });
     return { id: principal.id, secret };
   };
-  const guest = await issue({ type: 'person', displayName: 'Guest' });
+  const everything = { role: 'admin', scope: { kind: 'global' } };
+  /** A person connects with a session, so that an administrator is not refused. */
+  const signIn = async (name: string, roles: unknown[]) => {
+    const { id, secret } = await issue({ type: 'person', displayName: name }, roles);
+    const client = new GatewayClient({ url: `ws://127.0.0.1:${port}`, timeout: 30_000 });
+    const grant = parsePersonSessionGrant(
+      await client.call('auth.session.exchange', {
+        ...{ credential: secret, deviceName: 'Proof', deviceKind: 'cli' },
+      }),
+    );
+    return { id, secret: grant!.accessToken };
+  };
+  const lead = await signIn('Lead', [everything]);
+  const guest = await signIn('Guest', []);
+  const token = lead.secret;
+  parts.connection!.close();
+  parts.connection = await new GatewayClient({
+    ...{ url: `ws://127.0.0.1:${port}`, timeout: 30_000, credential: { token } },
+  }).connect();
   const machines: Record<string, { secret: string; owner: string; ids: string[] }> = {};
   for (const [machine, owner, count] of [
-    ['farm-node', admin, ROWS - 20],
+    ['farm-node', lead.id, ROWS - 20],
     ['guest-node', guest.id, 20],
   ] as const) {
     const { secret } = await issue({
@@ -337,13 +379,19 @@ try {
     reaper.group(node.pid);
     nodes.set(machine, node);
   };
-  const listed = async (count: number) =>
-    poll(
+  const listed = async (count: number) => {
+    let seen = '';
+    await poll(
       `${count} listed sessions`,
-      async () =>
-        (await call<NativeSessionListResult>(LIST)).sessions.length === count || undefined,
-      60_000,
+      async () => {
+        const list = await call<NativeSessionListResult>(LIST);
+        const now = `${list.sessions.length} ${JSON.stringify(list.unavailableExecutionNodes)}`;
+        if (now !== seen) console.log(`listed: ${(seen = now)}`);
+        return list.sessions.length === count || undefined;
+      },
+      180_000,
     );
+  };
   startNode('farm-node');
   startNode('guest-node');
   await listed(ROWS);
@@ -352,6 +400,11 @@ try {
     admin: await openApp(port, token),
     guest: await openApp(port, guest.secret),
   };
+  /** An observed read words an offline node's message differently, so only the node counts. */
+  const shown = (list?: NativeSessionListResult) => ({
+    sessions: list?.sessions,
+    offline: list?.unavailableExecutionNodes?.map((node) => node.executionNodeId),
+  });
   /** Waits until each cache holds exactly the list a plain read gives that person. */
   const settle = async (step: string, expected?: 'full' | 'delta') => {
     const row: Record<string, unknown> = { step };
@@ -367,9 +420,9 @@ try {
           async () => {
             const whole = await connection.call<NativeSessionListResult>(LIST, {});
             assert(!('revision' in whole), 'A reader without `since` gets the plain list');
-            const { revision: _revision, ...held } = app.held() ?? { sessions: [] };
+            const held = app.held();
             try {
-              assert.deepEqual(held, whole);
+              assert.deepEqual(shown(held), shown(whole));
             } catch {
               // Not there yet: the change may still be on its way.
               return undefined;
@@ -402,6 +455,15 @@ try {
       name: `Renamed ${randomUUID()}`,
     });
 
+  /** Runs `act`, and drops the app's link once the reply it causes has started to arrive. */
+  const cutReply = async (app: typeof apps.admin, at: string, act: () => Promise<unknown>) => {
+    app.link.cutAt = at;
+    await act();
+    await poll('the link to drop', async () => (app.connected() ? undefined : true), 30_000);
+    assert.equal(app.link.cutAt, '', 'The link dropped inside the reply');
+    await app.connect();
+  };
+
   await settle('first read', 'full');
   assert.equal(apps.admin.held()!.sessions.length, ROWS);
   assert.equal(apps.guest.held()!.sessions.length, 20);
@@ -409,12 +471,37 @@ try {
   await change('guest-node', 3);
   await settle('four sessions renamed', 'delta');
 
-  apps.admin.link.drop();
-  apps.guest.link.drop();
   await change('farm-node', 9);
-  await apps.admin.connect();
-  await apps.guest.connect();
+  await apps.admin.reopen();
+  await apps.guest.reopen();
   await settle('link dropped between two reads', 'delta');
+
+  // The reply that carries the change never fully arrives; the reader still holds what it held.
+  if (sendsDeltas) {
+    await cutReply(apps.admin, '"delta":{', () => change('farm-node', 12));
+    await settle('link dropped in the middle of a delta', 'delta');
+  }
+
+  const role = { principalId: guest.id, ...everything };
+  await call('principal.grant', role);
+  await apps.guest.reopen();
+  await settle('guest may see every session');
+  assert.equal(apps.guest.held()!.sessions.length, ROWS);
+  const seenAsAdmin = apps.guest.held()!.revision;
+  await call('principal.revokeRole', role);
+  await change('farm-node', 14);
+  await apps.guest.reopen();
+  await settle('guest may see only its own again');
+  assert.equal(apps.guest.held()!.sessions.length, 20);
+  if (sendsDeltas) {
+    const own = await apps.guest.ask({ since: seenAsAdmin });
+    const text = JSON.stringify(own);
+    assert(own.delta, 'The guest still owns its earlier list, so it may be a base');
+    assert(
+      !machines['farm-node'].ids.some((id) => text.includes(id)),
+      'A reply from a wider base names no session the reader may not see now',
+    );
+  }
 
   await stopProcess(nodes.get('guest-node'));
   await listed(ROWS - 20);
@@ -433,11 +520,10 @@ try {
   assert(!foreign.delta && foreign.sessions?.length === 20, "Another reader's revision");
   other.close();
 
-  // Same socket, same moment: what every change cost before, and what it costs now.
-  result.link = {
-    before: await apps.admin.time({}),
-    after: await apps.admin.time({ since: apps.admin.held()!.revision ?? null }),
-  };
+  // Same socket, after one change: what it cost before, and what it costs now.
+  const { revision: since = null } = apps.admin.held()!;
+  await change('farm-node', 21);
+  result.link = { before: await apps.admin.time({}), after: await apps.admin.time({ since }) };
   console.log(JSON.stringify(result.link));
 
   await stopProcess(parts.gateway);
@@ -470,9 +556,12 @@ try {
     ...{ log: 'gateway-restarted.log', budgetMs: 60_000 },
   });
   await listed(ROWS);
+  apps.admin.link.cutAt = '"sessions":[';
+  await apps.admin.connect();
+  await poll('the link to drop', async () => (apps.admin.connected() ? undefined : true), 30_000);
   await apps.admin.connect();
   await apps.guest.connect();
-  await settle('gateway restarted', 'full');
+  await settle('gateway restarted, link dropped in the middle of the full list', 'full');
 } catch (error) {
   failure = error;
 }

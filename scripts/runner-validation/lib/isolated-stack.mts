@@ -107,6 +107,41 @@ export async function poll<T>(
 }
 
 /**
+ * Stops every process that names this fixture (supervisor, host and runner; all detached), and
+ * removes the fixture only once a process list shows none is left. Normal exit and the reaper run
+ * the same command. The path is matched as plain text, and passed in the environment so the
+ * command does not match itself.
+ */
+export function fixtureTeardown(fixture: string) {
+  const [shell, ...args] = [
+    '/bin/sh',
+    '-c',
+    `owned() {
+  all=$(ps -axwwo pid=,command=) && [ -n "$all" ] || return 1
+  printf '%s\\n' "$all" | awk 'index($0, ENVIRON["FIXTURE"]) { print $1 }'
+}
+signal=TERM
+i=0
+while :; do
+  left=$(owned) || { echo 'cannot list processes' >&2; exit 1; }
+  [ -z "$left" ] && break
+  [ $i -ge 32 ] && { echo "still running:" $left >&2; exit 1; }
+  # A failed kill means the process just exited; the next list decides.
+  [ $i -eq 0 ] || [ $i -eq 20 ] && { kill -$signal $left 2>/dev/null; signal=KILL; }
+  i=$((i + 1))
+  sleep 0.25
+done
+rm -rf "$FIXTURE"`,
+  ];
+  const env = { PATH: '/usr/bin:/bin', FIXTURE: fixture };
+  return {
+    argv: [shell!, ...args],
+    env,
+    run: () => execFileSync(shell!, args, { env, stdio: 'pipe' }),
+  };
+}
+
+/**
  * Returns `cleanup` made idempotent. A signal runs it too, then fails the proof, so an
  * interrupted proof still stops everything it started.
  */
