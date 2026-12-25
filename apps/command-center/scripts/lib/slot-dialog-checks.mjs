@@ -31,22 +31,36 @@ function readDialog(tag) {
       layers.push(getComputedStyle(at).backgroundColor);
     return layers.reverse().reduce(over, [0, 0, 0]);
   };
+  /** The nearest border around an element, its own first, against what lies outside it. */
+  const boundary = (element) => {
+    for (let at = element; at && !at.matches('.sm-panel'); at = at.parentElement) {
+      const { borderTopWidth, borderTopStyle, borderTopColor } = getComputedStyle(at);
+      if (parseFloat(borderTopWidth) > 0 && borderTopStyle !== 'none') {
+        const outside = behind(at.parentElement);
+        return contrast(over(outside, borderTopColor), outside);
+      }
+    }
+    return 0;
+  };
   const text = [];
   const borders = [];
   for (const element of root.querySelectorAll('.sm-panel *')) {
     const style = getComputedStyle(element);
     if (style.visibility === 'hidden' || element.matches(':disabled')) continue;
     const name = `${element.localName}.${element.className}`;
+    const field = element.matches('input, select');
     const words = [...element.childNodes].some((node) => node.nodeType === 3 && node.data.trim());
     const back = behind(element);
-    if (words) text.push([contrast(over(back, style.color), back), name]);
-    if (element.matches('button, input, .sm-btn')) {
-      const outside = behind(element.parentElement);
-      borders.push([contrast(over(outside, style.borderTopColor), outside), name]);
+    if (words || field) text.push([contrast(over(back, style.color), back), name]);
+    if (element.placeholder) {
+      const { color } = getComputedStyle(element, '::placeholder');
+      text.push([contrast(over(back, color), back), `${name} placeholder`]);
     }
+    if (field || element.matches('button, .sm-btn')) borders.push([boundary(element), name]);
   }
   const lowest = (list) => list.sort(([a], [b]) => a - b)[0];
   return {
+    checked: [text.length, borders.length],
     text: lowest(text),
     border: lowest(borders),
     scrolled: body.scrollTop,
@@ -65,4 +79,17 @@ export async function checkDialog(evaluate, tag) {
   assert.ok(read.text[0] >= 4.5, `${tag} text contrast: ${read.text}`);
   assert.ok(read.border[0] >= 3, `${tag} border contrast: ${read.border}`);
   return read;
+}
+
+/** The times in the open Load Run dialog follow the system time zone without a reload. */
+export async function checkTimeZone({ page }, evaluate, root) {
+  const times = async (timezoneId) => {
+    await page.session.call('Emulation.setTimezoneOverride', { timezoneId });
+    return evaluate(
+      `(async()=>{const h=${root}.host;h.requestUpdate();await h.updateComplete;return h.shadowRoot.querySelector('.sm-run-meta').lastElementChild.textContent;})()`,
+    );
+  };
+  const [utc, ahead] = [await times('UTC'), await times('Pacific/Kiritimati')];
+  assert.notEqual(utc, ahead, 'the times follow the time zone');
+  await page.session.call('Emulation.setTimezoneOverride', { timezoneId: '' });
 }

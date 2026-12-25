@@ -68,3 +68,37 @@ export function summarize(samples) {
   }
   return summary;
 }
+
+/** Counts renders, `<style>` changes and gateway calls, and times what the page shows. */
+export const PROBE = `(()=>{
+  const perf=window.__perf={renders:{},styles:0,sent:{}};
+  const Native=window.WebSocket;
+  window.WebSocket=class extends Native{
+    send(data){
+      if(typeof data==='string'&&data.startsWith('{')){const f=JSON.parse(data);if(f.type==='req')perf.sent[f.method]=(perf.sent[f.method]??0)+1;}
+      return super.send(data);}
+  };
+  const isStyle=(n)=>n?.nodeName==='STYLE';
+  const observer=new MutationObserver((records)=>{for(const r of records)
+    if(isStyle(r.target)||isStyle(r.target.parentNode)||[...r.addedNodes,...r.removedNodes].some((n)=>isStyle(n)||n.querySelector?.('style'))) perf.styles++;});
+  const watch=(root)=>observer.observe(root,{childList:true,subtree:true,characterData:true});
+  watch(document);
+  const attach=Element.prototype.attachShadow;
+  Element.prototype.attachShadow=function(init){const root=attach.call(this,init);watch(root);return root;};
+  const define=customElements.define.bind(customElements);
+  let patched=false;
+  customElements.define=(name,type,options)=>{
+    for(let p=type.prototype;!patched&&p;p=Object.getPrototypeOf(p))
+      if(Object.hasOwn(p,'performUpdate')){const run=p.performUpdate;patched=true;
+        p.performUpdate=function(){if(this.isUpdatePending){const t=this.localName;perf.renders[t]=(perf.renders[t]??0)+1;}return run.call(this);};}
+    return define(name,type,options);};
+  // Wall time: from the action to the frame after the page shows its result.
+  perf.when=(check,action)=>new Promise((resolve,reject)=>{
+    const started=performance.now();
+    action?.();
+    const step=()=>{
+      if(check()) requestAnimationFrame(()=>{const c=new MessageChannel();c.port1.onmessage=()=>resolve(performance.now()-started);c.port2.postMessage(0);});
+      else if(performance.now()-started>20000) reject(new Error('never shown: '+check));
+      else requestAnimationFrame(step);};
+    step();});
+})()`;

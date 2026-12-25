@@ -38,12 +38,18 @@ function loadHint(run: RunListRow, { slotId, slotBranch, forcePrepare }: LoadRun
 export function renderLoadRunRow(run: RunListRow, context: LoadRunRowContext) {
   const { slotId, slotBranch, busy, ready, forcePrepare } = context;
   const confirming = context.pendingRunId === run.id;
-  return guard([run, confirming, slotId, slotBranch, busy, ready, forcePrepare], () =>
-    renderRow(run, confirming, context),
+  const updated = formatCreatedAt(run.updatedAt);
+  return guard([run, updated, confirming, slotId, slotBranch, busy, ready, forcePrepare], () =>
+    renderRow(run, updated, confirming, context),
   );
 }
 
-function renderRow(run: RunListRow, confirming: boolean, context: LoadRunRowContext) {
+function renderRow(
+  run: RunListRow,
+  updated: string,
+  confirming: boolean,
+  context: LoadRunRowContext,
+) {
   const { slotId, busy, ready } = context;
   const blocker = loadRunBlocker(run);
   return html`
@@ -58,7 +64,7 @@ function renderRow(run: RunListRow, confirming: boolean, context: LoadRunRowCont
           <span>${run.project}</span>
           <span>${run.branch ?? 'no branch'}</span>
           <span>${run.metrics.runner ?? '-'} / ${run.metrics.model ?? '-'}</span>
-          <span>updated ${formatCreatedAt(run.updatedAt)}</span>
+          <span>updated ${updated}</span>
         </span>
       </span>
       <span class="sm-actions">

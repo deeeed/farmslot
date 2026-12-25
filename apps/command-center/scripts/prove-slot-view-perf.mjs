@@ -26,9 +26,9 @@ import {
   tmux,
   until,
 } from './lib/sessions-proof-stack.mjs';
-import { checkDialog } from './lib/slot-dialog-checks.mjs';
+import { checkDialog, checkTimeZone } from './lib/slot-dialog-checks.mjs';
 import { STATE } from './lib/slot-ide-proof.mjs';
-import { summarize, TRACE_CATEGORIES, tracedTimes } from './lib/slot-perf-metrics.mjs';
+import { PROBE, summarize, TRACE_CATEGORIES, tracedTimes } from './lib/slot-perf-metrics.mjs';
 import { testid } from './lib/slot-workbench-page.mjs';
 
 /** The busy slot, and the one the page switches to and from. */
@@ -56,40 +56,6 @@ put(
     hooks: {},
   }),
 );
-
-/** Counts renders, `<style>` changes and gateway calls, and times what the page shows. */
-const PROBE = `(()=>{
-  const perf=window.__perf={renders:{},styles:0,sent:{}};
-  const Native=window.WebSocket;
-  window.WebSocket=class extends Native{
-    send(data){
-      if(typeof data==='string'&&data.startsWith('{')){const f=JSON.parse(data);if(f.type==='req')perf.sent[f.method]=(perf.sent[f.method]??0)+1;}
-      return super.send(data);}
-  };
-  const isStyle=(n)=>n?.nodeName==='STYLE';
-  const observer=new MutationObserver((records)=>{for(const r of records)
-    if(isStyle(r.target)||isStyle(r.target.parentNode)||[...r.addedNodes,...r.removedNodes].some((n)=>isStyle(n)||n.querySelector?.('style'))) perf.styles++;});
-  const watch=(root)=>observer.observe(root,{childList:true,subtree:true,characterData:true});
-  watch(document);
-  const attach=Element.prototype.attachShadow;
-  Element.prototype.attachShadow=function(init){const root=attach.call(this,init);watch(root);return root;};
-  const define=customElements.define.bind(customElements);
-  let patched=false;
-  customElements.define=(name,type,options)=>{
-    for(let p=type.prototype;!patched&&p;p=Object.getPrototypeOf(p))
-      if(Object.hasOwn(p,'performUpdate')){const run=p.performUpdate;patched=true;
-        p.performUpdate=function(){if(this.isUpdatePending){const t=this.localName;perf.renders[t]=(perf.renders[t]??0)+1;}return run.call(this);};}
-    return define(name,type,options);};
-  // Wall time: from the action to the frame after the page shows its result.
-  perf.when=(check,action)=>new Promise((resolve,reject)=>{
-    const started=performance.now();
-    action?.();
-    const step=()=>{
-      if(check()) requestAnimationFrame(()=>{const c=new MessageChannel();c.port1.onmessage=()=>resolve(performance.now()-started);c.port2.postMessage(0);});
-      else if(performance.now()-started>20000) reject(new Error('never shown: '+check));
-      else requestAnimationFrame(step);};
-    step();});
-})()`;
 
 let ctx;
 const evaluate = (body) => ctx.page.evaluate(body);
@@ -293,16 +259,45 @@ async function treeFiles() {
   await until(() => evaluate(SLOT_READY), 'the changed files');
 }
 
+/** The pointer over twenty rows one after the other, until the last one shows it. */
 async function hovering() {
-  await scenario('hover 25 changed files', async () => {
-    const at = await centre(`${rowsOf}[0]`);
-    return timed('window.__hovered', async () => {
-      await evaluate('window.__hovered=false');
-      for (let index = 0; index < 25; index += 1)
-        await mouse('mouseMoved', { x: at.x, y: at.y + index * 20 });
-      await evaluate('window.__hovered=true');
-    });
-  });
+  await scenario(
+    'hover 20 changed files',
+    async () => {
+      const rows = await evaluate(
+        `${rowsOf}.slice(0,20).map((r)=>{const b=r.getBoundingClientRect();return {x:b.left+b.width/2,y:b.top+b.height/2};})`,
+      );
+      return timed(`${rowsOf}[19].matches(':hover')`, async () => {
+        for (const at of rows) await mouse('mouseMoved', at);
+      });
+    },
+    async () => {
+      await mouse('mouseMoved', { x: 2, y: 2 });
+      await until(() => evaluate(`!${rowsOf}.some((r)=>r.matches(':hover'))`), 'no row hovered');
+    },
+  );
+}
+
+/** From the chat to the slot's terminal and back, each shown before the next click. */
+async function terminalTabs() {
+  const shown = (selector) =>
+    `[...${view}.querySelectorAll('${selector}')].some((e)=>e.offsetWidth>0`;
+  const click = async (tool, check) => {
+    const at = await centre(`${view}.querySelector('[data-testid=slot-panel-${tool}]')`);
+    return timed(check, () => press(at));
+  };
+  await scenario(
+    'chat to terminal and back',
+    async () =>
+      (await click(
+        'host-terminal',
+        `${shown('[data-testid=slot-host-terminal]')}&&e._connected&&e._attachPhase==='live')`,
+      )) +
+      (await click(
+        'session',
+        `${shown('[data-testid=slot-session]')}&&e.shadowRoot.querySelector('native-session-view')?.session)`,
+      )),
+  );
 }
 
 /** The dialog asks for the newest 25 runs; the gateway's rows are repeated to 180. */
@@ -380,24 +375,51 @@ async function runList(name, tag, property, rows) {
     },
     () => evaluate(`${root}.querySelector('.sm-body').scrollTop=0`),
   );
-  await live(`${name}: 10 live run changes`);
+  if (tag === 'slot-load-run-modal') await live(`${name}: 10 live run changes`, tag);
   await evaluate(`${view}.${property}=false`);
   await delay(300);
 }
 
-/** Ten changes of the slot's run, 100 ms apart: the gateway publishes each and the page rereads it. */
-async function live(name) {
+/**
+ * Ten changes of the slot's run, 100 ms apart: the gateway publishes each and the page rereads it.
+ * A round ends when the page, and the dialog `tag` if one is open, hold the last change.
+ */
+async function live(name, tag) {
   await scenario(name, async (round) => {
     const started = performance.now();
     for (let index = 0; index < 10; index += 1) {
-      await ctx.call('run.tags.set', {
-        runId: ctx.runId,
-        tags: [`round-${round}`, `tick-${index}`],
-      });
+      const tags = [`round-${round}`, `tick-${index}`];
+      await ctx.call('run.tags.set', { runId: ctx.runId, tags });
       await delay(100);
     }
+    const { run } = await ctx.call('run.get', { runId: ctx.runId });
+    await until(
+      () => evaluate(`${view}._linkedRun.tags?.join()==='round-${round},tick-9'`),
+      'the last change',
+    );
+    if (tag)
+      await until(
+        () =>
+          evaluate(
+            `${modal(tag)}.host._runs.find((r)=>(r.id??r.runId)==='${ctx.runId}')?.updatedAt==='${run.updatedAt}'`,
+          ),
+        `the last change in ${tag}`,
+      );
     return performance.now() - started;
   });
+}
+
+/** Slot History as an operator opens it, on the gateway's own rows. */
+async function liveHistory() {
+  const history = modal('slot-history-modal');
+  await evaluate(`void (${view}.querySelector('slot-history-modal').historyEntries=undefined)`);
+  await ctx.drive.click(testid('slot-history'));
+  await until(
+    () => evaluate(`Boolean(${history}.querySelector('[data-run-id="${ctx.runId}"]'))`),
+    'History',
+  );
+  await live('Slot History: 10 live run changes', 'slot-history-modal');
+  await evaluate(`${history}.querySelector('.shm-close').click()`);
 }
 
 /** Both dialogs, scrolled, on a desktop and on a phone. */
@@ -419,6 +441,7 @@ async function layout() {
       await delay(500);
       await ctx.drive.shot(`${tag}-${width}`);
       const read = await checkDialog(evaluate, tag);
+      if (tag === 'slot-load-run-modal') await checkTimeZone(ctx, evaluate, modal(tag));
       results.layout[`${tag} ${width}`] = read;
       log(`${tag} at ${width}`, JSON.stringify(read));
       await evaluate(`${view}.${property}=false`);
@@ -443,9 +466,11 @@ async function prove({ call, page, drive, runs }) {
     diffs: () => files('8 changed files', 2),
     tree: treeFiles,
     hovering,
+    terminal: terminalTabs,
     live: () => live('10 live run changes'),
     load: () => runList('Load Run', 'slot-load-run-modal', '_loadRunOpen', '.slrm-row'),
     history: () => runList('Slot History', 'slot-history-modal', '_historyOpen', '.shm-row'),
+    'live-history': liveHistory,
     layout,
   };
   for (const [name, part] of Object.entries(parts)) if (!only || only.includes(name)) await part();

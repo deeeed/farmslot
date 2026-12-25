@@ -574,9 +574,15 @@ export function elapsed(createdAt: string, completedAt?: string): string {
   return `${hrs}h ${mins % 60}m`;
 }
 
-// Building a formatter costs far more than using one, and a list of runs formats every row.
-const CREATED_DATE = new Intl.DateTimeFormat(undefined, { month: 'short', day: '2-digit' });
+// Building a formatter costs far more than using one, and a list of runs formats every row. A
+// formatter keeps the time zone it was built in, so these stay in UTC and get local times as UTC.
+const CREATED_DATE = new Intl.DateTimeFormat(undefined, {
+  month: 'short',
+  day: '2-digit',
+  timeZone: 'UTC',
+});
 const CREATED_TIME = new Intl.DateTimeFormat(undefined, {
+  timeZone: 'UTC',
   hour: '2-digit',
   minute: '2-digit',
   hour12: false,
@@ -586,7 +592,8 @@ export function formatCreatedAt(iso: string): string {
   const d = new Date(iso);
   // A formatter throws on a date it cannot read, where `toLocaleString` names it.
   if (Number.isNaN(d.getTime())) return String(d);
-  return `${CREATED_DATE.format(d)} ${CREATED_TIME.format(d)}`;
+  const local = d.getTime() - d.getTimezoneOffset() * 60_000;
+  return `${CREATED_DATE.format(local)} ${CREATED_TIME.format(local)}`;
 }
 
 export function canCompareRuns(a: Run, b: Run): boolean {
