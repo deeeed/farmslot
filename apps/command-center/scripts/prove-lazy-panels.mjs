@@ -243,6 +243,18 @@ async function fleetRoute(drive, page, name) {
   await route('#devices');
   await fresh(drive, "Boolean(tag('DEVICE-HUB'))");
   assert.equal(await read(`return ${fetched('fleet-canvas')};`), false, `${name} no fleet code`);
+  const slow = await hold(page, 'fleet-canvas');
+  await page.evaluate("location.hash='#fleet'");
+  await slow.waiting();
+  await reach(
+    "const e=tag('FARM-HYDRATING');return Boolean(e)&&getComputedStyle(e).visibility==='visible';",
+    'a slow fleet draws its skeleton',
+  );
+  await shot(`${name}-6-fleet-loading`);
+  await slow.release();
+  await reach(`return ${TABLE}&&!tag('FARM-HYDRATING');`, 'the fleet replaces its skeleton');
+  await route('#devices');
+  await fresh(drive, "Boolean(tag('DEVICE-HUB'))");
   await block('*fleet-canvas*');
   const failed = await watchFailures(page, 'fleet-canvas');
   await failed.next(() => page.evaluate("location.hash='#fleet'"), 'the fleet load fails');

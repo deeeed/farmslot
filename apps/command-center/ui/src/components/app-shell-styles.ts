@@ -540,6 +540,15 @@ export function renderAppShellStyles(
         flex: 1;
         overflow: hidden;
       }
+      /* Only a slow load draws it, so a quick one does not flash. */
+      farm-app .fa-fleet-loading {
+        animation: fa-late-reveal 200ms step-end;
+      }
+      @keyframes fa-late-reveal {
+        from {
+          visibility: hidden;
+        }
+      }
       farm-app .fa-content--stacked {
         display: flex;
         flex-direction: column;
