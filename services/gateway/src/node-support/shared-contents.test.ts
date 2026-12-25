@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { createHash, randomBytes } from 'node:crypto';
+import { chmod, cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -75,6 +75,22 @@ test('trees with the same files hold each content once, until no tree has it', a
   await settled(before);
 });
 
+test('forty trees with the same file hold the memory of one encoded copy', async (t) => {
+  const dir = await tempDir(t);
+  // Small enough that V8 keeps the encoded string on its own heap.
+  await writeFile(path.join(dir, 'large.bin'), randomBytes(256 * 1024));
+  const heldBytes = () => {
+    gc();
+    return process.memoryUsage().heapUsed;
+  };
+  const held = [await collectSupportFiles(dir, 'scripts')];
+  const one = heldBytes();
+  for (let tree = 1; tree < 40; tree += 1) held.push(await collectSupportFiles(dir, 'scripts'));
+  const grown = heldBytes() - one;
+  const encoded = held[0][0].contentBase64.length;
+  assert(grown < 3 * encoded, `39 more trees hold ${(grown / encoded).toFixed(1)} more copies`);
+});
+
 test('an upload sends the bytes its manifest names while the checkout changes, disappears and the node drops', async (t) => {
   const dir = await tempDir(t);
   const root = path.join(dir, 'checkout');
@@ -144,7 +160,9 @@ test('an upload sends the bytes its manifest names while the checkout changes, d
       for (const file of files) {
         const target = path.join(base, file.path);
         await mkdir(path.dirname(target), { recursive: true });
-        await writeFile(target, Buffer.from(file.content, 'base64'), { mode: file.mode });
+        await writeFile(target, Buffer.from(file.content, 'base64'));
+        // As the node does: the umask must not change the mode the manifest names.
+        if (file.mode !== undefined) await chmod(target, file.mode);
       }
     },
   };
