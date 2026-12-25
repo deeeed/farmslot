@@ -38,26 +38,7 @@ function cohortPrefixes(cohort: string): readonly string[] {
   return prefixes;
 }
 
-/**
- * Deterministic 64-bit fingerprint (dual independent 32-bit FNV-1a passes) plus lengths.
- * Preserves duplicate-payload reference reuse without retaining multi-MB serialized JSON strings.
- */
-export function fingerprintSerializedJson(serialized: string, byteLength: number): string {
-  let hi = 0x811c9dc5;
-  let lo = 0x050c5d1f;
-  const length = serialized.length;
-  for (let i = 0; i < length; i++) {
-    const code = serialized.charCodeAt(i);
-    hi = Math.imul(Math.imul(hi ^ (code & 0xff), 0x01000193) ^ (code >>> 8), 0x01000193);
-    lo = Math.imul(
-      Math.imul(lo ^ ((code ^ i) & 0xff), 0x01000193) ^ (code >>> 8) ^ ((i >>> 8) & 0xff),
-      0x01000193,
-    );
-  }
-  return `${hi >>> 0}:${lo >>> 0}:${byteLength}:${length}`;
-}
-
-function updateAcceptedFingerprint(
+function reuseIdenticalData(
   entry: QueryEntry,
   previousData: unknown,
   serialized: string | undefined,
@@ -67,15 +48,17 @@ function updateAcceptedFingerprint(
     entry.acceptedJson = undefined;
     return;
   }
-  const fp = fingerprintSerializedJson(serialized, bytes);
+  // Stringify and string equality are native. A per-character loop here blocks Hermes, which has
+  // no JIT, for hundreds of milliseconds per MB; retaining the last JSON would double the heap.
   if (
     entry.acceptedJson &&
     entry.acceptedJson.data === previousData &&
-    entry.acceptedJson.fp === fp
+    entry.acceptedJson.bytes === bytes &&
+    JSON.stringify(previousData) === serialized
   ) {
     entry.state = { ...entry.state, data: previousData };
   }
-  entry.acceptedJson = { data: entry.state.data, fp };
+  entry.acceptedJson = { data: entry.state.data, bytes };
 }
 
 export function prepareQueryPersistence(
@@ -105,7 +88,7 @@ export function prepareQueryPersistence(
     : undefined;
   const serialized = persistResult ? JSON.stringify(persistedPayload) : undefined;
   const bytes = serialized === undefined ? 0 : utf8ByteLength(serialized);
-  updateAcceptedFingerprint(entry, previousData, serialized, bytes);
+  reuseIdenticalData(entry, previousData, serialized, bytes);
   const retention = entry.query.retention;
   const saved: StoredResourceQuery | undefined =
     serialized !== undefined &&
