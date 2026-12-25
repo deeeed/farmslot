@@ -220,6 +220,7 @@ The table is normative; unlisted or unproven methods are admin-only. Operators m
 | `native.session.steerAllQueued`         | native-owner         |                                                                                    |
 | `native.session.subagent.read`          | native-owner         |                                                                                    |
 | `native.session.subscribe`              | native-owner         |                                                                                    |
+| `native.session.switchProfile`          | native-owner         |                                                                                    |
 | `native.session.task.attach`            | admin                |                                                                                    |
 | `native.session.tmuxLinks.update`       | admin                |                                                                                    |
 | `native.session.turn.diff`              | native-owner         |                                                                                    |

@@ -4,9 +4,14 @@ import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 
-import type { NativeProfileAddParams, NativeProfileInfo } from '@farmslot/protocol';
+import {
+  isNativeProfileScope,
+  type NativeProfileAddParams,
+  type NativeProfileInfo,
+} from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
+import { materializeCodexShadowHome } from './account-codex.js';
 import { exclusiveProfileOperation, sharedProfileOperation } from './profile-queue.js';
 import { nativeRunnerDefinitions } from './registry.js';
 import { durableWrite } from './storage.js';
@@ -42,6 +47,10 @@ function readConfig(home: string): AccountConfig {
   if (!existsSync(file)) return { version: 1, accounts: {} };
   return decodeConfig(JSON.parse(readFileSync(file, 'utf8')));
 }
+function isValidFailoverPriority(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && Number.isInteger(value);
+}
+
 function decodeConfig(value: unknown): AccountConfig {
   if (
     !object(value) ||
@@ -61,9 +70,20 @@ function decodeConfig(value: unknown): AccountConfig {
       typeof entry.accountContextId !== 'string' ||
       !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(entry.accountContextId) ||
       Object.keys(entry).some(
-        (key) => !['id', 'runner', 'directory', 'accountContextId', 'state'].includes(key),
+        (key) =>
+          ![
+            'id',
+            'runner',
+            'directory',
+            'accountContextId',
+            'state',
+            'scope',
+            'failoverPriority',
+          ].includes(key),
       ) ||
-      !['active', 'retiring'].includes(String(entry.state))
+      !['active', 'retiring'].includes(String(entry.state)) ||
+      (entry.scope !== undefined && !isNativeProfileScope(entry.scope)) ||
+      (entry.failoverPriority !== undefined && !isValidFailoverPriority(entry.failoverPriority))
     )
       throw new Error('Invalid native profile configuration');
   }
@@ -170,6 +190,10 @@ export function addNativeProfile(
   profileId(params.profileId);
   if (!Object.hasOwn(nativeRunnerDefinitions, params.runner))
     throw new Error('Runner has no native profile support');
+  if (params.scope !== undefined && !isNativeProfileScope(params.scope))
+    throw new Error('Native profile scope must be personal, work, or org');
+  if (params.failoverPriority !== undefined && !isValidFailoverPriority(params.failoverPriority))
+    throw new Error('Native profile failoverPriority must be a finite integer');
   return exclusiveProfileOperation(home, () => {
     const config = readConfig(home);
     const profiles = config.nativeProfiles ?? {};
@@ -206,12 +230,19 @@ export function addNativeProfile(
     )
       throw new Error('This native account directory already has a profile');
     mkdirSync(canonical, { recursive: true, mode: 0o700 });
+    if (params.runner === 'codex') {
+      materializeCodexShadowHome(canonical, canonicalDirectory(resolve(standard)));
+    }
     const profile: NativeProfileInfo = {
       id: params.profileId,
       runner: params.runner,
       directory: canonical,
       accountContextId: randomUUID(),
       state: 'active',
+      ...(params.scope !== undefined ? { scope: params.scope } : {}),
+      ...(params.failoverPriority !== undefined
+        ? { failoverPriority: params.failoverPriority }
+        : {}),
     };
     writeConfig(home, { ...config, nativeProfiles: { ...profiles, [profile.id]: profile } });
     return profile;

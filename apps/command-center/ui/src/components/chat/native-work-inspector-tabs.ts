@@ -4,24 +4,19 @@ import {
   type DropItem,
   type NativeSessionInfo,
   type NativeSessionObservableWork,
-  nativeSessionPrKey,
   type NativeSessionWorkArtifact,
   type NativeSessionWorkArtifactRef,
   type NativeSessionWorkAsk,
   type NativeSessionWorkDetail,
-  parseWorkbenchRowKey,
-  resolveSessionWorkLinkDrops,
   type WorkbenchEntityDetail,
 } from '@farmslot/protocol';
 import { formatBytes } from '@farmslot/protocol/format';
 import {
   NATIVE_SESSION_LOG_COST,
   type NativeSessionAnalytics,
-  WORK_DIRTY_WORDS,
-  WORK_PR_CI,
+  WORK_DROPS_NOTE,
   workAskOutcome,
   type WorkFact,
-  workGitView,
   type WorkHistoryItem,
   workProofView,
   type WorkStepCard,
@@ -29,9 +24,10 @@ import {
   workTelemetry,
 } from '@farmslot/protocol/native-session-models';
 
-import { linkedWorkItems } from './native-linked-work-bar.js';
+import type { LinkedWorkItem } from './native-linked-work-bar.js';
 
-// The four tabs of the Work Inspector. Each draws what the shared view model already worded.
+// Three of the Work Inspector's tabs; Git & PRs has a file of its own. Each draws what the shared
+// view model already worded.
 
 export interface WorkInspectorData {
   session: NativeSessionInfo;
@@ -40,12 +36,14 @@ export interface WorkInspectorData {
   /** The gateway's links of this chat: PRs with CI, tickets, drops and child sessions. */
   links?: WorkbenchEntityDetail;
   drops?: readonly DropItem[];
+  /** The chat's links with the names of its Drops, and where each opens. */
+  items: readonly LinkedWorkItem[];
   analytics?: NativeSessionAnalytics | null;
   activeToolName?: string;
   now: number;
 }
 
-const card = (title: string, body: unknown, testId?: string) =>
+export const card = (title: string, body: unknown, testId?: string) =>
   html`<section class="card" data-testid=${testId ?? nothing}>
     <h3>${title}</h3>
     ${body}
@@ -166,16 +164,52 @@ function renderArtifact(ref: NativeSessionWorkArtifactRef, preview: ArtifactPrev
       : nothing}`;
 }
 
-export function renderProofsTab(
+/** A link that leaves for the web, or for another view of this app. */
+export const itemLink = ({ href, label }: Pick<LinkedWorkItem, 'href' | 'label'>) => {
+  const out = href?.startsWith('http');
+  return href
+    ? html`<a href=${href} target=${out ? '_blank' : nothing} rel=${out ? 'noopener' : nothing}
+        >${label}</a
+      >`
+    : html`${label}`;
+};
+
+/** Drops say what a session attached, so they never stand among what the node checked. */
+function renderDrops(items: readonly LinkedWorkItem[]) {
+  const drops = items.filter(({ kind }) => kind === 'drop');
+  if (!drops.length) return nothing;
+  return card(
+    `Attached Drops (${drops.length})`,
+    html`<div class="muted">${WORK_DROPS_NOTE}</div>
+      <ul>
+        ${drops.map(
+          (drop) =>
+            html`<li class="fact">
+              <span>${itemLink(drop)}</span
+              ><span class="muted">${[drop.badge, drop.age].filter(Boolean).join(' · ')}</span>
+            </li>`,
+        )}
+      </ul>`,
+    'work-drops',
+  );
+}
+
+export function renderProofsTab(data: WorkInspectorData, preview: ArtifactPreview): TemplateResult {
+  const drops = renderDrops(data.items);
+  return html`${renderNodeProof(data, preview, drops !== nothing)}${drops}`;
+}
+
+function renderNodeProof(
   { work, detail }: WorkInspectorData,
   preview: ArtifactPreview,
+  hasDrops: boolean,
 ): TemplateResult {
   const proof = detail?.proof;
   if (!proof)
     return html`<p class="muted" data-testid="work-no-proof">
       ${work.freshness
         ? 'The evidence is not read yet.'
-        : 'No proof yet. The agent adds one with farmslot work prove.'}
+        : `${hasDrops ? 'Nothing checked by the node' : 'No proof'} yet. The agent adds it with farmslot work prove.`}
     </p>`;
   const { binding, nodeChecks, reported, reasons } = workProofView(work, detail, proof);
   const { run } = proof;
@@ -206,112 +240,6 @@ export function renderProofsTab(
           'work-run',
         )
       : nothing}`;
-}
-
-function renderGit({ detail }: WorkInspectorData) {
-  const git = detail?.git;
-  if (!git) return card('Branch', html`<div class="muted">Not read yet.</div>`);
-  const { signature, ahead, diff, dirty } = workGitView(git);
-  const hidden = git.dirtyCount - git.dirtyFiles.length;
-  return card(
-    'Branch',
-    html`<div class="row">
-        <span class="mono">${git.branch ?? 'detached HEAD'} @ ${git.headSha.slice(0, 7)}</span>
-        <span class="pill" data-testid="work-signature" data-tone=${signature.tone}
-          >${signature.label}</span
-        >
-      </div>
-      <div>${ahead}</div>
-      ${diff
-        ? html`<div class="row" data-testid="work-diffstat">
-              <span data-tone="ok">+${diff.added}</span
-              ><span data-tone="fail">−${diff.deleted}</span
-              ><span class="muted">${diff.files}</span>
-            </div>
-            ${diff.added + diff.deleted
-              ? html`<div class="bar diff" data-tone="ok" aria-hidden="true">
-                  <div style=${`width:${diff.addedPercent}%`}></div>
-                </div>`
-              : nothing}`
-        : nothing}
-      <div>${dirty}</div>
-      ${git.dirtyFiles.length
-        ? html`<ul class="mono" data-testid="work-dirty">
-            ${git.dirtyFiles.map(
-              ({ path, status }) =>
-                html`<li class="fact">
-                  <span>${path}</span
-                  ><span class="muted">${WORK_DIRTY_WORDS[status] ?? status}</span>
-                </li>`,
-            )}
-            ${hidden > 0 ? html`<li class="muted">and ${hidden} more</li>` : nothing}
-          </ul>`
-        : nothing}`,
-    'work-git',
-  );
-}
-
-export function renderGitTab(data: WorkInspectorData): TemplateResult {
-  const { session, links, drops } = data;
-  const items = resolveSessionWorkLinkDrops(
-    linkedWorkItems(links?.workLinks ?? session.workLinks),
-    drops,
-    data.now,
-  );
-  const ci = new Map(links?.prs.map((pr) => [nativeSessionPrKey(pr), pr.ci]));
-  const list = (kinds: readonly string[], empty: string) => {
-    const rows = items.filter(({ kind }) => kinds.includes(kind));
-    if (!rows.length) return html`<div class="muted">${empty}</div>`;
-    return html`<ul>
-      ${rows.map(({ id, label, href, kind, age }) => {
-        const state = kind === 'pr' ? ci.get(id) : undefined;
-        const out = href?.startsWith('http');
-        return html`<li class="fact">
-          <span
-            >${href
-              ? html`<a
-                  href=${href}
-                  target=${out ? '_blank' : nothing}
-                  rel=${out ? 'noopener' : nothing}
-                  >${label}</a
-                >`
-              : label}</span
-          >
-          ${state
-            ? html`<span
-                class="pill"
-                data-testid="work-pr-ci"
-                data-ci=${state}
-                data-tone=${WORK_PR_CI[state].tone}
-                >${WORK_PR_CI[state].label}</span
-              >`
-            : html`<span class="muted">${kind === 'pr' ? 'CI not monitored' : (age ?? '')}</span>`}
-        </li>`;
-      })}
-    </ul>`;
-  };
-  return html`${renderGit(data)}
-  ${card('Pull requests', list(['pr'], 'No linked pull request.'), 'work-prs')}
-  ${card('Drops and tickets', list(['drop', 'ticket'], 'None linked.'), 'work-links')}
-  ${links?.children.length
-    ? card(
-        'Child sessions',
-        html`<ul>
-          ${links.children.map((child) => {
-            const ref = parseWorkbenchRowKey(child.key);
-            const href =
-              ref?.entity === 'native'
-                ? `#native?sessionId=${encodeURIComponent(ref.sessionId)}&executionNodeId=${encodeURIComponent(ref.executionNodeId)}`
-                : undefined;
-            return html`<li class="fact">
-              <span>${href ? html`<a href=${href}>${child.title}</a>` : child.title}</span
-              ><span class="muted">${child.state}</span>
-            </li>`;
-          })}
-        </ul>`,
-        'work-children',
-      )
-    : nothing}`;
 }
 
 export function renderAskOptions({ options, chosen }: NativeSessionWorkAsk) {

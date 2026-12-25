@@ -7,7 +7,7 @@ import type { SafetyTier } from '@farmslot/protocol';
 import { DEFAULT_CODEX_EFFORT, DEFAULT_PI_THINKING } from '@farmslot/protocol/contracts/runs';
 
 import { claudeProfileEnvironment, observeClaudeAccount } from './account-claude.js';
-import { observeCodexAccount } from './account-codex.js';
+import { codexProfileEnvironment, observeCodexAccount } from './account-codex.js';
 import { cursorProfileEnvironment, observeCursorAccount } from './account-cursor.js';
 import { observeGrokAccount } from './account-grok.js';
 import { observeOpenCodeAccount, opencodeProfileEnvironment } from './account-opencode.js';
@@ -140,7 +140,7 @@ export const nativeRunnerDefinitions: Record<string, NativeRunnerDefinition> = {
     defaultEffort: DEFAULT_CODEX_EFFORT,
     account: {
       standardDirectory: workspaceTrust.codexHome,
-      environment: (directory) => ({ CODEX_HOME: directory }),
+      environment: codexProfileEnvironment,
       unset: NATIVE_RUNNER_UNSET_ENV.codex,
       loginArgs: ['login'],
       reportsQuota: true,

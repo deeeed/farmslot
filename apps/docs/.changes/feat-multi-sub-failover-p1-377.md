@@ -1,0 +1,1 @@
+- Document the `native.session.switchProfile` gateway RPC method in the generated API reference.

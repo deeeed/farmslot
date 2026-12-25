@@ -8,6 +8,7 @@ export type NativeSessionCommand =
   | typeof Methods.NATIVE_SESSION_CREATE
   | typeof Methods.NATIVE_SESSION_ENSURE
   | typeof Methods.NATIVE_SESSION_SET_APPROVAL_MODE
+  | typeof Methods.NATIVE_SESSION_SWITCH_PROFILE
   | typeof Methods.NATIVE_SESSION_RENAME
   | typeof Methods.NATIVE_SESSION_ATTACHMENT_UPLOAD
   | typeof Methods.NATIVE_SESSION_SEND

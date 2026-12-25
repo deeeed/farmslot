@@ -1,7 +1,7 @@
 import { formatContextTokens } from '../client-cache/native-context-meter.js';
 import type { WorkPanelTab } from '../client-cache/work-panel-field.js';
 import { formatBytes, formatDuration } from '../format.js';
-import type { NativeSessionInfo } from '../rpc/native-session.js';
+import type { NativeSessionInfo, NativeWorkspaceChangesResult } from '../rpc/native-session.js';
 import {
   NATIVE_SESSION_WORK_STEP_WORDS,
   type NativeSessionObservableWork,
@@ -327,7 +327,11 @@ export interface WorkGitView {
   dirty: string;
 }
 
-export function workGitView(git: NativeSessionWorkGit): WorkGitView {
+export function workGitView(
+  git: NativeSessionWorkGit,
+  /** The files shown beside it, where they are the workspace's own list. */
+  changes?: Pick<NativeWorkspaceChangesResult, 'files' | 'truncated'>,
+): WorkGitView {
   const { kind, status } = git.signature;
   const signed = kind === 'none' ? 'Unsigned' : `${SIGNATURE_KINDS[kind]} signed`;
   const signature = {
@@ -341,7 +345,8 @@ export function workGitView(git: NativeSessionWorkGit): WorkGitView {
             : signed,
     tone: ({ valid: 'ok', invalid: 'fail', present: 'accent', none: 'muted' } as const)[status],
   };
-  const { diffstat, ahead, base, dirtyCount } = git;
+  const { diffstat, ahead, base } = git;
+  const dirtyCount = changes ? changes.files.length : git.dirtyCount;
   const changed = diffstat ? diffstat.added + diffstat.deleted : 0;
   return {
     signature,
@@ -359,7 +364,9 @@ export function workGitView(git: NativeSessionWorkGit): WorkGitView {
           },
         }
       : {}),
-    dirty: dirtyCount ? `${plural(dirtyCount, 'uncommitted file')}` : 'Working tree clean',
+    dirty: dirtyCount
+      ? `${changes?.truncated ? 'At least ' : ''}${plural(dirtyCount, 'uncommitted file')}`
+      : 'Working tree clean',
   };
 }
 
@@ -374,6 +381,12 @@ export const WORK_DIRTY_WORDS: Readonly<Record<string, string>> = {
   U: 'conflict',
   '?': 'untracked',
 };
+
+/** Both columns of `git status --porcelain`, or the one letter a unit's reading keeps. */
+export function workDirtyWord(status: string): string {
+  const letter = ['U', 'D'].find((one) => status.includes(one)) ?? status.trim()[0] ?? '';
+  return WORK_DIRTY_WORDS[letter] ?? status;
+}
 
 export const WORK_PR_CI = {
   pass: { label: 'CI passing', tone: 'ok' },
