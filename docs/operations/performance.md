@@ -77,13 +77,13 @@ Each run appends one line to `$CANARY_HOME/perf-history.jsonl` (`~/farmslot-cana
 renders `perf-trend.html` there and updates the "Farmslot Nightly Performance Trend"
 drop. A second drop is written only when a rule in the first two rows fires.
 
-| Rule               | Threshold                                                                                                              |
-| ------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| Budget breach      | A canary verdict fails, or a recipe or bundle limit is exceeded                                                        |
-| Regression         | At least 20% and 2 ms (or 2 renders) above the median of the last 5 clean runs on the same host; needs 3               |
-| Bundle warning     | 95% of a bundle budget; shown on the board only                                                                        |
-| Busy host          | Load above 0.5 per CPU before the run: times raise no alert and are no baseline. Above 1.5 per CPU nothing is measured |
-| Suite not measured | Shown on the board, exit status 2; the run is no baseline                                                              |
+| Rule               | Threshold                                                                                                                          |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Budget breach      | A canary verdict fails, or a recipe or bundle limit is exceeded                                                                    |
+| Regression         | At least 20% and 2 ms (or 2 renders) above the median of the last 5 clean runs on the same host; needs 3                           |
+| Bundle warning     | 95% of a bundle budget; shown on the board only                                                                                    |
+| Busy host          | Load above 0.5 per CPU before the run: only bundle checks alert, and the run is no baseline. Above 1.5 per CPU nothing is measured |
+| Suite not measured | Shown on the board, exit status 2; the run is no baseline                                                                          |
 
 Slot View p95 is the slowest of seven rounds, so it is stored and shown but never
 alerts. An accepted slowdown becomes the baseline after three clean nights.

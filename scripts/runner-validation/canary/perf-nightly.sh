@@ -20,6 +20,12 @@ trap 'rm -f "$PERF_NIGHTLY_COPY"' EXIT
 CHECKOUT="${CANARY_CHECKOUT:-$HOME/dev/farmslot-worktrees/canary-nightly}"
 export CANARY_HOME="${CANARY_HOME:-$HOME/farmslot-canary}"
 
+# The nightly canary uses this checkout too: whoever holds the lock may move, install and build it.
+exec 9>"$CHECKOUT.lock"
+if ! lockf -s -t $(( ${PERF_WAIT_MIN:-30} * 60 )) 9; then
+  echo "perf-nightly could not run: another nightly job holds $CHECKOUT" >&2
+  exit 2
+fi
 # One heavy job on this host at a time, as in nightly.sh.
 deadline=$(( $(date +%s) + ${PERF_WAIT_MIN:-30} * 60 ))
 while pgrep -f 'proof\.mts|runner-validation/gateway/|runner-validation/canary/(canary|perf-nightly)\.mts|run-tsx-tests' >/dev/null; do
@@ -42,4 +48,5 @@ if [ "$(cat node_modules/.canary-lock 2>/dev/null)" != "$lock" ]; then
   yarn install --immutable
   echo "$lock" > node_modules/.canary-lock
 fi
-node --import tsx scripts/runner-validation/canary/perf-nightly.mts "$@"
+# Module paths come from the sources: a fresh checkout has no built packages until the suite builds them.
+TSX_TSCONFIG_PATH="$CHECKOUT/services/gateway/tsconfig.json" node --import tsx scripts/runner-validation/canary/perf-nightly.mts "$@"

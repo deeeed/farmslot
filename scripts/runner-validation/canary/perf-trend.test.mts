@@ -75,7 +75,7 @@ test('a tracked-only metric never regresses', () => {
 test('a busy host mutes times and keeps bundle checks', () => {
   const noisy = { status: 'noisy' as const };
   assert.equal(compare(run(300, noisy, { verdict: 'fail' }), steady).state, 'noisy');
-  const over = { unit: 'bytes' as const, verdict: 'fail' as const };
+  const over = { unit: 'count' as const, verdict: 'fail' as const, loadProof: true };
   assert.equal(compare(run(300, noisy, over), steady).state, 'breach');
 });
 

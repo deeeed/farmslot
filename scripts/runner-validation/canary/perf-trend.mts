@@ -12,6 +12,8 @@ export interface PerfMetric {
   verdict?: 'pass' | 'fail' | 'unmeasured';
   /** Shown and stored, never a regression: the maximum of a few samples is too noisy to alert on. */
   trackOnly?: boolean;
+  /** The same on a busy host, as bundle contents are; a busy host mutes every other metric. */
+  loadProof?: boolean;
 }
 export interface SuiteOutcome {
   status: 'ok' | 'error';
@@ -65,8 +67,7 @@ export function median(values: number[]): number {
 }
 
 function stateOf(metric: PerfMetric, baseline: number | null, noisy: boolean): MetricState {
-  // Load changes times, not bundle bytes.
-  if (noisy && metric.unit !== 'bytes') return 'noisy';
+  if (noisy && !metric.loadProof) return 'noisy';
   if (metric.verdict === 'fail') return 'breach';
   if (
     !metric.trackOnly &&

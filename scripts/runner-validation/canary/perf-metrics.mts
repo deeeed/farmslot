@@ -15,12 +15,32 @@ const HISTOGRAMS: Partial<Record<PerformanceBudgetVerdict['metric'], string>> = 
   farmslot_client_blocking_refresh_seconds: 'blocking refresh',
 };
 
+/** The limit performance.mts fails its check at. */
+const OVERHEAD_BUDGET_MS = 1;
+
 /** The mean is exact; histogram percentiles are bucket edges, too coarse for a trend. */
 export function canaryMetrics(result: {
   snapshot: PerformanceSnapshot;
   verdicts: PerformanceBudgetVerdict[];
+  coverage: Array<{ side: string; actionClass: string; measured: boolean }>;
+  overhead: { addedMedianMs: number };
 }): Metrics {
-  const metrics: Metrics = {};
+  const lost = result.coverage.filter(({ measured }) => !measured);
+  if (lost.length)
+    throw new Error(
+      `unmeasured ${lost.map(({ side, actionClass }) => `${side}/${actionClass}`).join(', ')}`,
+    );
+  const { addedMedianMs } = result.overhead;
+  const metrics: Metrics = {
+    'canary.collection-overhead': {
+      suite: 'Gateway and clients',
+      label: 'metric collection per call, added median',
+      unit: 'ms',
+      value: addedMedianMs,
+      budget: OVERHEAD_BUDGET_MS,
+      verdict: addedMedianMs > OVERHEAD_BUDGET_MS ? 'fail' : 'pass',
+    },
+  };
   for (const verdict of result.verdicts) {
     const { metric, source, method, cacheSource } = verdict;
     const histogram = result.snapshot.histograms.find(
@@ -127,6 +147,7 @@ export function bundleMetrics(
       suite,
       label: BUNDLE_LABELS[key],
       unit: 'bytes',
+      loadProof: true,
       value: report[key],
       budget: budgets[key],
       verdict: report[key] <= budgets[key] ? 'pass' : 'fail',
@@ -136,6 +157,7 @@ export function bundleMetrics(
     suite,
     label: 'heavy vendors in cold start',
     unit: 'count',
+    loadProof: true,
     value: forbidden,
     budget: 0,
     verdict: forbidden ? 'fail' : 'pass',

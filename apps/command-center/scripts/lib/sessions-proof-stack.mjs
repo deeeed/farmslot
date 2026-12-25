@@ -273,23 +273,31 @@ export const reload = ({ page }) => load(page, 'Page.reload', {});
  */
 export async function runProof(seedScript, stateBody, prove, { built = false, slots = [] } = {}) {
   let passed = false;
+  let stopping;
+  const teardown = () => (stopping ??= stopStack(() => passed));
+  // tmux and the native hosts outlive this process. Not SIGTERM: Vite exits on it at once.
+  process.once('SIGINT', () => void teardown().finally(() => process.exit(1)));
   try {
     await withStack(seedScript, stateBody, prove, built, slots);
     passed = true;
     log('PASS', output);
   } finally {
-    try {
-      await stopChildren();
-    } finally {
-      spawnSync('tmux', ['kill-server'], { env: base });
-      // The fixture runner runs from its own directory, outside the state root the stack stop scans.
-      spawnSync('pkill', ['-f', fixture.cwd]);
-      spawnSync('pkill', ['-f', path.join(temporary, 'node-native')]);
-      await stopNativeStack(fixture);
-      // Kept only for a failure whose evidence is kept too.
-      if (passed || !process.env.WORKBENCH_PROOF_OUTPUT)
-        rmSync(temporary, { recursive: true, force: true });
-    }
+    await teardown();
+  }
+}
+
+async function stopStack(passed) {
+  try {
+    await stopChildren();
+  } finally {
+    spawnSync('tmux', ['kill-server'], { env: base });
+    // The fixture runner runs from its own directory, outside the state root the stack stop scans.
+    spawnSync('pkill', ['-f', fixture.cwd]);
+    spawnSync('pkill', ['-f', path.join(temporary, 'node-native')]);
+    await stopNativeStack(fixture);
+    // Kept only for a failure whose evidence is kept too.
+    if (passed() || !process.env.WORKBENCH_PROOF_OUTPUT)
+      rmSync(temporary, { recursive: true, force: true });
   }
 }
 

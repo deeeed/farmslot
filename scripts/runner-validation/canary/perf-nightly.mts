@@ -9,11 +9,12 @@
 // PERF_SLOT_PARTS     Slot View parts, `all` for every one (switching,diffs,load)
 // CANARY_KEEP_RUNS    evidence directories kept (14)
 // FARMSLOT_CHROME     Chrome to measure in
-import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { type ChildProcess, execFileSync, spawn, spawnSync } from 'node:child_process';
 import { closeSync, openSync } from 'node:fs';
 import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { availableParallelism, homedir, hostname, loadavg, tmpdir } from 'node:os';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 
 import { workspacePackages } from '../../build-dist-atomic.mjs';
@@ -40,9 +41,23 @@ const reaper = startReaper();
 const readJson = async (file: string) => JSON.parse(await readFile(file, 'utf8'));
 const log = (text: string) => console.log(`[perf ${new Date().toISOString()}] ${text}`);
 
+let active: ChildProcess | undefined;
+
+/** SIGINT to the command alone, so a proof can take its own stack down, then SIGTERM to what is left. */
+async function stopCommand(child: ChildProcess) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const exited = new Promise((resolve) => child.once('exit', resolve));
+  child.kill('SIGINT');
+  await Promise.race([exited, delay(30_000, undefined, { ref: false })]);
+  await stopProcess(child);
+}
+
 for (const signal of ['SIGINT', 'SIGTERM'] as const)
-  // The reaper stops the process groups once this process is gone.
-  process.once(signal, () => process.exit(1));
+  // The reaper stops any process group left once this process is gone.
+  process.once(
+    signal,
+    () => void (active ? stopCommand(active) : Promise.resolve()).finally(() => process.exit(1)),
+  );
 
 function start(command: string, argv: string[], logFile: string, env: NodeJS.ProcessEnv = {}) {
   const fd = openSync(logFile, 'w');
@@ -66,7 +81,8 @@ async function run(
   minutes = 5,
 ): Promise<number | null> {
   const child = start(command, argv, logFile, env);
-  const timer = setTimeout(() => void stopProcess(child), minutes * 60_000);
+  active = child;
+  const timer = setTimeout(() => void stopCommand(child), minutes * 60_000);
   try {
     return await new Promise((resolve, reject) => {
       child.once('error', reject);
@@ -74,6 +90,7 @@ async function run(
     });
   } finally {
     clearTimeout(timer);
+    active = undefined;
   }
 }
 async function mustRun(...options: Parameters<typeof run>) {
@@ -81,19 +98,28 @@ async function mustRun(...options: Parameters<typeof run>) {
   if (code !== 0) throw new Error(`${path.basename(options[2])}: exit ${code}, see ${options[2]}`);
 }
 
+/** A suite's metrics, unless its command failed for a reason other than a budget they show. */
+function accounted(code: number | null, metrics: PerfRun['metrics'], evidence: string) {
+  const missed = Object.values(metrics).some(({ verdict }) => verdict === 'fail');
+  if (code === 0 || (code === 1 && missed)) return metrics;
+  throw new Error(`exit ${code} without a missed budget, see ${evidence}`);
+}
+
 type Suite = (out: string) => Promise<PerfRun['metrics']>;
 
 const canary: Suite = async (out) => {
   const script = 'scripts/runner-validation/canary/canary.mts';
   const only = ['--profile', 'nightly', '--target', 'isolated', '--only', 'performance'];
-  // Exit 1 is also a missed budget; the snapshot tells that from a run that measured nothing.
-  await run(
+  const code = await run(
     process.execPath,
     ['--import', 'tsx', script, ...only, '--evidence', out],
     path.join(out, 'canary.log'),
     { TSX_TSCONFIG_PATH: path.join(root, 'services/gateway/tsconfig.json') },
   );
-  return canaryMetrics(await readJson(path.join(out, 'performance/snapshot.json')));
+  const { cleanupErrors } = await readJson(path.join(out, 'results.json'));
+  if (cleanupErrors.length) throw new Error(`cleanup failed: ${cleanupErrors.join('; ')}`);
+  const metrics = canaryMetrics(await readJson(path.join(out, 'performance/snapshot.json')));
+  return accounted(code, metrics, path.join(out, 'canary.log'));
 };
 
 const stream: Suite = async (out) => {
@@ -106,11 +132,12 @@ const stream: Suite = async (out) => {
   // stop the next node: its numbers belong in the history too.
   for (let name = entry; nodes[name].action === 'command'; name = nodes[name].next) {
     const env = { FARMSLOT_LATENCY_PROOF_OUTPUT: out };
-    await run('bash', ['-c', nodes[name].cmd], path.join(out, `${name}.log`), env);
+    const file = path.join(out, `${name}.log`);
+    const code = await run('bash', ['-c', nodes[name].cmd], file, env);
     const result: StreamResult = await readJson(path.join(out, `${name}.json`));
     if (!result.inOrder || !result.fleetDelivered)
       throw new Error(`${name}: lost or late deltas or broadcasts, see ${out}/${name}.json`);
-    metrics = { ...metrics, ...streamMetrics(result) };
+    metrics = { ...metrics, ...accounted(code, streamMetrics(result), file) };
   }
   return metrics;
 };
@@ -132,6 +159,7 @@ const slotView: Suite = async (out) => {
     ],
     path.join(out, 'chrome.log'),
   );
+  const unusable = new Promise<never>((_, reject) => chrome.once('error', reject));
   try {
     const listening = async () => {
       try {
@@ -141,7 +169,7 @@ const slotView: Suite = async (out) => {
         throw error;
       }
     };
-    await poll('Chrome', listening, 30_000);
+    await Promise.race([poll('Chrome', listening, 30_000), unusable]);
     const parts = process.env.PERF_SLOT_PARTS ?? 'switching,diffs,load';
     await mustRun(
       process.execPath,
@@ -173,16 +201,31 @@ const bundle: Suite = async () => {
   return bundleMetrics(JSON.parse(stdout), budgets);
 };
 
-/** Workers and proofs import built packages; the bundle and Slot View need the built UI. */
-async function build(out: string) {
-  const packages = [...workspacePackages(root)]
+/** Workers and proofs import built packages. */
+const packages: Suite = async (out) => {
+  const names = [...workspacePackages(root)]
     .filter(([, { dir, pkg }]) => dir.includes('/packages/') && pkg.scripts?.build)
     .map(([name]) => name);
   const script = 'scripts/build-dist-atomic.mjs';
-  await mustRun(process.execPath, [script, root, ...packages], path.join(out, 'build.log'));
-  const ui = ['--cwd', 'apps/command-center/ui', 'build'];
-  await mustRun('yarn', ui, path.join(out, 'build-ui.log'));
-}
+  await mustRun(process.execPath, [script, root, ...names], path.join(out, 'build.log'));
+  return {};
+};
+/** Slot View and the bundle budget measure the built UI. */
+const ui: Suite = async (out) => {
+  const argv = ['--cwd', 'apps/command-center/ui', 'build'];
+  await mustRun('yarn', argv, path.join(out, 'build.log'));
+  return {};
+};
+
+const BUILDS = { 'build-packages': packages, 'build-ui': ui };
+const SUITES = {
+  'build-packages': packages,
+  canary,
+  stream,
+  'build-ui': ui,
+  'slot-view': slotView,
+  bundle,
+};
 
 async function measure(): Promise<PerfRun> {
   const load = loadavg();
@@ -204,9 +247,8 @@ async function measure(): Promise<PerfRun> {
   if (state === 'skip') return result;
   const evidence = path.join(home, 'runs', `perf-${at.replace(/[-:]|\.\d+/g, '')}`);
   await mkdir(evidence, { recursive: true });
-  await build(evidence);
   // One at a time: suites that share the CPU would measure each other.
-  for (const [name, suite] of Object.entries({ canary, stream, 'slot-view': slotView, bundle })) {
+  for (const [name, suite] of Object.entries(SUITES)) {
     const out = path.join(evidence, name);
     await mkdir(out, { recursive: true });
     const started = Date.now();
@@ -222,6 +264,7 @@ async function measure(): Promise<PerfRun> {
       // The other suites still measure; the board and the exit status show the lost one.
       outcome('error', error instanceof Error ? error.message : String(error));
       if (result.status === 'clean') result.status = 'partial';
+      if (name in BUILDS) break; // What follows would measure an older build.
     }
   }
   await writeFile(path.join(evidence, 'run.json'), JSON.stringify(result, null, 2));
@@ -241,9 +284,9 @@ async function readHistory(): Promise<PerfRun[]> {
 }
 
 function drop(...options: string[]) {
-  const out = execFileSync('farmslot', ['drop', ...options, '--tag', 'performance', '--json'], {
-    encoding: 'utf8',
-  });
+  const cli = ['--cwd', 'apps/command-center', 'farmslot', 'drop'];
+  const argv = [...cli, ...options, '--tag', 'performance', '--json'];
+  const out = execFileSync('yarn', argv, { cwd: root, encoding: 'utf8' });
   log(`dropped ${/"viewUrl":\s*"([^"]+)"/.exec(out)?.[1] ?? out.trim()}`);
 }
 
