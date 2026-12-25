@@ -1,0 +1,1 @@
+- The Work Inspector shows the project of a session without a slot, opens its files, diffs and a slot of that project from `Git & PRs`, and lists attached Drops apart from the checks of the node, also under the pull request they are about.

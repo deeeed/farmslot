@@ -1,6 +1,10 @@
 // ADR-079 session hierarchy and work links: bounded contracts, canonical identity, and caps.
 import type { NativeSessionObservableWork } from './native-session-observable-work.js';
-import { resolveNativeSessionRepos } from './native-session-repos.js';
+import {
+  type NativeSessionPrLink,
+  type NativeSessionProject,
+  resolveNativeSessionRepos,
+} from './native-session-repos.js';
 
 export * from './native-session-repos.js';
 
@@ -14,17 +18,6 @@ export interface NativeSessionHierarchy {
   /** Short identifier of the spawning surface, such as `copilot` or `lane`. */
   spawnedBy?: string;
   laneLabel?: string;
-}
-
-export interface NativeSessionPrLink {
-  host: string;
-  repo: string;
-  number: number;
-  url: string;
-  branch?: string;
-  role?: NativeSessionPrRole;
-  source: NativeSessionLinkSource;
-  attachedAt: string;
 }
 
 export interface NativeSessionTicketLink {
@@ -50,7 +43,10 @@ export interface NativeSessionWorkLinks {
 }
 
 /** Caller input: `source` and `attachedAt` are server-assigned. */
-export type NativeSessionPrLinkInput = Omit<NativeSessionPrLink, 'source' | 'attachedAt'>;
+export type NativeSessionPrLinkInput = Omit<
+  NativeSessionPrLink,
+  'source' | 'attachedAt' | 'finished'
+>;
 export type NativeSessionTicketLinkInput = Omit<NativeSessionTicketLink, 'source' | 'attachedAt'>;
 
 export interface NativeSessionWorkLinksInput {
@@ -245,6 +241,8 @@ export interface NativeSessionLinkProjection {
   /** ADR-079 gateway projection from the session-links record; never read from journals. */
   hierarchy?: NativeSessionHierarchy;
   workLinks?: NativeSessionWorkLinks;
+  /** Set for admins only, who may read the farm's projects and slots. */
+  project?: NativeSessionProject;
   /** Bounded preview of linked PR repos other than the primary repo, projected by the gateway. */
   secondaryRepos?: string[];
   /** Exact secondary repo count when `secondaryRepos` is truncated; omitted when equal to length. */

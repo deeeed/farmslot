@@ -3,6 +3,7 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
 import {
+  type ExecResult,
   isRecord,
   Methods,
   type PeerVersionDeclaration,
@@ -22,11 +23,11 @@ import {
   type SlotVars,
 } from '../core/config.js';
 import { EXEC_TIMEOUT_EXIT_CODE, execOnSlot } from '../core/exec.js';
-import { farmNodeCommand } from '../core/farm-node.js';
-import { applyProjectCommandEnv, withMachineEnv } from '../core/project-env.js';
+import { withMachineEnv } from '../core/project-env.js';
 import { readSlotRow } from '../core/state.js';
 import { shellQuote } from '../core/tmux.js';
 import { getNode } from '../fleet/machine-registry.js';
+import { NodeStdinUnsupportedError } from '../fleet/node-exec-options.js';
 import { wrapWorkerShellCommand } from '../runners/launch-command.js';
 import { routeNativeExecution } from '../runners/native/node.js';
 import { getRunnerDefinition } from '../runners/registry.js';
@@ -41,6 +42,7 @@ import { agentRuntimeScriptForSlot } from '../tasks/agent-runtime-script.js';
 
 import { needsExecutionReadiness } from './execution-readiness.js';
 import { isTerminalTeardownInFlight } from './terminal-teardown-registry.js';
+import { workerEnvironmentCommand } from './worker-environment-command.js';
 import { inspectWorkerLaunchLeftovers } from './worker-leftovers-preflight.js';
 import { type LaunchProbeResult, runLaunchPreflight } from './worker-preflight.js';
 import {
@@ -140,6 +142,18 @@ export interface WorkerLaunchPreflightInput {
   environment?: { set: Record<string, string>; unset: string[] };
 }
 
+/** A node that cannot take stdin stays that way until it is updated: retrying only delays launch. */
+async function execProbe(
+  ...args: Parameters<typeof execOnSlot>
+): Promise<ExecResult | LaunchProbeResult> {
+  try {
+    return await execOnSlot(...args);
+  } catch (error) {
+    if (!(error instanceof NodeStdinUnsupportedError)) throw error;
+    return { status: 'unverified', detail: error.message, retry: false };
+  }
+}
+
 /** Returns the same binding fence for the launch owner's final irreversible boundary. */
 export async function admitWorkerLaunch(
   input: WorkerLaunchPreflightInput,
@@ -205,31 +219,29 @@ export async function admitWorkerLaunch(
   const workerEnvironmentScript = input.environment
     ? await agentRuntimeScriptForSlot(input.vars, 'native-worker-env.cjs')
     : undefined;
-  const inShell = (command: string): string => {
+  const inShell = (command: string): { command: string; stdin?: string } => {
     const body = `cd ${shellQuote(input.vars.remoteRepo)} && ${command}`;
-    if (workerEnvironmentScript)
-      return applyProjectCommandEnv(
-        { command_env: input.environment },
-        // The helper is the farm's: on the project's Node, a broken pin would hide its own failure.
-        farmNodeCommand(
-          `${shellQuote(workerEnvironmentScript)} ${shellQuote(JSON.stringify(input.environment))} /bin/sh -c ${shellQuote(body)}`,
-          input.vars,
-        ),
-      );
-    if (input.wrapCommand) return input.wrapCommand(body);
-    return wrapWorkerShellCommand(withMachineEnv(body, input.vars), {
-      vars: input.vars,
-      projectVars: project,
-      projectJson: project.projectJson,
-      runDomain: initial?.domain,
-    });
+    if (workerEnvironmentScript && input.environment)
+      return workerEnvironmentCommand(workerEnvironmentScript, input.environment, body, input.vars);
+    if (input.wrapCommand) return { command: input.wrapCommand(body) };
+    return {
+      command: wrapWorkerShellCommand(withMachineEnv(body, input.vars), {
+        vars: input.vars,
+        projectVars: project,
+        projectJson: project.projectJson,
+        runDomain: initial?.domain,
+      }),
+    };
   };
   const execute = async (command: string, signal: AbortSignal, timeout: number) => {
-    const result = await execOnSlot(input.vars, inShell(command), {
+    const shell = inShell(command);
+    const result = await execProbe(input.vars, shell.command, {
       signal,
       timeout,
       selectNodeSupport: false,
+      stdin: shell.stdin,
     });
+    if ('status' in result) return result;
     if (result.exitCode === EXEC_TIMEOUT_EXIT_CODE || signal.aborted)
       return {
         status: 'unverified',

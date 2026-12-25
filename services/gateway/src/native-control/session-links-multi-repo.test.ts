@@ -375,6 +375,7 @@ test('fallback order, secondaryRepos projection, workbench detail, and repo: sea
     byKey: new Map(items.map((item) => [item.record.key, item])),
     leasesByRunId: new Map(),
     prCiByKey: new Map(),
+    prBranchByKey: new Map(),
   };
   assert.deepEqual(items[0]?.record.workspace?.secondaryRepos, [
     'MetaMask/core',
@@ -665,6 +666,7 @@ test('overflow PRs keep bounded secondaryRepos preview on list rows, exact prCou
       byKey: new Map([[wbItem.record.key, wbItem]]),
       leasesByRunId: new Map(),
       prCiByKey: new Map(),
+      prBranchByKey: new Map(),
     },
     { linkRecordBySession: () => stored },
   );
