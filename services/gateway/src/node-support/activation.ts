@@ -28,8 +28,7 @@ import { farmPathsForSlot } from '../fleet/farm-paths.js';
 import { nodeSupportHashPath } from '../runners/runner-observability.js';
 
 import {
-  NODE_SUPPORT_INVENTORY_PYTHON,
-  NODE_SUPPORT_INVENTORY_STALE_EXIT,
+  NODE_SUPPORT_BUNDLE_IDENTITY_PYTHON,
   type NodeSupportInventory,
 } from './node-inventory.js';
 import {
@@ -44,11 +43,6 @@ export interface NodeSupportRetentionReferences {
   activeRuns?: ActiveRunSupportReferences[];
   endedRunIds?: string[];
   runInventory?: RunSupportInventory;
-  /**
-   * Set when the hashes and run ids above are limited to what the node listed. The node refuses
-   * the activation, before changing anything, if it holds a bundle or run journal not named here.
-   */
-  nodeInventory?: NodeSupportInventory;
 }
 
 export interface RunSupportInventory {
@@ -143,13 +137,10 @@ with (root/'.node-support-inventory.lock').open('a') as lock:
   return generation;
 }
 
-/**
- * With the node's inventory, only references that can match something on that node are returned.
- * Without one (unread, unparsable or stale), all of them are.
- */
+/** Run hashes and run ids are limited to the bundles and journals the node listed. */
 export async function nodeSupportRetentionReferences(
   vars: SlotVars,
-  nodeInventory?: NodeSupportInventory,
+  nodeInventory: NodeSupportInventory,
 ): Promise<NodeSupportRetentionReferences> {
   // Transport probes import this module while runner observability is initializing.
   // Read the run store only for an activation, after that import graph has settled.
@@ -213,19 +204,12 @@ export async function nodeSupportRetentionReferences(
       });
     }
   }
-  // A run journalled by this activation is judged against the same lists as the ones listed.
-  const journalled = nodeInventory && [
-    ...new Set([...nodeInventory.runIds, ...activeRuns.map((run) => run.runId)]),
-  ];
-  const journalledIds = new Set(journalled);
-  const sentRunIds = (selected: readonly Run[]) =>
-    selected.map((run) => run.id).filter((id) => !journalled || journalledIds.has(id));
+  const journalled = new Set(nodeInventory.runIds);
+  const journalledRunIds = (selected: readonly Run[]) =>
+    selected.map((run) => run.id).filter((id) => journalled.has(id));
   return {
     selectionPaths,
     activeRuns,
-    ...(nodeInventory && journalled
-      ? { nodeInventory: { bundles: nodeInventory.bundles, runIds: journalled } }
-      : {}),
     runInventory: {
       generation,
       capturedThrough: await nextInventoryGeneration(runsDirectory()),
@@ -234,12 +218,12 @@ export async function nodeSupportRetentionReferences(
         .update('\0')
         .update(runsDirectory())
         .digest('hex'),
-      runIds: sentRunIds(runs),
+      runIds: journalledRunIds(runs),
     },
-    endedRunIds: sentRunIds(runs.filter((run) => !retainsNodeSupport(run))),
+    endedRunIds: journalledRunIds(runs.filter((run) => !retainsNodeSupport(run))),
     runHashes: referencedNodeSupportHashes(runs, supportRoot, {
       now: scannedAt,
-      among: nodeInventory?.bundles,
+      among: Object.keys(nodeInventory.bundles),
     }),
   };
 }
@@ -253,6 +237,8 @@ export interface NodeSupportActivationParams {
   readerTtlMs?: number;
   /** Unknown inventory permits selection, but cannot authorize any pruning. */
   references: NodeSupportRetentionReferences | null;
+  /** What the references cover: only bundles and run journals listed here can be removed. */
+  nodeInventory: NodeSupportInventory;
   publishCommand?: string;
   verifyCommand: string;
 }
@@ -269,7 +255,7 @@ from pathlib import Path
 # Logs show stderr's first line: lead with the exception, then its traceback.
 def report(kind,error,trace):sys.stderr.write(kind.__name__+': '+str(error)+'\\n');traceback.print_exception(kind,error,trace)
 sys.excepthook=report
-${NODE_SUPPORT_INVENTORY_PYTHON}d=json.load(sys.stdin);root=Path(d['supportRoot']);root.mkdir(parents=True,exist_ok=True)
+${NODE_SUPPORT_BUNDLE_IDENTITY_PYTHON}d=json.load(sys.stdin);root=Path(d['supportRoot']);root.mkdir(parents=True,exist_ok=True)
 assert not root.is_symlink()
 with (root/'.activation.lock').open('a') as lock:
  end=time.monotonic()+30
@@ -279,14 +265,6 @@ with (root/'.activation.lock').open('a') as lock:
   except BlockingIOError:
    if time.monotonic()>=end:raise TimeoutError('Node support activation lock timeout')
    time.sleep(.05)
- known=(d['references'] or {}).get('nodeInventory')
- if known is not None:
-  # The references cover only what the node listed. Nothing has changed yet: ask for all of them.
-  try:
-   bundles,journalled=support_inventory(root)
-   stale=set(bundles)-set(known['bundles'])-{d['supportHash']} or set(journalled)-set(known['runIds'])
-  except (OSError,ValueError,KeyError,TypeError):stale=True # The full activation reports it.
-  if stale:sys.exit(${NODE_SUPPORT_INVENTORY_STALE_EXIT})
  if d.get('publishCommand'):subprocess.run(['/bin/sh'],input=d['publishCommand'],text=True,check=True)
  target=Path(d['supportDir'])
  if not target.is_dir():sys.exit(75)
@@ -359,7 +337,7 @@ with (root/'.activation.lock').open('a') as lock:
   same=inventory.get('scope') and saved.get('scope')==inventory['scope']
   newer=same and int(inventory['generation'])>int(saved.get('generation','0'))
   ended=saved['runId'] in d['references'].get('endedRunIds',[])
-  deleted=same and saved['runId'] not in inventory['runIds']
+  deleted=same and saved['runId'] in d['nodeInventory']['runIds'] and saved['runId'] not in inventory['runIds']
   if (ended or deleted) and (newer or not saved.get('scope')):record.unlink()
   else:keep.update(saved['hashes'])
  for lease in readers.glob('*.json'):
@@ -377,7 +355,8 @@ with (root/'.activation.lock').open('a') as lock:
  removed=[]
  for bundle in root.iterdir():
   if not re.fullmatch('[a-f0-9]{64}',bundle.name) or not bundle.is_dir() or bundle.is_symlink():continue
-  if known is not None and bundle.name not in known['bundles']:continue # Its references are unknown.
+  # Not listed, or published again since: another gateway may hold references not sent here.
+  if d['nodeInventory']['bundles'].get(bundle.name)!=identity(bundle):continue
   if bundle.name in keep or (root/'.locks'/(bundle.name+'.lock')).exists():continue
   shutil.rmtree(bundle);removed.append(bundle.name)
  print(json.dumps({'selected':d['supportHash'],'removed':removed}))

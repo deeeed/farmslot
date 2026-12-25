@@ -3822,8 +3822,8 @@
       "complexity": 8
     },
     "services/gateway/src/node-support/ensure.ts::ensureNodeSupportBundle": {
-      "lines": 320,
-      "complexity": 33
+      "lines": 262,
+      "complexity": 31
     },
     "services/gateway/src/pr-monitoring/dispatch.ts::PRRepairDispatcher.reconcileOnce": {
       "lines": 164,

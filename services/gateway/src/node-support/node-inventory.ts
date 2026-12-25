@@ -3,41 +3,34 @@ import { isRecord } from '@farmslot/protocol/recipe';
 import { shellExpressionForRemotePath } from '../core/remote-paths.js';
 import { shellQuote } from '../core/tmux.js';
 
-/** What a node holds that retention references can match. */
+/**
+ * What a node held before its activation. The gateway sends only the references that can match
+ * it, and the node prunes only what is in it: anything else has unknown references.
+ */
 export interface NodeSupportInventory {
-  /** Published bundle hashes. */
-  bundles: string[];
+  /** Published bundle hashes, each with the identity of the directory that was listed. */
+  bundles: Record<string, string>;
   /** Runs with a recorded reference journal. */
   runIds: string[];
 }
 
-/** The node holds something its inventory did not list, and has changed nothing. */
-export const NODE_SUPPORT_INVENTORY_STALE_EXIT = 76;
-
-/** Shared by the listing and the check under the activation lock, so both see the same set. */
-export const NODE_SUPPORT_INVENTORY_PYTHON = `def support_inventory(root):
- if not root.is_dir():return [],[]
- bundles=[b.name for b in root.iterdir() if re.fullmatch('[a-f0-9]{64}',b.name) and b.is_dir() and not b.is_symlink()]
- return bundles,[json.loads(r.read_text())['runId'] for r in (root/'.active-run-references').glob('*.json')]
+/** Changes when a directory is renamed into place, so a bundle published again is not the listed one. */
+export const NODE_SUPPORT_BUNDLE_IDENTITY_PYTHON = `def identity(bundle):return str(bundle.lstat().st_ctime_ns)
 `;
 
-/**
- * Prints the inventory as one JSON line, without the activation lock: the activation checks it
- * again under that lock. A failure prints no line, and the caller then sends every reference.
- */
+/** Prints the inventory as one JSON line. A failure prints none and does not fail the command. */
 export function nodeSupportInventoryCommand(supportRoot: string): string {
   const script = `import json,re,sys
 from pathlib import Path
-${NODE_SUPPORT_INVENTORY_PYTHON}bundles,runs=support_inventory(Path(sys.argv[1]))
+${NODE_SUPPORT_BUNDLE_IDENTITY_PYTHON}root=Path(sys.argv[1])
+bundles={b.name:identity(b) for b in root.iterdir() if re.fullmatch('[a-f0-9]{64}',b.name) and b.is_dir() and not b.is_symlink()} if root.is_dir() else {}
+runs=[json.loads(r.read_text())['runId'] for r in (root/'.active-run-references').glob('*.json')]
 print(json.dumps({'bundles':bundles,'runIds':runs}))
 `;
   return `{ python3 -c ${shellQuote(script)} ${shellExpressionForRemotePath(supportRoot)} || :; }`;
 }
 
-const isStringArray = (value: unknown): value is string[] =>
-  Array.isArray(value) && value.every((item) => typeof item === 'string');
-
-/** Undefined for anything but a complete inventory: unknown contents need every reference. */
+/** Undefined for anything but a complete inventory. */
 export function parseNodeSupportInventory(
   line: string | undefined,
 ): NodeSupportInventory | undefined {
@@ -46,10 +39,20 @@ export function parseNodeSupportInventory(
   try {
     value = JSON.parse(line);
   } catch {
-    // A truncated or foreign line is an unknown inventory, which the caller handles.
+    // A truncated or foreign line is an unknown inventory: the caller then prunes nothing.
     return undefined;
   }
-  if (!isRecord(value) || !isStringArray(value.bundles) || !isStringArray(value.runIds))
+  if (!isRecord(value) || !isRecord(value.bundles) || !Array.isArray(value.runIds))
     return undefined;
-  return { bundles: value.bundles, runIds: value.runIds };
+  const bundles: Record<string, string> = {};
+  for (const [hash, identity] of Object.entries(value.bundles)) {
+    if (typeof identity !== 'string') return undefined;
+    bundles[hash] = identity;
+  }
+  const runIds: string[] = [];
+  for (const runId of value.runIds) {
+    if (typeof runId !== 'string') return undefined;
+    runIds.push(runId);
+  }
+  return { bundles, runIds };
 }

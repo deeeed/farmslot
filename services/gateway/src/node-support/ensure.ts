@@ -60,7 +60,6 @@ import {
   supportHash,
 } from './files.js';
 import {
-  NODE_SUPPORT_INVENTORY_STALE_EXIT,
   type NodeSupportInventory,
   nodeSupportInventoryCommand,
   parseNodeSupportInventory,
@@ -118,7 +117,7 @@ export interface NodeSupportIo {
   /** The same selected-slot and live-run inventory, injectable with the node I/O. */
   retentionReferences?: (
     vars: SlotVars,
-    nodeInventory?: NodeSupportInventory,
+    nodeInventory: NodeSupportInventory,
   ) => Promise<NodeSupportRetentionReferences>;
   /** Test seam: how long a delivery through this I/O may take (remote-command's deadline). */
   deliveryDeadlineMs?: number;
@@ -292,6 +291,43 @@ function nodeSupportDir(vars: SlotVars, hash: string): string {
 }
 
 /**
+ * The bundle's directory on the node and, for an activation that may prune, what the node holds.
+ * Resolved on the execution node: quoting a literal ~/ path in a hook suppresses shell
+ * expansion, and the gateway's home belongs to another host.
+ */
+async function resolveNodeSupport(
+  io: NodeSupportIo,
+  vars: SlotVars,
+  hash: string,
+  prunes: boolean,
+  step: NodeSupportStep,
+): Promise<{ supportDir: string; nodeInventory: NodeSupportInventory }> {
+  const resolve = `printf '%s\\n' ${shellExpressionForRemotePath(nodeSupportDir(vars, hash))}`;
+  const { exitCode, stdout, stderr } = await io.exec(
+    vars,
+    prunes
+      ? `${resolve} && ${nodeSupportInventoryCommand(farmPathsForSlot(vars).code.support)}`
+      : resolve,
+    supportExecOpts(),
+  );
+  const [supportDir, inventoryLine] = stdout.trim().split('\n');
+  if (exitCode !== 0 || !path.posix.isAbsolute(supportDir)) {
+    throw new Error(
+      `Node support path did not resolve to an absolute directory (exit ${exitCode}): ${stderr}`,
+    );
+  }
+  const nodeInventory = parseNodeSupportInventory(inventoryLine);
+  if (nodeInventory) return { supportDir, nodeInventory };
+  if (prunes)
+    step(
+      'support',
+      `Node support pruning skipped: the node did not list its bundles (${stderr.trim().split('\n').at(-1)})`,
+    );
+  // What a node did not list has unknown references, so an activation keeps all of it.
+  return { supportDir, nodeInventory: { bundles: {}, runIds: [] } };
+}
+
+/**
  * Make sure `vars`' slot runs its hooks and runner installer from the bundle
  * that matches this gateway's tree. Local slots use the checkout directly.
  * Returns null when the slot has no project config.
@@ -359,23 +395,13 @@ export async function ensureNodeSupportBundle(
     );
   progress.totalBytes = nodeSupportBundleBytes(files);
   progress.phase = 'resolving the support directory';
-  // Resolve on the execution node: quoting a literal ~/ path in a hook
-  // suppresses shell expansion, and the gateway's home belongs to another host.
-  const resolveCommand = `printf '%s\\n' ${shellExpressionForRemotePath(nodeSupportDir(vars, manifest.hash))}`;
-  const resolved = await io.exec(
+  const { supportDir, nodeInventory } = await resolveNodeSupport(
+    io,
     vars,
-    options.selectSlot === false
-      ? resolveCommand
-      : `${resolveCommand} && ${nodeSupportInventoryCommand(farmPathsForSlot(vars).code.support)}`,
-    supportExecOpts(),
+    manifest.hash,
+    options.selectSlot !== false,
+    step,
   );
-  const [supportDir, inventoryLine] = resolved.stdout.trim().split('\n');
-  const nodeInventory = parseNodeSupportInventory(inventoryLine);
-  if (resolved.exitCode !== 0 || !path.posix.isAbsolute(supportDir)) {
-    throw new Error(
-      `Node support path did not resolve to an absolute directory (exit ${resolved.exitCode}): ${resolved.stderr}`,
-    );
-  }
   const manifestPath = path.posix.join(supportDir, 'manifest.json');
 
   const execSupport = (command: string, opts?: ExecOnSlotOptions) =>
@@ -387,42 +413,35 @@ export async function ensureNodeSupportBundle(
     progress.phase = publishCommand ? 'publishing' : 'activating';
     const selection = nodeSupportHashPath(vars.remoteRepo, runtimeDir);
     const readOnly = options.selectSlot === false;
-    const activate = async (inventory?: NodeSupportInventory) => {
-      let references: NodeSupportRetentionReferences | null = { selectionPaths: [], runHashes: [] };
-      if (!readOnly) {
-        try {
-          references = await (io.retentionReferences ?? nodeSupportRetentionReferences)(
-            vars,
-            inventory,
-          );
-        } catch {
-          // Unknown ownership protects every bundle; garbage collection must not block a launch.
-          references = null;
-          step('support', 'Node support pruning skipped: retention inventory is unreadable');
-        }
+    let references: NodeSupportRetentionReferences | null = { selectionPaths: [], runHashes: [] };
+    if (!readOnly) {
+      try {
+        references = await (io.retentionReferences ?? nodeSupportRetentionReferences)(
+          vars,
+          nodeInventory,
+        );
+      } catch {
+        // Unknown ownership protects every bundle; garbage collection must not block a launch.
+        references = null;
+        step('support', 'Node support pruning skipped: retention inventory is unreadable');
       }
-      return execSupport(
-        buildNodeSupportActivationCommand({
-          supportDir,
-          supportHash: manifest.hash,
-          selectionPath: readOnly ? undefined : selection,
-          readerTtlMs: readOnly ? NODE_SUPPORT_READER_RETAIN_MS : undefined,
-          references,
-          publishCommand,
-          verifyCommand:
-            publishCommand || verifyMode === 'full'
-              ? buildNodeSupportVerifyCommand({ supportDir, manifestPath, files })
-              : presenceCommand(supportDir, manifestPath),
-        }),
-        { timeout: 180_000 },
-      );
-    };
-    let result = await activate(nodeInventory);
-    // The node changed after it was listed, and refused before changing anything itself.
-    if (result.exitCode === NODE_SUPPORT_INVENTORY_STALE_EXIT) {
-      step('support', 'Node support changed since it was listed: sending every reference');
-      result = await activate();
     }
+    const result = await execSupport(
+      buildNodeSupportActivationCommand({
+        supportDir,
+        supportHash: manifest.hash,
+        selectionPath: readOnly ? undefined : selection,
+        readerTtlMs: readOnly ? NODE_SUPPORT_READER_RETAIN_MS : undefined,
+        references,
+        nodeInventory,
+        publishCommand,
+        verifyCommand:
+          publishCommand || verifyMode === 'full'
+            ? buildNodeSupportVerifyCommand({ supportDir, manifestPath, files })
+            : presenceCommand(supportDir, manifestPath),
+      }),
+      { timeout: 180_000 },
+    );
     // Another activation may have pruned a bundle checked before taking its lock.
     // Re-materialize it rather than selecting a directory that no longer exists.
     if (result.exitCode === 75) return false;

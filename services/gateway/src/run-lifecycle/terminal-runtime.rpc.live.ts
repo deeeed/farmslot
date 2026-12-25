@@ -200,7 +200,10 @@ test(
         assert.ok(isCompletionPrerequisiteFailure(refused.run));
         assert.ok(pids.every(alive), 'recoverable completion retains its owned runtime');
         assert.equal((await readSlotRow(slotId))?.current_run_id, run.id);
-        const references = await nodeSupportRetentionReferences(await loadSlotVars(slotId));
+        const references = await nodeSupportRetentionReferences(await loadSlotVars(slotId), {
+          bundles: {},
+          runIds: [run.id],
+        });
         assert.ok(references.activeRuns?.some((owner) => owner.runId === run.id));
         assert.ok(!references.endedRunIds?.includes(run.id));
         // The fixture explicitly stops its unleased runtimes before discarding the checkout.

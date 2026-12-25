@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import {
   access,
   mkdir,
@@ -20,15 +20,32 @@ import { makeRun } from '../run-engine/test-fixtures.js';
 
 import {
   buildNodeSupportActivationCommand,
+  type NodeSupportActivationParams,
   persistedNodeSupportRuns,
   wrapNodeSupportReadCommand,
 } from './activation.js';
+import { nodeSupportInventoryCommand, parseNodeSupportInventory } from './node-inventory.js';
 import { referencedNodeSupportHashes } from './support-hash-scan.js';
 
 const exec = promisify(execFile);
 // Nodes run newer Pythons than CI may: an invalid escape warns there today and fails later.
 process.env.PYTHONWARNINGS = 'error::SyntaxWarning';
 const hash = (letter: string) => letter.repeat(64);
+
+/** Lists the node as it is now, as the gateway does, plus run journals a test says were listed. */
+function activationCommand(
+  params: Omit<NodeSupportActivationParams, 'nodeInventory'>,
+  journalled: string[] = [],
+): string {
+  const listing = nodeSupportInventoryCommand(path.dirname(params.supportDir));
+  const { bundles, runIds } = parseNodeSupportInventory(
+    execFileSync('/bin/sh', ['-c', listing], { encoding: 'utf8', stdio: 'pipe' }).trim(),
+  ) ?? { bundles: {}, runIds: [] };
+  return buildNodeSupportActivationCommand({
+    ...params,
+    nodeInventory: { bundles, runIds: [...runIds, ...journalled] },
+  });
+}
 
 async function present(file: string): Promise<boolean> {
   try {
@@ -155,7 +172,7 @@ test('activation retains all slot selections and non-archived run references, an
       archivedAt: '2026-10-23T00:00:00Z',
     },
   ];
-  const command = buildNodeSupportActivationCommand({
+  const command = activationCommand({
     supportDir: path.join(f.root, hash('f')),
     supportHash: hash('f'),
     selectionPath: mine,
@@ -185,14 +202,11 @@ test('an unreadable selection or failed verification prevents activation and pru
     verifyCommand: 'true',
   };
   await assert.rejects(
-    exec('/bin/sh', ['-c', buildNodeSupportActivationCommand(params)]),
+    exec('/bin/sh', ['-c', activationCommand(params)]),
     /Invalid node support selection/,
   );
   await assert.rejects(
-    exec('/bin/sh', [
-      '-c',
-      buildNodeSupportActivationCommand({ ...params, verifyCommand: 'false' }),
-    ]),
+    exec('/bin/sh', ['-c', activationCommand({ ...params, verifyCommand: 'false' })]),
   );
   assert.equal((await readFile(mine, 'utf8')).trim(), hash('a'));
   assert.ok((await readdir(f.root)).includes(hash('a')));
@@ -205,7 +219,7 @@ test('a failed activation leads its stderr with the exception, then the tracebac
   const unknown = await f.pointer('other-slot', 'not-a-bundle-hash');
   const failure = await exec('/bin/sh', [
     '-c',
-    buildNodeSupportActivationCommand({
+    activationCommand({
       supportDir: path.join(f.root, hash('b')),
       supportHash: hash('b'),
       selectionPath: mine,
@@ -240,7 +254,7 @@ for (const { state, leftover, otherCase } of [
       return t.skip('this disk is case-sensitive: another case is another directory');
     const failure = await exec('/bin/sh', [
       '-c',
-      buildNodeSupportActivationCommand({
+      activationCommand({
         supportDir: path.join(f.root, hash('b')),
         supportHash: hash('b'),
         selectionPath: path.join(spelled, 'repo/.agent/node-support-hash'),
@@ -273,11 +287,11 @@ test('unknown run inventory selects verified support without pruning bundles or 
     references: null,
     verifyCommand: 'false',
   };
-  await assert.rejects(exec('/bin/sh', ['-c', buildNodeSupportActivationCommand(params)]));
+  await assert.rejects(exec('/bin/sh', ['-c', activationCommand(params)]));
   assert.equal((await readFile(mine, 'utf8')).trim(), hash('a'));
   const result = await exec('/bin/sh', [
     '-c',
-    buildNodeSupportActivationCommand({ ...params, verifyCommand: 'true' }),
+    activationCommand({ ...params, verifyCommand: 'true' }),
   ]);
   assert.deepEqual(JSON.parse(result.stdout), { selected: hash('b'), removed: [] });
   assert.equal((await readFile(mine, 'utf8')).trim(), hash('b'));
@@ -301,7 +315,7 @@ test('pruning ignores staging, active publishers and symlinks outside the bundle
   const mine = await f.pointer('mine', hash('a'));
   await exec('/bin/sh', [
     '-c',
-    buildNodeSupportActivationCommand({
+    activationCommand({
       supportDir: path.join(f.root, hash('a')),
       supportHash: hash('a'),
       selectionPath: mine,
@@ -323,7 +337,7 @@ test('concurrent activations serialize publication, selection and pruning', asyn
     const publishCommand = `mkdir -p '${dir}' && printf '%s' '{"hash":"${id}"}' > '${dir}/manifest.json'`;
     return exec('/bin/sh', [
       '-c',
-      buildNodeSupportActivationCommand({
+      activationCommand({
         supportDir: dir,
         supportHash: id,
         selectionPath,
@@ -347,7 +361,7 @@ test('a cached read-only bundle survives another activation and preserves comman
   await writeFile(path.join(f.root, hash('a'), 'payload'), 'retained\n');
   await exec('/bin/sh', [
     '-c',
-    buildNodeSupportActivationCommand({
+    activationCommand({
       supportDir: path.join(f.root, hash('a')),
       supportHash: hash('a'),
       readerTtlMs: 60_000,
@@ -366,7 +380,7 @@ test('a cached read-only bundle survives another activation and preserves comman
   );
   await exec('/bin/sh', [
     '-c',
-    buildNodeSupportActivationCommand({
+    activationCommand({
       supportDir: path.join(f.root, hash('b')),
       supportHash: hash('b'),
       selectionPath: pointer,
@@ -422,7 +436,7 @@ test('an in-flight read stays protected after its cache reference expires', asyn
     );
     activation = exec('/bin/sh', [
       '-c',
-      buildNodeSupportActivationCommand({
+      activationCommand({
         supportDir: path.join(f.root, hash('b')),
         supportHash: hash('b'),
         selectionPath: pointer,
@@ -479,7 +493,7 @@ test('an active run retains an old fixture bundle until it ends, across later se
   const activate = (id: string, activeRuns = active, endedRunIds: string[] = []) =>
     exec('/bin/sh', [
       '-c',
-      buildNodeSupportActivationCommand({
+      activationCommand({
         supportDir: path.join(f.root, hash(id)),
         supportHash: hash(id),
         selectionPath: selected,
@@ -523,7 +537,7 @@ test('a failed run keeps the bundle it captured while active, but not later bund
   const activate = (id: string, activeRuns: { runId: string; paths: string[] }[]) =>
     exec('/bin/sh', [
       '-c',
-      buildNodeSupportActivationCommand({
+      activationCommand({
         supportDir: path.join(f.root, hash(id)),
         supportHash: hash(id),
         selectionPath: selected,
@@ -566,7 +580,7 @@ test('a failed run with no recorded capture is captured once, then frozen', asyn
   const activate = (id: string) =>
     exec('/bin/sh', [
       '-c',
-      buildNodeSupportActivationCommand({
+      activationCommand({
         supportDir: path.join(f.root, hash(id)),
         supportHash: hash(id),
         selectionPath: selected,
@@ -607,7 +621,7 @@ test('only the owning run inventory releases a deleted run journal', async (t) =
   const activate = (active: boolean, scope: string, runIds: string[]) =>
     exec('/bin/sh', [
       '-c',
-      buildNodeSupportActivationCommand({
+      activationCommand({
         supportDir: path.join(f.root, hash('b')),
         supportHash: hash('b'),
         selectionPath: selected,
@@ -647,24 +661,27 @@ test('an older inventory executing last cannot release newer active references',
   const parity = path.join(f.home, 'ci-parity');
   await writeFile(parity, `PROJECT_ROOT="${f.root}/${hash('a')}/projects/fixture"\n`);
   const command = (id: string, generation: string, active: boolean, endedRunIds: string[] = []) =>
-    buildNodeSupportActivationCommand({
-      supportDir: path.join(f.root, hash(id)),
-      supportHash: hash(id),
-      selectionPath: selected,
-      references: {
-        selectionPaths: [selected],
-        runHashes: [],
-        activeRuns: active ? [{ runId: 'new-owner', paths: [parity] }] : [],
-        endedRunIds,
-        runInventory: {
-          scope: 'owning-gateway',
-          generation,
-          capturedThrough: String(BigInt(generation) + 1n),
-          runIds: active ? ['new-owner'] : [],
+    activationCommand(
+      {
+        supportDir: path.join(f.root, hash(id)),
+        supportHash: hash(id),
+        selectionPath: selected,
+        references: {
+          selectionPaths: [selected],
+          runHashes: [],
+          activeRuns: active ? [{ runId: 'new-owner', paths: [parity] }] : [],
+          endedRunIds,
+          runInventory: {
+            scope: 'owning-gateway',
+            generation,
+            capturedThrough: String(BigInt(generation) + 1n),
+            runIds: active ? ['new-owner'] : [],
+          },
         },
+        verifyCommand: 'true',
       },
-      verifyCommand: 'true',
-    });
+      ['new-owner'],
+    );
   const stale = command('c', '1', false);
   await exec('/bin/sh', ['-c', command('b', '3', true)]);
   await f.bundle(hash('c'));
@@ -695,23 +712,26 @@ test('overlapping captures cannot release an observation completed after their s
   const parity = path.join(f.home, 'ci-parity');
   await writeFile(parity, `PROJECT_ROOT="${f.root}/${hash('a')}/projects/fixture"\n`);
   const capture = (id: string, generation: string, capturedThrough: string, active: boolean) =>
-    buildNodeSupportActivationCommand({
-      supportDir: path.join(f.root, hash(id)),
-      supportHash: hash(id),
-      selectionPath: selected,
-      references: {
-        selectionPaths: [selected],
-        runHashes: [],
-        activeRuns: active ? [{ runId: 'overlapping-owner', paths: [parity] }] : [],
-        runInventory: {
-          scope: 'owning-gateway',
-          generation,
-          capturedThrough,
-          runIds: active ? ['overlapping-owner'] : [],
+    activationCommand(
+      {
+        supportDir: path.join(f.root, hash(id)),
+        supportHash: hash(id),
+        selectionPath: selected,
+        references: {
+          selectionPaths: [selected],
+          runHashes: [],
+          activeRuns: active ? [{ runId: 'overlapping-owner', paths: [parity] }] : [],
+          runInventory: {
+            scope: 'owning-gateway',
+            generation,
+            capturedThrough,
+            runIds: active ? ['overlapping-owner'] : [],
+          },
         },
+        verifyCommand: 'true',
       },
-      verifyCommand: 'true',
-    });
+      ['overlapping-owner'],
+    );
   // A starts first; B captures absence; the run starts; A observes it and finishes last.
   const absence = capture('c', '2', '3', false);
   await exec('/bin/sh', ['-c', capture('b', '1', '4', true)]);

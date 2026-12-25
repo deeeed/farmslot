@@ -3,12 +3,12 @@ import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   chmod,
-  cp,
   mkdir,
   mkdtemp,
   readdir,
   readFile,
   realpath,
+  rename,
   rm,
   writeFile,
 } from 'node:fs/promises';
@@ -34,11 +34,8 @@ const { loadProjectVars, loadSlotVars } = await import('../core/config.js');
 const { nodeSupportHashPath } = await import('../runners/runner-observability.js');
 const { ensureNodeSupportBundle, nodeSupportBundlePaths } = await import('./ensure.js');
 const { supportHash } = await import('./files.js');
-const {
-  NODE_SUPPORT_INVENTORY_STALE_EXIT,
-  nodeSupportInventoryCommand,
-  parseNodeSupportInventory,
-} = await import('./node-inventory.js');
+const { nodeSupportInventoryCommand, parseNodeSupportInventory } =
+  await import('./node-inventory.js');
 const { isSupportHomeCommand, runnerObservabilityFixtureFiles } =
   await import('./support-test-fixtures.js');
 
@@ -86,7 +83,6 @@ before(async () => {
       digests: Array.from({ length: 2_000 }, (_, index) => hash(`digest-${index}`)),
       path: `/x/farmslot-node/support/${hash('by-path')}/scripts/worker.sh`,
       bare: hash('by-hash'),
-      late: hash('late-referenced'),
     }),
   });
   await writeRun('ended', { status: 'done' });
@@ -125,20 +121,16 @@ async function nodeHome(name: string) {
     JSON.stringify({ expiresAt: Date.now() / 1000 + 600 }),
   );
   await mkdir(path.join(root, '.active-run-references'));
-  const journal = (runId: string, id: string, scope?: string) =>
-    writeFile(
-      path.join(root, '.active-run-references', `${hash(runId)}.json`),
-      JSON.stringify({ runId, hashes: [hash(id)], scope, generation: '0' }),
-    );
-  await journal('ended', 'by-ended-run');
-  await journal('foreign', 'by-other-gateway', 'another-gateway');
+  await journal(root, 'ended', 'by-ended-run');
+  await journal(root, 'foreign', 'by-other-gateway', 'another-gateway');
   return { directory, root, bundle };
 }
 
 interface NodeOptions {
   /** Changes what the resolve probe printed, as a different node would. */
   resolved?: (stdout: string) => string;
-  beforeActivation?: (attempt: number) => Promise<void> | void;
+  /** Between the listing and the activation. */
+  beforeActivation?: () => Promise<void> | void;
 }
 
 /** Runs the gateway's own commands on a node home, and records the activations. */
@@ -155,11 +147,10 @@ function nodeIo(directory: string, options: NodeOptions = {}) {
       );
     });
   let staged = '';
-  let attempts = 0;
   const io: NodeSupportIo = {
     exec: async (_vars, command) => {
       const activation = isActivation(command) ? command : command.startsWith('/bin/sh ') && staged;
-      if (activation) await options.beforeActivation?.(attempts++);
+      if (activation) await options.beforeActivation?.();
       const result = await run(command);
       if (activation)
         activations.push({ bytes: Buffer.byteLength(activation), exitCode: result.exitCode });
@@ -178,7 +169,7 @@ function nodeIo(directory: string, options: NodeOptions = {}) {
   return { io, activations };
 }
 
-async function activate(io: NodeSupportIo, slotId = 'fixture-1') {
+async function activate(io: NodeSupportIo, slotId = 'fixture-1', steps: string[] = []) {
   const projectVars = await loadProjectVars('fixture');
   const manifest = {
     version: 1,
@@ -191,6 +182,7 @@ async function activate(io: NodeSupportIo, slotId = 'fixture-1') {
   return ensureNodeSupportBundle(await loadSlotVars(slotId), '.agent', {
     projectVars,
     io,
+    step: (_name, detail) => steps.push(detail),
     collected: { files, manifest },
   });
 }
@@ -209,102 +201,99 @@ async function retained(root: string) {
 
 const kept = ['by-path', 'by-hash', 'by-other-gateway', 'by-reader', 'by-lock'].map(hash);
 
-test('a node that lists its bundles prunes exactly what the full reference list prunes', async () => {
-  const listed = await nodeHome('listed');
-  const lists = nodeIo(listed.directory);
-  await activate(lists.io);
-  const expected = await retained(listed.root);
-  assert.deepEqual(expected.bundles, [...kept, target].sort());
-  assert.deepEqual(Object.keys(expected.journals).sort(), ['foreign', 'running']);
-  assert.deepEqual(
-    lists.activations.map(({ exitCode }) => exitCode),
-    [0],
+/** Overwrites a run journal as an activation by that gateway would. */
+const journal = (root: string, runId: string, id: string, scope?: string) =>
+  writeFile(
+    path.join(root, '.active-run-references', `${hash(runId)}.json`),
+    JSON.stringify({ runId, hashes: [hash(id)], scope, generation: '0' }),
   );
-  assert.ok(lists.activations[0].bytes < 32_768, 'the command is sent inline, not staged');
 
-  // A node that lists nothing has unknown contents, so every reference is sent.
-  const unlisted = await nodeHome('unlisted');
-  const full = nodeIo(unlisted.directory, { resolved: (stdout) => stdout.split('\n')[0] });
-  await activate(full.io);
-  assert.deepEqual(await retained(unlisted.root), expected);
-  assert.equal(full.activations.length, 1);
-  assert.ok(full.activations[0].bytes > 2_000 * 64, 'every reference is sent');
+test('an activation keeps every referenced bundle, prunes the rest, and sends no other hash', async () => {
+  const node = await nodeHome('listed');
+  const { io, activations } = nodeIo(node.directory);
+  await activate(io);
+  const after = await retained(node.root);
+  assert.deepEqual(after.bundles, [...kept, target].sort());
+  assert.deepEqual(Object.keys(after.journals).sort(), ['foreign', 'running']);
+  assert.equal(activations.length, 1);
+  assert.equal(activations[0].exitCode, 0);
+  assert.ok(activations[0].bytes < 32_768, 'the command is sent inline, not staged');
 });
 
 test('anything but a complete inventory line is an unknown inventory', () => {
-  const line = JSON.stringify({ bundles: [target], runIds: ['ended'] });
-  assert.deepEqual(parseNodeSupportInventory(line), { bundles: [target], runIds: ['ended'] });
+  const line = JSON.stringify({ bundles: { [target]: '1' }, runIds: ['ended'] });
+  assert.deepEqual(parseNodeSupportInventory(line), {
+    bundles: { [target]: '1' },
+    runIds: ['ended'],
+  });
   for (const other of [
     undefined,
     '',
     line.slice(0, -5),
     'null',
     '[]',
-    `{"bundles":["${target}"]}`,
-    '{"bundles":[1],"runIds":[]}',
+    `{"bundles":{"${target}":"1"}}`,
+    `{"bundles":{"${target}":1},"runIds":[]}`,
+    `{"bundles":["${target}"],"runIds":[]}`,
+    '{"bundles":{},"runIds":[1]}',
   ])
     assert.equal(parseNodeSupportInventory(other), undefined, String(other));
 });
 
-test('a bundle installed after the listing is judged by the full reference list', async () => {
-  const node = await nodeHome('installed-late');
-  const { io, activations } = nodeIo(node.directory, {
-    beforeActivation: async (attempt) => {
-      if (attempt > 0) return;
-      await node.bundle(hash('late-referenced'));
-      await node.bundle(hash('late-unreferenced'));
+test('a bundle published between the listing and the prune is never pruned', async () => {
+  const node = await nodeHome('published-late');
+  const { io } = nodeIo(node.directory, {
+    beforeActivation: async () => {
+      await node.bundle(hash('late'));
+      // Listed, then pruned and published again by another gateway: it is not the one listed.
+      await rename(path.join(node.root, hash('unreferenced')), path.join(node.directory, 'old'));
+      await node.bundle(hash('unreferenced'));
     },
   });
   await activate(io);
   assert.deepEqual(
-    activations.map(({ exitCode }) => exitCode),
-    [NODE_SUPPORT_INVENTORY_STALE_EXIT, 0],
-  );
-  assert.deepEqual(
     (await retained(node.root)).bundles,
-    [...kept, target, hash('late-referenced')].sort(),
+    [...kept, target, hash('late'), hash('unreferenced')].sort(),
   );
+  // Listed as it is now, a bundle nothing references goes.
+  await activate(nodeIo(node.directory).io);
+  assert.deepEqual((await retained(node.root)).bundles, [...kept, target].sort());
 });
 
 test('a run journal recorded after the listing keeps its bundles', async () => {
   const node = await nodeHome('journal-late');
-  const { io, activations } = nodeIo(node.directory, {
-    beforeActivation: async (attempt) => {
-      if (attempt > 0) return;
-      await writeFile(
-        path.join(node.root, '.active-run-references', `${hash('late-run')}.json`),
-        JSON.stringify({ runId: 'late-run', hashes: [hash('unreferenced')], scope: 'another' }),
-      );
+  await activate(nodeIo(node.directory).io);
+  const file = path.join(node.root, '.active-run-references', `${hash('running')}.json`);
+  const { scope } = JSON.parse(await readFile(file, 'utf8'));
+  for (const id of ['one', 'two']) await node.bundle(hash(id));
+  const { io } = nodeIo(node.directory, {
+    beforeActivation: async () => {
+      await journal(node.root, 'other-gateway-run', 'one', 'another-gateway');
+      // This gateway's own run: missing from the ids sent, because the node had not listed it.
+      await journal(node.root, 'own-late-run', 'two', scope);
     },
   });
   await activate(io);
-  assert.equal(activations[0].exitCode, NODE_SUPPORT_INVENTORY_STALE_EXIT);
-  assert.ok((await retained(node.root)).bundles.includes(hash('unreferenced')));
+  const after = await retained(node.root);
+  for (const id of ['one', 'two']) assert.ok(after.bundles.includes(hash(id)), id);
+  assert.deepEqual(after.journals['own-late-run'], [hash('two')]);
+  // Listed now, and this gateway has no such run: the journal and its bundle go.
+  await activate(nodeIo(node.directory).io);
+  const next = await retained(node.root);
+  assert.equal(next.journals['own-late-run'], undefined);
+  assert.ok(!next.bundles.includes(hash('two')) && next.bundles.includes(hash('one')));
 });
 
-test('a refused or dropped activation changes nothing on the node', async () => {
+test('a connection dropped between the listing and the activation changes nothing', async () => {
   const node = await nodeHome('dropped');
-  const before = path.join(home, 'dropped-before');
-  await cp(node.root, before, { recursive: true });
+  const before = await retained(node.root);
   const drop = () => {
     throw new Error('node link closed');
   };
   await assert.rejects(activate(nodeIo(node.directory, { beforeActivation: drop }).io), /closed/);
-  assert.deepEqual(await retained(node.root), await retained(before));
-
-  // The connection drops between the refusal and the full list.
-  const late = hash('late-referenced');
-  const refused = nodeIo(node.directory, {
-    beforeActivation: async (attempt) => (attempt === 0 ? node.bundle(late) : drop()),
-  });
-  await assert.rejects(activate(refused.io), /closed/);
-  const untouched = await retained(before);
-  assert.deepEqual(await retained(node.root), {
-    ...untouched,
-    bundles: [...untouched.bundles, late].sort(),
-  });
+  assert.deepEqual(await retained(node.root), before);
   await activate(nodeIo(node.directory).io);
-  assert.deepEqual((await retained(node.root)).bundles, [...kept, target, late].sort());
+  assert.deepEqual((await retained(node.root)).bundles, [...kept, target].sort());
 });
 
 test('two activations at once leave what one after the other would', async () => {
@@ -321,6 +310,27 @@ test('two activations at once leave what one after the other would', async () =>
   }
 });
 
+test('a node that lists nothing is selected on but keeps every bundle and journal', async () => {
+  for (const [name, inventory] of [
+    ['no-listing', ''],
+    ['empty-listing', '\n{"bundles":{},"runIds":[]}'],
+  ]) {
+    const node = await nodeHome(name);
+    const before = await retained(node.root);
+    const steps: string[] = [];
+    const resolved = (stdout: string) => `${stdout.split('\n')[0]}${inventory}`;
+    await activate(nodeIo(node.directory, { resolved }).io, 'fixture-1', steps);
+    const after = await retained(node.root);
+    assert.deepEqual(after.bundles, before.bundles);
+    // An active run's references are still captured for later activations.
+    assert.deepEqual(Object.keys(after.journals).sort(), ['ended', 'foreign', 'running']);
+    assert.equal(
+      steps.some((step) => step.includes('did not list its bundles')),
+      name === 'no-listing',
+    );
+  }
+});
+
 test('the inventory of a missing support root is empty; an unreadable journal gives none', async () => {
   const node = await nodeHome('inventory');
   const { io } = nodeIo(node.directory);
@@ -330,8 +340,8 @@ test('the inventory of a missing support root is empty; an unreadable journal gi
     assert.equal(result.exitCode, 0);
     return parseNodeSupportInventory(result.stdout.trim());
   };
-  assert.deepEqual(await list('~/absent'), { bundles: [], runIds: [] });
-  assert.equal((await list(node.root))?.bundles.length, 8);
+  assert.deepEqual(await list('~/absent'), { bundles: {}, runIds: [] });
+  assert.equal(Object.keys((await list(node.root))?.bundles ?? {}).length, 8);
   await writeFile(path.join(node.root, '.active-run-references', 'broken.json'), '{');
   assert.equal(await list(node.root), undefined);
 });

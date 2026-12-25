@@ -71,7 +71,11 @@ test('a gateway inventory reads live runs from memory and other runs from disk',
   // The gateway loads its runs from disk at startup.
   await loadAllRuns();
   const vars = await loadSlotVars('fixture-1');
-  assert.deepEqual((await nodeSupportRetentionReferences(vars)).runHashes, [hash('a')]);
+  const listed = {
+    bundles: Object.fromEntries(['a', 'b', 'c', 'd'].map((id) => [hash(id), '1'])),
+    runIds: ['live', 'foreign'],
+  };
+  assert.deepEqual((await nodeSupportRetentionReferences(vars, listed)).runHashes, [hash('a')]);
 
   const live = getRun('live');
   assert.ok(live);
@@ -83,13 +87,13 @@ test('a gateway inventory reads live runs from memory and other runs from disk',
   await writeFile(path.join(runs, 'live.json'), '{');
   // A record another process wrote is not in memory, so it is still read from disk.
   await writeFile(path.join(runs, 'foreign.json'), record('foreign', 'b'));
-  const references = await nodeSupportRetentionReferences(vars);
+  const references = await nodeSupportRetentionReferences(vars, listed);
   assert.deepEqual(references.runHashes.sort(), [hash('b'), hash('c')]);
   assert.deepEqual(references.runInventory?.runIds.sort(), ['foreign', 'live']);
 
   // A corrupt record nothing in memory owns still refuses the inventory.
   await writeFile(path.join(runs, 'foreign.json'), '{');
-  await assert.rejects(nodeSupportRetentionReferences(vars));
+  await assert.rejects(nodeSupportRetentionReferences(vars, listed));
 });
 
 test('runs added or removed during the disk read, and runs past 500, stay in the inventory', async () => {
@@ -107,15 +111,20 @@ test('runs added or removed during the disk read, and runs past 500, stay in the
     createRun(params(index), { deferBackgroundPersist: true }),
   );
   const removed = held[0];
+  const runIds = ['live', 'foreign', ...held.map((run) => run.id)];
   updateRun(removed.id, { status: 'done' });
   let created: string | undefined;
   betweenSnapshots = async () => {
     // Created after the first snapshot, with no file yet.
     created = createRun(params(501), { deferBackgroundPersist: true }).id;
+    runIds.push(created);
     // Taken by the first snapshot, its file skipped, then removed before the second.
     assert.equal(await deleteRun(removed.id), true);
   };
-  const references = await nodeSupportRetentionReferences(await loadSlotVars('fixture-1'));
+  const references = await nodeSupportRetentionReferences(await loadSlotVars('fixture-1'), {
+    bundles: {},
+    runIds,
+  });
   assert.ok(created, 'the disk read ran the change between the snapshots');
   const ids = new Set(references.runInventory?.runIds);
   for (const run of held) assert.ok(ids.has(run.id), `${run.id} is counted`);
