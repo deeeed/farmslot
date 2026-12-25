@@ -208,7 +208,11 @@ export async function mountRouter(modules: RouteModules, url: string) {
   await render();
   const focused = (state: RouteState) => state.routes[state.index ?? state.routes.length - 1];
   const describe = ({ name, params, state }: RouteState['routes'][number]): string => {
-    if (name === '(tabs)' && state) return `tab:${focused(state).name}`;
+    if (name === '(tabs)' && state) {
+      const tab = focused(state);
+      const query = new URLSearchParams(Object.entries(tab.params ?? {})).toString();
+      return `tab:${tab.name}${query && `?${query}`}`;
+    }
     const session = params && 'sessionId' in params ? `:${String(params.sessionId)}` : '';
     return `${name.replace(/^workspace\/(\w+)\/.*/, '$1')}${session}`;
   };

@@ -211,18 +211,6 @@ export function nativeSessionRouteParams(
   };
 }
 
-/** One `/native` screen per conversation; the launcher and new-session screens have no id. */
-export function nativeConversationRouteId(
-  _name: string,
-  params: Record<string, string | string[] | undefined>,
-): string | undefined {
-  if (!params.sessionId) return undefined;
-  const { sessionId, executionNodeId, runId, contextId, leaseId, generation } = params;
-  return JSON.stringify(
-    [sessionId, executionNodeId, runId, contextId, leaseId, generation].map((id) => id || ''),
-  );
-}
-
 export type NativePickerSessionRoute =
   | { pathname: '/(tabs)/copilot'; params?: { draft: string } }
   | {

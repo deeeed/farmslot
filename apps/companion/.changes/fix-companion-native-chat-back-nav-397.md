@@ -1,1 +1,1 @@
-- Back from a conversation returns to the screen that opened it. The slot and run workspaces no longer jump to Fleet or Runs, a conversation opened from a link has Home behind it, and moving between linked conversations no longer repeats them on the way back.
+- Back from a conversation returns to the screen that opened it. The slot and run workspaces no longer jump to Fleet or Runs, and a conversation opened from a link has Home behind it, including when the link starts the app.

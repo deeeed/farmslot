@@ -36,7 +36,6 @@ import {
   subscribeResourceCache,
 } from '../lib/resource-cache';
 import { initializeNativeRunCollections } from '../lib/run-collections';
-import { nativeConversationRouteId } from '../lib/sessions-screen';
 import { isStoreScreenshotMode, seedStoreScreenshotMode } from '../lib/store-screenshot-mode';
 import { colors } from '../lib/theme';
 import { StartupRunDestinationProvider } from '../lib/use-startup-run-destination';
@@ -148,12 +147,7 @@ function CompanionRootLayout() {
               />
             </Stack.Protected>
             <Stack.Protected guard={farm || opensOnlyOwnChat(renderAccess)}>
-              {/* One screen per conversation: moving between linked chats never piles up copies. */}
-              <Stack.Screen
-                name="native"
-                dangerouslySingular={nativeConversationRouteId}
-                options={{ title: 'Conversations' }}
-              />
+              <Stack.Screen name="native" options={{ title: 'Conversations' }} />
               <Stack.Screen name="native-file" options={{ title: 'File' }} />
             </Stack.Protected>
             <Stack.Protected guard={farm && dropsEnabled}>

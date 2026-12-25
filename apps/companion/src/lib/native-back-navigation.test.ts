@@ -26,6 +26,12 @@ const useConnectionStore = store({
   activeProfileId: 'profile',
   principalId: 'operator',
   gatewayUrl: 'ws://127.0.0.1:7917',
+  signedOut: false,
+  startupWorkspace: {
+    profileId: 'profile',
+    principalId: 'operator',
+    gatewayUrl: 'ws://127.0.0.1:7917',
+  },
 });
 let pressWorkspaceBack = () => {};
 
@@ -93,6 +99,7 @@ mock.module('./notifications', { namedExports: { initNotifications() {} } });
 mock.module('./operator-lists', { namedExports: { startOperatorLists: () => () => {} } });
 mock.module('./resource-cache', {
   namedExports: {
+    getResourceNativeOwnerId: () => 'operator',
     getResourceWorkspaceKey: () => 'workspace',
     initializeNativeResourceCache: () => () => {},
     subscribeResourceCache: () => () => {},
@@ -104,9 +111,7 @@ mock.module('./run-collections', {
 mock.module('./store-screenshot-mode', {
   namedExports: { isStoreScreenshotMode: false, seedStoreScreenshotMode() {} },
 });
-mock.module('./use-startup-run-destination', {
-  namedExports: { StartupRunDestinationProvider: Pass, useStartupRunRedirect: () => false },
-});
+mock.module('expo-network', { namedExports: { useNetworkState: () => ({ isConnected: true }) } });
 mock.module('./use-workspace-render-access', {
   namedExports: {
     useWorkspaceRenderAccess: () => useConnectionStore((state) => state.workspaceAccess),
@@ -145,7 +150,11 @@ const TABS = ['home', 'runs', 'fleet', 'workers', 'plan', 'copilot', 'inbox', 's
 const chat = (sessionId: string) => `/native?sessionId=${sessionId}&executionNodeId=local` as const;
 
 async function open(t: TestContext, url: string, access: WorkspaceAccess = 'farm') {
-  useConnectionStore.setState({ workspaceAccess: access, authorityEpoch: 0 });
+  useConnectionStore.setState({
+    workspaceAccess: access,
+    status: access === 'none' ? 'connecting' : 'connected',
+    authorityEpoch: 0,
+  });
   const app = await mountRouter(
     {
       ...Object.fromEntries(ROUTE_FILES.map((file) => [`./${file}`, { default: Empty }])),
@@ -206,24 +215,33 @@ for (const [url, name, tab] of [
   ['/workspace/slot/s1/slot', 'slot', 'fleet'],
   ['/workspace/run/r1/timeline', 'run', 'runs'],
 ])
-  test(`a cold open of ${url} has the ${tab} tab under it`, async (t) => {
+  test(`with known access, a cold open of ${url} has the ${tab} tab under it`, async (t) => {
     const app = await open(t, url);
     assert.deepEqual(app.stack(), [`tab:${tab}`, name]);
     await app.go(() => app.router.back());
     assert.deepEqual(app.stack(), [`tab:${tab}`]);
   });
 
+test('a chat link that starts the app opens after sign-in with Home under it', async (t) => {
+  const app = await open(t, chat('a'), 'none');
+  assert.deepEqual(app.stack(), ['index']);
+  await app.go(() => useConnectionStore.setState({ status: 'connected', workspaceAccess: 'farm' }));
+  assert.deepEqual(app.stack(), ['tab:home', 'native:a']);
+  await app.go(() => app.router.back());
+  assert.deepEqual(app.stack(), ['tab:home']);
+});
+
 test('a link into the tabs and back keeps the origin under the conversation', async (t) => {
   const app = await open(t, '/home');
-  await app.go(() => app.router.navigate('/(tabs)/workers'));
+  await app.go(() => app.router.navigate('/(tabs)/workers?sessionQuery=deploy'));
   await app.go(() => app.router.push(chat('a')));
   await app.go(() => app.router.push('/(tabs)/settings'));
   assert.deepEqual(app.stack(), ['native:a', 'tab:settings']);
   // The iOS swipe pops the whole tab navigator.
   await app.go(() => app.router.dismiss());
-  assert.deepEqual(app.stack(), ['tab:workers', 'native:a']);
+  assert.deepEqual(app.stack(), ['tab:workers?sessionQuery=deploy', 'native:a']);
   await app.go(() => app.router.back());
-  assert.deepEqual(app.stack(), ['tab:workers']);
+  assert.deepEqual(app.stack(), ['tab:workers?sessionQuery=deploy']);
 });
 
 test('a reconnect and a changed access keep Back working', async (t) => {
@@ -247,21 +265,14 @@ test('chat-only access gets no tabs under its conversation', async (t) => {
   assert.deepEqual(app.stack(), ['native:a']);
 });
 
-test('moving between conversations never repeats one in the stack', async (t) => {
+test('Back steps through linked conversations and skips a rolled-over one', async (t) => {
   const app = await open(t, '/home');
-  for (const [session, expected] of [
-    ['a', ['native:a']],
-    ['child', ['native:a', 'native:child']],
-    ['a', ['native:child', 'native:a']],
-    ['child', ['native:a', 'native:child']],
-  ] as const) {
-    await app.go(() => app.router.push(chat(session)));
-    assert.deepEqual(app.stack(), ['tab:home', ...expected]);
-  }
-  // A rollover replaces the closed session.
+  await app.go(() => app.router.push(chat('parent')));
+  await app.go(() => app.router.push(chat('child')));
   await app.go(() => app.router.replace(chat('successor')));
-  assert.deepEqual(app.stack(), ['tab:home', 'native:a', 'native:successor']);
+  assert.deepEqual(app.stack(), ['tab:home', 'native:parent', 'native:successor']);
   await app.go(() => app.router.back());
+  assert.deepEqual(app.stack(), ['tab:home', 'native:parent']);
   await app.go(() => app.router.back());
   assert.deepEqual(app.stack(), ['tab:home']);
 });
