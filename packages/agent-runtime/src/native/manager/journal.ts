@@ -28,6 +28,7 @@ import { NativeWorkerHistory } from '../worker-history.js';
 
 import { attachSessionLiveUsage, updateConversation } from './conversation-view.js';
 import { flushDeltas } from './delta-batch.js';
+import { canFlushLater, flushLater, journalFlushed } from './journal-flush.js';
 import { hydrateRecord, replayJournal, restoreJournalInfo } from './journal-replay.js';
 import { evictRecord, hydratedOf, keepHydrated } from './session-hydration.js';
 import { indexSessionWait } from './session-waits.js';
@@ -311,18 +312,23 @@ export function persistRecord(
   if (Object.keys(entry).length === 1 && !event) return;
   const { info, context, pending, processes, availableCommands } = encoded;
   const journal = join(state.root, `${record.info.id}.journal`);
+  const settled = isSettledState(record.info, record.pendingRequests.size);
+  // A settled session's summary and archive describe a journal that is on the disk.
+  const later = !settled && canFlushLater(entry, previous);
   const fd = openSync(journal, 'a', 0o600);
   let created: boolean;
   try {
     created = fstatSync(fd).size === 0;
     writeFileSync(fd, `${JSON.stringify(entry)}\n`);
-    fsyncSync(fd);
+    if (!later) fsyncSync(fd);
   } finally {
     closeSync(fd);
   }
+  if (later) flushLater(record, journal);
+  else journalFlushed(record);
   // Only a new file changes the directory; later entries need just the file's own sync.
   if (created) fsyncDirectory(state.root);
-  // Release spent input only once this entry is durable: a failed append leaves a restored queued
+  // Release spent input only once this entry is written: a failed append leaves a restored queued
   // message whole. The release itself is journaled by the next entry.
   for (const command of record.commands.values()) record.commands.releaseIfAged(command);
   for (const command of commands) {
@@ -342,7 +348,7 @@ export function persistRecord(
   const listOrMetaChanged = Boolean(rowChanged || entry.info || entry.commands || entry.pending);
   if (listOrMetaChanged) commitSessionsRevision(state);
   updateConversation(state, record, event, listOrMetaChanged);
-  if (isSettledState(record.info, record.pendingRequests.size)) {
+  if (settled) {
     writeSummary(state, record, journal);
   } else if (entry.info || entry.pending) {
     rmSync(summaryPath(state, journal), { force: true });

@@ -22,6 +22,7 @@ import { flushDeltas } from './delta-batch.js';
 import { eventCount, eventPage } from './event-window.js';
 import { appendSessionEvent } from './events.js';
 import { ensureWindow, persistRecord, sessionRecord } from './journal.js';
+import { flushJournal } from './journal-flush.js';
 import { ownedRecord, reconcileMissingProcess } from './process-liveness.js';
 import { isActivelyQueuedForGeneration } from './queued-controls.js';
 import { dormantEventPage, dormantWindows, turnPage } from './turn-window.js';
@@ -198,6 +199,7 @@ export function readSession(
     else {
       flushDeltas(candidate);
       reconcileMissingProcess(state, candidate, state.processObservations);
+      flushJournal(candidate);
     }
     const { queuedCount, ...page } = turnPage(candidate, file, after, limit < 0 ? -limit : 0);
     return {
@@ -236,6 +238,7 @@ export function readSession(
     };
   }
   const record = ownedRecord(state, owner, id, state.processObservations);
+  flushJournal(record);
   const count = eventCount(record);
   if (!Number.isSafeInteger(after) || after < 0 || after > count)
     throw new Error('Invalid native event cursor');
@@ -270,6 +273,7 @@ export function readWorkerSession(
   generation?: string,
 ) {
   const record = ownedRecord(state, owner, id, state.processObservations);
+  flushJournal(record);
   if (record.workerLeaseError) throw record.workerLeaseError;
   const result = record.workerHistory.read(
     leaseId,

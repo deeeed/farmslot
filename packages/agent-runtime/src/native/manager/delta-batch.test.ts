@@ -282,27 +282,26 @@ test('a write that fails on the timer reaches the next writer, not the process',
   const { append } = liveSession(t);
   append(text('a'));
   append(text('b'));
-  const { fsyncSync } = fs;
-  t.mock.method(fs, 'fsyncSync', () => {
+  const { writeFileSync } = fs;
+  t.mock.method(fs, 'writeFileSync', () => {
     throw Object.assign(new Error('disk full'), { code: 'ENOSPC' });
   });
   syncBuiltinESMExports();
   await new Promise((resolve) => setTimeout(resolve, DELTA_BATCH_MS * 3));
   t.mock.restoreAll();
   syncBuiltinESMExports();
-  assert.equal(fs.fsyncSync, fsyncSync);
+  assert.equal(fs.writeFileSync, writeFileSync);
   assert.throws(() => append({ type: 'turn.completed', status: 'completed' }), /disk full/);
 });
 
-test('streaming syncs the directory never, and the file once per batch', (t) => {
+test('streaming never waits for the disk', (t) => {
   const { append, journal } = liveSession(t);
   const before = statSync(journal).size;
   const counts = countSyncs(t, () => {
     for (let index = 0; index < 200; index++) append(text('token '));
     flushAllDeltas();
   });
-  assert.equal(counts.directories, 0);
-  assert.ok(counts.files <= 100, `${counts.files} syncs for 200 deltas`);
+  assert.deepEqual(counts, { files: 0, directories: 0 });
   assert.ok(statSync(journal).size > before);
 
   // Creating a journal still makes its directory entry durable.

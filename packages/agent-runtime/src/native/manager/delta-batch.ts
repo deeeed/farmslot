@@ -1,4 +1,4 @@
-// Streamed deltas are journaled in batches: every journal write waits for the disk.
+// Streamed deltas are journaled in batches, so a stream takes fewer journal entries.
 import type { NativeEventInput } from '../types.js';
 
 import type { SessionRecord } from './types.js';
@@ -20,9 +20,15 @@ interface HeldDelta {
 
 const heldDeltas = new Map<SessionRecord, HeldDelta>();
 const lastWrites = new WeakMap<SessionRecord, number>();
-/** A failed append may have advanced memory but not disk. Only replay can reconcile it. */
+/** Memory may be ahead of the disk. Only replay can reconcile it. */
 const failures = new WeakMap<SessionRecord, { error: unknown }>();
 let failedWrite = false;
+
+/** After a failed append or flush, every read and write of the session fails until it is replayed. */
+export function fenceRecord(record: SessionRecord, error: unknown): void {
+  failedWrite = true;
+  failures.set(record, { error });
+}
 
 function deltaField(event: NativeEventInput): 'text' | 'chunk' | undefined {
   if (event.type === 'text.delta' || event.type === 'thinking.delta') return 'text';
@@ -49,8 +55,7 @@ function writeDelta(
   try {
     write(event);
   } catch (error) {
-    failedWrite = true;
-    failures.set(record, { error });
+    fenceRecord(record, error);
     throw error;
   }
 }

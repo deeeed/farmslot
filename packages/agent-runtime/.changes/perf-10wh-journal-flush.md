@@ -1,0 +1,1 @@
+- Streamed text and process-tree updates no longer wait for the disk on the native host's event loop, so one busy session delays the others less. They are flushed together about 250 ms later, and only a power loss can lose that tail. Commands, receipts, approvals, tool events and session states are still flushed first.
