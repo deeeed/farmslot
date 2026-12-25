@@ -1,1 +1,2 @@
 - Long-running or costly sessions with healthy context no longer show the `Replace session` banner. A growing session log shows a small pill, with `Replace session` in its details.
+- Work Inspector: the title of a selected past unit is readable in dark mode.

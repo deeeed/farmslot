@@ -19,6 +19,7 @@ import { nativeLaunchRequest } from '../../../lib/native-profile';
 interface PrimitiveProps {
   children?: ReactNode;
   testID?: string;
+  style?: unknown;
   onPress?: () => void;
   onChangeText?: (text: string) => void;
   onValueChange?: (value: boolean) => void;
@@ -53,7 +54,7 @@ mock.module('react-native', {
     ScrollView: primitive('div'),
     StyleSheet: { create: (styles: unknown) => styles },
     Switch: control('i'),
-    Text: primitive('span'),
+    Text: control('span'),
     TextInput: control('i'),
     View: primitive('div'),
   },
@@ -330,6 +331,11 @@ test('a finished unit collapses once a newer turn runs, and past units open with
   press('companion-work-step-a');
   assert.match(text(), /Agreed on it/);
   await act(async () => press(`companion-work-unit-${past.id}`));
+  // React Native text is black unless a style says otherwise, which the dark sheet would hide.
+  const { colors } = await import('../../../lib/theme');
+  const title = controls.get('companion-work-unit-title');
+  assert.equal(title?.children, 'Before');
+  assert.equal(Object.assign({}, ...[title?.style].flat()).color, colors.textPrimary);
   press('companion-work-step-a');
   assert.match(text(), /Long ago/);
   assert.doesNotMatch(text(), /Agreed on it/);
