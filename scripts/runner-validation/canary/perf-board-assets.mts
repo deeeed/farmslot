@@ -25,6 +25,10 @@ th,td{text-align:right;padding:6px 8px;border-top:1px solid var(--line)}
 thead th{border:0}
 th:first-child{text-align:left;font-weight:500;overflow-wrap:anywhere}
 th:nth-child(2),td.trend,th:last-child,td:last-child{text-align:left}
+td{white-space:nowrap}
+thead th:nth-child(2){width:236px}
+thead th:nth-child(n+3){width:88px}
+thead th:last-child{width:148px}
 small{color:var(--soft);font-weight:400;font-size:12px}
 .state{white-space:nowrap;color:var(--soft)}
 .state.ok{color:var(--good)}.state.warning{color:var(--warn)}
