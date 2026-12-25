@@ -114,5 +114,8 @@ export const workerAdoptionAuthorization = Symbol('verified worker adoption');
 export const unsentNativeReservationReleaseAuthorization = Symbol(
   'verified unsent native reservation release',
 );
+export const fallbackProfileSwitchAuthorization = Symbol(
+  'verified provider fallback profile switch',
+);
 
 export class RetainedRunWriteConflict extends Error {}

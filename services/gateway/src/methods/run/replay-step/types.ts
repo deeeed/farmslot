@@ -1,6 +1,7 @@
 import {
   type AgentContext,
   isTerminalRunStatus,
+  type NativeProfileReference,
   PipelineSteps as PS,
   type Run,
   type RunStatus,
@@ -60,6 +61,12 @@ export interface RunReplayStepHooks {
    * (resumeBlockedRunWhoseWorkerContinued), not only finished.
    */
   acceptRunningBlockedAttempt?: boolean;
+  /** Operator-approved fallback account label committed atomically with replay. */
+  providerAccountLabel?: string | null;
+  /** True when an operator-approved provider fallback explicitly updates the run's native profile. */
+  updateNativeProfile?: boolean;
+  /** Target native profile (or undefined to clear to ambient) for an approved fallback replay. */
+  nativeProfile?: NativeProfileReference;
 }
 
 export interface ReviewReplayFlight {

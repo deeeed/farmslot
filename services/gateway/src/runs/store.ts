@@ -95,3 +95,4 @@ export type {
   RunRecordOptions,
   SlotRunHistoryFilter,
 } from './store/types.js';
+export { fallbackProfileSwitchAuthorization } from './store/types.js';

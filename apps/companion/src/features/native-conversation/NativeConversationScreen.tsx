@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { ConversationArtifactItem } from '../../lib/native-artifacts';
 
+import { LivePlanCardsProvider } from './components/live-plan-cards-context';
 import { NativeConversationBody } from './components/NativeConversationBody';
 import { NativeSessionInfoSheet } from './components/NativeHeaderIdentity';
 import { nativeStyles as styles } from './styles/native-conversation.styles';
@@ -111,21 +112,23 @@ export function NativeConversationScreen(props: NativeConversationScreenProps) {
       {props.details ? (
         <NativeSessionInfoSheet {...props.details} analytics={meta.sessionAnalytics} />
       ) : null}
-      <NativeConversationBody
-        screenProps={props}
-        displayMode={displayModeController.mode}
-        onCycleDisplayMode={displayModeController.cycleMode}
-        meta={meta}
-        transcript={transcript}
-        capture={capture}
-        composerState={composerState}
-        recentRecipeFrames={recentRecipeFrames}
-        onSelectArtifact={handleSelectArtifact}
-        onLoadEarlier={handleLoadEarlier}
-        onLoadOmitted={handleLoadOmitted}
-        onRefresh={handleRefresh}
-        onRetryRun={handleRetryRun}
-      />
+      <LivePlanCardsProvider cards={meta.artifacts} onSelect={handleSelectArtifact}>
+        <NativeConversationBody
+          screenProps={props}
+          displayMode={displayModeController.mode}
+          onCycleDisplayMode={displayModeController.cycleMode}
+          meta={meta}
+          transcript={transcript}
+          capture={capture}
+          composerState={composerState}
+          recentRecipeFrames={recentRecipeFrames}
+          onSelectArtifact={handleSelectArtifact}
+          onLoadEarlier={handleLoadEarlier}
+          onLoadOmitted={handleLoadOmitted}
+          onRefresh={handleRefresh}
+          onRetryRun={handleRetryRun}
+        />
+      </LivePlanCardsProvider>
     </KeyboardAvoidingView>
   );
 }

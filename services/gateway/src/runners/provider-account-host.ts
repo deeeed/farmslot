@@ -6,6 +6,12 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import {
+  isNativeProfileScope,
+  nativeProfileScopeToPrivacyTier,
+  type PrivacyTier,
+  privacyTierAllows,
+} from '@farmslot/protocol';
 import { reportedFarmPaths } from '@farmslot/slot-config';
 
 import type { loadSlotVars } from '../core/config.js';
@@ -27,14 +33,20 @@ import {
   type ResolvedProviderAccount,
   resolveProviderAccountForSlot,
 } from './provider-accounts.js';
+import { getSeatIdentitiesByLabel } from './seat-identity-cache.js';
 import {
   earliestExhaustionExpiry,
   filterEligibleLabels,
+  findActiveExhaustion,
   isAccountExhausted,
   loadExhaustionLedger,
   markAccountExhausted,
   recordAccountSuccess,
 } from './usage-exhaustion-ledger.js';
+import {
+  createNoEligibleProviderAccountError,
+  noEligibleErrorFromHostCli,
+} from './usage-limit-error.js';
 
 const CLI_REL = 'scripts/provider-account-cli.mjs';
 const GATEWAY_CHECKOUT_CLI = fileURLToPath(
@@ -168,6 +180,8 @@ async function runHostCli(
     );
   }
   if (result.exitCode !== 0 || parsed.ok === false) {
+    const noEligible = noEligibleErrorFromHostCli(parsed, argvTail);
+    if (noEligible) throw noEligible;
     throw new Error(
       String(parsed.error || result.stderr || result.stdout || `exit ${result.exitCode}`),
     );
@@ -178,7 +192,6 @@ async function runHostCli(
 function useInProcessLocal(vars: Awaited<ReturnType<typeof loadSlotVars>>): boolean {
   return isLocal(vars.host, vars.machine);
 }
-
 export async function hostResolveProviderAccount(options: {
   vars: Awaited<ReturnType<typeof loadSlotVars>>;
   slotId: string;
@@ -217,22 +230,57 @@ export async function hostSelectProviderAccount(options: {
   provider?: string;
   preferredLabel?: string | null;
   exclude?: string[];
+  privacyTier?: PrivacyTier;
 }): Promise<ResolvedProviderAccount & { source?: string }> {
   const provider = options.provider ?? 'codex';
+  const identitiesByLabel = getSeatIdentitiesByLabel(options.vars.machine, provider);
   if (useInProcessLocal(options.vars)) {
     return selectEligibleProviderAccount({
       slotId: options.slotId,
       provider,
       preferredLabel: options.preferredLabel,
       exclude: options.exclude,
+      privacyTier: options.privacyTier,
+      identitiesByLabel,
     });
   }
+  const extraExclude = new Set(options.exclude ?? []);
+  const ledger = loadExhaustionLedger();
+  for (const [label, keys] of identitiesByLabel) {
+    if (findActiveExhaustion(keys, { provider, ledger })) {
+      extraExclude.add(label);
+    }
+  }
+  if (options.privacyTier !== undefined) {
+    const seats = await hostListProviderSeats({ vars: options.vars, provider });
+    for (const seat of seats) {
+      if (!privacyTierAllows(options.privacyTier, nativeProfileScopeToPrivacyTier(seat.scope))) {
+        extraExclude.add(seat.label);
+      }
+    }
+    if (!privacyTierAllows(options.privacyTier, 'personal')) {
+      extraExclude.add(AMBIENT_ACCOUNT_LABEL);
+    }
+  }
+  const excludeList = [...extraExclude];
+  const preferred =
+    options.preferredLabel?.trim() && !extraExclude.has(options.preferredLabel.trim())
+      ? options.preferredLabel.trim()
+      : null;
   const args = ['select', '--slot-id', options.slotId, '--provider', provider];
-  if (options.preferredLabel?.trim()) args.push('--preferred', options.preferredLabel.trim());
-  if (options.exclude?.length) args.push('--exclude', options.exclude.join(','));
+  if (preferred) args.push('--preferred', preferred);
+  if (excludeList.length) args.push('--exclude', excludeList.join(','));
   const parsed = await runHostCli(options.vars, args);
+  const label = String(parsed.label || AMBIENT_ACCOUNT_LABEL);
+  if (extraExclude.has(label)) {
+    throw createNoEligibleProviderAccountError({
+      triedLabels: excludeList.length ? excludeList : [label],
+      earliestExpiry: null,
+      provider,
+    });
+  }
   return {
-    label: String(parsed.label || AMBIENT_ACCOUNT_LABEL),
+    label,
     provider: String(parsed.provider || provider),
     authPath: String(parsed.authPath || ''),
     ambient: Boolean(parsed.ambient),
@@ -240,39 +288,27 @@ export async function hostSelectProviderAccount(options: {
   };
 }
 
+interface HostProbeIdentity {
+  loggedIn: boolean;
+  email: string | null;
+  planType: string | null;
+  authMode: string | null;
+  displayName: string | null;
+  error?: string;
+}
+
 /** Redacted identity probe on the execution host — never returns tokens. */
 export async function hostProbeIdentity(options: {
   vars: Awaited<ReturnType<typeof loadSlotVars>>;
   provider: 'codex' | 'grok';
-}): Promise<{
-  loggedIn: boolean;
-  email: string | null;
-  planType: string | null;
-  authMode: string | null;
-  displayName: string | null;
-  error?: string;
-}> {
-  if (useInProcessLocal(options.vars)) {
-    // Local callers should use in-process parsers; keep for symmetry.
-    const parsed = await runHostCli(options.vars, [
-      'probe-identity',
-      '--provider',
-      options.provider,
-    ]).catch((err: Error) => ({ ok: false, error: err.message }));
-    return normalizeProbeIdentity(parsed);
-  }
-  const parsed = await runHostCli(options.vars, ['probe-identity', '--provider', options.provider]);
-  return normalizeProbeIdentity(parsed);
-}
-
-function normalizeProbeIdentity(parsed: Record<string, unknown>): {
-  loggedIn: boolean;
-  email: string | null;
-  planType: string | null;
-  authMode: string | null;
-  displayName: string | null;
-  error?: string;
-} {
+}): Promise<HostProbeIdentity> {
+  const args = ['probe-identity', '--provider', options.provider];
+  const parsed: Record<string, unknown> = useInProcessLocal(options.vars)
+    ? await runHostCli(options.vars, args).catch((err: Error) => ({
+        ok: false,
+        error: err.message,
+      }))
+    : await runHostCli(options.vars, args);
   return {
     loggedIn: Boolean(parsed.loggedIn || parsed.email),
     email: typeof parsed.email === 'string' ? parsed.email : null,
@@ -287,12 +323,21 @@ export async function hostListEligibleLabels(options: {
   vars: Awaited<ReturnType<typeof loadSlotVars>>;
   provider?: string;
   exclude?: string[];
+  privacyTier?: PrivacyTier;
 }): Promise<{ eligible: string[]; all: string[]; earliestExpiry: string | null }> {
   const provider = options.provider ?? 'codex';
   const exclude = options.exclude ?? [];
+  const identitiesByLabel = getSeatIdentitiesByLabel(options.vars.machine, provider);
   if (useInProcessLocal(options.vars)) {
-    const all = providerFailoverCandidates({ provider, exclude: [] });
-    const eligible = filterEligibleLabels(providerFailoverCandidates({ provider, exclude }));
+    const all = providerFailoverCandidates({
+      provider,
+      exclude: [],
+      privacyTier: options.privacyTier,
+    });
+    const eligible = filterEligibleLabels(
+      providerFailoverCandidates({ provider, exclude, privacyTier: options.privacyTier }),
+      { provider, identitiesByLabel },
+    );
     return {
       eligible,
       all,
@@ -302,9 +347,29 @@ export async function hostListEligibleLabels(options: {
   const args = ['list-eligible', '--provider', provider];
   if (exclude.length) args.push('--exclude', exclude.join(','));
   const parsed = await runHostCli(options.vars, args);
+  let eligible = Array.isArray(parsed.eligible) ? (parsed.eligible as string[]) : [];
+  let all = Array.isArray(parsed.all) ? (parsed.all as string[]) : [];
+  if (options.privacyTier !== undefined) {
+    const seats = await hostListProviderSeats({ vars: options.vars, provider });
+    const scopeByLabel = new Map(seats.map((seat) => [seat.label, seat.scope]));
+    const allowed = (label: string) =>
+      privacyTierAllows(
+        options.privacyTier!,
+        nativeProfileScopeToPrivacyTier(scopeByLabel.get(label)),
+      );
+    eligible = eligible.filter(allowed);
+    all = all.filter(allowed);
+  }
+  if (identitiesByLabel.size > 0) {
+    const ledger = loadExhaustionLedger();
+    eligible = eligible.filter((label) => {
+      const keys = identitiesByLabel.get(label);
+      return !keys?.length || !findActiveExhaustion(keys, { provider, ledger });
+    });
+  }
   return {
-    eligible: Array.isArray(parsed.eligible) ? (parsed.eligible as string[]) : [],
-    all: Array.isArray(parsed.all) ? (parsed.all as string[]) : [],
+    eligible,
+    all,
     earliestExpiry: typeof parsed.earliestExpiry === 'string' ? parsed.earliestExpiry : null,
   };
 }
@@ -315,12 +380,30 @@ export async function hostMarkAccountExhausted(options: {
   provider?: string;
   /** Exact provider reset of the exhausted window; fixed cooling applies when absent. */
   resetsAt?: string | null;
+  /** Canonical account identities to fence immediately across alias labels and hosts. */
+  accountIdentities?: readonly string[];
 }): Promise<void> {
   const provider = options.provider ?? 'codex';
   const resetsAt = options.resetsAt ?? null;
+  const identities = options.accountIdentities?.length
+    ? [...options.accountIdentities]
+    : [...(getSeatIdentitiesByLabel(options.vars.machine, provider).get(options.label) ?? [])];
   if (useInProcessLocal(options.vars)) {
-    markAccountExhausted({ label: options.label, provider, resetsAt });
+    markAccountExhausted({
+      label: options.label,
+      provider,
+      resetsAt,
+      ...(identities.length ? { accountIdentities: identities } : {}),
+    });
     return;
+  }
+  if (identities.length) {
+    markAccountExhausted({
+      label: identities[0]!,
+      provider,
+      accountIdentities: identities,
+      resetsAt,
+    });
   }
   await runHostCli(options.vars, [
     'mark-exhausted',
@@ -340,10 +423,30 @@ export async function hostListProviderSeats(options: {
   if (useInProcessLocal(options.vars)) return configuredProviderSeats(options.provider);
   const parsed = await runHostCli(options.vars, ['list-seats', '--provider', options.provider]);
   return (Array.isArray(parsed.seats) ? parsed.seats : []).flatMap((seat: unknown) => {
-    const { label, directory } = (seat ?? {}) as { label?: unknown; directory?: unknown };
+    const { label, directory, kind, scope, failoverPriority } = (seat ?? {}) as {
+      label?: unknown;
+      directory?: unknown;
+      kind?: unknown;
+      scope?: unknown;
+      failoverPriority?: unknown;
+    };
     if (typeof label !== 'string') return [];
     const home = typeof directory === 'string' && path.isAbsolute(directory) ? directory : null;
-    return [{ label, directory: home }];
+    const validKind = kind === 'account' || kind === 'native-profile' ? kind : undefined;
+    const validScope = isNativeProfileScope(scope) ? scope : undefined;
+    const validPriority =
+      typeof failoverPriority === 'number' && Number.isFinite(failoverPriority)
+        ? failoverPriority
+        : undefined;
+    return [
+      {
+        label,
+        directory: home,
+        ...(validKind ? { kind: validKind } : {}),
+        ...(validScope ? { scope: validScope } : {}),
+        ...(validPriority !== undefined ? { failoverPriority: validPriority } : {}),
+      },
+    ];
   });
 }
 
